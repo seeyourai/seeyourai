@@ -1,0 +1,186 @@
+// The watchdog finds out whether channels work for a launch and, with BOT_DELIVERY=auto, falls
+// back to typed delivery once when they are off (src/commands/delivery.ts). Claude is the fake
+// of fixtures/fake-claude-bot.ts, writing its MCP log under this test's own cache folder.
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { resolveBotContext, type BotContext } from '../src/lib/bot/config.ts'
+import { runWatchdogOnce, type WatchdogOnceOpts } from '../src/commands/watchdog.ts'
+import { deliveryRecordPath, readDeliveryRecord } from '../src/commands/delivery.ts'
+import { typeWithCare } from '../src/lib/bot/provider.ts'
+import { killTestServer } from './tmux-sandbox.ts'
+
+let home: string
+let botDir: string
+let cache: string
+const savedTmux = process.env.TMUX_TMPDIR
+
+beforeAll(() => {
+  process.env.TMUX_TMPDIR = mkdtempSync('/tmp/bhd-')
+})
+afterAll(async () => {
+  await killTestServer(process.env.TMUX_TMPDIR)
+  rmSync(process.env.TMUX_TMPDIR!, { recursive: true, force: true })
+  process.env.TMUX_TMPDIR = savedTmux
+})
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'syai-delivery-'))
+  botDir = join(home, 'bot')
+  cache = join(home, 'cache')
+  mkdirSync(join(home, 'bots'), { recursive: true })
+  mkdirSync(botDir)
+  writeFileSync(join(botDir, 'fake-mode'), 'quiet')
+  const fake = join(home, 'claude')
+  writeFileSync(fake, `#!/bin/sh\nexec '${process.execPath}' '${join(import.meta.dir, 'fixtures', 'fake-claude-bot.ts')}' "$@"\n`, { mode: 0o755 })
+})
+afterEach(() => rmSync(home, { recursive: true, force: true }))
+
+async function resolve(lines: string[] = []): Promise<BotContext> {
+  const botEnvPath = join(home, 'bots', 'pip.env')
+  const cmd = `${join(home, 'claude')} --dangerously-load-development-channels server:web server:mail`
+  writeFileSync(botEnvPath, [`BOT_DIR=${botDir}`, 'GIT_SYNC=off', `BOT_CMD='${cmd}'`, ...lines, ''].join('\n'))
+  return resolveBotContext({ selfHarnessDir: '/opt/harness', botEnvPath, botNameOverride: 'pip', env: { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: home, FAKE_CLAUDE_CACHE: cache } })
+}
+
+/** What the fake claude says about channels, and when it exits by itself (never: it runs on). */
+function claudeWill(channels: string | null, exitMs?: number) {
+  rmSync(join(botDir, 'fake-channels'), { force: true })
+  rmSync(join(botDir, 'fake-exit-ms'), { force: true })
+  if (channels) writeFileSync(join(botDir, 'fake-channels'), channels)
+  if (exitMs !== undefined) writeFileSync(join(botDir, 'fake-exit-ms'), String(exitMs))
+}
+
+async function launch(ctx: BotContext, version = '2.1.335', extra: WatchdogOnceOpts = {}) {
+  const logged: string[] = []
+  const told: string[] = []
+  let switched = false
+  const code = await runWatchdogOnce(ctx, async m => void logged.push(m), 0, {
+    staggerMs: 0,
+    delivery: { cacheRoot: cache, claudeVersion: async () => version, waitMs: 3000, pollMs: 50 },
+    onSwitched: () => (switched = true),
+    tell: async t => void told.push(t),
+    ...extra,
+  })
+  if (!existsSync(join(botDir, 'fake-env.json'))) throw new Error(`claude never started (exit ${code}): ${logged.join(' | ')}`)
+  const env = JSON.parse(readFileSync(join(botDir, 'fake-env.json'), 'utf8')) as Record<string, string>
+  rmSync(join(botDir, 'fake-env.json'))
+  const file = existsSync(ctx.logFile) ? readFileSync(ctx.logFile, 'utf8') : ''
+  return { code, logged, told, switched, env, file }
+}
+
+const typedMarker = () => join(home, 'providers', 'pip', 'typed')
+
+describe('BOT_DELIVERY=auto', () => {
+  test('channels off by org policy: recorded, relaunched once typed, and typed while it stands', async () => {
+    const ctx = await resolve()
+    // That launch's channel servers read on into the void: the web channel, and a mail.
+    const web = join(home, 'channels', 'pip', 'web')
+    mkdirSync(web, { recursive: true })
+    writeFileSync(join(web, '.server-state.json'), '{"processed":{"main":3}}')
+    const inbox = join(home, 'mail', 'pip', 'inbox')
+    mkdirSync(inbox, { recursive: true })
+    writeFileSync(join(inbox, '1764770000000-m1.json'), JSON.stringify({ id: 'm1', ts: '2026-12-03T14:00:00.000Z', from: 'peer', body: 'hi' }))
+    writeFileSync(join(botDir, 'fake-drain'), '')
+    claudeWill('policy')
+
+    const first = await launch(ctx)
+    expect(first.env.BOT_CHANNEL_DELIVERY).toBeUndefined()
+    expect(first.switched).toBe(true)
+    expect(readDeliveryRecord(ctx.stateDir)).toMatchObject({ outcome: 'unavailable', kind: 'policy', server: 'web', claudeVersion: '2.1.335', reason: 'channels not enabled by org policy (set channelsEnabled: true in managed settings)' })
+    expect(first.file).toContain('delivery: channels unavailable (policy)')
+    expect(first.told).toEqual(['⚠️ pip: channels off for your organization (set channelsEnabled: true in managed settings). Switched to typed delivery: messages are typed into its session. See: seeyourai bot status pip'])
+    // What it pushed into the void is back, to be typed.
+    expect(readFileSync(join(web, '.server-state.json'), 'utf8')).toBe('{"processed":{"main":3}}')
+    expect(readdirSync(inbox)).toEqual([`${Date.parse('2026-12-03T14:00:00.000Z')}-m1.json`])
+    expect(first.file).toContain('delivery: web messages and 1 mail pushed during that launch will be delivered again')
+
+    rmSync(join(botDir, 'fake-drain'))
+    claudeWill('policy', 300)
+    const second = await launch(ctx)
+    expect(second.env).toMatchObject({ BOT_CHANNEL_DELIVERY: 'inject', BOT_TMUX_SESSION: ctx.tmuxSession, BOT_INJECT_CMD: '/opt/harness/bin/seeyourai' })
+    expect(second.switched).toBe(false)
+    expect(second.told).toEqual([])
+    expect(existsSync(typedMarker())).toBe(true)
+    // The tick types schedules into it with care, as for a provider bot.
+    expect(typeWithCare(ctx)).toBe(true)
+    expect(second.logged.some(l => l.startsWith('delivery: typed (channels were found off'))).toBe(true)
+
+    // A new Claude Code: channels are tried again.
+    claudeWill('registered', 300)
+    const third = await launch(ctx, '2.1.336')
+    expect(third.logged).toContain('delivery: trying channels again: Claude Code is now 2.1.336 (was 2.1.335)')
+    expect(third.env.BOT_CHANNEL_DELIVERY).toBeUndefined()
+    expect(existsSync(typedMarker())).toBe(false)
+    expect(typeWithCare(ctx)).toBe(false)
+    expect(existsSync(deliveryRecordPath(ctx.stateDir))).toBe(false)
+    expect(third.file).toContain('delivery: channels work')
+  }, 30_000)
+
+  test('channels work: nothing changes', async () => {
+    const ctx = await resolve()
+    claudeWill('registered', 300)
+    const r = await launch(ctx)
+    expect(r).toMatchObject({ switched: false, told: [] })
+    expect(r.env.BOT_CHANNEL_DELIVERY).toBeUndefined()
+    expect(existsSync(deliveryRecordPath(ctx.stateDir))).toBe(false)
+  }, 30_000)
+
+  test('a mistake in the launch command is reported, never papered over', async () => {
+    const ctx = await resolve()
+    claudeWill('session', 1500)
+    const r = await launch(ctx)
+    expect(r.switched).toBe(false)
+    expect(readDeliveryRecord(ctx.stateDir)).toMatchObject({ outcome: 'config-error', kind: 'session' })
+    expect(r.file).toContain('delivery: CHANNEL ERROR in the launch command: web: server web not in --channels list for this session')
+    expect(r.told).toEqual(['🛑 pip: channel web gets no messages: server web not in --channels list for this session. Fix it, then: seeyourai bot restart pip'])
+    // The next launch is on channels again, and says it once.
+    const again = await launch(ctx)
+    expect(again.env.BOT_CHANNEL_DELIVERY).toBeUndefined()
+    expect(again.told).toEqual([])
+  }, 30_000)
+
+  test('no word in the logs is no answer: nothing is concluded', async () => {
+    const ctx = await resolve()
+    claudeWill(null, 1500)
+    const r = await launch(ctx, '2.1.335', { delivery: { cacheRoot: cache, claudeVersion: async () => '2.1.335', waitMs: 400, pollMs: 50 } })
+    expect(r.switched).toBe(false)
+    expect(existsSync(deliveryRecordPath(ctx.stateDir))).toBe(false)
+    expect(r.file).toContain('delivery: no word from Claude Code yet')
+  }, 30_000)
+
+  test('24 hours on, channels are tried again', async () => {
+    const ctx = await resolve()
+    mkdirSync(ctx.stateDir, { recursive: true })
+    writeFileSync(deliveryRecordPath(ctx.stateDir), JSON.stringify({ outcome: 'unavailable', kind: 'policy', reason: 'r', server: 'web', claudeVersion: '2.1.335', at: new Date(Date.now() - 25 * 3600_000).toISOString() }))
+    claudeWill('registered', 300)
+    const r = await launch(ctx)
+    expect(r.logged).toContain('delivery: trying channels again: it was found more than 24 hours ago')
+    expect(r.env.BOT_CHANNEL_DELIVERY).toBeUndefined()
+  }, 30_000)
+})
+
+describe('set by hand', () => {
+  test('BOT_DELIVERY=channels: off is reported as messages lost, and nothing switches', async () => {
+    const ctx = await resolve(['BOT_DELIVERY=channels'])
+    claudeWill('policy', 1500)
+    const r = await launch(ctx)
+    expect(r.switched).toBe(false)
+    expect(r.env.BOT_CHANNEL_DELIVERY).toBeUndefined()
+    expect(r.told).toEqual(['🛑 pip: channels off for your organization (set channelsEnabled: true in managed settings). Its incoming messages are lost. Set BOT_DELIVERY=auto (or typed) and restart it.'])
+    // Still channels next time.
+    const again = await launch(ctx)
+    expect(again.env.BOT_CHANNEL_DELIVERY).toBeUndefined()
+  }, 30_000)
+
+  test('BOT_DELIVERY=typed: typed from the start, nothing checked', async () => {
+    const ctx = await resolve(['BOT_DELIVERY=typed'])
+    claudeWill('policy', 300)
+    const r = await launch(ctx)
+    expect(r.env.BOT_CHANNEL_DELIVERY).toBe('inject')
+    expect(r.told).toEqual([])
+    expect(existsSync(deliveryRecordPath(ctx.stateDir))).toBe(false)
+    expect(existsSync(typedMarker())).toBe(true)
+  }, 30_000)
+})

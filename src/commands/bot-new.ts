@@ -1,0 +1,399 @@
+// Make a bot that works: check the request, say what would be made, make it. The
+// one implementation behind `seeyourai bot new` and the dashboard's New bot page.
+// Starting it and waiting for it are commands/bot-lifecycle.ts and bot-ready.ts.
+
+import { accessSync, constants, existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
+import { declaredBotDir } from '../lib/bot/config.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { botEnvPath, botsDirOf, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
+import { expandTilde } from '../lib/core/paths.ts'
+import { mailServerSpec } from '../lib/channels/channel-setup.ts'
+import { execGroup } from '../lib/system/proc.ts'
+import { hideCredentials } from '../lib/access/hide-credentials.ts'
+import { hasSession } from '../lib/system/tmux.ts'
+import { addOllamaBot, assertWritable, mcpWith, placeBot } from './bot-create.ts'
+import { INSTRUCTIONS_FILE, instructionsFileIn } from '../lib/bot/instructions-file.ts'
+import { REPLIES, webServerSpec } from './bot-provider.ts'
+import { renderBotEnvScaffold } from './bots.ts'
+import { makeShortcut, noteShortcut } from './bot-shortcut.ts'
+import { missingProgram, missingProgramSays, type ReadyDeps } from './bot-ready.ts'
+import { serviceTarget } from './bot-service.ts'
+import { ensureChannelDeps } from './mail-setup.ts'
+
+export type Where = 'new' | 'existing' | 'repo'
+
+export interface NewBotRequest {
+  name: string
+  /** Becomes AGENTS.md, unless the folder has an AGENTS.md or a CLAUDE.md. */
+  purpose?: string
+  where: Where
+  /** Default ~/bots/<name>. */
+  dir?: string
+  repo?: string
+  provider?: 'claude' | 'ollama'
+  model?: string
+  context?: string
+  ollamaUrl?: string
+  replies?: string
+  /** Ollama: turn the model's thinking off. */
+  noThinking?: boolean
+  remoteControl?: boolean
+  /** Commit and push everything in its folder, every minute. Off unless asked for in a
+   *  folder or repository that was there before; in a new folder, what bots do. */
+  gitSync?: boolean
+  /** Start it at login, through launchd or systemd. */
+  service?: boolean
+  /** The person has read that the bot acts as them. */
+  consent?: boolean
+}
+
+export interface NewBotDeps {
+  seeyouraiHome: string
+  harnessDir: string
+  /** Where `~` is. */
+  home?: string
+  /** Where shortcuts go, and what they run; null = make none. */
+  shortcut: { bindir: string; runner: string[] } | null
+  hasSession?: (session: string) => Promise<boolean>
+  which?: (bin: string) => string | null
+  clone?: (repo: string, dir: string) => Promise<boolean>
+  /** Puts a channel's packages in place; the reason when it can't. */
+  channelDeps?: (harnessDir: string, channel: string) => Promise<string | null>
+  say?: (line: string) => void
+  serviceFile?: (name: string) => string | null
+  /** How `claude` is looked for. */
+  ready?: Pick<ReadyDeps, 'which' | 'path'>
+}
+
+export type NewBotField = 'name' | 'purpose' | 'dir' | 'repo' | 'model' | 'context' | 'replies' | 'consent'
+
+export interface NewBotPlan {
+  name: string
+  dir: string
+  errors: Partial<Record<NewBotField, string>>
+  warnings: string[]
+  /** What pressing the button does, in order. */
+  will: string[]
+  /** The instructions file the folder already has (AGENTS.md or CLAUDE.md), so what it is
+   *  for is already written; null when it has none. */
+  instructionsFile: string | null
+}
+
+export class NewBotError extends Error {
+  constructor(message: string, readonly status: number, readonly field?: NewBotField) {
+    super(message)
+  }
+}
+
+/** Said before a bot is made, in both front ends. */
+export const CONSENT = {
+  claude: 'This bot runs with permission prompts off. It can read, change and delete anything your account can on this machine, and run any command, without asking.',
+  ollama: 'This bot runs as you on this machine. Claude Code asks before most actions and waits for your answer in its terminal; what you allow, it can do with your account\'s rights.',
+} as const
+
+const CONTROL = /[\x00-\x1f\x7f]/
+const PURPOSE_MAX = 16_000
+/** Names that are already mail senders, or the program itself. */
+const RESERVED = new Set(['seeyourai', 'dashboard'])
+
+// --- checks --------------------------------------------------------------------
+
+export function nameError(name: string): string | null {
+  if (!name) return 'Give it a name.'
+  if (!BOT_NAME_RE.test(name)) return "Letters, digits, '-' and '_' only, starting with a letter or digit, at most 64."
+  if (RESERVED.has(name.toLowerCase())) return `'${name}' is used by seeyourai itself; choose another.`
+  return null
+}
+
+/** Only what plainly is a repository: git also runs helpers named in a URL (`ext::sh -c …`). */
+export function repoError(repo: string): string | null {
+  if (!repo) return 'Give the repository\'s address.'
+  if (CONTROL.test(repo) || /\s/.test(repo)) return 'A repository address has no spaces or line breaks.'
+  if (repo.startsWith('-')) return 'A repository address does not start with a dash.'
+  if (repo.includes('::')) return 'That kind of address is not allowed; use https, ssh or a path.'
+  const url = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/i.exec(repo)
+  if (url) {
+    if (!/^(https?|ssh|git|file)$/i.test(url[1]!)) return 'Use an https, ssh, git or file address, or a path.'
+    return /^([^/@]*@)?-/.test(url[2]!) ? 'That is not a repository address.' : null
+  }
+  if (repo.startsWith('/') || repo.startsWith('~/')) return null
+  // git@host:path
+  if (/^([\w.-]+@)?[\w][\w.-]*:[^:]/.test(repo)) return null
+  return 'Use an https or ssh address, git@host:path, or a full path.'
+}
+
+const oneLine = (p: string) => p.trim()
+
+/** The real path of something that may not exist yet. */
+function realish(p: string): string {
+  try {
+    return realpathSync(p)
+  } catch {
+    const up = dirname(p)
+    return up === p ? p : join(realish(up), basename(p))
+  }
+}
+
+/** By device and inode: spelling, case and symlinks do not matter. */
+function sameFile(a: string, b: string): boolean {
+  if (a === b) return true
+  try {
+    const [x, y] = [statSync(a), statSync(b)]
+    return x.dev === y.dev && x.ino === y.ino
+  } catch {
+    return false
+  }
+}
+
+/** `p`, or a folder it is in, is `root`. */
+function within(p: string, root: string): boolean {
+  for (let at = p; ; at = dirname(at)) {
+    if (sameFile(at, root)) return true
+    if (dirname(at) === at) return false
+  }
+}
+
+async function otherBots(seeyouraiHome: string): Promise<{ name: string; dir: string; session: string }[]> {
+  const declared = (await readDeclared(botsDirOf(seeyouraiHome), { sort: false, unreadable: 'empty' })) ?? []
+  return declared.map(({ name, env }) => ({ name, dir: declaredBotDir(seeyouraiHome, name, env), session: sessionOf(name, env) }))
+}
+
+/** Everything that can be known without making or asking for anything. */
+export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPlan> {
+  const home = d.home ?? homedir()
+  const errors: NewBotPlan['errors'] = {}
+  const warnings: string[] = []
+  const name = oneLine(r.name ?? '')
+  const others = await otherBots(d.seeyouraiHome)
+  const envPath = botEnvPath(botsDirOf(d.seeyouraiHome), name)
+
+  const badName = nameError(name)
+  if (badName) errors.name = badName
+  else if (existsSync(envPath) || others.some(o => o.name.toLowerCase() === name.toLowerCase())) errors.name = `There is already a bot called ${name}.`
+  else if (others.some(o => o.session === name) || (await (d.hasSession ?? hasSession)(name).catch(() => false))) errors.name = `A terminal session called ${name} already exists on this machine.`
+
+  // --- folder
+  const typed = oneLine(r.dir ?? '')
+  const asked = expandTilde(typed || `~/bots/${name || 'mybot'}`, home)
+  const dir = isAbsolute(asked) ? resolve(asked) : asked
+  let instructionsFile: string | null = null
+  const folder = (): string | null => {
+    if (CONTROL.test(asked)) return 'A folder name has no line breaks.'
+    if (!isAbsolute(asked)) return 'Give the full path, starting with / or ~/.'
+    const real = realish(dir)
+    if (sameFile(real, home)) return 'Give it a folder of its own, not your home folder.'
+    if (within(real, d.harnessDir)) return `That is inside the seeyourai program (${d.harnessDir}). A bot's folder must be somewhere else.`
+    if (within(real, d.seeyouraiHome)) return `That is inside ${d.seeyouraiHome}, where seeyourai keeps its own files.`
+    if (within(realish(d.harnessDir), real) || within(realish(d.seeyouraiHome), real)) return 'That folder contains seeyourai itself. Choose a folder that is only the bot\'s.'
+    const used = others.find(o => sameFile(realish(o.dir), real))
+    if (used) return `${used.name} already lives there.`
+    const st = lstatSync(dir, { throwIfNoEntry: false })
+    if (r.where === 'existing') {
+      if (!st) return 'There is no such folder.'
+      if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return 'That is not a folder.'
+      try {
+        accessSync(dir, constants.W_OK | constants.X_OK)
+      } catch {
+        return 'You cannot write there.'
+      }
+    } else if (st) {
+      const empty = r.where === 'new' && st.isDirectory() && readdirSync(dir).length === 0
+      if (!empty) return r.where === 'new' ? 'That folder already exists. To use it, choose "A folder I already have".' : 'That folder already exists; the repository needs a new one.'
+    }
+    const parent = others.find(o => within(dirname(real), o.dir))
+    if (parent) warnings.push(`That is inside ${parent.name}'s folder (${parent.dir}), so ${parent.name} can read and change it.`)
+    return null
+  }
+  if (!['new', 'existing', 'repo'].includes(r.where)) errors.dir = 'Choose where it lives.'
+  else {
+    const bad = folder()
+    if (bad) errors.dir = bad
+    else if (r.where === 'existing') instructionsFile = instructionsFileIn(dir)
+  }
+
+  const repo = oneLine(r.repo ?? '')
+  if (r.where === 'repo') {
+    const bad = repoError(repo)
+    if (bad) errors.repo = bad
+  }
+
+  // --- what it is for
+  const purpose = cleanPurpose(r.purpose ?? '')
+  if (purpose.length > PURPOSE_MAX) errors.purpose = `At most ${PURPOSE_MAX} characters; put the rest in files in its folder.`
+  else if (!purpose && !instructionsFile && r.where !== 'repo') errors.purpose = 'Say what it is for; a sentence is enough.'
+
+  // --- what it runs on
+  const ollama = r.provider === 'ollama'
+  if (ollama) {
+    if (!r.model) errors.model = 'Choose a model.'
+    if (r.context !== undefined && r.context !== '' && !/^[1-9]\d{2,8}$/.test(r.context)) errors.context = 'The context size is a number of tokens, such as 32768.'
+    if (r.replies !== undefined && !REPLIES.some(x => x === r.replies)) errors.replies = `One of: ${REPLIES.join(', ')}.`
+  }
+
+  if (existsSync(join(d.seeyouraiHome, 'channels', name, 'web', 'threads')) && !errors.name) warnings.push(`An earlier bot was called ${name}; its chat history is still here and will show up.`)
+
+  // --- in words
+  const will: string[] = []
+  if (r.where === 'repo') will.push(`Clone ${repo ? hideCredentials(repo) : 'the repository'} into ${dir}`)
+  else if (r.where === 'new') will.push(`Make the folder ${dir}`)
+  else will.push(`Use the folder ${dir}; nothing in it is replaced`)
+  will.push(gitSays(r))
+  if (instructionsFile) will.push(`Keep its ${instructionsFile} as it is`)
+  else if (purpose) will.push(r.where === 'repo' ? `Write ${INSTRUCTIONS_FILE} from what you said, unless the repository has an ${INSTRUCTIONS_FILE} or a CLAUDE.md` : `Write ${INSTRUCTIONS_FILE} there, from what you said`)
+  if (ollama && r.model) will.push(`Run it on ${r.model}${r.noThinking ? ', with thinking off' : ''}`)
+  will.push(ollama ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
+  will.push(`Declare it in ${envPath}`)
+  if (d.shortcut && !errors.name) {
+    const taken = shadowed(name, d)
+    will.push(taken ? `Make no '${name}' command: ${taken} is already one` : `Make a '${name}' command in ${d.shortcut.bindir}, to open its terminal`)
+  }
+  const service = r.service && !errors.name ? (d.serviceFile ?? (n => serviceTarget(n, { home })?.file ?? null))(name) : null
+  if (service) will.push(`Write ${service}, so it starts at login`)
+  will.push('Start it, and wait until it can be reached')
+  return { name, dir, errors, warnings, will, instructionsFile }
+}
+
+/** GIT_SYNC for a new bot; undefined = leave it unset. */
+function gitSyncFor(r: NewBotRequest): 'auto' | 'off' | undefined {
+  if (r.gitSync !== undefined) return r.gitSync ? 'auto' : 'off'
+  return r.where === 'new' ? undefined : 'off'
+}
+
+function gitSays(r: NewBotRequest): string {
+  const sync = gitSyncFor(r)
+  if (sync === 'off') return 'Commit and push nothing by itself (GIT_SYNC=off)'
+  return r.where === 'new'
+    ? 'If that folder is in a git repository, now or later: commit and push everything in it, every minute'
+    : 'Commit and push everything in this folder, every minute (GIT_SYNC=auto)'
+}
+
+function shadowed(name: string, d: NewBotDeps): string | null {
+  const hit = (d.which ?? (b => Bun.which(b)))(name)
+  return hit && hit !== join(d.shortcut!.bindir, name) ? hit : null
+}
+
+/** Text a person typed: one kind of line end, no control characters. */
+export function cleanPurpose(text: string): string {
+  return text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').trim()
+}
+
+export function renderAgentsMd(name: string, purpose: string): string {
+  return `# ${name}
+
+You are ${name}, a bot that runs on this machine and is reached from the See Your AI
+dashboard.
+
+## What you are for
+
+${purpose || `(Not written yet. Ask the person who runs you what ${name} is for, and write it here.)`}
+
+## Memory
+
+Save durable facts to \`memory/\`, one fact per file, with one line each in
+\`memory/MEMORY.md\`. Read that file when a session starts. Never store secrets there.
+`
+}
+
+// --- clone ---------------------------------------------------------------------
+
+/** git with nobody to answer it: no prompts, no transport helpers, and an end. */
+export async function cloneQuietly(repo: string, dir: string, timeoutSec = 600, signal?: AbortSignal): Promise<boolean> {
+  const r = await execGroup(['git', '-c', 'protocol.ext.allow=never', 'clone', '--quiet', '--', repo, dir], {
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_ASKPASS: '',
+      SSH_ASKPASS: '',
+      GIT_ALLOW_PROTOCOL: 'file:git:http:https:ssh',
+      GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND || 'ssh -oBatchMode=yes -oConnectTimeout=20',
+      GIT_HTTP_LOW_SPEED_LIMIT: '1',
+      GIT_HTTP_LOW_SPEED_TIME: String(Math.min(60, timeoutSec)),
+    },
+    timeoutMs: timeoutSec * 1000,
+    signal,
+  })
+  if (r.ended === 'timeout') throw new NewBotError(`could not clone the repository: not done after ${Math.round(timeoutSec / 60) || 1} minutes. Clone it yourself, then choose that folder.`, 400, 'repo')
+  if (r.ended) throw new NewBotError('stopped; nothing was created', 400)
+  if (r.code === 0) return true
+  const why = r.stderr.split('\n').filter(l => l.trim()).slice(-3).join(' ')
+  throw new NewBotError(`could not clone the repository: ${hideCredentials(why || `git exit ${r.code}`)}`, 400, 'repo')
+}
+
+export { hideCredentials }
+
+// --- make ----------------------------------------------------------------------
+
+export interface CreatedBot {
+  name: string
+  dir: string
+  envPath: string
+  /** The shortcut, or why there is none. */
+  shortcut: { link: string } | { why: string }
+  warnings: string[]
+}
+
+let making = false
+
+/** Makes the bot, or throws with nothing left behind. Does not start it. */
+export async function createBot(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
+  // One at a time: two requests for one name (a double tap) or one folder must not both pass the checks.
+  if (making) throw new NewBotError('Another bot is being made right now. Wait for it to finish.', 409)
+  making = true
+  try {
+    return await make(r, d)
+  } finally {
+    making = false
+  }
+}
+
+async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
+  const say = d.say ?? (() => {})
+  const plan = await planBot(r, d)
+  const [field, message] = Object.entries(plan.errors)[0] ?? []
+  if (message) throw new NewBotError(message, field === 'name' && /already/.test(message) ? 409 : 400, field as NewBotField)
+  const ollama = r.provider === 'ollama'
+  if (r.consent !== true) throw new NewBotError(`${CONSENT[ollama ? 'ollama' : 'claude']} Say yes to that first.`, 400, 'consent')
+
+  const { name, dir } = plan
+  const repo = r.where === 'repo' ? expandTilde(oneLine(r.repo ?? ''), d.home ?? homedir()) : undefined
+  const clone = d.clone ?? cloneQuietly
+  const purpose = cleanPurpose(r.purpose ?? '')
+  const agentsMd = plan.instructionsFile ? undefined : renderAgentsMd(name, purpose)
+  const botsDir = botsDirOf(d.seeyouraiHome)
+  const envPath = botEnvPath(botsDir, name)
+
+  const missing = await missingProgram('claude', undefined, d.ready, { service: r.service })
+  if (missing) throw new NewBotError(missingProgramSays(missing), 400)
+  for (const channel of ollama ? ['web'] : ['mail', 'web']) {
+    const why = await (d.channelDeps ?? ensureChannelDeps)(d.harnessDir, channel)
+    if (why) throw new NewBotError(`the ${channel} channel's packages are missing and could not be installed: ${why}. Run ./install.sh in ${d.harnessDir}`, 500)
+  }
+
+  if (ollama) {
+    await addOllamaBot(name, {
+      repo, dir, gitSync: gitSyncFor(r), model: r.model, context: r.context || undefined, url: r.ollamaUrl, replies: r.replies, noThinking: r.noThinking, agentsMd: agentsMd ?? '',
+    }, { botsDir, seeyouraiHome: d.seeyouraiHome, harnessDir: d.harnessDir, say, clone }).catch(e => {
+      throw e instanceof NewBotError ? e : new NewBotError(e instanceof Error ? e.message : String(e), 400)
+    })
+  } else {
+    const env = renderBotEnvScaffold(name, { repo, dir, gitSync: gitSyncFor(r), remoteControl: r.remoteControl, channels: ['mail', 'web'] })
+    const raw = parseEnvFile(env)
+    assertWritable(raw, { BOT_DIR: dir, BOT_REPO: repo })
+    await placeBot({
+      botDir: dir, envPath, env, repo, agentsMd, say, clone,
+      check: folder => {
+        const mcp = mcpWith(join(folder, '.mcp.json'), [['mail', mailServerSpec(d.harnessDir)], ['web', webServerSpec(d.harnessDir)]], true)
+        return { ...mcp, said: mcp.before === null ? 'created' : 'added the channels to' }
+      },
+    })
+  }
+
+  // It exists and works without a shortcut, so that is not worth failing for.
+  const taken = d.shortcut && shadowed(name, d)
+  const shortcut = !d.shortcut ? { why: 'none asked for' } : taken ? { why: `${taken} is already a command` } : await makeShortcut(d.shortcut.runner, d.shortcut.bindir, name)
+  if ('link' in shortcut) await noteShortcut(d.seeyouraiHome, name, shortcut.link).catch(() => {})
+  return { name, dir, envPath, shortcut, warnings: plan.warnings }
+}

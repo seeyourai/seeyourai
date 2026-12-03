@@ -1,0 +1,111 @@
+{
+  "history": [
+    "",
+    "❯ how is the garlic doing?",
+    "⏺ Read(memory/beds.md)",
+    "  ⎿  6 lines",
+    "⏺ Planted in October, first shoots showing. Nothing to do until spring.",
+    "",
+    "❯ [scheduled-tick] Time to run the \"frost-watch\" schedule",
+    "⏺ Bash(forecast --tonight)",
+    "  ⎿  low 4 C, light wind",
+    "⏺ 4 C tonight. No frost, so I stay silent.",
+    "",
+    "← mail · weatherbot: Dry spell. No rain until Saturday.",
+    "⏺ Edit(memory/watering.md)",
+    "  ⎿  1 line added",
+    "⏺ Noted. Bed A moves to every second day."
+  ],
+  "rules": [
+    {
+      "on": "mail:tripbot.*water",
+      "steps": [
+        {
+          "tool": "Read",
+          "arg": "memory/watering.md",
+          "out": "5 lines"
+        }
+      ],
+      "say": "Yes. I switch to the holiday plan: drip line on, Bed B every morning. I will log it each day."
+    },
+    {
+      "on": "harvest-log",
+      "steps": [
+        {
+          "tool": "Read",
+          "arg": "memory/harvest.md",
+          "out": "4 lines"
+        },
+        {
+          "tool": "Edit",
+          "arg": "memory/harvest.md",
+          "out": "1 line added",
+          "append": {
+            "file": "memory/harvest.md",
+            "text": "- Lettuce: 2 heads\n"
+          }
+        }
+      ],
+      "say": "Added today to memory/harvest.md: two heads of lettuce."
+    },
+    {
+      "on": "morning-check",
+      "steps": [
+        {
+          "tool": "Bash",
+          "arg": "forecast --today",
+          "out": "14 C, dry, sunny"
+        },
+        {
+          "tool": "Read",
+          "arg": "memory/watering.md",
+          "out": "5 lines"
+        }
+      ],
+      "say": "Dry and sunny, 14 C. Water Bed A this morning; Bed B tomorrow."
+    },
+    {
+      "on": "frost|cold",
+      "steps": [
+        {
+          "tool": "Bash",
+          "arg": "forecast --tonight",
+          "out": "low 1 C, clear, light wind"
+        },
+        {
+          "tool": "Read",
+          "arg": "memory/frost.md",
+          "out": "3 lines"
+        }
+      ],
+      "say": "Low of 1 C tonight.\n\n- cover Bed B before sunset\n- pick the last tomatoes\n- the garlic is fine as it is"
+    },
+    {
+      "on": "plant|sow",
+      "steps": [
+        {
+          "tool": "Read",
+          "arg": "memory/beds.md",
+          "out": "6 lines"
+        }
+      ],
+      "say": "Bed A is free from next week. Broad beans can go in: 5 cm deep, 20 cm apart. I added it to the Sunday plan."
+    },
+    {
+      "on": "water|today",
+      "steps": [
+        {
+          "tool": "Read",
+          "arg": "memory/watering.md",
+          "out": "5 lines"
+        },
+        {
+          "tool": "Bash",
+          "arg": "forecast --today",
+          "out": "14 C, dry, sunny"
+        }
+      ],
+      "say": "Water Bed A this morning. Bed B can wait until tomorrow."
+    }
+  ]
+}

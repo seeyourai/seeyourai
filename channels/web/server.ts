@@ -1,0 +1,428 @@
+#!/usr/bin/env bun
+/**
+ * web — a human↔bot chat channel for Claude Code, shipped with seeyourai.
+ *
+ * Real-time chat between a human at the dashboard's "Talk" tab and this bot's
+ * live session — no Telegram, no other platform. Structurally modeled on
+ * ../mail/server.ts (bare Bun MCP server, stdio transport, the
+ * `claude/channel` experimental capability, fs.watch-driven inbound delivery).
+ *
+ * THREADS. Conversations are split into threads. Each thread is one append-only
+ * JSONL at:
+ *   $SEEYOURAI_HOME/channels/<bot>/web/threads/<threadId>.jsonl
+ * One JSON object per line: { direction: "in"|"out", text, ts, id }.
+ *   - "in"  = human -> bot. Appended by the dashboard's send handler.
+ *   - "out" = bot -> human. Appended by THIS server's `reply` tool.
+ * Append-only; the files double as durable per-thread history the dashboard
+ * reads back. This shape + layout is a cross-process contract with the
+ * dashboard (src/commands/chat.ts) — keep the two in sync.
+ *
+ * Inbound: this server watches the threads dir and pushes each new "in" line as
+ *   <channel source="web" thread="<id>" id="…" ts="…">text</channel>
+ * Outbound: the `reply` tool, { text, thread } — reply INTO the thread the
+ * message came from (pass its thread back).
+ *
+ * REACTIONS (./reactions.ts). A reaction is one more line in the thread:
+ *   { kind: "reaction", target, emoji, by: "human"|"bot", ts, text: "", remove? }
+ * A human's (from the dashboard's …/react route) is delivered to the bot as a
+ * short "[reaction 👍 on your message …]" note; the `react` tool appends the
+ * bot's own. Reaction lines carry no `direction`, so the "in" filter below never
+ * mistakes one for a message.
+ *
+ * INJECT MODE (./inject.ts, BOT_CHANNEL_DELIVERY=inject): the same envelope typed
+ * into the bot's tmux session, for a Claude Code that ignores notifications.
+ *
+ * Defensive measures carried over from the mail sibling (whose fire-and-
+ * forget notification was observed to occasionally drop): every notification is
+ * logged (and its failure, if any) to stderr, and process-level rejection/
+ * exception handlers keep a bad delivery from silently killing the server.
+ */
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, watch } from 'fs'
+import { homedir } from 'os'
+import { join } from 'path'
+import { randomBytes } from 'crypto'
+import { channelEnvelope, inject } from './inject.ts'
+import { copyOutboundFiles, withMarkers } from './outbound.ts'
+import { describePolicy, resolveFilePolicy } from './file-policy.ts'
+import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
+
+const SELF = process.env.BOT_NAME || 'bot'
+const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
+const CHAT_DIR = join(HOME_DIR, 'channels', SELF, 'web')
+const THREADS_DIR = join(CHAT_DIR, 'threads')
+// Mirrors attachmentsDir() in src/commands/chat.ts — the dashboard serves files
+// from here at /api/chat/<bot>/attachments/<name>.
+const ATTACHMENTS_DIR = join(CHAT_DIR, 'attachments')
+// What `reply { files }` may send: anything, or (a restricted bot) only its own
+// folder. Fixed for this process's life, like the lockdown it reflects.
+const FILE_POLICY = resolveFilePolicy(process.env)
+const FILE_LIMIT = describePolicy(FILE_POLICY)
+// This server's own bookkeeping of how far it has read each thread — NOT part of
+// the cross-process contract; purely so a restart doesn't redeliver "in" lines.
+const STATE_FILE = join(CHAT_DIR, '.server-state.json')
+mkdirSync(THREADS_DIR, { recursive: true })
+
+// Migrate the pre-threads single-file layout into a "main" thread.
+const LEGACY = join(CHAT_DIR, 'conversation.jsonl')
+const MAIN = join(THREADS_DIR, 'main.jsonl')
+if (existsSync(LEGACY) && !existsSync(MAIN)) {
+  try {
+    renameSync(LEGACY, MAIN)
+  } catch (e) {
+    process.stderr.write(`web channel: legacy migrate failed: ${e}\n`)
+  }
+}
+
+const sanitizeId = (id: string) => String(id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'main'
+const threadFile = (tid: string) => join(THREADS_DIR, `${sanitizeId(tid)}.jsonl`)
+
+process.on('unhandledRejection', err => process.stderr.write(`web channel: unhandled rejection: ${err}\n`))
+process.on('uncaughtException', err => process.stderr.write(`web channel: uncaught exception: ${err}\n`))
+
+// The bot's reply tool is taken away and the harness posts the turn's final text
+// (docs/OLLAMA.md, "Text replies").
+const TEXT_REPLIES = process.env.BOT_WEB_REPLIES === 'text'
+
+const mcp = new Server(
+  { name: 'web', version: '0.2.0' },
+  {
+    capabilities: { tools: {}, experimental: { 'claude/channel': {} } },
+    instructions: (TEXT_REPLIES ? [
+      `You are the bot "${SELF}", chatting with a human over the See Your AI dashboard's web "Talk" tab.`,
+      '',
+      'Messages arrive as <channel source="web" thread="..." id="..." ts="...">text</channel>.',
+      '',
+      'Answer in plain text. The last text you write in your turn is sent to the human for you; there is no tool for it. They see nothing else you write.',
+      '',
+      'A message may carry a line like `[attached image: /abs/path.jpg]`: the file is ALREADY on this host at that path. Read it.',
+      '',
+      'A note like `[reaction 👍 on your message "…"]` is an acknowledgment, not a question.',
+    ] : [
+      `You are the bot "${SELF}", chatting with a human over the See Your AI dashboard's web "Talk" tab — NOT Telegram, NOT mail.`,
+      '',
+      'Messages arrive as <channel source="web" thread="..." id="..." ts="...">text</channel>.',
+      'Conversations are split into THREADS (the `thread` attribute).',
+      '',
+      'To reply, call the `reply` tool with { text, thread } — pass back the SAME `thread` you received, so your reply lands in that conversation. Your transcript text never reaches the human; only the reply tool does.',
+      '',
+      'ATTACHMENTS. A message may carry a line like `[attached image: /abs/path.jpg]` — someone shared a photo or a file from their phone. The file is ALREADY on this host at that path: Read it. Do not say you cannot see images and do not ask them to describe it.',
+      '',
+      `SENDING A PICTURE BACK. Pass \`files: ["/abs/path.png", …]\` to \`reply\`: each file is copied into ${ATTACHMENTS_DIR} and shown inline in the chat. Only files in that directory are shown as pictures.${FILE_LIMIT ? ` ${FILE_LIMIT}` : ''}`,
+      '',
+      'REACTIONS. When the human taps an emoji on a message you get a short note like `[reaction 👍 on your message "…"]` — an acknowledgment, not a question; do not reply to it unless it answers something you asked. To react yourself (e.g. a quick 👍 instead of a "got it" reply), call `react` with { thread, message_id, emoji } — message_id is the `id` of the message you are reacting to.',
+    ]).join('\n'),
+  },
+)
+
+const TOOLS = [
+  {
+    name: 'reply',
+    description:
+      "Reply to the human on the dashboard's web Talk tab, in a specific thread. Pass back the `thread` from the message you're answering. Your transcript text never reaches them — only this tool does.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Message body.' },
+        thread: { type: 'string', description: 'Thread id to reply into (the `thread` from the inbound message).' },
+        files: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'Optional absolute paths of images (or other files) to send. Each is copied into this bot\'s web attachments dir and shown inline in the chat. Max 25MB total.' +
+            (FILE_LIMIT ? ` ${FILE_LIMIT}` : ''),
+        },
+      },
+      required: ['text', 'thread'],
+    },
+  },
+  {
+    name: 'react',
+    description:
+      'Put an emoji reaction (e.g. 👍) on a message in a web Chat thread — a lightweight acknowledgment that needs no reply. Pass the message\'s `id` (from the inbound message, or from your own reply\'s result). `remove: true` takes it back.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        thread: { type: 'string', description: 'Thread id the message is in.' },
+        message_id: { type: 'string', description: 'The `id` of the message to react to.' },
+        emoji: { type: 'string', description: 'One emoji, e.g. 👍 ❤️ 😂 😮 🙏 ✅.' },
+        remove: { type: 'boolean', description: 'Take the reaction back instead of adding it.' },
+      },
+      required: ['thread', 'message_id', 'emoji'],
+    },
+  },
+]
+
+mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TEXT_REPLIES ? [] : TOOLS }))
+
+// processed[threadId] = number of lines already scanned in that thread's file.
+interface ServerState {
+  processed: Record<string, number>
+}
+function readState(): ServerState {
+  try {
+    const s = JSON.parse(readFileSync(STATE_FILE, 'utf8'))
+    return { processed: s && typeof s.processed === 'object' ? s.processed : {} }
+  } catch {
+    return { processed: {} }
+  }
+}
+function writeState(s: ServerState): void {
+  try {
+    writeFileSync(STATE_FILE, JSON.stringify(s))
+  } catch (e) {
+    process.stderr.write(`web channel: failed to persist state: ${e}\n`)
+  }
+}
+
+function err(msg: string) {
+  return { content: [{ type: 'text', text: msg }], isError: true }
+}
+
+function parseLines(text: string): unknown[] {
+  return text
+    .split('\n')
+    .filter(l => l.trim().length > 0)
+    .map(l => {
+      try {
+        return JSON.parse(l)
+      } catch {
+        return null
+      }
+    })
+}
+
+function react(args: { thread?: unknown; message_id?: unknown; emoji?: unknown; remove?: unknown }) {
+  const thread = sanitizeId(String(args.thread ?? 'main'))
+  const target = String(args.message_id ?? '')
+  if (!isMessageId(target)) return err('react: `message_id` must be a message id from the thread')
+  if (!isReactionEmoji(args.emoji)) return err('react: `emoji` must be a single emoji, like 👍')
+  if (args.remove !== undefined && typeof args.remove !== 'boolean') return err('react: `remove` must be true or false')
+  let text: string
+  try {
+    text = readFileSync(threadFile(thread), 'utf8')
+  } catch {
+    return err(`react: no thread '${thread}'`)
+  }
+  if (!hasMessage(parseLines(text), target)) return err(`react: no message '${target}' in thread '${thread}'`)
+  appendFileSync(threadFile(thread), JSON.stringify(botReactionLine(target, args.emoji, args.remove === true)) + '\n')
+  process.stderr.write(`web channel: ${SELF} ${args.remove ? 'removed' : 'added'} ${args.emoji} on ${target} in thread ${thread}\n`)
+  return { content: [{ type: 'text', text: `${args.remove ? 'removed' : 'reacted'} ${args.emoji} (thread ${thread}, message ${target})` }] }
+}
+
+mcp.setRequestHandler(CallToolRequestSchema, async req => {
+  if (req.params.name === 'react') return react((req.params.arguments || {}) as Record<string, unknown>)
+  if (req.params.name !== 'reply') throw new Error(`unknown tool: ${req.params.name}`)
+  const args = (req.params.arguments || {}) as { text?: string; thread?: string; files?: unknown }
+  let text = String(args.text ?? '')
+  const thread = sanitizeId(String(args.thread ?? 'main'))
+  const files = Array.isArray(args.files) ? args.files : []
+  if (args.files !== undefined && !Array.isArray(args.files)) return err('reply: `files` must be a list of absolute paths')
+  if (!text && !files.length) return err('reply needs { text } or { files }')
+  if (files.length) {
+    try {
+      text = withMarkers(text, copyOutboundFiles(ATTACHMENTS_DIR, thread, files, FILE_POLICY))
+    } catch (e) {
+      return err(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const id = randomBytes(4).toString('hex')
+  const rec = { direction: 'out', text, ts: new Date().toISOString(), id }
+  appendFileSync(threadFile(thread), JSON.stringify(rec) + '\n')
+  process.stderr.write(`web channel: replied to ${SELF}'s human in thread ${thread} (id ${id})\n`)
+  return { content: [{ type: 'text', text: `sent (thread ${thread}, id ${id})` }] }
+})
+
+// --- inbound: watch the threads dir, push each new "in" line -----------------
+// Launched by the harness for a bot whose Claude Code drops channel
+// notifications (a non-Anthropic endpoint, docs/OLLAMA.md): type each message
+// into the bot's session instead. Only this channel does that. A web message is
+// the human's own words; mail is a peer's and is never typed as input.
+const INJECT = process.env.BOT_CHANNEL_DELIVERY === 'inject'
+
+interface Inbound {
+  /** Line index in the thread file. */
+  index: number
+  content: string
+  meta: Record<string, string>
+}
+
+/** The deliverable lines of a thread file from `seen` on, plus its line count. */
+function newInbound(f: string, seen: number): { total: number; items: Inbound[]; lines: string[] } | null {
+  const tid = f.replace(/\.jsonl$/, '')
+  let text: string
+  try {
+    text = readFileSync(join(THREADS_DIR, f), 'utf8')
+  } catch {
+    return null
+  }
+  const lines = text.split('\n').filter(l => l.trim().length > 0)
+  const items: Inbound[] = []
+  // A human's reaction is delivered as a note at the position of its line.
+  // Only when the new lines hold one is the whole file parsed (a note needs
+  // the target's text, which can be anywhere above).
+  const notes = new Map<number, { text: string; ts: string; target: string }>()
+  if (lines.slice(seen).some(l => l.includes('"reaction"'))) {
+    for (const d of reactionDeliveries(parseLines(lines.join('\n')), seen)) notes.set(d.index, d)
+  }
+  for (let i = seen; i < lines.length; i++) {
+    let rec: any
+    try {
+      rec = JSON.parse(lines[i]!)
+    } catch (e) {
+      process.stderr.write(`web channel: skipping unparseable line ${i} in ${f}: ${e}\n`)
+      continue
+    }
+    const note = notes.get(i)
+    if (note) {
+      items.push({ index: i, content: note.text, meta: { id: `reaction-${note.target}-${i}`, ts: note.ts, thread: tid, kind: 'reaction', reaction_to: note.target } })
+      continue
+    }
+    if (rec?.direction !== 'in') continue // "out" lines are our own replies; reaction lines have no direction
+    const host = fromHost(rec)
+    items.push({ index: i, content: hostNote(host) + String(rec.text ?? ''), meta: { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}) } })
+  }
+  return { total: lines.length, items, lines }
+}
+
+function threadFiles(): string[] {
+  try {
+    return readdirSync(THREADS_DIR).filter(f => f.endsWith('.jsonl'))
+  } catch {
+    return []
+  }
+}
+
+function notifyAll(): void {
+  const state = readState()
+  for (const f of threadFiles()) {
+    const tid = f.replace(/\.jsonl$/, '')
+    const got = newInbound(f, state.processed[tid] ?? 0)
+    if (!got) continue
+    for (const { content, meta } of got.items) {
+      const what = `${meta.kind === 'reaction' ? 'reaction' : 'inbound'} id=${meta.id || '?'} thread=${tid}`
+      process.stderr.write(`web channel: delivering ${what} to ${SELF}\n`)
+      mcp
+        .notification({ method: 'notifications/claude/channel', params: { content, meta } })
+        .then(() => process.stderr.write(`web channel: delivered ${what}\n`))
+        .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
+    }
+    state.processed[tid] = got.total // also resyncs a file that shrank
+  }
+  writeState(state)
+}
+
+// Inject mode. At least once: a line counts as processed only after the harness
+// reports it submitted, so a failure is retried, in order, until it goes in. One
+// that stays stuck is reported in its own thread, where the human is waiting.
+const STUCK_MS = Number(process.env.BOT_INJECT_STUCK_MS) || 60_000
+const RETRY_MS = Number(process.env.BOT_INJECT_RETRY_MS) || 2_000
+const injectState = INJECT ? readState() : { processed: {} }
+let injecting = false
+let again = false
+let stuck: { key: string; since: number; tries: number; reason: string; wait: boolean } | null = null
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+
+async function injectAll(): Promise<void> {
+  if (injecting) {
+    again = true
+    return
+  }
+  injecting = true
+  try {
+    do {
+      again = false
+      if (!(await injectPass())) return
+    } while (again)
+  } finally {
+    injecting = false
+  }
+}
+
+/** False = something is stuck; a retry is scheduled. */
+async function injectPass(): Promise<boolean> {
+  const done = (tid: string, n: number) => {
+    if (injectState.processed[tid] === n) return
+    injectState.processed[tid] = n
+    writeState(injectState)
+  }
+  for (;;) {
+    // The oldest one of all threads: a busy thread must not hold up the others.
+    let next: (Inbound & { file: string; tid: string; lines: string[] }) | null = null
+    for (const file of threadFiles()) {
+      const tid = file.replace(/\.jsonl$/, '')
+      const got = newInbound(file, injectState.processed[tid] ?? 0)
+      const head = got?.items[0]
+      if (got && !head) done(tid, got.total)
+      if (got && head && (!next || head.meta.ts! < next.meta.ts!)) next = { ...head, file, tid, lines: got.lines }
+    }
+    if (!next) return true
+    const what = `id=${next.meta.id || '?'} thread=${next.tid}`
+    const r = await inject(channelEnvelope(next.content, next.meta))
+    if (!r.ok) {
+      noteStuck(next.file, what, next.meta.id!, r.reason, next.lines, r.wait === true)
+      return false
+    }
+    stuck = null
+    done(next.tid, next.index + 1)
+    process.stderr.write(`web channel: typed ${what} into ${SELF}'s session\n`)
+  }
+}
+
+function noteStuck(file: string, what: string, id: string, reason: string, lines: string[], wait: boolean): void {
+  const now = performance.now() // how long: a clock that is set does not move it
+  if (stuck?.key !== what || stuck.wait !== wait) stuck = { key: what, since: now, tries: 0, reason: '', wait }
+  stuck.tries++
+  if (stuck.reason !== reason) process.stderr.write(`web channel: NOT DELIVERED ${what} (will retry): ${reason}\n`)
+  stuck.reason = reason
+  // Waiting its turn is ordinary; a local model can take minutes.
+  if (now - stuck.since >= (wait ? 10 * STUCK_MS : STUCK_MS) && !lines.some(l => l.includes(`"undelivered":${JSON.stringify(id)}`))) {
+    // The part after the colon quotes the bot's screen; that stays in the log.
+    const text = `[See Your AI] ${SELF} has not received this message yet: ${reason.split(':')[0]}. Still trying.${wait ? ' If that one is stuck, a restart ends it.' : ''}`
+    const rec = { direction: 'out', text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), undelivered: id }
+    try {
+      appendFileSync(join(THREADS_DIR, file), JSON.stringify(rec) + '\n')
+    } catch (e) {
+      process.stderr.write(`web channel: could not report the stuck message: ${e}\n`)
+    }
+  }
+  retryTimer ??= setTimeout(() => {
+    retryTimer = null
+    void injectAll()
+  }, wait || stuck.tries < 10 ? RETRY_MS : RETRY_MS * 5)
+}
+
+function drainAll(): void {
+  if (INJECT) void injectAll()
+  else notifyAll()
+}
+
+await mcp.connect(new StdioServerTransport())
+// A session that is gone has nothing to deliver to, and its successor has its own server:
+// don't linger as a second one, claiming messages for nobody (as orphaned mail servers
+// did) or posting about stuck ones. Its stdin closes with it; or, failing that, this is
+// reparented.
+const owner = process.ppid
+process.stdin.on('end', () => process.exit(0))
+setInterval(() => process.ppid !== owner && process.exit(0), 5_000).unref()
+drainAll() // deliver anything queued while we were down
+
+let drainTimer: ReturnType<typeof setTimeout> | null = null
+function scheduleDrain() {
+  if (drainTimer) return
+  drainTimer = setTimeout(() => {
+    drainTimer = null
+    drainAll()
+  }, 50)
+}
+try {
+  // Watch the dir (recursive:false) so new threads AND appended lines both fire.
+  watch(THREADS_DIR, scheduleDrain)
+} catch (e) {
+  process.stderr.write(`web channel: fs.watch failed (${e}); relying on fallback poll\n`)
+}
+setInterval(drainAll, 15000).unref() // fallback sweep for missed events
+process.stderr.write(`web channel: up as "${SELF}" (threads ${THREADS_DIR}, fs.watch + 15s fallback${INJECT ? '; delivery: typed into the session' : ''}; files: ${FILE_POLICY.kind === 'inside' ? `only inside ${FILE_POLICY.root}` : FILE_POLICY.kind})\n`)

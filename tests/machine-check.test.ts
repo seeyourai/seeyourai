@@ -1,0 +1,306 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { formatChecks, machineChecks, machineOk, type MachineCheck, type MachineDeps } from '../src/commands/machine-check.ts'
+import { daemonOwner, daemonProof, ensureDaemonKey, NONCE_RE } from '../src/lib/access/daemon-proof.ts'
+import { olderThan } from '../src/lib/claude/claude-version.ts'
+import { runSpeechSetup } from '../src/lib/voice/speech-setup.ts'
+
+let root: string
+const ok = { code: 0, stdout: '', stderr: '' }
+let claudeVersion: string
+let auth: string
+let asked: string[]
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'syai-machine-'))
+  mkdirSync(join(root, 'bh', 'bots'), { recursive: true })
+  mkdirSync(join(root, 'bh', '.watchdog'))
+  writeFileSync(join(root, 'bh', '.watchdog', 'last_tick'), 'x')
+  writeFileSync(join(root, 'unit.plist'), '')
+  claudeVersion = '2.1.400'
+  auth = '{"loggedIn":true,"email":"someone@example.com"}'
+  asked = []
+})
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+const deps = (over: Partial<MachineDeps> = {}): MachineDeps => ({
+  seeyouraiHome: join(root, 'bh'), port: 1, platform: 'darwin', home: root, uid: 501,
+  env: { PATH: '/usual' },
+  which: (bin, path) => (path.includes('/usual') ? `/usual/${bin}` : null),
+  exec: async cmd => {
+    asked.push(cmd.join(' '))
+    if (cmd[1] === 'auth') return { ...ok, stdout: auth }
+    if (cmd[0]!.endsWith('/claude')) return { ...ok, stdout: `${claudeVersion} (Claude Code)` }
+    return { ...ok, stdout: 'x 3.6a' }
+  },
+  newestTurn: () => null,
+  ollama: async () => ({ ok: true, models: 2 }),
+  owner: async () => 'ours',
+  tmuxPath: async () => null,
+  unitPath: () => join(root, 'unit.plist'),
+  unitDir: join(root, 'no-units'),
+  exists: () => true,
+  ...over,
+})
+const get = async (id: MachineCheck['id'], d: MachineDeps = deps()) => (await machineChecks(d)).find(c => c.id === id)!
+const addBot = (extra = '') => writeFileSync(join(root, 'bh', 'bots', 'one.env'), `BOT_DIR=/srv/one\n${extra}`)
+
+test('all good', async () => {
+  const c = await machineChecks(deps())
+  expect(c.filter(x => x.state !== 'ok')).toEqual([])
+  expect(machineOk(c)).toBe(true)
+  expect(formatChecks(c)).toContain('ready for bots')
+})
+
+test('an optional thing missing is not a failure; a required one is', async () => {
+  expect(machineOk(await machineChecks(deps({ ollama: async () => ({ ok: false }) })))).toBe(true)
+  expect(machineOk(await machineChecks(deps({ owner: async () => 'none' })))).toBe(false)
+})
+
+describe('programs', () => {
+  test('not installed', async () => {
+    expect(await get('claude', deps({ which: () => null }))).toMatchObject({ state: 'fail', fix: { command: 'curl -fsSL https://claude.ai/install.sh | bash' } })
+  })
+  test('installed where bots do not look', async () => {
+    const c = await get('bun', deps({ which: (b, p) => (p.includes('/.bun/bin') && b === 'bun' ? `${root}/.bun/bin/bun` : null) }))
+    expect(c.state).toBe('fail')
+    expect(c.detail).toContain('not where bots look')
+  })
+  test("bots find it, this shell doesn't: the line to add", async () => {
+    const d = { shell: true, env: { PATH: '/usual', SEEYOURAI_SHELL_PATH: '/bin' } }
+    const c = await get('claude', deps(d))
+    expect(c).toMatchObject({ state: 'warn', fix: { command: 'export PATH="/usual:$PATH"' } })
+    expect(c.fix!.text).toContain('~/.zshrc')
+    expect((await get('claude', deps({ ...d, env: { ...d.env, SSH_CONNECTION: 'x' } }))).fix!.text).toContain('~/.zshenv')
+    expect((await get('cli', deps(d))).state).toBe('fail')
+  })
+  test('the command on PATH: seeyourai, or not', async () => {
+    const d = { shell: true, env: { PATH: '/usual', SEEYOURAI_SHELL_PATH: '/shell' } }
+    const on = (names: string[]) => (bin: string, path: string) => (path.includes('/shell') && names.includes(bin) ? `/shell/${bin}` : null)
+    expect(await get('cli', deps({ ...d, which: on(['seeyourai']) }))).toMatchObject({ state: 'ok', detail: '/shell/seeyourai' })
+    expect((await get('cli', deps({ ...d, which: on([]) }))).state).toBe('fail')
+  })
+  test('the PATH a running tmux server gives bots is the one that counts', async () => {
+    expect((await get('claude', deps({ tmuxPath: async () => '/bare' }))).state).toBe('fail')
+  })
+  test('old versions', async () => {
+    claudeVersion = '2.1.79'
+    expect((await get('claude')).state).toBe('fail')
+    claudeVersion = '2.1.80'
+    expect((await get('claude')).state).toBe('warn')
+    claudeVersion = '2.1.333'
+    expect((await get('claude')).state).toBe('ok')
+    expect([olderThan('2.1.9', '2.1.80'), olderThan('2.10.0', '2.9.9'), olderThan('3.0', '2.9.9')]).toEqual([true, false, false])
+  })
+})
+
+describe('login', () => {
+  const turn = (error: string | null, minAgo: number) => () => ({ ts: new Date(Date.now() - minAgo * 60_000).toISOString(), error, text: '' })
+  test('what Claude last told a bot counts first', async () => {
+    addBot()
+    auth = '{"loggedIn":false}'
+    expect((await get('login', deps({ newestTurn: turn(null, 5) }))).state).toBe('ok')
+    auth = '{"loggedIn":true}'
+    expect((await get('login', deps({ newestTurn: turn('authentication_failed', 5) }))).state).toBe('fail')
+    expect((await get('login', deps({ newestTurn: turn('authentication_failed', 60) }))).state).toBe('warn')
+    auth = '{"loggedIn":false}'
+    expect((await get('login', deps({ newestTurn: turn('authentication_failed', 60) }))).state).toBe('fail')
+  })
+  test("an Ollama bot's answer says nothing about Claude", async () => {
+    addBot('BOT_PROVIDER=ollama\n')
+    auth = '{"loggedIn":false}'
+    expect((await get('login', deps({ newestTurn: turn(null, 5) }))).state).toBe('fail')
+  })
+  test('what Claude Code says; nothing of it is repeated', async () => {
+    const c = await get('login')
+    expect(c.state).toBe('ok')
+    expect(JSON.stringify(await machineChecks(deps()))).not.toContain('someone@example.com')
+    auth = '{"loggedIn":false}'
+    expect((await get('login')).state).toBe('fail')
+  })
+  test('no answer, or an old claude without the command: unknown', async () => {
+    for (const a of ['', 'error: unknown command auth', '{}', 'null']) {
+      auth = a
+      expect((await get('login')).state, a).toBe('unknown')
+    }
+  })
+  const ssh = { PATH: '/usual', SSH_CONNECTION: 'x' }
+  const theirs = (state: MachineCheck['state']) => async (): Promise<MachineCheck[]> => [{ id: 'login', label: '', required: true, state, detail: 'Theirs.' }]
+  test('over SSH on macOS, logged out is unknown, not a fact', async () => {
+    auth = '{"loggedIn":false}'
+    const c = await machineChecks(deps({ env: ssh }))
+    expect(c.find(x => x.id === 'login')).toMatchObject({ state: 'unknown' })
+    expect(machineOk(c)).toBe(true)
+    expect((await get('login')).state).toBe('fail') // at the machine it is a fact
+    expect((await get('login', deps({ env: ssh, platform: 'linux' }))).state).toBe('fail')
+    auth = '{"loggedIn":true}'
+    expect((await get('login', deps({ env: ssh }))).state).toBe('ok')
+  })
+  test('over SSH the dashboard is asked, and only then', async () => {
+    auth = '{"loggedIn":false}'
+    expect(await get('login', deps({ env: ssh, askDaemon: theirs('ok') }))).toMatchObject({ state: 'ok', detail: expect.stringContaining('Asked the dashboard') })
+    expect((await get('login', deps({ env: ssh, askDaemon: theirs('fail') }))).state).toBe('fail')
+    expect((await get('login', deps({ env: ssh, askDaemon: theirs('unknown') }))).detail).toContain('Over SSH')
+    for (const askDaemon of [async () => null, async () => { throw new Error('x') }]) expect((await get('login', deps({ env: ssh, askDaemon }))).state).toBe('unknown')
+    expect((await get('login', deps({ askDaemon: theirs('ok') }))).state).toBe('fail')
+  })
+  test('a password is never asked for', async () => {
+    await machineChecks(deps({ env: { PATH: '/usual', SSH_CONNECTION: 'x' } }))
+    auth = '{"loggedIn":false}'
+    await machineChecks(deps({ env: { PATH: '/usual', SSH_CONNECTION: 'x' } }))
+    expect(asked.filter(c => c.startsWith('security'))).toEqual([])
+  })
+})
+
+describe('speech to text', () => {
+  const none = { exists: (p: string) => p.endsWith('/brew'), env: { PATH: '/usual' } }
+  test('missing: says what, is not a failure, and has the command that sets it up', async () => {
+    const c = await machineChecks(deps(none))
+    expect(machineOk(c)).toBe(true)
+    const s = c.find(x => x.id === 'speech')!
+    expect(s).toMatchObject({ state: 'warn', required: false, fix: { command: 'seeyourai speech setup' } })
+    expect(s.detail).toContain('ffmpeg: not installed')
+    expect(s.fix!.text).toContain('488 MB')
+  })
+  test('what it cannot install itself: the one thing to do, or where to read them all', async () => {
+    const linux = { platform: 'linux' as const, env: {}, exists: () => false }
+    expect((await get('speech', deps({ ...linux, osRelease: () => 'ID=arch' }))).fix!.command).toBe('sudo pacman -S ffmpeg whisper-cpp')
+    expect((await get('speech', deps({ ...linux, osRelease: () => 'ID=fedora' }))).fix!.command).toBe('seeyourai speech')
+    expect((await get('speech', deps({ platform: 'darwin', env: {}, exists: () => false }))).fix!.command).toContain('Homebrew/install')
+  })
+  test('a setting that points at nothing is named', async () => {
+    const s = await get('speech', deps({ env: { PATH: '/usual', SEEYOURAI_FFMPEG: '/x/ffmpeg' }, exists: p => !p.startsWith('/x') }))
+    expect(s.fix!.text).toContain('SEEYOURAI_FFMPEG points at /x/ffmpeg')
+    expect(s.fix!.text).toContain('There is one at')
+  })
+  test("the dashboard's own answer wins: it has the settings, and its own PATH", async () => {
+    const theirs = (state: 'ok' | 'warn'): MachineCheck => ({ id: 'speech', label: 'Speech to text', required: false, state, detail: 'theirs' })
+    expect((await get('speech', deps({ ...none, askDaemon: async () => [theirs('ok')] }))).state).toBe('ok')
+    // Found, but only on this shell's PATH.
+    const onPath = { env: { PATH: '/odd' }, exists: (p: string) => p.startsWith('/odd') || p.endsWith('.bin') }
+    expect((await get('speech', deps({ ...onPath, askDaemon: async () => [theirs('warn')] }))).detail).toBe('theirs')
+    expect((await get('speech', deps(onPath))).state).toBe('ok')
+    expect((await get('speech', deps({ askDaemon: async () => [theirs('warn')] }))).detail).toBe('What Talk needs to hear you is here.')
+  })
+  test('how the last try ended: worked, did not, none, or of something that is not there any more', async () => {
+    const home = join(root, 'speech')
+    const dirs = [join(home, 'bin')]
+    const model = join(home, '.local/share/whisper')
+    mkdirSync(dirs[0]!, { recursive: true })
+    mkdirSync(model, { recursive: true })
+    for (const t of ['ffmpeg', 'whisper-cli']) writeFileSync(join(dirs[0]!, t), '', { mode: 0o755 })
+    writeFileSync(join(model, 'ggml-small.en.bin'), 'lmgg')
+    const row = () => get('speech', deps({ home, toolDirs: dirs, env: {}, exists: undefined }))
+    const run = (check: () => Promise<{ text: string; empty: boolean; ms: number }>) =>
+      runSpeechSetup({ platform: 'darwin', arch: 'arm64', home, dirs, env: {}, check }, () => {}, new AbortController().signal).catch(() => {})
+    expect(await row()).toMatchObject({ state: 'ok', detail: 'What Talk needs to hear you is here.' })
+    await run(async () => ({ text: '', empty: true, ms: 1 }))
+    expect(await row()).toMatchObject({ state: 'ok', detail: 'Talk can hear you.' })
+    await run(async () => { throw new Error('whisper exited 3') })
+    expect(await row()).toMatchObject({ state: 'warn', detail: expect.stringContaining('whisper exited 3'), fix: { command: expect.any(String) } })
+    writeFileSync(join(dirs[0]!, 'whisper-cli'), 'another')
+    expect(await row()).toMatchObject({ state: 'ok', detail: 'What Talk needs to hear you is here.' })
+  })
+})
+
+describe('tick', () => {
+  test('recent, stale, never', async () => {
+    expect((await get('cron')).state).toBe('ok')
+    const f = join(root, 'bh', '.watchdog', 'last_tick')
+    const old = Date.now() / 1000 - 3600
+    utimesSync(f, old, old)
+    expect(await get('cron')).toMatchObject({ state: 'fail', fix: { command: 'seeyourai install-cron' } })
+    rmSync(f)
+    expect((await get('cron')).detail).toContain('never')
+  })
+})
+
+describe('dashboard service', () => {
+  test('not installed, not answering, not loaded', async () => {
+    expect(await get('daemon', deps({ unitPath: () => join(root, 'none') }))).toMatchObject({ state: 'fail', fix: { command: './install.sh --with-daemon' } })
+    expect((await get('daemon', deps({ owner: async () => 'none' }))).fix!.command).toBe('seeyourai daemon start')
+    expect((await get('daemon', deps({ exec: async () => ({ ...ok, code: 113 }) }))).state).toBe('fail')
+  })
+  test("another home's service is not the answer, nor reinstalling it", async () => {
+    const unit = () => ({ whose: 'other' as const, file: '/f', port: 4300, why: '/f is the dashboard of /x, not of /y, and was left alone.' })
+    const up = await get('daemon', deps({ unit }))
+    expect(up).toMatchObject({ state: 'unknown' })
+    expect(up.detail).toContain('dashboard of /x')
+    const down = await get('daemon', deps({ unit, owner: async () => 'none' }))
+    expect(down.state).toBe('fail')
+    expect(down.fix!.command).toBe('seeyourai dashboard --port 1')
+    // Its port is not this one's to take.
+    expect((await get('daemon', deps({ unit, port: 4300, owner: async () => 'none' }))).fix!.command).toBe('seeyourai dashboard --port 4400')
+    expect((await get('daemon', deps({ unit, owner: async () => 'other' }))).fix!.command).toBe('seeyourai dashboard --port 101')
+  })
+  test("somebody else's is said", async () => {
+    expect((await get('daemon', deps({ owner: async () => 'other' }))).detail).toContain('another account')
+  })
+})
+
+test('a check that blows up is unknown, and the others still answer', async () => {
+  const c = await machineChecks(deps({ ollama: async () => { throw new Error('boom') } }))
+  expect(c.find(x => x.id === 'ollama')).toMatchObject({ state: 'unknown' })
+  expect(c).toHaveLength(9)
+})
+
+test('units whose stop would end every bot', async () => {
+  const unitDir = join(root, 'units')
+  mkdirSync(unitDir)
+  const unit = (name: string, run: string, more = '') => writeFileSync(join(unitDir, `${name}.service`), `# KillMode=process\n[Service]\nExecStart=${run}\n${more}`)
+  unit('good', '/x/seeyourai launch one', 'KillMode=process\n')
+  unit('else', '/usr/bin/thing launch one')
+  expect(await get('units', deps({ platform: 'linux', unitDir }))).toBeUndefined()
+  unit('old', '/x/seeyourai launch two')
+  unit('daemon', '/x/bun /x/seeyourai/src/cli.ts internal daemon', 'KillMode=control-group\n')
+  const c = await get('units', deps({ platform: 'linux', unitDir }))
+  expect(c).toMatchObject({ state: 'warn', required: false, fix: { command: 'systemctl --user daemon-reload' } })
+  expect(c.detail).toMatch(/daemon\.service.*old\.service/)
+  expect(c.detail).not.toMatch(/good|else/)
+  expect(await get('units', deps({ unitDir }))).toBeUndefined() // not macOS
+})
+
+describe('whose daemon', () => {
+  const serve = (key: string | null) => Bun.serve({ port: 0, hostname: 'localhost', fetch: r => {
+    const n = new URL(r.url).searchParams.get('nonce') ?? ''
+    return Response.json({ ok: true, service: 'seeyourai', ...(key && NONCE_RE.test(n) ? { proof: daemonProof(key, n) } : {}) })
+  } })
+  test('ours, another home, an older daemon, none', async () => {
+    const key = ensureDaemonKey(join(root, 'bh'))!
+    expect(statSync(join(root, 'bh', '.watchdog', 'daemon-key')).mode & 0o777).toBe(0o600)
+    expect(ensureDaemonKey(join(root, 'bh'))).toBe(key)
+    const s = [serve(key), serve(ensureDaemonKey(join(root, 'other'))!), serve(null)]
+    try {
+      expect(await Promise.all(s.map(x => daemonOwner(x.port!, join(root, 'bh'))))).toEqual(['ours', 'other', 'unknown'])
+      expect(await daemonOwner(s[0]!.port!, join(root, 'keyless'))).toBe('other')
+    } finally {
+      s.forEach(x => x.stop(true))
+    }
+    expect(await daemonOwner(1, join(root, 'bh'))).toBe('none')
+  })
+})
+
+test('channel messages: typed instead is a warning, lost or a launch command error is a failure', async () => {
+  const bot = (name: string, extra = '') => {
+    const dir = join(root, name)
+    mkdirSync(join(dir, '.watchdog'), { recursive: true })
+    writeFileSync(join(root, 'bh', 'bots', `${name}.env`), `BOT_DIR=${dir}\n${extra}`)
+    return (rec: object) => writeFileSync(join(dir, '.watchdog', 'channel-delivery.json'), JSON.stringify({ server: 'web', at: new Date().toISOString(), ...rec }))
+  }
+  const off = { outcome: 'unavailable', kind: 'policy', reason: 'channels not enabled by org policy (set channelsEnabled: true in managed settings)' }
+  expect(await get('channels')).toMatchObject({ state: 'ok', required: false })
+  bot('one')(off)
+  bot('two', 'BOT_DELIVERY=typed') // by choice: nothing to say
+  bot('pip', 'BOT_PROVIDER=ollama')(off) // its own way
+  expect(await get('channels')).toMatchObject({ state: 'warn', detail: 'one: delivery: typed — channels off for your organization (set channelsEnabled: true in managed settings)' })
+  bot('three', 'BOT_DELIVERY=channels')(off)
+  const lost = await get('channels')
+  expect(lost.state).toBe('fail')
+  expect(lost.detail).toContain('three: delivery: channels — but channels off for your organization (set channelsEnabled: true in managed settings), so messages are lost (set BOT_DELIVERY=auto)')
+  bot('three')({ outcome: 'config-error', kind: 'session', reason: 'server web not in --channels list for this session' })
+  expect((await get('channels')).detail).toContain('three: delivery: channels — error: web: server web not in --channels list for this session')
+  // Optional: the machine is still ready for bots.
+  expect(machineOk(await machineChecks(deps()))).toBe(true)
+})

@@ -1,0 +1,451 @@
+// `seeyourai update` in a binary install: the rules (lib/core/binary-install.ts), then the
+// whole update against a local stand-in for GitHub (Bun.serve on port 0) that serves the API,
+// a private asset download with its signed redirect, and a folder of release files. The
+// "binary" is a small shell script that prints `seeyourai <version>`; a temp folder stands in
+// for the binary's. Nothing here reaches the network, launchd or a real dashboard.
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  describeBinaryPlan, parseGithubRelease, planBinaryUpdate, printedVersion, releaseAsset, releaseSource, releaseTag, sha256Of,
+} from '../src/lib/core/binary-install.ts'
+import { githubToken, runBinaryUpdate, type BinaryUpdateDeps, type BinaryUpdateOpts, type Exec } from '../src/commands/update-binary.ts'
+import { lockHolderMe, takeUpdateLocks, updateLockHolder } from '../src/commands/update-lock.ts'
+import { readUpdateState, updateFiles } from '../src/commands/update-state.ts'
+import { EXIT } from '../src/commands/update-run.ts'
+import type { DaemonControl, HealthWant } from '../src/commands/update-apply.ts'
+import { execCapture } from '../src/lib/system/proc.ts'
+
+describe('the rules', () => {
+  test("this machine's release file", () => {
+    expect(releaseAsset('darwin', 'arm64')).toBe('seeyourai-darwin-arm64')
+    expect(releaseAsset('linux', 'x64')).toBe('seeyourai-linux-x64')
+    expect(releaseAsset('darwin', 'x64')).toBeNull()
+    expect(releaseAsset('linux', 'arm64')).toBeNull()
+    expect(releaseAsset('win32', 'x64')).toBeNull()
+  })
+
+  test('--version takes a release with or without its v, a beta when named, nothing else', () => {
+    expect(releaseTag('v2026.12.1')).toBe('v2026.12.1')
+    expect(releaseTag('2026.12.1')).toBe('v2026.12.1')
+    expect(releaseTag(' 2026.12.1 ')).toBe('v2026.12.1')
+    expect(releaseTag('v2026.12.2-beta.1')).toBe('v2026.12.2-beta.1')
+    expect(releaseTag('2026.12.2-beta.1')).toBe('v2026.12.2-beta.1')
+    for (const bad of ['', 'latest', 'v2026.13.1', '2026.12', 'v1.2.3', 'vv2026.12.1', '2026.12.01', 'v2026.12.1-rc.1']) expect(releaseTag(bad)).toBeNull()
+  })
+
+  test("SHA256SUMS: sha256sum's two forms; only the exact name", () => {
+    const a = 'a'.repeat(64), b = 'B'.repeat(64), c = 'c'.repeat(64)
+    const sums = `${c}  seeyourai-darwin-arm64.sig\n${a}  seeyourai-darwin-arm64\n${b} *seeyourai-linux-x64\n`
+    expect(sha256Of(sums, 'seeyourai-darwin-arm64')).toBe(a)
+    expect(sha256Of(sums, 'seeyourai-linux-x64')).toBe('b'.repeat(64))
+    expect(sha256Of(sums, 'install.sh')).toBeNull()
+    expect(sha256Of('not a sums file', 'seeyourai-linux-x64')).toBeNull()
+  })
+
+  test("what `version` printed", () => {
+    expect(printedVersion('seeyourai 2026.12.2\n')).toBe('2026.12.2')
+    expect(printedVersion('note: something\nseeyourai 2026.12.2-dev+abc1234\n')).toBe('2026.12.2-dev+abc1234')
+    expect(printedVersion('2026.12.2\n')).toBeNull()
+    expect(printedVersion('')).toBeNull()
+  })
+
+  test('newer is an update, older a downgrade that says so, the same nothing unless forced', () => {
+    expect(planBinaryUpdate('2026.12.1', '2026.12.2')).toEqual({ kind: 'change', current: '2026.12.1', target: '2026.12.2', direction: 'update' })
+    expect(planBinaryUpdate('2026.12.2', '2026.12.1')).toMatchObject({ kind: 'change', direction: 'downgrade' })
+    expect(planBinaryUpdate('2026.12.2', '2026.12.2')).toMatchObject({ kind: 'current' })
+    expect(planBinaryUpdate('2026.12.2', '2026.12.2', { force: true })).toMatchObject({ kind: 'change', direction: 'reinstall' })
+    // A dev build sorts below the release it names; a beta below its release.
+    expect(planBinaryUpdate('2026.12.2-dev+abc1234', '2026.12.2')).toMatchObject({ direction: 'update' })
+    expect(planBinaryUpdate('2026.12.2', '2026.12.3-beta.1')).toMatchObject({ direction: 'update' })
+    expect(planBinaryUpdate('2026.12.10', '2026.12.9')).toMatchObject({ direction: 'downgrade' })
+    expect(describeBinaryPlan(planBinaryUpdate('2026.12.2', '2026.12.1'))).toContain('downgrade from 2026.12.2 to 2026.12.1')
+  })
+
+  test('where releases come from: GitHub, or the folder install.sh reads', () => {
+    expect(releaseSource({})).toEqual({ kind: 'github', api: 'https://api.github.com/repos/seeyourai/seeyourai/releases' })
+    expect(releaseSource({ SEEYOURAI_RELEASE_URL: '' })).toMatchObject({ kind: 'github' })
+    expect(releaseSource({ SEEYOURAI_RELEASE_URL: 'http://x/rel/' })).toEqual({ kind: 'folder', base: 'http://x/rel' })
+    expect(releaseSource({ SEEYOURAI_RELEASE_URL: 'file:///tmp/rel' })).toEqual({ kind: 'folder', base: 'file:///tmp/rel' })
+  })
+
+  test("GitHub's release JSON", () => {
+    const r = parseGithubRelease({ tag_name: 'v2026.12.2', assets: [{ name: 'SHA256SUMS', url: 'https://api/a/1', browser_download_url: 'https://dl/SHA256SUMS' }, { name: 'x' }] })
+    expect(r).toEqual({ tag: 'v2026.12.2', version: '2026.12.2', files: { SHA256SUMS: { api: 'https://api/a/1', browser: 'https://dl/SHA256SUMS' } } })
+    expect(() => parseGithubRelease({ tag_name: 'nightly' })).toThrow('not a release tag')
+    expect(() => parseGithubRelease(null)).toThrow()
+  })
+})
+
+// --- the stand-in for GitHub -------------------------------------------------------------
+
+const ASSET = 'seeyourai-linux-x64'
+const MAC = 'seeyourai-darwin-arm64'
+const TOKEN = 'ghp_SECRETtoken1234567890'
+const script = (version: string) => `#!/bin/sh\ncase "$1" in version) echo "seeyourai ${version}" ;; *) exit 3 ;; esac\n`
+const sha = (s: string) => new Bun.CryptoHasher('sha256').update(s).digest('hex')
+
+interface FakeRelease { tag: string; body: string; sums?: string; prerelease?: boolean }
+let root: string
+let home: string
+let binary: string
+let server: ReturnType<typeof Bun.serve>
+let base: string
+let releases: FakeRelease[]
+/** Requests the stand-in got: path, and whether it carried a token. */
+let seen: { path: string; auth: string | null }[]
+/** A private repository: browser downloads 404 and the API wants the token. */
+let isPrivate: boolean
+let out: string[]
+
+const OLD = script('2026.12.1')
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'syai-binupd-')))
+  home = join(root, 'home')
+  mkdirSync(join(root, 'bin'), { recursive: true })
+  mkdirSync(home, { recursive: true })
+  binary = join(root, 'bin', 'seeyourai')
+  writeFileSync(binary, OLD, { mode: 0o755 })
+  releases = [
+    { tag: 'v2026.12.1', body: script('2026.12.1') },
+    { tag: 'v2026.12.2', body: script('2026.12.2') },
+    { tag: 'v2026.12.3-beta.1', body: script('2026.12.3-beta.1'), prerelease: true },
+  ]
+  seen = []
+  isPrivate = false
+  out = []
+  const json = (r: FakeRelease) => ({
+    tag_name: r.tag,
+    prerelease: !!r.prerelease,
+    assets: [ASSET, MAC, 'SHA256SUMS'].map(n => ({ name: n, url: `${base}/api/assets/${r.tag}/${n}`, browser_download_url: `${base}/dl/${r.tag}/${n}` })),
+  })
+  // Both machines' files are the same script here.
+  const file = (r: FakeRelease, name: string) => (name === ASSET || name === MAC ? r.body : name === 'SHA256SUMS' ? (r.sums ?? `${sha(r.body)}  ${ASSET}\n${sha(r.body)}  ${MAC}\n`) : null)
+  server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    fetch(req) {
+      const u = new URL(req.url)
+      const auth = req.headers.get('authorization')
+      seen.push({ path: u.pathname, auth })
+      const p = u.pathname.split('/').filter(Boolean)
+      const authed = auth === `Bearer ${TOKEN}`
+      if (isPrivate && p[0] !== 'signed' && p[0] !== 'dl' && p[0] !== 'folder' && !authed) return new Response('{"message":"Not Found"}', { status: 404 })
+      // GET /repos/o/r/releases/latest: the newest that is not a pre-release.
+      if (p.join('/') === 'repos/o/r/releases/latest') {
+        const r = releases.filter(x => !x.prerelease).at(-1)
+        return r ? Response.json(json(r)) : new Response('{"message":"Not Found"}', { status: 404 })
+      }
+      if (p.slice(0, 5).join('/') === 'repos/o/r/releases/tags') {
+        const r = releases.find(x => x.tag === decodeURIComponent(p[5]!))
+        return r ? Response.json(json(r)) : new Response('{"message":"Not Found"}', { status: 404 })
+      }
+      // An asset through the API: a redirect to a signed URL, as GitHub answers.
+      if (p[0] === 'api' && p[1] === 'assets') {
+        if (req.headers.get('accept') !== 'application/octet-stream') return new Response('{"message":"json"}', { status: 415 })
+        return new Response(null, { status: 302, headers: { location: `${base}/signed/${p[2]}/${p[3]}?X-Amz-Signature=abc` } })
+      }
+      // The signed URL refuses a second credential, as S3 does.
+      if (p[0] === 'signed') {
+        if (auth) return new Response('Only one auth mechanism allowed', { status: 400 })
+        const r = releases.find(x => x.tag === p[1])
+        const f = r && file(r, p[2]!)
+        return f === null || f === undefined ? new Response('', { status: 404 }) : new Response(f)
+      }
+      if (p[0] === 'dl') {
+        if (isPrivate) return new Response('Not Found', { status: 404 })
+        const r = releases.find(x => x.tag === p[1])
+        const f = r && file(r, p[2]!)
+        return f === null || f === undefined ? new Response('', { status: 404 }) : new Response(f)
+      }
+      // A folder of one release's files, as install.sh reads SEEYOURAI_RELEASE_URL.
+      if (p[0] === 'folder') {
+        const r = releases.find(x => x.tag === 'v2026.12.2')!
+        const f = file(r, p[1]!)
+        return f === null ? new Response('', { status: 404 }) : new Response(f)
+      }
+      return new Response('', { status: 404 })
+    },
+  })
+  base = `http://127.0.0.1:${server.port}`
+})
+afterEach(() => {
+  server.stop(true)
+  rmSync(root, { recursive: true, force: true })
+})
+
+/** codesign is never really run here: recorded and answered. Everything else (the staged file's `version`) runs. */
+const codesigned: string[][] = []
+const exec = (o: { codesignOk?: boolean } = {}): Exec => async (cmd, x) => {
+  if (cmd[0] === 'codesign') { codesigned.push(cmd); return { code: cmd[1] === '-v' ? (o.codesignOk ? 0 : 1) : 0, stdout: '', stderr: '' } }
+  return execCapture(cmd, x)
+}
+
+const restarts: string[] = []
+const service = (health: boolean[] = [true]): DaemonControl => ({
+  service: true,
+  describe: 'fake service',
+  status: async () => ({ pid: 111, sha: null, version: '2026.12.1' }),
+  restart: async () => { restarts.push('restart') },
+  healthy: async (want: HealthWant) => { restarts.push(`healthy ${'version' in want ? want.version : '?'}`); return health.shift() ?? true ? { ok: true, pid: 222 } : { ok: false, why: 'nothing answered on /healthz' } },
+})
+
+const deps = (over: Partial<BinaryUpdateDeps> = {}): BinaryUpdateDeps => ({
+  out: l => out.push(l),
+  env: {},
+  api: `${base}/repos/o/r/releases`,
+  token: async () => null,
+  exec: exec(),
+  platform: 'linux',
+  arch: 'x64',
+  daemon: async () => ({ service: false, why: 'not a service here' }),
+  runningBots: async () => [],
+  onSignal: () => () => {},
+  ...over,
+})
+const run = (o: Partial<BinaryUpdateOpts> = {}, d: Partial<BinaryUpdateDeps> = {}) =>
+  runBinaryUpdate({ home, dir: binary, binary, current: '2026.12.1', yes: true, confirm: null, ...o }, deps(d))
+
+/** The binary's folder holds the binary and nothing else: no temporary file, no kept copy, no lock left. */
+const onlyTheBinary = () => expect(readdirSync(join(root, 'bin'))).toEqual(['seeyourai'])
+const assetDownloads = () => seen.filter(s => /seeyourai-(linux-x64|darwin-arm64)$/.test(s.path))
+const text = () => out.join('\n')
+
+describe('seeyourai update, binary install', () => {
+  test('the latest release: downloaded, checked, put in place in one step', async () => {
+    expect(await run()).toBe(EXIT.ok)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+    expect(statSync(binary).mode & 0o777).toBe(0o755)
+    onlyTheBinary()
+    expect(text()).toContain(`checksum: ok (${sha(script('2026.12.2'))})`)
+    expect(text()).toContain('Updated: 2026.12.1 → 2026.12.2.')
+    expect(text()).toContain(`${join(home, 'runtime')}/ can be deleted`)
+    const s = readUpdateState(home)!
+    expect(s).toMatchObject({ state: 'done', outcome: 'updated', oldVersion: '2026.12.1', newVersion: '2026.12.2', target: 'v2026.12.2', dir: binary })
+    expect(updateLockHolder(home)).toBeNull()
+    // The latest, not the beta after it: a beta is only installed by naming it.
+    expect(seen.map(x => x.path)).toContain('/repos/o/r/releases/latest')
+    expect(codesigned).toEqual([]) // not on Linux
+  })
+
+  test('--version, with or without its v; an older one is a downgrade and says so', async () => {
+    writeFileSync(binary, script('2026.12.2'))
+    let asked = ''
+    expect(await run({ current: '2026.12.2', tag: releaseTag('2026.12.1')!, yes: false, confirm: async q => { asked = q; return true } })).toBe(EXIT.ok)
+    expect(asked).toContain('Downgrade from 2026.12.2 to 2026.12.1?')
+    expect(text()).toContain('downgrade from 2026.12.2 to 2026.12.1')
+    expect(text()).toContain('Downgraded: 2026.12.2 → 2026.12.1.')
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.1'))
+    expect(seen.map(x => x.path)).toContain('/repos/o/r/releases/tags/v2026.12.1')
+    out = []
+    expect(await run({ tag: releaseTag('v2026.12.2')! })).toBe(EXIT.ok)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+  })
+
+  test('a beta is installed when it is named', async () => {
+    expect(await run({ tag: 'v2026.12.3-beta.1' })).toBe(EXIT.ok)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.3-beta.1'))
+  })
+
+  test('an unknown version: a clear error, nothing changed; --check says it does not exist', async () => {
+    expect(await run({ tag: 'v2026.12.9', check: true })).toBe(EXIT.error)
+    expect(text()).toContain('there is no release v2026.12.9')
+    expect(existsSync(updateFiles(home).state)).toBe(false) // --check records nothing
+    out = []
+    expect(await run({ tag: 'v2026.12.9' })).toBe(EXIT.error)
+    expect(text()).toContain('there is no release v2026.12.9')
+    expect(text()).toContain('Nothing was changed')
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    expect(readUpdateState(home)).toMatchObject({ outcome: 'failed', target: 'v2026.12.9' })
+    onlyTheBinary()
+  })
+
+  test('--check: says current and latest, changes nothing, downloads nothing, records nothing', async () => {
+    expect(await run({ check: true })).toBe(EXIT.available)
+    expect(text()).toContain('update available: 2026.12.1 → 2026.12.2')
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    expect(assetDownloads()).toEqual([])
+    expect(existsSync(updateFiles(home).state)).toBe(false)
+    expect(existsSync(updateFiles(home).lock)).toBe(false)
+    onlyTheBinary()
+    out = []
+    expect(await run({ check: true, tag: 'v2026.12.1', current: '2026.12.2' })).toBe(EXIT.available)
+    expect(text()).toContain('downgrade from 2026.12.2 to 2026.12.1')
+  })
+
+  test('already on it: says so and downloads nothing; --force reinstalls', async () => {
+    expect(await run({ current: '2026.12.2' })).toBe(EXIT.ok)
+    expect(text()).toContain('already v2026.12.2')
+    expect(assetDownloads()).toEqual([])
+    expect(readUpdateState(home)?.outcome).toBe('up-to-date')
+    expect(await run({ current: '2026.12.2', force: true })).toBe(EXIT.ok)
+    expect(text()).toContain('Reinstalled: 2026.12.2.')
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+  })
+
+  test('a download that does not match SHA256SUMS is refused: the old binary stays, the download goes', async () => {
+    releases[1]!.sums = `${sha('something else')}  ${ASSET}\n`
+    expect(await run()).toBe(EXIT.error)
+    expect(text()).toContain(`${ASSET} does not match SHA256SUMS`)
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    onlyTheBinary()
+    expect(readUpdateState(home)).toMatchObject({ outcome: 'failed' })
+  })
+
+  test('SHA256SUMS without a line for this machine: refused', async () => {
+    releases[1]!.sums = `${sha(releases[1]!.body)}  seeyourai-darwin-arm64\n`
+    expect(await run()).toBe(EXIT.error)
+    expect(text()).toContain(`SHA256SUMS has no line for ${ASSET}`)
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    onlyTheBinary()
+  })
+
+  test('a binary that says another version than its release is refused; one that does not run too', async () => {
+    releases[1]!.body = script('2026.12.3')
+    expect(await run()).toBe(EXIT.error)
+    expect(text()).toContain('says it is 2026.12.3, not 2026.12.2')
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    onlyTheBinary()
+    releases[1]!.body = '#!/bin/sh\nexit 4\n'
+    out = []
+    expect(await run()).toBe(EXIT.error)
+    expect(text()).toContain('did not run')
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    onlyTheBinary()
+  })
+
+  test('a machine no release is built for: a clear error, nothing asked of the network', async () => {
+    expect(await run({}, { platform: 'win32', arch: 'x64' })).toBe(EXIT.error)
+    expect(text()).toContain('no release binary is built for win32 x64')
+    expect(seen).toEqual([])
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+  })
+
+  test('macOS: its own file, and an ad-hoc signature when the one it has does not hold', async () => {
+    codesigned.length = 0
+    expect(await run({}, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: false }) })).toBe(EXIT.ok)
+    expect(assetDownloads().map(s => s.path)).toEqual([`/dl/v2026.12.2/${MAC}`])
+    expect(codesigned.map(c => c.slice(0, 2).join(' '))).toEqual(['codesign -v', 'codesign -s'])
+    expect(codesigned[1]).toEqual(['codesign', '-s', '-', '-f', expect.stringContaining('.seeyourai.download.')])
+    expect(text()).toContain('signed: ad hoc')
+    onlyTheBinary()
+    // A signature that holds is left alone.
+    codesigned.length = 0
+    expect(await run({ force: true, current: '2026.12.2' }, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: true }) })).toBe(EXIT.ok)
+    expect(codesigned.map(c => c[1])).toEqual(['-v'])
+  })
+
+  test('the folder SEEYOURAI_RELEASE_URL names: its version is what its binary says; no token goes there', async () => {
+    expect(await run({}, { env: { SEEYOURAI_RELEASE_URL: `${base}/folder/` }, token: async () => ({ token: TOKEN, from: 'GH_TOKEN' }) })).toBe(EXIT.ok)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+    expect(seen.every(s => s.path.startsWith('/folder/'))).toBe(true)
+    expect(seen.every(s => s.auth === null)).toBe(true)
+    onlyTheBinary()
+    // --version must be what the folder holds.
+    writeFileSync(binary, OLD)
+    out = []
+    expect(await run({ tag: 'v2026.12.1' }, { env: { SEEYOURAI_RELEASE_URL: `${base}/folder` } })).toBe(EXIT.error)
+    expect(text()).toContain('says it is 2026.12.2, not 2026.12.1')
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    onlyTheBinary()
+    // --check downloads to tell, and still changes nothing.
+    out = []
+    expect(await run({ check: true }, { env: { SEEYOURAI_RELEASE_URL: `${base}/folder` } })).toBe(EXIT.available)
+    expect(text()).toContain('update available: 2026.12.1 → 2026.12.2')
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    onlyTheBinary()
+  })
+
+  test('a private repository: the token goes to the API only, the signed download gets none, and it is never printed', async () => {
+    isPrivate = true
+    // Without a token: GitHub's 404, and what to do about it.
+    expect(await run()).toBe(EXIT.error)
+    expect(text()).toContain('set GH_TOKEN, or sign in with gh')
+    out = []
+    expect(await run({}, { token: async () => ({ token: TOKEN, from: 'GH_TOKEN' }) })).toBe(EXIT.ok)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+    const authed = seen.filter(s => s.auth)
+    expect(authed.length).toBeGreaterThan(0)
+    expect(authed.every(s => s.path.startsWith('/repos/') || s.path.startsWith('/api/assets/'))).toBe(true)
+    expect(seen.filter(s => s.path.startsWith('/signed/')).map(s => s.auth)).toEqual([null, null])
+    // Nowhere: not the output, not the run's files.
+    const files = updateFiles(home)
+    const everything = [text(), ...[files.output, files.state, files.history].map(f => (existsSync(f) ? readFileSync(f, 'utf8') : ''))].join('\n')
+    expect(everything).not.toContain(TOKEN)
+    expect(everything).not.toContain('SECRET')
+    expect(text()).toContain('using a GitHub token')
+  })
+
+  test('a refused token: says which source it came from, never the token', async () => {
+    isPrivate = true
+    const bad = 'ghp_WRONGtoken'
+    expect(await run({}, { token: async () => ({ token: bad, from: 'GITHUB_TOKEN' }) })).toBe(EXIT.error)
+    expect(text()).not.toContain(bad)
+  })
+
+  test('the lock: a second update is refused while one runs, and changes nothing', async () => {
+    const other = takeUpdateLocks(home, binary, lockHolderMe('other-run'))
+    expect(other.ok).toBe(true)
+    try {
+      expect(await run()).toBe(EXIT.error)
+      expect(text()).toContain('another update is running')
+      expect(readFileSync(binary, 'utf8')).toBe(OLD)
+      expect(assetDownloads()).toEqual([])
+    } finally {
+      if (other.ok) other.release()
+    }
+    // The binary's own lock is beside it, and is let go after a run.
+    expect(await run()).toBe(EXIT.ok)
+    onlyTheBinary()
+  })
+
+  test('without a terminal, --yes is needed; at one, no means no', async () => {
+    expect(await run({ yes: false, confirm: null })).toBe(EXIT.error)
+    expect(text()).toContain('--yes')
+    expect(await run({ yes: false, confirm: async () => false })).toBe(EXIT.error)
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    expect(assetDownloads()).toEqual([])
+  })
+
+  test('the dashboard service is restarted on the new binary, and the running bots are named, not restarted', async () => {
+    restarts.length = 0
+    expect(await run({}, { daemon: async () => service([true]), runningBots: async () => ['alpha', 'beta'] })).toBe(EXIT.ok)
+    expect(restarts).toEqual(['restart', 'healthy 2026.12.2'])
+    expect(text()).toContain('the dashboard answers on 2026.12.2')
+    expect(text()).toContain('alpha, beta')
+    expect(text()).toContain('seeyourai bot restart <bot>')
+    onlyTheBinary()
+  })
+
+  test('the dashboard does not come back on it: the old binary is put back, and the dashboard on that', async () => {
+    restarts.length = 0
+    expect(await run({}, { daemon: async () => service([false, true]) })).toBe(EXIT.rolledBack)
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    expect(restarts).toEqual(['restart', 'healthy 2026.12.2', 'restart', 'healthy 2026.12.1'])
+    expect(text()).toContain('UPDATE ROLLED BACK')
+    expect(readUpdateState(home)).toMatchObject({ outcome: 'rolled-back', restored: true })
+    onlyTheBinary()
+  })
+
+  test('not a service here: not restarted, and it says how', async () => {
+    expect(await run()).toBe(EXIT.ok)
+    expect(text()).toContain('The dashboard was not restarted: not a service here. It runs')
+  })
+})
+
+describe('the GitHub token', () => {
+  const none = () => null
+  test('GH_TOKEN, then GITHUB_TOKEN, then gh; none at all is fine', async () => {
+    const neverRun: Exec = async () => { throw new Error('gh must not be asked') }
+    expect(await githubToken({ GH_TOKEN: 'a', GITHUB_TOKEN: 'b' }, neverRun, none)).toEqual({ token: 'a', from: 'GH_TOKEN' })
+    expect(await githubToken({ GITHUB_TOKEN: 'b' }, neverRun, none)).toEqual({ token: 'b', from: 'GITHUB_TOKEN' })
+    const gh: Exec = async cmd => (cmd.slice(1).join(' ') === 'auth token' ? { code: 0, stdout: 'gho_fromgh\n', stderr: '' } : { code: 1, stdout: '', stderr: '' })
+    expect(await githubToken({}, gh, () => '/usr/bin/gh')).toEqual({ token: 'gho_fromgh', from: '`gh auth token`' })
+    const out: Exec = async () => ({ code: 1, stdout: '', stderr: 'not logged in' })
+    expect(await githubToken({}, out, () => '/usr/bin/gh')).toBeNull()
+    expect(await githubToken({}, neverRun, none)).toBeNull()
+  })
+})

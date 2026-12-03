@@ -1,0 +1,143 @@
+// What a bot is doing right now, observed: its session, its screen, its channel
+// processes, its log. The verdict is lib/bot/bot-readiness.ts.
+
+import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { classify, logSince, type Observed, type Readiness } from '../lib/bot/bot-readiness.ts'
+import { botPath } from '../lib/bot/config.ts'
+import { botSubtreePids, declaredChannels, resolveChannelStates, type ChannelState, type DeclaredChannel } from '../lib/channels/channel-status.ts'
+import { readProcTable } from '../lib/system/proc.ts'
+import { expandTilde } from '../lib/core/paths.ts'
+import { sleep as realSleep } from '../lib/system/proc.ts'
+import { capturePane, hasSession, serverPath, sessionCreated } from '../lib/system/tmux.ts'
+import type { DeclaredBot } from './bot-lifecycle.ts'
+
+export interface ReadyDeps {
+  hasSession?: typeof hasSession
+  sessionCreated?: typeof sessionCreated
+  capture?: (session: string) => Promise<string | null>
+  channels?: (bot: DeclaredBot) => Promise<Pick<ChannelState, 'name' | 'health'>[]>
+  which?: (bin: string, path: string) => string | null
+  /** The PATH the watchdog would be started with. */
+  path?: () => Promise<string | null>
+  /** A service starts it, with a PATH that is not known here. */
+  service?: boolean
+  now?: () => number
+}
+
+/** Words a shell runs itself, or that only run another command. */
+const SHELL_WORDS = new Set(['.', ':', '!', 'alias', 'bash', 'builtin', 'case', 'cd', 'command', 'env', 'eval', 'exec', 'export', 'false', 'for', 'function', 'if', 'local', 'nohup', 'printf', 'read', 'readonly', 'set', 'sh', 'shift', 'source', 'test', 'time', 'trap', 'true', 'type', 'ulimit', 'umask', 'unset', 'until', 'wait', 'while', 'zsh'])
+
+/** The program a launch command starts, past any `KEY=value` in front of it; null = more shell than can be read here. */
+export function launchedBinary(botCmd: string): string | null {
+  const bare = botCmd.replace(/'[^']*'|"(?:[^"\\$`]|\\.)*"|\\./g, '')
+  if (/[;&|<>()`\n]|\$\(/.test(bare) || /`|\$\(/.test(botCmd)) return null
+  const words = botCmd.trim().split(/\s+/).filter(Boolean)
+  while (words[0] && /^[A-Za-z_]\w*=/.test(words[0])) {
+    // Its own PATH, or a value with a space in it: not read further.
+    if (/^PATH=/.test(words[0]) || (words[0].match(/['"]/g) ?? []).length % 2) return null
+    words.shift()
+  }
+  if (words[0] === 'exec') words.shift()
+  const t = words[0]
+  return t && /^[\w./~+-]+$/.test(t) && !SHELL_WORDS.has(t) ? t : null
+}
+
+/** What has to be running for messages to reach it. On a model provider the web
+ *  server is an ordinary MCP server, not a channel of BOT_CMD. */
+export function expectedChannels(bot: DeclaredBot): DeclaredChannel[] {
+  const out = declaredChannels(bot.botCmd)
+  if (bot.raw.BOT_PROVIDER && bot.raw.BOT_PROVIDER !== 'claude') {
+    return [...out.filter(c => c.kind !== 'plugin' && c.name !== 'web'), { spec: 'server:web', kind: 'server', name: 'web', marker: '/channels/web/server.ts' }]
+  }
+  return out
+}
+
+export const INSTALL_CLAUDE = 'curl -fsSL https://claude.ai/install.sh | bash'
+
+/** The program a bot would be launched with, when it certainly is not there. */
+export async function missingProgram(
+  botCmd: string, extraPath?: string, deps: Pick<ReadyDeps, 'which' | 'path'> = {},
+  /** Its folder, where a relative program is; and whether a service starts it, with a PATH of its own. */
+  o: { dir?: string; service?: boolean } = {},
+): Promise<string | null> {
+  const bin = launchedBinary(botCmd)
+  if (!bin) return null
+  const relative = bin.includes('/') && !/^[/~]/.test(bin)
+  if (relative && !o.dir) return null
+  const server = await (deps.path ?? serverPath)()
+  if (server === null && o.service && !bin.includes('/')) return null
+  const which = deps.which ?? ((b, path) => (b.includes('/') ? Bun.which(expandTilde(b)) : Bun.which(b, { PATH: path })))
+  return which(relative ? join(o.dir!, bin) : bin, botPath(server ?? process.env.PATH, extraPath)) === null ? bin : null
+}
+
+export const missingProgramSays = (bin: string): string =>
+  `'${bin}' is not installed, or not where bots look for it, so a bot could not run. Install Claude Code first:  ${INSTALL_CLAUDE}`
+
+async function observedChannels(bot: DeclaredBot): Promise<ChannelState[]> {
+  const rows = await readProcTable()
+  return resolveChannelStates(await botSubtreePids(bot.session, rows), expectedChannels(bot), rows)
+}
+
+function tail(file: string, bytes = 32 * 1024): string {
+  try {
+    const size = statSync(file).size
+    const len = Math.min(size, bytes)
+    const buf = Buffer.alloc(len)
+    const fd = openSync(file, 'r')
+    try {
+      readSync(fd, buf, 0, len, size - len)
+    } finally {
+      closeSync(fd)
+    }
+    return buf.toString('utf8')
+  } catch {
+    return ''
+  }
+}
+
+export interface BotNow extends Readiness {
+  session: string
+  ageSec: number | null
+  channels: Pick<ChannelState, 'name' | 'health'>[]
+}
+
+export async function botNow(bot: DeclaredBot, deps: ReadyDeps = {}): Promise<BotNow> {
+  const missing = await missingProgram(bot.botCmd, bot.raw.EXTRA_PATH, deps, { dir: bot.dir, service: deps.service })
+  const up = await (deps.hasSession ?? hasSession)(bot.session)
+  const created = up ? await (deps.sessionCreated ?? sessionCreated)(bot.session) : null
+  const createdMs = created ? Date.parse(created) : null
+  const ageSec = createdMs === null ? null : Math.max(0, Math.round(((deps.now ?? Date.now)() - createdMs) / 1000))
+  const channels = up ? await (deps.channels ?? observedChannels)(bot) : expectedChannels(bot).map(c => ({ name: c.name, health: 'not-connected' as const }))
+  const o: Observed = {
+    bot: bot.name,
+    sessionUp: up,
+    ageSec,
+    ...(missing ? { missingBinary: missing } : {}),
+    pane: up ? await (deps.capture ?? (s => capturePane(s, { escapes: true })))(bot.session) : null,
+    channels,
+    log: up ? logSince(tail(bot.raw.LOG_FILE ? expandTilde(bot.raw.LOG_FILE) : join(bot.dir, '.watchdog', 'harness.log')), createdMs) : '',
+  }
+  return { ...classify(o), session: bot.session, ageSec, channels: channels.map(c => ({ name: c.name, health: c.health })) }
+}
+
+/** Poll until it is ready, stuck or stopped, or the time is up. */
+export async function waitUntilReady(
+  bot: DeclaredBot,
+  o: { timeoutMs?: number; pollMs?: number; onChange?: (now: BotNow) => void; deps?: ReadyDeps; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<BotNow> {
+  const sleep = o.sleep ?? realSleep
+  const poll = o.pollMs ?? 1000
+  let last = ''
+  let verdicts = 0
+  for (let waited = 0; ; waited += poll) {
+    const now = await botNow(bot, o.deps)
+    if (now.detail !== last) o.onChange?.(now)
+    // A screen is redrawn while it is read: believe "stuck" and "ready" the second time.
+    verdicts = now.state === 'starting' ? 0 : now.detail === last ? verdicts + 1 : 1
+    last = now.detail
+    if (verdicts >= 2) return now
+    if (waited >= (o.timeoutMs ?? 180_000)) return now
+    await sleep(poll)
+  }
+}

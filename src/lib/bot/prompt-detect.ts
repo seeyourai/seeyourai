@@ -1,0 +1,218 @@
+// Detect when a bot's pane is BLOCKED on a prompt awaiting a human decision, and
+// describe WHAT is being approved. Used by `seeyourai bot peek` (surface it, and
+// let the operator answer) — and structured so the watchdog's blocked-prompt
+// alert can share the same detection. Pure string analysis; no tmux, no I/O.
+//
+// Safety note: answering these sends keys into an agent that runs with
+// --dangerously-skip-permissions. A computer-use consent (desktop control) is a
+// very different grant from a folder-trust prompt, so the KIND is surfaced with
+// its risk — never answer one blind.
+
+export type PromptKind =
+  | 'computer-use-access'
+  | 'folder-trust'
+  | 'dev-channels'
+  | 'tool-permission'
+  | 'feedback'
+  | 'unknown'
+
+export interface PromptOption {
+  key: string
+  label: string
+}
+
+export interface PromptInfo {
+  blocked: boolean
+  kind: PromptKind
+  /** Plain-language description of what answering YES would grant, with risk. */
+  summary: string
+  /** The on-screen prompt text (tail window), for showing before answering. */
+  quote: string
+  /** Parsed numbered choices, e.g. [{key:'1', label:'Yes, proceed'}, …]. */
+  options: PromptOption[]
+}
+
+// True when the pane looks like it's sitting on a blocking modal awaiting input.
+// Covers the startup dialogs (trust/dev-channels — footer "Enter to confirm") and
+// mid-session tool-permission / computer-use consent prompts.
+export function looksBlockedOnPrompt(pane: string): boolean {
+  return (
+    pane.includes('Enter to confirm') ||
+    /Do you want to (proceed|continue|allow|create|make|run|trust)/i.test(pane) ||
+    pane.includes('Would you like to proceed') ||
+    /request_access|control your (computer|desktop|screen)|grant\b.*\b(access|control)/i.test(pane) ||
+    /How is Claude doing this session/i.test(pane)
+  )
+}
+
+function detectKind(pane: string): PromptKind {
+  if (/request_access|control your (computer|desktop|screen)|grant\b.*\b(access|control)|computer.use/i.test(pane)) {
+    return 'computer-use-access'
+  }
+  if (/trust this folder|Is this a project you created or one you trust/i.test(pane)) return 'folder-trust'
+  if (/Loading development channels/i.test(pane)) return 'dev-channels'
+  if (/How is Claude doing this session/i.test(pane)) return 'feedback'
+  if (/Do you want to (proceed|continue|allow|create|make|run)|Would you like to proceed/i.test(pane)) {
+    return 'tool-permission'
+  }
+  return 'unknown'
+}
+
+function summarize(kind: PromptKind): string {
+  switch (kind) {
+    case 'computer-use-access':
+      return '⚠️ HIGH RISK — granting DESKTOP/COMPUTER CONTROL to an app (computer-use). This lets the agent control the machine (mouse, keyboard, apps).'
+    case 'folder-trust':
+      return 'Trusting a project folder — lets the agent read, write, and execute files in it.'
+    case 'dev-channels':
+      return 'Loading development channels (e.g. mail / web) into the session.'
+    case 'tool-permission':
+      return 'Allowing a specific tool action the agent requested (read the prompt for exactly what).'
+    case 'feedback':
+      return 'A Claude Code feedback prompt — optional, low risk (choose or dismiss).'
+    default:
+      return 'An unrecognized prompt — read it carefully before answering.'
+  }
+}
+
+// Parse numbered choices: per-line "❯ 1. Yes, proceed" / "2. No", and inline
+// "1: Bad  2: Fine  3: Good" (the feedback prompt).
+export function parsePromptOptions(pane: string): PromptOption[] {
+  const out: PromptOption[] = []
+  const seen = new Set<string>()
+  for (const raw of pane.split('\n')) {
+    const line = raw.replace(/\s+$/, '')
+    const m = line.match(/^\s*[❯>›→]?\s*(\d+)[.)]\s+(.+?)\s*$/)
+    if (m && m[1] && m[2] && !seen.has(m[1])) {
+      seen.add(m[1])
+      out.push({ key: m[1], label: m[2] })
+    }
+  }
+  if (out.length === 0) {
+    // inline colon style, e.g. "1: Bad   2: Fine   3: Good   0: Dismiss"
+    const re = /(\d+):\s*([A-Za-z][\w ]*?)(?=\s{2,}\d+:|\s*$)/g
+    let m: RegExpExecArray | null
+    for (const line of pane.split('\n')) {
+      while ((m = re.exec(line)) !== null) {
+        if (m[1] && m[2] && !seen.has(m[1])) {
+          seen.add(m[1])
+          out.push({ key: m[1], label: m[2].trim() })
+        }
+      }
+    }
+  }
+  return out
+}
+
+// A concise quote of the prompt for display: the tail window of non-empty lines,
+// capped so it's readable.
+export function extractPromptQuote(pane: string, maxLines = 16, maxChars = 800): string {
+  const lines = pane
+    .split('\n')
+    .map(l => l.replace(/\s+$/, ''))
+    .filter(l => l.trim().length > 0)
+  const quote = lines.slice(-maxLines).join('\n').trim()
+  return quote.length > maxChars ? `${quote.slice(0, maxChars)}…` : quote
+}
+
+export function analyzePrompt(pane: string): PromptInfo {
+  if (!looksBlockedOnPrompt(pane)) {
+    return { blocked: false, kind: 'unknown', summary: '', quote: '', options: [] }
+  }
+  const kind = detectKind(pane)
+  return {
+    blocked: true,
+    kind,
+    summary: summarize(kind),
+    quote: extractPromptQuote(pane),
+    options: parsePromptOptions(pane),
+  }
+}
+
+const SGR = /\x1b\[[0-9;:]*m/g
+const RULE = /^─(?=.*─{8}).*─\s*$/
+/** The rule above the box can carry the session's name, which leaves little of it on a narrow screen. */
+const isTop = (lines: string[], i: number) => RULE.test(lines[i]!) || (/^─{2,} .+ ─+\s*$/.test(lines[i]!) && /^[❯!]/.test(lines[i + 1] ?? ''))
+/** Below the box Claude Code also lists its agents, one per line. */
+const AGENT = /^ {1,4}[⏺◯●○] /
+/** Below a live box is Claude Code's footer; below one it left behind, the harness's log. */
+const LOG_LINE = /^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] /
+
+/** Only a parameter of its own: the 2 in `38;2;r;g;b` or `38;5;2` is part of a colour. */
+function isDim(sgr: string): boolean {
+  const p = sgr.slice(2, -1).split(';')
+  for (let i = 0; i < p.length; i++) {
+    if (/^[345]8$/.test(p[i]!)) i += p[i + 1] === '2' ? 4 : p[i + 1] === '5' ? 2 : 0
+    else if (Number(p[i]) === 2) return true
+  }
+  return false
+}
+
+export interface InputBox {
+  /**
+   *   ready   — empty, or holding only a dim placeholder
+   *   draft   — someone's unsent text is in it, or it is in `!` shell mode
+   *   absent  — a dialog, a menu, or not Claude Code
+   */
+  state: 'ready' | 'draft' | 'absent'
+  /** What a draft shows, rows as drawn. */
+  text: string
+  /** Some of the draft is out of view. */
+  scrolled: boolean
+}
+
+/**
+ * Is Claude Code's input box on screen and empty, so that a paste + Enter becomes
+ * a new message? Takes a pane captured WITH escapes (`capture-pane -e`).
+ *
+ * Deliberately the positive test: the box is two rules around one `❯` line near
+ * the bottom of the screen. Every dialog replaces the box, including ones
+ * looksBlockedOnPrompt doesn't know (a question with options), and a paste into
+ * any of them answers it. Conversely a bot merely TALKING about "Do you want to
+ * proceed" must not look blocked. A busy session keeps its box and queues.
+ */
+export function inputBox(paneWithEscapes: string): InputBox {
+  const absent: InputBox = { state: 'absent', text: '', scrolled: false }
+  const raw = paneWithEscapes.split('\n')
+  const plain = raw.map(l => l.replace(SGR, ''))
+  let bottom = plain.length - 1
+  while (bottom >= 0 && !RULE.test(plain[bottom]!)) bottom--
+  const footer = plain.slice(bottom + 1).filter(l => l.trim())
+  if (bottom < 2 || footer.filter(l => !AGENT.test(l)).length > 6 || footer.some(l => /^\s*❯|Enter to (select|confirm)|Esc to cancel/.test(l) || LOG_LINE.test(l))) return absent
+  let top = bottom - 1
+  while (top >= 0 && !isTop(plain, top)) top--
+  const first = plain[top + 1]!
+  if (top < 0 || bottom - top < 2) return absent
+  const rows = plain.slice(top + 1, bottom)
+  const draft = (scrolled: boolean): InputBox => ({ state: 'draft', text: rows.join('\n').replace(/^❯/, ''), scrolled: scrolled || /↓ \d+ more/.test(plain[bottom]!) })
+  // A draft taller than the box scrolls: its first line, with the ❯, is out of view.
+  if (/↑ \d+ more/.test(plain[top]!)) return draft(true)
+  if (!/^[❯!]/.test(first)) return absent
+  if (bottom - top > 2 || first[0] === '!') return draft(false)
+  // The cursor sits on a placeholder's first letter, so only that one is not dim.
+  const text = raw[top + 1]!.slice(raw[top + 1]!.indexOf('❯') + 1)
+  let dim = false
+  let solid = ''
+  for (const [, sgr, run] of text.matchAll(/(\x1b\[[0-9;:]*m)?([^\x1b]*)/g)) {
+    if (sgr && isDim(sgr)) dim = true
+    else solid += run
+  }
+  solid = solid.trim()
+  return solid === '' || (dim && solid.length === 1) ? { state: 'ready', text: '', scrolled: false } : draft(false)
+}
+
+/**
+ * The lines where Claude Code says what it is doing: the footer, and those above the
+ * input box that come after its last answer or tool call (`⏺`). What an answer quotes
+ * is not among them: its lines are indented. Empty = no input box on screen.
+ */
+export function statusLines(paneWithEscapes: string): { above: string[]; footer: string[] } {
+  if (inputBoxState(paneWithEscapes) === 'absent') return { above: [], footer: [] }
+  const plain = paneWithEscapes.replace(SGR, '').split('\n')
+  const bottom = plain.findLastIndex(l => RULE.test(l))
+  const top = plain.slice(0, bottom).findLastIndex((_, i) => isTop(plain, i))
+  const above = plain.slice(0, Math.max(0, top))
+  return { above: above.slice(above.findLastIndex(l => l.startsWith('⏺')) + 1).filter(l => /^\S/.test(l)), footer: plain.slice(bottom + 1) }
+}
+
+export const inputBoxState = (paneWithEscapes: string) => inputBox(paneWithEscapes).state

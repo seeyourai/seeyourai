@@ -1,0 +1,46 @@
+{
+  "randomSeed": 7,
+  "days": 30,
+  "callsPerDay": [
+    14,
+    40
+  ],
+  "failRate": 0.02,
+  "tools": {
+    "Read": [
+      "memory/watering.md",
+      "memory/beds.md",
+      "memory/lisbon.md",
+      "memory/packing.md"
+    ],
+    "Edit": [
+      "memory/harvest.md",
+      "memory/lisbon.md",
+      "memory/MEMORY.md"
+    ],
+    "Bash": [
+      "forecast --today",
+      "forecast --tonight",
+      "alerts --active",
+      "git log -3 --oneline"
+    ],
+    "Grep": [
+      "tomato",
+      "ticket",
+      "frost"
+    ],
+    "WebFetch": [
+      "https://example.com/forecast",
+      "https://example.com/timetable"
+    ],
+    "mcp__web__reply": [
+      "Water Bed A this morning.",
+      "Three things are still open."
+    ],
+    "mcp__mail__send_mail": [
+      "Away for four days",
+      "Frost tonight",
+      "Thursday looks dry"
+    ]
+  }
+}

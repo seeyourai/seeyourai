@@ -1,0 +1,24 @@
+{
+  "name": "@seeyourai/talk-sdk",
+  "version": "0.0.0-dev",
+  "description": "Talk to a seeyourai bot from an app: a headless voice core (mic, levels, live talk, events), an optional React UI, and a typed client for the app talk API.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": ["*.css"],
+  "files": ["dist"],
+  "exports": {
+    ".": { "types": "./dist/types/packages/talk-sdk/src/core.d.ts", "default": "./dist/core.js" },
+    "./core": { "types": "./dist/types/packages/talk-sdk/src/core.d.ts", "default": "./dist/core.js" },
+    "./ui": { "types": "./dist/types/packages/talk-sdk/src/ui.d.ts", "default": "./dist/ui.js" },
+    "./server": { "types": "./dist/types/packages/talk-sdk/src/server.d.ts", "default": "./dist/server.js" },
+    "./ui.css": "./dist/ui.css",
+    "./build.json": "./dist/build.json",
+    "./package.json": "./package.json"
+  },
+  "bin": { "talk-sdk": "./dist/cli.js" },
+  "engines": { "node": ">=18" },
+  "peerDependencies": { "react": ">=19" },
+  "peerDependenciesMeta": { "react": { "optional": true } },
+  "scripts": { "build": "bun build.ts" }
+}

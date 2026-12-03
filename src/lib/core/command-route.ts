@@ -1,0 +1,36 @@
+// Noun-first commands: `seeyourai bot restart mybot` is `seeyourai restart mybot`.
+// The flat spelling of every command keeps working (cron lines, service files,
+// schedules and scripts call it), so a noun only routes to the verb it already had.
+// Which verbs the `bot` noun has comes from the CLI's command table (src/cli.ts).
+
+const HELP = new Set(['-h', '--help', 'help'])
+
+export type Route =
+  /** Run `verb` with `args`. `path` is how help names it, e.g. ['bot', 'restart']. */
+  | { kind: 'run'; verb: string; args: string[]; path: string[] }
+  /** The help of a noun; `asked` when the user asked for it (exit 0), not when the verb was left out (exit 1). */
+  | { kind: 'help'; path: string[]; asked: boolean }
+  /** `seeyourai bot <something that is not a bot verb>`. */
+  | { kind: 'unknown'; noun: string; verb: string }
+
+/** Where `argv` (the words after the program name) goes. `argv` must not be empty. */
+export function routeCommand(argv: readonly string[], botVerbs: readonly string[]): Route {
+  const [first = '', ...rest] = argv
+  if (first === 'bot') {
+    const [verb, ...args] = rest
+    if (verb === undefined) return { kind: 'help', path: ['bot'], asked: false }
+    if (HELP.has(verb)) return { kind: 'help', path: ['bot'], asked: true }
+    if (!botVerbs.includes(verb)) return { kind: 'unknown', noun: 'bot', verb }
+    return { kind: 'run', verb, args, path: ['bot', verb] }
+  }
+  // A flat bot verb: the same command, and its help is under the noun.
+  if (botVerbs.includes(first)) return { kind: 'run', verb: first, args: rest, path: ['bot', first] }
+  return { kind: 'run', verb: first, args: rest, path: [first] }
+}
+
+/** How help names the command `words` asks about (`help restart` → ['bot', 'restart']). */
+export function helpPath(words: readonly string[], botVerbs: readonly string[]): string[] {
+  if (!words.length) return []
+  const r = routeCommand(words, botVerbs)
+  return r.kind === 'unknown' ? [r.noun] : r.path
+}

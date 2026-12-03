@@ -1,0 +1,152 @@
+// MAY THIS CALLER COME IN? One decision, for both listeners, made before chat
+// sockets, /mcp and every page and route.
+//
+// Two questions, in order:
+//   1. the network (lib/access/peer-access, lib/access/login-only): who may come near at all;
+//   2. sign-in (`seeyourai auth require`): off, everyone who passed 1 is in.
+//      On, only a session is, with two exceptions:
+//        - someone at this machine (lib/access/caller);
+//        - another listed host, on the machine routes (lib/access/host-credential).
+//      Watch: decided as if on, said in the log, and nobody is refused.
+
+import { checkSession, isConfigured, loadAuth, signInMode, type AuthState } from './auth-store.ts'
+import { clientAddress, isDirectLocal } from './caller.ts'
+import { hostRoute, isHostCall, type HostVerdict, type HostVerifier } from './host-credential.ts'
+import { isLoginOnlyPeer, type LoginOnlyOpts, type RequestAccess } from './login-only.ts'
+import { judgePeer, refusalResponse, type PeerAccessOpts } from './peer-access.ts'
+
+export type Admitted = {
+  access: RequestAccess
+  /** What let it in. 'perimeter' = the network alone (sign-in is not required). */
+  via: 'loopback' | 'session' | 'host' | 'perimeter' | 'login'
+  /** Set with via 'host': the name it is listed under, and what else it may call itself. */
+  host?: { name: string; aliases: string[] }
+  /** Sign-in is required here, so `via` is proof and not only an address. */
+  signIn: boolean
+}
+export type GateResult = { response: Response } | Admitted
+
+export type GateDeps = {
+  authDirPath: string
+  peerAccess: PeerAccessOpts
+  loginOnly: Pick<LoginOnlyOpts, 'cidrs'>
+  verifyHost: HostVerifier
+  /** The session token a request carries, if any. */
+  tokenOf: (req: Request) => string | undefined
+  /** A session was used (Access page: last seen). */
+  touched?: (token: string) => Promise<void> | void
+  /** Refused by the network, not by sign-in. */
+  logRefusal: (peer: string | null | undefined, path: string) => void
+  log?: (line: string) => void
+  now?: () => number
+}
+
+/** What an unauthenticated caller from OUTSIDE the network may reach, when there is a PIN or password to give. */
+const LOGIN_SURFACE = new Set(['/login', '/auth/state', '/auth/password', '/icon.svg', '/api/devices/request', '/api/devices/status'])
+/** More, for a caller the network trusts: passkeys, and the (empty) app manifest. */
+const INSIDE_SURFACE = new Set([
+  ...LOGIN_SURFACE, '/auth/logout', '/auth/login/begin', '/auth/login/finish', '/auth/register/begin', '/auth/register/finish', '/manifest.webmanifest',
+])
+const onSurface = (set: ReadonlySet<string>, path: string, auth: AuthState) => set.has(path) || (path === '/auth/pin' && auth.pinHash !== null)
+
+const DAY = 24 * 60 * 60 * 1000
+/** Callers of the world times paths of their choosing: enough for a household, not for a scanner. */
+const MAX_LINES_A_DAY = 2000
+
+/** Once per key per day. */
+function dailyLog(log: (line: string) => void, now: () => number): (key: string, line: string) => void {
+  let day = 0
+  const said = new Set<string>()
+  return (key, line) => {
+    const d = Math.floor(now() / DAY)
+    if (d !== day) { day = d; said.clear() }
+    if (said.has(key) || said.size > MAX_LINES_A_DAY) return
+    said.add(key)
+    log(said.size > MAX_LINES_A_DAY ? 'daemon: SIGN-IN: too many different callers and paths today, not logging more' : line)
+  }
+}
+
+/** The caller's own text, made fit for one log line. */
+const tidy = (s: string) => s.replace(/[^\x21-\x7e]/g, '?').slice(0, 120)
+
+const isNavigation = (req: Request) =>
+  req.method === 'GET' &&
+  (req.headers.get('sec-fetch-mode') === 'navigate' || (req.headers.get('accept') ?? '').includes('text/html'))
+
+const toLogin = (url: URL) =>
+  new Response(null, {
+    status: 302,
+    headers: { location: `/login?next=${encodeURIComponent(url.pathname + url.search)}`, 'cache-control': 'no-store' },
+  })
+
+export function createGate(d: GateDeps): (req: Request, url: URL, peer: string | null | undefined) => Promise<GateResult> {
+  const now = d.now ?? Date.now
+  const log = d.log ?? ((l: string) => process.stderr.write(l + '\n'))
+  const sayDaily = dailyLog(log, now)
+
+  /** Sign-in is on: what this caller proved, or the refusal. */
+  const signedIn = async (req: Request, url: URL, peer: string | null | undefined, auth: AuthState, session: string | null): Promise<GateResult & { why?: string }> => {
+    if (session) return { access: 'full', via: 'session', signIn: true }
+    if (isDirectLocal(req, peer) && d.peerAccess.trustLoopback !== false) return { access: 'full', via: 'loopback', signIn: true }
+
+    let verdict: HostVerdict = { kind: 'unknown' }
+    const route = hostRoute(req.method, url)
+    let grant = false
+    if (route) {
+      verdict = await d.verifyHost(peer, auth.hosts)
+      const called = isHostCall(req)
+      grant = verdict.kind === 'listed' && (route !== 'chat' || verdict.chat)
+      if (called && grant && verdict.kind === 'listed') return { access: 'host', via: 'host', host: { name: verdict.name, aliases: verdict.aliases }, signIn: true }
+      // Discovery asks this machine about itself by its tailnet address.
+      if (called && verdict.kind === 'self' && route === 'describe') return { access: 'host', via: 'host', host: { name: verdict.name, aliases: [] }, signIn: true }
+    }
+    if (onSurface(INSIDE_SURFACE, url.pathname, auth)) return { access: 'login', via: 'login', signIn: true }
+    if (isNavigation(req) && isConfigured(auth)) return { response: toLogin(url), why: 'no sign-in' }
+    const error = auth.damaged ? 'sign-in is required, and the sign-in file on this host is damaged: see `seeyourai auth status` there'
+      : verdict.kind === 'unlisted' ? `sign-in is required here, and this host does not know '${verdict.name}' yet. On this host run: seeyourai auth hosts add ${verdict.name}`
+      : verdict.kind === 'listed' && !grant ? `host '${verdict.name}' is listed here for mail, not for chat. On this host run: seeyourai auth hosts add ${verdict.name} --chat`
+      : verdict.kind === 'listed' ? 'sign-in is required here. This host is listed, but the call does not say it comes from seeyourai: update seeyourai there'
+      : route ? 'sign-in is required here. If you are another seeyourai host, it has to be listed on this one: seeyourai auth hosts add <name>'
+      : 'sign-in is required'
+    return {
+      response: Response.json({ error, login: '/login' }, { status: 401, headers: { 'cache-control': 'no-store' } }),
+      why: verdict.kind === 'listed' ? (grant ? `host '${verdict.name}' is listed, but this call is not from a seeyourai host that says so (update it there)` : `host '${verdict.name}' is listed for mail, not chat (seeyourai auth hosts add ${verdict.name} --chat)`)
+        : verdict.kind === 'unlisted' ? `host '${verdict.name}' is not listed (seeyourai auth hosts add ${verdict.name})` : route ? 'not a host we know, and no sign-in' : 'no sign-in',
+    }
+  }
+
+  return async (req, url, peer) => {
+    const auth = await loadAuth(d.authDirPath)
+    const mode = signInMode(auth)
+    if (auth.damaged) sayDaily('damaged', 'daemon: SIGN-IN: auth.json is damaged, so sign-in counts as required and nobody is signed in. This machine itself is let in. See: seeyourai auth status')
+    const token = d.tokenOf(req)
+    const session = token && (await checkSession(auth, token, now())) ? token : null
+
+    // 1. The network. Login-only FIRST: it wins over everything judgePeer would
+    // admit (loopback, tailnet, trusted CIDRs, ALLOW_ANY_PEER).
+    if (isLoginOnlyPeer(peer, d.loginOnly) || !judgePeer(peer, d.peerAccess).trusted) {
+      if (session) { await d.touched?.(session); return { access: 'full', via: 'session', signIn: mode === 'on' } }
+      if (auth.passwordHash !== null || auth.pinHash !== null) {
+        if (onSurface(LOGIN_SURFACE, url.pathname, auth)) return { access: 'login', via: 'login', signIn: mode === 'on' }
+        // A human loading a page gets sent somewhere they can act; everything
+        // else (API calls, scanners, peer daemons) gets the plain refusal.
+        if (isNavigation(req)) return { response: toLogin(url) }
+      }
+      d.logRefusal(peer, url.pathname)
+      return { response: refusalResponse() }
+    }
+
+    // 2. Sign-in.
+    if (mode === 'off') return { access: 'full', via: 'perimeter', signIn: false }
+    const r = await signedIn(req, url, peer, auth, session)
+    if (session) await d.touched?.(session)
+    if (r.why) {
+      const at = clientAddress(req, peer)
+      const who = at === (peer ?? null) ? `${at ?? '<unknown>'}` : `${at ?? '<unknown>'} through a proxy here`
+      const line = `${who} -> ${req.method} ${tidy(url.pathname)}: ${r.why}`
+      sayDaily(`${mode} ${at} ${req.method} ${tidy(url.pathname)}`, mode === 'watch' ? `daemon: SIGN-IN WATCH: would refuse ${line}` : `daemon: SIGN-IN REFUSED ${line}`)
+    }
+    if (mode === 'watch') return { access: 'full', via: 'perimeter', signIn: false }
+    return 'response' in r ? { response: r.response } : r
+  }
+}

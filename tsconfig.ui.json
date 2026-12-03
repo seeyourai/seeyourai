@@ -1,0 +1,21 @@
+// Typecheck config for the See Your AI React app (src/ui/**) and the talk SDK's browser code.
+//
+// Separate from tsconfig.json on purpose: browser code needs the DOM lib, which
+// the server config deliberately omits. It is STRICT, because typed data flowing
+// into small components is most of what the React port is actually for. New UI
+// code goes here.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "types": []
+  },
+  "exclude": [],
+  "include": [
+    "src/ui/**/*",
+    "packages/talk-sdk/src/core.ts", "packages/talk-sdk/src/ui.ts", "packages/talk-sdk/src/browser/**/*", "packages/talk-sdk/src/react/**/*"
+  ]
+}

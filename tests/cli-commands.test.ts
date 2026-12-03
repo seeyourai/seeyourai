@@ -1,0 +1,54 @@
+// The CLI's command table (src/cli.ts and src/cli/): every word runs one command, the help
+// lists every command that has help once, and the bot verbs are the ones help lists under `bot`.
+
+import { describe, expect, test } from 'bun:test'
+import { usageOf } from '../src/lib/core/args.ts'
+import { BOT_VERBS, COMMANDS, commandFor, healsDaemon, HELP_SECTIONS } from '../src/cli.ts'
+
+describe('the command table', () => {
+  test('a word runs one command', () => {
+    const words = COMMANDS.flatMap(c => [c.name, ...(c.aliases ?? [])])
+    expect(words.length).toBe(new Set(words).size)
+    for (const w of words) expect(commandFor(w)).toBeDefined()
+  })
+
+  test('help lists every command that has help, once, and only those', () => {
+    const listed = HELP_SECTIONS.flatMap(([, names]) => names)
+    expect(listed.length).toBe(new Set(listed).size)
+    for (const n of listed) expect([n, commandFor(n)?.help?.length]).toEqual([n, expect.any(Number)])
+    const withHelp = COMMANDS.filter(c => c.help).map(c => c.name)
+    expect([...withHelp].sort()).toEqual([...listed].sort())
+  })
+
+  test('each help line is found under its own command', () => {
+    for (const c of COMMANDS.filter(c => c.help)) {
+      const head = c.botVerb ? `  seeyourai bot ${c.name}` : `  seeyourai ${c.name}`
+      expect([c.name, c.help!.every(l => l.startsWith(head) || /^ {3}/.test(l))]).toEqual([c.name, true])
+      const path = c.botVerb ? ['bot', c.name] : [c.name]
+      expect(usageOf(c.help!.join('\n'), path)).toBe(c.help!.join('\n') + '\n')
+    }
+  })
+
+  test('the bot verbs are the ones marked so, in the order help lists them', () => {
+    expect([...BOT_VERBS].sort()).toEqual(COMMANDS.filter(c => c.botVerb).map(c => c.name).sort())
+    // Named in `seeyourai bot <unknown>`'s error, in this order.
+    expect(BOT_VERBS).toEqual([
+      'list', 'new', 'add', 'remove',
+      'start', 'stop', 'restart', 'run', 'launch',
+      'attach', 'peek', 'answer', 'logs',
+      'status', 'info', 'config',
+      'provider', 'access', 'alias',
+    ])
+  })
+
+  test('which commands leave the dashboard service alone', () => {
+    const leave = COMMANDS.flatMap(c => [c.name, ...(c.aliases ?? [])]).filter(w => !healsDaemon(w, []))
+    expect(leave.sort()).toEqual(['update', 'app', 'provision', 'version', '-v', '--version', '-h', '--help', 'help', 'inbox', 'admin', 'attach', 'tmux', 'peek', 'answer', 'mail', 'limits', 'daemon', 'journal', 'stop', 'doctor', 'setup', 'speech', 'dashboard'].sort())
+    for (const sub of ['daemon', 'journal', 'inject', 'reply-fallback']) expect(healsDaemon('internal', [sub])).toBe(false)
+    for (const sub of ['watchdog', 'notify-restart', 'limits-context']) expect(healsDaemon('internal', [sub])).toBe(true)
+  })
+
+  test('an unknown command does not start the dashboard service: it is a typo', () => {
+    for (const verb of ['frobnicate', 'dashbord', 'stauts']) expect([verb, healsDaemon(verb, [])]).toEqual([verb, false])
+  })
+})

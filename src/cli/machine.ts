@@ -1,0 +1,127 @@
+// `seeyourai spawn-session|spawn-worktree|update|version`: this machine and this checkout.
+
+import { parseArgs } from '../lib/core/args.ts'
+import { hasSession } from '../lib/system/tmux.ts'
+import { runUpdate } from '../commands/update.ts'
+import { compiledBinary } from '../lib/core/assets.ts'
+import { releaseTag } from '../lib/core/binary-install.ts'
+import { runBinaryUpdate } from '../commands/update-binary.ts'
+import { botsOnThisHarness, bunInstall, checkNewCode, updateVendored } from '../commands/update-apply.ts'
+import { RUN_ID_RE, SHA_RE } from '../commands/update-state.ts'
+import { launchedHow } from '../commands/update-job.ts'
+import { daemonControl } from '../commands/update-daemon.ts'
+import { spawnSession } from '../commands/spawn-session.ts'
+import { spawnWorktree } from '../commands/spawn-worktree.ts'
+import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
+import { askOnce, atTerminal } from './prompt.ts'
+import type { Command } from './command.ts'
+
+const spawnSessionCmd: Command = {
+  name: 'spawn-session',
+  help: ['  seeyourai spawn-session <dir> [prompt]  detached remote-control session'],
+  run: cmdSpawnSession,
+}
+
+async function cmdSpawnSession(args: string[]): Promise<void> {
+  const dir = args[0] ?? die('usage: seeyourai spawn-session <dir> [prompt]')
+  await spawnSession(dir, args[1], {}, m => process.stdout.write(m + '\n'))
+}
+
+const spawnWorktreeCmd: Command = {
+  name: 'spawn-worktree',
+  help: ['  seeyourai spawn-worktree <repo> <branch> [prompt]  worktree + session'],
+  run: cmdSpawnWorktree,
+}
+
+async function cmdSpawnWorktree(args: string[]): Promise<void> {
+  if (args.length < 2) die('usage: seeyourai spawn-worktree <repo> <branch> [prompt]')
+  await spawnWorktree(args[0]!, args[1]!, args[2], { noSession: process.env.NO_SESSION === '1' }, m =>
+    process.stdout.write(m + '\n'),
+  )
+}
+
+const update: Command = {
+  name: 'update',
+  startsDaemon: false,
+  help: [
+    '  seeyourai update [--check] [--yes] [--force] [--version vYYYY.M.N | --latest | <ref>]',
+    '                                       update this install. The latest release is the default;',
+    '                                       --version names one (v2026.12.1 or 2026.12.1; a beta such',
+    '                                       as v2026.12.2-beta.1 only when named). Without a terminal,',
+    '                                       --yes is needed. Bots are never restarted: each picks the',
+    '                                       update up on its next restart (seeyourai bot restart <bot>).',
+    '                                       A BINARY install (install.sh --binary): downloads that',
+    '                                       release from GitHub, checks it against its SHA256SUMS and',
+    '                                       that it runs, replaces this file in one step, and restarts',
+    '                                       the dashboard service if it runs this file (put back if it',
+    '                                       does not answer). An older --version is a downgrade, and',
+    '                                       says so; --force reinstalls the same one. --check: say what',
+    '                                       it would do, change nothing (exit 10 = newer, 0 = current).',
+    '                                       A private repository needs GH_TOKEN, GITHUB_TOKEN or a',
+    '                                       signed-in gh. SEEYOURAI_RELEASE_URL: a folder of one',
+    "                                       release's files instead, as install.sh reads it.",
+    '                                       A CHECKOUT: moves it to what its remote has (or <ref>,',
+    '                                       or the release tag --version names). Refuses uncommitted or',
+    '                                       unpushed work, checks the new code in a temporary checkout',
+    '                                       first, then fast-forwards, restarts the dashboard service',
+    '                                       (only if it runs this checkout) and rolls back if it does',
+    '                                       not answer on the new commit. --check: exit 10 = an update',
+    '                                       exists, 0 = up to date. A <ref> or --latest older than what',
+    '                                       is checked out is refused unless --force.',
+    '                                       Exit 1 = not updated (nothing was changed), 2 = rolled back,',
+    '                                       3 = rolled back but not fully (the output says whether the',
+    '                                       old code was restored). The dashboard has',
+    '                                       SEEYOURAI_UPDATE_HEALTH_SECONDS (default 30) to answer; a',
+    '                                       slow start is rolled back, safely. Ctrl-C part way puts',
+    '                                       back what has changed before it exits.',
+  ],
+  run: cmdUpdate,
+}
+
+async function cmdUpdate(args: string[]): Promise<void> {
+  const { positionals, values, bools } = parseArgs(args, { boolFlags: ['latest', 'check', 'yes', 'force'], valueFlags: ['run-id', 'expect', 'version'] })
+  const usage = 'usage: seeyourai update [--check] [--yes] [--force] [--version vYYYY.M.N | --latest | <ref>]'
+  const tag = values.version === undefined ? undefined : releaseTag(values.version) ?? die(`update: --version takes a release, like v2026.12.1 or 2026.12.1 (not '${values.version}'); nothing was changed`)
+  if (positionals.length > 1 || [bools.latest, positionals.length > 0, tag !== undefined].filter(Boolean).length > 1) die(usage)
+  if (values['run-id'] !== undefined && !RUN_ID_RE.test(values['run-id'])) die('update: bad --run-id')
+  const confirm = atTerminal() ? async (q: string) => /^y(es)?$/i.test((await askOnce(q)).trim()) : null
+  const runningBots = () => botsOnThisHarness(BOTS_DIR, SELF_HARNESS, hasSession)
+  const out = (line: string) => void process.stdout.write(line + '\n')
+  const dashboardRun = values['run-id'] !== undefined
+  const frame = { home: SEEYOURAI_HOME, check: bools.check, yes: bools.yes, runId: values['run-id'], from: dashboardRun ? 'dashboard' as const : 'cli' as const, how: dashboardRun ? launchedHow(process.env) : undefined, confirm }
+  // A binary install: no checkout to fetch or fast-forward; the file is replaced by a release's.
+  const binary = compiledBinary()
+  if (binary) {
+    if (positionals.length) die(`update: this is a binary install; name a release with --version (not '${positionals[0]}')`)
+    if (values.expect !== undefined) die('update: --expect is for a checkout; a binary install takes --version')
+    process.exitCode = await runBinaryUpdate(
+      { ...frame, dir: binary, binary, current: harnessVersion(), tag, force: bools.force },
+      { daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS, binary }), runningBots, out },
+    )
+    return
+  }
+  if (values.expect !== undefined && !SHA_RE.test(values.expect)) die('update: --expect takes a commit sha')
+  const ref = bools.latest ? 'latest' : tag ?? positionals[0]
+  process.exitCode = await runUpdate(
+    { ...frame, dir: SELF_HARNESS, ref, force: bools.force, expect: values.expect },
+    {
+      install: dir => bunInstall(dir),
+      check: dir => checkNewCode(dir),
+      daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS }),
+      runningBots,
+      vendored: (dir, r, superproject) => updateVendored(dir, r, superproject),
+      out,
+      log: out,
+    },
+  )
+}
+
+const version: Command = {
+  name: 'version',
+  aliases: ['-v', '--version'],
+  startsDaemon: false,
+  help: ['  seeyourai version | --help'],
+  run: async () => void process.stdout.write(`seeyourai ${harnessVersion()}\n`),
+}
+
+export const machineCommands: Command[] = [spawnSessionCmd, spawnWorktreeCmd, update, version]

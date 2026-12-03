@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="{{ site.lang | default: "en" }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0b0c">
+<meta name="color-scheme" content="dark">
+{% seo %}
+<link rel="icon" href="{{ '/assets/favicon.svg' | relative_url }}" type="image/svg+xml">
+<link rel="stylesheet" href="{{ '/assets/css/site.css' | relative_url }}">
+</head>
+<body>
+
+<a class="skip" href="#main">Skip to content</a>
+
+{%- assign here = page.url | remove: ".html" -%}
+<header class="top">
+  <div class="wrap top-inner">
+    <div class="brand-row">
+      <a class="brand" href="https://seeyour.ai" aria-label="See Your AI, home">
+        <svg class="mark" viewBox="0 0 512 512" aria-hidden="true">
+          <defs><linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f97316"/><stop offset="1" stop-color="#ec4899"/></linearGradient></defs>
+          <rect width="512" height="512" rx="112" fill="url(#mg)"/>
+          <path d="M104 256s60-116 152-116 152 116 152 116-60 116-152 116S104 256 104 256Z" fill="none" stroke="#fff" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="256" cy="256" r="52" fill="#fff"/>
+        </svg>
+        <span>See Your AI</span>
+      </a>
+      <a class="docs-tag" href="{{ '/' | relative_url }}"{% if page.url == "/" %} aria-current="page"{% endif %}>Docs</a>
+    </div>
+    <nav class="top-nav" aria-label="Docs">
+      {%- assign nav = "INSTALL:Install,USING:Using,SCHEDULES:Schedules,MAIL:Mail,TELEGRAM:Telegram,SECURITY:Security" | split: "," -%}
+      {%- for item in nav -%}
+        {%- assign parts = item | split: ":" -%}
+        {%- assign slug = "/" | append: parts[0] -%}
+        <a href="{{ slug | append: '.html' | relative_url }}"{% if here == slug %} aria-current="page"{% endif %}>{{ parts[1] }}</a>
+      {%- endfor -%}
+      <a class="gh" href="https://github.com/seeyourai/seeyourai">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap page">
+  <nav class="side" aria-label="All docs">
+    {%- for group in site.data.nav %}
+    <p class="side-head">{{ group.title }}</p>
+    <ul>
+      {%- for p in group.pages %}
+      <li><a href="{{ p.url | relative_url }}"{% if page.url == p.url %} aria-current="page"{% endif %}>{{ p.title }}</a></li>
+      {%- endfor %}
+    </ul>
+    {%- endfor %}
+  </nav>
+<main id="main">
+  <article class="doc">
+{{ content }}
+  </article>
+</main>
+</div>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <nav aria-label="Footer">
+      <a href="https://seeyour.ai">seeyour.ai</a>
+      <a href="https://github.com/seeyourai/seeyourai">GitHub</a>
+      <a href="{{ '/' | relative_url }}">Docs</a>
+      <a href="{{ '/SECURITY.html' | relative_url }}">Security</a>
+      <a href="https://github.com/seeyourai/seeyourai/blob/main/LICENSE">Apache-2.0</a>
+    </nav>
+    <p>Not affiliated with Anthropic.</p>
+  </div>
+</footer>
+
+</body>
+</html>

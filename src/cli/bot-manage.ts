@@ -1,0 +1,317 @@
+// `seeyourai bot list|new|add|remove|start|stop|restart|alias`: making bots, starting and
+// stopping them.
+
+import { existsSync } from 'node:fs'
+import { parseArgs } from '../lib/core/args.ts'
+import { expandTilde } from '../lib/core/paths.ts'
+import { withBotLock } from '../lib/bot/bot-lock.ts'
+import { makeLogger } from '../lib/core/log.ts'
+import { hasSession } from '../lib/system/tmux.ts'
+import { daemonOwner, otherDaemon } from '../lib/access/daemon-proof.ts'
+import { freshly, restartService, restartFleet, formatFleetResults } from '../commands/restart.ts'
+import { daemonServiceAction } from '../commands/daemon-service.ts'
+import { addOllamaBot } from '../commands/bot-create.ts'
+import { bringUp, declaredBot, removeDeclaration, retireServices, startBot, stayedStopped, STAYS_MS, stopAndRemove, stopBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
+import { cloneQuietly, createBot, type NewBotDeps } from '../commands/bot-new.ts'
+import { waitUntilReady } from '../commands/bot-ready.ts'
+import { addBot, configGet, listBots } from '../commands/bots.ts'
+import { aliasBot, noteShortcut } from '../commands/bot-shortcut.ts'
+import { ALIAS_RUN, BOTS_DIR, DAEMON_PORT, defaultBindir, die, lifecycle, managedHere, noteStrayBotFiles, resolveBot, say, SEEYOURAI_HOME, SELF_HARNESS, WATCHDOG_COMMAND, type DaemonStart } from './context.ts'
+import { atTerminal, openPrompt } from './prompt.ts'
+import type { Command } from './command.ts'
+import { newBotRequest } from './bot-new-cli.ts'
+
+const list: Command = {
+  name: 'list',
+  botVerb: true,
+  help: ['  seeyourai bot list                   list declared bots (+ running?)'],
+  run: cmdList,
+}
+
+async function cmdList(): Promise<void> {
+  process.stdout.write(`bots dir: ${BOTS_DIR}\n`)
+  const entries = await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)
+  if (!entries.length) {
+    process.stdout.write('  (no bots yet. Make one:  seeyourai bot new)\n')
+    return
+  }
+  for (const e of entries) {
+    process.stdout.write(`  ${e.name.padEnd(20)} ${e.status.padEnd(8)} ${expandTilde(e.dir)}\n`)
+  }
+}
+
+const newBot: Command = {
+  name: 'new',
+  botVerb: true,
+  help: [
+    '  seeyourai bot new [name]             make a bot and start it; asks for what is left out (at a terminal)',
+    '                   [--dir PATH | --repo URL [--dir PATH]] [--purpose TEXT | --purpose-file PATH|-] [--yes] [--git-sync on|off] [--service] [--no-alias] [--no-remote-control]',
+    '                   [--provider claude|ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking]]',
+    '                                       exit 0 = it can be reached, 1 = nothing was made, 2 = made, but not up (and why)',
+  ],
+  run: async (args, daemon) => void (await makeBot(args, daemon)),
+}
+
+/** null = it was made but not started. */
+export async function makeBot(args: string[], daemon: DaemonStart): Promise<{ name: string; ready: boolean } | null> {
+  const prompt = atTerminal() ? openPrompt(() => die('stopped; nothing was created')) : null
+  try {
+    const deps: NewBotDeps = {
+      seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS,
+      shortcut: args.includes('--no-alias') ? null : { bindir: defaultBindir(), runner: ALIAS_RUN },
+      say: l => say([l]),
+    }
+    const r = await newBotRequest(args, deps, { ask: prompt?.ask, say: l => say([l]) })
+    prompt?.close()
+    const made = await createBot(r, { ...deps, clone: async (repo, dir) => {
+      const stop = new AbortController()
+      const quit = () => stop.abort()
+      process.on('SIGINT', quit) // Ctrl-C: git is ended, and what it wrote removed
+      try {
+        return await cloneQuietly(repo, dir, undefined, stop.signal)
+      } finally {
+        process.off('SIGINT', quit)
+      }
+    } })
+    say([`created ${made.envPath}`, 'link' in made.shortcut ? `alias: ${made.shortcut.link}  →  seeyourai bot run ${made.name}` : `no \`${made.name}\` shortcut: ${made.shortcut.why}`])
+    const up = await bringUp(made.name, r.service, lifecycle(daemon))
+    say(up.did)
+    if (up.notStarted) {
+      say([`${made.name} is made, but could not be started: ${up.notStarted}`, `Try again with:  seeyourai bot start ${made.name}`])
+      process.exitCode = 2
+      return null
+    }
+    return { name: made.name, ready: await reportReady((await declaredBot(SEEYOURAI_HOME, made.name))!) }
+  } finally {
+    prompt?.close()
+  }
+}
+
+const add: Command = {
+  name: 'add',
+  botVerb: true,
+  help: [
+    '  seeyourai bot add <name> [--repo URL] [--dir PATH] [--harness PATH] [--no-alias]',
+    '                   [--provider ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text]]',
+    "                                       declare a bot without starting it ('new' does it all). On a local Ollama model it asks for what is left out (docs/OLLAMA.md)",
+  ],
+  run: cmdAdd,
+}
+
+async function cmdAdd(args: string[]): Promise<void> {
+  const { positionals, values, bools } = parseArgs(args, {
+    valueFlags: ['repo', 'dir', 'harness', 'provider', 'model', 'context', 'ollama-url', 'replies'],
+    boolFlags: ['no-alias'],
+  })
+  const name = positionals[0] ?? die('usage: seeyourai bot add <name> [--repo URL] [--dir PATH] [--harness PATH] [--provider claude|ollama]')
+  const { provider = 'claude' } = values
+  if (provider !== 'claude' && provider !== 'ollama') die(`unknown --provider '${provider}' (claude or ollama)`)
+  const ollama = provider === 'ollama'
+  if (!ollama) {
+    const only = ['model', 'context', 'ollama-url', 'replies'].find(k => values[k] !== undefined)
+    if (only) die(`--${only} is for --provider ollama`)
+  }
+  const f = ollama ? await addOnOllama(name, values) : await addBot(BOTS_DIR, name, { repo: values.repo, dir: values.dir, harness: values.harness })
+  process.stdout.write(`created ${f}\n`)
+  if (!ollama && values.dir && !values.repo && !existsSync(expandTilde(values.dir))) {
+    process.stdout.write(`note: ${values.dir} does not exist yet; make it before starting the bot:  mkdir -p ${values.dir}\n`)
+  }
+  let alias = false
+  if (!bools['no-alias']) {
+    try {
+      const link = await aliasBot(ALIAS_RUN, defaultBindir(), name)
+      process.stdout.write(`alias: ${link}  →  seeyourai bot run ${name}\n`)
+      await noteShortcut(SEEYOURAI_HOME, name, link).catch(() => {})
+      alias = true
+    } catch (err) {
+      process.stdout.write(`no \`${name}\` shortcut: ${err instanceof Error ? err.message : String(err)}\n`)
+    }
+  }
+  if (ollama) {
+    process.stdout.write(`start it:  seeyourai bot run ${name}   then talk to it in the dashboard's Talk tab\n`)
+    process.stdout.write(`on Ollama there is no Telegram, Remote Control or pushed mail, and permission prompts stay on (docs/OLLAMA.md)\n`)
+  } else if (values.repo) process.stdout.write(`run 'seeyourai bot run ${name}' to clone + start it.\n`)
+  else if (!alias) process.stdout.write(`start it with:  seeyourai bot run ${name}\n`)
+  else process.stdout.write(`join it any time with:  ${name}\n`)
+}
+
+async function addOnOllama(name: string, values: Record<string, string>): Promise<string> {
+  const prompt = atTerminal() ? openPrompt(() => die('stopped; nothing was created')) : null
+  try {
+    const r = await addOllamaBot(name, {
+      repo: values.repo, dir: values.dir, harness: values.harness,
+      model: values.model, context: values.context, url: values['ollama-url'],
+      replies: values.replies,
+    }, {
+      botsDir: BOTS_DIR,
+      seeyouraiHome: SEEYOURAI_HOME,
+      harnessDir: SELF_HARNESS,
+      ask: prompt?.ask,
+      say: line => process.stdout.write(line + '\n'),
+      clone: async (repo, dir) => {
+        prompt?.close() // no more questions; give git the terminal
+        const stay = () => {} // Ctrl-C ends git, and we clean up after it
+        process.on('SIGINT', stay)
+        const code = await Bun.spawn(['git', 'clone', '--', repo, dir], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).exited
+        process.off('SIGINT', stay)
+        return code === 0
+      },
+    })
+    return r.envPath
+  } finally {
+    prompt?.close()
+  }
+}
+
+const remove: Command = {
+  name: 'remove',
+  botVerb: true,
+  help: ['  seeyourai bot remove <name> [--stop]   remove the declaration (and stop the bot); its folder stays'],
+  run: cmdRemove,
+}
+
+async function cmdRemove(args: string[], daemon: DaemonStart): Promise<void> {
+  const { positionals, bools } = parseArgs(args, { boolFlags: ['stop'] })
+  const name = positionals[0] ?? die('usage: seeyourai bot remove <name> [--stop]')
+  if (bools.stop) {
+    await managedHere(name)
+    say((await stopAndRemove(name, { ...lifecycle(daemon), bindir: defaultBindir() })).did)
+    return
+  }
+  const session = (await configGet(BOTS_DIR, name, 'TMUX_SESSION').catch(() => '')) || name
+  // Or it would launch a bot that is not there, over and over.
+  const bot = await declaredBot(SEEYOURAI_HOME, name)
+  const remove = () => removeDeclaration(BOTS_DIR, name, defaultBindir())
+  const { envPath, alias } = !bot || bot.provisioned ? await remove() : await withBotLock(SEEYOURAI_HOME, name, 'remove', async () => {
+    say(await retireServices(name, lifecycle(daemon)))
+    return remove()
+  })
+  process.stdout.write(`removed ${envPath} (the bot's folder is left in place)\n`)
+  if (alias) process.stdout.write(`removed ${alias}\n`)
+  if (await hasSession(session).catch(() => false)) {
+    process.stdout.write(`warning: ${name} is still running. Stop it:  tmux kill-session -t '=${session}'\n`)
+  }
+}
+
+const start: Command = {
+  name: 'start',
+  botVerb: true,
+  help: ['  seeyourai bot start <bot>            start it in the background and wait until it can be reached (exit 2 = not up, and why)'],
+  run: cmdStart,
+}
+
+async function cmdStart(args: string[], daemon: DaemonStart): Promise<void> {
+  const name = args[0] ?? die('usage: seeyourai bot start <bot>')
+  const bot = (await declaredBot(SEEYOURAI_HOME, name)) ?? die(`no such bot: ${name} (seeyourai bot list)`)
+  say((await startBot(name, lifecycle(daemon))).did)
+  await reportReady(bot)
+}
+
+const stop: Command = {
+  name: 'stop',
+  botVerb: true,
+  startsDaemon: false,
+  help: ['  seeyourai bot stop <bot>             stop it, and its OS service when it has one'],
+  run: cmdStop,
+}
+
+async function cmdStop(args: string[], daemon: DaemonStart): Promise<void> {
+  const name = args[0] ?? die('usage: seeyourai bot stop <bot>')
+  await managedHere(name)
+  say((await stopBot(name, lifecycle(daemon))).did)
+  // Something that was not found may start it again.
+  // SEEYOURAI_STOP_WATCH_MS: shorter, where a test has nothing to bring it back.
+  const watch = Number(process.env.SEEYOURAI_STOP_WATCH_MS) || STAYS_MS
+  say([`Watching for ${Math.round(watch / 1000)} seconds that it stays stopped (Ctrl-C does no harm).`])
+  if (await stayedStopped(name, lifecycle(daemon), watch)) return
+  say([`${name} is running again. If nobody started it (the dashboard, another terminal), something that is not one of its services in the usual place did: look for what runs  seeyourai bot launch ${name}`])
+  process.exitCode = 2
+}
+
+const restart: Command = {
+  name: 'restart',
+  botVerb: true,
+  help: ['  seeyourai bot restart <bot>          restart the bot (through its OS service when it has one)'],
+  run: cmdRestart,
+}
+
+// Scopes: one bot (its tmux session is killed to reload), the daemon (no session), or
+// --all (every bot and the daemon).
+async function cmdRestart(args: string[]): Promise<void> {
+  const { positionals, bools } = parseArgs(args, { boolFlags: ['all', 'bots-only', 'daemon'] })
+  const target = positionals[0]
+
+  if (target === 'daemon' || (bools.daemon && !bools.all)) {
+    process.stdout.write((await daemonServiceAction('restart')) + '\n')
+    return
+  }
+
+  if (bools.all) {
+    const entries = await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)
+    if (entries.length === 0) die('no bots declared')
+    const names = entries.map(e => e.name)
+    const contexts = []
+    for (const n of names) contexts.push(await resolveBot(n))
+    for (const ctx of contexts) await noteStrayBotFiles(ctx)
+    // Every declared bot, so ones that are down come up too.
+    process.stdout.write(
+      `restarting the whole harness — ${contexts.length} bot(s): ` +
+        entries.map(e => `${e.name}(${e.status})`).join(', ') +
+        `${bools['bots-only'] ? '' : ' + daemon'}\n\n`,
+    )
+    // Console only: a fleet restart spans bots, so it fits no one bot's log.
+    const log = async (m: string) => {
+      process.stdout.write(`${m}\n`)
+    }
+    const results = await restartFleet(contexts, log, { watchdogCommand: WATCHDOG_COMMAND, context: resolveBot })
+
+    let daemonLine: string | undefined
+    if (!bools['bots-only']) {
+      try {
+        daemonLine = '✅ ' + (await daemonServiceAction('restart'))
+      } catch (e) {
+        daemonLine = `❌ daemon — ${e instanceof Error ? e.message : String(e)}`
+      }
+    }
+    process.stdout.write('\n' + formatFleetResults(results, daemonLine) + '\n')
+    if (results.some(r => r.status === 'failed')) process.exitCode = 1
+    return
+  }
+
+  const name = target ?? die('usage: seeyourai bot restart <bot> | daemon | --all [--bots-only]')
+  const ctx = await resolveBot(name)
+  await noteStrayBotFiles(ctx)
+  const log = makeLogger(ctx.logFile, true)
+  // The service label/unit is not derivable from the name, so discover it.
+  await restartService(ctx, { fresh: freshly(ctx, name.includes('/') ? undefined : resolveBot), watchdogCommand: WATCHDOG_COMMAND }, log)
+}
+
+const alias: Command = {
+  name: 'alias',
+  botVerb: true,
+  help: ['  seeyourai bot alias <name> [--bindir DIR]   make a `<name>` shortcut on PATH'],
+  run: cmdAlias,
+}
+
+async function cmdAlias(args: string[]): Promise<void> {
+  const { positionals, values } = parseArgs(args, { valueFlags: ['bindir'] })
+  const name = positionals[0] ?? die('usage: seeyourai bot alias <name> [--bindir DIR]')
+  const link = await aliasBot(ALIAS_RUN, values.bindir || defaultBindir(), name)
+  process.stdout.write(`alias: ${link}  →  seeyourai bot run ${name}\n`)
+  await noteShortcut(SEEYOURAI_HOME, name, link).catch(() => {})
+}
+
+/** Waits until it can be reached, and says what it is stuck on. Exit 2 = it is not up. */
+export async function reportReady(bot: DeclaredBot): Promise<boolean> {
+  const now = await waitUntilReady(bot, { onChange: n => { if (n.state === 'starting') process.stdout.write(`${n.detail}\n`) } })
+  if (now.state === 'ready') {
+    const other = (await daemonOwner(DAEMON_PORT, SEEYOURAI_HOME)) === 'other'
+    say([`${bot.name} is up. Talk to it in the dashboard (http://localhost:${DAEMON_PORT}/bot/${bot.name}), or here:  seeyourai bot attach ${bot.name}`, ...(other ? [otherDaemon(DAEMON_PORT)] : [])])
+    return true
+  }
+  say([`${bot.name} is not up yet: ${now.detail}`, ...(now.fix ? [now.fix.text, ...(now.fix.command ? [`  ${now.fix.command}`] : [])] : [`Look again with:  seeyourai bot status ${bot.name}`])])
+  process.exitCode = 2
+  return false
+}
+
+export const botManageCommands: Command[] = [list, newBot, add, remove, start, stop, restart, alias]

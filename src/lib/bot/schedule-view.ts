@@ -1,0 +1,254 @@
+// How the schedules of a home are shown: the terminal table (`seeyourai schedules`) and the
+// day-by-day calendar the dashboard draws. Pure: commands/schedules.ts gathers the data.
+
+import { nextRuns, runsBetween } from './cron.ts'
+import type { LastRun } from './schedule-runs.ts'
+
+export interface ScheduleInfo {
+  /** schedule id = the file's basename without .md (what `schedule <bot> <name>` takes) */
+  name: string
+  cron: string | null
+  /** plain-English description of the cron, or "(no cron — manual only)" */
+  human: string
+  /** ISO timestamps of the next fire times (empty if no/!cron) */
+  next: string[]
+  /** the schedule's instruction body (frontmatter stripped) — what the run does */
+  body: string
+  /** Of a bot whose schedules are followed (docs/SCHEDULES.md): its newest run. */
+  lastRun?: LastRun
+}
+
+export interface BotSchedules {
+  bot: string
+  dir: string
+  running: boolean
+  schedules: ScheduleInfo[]
+}
+
+// Terminal rendering (default, non-JSON). Compact one-line-per-schedule table.
+export function formatSchedulesText(data: BotSchedules[], now = new Date()): string {
+  if (!data.length) return 'no bots found (pass --bots-dir DIR or declare bots with `seeyourai bot add`)'
+  const lines: string[] = []
+  for (const bot of data) {
+    lines.push(`${bot.running ? '●' : '○'} ${bot.bot}   ${bot.dir}`)
+    if (!bot.schedules.length) {
+      lines.push('    (no schedules)')
+    } else {
+      for (const s of bot.schedules) {
+        const cron = (s.cron ?? '—').padEnd(16)
+        const next = s.next[0] ? `next ${relativeTime(new Date(s.next[0]), now)}` : ''
+        lines.push(`    ${s.name.padEnd(20)} ${cron} ${s.human}${next ? `  ·  ${next}` : ''}`)
+        if (s.lastRun) lines.push(`        last run ${formatRun(s.lastRun)}`)
+      }
+    }
+    lines.push('')
+  }
+  return lines.join('\n').replace(/\n+$/, '\n')
+}
+
+function formatRun(r: LastRun): string {
+  const at = new Date(r.at)
+  const way = r.way === 'channel' ? 'by channel' : r.way === 'type' ? (r.why ? `typed: ${r.why}` : 'typed') : ''
+  return [`${localKey(at)} ${fmtClock(at)}`, r.text, way, r.ackLine ? `"${r.ackLine}"` : ''].filter(Boolean).join('  ·  ')
+}
+
+// --- calendar view-model ----------------------------------------------------
+// Turns the per-bot schedule data into a day-grouped agenda (Today / Tomorrow /
+// date), the shape the web calendar renders. High-frequency routines (every N
+// minutes, hourly) are pulled out as "recurring" so they don't flood the
+// agenda with hundreds of entries; everything else lands on its day.
+
+export interface CalendarEvent {
+  iso: string
+  bot: string
+  schedule: string
+  cron: string
+  human: string
+  body: string
+}
+
+export interface CalendarRecurring {
+  bot: string
+  schedule: string
+  cron: string
+  human: string
+  next: string | null
+  // Summary of one representative firing day — the day of the next run, so a
+  // seasonal routine (e.g. only during a trip) describes a day it actually
+  // fires rather than an empty one. See summarizeDay().
+  perDay: number // fires in that whole local day
+  sampleDay: string // local YYYY-MM-DD the summary describes
+  sampleIsToday: boolean
+  firstAt: string | null // "9:15 AM" — first fire of that day
+  lastAt: string | null // "11:45 PM" — last fire of that day
+  intervalMin: number | null // uniform gap in minutes, or null if irregular
+  times: string[] // every trigger time that day, "9:15 AM" formatted
+  // Local day keys IN THE CALENDAR WINDOW on which this routine fires at all.
+  // A frequent routine can still be day-restricted ("every 5 min on Mondays",
+  // or only during a trip), so the UI must not assume "frequent" = "daily".
+  daysActive: string[]
+}
+
+export interface CalendarDay {
+  key: string // local YYYY-MM-DD
+  label: string // "Today" | "Tomorrow" | "Wed"
+  weekday: string // "WED"
+  day: number // 15
+  month: string // "Jul"
+  events: CalendarEvent[]
+}
+
+export interface Calendar {
+  days: CalendarDay[]
+  recurring: CalendarRecurring[]
+  /** Newest runs that are not done (docs/SCHEDULES.md), of the last week. */
+  unfinished: { bot: string; schedule: string; at: string; text: string }[]
+}
+
+const WEEKDAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const localKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+// A routine is "recurring" (summarized, not enumerated) if it fires more than
+// this many times in the first 24h — i.e. more often than hourly-ish.
+const FREQUENT_PER_DAY = 7
+
+// Cap on trigger times carried in the summary. A per-minute routine would
+// otherwise ship 1440 strings per bot; past this the UI shows the interval
+// and window instead of an exhaustive list.
+const MAX_SUMMARY_TIMES = 60
+
+const fmtClock = (d: Date) => {
+  const h = d.getHours()
+  const m = String(d.getMinutes()).padStart(2, '0')
+  const ampm = h < 12 ? 'AM' : 'PM'
+  const h12 = h % 12 === 0 ? 12 : h % 12
+  return `${h12}:${m} ${ampm}`
+}
+
+// Describes ONE full local day of a frequent routine: how many times it fires,
+// the spacing, and the actual trigger times. Uses the day of `anchor` (the next
+// run) rather than "today", so a routine that is seasonal or windowed still
+// reports a day it genuinely fires on.
+function summarizeDay(cron: string, anchor: Date, today: Date) {
+  const dayStart = new Date(anchor)
+  dayStart.setHours(0, 0, 0, 0)
+  const dayEnd = new Date(dayStart)
+  dayEnd.setDate(dayStart.getDate() + 1)
+
+  const fires = runsBetween(cron, dayStart, dayEnd, 2000)
+  const times = fires.slice(0, MAX_SUMMARY_TIMES).map(fmtClock)
+
+  // Uniform interval only if EVERY consecutive gap matches; a routine like
+  // ":15 and :45 past the hour" is uniform (30m), but "9am + 5pm" is not.
+  let intervalMin: number | null = null
+  if (fires.length > 1) {
+    const gap = Math.round((fires[1]!.getTime() - fires[0]!.getTime()) / 60_000)
+    const uniform = fires.every((t, i) =>
+      i === 0 || Math.round((t.getTime() - fires[i - 1]!.getTime()) / 60_000) === gap)
+    if (uniform) intervalMin = gap
+  }
+
+  return {
+    perDay: fires.length,
+    sampleDay: localKey(dayStart),
+    sampleIsToday: localKey(dayStart) === localKey(today),
+    firstAt: fires.length ? fmtClock(fires[0]!) : null,
+    lastAt: fires.length ? fmtClock(fires[fires.length - 1]!) : null,
+    intervalMin,
+    times,
+  }
+}
+
+// Which days of the agenda window this routine actually fires on. One cheap
+// probe per day (cap 1) — cheaper than enumerating a per-minute cron's runs.
+function activeDays(cron: string, from: Date, days: number): string[] {
+  const start = new Date(from)
+  start.setHours(0, 0, 0, 0)
+  const out: string[] = []
+  for (let i = 0; i < days; i++) {
+    const dayStart = new Date(start)
+    dayStart.setDate(start.getDate() + i)
+    const dayEnd = new Date(dayStart)
+    dayEnd.setDate(dayStart.getDate() + 1)
+    if (runsBetween(cron, dayStart, dayEnd, 1).length) out.push(localKey(dayStart))
+  }
+  return out
+}
+
+export function buildCalendar(bots: BotSchedules[], from: Date, days = 7): Calendar {
+  const dayMs = 86_400_000
+  const until = new Date(from.getTime() + days * dayMs)
+  const next24 = new Date(from.getTime() + dayMs)
+
+  const recurring: CalendarRecurring[] = []
+  const byDay = new Map<string, CalendarEvent[]>()
+
+  for (const bot of bots) {
+    for (const s of bot.schedules) {
+      if (!s.cron) continue
+      const cron = s.cron
+      const firstDayFires = runsBetween(cron, from, next24, FREQUENT_PER_DAY + 1)
+      if (firstDayFires.length > FREQUENT_PER_DAY) {
+        const nx = nextRuns(cron, from, 1)[0]
+        recurring.push({
+          bot: bot.bot,
+          schedule: s.name,
+          cron,
+          human: s.human,
+          next: nx ? nx.toISOString() : null,
+          ...summarizeDay(cron, nx ?? from, from),
+          daysActive: activeDays(cron, from, days),
+        })
+        continue
+      }
+      for (const t of runsBetween(cron, from, until, 200)) {
+        const ev: CalendarEvent = { iso: t.toISOString(), bot: bot.bot, schedule: s.name, cron, human: s.human, body: s.body }
+        const key = localKey(t)
+        const arr = byDay.get(key)
+        if (arr) arr.push(ev)
+        else byDay.set(key, [ev])
+      }
+    }
+  }
+
+  const start = new Date(from)
+  start.setHours(0, 0, 0, 0)
+  const daysOut: CalendarDay[] = []
+  for (let i = 0; i < days; i++) {
+    const d = new Date(start)
+    d.setDate(start.getDate() + i)
+    const key = localKey(d)
+    const events = (byDay.get(key) ?? []).sort((a, b) => a.iso.localeCompare(b.iso))
+    daysOut.push({
+      key,
+      label: i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : WEEKDAYS[d.getDay()]![0]! + WEEKDAYS[d.getDay()]!.slice(1).toLowerCase(),
+      weekday: WEEKDAYS[d.getDay()]!,
+      day: d.getDate(),
+      month: MONTHS[d.getMonth()]!,
+      events,
+    })
+  }
+
+  recurring.sort((a, b) => a.bot.localeCompare(b.bot) || a.schedule.localeCompare(b.schedule))
+  const unfinished = bots
+    .flatMap(b => b.schedules.flatMap(s => (s.lastRun && !/^(processed|typed)$/.test(s.lastRun.state) ? [{ bot: b.bot, schedule: s.name, at: s.lastRun.at, text: s.lastRun.text }] : [])))
+    .filter(r => from.getTime() - Date.parse(r.at) < 7 * dayMs)
+    .sort((a, b) => b.at.localeCompare(a.at))
+  return { days: daysOut, recurring, unfinished }
+}
+
+// "in 3h 20m" / "in 2d 4h" / "now". Small, dependency-free.
+function relativeTime(target: Date, from = new Date()): string {
+  let secs = Math.round((target.getTime() - from.getTime()) / 1000)
+  if (secs <= 0) return 'now'
+  const d = Math.floor(secs / 86400)
+  secs -= d * 86400
+  const h = Math.floor(secs / 3600)
+  secs -= h * 3600
+  const m = Math.floor(secs / 60)
+  if (d > 0) return `in ${d}d ${h}h`
+  if (h > 0) return `in ${h}h ${m}m`
+  return `in ${m}m`
+}

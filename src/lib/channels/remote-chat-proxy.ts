@@ -1,0 +1,313 @@
+// The PROXY half of remote bots (remote-bots.ts): `/api/chat/<bot>@<host>/…` forwarded to that
+// peer's `/api/chat/<bot>/…`. Routes are a whitelist, path segments are charset-checked, bodies
+// are capped, calls time out, and only the few headers a route needs are forwarded.
+
+import { MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
+import { foldMessages, isReactionEmoji } from './chat-reactions.ts'
+import { HOST_CALL } from '../access/host-credential.ts'
+import { sleep as realSleep } from '../system/proc.ts'
+import { readBodyUpTo } from '../core/read-body.ts'
+import { type Fetch, peerBase, type RemotePeer } from './remote-bots.ts'
+
+/** A thread id we forward: the charset chat.ts sanitizeId() keeps. */
+const THREAD_RE = /^[A-Za-z0-9_-]{1,64}$/
+/** A stored attachment name (what saveAttachment() and the web channel write). */
+const ATTACHMENT_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}(\.[A-Za-z0-9]{1,8})?$/
+/** A message id: chat.ts ids are short hex/base36 tokens. */
+const MSG_ID_RE = /^[A-Za-z0-9_-]{1,64}$/
+
+/** Request-body caps, per route. */
+export const PROXY_LIMITS = {
+  /** POST …/send and …/threads: a JSON `{ text }`. */
+  jsonBytes: 256 * 1024,
+  /** POST …/attach: the dashboard's own cap is 25MB of files; allow the multipart overhead. */
+  attachBytes: 26 * 1024 * 1024,
+  /** GET …/attachments/<id>: what we will relay back. */
+  downloadBytes: 50 * 1024 * 1024,
+} as const
+
+export interface ProxyOpts {
+  /** Resolve an address's host to a discovered peer (null = not one we know). */
+  resolvePeer: (host: string) => Promise<RemotePeer | null>
+  fetch?: Fetch
+  /** Ordinary request timeout. */
+  timeoutMs?: number
+  /** Upload / send timeout. */
+  writeTimeoutMs?: number
+  /** Short-poll interval when an older peer ignores ?waitMs. */
+  pollMs?: number
+  /** Largest attachment relayed back (default PROXY_LIMITS.downloadBytes). */
+  maxDownloadBytes?: number
+  now?: () => number
+  sleep?: (ms: number) => Promise<void>
+}
+
+const nostore = { 'cache-control': 'no-store' }
+const jsonError = (status: number, error: string, extra: Record<string, unknown> = {}) =>
+  Response.json({ error, ...extra }, { status, headers: nostore })
+
+class ProxyError extends Error {
+  constructor(public status: number, message: string, public extra: Record<string, unknown> = {}) {
+    super(message)
+  }
+}
+
+/** Read a request body, refusing more than `max` bytes (declared or actual) with a 413. */
+const readCapped = (req: Request, max: number): Promise<Uint8Array> =>
+  readBodyUpTo(req, max, declared =>
+    new ProxyError(413, declared !== null ? `request body is ${declared} bytes; the limit is ${max}` : `request body exceeds the ${max}-byte limit`))
+
+/** A remote's answer to a non-2xx, mapped to something the page can act on. */
+async function mapRemoteFailure(res: Response, where: string): Promise<ProxyError> {
+  let detail = ''
+  try {
+    const t = await res.text()
+    try { detail = String((JSON.parse(t) as { error?: unknown }).error ?? '') } catch { detail = t }
+  } catch { /* no body */ }
+  detail = detail.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 300)
+  const s = res.status
+  if (s === 401 || s === 403) {
+    return new ProxyError(502, `${where} refused this host (HTTP ${s}) — ${detail || 'it must let this machine in'}`, { remoteStatus: s })
+  }
+  if (s >= 500) return new ProxyError(502, `${where} failed (HTTP ${s})${detail ? `: ${detail}` : ''}`, { remoteStatus: s })
+  // 400 / 404 / 405 / 413 / 416 …: the caller's request was the problem; keep the status.
+  return new ProxyError(s, `${where}: ${detail || `HTTP ${s}`}`, { remoteStatus: s })
+}
+
+/**
+ * The chat proxy. `handle()` takes a request for `/api/chat/<bot>@<host>/<rest>`
+ * (already split) and answers it from that peer. Routes are a whitelist:
+ *   GET  threads                list           POST threads   create { id? }
+ *   GET  threads/<tid>          read (?after=&waitMs= long-poll, emulated for older peers)
+ *   POST threads/<tid>/send     send { text }  POST threads/<tid>/attach  multipart
+ *   POST threads/<tid>/react    react { target, emoji, remove? }
+ *   GET  attachments/<id>       a stored file (Range passes through)
+ *   GET  ''  / POST send        the "main" thread aliases
+ */
+export function createRemoteChatProxy(opts: ProxyOpts) {
+  const doFetch: Fetch = opts.fetch ?? ((u, i) => fetch(u, i))
+  const timeoutMs = opts.timeoutMs ?? 10_000
+  const writeTimeoutMs = opts.writeTimeoutMs ?? 60_000
+  const pollMs = opts.pollMs ?? 1500
+  const maxDownload = opts.maxDownloadBytes ?? PROXY_LIMITS.downloadBytes
+  const now = opts.now ?? (() => Date.now())
+  const sleep = opts.sleep ?? realSleep
+
+  const target = async (host: string): Promise<RemotePeer> => {
+    const peer = await opts.resolvePeer(host)
+    if (!peer) throw new ProxyError(404, `no reachable seeyourai host named '${host}' on the tailnet`, { host })
+    return peer
+  }
+
+  const call = async (peer: RemotePeer, bot: string, segs: string[], init: RequestInit & { query?: URLSearchParams; timeout?: number } = {}): Promise<Response> => {
+    const path = [encodeURIComponent(bot), ...segs.map(s => encodeURIComponent(s))].join('/')
+    const qs = init.query && [...init.query.keys()].length ? `?${init.query.toString()}` : ''
+    const url = `${peerBase(peer)}/api/chat/${path}${qs}`
+    const where = `remote host '${peer.name}'`
+    try {
+      return await doFetch(url, { method: init.method ?? 'GET', headers: { ...(init.headers as Record<string, string> | undefined), ...HOST_CALL }, body: init.body, signal: AbortSignal.timeout(init.timeout ?? timeoutMs), redirect: 'manual' })
+    } catch (err) {
+      const name = (err as { name?: string })?.name
+      if (name === 'TimeoutError' || name === 'AbortError') throw new ProxyError(504, `${where} did not answer in time`, { host: peer.name })
+      throw new ProxyError(502, `${where} is unreachable: ${err instanceof Error ? err.message : String(err)}`, { host: peer.name })
+    }
+  }
+
+  const json = async <T>(res: Response, where: string): Promise<T> => {
+    if (res.status >= 300 && res.status < 400) throw new ProxyError(502, `${where} answered with a redirect, which is not followed`)
+    if (!res.ok) throw await mapRemoteFailure(res, where)
+    try {
+      return (await res.json()) as T
+    } catch {
+      throw new ProxyError(502, `${where} sent a response that is not JSON`)
+    }
+  }
+
+  /** Plain read of a remote thread. Also what the remote chat socket polls. */
+  const readThread = async (peer: RemotePeer, bot: string, tid: string, query?: URLSearchParams, timeout?: number): Promise<ChatMessage[]> => {
+    const body = await json<{ messages?: ChatMessage[] }>(await call(peer, bot, ['threads', tid], { query, timeout }), `remote host '${peer.name}'`)
+    // Fold raw reaction lines from a peer that predates reactions, so they never show as messages.
+    return Array.isArray(body?.messages) ? foldMessages<ChatMessage>(body.messages) : []
+  }
+
+  /**
+   * ?after=<id>&waitMs=<n>: forward it, and if an older peer answers at once without
+   * the reply, short-poll here so the page gets the same long-poll behaviour.
+   */
+  const longPoll = async (peer: RemotePeer, bot: string, tid: string, after: string, waitMs: number): Promise<ChatMessage[]> => {
+    const started = now()
+    const q = new URLSearchParams({ after, waitMs: String(waitMs) })
+    let messages = await readThread(peer, bot, tid, q, waitMs + timeoutMs)
+    while (!replyAfter(messages, after) && now() - started + pollMs < waitMs) {
+      await sleep(pollMs)
+      messages = await readThread(peer, bot, tid)
+    }
+    return messages
+  }
+
+  async function handle(req: Request, url: URL, addr: { bot: string; host: string; address: string }, rest: string): Promise<Response> {
+    try {
+      const m = req.method.toUpperCase()
+      const segs = rest === '' ? [] : rest.split('/').map(s => {
+        try { return decodeURIComponent(s) } catch { throw new ProxyError(400, 'bad path encoding') }
+      })
+      const tidOk = (t: string | undefined): t is string => !!t && THREAD_RE.test(t)
+      const peer = await target(addr.host)
+      const where = `remote host '${peer.name}'`
+      const relabel = <T extends Record<string, unknown>>(b: T) => ({ ...b, bot: addr.address, host: peer.name })
+
+      // GET threads / POST threads
+      if (segs.length === 1 && segs[0] === 'threads') {
+        if (m === 'GET') return Response.json(relabel(await json<Record<string, unknown>>(await call(peer, addr.bot, ['threads']), where)), { headers: nostore })
+        if (m === 'POST') {
+          const raw = await readCapped(req, 4096)
+          let id: string | undefined
+          try { id = raw.length ? (JSON.parse(new TextDecoder().decode(raw)) as { id?: unknown }).id as string | undefined : undefined } catch { id = undefined }
+          if (id !== undefined && (typeof id !== 'string' || !THREAD_RE.test(id))) throw new ProxyError(400, 'bad thread id')
+          const res = await call(peer, addr.bot, ['threads'], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(id ? { id } : {}), timeout: writeTimeoutMs })
+          return Response.json(await json<Record<string, unknown>>(res, where), { headers: nostore })
+        }
+        throw new ProxyError(405, 'GET or POST only')
+      }
+      // threads/<tid>[/send|/attach|/react]
+      if (segs[0] === 'threads' && (segs.length === 2 || segs.length === 3)) {
+        const tid = segs[1]
+        if (!tidOk(tid)) throw new ProxyError(400, 'bad thread id')
+        const op = segs[2]
+        if (op === undefined) {
+          if (m !== 'GET') throw new ProxyError(405, 'GET only')
+          const after = url.searchParams.get('after') ?? ''
+          const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, Math.floor(Number(url.searchParams.get('waitMs')) || 0)))
+          if (after && !MSG_ID_RE.test(after)) throw new ProxyError(400, 'bad after= id')
+          const messages = after && waitMs > 0 ? await longPoll(peer, addr.bot, tid, after, waitMs) : await readThread(peer, addr.bot, tid)
+          return Response.json({ bot: addr.address, host: peer.name, thread: tid, messages }, { headers: nostore })
+        }
+        // `return await`: a rejection must land in THIS try, not escape it.
+        if (op === 'send') return await send(peer, addr, tid, req)
+        if (op === 'attach') return await attach(peer, addr, tid, req)
+        if (op === 'react') return await react(peer, addr, tid, req)
+        throw new ProxyError(404, `unknown chat path '${rest}'`)
+      }
+      // attachments/<id>
+      if (segs.length === 2 && segs[0] === 'attachments') {
+        if (m !== 'GET' && m !== 'HEAD') throw new ProxyError(405, 'GET only')
+        const id = segs[1]!
+        if (!ATTACHMENT_RE.test(id)) throw new ProxyError(400, 'bad attachment id')
+        const headers: Record<string, string> = {}
+        const range = req.headers.get('range')
+        if (range && /^bytes=\d*-\d*$/.test(range.trim())) headers.range = range.trim()
+        // Always GET upstream (the chat route there is GET-only); a HEAD just drops the body.
+        const res = await call(peer, addr.bot, ['attachments', id], { headers })
+        if (res.status >= 300 && res.status < 400) throw new ProxyError(502, `${where} answered with a redirect, which is not followed`)
+        if (!res.ok && res.status !== 416) throw await mapRemoteFailure(res, where)
+        const len = Number(res.headers.get('content-length'))
+        if (Number.isFinite(len) && len > maxDownload) {
+          await res.body?.cancel().catch(() => {})
+          throw new ProxyError(413, `the attachment is larger than this host relays (${maxDownload} bytes)`)
+        }
+        // Our own safety headers: the file is served from this origin, so it must be inert here.
+        const out = new Headers({
+          'content-type': safeContentType(res.headers.get('content-type')),
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': 'sandbox; default-src \'none\'; img-src \'self\' data:; media-src \'self\'; style-src \'unsafe-inline\'',
+          'cache-control': 'private, max-age=300',
+        })
+        for (const h of ['content-length', 'content-range', 'accept-ranges']) {
+          const v = res.headers.get(h)
+          if (v) out.set(h, v)
+        }
+        if (m === 'HEAD') await res.body?.cancel().catch(() => {})
+        return new Response(m === 'HEAD' ? null : capStream(res.body, maxDownload), { status: res.status, headers: out })
+      }
+      // Aliases onto "main".
+      if (segs.length === 0) {
+        if (m !== 'GET') throw new ProxyError(405, 'GET only')
+        return Response.json({ bot: addr.address, host: peer.name, thread: 'main', messages: await readThread(peer, addr.bot, 'main') }, { headers: nostore })
+      }
+      if (segs.length === 1 && segs[0] === 'send') return await send(peer, addr, 'main', req)
+      throw new ProxyError(404, `unknown chat path '${rest}'`)
+    } catch (err) {
+      if (err instanceof ProxyError) return jsonError(err.status, err.message, { remote: addr.address, ...err.extra })
+      return jsonError(500, err instanceof Error ? err.message : String(err), { remote: addr.address })
+    }
+  }
+
+  async function send(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request): Promise<Response> {
+    if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
+    const raw = await readCapped(req, PROXY_LIMITS.jsonBytes)
+    let text = ''
+    try { text = String((JSON.parse(new TextDecoder().decode(raw)) as { text?: unknown }).text ?? '') } catch { throw new ProxyError(400, 'expected JSON { text }') }
+    if (!text) throw new ProxyError(400, 'text required')
+    // Re-serialised so only `text` crosses.
+    const res = await call(peer, addr.bot, ['threads', tid, 'send'], {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }), timeout: writeTimeoutMs,
+    })
+    const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
+    return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
+  }
+
+  async function react(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request): Promise<Response> {
+    if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
+    const raw = await readCapped(req, 4096)
+    let b: { target?: unknown; emoji?: unknown; remove?: unknown }
+    try { b = JSON.parse(new TextDecoder().decode(raw)) as typeof b } catch { throw new ProxyError(400, 'expected JSON { target, emoji }') }
+    if (typeof b?.target !== 'string' || !MSG_ID_RE.test(b.target)) throw new ProxyError(400, 'bad target message id')
+    if (!isReactionEmoji(b.emoji)) throw new ProxyError(400, 'emoji must be a single emoji')
+    if (b.remove !== undefined && typeof b.remove !== 'boolean') throw new ProxyError(400, 'remove must be true or false')
+    // Re-serialised: only these three fields cross.
+    const out: { target: string; emoji: string; remove?: boolean } = { target: b.target, emoji: b.emoji }
+    if (b.remove !== undefined) out.remove = b.remove
+    const res = await call(peer, addr.bot, ['threads', tid, 'react'], {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(out), timeout: writeTimeoutMs,
+    })
+    const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
+    return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
+  }
+
+  async function attach(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request): Promise<Response> {
+    if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
+    const ct = req.headers.get('content-type') ?? ''
+    if (!/^multipart\/form-data;\s*boundary=[^\s;]{1,200}$/i.test(ct.trim())) throw new ProxyError(400, 'expected multipart/form-data with a `file` part')
+    const raw = await readCapped(req, PROXY_LIMITS.attachBytes)
+    const res = await call(peer, addr.bot, ['threads', tid, 'attach'], {
+      method: 'POST', headers: { 'content-type': ct.trim() }, body: raw, timeout: writeTimeoutMs,
+    })
+    const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
+    return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
+  }
+
+  return {
+    handle,
+    /** For the remote chat socket: resolve + read, throwing a plain Error on failure. */
+    async read(addr: { bot: string; host: string }, tid: string): Promise<ChatMessage[]> {
+      if (!THREAD_RE.test(tid)) throw new Error('bad thread id')
+      try {
+        return await readThread(await target(addr.host), addr.bot, tid)
+      } catch (err) {
+        throw new Error(err instanceof Error ? err.message : String(err))
+      }
+    },
+  }
+}
+
+export type RemoteChatProxy = ReturnType<typeof createRemoteChatProxy>
+
+/** A remote's content type, reduced to one we are willing to serve from this origin. */
+function safeContentType(raw: string | null): string {
+  const t = String(raw ?? '').split(';')[0]!.trim().toLowerCase()
+  if (/^(image\/(png|jpeg|gif|webp)|audio\/[a-z0-9.+-]+|video\/(mp4|webm)|application\/pdf|text\/plain)$/.test(t)) return t
+  return 'application/octet-stream'
+}
+
+/** A body that errors (and cancels upstream) once more than `max` bytes have passed — for a peer that sends no length. */
+function capStream(body: ReadableStream<Uint8Array> | null, max: number): ReadableStream<Uint8Array> | null {
+  if (!body) return null
+  let n = 0
+  return body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, ctl) {
+      n += chunk.byteLength
+      if (n > max) ctl.error(new Error(`attachment exceeds the ${max}-byte relay limit`))
+      else ctl.enqueue(chunk)
+    },
+  }))
+}

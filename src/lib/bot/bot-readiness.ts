@@ -1,0 +1,178 @@
+// Is a bot really up, or what is it stuck on? Pure: what was observed -> a verdict.
+// The I/O half is commands/bot-ready.ts.
+
+import type { ChannelState } from '../channels/channel-status.ts'
+import { parseMenu } from './menu.ts'
+import { analyzePrompt, inputBox } from './prompt-detect.ts'
+import { trustDialogHint } from './trust-dialog.ts'
+import { showsTurn } from '../claude/turn.ts'
+
+export type StuckKind =
+  | 'claude-missing'
+  | 'first-run'
+  | 'login'
+  | 'trust'
+  | 'bypass'
+  | 'dev-channels'
+  | 'mcp-approval'
+  | 'prompt'
+  | 'exits'
+  | 'channels'
+  | 'slow'
+
+export interface Readiness {
+  state: 'stopped' | 'starting' | 'ready' | 'stuck'
+  stuck?: StuckKind
+  /** One plain sentence. */
+  detail: string
+  /** What to do about it, when stuck. */
+  fix?: { text: string; command?: string }
+}
+
+export interface Observed {
+  bot: string
+  sessionUp: boolean
+  /** Seconds since the session was started; null = unknown. */
+  ageSec: number | null
+  /** The command BOT_CMD runs, when this process cannot find it. */
+  missingBinary?: string
+  /** The visible pane, captured with escapes; null = unreadable. */
+  pane: string | null
+  /** What must be running for messages to arrive. */
+  channels: Pick<ChannelState, 'name' | 'health'>[]
+  /** The harness log since the session started. */
+  log: string
+}
+
+/** The watchdog answers the trust and channel dialogs itself in its first 20 seconds. */
+const ANSWERED_WITHIN_SEC = 35
+/** Bots start 15 seconds apart, so a launch can wait its turn. */
+const SLOW_AFTER_SEC = 120
+/** A channel server takes a few seconds after the session is up. */
+const CHANNELS_AFTER_SEC = 75
+
+const ESC = /\x1b\[[0-9;:?]*[A-Za-z]/g
+// Its own line or the footer: a bot may write about being logged out.
+const NOT_LOGGED_IN = /^\s*[⎿⏺]?\s*(Not logged in|Login expired|Invalid API key|OAuth token (has been )?revoked)\s*·\s*(Please )?run \/login\b[^.]{0,30}$/i
+const LOGIN_SCREEN = /Select login method|Paste code here if prompted|Claude account with subscription/
+const THEME = /^\s*(Choose the text style that looks best with your terminal|Let's get started\.)\s*$/m
+const NOTES = /^\s*Security notes:\s*$/m
+/** What a conversation draws: its marks, or a turn. */
+const TALK = /^\s*[⏺●⎿]/m
+const BYPASS = /Bypass Permissions mode/
+const MCP_NEW = /New MCP servers? found in \.mcp\.json|MCP servers? found in this project/
+
+/** Claude Code's first-run screens: they stand alone, and end in the theme's menu or in "Press Enter". Not text that quotes them. */
+export function firstRunScreen(plain: string): 'theme' | 'notes' | null {
+  if (TALK.test(plain) || showsTurn(plain) || asksForTool(plain)) return null
+  const menu = parseMenu(plain)
+  if (menu && THEME.test(plain) && menu.rows.some(r => /^(\d+\.\s+)?(Dark|Light) mode$/.test(r))) return 'theme'
+  if (!menu && NOTES.test(plain) && /^\s*Press Enter to continue\W*$/.test(plain.split('\n').filter(l => l.trim()).at(-1) ?? '')) return 'notes'
+  return null
+}
+
+/** A question about one action of a bot at work. */
+export const asksForTool = (plain: string): boolean => {
+  const p = analyzePrompt(plain)
+  return p.blocked && (p.kind === 'tool-permission' || p.kind === 'computer-use-access')
+}
+
+export function classify(o: Observed): Readiness {
+
+  const stuck = (kind: StuckKind, detail: string, fix: Readiness['fix']): Readiness => ({ state: 'stuck', stuck: kind, detail, fix })
+  const answer = (text: string) => ({ text, command: `seeyourai bot attach ${o.bot}` })
+  const pane = o.pane ?? ''
+  const plain = pane.replace(ESC, '')
+  const lines = plain.split('\n').filter(l => l.trim())
+  const box = inputBox(pane).state
+  const age = o.ageSec
+
+  if (o.missingBinary && box === 'absent') {
+    return {
+      state: o.sessionUp ? 'stuck' : 'stopped',
+      stuck: 'claude-missing',
+      detail: `'${o.missingBinary}' is not installed, or not where bots look for it.`,
+      fix: { text: 'Install Claude Code, then start the bot again.', command: 'curl -fsSL https://claude.ai/install.sh | bash' },
+    }
+  }
+  if (!o.sessionUp) return { state: 'stopped', detail: 'It is not running.' }
+
+  // Screens that replace the input box. A bot that merely talks about one has its box.
+  if (box === 'absent') {
+    if (firstRunScreen(plain)) {
+      return stuck('first-run', 'Claude Code is asking its first-run questions (theme, login).', {
+        text: 'Run Claude Code once in a terminal on this machine, answer its questions, leave with /exit, then restart the bot.',
+        command: 'claude --dangerously-skip-permissions',
+      })
+    }
+    if (LOGIN_SCREEN.test(plain)) return notLoggedIn(o.bot)
+    if (BYPASS.test(plain) && /Yes, I accept|No, exit/.test(plain)) {
+      return stuck('bypass', 'Claude Code asks you to accept that this bot runs without permission prompts. That is yours to answer, once per machine.', {
+        text: 'Open its terminal, read the warning, and choose "Yes, I accept".',
+        command: `seeyourai bot attach ${o.bot}`,
+      })
+    }
+    if (trustDialogHint(plain)) {
+      if (age !== null && age < ANSWERED_WITHIN_SEC) return { state: 'starting', detail: 'Answering "do you trust this folder?".' }
+      return stuck('trust', 'Claude Code asks whether to trust the bot\'s folder.', answer('Open its terminal and choose "Yes, I trust this folder".'))
+    }
+    const prompt = analyzePrompt(plain)
+    if (prompt.blocked && prompt.kind === 'dev-channels') {
+      if (age !== null && age < ANSWERED_WITHIN_SEC) return { state: 'starting', detail: 'Answering the development-channels question.' }
+      return stuck('dev-channels', 'Claude Code asks whether to load the message channels.', answer('Open its terminal and press Enter to confirm.'))
+    }
+    if (MCP_NEW.test(plain)) return stuck('mcp-approval', 'Claude Code asks whether to use the servers in the bot\'s .mcp.json.', answer('Open its terminal and approve them.'))
+    if (prompt.blocked) return stuck('prompt', 'It is waiting for an answer to a question on its screen.', answer('Open its terminal and answer it.'))
+  }
+  if (lines.slice(-14).some(l => NOT_LOGGED_IN.test(l))) return notLoggedIn(o.bot)
+
+  const exits = [...o.log.matchAll(/agent exited with code (\S+)/g)].map(m => m[1]!)
+  if (exits.at(-1) === '127' && box === 'absent') {
+    return stuck('claude-missing', 'Its launch command could not be found.', { text: 'Install Claude Code, then restart the bot.', command: `seeyourai bot restart ${o.bot}` })
+  }
+  if (exits.length >= 2 && box === 'absent') {
+    return stuck('exits', `Claude Code keeps exiting (${exits.length} times, last with code ${exits.at(-1)}).`, {
+      text: 'Its log and screen say why.', command: `seeyourai bot logs ${o.bot}`,
+    })
+  }
+
+  const up = box !== 'absent' || showsTurn(plain)
+  const down = o.channels.filter(c => c.health !== 'connected')
+  if (up && !down.length) return { state: 'ready', detail: 'It is running and can be reached.' }
+  if (up) {
+    const unknown = down.every(c => c.health === 'unknown')
+    const names = down.map(c => c.name).join(' and ')
+    if (age !== null && age < CHANNELS_AFTER_SEC) return { state: 'starting', detail: `Claude Code is up; waiting for ${names}.` }
+    if (unknown) return stuck('channels', `It is running, but whether ${names} is connected could not be checked.`, { text: 'Look again in a moment.', command: `seeyourai bot status ${o.bot}` })
+    return stuck('channels', `It is running, but ${names} is not connected, so messages there do not reach it.`, {
+      text: 'Restart it; if that does not help, its /mcp screen says why.', command: `seeyourai bot restart ${o.bot}`,
+    })
+  }
+  if (!/launching:/.test(o.log) && (age === null || age < SLOW_AFTER_SEC)) {
+    return { state: 'starting', detail: /launch gate: waiting/.test(o.log) ? 'Waiting its turn: bots start 15 seconds apart.' : 'Its session is starting.' }
+  }
+  if (age === null || age < SLOW_AFTER_SEC) return { state: 'starting', detail: 'Claude Code is starting.' }
+  return stuck('slow', 'Its session is running, but Claude Code\'s prompt is not on its screen.', answer('Open its terminal to see what it shows.'))
+}
+
+function notLoggedIn(bot: string): Readiness {
+  return {
+    state: 'stuck',
+    stuck: 'login',
+    detail: 'Claude Code is not logged in.',
+    fix: { text: 'Open its terminal, type /login and follow it (or run "claude" in a terminal on this machine and log in there), then restart the bot.', command: `seeyourai bot attach ${bot}` },
+  }
+}
+
+/** The log lines at or after `sinceMs` (they start with a local `[YYYY-MM-DD HH:MM:SS]`). */
+export function logSince(text: string, sinceMs: number | null): string {
+  if (sinceMs === null) return text
+  const out: string[] = []
+  let keep = false
+  for (const line of text.split('\n')) {
+    const m = /^\[(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\] /.exec(line)
+    if (m) keep = new Date(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!).getTime() >= sinceMs - 1000
+    if (keep) out.push(line)
+  }
+  return out.join('\n')
+}

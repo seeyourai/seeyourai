@@ -1,0 +1,16 @@
+# git-crypt: encrypt the ENTIRE bot brain. Copy this to your BOT repo as
+# `.gitattributes`, then `git-crypt init` and add a key (see docs/PRIVACY.md).
+#
+# Everything is stored as ciphertext on the remote (GitHub) and decrypts only in
+# the working tree on machines holding the key. Locally you still get full
+# plaintext `git diff` / `git log -p` (the diff=git-crypt filter). On github.com
+# it's opaque blobs — a pure encrypted backup.
+#
+# Two things are deliberately left in the CLEAR as signposts:
+#   - README.md          so the repo shows something on GitHub
+#   - .gitattributes     (this file) — must be readable for git-crypt to work
+* filter=git-crypt diff=git-crypt
+
+README.md   !filter !diff
+.gitattributes !filter !diff
+.gitignore  !filter !diff

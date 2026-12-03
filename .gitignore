@@ -1,0 +1,31 @@
+# machine-local state + secrets — never committed
+.watchdog/
+config/bot.env
+config/*.env
+.env
+bots/*.env
+*.pem
+*.key
+/auth/
+.DS_Store
+
+# TypeScript/Bun runtime + build artifacts
+node_modules/
+dist/
+*.bun-build
+.*.bun-build
+*.log
+
+# NOTE: if you enable the optional git-crypt vault, do NOT ignore vault/ — it is
+# meant to be committed as ciphertext. See .gitattributes.example + docs/PRIVACY.md.
+
+# demo recordings kept out of git (the gallery is docs/media)
+examples/demo/out/
+
+# the talk SDK tarball (packages/talk-sdk/build.ts)
+packages/talk-sdk/out/
+
+
+# Videos are hosted on the website (seeyour.ai/media), not in git.
+docs/media/*.mp4
+docs/media/*.gif

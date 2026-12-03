@@ -1,0 +1,40 @@
+// The setup page: a question of Claude Code, readable on a phone, in its own words.
+
+import { expect, test } from 'bun:test'
+
+// By a variable: a fixed path would put browser code in the server's typecheck.
+const ui = (p: string) => import(`../src/ui/${p}`)
+const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): { kind: string; on?: string; model?: string; bot?: string } }
+const { readable } = (await ui('views/SetupView.tsx')) as { readable(text: string, rows: string[]): string }
+
+const words = (s: string) => s.split(/\s+/).filter(Boolean)
+
+test('every word is kept but the menu and the rules; broken lines are joined', () => {
+  const text = `${'─'.repeat(70)}
+ WARNING: Claude Code running in Bypass Permissions mode
+
+ In Bypass Permissions mode, Claude Code will not ask for your approval
+ before running potentially dangerous commands.
+ By proceeding, you accept all responsibility for actions taken while
+ running in Bypass Permissions mode.
+
+ https://code.claude.com/docs/en/security
+
+ ❯ No, exit
+   Yes, I accept
+
+ Enter to confirm · Esc to cancel`
+  const out = readable(text, ['No, exit', 'Yes, I accept'])
+  expect(words(out)).toEqual(words(text).filter(w => !/^[─]/.test(w)).join(' ').replace('❯ No, exit Yes, I accept ', '').split(' '))
+  expect(out.split('\n')).toContain(' In Bypass Permissions mode, Claude Code will not ask for your approval before running potentially dangerous commands. By proceeding, you accept all responsibility for actions taken while running in Bypass Permissions mode.')
+})
+
+test('lists stay lists', () => {
+  const text = ' Security notes:\n\n  1. Claude can make mistakes, and this line is made long enough.\n  2. Second.\n     Its own line.'
+  expect(readable(text, [])).toBe(text)
+})
+
+test('/setup is a page, with what was chosen', () => {
+  expect(parseRoute('/setup')).toMatchObject({ kind: 'setup' })
+  expect(parseRoute('/setup?on=ollama&model=a-32k&bot=b')).toMatchObject({ kind: 'setup', on: 'ollama', model: 'a-32k', bot: 'b' })
+})

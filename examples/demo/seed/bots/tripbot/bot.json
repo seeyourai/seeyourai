@@ -1,0 +1,18 @@
+{
+  "emoji": "🧭",
+  "model": "claude-sonnet-5",
+  "effort": "high",
+  "load": 0.95,
+  "running": true,
+  "commits": [
+    {
+      "ago": "9d",
+      "message": "first version of tripbot"
+    },
+    {
+      "ago": "8h",
+      "file": "memory/lisbon.md",
+      "append": "- Boat trip moved to Thursday\n"
+    }
+  ]
+}

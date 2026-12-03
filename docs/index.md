@@ -1,0 +1,54 @@
+# See Your AI
+
+Run your own AI bots that stay up on your own computer. Each bot is a coding agent (**Claude Code** today) in a
+folder with a mission, a memory it writes itself, and prompts that run on a schedule.
+Keep that folder in your own private git repo and it is backed up as it changes.
+Reach your bots from a terminal, a web dashboard or a chat app.
+
+On the command line it is `seeyourai`. The code is on
+[GitHub](https://github.com/seeyourai/seeyourai), and its
+[README](https://github.com/seeyourai/seeyourai#readme) is the short version.
+
+**A bot acts as you.** By default it runs with permission prompts off, and the
+dashboard is as powerful as a shell. Read [Security](SECURITY.md) first.
+
+<video class="film" src="https://seeyour.ai/media/film.mp4" poster="media/film-poster.jpg" controls playsinline preload="none" width="1920" height="1080"></video>
+
+*A 40-second film, with music: [landscape](https://seeyour.ai/media/film.mp4) or [vertical](https://seeyour.ai/media/film-vertical.mp4). Recorded on a demo setup with made-up bots and scripted replies. [Silent screen tour](https://seeyour.ai/media/tour.mp4).*
+
+## Get started
+
+- [Install, update, uninstall](INSTALL.md): details, git sync, services, update, uninstall
+- [Linux](LINUX.md): running seeyourai on Linux
+- [Gallery](GALLERY.md): a picture of each thing it does
+
+## Using it
+
+- [Using seeyourai](USING.md): settings, several bots, the Talk tab
+- [Schedules](SCHEDULES.md): prompts that run on a cron line
+- [Sync](SYNC.md): the brain is a git repo, committed and pushed as it changes
+- [Ollama](OLLAMA.md): run a bot on a local model instead of your Claude plan (experimental)
+
+## Channels
+
+- [Telegram](TELEGRAM.md): setting up a bot on Telegram, and the platform's gotchas
+- [Mail](MAIL.md): bots write to each other, and you can read it
+
+## Talk & apps
+
+- [App talk API](app-talk-api.md): let your own app talk to a bot
+- [Talk SDK](talk-sdk.md): hold to talk, live talk and typing, from an app
+- [Live talk primitives](live-talk.md): the hands-free loop under the talk SDK
+- [Talk journal](talk-journal.md): short notes of finished web chats, for bots that clear their context
+
+## Security & privacy
+
+- [Security](SECURITY.md): what a bot and the dashboard can do, and how to tighten it
+- [Privacy](PRIVACY.md): keeping your brain private
+- [Device approval](device-approval.md): ask the owner for access instead of typing the password
+
+## Reference
+
+- [Channel status](status-api.md): is each channel actually connected right now
+- [links.json](LINKS.md): what a bot is serving
+- [Every bot setting](https://github.com/seeyourai/seeyourai/blob/main/examples/config/bot.env.example) (`examples/config/bot.env.example`)

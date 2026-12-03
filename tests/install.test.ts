@@ -1,0 +1,406 @@
+// install.sh, run for real against a small fake checkout in a temp dir: stub
+// bun, stub service managers, throwaway HOME. Nothing on this machine changes.
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const REPO = join(import.meta.dir, '..')
+let dir: string, root: string, home: string, stubs: string
+
+const stub = (name: string, body: string) => {
+  const p = join(stubs, name)
+  writeFileSync(p, `#!/bin/bash\n${body}\n`)
+  chmodSync(p, 0o755)
+}
+
+beforeEach(() => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), 'syai-install-')))
+  root = join(dir, 'checkout')
+  home = join(dir, 'home')
+  stubs = join(dir, 'stubs')
+  for (const d of [home, stubs, join(root, 'bin'), join(root, 'src')]) mkdirSync(d, { recursive: true })
+  cpSync(join(REPO, 'install.sh'), join(root, 'install.sh'))
+  cpSync(join(REPO, 'src', 'templates'), join(root, 'src', 'templates'), { recursive: true })
+  writeFileSync(join(root, 'src', 'cli.ts'), '')
+  writeFileSync(join(root, 'VERSION'), '0.0.0\n')
+  writeFileSync(join(root, 'bin', 'seeyourai'), `#!/bin/bash\necho "cli $*" >> "${dir}/calls"\necho "seeyourai 0.0.0"\n`)
+  stub('bun', `echo "bun $*" >> "${dir}/calls"`)
+  for (const t of ['tmux', 'claude', 'git']) stub(t, ':')
+  for (const t of ['launchctl', 'systemctl', 'crontab']) stub(t, `echo "${t} $*" >> "${dir}/calls"`)
+  stub('curl', 'exit 7') // no daemon anywhere
+})
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+function install(args: string[] = [], env: Record<string, string> = {}) {
+  const r = Bun.spawnSync(['/bin/bash', join(root, 'install.sh'), ...args], {
+    cwd: root, // a relative path must land in the temp dir, not in this checkout
+    env: {
+      HOME: home, SHELL: '/bin/zsh', PATH: `${stubs}:/usr/bin:/bin:/usr/sbin:/sbin`,
+      SEEYOURAI_TOOL_DIRS: '', SEEYOURAI_LAUNCHAGENTS: join(dir, 'agents'), SEEYOURAI_SYSTEMD_USER: join(dir, 'units'),
+      ...env,
+    },
+    stdout: 'pipe', stderr: 'pipe',
+  })
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }
+}
+const calls = () => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8') : '')
+const service = () =>
+  readFileSync(
+    process.platform === 'darwin' ? join(dir, 'agents', 'ai.seeyour.daemon.plist') : join(dir, 'units', 'seeyourai-daemon.service'),
+    'utf8',
+  )
+
+describe('install.sh', () => {
+  test('a tool that is missing is named with how to get it, all in one run', () => {
+    for (const t of ['bun', 'tmux', 'claude']) rmSync(join(stubs, t))
+    const r = install()
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('bun is required. Get it:  curl -fsSL https://bun.sh/install | bash')
+    // A tmux the system installed (Linux puts it in /usr/bin) cannot be hidden from PATH.
+    if (!['/usr/bin/tmux', '/bin/tmux'].some(t => existsSync(t))) expect(r.err).toContain("'tmux' was not found")
+    expect(r.err).toContain('https://claude.ai/install.sh')
+    expect(existsSync(join(home, '.seeyourai'))).toBe(false)
+  })
+
+  test("a tool where its installer put it counts, with the line for this shell's PATH", () => {
+    for (const t of ['bun', 'claude']) rmSync(join(stubs, t))
+    for (const [d, t] of [['.bun', 'bun'], ['.local', 'claude']] as const) {
+      mkdirSync(join(home, d, 'bin'), { recursive: true })
+      writeFileSync(join(home, d, 'bin', t), '#!/bin/bash\n:\n', { mode: 0o755 })
+    }
+    const r = install()
+    expect(r.code).toBe(0)
+    expect(r.err).toBe('')
+    expect(r.out).toContain(`note: bun is in ${home}/.bun/bin, which is not on your PATH.`)
+    expect(r.out).toContain(`export PATH="${home}/.local/bin:$PATH"`)
+  })
+
+  test('links the launcher and adds PATH to the shell rc once', () => {
+    expect(install().code).toBe(0)
+    expect(readlinkSync(join(home, '.seeyourai/bin/seeyourai'))).toBe(join(root, 'bin/seeyourai'))
+    expect(readdirSync(join(home, '.seeyourai/bin'))).toEqual(['seeyourai']) // one command, no other name
+    expect(install().code).toBe(0)
+    const rc = readFileSync(join(home, '.zshrc'), 'utf8')
+    expect(rc.split(`${home}/.seeyourai/bin`).length - 1).toBe(1)
+    expect(calls()).not.toMatch(/launchctl|systemctl|crontab/) // off unless asked
+  })
+
+  test('SEEYOURAI_HOME moves the launcher too', () => {
+    install([], { SEEYOURAI_HOME: join(dir, 'elsewhere'), SEEYOURAI_NO_PATH: '1' })
+    expect(existsSync(join(dir, 'elsewhere/bin/seeyourai'))).toBe(true)
+    expect(existsSync(join(home, '.seeyourai'))).toBe(false)
+    expect(existsSync(join(home, '.zshrc'))).toBe(false)
+  })
+
+  test('installs from the lockfile every time, and stops if that fails', () => {
+    mkdirSync(join(root, 'node_modules'))
+    install()
+    expect(calls()).toContain('bun install --frozen-lockfile')
+    stub('bun', 'echo "lockfile is out of date" >&2; exit 1')
+    const r = install()
+    expect(r.code).not.toBe(0)
+    expect(r.err).toContain('lockfile is out of date')
+  })
+
+  test('says what is missing without refusing to install', () => {
+    rmSync(join(stubs, 'claude'))
+    const r = install()
+    expect(r.code).toBe(0)
+    expect(r.err).toContain("'claude' was not found; a bot will not start without it")
+  })
+
+  test('a non-default install says what a per-bot service file needs', () => {
+    expect(install().out).not.toContain('per-bot service file')
+    const r = install(['--bindir', join(dir, 'b')], { SEEYOURAI_HOME: join(dir, 'h'), SEEYOURAI_NO_PATH: '1' })
+    expect(r.out).toContain(`use the command ${join(dir, 'b')}/seeyourai and set SEEYOURAI_HOME=${join(dir, 'h')}`)
+  })
+
+  test('--help prints the header comment and nothing else', () => {
+    const r = install(['--help'])
+    expect(r.out).toContain('--with-daemon')
+    expect(r.out).not.toContain('set -eu')
+    expect(calls()).toBe('')
+  })
+
+  test('the daemon service runs the launcher that was installed, with the overrides used', () => {
+    install(['--with-daemon', '--bindir', join(dir, 'my bin')], { SEEYOURAI_NO_LOAD: '1', SEEYOURAI_PORT: '4999', SEEYOURAI_HOME: join(dir, 'h') })
+    expect(service()).toContain(join(dir, 'my bin', 'seeyourai'))
+    expect(service()).not.toContain('.seeyourai/bin/seeyourai"')
+    expect(service()).toMatch(/SEEYOURAI_PORT(=|<\/key><string>)4999/)
+    expect(service()).toContain(join(dir, 'h'))
+    expect(calls()).not.toMatch(/launchctl|systemctl/)
+  })
+
+  test('a plain install writes the template as it is', () => {
+    install(['--with-daemon'], { SEEYOURAI_NO_LOAD: '1' })
+    const tpl = process.platform === 'darwin' ? 'macos/ai.seeyour.daemon.plist.example' : 'linux/seeyourai-daemon.service.example'
+    expect(service()).toBe(readFileSync(join(REPO, 'src', 'templates', 'services', tpl), 'utf8'))
+  })
+
+  test('the service is loaded before the first verb that would start its own daemon', () => {
+    install(['--with-daemon', '--with-cron'])
+    const c = calls()
+    expect(c.search(/launchctl load|enable --now/)).toBeGreaterThan(-1)
+    expect(c.search(/launchctl load|enable --now/)).toBeLessThan(c.indexOf('cli install-cron'))
+  })
+
+  test("another harness home's service is not rewritten unasked", () => {
+    cpSync(join(REPO, 'src', 'lib'), join(root, 'src', 'lib'), { recursive: true })
+    stub('bun', `echo "bun $*" >> "${dir}/calls"; case "$1" in */daemon-unit.ts) exec "${process.execPath}" "$1";; esac`)
+    expect(install(['--with-daemon']).code).toBe(0)
+    const first = service()
+    const fresh = () => rmSync(join(dir, 'calls'), { force: true })
+    const second = { SEEYOURAI_HOME: join(home, 'second') }
+
+    fresh()
+    const no = install(['--with-daemon'], second)
+    expect(no.code).toBe(1)
+    expect(no.err).toContain('is the dashboard of')
+    expect(service()).toBe(first)
+    expect(existsSync(join(home, 'second'))).toBe(false)
+    expect(calls()).not.toMatch(/load |enable|restart|bun install/)
+    // Looked for elsewhere, it is the same service of the account.
+    cpSync(join(dir, process.platform === 'darwin' ? 'agents' : 'units'), join(home, ...(process.platform === 'darwin' ? ['Library', 'LaunchAgents'] : ['.config', 'systemd', 'user'])), { recursive: true })
+    const elsewhere = { SEEYOURAI_LAUNCHAGENTS: join(dir, 'a2'), SEEYOURAI_SYSTEMD_USER: join(dir, 'a2') }
+    expect(install(['--with-daemon'], { ...second, ...elsewhere }).code).toBe(1)
+    expect(existsSync(join(dir, 'a2'))).toBe(false)
+
+    for (const [args, env] of [[['--with-daemon'], { SEEYOURAI_NO_LOAD: '1' }], [['--with-daemon', '--switch'], {}]] as const) {
+      expect(install([...args], { ...second, ...env }).code).toBe(1)
+      expect(service()).toBe(first)
+    }
+
+    // The command alone, its own home again, and once that file is gone.
+    expect(install([], second).code).toBe(0)
+    expect(install(['--with-daemon']).code).toBe(0)
+    for (const d of [join(dir, 'agents'), join(dir, 'units'), join(home, 'Library'), join(home, '.config')]) rmSync(d, { recursive: true, force: true })
+    expect(install(['--with-daemon'], second).code).toBe(0)
+    expect(service()).toContain(join(home, 'second'))
+  })
+
+  test('a dashboard that runs from another checkout is not switched unasked', () => {
+    const other = join(dir, 'other')
+    for (const d of [join(other, 'bin'), join(home, '.seeyourai', 'bin')]) mkdirSync(d, { recursive: true })
+    writeFileSync(join(other, 'bin', 'seeyourai'), '')
+    const link = join(home, '.seeyourai', 'bin', 'seeyourai')
+    install(['--with-daemon'])
+    const ours = readlinkSync(link)
+    const point = (to: string) => { rmSync(link); symlinkSync(to, link) }
+    const fresh = () => rmSync(join(dir, 'calls'), { force: true })
+
+    point(join(other, 'bin', 'seeyourai'))
+    fresh()
+    const no = install(['--with-daemon'])
+    expect(no.code).toBe(1)
+    expect(no.err).toContain(`running here from another checkout: ${other}`)
+    expect(no.err).toContain('--switch')
+    expect(readlinkSync(link)).toBe(join(other, 'bin', 'seeyourai'))
+    expect(calls()).not.toMatch(/load|enable|restart|bun install/)
+
+    expect(install(['--with-daemon', '--switch']).code).toBe(0)
+    expect(readlinkSync(link)).toBe(ours)
+    expect(calls()).toMatch(/launchctl load|enable --now/)
+
+    // Its own checkout, one that is gone, and a service that is not running.
+    expect(install(['--with-daemon']).code).toBe(0)
+    point(join(dir, 'gone', 'bin', 'seeyourai'))
+    expect(install(['--with-daemon']).code).toBe(0)
+    point(join(other, 'bin', 'seeyourai'))
+    for (const t of ['launchctl', 'systemctl']) stub(t, `echo "${t} $*" >> "${dir}/calls"; case "$*" in "list "*|*is-active*) exit 1;; esac`)
+    const down = install(['--with-daemon'])
+    expect(down.err).not.toContain('another checkout')
+    expect(readlinkSync(link)).toBe(ours)
+  })
+
+  test('names a daemon already holding the port', () => {
+    stub('curl', `echo '{"service":"seeyourai"}'`)
+    stub('lsof', 'echo 4242')
+    expect(install(['--with-daemon']).out).toContain('kill 4242')
+  })
+
+  test('a service that cannot be loaded is reported, and the rest still happens', () => {
+    for (const failing of [`[ "$1" != load ] || { echo "Load failed: 5" >&2; exit 5; }`, `[ "$1" != list ]`]) {
+      rmSync(join(dir, 'agents'), { recursive: true, force: true })
+      stub('uname', 'echo Darwin')
+      stub('launchctl', failing)
+      const r = install(['--with-daemon', '--with-cron'])
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain('NOT started')
+      expect(r.out).toMatch(/installed seeyourai 0\.0\.0/)
+      expect(r.out).not.toContain('launched')
+      expect(calls()).toContain('cli install-cron')
+    }
+    stub('uname', 'echo Linux')
+    stub('systemctl', `case "$*" in *enable*) echo "Failed to connect to bus" >&2; exit 1 ;; esac`)
+    const r = install(['--with-daemon'])
+    expect(r.code).not.toBe(0)
+    expect(r.err).toContain('Failed to connect to bus')
+  })
+
+  test('paths in the service file are absolute, and & is legal XML', () => {
+    stub('uname', 'echo Darwin')
+    const env = { SEEYOURAI_NO_LOAD: '1', SEEYOURAI_NO_PATH: '1', SEEYOURAI_BINDIR: 'a & b/bin', SEEYOURAI_HOME: '~/h' }
+    expect(install(['--with-daemon'], env).code).toBe(0)
+    const plist = readFileSync(join(dir, 'agents', 'ai.seeyour.daemon.plist'), 'utf8')
+    expect(plist).toContain(`<string>exec "${root}/a &amp; b/bin/seeyourai" internal daemon</string>`)
+    expect(plist).toContain(`<key>SEEYOURAI_HOME</key><string>${home}/h</string>`)
+    expect(existsSync(join(root, '~'))).toBe(false)
+    if (process.platform === 'darwin') expect(Bun.spawnSync(['/usr/bin/plutil', '-lint', join(dir, 'agents', 'ai.seeyour.daemon.plist')]).exitCode).toBe(0)
+  })
+})
+
+// The installed service file is where the daemon's access settings live.
+// Losing one opens the dashboard, so a re-run never rewrites the file.
+describe('an existing service file', () => {
+  const file = () => join(dir, 'agents', 'ai.seeyour.daemon.plist')
+  const unit = () => join(dir, 'units', 'seeyourai-daemon.service')
+  const extraKeys = '<key>SEEYOURAI_LOGIN_ONLY_CIDRS</key>\n    <string>192.0.2.0/24</string>\n    <key>SEEYOURAI_TRUST_LOOPBACK</key><string>0</string>\n    <key>PATH</key>'
+  const edit = (f: string, from: string, to: string) => writeFileSync(f, readFileSync(f, 'utf8').replace(from, to))
+
+  test('keeps its settings on a re-run, and says so', () => {
+    stub('uname', 'echo Darwin')
+    install(['--with-daemon'])
+    edit(file(), '<key>PATH</key>', extraKeys)
+    const before = readFileSync(file(), 'utf8')
+    const r = install(['--with-daemon'], { SEEYOURAI_PORT: '4999' })
+    expect(r.code).toBe(0)
+    expect(readFileSync(file(), 'utf8')).toBe(before)
+    expect(r.out).toContain(`kept your ${file()}`)
+    expect(r.out).toMatch(/environment kept: .*SEEYOURAI_LOGIN_ONLY_CIDRS.*SEEYOURAI_TRUST_LOOPBACK/)
+    expect(r.out).toContain('SEEYOURAI_PORT=4999 is set here but not in that file')
+    expect(r.out).not.toContain('192.0.2.0') // names, not values
+  })
+
+  test('the same on Linux', () => {
+    stub('uname', 'echo Linux')
+    install(['--with-daemon'])
+    edit(unit(), '[Service]\n', '[Service]\nEnvironment="SEEYOURAI_LOGIN_ONLY_CIDRS=192.0.2.0/24"\n')
+    const before = readFileSync(unit(), 'utf8')
+    const r = install(['--with-daemon'])
+    expect(readFileSync(unit(), 'utf8')).toBe(before)
+    expect(r.out).toContain('environment kept: PATH SEEYOURAI_LOGIN_ONLY_CIDRS')
+  })
+
+  test('a launcher path an earlier install wrote is updated, and nothing else', () => {
+    for (const [os, f, marker] of [['Darwin', file, '<key>PATH</key>'], ['Linux', unit, '[Service]']] as const) {
+      stub('uname', `echo ${os}`)
+      install(['--with-daemon', '--bindir', join(dir, 'old bin')])
+      edit(f(), marker, os === 'Darwin' ? extraKeys : '[Service]\nEnvironment=SEEYOURAI_TRUST_LOOPBACK=0')
+      const before = readFileSync(f(), 'utf8')
+      const r = install(['--with-daemon', '--bindir', join(dir, 'new & bin')])
+      const now = os === 'Darwin' ? 'new &amp; bin' : 'new & bin'
+      expect(readFileSync(f(), 'utf8')).toBe(before.replace('old bin/seeyourai', `${now}/seeyourai`))
+      expect(r.out).toContain('its launcher path is now')
+    }
+  })
+
+  test('a launcher of the user\'s own is left alone', () => {
+    stub('uname', 'echo Darwin')
+    install(['--with-daemon'])
+    mkdirSync(join(dir, 'wrap'))
+    writeFileSync(join(dir, 'wrap', 'seeyourai'), '#!/bin/sh\n')
+    edit(file(), '$HOME/.seeyourai/bin/seeyourai', join(dir, 'wrap', 'seeyourai'))
+    const before = readFileSync(file(), 'utf8')
+    const r = install(['--with-daemon'])
+    expect(readFileSync(file(), 'utf8')).toBe(before)
+    expect(r.out).toContain('not the')
+  })
+
+  test('one that is what this install would write is just current', () => {
+    install(['--with-daemon'])
+    const r = install(['--with-daemon'])
+    expect(r.out).toContain('already current')
+    expect(r.out).not.toContain('kept your')
+  })
+})
+
+describe('--binary', () => {
+  // A release folder with a stand-in binary: it answers what install.sh asks of it.
+  const asset = process.platform === 'darwin' ? 'seeyourai-darwin-arm64' : 'seeyourai-linux-x64'
+  const supported = (process.platform === 'darwin' && process.arch === 'arm64') || (process.platform === 'linux' && process.arch === 'x64')
+  let rel: string, alone: string
+  beforeEach(() => {
+    rel = join(dir, 'release')
+    alone = join(dir, 'alone') // install.sh with no checkout around it, as when piped from curl
+    mkdirSync(rel)
+    mkdirSync(alone)
+    cpSync(join(REPO, 'install.sh'), join(alone, 'install.sh'))
+    writeFileSync(join(rel, asset), [
+      '#!/bin/bash',
+      `echo "binary $*" >> "${dir}/calls"`,
+      `case "$1 $2" in "internal asset") echo "${REPO}/$3" ;; "internal daemon-unit") ;; *) echo "seeyourai 2026.12.1" ;; esac`,
+      '',
+    ].join('\n'))
+    writeFileSync(join(rel, 'SHA256SUMS'), `${new Bun.CryptoHasher('sha256').update(readFileSync(join(rel, asset))).digest('hex')}  ${asset}\n`)
+    // curl that serves file:// and logs every other URL as unreachable.
+    stub('curl', `out=""; url=""; while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
+echo "curl $url" >> "${dir}/calls"
+case "$url" in file://*) cp "\${url#file://}" "$out" ;; *) exit 22 ;; esac`)
+    rmSync(join(stubs, 'bun')) // a binary install needs none
+  })
+  const binstall = (args: string[] = [], env: Record<string, string> = {}) => {
+    const r = Bun.spawnSync(['/bin/bash', join(alone, 'install.sh'), '--binary', ...args], {
+      cwd: alone,
+      env: {
+        HOME: home, SHELL: '/bin/zsh', PATH: `${stubs}:/usr/bin:/bin:/usr/sbin:/sbin`, SEEYOURAI_NO_PATH: '1',
+        SEEYOURAI_TOOL_DIRS: '', SEEYOURAI_LAUNCHAGENTS: join(dir, 'agents'), SEEYOURAI_SYSTEMD_USER: join(dir, 'units'),
+        SEEYOURAI_RELEASE_URL: `file://${rel}`,
+        ...env,
+      },
+      stdout: 'pipe', stderr: 'pipe',
+    })
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() }
+  }
+
+  test.if(supported)('downloads the release binary, checks it, and installs that file: no checkout, no bun', () => {
+    const r = binstall()
+    expect(r.err).toBe('')
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('checksum: ok')
+    const cmd = join(home, '.seeyourai/bin/seeyourai')
+    expect(readFileSync(cmd, 'utf8')).toBe(readFileSync(join(rel, asset), 'utf8')) // the file, not a link
+    expect(readdirSync(join(home, '.seeyourai/bin'))).toEqual(['seeyourai']) // the download is not left beside it
+    expect(calls()).toContain(`curl file://${rel}/${asset}`)
+    expect(calls()).not.toContain('bun ')
+  })
+
+  test.if(supported)('a binary that does not match SHA256SUMS is not installed', () => {
+    writeFileSync(join(rel, asset), '#!/bin/bash\necho tampered\n')
+    const r = binstall()
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`${asset} does not match SHA256SUMS`)
+    expect(existsSync(join(home, '.seeyourai/bin/seeyourai'))).toBe(false)
+    expect(readdirSync(join(home, '.seeyourai/bin'))).toEqual([])
+  })
+
+  test.if(supported)('--version downloads that release; without it, the latest', () => {
+    expect(binstall(['--version', 'v2026.12.1'], { SEEYOURAI_RELEASE_URL: '' }).code).toBe(1)
+    expect(calls()).toContain(`curl https://github.com/seeyourai/seeyourai/releases/download/v2026.12.1/${asset}`)
+    expect(binstall([], { SEEYOURAI_RELEASE_URL: '' }).err).toContain('could not download')
+    expect(calls()).toContain(`curl https://github.com/seeyourai/seeyourai/releases/latest/download/${asset}`)
+  })
+
+  test.if(supported)('--version without its v is the same release; one that is not a release is refused', () => {
+    expect(binstall(['--version', '2026.12.1'], { SEEYOURAI_RELEASE_URL: '' }).code).toBe(1)
+    expect(calls()).toContain(`curl https://github.com/seeyourai/seeyourai/releases/download/v2026.12.1/${asset}`)
+    const bad = binstall(['--version', 'latest'], { SEEYOURAI_RELEASE_URL: '' })
+    expect(bad.code).toBe(1)
+    expect(bad.err).toContain('--version takes a release, like v2026.12.1 or 2026.12.1')
+    expect(calls()).not.toContain('releases/download/vlatest')
+  })
+
+  test.if(supported)('--with-daemon writes the service from the template inside the binary', () => {
+    const r = binstall(['--with-daemon'], { SEEYOURAI_NO_LOAD: '1' })
+    expect(r.code).toBe(0)
+    expect(service()).toContain('internal daemon')
+    expect(calls()).toContain('binary internal daemon-unit')
+    expect(calls()).toMatch(/binary internal asset src\/templates\/services\//)
+  })
+
+  test('--version is only for --binary', () => {
+    const r = install(['--version', 'v1'])
+    expect(r.code).toBe(1)
+    expect(r.err).toContain('--version is for --binary')
+  })
+})

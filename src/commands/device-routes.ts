@@ -1,0 +1,250 @@
+// The HTTP surface for device approval (lib/access/device-requests).
+//
+//   LOGIN SURFACE — reachable by anyone the daemon would send to /login:
+//     POST /api/devices/request  { name? }        → { id, code, secret, expiresAt, notified }
+//     POST /api/devices/status   { id, secret }   → pending | approved (+ session cookie) | denied | expired
+//
+//   FULL ACCESS ONLY — loopback / tailnet / trusted CIDR, or an admin session:
+//     GET  /api/devices                          → pending + recent requests, live sessions, notifier
+//     POST /api/devices/approve  { id }
+//     POST /api/devices/deny     { id }
+//     POST /api/devices/revoke   { id }          → a session handle (request id, or s-… for a login)
+//     POST /api/devices/short-signin/add    { ip, label }   the short sign-in list (lib/access/short-signin)
+//     POST /api/devices/short-signin/remove { ip }
+//     POST /api/devices/short-signin/init   {}              start an empty list where there is none
+//
+// Every POST demands
+// `content-type: application/json` (the cheap CSRF guard: a cross-site form or
+// text/plain POST needs no preflight, a JSON one does), and the full-access
+// routes also refuse a Host header that only DNS rebinding would produce.
+
+import { digest, loadAuth, signInMode } from '../lib/access/auth-store.ts'
+import {
+  createDeviceRequestStore,
+  DEVICE_SESSION_TTL_MS,
+  ID_RE,
+  isTrustedHostHeader,
+  listSessions,
+  mintDeviceSession,
+  reverseDns,
+  revokeHandle,
+  sanitizeHostname,
+  sanitizeRequestName,
+  sessionHandle,
+  summarizeUserAgent,
+  type DeviceRequestStore,
+  type SeenTracker,
+} from '../lib/access/device-requests.ts'
+import type { DeviceNotifier } from '../lib/access/device-notifier.ts'
+import { normalizeIp } from '../lib/access/peer-access.ts'
+import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SHORT_SESSION_TTL_MS, shortSignInFor } from '../lib/access/short-signin.ts'
+import type { Throttle } from '../lib/access/throttle.ts'
+import { parseCookies, SESSION_COOKIE, sessionCookie } from './auth-routes.ts'
+import { hasFullAccess, NO_STORE, type RouteCtx } from './route-kit.ts'
+
+export { createDeviceRequestStore }
+
+export type DeviceRouteDeps = {
+  authDirPath: string
+  store: DeviceRequestStore
+  notifier: DeviceNotifier
+  throttle: Throttle
+  peerIp: string | null | undefined
+  secure: boolean
+  seen?: SeenTracker
+  /** Status-poll limiter, shared per server. */
+  polls: PollLimiter
+  /** Reverse DNS; injectable so tests never touch the network. */
+  resolveHostname?: (ip: string) => Promise<string | null>
+  /** Extra Host names the dashboard is served on (SEEYOURAI_DASHBOARD_HOSTS). */
+  extraHosts?: readonly string[]
+  log?: (line: string) => void
+}
+
+const json = (body: unknown, status = 200, extra?: Headers) => {
+  const h = new Headers(extra)
+  h.set('cache-control', NO_STORE['cache-control'])
+  h.set('content-type', 'application/json')
+  return new Response(JSON.stringify(body), { status, headers: h })
+}
+const isJson = (req: Request) => (req.headers.get('content-type') ?? '').toLowerCase().split(';')[0]!.trim() === 'application/json'
+const tooMany = (retryAfterSec: number, error: string) =>
+  json({ error, retryAfterSec }, 429, new Headers({ 'retry-after': String(retryAfterSec) }))
+
+/** At most `max` status polls per IP per minute (the page polls every 3 s = 20). */
+export function createPollLimiter(max = 40, windowMs = 60_000) {
+  const hits = new Map<string, number[]>()
+  return {
+    check(ip: string | null | undefined, now = Date.now()): { ok: true } | { ok: false; retryAfterSec: number } {
+      const key = normalizeIp(ip) || '<unknown>'
+      if (hits.size > 2000) hits.clear()
+      const list = (hits.get(key) ?? []).filter(t => now - t < windowMs)
+      if (list.length >= max) {
+        hits.set(key, list)
+        return { ok: false, retryAfterSec: Math.max(1, Math.ceil((list[0]! + windowMs - now) / 1000)) }
+      }
+      list.push(now)
+      hits.set(key, list)
+      return { ok: true }
+    },
+  }
+}
+export type PollLimiter = ReturnType<typeof createPollLimiter>
+
+export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: DeviceRouteDeps): Promise<Response | null> {
+  const p = url.pathname
+  if (p !== '/api/devices' && !p.startsWith('/api/devices/')) return null
+  const log = deps.log ?? ((l: string) => process.stderr.write(l + '\n'))
+  const ip = normalizeIp(deps.peerIp) || null
+
+  // ---- login surface ----------------------------------------------------
+  if (p === '/api/devices/request') {
+    if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
+    if (!isJson(req)) return json({ error: 'send JSON' }, 415)
+    const body = (await req.json().catch(() => null)) as { name?: unknown } | null
+    const n = sanitizeRequestName(body?.name)
+    if (!n.ok) return json({ error: n.error }, 400)
+    if (!ip) return json({ error: 'cannot tell where this request came from' }, 400)
+    const out = await deps.store.request({
+      ip,
+      name: n.name,
+      device: summarizeUserAgent(req.headers.get('user-agent')),
+      shortSignIn: await shortSignInFor(deps.authDirPath, ip),
+    })
+    if (out.kind === 'limited') {
+      log(`daemon: DEVICE REQUEST refused from ${ip} — ${out.scope === 'ip' ? 'this address' : 'everyone'} hit the hourly limit`)
+      return tooMany(out.retryAfterSec, 'too many access requests — try again later')
+    }
+    if (out.kind === 'existing') {
+      // The id says whose it is to the browser that asked. No code: it may be another browser's, and its code read out here
+      // would get that one approved.
+      return json({ id: out.request.id, expiresAt: out.request.expiresAt, existing: true })
+    }
+    let r = out.request
+    // Sanitized HERE, whatever the resolver returned: a PTR record is set by
+    // whoever controls that reverse zone, and it goes into the mail.
+    const host = sanitizeHostname(await (deps.resolveHostname ?? reverseDns)(ip).catch(() => null))
+    if (host) { await deps.store.setHostname(r.id, host); r = { ...r, hostname: host } }
+    const sent = await deps.notifier.notify(r).catch(() => ({ delivered: false, detail: 'notifier failed' }))
+    // The secret never appears in a log line or a mail.
+    log(`daemon: DEVICE REQUEST ${r.code} from ${ip} (${r.device}${r.shortSignIn ? `, SHORT SIGN-IN ${r.shortSignIn.label}` : ''}) — ${sent.delivered ? sent.detail : `not notified: ${sent.detail}`}`)
+    return json({ id: r.id, code: r.code, secret: out.secret, expiresAt: r.expiresAt, notified: sent.delivered }, 201)
+  }
+
+  if (p === '/api/devices/status') {
+    if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
+    if (!isJson(req)) return json({ error: 'send JSON' }, 415)
+    const poll = deps.polls.check(ip)
+    if (!poll.ok) return tooMany(poll.retryAfterSec, 'checking too often — slow down')
+    const t = deps.throttle.check(ip)
+    if (t.locked) return tooMany(t.retryAfterSec, 'too many wrong attempts — wait and ask again')
+    const body = (await req.json().catch(() => null)) as { id?: unknown; secret?: unknown } | null
+    const id = typeof body?.id === 'string' ? body.id : ''
+    const secret = typeof body?.secret === 'string' ? body.secret : ''
+    const c = await deps.store.claim(id, secret)
+    if (c.kind === 'not-found') {
+      const f = deps.throttle.fail(ip, 'device')
+      return json({ error: 'no such request', ...(f.locked ? { retryAfterSec: f.retryAfterSec } : {}) }, 404)
+    }
+    if (c.kind === 'pending') return json({ status: 'pending', expiresAt: c.expiresAt })
+    if (c.kind === 'denied') return json({ status: 'denied' })
+    if (c.kind === 'expired') return json({ status: 'expired' })
+    if (c.kind === 'claimed') return json({ status: 'claimed', error: 'this approval was already used' }, 410)
+    deps.throttle.succeed(ip, 'device')
+    // A listed address gets the same 2-hour rule a password login there gets —
+    // whether it asked from there or collects from there. (Not the login-only
+    // networks: there the owner looked at this one device and said yes.)
+    const shortSignIn = !!c.request.shortSignIn || (await shortSignInFor(deps.authDirPath, ip)) !== null
+    const ttlMs = shortSignIn ? SHORT_SESSION_TTL_MS : DEVICE_SESSION_TTL_MS
+    const minted = await mintDeviceSession(deps.authDirPath, c.request, { shortSignIn, ttlMs })
+    if (!minted) return json({ status: 'denied' })
+    const { token, expiresAt } = minted
+    log(`daemon: DEVICE ${c.request.code} signed in from ${ip} — ${shortSignIn ? '2 h (short sign-in)' : '90 day'} session`)
+    return json(
+      {
+        status: 'approved', expiresAt, ttlSec: Math.floor(ttlMs / 1000), shortSignIn,
+        note: shortSignIn ? 'This device only gets a short sign-in, so the session lasts 2 hours.' : 'Signed in for 90 days.',
+      },
+      200,
+      new Headers({ 'set-cookie': sessionCookie(token, deps.secure, Math.floor(ttlMs / 1000)) }),
+    )
+  }
+
+  // ---- full access only -------------------------------------------------
+  if (!hasFullAccess(ctx.access)) return json({ error: 'forbidden' }, 403)
+  if (!isTrustedHostHeader(req.headers.get('host'), deps.extraHosts)) {
+    log(`daemon: DEVICE admin call refused — untrusted Host header (possible DNS rebinding); add it to SEEYOURAI_DASHBOARD_HOSTS if it is yours`)
+    return json({ error: 'untrusted Host header — add this name to SEEYOURAI_DASHBOARD_HOSTS' }, 403)
+  }
+
+  if (p === '/api/devices') {
+    if (req.method !== 'GET') return json({ error: 'GET only' }, 405)
+    const now = Date.now()
+    const all = await deps.store.list(now)
+    const state = await loadAuth(deps.authDirPath)
+    const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
+    const sessions = listSessions(state, deps.seen, now)
+    // Which session is the caller's own, so the page can say "this browser".
+    let mine: string | null = null
+    if (token) {
+      const key = await digest(token)
+      const s = state.sessions[key]
+      if (s && s.expiresAt > now) mine = sessionHandle(key, s)
+    }
+    return json({
+      notifier: { kind: deps.notifier.kind, describe: deps.notifier.describe },
+      pending: all.filter(r => r.status === 'pending'),
+      recent: all.filter(r => r.status !== 'pending').slice(-20).reverse(),
+      sessions,
+      mine,
+      shortSignIn: await loadShortSignIn(deps.authDirPath),
+      signIn: {
+        mode: signInMode(state),
+        pin: state.pinHash !== null,
+        password: state.passwordHash !== null,
+        passkeys: state.credentials.length,
+        hosts: state.hosts.map(h => ({ name: h.name, chat: h.chat === true })),
+        ...(state.damaged ? { damaged: true } : {}),
+      },
+    })
+  }
+
+  if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
+  if (!isJson(req)) return json({ error: 'send JSON' }, 415)
+  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown } | null
+
+  // The short sign-in list. Only full access gets here, so a shared device
+  // cannot take itself off it unless someone is signed in on it.
+  const short = /^\/api\/devices\/short-signin\/(add|remove|init)$/.exec(p)
+  if (short) {
+    const error = short[1] === 'add' ? await addShortSignIn(deps.authDirPath, body?.ip, body?.label)
+      : short[1] === 'remove' ? await removeShortSignIn(deps.authDirPath, body?.ip)
+      : await initShortSignIn(deps.authDirPath)
+    if (error) return json({ error }, 400)
+    log(`daemon: SHORT SIGN-IN LIST ${short[1]} by ${ip ?? 'local'}`)
+    return json({ ok: true, shortSignIn: await loadShortSignIn(deps.authDirPath) })
+  }
+
+  const id = typeof body?.id === 'string' ? body.id : ''
+
+  if (p === '/api/devices/approve' || p === '/api/devices/deny') {
+    if (!ID_RE.test(id)) return json({ error: 'not a request id' }, 400)
+    const verdict = p.endsWith('/approve') ? 'approved' : 'denied'
+    const d = await deps.store.decide(id, verdict)
+    if (d.kind === 'not-found') return json({ error: 'no such request' }, 404)
+    if (d.kind === 'expired') return json({ error: 'that request has expired' }, 410)
+    if (d.kind === 'already') return json({ error: `already ${d.status}`, status: d.status }, 409)
+    log(`daemon: DEVICE ${d.request.code} ${verdict.toUpperCase()} by ${ip ?? 'local'} (request from ${d.request.ip})`)
+    return json({ ok: true, id, code: d.request.code, status: verdict })
+  }
+
+  if (p === '/api/devices/revoke') {
+    if (!/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(id)) return json({ error: 'not a session id' }, 400)
+    const n = await revokeHandle(deps.authDirPath, deps.store, id)
+    if (!n) return json({ error: 'no such session' }, 404)
+    log(`daemon: SESSION ${id} REVOKED by ${ip ?? 'local'}`)
+    return json({ ok: true, id, revoked: n })
+  }
+
+  return json({ error: 'not found' }, 404)
+}

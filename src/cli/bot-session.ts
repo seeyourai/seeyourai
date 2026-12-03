@@ -1,0 +1,174 @@
+// `seeyourai bot run|launch|attach|peek|answer|logs`: a bot's session and its terminal.
+
+import { parseArgs } from '../lib/core/args.ts'
+import { makeLogger } from '../lib/core/log.ts'
+import { hasSession } from '../lib/system/tmux.ts'
+import { type BotContext } from '../lib/bot/config.ts'
+import { attachOrStart } from '../commands/bot.ts'
+import { attachBot, inspectPrompt, sendPromptChoice, NotRunningError, NoPromptError } from '../commands/attach.ts'
+import { launchService } from '../commands/launch.ts'
+import { listBots } from '../commands/bots.ts'
+import { BOTS_DIR, die, noteStrayBotFiles, resolveBot, SEEYOURAI_HOME, WATCHDOG_COMMAND } from './context.ts'
+import type { Command } from './command.ts'
+
+const runBot: Command = {
+  name: 'run',
+  botVerb: true,
+  help: ['  seeyourai bot run <bot>              attach/start the bot (clone if needed)'],
+  run: cmdRun,
+}
+
+async function cmdRun(args: string[]): Promise<void> {
+  const name = args[0] ?? die('usage: seeyourai bot run <bot>')
+  const ctx = await resolveBot(name)
+  await noteStrayBotFiles(ctx)
+  const code = await attachOrStart(ctx, WATCHDOG_COMMAND, name.includes('/') ? undefined : () => resolveBot(name))
+  process.exit(code)
+}
+
+const launch: Command = {
+  name: 'launch',
+  botVerb: true,
+  unattended: true,
+  help: ['  seeyourai bot launch <bot>           service entry point (used by launchd/systemd)'],
+  run: cmdLaunch,
+}
+
+async function cmdLaunch(args: string[]): Promise<void> {
+  const name = args[0] ?? die('usage: seeyourai bot launch <bot>')
+  const ctx = await resolveBot(name)
+  await noteStrayBotFiles(ctx)
+  const log = makeLogger(ctx.logFile, true)
+  await launchService(ctx, WATCHDOG_COMMAND, log)
+}
+
+const attach: Command = {
+  name: 'attach',
+  aliases: ['tmux'],
+  botVerb: true,
+  startsDaemon: false,
+  help: ["  seeyourai bot attach [bot]           attach to a bot's live pane (no arg: list bots); detach with Ctrl-b d"],
+  run: cmdAttach,
+}
+
+// Attach to a bot's live tmux pane. No arg lists bots and their state.
+async function cmdAttach(args: string[]): Promise<void> {
+  const name = args[0]
+  if (!name) {
+    const entries = await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)
+    if (!entries.length) {
+      process.stdout.write('no bots yet. Make one:  seeyourai bot new\n')
+      return
+    }
+    process.stdout.write('Attach to a live pane:  seeyourai bot attach <bot>   (read-only: seeyourai bot peek <bot>)\n\n')
+    for (const e of entries) {
+      process.stdout.write(`  ${e.name.padEnd(22)} ${e.status}\n`)
+    }
+    return
+  }
+  const ctx = await resolveBot(name)
+  try {
+    process.exit(await attachBot(ctx))
+  } catch (err) {
+    if (err instanceof NotRunningError) die(err.message)
+    throw err
+  }
+}
+
+const peek: Command = {
+  name: 'peek',
+  botVerb: true,
+  startsDaemon: false,
+  help: ["  seeyourai bot peek <bot> [--answer N]   print a snapshot of a bot's terminal; if it's blocked on a prompt, show it (and optionally answer)"],
+  run: cmdPeek,
+}
+
+// Show a bot's pane; when it is blocked on a prompt say so, and allow --answer <choice>.
+// Never auto-answers.
+async function cmdPeek(args: string[]): Promise<void> {
+  const { positionals, values } = parseArgs(args, { valueFlags: ['answer'] })
+  const name = positionals[0]
+  if (!name) return cmdAttach([]) // no arg → the same bot+state listing
+  const ctx = await resolveBot(name)
+  try {
+    const { pane, info } = await inspectPrompt(ctx)
+    if (!info.blocked) {
+      process.stdout.write(pane.replace(/\s+$/, '') + '\n')
+      if (values.answer !== undefined) process.stdout.write(`\n(${name} isn't waiting on a prompt right now — nothing to answer.)\n`)
+      return
+    }
+    process.stdout.write(`⚠️  ${name} is BLOCKED on a prompt.\n${info.summary}\n\n`)
+    process.stdout.write(info.quote + '\n')
+    if (values.answer !== undefined) {
+      await answerAndReport(ctx, name, values.answer)
+    } else {
+      const eg = info.options[0]?.key ?? 'enter'
+      process.stdout.write(
+        `\nTo answer (you choose — the harness never auto-approves):\n` +
+          `  seeyourai bot answer ${name} <choice>   e.g. ${eg}${info.options.length ? '' : ", or 'enter' for the default"}\n`,
+      )
+    }
+  } catch (err) {
+    if (err instanceof NotRunningError) die(err.message)
+    throw err
+  }
+}
+
+const answer: Command = {
+  name: 'answer',
+  botVerb: true,
+  startsDaemon: false,
+  help: ["  seeyourai bot answer <bot> <choice>  answer a bot's blocked prompt (a number, or \"enter\" for the default)"],
+  run: cmdAnswer,
+}
+
+// Shows what is being approved before sending, and whether the prompt cleared.
+async function cmdAnswer(args: string[]): Promise<void> {
+  const name = args[0] ?? die('usage: seeyourai bot answer <bot> <choice>   (a number, or "enter" for the default)')
+  const choice = args[1]
+  if (choice === undefined) die('usage: seeyourai bot answer <bot> <choice>   (a number, or "enter" for the default)')
+  const ctx = await resolveBot(name)
+  try {
+    await answerAndReport(ctx, name, choice)
+  } catch (err) {
+    if (err instanceof NotRunningError || err instanceof NoPromptError) die(err.message)
+    throw err
+  }
+}
+
+async function answerAndReport(ctx: BotContext, name: string, choice: string): Promise<void> {
+  const { info } = await inspectPrompt(ctx)
+  if (!info.blocked) die(`${name} isn't waiting on a prompt right now — nothing to answer.`)
+  const opt = info.options.find(o => o.key === choice.trim())
+  const what = opt
+    ? `option ${opt.key}: ${opt.label}`
+    : ['enter', 'default', ''].includes(choice.trim().toLowerCase())
+      ? 'the highlighted default (Enter)'
+      : `"${choice}"`
+  process.stdout.write(`\nAnswering ${name} — ${info.summary}\n  → ${what}\n`)
+  const r = await sendPromptChoice(ctx, choice)
+  process.stdout.write(
+    r.cleared
+      ? `✓ sent '${r.sentKeys}' — the prompt cleared.\n`
+      : `sent '${r.sentKeys}', but a prompt is still on screen. Run 'seeyourai bot peek ${name}' to re-check; you may need a different choice or 'enter'.\n`,
+  )
+}
+
+const logs: Command = {
+  name: 'logs',
+  botVerb: true,
+  help: ["  seeyourai bot logs <bot>             tail the bot's harness log"],
+  run: cmdLogs,
+}
+
+async function cmdLogs(args: string[]): Promise<void> {
+  const name = args[0] ?? die('usage: seeyourai bot logs <bot>')
+  const ctx = await resolveBot(name)
+  const code = await Bun.spawn(['tail', '-n', '40', '-f', ctx.logFile], {
+    stdout: 'inherit',
+    stderr: 'inherit',
+  }).exited
+  process.exit(code)
+}
+
+export const botSessionCommands: Command[] = [runBot, launch, attach, peek, answer, logs]

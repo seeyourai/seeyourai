@@ -1,0 +1,22 @@
+[
+  {
+    "who": "me",
+    "ago": "20h",
+    "text": "What should I do in the garden this weekend?"
+  },
+  {
+    "who": "bot",
+    "ago": "19h59m",
+    "text": "Saturday is wet, so do the pruning on Sunday.\n\n- cut back the raspberries\n- mulch Bed C\n- bring the pots inside"
+  },
+  {
+    "who": "me",
+    "ago": "19h50m",
+    "text": "Do we have enough mulch?"
+  },
+  {
+    "who": "bot",
+    "ago": "19h49m",
+    "text": "About half a bag short. I put it on the shopping list."
+  }
+]

@@ -1,0 +1,184 @@
+// `seeyourai schedule|schedules|journal|tick|install-cron`: what runs on its own, and the
+// machine tick that runs it.
+
+import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { parseArgs } from '../lib/core/args.ts'
+import { isCompiledPath } from '../lib/core/harness-root.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { makeLogger } from '../lib/core/log.ts'
+import { hasSession } from '../lib/system/tmux.ts'
+import { declaredBotDir, resolveBotContext, type BotContext } from '../lib/bot/config.ts'
+import { claudeOneshot, killOneshotsOnExit } from '../lib/claude/claude-oneshot.ts'
+import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
+import { runSchedule } from '../commands/run-schedule.ts'
+import { alertsSent } from '../commands/schedule-channel.ts'
+import { setScheduleDelivery } from '../commands/schedule-delivery.ts'
+import { autosync } from '../commands/sync.ts'
+import { tickAll } from '../commands/tick.ts'
+import { journalCommand, journalTokenPath, journalWorker, type JournalRunDeps } from '../commands/talk-journal.ts'
+import { registerCron } from '../commands/register-cron.ts'
+import { opsAlert, checkTickLiveness, stampTick } from '../commands/ops-alert.ts'
+import { gatherSchedules } from '../commands/schedules.ts'
+import { formatSchedulesText } from '../lib/bot/schedule-view.ts'
+import { BOTS_DIR, die, pathIsDir, resolveBot, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN, SELF_SCRIPT, SELF_SHELL } from './context.ts'
+import type { Command } from './command.ts'
+
+const schedule: Command = {
+  name: 'schedule',
+  help: ['  seeyourai schedule <bot> <name>      run one schedule now'],
+  run: cmdSchedule,
+}
+
+async function cmdSchedule(args: string[]): Promise<void> {
+  if (args.length < 2) die('usage: seeyourai schedule <bot> <name>')
+  const ctx = await resolveBot(args[0]!)
+  const file = join(ctx.schedulesDir, `${args[1]}.md`)
+  if (!existsSync(file)) die(`no schedule file: ${file}`)
+  const log = makeLogger(ctx.logFile, true)
+  await runSchedule(ctx, args[1]!, log)
+  await alertsSent()
+}
+
+const schedules: Command = {
+  name: 'schedules',
+  help: [
+    "  seeyourai schedules [--bots-dir DIR] [--json]   list every bot's cron schedules, and the last run of those that are followed",
+    '  seeyourai schedules tracked <bot> on|off   follow its typed schedules: read in its transcript if each one was done (docs/SCHEDULES.md)',
+    '  seeyourai schedules channel <bot> on|off   the same, and send them by channel instead of typing them; needs a restart',
+  ],
+  run: cmdSchedules,
+}
+
+async function cmdSchedules(args: string[]): Promise<void> {
+  const verb = args[0]
+  if (verb === 'channel' || verb === 'tracked') {
+    const { positionals } = parseArgs(args.slice(1), {})
+    const [bot, to, ...more] = positionals
+    if (!bot || (to !== 'on' && to !== 'off') || more.length) die(`usage: seeyourai schedules ${verb} <bot> on|off`)
+    const lines = await setScheduleDelivery(BOTS_DIR, bot, to === 'on' ? verb : 'type', SELF_HARNESS).catch(e => die(e instanceof Error ? e.message : String(e)))
+    process.stdout.write(lines.join('\n') + '\n')
+    return
+  }
+  const { values, bools } = parseArgs(args, { valueFlags: ['bots-dir'], boolFlags: ['json'] })
+  const data = await gatherSchedules({
+    botsDir: values['bots-dir'],
+    seeyouraiHome: SEEYOURAI_HOME,
+    includeDeclared: true,
+    hasSession,
+  })
+  if (bools.json) {
+    process.stdout.write(JSON.stringify(data, null, 2) + '\n')
+  } else {
+    process.stdout.write(formatSchedulesText(data) + '\n')
+  }
+}
+
+const journal: Command = {
+  name: 'journal',
+  startsDaemon: false,
+  help: [
+    '  seeyourai journal <bot> --consolidate [--dry-run]   gather what is new by topic, as the daily pass does',
+    '  seeyourai journal <bot> --rebuild --since YYYY-MM-DD (--dry-run | --confirm-calls N)   archive the notes and write them again from the conversations',
+    '  seeyourai journal <bot> [--dry-run] [--since YYYY-MM-DD] [--show]   gist notes of past conversations: run what is due / backfill / print (docs/talk-journal.md)',
+  ],
+  run: cmdJournal,
+}
+
+async function cmdJournal(args: string[]): Promise<void> {
+  const { positionals, values, bools } = parseArgs(args, { valueFlags: ['since', 'confirm-calls'], boolFlags: ['dry-run', 'show', 'rebuild', 'consolidate'] })
+  const name = positionals[0] ?? die('usage: seeyourai journal <bot> [--dry-run] [--since YYYY-MM-DD] [--show] [--consolidate [--dry-run]] [--rebuild --since YYYY-MM-DD (--dry-run | --confirm-calls N)]')
+  const ctx = await journalContext(name)
+  killOneshotsOnExit()
+  const r = await journalCommand(ctx, makeLogger(ctx.logFile), journalDeps(ctx), { dryRun: bools['dry-run'], show: bools.show, since: values.since, rebuild: bools.rebuild, consolidate: bools.consolidate, confirmCalls: values['confirm-calls'] })
+  process.stdout.write(r.text)
+  if (!r.ok) process.exitCode = 1
+}
+
+// No clone and no harness pinning, unlike resolveBot(): this only reads a
+// declaration that must already have a folder.
+async function journalContext(name: string): Promise<BotContext> {
+  if (!BOT_NAME_RE.test(name)) die(`'${name}' is not a bot name`)
+  const botEnvPath = join(BOTS_DIR, `${name}.env`)
+  if (!(await Bun.file(botEnvPath).exists())) die(`unknown bot '${name}' (no ${botEnvPath})`)
+  const declared = parseEnvFile(await Bun.file(botEnvPath).text())
+  const botDir = declaredBotDir(SEEYOURAI_HOME, name, declared)
+  if (!(await pathIsDir(botDir))) die(`${name}: its folder does not exist yet: ${botDir}`)
+  return resolveBotContext({ selfHarnessDir: SELF_HARNESS, botEnvPath, botNameOverride: name })
+}
+
+const journalDeps = (ctx: BotContext): JournalRunDeps => ({
+  ask: claudeOneshot({ path: ctx.childEnv.PATH, tokenFile: journalTokenPath(SEEYOURAI_HOME) }),
+  alert: m => opsAlert(SEEYOURAI_HOME, SELF_HARNESS, m, { dedupKey: `journal_${ctx.botName}` }),
+})
+
+export async function runJournalWorker(name: string): Promise<void> {
+  const ctx = await journalContext(name)
+  const log = makeLogger(ctx.logFile)
+  killOneshotsOnExit()
+  // Each call has its own timeout; this is for everything else. Exiting drops the
+  // machine lock, and an unfinished conversation is simply done again.
+  setTimeout(() => {
+    void log(`journal(${name}): worker still running after 8 min — exiting`).finally(() => process.exit(1))
+  }, 8 * 60_000).unref()
+  try {
+    await journalWorker(ctx, log, journalDeps(ctx))
+  } catch (err) {
+    await log(`journal(${name}): worker FAILED: ${err instanceof Error ? err.message : String(err)}`)
+    process.exitCode = 1
+  }
+}
+
+// Detached (own session and process group) so launchd, which kills a job's group when it
+// restarts the daemon, leaves it alone. systemd needs KillMode=process, or the worker
+// stops with its claude and the conversation is redone.
+export function spawnJournalWorker(bot: string): void {
+  Bun.spawn([...SELF_RUN, 'internal', 'journal', bot], {
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'ignore',
+    detached: true,
+  }).unref()
+}
+
+const tick: Command = {
+  name: 'tick',
+  unattended: true,
+  help: ['  seeyourai tick                       machine tick (walk bots, fire due schedules)'],
+  run: cmdTick,
+}
+
+async function cmdTick(): Promise<void> {
+  if (!(await pathIsDir(BOTS_DIR))) return
+  const log = makeLogger(join(SEEYOURAI_HOME, '.watchdog', 'tick.log'), false)
+  // Alert if cron went silent since the last tick, so an outage is reported once ticks resume.
+  await checkTickLiveness(SEEYOURAI_HOME, SELF_HARNESS, { log })
+  try {
+    await tickAll(SEEYOURAI_HOME, SELF_HARNESS, log, ctx => autosync(ctx, log))
+  } catch (err) {
+    // Make a failing tick loud on the operator's channel, deduped so a per-minute failure alerts once per window.
+    const msg = err instanceof Error ? err.message : String(err)
+    await opsAlert(SEEYOURAI_HOME, SELF_HARNESS, `⚠️ seeyourai: cron tick FAILED — ${msg}`, {
+      dedupKey: 'tick_fail',
+      log,
+    })
+    throw err
+  } finally {
+    // Stamp even on failure: the gap check is about the runtime being alive.
+    await stampTick(SEEYOURAI_HOME).catch(() => {})
+  }
+}
+
+const installCron: Command = {
+  name: 'install-cron',
+  help: ['  seeyourai install-cron               install the machine-wide tick crontab line'],
+  run: cmdInstallCron,
+}
+
+async function cmdInstallCron(): Promise<void> {
+  // Use the stable launcher so the crontab line survives a dev-to-compiled swap.
+  const cronBin = isCompiledPath(SELF_SCRIPT) ? SELF_SHELL : join(SELF_HARNESS, 'bin', 'seeyourai')
+  process.stdout.write((await registerCron(cronBin, { env: process.env }).catch(e => die(e instanceof Error ? e.message : String(e)))) + '\n')
+}
+
+export const scheduleCommands: Command[] = [schedule, schedules, journal, tick, installCron]

@@ -1,0 +1,157 @@
+// Links in chat messages: the pure splitter (src/ui/chat-links.ts) and what the
+// message body actually renders with it — links in plain text, literal text in
+// code blocks, plain text everywhere when the page has links off.
+
+import { describe, expect, test } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { safeHref, splitLinks, trimTrailing, type LinkPart } from '../src/ui/chat-links.ts'
+import { LinkedText } from '../src/ui/components/LinkedText.tsx'
+import { hasCapability, PROFILES } from '../packages/talk-sdk/src/browser/profiles.ts'
+
+const links = (text: string) => splitLinks(text).filter((p): p is Extract<LinkPart, { kind: 'link' }> => p.kind === 'link')
+const linkTexts = (text: string) => links(text).map(p => p.text)
+const joined = (text: string) => splitLinks(text).map(p => p.text).join('')
+
+describe('splitLinks: what is an address', () => {
+  test('http and https, with IPs, ports, paths, queries and fragments', () => {
+    expect(linkTexts('open http://192.0.2.10:5191/signin now')).toEqual(['http://192.0.2.10:5191/signin'])
+    expect(linkTexts('https://example.com/a/b?x=1&y=two#frag')).toEqual(['https://example.com/a/b?x=1&y=two#frag'])
+    expect(linkTexts('HTTPS://EXAMPLE.COM/Path')).toEqual(['HTTPS://EXAMPLE.COM/Path'])
+    expect(linkTexts('http://[2001:db8::1]:8080/x')).toEqual(['http://[2001:db8::1]:8080/x'])
+    expect(linkTexts('http://localhost:4300/talk')).toEqual(['http://localhost:4300/talk'])
+  })
+
+  test('several in one message, in order, with the text between kept', () => {
+    const parts = splitLinks('a http://example.com/1 b https://example.org/2 c')
+    expect(parts).toEqual([
+      { kind: 'text', text: 'a ' },
+      { kind: 'link', text: 'http://example.com/1', href: 'http://example.com/1' },
+      { kind: 'text', text: ' b ' },
+      { kind: 'link', text: 'https://example.org/2', href: 'https://example.org/2' },
+      { kind: 'text', text: ' c' },
+    ])
+  })
+
+  test('a bare hostname (no scheme) stays text', () => {
+    expect(linkTexts('see example.com or www.example.com/x or 192.0.2.1:80')).toEqual([])
+  })
+
+  test('only http(s): javascript:, data:, file:, ftp: are never links', () => {
+    for (const t of ['javascript:alert(1)', 'data:text/html,<b>x</b>', 'file:///etc/passwd', 'ftp://example.com/x', 'mailto:a@example.com']) {
+      expect(links(t)).toEqual([])
+    }
+    // An http address can't smuggle another scheme into the href.
+    for (const p of links('http://example.com/?next=javascript:alert(1) https://example.com/x')) {
+      expect(p.href.startsWith('http://') || p.href.startsWith('https://')).toBe(true)
+    }
+  })
+
+  test('not inside a word, and a scheme with no host is not an address', () => {
+    expect(linkTexts('xhttp://example.com')).toEqual([])
+    expect(linkTexts('http:// and https://')).toEqual([])
+    expect(linkTexts('http://...')).toEqual([])
+  })
+
+  test('the parts always join back to the exact text', () => {
+    for (const t of [
+      '', 'no links here', 'see (http://example.com/x).', 'https://example.com/wiki/Foo_(bar), ok?',
+      '"http://example.com/q?a=1"', 'line one\nhttp://example.com\nline three', 'http:// x',
+    ]) expect(joined(t)).toBe(t)
+  })
+})
+
+describe('splitLinks: sentence punctuation is not part of the address', () => {
+  test('trailing . , ! ? : ; and quotes are dropped', () => {
+    expect(linkTexts('Go to http://example.com/signin.')).toEqual(['http://example.com/signin'])
+    expect(linkTexts('http://example.com, then')).toEqual(['http://example.com'])
+    expect(linkTexts('Is it https://example.com/x?')).toEqual(['https://example.com/x'])
+    expect(linkTexts('Done: https://example.com/x!')).toEqual(['https://example.com/x'])
+    expect(linkTexts('at https://example.com/x: the page')).toEqual(['https://example.com/x'])
+    expect(linkTexts('https://example.com/x; next')).toEqual(['https://example.com/x'])
+    expect(linkTexts('wait for it https://example.com/x...')).toEqual(['https://example.com/x'])
+    expect(linkTexts("it's 'https://example.com/x'")).toEqual(['https://example.com/x'])
+    expect(linkTexts('he said "https://example.com/x"')).toEqual(['https://example.com/x'])
+    expect(linkTexts('**https://example.com/x**')).toEqual(['https://example.com/x'])
+  })
+
+  test('punctuation INSIDE the address stays', () => {
+    expect(linkTexts('https://example.com/a.b,c;d:e!f?g=1 done')).toEqual(['https://example.com/a.b,c;d:e!f?g=1'])
+  })
+
+  test('an unpartnered closing bracket is the sentence; a balanced one is the address', () => {
+    expect(linkTexts('(see https://example.com/x)')).toEqual(['https://example.com/x'])
+    expect(linkTexts('(see https://example.com/x).')).toEqual(['https://example.com/x'])
+    expect(linkTexts('https://en.example.org/wiki/Foo_(bar)')).toEqual(['https://en.example.org/wiki/Foo_(bar)'])
+    expect(linkTexts('(https://en.example.org/wiki/Foo_(bar))')).toEqual(['https://en.example.org/wiki/Foo_(bar)'])
+    expect(linkTexts('[docs](https://example.com/docs)')).toEqual(['https://example.com/docs'])
+    expect(linkTexts('[https://example.com/x]')).toEqual(['https://example.com/x'])
+  })
+
+  test('trimTrailing / safeHref directly', () => {
+    expect(trimTrailing('http://example.com/x).,')).toBe('http://example.com/x')
+    expect(trimTrailing('http://example.com/(a)')).toBe('http://example.com/(a)')
+    expect(safeHref('http://example.com')).toBe('http://example.com/')
+    expect(safeHref('javascript:alert(1)')).toBeNull()
+    expect(safeHref('not a url')).toBeNull()
+  })
+
+  test('<angle brackets> and whitespace end an address', () => {
+    expect(linkTexts('<https://example.com/x>')).toEqual(['https://example.com/x'])
+    expect(linkTexts('https://example.com/x\tnext')).toEqual(['https://example.com/x'])
+  })
+})
+
+// MessageBody lives in ChatThread.tsx, which uses DOM types; the tests' tsc
+// program is DOM-free (see tsconfig.json), so it is loaded by a computed path
+// that tsc does not follow. It is still the real component, rendered for real.
+const CHAT_THREAD = '../src/ui/components/' + 'ChatThread.tsx'
+type MessageBodyProps = { bot: string; text: string; links?: boolean }
+const { MessageBody } = (await import(CHAT_THREAD)) as { MessageBody: (p: MessageBodyProps) => unknown }
+const render = (text: string, linksOn?: boolean) =>
+  renderToStaticMarkup(createElement(MessageBody as never, { bot: 'testbot', text, ...(linksOn === undefined ? {} : { links: linksOn }) }))
+
+describe('MessageBody renders links', () => {
+  test('an address is an <a> that opens a new tab, without the opener', () => {
+    const html = render('Sign in at http://example.com:5191/signin.', true)
+    expect(html).toContain('<a class="chat-link" href="http://example.com:5191/signin" target="_blank" rel="noopener noreferrer">http://example.com:5191/signin</a>.')
+  })
+
+  test('an address inside a code block stays literal (no link), next to a linked one outside', () => {
+    const html = render('Run this:\n```\ncurl https://example.com/api\n```\nthen open https://example.com/ui', true)
+    expect(html).toContain('<pre><code>curl https://example.com/api</code></pre>')
+    expect(html.match(/<a class="chat-link"/g)?.length).toBe(1)
+    expect(html).toContain('href="https://example.com/ui"')
+    const shell = render('$ open https://example.com/x', true)
+    expect(shell).not.toContain('chat-link')
+  })
+
+  test('text is escaped by React, never injected as HTML', () => {
+    const html = render('<img src=x onerror=alert(1)> https://example.com/?q=<b>', true)
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain('<b>')
+    expect(html).toContain('&lt;img')
+  })
+
+  test('links off: the address is plain text, exactly as before', () => {
+    const html = render('open http://example.com/x now', false)
+    expect(html).not.toContain('<a')
+    expect(html).toBe('<div class="chat-text">open http://example.com/x now</div>')
+  })
+
+  test('default (no links prop) is off', () => {
+    expect(render('http://example.com')).not.toContain('<a')
+  })
+})
+
+describe('LinkedText (shared with the Mail view)', () => {
+  test('on: links; off: the text', () => {
+    expect(renderToStaticMarkup(createElement(LinkedText, { text: 'x https://example.com/y.', links: true })))
+      .toBe('x <a class="chat-link" href="https://example.com/y" target="_blank" rel="noopener noreferrer">https://example.com/y</a>.')
+    expect(renderToStaticMarkup(createElement(LinkedText, { text: 'x https://example.com/y.', links: false }))).toBe('x https://example.com/y.')
+  })
+})
+
+describe("the 'links' capability", () => {
+  test('the owner page links', () => { expect(hasCapability(PROFILES.owner, 'links')).toBe(true) })
+})

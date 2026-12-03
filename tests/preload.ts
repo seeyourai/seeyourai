@@ -1,0 +1,66 @@
+// Test preload (wired via bunfig.toml [test].preload) — runs ONCE before any
+// test, in the test process.
+//
+// Why this exists: a bot session exports BOT_MAIL_DIR / SEEYOURAI_HOME /
+// BOT_NAME into the environment. `resolveMailDir()` prefers an ambient
+// BOT_MAIL_DIR over the home a test passes in — so a mail test run INSIDE a bot
+// session (a bot running `bun test` on its own checkout) would operate on the
+// LIVE mailbox: creating phantom mailboxes that shadow real participants and
+// dropping fixtures into real inboxes. This neutralizes
+// the inherited env so each test's own temp home is what takes effect, and arms
+// a run-time backstop (see resolveMailDir) that refuses to touch a real mailbox.
+
+import { mkdtempSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+// Remember any inherited live mail dir and home so the backstop can forbid them explicitly,
+// THEN strip every ambient bot-identity var so tests fall back to their temp home.
+// Every SEEYOURAI_* setting goes, and so does any *HARNESS* one an older install's session
+// may still export: no test may see an operator's home, port or service directory.
+// Every BOT_* variable goes too (identity, launch command, mail dir, under any older name):
+// a test sets the ones it needs.
+const ours = (k: string) => k.startsWith('SEEYOURAI_') || k.includes('HARNESS')
+const botVar = (k: string) => k.startsWith('BOT_')
+const inheritedHomes = Object.entries(process.env)
+  .filter(([k, v]) => ours(k) && k.endsWith('_HOME') && v)
+  .map(([, v]) => v!)
+const inheritedMailDirs = Object.entries(process.env)
+  .filter(([k, v]) => botVar(k) && k.endsWith('_DIR') && k !== 'BOT_DIR' && v)
+  .map(([, v]) => v!)
+for (const k of Object.keys(process.env)) if (ours(k) || botVar(k)) delete process.env[k]
+
+// No test may bind a FIXED port by accident: startDaemon() also opens the
+// loopback app talk API on 4302 by default, which would collide with a live
+// daemon (or another test). Tests that want it pass appApiPort explicitly.
+process.env.SEEYOURAI_APP_PORT = 'off'
+
+// Arm the backstop. resolveMailDir() throws if it would resolve to any path in
+// this list while the flag is set — a no-op in production (only tests set it).
+process.env.SEEYOURAI_TEST_SANDBOX = '1'
+// Where "no home given" goes (lib/core/harness-home), here and in any child that inherits this env.
+process.env.SEEYOURAI_TEST_HOME = mkdtempSync('/tmp/bhh-')
+const forbidden = new Set<string>([resolve(join(homedir(), '.seeyourai', 'mail'))])
+for (const d of inheritedMailDirs) forbidden.add(resolve(d))
+for (const h of inheritedHomes) forbidden.add(resolve(h, 'mail'))
+process.env.SEEYOURAI_FORBIDDEN_MAIL = JSON.stringify([...forbidden])
+
+// tmux prefers $TMUX over TMUX_TMPDIR when picking a socket, and every bot pane
+// exports $TMUX. So a suite that pointed TMUX_TMPDIR at a private dir and then
+// ran `tmux kill-server` would kill the LIVE server — every bot on the host, and the
+// session running the tests. Strip it, so TMUX_TMPDIR is
+// what decides; and default TMUX_TMPDIR to a private dir, so a test that forgets
+// to set one still can't reach the real server.
+delete process.env.TMUX
+delete process.env.TMUX_PANE
+process.env.TMUX_TMPDIR = mkdtempSync('/tmp/bht-')
+
+// Bun.spawn and Bun.spawnSync without an `env` give the child the environment this process
+// STARTED with, not process.env as changed above (Bun 1.x). So every child a test or the
+// code under test starts would still get the operator's home, port and $TMUX, and none of
+// the sandbox settings. Make "no env given" mean process.env, as it does for node:child_process.
+for (const name of ['spawn', 'spawnSync'] as const) {
+  const original = Bun[name] as (...a: any[]) => any
+  const withEnv = (o: any) => (o && o.env ? o : { ...o, env: { ...process.env } })
+  ;(Bun as any)[name] = (a: any, b?: any) => (Array.isArray(a) ? original(a, withEnv(b)) : original(withEnv(a)))
+}

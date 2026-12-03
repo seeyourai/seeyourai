@@ -1,0 +1,400 @@
+// Start, stop and remove a declared bot: the one implementation behind the CLI
+// verbs and the dashboard's buttons.
+//
+// Stopping has to outlast what starts bots. The watchdog lives INSIDE the bot's
+// tmux session, so ending the session ends it; a cron tick never starts a session.
+// That leaves the OS service: launchd KeepAlive / systemd Restart=always run
+// `seeyourai bot launch <bot>`, which ends with the session and is run again. So a
+// supervised bot's service is unloaded FIRST, then the session is ended. The
+// service file is left in place: at the next login (or `seeyourai bot restart`)
+// the bot comes back, and every caller says so.
+
+import { existsSync, rmSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { withBotLock } from '../lib/bot/bot-lock.ts'
+import { resolveBotContext, watchdogEnv, declaredBotDir, type BotContext } from '../lib/bot/config.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { isCompiledPath } from '../lib/core/harness-root.ts'
+import { expandTilde } from '../lib/core/paths.ts'
+import { botEnvPath, botsDirOf, sessionOf } from '../lib/bot/bot-roster.ts'
+import { execCapture, sleep, type ExecResult } from '../lib/system/proc.ts'
+import { assertProviderLaunchable } from '../lib/bot/provider.ts'
+import { ENV_MARKER, isProvisionedEnv } from '../lib/bot/provision.ts'
+import { schedulerDir } from '../lib/bot/schedule-runs.ts'
+import { assertSure, serviceFiles, type ServiceFile } from '../lib/system/service-file.ts'
+import { assertUnitKeepsTmux, serviceLoaded } from '../lib/system/service-manager.ts'
+import { assertSessionOurs, sessionHome } from '../lib/system/session-owner.ts'
+import { currentSessionName, hasSession, killSession, newSession, serverPath, tmuxAvailable } from '../lib/system/tmux.ts'
+import { missingProgram, missingProgramSays, type ReadyDeps } from './bot-ready.ts'
+import { overSsh } from './ask-daemon.ts'
+import { removeBot } from './bots.ts'
+import { forgetShortcut, notedShortcut, removeAlias } from './bot-shortcut.ts'
+import { addService, defaultServiceDir, retireService } from './bot-service.ts'
+
+export interface LifecycleDeps {
+  seeyouraiHome: string
+  harnessDir: string
+  platform?: NodeJS.Platform
+  uid?: number
+  /** Where `~` is. */
+  home?: string
+  /** Where per-bot service files are. */
+  serviceDir?: string
+  /** The seeyourai command a new service runs. */
+  launcher?: string
+  /** launchctl / systemctl. Never the real one in a test. */
+  exec?: (cmd: string[]) => Promise<ExecResult>
+  hasSession?: (session: string) => Promise<boolean>
+  killSession?: (session: string) => Promise<boolean>
+  newSession?: typeof newSession
+  currentSession?: () => Promise<string | null>
+  /** The harness home a session says it is of. */
+  sessionHome?: (session: string) => Promise<string | null>
+  tmuxAvailable?: () => boolean
+  sleep?: (ms: number) => Promise<void>
+  /** A tmux server is running, so a new session joins it whoever asks. */
+  tmuxServer?: () => Promise<boolean>
+  /** Has the dashboard start it; null = it cannot be asked. Given to the CLI only. */
+  askDaemon?: (bot: string) => Promise<string[] | null>
+  env?: NodeJS.ProcessEnv
+  /** How the launched program is looked for. */
+  ready?: Pick<ReadyDeps, 'which' | 'path'>
+}
+
+function fill(d: LifecycleDeps) {
+  const platform = d.platform ?? process.platform
+  return {
+    platform,
+    uid: d.uid ?? process.getuid?.() ?? 0,
+    serviceDir: d.serviceDir ?? defaultServiceDir(platform),
+    exec: d.exec ?? ((cmd: string[]) => execCapture(cmd)),
+    hasSession: d.hasSession ?? hasSession,
+    killSession: d.killSession ?? killSession,
+    newSession: d.newSession ?? newSession,
+    currentSession: d.currentSession ?? (async () => (process.env.TMUX ? currentSessionName() : null)),
+    sessionHome: d.sessionHome ?? sessionHome,
+    tmuxAvailable: d.tmuxAvailable ?? tmuxAvailable,
+    tmuxServer: d.tmuxServer ?? (async () => (await serverPath()) !== null),
+    sleep: d.sleep ?? sleep,
+  }
+}
+
+// --- what a bot is -----------------------------------------------------------
+
+export interface DeclaredBot {
+  name: string
+  envPath: string
+  dir: string
+  session: string
+  botCmd: string
+  raw: Record<string, string>
+  /** Made by `seeyourai provision add`; that command manages it. */
+  provisioned: boolean
+}
+
+/** A declared bot by name, or null when there is no declaration. */
+export async function declaredBot(seeyouraiHome: string, name: string): Promise<DeclaredBot | null> {
+  if (!name || name.startsWith('.') || /[\/\\\x00]/.test(name)) return null // a file name, not a path
+  const envPath = botEnvPath(botsDirOf(seeyouraiHome), name)
+  const text = await readFile(envPath, 'utf8').catch(() => null)
+  if (text === null) return null
+  const raw = parseEnvFile(text) as Record<string, string>
+  return {
+    name,
+    envPath,
+    dir: declaredBotDir(seeyouraiHome, name, raw),
+    session: sessionOf(name, raw),
+    botCmd: raw.BOT_CMD || 'claude',
+    raw,
+    provisioned: Boolean(raw[ENV_MARKER]) || isProvisionedEnv(raw),
+  }
+}
+
+// --- the OS service ----------------------------------------------------------
+
+export interface BotService {
+  manager: 'launchd' | 'systemd'
+  /** launchd label or systemd unit. */
+  id: string
+  file: string
+  /** Loaded right now, so it would start the bot again. */
+  loaded: boolean
+  whose?: ServiceFile['whose']
+}
+
+/** Every service of this harness home that launches the bot; loaded ones first. */
+export async function botServices(name: string, deps: LifecycleDeps): Promise<BotService[]> {
+  const d = fill(deps)
+  const mac = d.platform === 'darwin'
+  if (!mac && d.platform !== 'linux') return []
+  const found = await serviceFiles(name, d.serviceDir, mac ? '.plist' : '.service', { seeyouraiHome: deps.seeyouraiHome, home: deps.home })
+  const out: BotService[] = []
+  for (const f of found) {
+    const s: BotService = { manager: mac ? 'launchd' : 'systemd', id: f.id, file: f.path, loaded: false, whose: f.whose }
+    s.loaded = await isLoaded(s, d)
+    out.push(s)
+  }
+  return out.sort((x, y) => Number(y.loaded) - Number(x.loaded))
+}
+
+export async function botService(name: string, deps: LifecycleDeps): Promise<BotService | null> {
+  return (await botServices(name, deps)).find(s => s.whose !== 'unsure') ?? null
+}
+
+type Filled = ReturnType<typeof fill>
+
+const isLoaded = (s: BotService, d: Filled) => serviceLoaded(s, d)
+
+/** All of them, or none when one cannot be. */
+async function unload(services: BotService[], d: Filled): Promise<BotService[]> {
+  const on = services.filter(s => s.loaded)
+  for (const s of on) if (s.manager === 'systemd') await assertUnitKeepsTmux(s.id, { exec: d.exec, file: s.file })
+  const done: BotService[] = []
+  for (const s of on) {
+    const cmd = s.manager === 'launchd' ? ['launchctl', 'bootout', `gui/${d.uid}/${s.id}`] : ['systemctl', '--user', 'stop', s.id]
+    const r = await d.exec(cmd)
+    // bootout can report "in progress" and still succeed: what counts is whether it is gone.
+    for (let i = 0; await isLoaded(s, d); i++) {
+      if (i < 20) await d.sleep(250)
+      else throw new Error(`could not unload its service '${s.id}' (${cmd.join(' ')}${r.stderr ? `: ${r.stderr}` : ''}), so it would only be started again. ${done.length ? `Unloaded before that: ${done.map(x => x.id).join(', ')}. Its session was not touched.` : 'Nothing was stopped.'}`)
+    }
+    done.push(s)
+  }
+  return done
+}
+
+/** A session is found by its name alone: not one of another home's bot of that name. */
+const ours = (bot: DeclaredBot, deps: LifecycleDeps, d: Filled) =>
+  assertSessionOurs(bot.session, bot.name, { seeyouraiHome: deps.seeyouraiHome, home: deps.home, serviceDir: d.serviceDir, platform: d.platform, sessionHome: d.sessionHome })
+
+// --- start -------------------------------------------------------------------
+
+/** The bot's session, started and left running. False = tmux could not. */
+export async function startDetached(
+  ctx: Pick<BotContext, 'tmuxSession' | 'botDir' | 'seeyouraiHome' | 'botName' | 'botEnvPath'>,
+  watchdogCommand: string[],
+  start: typeof newSession = newSession,
+): Promise<boolean> {
+  // Forward the bot's identity: tmux gives a new session the SERVER's environment,
+  // not ours, and the watchdog would then resolve some other bot.
+  return start(ctx.tmuxSession, { cwd: ctx.botDir, command: watchdogCommand, env: watchdogEnv(ctx) })
+}
+
+/** The argv that runs a bot's watchdog. */
+function watchdogCommandFor(harnessDir: string): string[] {
+  if (isCompiledPath(import.meta.path)) return [process.execPath, 'internal', 'watchdog']
+  return [process.execPath, join(harnessDir, 'src', 'cli.ts'), 'internal', 'watchdog']
+}
+
+export interface LifecycleResult {
+  ok: true
+  /** What was done, one plain sentence each. */
+  did: string[]
+}
+
+type StartDeps = LifecycleDeps & { watchdogCommand?: string[] }
+
+export async function startBot(name: string, deps: StartDeps): Promise<LifecycleResult> {
+  const locked = (viaDaemon: boolean) => withBotLock(deps.seeyouraiHome, name, 'start', () => start(name, deps, viaDaemon))
+  await mustBe(name, deps)
+  const first = await locked(true)
+  if (first.ok) return first
+  // The dashboard takes the lock itself.
+  const asked = await deps.askDaemon?.(name)
+  if (asked) return { ok: true, did: [...first.did, 'Over SSH, so the dashboard was asked to start it.', ...asked] }
+  const r = await locked(false)
+  return r.ok ? r : { ok: true, did: r.did }
+}
+
+/** ok: false = not started: ask the dashboard to. */
+async function start(name: string, deps: StartDeps, viaDaemon: boolean): Promise<LifecycleResult | { ok: false; did: string[] }> {
+  const d = fill(deps)
+  const bot = await mustBe(name, deps)
+  if (!d.tmuxAvailable()) throw new Error('tmux is not installed')
+  const services = await botServices(name, deps)
+  assertSure(name, services)
+  if (await d.hasSession(bot.session)) {
+    await ours(bot, deps, d)
+    const did = [`${name} was already running.`]
+    // After a Stop and a `run`, nothing supervises it. Loading its service adopts the session.
+    if (services.length === 1 && !services[0]!.loaded && (await d.exec(loadCommand(services[0]!, d))).code === 0) did.push(`Its service '${services[0]!.id}' was not loaded; it is again.`)
+    return { ok: true, did }
+  }
+  if (services.length > 1 && !services[0]!.loaded) throw new Error(`several services launch ${name} (${services.map(s => s.file).join(', ')}). Keep one of them.`)
+  if (!existsSync(bot.dir)) {
+    throw new Error(`its folder does not exist: ${bot.dir}` + (bot.raw.BOT_REPO ? `. Clone it with: seeyourai bot run ${name}` : ''))
+  }
+  const ctx = await resolveBotContext({
+    selfHarnessDir: bot.raw.SEEYOURAI_DIR ? expandTilde(bot.raw.SEEYOURAI_DIR) : deps.harnessDir,
+    botEnvPath: bot.envPath,
+    botNameOverride: name,
+    env: { ...(deps.env ?? process.env), SEEYOURAI_HOME: deps.seeyouraiHome },
+  })
+  assertProviderLaunchable(ctx)
+  const service = services[0]
+  const missing = await missingProgram(bot.botCmd, bot.raw.EXTRA_PATH, deps.ready, { dir: bot.dir, service: Boolean(service) })
+  if (missing) throw new Error(missingProgramSays(missing))
+
+  const did: string[] = []
+  if (service) {
+    const cmd = loadCommand(service, d)
+    const r = await d.exec(cmd)
+    const failed = r.code === 0 ? null : `${cmd.join(' ')}${r.stderr ? `: ${r.stderr}` : ` (exit ${r.code})`}`
+    if (!failed) {
+      did.push(`Started its ${service.manager} service '${service.id}'.`)
+      for (let i = 0; i < 60; i++) {
+        if (await d.hasSession(bot.session)) return { ok: true, did }
+        await d.sleep(250)
+      }
+      did.push('The service did not start a session within 15 seconds, so it was started directly.')
+    } else {
+      did.push(`Its service could not be started (${failed}), so it was started directly and nothing supervises it.`)
+    }
+  }
+  // The first session makes the tmux server, and every bot in it has that server's
+  // rights. Made from SSH on macOS, that is without the login keychain.
+  let sshNote: string | null = null
+  if (d.platform === 'darwin' && overSsh(deps.env ?? process.env) && !(await d.tmuxServer())) {
+    if (viaDaemon && deps.askDaemon) return { ok: false, did }
+    sshNote = `It was started from an SSH session, where macOS keeps the login keychain shut, so it may come up signed out. If it does: seeyourai bot stop ${name}, then start it from the dashboard or at the machine.`
+  }
+  // Right after the last session ended the tmux server is exiting, and a session
+  // asked for at that moment can fail.
+  for (let i = 0; i < 5; i++) {
+    if (i) await d.sleep(500)
+    if (await startDetached(ctx, deps.watchdogCommand ?? watchdogCommandFor(deps.harnessDir), d.newSession)) {
+      if (!service) did.push(`Started session '${bot.session}'.`)
+      if (sshNote) did.push(sshNote)
+      return { ok: true, did }
+    }
+    if (await d.hasSession(bot.session)) return { ok: true, did }
+  }
+  throw new Error(`tmux could not start a session called '${bot.session}'`)
+}
+
+/** Starts the service: loads it when it is not. */
+const loadCommand = (s: BotService, d: Filled): string[] =>
+  s.manager === 'systemd' ? ['systemctl', '--user', 'start', s.id]
+    : s.loaded ? ['launchctl', 'kickstart', `gui/${d.uid}/${s.id}`]
+      : ['launchctl', 'bootstrap', `gui/${d.uid}`, s.file]
+
+/** A bot that was just made: its service when asked for, and its first start. */
+export async function bringUp(name: string, service: boolean | undefined, deps: LifecycleDeps & { watchdogCommand?: string[] }): Promise<{ did: string[]; notStarted?: string }> {
+  const did: string[] = []
+  const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+  if (service) {
+    try {
+      did.push(`Wrote ${await addService(name, deps)}: it starts at login, and again when it ends.`)
+    } catch (e) {
+      did.push(`It does not start at login: ${why(e)}.`)
+    }
+  }
+  try {
+    return { did: [...did, ...(await startBot(name, deps)).did] }
+  } catch (e) {
+    return { did, notStarted: why(e) }
+  }
+}
+
+// --- stop --------------------------------------------------------------------
+
+export async function stopBot(name: string, deps: LifecycleDeps): Promise<LifecycleResult> {
+  await mustBe(name, deps)
+  return withBotLock(deps.seeyouraiHome, name, 'stop', async () => ({ ok: true, did: (await stop(name, deps)).did }))
+}
+
+async function stop(name: string, deps: LifecycleDeps): Promise<LifecycleResult & { services: BotService[] }> {
+  const d = fill(deps)
+  const bot = await mustBe(name, deps)
+  if ((await d.currentSession()) === bot.session) throw new Error(`this is running inside ${name}'s own session; stop it from somewhere else`)
+  const did: string[] = []
+  const services = await botServices(name, deps)
+  assertSure(name, services)
+  if (await d.hasSession(bot.session)) await ours(bot, deps, d)
+  // All of them: one left loaded would start it again.
+  for (const s of await unload(services, d)) {
+    did.push(`Unloaded its ${s.manager} service '${s.id}', so nothing starts it again now.`)
+  }
+  if (await d.hasSession(bot.session)) {
+    await d.killSession(bot.session)
+    for (let i = 0; i < 20 && (await d.hasSession(bot.session)); i++) await d.sleep(100)
+    if (await d.hasSession(bot.session)) throw new Error(`its session '${bot.session}' is still running`)
+    did.push(`Ended its session '${bot.session}' (the bot and its watchdog).`)
+  } else did.push('It had no session running.')
+  for (const s of services) did.push(staysSays(s.file))
+  return { ok: true, did, services }
+}
+
+const staysSays = (file: string) => `${file} stays, so it starts again at your next login. To prevent that, delete the file.`
+
+/** Longer than launchd or systemd takes to start something again. */
+export const STAYS_MS = 12_000
+
+/** Whether a stopped bot is still stopped: something that was not found may start it again. */
+export async function stayedStopped(name: string, deps: LifecycleDeps, ms = STAYS_MS): Promise<boolean> {
+  const d = fill(deps)
+  const bot = await mustBe(name, deps)
+  for (let waited = 0; waited < ms; waited += 500) {
+    await d.sleep(500)
+    if (await d.hasSession(bot.session)) return false
+  }
+  return true
+}
+
+// --- remove ------------------------------------------------------------------
+
+export interface RemoveResult extends LifecycleResult {
+  dir: string
+}
+
+/** The declaration and the shortcut. Shared by `seeyourai bot remove` and the dashboard.
+ *  `bindir` is where a shortcut is looked for that no one noted down. */
+export async function removeDeclaration(botsDir: string, name: string, bindir: string | null): Promise<{ envPath: string; alias: string | null }> {
+  const envPath = await removeBot(botsDir, name)
+  const home = dirname(botsDir)
+  const noted = await notedShortcut(home, name)
+  const at = noted ? dirname(noted) : bindir
+  const alias = at ? await removeAlias(at, name) : null
+  await forgetShortcut(home, name)
+  if (!name.includes('/')) rmSync(schedulerDir(home, name), { recursive: true, force: true }) // its schedule runs are none of a later bot of that name
+  return { envPath, alias }
+}
+
+/** Unloads what launches a bot that is being removed, and puts the files away: left
+ *  alone they would launch nothing, over and over. Its session is not touched. */
+export async function retireServices(name: string, deps: LifecycleDeps): Promise<string[]> {
+  const d = fill(deps)
+  const services = await botServices(name, deps)
+  assertSure(name, services)
+  await unload(services, d)
+  const did: string[] = []
+  for (const s of services) did.push(await retireService(name, s, deps))
+  return did
+}
+
+/** Stop a bot, then remove its declaration. Its folder is never touched. */
+export async function stopAndRemove(name: string, deps: LifecycleDeps & { bindir: string | null }): Promise<RemoveResult> {
+  const bot = await mustBe(name, deps)
+  return withBotLock(deps.seeyouraiHome, name, 'remove', async () => {
+    const stopped = await stop(name, deps)
+    const did = stopped.did.filter(l => !stopped.services.some(s => l === staysSays(s.file)))
+    did.push(...(await retireServices(name, deps)))
+    const { envPath, alias } = await removeDeclaration(botsDirOf(deps.seeyouraiHome), name, deps.bindir)
+    did.push(`Removed ${envPath}.`)
+    if (alias) did.push(`Removed the '${name}' command (${alias}).`)
+    did.push(`Its folder stays: ${bot.dir}`)
+    return { ok: true, did, dir: bot.dir }
+  })
+}
+
+/** Why this bot is not managed here, or null. */
+export function managedElsewhere(bot: DeclaredBot): string | null {
+  return bot.provisioned ? `${bot.name} was made by an app through provisioning. It is managed there, or with: seeyourai provision remove --bot ${bot.name}` : null
+}
+
+async function mustBe(name: string, deps: LifecycleDeps): Promise<DeclaredBot> {
+  const bot = await declaredBot(deps.seeyouraiHome, name)
+  if (!bot) throw new Error(`no such bot: ${name}`)
+  return bot
+}

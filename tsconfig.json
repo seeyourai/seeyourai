@@ -1,0 +1,40 @@
+{
+  "compilerOptions": {
+    "lib": ["ESNext"],
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleDetection": "force",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "composite": false,
+    "strict": true,
+    "downlevelIteration": true,
+    "skipLibCheck": true,
+    "jsx": "react-jsx",
+    "allowSyntheticDefaultImports": true,
+    "forceConsistentCasingInFileNames": true,
+    "allowJs": true,
+    "types": ["bun-types"],
+    "noUncheckedIndexedAccess": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  // Browser code (src/ui/**) is checked by tsconfig.ui.json, which has the DOM
+  // lib. Adding DOM lib HERE would let SERVER code reference `document` with tsc
+  // staying quiet, so this program stays DOM-free — including tests, which must not
+  // lean on DOM types. (They accidentally did for a while, kept compiling only
+  // because the classic dashboard's FullCalendar import dragged the DOM lib in;
+  // untangled when the classic UI was removed.) `bun run typecheck` runs both
+  // configs. Note exclude does not stop an import from pulling a file
+  // back in — tests may import DOM-free modules under src/ui (botcmd.ts), and
+  // those are then checked here too.
+  // The talk SDK's browser code (its core.ts and ui.ts entries, browser/ and react/) is browser
+  // code too; its built output is no source at all.
+  "exclude": [
+    "src/ui/**/*",
+    "packages/talk-sdk/src/core.ts", "packages/talk-sdk/src/ui.ts", "packages/talk-sdk/src/browser/**/*", "packages/talk-sdk/src/react/**/*",
+    "packages/*/dist", "packages/*/out", "dist"
+  ]
+}

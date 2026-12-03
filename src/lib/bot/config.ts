@@ -1,0 +1,300 @@
+// Resolves a bot's full runtime context (BOT_DIR, SEEYOURAI_DIR, channel isolation,
+// notify default, mail dir, PATH) from its declaration and the environment. It never
+// changes process.env: what a child gets is in `childEnv`. The .env files are read with
+// env-file.ts's plain KEY=VALUE parser, so nothing in them is expanded or run.
+
+import { mkdir, readdir } from 'node:fs/promises'
+import { defaultHarnessHome } from '../core/harness-home.ts'
+import { homedir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { expandTilde } from '../core/paths.ts'
+import { parseEnvFile, type EnvRecord } from './env-file.ts'
+import { sessionOf } from './bot-roster.ts'
+import { resolveOperator } from '../channels/operator.ts'
+import { isRestrictedBot } from './restricted.ts'
+import { showSuperprojectWorkingTree } from '../system/git.ts'
+import { applyProviderEnv, dropLeakedProviderEnv, providerBotCmd, resolveProvider, type BotProvider } from './provider.ts'
+
+export const NOTIFY_CMD_INTERNAL_TELEGRAM = 'internal:telegram'
+
+export interface BotContext {
+  seeyouraiHome: string
+  botDir: string
+  harnessDir: string
+  botName: string
+  tmuxSession: string
+  branch: string
+  botCmd: string
+  schedulesDir: string
+  memoryDir: string
+  stateDir: string
+  logFile: string
+  telegramStateDir: string
+  telegramBotToken?: string
+  telegramChatId?: string
+  /** The OPERATOR/admin Telegram id — the sole destination for framework/status
+   *  notifications. Harness-global (see src/lib/channels/operator.ts); undefined when no
+   *  valid admin id is configured, in which case notify() fails loud. */
+  operatorChatId?: string
+  notifyCmd?: string
+  botMailDir: string
+  gitSync: string
+  harnessAutoUpdate: string
+  botEnvPath?: string
+  /** Launched locked down (`--restricted` / a provisioning profile). See lib/bot/restricted.ts. */
+  restricted: boolean
+  /** Set when this bot runs on a non-Anthropic endpoint. See lib/bot/provider.ts. */
+  provider?: BotProvider
+  raw: EnvRecord
+  /** Environment prepared for spawning $BOT_CMD or other bot-scoped children. */
+  childEnv: Record<string, string>
+}
+
+export interface ResolveOpts {
+  /** Location of THIS running harness (assets, skills, version). */
+  selfHarnessDir: string
+  /** Path to bots/<name>.env — set by the dispatcher in multi-bot mode. */
+  botEnvPath?: string
+  /** A bot arg containing "/" was given directly as a path — BOT_DIR override. */
+  botDirArg?: string
+  botNameOverride?: string
+  env?: NodeJS.ProcessEnv
+}
+
+async function readEnvFileIfExists(path: string): Promise<EnvRecord> {
+  const file = Bun.file(path)
+  if (!(await file.exists())) return {}
+  return parseEnvFile(await file.text())
+}
+
+/** Where a bot's Telegram channel keeps its state: TELEGRAM_STATE_DIR in its .env, else
+ *  `<PREFIX>_TELEGRAM_STATE_DIR` in `ambient`, else `<home>/channels/<bot>/telegram`. */
+export function telegramStateDirOf(seeyouraiHome: string, botName: string, raw: Readonly<Record<string, string | undefined>>, ambient: Readonly<Record<string, string | undefined>> = {}): string {
+  const set = raw.TELEGRAM_STATE_DIR || ambient[`${telegramKeyPrefix(botName)}_TELEGRAM_STATE_DIR`]
+  return expandTilde(set || join(seeyouraiHome, 'channels', botName, 'telegram'))
+}
+
+function telegramKeyPrefix(botName: string): string {
+  return botName
+    .toUpperCase()
+    .replace(/-/g, '_')
+    .replace(/[^A-Z0-9_]/g, '')
+}
+
+const cloneDir = (home: string, name: string) => join(home, 'checkouts', name)
+
+/** The folder of a declared bot: BOT_DIR, else its clone. Never the harness checkout. */
+export function declaredBotDir(home: string, name: string, declared: EnvRecord): string {
+  return expandTilde(declared.BOT_DIR || cloneDir(home, name))
+}
+
+/** Memory and schedule files in the folder where older versions ran a bot without
+ *  BOT_DIR, other than the two templates those versions shipped there. */
+export async function strayBotFiles(harnessDir: string): Promise<{ dir: string; files: string[] }> {
+  const dir = (await showSuperprojectWorkingTree(harnessDir)) || harnessDir
+  if (existsSync(join(dir, 'config', 'bot.env'))) return { dir, files: [] } // a bot that lives there on purpose
+  const files: string[] = []
+  for (const sub of ['memory', 'schedules']) {
+    const names = await readdir(join(dir, sub)).catch(() => [])
+    files.push(...names.filter(f => !f.startsWith('.')).map(f => `${sub}/${f}`))
+  }
+  return { dir, files: files.filter(f => f !== 'memory/MEMORY.md' && f !== 'schedules/example-heartbeat.md').sort() }
+}
+
+export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> {
+  const ambient = opts.env ?? process.env
+  const seeyouraiHome = expandTilde(ambient.SEEYOURAI_HOME || defaultHarnessHome())
+
+  let declared: EnvRecord = {}
+  let botEnvPath: string | undefined
+  if (opts.botEnvPath) {
+    declared = await readEnvFileIfExists(opts.botEnvPath)
+    botEnvPath = opts.botEnvPath
+  }
+
+  // --- BOT_DIR ---------------------------------------------------------------
+  // A declared bot without BOT_DIR lives in its clone. Never the harness checkout:
+  // that would run, commit and push the program's own repo as the bot.
+  const declaredName = botEnvPath && basename(botEnvPath, '.env')
+  let botDir = opts.botDirArg || (declaredName && declaredBotDir(seeyouraiHome, declaredName, declared))
+  if (!botDir) {
+    const superproject = await showSuperprojectWorkingTree(opts.selfHarnessDir)
+    botDir = superproject || opts.selfHarnessDir
+  }
+  botDir = expandTilde(botDir)
+
+  // Standalone/direct fallback config: only when not driven by a central BOT_ENV.
+  let standalone: EnvRecord = {}
+  if (!opts.botEnvPath) {
+    standalone = await readEnvFileIfExists(join(botDir, 'config', 'bot.env'))
+  }
+
+  const raw: EnvRecord = { ...standalone, ...declared }
+
+  const harnessDir = opts.selfHarnessDir
+
+  const botName = opts.botNameOverride || raw.BOT_NAME || 'bot'
+  const tmuxSession = sessionOf(botName, raw)
+  const branch = raw.BRANCH || 'main'
+  let botCmd = raw.BOT_CMD || 'claude'
+
+  // --- Remote Control session name --------------------------------------------
+  if (
+    botCmd.includes('--remote-control') &&
+    !botCmd.includes('--remote-control-session-name-prefix') &&
+    !botCmd.includes(' -n ') &&
+    !botCmd.includes(' --name ')
+  ) {
+    const machine = (await machineHostname()).toLowerCase().replace(/\.$/, '')
+    const rcName = `${botName}-on-${machine}`
+    botCmd = `${botCmd} --remote-control-session-name-prefix '${rcName}' -n '${rcName}'`
+  }
+
+  const provider = resolveProvider({ raw, ambient, seeyouraiHome, botName, botCmd })
+  if (provider) botCmd = providerBotCmd(provider, botCmd)
+
+  const schedulesDir = join(botDir, 'schedules')
+  const memoryDir = join(botDir, 'memory')
+  const stateDir = join(botDir, '.watchdog')
+  // A bot that is not cloned yet stays absent: a folder made here would look like
+  // the clone, and the clone itself would then fail. So does one with no repo to
+  // clone and no BOT_DIR, which would start in an empty folder instead of failing.
+  const isClone = declared.BOT_REPO || (declaredName && botDir === cloneDir(seeyouraiHome, declaredName))
+  if (!isClone || existsSync(botDir)) {
+    await mkdir(stateDir, { recursive: true })
+    // The state dir ignores itself. Without this, a git brain with no .gitignore
+    // commits its own log, which changes every minute, every minute.
+    const stateIgnore = join(stateDir, '.gitignore')
+    if (!(await Bun.file(stateIgnore).exists())) await Bun.write(stateIgnore, '*\n')
+  }
+  const logFile = raw.LOG_FILE || join(stateDir, 'harness.log')
+
+  // --- Channel isolation: Telegram --------------------------------------------
+  const tgKey = telegramKeyPrefix(botName)
+  const telegramStateDir = telegramStateDirOf(seeyouraiHome, botName, raw, ambient)
+  await mkdir(telegramStateDir, { recursive: true })
+
+  let telegramBotToken: string | undefined
+  let telegramChatId: string | undefined
+  if (botCmd.includes('telegram')) {
+    telegramBotToken = raw.TELEGRAM_BOT_TOKEN || ambient[`${tgKey}_TELEGRAM_BOT_TOKEN`] || undefined
+    telegramChatId = raw.TELEGRAM_CHAT_ID || ambient[`${tgKey}_TELEGRAM_CHAT_ID`] || undefined
+  }
+
+  // --- Operator channel + framework notifications -----------------------------
+  // Framework alerts go ONLY to the operator (src/lib/channels/operator.ts), kept apart from the
+  // agent's telegram plugin so the two can never cross. Undefined: notify() fails loud
+  // rather than leak to any other chat.
+  const operatorChatId = resolveOperator(raw, seeyouraiHome).chatId
+  // A bot with a token uses the built-in Telegram sender, even with no operator id: notify()
+  // then logs that misconfiguration. An explicit external NOTIFY_CMD still wins.
+  let notifyCmd = raw.NOTIFY_CMD
+  if (!notifyCmd && telegramBotToken) {
+    notifyCmd = NOTIFY_CMD_INTERNAL_TELEGRAM
+  }
+
+  // --- mail ----------------------------------------------------------------
+  const botMailDir = expandTilde(raw.BOT_MAIL_DIR || join(seeyouraiHome, 'mail'))
+  await mkdir(join(botMailDir, botName, 'inbox'), { recursive: true }).catch(() => {})
+
+  const gitSync = raw.GIT_SYNC || 'auto'
+  const harnessAutoUpdate = raw.SEEYOURAI_AUTO_UPDATE || 'off'
+
+  // --- PATH ---------------------------------------------------------------------
+  const extraPath = raw.EXTRA_PATH
+  const childEnv: Record<string, string> = { ...cleanEnv(ambient) }
+  if (provider) applyProviderEnv(childEnv, provider, { tmuxSession, harnessDir, logFile })
+  else dropLeakedProviderEnv(childEnv)
+  delete (childEnv as any).TELEGRAM_BOT_TOKEN
+  delete (childEnv as any).TELEGRAM_STATE_DIR
+  delete (childEnv as any).TELEGRAM_CHAT_ID
+  delete (childEnv as any).TELEGRAM_ADMIN_CHAT_ID
+  childEnv.TELEGRAM_STATE_DIR = telegramStateDir
+  if (telegramBotToken) childEnv.TELEGRAM_BOT_TOKEN = telegramBotToken
+  if (telegramChatId) childEnv.TELEGRAM_CHAT_ID = telegramChatId
+  // So a spawned channel (mail) can send its own alerts to the same operator.
+  if (operatorChatId) childEnv.TELEGRAM_ADMIN_CHAT_ID = operatorChatId
+  if (notifyCmd) childEnv.NOTIFY_CMD = notifyCmd
+  childEnv.BOT_MAIL_DIR = botMailDir
+  childEnv.BOT_NAME = botName
+  childEnv.PATH = botPath(ambient.PATH, extraPath)
+  childEnv.BOT_DIR = botDir
+  childEnv.SEEYOURAI_HOME = seeyouraiHome
+  // Always set, both ways: the channel servers inherit this env, and an inherited
+  // value must never describe some other bot.
+  const restricted = isRestrictedBot(raw, botCmd)
+  childEnv.BOT_RESTRICTED = restricted ? '1' : '0'
+
+  return {
+    seeyouraiHome,
+    botDir,
+    harnessDir,
+    botName,
+    tmuxSession,
+    branch,
+    botCmd,
+    schedulesDir,
+    memoryDir,
+    stateDir,
+    logFile,
+    telegramStateDir,
+    telegramBotToken,
+    telegramChatId,
+    operatorChatId,
+    notifyCmd,
+    botMailDir,
+    gitSync,
+    harnessAutoUpdate,
+    botEnvPath,
+    restricted,
+    ...(provider ? { provider } : {}),
+    raw,
+    childEnv,
+  }
+}
+
+/** The PATH a bot's claude runs with. */
+export function botPath(ambientPath: string | undefined, extraPath?: string): string {
+  return [...(extraPath ? [extraPath] : []), join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', ambientPath || ''].join(':')
+}
+
+/** What a bot's tmux session must be told. A running tmux server gives a new session
+ *  its own environment, not the caller's, so anything left out here falls back to a
+ *  default: without SEEYOURAI_HOME, to another home's folder and mailbox; without
+ *  SEEYOURAI_PORT, the bot's channel servers and alerts would call the dashboard on 4300. */
+export function watchdogEnv(
+  ctx: Pick<BotContext, 'seeyouraiHome' | 'botDir' | 'botName' | 'botEnvPath'>,
+  env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  return {
+    SEEYOURAI_HOME: resolve(ctx.seeyouraiHome),
+    ...(env.SEEYOURAI_PORT ? { SEEYOURAI_PORT: env.SEEYOURAI_PORT } : {}),
+    BOT_DIR: ctx.botDir,
+    BOT_NAME: ctx.botName,
+    ...(ctx.botEnvPath ? { BOT_ENV: resolve(ctx.botEnvPath) } : {}),
+  }
+}
+
+function cleanEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined) out[k] = v
+  }
+  return out
+}
+
+export async function machineHostname(): Promise<string> {
+  const { execCapture } = await import('../system/proc.ts')
+  const scutil = await execCapture(['scutil', '--get', 'LocalHostName'])
+  if (scutil.code === 0 && scutil.stdout) return scutil.stdout
+  const hn = await execCapture(['hostname', '-s'])
+  return hn.code === 0 ? hn.stdout : 'localhost'
+}
+
+/** Should this bot's brain be git-synced? */
+export async function botIsGit(botDir: string, gitSync: string): Promise<boolean> {
+  if (gitSync === 'off') return false
+  const { isInsideWorkTree } = await import('../system/git.ts')
+  return isInsideWorkTree(botDir)
+}

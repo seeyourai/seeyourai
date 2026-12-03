@@ -1,0 +1,5 @@
+# Test config. The preload sandboxes the mail test environment: it strips any
+# ambient BOT_* / SEEYOURAI_* variables a bot session exported, so tests can
+# never operate on a live mailbox (see tests/preload.ts). Do not remove it.
+[test]
+preload = ["./tests/preload.ts"]

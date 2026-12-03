@@ -1,0 +1,141 @@
+// `seeyourai bot new`: flags, or questions at a terminal, into the same request the
+// dashboard sends. Never asks when nobody is there.
+
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parseArgs } from '../lib/core/args.ts'
+import { expandTilde } from '../lib/core/paths.ts'
+import { providerUrl } from '../lib/bot/provider.ts'
+import { chooseModel, chooseReplies } from '../commands/bot-create.ts'
+import { listModels } from '../commands/bot-provider.ts'
+import { CONSENT, planBot, type NewBotDeps, type NewBotField, type NewBotRequest, type Where } from '../commands/bot-new.ts'
+
+export interface NewCliIO {
+  /** Absent = nobody is there. Rejects when they leave. */
+  ask?: (question: string) => Promise<string>
+  say: (line: string) => void
+}
+
+const NEW_USAGE = 'usage: seeyourai bot new [name] [--dir PATH | --repo URL [--dir PATH]] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--yes]'
+
+const FLAG: Record<NewBotField, string> = {
+  name: 'name', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', context: '--context', replies: '--replies', consent: '--yes',
+}
+
+/** Typed at a prompt, a path is relative to where you are. */
+const fullPath = (p: string | undefined) => (!p || p.startsWith('~') ? p : resolve(p))
+
+/** A folder with something in it: used as it is. */
+function inUse(dir: string): boolean {
+  try {
+    return statSync(dir).isDirectory() && readdirSync(dir).length > 0
+  } catch {
+    return existsSync(dir)
+  }
+}
+
+export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO): Promise<NewBotRequest> {
+  const { positionals, values, bools } = parseArgs(args, {
+    valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'model', 'context', 'ollama-url', 'replies', 'git-sync'],
+    boolFlags: ['yes', 'service', 'no-alias', 'no-remote-control', 'no-thinking'],
+  })
+  if (positionals.length > 1) throw new Error(NEW_USAGE)
+  const { ask, say } = io
+  if (values.provider !== undefined && values.provider !== 'claude' && values.provider !== 'ollama') throw new Error(`unknown --provider '${values.provider}' (claude or ollama)`)
+  if (values.purpose !== undefined && values['purpose-file'] !== undefined) throw new Error('--purpose or --purpose-file, not both')
+  if (values['purpose-file'] === '-' && process.stdin.isTTY) throw new Error('--purpose-file - reads what is piped in')
+
+  const sync = values['git-sync']
+  if (sync !== undefined && sync !== 'on' && sync !== 'off') throw new Error(`--git-sync is on or off, not '${sync}'`)
+
+  const r: NewBotRequest = {
+    name: positionals[0] ?? '',
+    purpose: values['purpose-file'] !== undefined ? readFileSync(values['purpose-file'] === '-' ? 0 : expandTilde(values['purpose-file']), 'utf8') : values.purpose,
+    where: values.repo !== undefined ? 'repo' : values.dir !== undefined && inUse(expandTilde(values.dir)) ? 'existing' : 'new',
+    dir: fullPath(values.dir),
+    repo: values.repo,
+    provider: values.provider as NewBotRequest['provider'],
+    model: values.model,
+    context: values.context,
+    ollamaUrl: values['ollama-url'],
+    replies: values.replies,
+    noThinking: bools['no-thinking'] === true,
+    remoteControl: !bools['no-remote-control'],
+    ...(sync !== undefined ? { gitSync: sync === 'on' } : {}),
+    service: bools.service === true,
+    consent: bools.yes === true,
+  }
+  const problem = async (f: NewBotField) => (await planBot(r, d)).errors[f]
+
+  // One question at a time, each asked again until its answer passes.
+  if (ask) {
+    const need = async (f: NewBotField, question: string, set: (v: string) => void, given: boolean) => {
+      if (given) {
+        const e = await problem(f)
+        if (e) throw new Error(`${FLAG[f]}: ${e}`)
+        return
+      }
+      for (;;) {
+        set((await ask(question)).trim())
+        const e = await problem(f)
+        if (!e) return
+        say(e)
+      }
+    }
+    await need('name', 'Name? ', v => { r.name = v }, r.name !== '')
+    if (values.dir === undefined && values.repo === undefined) {
+      say('Where does it live?')
+      say(`  1) A new folder, ~/bots/${r.name}  (Enter)`)
+      say('  2) A folder you have')
+      say('  3) A git repository, cloned')
+      const kinds: Record<string, Where> = { '': 'new', 1: 'new', 2: 'existing', 3: 'repo' }
+      let w: Where | undefined
+      while (!w) w = kinds[(await ask('Which one? (1, 2 or 3) ')).trim()]
+      r.where = w
+      if (w === 'existing') await need('dir', 'Which folder? ', v => { r.dir = fullPath(v) }, false)
+      if (w === 'repo') await need('repo', 'Repository? ', v => { r.repo = v }, false)
+    }
+    const dirError = await problem('dir')
+    if (dirError) throw new Error(`${(await planBot(r, d)).dir}: ${dirError}`)
+    if (r.repo !== undefined) await need('repo', '', () => {}, true)
+    if (r.purpose === undefined && !(await planBot(r, d)).instructionsFile) await need('purpose', `What is it for? ${r.where === 'repo' ? '(Enter: the repository says) ' : ''}`, v => { r.purpose = v }, false)
+    if (r.provider === undefined && r.model === undefined) {
+      say('What does it run on?')
+      say('  1) Claude  (Enter)')
+      say('  2) A model on Ollama')
+      let p: NewBotRequest['provider']
+      while (!p) p = ({ '': 'claude', 1: 'claude', 2: 'ollama' } as const)[(await ask('Which one? (1 or 2) ')).trim()]
+      r.provider = p
+    }
+  }
+  if (r.provider === undefined) r.provider = r.model !== undefined ? 'ollama' : 'claude'
+  if (r.provider === 'claude') {
+    const only = ['model', 'context', 'ollama-url', 'replies'].find(k => values[k] !== undefined) ?? (r.noThinking ? 'no-thinking' : undefined)
+    if (only) throw new Error(`--${only} is for --provider ollama`)
+  } else if (r.model === undefined) {
+    const endpoint = providerUrl({ BOT_PROVIDER_URL: r.ollamaUrl ?? '' })
+    if (endpoint.error) throw new Error(endpoint.error)
+    const list = await listModels(endpoint.url)
+    if (!list.ok) throw new Error(`${list.reason}. Start it (the Ollama app, or: ollama serve), or name another one with --ollama-url`)
+    r.model = (await chooseModel(list.models, endpoint.url, undefined, ask, say)).name
+  }
+  if (r.provider === 'ollama' && r.replies === undefined && ask) r.replies = await chooseReplies(ask, say)
+
+  if (ask && r.where !== 'new' && r.gitSync === undefined && !r.consent) r.gitSync = /^y(es)?$/i.test((await ask('Commit and push everything in this folder every minute? (y/N) ')).trim())
+  if (ask && !r.service && !r.consent) r.service = /^y(es)?$/i.test((await ask('Start it at login too? (y/N) ')).trim())
+
+  const plan = await planBot(r, d)
+  const bad = Object.entries(plan.errors) as [NewBotField, string][]
+  if (bad.length) throw new Error(bad.map(([f, e]) => `${FLAG[f]}: ${e}`).join('\n             '))
+  say('')
+  for (const w of plan.will) say(`  - ${w}`)
+  for (const w of plan.warnings) say(`warning: ${w}`)
+  say('')
+  say(CONSENT[r.provider])
+  if (!r.consent) {
+    if (!ask) throw new Error('nothing was created: say yes to that with --yes')
+    r.consent = /^y(es)?$/i.test((await ask(`Create ${r.name}? (y/N) `)).trim())
+    if (!r.consent) throw new Error('nothing was created')
+  }
+  return r
+}

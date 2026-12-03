@@ -1,0 +1,324 @@
+// The dashboard's routes for one bot: restart it, type a command into it, read and
+// write its .env, and what it runs on; and create / start / stop / remove, and
+// "This machine". Every decision is made in bot-new.ts, bot-lifecycle.ts,
+// bot-ready.ts, bot-provider.ts and machine-check.ts, which the CLI calls too.
+
+import { readFile } from 'node:fs/promises'
+import { homedir, hostname, userInfo } from 'node:os'
+import { join } from 'node:path'
+import { BotBusyError, botBusy } from '../lib/bot/bot-lock.ts'
+import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { hideCredentials } from '../lib/access/hide-credentials.ts'
+import { execCapture } from '../lib/system/proc.ts'
+import { DEFAULT_OLLAMA_URL } from '../lib/bot/provider.ts'
+import { decideSend } from '../lib/bot/send-command.ts'
+import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
+import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
+import { CONSENT, createBot, nameError, NewBotError, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
+import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
+import { botNow, type ReadyDeps } from './bot-ready.ts'
+import { configSet, configUnset, isSecretKey } from './bots.ts'
+import { shortcutTarget } from './bot-shortcut.ts'
+import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
+import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+
+export interface BotAdminDeps {
+  lifecycle?: Partial<LifecycleDeps> & { watchdogCommand?: string[] }
+  create?: Partial<NewBotDeps>
+  ready?: ReadyDeps
+  machine?: Partial<MachineDeps>
+  /** Answer 202 when an action takes longer than this. */
+  answerWithinMs?: number
+}
+
+export interface BotAdminOpts {
+  seeyouraiHome: string
+  /** The harness clone: the daemon's own, else the one this file is in. */
+  harnessDir: string
+  /** The harness dir the daemon was given, if it was. Restart runs its cli.ts and is refused without one. */
+  givenHarnessDir?: string
+  /** The daemon's --bots-dir: a bot's config and provider read `<botsDir>/<bot>.env`, else `<home>/bots/<bot>.env`. */
+  botsDir?: string
+  port: number
+  hasSession: (session: string) => Promise<boolean>
+  deps?: BotAdminDeps
+}
+
+type What = 'create' | 'start' | 'stop' | 'remove'
+const DOING: Record<What, string> = { create: 'made', start: 'started', stop: 'stopped', remove: 'removed' }
+
+// One thing at a time per bot: a Stop must not meet a Start half way. The server
+// drops a connection that is silent for 10 seconds, and a clone or a service can
+// take longer: then the answer is 202 and the outcome is in /state.
+interface Job {
+  what: What
+  done?: { status: number; body: Record<string, unknown> }
+}
+const jobs = new Map<string, Job>()
+
+async function run(key: string, name: string, what: What, fn: () => Promise<object>, withinMs: number): Promise<Response> {
+  const before = jobs.get(key)
+  if (before && !before.done) return no(`${name} is being ${DOING[before.what]} right now`, 409)
+  const job: Job = { what }
+  jobs.set(key, job)
+  const outcome = fn().then(
+    body => ({ status: 200, body: body as Record<string, unknown> }),
+    e => ({
+      status: e instanceof NewBotError ? e.status : e instanceof BotBusyError ? 409 : 500,
+      body: { error: errorText(e), ...(e instanceof NewBotError && e.field ? { field: e.field } : {}) } as Record<string, unknown>,
+    }),
+  ).then(done => (job.done = done))
+  const first = await Promise.race([outcome, new Promise<null>(r => setTimeout(r, withinMs, null))])
+  return first ? Response.json(first.body, { status: first.status, ...nostore }) : Response.json({ pending: true }, { status: 202, ...nostore })
+}
+
+const jobState = (key: string) => {
+  const j = jobs.get(key)
+  if (!j) return {}
+  return { job: j.done ? { what: j.what, running: false, ...(j.done.status === 200 ? { result: j.done.body } : { failed: j.done.body }) } : { what: j.what, running: true } }
+}
+
+let machineCache: { key: string; at: number; checks: Promise<MachineCheck[]> } | undefined
+
+const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove)$/
+const NEW_RE = /^\/api\/(new-bot|new-bot\/plan|new-bot\/models|machine)$/
+
+export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  return (
+    (await controlRoutes(req, url, ctx, o)) ??
+    (await lifecycleRoutes(req, url, ctx, o)) ??
+    (await providerRoutes(req, url, ctx, o))
+  )
+}
+
+// Restart, send-command and config: no full-access check of their own (the daemon's
+// gate decides), and errors answered as the dashboard always has.
+async function controlRoutes(req: Request, url: URL, _ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  // Restart one bot's session, same path as `seeyourai bot restart <bot>`. The name
+  // is passed as a spawn arg (no shell) and validated.
+  if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/restart')) {
+    if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+    const name = botFromPath(url.pathname, 'restart')
+    if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    if (!o.givenHarnessDir) return Response.json({ error: 'harness dir unknown on this daemon' }, { status: 500 })
+    // The command takes the same lock; asked here so that the answer is a plain no.
+    const busy = await botBusy(homeOf(o), name)
+    if (busy) return Response.json({ error: busy }, { status: 409 })
+    try {
+      const r = await execCapture([process.execPath, join(o.givenHarnessDir, 'src', 'cli.ts'), 'restart', name])
+      const log = `${r.stdout}\n${r.stderr}`.trim().split('\n').filter(Boolean).slice(-15)
+      return Response.json(
+        { ok: r.code === 0, code: r.code, log },
+        { status: r.code === 0 ? 200 : 500, ...nostore },
+      )
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // Type a slash command into a bot's REPL (Telegram reserves `/`). decideSend
+  // (lib/bot/send-command.ts) refuses when the pane is blocked on a permission prompt,
+  // since a stray Enter would answer it. A mid-turn pane is only a timing problem:
+  // the command is typed and runs as the next message (`queued: true`). A refusal
+  // is a 409 with a reason the UI shows.
+  if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/send-command')) {
+    if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+    const name = botFromPath(url.pathname, 'send-command')
+    if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    try {
+      const body = (await req.json().catch(() => ({}))) as { command?: string }
+      const running = await o.hasSession(name)
+      const pane = running ? await capturePane(name) : null
+      const decision = decideSend({ raw: String(body.command ?? ''), pane, running })
+      if (!decision.send) {
+        // `error` duplicates `detail` because the client helper only reads `error`.
+        return Response.json(
+          { ok: false, reason: decision.reason, detail: decision.detail, error: decision.detail },
+          { status: decision.reason === 'invalid' ? 400 : 409, ...nostore },
+        )
+      }
+      await sendKeysLiteral(name, decision.text)
+      await sendEnter(name)
+      return Response.json(
+        { ok: true, sent: decision.text, queued: decision.queued },
+        nostore,
+      )
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // Read and write one bot's declaration .env (bots/<name>.env). This widens the
+  // dashboard: .env files are blocked in the file browser. Secret-named keys are
+  // masked unless ?reveal=1, writes go through setLiveEnvLine (keeps comments and
+  // order, chmod 600), and edits apply on the bot's next restart.
+  if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/config')) {
+    const name = botFromPath(url.pathname, 'config')
+    if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    const home = homeOf(o)
+    const botsDir = o.botsDir ?? botsDirOf(home)
+    const f = botEnvPath(botsDir, name)
+    if (!(await Bun.file(f).exists())) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+    if (req.method === 'GET') {
+      try {
+        const reveal = url.searchParams.get('reveal') === '1'
+        const rec = parseEnvFile(await readFile(f, 'utf8'))
+        const entries = Object.entries(rec).map(([key, value]) => {
+          const secret = isSecretKey(key) || hideCredentials(value) !== value
+          const masked = secret && !reveal
+          return { key, secret, masked, value: masked ? '' : value }
+        })
+        return Response.json({ bot: name, path: f, entries }, nostore)
+      } catch (err) {
+        return failed(err)
+      }
+    }
+    if (req.method === 'POST') {
+      try {
+        const body = (await req.json().catch(() => null)) as { key?: string; value?: string; unset?: boolean } | null
+        const key = body?.key
+        if (!key || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+          return Response.json({ error: 'missing or invalid key (must match [A-Za-z_][A-Za-z0-9_]*)' }, { status: 400 })
+        }
+        if (body?.unset) {
+          await configUnset(botsDir, name, key)
+          return Response.json({ ok: true, path: f, unset: key }, nostore)
+        }
+        await configSet(botsDir, name, key, body?.value ?? '')
+        return Response.json({ ok: true, path: f, key }, nostore)
+      } catch (err) {
+        return failed(err)
+      }
+    }
+    return Response.json({ error: 'GET or POST only' }, { status: 405 })
+  }
+  return null
+}
+
+// Create / start / stop / remove, and "This machine": full access only, behind the
+// same Host/Origin guard as every other route.
+async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  const botPath = BOT_RE.exec(url.pathname)
+  const newPath = NEW_RE.exec(url.pathname)?.[1]
+  if (!botPath && !newPath) return null
+  const refused = requireFull(ctx.access)
+  if (refused) return refused
+
+  const d = o.deps ?? {}
+  // Asked for from a page, so never from inside a bot's session, whatever started this process.
+  const life = { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession, currentSession: async () => null, ...d.lifecycle }
+  const create: NewBotDeps = {
+    seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession,
+    shortcut: shortcutTarget(o.seeyouraiHome, o.harnessDir), ...d.create,
+  }
+  const ready: ReadyDeps = { hasSession: o.hasSession, ...d.ready }
+  const jobKey = (name: string) => `${o.seeyouraiHome}\0${name}`
+  const within = d.answerWithinMs ?? 7000
+  const method = botPath ? (botPath[2] === 'state' ? 'GET' : 'POST') : newPath === 'new-bot/plan' ? 'POST' : newPath === 'new-bot' ? null : 'GET'
+  if (method ? req.method !== method : !['GET', 'POST'].includes(req.method)) return no(`${method ?? 'GET or POST'} only`, 405)
+
+  try {
+    if (newPath === 'machine') {
+      const key = o.seeyouraiHome
+      if (!machineCache || machineCache.key !== key || Date.now() - machineCache.at > 5000) {
+        machineCache = { key, at: Date.now(), checks: machineChecks({ seeyouraiHome: o.seeyouraiHome, port: o.port, ...d.machine }) }
+      }
+      const checks = await machineCache.checks
+      return Response.json({ ok: machineOk(checks), checks }, nostore)
+    }
+    if (newPath === 'new-bot/models') {
+      const l = await listModels(DEFAULT_OLLAMA_URL)
+      // Not `error`: the page's fetch takes that for a failed request.
+      return Response.json(l.ok ? { models: l.models } : { models: [], reason: l.reason }, nostore)
+    }
+    if (newPath === 'new-bot' && req.method === 'GET') {
+      const home = create.home ?? homedir()
+      return Response.json({ host: hostname().split('.')[0], user: userInfo().username, botsFolder: join(home, 'bots').replace(home, '~'), consent: CONSENT, replies: REPLIES, minContext: MIN_CONTEXT }, nostore)
+    }
+    if (newPath) {
+      const body = request(await req.json().catch(() => null))
+      if (!body) return no('that is not a request for a bot', 400)
+      if (newPath === 'new-bot/plan') return Response.json(await planBot(body, create), nostore)
+      const name = body.name.trim()
+      const bad = nameError(name)
+      if (bad) return no(bad, 400, { field: 'name' })
+      return await run(jobKey(name), name, 'create', async () => {
+        const made = await createBot(body, create)
+        // Made, not up: whether it is up, only /state says.
+        return { made, ...(await bringUp(made.name, body.service, life)) }
+      }, within)
+    }
+
+    const [, name, what] = botPath as unknown as [string, string, string]
+    const bot = await declaredBot(o.seeyouraiHome, name)
+    if (!bot) {
+      const job = jobState(jobKey(name))
+      return what === 'state' && 'job' in job ? Response.json({ bot: name, state: 'none', detail: 'There is no such bot.', channels: [], ...job }, nostore) : no(`unknown bot: ${name}`, 404)
+    }
+    if (what === 'state') {
+      const service = await botService(name, life)
+      return Response.json({
+        bot: name, ...(await botNow(bot, { service: service !== null, ...ready })), dir: bot.dir, session: bot.session, envPath: bot.envPath,
+        ...jobState(jobKey(name)),
+        ...(managedElsewhere(bot) ? { managed: managedElsewhere(bot) } : {}),
+        ...(service ? { service: { manager: service.manager, id: service.id, file: service.file, loaded: service.loaded } } : {}),
+      }, nostore)
+    }
+    const elsewhere = managedElsewhere(bot)
+    if (elsewhere && what !== 'start') return no(elsewhere, 409)
+    const body = (await req.json().catch(() => null)) as { confirm?: unknown } | null
+    if (what === 'remove' && body?.confirm !== name) return no(`type its name (${name}) to remove it`, 400)
+    return await run(jobKey(name), name, what as What, () =>
+      what === 'start' ? startBot(name, life) : what === 'stop' ? stopBot(name, life) : stopAndRemove(name, { ...life, bindir: create.shortcut?.bindir ?? null }), within)
+  } catch (e) {
+    if (e instanceof NewBotError) return no(e.message, e.status, e.field ? { field: e.field } : {})
+    return no(errorText(e), 500)
+  }
+}
+
+async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  // What the bot runs on (Claude, or Ollama): read, list models, save. Full access
+  // only, checked here as the lifecycle routes do. (/config has no check of its own
+  // and relies on the daemon's gate.) The model list asks only the address the .env
+  // names.
+  const providerPath = /^\/api\/bot\/([A-Za-z0-9._-]+)\/provider(\/models)?$/.exec(url.pathname)
+  if (providerPath) {
+    if (!hasFullAccess(ctx.access)) return Response.json({ error: 'not allowed from this device' }, { status: 403 })
+    const home = homeOf(o)
+    const bot = providerPath[1]!
+    const envPath = botEnvPath(o.botsDir ?? botsDirOf(home), bot)
+    if (!(await Bun.file(envPath).exists())) return Response.json({ error: `unknown bot: ${bot}` }, { status: 404 })
+    const paths = { envPath, bot, seeyouraiHome: home, harnessDir: o.harnessDir }
+    try {
+      if (providerPath[2]) {
+        if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
+        return Response.json(await listProviderModels(envPath), nostore)
+      }
+      if (req.method === 'GET') return Response.json(await readProviderState(paths), nostore)
+      if (req.method !== 'POST') return Response.json({ error: 'GET or POST only' }, { status: 405 })
+      const body = (await req.json().catch(() => null)) as ProviderChoice | null
+      return Response.json({ ok: true, ...saveProvider(paths, body ?? {}) }, nostore)
+    } catch (err) {
+      return failed(err, err instanceof ProviderSaveError ? err.status : 500)
+    }
+  }
+  return null
+}
+
+/** Only the fields a request has, and only of the type they have. */
+function request(v: unknown): NewBotRequest | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const b = v as Record<string, unknown>
+  const str = (k: string) => (typeof b[k] === 'string' ? (b[k] as string) : undefined)
+  const provider = str('provider')
+  return {
+    name: str('name') ?? '', where: (str('where') ?? '') as NewBotRequest['where'],
+    purpose: str('purpose'), dir: str('dir'), repo: str('repo'),
+    provider: provider === 'ollama' ? 'ollama' : 'claude',
+    model: str('model'), context: str('context'), replies: str('replies'),
+    noThinking: b.noThinking === true,
+    remoteControl: b.remoteControl !== false,
+    ...(typeof b.gitSync === 'boolean' ? { gitSync: b.gitSync } : {}),
+    service: b.service === true,
+    consent: b.consent === true,
+  }
+}

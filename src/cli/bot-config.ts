@@ -1,0 +1,196 @@
+// `seeyourai bot status|info|config|provider|access` and `idle-fit`: how a bot is set up, and
+// changing it.
+
+import { join } from 'node:path'
+import { parseArgs } from '../lib/core/args.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { hasSession } from '../lib/system/tmux.ts'
+import { declaredBotDir } from '../lib/bot/config.ts'
+import { providerProjectsRoot } from '../lib/bot/provider.ts'
+import { botDelivery } from '../commands/delivery.ts'
+import { FsMemoryStore } from '../lib/bot/memory-store.ts'
+import { parseJournalConfig } from '../lib/talk/talk-journal.ts'
+import { collectBotStatus, formatFleetStatus } from '../commands/status.ts'
+import { gapsForBotDir } from '../commands/idle-fit.ts'
+import { fitThreshold, formatFit } from '../lib/bot/idle-fit.ts'
+import { enableHint, missingImports } from '../commands/talk-journal.ts'
+import { infoReport } from '../commands/info.ts'
+import { accessBot, botStateDir, type AccessSub } from '../commands/access.ts'
+import { configGet, configList, configSet, configUnset, listBots } from '../commands/bots.ts'
+import { BOTS_DIR, die, managedHere, resolveBot, say, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
+import type { Command } from './command.ts'
+import { PROVIDER_USAGE, setProvider, showModels, showProvider } from './provider-cli.ts'
+
+const status: Command = {
+  name: 'status',
+  botVerb: true,
+  help: ['  seeyourai bot status [bot] [--json]  per-bot, per-channel connection state (declared vs actually connected)'],
+  run: cmdStatus,
+}
+
+// Declared-in-config and actually-connected are reported separately; otherwise a deaf bot reads RUNNING.
+async function cmdStatus(args: string[]): Promise<void> {
+  const json = args.includes('--json')
+  const only = args.find(a => !a.startsWith('--'))
+  const names = only ? [only] : (await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)).map(e => e.name)
+
+  const rows = []
+  for (const name of names) {
+    const ctx = await resolveBot(name)
+    rows.push(
+      await collectBotStatus({
+        botName: ctx.botName,
+        tmuxSession: ctx.tmuxSession,
+        botCmd: ctx.botCmd,
+        stateDir: ctx.stateDir,
+        delivery: botDelivery(ctx),
+      }),
+    )
+  }
+  process.stdout.write(json ? JSON.stringify({ bots: rows }, null, 2) + '\n' : formatFleetStatus(rows))
+}
+
+const info: Command = {
+  name: 'info',
+  botVerb: true,
+  help: ['  seeyourai bot info [bot]             show system + network info, and one/all bot configs'],
+  run: cmdInfo,
+}
+
+async function cmdInfo(args: string[]): Promise<void> {
+  process.stdout.write(await infoReport(SEEYOURAI_HOME, SELF_HARNESS, args[0]))
+}
+
+const config: Command = {
+  name: 'config',
+  botVerb: true,
+  help: ['  seeyourai bot config <bot> [list|get KEY|set KEY=VAL|unset KEY]'],
+  run: cmdConfig,
+}
+
+async function cmdConfig(args: string[]): Promise<void> {
+  const name = args[0] ?? die('usage: seeyourai bot config <bot> [list|get KEY|set KEY=VAL|unset KEY]')
+  const sub = args[1] ?? 'list'
+  switch (sub) {
+    case 'list':
+    case 'ls':
+      process.stdout.write((await configList(BOTS_DIR, name, { reveal: args.includes('--reveal') })) + '\n')
+      return
+    case 'get': {
+      const key = args[2] ?? die('usage: seeyourai bot config <bot> get KEY')
+      process.stdout.write((await configGet(BOTS_DIR, name, key)) + '\n')
+      return
+    }
+    case 'set': {
+      const kv = args[2] ?? die('usage: seeyourai bot config <bot> set KEY=VALUE')
+      const eq = kv.indexOf('=')
+      if (eq === -1) die('set needs KEY=VALUE')
+      await configSet(BOTS_DIR, name, kv.slice(0, eq), kv.slice(eq + 1))
+      process.stdout.write(`set ${kv.slice(0, eq)} in ${join(BOTS_DIR, name)}.env\n`)
+      if (kv.slice(0, eq) === 'TALK_JOURNAL') {
+        const declared = parseEnvFile(await Bun.file(join(BOTS_DIR, `${name}.env`)).text())
+        const botDir = declaredBotDir(SEEYOURAI_HOME, name, declared)
+        const cfg = parseJournalConfig(declared)
+        if (cfg.enabled) {
+          const missing = await missingImports(new FsMemoryStore(b => (b === name ? botDir : undefined)), name, cfg.daily)
+          if (missing.length) process.stdout.write(enableHint(name, botDir, missing))
+        }
+      }
+      return
+    }
+    case 'unset':
+    case 'rm': {
+      const key = args[2] ?? die('usage: seeyourai bot config <bot> unset KEY')
+      await configUnset(BOTS_DIR, name, key)
+      process.stdout.write(`unset ${key} in ${join(BOTS_DIR, name)}.env\n`)
+      return
+    }
+    default:
+      die(`config: unknown subcommand '${sub}' (list|get|set|unset)`)
+  }
+}
+
+const provider: Command = {
+  name: 'provider',
+  botVerb: true,
+  help: [
+    '  seeyourai bot provider <bot> [claude | ollama [--model NAME] [--context N] [--replies tool|fallback|text]] [--fix-cmd]',
+    '                                       what it runs on, and changing that (what is left out stays; --fix-cmd also changes BOT_CMD to suit)',
+    '  seeyourai bot provider <bot> models  the models it could use',
+  ],
+  run: cmdProvider,
+}
+
+async function cmdProvider(args: string[]): Promise<void> {
+  const { positionals, values, bools } = parseArgs(args, { valueFlags: ['model', 'context', 'replies'], boolFlags: ['fix-cmd'] })
+  const name = positionals[0] ?? die(PROVIDER_USAGE)
+  const bot = await managedHere(name)
+  const p = { envPath: bot.envPath, bot: name, seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS }
+  const to = positionals[1]
+  if (to === undefined) return say(await showProvider(p))
+  if (to === 'models') {
+    const r = await showModels(p)
+    say(r.lines)
+    if (!r.ok) process.exitCode = 1
+    return
+  }
+  if (to !== 'claude' && to !== 'ollama') die(PROVIDER_USAGE)
+  try {
+    say(await setProvider(p, to, { model: values.model, context: values.context, replies: values.replies, fixCmd: bools['fix-cmd'] }))
+  } catch (e) {
+    die(e instanceof Error ? e.message : String(e))
+  }
+}
+
+const access: Command = {
+  name: 'access',
+  botVerb: true,
+  help: ['  seeyourai bot access <bot> [list|pair <code>|deny <code>|add <id>|remove <id>|policy <mode>]'],
+  run: cmdAccess,
+}
+
+async function cmdAccess(args: string[]): Promise<void> {
+  const name = args[0] ?? die('usage: seeyourai bot access <bot> [list|pair|deny|add|remove|policy]')
+  const sub = (args[1] ?? 'list') as AccessSub
+  const arg = args[2] ?? ''
+  if (sub !== 'list' && !arg) die(`access ${sub} needs an argument`)
+  const stateDir = await botStateDir(SEEYOURAI_HOME, BOTS_DIR, name)
+  const accessFile = join(stateDir, 'access.json')
+  process.stdout.write((await accessBot(accessFile, sub, arg)) + '\n')
+}
+
+const idleFit: Command = {
+  name: 'idle-fit',
+  run: cmdIdleFit,
+}
+
+// Compute IDLE_CLEAR_MINUTES from a bot's own activity history; idle distributions
+// differ per bot, so no constant fits.
+async function cmdIdleFit(args: string[]): Promise<void> {
+  const { positionals, bools } = parseArgs(args, { boolFlags: ['apply', 'all'] })
+  const names = bools.all
+    ? (await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)).map(e => e.name)
+    : [positionals[0] ?? die('usage: seeyourai idle-fit <bot>|--all [--apply]')]
+
+  for (const name of names) {
+    const ctx = await resolveBot(name)
+    const gaps = gapsForBotDir(ctx.botDir, providerProjectsRoot(ctx.provider))
+    const fit = fitThreshold(gaps)
+    const current = ctx.raw.IDLE_CLEAR_MINUTES ?? ''
+    process.stdout.write('\n' + formatFit(name, fit, current) + '\n')
+
+    if (!bools.apply) continue
+    if (fit.recommended === null) {
+      process.stdout.write(`  not applying to ${name} — no defensible recommendation\n`)
+      continue
+    }
+    if (current === String(fit.recommended)) {
+      process.stdout.write(`  ${name} already set to ${current} — unchanged\n`)
+      continue
+    }
+    await configSet(BOTS_DIR, name, 'IDLE_CLEAR_MINUTES', String(fit.recommended))
+    process.stdout.write(`  applied: ${name} IDLE_CLEAR_MINUTES ${current || '(unset)'} -> ${fit.recommended}\n`)
+  }
+}
+
+export const botConfigCommands: Command[] = [status, info, config, provider, access, idleFit]

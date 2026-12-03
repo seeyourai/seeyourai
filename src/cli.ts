@@ -1,0 +1,145 @@
+#!/usr/bin/env bun
+// seeyourai: the installed CLI. A shortcut named after a bot (see `alias`) runs
+// `seeyourai bot run <that-bot>`. This file is the table of commands, the help put together
+// from their definitions, and the dispatcher. The commands themselves are in cli/.
+
+import { usageOf } from './lib/core/args.ts'
+import { helpPath, routeCommand } from './lib/core/command-route.ts'
+import { ensureDaemonRunning } from './commands/daemon-service.ts'
+import { BOTS_DIR, DAEMON_PORT, die, SELF_RUN, type DaemonStart } from './cli/context.ts'
+import type { Command } from './cli/command.ts'
+import { setupCommands } from './cli/setup.ts'
+import { botManageCommands } from './cli/bot-manage.ts'
+import { botSessionCommands } from './cli/bot-session.ts'
+import { botConfigCommands } from './cli/bot-config.ts'
+import { talkCommands } from './cli/talk.ts'
+import { scheduleCommands } from './cli/schedules.ts'
+import { dashboardCommands } from './cli/dashboard.ts'
+import { authCommands } from './cli/auth.ts'
+import { appCommands } from './cli/apps.ts'
+import { planCommands } from './cli/plan.ts'
+import { machineCommands } from './cli/machine.ts'
+import { internalCommands } from './cli/internal.ts'
+
+const help: Command = {
+  name: 'help',
+  aliases: ['-h', '--help'],
+  startsDaemon: false,
+  run: async args => usage(helpPath(args, BOT_VERBS)),
+}
+
+/** Every command, by group. */
+export const COMMANDS: readonly Command[] = [
+  ...setupCommands,
+  ...botManageCommands,
+  ...botSessionCommands,
+  ...botConfigCommands,
+  ...talkCommands,
+  ...scheduleCommands,
+  ...dashboardCommands,
+  ...authCommands,
+  ...appCommands,
+  ...planCommands,
+  ...machineCommands,
+  ...internalCommands,
+  help,
+]
+
+const BY_WORD = new Map(COMMANDS.flatMap(c => [c.name, ...(c.aliases ?? [])].map(w => [w, c] as const)))
+
+/** The command a word runs. */
+export const commandFor = (word: string): Command | undefined => BY_WORD.get(word)
+
+/** The help's sections in the order they are read, each with its commands in order. */
+export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonly string[]])[] = [
+  ['Getting started', ['setup', 'doctor', 'speech']],
+  ['Bots: seeyourai bot <verb>', ['list', 'new', 'add', 'remove', 'start', 'stop', 'restart', 'run', 'launch', 'attach', 'peek', 'answer', 'logs', 'status', 'info', 'config', 'provider', 'access', 'alias']],
+  ['Talking to bots', ['chat', 'message']],
+  ['Schedules and journal', ['schedule', 'schedules', 'journal']],
+  ['Mail', ['mail', 'inbox', 'discover']],
+  ['Dashboard and daemon', ['dashboard', 'daemon', 'tls']],
+  ['Sign-in and operator', ['auth', 'admin']],
+  ['Apps', ['app', 'provision']],
+  ['Usage and plan', ['usage', 'limits']],
+  ['This machine', ['spawn-session', 'spawn-worktree', 'tick', 'install-cron', 'update', 'version']],
+]
+
+const listed = HELP_SECTIONS.flatMap(([, names]) => names.map(n => commandFor(n)!))
+
+/** The verbs of the `bot` noun, in the order help lists them. Each is also a flat command. */
+export const BOT_VERBS: readonly string[] = listed.filter(c => c.botVerb).map(c => c.name)
+
+const usageText = (): string =>
+  `seeyourai — manage and drive bots on this machine
+
+Usage: seeyourai <noun> <verb> [args]   or   seeyourai <command> [args]
+       seeyourai <noun> --help, seeyourai <noun> <verb> --help: the part about that
+
+` +
+  HELP_SECTIONS.map(([title, names]) => [title, ...names.flatMap(n => commandFor(n)!.help!)].join('\n') + '\n').join('\n') +
+  `
+Bots are declared in ${BOTS_DIR}/<name>.env (non-git config home).
+The older spellings still work: \`seeyourai restart <bot>\` is \`seeyourai bot restart <bot>\`.
+`
+
+/** All of it, or one command's part when there is such a command (`path`: e.g. ['bot', 'restart']). */
+function usage(path: readonly string[] = []): void {
+  process.stdout.write(usageOf(usageText(), path) || usageText())
+}
+
+/** Does running `verb args` first start the dashboard service when it is down? An unknown verb does not: it is a typo, not a command. */
+export function healsDaemon(verb: string, args: readonly string[]): boolean {
+  const cmd = commandFor(verb)
+  if (!cmd) return false
+  const starts = cmd.startsDaemon ?? true
+  return typeof starts === 'function' ? starts(args) : starts
+}
+
+/** Says what went wrong, and for an unknown flag where the command's help is. */
+function fail(err: unknown, path: readonly string[]): never {
+  const msg = err instanceof Error ? err.message : String(err)
+  process.stderr.write(`seeyourai: ${msg}\n`)
+  if (msg.startsWith('unknown arg') && usageOf(usageText(), path)) process.stderr.write(`See:  seeyourai ${path.join(' ')} --help\n`)
+  process.exit(1)
+}
+
+/** Runs one command line (`argv` without the program). src/binary.ts calls it in a compiled binary. */
+export async function main(argv: string[]): Promise<void> {
+  if (!argv.length) {
+    usage()
+    process.exit(1)
+  }
+  // `seeyourai bot restart x` and `seeyourai restart x` are one command from here on.
+  const route = routeCommand(argv, BOT_VERBS)
+  if (route.kind === 'help') {
+    usage(route.path)
+    process.exit(route.asked ? 0 : 1)
+  }
+  if (route.kind === 'unknown') die(`unknown ${route.noun} command '${route.verb}' (${BOT_VERBS.join('/')}); see: seeyourai ${route.noun} --help`)
+  const { verb, args, path } = route
+  try {
+    if (args[0] === '--help' || args[0] === '-h') return usage(path)
+    const cmd = commandFor(verb)
+
+    // Any real invocation re-heals a crashed or uninstalled daemon. Never under the test
+    // sandbox: it would start the real one.
+    let daemon: DaemonStart
+    if (process.env.SEEYOURAI_TEST_SANDBOX !== '1' && healsDaemon(verb, args)) {
+      daemon = await ensureDaemonRunning({ port: DAEMON_PORT, selfRun: SELF_RUN })
+      if ((daemon === 'started' || daemon === 'spawned-detached') && !cmd?.unattended) {
+        process.stderr.write(`started the dashboard: http://localhost:${DAEMON_PORT}\n`)
+      }
+    }
+
+    if (!cmd) die(`unknown command '${verb}' (setup/bot/chat/schedules/mail/dashboard/daemon/auth/app/update/version); see --help`)
+    await cmd.run(args, daemon)
+  } catch (err) {
+    fail(err, path)
+  }
+}
+
+/** main, with whatever escapes it reported the way any failure is. */
+export const run = (argv: string[]): Promise<void> => main(argv).catch(err => fail(err, []))
+
+// Only when run; tests import the table.
+if (import.meta.main) void run(process.argv.slice(2))

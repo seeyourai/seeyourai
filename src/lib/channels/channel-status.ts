@@ -1,0 +1,168 @@
+// Is this bot reachable on a channel right now? Config is an INTENTION; this reports the
+// OBSERVED state: ✓ only for a live process inside that bot's own tmux subtree. Anything that
+// could not be confirmed says so.
+
+import { descendantPids, readProcTable, type ProcRow } from '../system/proc.ts'
+import { panePids } from '../system/tmux.ts'
+import { runsChannelServer } from './channel-setup.ts'
+
+export type ChannelKind = 'plugin' | 'server'
+
+export interface DeclaredChannel {
+  /** As written in BOT_CMD, e.g. `plugin:telegram@claude-plugins-official`. */
+  spec: string
+  kind: ChannelKind
+  /** Short name for display: `telegram`, `mail`, `web`. */
+  name: string
+  /** Substring identifying this channel's process in a ps listing. A server channel is also
+   *  found as `<binary> internal channel <name>` (runsChannelServer). */
+  marker: string
+}
+
+export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
+
+export interface ChannelState extends DeclaredChannel {
+  health: ChannelHealth
+  /** Plain-language detail, shown next to the marker. Never empty. */
+  detail: string
+  /** PID of the process backing it, when connected. */
+  pid?: number
+}
+
+export interface BotChannelStatus {
+  bot: string
+  /** Whether the bot's tmux session exists and gave us a subtree to inspect. */
+  agentUp: boolean
+  channels: ChannelState[]
+  /** Set when we could not inspect at all — status is `unknown`, not `down`. */
+  note?: string
+}
+
+const SERVER_CHANNEL_RE = /^server:([\w.-]+)$/
+const PLUGIN_CHANNEL_RE = /^plugin:([^@\s]+)@(\S+)$/
+const CHANNEL_FLAGS = new Set(['--channels', '--dangerously-load-development-channels'])
+
+/** Every channel a BOT_CMD declares, plugin: AND server:, with its process marker.
+ *  channel-health tracks only plugin channels, because it KILLS on absence. */
+export function declaredChannels(botCmd: string): DeclaredChannel[] {
+  const tokens = botCmd.split(/\s+/).filter(Boolean)
+  const out: DeclaredChannel[] = []
+  const seen = new Set<string>()
+
+  for (let i = 0; i < tokens.length; i++) {
+    if (!CHANNEL_FLAGS.has(tokens[i] ?? '')) continue
+    for (let j = i + 1; j < tokens.length; j++) {
+      const tok = tokens[j]
+      if (!tok || tok.startsWith('--')) break
+      // `--channels` takes a comma-joined list; the dev flag is space-separated.
+      for (const raw of tok.split(',')) {
+        const spec = raw.trim().replace(/^['"]|['"]$/g, '')
+        if (!spec || seen.has(spec)) continue
+
+        const plugin = PLUGIN_CHANNEL_RE.exec(spec)
+        if (plugin) {
+          seen.add(spec)
+          out.push({
+            spec,
+            kind: 'plugin',
+            name: plugin[1]!,
+            marker: `/plugins/cache/${plugin[2]!}/${plugin[1]!}/`,
+          })
+          continue
+        }
+        const server = SERVER_CHANNEL_RE.exec(spec)
+        if (server) {
+          seen.add(spec)
+          out.push({ spec, kind: 'server', name: server[1]!, marker: `/channels/${server[1]!}/server.ts` })
+        }
+      }
+    }
+  }
+  return out
+}
+
+/** Resolve each declared channel against a real process table, scoped to the
+ *  pids belonging to this bot. Two bots run the same plugin out of the same
+ *  cache dir, so an unscoped match would report a dead channel as healthy. */
+export function resolveChannelStates(
+  subtreePids: Set<number>,
+  channels: DeclaredChannel[],
+  rows: readonly Pick<ProcRow, 'pid' | 'ppid' | 'command'>[],
+): ChannelState[] {
+  if (!rows.length) {
+    return channels.map(c => ({ ...c, health: 'unknown' as const, detail: 'process table unreadable — cannot verify' }))
+  }
+  const mine = rows.filter(r => subtreePids.has(r.pid))
+  return channels.map(c => {
+    const hit = mine.find(r => (c.kind === 'server' ? runsChannelServer(r.command, c.name) : r.command.includes(c.marker)))
+    if (hit) return { ...c, health: 'connected' as const, detail: `live process pid ${hit.pid}`, pid: hit.pid }
+    return {
+      ...c,
+      health: 'not-connected' as const,
+      detail: 'declared in BOT_CMD but no process for it — the bot cannot send or receive here',
+    }
+  })
+}
+
+/** Every pid under a bot's tmux session, including the pane roots themselves. */
+export async function botSubtreePids(tmuxSession: string, rows: readonly Pick<ProcRow, 'pid' | 'ppid'>[]): Promise<Set<number>> {
+  const roots = await panePids(tmuxSession)
+  return new Set([...roots, ...descendantPids(roots, rows)])
+}
+
+/** `rows` lets a caller inspecting MANY bots read the process table once and
+ *  pass it in. Reading it per bot is both slower and less honest: each bot would
+ *  be judged against a different instant, so a fleet view could show two
+ *  mutually-impossible states in the same render. Omit it for a single bot. */
+export async function botChannelStatus(
+  bot: string,
+  tmuxSession: string,
+  botCmd: string,
+  rows?: ProcRow[],
+): Promise<BotChannelStatus> {
+  const channels = declaredChannels(botCmd)
+  rows ??= await readProcTable()
+  if (!rows.length) {
+    return {
+      bot,
+      agentUp: false,
+      channels: channels.map(c => ({ ...c, health: 'unknown', detail: 'process table unreadable — cannot verify' })),
+      note: 'could not read the process table',
+    }
+  }
+  const pids = await botSubtreePids(tmuxSession, rows)
+  if (!pids.size) {
+    return {
+      bot,
+      agentUp: false,
+      channels: channels.map(c => ({
+        ...c,
+        health: 'not-connected',
+        detail: 'the bot itself is not running, so no channel can be up',
+      })),
+      note: `no tmux session '${tmuxSession}'`,
+    }
+  }
+  return { bot, agentUp: true, channels: resolveChannelStates(pids, channels, rows) }
+}
+
+const MARK: Record<ChannelHealth, string> = { connected: '✓', 'not-connected': '✗', unknown: '?' }
+const LABEL: Record<ChannelHealth, string> = {
+  connected: 'connected',
+  'not-connected': 'NOT CONNECTED',
+  unknown: 'UNKNOWN',
+}
+
+/** Human-readable block for one bot. */
+export function formatChannelStatus(s: BotChannelStatus): string {
+  const lines: string[] = []
+  if (!s.channels.length) {
+    lines.push('  (no channels declared — this bot is not reachable on any channel)')
+    return lines.join('\n')
+  }
+  const width = Math.max(...s.channels.map(c => c.name.length))
+  for (const c of s.channels) {
+    lines.push(`  ${c.name.padEnd(width)}  ${MARK[c.health]} ${LABEL[c.health]} (${c.detail})`)
+  }
+  return lines.join('\n')
+}

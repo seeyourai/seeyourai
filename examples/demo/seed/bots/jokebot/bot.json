@@ -1,0 +1,14 @@
+{
+  "emoji": "🎭",
+  "model": "claude-haiku-4-5",
+  "effort": "low",
+  "load": 0.27,
+  "running": true,
+  "sample": true,
+  "commits": [
+    {
+      "ago": "12d",
+      "message": "first version of jokebot"
+    }
+  ]
+}

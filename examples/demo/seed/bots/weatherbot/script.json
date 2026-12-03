@@ -1,0 +1,26 @@
+{
+  "history": [
+    "",
+    "❯ [scheduled-tick] Time to run the \"severe-alert-scan\" schedule",
+    "⏺ Bash(alerts --active)",
+    "  ⎿  none",
+    "⏺ Nothing active. Staying silent."
+  ],
+  "rules": [
+    {
+      "on": "^mail:",
+      "say": "Thursday and Friday look dry, 16 to 18 C. Saturday afternoon is the wet one."
+    },
+    {
+      "on": ".",
+      "steps": [
+        {
+          "tool": "Bash",
+          "arg": "forecast --today",
+          "out": "14 C, dry, sunny"
+        }
+      ],
+      "say": "Dry and sunny, high of 14 C. No umbrella today."
+    }
+  ]
+}

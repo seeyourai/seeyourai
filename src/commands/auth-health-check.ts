@@ -1,0 +1,145 @@
+// The I/O half of lib/claude/auth-health.ts. Once per bot per minute, with a few stats and one tail
+// read. Alerts go out over the Telegram HTTP API: one that goes through a logged-out Claude
+// never arrives.
+//
+// AUTH_WATCH=off in the bot's .env turns it off. ALERT_TIMEZONE (an IANA name) and
+// ALERT_QUIET_HOURS ("23:00-06:00" or "off") change the times, default 22:00-07:00 host time.
+
+import { statSync, readdirSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { BotContext } from '../lib/bot/config.ts'
+import type { Logger } from '../lib/core/log.ts'
+import { providerProjectsRoot } from '../lib/bot/provider.ts'
+import { projectsRoot, readTail, TAIL_BYTES, transcriptDir, WIDE_TAIL_BYTES } from '../lib/claude/transcript.ts'
+import {
+  alertClock,
+  authWatchEnabled,
+  decide,
+  newestAssistantTurn,
+  statusFromTurn,
+  type AssistantTurn,
+  type AuthState,
+  type Decision,
+} from '../lib/claude/auth-health.ts'
+import { notify, resolveNotify } from './notify.ts'
+import { resolveAlertContext } from './ops-alert.ts'
+import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+
+// idle-clear leaves a trail of fresh, empty sessions with no assistant turn, so
+// the newest file is often not the one holding the newest assistant record.
+const LOOKBACK_FILES = 60
+
+function newestInFile(file: string): AssistantTurn | null {
+  const small = readTail(file, TAIL_BYTES)
+  if (!small) return null
+  const hit = newestAssistantTurn(small.text, small.truncated)
+  if (hit || !small.truncated) return hit
+  // A long tool-result burst can push the newest assistant turn out of a small
+  // window; widen once, never read from the front.
+  const big = readTail(file, WIDE_TAIL_BYTES)
+  return big ? newestAssistantTurn(big.text, big.truncated) : null
+}
+
+/** The newest assistant turn across the newest LOOKBACK_FILES top-level sessions. Sub-agent
+ *  transcripts are ignored. Never throws; null = unknown. */
+export function findNewestAssistantTurn(botDir: string, root = projectsRoot()): AssistantTurn | null {
+  try {
+    const dir = transcriptDir(botDir, root)
+    if (!dir) return null
+    const files: { path: string; m: number }[] = []
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.jsonl')) continue
+      const path = join(dir, f)
+      try {
+        const st = statSync(path)
+        if (st.isFile()) files.push({ path, m: st.mtimeMs })
+      } catch {}
+    }
+    files.sort((a, b) => b.m - a.m)
+    for (const { path } of files.slice(0, LOOKBACK_FILES)) {
+      const t = newestInFile(path)
+      if (t) return t
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export const statePath = (ctx: BotContext) => join(ctx.stateDir, 'auth-health.json')
+
+async function readState(ctx: BotContext): Promise<AuthState | null> {
+  try {
+    const s = JSON.parse(await readFile(statePath(ctx), 'utf8'))
+    if (s && s.v === 1) return { v: 1, outage: s.outage ?? null, pendingRecovery: s.pendingRecovery ?? null }
+  } catch {}
+  return null
+}
+
+async function writeState(ctx: BotContext, state: AuthState): Promise<void> {
+  await writeFileAtomic(statePath(ctx), `${JSON.stringify(state, null, 1)}\n`)
+}
+
+export interface DeliverDeps {
+  send?: (ctx: BotContext, message: string) => Promise<boolean>
+  /** Find a machine-level channel when this bot has none. */
+  resolveFallback?: (ctx: BotContext) => Promise<BotContext | null>
+}
+
+const deliverable = (c: BotContext) => {
+  const k = resolveNotify(c).kind
+  return k === 'telegram' || k === 'external'
+}
+
+/**
+ * Deliver an auth alert: the bot's own operator channel, else the machine-level one with the
+ * bot's name in front. With neither, log loudly and return false so the next tick retries.
+ */
+export async function deliverAuthAlert(ctx: BotContext, message: string, log: Logger, deps: DeliverDeps = {}): Promise<boolean> {
+  const send = deps.send ?? notify
+  if (deliverable(ctx)) return send(ctx, message)
+
+  const resolveFallback =
+    deps.resolveFallback ??
+    ((c: BotContext) => resolveAlertContext(c.seeyouraiHome, c.harnessDir, alt => alt.botName !== c.botName && deliverable(alt)))
+  const alt = await resolveFallback(ctx).catch(() => null)
+  if (alt) return send(alt, `[${ctx.botName}] ${message}`)
+
+  const loud = `auth-health: ALERT UNDELIVERABLE — no notify channel for ${ctx.botName} and no machine-level fallback: ${message.split('\n')[0]}`
+  process.stderr.write(`${loud}\n`)
+  await log(loud)
+  return false
+}
+
+export interface AuthHealthDeps extends DeliverDeps {
+  now?: Date
+  projectsRoot?: string
+}
+
+/** One tick of the auth watch for one bot. Best-effort; returns the decision (or 'disabled'). */
+export async function authHealthCheck(ctx: BotContext, log: Logger, deps: AuthHealthDeps = {}): Promise<Decision['reason'] | 'disabled'> {
+  if (!authWatchEnabled(ctx.raw ?? {})) return 'disabled'
+  const now = deps.now ?? new Date()
+  const turn = findNewestAssistantTurn(ctx.botDir, deps.projectsRoot ?? providerProjectsRoot(ctx.provider) ?? projectsRoot())
+  const status = statusFromTurn(turn)
+  const prev = await readState(ctx)
+  const d = decide(prev, status, now, { botName: ctx.botName, tmuxSession: ctx.tmuxSession, ...(ctx.provider ? { endpoint: ctx.provider.url } : {}) }, alertClock(ctx.raw ?? {}))
+
+  let toWrite = d.next
+  if (d.message) {
+    const sent = await deliverAuthAlert(ctx, d.message, log, deps).catch(() => false)
+    if (!sent) toWrite = d.ifUnsent
+    await log(`auth-health: ${d.reason} ${sent ? 'sent' : 'NOT delivered (will retry next tick)'}: ${d.message.split('\n')[0]}`)
+  }
+  // Only state transitions are logged (a held alert overnight must not write a
+  // line per minute); a send attempt is always logged above.
+  if (JSON.stringify(toWrite) !== JSON.stringify(prev)) {
+    if (!d.message) {
+      const detail = status.kind === 'broken' ? ` (${status.errorKind} since ${toWrite.outage?.start ?? status.ts})` : ''
+      await log(`auth-health: ${d.reason}${detail}`)
+    }
+    await writeState(ctx, toWrite)
+  }
+  return d.reason
+}

@@ -1,0 +1,36 @@
+# systemd USER service for the seeyourai DAEMON — the single, always-on
+# service that hosts the web dashboard + JSON API + MCP endpoint for ALL bots on
+# this machine. There is only ONE of these (unlike the per-bot units).
+# Everything is addressed through the `seeyourai` command, so this file never changes if the
+# harness is reimplemented.
+#
+# Install (or just run `./install.sh --with-daemon`):
+#   1. cp to ~/.config/systemd/user/seeyourai-daemon.service
+#   2. systemctl --user daemon-reload
+#      systemctl --user enable --now seeyourai-daemon
+#
+#   Keep it running while logged out (headless box):
+#      sudo loginctl enable-linger "$USER"
+#
+# Then open http://localhost:4300  (MCP at http://localhost:4300/mcp).
+# Change the port with:  Environment=SEEYOURAI_PORT=...
+
+[Unit]
+Description=seeyourai daemon (dashboard + API + MCP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Ensure bun/git/tmux are found under systemd's minimal environment. bun's
+# official installer puts it in ~/.bun/bin; some setups use ~/.local/bin. If bun
+# lives elsewhere, add its dir here (`command -v bun` to find it).
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.seeyourai/bin/seeyourai internal daemon
+# Stopping this must not end the tmux server it may have started: every bot is in it.
+KillMode=process
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

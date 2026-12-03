@@ -1,0 +1,110 @@
+// `seeyourai internal …`: what the harness runs itself, not people.
+
+import { parseArgs } from '../lib/core/args.ts'
+import { makeLogger } from '../lib/core/log.ts'
+import { resolveBotContext } from '../lib/bot/config.ts'
+import { cmdInject } from '../commands/inject.ts'
+import { cmdReplyFallback } from '../commands/reply-fallback.ts'
+import { runWatchdogLoop } from '../commands/watchdog.ts'
+import { notifyRestart } from '../commands/notify.ts'
+import { DAEMON_PORT, die, SELF_HARNESS } from './context.ts'
+import type { Command } from './command.ts'
+import { runLimitsContext } from './plan.ts'
+import { runJournalWorker } from './schedules.ts'
+import { runDaemon } from './dashboard.ts'
+import { assets } from '../lib/core/assets.ts'
+import { CHANNEL_SERVERS } from '../lib/channels/channel-setup.ts'
+import { daemonUnit } from '../lib/system/daemon-unit.ts'
+
+const internal: Command = {
+  name: 'internal',
+  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'channel', 'asset', 'daemon-unit'].includes(args[0] ?? ''),
+  unattended: true,
+  run: cmdInternal,
+}
+
+// What the harness runs itself: the dashboard service (daemon), the plan hook (limits-context),
+// a channel's inject, a provider bot's Stop hook (reply-fallback), the talk-journal worker
+// (journal), a bot's watchdog loop (watchdog) and its restart message (notify-restart). A bot's
+// channel servers (channel), and for install.sh a file of the harness's (asset) and whose the
+// dashboard service is (daemon-unit).
+async function cmdInternal(args: string[]): Promise<void> {
+  const sub = args[0]
+
+  // A channel server, on stdio, as Claude Code starts it from a bot's .mcp.json
+  // (channelServerSpec). The same code `bun channels/<name>/server.ts` runs: a module that
+  // serves from the moment it is loaded. Literal imports, so a compiled binary carries them.
+  if (sub === 'channel') {
+    const name = args[1]
+    if (name === 'mail') await import('../../channels/mail/server.ts')
+    else if (name === 'web') await import('../../channels/web/server.ts')
+    else if (name === 'scheduler') await import('../../channels/scheduler/server.ts')
+    else die(`usage: seeyourai internal channel ${CHANNEL_SERVERS.join('|')}`)
+    return
+  }
+
+  // A real path to one of the harness's own files, written out first in a binary (assets.ts).
+  if (sub === 'asset') {
+    const rel = args[1] ?? die('usage: seeyourai internal asset <path in the repository>')
+    if (!assets().has(rel)) die(`no such file in this seeyourai: ${rel}`)
+    process.stdout.write(assets().path(rel) + '\n')
+    return
+  }
+
+  // Why the dashboard service here is not this home's, or nothing (install.sh asks).
+  if (sub === 'daemon-unit') {
+    const u = daemonUnit()
+    if (u.file !== null && u.whose !== 'ours') process.stdout.write(u.why + '\n')
+    return
+  }
+
+  // Machine-level, not bot-scoped: handled before resolving a bot. The launchd/systemd unit runs this.
+  if (sub === 'daemon') {
+    const { values } = parseArgs(args.slice(1), { valueFlags: ['port', 'bots-dir'] })
+    await runDaemon(values.port ? Number(values.port) : DAEMON_PORT, values['bots-dir'])
+    return
+  }
+
+  // Machine-level (reports the operator's plan): answers before a bot context, so it works with BOT_ENV unset.
+  if (sub === 'limits-context') {
+    await runLimitsContext(args.slice(1))
+    return
+  }
+
+  // Run by a channel server inside its bot's own pane; names the tmux session.
+  if (sub === 'inject') process.exit(await cmdInject(args[1]))
+
+  // A provider bot's Stop hook: silent, and never a failure.
+  if (sub === 'reply-fallback') {
+    await cmdReplyFallback()
+    process.exit(0)
+  }
+
+  // The detached talk-journal worker the tick starts; names its bot explicitly.
+  if (sub === 'journal') {
+    await runJournalWorker(args[1] ?? die('usage: seeyourai internal journal <bot>'))
+    return
+  }
+
+  const botEnvPath = process.env.BOT_ENV
+  const ctx = await resolveBotContext({
+    selfHarnessDir: SELF_HARNESS,
+    botEnvPath,
+    botDirArg: botEnvPath ? undefined : process.cwd(),
+    botNameOverride: process.env.BOT_NAME,
+  })
+  switch (sub) {
+    case 'watchdog': {
+      const log = makeLogger(ctx.logFile, true)
+      await runWatchdogLoop(ctx, log)
+      return
+    }
+    case 'notify-restart':
+      await notifyRestart(ctx)
+      return
+    default:
+      die(`internal: unknown subcommand '${sub}'`)
+  }
+}
+
+export const internalCommands: Command[] = [internal]

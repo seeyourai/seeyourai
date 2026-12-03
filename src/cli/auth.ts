@@ -1,0 +1,121 @@
+// `seeyourai auth|admin`: signing in to the dashboard, and who gets the operator's alerts.
+
+import { parseArgs } from '../lib/core/args.ts'
+import { publicDashboardUrl } from '../lib/access/tls-cert.ts'
+import { adminEnroll, adminShow } from '../commands/admin.ts'
+import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authLogoutAll, authPin, authRecovery, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus } from '../commands/auth.ts'
+import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME } from './context.ts'
+import { askHidden } from './prompt.ts'
+import type { Command } from './command.ts'
+
+const auth: Command = {
+  name: 'auth',
+  help: [
+    '  seeyourai auth [status|pin [--off]|require on|off|watch|enroll|password|recovery|remove NAME|logout-all]',
+    '  seeyourai auth hosts [add NAME [--chat] | remove NAME]   other hosts that may mail (with --chat: also chat with) the bots here when sign-in is required',
+    '  seeyourai auth devices [approve CODE | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
+    '  seeyourai auth short-signin [add IP [LABEL] | remove IP | init]   devices whose sign-ins last 2 hours',
+    '                                       PIN / passkey / password login for the dashboard',
+  ],
+  run: cmdAuth,
+}
+
+// Dashboard login: passkeys first, password fallback. `enroll` bootstraps: with no
+// credential yet, a shell on this host is the only voucher.
+async function cmdAuth(args: string[]): Promise<void> {
+  const { positionals, bools } = parseArgs(args, { boolFlags: ['clear', 'off', 'chat'] })
+  const sub = positionals[0] ?? 'status'
+  // Where to finish enrolling (passkeys need the HTTPS name); null = cannot register one here.
+  const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
+  const deps = {
+    seeyouraiHome: SEEYOURAI_HOME,
+    dashboardUrl: await publicDashboardUrl(DAEMON_PORT, tlsPort).catch(() => null),
+  }
+  switch (sub) {
+    case 'status': process.stdout.write(await authStatus(deps)); return
+    case 'enroll': process.stdout.write(await authEnroll(deps)); return
+    case 'recovery': process.stdout.write(await authRecovery(deps)); return
+    case 'logout-all': process.stdout.write(await authLogoutAll(deps)); return
+    case 'require': {
+      const v = positionals[1]
+      if (v !== 'on' && v !== 'off' && v !== 'watch') die('usage: seeyourai auth require <on|off|watch>')
+      process.stdout.write(await authRequire(v, deps))
+      return
+    }
+    case 'pin': {
+      if (bools.off) { process.stdout.write(await authPin(null, deps)); return }
+      if (positionals[1]) die('usage: seeyourai auth pin [--off]   (the PIN is asked for, not given here)')
+      const pin = await askHidden('New PIN (6 or more digits): ')
+      if (pin !== (await askHidden('The same again: '))) die('those two were not the same; nothing changed')
+      process.stdout.write(await authPin(pin, deps))
+      return
+    }
+    case 'hosts': process.stdout.write(await authHosts([...positionals.slice(1), ...(bools.chat ? ['--chat'] : [])], deps)); return
+    case 'password': {
+      // Read from stdin: a password in argv lands in shell history and `ps`.
+      const clear = bools.clear || positionals[1] === 'clear'
+      if (clear) { process.stdout.write(await authSetPassword(null, deps)); return }
+      process.stdout.write('New dashboard password (12+ characters, shown as you type; press Enter, then Ctrl-D): ')
+      const line = await new Promise<string>(resolve => {
+        let buf = ''
+        process.stdin.setEncoding('utf8')
+        process.stdin.on('data', d => { buf += d })
+        process.stdin.on('end', () => resolve(buf))
+      })
+      process.stdout.write('\n')
+      process.stdout.write(await authSetPassword(line.trim(), deps))
+      return
+    }
+    case 'devices': {
+      if (positionals[1] === 'revoke') {
+        const id = positionals[2] ?? die('usage: seeyourai auth devices revoke <id>')
+        process.stdout.write(await authDeviceRevoke(id, deps))
+        return
+      }
+      if (positionals[1] === 'approve' || positionals[1] === 'deny') {
+        const what = positionals[2] ?? die(`usage: seeyourai auth devices ${positionals[1]} <code>`)
+        const r = await authDeviceDecide(what, positionals[1] === 'approve' ? 'approved' : 'denied', deps)
+        process.stdout.write(r.text)
+        if (!r.ok) process.exitCode = 1
+        return
+      }
+      if (positionals[1]) die('usage: seeyourai auth devices [approve <code> | deny <code> | revoke <id>]')
+      process.stdout.write(await authDevices(deps))
+      return
+    }
+    case 'short-signin': process.stdout.write(await authShortSignIn(positionals.slice(1), deps)); return
+    case 'remove': {
+      const name = positionals[1] ?? die('usage: seeyourai auth remove <name>')
+      process.stdout.write(await authRemove(name, deps))
+      return
+    }
+  }
+  die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|short-signin)`)
+}
+
+const admin: Command = {
+  name: 'admin',
+  startsDaemon: false,
+  help: [
+    '  seeyourai admin enroll [--bot NAME]  enroll the operator (DM a one-time code to your bot) for framework alerts',
+    '  seeyourai admin show                 show who receives framework/status notifications (admin-only)',
+  ],
+  run: cmdAdmin,
+}
+
+// Enroll / show the OPERATOR (admin) who receives framework/status notifications.
+async function cmdAdmin(args: string[]): Promise<void> {
+  const sub = args[0] ?? 'show'
+  if (sub === 'enroll') {
+    const { values } = parseArgs(args.slice(1), { valueFlags: ['bot'] })
+    const code = await adminEnroll(SEEYOURAI_HOME, BOTS_DIR, { bot: values.bot })
+    process.exit(code)
+  }
+  if (sub === 'show') {
+    await adminShow(SEEYOURAI_HOME, BOTS_DIR)
+    return
+  }
+  die(`admin: unknown subcommand '${sub}' (enroll [--bot NAME] | show)`)
+}
+
+export const authCommands: Command[] = [auth, admin]

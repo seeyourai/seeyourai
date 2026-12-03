@@ -1,0 +1,121 @@
+// `seeyourai setup`, `doctor` and `speech`: getting this machine ready for bots.
+
+import { parseArgs } from '../lib/core/args.ts'
+import { botPath } from '../lib/bot/config.ts'
+import { hasSession, serverPath } from '../lib/system/tmux.ts'
+import { ensureDaemonRunning } from '../commands/daemon-service.ts'
+import { daemonMachine } from '../commands/ask-daemon.ts'
+import { declaredBot } from '../commands/bot-lifecycle.ts'
+import { declaredBots } from '../lib/bot/bot-roster.ts'
+import { ClaudeLogin, signInEnv } from '../commands/claude-login.ts'
+import { appendMessage, createThread, MAX_WAIT_MS, replyAfter, waitForReply } from '../commands/chat.ts'
+import { blocking, formatChecks, machineChecks, machineOk, noOllama } from '../commands/machine-check.ts'
+import { DAEMON_PORT, die, SAY_IN, say, SEEYOURAI_HOME, SELF_RUN, type DaemonStart } from './context.ts'
+import { askOnce, atTerminal } from './prompt.ts'
+import type { Command } from './command.ts'
+import { missing, setupSteps, throughSsh, type SetupCliDeps } from './setup-cli.ts'
+import { speechSetup, speechStatus, type SpeechCliDeps } from './speech-cli.ts'
+import { makeBot, reportReady } from './bot-manage.ts'
+
+/** Asks; Ctrl-C or Ctrl-D stops setup. */
+const askHere = (question: string) => askOnce(question).catch(() => { throw new Error('stopped') })
+
+const setup: Command = {
+  name: 'setup',
+  startsDaemon: false,
+  help: [
+    '  seeyourai setup                      set up this machine: sign in to Claude or get a model from Ollama, then make a first bot',
+    '                                       (nobody at the terminal: says what is missing, exit 1). The same in the dashboard: /setup',
+  ],
+  async run(args, given) {
+    if (args.length) die('usage: seeyourai setup')
+    const login = new ClaudeLogin()
+    const d: SetupCliDeps = {
+      needs: async () => blocking(await machineChecks({ seeyouraiHome: SEEYOURAI_HOME, port: DAEMON_PORT, shell: true, ...noOllama })),
+      login: {
+        keychainNote: () => login.keychainNote(),
+        // Over SSH Claude looks signed out whether it is or not; the dashboard can tell.
+        status: () => throughSsh(login, () => daemonMachine(DAEMON_PORT, SEEYOURAI_HOME)),
+      },
+      signIn: async () => {
+        const path = botPath((await serverPath().catch(() => null)) ?? process.env.PATH)
+        const stay = () => {} // Ctrl-C ends the sign-in, not this
+        process.on('SIGINT', stay)
+        try {
+          await Bun.spawn([Bun.which('claude', { PATH: path }) ?? 'claude', 'auth', 'login'], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', env: { ...signInEnv(process.env), PATH: path } }).exited
+        } finally {
+          process.off('SIGINT', stay)
+        }
+      },
+      bots: () => declaredBots(SEEYOURAI_HOME, hasSession),
+    }
+    if (!atTerminal()) {
+      const lines = await missing(d)
+      say(lines.length ? ['not set up yet:', ...lines.map(l => `  ${l}`), 'Run this at a terminal, or open /setup in the dashboard.'] : ['set up'])
+      if (lines.length) process.exitCode = 1
+      return
+    }
+    // Setup leaves the dashboard alone until someone is at the terminal; then it starts it itself.
+    const daemon: DaemonStart = process.env.SEEYOURAI_TEST_SANDBOX !== '1' ? await ensureDaemonRunning({ port: DAEMON_PORT, selfRun: SELF_RUN }).catch(() => undefined) : given
+    const wide = process.stdout.columns || 80
+    const flags = await setupSteps(d, { ask: askHere, say: l => say([l]), progress: l => process.stdout.write(`\r${l.padEnd(wide - 1).slice(0, wide - 1)}\r`) })
+    if (!flags) return
+    const made = await makeBot(flags, daemon)
+    if (!made) return
+    const { name } = made
+    for (let { ready } = made; !ready;) {
+      await askHere(`When that is done, or answered in its terminal (seeyourai bot attach ${name}), press Enter to look again: `)
+      process.exitCode = 0
+      ready = await reportReady((await declaredBot(SEEYOURAI_HOME, name))!)
+    }
+    const text = (await askHere(`Say something to ${name}: (Enter: Hello! Who are you?) `)).trim() || 'Hello! Who are you?'
+    await createThread(SEEYOURAI_HOME, name, SAY_IN)
+    const sent = await appendMessage(SEEYOURAI_HOME, name, SAY_IN, 'in', text)
+    say([`Waiting for its answer.${flags.includes('ollama') ? ' The first one can take minutes on a model that runs here.' : ''}`])
+    for (let i = 0; i < 5; i++) {
+      const answer = replyAfter(await waitForReply(SEEYOURAI_HOME, name, SAY_IN, { after: sent.id, waitMs: MAX_WAIT_MS }), sent.id)
+      if (answer) return say([`${name}: ${answer.text}`])
+    }
+    say([`No answer in five minutes. It may still come: http://localhost:${DAEMON_PORT}/talk?bot=${name}. Its terminal:  seeyourai bot attach ${name}`])
+    process.exitCode = 2
+  },
+}
+
+const doctor: Command = {
+  name: 'doctor',
+  startsDaemon: false,
+  help: ['  seeyourai doctor [--json]            is this machine ready for bots? a fix for each thing that is not (exit 1)'],
+  async run(args) {
+    const { bools } = parseArgs(args, { boolFlags: ['json'] })
+    const checks = await machineChecks({ seeyouraiHome: SEEYOURAI_HOME, port: DAEMON_PORT, shell: true, askDaemon: () => daemonMachine(DAEMON_PORT, SEEYOURAI_HOME) })
+    process.stdout.write((bools.json ? JSON.stringify({ ok: machineOk(checks), checks }, null, 2) : formatChecks(checks)) + '\n')
+    if (!machineOk(checks)) process.exitCode = 1
+  },
+}
+
+const speech: Command = {
+  name: 'speech',
+  startsDaemon: false,
+  help: [
+    '  seeyourai speech                     can this machine turn speech into text (for Talk)? what is missing (exit 1)',
+    '  seeyourai speech setup [--yes]       install what is missing, after saying what and how big, and try it (exit 1 = it does not work, and why)',
+  ],
+  async run(args) {
+    const { positionals, bools } = parseArgs(args, { boolFlags: ['yes'] })
+    const sub = positionals[0] ?? 'status'
+    if (!['status', 'setup'].includes(sub) || positionals.length > 1) die('usage: seeyourai speech [status | setup [--yes]]')
+    const stop = new AbortController()
+    const deps: SpeechCliDeps = {
+      out: text => void process.stdout.write(text),
+      tty: !!process.stdout.isTTY,
+      ask: atTerminal() ? question => askOnce(question).catch(() => '') : undefined, // left: no answer
+      dashboard: async () => (await daemonMachine(DAEMON_PORT, SEEYOURAI_HOME))?.find(c => c.id === 'speech') ?? null,
+      signal: stop.signal,
+    }
+    if (sub === 'status') { process.exitCode = await speechStatus(deps); return }
+    for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(s, () => stop.abort())
+    process.exit(await speechSetup({ yes: !!bools.yes }, deps))
+  },
+}
+
+export const setupCommands: Command[] = [setup, doctor, speech]

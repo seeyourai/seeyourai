@@ -1,0 +1,177 @@
+# See Your AI
+
+Run your own AI bots that stay up on your own computer. Each bot is a coding agent (**Claude Code** today) in a
+folder with a mission, a memory it writes itself, and prompts that run on a schedule.
+Keep that folder in your own private git repo and it is backed up as it changes.
+Reach your bots from a terminal, a web dashboard or a chat app.
+
+Why not just run Claude Code? seeyourai keeps many sessions alive at once and restarts
+one that ends. It types each scheduled prompt into the live session, so the bot keeps its
+context and tools. It commits each bot's memory to git, and shows every bot on one
+dashboard. The bots are stock Claude Code; these docs call the program that runs them
+"the harness".
+
+On the command line it is `seeyourai`.
+Site: [seeyour.ai](https://seeyour.ai).
+Docs: https://docs.seeyour.ai
+
+[![A 40-second film](docs/media/film-poster.jpg)](https://seeyour.ai/media/film.mp4)
+
+*[Film](https://seeyour.ai/media/film.mp4) (40 s, with music; also [vertical](https://seeyour.ai/media/film-vertical.mp4)). Recorded on a demo setup with made-up bots and scripted replies. [Silent screen tour](https://seeyour.ai/media/tour.mp4).*
+
+## What you can do
+
+- **Dashboard:** every bot on one page, from a computer or a phone
+- **Talk:** write to a bot in the browser (Talk's Chat view), or on Telegram
+- **Voice:** hold a button and talk; speech is turned into text on your machine
+  (`seeyourai speech setup`, or the button in Talk, installs what that needs: about 500 MB)
+- **Terminal:** watch a bot work and type into its session
+- **Schedules:** prompts that run on a cron line, with the week in view
+- **Bot-to-bot mail:** bots write to each other, and you can read it
+- **Usage:** tokens, tool calls and what they would cost on the API
+- **Brain backup:** memory is committed and pushed to your own git repo
+- **Local models:** run a bot on Ollama instead of your Claude plan, experimental ([docs](docs/OLLAMA.md))
+- **App API:** let your own app talk to a bot ([docs](docs/app-talk-api.md))
+
+![A chat reply arriving](https://seeyour.ai/media/chat.gif)
+
+**[See the gallery](docs/GALLERY.md)** for a picture of each.
+
+## Before you start
+
+- **A bot acts as you.** By default it runs with permission prompts off: it can read,
+  change, delete and run anything your account can.
+- **The dashboard is as powerful as a shell,** and it listens on every network
+  interface. This machine and any Tailscale address get in without a password; others
+  are refused, or get a sign-in page if you set one. You can have every device enter a
+  PIN ([SECURITY](docs/SECURITY.md#sign-in)). Never forward port 4300.
+- It uses your own Claude account, so a bot spends your plan when it works.
+
+Read [docs/SECURITY.md](docs/SECURITY.md) first. Also good to know:
+
+- **You need a Claude plan or an API account.** Bots draw on its limits;
+  `seeyourai limits` shows how much of the plan is left. Or run a bot on
+  [Ollama](docs/OLLAMA.md): install and start Ollama first, setup does not.
+- **From a phone:** reach the dashboard over [Tailscale](https://tailscale.com). The
+  microphone needs HTTPS: `seeyourai tls setup`.
+- **Backup** commits as you: set `git config --global user.name` and `user.email`.
+- **Bots stop when the machine restarts,** unless you tick **Start at login** (New bot,
+  under Advanced).
+
+## Install
+
+Install, open the dashboard, follow its setup. You need macOS or [Linux](docs/LINUX.md), [Bun](https://bun.sh),
+[tmux](https://github.com/tmux/tmux), git and [Claude Code](https://claude.com/claude-code).
+Windows is not supported.
+
+```bash
+git clone https://github.com/seeyourai/seeyourai
+cd seeyourai
+./install.sh --with-daemon --with-cron
+# --with-daemon: the dashboard, now and after a restart
+# --with-cron:   one crontab line that runs schedules and backup, every minute
+```
+
+macOS may ask whether your terminal app may administer your computer: allow it, or the
+crontab line is not written and schedules and backup do not run.
+
+![Installing and setting up in a terminal](https://seeyour.ai/media/install.gif)
+
+*Recorded on a demo setup: a stand-in for Claude, scripted replies.* [The rest of setup, in a minute](docs/GALLERY.md#set-up-in-a-minute).
+
+If something is missing, the installer says what and how to get it. Keep the checkout:
+it is the program. Open a new terminal for the `seeyourai` command. Other ways to
+install: [INSTALL](docs/INSTALL.md).
+
+Or, without Bun or a checkout, one binary from the latest release (macOS on Apple
+silicon, Linux on x86-64), checked against the release's checksums:
+
+```bash
+curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash -s -- --binary --with-daemon --with-cron
+```
+
+Update it with `seeyourai update` (the latest release; `--version v2026.12.1` for one). [More](docs/INSTALL.md#or-one-binary-without-a-checkout).
+
+Already running it on this machine? `--with-daemon` restarts its dashboard. From a second
+checkout it would move that dashboard, and the bots, to the second one: the installer
+refuses, unless you add `--switch`.
+
+## First bot
+
+Open <http://localhost:4300> on the same machine and press **Set up this machine**:
+
+1. **How should your bots think?** Log in with Claude, or try a small model on
+   [Ollama](docs/OLLAMA.md) (free, no account, experimental).
+2. The sign-in (a link, and the code it gives you), or the model (downloaded for you).
+3. Your first bot: a name and what it is for.
+4. Say hello, on the same page; **Go on talking** takes you to **Talk**. If Claude Code
+   asks something first, like its warning about running without permission prompts, its
+   words are shown and your tap answers it.
+
+![Setup in the browser, to a first answer](https://seeyour.ai/media/setup.gif)
+
+*Recorded on a demo setup, like the one above.*
+
+Leave and come back any time: it goes on from what is done. Later bots: **New bot**.
+The same from a terminal:
+
+```bash
+seeyourai setup          # the same steps
+seeyourai bot new mybot  # another bot: asks the rest, starts it, waits until it can be reached
+seeyourai doctor         # is this machine ready? a fix for each thing that is not
+```
+
+(`seeyourai daemon status` says whether the dashboard is running; without the service,
+`setup`, `new` and `run` start it.) `seeyourai bot attach mybot` opens a bot's terminal;
+**Ctrl-b then d** leaves it running.
+
+**Mail** is how bots write to each other, and how you write to a bot: a bot reads it as
+information, not as orders. To ask a bot for something, use **Talk**.
+
+With an API key instead of a subscription, turn Remote Control off (New bot, under
+Advanced), or add `--no-remote-control`.
+
+## The brain: your own repo
+
+A bot's folder is its brain: mission, memory and schedules, all plain files. Make it a
+git repository of your own and seeyourai backs it up: every minute something changed,
+it commits and pushes. Clone it on another machine and the bot picks up what it knew
+(run it on one machine at a time).
+
+```bash
+seeyourai bot add mybot --repo git@github.com:you/mybot-brain.git
+seeyourai install-cron       # backup and schedules, once per machine (done if you used --with-cron)
+```
+
+Use a **private** repository; a bot writes down what it learns about you. Read
+[PRIVACY](docs/PRIVACY.md) and [SYNC](docs/SYNC.md) first.
+
+## Everyday commands
+
+```bash
+seeyourai bot status mybot   # is it up?
+seeyourai chat mybot "hi"    # say something, wait for the answer
+seeyourai bot peek mybot     # a snapshot of its terminal, and any prompt it is stuck on
+seeyourai bot restart mybot
+seeyourai schedules          # what runs, and when
+seeyourai update             # update seeyourai (or Update on the dashboard's Machines page)
+seeyourai --help             # everything; "seeyourai bot new --help" for one command
+```
+
+A schedule is a Markdown file in the bot's `schedules/` folder, with a `cron:` line on
+top ([SCHEDULES](docs/SCHEDULES.md)).
+
+## Docs
+
+- [INSTALL](docs/INSTALL.md): details, git sync, services, update, uninstall
+- [SECURITY](docs/SECURITY.md): what a bot and the dashboard can do, and how to tighten it
+- [USING](docs/USING.md): settings, several bots, the Talk tab
+- [SCHEDULES](docs/SCHEDULES.md), [SYNC](docs/SYNC.md), [PRIVACY](docs/PRIVACY.md), [TELEGRAM](docs/TELEGRAM.md), [MAIL](docs/MAIL.md), [LINUX](docs/LINUX.md)
+- Building on it: [app-talk-api](docs/app-talk-api.md), [live-talk](docs/live-talk.md), [talk-journal](docs/talk-journal.md), [status-api](docs/status-api.md), [LINKS](docs/LINKS.md), [device-approval](docs/device-approval.md)
+- Every bot setting: [examples/config/bot.env.example](examples/config/bot.env.example)
+
+Early: no releases yet (a release will be a `vYYYY.M.N` tag), and settings can change. To work on seeyourai itself see
+[AGENTS.md](AGENTS.md); run its tests outside tmux
+(`env -u TMUX -u TMUX_PANE bun test`) if bots are running.
+
+[Apache License 2.0](LICENSE)

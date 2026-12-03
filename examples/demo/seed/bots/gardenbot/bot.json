@@ -1,0 +1,28 @@
+{
+  "emoji": "🌱",
+  "model": "claude-opus-5",
+  "effort": "medium",
+  "load": 1.15,
+  "running": true,
+  "commits": [
+    {
+      "ago": "3d",
+      "message": "first version of gardenbot"
+    },
+    {
+      "ago": "2d",
+      "file": "memory/watering.md",
+      "append": "- Bed C: no watering until spring\n"
+    },
+    {
+      "ago": "26h",
+      "file": "memory/harvest.md",
+      "append": "- Kale: 6 bunches\n"
+    },
+    {
+      "ago": "5h",
+      "file": "memory/beds.md",
+      "append": "- Bed C: first garlic shoots\n"
+    }
+  ]
+}

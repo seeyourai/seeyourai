@@ -1,0 +1,179 @@
+// Chat with a bot: its threads, messages sent and read back, files shared to it and
+// reactions, in the JSONL logs channels/web/server.ts shares. A bot on another host
+// is proxied to that host.
+
+import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.ts'
+import {
+  appendMessage,
+  appendReaction,
+  attachmentMessage,
+  attachmentPath,
+  attachmentResponse,
+  createThread,
+  listThreads,
+  ReactionError,
+  readThread,
+  saveAttachment,
+  waitForReply,
+  type StoredAttachment,
+} from './chat.ts'
+import type { RemoteServices } from './remote-services.ts'
+import { failed, homeOf, knownBots, no, nostore, type RouteCtx } from './route-kit.ts'
+
+export interface ChatOpts {
+  botsDir?: string
+  seeyouraiHome?: string
+  remote: RemoteServices
+}
+
+export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatOpts): Promise<Response | null> {
+  // --- Chat: per-bot, per-thread JSONL logs shared with channels/web/server.ts
+  // (contract in commands/chat.ts). The dashboard appends "in" lines; the bot's
+  // session appends "out" lines through its `reply` tool.
+  //   GET  /api/chat/<bot>/threads          list threads
+  //   POST /api/chat/<bot>/threads          create a thread  ({ id? })
+  //   GET  /api/chat/<bot>/threads/<tid>    messages in a thread
+  //   POST /api/chat/<bot>/threads/<tid>/send   send ({ text })
+  //   POST /api/chat/<bot>/threads/<tid>/attach multipart: file[] + optional text
+  //   GET  /api/chat/<bot>/attachments/<id>     serve a stored attachment
+  //   GET  /api/chat/<bot> and POST /api/chat/<bot>/send   aliases for the "main" thread
+  const chatMatch = url.pathname.match(/^\/api\/chat\/([^/]+)(?:\/(.*))?$/)
+  if (chatMatch) {
+    let botName: string
+    try { botName = decodeURIComponent(chatMatch[1]!) } catch { return Response.json({ error: 'bad bot name encoding' }, { status: 400 }) }
+    const rest = chatMatch[2] ?? ''
+    const home = homeOf(o)
+    // Not typed on this machine's dashboard: kept with the message (lib/access/gate).
+    const fromHost = ctx.via === 'host' ? ctx.host?.name : undefined
+    // `<bot>@<host>`: proxied to that host's chat API (lib/channels/remote-bots).
+    {
+      let addr: ReturnType<typeof parseRemoteBot>
+      try {
+        addr = parseRemoteBot(botName)
+      } catch (err) {
+        return no(err instanceof RemoteAddressError ? err.message : String(err), 400)
+      }
+      if (addr) {
+        return o.remote.proxy.handle(req, url, addr, rest)
+      }
+    }
+    try {
+      const ref = await resolveBotRef(botName, { ...knownBots(o), seeyouraiHome: home })
+      if (!ref) return Response.json({ error: `unknown bot '${botName}'` }, { status: 404 })
+      const sendInto = async (thread: string): Promise<Response> => {
+        if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+        const body = (await req.json().catch(() => ({}))) as { text?: string }
+        const text = String(body.text ?? '')
+        if (!text) return Response.json({ error: 'text required' }, { status: 400 })
+        const rec = await appendMessage(home, botName, thread, 'in', text, fromHost)
+        return Response.json({ ok: true, id: rec.id, thread }, nostore)
+      }
+
+      // Share-to-bot: files plus an optional caption become ONE "in" message naming
+      // each file by absolute path (see attachmentMessage() in chat.ts).
+      const attachInto = async (thread: string): Promise<Response> => {
+        if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+        // Inferred: the ambient FormData is undici's, not assignable to lib.dom's.
+        const form = await req.formData().catch(() => null)
+        if (!form) {
+          return Response.json({ error: 'expected multipart/form-data with a `file` part' }, { status: 400 })
+        }
+        const caption = String(form.get('text') ?? '')
+        // Duck-typed: undici's File and lib.dom's File do not narrow each other.
+        type UploadPart = { name: string; type: string; size: number; arrayBuffer(): Promise<ArrayBuffer> }
+        const isUpload = (v: unknown): v is UploadPart =>
+          typeof v === 'object' && v !== null && typeof (v as UploadPart).arrayBuffer === 'function'
+        const parts = (form.getAll('file') as unknown[]).filter(isUpload)
+        if (parts.length === 0) {
+          return Response.json({ error: 'no `file` part in the upload' }, { status: 400 })
+        }
+        // A phone on a flaky link can retry a large upload forever; cap it so a
+        // mis-share cannot fill the host's disk. 25MB covers any photo.
+        const MAX_BYTES = 25 * 1024 * 1024
+        const total = parts.reduce((n, f) => n + (f.size || 0), 0)
+        if (total > MAX_BYTES) {
+          return Response.json(
+            { error: `upload is ${Math.round(total / 1e6)}MB; the limit is ${MAX_BYTES / 1e6}MB` },
+            { status: 413 },
+          )
+        }
+        const saved: StoredAttachment[] = []
+        for (const f of parts) {
+          saved.push(
+            await saveAttachment(home, botName, thread, new Uint8Array(await f.arrayBuffer()), {
+              filename: f.name,
+              contentType: f.type,
+            }),
+          )
+        }
+        const rec = await appendMessage(home, botName, thread, 'in', attachmentMessage(caption, saved), fromHost)
+        return Response.json(
+          { ok: true, id: rec.id, thread, attachments: saved.map(a => ({ id: a.id, name: a.name, size: a.size, contentType: a.contentType })) },
+          nostore,
+        )
+      }
+
+      // A human's reaction ({ target, emoji, remove? }), appended as one line (appendReaction() in chat.ts).
+      const reactInto = async (thread: string): Promise<Response> => {
+        if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+        const body = (await req.json().catch(() => ({}))) as { target?: unknown; emoji?: unknown; remove?: unknown }
+        if (body.remove !== undefined && typeof body.remove !== 'boolean') {
+          return Response.json({ error: 'remove must be true or false' }, { status: 400 })
+        }
+        try {
+          const r = await appendReaction(home, botName, thread, {
+            target: String(body.target ?? ''),
+            emoji: String(body.emoji ?? ''),
+            by: 'human',
+            remove: body.remove as boolean | undefined,
+            fromHost,
+          })
+          return Response.json({ ok: true, thread, ...r }, nostore)
+        } catch (err) {
+          if (err instanceof ReactionError) return Response.json({ error: err.message }, { status: err.status })
+          throw err
+        }
+      }
+
+      if (rest === 'threads') {
+        if (req.method === 'POST') {
+          const body = (await req.json().catch(() => ({}))) as { id?: string }
+          return Response.json(await createThread(home, botName, body.id), nostore)
+        }
+        return Response.json({ bot: botName, threads: await listThreads(home, botName) }, nostore)
+      }
+      const aMatch = rest.match(/^attachments\/(.+)$/)
+      if (aMatch) {
+        if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
+        const abs = attachmentPath(home, botName, decodeURIComponent(aMatch[1]!))
+        if (!abs) return Response.json({ error: 'bad attachment id' }, { status: 400 })
+        return attachmentResponse(abs, req.headers.get('range'))
+      }
+
+      const tMatch = rest.match(/^threads\/([^/]+)(?:\/(send|attach|react))?$/)
+      if (tMatch) {
+        const tid = decodeURIComponent(tMatch[1]!)
+        if (tMatch[2] === 'send') return sendInto(tid)
+        if (tMatch[2] === 'attach') return attachInto(tid)
+        if (tMatch[2] === 'react') return reactInto(tid)
+        // ?after=<id>&waitMs=<n> holds the read open until the bot answers that message
+        // (see waitForReply() in chat.ts).
+        const after = url.searchParams.get('after') ?? undefined
+        const waitMs = Number(url.searchParams.get('waitMs')) || 0
+        const messages = after && waitMs > 0
+          ? await waitForReply(home, botName, tid, { after, waitMs })
+          : await readThread(home, botName, tid)
+        return Response.json({ bot: botName, thread: tid, messages }, nostore)
+      }
+      if (rest === 'send') return sendInto('main')
+      if (rest === '') {
+        return Response.json({ bot: botName, thread: 'main', messages: await readThread(home, botName, 'main') }, nostore)
+      }
+      return Response.json({ error: `unknown chat path '${rest}'` }, { status: 404 })
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  return null
+}

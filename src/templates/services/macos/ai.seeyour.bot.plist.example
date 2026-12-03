@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS LaunchAgent for ONE bot. Copy per bot; give each a UNIQUE Label and set
+  BOTNAME. Everything is addressed through the `seeyourai` command, so this file never changes if the harness
+  is reimplemented.
+
+  Install:
+    1. Declare the bot first:  seeyourai bot add BOTNAME --repo <url>
+    2. Replace BOTNAME below.
+    3. Copy to ~/Library/LaunchAgents/ai.seeyour.bot.BOTNAME.plist
+    4. launchctl load -w ~/Library/LaunchAgents/ai.seeyour.bot.BOTNAME.plist
+
+  Installed with bindir or SEEYOURAI_HOME set? Then also replace the path of the
+  command below with yours, and for SEEYOURAI_HOME add, after ProgramArguments:
+    <key>EnvironmentVariables</key>
+    <dict><key>SEEYOURAI_HOME</key><string>/your/folder</string></dict>
+
+  `seeyourai bot launch BOTNAME` starts the watchdog
+  in a detached tmux session and stays foregrounded, so KeepAlive relaunches it
+  if it dies. Attach with:
+  seeyourai bot run BOTNAME
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.seeyour.bot.BOTNAME</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-lc</string>
+    <string>exec "$HOME/.seeyourai/bin/seeyourai" launch BOTNAME</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/tmp/seeyourai.BOTNAME.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/seeyourai.BOTNAME.err.log</string>
+</dict>
+</plist>

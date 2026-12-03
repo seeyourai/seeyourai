@@ -1,0 +1,455 @@
+# Install, update, uninstall
+
+The short version is in the [README](https://github.com/seeyourai/seeyourai/blob/main/README.md).
+
+## Requirements
+
+| | Tested with | Notes |
+|---|---|---|
+| macOS | 26.5, Apple Silicon | where it is developed and run daily |
+| Linux | Ubuntu 26.04 | supported; bots and the dashboard run as systemd services. See [LINUX.md](LINUX.md) |
+| Windows | not supported | |
+| [Bun](https://bun.sh) | 1.4.5 | older versions untested; the lockfile format needs 1.2. Not needed for [the binary](#or-one-binary-without-a-checkout) |
+| [tmux](https://github.com/tmux/tmux) | 3.6a | every bot lives in a tmux session |
+| [Claude Code](https://claude.com/claude-code) | 2.1.333 | signed in (the dashboard's setup does that), or bots run on [Ollama](OLLAMA.md). The message channels need 2.1.80 or newer and are a research preview |
+| git | 2.50 | to install; only needed afterwards for bots whose folder is a git repo |
+
+Also used: `cron` (schedules), `curl` and `lsof` (the installer, when it starts the
+service). Optional: [Tailscale](https://tailscale.com) (reach the dashboard from other
+devices, HTTPS); `ffmpeg`, `whisper.cpp` and a speech model (voice in the Talk tab;
+[set up from there](#speech), you need not install them first).
+
+A bot uses your plan whenever it works: each message, each schedule, and everything
+already in its conversation, again, every time. An idle bot sends nothing to the model.
+(A bot on [Ollama](OLLAMA.md) uses none of it.)
+
+With Homebrew on macOS: `brew install tmux bun`.
+
+## Install
+
+```bash
+git clone https://github.com/seeyourai/seeyourai
+cd seeyourai
+./install.sh
+```
+
+This installs the dependencies inside the checkout, links the `seeyourai` command
+into `~/.seeyourai/bin`, and adds that directory to your
+shell's startup file
+(`SEEYOURAI_NO_PATH=1 ./install.sh` leaves the file alone and prints the line).
+Open a new terminal afterwards, or run `export PATH="$HOME/.seeyourai/bin:$PATH"`.
+The checkout is the program, so keep it where it is.
+
+On its own, `./install.sh` does not touch cron or start anything at boot. Two flags do
+(the one-line installer on [seeyour.ai](https://seeyour.ai/) passes both for you; choose now: with a
+dashboard already running, `--with-daemon` asks you to end it first):
+
+- `--with-daemon` installs the dashboard as a service (launchd or systemd). Run again
+  later, it starts the service again but leaves a service file you have edited as it
+  is, apart from the path of the command, and says what it kept. If a
+  dashboard runs from another checkout, it changes nothing and stops; `--switch` moves
+  it, and the bots, to this one. Without
+  the service, most `seeyourai` commands start the dashboard in the background when it
+  isn't running, and it lasts until the machine restarts.
+- `--with-cron` installs one crontab line that fires schedules (see
+  [Schedules](SCHEDULES.md)).
+
+Check it:
+
+```bash
+seeyourai version
+seeyourai --help
+```
+
+### Or one binary, without a checkout
+
+Each release also has `seeyourai` as one file, for macOS on Apple silicon
+(`seeyourai-darwin-arm64`) and Linux on x86-64 (`seeyourai-linux-x64`). It needs neither
+Bun nor a checkout; tmux, git and Claude Code are still needed.
+
+```bash
+curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash -s -- --binary --with-daemon --with-cron
+```
+
+The installer downloads the binary for this machine and the release's `SHA256SUMS`,
+installs it only if the checksum matches, as `~/.seeyourai/bin/seeyourai` (or `--bindir`),
+and takes `--with-daemon`, `--with-cron` and `SEEYOURAI_NO_PATH=1` as above. For one
+release instead of the latest, add `--version v2026.12.1` (or `2026.12.1`; a beta such as
+`v2026.12.2-beta.1` only when named). From then on, `seeyourai update` updates it
+([Update](#update)). To check by hand, download
+both files from the [releases](https://github.com/seeyourai/seeyourai/releases) and run
+`shasum -a 256 -c SHA256SUMS --ignore-missing`.
+
+The binary carries the dashboard, the channel servers (a bot's `.mcp.json` runs
+`seeyourai internal channel mail`, not `bun …/server.ts`) and the files a bot is given,
+such as its skills. Those files are written out once per release, under
+`~/.seeyourai/runtime/`; a folder there from an older release can be deleted. Plugins
+are not part of it: install those as Claude Code plugins, as before.
+
+## First bot, with the details
+
+> **Before the first launch:** a fresh Claude Code asks a few questions on its first
+> run (theme, folder trust, the permissions warning), and a bot has no keyboard to
+> answer them, so it can sit frozen. Run `claude` once yourself and answer them before
+> starting a bot; if a bot looks stuck, `seeyourai bot peek mybot` shows what it is
+> waiting on. This applies on macOS as well as Linux
+> ([details](LINUX.md#interactive-first-run-prompts-will-hang-a-headless-bot)).
+
+| | Dashboard | Terminal |
+|---|---|---|
+| Sign in or get a model, first bot, hello | **Set up this machine** on Fleet (`/setup`) | `seeyourai setup` |
+| Is this machine ready | **This machine**, on the New bot page | `seeyourai doctor` |
+| Make one and start it | **New bot** on Fleet | `seeyourai bot new mybot` |
+| Start at login | **Start at login**, under Advanced | `seeyourai bot new mybot --service` |
+| Start, stop | its page | `seeyourai bot start mybot`, `stop mybot` |
+| Restart | its page | `seeyourai bot restart mybot` |
+| Remove | its page | `seeyourai bot remove mybot --stop` |
+
+Both run the same code, with the same checks. A bot made this way has Mail and
+Talk set up. Success means its session is up and its channels are connected; otherwise
+you are told what it is stuck on. Creating that fails leaves nothing behind; a bot that
+was made but does not come up stays, and `new` exits 2. A new bot's instructions go in
+`AGENTS.md`; an `AGENTS.md` or `CLAUDE.md` already in the folder is never changed.
+Without a terminal `new` asks nothing: give it everything, with `--yes` for "it runs
+with permission prompts off".
+
+Over SSH macOS keeps the login keychain shut, so Claude Code looks logged out and a bot
+whose tmux server is made there may come up signed out. `doctor` then asks your dashboard,
+or says it can't tell; `start` and `new` have the dashboard start the bot, or its service. Bots find programs on the
+PATH their watchdog gives them, which is not your shell's: `doctor` checks that one,
+and `EXTRA_PATH` in a bot's declaration adds to it.
+
+**Setup** keeps no state of its own: each step is done when the machine says so (`claude
+auth status`, the models Ollama has, the bots declared), so a refresh or another day goes
+on from there. Without a terminal `seeyourai setup` prints what is missing and exits 1.
+
+- *Log in with Claude* runs `claude auth login` as you, in the dashboard's own session.
+  You open its link on any device and paste the code back. It ends by itself after 10
+  minutes. An API account works too; choose it on Claude's page. At a terminal the
+  command has your terminal to itself.
+- macOS keeps the sign-in in the login keychain. A dashboard started over SSH may not get
+  at it; setup says so. Start it at the machine, or with `--with-daemon`.
+- *Claude Code's first questions* (theme, notes, the bypass warning) are shown in its own
+  words, and a tap presses that key in the bot's terminal. Nothing is answered for you
+  and no file of Claude Code's is edited. A question the page can't read as a list says
+  to open the terminal; so does the terminal command, which waits while you do.
+- *Ollama* is described in [OLLAMA.md](OLLAMA.md).
+
+The rest of this section is the same by hand.
+
+**1. Get Claude Code's own questions out of the way.** A bot has nobody at its
+keyboard, so do this once per machine:
+
+```bash
+mkdir -p ~/bots/mybot
+cd ~/bots/mybot
+claude --dangerously-skip-permissions
+```
+
+Log in, pick a theme, trust the folder, and accept the bypass-permissions warning
+after reading it. Then `/exit`. (What that flag means is under
+[Security](SECURITY.md). To run a bot with permission prompts instead, see
+[Permission prompts](SECURITY.md#permission-prompts).)
+
+**2. Give it a mission.** `AGENTS.md` is loaded in every session. (An older bot's
+`CLAUDE.md` works too; never have both, as Claude Code then reads only `CLAUDE.md`.)
+One sentence is enough to start; [examples/config/AGENTS.md.example](https://github.com/seeyourai/seeyourai/blob/main/examples/config/AGENTS.md.example) is a
+fuller outline, and [examples/bots/samplebot](https://github.com/seeyourai/seeyourai/tree/main/examples/bots/samplebot) is a complete example.
+
+```bash
+echo 'You are mybot. Keep answers short. Save durable facts to memory/.' > AGENTS.md
+```
+
+**3. Declare it and start it.**
+
+```bash
+seeyourai bot add mybot --dir ~/bots/mybot  # writes ~/.seeyourai/bots/mybot.env
+```
+
+The launch command it writes includes `--remote-control` (drive the bot from the
+Claude app), which needs a Claude subscription login. **If you use an API key, take it
+out now:**
+
+```bash
+seeyourai bot config mybot set "BOT_CMD=claude --dangerously-skip-permissions"
+```
+
+Then:
+
+```bash
+seeyourai mail setup mybot             # lets the dashboard send it messages
+seeyourai bot run mybot                    # starts it and shows you its terminal
+```
+
+`run` attaches you to the live session. **Ctrl-b then d** leaves it running; closing
+it with Ctrl-c or `/exit` ends that session and the watchdog starts another. Later,
+`seeyourai bot run mybot`, or just `mybot`, brings you back.
+
+On each start seeyourai writes hooks into the bot's `.claude/` folder, links its skills
+into `.claude/skills` (see [Skills](USING.md#skills)), and with `--remote-control` names
+the session after the bot and this computer.
+
+**4. If it looks stuck:**
+
+```bash
+seeyourai bot status mybot    # is it up, are its channels connected
+seeyourai mail doctor mybot   # send it a test message and watch it arrive
+seeyourai bot peek mybot      # a snapshot of its terminal; leads with any prompt it is stuck on
+seeyourai bot answer mybot 1  # answer that prompt
+seeyourai bot logs mybot      # follow its log; Ctrl-C to stop
+```
+
+Bots start at least 15 seconds apart, so a start or restart can take a moment.
+
+## First message through the dashboard
+
+Open <http://localhost:4300> on the same machine. `seeyourai daemon status` says
+whether it is running.
+
+- **Terminal** works with any bot: pick it, see its terminal, type to it.
+- **Mail** is a conversation with one bot, by mail. It needs step 3's `mail setup` (`new` does it). Pick the
+  bot, write "hello", and the answer appears in the same conversation. It reaches the
+  bot as mail, which bots are told to treat as information rather than orders, so use
+  Terminal or Talk to tell a bot what to do.
+- **Talk** is chat and push-to-talk voice. It needs one more channel, which New bot and
+  `new` set up; for a bot made with `add`, see
+  [USING.md](USING.md#the-talk-tab).
+
+From a phone or another computer, use this machine's Tailscale name. To ask every device
+for a PIN first (off by default), on this machine:
+
+```bash
+seeyourai auth pin
+seeyourai auth require watch     # a day of this shows who would be refused
+seeyourai auth require on
+```
+
+[SECURITY](SECURITY.md#sign-in) says what that covers, and what to do about a forgotten PIN.
+
+The rest of the dashboard shows the fleet, what each bot is doing, its schedules,
+token use, and bot-to-bot mail. You can edit a bot's settings there too.
+
+### Speech
+
+For the microphone in Talk, the machine the dashboard runs on needs `ffmpeg`,
+`whisper-cli` (whisper.cpp) and a 488 MB speech model. Tap the microphone and press
+**Set up speech on this machine**, or:
+
+```bash
+seeyourai speech                   # what is there, what is missing
+seeyourai speech setup             # says what it will do and how big, asks, does it, tries it
+seeyourai speech setup --yes       # without asking
+```
+
+On macOS the programs come from Homebrew (`brew install`, only what is missing; Homebrew
+may update libraries these need). Homebrew itself, and packages on Linux, it does not
+install: it shows you the command. The model is one fixed file from huggingface.co,
+checked against its known size and SHA-256 before it is put in place; a model that is
+already there is used, whichever it is, and never overwritten. At the end a test tone
+goes through it; only then does it say that it works, and it remembers how the last try
+ended (`~/.local/share/whisper/.speech-setup.result.json`). It can be stopped: a
+download goes on where it was next time, and Homebrew is never killed, so Stop waits
+until it is done finishing or undoing. Nothing has to be restarted. To remove it: `brew
+uninstall whisper-cpp ffmpeg` (if nothing else of yours uses them) and delete
+`~/.local/share/whisper/ggml-small.en.bin`.
+
+## Memory and git
+
+A bot writes what it learns to `memory/` in its folder. A plain folder works. If the
+folder is a git repository, seeyourai commits and pushes it for you every minute
+something changed (once cron is on) and rebases when the remote moved. Use a
+**private** repository, set your git name and email, and read
+[PRIVACY.md](PRIVACY.md) and [SYNC.md](SYNC.md) first.
+
+```bash
+seeyourai bot add otherbot --repo git@github.com:you/otherbot-brain.git
+seeyourai bot run otherbot           # clones it to ~/.seeyourai/checkouts/otherbot
+seeyourai mail setup otherbot    # then restart it
+```
+
+`mail setup` writes this machine's path into the folder's `.mcp.json`; run it again
+on each machine you clone to.
+
+## Keep it running
+
+A watchdog restarts a bot whose session ends. It runs in tmux, so it does not survive
+a reboot by itself: start bots again with `seeyourai bot run`, or install a service per
+bot: `new --service`, or the templates in [src/templates/services/](https://github.com/seeyourai/seeyourai/tree/main/src/templates/services), described in
+[USING.md](USING.md#always-on-service).
+
+To stop a bot: `seeyourai bot stop mybot`, or Stop on its page. That unloads its service
+if it has one and ends its session, watchdog included. It stays stopped until it is
+started, the machine restarts (a service), or `restart --all`.
+To restart it: `seeyourai bot restart mybot`. To remove it: stop it, then
+`seeyourai bot remove mybot` (its folder stays). On Linux, units from before
+`KillMode=process` need one line: [LINUX.md](LINUX.md#service-always-on--systemd-user-unit).
+
+On a laptop: while it sleeps, its bots, schedules and dashboard don't run. On macOS,
+`caffeinate -s` keeps it awake while it is plugged in and that command runs.
+
+## Move a bot to another machine
+
+Run a bot on one machine at a time, so stop it on the old one first.
+
+1. Old machine: stop it, push its folder, copy `~/.seeyourai/bots/mybot.env` somewhere
+   private (it can hold tokens), and only then `seeyourai bot remove mybot`, which deletes it.
+2. New machine: `seeyourai bot add mybot --repo <its repository>`, then put the settings it
+   needs into the new `.env` (paths may differ), `seeyourai bot run mybot`,
+   `seeyourai mail setup mybot`, and restart it. If its folder is encrypted with
+   git-crypt, clone it yourself, unlock it with the key ([PRIVACY](PRIVACY.md)), and use
+   `add mybot --dir <that clone>` instead: a bot started on a locked folder reads noise.
+
+Its memory and schedules come with the repository. Chat history, mail and Claude Code's
+own transcripts stay on the old machine.
+
+## Update
+
+```bash
+seeyourai update --check         # what would change (exit 10 = there is an update, 0 = up to date)
+seeyourai update                 # do it (asks first; --yes when there is no terminal)
+seeyourai bot restart mybot      # each bot, when it suits you
+```
+
+### A binary install
+
+In a binary install (`install.sh --binary`), `seeyourai update` installs another
+release's binary over this one. The latest release is the default; name one with
+`--version`:
+
+```bash
+seeyourai update --check                     # this version, the latest, and whether it is newer
+seeyourai update                             # the latest release
+seeyourai update --version v2026.12.1        # that release (2026.12.1 works too)
+seeyourai update --check --version v2026.12.1   # does that release exist, and what would it be
+```
+
+The latest is the newest release that is not a beta; a beta such as `v2026.12.2-beta.1` is
+installed only when named. An older release than the one you run is allowed (a rollback),
+and the question and the output call it a downgrade. The version you already run does
+nothing, unless `--force`. A release that does not exist is an error, and nothing is
+changed. `--check` changes nothing and exits as for a checkout: 10 when there is an update, 0 when up to date (1 when there is no such release).
+
+It downloads the release's file for this machine and its `SHA256SUMS` beside the binary,
+refuses it unless the checksum matches, makes it runnable (on a Mac, signs it ad hoc if
+its signature does not hold, as the installer does), runs `<it> version` and refuses it
+unless it says the release's version, and only then renames it over the binary, in one
+step. Anything that fails before then leaves the old binary as it was. If the dashboard
+service runs this binary, it is restarted on the new one; if it does not answer as the
+new version, the old binary is put back and the dashboard restarted on that. Bots are
+not restarted: the output names the running ones, to restart each when it suits you.
+One update runs at a time: its locks are the home's and one beside the binary
+(`.seeyourai.update.lock`). Folders an older release wrote under `~/.seeyourai/runtime/`
+can be deleted once no bot runs it.
+
+The releases are read from GitHub (`api.github.com`). While the repository is private,
+`update` needs a token: `GH_TOKEN` or `GITHUB_TOKEN`, or else that of a signed-in `gh`
+(`gh auth token`). It is sent to GitHub's API only, and never printed. A dashboard
+started as a service does not have your shell's `GH_TOKEN`, so its Update button relies
+on `gh` being signed in. `SEEYOURAI_RELEASE_URL` points `update` at a folder of one
+release's files instead, as it does the installer; such a folder says its version only
+through its binary, so `--check` downloads it to tell.
+
+Or press **Update** under This harness on the dashboard's Machines page: in a binary
+install it shows this version and the latest release (asked at most every 10 minutes, or
+with **Check now**), and runs the same update for the release it showed.
+
+### A checkout
+
+Or press **Update** under This harness on the dashboard's Machines page: in a checkout it
+runs the same command for the commit the page showed (if the remote moved meanwhile, it refuses and
+asks you to look again), and waits for the dashboard to come back.
+
+`update` follows the branch the checkout is on (normally `main`). It refuses, and
+changes nothing, when there are uncommitted changes to tracked files, commits the remote
+does not have, or a file (untracked, ignored, or marked skip-worktree) where the update
+would write one. One update runs at a time, from the command line or the dashboard: from
+the confirm to the end it holds a lock for the harness home
+(`~/.seeyourai/.watchdog/update.lock`) and one for the checkout (`.git/seeyourai-update.lock`,
+for two homes on one checkout). A refusal names the lock file. A lock whose process has
+ended, or whose pid now belongs to another process (after a reboot: its start time is
+compared), counts as stale and is cleared by the next run. A run refreshes its lock at each
+step; only when its process's start time cannot be read does a lock not refreshed for 30
+minutes count as stale. A lock held by a live run is never taken from it, however long it
+runs. The refusal names the pid that holds it. If that run is hung: a SIGTERM only stops it
+between steps, so end it with `kill -9 <pid>`, then run the `restore` command its record
+holds (the refusal prints it when the record has one; otherwise the next `update` does).
+
+In order:
+
+1. The new commit is checked out into a **temporary worktree**, never this checkout:
+   `bun install --frozen-lockfile` there if `package.json` or `bun.lock` changed, then
+   the checks: the new CLI starts and the dashboard page builds. If they fail, nothing
+   was changed (exit 1).
+2. Only then is this checkout fast-forwarded, and `bun install --frozen-lockfile` run in
+   it if the dependencies changed. **This is the window to know about:** cron's tick,
+   a bot relaunch, and the bots' channel servers start from this checkout and its
+   `node_modules`, so from the fast-forward on they get the new code, before the dashboard
+   has proved it. It lasts the fast-forward, that install (fast: the packages are in bun's
+   cache from step 1), and the restart below — seconds, not the minute the checks take.
+3. The dashboard is restarted if it is this home's service **and runs this checkout**.
+   `update` reads the service file (the plist's ProgramArguments, the unit's ExecStart and
+   WorkingDirectory, through a symlinked launcher such as `~/.seeyourai/bin/seeyourai`):
+   run from a worktree or a second checkout, it updates that one and does not restart the
+   service, and says so. It then waits up to 30 seconds (`SEEYOURAI_UPDATE_HEALTH_SECONDS`
+   in the environment, 5 to 600) for the dashboard to answer with this home's proof, from a
+   **new process, on the new commit**. A dashboard that is slow to start (a cold disk, a
+   busy machine) can miss that window: the update is then rolled back, safely, and can be
+   run again with a longer one.
+
+If step 2 or 3 fails it puts the old commit back with `git reset --keep` (or `git
+checkout`), never `--hard`: an edit made to a tracked file meanwhile is kept, or the
+rollback stops and says the checkout was not restored, with the command that restores it.
+Then it reinstalls the old dependencies if they had changed and restarts the dashboard on
+the old code. Exit 2 = rolled back; exit 3 = not fully, and the output says whether the
+checkout was restored.
+
+Stopping it (Ctrl-C, `launchctl bootout`, `systemctl stop`) does the same: before step 2
+nothing is changed; after it, the step under way finishes and the old code is put back the
+same way, before it exits. Only a process killed outright (`kill -9`) cannot do that; the
+next `update` and the dashboard then say the run was ended part way, with the command that
+puts the checkout back.
+
+`--latest` (the newest `vYYYY.M.N` tag; betas only by name) or a tag (`<ref>`, or `--version v2026.12.1` / `2026.12.1`, as in a binary install) goes to a release instead: checked out detached (only the branch's own
+upstream moves the branch), and refused if it is older than what is checked out unless
+`--force`. Each run is a line in `~/.seeyourai/.watchdog/update.log`; the last run's
+output is `update-run.log` beside it.
+
+Bots are never restarted: a running process keeps the code it started with, so each
+bot picks up the update on its next restart. A dashboard that is not a service is
+restarted by ending it (`lsof -ti tcp:4300 -sTCP:LISTEN` prints its process id); the
+next command starts a new one.
+
+## Uninstall
+
+There is no uninstaller. In this order:
+
+```bash
+# 1. schedules: remove the block between the SEEYOURAI TICK lines
+crontab -e
+
+# 2. the services, if you installed them
+seeyourai provision list                                        # bots made for an app's users:
+seeyourai provision remove --bot <bot>                          #   each one
+launchctl unload ~/Library/LaunchAgents/ai.seeyour.*.plist     # macOS: the dashboard and each bot
+rm -f ~/Library/LaunchAgents/ai.seeyour.*.plist
+grep -l seeyourai ~/Library/LaunchAgents/*.plist                # any left: unload and delete those too
+systemctl --user disable --now seeyourai-daemon                 # Linux, and each seeyourai-<bot>
+rm -f ~/.config/systemd/user/seeyourai*.service
+
+# 3. the bots, one by one, and a dashboard that is not a service
+seeyourai bot stop mybot
+kill $(lsof -ti tcp:4300 -sTCP:LISTEN)
+
+# 4. the command, all declarations, tokens, mail and chat history, checkouts/
+#    (the bots added with --repo), provisioned/ (an app's users: their bots and
+#    chats) and providers/ (Ollama bots' transcripts). Push or move what you want to keep first. With SEEYOURAI_HOME set,
+#    this is that folder; with --bindir, the command and the shortcuts are there
+rm -rf ~/.seeyourai
+```
+
+Then delete the line marked `added by seeyourai install` and the `export PATH` line under it from your shell's startup file,
+and the checkout. Bot folders you made yourself stay. In each one
+seeyourai made `.watchdog/`, `.claude/settings.local.json`, `.claude/.gitignore`, links
+under `.claude/skills/` (in a newer bot, `.agents/skills/` and the `.claude/skills` link
+to it), and `mail` and `web` entries in `.mcp.json`. Service logs are
+`/tmp/seeyourai.*.log`.

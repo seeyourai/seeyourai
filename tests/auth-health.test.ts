@@ -1,0 +1,460 @@
+// Auth-health watch: detect a logged-out / rate-limited Claude from the
+// transcript (structurally) and alert the operator once per outage.
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdtemp, mkdir, writeFile, rm, utimes, readFile, chmod } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { BotContext } from '../src/lib/bot/config.ts'
+import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import {
+  alertClock,
+  decide as decideWith,
+  formatLocal,
+  isQuietHours,
+  newestAssistantTurn,
+  outageMessage as outageMessageWith,
+  statusFromTurn,
+  type AuthState,
+} from '../src/lib/claude/auth-health.ts'
+import { authHealthCheck, deliverAuthAlert, findNewestAssistantTurn, statePath } from '../src/commands/auth-health-check.ts'
+
+// ---- fixtures --------------------------------------------------------------
+
+const errTurn = (ts: string, uuid = `e-${ts}`, error = 'authentication_failed', text = 'Login expired · Please run /login') =>
+  JSON.stringify({
+    parentUuid: 'p',
+    isSidechain: false,
+    type: 'assistant',
+    uuid,
+    timestamp: ts,
+    message: { model: '<synthetic>', role: 'assistant', type: 'message', content: [{ type: 'text', text }] },
+    error,
+    isApiErrorMessage: true,
+  })
+
+const okTurn = (ts: string, text = 'All good.') =>
+  JSON.stringify({
+    type: 'assistant',
+    uuid: `ok-${ts}`,
+    timestamp: ts,
+    message: { model: 'claude-opus-5', role: 'assistant', content: [{ type: 'text', text }] },
+  })
+
+const userTurn = (ts: string, text: string) =>
+  JSON.stringify({ type: 'user', uuid: `u-${ts}`, timestamp: ts, message: { role: 'user', content: text } })
+
+// January => MST (UTC-7). Denver wall clock -> Date.
+const mt = (day: number, h: number, m = 0) => new Date(Date.UTC(2026, 0, day, h + 7, m))
+const mtIso = (day: number, h: number, m = 0) => mt(day, h, m).toISOString()
+
+const who = { botName: 'testbot', tmuxSession: 'testbot' }
+
+// Pinned: the default clock is the host's zone, and a test must not depend on it.
+const MT = alertClock({ ALERT_TIMEZONE: 'America/Denver' })
+const decide = (s: Parameters<typeof decideWith>[0], st: Parameters<typeof decideWith>[1], now: Date, w: typeof who) =>
+  decideWith(s, st, now, w, MT)
+const outageMessage = (w: typeof who, o: Parameters<typeof outageMessageWith>[1]) => outageMessageWith(w, o, MT)
+
+let tmp: string
+let root: string
+let botDir: string
+let projDir: string
+let logLines: string[]
+const log = async (m: string) => {
+  logLines.push(m)
+}
+
+function makeCtx(over: Partial<BotContext> = {}): BotContext {
+  return {
+    seeyouraiHome: tmp,
+    botDir,
+    harnessDir: tmp,
+    botName: 'testbot',
+    tmuxSession: 'testbot',
+    branch: 'main',
+    botCmd: 'claude',
+    schedulesDir: join(botDir, 'schedules'),
+    memoryDir: join(botDir, 'memory'),
+    stateDir: join(botDir, '.watchdog'),
+    logFile: join(botDir, '.watchdog', 'harness.log'),
+    telegramStateDir: join(tmp, 'tg'),
+    botMailDir: join(tmp, 'mail'),
+    gitSync: 'off',
+    harnessAutoUpdate: 'off',
+    notifyCmd: '/usr/bin/true', // an 'external' channel, so injected send() is used
+    restricted: false,
+    raw: { ALERT_TIMEZONE: 'America/Denver' },
+    childEnv: {},
+    ...over,
+  }
+}
+
+let fileSeq = 0
+async function session(lines: string[], mtimeSec?: number): Promise<string> {
+  const p = join(projDir, `s${String(fileSeq++).padStart(3, '0')}.jsonl`)
+  await writeFile(p, lines.join('\n') + '\n')
+  const t = mtimeSec ?? Date.now() / 1000 + fileSeq // later files are newer by default
+  await utimes(p, t, t)
+  return p
+}
+
+beforeEach(async () => {
+  tmp = await mkdtemp(join(tmpdir(), 'auth-health-'))
+  root = join(tmp, 'projects')
+  botDir = join(tmp, 'testbot')
+  projDir = join(root, escapeCwd(botDir))
+  await mkdir(projDir, { recursive: true })
+  await mkdir(join(botDir, '.watchdog'), { recursive: true })
+  logLines = []
+  fileSeq = 0
+})
+
+afterEach(async () => {
+  await rm(tmp, { recursive: true, force: true })
+})
+
+function recorder() {
+  const sent: { bot: string; msg: string }[] = []
+  return { sent, send: async (c: BotContext, msg: string) => (sent.push({ bot: c.botName, msg }), true) }
+}
+
+// ---- detection -------------------------------------------------------------
+
+describe('detection (structural)', () => {
+  test('an error turn is detected', () => {
+    const s = statusFromTurn(newestAssistantTurn([okTurn('2026-01-11T12:00:00Z'), errTurn('2026-01-11T15:10:00Z')].join('\n'), false))
+    expect(s.kind).toBe('broken')
+    if (s.kind === 'broken') {
+      expect(s.errorKind).toBe('authentication_failed')
+      expect(s.ts).toBe('2026-01-11T15:10:00Z')
+      expect(s.text).toContain('Login expired')
+    }
+  })
+
+  test('isApiErrorMessage without an error field is still an error', () => {
+    const line = JSON.stringify({ type: 'assistant', timestamp: '2026-01-11T15:10:00Z', isApiErrorMessage: true, message: { content: [] } })
+    const s = statusFromTurn(newestAssistantTurn(line, false))
+    expect(s.kind === 'broken' && s.errorKind).toBe('api_error')
+  })
+
+  test('a successful newest turn is healthy', () => {
+    const s = statusFromTurn(newestAssistantTurn([errTurn('2026-01-11T15:10:00Z'), okTurn('2026-01-12T16:05:00Z')].join('\n'), false))
+    expect(s).toEqual({ kind: 'ok', ts: '2026-01-12T16:05:00Z' })
+  })
+
+  test('the literal strings inside normal assistant/user text are NOT flagged', () => {
+    const chunk = [
+      userTurn('2026-01-12T20:00:00Z', 'grep the transcript for "authentication_failed" and "Login expired · Please run /login"'),
+      okTurn('2026-01-12T20:01:00Z', 'Found error:"authentication_failed" 3 times; isApiErrorMessage:true. Login expired · Please run /login'),
+      userTurn('2026-01-12T20:02:00Z', '{"error":"authentication_failed","isApiErrorMessage":true}'),
+    ].join('\n')
+    expect(statusFromTurn(newestAssistantTurn(chunk, false)).kind).toBe('ok')
+  })
+
+  test('a truncated chunk drops its leading fragment', () => {
+    const chunk = errTurn('2026-01-11T15:10:00Z').slice(40) + '\n' + userTurn('2026-01-11T15:11:00Z', 'hi')
+    expect(newestAssistantTurn(chunk, true)).toBeNull()
+  })
+
+  test('lookback skips empty newest sessions (idle-clear leaves them behind)', async () => {
+    const base = Date.now() / 1000
+    await session([okTurn('2026-01-11T12:00:00Z'), errTurn('2026-01-11T15:10:00Z')], base - 300)
+    await session([userTurn('2026-01-11T16:00:00Z', '/clear')], base - 200)
+    await session([], base - 100) // zero-byte
+    await session([JSON.stringify({ type: 'summary', summary: 'x' })], base)
+    const t = findNewestAssistantTurn(botDir, root)
+    expect(t?.error).toBe('authentication_failed')
+  })
+
+  test('sub-agent transcripts in subdirectories are ignored', async () => {
+    await session([okTurn('2026-01-11T12:00:00Z')], Date.now() / 1000 - 100)
+    const sub = join(projDir, 'sess', 'subagents')
+    await mkdir(sub, { recursive: true })
+    await writeFile(join(sub, 'agent-1.jsonl'), errTurn('2026-01-11T15:10:00Z') + '\n')
+    expect(findNewestAssistantTurn(botDir, root)?.error).toBeNull()
+  })
+
+  test('no project dir -> unknown, never throws', () => {
+    expect(findNewestAssistantTurn(join(tmp, 'nobot'), root)).toBeNull()
+  })
+})
+
+// ---- pure policy -----------------------------------------------------------
+
+describe('decide (pure)', () => {
+  const broken = (ts: string, kind = 'authentication_failed') =>
+    statusFromTurn({ ts, uuid: `e-${ts}`, error: kind, text: 'Login expired · Please run /login' })
+  const ok = (ts: string) => statusFromTurn({ ts, error: null, text: '' })
+  const empty: AuthState = { v: 1, outage: null, pendingRecovery: null }
+
+  test('quiet hours default to 22:00-07:00 on the alert clock', () => {
+    expect(isQuietHours(mt(11, 21, 59), MT)).toBe(false)
+    expect(isQuietHours(mt(11, 22, 0), MT)).toBe(true)
+    expect(isQuietHours(mt(12, 3, 0), MT)).toBe(true)
+    expect(isQuietHours(mt(12, 6, 59), MT)).toBe(true)
+    expect(isQuietHours(mt(12, 7, 0), MT)).toBe(false)
+  })
+
+  test('quiet hours follow the wall clock across daylight saving', () => {
+    // The same UTC instant of day is 06:30 in winter (MST) and 07:30 in summer (MDT).
+    expect(isQuietHours(new Date('2026-01-11T13:30:00Z'), MT)).toBe(true)
+    expect(isQuietHours(new Date('2026-07-12T13:30:00Z'), MT)).toBe(false)
+    // The night the clocks go forward (2026-03-08, 02:00 -> 03:00) is an hour shorter.
+    expect(formatLocal('2026-03-08T08:59:00Z', MT)).toBe('Sun 3/8 1:59am MT')
+    expect(formatLocal('2026-03-08T09:00:00Z', MT)).toBe('Sun 3/8 3:00am MT')
+    expect(isQuietHours(new Date('2026-03-08T12:59:00Z'), MT)).toBe(true)
+    expect(isQuietHours(new Date('2026-03-08T13:00:00Z'), MT)).toBe(false)
+  })
+
+  test('one alert per outage, even as new error turns keep arriving', () => {
+    const a = decide(empty, broken(mtIso(11, 10, 20)), mt(11, 10, 21), who)
+    expect(a.reason).toBe('alert')
+    expect(a.message).toContain('LOGIN EXPIRED since Sun 1/11 10:20am MT')
+    const b = decide(a.next, broken(mtIso(11, 11, 0)), mt(11, 11, 1), who)
+    expect(b.message).toBeNull()
+    expect(b.reason).toBe('already-alerted')
+    expect(b.next.outage?.start).toBe(mtIso(11, 10, 20)) // outage start is kept
+  })
+
+  test('an undelivered alert stays unsent so the next tick retries', () => {
+    const a = decide(empty, broken(mtIso(11, 10, 20)), mt(11, 10, 21), who)
+    expect(a.ifUnsent.outage?.alerted).toBe(false)
+    const b = decide(a.ifUnsent, broken(mtIso(11, 10, 21)), mt(11, 10, 22), who)
+    expect(b.reason).toBe('alert')
+    expect(b.message).toContain('since Sun 1/11 10:20am MT')
+  })
+
+  test('a different error kind is a new outage and is announced', () => {
+    const a = decide(empty, broken(mtIso(11, 10, 20), 'rate_limit'), mt(11, 10, 21), who)
+    const b = decide(a.next, broken(mtIso(11, 11, 0)), mt(11, 11, 1), who)
+    expect(b.reason).toBe('alert')
+    expect(b.message).toContain('LOGIN EXPIRED')
+  })
+
+  test('the 19:00-overnight case: held through quiet hours, delivered at 07:00', () => {
+    // Error turn at 19:00; the first tick to see it is in quiet hours (22:15).
+    let s: AuthState = empty
+    const err = broken(mtIso(11, 19, 0))
+    let d = decide(s, err, mt(11, 22, 15), who)
+    expect(d.reason).toBe('hold-alert')
+    expect(d.message).toBeNull()
+    s = d.next
+    d = decide(s, err, mt(12, 3, 0), who)
+    expect(d.message).toBeNull()
+    s = d.next
+    d = decide(s, err, mt(12, 6, 59), who)
+    expect(d.message).toBeNull()
+    s = d.next
+    // 07:00 is 12h after the error turn — no age cutoff may drop it.
+    d = decide(s, err, mt(12, 7, 0), who)
+    expect(d.reason).toBe('alert')
+    expect(d.message).toContain('since Sun 1/11 7:00pm MT')
+  })
+
+  test('an outage that recovers before its held alert is sent is dropped silently', () => {
+    const a = decide(empty, broken(mtIso(11, 22, 0)), mt(11, 22, 1), who)
+    expect(a.reason).toBe('hold-alert')
+    const b = decide(a.next, ok(mtIso(11, 23, 0)), mt(11, 23, 1), who)
+    expect(b.reason).toBe('recovered-unannounced')
+    expect(b.message).toBeNull()
+    expect(b.next).toEqual(empty)
+  })
+
+  test('recovery during quiet hours is held, then sent after 07:00', () => {
+    const a = decide(empty, broken(mtIso(11, 20, 0)), mt(11, 20, 1), who)
+    expect(a.reason).toBe('alert')
+    const b = decide(a.next, ok(mtIso(11, 23, 0)), mt(11, 23, 1), who)
+    expect(b.reason).toBe('hold-recovery')
+    expect(b.message).toBeNull()
+    const c = decide(b.next, ok(mtIso(12, 2, 0)), mt(12, 2, 1), who)
+    expect(c.message).toBeNull()
+    const d = decide(c.next, ok(mtIso(12, 6, 30)), mt(12, 7, 1), who)
+    expect(d.reason).toBe('recover')
+    expect(d.message).toContain('testbot is answering again (first good turn Sun 1/11 11:00pm MT')
+    expect(d.next).toEqual(empty)
+  })
+
+  test('a relapse (same kind) before a held recovery drops the recovery and continues the outage', () => {
+    const a = decide(empty, broken(mtIso(11, 20, 0)), mt(11, 20, 1), who)
+    const b = decide(a.next, ok(mtIso(11, 23, 0)), mt(11, 23, 1), who)
+    const c = decide(b.next, broken(mtIso(12, 1, 0)), mt(12, 1, 1), who)
+    expect(c.reason).toBe('relapse')
+    const d = decide(c.next, broken(mtIso(12, 8, 0)), mt(12, 8, 1), who)
+    expect(d.message).toBeNull() // already announced; no second alert, no recovery
+    expect(d.next.outage?.start).toBe(mtIso(11, 20, 0))
+  })
+
+  test('rate_limit wording differs from login expired', () => {
+    const rl = outageMessage(who, { kind: 'rate_limit', start: mtIso(11, 11, 0), text: "You've hit your limit · resets 2pm" })
+    expect(rl).toContain('plan/usage limit')
+    expect(rl).toContain('no /login needed')
+    expect(rl).not.toContain('LOGIN EXPIRED')
+    const auth = outageMessage(who, { kind: 'authentication_failed', start: mtIso(11, 11, 0), text: 'Login expired' })
+    expect(auth).toContain('tmux attach -t testbot')
+    expect(auth).toContain('/login')
+    expect(auth).toContain('others are probably down too')
+    const other = outageMessage(who, { kind: 'overloaded', start: mtIso(11, 11, 0), text: 'x'.repeat(200) })
+    expect(other).toContain('API error (overloaded)')
+    expect(other).toContain(`"${'x'.repeat(80)}…"`)
+  })
+
+  test('first run seeds silently; a seeded outage never alerts or pings recovery', () => {
+    const a = decide(null, broken(mtIso(11, 10, 20)), mt(11, 11, 0), who)
+    expect(a.reason).toBe('seed-broken')
+    expect(a.message).toBeNull()
+    const b = decide(a.next, broken(mtIso(11, 11, 30)), mt(11, 11, 31), who)
+    expect(b.message).toBeNull()
+    const c = decide(b.next, ok(mtIso(11, 12, 0)), mt(11, 12, 1), who)
+    expect(c.message).toBeNull()
+    // The next outage after seeding IS announced.
+    const d = decide(c.next, broken(mtIso(11, 13, 0)), mt(11, 13, 1), who)
+    expect(d.reason).toBe('alert')
+  })
+})
+
+describe('alertClock', () => {
+  const hostZone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const dflt = { timeZone: hostZone, quietStartMin: 1320, quietEndMin: 420 }
+
+  test('default is the host zone and 22:00-07:00; bad values fall back', () => {
+    expect(alertClock({})).toEqual(dflt)
+    expect(alertClock({ ALERT_TIMEZONE: 'Not/AZone', ALERT_QUIET_HOURS: '25:00-7' })).toEqual(dflt)
+  })
+
+  test('zone and quiet hours can be overridden', () => {
+    const c = alertClock({ ALERT_TIMEZONE: 'Asia/Tokyo', ALERT_QUIET_HOURS: '23:00-06:00' })
+    expect(c).toEqual({ timeZone: 'Asia/Tokyo', quietStartMin: 1380, quietEndMin: 360 })
+    expect(isQuietHours(mt(12, 6, 59), c)).toBe(false) // 22:59 in Tokyo
+    expect(isQuietHours(mt(12, 7, 0), c)).toBe(true) // 23:00 in Tokyo
+    expect(isQuietHours(mt(12, 14, 0), c)).toBe(false) // 06:00 in Tokyo
+    expect(formatLocal(mtIso(11, 10, 20), c)).toBe('Mon 1/12 2:20am Japan Time')
+    expect(formatLocal(mtIso(11, 10, 20), MT)).toBe('Sun 1/11 10:20am MT')
+  })
+
+  test('a same-day range does not wrap, and "off" is never quiet', () => {
+    const day = alertClock({ ALERT_TIMEZONE: 'America/Denver', ALERT_QUIET_HOURS: '13:00-14:00' })
+    expect(isQuietHours(mt(11, 13, 30), day)).toBe(true)
+    expect(isQuietHours(mt(11, 23, 0), day)).toBe(false)
+    const off = alertClock({ ALERT_QUIET_HOURS: 'off' })
+    expect(isQuietHours(mt(12, 3, 0), off)).toBe(false)
+  })
+
+  test('decide uses the clock it is given', () => {
+    const err = statusFromTurn({ ts: mtIso(11, 22, 0), uuid: 'e', error: 'rate_limit', text: 'x' })
+    const empty: AuthState = { v: 1, outage: null, pendingRecovery: null }
+    expect(decideWith(empty, err, mt(11, 22, 1), who, MT).reason).toBe('hold-alert')
+    expect(decideWith(empty, err, mt(11, 22, 1), who, { ...MT, quietStartMin: 0, quietEndMin: 0 }).reason).toBe('alert')
+  })
+})
+
+// ---- end to end (temp transcripts + state file) ---------------------------
+
+describe('authHealthCheck', () => {
+  test('first run seeds, then alerts once per outage, then pings recovery', async () => {
+    const ctx = makeCtx()
+    const r = recorder()
+    const file = await session([okTurn(mtIso(11, 10, 0))])
+
+    expect(await authHealthCheck(ctx, log, { now: mt(11, 10, 1), projectsRoot: root, send: r.send })).toBe('seed')
+    expect(existsSync(statePath(ctx))).toBe(true)
+    expect(r.sent).toHaveLength(0)
+
+    await writeFile(file, [okTurn(mtIso(11, 10, 0)), errTurn(mtIso(11, 10, 20))].join('\n') + '\n')
+    expect(await authHealthCheck(ctx, log, { now: mt(11, 10, 21), projectsRoot: root, send: r.send })).toBe('alert')
+    expect(r.sent).toHaveLength(1)
+    expect(r.sent[0]!.msg).toContain('🔴 testbot: Claude LOGIN EXPIRED since Sun 1/11 10:20am MT')
+
+    await writeFile(file, [errTurn(mtIso(11, 10, 20)), errTurn(mtIso(11, 10, 30))].join('\n') + '\n')
+    await authHealthCheck(ctx, log, { now: mt(11, 10, 31), projectsRoot: root, send: r.send })
+    expect(r.sent).toHaveLength(1) // no repeat on the next tick
+
+    await writeFile(file, [errTurn(mtIso(11, 10, 30)), okTurn(mtIso(13, 14, 5))].join('\n') + '\n')
+    expect(await authHealthCheck(ctx, log, { now: mt(13, 14, 6), projectsRoot: root, send: r.send })).toBe('recover')
+    expect(r.sent).toHaveLength(2)
+    expect(r.sent[1]!.msg).toStartWith('✅ testbot is answering again')
+    const st = JSON.parse(await readFile(statePath(ctx), 'utf8'))
+    expect(st.outage).toBeNull()
+    expect(st.pendingRecovery).toBeNull()
+  })
+
+  test('first run against an in-progress outage seeds silently', async () => {
+    const ctx = makeCtx()
+    const r = recorder()
+    await session([errTurn(mtIso(11, 10, 20))])
+    expect(await authHealthCheck(ctx, log, { now: mt(11, 14, 0), projectsRoot: root, send: r.send })).toBe('seed-broken')
+    await authHealthCheck(ctx, log, { now: mt(11, 14, 1), projectsRoot: root, send: r.send })
+    expect(r.sent).toHaveLength(0)
+  })
+
+  test('a failed delivery is retried on the next tick', async () => {
+    const ctx = makeCtx()
+    await writeFile(statePath(ctx), JSON.stringify({ v: 1, outage: null, pendingRecovery: null }))
+    await session([errTurn(mtIso(11, 10, 20))])
+    let calls = 0
+    const flaky = async () => ++calls > 1
+    await authHealthCheck(ctx, log, { now: mt(11, 10, 21), projectsRoot: root, send: flaky })
+    expect(JSON.parse(await readFile(statePath(ctx), 'utf8')).outage.alerted).toBe(false)
+    await authHealthCheck(ctx, log, { now: mt(11, 10, 22), projectsRoot: root, send: flaky })
+    expect(calls).toBe(2)
+    expect(JSON.parse(await readFile(statePath(ctx), 'utf8')).outage.alerted).toBe(true)
+  })
+
+  test('AUTH_WATCH=off disables it entirely', async () => {
+    const ctx = makeCtx({ raw: { AUTH_WATCH: 'off' } })
+    const r = recorder()
+    await session([errTurn(mtIso(11, 10, 20))])
+    expect(await authHealthCheck(ctx, log, { now: mt(11, 10, 21), projectsRoot: root, send: r.send })).toBe('disabled')
+    expect(existsSync(statePath(ctx))).toBe(false)
+    expect(r.sent).toHaveLength(0)
+  })
+})
+
+// ---- delivery fallback -----------------------------------------------------
+
+describe('deliverAuthAlert fallback', () => {
+  // A bot with no TELEGRAM_BOT_TOKEN and no admin id: resolveNotify -> 'none'.
+  const tokenless = () => makeCtx({ botName: 'deltabot', tmuxSession: 'deltabot', notifyCmd: undefined, telegramBotToken: undefined, operatorChatId: undefined })
+
+  test('own channel is used when the bot has one', async () => {
+    const r = recorder()
+    expect(await deliverAuthAlert(makeCtx(), 'hello', log, { send: r.send, resolveFallback: async () => null })).toBe(true)
+    expect(r.sent).toEqual([{ bot: 'testbot', msg: 'hello' }])
+  })
+
+  test("a bot whose target is 'none' falls back to the machine channel, prefixed with its name", async () => {
+    const r = recorder()
+    const alt = makeCtx({ botName: 'alphabot' })
+    expect(await deliverAuthAlert(tokenless(), '🔴 deltabot: LOGIN EXPIRED', log, { send: r.send, resolveFallback: async () => alt })).toBe(true)
+    expect(r.sent).toEqual([{ bot: 'alphabot', msg: '[deltabot] 🔴 deltabot: LOGIN EXPIRED' }])
+  })
+
+  test('the real machine-level resolver finds a peer channel (end to end, external NOTIFY_CMD)', async () => {
+    const out = join(tmp, 'notified.txt')
+    const script = join(tmp, 'notify.sh')
+    await writeFile(script, `#!/bin/sh\nprintf '%s' "$1" > '${out}'\n`)
+    await chmod(script, 0o755)
+    await mkdir(join(tmp, 'bots'), { recursive: true })
+    await mkdir(join(tmp, 'alertbot'), { recursive: true })
+    await writeFile(join(tmp, 'bots', 'alertbot.env'), `BOT_DIR=${join(tmp, 'alertbot')}\nNOTIFY_CMD=${script}\n`)
+    await writeFile(join(tmp, 'bots', 'deltabot.env'), `BOT_DIR=${botDir}\n`)
+    expect(await deliverAuthAlert(tokenless(), 'login expired', log)).toBe(true)
+    expect(await readFile(out, 'utf8')).toBe('[deltabot] login expired')
+  })
+
+  test('no channel anywhere: logs loudly and reports undelivered', async () => {
+    const r = recorder()
+    const origWrite = process.stderr.write.bind(process.stderr)
+    const errs: string[] = []
+    process.stderr.write = ((s: string) => (errs.push(String(s)), true)) as typeof process.stderr.write
+    try {
+      expect(await deliverAuthAlert(tokenless(), 'login expired', log, { send: r.send, resolveFallback: async () => null })).toBe(false)
+    } finally {
+      process.stderr.write = origWrite
+    }
+    expect(r.sent).toHaveLength(0)
+    expect(logLines.some(l => l.includes('ALERT UNDELIVERABLE') && l.includes('deltabot'))).toBe(true)
+    expect(errs.join('')).toContain('ALERT UNDELIVERABLE')
+  })
+})

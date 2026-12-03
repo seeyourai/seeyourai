@@ -1,0 +1,7 @@
+{
+  "model": "claude-opus-5",
+  "history": [],
+  "rules": [
+    { "on": "hello|who are you", "say": "Hello! I am scout. I keep an eye on your builds and tell you what broke and why." }
+  ]
+}

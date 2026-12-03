@@ -1,0 +1,117 @@
+// Small shared hooks. Deliberately hand-rolled: a data-fetching library would
+// be a heavier dependency than the whole UI it serves.
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+export interface Async<T> {
+  data: T | null
+  error: string | null
+  loading: boolean
+  reload: () => void
+}
+
+/** Fetch on mount and on an interval. A failed poll leaves the LAST GOOD data and shows the
+ *  error beside it. A response after unmount is dropped. */
+export function usePoll<T>(fn: () => Promise<T>, everyMs = 30_000, deps: unknown[] = []): Async<T> {
+  const [data, setData] = useState<T | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [nonce, setNonce] = useState(0)
+  const alive = useRef(true)
+  const fnRef = useRef(fn)
+  fnRef.current = fn
+
+  const reload = useCallback(() => setNonce(n => n + 1), [])
+
+  useEffect(() => {
+    alive.current = true
+    let timer: ReturnType<typeof setInterval> | null = null
+
+    const run = async () => {
+      try {
+        const next = await fnRef.current()
+        if (!alive.current) return
+        setData(next)
+        setError(null)
+      } catch (e) {
+        if (!alive.current) return
+        setError(e instanceof Error ? e.message : String(e))
+      } finally {
+        if (alive.current) setLoading(false)
+      }
+    }
+
+    void run()
+    if (everyMs > 0) timer = setInterval(run, everyMs)
+    return () => {
+      alive.current = false
+      if (timer) clearInterval(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [everyMs, nonce, ...deps])
+
+  return { data, error, loading, reload }
+}
+
+/** Re-render on browser back/forward, so real links and history keep working. */
+export function usePathname(): string {
+  const [path, setPath] = useState(() => location.pathname + location.search)
+  useEffect(() => {
+    const on = () => setPath(location.pathname + location.search)
+    addEventListener('popstate', on)
+    return () => removeEventListener('popstate', on)
+  }, [])
+  return path
+}
+
+/** Push a URL without a reload, then tell the app to re-read the route. */
+export function navigate(url: string): void {
+  history.pushState({}, '', url)
+  dispatchEvent(new PopStateEvent('popstate'))
+}
+
+// A small string-set persisted in localStorage, shared across tabs/components of
+// the same app via a storage event + a same-tab custom event. Used for pinned
+// bots — a per-device preference with no server state (the dashboard has no
+// accounts), which is exactly what localStorage is for.
+export function usePersistentSet(key: string): {
+  has: (v: string) => boolean
+  toggle: (v: string) => void
+  values: string[]
+} {
+  const read = (): string[] => {
+    try {
+      const raw = localStorage.getItem(key)
+      const arr = raw ? (JSON.parse(raw) as unknown) : []
+      return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : []
+    } catch {
+      return []
+    }
+  }
+  const [values, setValues] = useState<string[]>(read)
+
+  useEffect(() => {
+    // Cross-tab (storage) and same-tab (custom event) sync.
+    const reload = () => setValues(read())
+    const onStorage = (e: StorageEvent) => { if (e.key === key) reload() }
+    addEventListener('storage', onStorage)
+    addEventListener('sya:persist', reload as EventListener)
+    return () => {
+      removeEventListener('storage', onStorage)
+      removeEventListener('sya:persist', reload as EventListener)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+
+  const toggle = (v: string) => {
+    const next = read()
+    const i = next.indexOf(v)
+    if (i >= 0) next.splice(i, 1)
+    else next.push(v)
+    try { localStorage.setItem(key, JSON.stringify(next)) } catch { /* private mode / quota */ }
+    setValues(next)
+    dispatchEvent(new Event('sya:persist')) // notify other components this tab
+  }
+
+  return { has: (v: string) => values.includes(v), toggle, values }
+}

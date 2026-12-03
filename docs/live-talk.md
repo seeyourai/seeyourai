@@ -1,0 +1,243 @@
+# Live talk primitives (talk SDK)
+
+Headless: no look, no words, no HTTP. Everything is injected, so it runs under
+`bun test`; `dom-mic.ts` has the browser half (`domRecorder()` includes `meter`).
+
+| file | gives you |
+| --- | --- |
+| `packages/talk-sdk/src/browser/level.ts` | mic loudness: `level` 0..1 to draw, `heard` = louder than the room |
+| `packages/talk-sdk/src/browser/turns.ts` | when somebody started, finished, coughed, or talked over an answer |
+| `packages/talk-sdk/src/browser/live.ts` | the hands-free loop on top of both |
+| `packages/talk-sdk/src/browser/live-chat.ts`, `questions.ts` | the conversation on top of that: `sdk.live` |
+| `packages/talk-sdk/src/browser/turn-news.ts` | the events an avatar follows |
+| `packages/talk-sdk/src/react/` | React pieces to put on a page |
+
+## Level while holding to talk
+
+`createRecorder(domRecorder(), { …, onLevel })`, or `sdk.on('level', l => …)` on a
+talk SDK. About 30 a second while recording, then one `null`. Draw it straight to
+the element; it is deliberately not part of the SDK's state. A meter that fails
+never stops a recording.
+
+The meter (an AudioContext) runs only if somebody wants it: the talk SDK starts it
+for a `level` listener, also one added while a recording is running. With
+`createRecorder`, leave `onLevel` out, or pass `wantsLevel()` and call
+`rec.startMeter()` when that becomes true mid-recording. It sleeps after the last
+meter stops and is closed when the mic is handed back.
+
+## Live
+
+```ts
+const live = createLive(deps, {
+  onPhase(phase, why) {},   // off opening listening hearing busy speaking; why = the reason it went off
+  onLevel(l) {},
+  async onUtterance(audio, turn) {
+    const text = await transcribe(audio, { signal: turn.signal })
+    if (!text) return                // back to listening
+    const answer = await askTheBot(text, { signal: turn.signal })
+    if (turn.signal.aborted) return
+    turn.speaking()                  // call just BEFORE it is audible: from now it can be talked over
+    await play(answer)               // must settle when stopSpeech() is called
+  },
+  stopSpeech() { player.stop() },
+}, { pauseMs: 900 })
+button.onclick = () => live.start()  // inside a tap
+```
+
+- `deps` is `domRecorder()` (its `meter` is required here).
+- A hidden page ends it by itself (`domRecorder()` brings `onHidden`); pass
+  `keepWhenHidden: true` to decide for yourself. Call `live.stop()` to end. Both
+  close the mic at once and send nothing that was not finished.
+- `onLevel` gets one `null` when the mic stops being listened to (busy, off).
+- Every hook may call `stop()`, `start()` or `flush()`.
+- `live.say(work)` speaks something nobody asked for just now; false unless it listens.
+- **Busy is deaf.** A line sent while the bot is answering would queue behind that
+  answer and the next line would be taken for a reply to the wrong one.
+
+### Why it went off
+
+| `why` | when |
+| --- | --- |
+| `stopped`, `hidden` | `stop()`; the page was hidden, or `hide()` |
+| `idle` | nobody talked for `idleOffMs` (60 s); coughs and bumps do not count as talking |
+| `mic-blocked` | the browser refused the microphone |
+| `error` | it could not start: no meter, or not one reading from it |
+| `mic-lost` | the mic ended or stayed muted, or no level readings for 2.5 s while listening or speaking (a phone call, a suspended AudioContext) |
+| `timeout` | an answer had not begun after `busyMaxMs` (3 min) or not ended after `speakMaxMs` (5 min) |
+| `noisy` | three turns in a row were cut off at `maxTurnMs` with never a pause |
+
+`onPhase('off', why, detail)`: `detail` is the browser's own error where there is one,
+for a log. Show a sentence for every `why` that the person did not cause.
+
+### Turns
+
+- A turn cut off at `maxTurnMs` (30 s) is sent as it is, and busy is deaf: **the rest
+  of that sentence is lost.** The third such turn in a row is not sent (`noisy`).
+- A sound that stays flat for 3 s becomes the room, however loud, and a flat turn of
+  2 s or more is not sent. A quick "no" is never judged for flatness. A noise that
+  rises and falls (music, a television) looks like talking.
+
+### Sooner: transcribe at the pause
+
+A turn ends after `pauseMs` (900) of quiet, and only then would transcription
+begin. With a `prepare` hook it begins `earlyMs` (400) into the quiet, on the clip
+so far, and the turn takes it up if nothing more was said:
+
+```ts
+// ONLY on a host that says it can (below)
+prepare: canEarly ? (audio, signal) => transcribe(audio, { early: true, signal }) : undefined,   // ?early=1
+async onUtterance(audio, turn) {
+  const t = await (turn.prepared ?? Promise.reject()).catch(() => transcribe(audio, { signal: turn.signal }))
+```
+
+- `turn.prepared` is null when they talked on, and may reject: the host refuses an
+  early clip (429) while it is transcribing anyone or loading a voice, and gives one up for a real one.
+  Always fall back to the whole clip, as above. Nothing may be done in `prepare` that
+  cannot be thrown away.
+- **`prepare` must not send `?early=1` to a host that does not say it knows it**
+  (`transcribe.early` in `GET /api/voice`; `early-transcribe` in the `features` of the
+  app talk API's `/health`). An older host takes it for an ordinary clip, and the
+  finished one then waits behind it.
+- It is also null when the pause could not be followed to its end: no level reading
+  for 200 ms, or a recorder that was late with the clip so far.
+- At most three times in a turn. `earlyMs: 0` switches it off.
+- A word too soft to be noticed, said in the last half second, is in the whole clip
+  but not in the early one.
+
+### Talking over an answer
+
+- It stops the answer's **sound**. The bot's turn is already over by then; a turn
+  still being thought about cannot be cancelled through the talk API.
+- Call `turn.speaking()` just before the answer is audible. Its leak into the mic is
+  measured for 600 ms from the first audible moment and followed after that, so a
+  player that starts late and an answer that opens softly do not interrupt
+  themselves. It takes about half a second of syllables, clearly louder than the
+  leak; a beep or a bang does not count.
+- An answer spoken in pieces (`pieces.ts`, the SDK's `speak()`) is ONE answer: call
+  `turn.speaking()` from its `onStart`, which fires once, right before the first
+  sound. Pieces normally follow each other without a gap worth mentioning. A host
+  that is busy with somebody else can leave one, and the queue waits for it (up to
+  75 s) rather than change the voice. The leak is forgotten after about 4 s of
+  quiet, so an answer that is loud in the mic may interrupt itself after such a gap.
+- Nothing audible for 2.5 s means it does not leak (headphones). Before that, the
+  first person to talk is taken for the answer; their next try, after a pause, works.
+- **The clip may begin with up to 2.5 s of the answer's own leak**, which
+  transcription may pick up as words.
+- After `maxBargeIns` (3) answers talked over in a row the next one plays to its end,
+  in case it is hearing itself. 0 switches talking over off.
+- Echo cancellation differs by phone: test on a real one.
+
+### Together with push to talk
+
+Use one at a time. Call `recorder.releaseMic()` before `live.start()` (a warm mic is a
+second open stream, and some phones give the mic to one at a time), and keep the
+talk button away while live talk is on. They share one AudioContext safely.
+
+In the talk SDK, below, both are one object and it keeps them apart.
+
+## In the talk SDK: `sdk.live`
+
+The whole conversation: transcribe, send, wait, speak the answer, listen again
+(`live-chat.ts`, `questions.ts`). Any `Transport` gets it; the recorder it is
+created with needs a `meter`.
+
+```ts
+button.onclick = () => sdk.live.start()   // inside a tap; refused while a held recording is on its way
+sdk.live.stop()
+sdk.getState().live   // { on, phase, end, note, detail }, codes only; also sdk.on('live', …)
+sdk.can('live')       // the profile's capability
+sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', 'meter'; null = it can
+```
+
+- `end`: the table above, or `bot-changed`. `note`, what came of the last thing said:
+  `queued` (`detail` = the line that waits), `not-heard`, `failed`, `reacted`; with an `end`:
+  `not-sent`, a finished line that was not sent. The words are the page's (`ui/words.ts`
+  has some). Show that the mic is on for as long as `on` is true.
+- `SdkState.phase` moves along (`recording` = it is listening). `talk.start()` is
+  refused while live is on.
+- Stopped before the words are sent: nothing is sent. Talked over: the rest of the
+  answer lands in the thread and is not read aloud. Off, for whatever reason: nothing
+  is read aloud until the next question, also not the answer to an earlier one.
+- One question at a time: a line said while an earlier one (held, typed, or from
+  before a stop) is unanswered waits for that answer, at most `GIVE_UP_MS` (3 min); for a
+  quiet line (`chat.send(…, { quiet: true })`, which may get no answer) at most
+  `QUIET_WAIT_MS` (20 s). The answer is read out first; it cannot be talked over, and with
+  the sound off the line is sent at once.
+- Which line answers what is told by their order alone (lines carry no reply-to):
+  - The first line of the bot's after a question answers it. A bot that says "on it" has
+    answered; its result counts for whatever was asked after that.
+  - After those times, and for a line held or typed after a stop, a late answer counts for
+    the newest question. A bot that takes more than 20 s for a quiet line: the same.
+  - Two pages on one thread: a page reads aloud what answers its own questions, until
+    somebody else asks. If both ask before either is answered, both read both answers; a
+    result after "on it" (or after a reaction, or 3 min) is read by the page that asked last,
+    and an answer whose question's response was lost is not read.
+- No answer for `GIVE_UP_MS` ends it (`timeout`): nothing later could be told apart.
+- More lines of an answer are spoken while it listens, and only shown while somebody talks.
+- What an app wires: `createPageSDK()` gives `{ sdk, host }`. `host.setBot(bot)` on every
+  change, `host.setLines(lines)` with the whole thread on every change (without it no answer
+  ever arrives), `host.setVoiceHost(h)` once the host's voices are known, `host.hidden()` when
+  the page is hidden or left, `host.dispose()` when it is gone (it closes the mic).
+  `src/ui/usePageSDK.ts` does all of it for this dashboard, and is the example.
+- `recorder` may be a class instance: its methods are called on it.
+- Early transcription: only with `VoiceHost.early`. `PageSdkOptions.live` sets the
+  pauses and limits; `stayAwake` keeps the screen on.
+
+## Turn events: what an avatar follows
+
+`sdk.on('turn', n => …)`, one stream for holding, live, typed and spoken-on-request:
+`{ step, mode, reason?, detail?, envelope? }`. Never the same step twice in a row,
+except `speaking` with an envelope.
+
+| `step` | means | then |
+| --- | --- | --- |
+| `ready` | the mic is open | `listening` |
+| `listening` | waits for a voice; live: `reason` = how the last turn ended | `hearing`; live: `speaking` (more of an answer) |
+| `hearing` | there is a voice | `listening`, `understanding` |
+| `understanding` | being transcribed and sent | `thinking`, `ended`; live: `listening` |
+| `thinking` | the bot has it, or a line waits for an earlier answer | `speaking`, `ended`; live: `listening` |
+| `speaking` | heard from now on; again with `envelope` per piece, if `render` returned one | `interrupted`, `ended`; live: `listening`, `thinking` (a line waited for this answer) |
+| `interrupted` | cut off: talked over, stopped, muted, or something else was begun | `hearing`, `thinking`, `ended`; live: `listening` (muted or hushed) |
+| `ended` | nothing is going on; `reason` says why | |
+
+- Any step can be followed by `ended`.
+- `mode`: `hold`, `live`, `typed`, `say`.
+- `reason` of `ended`: `done`, `replaced`, `not-heard`, `failed`, `timeout`, `tap`,
+  `not-ready`, `cancelled`, or why live went off. Live ends once, when it goes off.
+- `envelope`: `{ windowMs, envelope: number[] }`, 0..1. Optional: `SpeechOutputs.render`
+  may return it with the clip, or a promise of it. Speech never waits for it: one that
+  comes while the piece plays is cut to what is left, a later or failed one is dropped.
+  `src/ui/talk-dom.ts` computes it from the clip (`dom-envelope.ts`). How loud the mic is comes from
+  `level`.
+
+## The pieces: `react/`
+
+`TalkStage`, `HoldButton`, `LiveButton`, `LiveSign`, `LiveNews`, `Orb`, `OrbWord`, `Ring`,
+`MicLevel`, `Answer`, `Conversation`, with `useOrbLook`, `useHoldToTalk`, `useSdkState`,
+`useWaitClock`. They need React and the SDK. A press right after live went off is ignored
+(`just-off.ts`): it is the second tap of a double tap. The look is `ui.css` (class prefix
+`psdk-`), the words are props. The core imports neither React nor these.
+
+### The orb: use it, restyle it, or leave it out
+
+`<Orb sdk={sdk} state={state} />` is one shape for a whole turn, and decoration only: put
+it in a button of your own, and `<OrbWord sdk state now />` under it for the words.
+
+It listens to `turn` and `level` and writes to its own element; React renders when the
+look changes (`idle opening listening hearing understanding thinking speaking error`, also
+a class on `.psdk-orb`). It draws nothing while idle or in a hidden tab, and with reduced
+motion it stands still: ring and colour still differ per look.
+
+| variable | what |
+| --- | --- |
+| `--psdk-size` | how big; `TalkStage` keeps it the same in every state |
+| `--psdk-from`, `--psdk-to` | the shape, and the voice around it |
+| `--psdk-speak-from`, `--psdk-speak-to` | while an answer is heard |
+| `--psdk-live` | red: the mic is open. Nothing else uses it |
+| `--psdk-warn` | the ring after something failed |
+| `--psdk-gap` | the dark band between shape and red ring: your background |
+| `--psdk-track` | the unlit part of the thinking ring |
+| `--psdk-fade` | how long a change takes |
+
+Something else in its place: `<TalkStage button={<Mine />} />`, or no stage at all and
+`sdk.on('turn')`. Keep `LiveSign` on the page whenever live can be on.

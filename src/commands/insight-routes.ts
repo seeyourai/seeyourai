@@ -1,0 +1,170 @@
+// The read-only insight routes: the schedules and the calendar, what is in a bot's
+// folder, the links bots declare, usage and telemetry from their transcripts, the
+// fleet and recent activity.
+
+import { homedir } from 'node:os'
+import { botRefs, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { browseBotDir, fileBrowserPolicy, readBotAsset, readBotFile } from '../lib/bot/botfiles.ts'
+import { gatherLinks, LINKS_FILE } from '../lib/bot/bot-links.ts'
+import { inventoryBot } from '../lib/bot/inspect.ts'
+import { mergeRemoteFleet } from '../lib/channels/remote-fleet.ts'
+import { gatherTelemetry } from '../lib/claude/telemetry.ts'
+import { gatherActivity } from './activity.ts'
+import { gatherFleet } from './fleet.ts'
+import type { RemoteServices } from './remote-services.ts'
+import { failed, homeOf, knownBots, nostore, type RouteCtx } from './route-kit.ts'
+import { gatherSchedules } from './schedules.ts'
+import { buildCalendar } from '../lib/bot/schedule-view.ts'
+import { gatherUsage } from './usage.ts'
+
+export interface InsightOpts {
+  botsDir?: string
+  seeyouraiHome?: string
+  hasSession: RosterOpts['hasSession']
+  remote: RemoteServices
+}
+
+export async function insightRoutes(_req: Request, url: URL, _ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
+  const bots = knownBots(o)
+  const running = { ...bots, hasSession: o.hasSession }
+  if (url.pathname === '/api/schedules' || url.pathname === '/api/calendar') {
+    try {
+      const data = await gatherSchedules(running)
+      if (url.pathname === '/api/calendar') {
+        const days = Math.min(30, Math.max(1, Number(url.searchParams.get('days')) || 7))
+        return Response.json(buildCalendar(data, new Date(), days), nostore)
+      }
+      return Response.json(data, nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // Per-bot inventory: skills, MCP servers, memories. Read-only scan of the bot's folder.
+  if (url.pathname === '/api/bot-inventory') {
+    const name = url.searchParams.get('bot') ?? ''
+    if (!name) return Response.json({ error: 'missing ?bot=' }, { status: 400 })
+    try {
+      const ref = await resolveBotRef(name, bots)
+      if (!ref) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+      const inv = await inventoryBot(ref.name, ref.dir, homedir(), homeOf(o))
+      return Response.json(inv, nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // Read-only file browsing in one bot's folder. Containment, denylist and size
+  // rules live in lib/bot/botfiles.ts; this maps its error codes to HTTP statuses.
+  if (url.pathname === '/api/bot-files' || url.pathname === '/api/bot-file') {
+    const name = url.searchParams.get('bot') ?? ''
+    const path = url.searchParams.get('path') ?? ''
+    if (!name) return Response.json({ error: 'missing ?bot=' }, { status: 400 })
+    try {
+      const ref = await resolveBotRef(name, bots)
+      if (!ref) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+      const data = url.pathname === '/api/bot-files'
+        ? await browseBotDir(ref.name, ref.dir, path)
+        : await readBotFile(ref.name, ref.dir, path)
+      return Response.json({ ...data, policy: fileBrowserPolicy }, nostore)
+    } catch (err) {
+      const code = (err as { code?: string }).code
+      const status = code === 'EACCES' ? 403 : code === 'ENOENT' ? 404 : code === 'EBINARY' || code === 'EISDIR' ? 415 : 500
+      return failed(err, status)
+    }
+  }
+  // Images a bot publishes about its own work (from links.json). Streams bytes,
+  // which /api/bot-file refuses to do. Limits live in botfiles.ts.
+  if (url.pathname === '/api/bot-asset') {
+    const name = url.searchParams.get('bot') ?? ''
+    const path = url.searchParams.get('path') ?? ''
+    if (!name) return Response.json({ error: 'missing ?bot=' }, { status: 400 })
+    try {
+      const ref = await resolveBotRef(name, bots)
+      if (!ref) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+      const asset = await readBotAsset(ref.name, ref.dir, path)
+      return new Response(Bun.file(asset.abs), {
+        headers: {
+          'content-type': asset.contentType,
+          'content-length': String(asset.size),
+          // An SVG served from this origin could run script as the dashboard. This policy
+          // makes it inert wherever it is opened and it still paints inside an <img>.
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          'x-content-type-options': 'nosniff',
+          'cache-control': 'no-cache',
+        },
+      })
+    } catch (err) {
+      const code = (err as { code?: string }).code
+      const status = code === 'EACCES' ? 403 : code === 'ENOENT' ? 404
+        : code === 'ETYPE' || code === 'EISDIR' ? 415 : code === 'E2BIG' ? 413 : 500
+      return failed(err, status)
+    }
+  }
+  // Links each bot declares in its own links.json (lib/bot/bot-links.ts). `?bot=` for
+  // one bot; `?probe=1` also checks reachability (opt-in: real network calls).
+  if (url.pathname === '/api/links') {
+    const probe = url.searchParams.get('probe') === '1'
+    const name = url.searchParams.get('bot')
+    try {
+      if (name) {
+        const ref = await resolveBotRef(name, bots)
+        if (!ref) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+        const [one] = await gatherLinks([{ name: ref.name, dir: ref.dir }], { probe })
+        return Response.json(one, nostore)
+      }
+      const all = await gatherLinks((await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir })), { probe })
+      return Response.json(
+        { generatedAt: new Date().toISOString(), file: LINKS_FILE, bots: all },
+        nostore,
+      )
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  if (url.pathname === '/api/usage') {
+    try {
+      const known = (await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir }))
+      return Response.json(await gatherUsage({ bots: known }), nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // Tool, MCP and per-model token/cost telemetry read from the bots' transcripts
+  // (lib/claude/telemetry.ts). Read-only, credential values masked. ?bot=, ?sinceHours= (default 24).
+  if (url.pathname === '/api/telemetry') {
+    try {
+      const known = (await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir }))
+      const bot = url.searchParams.get('bot') ?? undefined
+      const sinceHours = Math.min(720, Math.max(1, Number(url.searchParams.get('sinceHours')) || 24))
+      return Response.json(await gatherTelemetry({ bots: known, bot, sinceHours }), nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // Fleet status per bot. Bots on other hosts are appended as `<bot>@<host>`
+  // unless ?local=1, which peers send so hosts never list each other's lists back.
+  if (url.pathname === '/api/fleet') {
+    try {
+      const local = await gatherFleet({ botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, hasSession: o.hasSession })
+      const wantRemote = url.searchParams.get('local') !== '1'
+      return Response.json(
+        wantRemote ? mergeRemoteFleet(local, await o.remote.fleet.get()) : local,
+        nostore,
+      )
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  if (url.pathname === '/api/activity') {
+    try {
+      const limit = Math.min(1000, Math.max(1, Number(url.searchParams.get('limit')) || 300))
+      const sinceHours = Number(url.searchParams.get('sinceHours')) || undefined
+      return Response.json(
+        await gatherActivity({ botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, hasSession: o.hasSession, limit, sinceHours }),
+        nostore,
+      )
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  return null
+}

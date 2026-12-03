@@ -1,0 +1,40 @@
+# systemd USER service for ONE bot (Linux, e.g. Ubuntu). Copy per bot; give each a
+# UNIQUE unit name and set BOTNAME. Everything is addressed through the `seeyourai` command, so this file never
+# changes if the harness is reimplemented.
+#
+# Install:
+#   1. Declare the bot first:  seeyourai bot add BOTNAME --repo <url>
+#   2. Replace BOTNAME below.
+#   3. Copy to ~/.config/systemd/user/seeyourai-BOTNAME.service
+#   4. systemctl --user daemon-reload
+#      systemctl --user enable --now seeyourai-BOTNAME
+#
+#   Keep it running while logged out (headless box):
+#      sudo loginctl enable-linger "$USER"
+#
+# Installed with --bindir or SEEYOURAI_HOME set? Then also replace the path in
+# ExecStart with yours, and for SEEYOURAI_HOME add under [Service]:
+#      Environment="SEEYOURAI_HOME=/your/folder"
+#
+# `seeyourai bot launch BOTNAME` starts the
+# watchdog in a detached tmux session.
+# Attach with:  seeyourai bot run BOTNAME
+
+[Unit]
+Description=seeyourai bot (BOTNAME)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Ensure bun/git/tmux/claude are found under systemd's minimal environment. If one
+# lives elsewhere, add its directory here (see docs/LINUX.md).
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.seeyourai/bin/seeyourai launch BOTNAME
+# Stopping this must not end the tmux server it may have started: every bot is in it.
+KillMode=process
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

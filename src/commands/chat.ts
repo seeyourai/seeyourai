@@ -1,0 +1,448 @@
+// Shared core for the dashboard's web Talk tab and channels/web/server.ts.
+// Each thread is one append-only JSONL: $SEEYOURAI_HOME/channels/<bot>/web/threads/<threadId>.jsonl
+// Lines are { direction: "in" | "out", text, ts, id } or reaction lines
+// ({ kind: "reaction", target, emoji, by, ts }) folded in on read (lib/channels/chat-reactions.ts).
+// channels/web/server.ts is a separate process that re-implements this layout; keep the two in sync.
+
+import { appendFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import {
+  foldThread, hasReaction, isMessageId, isReactionEmoji, reactionLine,
+  type ReactionBy, type ReactionSummary,
+} from '../lib/channels/chat-reactions.ts'
+import { sleep as realSleep } from '../lib/system/proc.ts'
+
+export interface ChatMessage {
+  direction: 'in' | 'out'
+  text: string
+  ts: string
+  id: string
+  /** The other seeyourai host it came through, when the gate knows (sign-in on). Absent = this machine's own pages. */
+  from_host?: string
+  /** Ids of the messages this "out" line answers because the bot never called `reply` (reply-fallback.ts). */
+  fallback_for?: string[]
+  /** Folded from the thread's reaction lines; absent when there are none. */
+  reactions?: ReactionSummary[]
+}
+export interface ThreadInfo {
+  id: string
+  title: string
+  lastTs: string | null
+  count: number
+}
+
+export function defaultHome(home?: string): string {
+  return home ?? defaultHarnessHome()
+}
+export function chatDir(home: string, bot: string): string {
+  return join(home, 'channels', bot, 'web')
+}
+export function threadsDir(home: string, bot: string): string {
+  return join(chatDir(home, bot), 'threads')
+}
+// Thread ids are used as path segments — restrict to a safe charset.
+export function sanitizeId(id: string): string {
+  return id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'main'
+}
+export function threadPath(home: string, bot: string, threadId: string): string {
+  return join(threadsDir(home, bot), `${sanitizeId(threadId)}.jsonl`)
+}
+function newThreadId(): string {
+  return randomBytes(4).toString('hex')
+}
+
+// Migrate the old single conversation.jsonl into a "main" thread. No-op once one exists.
+export async function migrateLegacy(home: string, bot: string): Promise<void> {
+  const main = threadPath(home, bot, 'main')
+  if (await exists(main)) return
+  const legacy = join(chatDir(home, bot), 'conversation.jsonl')
+  if (!(await exists(legacy))) return
+  await mkdir(threadsDir(home, bot), { recursive: true })
+  try {
+    await rename(legacy, main)
+  } catch {
+    // cross-device rename can fail — fall back to copy-append.
+    await appendFile(main, await readFile(legacy, 'utf8'))
+  }
+}
+
+async function exists(p: string): Promise<boolean> {
+  return stat(p)
+    .then(() => true)
+    .catch(() => false)
+}
+
+function titleFrom(messages: ChatMessage[]): string {
+  const first = messages.find(m => typeof m.text === 'string' && m.text.trim())
+  if (!first) return '(empty)'
+  const t = first.text.trim().replace(/\s+/g, ' ')
+  return t.length > 48 ? `${t.slice(0, 47)}…` : t
+}
+
+export async function readThread(home: string, bot: string, threadId: string, limit = 500): Promise<ChatMessage[]> {
+  let text: string
+  try {
+    text = await readFile(threadPath(home, bot, threadId), 'utf8')
+  } catch {
+    return []
+  }
+  // Fold reactions before taking the tail, so `limit` counts messages and a late reaction still finds its target.
+  const records: unknown[] = []
+  for (const l of text.split('\n')) {
+    if (!l.trim()) continue
+    try {
+      records.push(JSON.parse(l))
+    } catch {
+      // skip a partial/corrupt line rather than failing the whole read
+    }
+  }
+  const out = foldThread<ChatMessage>(records)
+  return limit > 0 ? out.slice(-limit) : out
+}
+
+export async function listThreads(home: string, bot: string): Promise<ThreadInfo[]> {
+  await migrateLegacy(home, bot)
+  let files: string[] = []
+  try {
+    files = (await readdir(threadsDir(home, bot))).filter(f => f.endsWith('.jsonl'))
+  } catch {
+    return []
+  }
+  const infos: ThreadInfo[] = []
+  for (const f of files) {
+    const id = f.replace(/\.jsonl$/, '')
+    const msgs = await readThread(home, bot, id, 0)
+    infos.push({ id, title: titleFrom(msgs), lastTs: msgs.at(-1)?.ts ?? null, count: msgs.length })
+  }
+  // Most-recently-active first; empty threads (no lastTs) sort to the bottom.
+  infos.sort((a, b) => (b.lastTs ?? '').localeCompare(a.lastTs ?? ''))
+  return infos
+}
+
+export async function createThread(home: string, bot: string, id?: string): Promise<ThreadInfo> {
+  const tid = id ? sanitizeId(id) : newThreadId()
+  await mkdir(threadsDir(home, bot), { recursive: true })
+  // Touch the file so an empty thread still appears in the list.
+  await appendFile(threadPath(home, bot, tid), '')
+  return { id: tid, title: '(empty)', lastTs: null, count: 0 }
+}
+
+export async function appendMessage(
+  home: string,
+  bot: string,
+  threadId: string,
+  direction: 'in' | 'out',
+  text: string,
+  fromHost?: string,
+): Promise<ChatMessage> {
+  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}) }
+  await mkdir(threadsDir(home, bot), { recursive: true })
+  await appendFile(threadPath(home, bot, threadId), `${JSON.stringify(rec)}\n`)
+  return rec
+}
+
+
+export class ReactionError extends Error {
+  constructor(message: string, readonly status = 400) {
+    super(message)
+  }
+}
+
+/**
+ * Put a reaction on (or take it off) a message in a thread, by appending one
+ * reaction line. `remove` omitted = TOGGLE (on if `by` does not have it, off if
+ * it does); a client that knows what it is showing passes it explicitly, so a
+ * double-tap cannot flip it back. Returns the target's reactions afterwards.
+ */
+export async function appendReaction(
+  home: string,
+  bot: string,
+  threadId: string,
+  r: { target: string; emoji: string; by: ReactionBy; remove?: boolean; fromHost?: string },
+): Promise<{ target: string; emoji: string; on: boolean; reactions: ReactionSummary[] }> {
+  if (!isMessageId(r.target)) throw new ReactionError('bad target message id')
+  if (!isReactionEmoji(r.emoji)) throw new ReactionError('emoji must be a single emoji')
+  const msgs = await readThread(home, bot, threadId, 0)
+  const target = msgs.find(m => m.id === r.target)
+  if (!target) throw new ReactionError(`no message '${r.target}' in thread '${sanitizeId(threadId)}'`, 404)
+  const remove = r.remove ?? hasReaction(target, r.emoji, r.by)
+  await mkdir(threadsDir(home, bot), { recursive: true })
+  await appendFile(threadPath(home, bot, threadId), `${JSON.stringify({ ...reactionLine(r.target, r.emoji, r.by, remove), ...(r.fromHost ? { from_host: r.fromHost } : {}) })}\n`)
+  const after = (await readThread(home, bot, threadId, 0)).find(m => m.id === r.target)
+  return { target: r.target, emoji: r.emoji, on: !remove, reactions: after?.reactions ?? [] }
+}
+
+// Long-poll: hold a read open until the bot answers.
+// A React Native app's JS timers stop when it is backgrounded, so a timer-driven
+// poll silently parks. A network response still wakes JS, so the client keeps one
+// request in flight and the host holds it open. Clients that pass no
+// `after`/`waitMs` get an immediate read.
+
+/**
+ * The bot's answer to message `afterId`, or null while it has not come.
+ * Anchors on position (first "out" line after the caller's message), not timestamps,
+ * since phone and host clocks differ. Clients that pick a reply themselves must use the same rule.
+ */
+export function replyAfter(messages: ChatMessage[], afterId: string): ChatMessage | null {
+  if (!afterId) return null
+  const at = messages.findIndex(m => m?.id === afterId)
+  // Not visible yet: the read raced the append. Not an error — keep waiting.
+  if (at < 0) return null
+  for (let i = at + 1; i < messages.length; i++) {
+    const m = messages[i]
+    if (m?.direction === 'out' && typeof m.text === 'string' && m.text.trim()) return m
+  }
+  return null
+}
+
+/** Longest a single request may be held. A client asking for more gets this. */
+export const MAX_WAIT_MS = 60_000
+
+export interface WaitForReplyOptions {
+  /** Id of the caller's own message; without it the read returns immediately. */
+  after?: string
+  /** How long to hold the request. Clamped to [0, MAX_WAIT_MS]. */
+  waitMs?: number
+  /** How often to re-read the thread file while waiting. */
+  pollMs?: number
+  /** Injectable clock + sleep so tests do not actually wait. */
+  now?: () => number
+  sleep?: (ms: number) => Promise<void>
+}
+
+/**
+ * Read a thread, holding the read open until an answer to `after` appears or
+ * the deadline passes. A deadline is not an error; it resolves with what is there.
+ */
+export async function waitForReply(
+  home: string,
+  bot: string,
+  threadId: string,
+  opts: WaitForReplyOptions = {},
+): Promise<ChatMessage[]> {
+  const after = String(opts.after ?? '')
+  const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, Math.floor(opts.waitMs ?? 0)))
+  const pollMs = Math.max(50, Math.floor(opts.pollMs ?? 400))
+  const now = opts.now ?? (() => Date.now())
+  const sleep = opts.sleep ?? realSleep
+
+  const started = now()
+  for (;;) {
+    const messages = await readThread(home, bot, threadId)
+    // No anchor or no budget: a plain read.
+    if (!after || waitMs === 0) return messages
+    if (replyAfter(messages, after)) return messages
+    if (now() - started >= waitMs) return messages
+    await sleep(pollMs)
+  }
+}
+
+// Attachments are stored beside the thread and referenced by absolute path in the
+// message text, so the bot Reads the file (as with Telegram). The thread format
+// stays text-only; inline base64 would bloat the file and the model's context.
+
+/** Where a bot's chat attachments live. Beside the threads, not inside them. */
+export function attachmentsDir(home: string, bot: string): string {
+  return join(chatDir(home, bot), 'attachments')
+}
+
+/** Extension for a stored attachment. Only the client's extension is used, after stripping anything path-like. */
+export function attachmentExt(filename: string | undefined, contentType: string | undefined): string {
+  const fromName = String(filename ?? '')
+    .replace(/[^a-zA-Z0-9._-]/g, '')
+    .match(/\.([a-zA-Z0-9]{1,8})$/)
+  if (fromName) return `.${fromName[1]!.toLowerCase()}`
+  const t = String(contentType ?? '').split(';')[0]!.trim().toLowerCase()
+  const known: Record<string, string> = {
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/png': '.png',
+    'image/gif': '.gif',
+    'image/webp': '.webp',
+    'image/heic': '.heic',
+    'application/pdf': '.pdf',
+    'text/plain': '.txt',
+    // Audio, so a voice note with no filename still plays inline (decided by extension).
+    'audio/ogg': '.ogg',
+    'audio/opus': '.opus',
+    'audio/mpeg': '.mp3',
+    'audio/mp3': '.mp3',
+    'audio/mp4': '.m4a',
+    'audio/m4a': '.m4a',
+    'audio/x-m4a': '.m4a',
+    'audio/aac': '.aac',
+    'audio/x-aac': '.aac',
+    'audio/wav': '.wav',
+    'audio/wave': '.wav',
+    'audio/x-wav': '.wav',
+    'audio/vnd.wave': '.wav',
+    'audio/flac': '.flac',
+    'audio/x-flac': '.flac',
+    'audio/webm': '.weba',
+  }
+  return known[t] ?? '.bin'
+}
+
+/**
+ * The audio type of a file from its first bytes, or null. Names extension-less
+ * uploads and types served attachments, since an extension can lie.
+ * Only audio is sniffed, never html/svg/script.
+ */
+export function sniffAudioType(head: Uint8Array): string | null {
+  const b = head
+  const ascii = (at: number, s: string) => {
+    if (b.length < at + s.length) return false
+    for (let i = 0; i < s.length; i++) if (b[at + i] !== s.charCodeAt(i)) return false
+    return true
+  }
+  if (ascii(0, 'OggS')) return 'audio/ogg'
+  if (ascii(0, 'ID3')) return 'audio/mpeg'
+  if (ascii(0, 'RIFF') && ascii(8, 'WAVE')) return 'audio/wav'
+  if (ascii(0, 'fLaC')) return 'audio/flac'
+  // ISO BMFF: only the audio brands — a generic isom/mp42 could be video.
+  if (ascii(4, 'ftyp') && (ascii(8, 'M4A ') || ascii(8, 'M4B '))) return 'audio/mp4'
+  // EBML (Matroska/WebM). Cannot tell audio from video; the caller keeps a video/* extension type.
+  if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'audio/webm'
+  // Bare frame sync (no ID3 tag): 11 set bits. Layer bits 00 = ADTS AAC,
+  // anything else = MPEG audio layer I-III.
+  if (b.length >= 2 && b[0] === 0xff && (b[1]! & 0xe0) === 0xe0) {
+    if ((b[1]! & 0xf6) === 0xf0) return 'audio/aac'
+    if ((b[1]! & 0x06) !== 0) return 'audio/mpeg'
+  }
+  return null
+}
+
+/** Extension for a sniffed audio type (the inverse of attachmentExt's map). */
+const SNIFFED_EXT: Record<string, string> = {
+  'audio/ogg': '.ogg',
+  'audio/mpeg': '.mp3',
+  'audio/wav': '.wav',
+  'audio/flac': '.flac',
+  'audio/mp4': '.m4a',
+  'audio/webm': '.weba',
+  'audio/aac': '.aac',
+}
+
+/**
+ * One `Range: bytes=…` header against a file of `size` bytes.
+ *   null            → serve the whole file (absent, malformed, or multi-range)
+ *   'unsatisfiable' → 416
+ *   { start, end }  → 206 for bytes start..end inclusive
+ * Chrome only enables seeking and duration for media when the server answers 206.
+ */
+export function parseRange(header: string | null | undefined, size: number): { start: number; end: number } | 'unsatisfiable' | null {
+  const h = String(header ?? '').trim()
+  const m = /^bytes=\s*(\d*)\s*-\s*(\d*)\s*$/i.exec(h)
+  if (!m) return null
+  const [, a, z] = m as unknown as [string, string, string]
+  if (a === '' && z === '') return null
+  if (a === '') {
+    const n = Number(z)
+    if (n === 0 || size === 0) return 'unsatisfiable'
+    return { start: Math.max(0, size - n), end: size - 1 }
+  }
+  const start = Number(a)
+  if (start >= size) return 'unsatisfiable'
+  const end = z === '' ? size - 1 : Math.min(Number(z), size - 1)
+  if (end < start) return null // a-b with b<a is invalid syntax: ignore it
+  return { start, end }
+}
+
+/**
+ * The response for GET /api/chat/<bot>/attachments/<id>, given the resolved path and the Range header.
+ *
+ * Bots write these files and they are served from the dashboard's origin, so
+ * html/svg must never run as a page: nosniff plus a sandbox CSP. `img-src`/`media-src 'self'`
+ * let a picture or voice sample load when opened in its own tab.
+ *
+ * Audio/video get `sandbox allow-same-origin`, because under a bare `sandbox`
+ * Chrome's media document has an opaque origin and never loads the file. That
+ * token is only dangerous with allow-scripts, which is never granted.
+ */
+export async function attachmentResponse(abs: string, range: string | null): Promise<Response> {
+  const f = Bun.file(abs)
+  if (!(await f.exists())) return Response.json({ error: 'no such attachment' }, { status: 404 })
+  const size = f.size
+  const extType = f.type || 'application/octet-stream'
+  const sniffed = sniffAudioType(new Uint8Array(await f.slice(0, 16).arrayBuffer()))
+  // A sniffed audio type wins over the extension, except that a .webm/.mp4 video keeps its own.
+  const type = sniffed && !extType.startsWith('video/') ? sniffed : extType
+  const headers: Record<string, string> = {
+    'content-type': type,
+    'accept-ranges': 'bytes',
+    'cache-control': 'private, max-age=3600',
+    'x-content-type-options': 'nosniff',
+    'content-security-policy': `${/^(audio|video)\//.test(type) ? 'sandbox allow-same-origin' : 'sandbox'}; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'`,
+  }
+  const r = parseRange(range, size)
+  if (r === 'unsatisfiable') {
+    return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${size}` } })
+  }
+  if (r) {
+    return new Response(f.slice(r.start, r.end + 1), {
+      status: 206,
+      headers: { ...headers, 'content-range': `bytes ${r.start}-${r.end}/${size}`, 'content-length': String(r.end - r.start + 1) },
+    })
+  }
+  return new Response(f, { headers: { ...headers, 'content-length': String(size) } })
+}
+
+export interface StoredAttachment {
+  id: string
+  /** Absolute path on the host — this is what goes in the message text. */
+  path: string
+  /** Original client-side name, for display only. */
+  name: string
+  size: number
+  contentType: string
+}
+
+/** Persist one uploaded file and return where it landed. */
+export async function saveAttachment(
+  home: string,
+  bot: string,
+  threadId: string,
+  bytes: Uint8Array,
+  opts: { filename?: string; contentType?: string } = {},
+): Promise<StoredAttachment> {
+  const dir = attachmentsDir(home, bot)
+  await mkdir(dir, { recursive: true })
+  // The id carries the thread, plus a random tail so same-second shares cannot collide.
+  let ext = attachmentExt(opts.filename, opts.contentType)
+  // No usable name or type (voice notes often arrive as octet-stream): name it from its bytes if audio.
+  if (ext === '.bin') ext = SNIFFED_EXT[sniffAudioType(bytes.subarray(0, 16)) ?? ''] ?? ext
+  const id = `${sanitizeId(threadId)}-${randomBytes(4).toString('hex')}${ext}`
+  const abs = join(dir, id)
+  await writeFile(abs, bytes)
+  return {
+    id,
+    path: abs,
+    name: String(opts.filename ?? id).slice(0, 200),
+    size: bytes.byteLength,
+    contentType: String(opts.contentType ?? 'application/octet-stream').split(';')[0]!.trim(),
+  }
+}
+
+/** Resolve an attachment id to a path, refusing anything but a plain filename in the bot's attachments dir. */
+export function attachmentPath(home: string, bot: string, id: string): string | null {
+  const dir = attachmentsDir(home, bot)
+  // Keep the dot for the extension, drop everything else path-ish.
+  const clean = id.replace(/[^a-zA-Z0-9._-]/g, '').replace(/\.\.+/g, '.')
+  if (!clean || clean.startsWith('.')) return null
+  const abs = join(dir, clean)
+  return abs.startsWith(dir + '/') ? abs : null
+}
+
+/**
+ * The message text for a share. The model reads this: it names the absolute path
+ * and says the file is local, so the next step is Read.
+ */
+export function attachmentMessage(caption: string, files: StoredAttachment[]): string {
+  const head = caption.trim()
+  const lines = files.map(
+    f => `[attached ${f.contentType.startsWith('image/') ? 'image' : 'file'}: ${f.path}]`,
+  )
+  return [head, ...lines].filter(Boolean).join('\n')
+}

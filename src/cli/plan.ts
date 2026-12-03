@@ -1,0 +1,90 @@
+// `seeyourai usage|limits`: tokens used, and how much of the Claude plan is left. Also the
+// body of the hook that tells a bot about the plan each turn.
+
+import { parseArgs } from '../lib/core/args.ts'
+import { planLimits, formatPlanLimits } from '../lib/claude/plan-limits.ts'
+import { planAdvice } from '../lib/claude/plan-advice.ts'
+import { botRefs } from '../lib/bot/bot-roster.ts'
+import { gatherUsage, formatUsageText } from '../commands/usage.ts'
+import { SEEYOURAI_HOME, SELF_RUN } from './context.ts'
+import type { Command } from './command.ts'
+
+const usage: Command = {
+  name: 'usage',
+  help: ['  seeyourai usage [--json]             per-bot token usage + equivalent API cost (from Claude Code logs)'],
+  run: cmdUsage,
+}
+
+async function cmdUsage(args: string[]): Promise<void> {
+  const { values, bools } = parseArgs(args, { valueFlags: ['bots-dir'], boolFlags: ['json'] })
+  const bots = await botRefs({ botsDir: values['bots-dir'], seeyouraiHome: SEEYOURAI_HOME, includeDeclared: true })
+  const usage = await gatherUsage({ bots: bots.map(b => ({ name: b.name, dir: b.dir })) })
+  process.stdout.write((bools.json ? JSON.stringify(usage, null, 2) : formatUsageText(usage)) + '\n')
+}
+
+const limits: Command = {
+  name: 'limits',
+  startsDaemon: false,
+  help: [
+    '  seeyourai limits [--json] [--fresh] [--advice]   how much of the Claude plan is left (5h / 7d / per-model windows)',
+    '        (--advice adds the model-facing steer; a bot asks for this itself via its claude-plan-limits skill)',
+    '        (bots are told it at session start by default; PLAN_LIMIT_CONTEXT=off|session|on per bot changes that)',
+  ],
+  run: cmdLimits,
+}
+
+async function cmdLimits(args: string[]): Promise<void> {
+  const { bools } = parseArgs(args, { boolFlags: ['json', 'fresh', 'advice'] })
+  const r = await planLimits({ fresh: bools.fresh })
+  // --advice appends the same steer the session hook injects, so asking and being told read
+  // identically. always + quietBelow 0: someone who asked wants the answer.
+  const advice = bools.advice ? planAdvice(r, { always: true, quietBelowPct: 0 }) : null
+  const text = bools.json
+    ? JSON.stringify(advice ? { ...r, advice } : r, null, 2)
+    : formatPlanLimits(r) + (advice?.text ? `\n\n${advice.text}` : '')
+  process.stdout.write(text + '\n')
+  if (!r.ok) process.exitCode = 1
+}
+
+// Hook body behind `internal limits-context`. It runs every turn, so it never blocks
+// (reads cache only; a cold or expired cache starts a detached refresh) and never fails
+// the turn (any throw is swallowed, exit 0 silent).
+export async function runLimitsContext(args: string[]): Promise<void> {
+  const { bools, values } = parseArgs(args, {
+    boolFlags: ['always', 'json'],
+    valueFlags: ['quiet-below', 'ttl'],
+  })
+  try {
+    // Longer than the CLI's 60s: these windows move over hours.
+    const ttlMs = values.ttl ? Number(values.ttl) * 1000 : 180_000
+    const r = await planLimits({ cacheOnly: true, ttlMs })
+
+    if (!r.ok || r.ageSeconds * 1000 > ttlMs) warmPlanLimitsCache()
+
+    const advice = planAdvice(r, {
+      always: bools.always,
+      quietBelowPct: values['quiet-below'] ? Number(values['quiet-below']) : undefined,
+    })
+    if (bools.json) {
+      process.stdout.write(JSON.stringify(advice) + '\n')
+      return
+    }
+    if (advice.speak) process.stdout.write(advice.text + '\n')
+  } catch {
+  }
+}
+
+// Detached and fully redirected: an attached child would hold a hook's turn open.
+function warmPlanLimitsCache(): void {
+  try {
+    Bun.spawn([...SELF_RUN, 'limits', '--fresh'], {
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+    }).unref()
+  } catch {
+    /* best-effort warm-up; the next turn can try again */
+  }
+}
+
+export const planCommands: Command[] = [usage, limits]

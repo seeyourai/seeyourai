@@ -1,0 +1,13 @@
+{
+  "emoji": "🍲",
+  "model": "claude-sonnet-5",
+  "effort": "medium",
+  "load": 0.55,
+  "running": false,
+  "commits": [
+    {
+      "ago": "6d",
+      "message": "first version of recipebot"
+    }
+  ]
+}

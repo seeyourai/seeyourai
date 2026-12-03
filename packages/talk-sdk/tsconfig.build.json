@@ -1,0 +1,16 @@
+// The package's .d.ts files (build.ts runs it). They keep the repo's tree under dist/types
+// (dist/types/packages/talk-sdk/src/…), because the SDK also uses a few files in src/ that it
+// shares with the harness's server (release.ts lists them).
+{
+  "extends": "../../tsconfig.ui.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "../..",
+    "outDir": "dist/types",
+    "types": ["node"]
+  },
+  "include": [],
+  "files": ["src/core.ts", "src/ui.ts", "src/server.ts"]
+}

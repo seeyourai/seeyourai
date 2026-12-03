@@ -1,0 +1,350 @@
+// The login / enrollment page.
+//
+// Deliberately a single self-contained HTML string with vanilla JS, not part of
+// the React bundle: this page must render when the app bundle is unreachable,
+// unbuilt, or behind the very lock it is trying to open. It is also the one page
+// a stranger could see, so it carries no fleet data — no bot names, no counts,
+// nothing but the means to prove who you are — or to ask the owner to let this
+// browser in (device approval, see lib/access/device-requests).
+
+/** HTML-escape. The owner name is already reduced to [A-Za-z0-9 '-], so this is depth. */
+import { safeNext } from '../lib/access/safe-next.ts'
+
+const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+
+export function loginPage(opts: { ownerName?: string | null } = {}): string {
+  const owner = opts.ownerName ? esc(opts.ownerName) : null
+  const askLabel = owner ? `Ask ${owner} for access` : 'Ask the owner for access'
+  // For the script: a JSON string literal, with < escaped so it can never close the tag.
+  const ownerJs = JSON.stringify(opts.ownerName ?? '').replace(/</g, '\\u003c')
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>See Your AI — sign in</title>
+<link rel="icon" href="/icon.svg">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px;
+    background: #0a0a0a; color: #e8e8e8;
+    font: 15px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { width: 100%; max-width: 380px; }
+  .mark { width: 56px; height: 56px; margin: 0 auto 20px; display: block; }
+  h1 { font-size: 20px; font-weight: 600; text-align: center; margin: 0 0 6px; }
+  p.sub { text-align: center; color: #888; margin: 0 0 28px; font-size: 14px; }
+  button {
+    width: 100%; padding: 13px 16px; border-radius: 10px; border: 0; cursor: pointer;
+    font: inherit; font-weight: 600; background: #e8e8e8; color: #0a0a0a;
+  }
+  button:disabled { opacity: .5; cursor: default; }
+  button.secondary { background: transparent; color: #aaa; border: 1px solid #2a2a2a; font-weight: 500; }
+  input {
+    width: 100%; padding: 13px 16px; border-radius: 10px; border: 1px solid #2a2a2a;
+    background: #131313; color: #e8e8e8; font: inherit; margin-bottom: 10px;
+  }
+  input:focus { outline: 2px solid #3a3a3a; outline-offset: -1px; }
+  .row { margin-bottom: 10px; }
+  .msg { margin-top: 16px; padding: 12px 14px; border-radius: 10px; font-size: 14px; display: none; }
+  .msg.err { display: block; background: #2a1414; color: #ff9b9b; border: 1px solid #4a1f1f; }
+  .msg.ok  { display: block; background: #0f2418; color: #7ee2a8; border: 1px solid #1d4430; }
+  .alt { margin-top: 22px; text-align: center; }
+  .alt a { color: #777; font-size: 13px; text-decoration: none; border-bottom: 1px solid #333; cursor: pointer; }
+  .hide { display: none !important; }
+  label { display: block; font-size: 13px; color: #aaa; margin-bottom: 6px; }
+  input.pin { font-size: 22px; letter-spacing: .3em; text-align: center; }
+  #pinbox .alt { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 18px; }
+  code { background: #131313; padding: 2px 6px; border-radius: 5px; font-size: 13px; }
+  form { margin: 0; }
+  .ask { margin-top: 28px; padding-top: 22px; border-top: 1px solid #1e1e1e; }
+  .ask p { color: #888; font-size: 13px; margin: 0 0 10px; text-align: center; }
+  .code { font: 600 34px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .18em; text-align: center; margin: 6px 0 4px; color: #fff; }
+</style>
+</head>
+<body>
+<main>
+  <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff7a59"/><stop offset="1" stop-color="#ff3d81"/>
+    </linearGradient></defs>
+    <circle cx="32" cy="32" r="30" fill="url(#g)"/>
+    <ellipse cx="32" cy="32" rx="19" ry="12" fill="none" stroke="#fff" stroke-width="3.5"/>
+    <circle cx="32" cy="32" r="5.5" fill="#fff"/>
+  </svg>
+  <h1>See Your AI</h1>
+  <p class="sub" id="sub">Checking…</p>
+
+  <div id="pinbox" class="hide">
+    <form id="pinForm">
+      <label for="pin">PIN</label>
+      <div class="row"><input id="pin" class="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="off" aria-describedby="sub"></div>
+      <button id="pinBtn" type="submit">Sign in</button>
+    </form>
+    <div class="alt">
+      <a id="pinToPasskey" class="hide" role="button" tabindex="0">Use a passkey</a>
+      <a id="pinToPassword" class="hide" role="button" tabindex="0">Use the password</a>
+      <a id="pinForgot" role="button" tabindex="0">Forgot the PIN?</a>
+    </div>
+    <p id="forgot" class="sub hide" style="margin:14px 0 0;font-size:13px">On the machine that runs See Your AI, open a terminal and run <code>seeyourai auth pin</code> to choose a new one.</p>
+  </div>
+
+  <div id="signin" class="hide">
+    <button id="passkeyBtn">Unlock with passkey</button>
+    <div class="alt"><a id="showPassword">Use password instead</a></div>
+  </div>
+
+  <div id="enroll" class="hide">
+    <div class="row"><input id="code" inputmode="numeric" autocomplete="one-time-code"
+      placeholder="9-digit code from your terminal"></div>
+    <button id="enrollBtn">Register this device</button>
+    <p class="sub" style="margin-top:16px;font-size:13px">
+      Run <code>seeyourai auth enroll</code> on the host to get a code.
+    </p>
+  </div>
+
+  <div id="pwbox" class="hide">
+    <form id="pwForm">
+      <div class="row"><input id="pw" type="password" autocomplete="current-password" placeholder="Password"></div>
+      <button id="pwBtn" type="submit">Sign in</button>
+    </form>
+    <div class="alt"><a id="showRecovery">Lost your device? Use a recovery code</a></div>
+  </div>
+
+  <div id="recbox" class="hide">
+    <form id="recForm">
+      <div class="row"><input id="rec" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off"></div>
+      <button id="recBtn" type="submit">Recover access</button>
+    </form>
+  </div>
+
+  <div id="askbox" class="ask hide">
+    <p>Cannot sign in? Ask for this browser to be let in.</p>
+    <form id="askForm">
+      <div class="row"><input id="askName" maxlength="30" autocomplete="nickname" placeholder="Your name (optional)"></div>
+      <button id="askBtn" class="secondary" type="submit">${askLabel}</button>
+    </form>
+  </div>
+
+  <div id="waitbox" class="ask hide">
+    <p id="waitText">Waiting for approval. Your code:</p>
+    <div class="code" id="waitCode"></div>
+    <p id="waitHint"></p>
+    <button id="cancelAsk" class="secondary" type="button">Cancel</button>
+  </div>
+
+  <div id="msg" class="msg"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+// Where to land after signing in (?next=/terminal?bot=x): this origin only.
+const safeNext = ${safeNext.toString()};
+const nextPath = () => safeNext(new URLSearchParams(location.search).get('next'), location.origin);
+const msg = (text, kind) => { const m = $('msg'); m.textContent = text; m.className = 'msg ' + kind; };
+const show = (...ids) => { for (const id of ['pinbox','signin','enroll','pwbox','recbox']) $(id).classList.toggle('hide', !ids.includes(id)); };
+const OWNER = ${ownerJs};
+const ownerSays = OWNER ? OWNER + ' said no.' : 'The owner said no.';
+
+// base64url <-> bytes. WebAuthn speaks base64url on the wire; the browser API
+// speaks ArrayBuffers.
+const b64uToBytes = (s) => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+const bytesToB64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'');
+
+const post = async (url, body) => {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ('request failed: ' + r.status));
+  return data;
+};
+
+// A name the operator will recognise in \`seeyourai auth status\`. The browser
+// never tells us the device model, so this is a decent guess from the UA.
+function deviceLabel() {
+  const ua = navigator.userAgent;
+  const m = ua.match(/\\(([^)]+)\\)/);
+  const platform = (navigator.userAgentData && navigator.userAgentData.platform) || (m && m[1]) || 'device';
+  return String(platform).split(';')[0].trim().slice(0, 40) || 'device';
+}
+
+let state = null;
+async function init() {
+  try {
+    state = await fetch('/auth/state').then(r => r.json());
+  } catch { msg('Cannot reach the server.', 'err'); return; }
+
+  if (state.authenticated) { location.href = nextPath(); return; }
+  // Anyone who can see this page may ask the owner instead.
+  if (state.configured) {
+    const pending = loadAsk();
+    if (pending) { showWait(pending); poll(pending); } else showAsk(true);
+  }
+
+  if (state.hasPin) {
+    $('sub').textContent = 'Enter the PIN once on this device';
+    $('pinToPasskey').classList.toggle('hide', !(state.passkeyCapable && state.passkeys > 0));
+    $('pinToPassword').classList.toggle('hide', !state.hasPassword);
+    show('pinbox');
+    $('pin').focus();
+    return;
+  }
+
+  if (!state.passkeyCapable) {
+    $('sub').textContent = 'Passkeys unavailable here';
+    msg(state.passkeyBlockedReason || 'This address cannot host a passkey.', 'err');
+    if (state.hasPassword) show('pwbox');
+    return;
+  }
+  if (state.configured) { $('sub').textContent = 'Unlock to continue'; show('signin'); }
+  else { $('sub').textContent = 'Register your first device'; show('enroll'); }
+}
+
+$('passkeyBtn').onclick = async () => {
+  const btn = $('passkeyBtn'); btn.disabled = true;
+  try {
+    const opt = await post('/auth/login/begin');
+    const cred = await navigator.credentials.get({ publicKey: {
+      challenge: b64uToBytes(opt.challenge),
+      rpId: opt.rpId,
+      userVerification: 'required',
+      allowCredentials: opt.allowCredentials.map(id => ({ type: 'public-key', id: b64uToBytes(id) })),
+    }});
+    await post('/auth/login/finish', {
+      id: bytesToB64u(cred.rawId),
+      challenge: opt.challenge,
+      clientDataJSON: bytesToB64u(cred.response.clientDataJSON),
+      authenticatorData: bytesToB64u(cred.response.authenticatorData),
+      signature: bytesToB64u(cred.response.signature),
+    });
+    msg('Unlocked.', 'ok');
+    location.href = nextPath();
+  } catch (e) {
+    msg(e.name === 'NotAllowedError' ? 'Cancelled or timed out.' : e.message, 'err');
+    btn.disabled = false;
+  }
+};
+
+$('enrollBtn').onclick = async () => {
+  const btn = $('enrollBtn'); btn.disabled = true;
+  try {
+    const opt = await post('/auth/register/begin', { code: $('code').value.replace(/\\D/g,'') });
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: b64uToBytes(opt.challenge),
+      rp: { id: opt.rpId, name: opt.rpName },
+      user: { id: b64uToBytes(opt.userId), name: opt.userName, displayName: opt.userName },
+      pubKeyCredParams: opt.algorithms.map(alg => ({ type: 'public-key', alg })),
+      authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+      excludeCredentials: opt.excludeCredentials.map(id => ({ type: 'public-key', id: b64uToBytes(id) })),
+      attestation: 'none',
+      timeout: 120000,
+    }});
+    // Taking the key straight from the browser is what lets the server skip
+    // parsing CBOR/COSE attestation entirely.
+    const spki = cred.response.getPublicKey && cred.response.getPublicKey();
+    if (!spki) throw new Error('This browser is too old to register a passkey here.');
+    await post('/auth/register/finish', {
+      id: bytesToB64u(cred.rawId),
+      publicKey: bytesToB64u(spki),
+      algorithm: cred.response.getPublicKeyAlgorithm(),
+      challenge: opt.challenge,
+      label: deviceLabel(),
+      clientDataJSON: bytesToB64u(cred.response.clientDataJSON),
+    });
+    msg('Registered. Signing you in…', 'ok');
+    setTimeout(() => location.href = nextPath(), 700);
+  } catch (e) {
+    msg(e.name === 'NotAllowedError' ? 'Cancelled or timed out.' : e.message, 'err');
+    btn.disabled = false;
+  }
+};
+
+const onTap = (id, go) => { $(id).onclick = go; $(id).onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }; };
+$('pinForm').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const btn = $('pinBtn'); btn.disabled = true;
+  try { await post('/auth/pin', { pin: $('pin').value.replace(/[\\s-]/g, '') }); location.href = nextPath(); }
+  catch (e) { msg(e.message, 'err'); btn.disabled = false; $('pin').select(); }
+};
+onTap('pinToPasskey', () => { msg('', ''); $('sub').textContent = 'Unlock to continue'; show('signin'); });
+onTap('pinToPassword', () => { msg('', ''); $('sub').textContent = 'Sign in with your password'; show('pwbox'); $('pw').focus(); });
+onTap('pinForgot', () => $('forgot').classList.toggle('hide'));
+
+// Forms, so Enter in the field submits exactly like the button.
+$('pwForm').onsubmit = async (ev) => {
+  ev.preventDefault();
+  try { await post('/auth/password', { password: $('pw').value }); location.href = nextPath(); }
+  catch (e) { msg(e.message, 'err'); }
+};
+$('recForm').onsubmit = async (ev) => {
+  ev.preventDefault();
+  try { await post('/auth/password', { recovery: $('rec').value }); location.href = nextPath(); }
+  catch (e) { msg(e.message, 'err'); }
+};
+
+// --- ask the owner (device approval) ---------------------------------------
+// The request's secret lives only in this browser (localStorage, so a reload
+// keeps waiting). It is what proves, after approval, that the session goes to
+// THIS browser — not to whatever else shares its address.
+const STORE_KEY = 'sya_device_request';
+const loadAsk = () => { try { const v = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); return v && v.id && v.secret && v.expiresAt > Date.now() ? v : null; } catch { return null; } };
+const saveAsk = (v) => { try { v ? localStorage.setItem(STORE_KEY, JSON.stringify(v)) : localStorage.removeItem(STORE_KEY); } catch {} };
+let pollTimer = null;
+const stopPolling = () => { if (pollTimer) clearTimeout(pollTimer); pollTimer = null; };
+const showAsk = (on) => { $('askbox').classList.toggle('hide', !on); };
+const showWait = (req, notified) => {
+  $('waitCode').textContent = req.code;
+  $('waitHint').textContent = notified === false
+    ? 'Tell ' + (OWNER || 'the owner') + ' this code. They can approve it on the dashboard Access page. Expires in 15 minutes.'
+    : 'Waiting for ' + (OWNER || 'the owner') + '. Check the code matches the one they see. Expires in 15 minutes.';
+  $('waitbox').classList.remove('hide');
+  showAsk(false);
+};
+const endWait = (text, kind) => {
+  stopPolling(); saveAsk(null);
+  $('waitbox').classList.add('hide'); showAsk(true);
+  if (text) msg(text, kind);
+};
+async function poll(req) {
+  let delay = 3000;
+  try {
+    const r = await fetch('/api/devices/status', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: req.id, secret: req.secret }) });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 429) delay = Math.max(3000, (d.retryAfterSec || 10) * 1000);
+    else if (r.status === 404) return endWait('That request is no longer known here — ask again.', 'err');
+    else if (d.status === 'approved') { stopPolling(); saveAsk(null); msg('Approved. ' + (d.note || ''), 'ok'); setTimeout(() => { location.href = nextPath(); }, 600); return; }
+    else if (d.status === 'denied') return endWait(ownerSays, 'err');
+    else if (d.status === 'expired') return endWait('This request timed out — ask again.', 'err');
+    else if (d.status === 'claimed') return endWait('That approval was already used — ask again.', 'err');
+  } catch { delay = 6000; }
+  if (req.expiresAt <= Date.now()) return endWait('This request timed out — ask again.', 'err');
+  pollTimer = setTimeout(() => poll(req), delay);
+}
+$('askForm').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const btn = $('askBtn'); btn.disabled = true;
+  try {
+    const r = await fetch('/api/devices/request', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: $('askName').value }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || ('request failed: ' + r.status));
+    if (d.secret) {
+      const req = { id: d.id, secret: d.secret, code: d.code, expiresAt: d.expiresAt };
+      saveAsk(req); showWait(req, d.notified); msg('', ''); poll(req);
+    } else {
+      // This address already has a request waiting. If it is ours, keep waiting.
+      const mine = loadAsk();
+      if (mine && mine.id === d.id) { showWait(mine); poll(mine); }
+      else msg('A request from this network address is already waiting. Wait for it, or ask again once it expires.', 'err');
+    }
+  } catch (e) { msg(e.message, 'err'); }
+  btn.disabled = false;
+};
+$('cancelAsk').onclick = () => endWait('', '');
+$('showPassword').onclick = () => { show('pwbox'); $('sub').textContent = 'Sign in with your password'; };
+$('showRecovery').onclick = () => { show('recbox'); $('sub').textContent = 'Recover access'; };
+
+init();
+</script>
+</body>
+</html>`
+}

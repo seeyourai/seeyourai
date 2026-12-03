@@ -1,0 +1,158 @@
+// "This harness": its version, whether its remote has more (or, in a binary install, whether
+// there is a newer release), and an Update button. commands/update-routes.ts answers;
+// `seeyourai update` does the work, and restarts the dashboard that serves this page, so the
+// page waits for it to come back.
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, ApiError, type HarnessUpdateInfo, type HarnessUpdateRun } from '../api.ts'
+import { ErrorBox, Loading } from './basics.tsx'
+
+const OUTCOME: Record<NonNullable<HarnessUpdateRun['outcome']>, { text: string; tone: 'ok' | 'warn' | 'err' }> = {
+  'updated': { text: 'Updated', tone: 'ok' },
+  'up-to-date': { text: 'Already up to date', tone: 'ok' },
+  'rolled-back': { text: 'Rolled back', tone: 'err' },
+  'rollback-unhealthy': { text: 'Rollback did not fully recover', tone: 'err' },
+  'failed': { text: 'Not updated', tone: 'err' },
+  'blocked': { text: 'Not updated', tone: 'warn' },
+}
+const when = (iso?: string) => { try { return iso ? new Date(iso).toLocaleString() : '' } catch { return '' } }
+
+export function HarnessPanel() {
+  const [info, setInfo] = useState<HarnessUpdateInfo | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [hidden, setHidden] = useState(false)
+  // The run this page started (or found going), until it is done.
+  const [waiting, setWaiting] = useState<string | null>(null)
+  const [down, setDown] = useState(false)
+  const [finished, setFinished] = useState<HarnessUpdateRun | null>(null)
+  const waitingRef = useRef(waiting)
+  waitingRef.current = waiting
+
+  const load = useCallback(async (refresh = false) => {
+    try {
+      const i = await api.harnessUpdate(refresh)
+      setInfo(i); setError(null); setDown(false)
+      const w = waitingRef.current
+      if (!w && i.updating && i.run) setWaiting(i.run.id)
+      if (w && i.run && i.run.id === w && (i.run.state === 'done' || i.run.interrupted)) { setFinished(i.run); setWaiting(null) }
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 403) { setHidden(true); return }
+      // While an update restarts the dashboard, not answering is expected.
+      if (waitingRef.current) setDown(true)
+      else setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+    const t = setInterval(() => void load(), waiting ? 2000 : 5 * 60_000)
+    return () => clearInterval(t)
+  }, [load, waiting])
+
+  const [starting, setStarting] = useState(false)
+  const update = async () => {
+    // The commit or release shown: the run installs that one and no other.
+    const to = info?.binary ? (info.target ? { version: info.target } : null) : info?.newSha ? { expect: info.newSha } : null
+    if (!info || !to) return
+    const what = 'version' in to ? `${info.downgrade ? `Downgrade from ${info.version} to` : 'Update to'} ${to.version}` : `Update the harness to ${to.expect.slice(0, 7)}`
+    if (!confirm(`${what}? The dashboard restarts (this page waits for it). Bots keep running and pick it up on their next restart.`)) return
+    setStarting(true); setFinished(null)
+    try {
+      const r = await api.startHarnessUpdate(to)
+      setWaiting(r.id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally { setStarting(false) }
+  }
+
+  if (hidden) return null
+  return <HarnessCard info={info} error={error} waiting={!!waiting} down={down} finished={finished} starting={starting} onUpdate={() => void update()} onCheck={() => void load(true)} />
+}
+
+export interface HarnessCardProps {
+  info: HarnessUpdateInfo | null
+  error: string | null
+  /** An update is going. */
+  waiting: boolean
+  /** ...and the dashboard does not answer (it is restarting). */
+  down: boolean
+  /** The run this page waited for, once done. */
+  finished: HarnessUpdateRun | null
+  starting: boolean
+  onUpdate: () => void
+  onCheck: () => void
+}
+
+/** What the panel shows, from what it knows. */
+export function HarnessCard({ info, error, waiting, down, finished, starting, onUpdate, onCheck }: HarnessCardProps) {
+  const run = finished ?? info?.run ?? null
+  const o = run?.outcome ? OUTCOME[run.outcome] : null
+  return (
+    <div data-testid="harness-update">
+      <div className="row between">
+        <div className="h2">This harness</div>
+        {!waiting && <button className="btn ghost slim" style={{ marginTop: 14 }} onClick={onCheck}>Check now</button>}
+      </div>
+      <div className="card">
+        {error && <ErrorBox error={error} />}
+        {!info && !error && <Loading what="Looking" />}
+        {info && (
+          <div className="small">
+            <b>{info.version ? `v${info.version}` : 'seeyourai'}</b>
+            {info.sha && <span className="muted"> · {info.branch ?? 'detached'} @ <code>{info.sha}</code></span>}
+            {info.checkedAt && !waiting && <span className="tiny faint"> · checked {when(info.checkedAt)}</span>}
+          </div>
+        )}
+        {waiting && (
+          <p className="small" style={{ marginTop: 10 }} data-testid="harness-updating">
+            Updating… {down ? 'the dashboard is restarting; waiting for it to come back.' : 'this takes a minute.'}
+          </p>
+        )}
+        {!waiting && info?.blocked && <p className="small muted" style={{ marginTop: 10 }}>Cannot update from here: {info.blocked}</p>}
+        {!waiting && info && !info.blocked && info.available === false && <p className="small muted" style={{ marginTop: 10 }}>Up to date with {info.target}.</p>}
+        {!waiting && info?.binary && info.available && (
+          <div style={{ marginTop: 10 }} data-testid="harness-release">
+            <b className="small">{info.downgrade ? `Older release: ${info.target} (installing it is a downgrade)` : `New release: ${info.target}`}</b>
+            <div style={{ marginTop: 8 }}><button className="btn" disabled={starting} onClick={onUpdate}>{info.downgrade ? 'Downgrade' : 'Update'}</button></div>
+          </div>
+        )}
+        {!waiting && !info?.binary && info?.available && (
+          <div style={{ marginTop: 10 }}>
+            <b className="small">Update available: {info.ahead} commit{info.ahead === 1 ? '' : 's'}</b>
+            <ul className="small" style={{ margin: '6px 0 10px', paddingLeft: 18 }}>
+              {(info.commits ?? []).map(c => <li key={c.sha}><code>{c.sha}</code> {c.subject}</li>)}
+              {(info.ahead ?? 0) > (info.commits?.length ?? 0) && <li className="muted">… and {(info.ahead ?? 0) - (info.commits?.length ?? 0)} more</li>}
+            </ul>
+            <button className="btn" disabled={starting} onClick={onUpdate}>Update</button>
+          </div>
+        )}
+        {!waiting && run && run.state === 'done' && o && (
+          <div style={{ marginTop: 12 }} data-testid="harness-last-run">
+            <span className={`tag ${o.tone}`}>{o.text}</span>
+            <span className="tiny faint"> {finished ? '' : 'last run '}{when(run.finishedAt)}{run.oldVersion ? ` · ${run.oldVersion}${run.newVersion ? ` → ${run.newVersion}` : ''}` : run.oldSha ? ` · ${run.oldSha.slice(0, 7)}${run.newSha ? ` → ${run.newSha.slice(0, 7)}` : ''}` : ''}</span>
+            {run.outcome === 'rollback-unhealthy' && run.restored !== undefined && (
+              <div className="small" style={{ marginTop: 4 }} data-testid="harness-restored"><b>{run.oldVersion ? (run.restored ? `The binary was put back to ${run.oldVersion}.` : 'The binary was NOT put back.') : run.restored ? `The checkout was restored to ${run.oldSha?.slice(0, 7) ?? 'the old commit'}.` : 'The checkout was NOT restored.'}</b></div>
+            )}
+            {run.reason && <div className="small" style={{ marginTop: 4 }}>{run.reason}</div>}
+            {run.todo && <div className="small" style={{ marginTop: 4 }}>{run.todo}</div>}
+            {finished && run.outcome === 'updated' && <button className="btn slim" style={{ marginTop: 8 }} onClick={() => location.reload()}>Reload the page</button>}
+            {run.log.length > 0 && (
+              <details style={{ marginTop: 6 }}>
+                <summary className="tiny faint">Output</summary>
+                <pre className="tiny" style={{ whiteSpace: 'pre-wrap' }}>{run.log.join('\n')}</pre>
+              </details>
+            )}
+          </div>
+        )}
+        {!waiting && run?.interrupted && (
+          <div style={{ marginTop: 12 }}>
+            <span className="tag err">Interrupted</span>
+            <div className="small" style={{ marginTop: 4 }}>The update's process ended part way. Run <code>seeyourai update</code> on the machine to see where it is.</div>
+            {run.restore && <div className="small" style={{ marginTop: 4 }} data-testid="harness-restore">If the dashboard misbehaves, put the old code back with <code>{run.restore}</code>, then <code>seeyourai daemon restart</code>.</div>}
+            {(run.childLog?.length ?? 0) > 0 && <pre className="tiny" style={{ whiteSpace: 'pre-wrap' }}>{run.childLog!.join('\n')}</pre>}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

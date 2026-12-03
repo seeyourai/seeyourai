@@ -1,0 +1,94 @@
+// Manages a bot's Telegram access.json (dmPolicy, allowFrom, groups, pending) in its OWN
+// state dir. The stock /telegram:access skill hardcodes the global
+// ~/.claude/channels/telegram path, so it can't approve a pairing for an isolated bot.
+
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { telegramStateDirOf } from '../lib/bot/config.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
+
+interface AccessState {
+  dmPolicy: 'pairing' | 'allowlist' | 'disabled'
+  allowFrom: string[]
+  groups: Record<string, unknown>
+  pending: Record<string, { senderId: string; [k: string]: unknown }>
+}
+
+// Not config.ts's resolveBotContext: that needs a selfHarnessDir and makes folders. Only the
+// bot's .env is read, as before: not the environment of whoever runs the command.
+export async function botStateDir(seeyouraiHome: string, botsDir: string, botName: string): Promise<string> {
+  const file = Bun.file(join(botsDir, `${botName}.env`))
+  return telegramStateDirOf(seeyouraiHome, botName, (await file.exists()) ? parseEnvFile(await file.text()) : {})
+}
+
+async function readAccessState(accessFile: string): Promise<AccessState> {
+  let d: Partial<AccessState> = {}
+  try {
+    d = JSON.parse(await readFile(accessFile, 'utf8'))
+  } catch {
+    d = {}
+  }
+  return {
+    dmPolicy: d.dmPolicy ?? 'pairing',
+    allowFrom: d.allowFrom ?? [],
+    groups: d.groups ?? {},
+    pending: d.pending ?? {},
+  }
+}
+
+async function writeAccessState(accessFile: string, state: AccessState): Promise<void> {
+  await mkdir(dirname(accessFile), { recursive: true })
+  await writeFile(accessFile, JSON.stringify(state, null, 2))
+}
+
+export type AccessSub = 'list' | 'pair' | 'deny' | 'add' | 'remove' | 'policy'
+
+export async function accessBot(accessFile: string, sub: AccessSub, arg: string): Promise<string> {
+  const d = await readAccessState(accessFile)
+
+  switch (sub) {
+    case 'list': {
+      const lines = [
+        `state  : ${accessFile}`,
+        `policy : ${d.dmPolicy}`,
+        `allow  : ${d.allowFrom.join(', ') || '(none)'}`,
+        `pending: ${Object.keys(d.pending).join(', ') || '(none)'}`,
+        `groups : ${Object.keys(d.groups).join(', ') || '(none)'}`,
+      ]
+      return lines.join('\n')
+    }
+    case 'pair': {
+      const entry = d.pending[arg]
+      if (!entry) throw new Error(`no pending code '${arg}' in ${accessFile} — DM the bot for a fresh code`)
+      delete d.pending[arg]
+      const sid = entry.senderId
+      if (!d.allowFrom.includes(sid)) d.allowFrom.push(sid)
+      await writeAccessState(accessFile, d)
+      return `paired: ${sid} added to allowFrom; code '${arg}' cleared`
+    }
+    case 'deny': {
+      if (!(arg in d.pending)) throw new Error(`no pending code '${arg}'`)
+      delete d.pending[arg]
+      await writeAccessState(accessFile, d)
+      return `denied + cleared code '${arg}'`
+    }
+    case 'add': {
+      if (!d.allowFrom.includes(arg)) d.allowFrom.push(arg)
+      await writeAccessState(accessFile, d)
+      return `added ${arg} to allowFrom`
+    }
+    case 'remove': {
+      d.allowFrom = d.allowFrom.filter(x => x !== arg)
+      await writeAccessState(accessFile, d)
+      return `removed ${arg} from allowFrom`
+    }
+    case 'policy': {
+      if (arg !== 'pairing' && arg !== 'allowlist' && arg !== 'disabled') {
+        throw new Error('policy must be: pairing | allowlist | disabled')
+      }
+      d.dmPolicy = arg
+      await writeAccessState(accessFile, d)
+      return `dmPolicy = ${arg}`
+    }
+  }
+}

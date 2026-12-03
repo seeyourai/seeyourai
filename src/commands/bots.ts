@@ -1,0 +1,190 @@
+// The `add | remove | list | config` verbs (a bot's shortcut, `alias`, is bot-shortcut.ts). What decides content (the .env
+// scaffold, secret masking, the config transforms) is pure and tested alone; the commands
+// are thin IO around it.
+
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
+import { ensureChannelFlag } from '../lib/channels/channel-setup.ts'
+import { hideCredentials } from '../lib/access/hide-credentials.ts'
+import { expandTilde } from '../lib/core/paths.ts'
+import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
+import { botEnvPath, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
+
+// ---------------------------------------------------------------------------
+// pure helpers
+// ---------------------------------------------------------------------------
+
+/** True for keys whose values should be masked in `config list`. */
+export function isSecretKey(key: string): boolean {
+  return /TOKEN|SECRET|PASSWORD|APIKEY|_KEY$/.test(key)
+}
+
+const SECRET_MASK = '••••• (use --reveal)'
+
+/** A `config list` view of a bot .env: secret values are masked (unless `reveal`),
+ *  everything else passes verbatim. The caller adds the `# <path>` header. */
+export function renderConfigList(envText: string, opts: { reveal?: boolean } = {}): string {
+  const out: string[] = []
+  for (const line of envText.split('\n')) {
+    if (line === '' || line.startsWith('#')) {
+      out.push(line)
+      continue
+    }
+    const eq = line.indexOf('=')
+    if (eq === -1) {
+      out.push(line)
+      continue
+    }
+    const k = line.slice(0, eq)
+    let v = line.slice(eq + 1)
+    if (!opts.reveal && v !== '') v = isSecretKey(k) ? SECRET_MASK : hideCredentials(v)
+    out.push(`${k}=${v}`)
+  }
+  // trim the trailing empty element split() leaves on a newline-terminated file
+  while (out.length && out[out.length - 1] === '') out.pop()
+  return out.join('\n')
+}
+
+export interface BotEnvScaffoldOpts {
+  repo?: string
+  dir?: string
+  harness?: string
+  /** Written as GIT_SYNC; unset = a comment, so the default. */
+  gitSync?: 'auto' | 'off'
+  /** false = without `--remote-control`, which needs a Claude subscription login. */
+  remoteControl?: boolean
+  /** Message channels its claude loads, by server name. */
+  channels?: string[]
+}
+
+/** The scaffold written by `seeyourai bot add`. */
+export function renderBotEnvScaffold(name: string, opts: BotEnvScaffoldOpts = {}): string {
+  const lines: string[] = []
+  lines.push(`# seeyourai declaration for '${name}' — NON-git config (keep secrets here, not in the brain repo)`)
+  lines.push('# One KEY=value per line; no comment after a value. All keys: examples/config/bot.env.example')
+  if (opts.repo) lines.push(`BOT_REPO=${opts.repo}`)
+  if (opts.dir) lines.push(`BOT_DIR=${opts.dir}`)
+  else lines.push(`# BOT_DIR=   (unset: the clone, checkouts/${name} in the harness's folder)`)
+  if (opts.harness) lines.push(`SEEYOURAI_DIR=${opts.harness}`)
+  lines.push(`TMUX_SESSION=${name}`)
+  let cmd = `claude --dangerously-skip-permissions${opts.remoteControl === false ? '' : ' --remote-control'}`
+  for (const c of opts.channels ?? []) cmd = ensureChannelFlag(cmd, c).cmd
+  lines.push(`BOT_CMD='${cmd}'`)
+  lines.push('# --- channel / Telegram config (non-git; safe to hold IDs here) ---')
+  lines.push(`# NOTIFY_CMD=~/.seeyourai/bots/${name}.notify.sh`)
+  lines.push('# FRAMEWORK/status alerts (back-online ping, crash loops, push failures, stuck')
+  lines.push('# prompts) go to the OPERATOR — set TELEGRAM_ADMIN_CHAT_ID (your numeric Telegram')
+  lines.push('# user id) ONCE in ~/.seeyourai/config and every bot inherits it. Admin-only,')
+  lines.push('# never a group. Override per-bot with TELEGRAM_ADMIN_CHAT_ID here only if needed.')
+  lines.push("# TELEGRAM_CHAT_ID is the bot's CONVERSATION chat (a DM or a group -100…). NOT")
+  lines.push('# where framework alerts go.')
+  lines.push('# TELEGRAM_CHAT_ID=')
+  lines.push('# When BOT_CMD enables the telegram channel, the harness isolates this')
+  lines.push('# bot to its own state dir + token (no collision with other bots). The state dir')
+  lines.push(`# defaults to ~/.seeyourai/channels/${name}/telegram.`)
+  lines.push('# TELEGRAM_BOT_TOKEN=')
+  lines.push('# TELEGRAM_STATE_DIR=')
+  lines.push('# SEEYOURAI_VERSION=v2026.12.1')
+  lines.push(opts.gitSync ? `GIT_SYNC=${opts.gitSync}` : '# GIT_SYNC=off')
+  return lines.join('\n') + '\n'
+}
+
+// ---------------------------------------------------------------------------
+// IO commands
+// ---------------------------------------------------------------------------
+
+export interface BotListEntry {
+  name: string
+  status: 'RUNNING' | 'stopped'
+  dir: string
+}
+
+/** List declared bots and whether each is running. `hasSession` is injected so
+ *  the enumeration is testable without a live tmux server. */
+export async function listBots(
+  botsDir: string,
+  seeyouraiHome: string,
+  hasSession: (session: string) => Promise<boolean>,
+): Promise<BotListEntry[]> {
+  const entries: BotListEntry[] = []
+  for (const { name, env } of (await readDeclared(botsDir, { sort: true, unreadable: 'throw' })) ?? []) {
+    const dir = expandTilde(env.BOT_DIR || join(seeyouraiHome, 'checkouts', name))
+    entries.push({ name, status: (await hasSession(sessionOf(name, env))) ? 'RUNNING' : 'stopped', dir })
+  }
+  return entries
+}
+
+/** A bot's name becomes a file name, a tmux session and a command on PATH. */
+export function assertBotName(name: string): void {
+  if (!BOT_NAME_RE.test(name)) throw new Error(`'${name}' is not a bot name (letters, digits, '-' and '_', starting with a letter or digit, at most 64)`)
+  if (name === 'seeyourai') throw new Error(`'${name}' is the harness's own command; give the bot another name`)
+}
+
+/** Where a new bot's declaration goes; throws on a bad name or one that is taken. */
+export async function assertNewBot(botsDir: string, name: string): Promise<string> {
+  assertBotName(name)
+  const f = botEnvPath(botsDir, name)
+  if (await Bun.file(f).exists()) {
+    throw new Error(`${f} already exists (edit it, or 'seeyourai bot remove ${name}' first)`)
+  }
+  return f
+}
+
+export interface AddBotOpts extends BotEnvScaffoldOpts {}
+
+/** Create a bot declaration file. Throws if it exists: never silently replace a config
+ *  that may hold secrets. */
+export async function addBot(botsDir: string, name: string, opts: AddBotOpts = {}): Promise<string> {
+  const f = await assertNewBot(botsDir, name)
+  await mkdir(botsDir, { recursive: true })
+  await writeFile(f, renderBotEnvScaffold(name, opts), { flag: 'wx', mode: 0o600 })
+  return f
+}
+
+export async function removeBot(botsDir: string, name: string): Promise<string> {
+  const f = botEnvPath(botsDir, name)
+  if (!(await Bun.file(f).exists())) throw new Error(`no such bot: ${name}`)
+  await rm(f)
+  return f
+}
+
+// --- config <bot> get|set|unset|list ---------------------------------------
+
+export async function configList(botsDir: string, name: string, opts: { reveal?: boolean } = {}): Promise<string> {
+  const f = botEnvPath(botsDir, name)
+  if (!(await Bun.file(f).exists())) {
+    throw new Error(`no such bot: ${name} (declare it: seeyourai bot add ${name})`)
+  }
+  const text = await readFile(f, 'utf8')
+  return `# ${f}\n${renderConfigList(text, opts)}`
+}
+
+export async function configGet(botsDir: string, name: string, key: string): Promise<string> {
+  const f = botEnvPath(botsDir, name)
+  if (!(await Bun.file(f).exists())) throw new Error(`no such bot: ${name}`)
+  const declared = parseEnvFile(await readFile(f, 'utf8'))
+  return declared[key] ?? ''
+}
+
+export async function configSet(botsDir: string, name: string, key: string, value: string): Promise<string> {
+  const f = botEnvPath(botsDir, name)
+  let text = ''
+  if (await Bun.file(f).exists()) {
+    text = await readFile(f, 'utf8')
+  } else {
+    await mkdir(botsDir, { recursive: true })
+    text = `# seeyourai declaration for '${name}'\n`
+  }
+  await writeFile(f, setLiveEnvLine(text, key, value))
+  await chmod(f, 0o600).catch(() => {})
+  return f
+}
+
+export async function configUnset(botsDir: string, name: string, key: string): Promise<string> {
+  const f = botEnvPath(botsDir, name)
+  if (!(await Bun.file(f).exists())) throw new Error(`no such bot: ${name}`)
+  const text = await readFile(f, 'utf8')
+  await writeFile(f, setLiveEnvLine(text, key, null))
+  return f
+}

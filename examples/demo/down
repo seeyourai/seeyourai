@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stop the demo: only its own processes and its own tmux socket. Deletes the sandbox.
+exec bun "$(dirname "$0")/kit/down.ts" "$@"

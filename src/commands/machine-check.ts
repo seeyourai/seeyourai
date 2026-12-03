@@ -1,0 +1,346 @@
+// Is this machine ready for bots? The checks behind `seeyourai doctor` and the
+// dashboard's "This machine" panel. Observed, never guessed: what cannot be told
+// from here is reported as unknown. Credentials are looked for, never read out.
+
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { statusFromTurn, type AssistantTurn } from '../lib/claude/auth-health.ts'
+import { lastOutcome, mb, onlyOnThisPath, speechPlan, type SpeechDeps } from '../lib/voice/speech-setup.ts'
+import { botPath, declaredBotDir } from '../lib/bot/config.ts'
+import { botsDirOf, readDeclared } from '../lib/bot/bot-roster.ts'
+import { MIN_CLAUDE, olderThan, TESTED_CLAUDE } from '../lib/claude/claude-version.ts'
+import { daemonOwner, otherDaemon, type DaemonOwner } from '../lib/access/daemon-proof.ts'
+import { serverPath } from '../lib/system/tmux.ts'
+import { execCapture, type ExecResult } from '../lib/system/proc.ts'
+import { DEFAULT_OLLAMA_URL } from '../lib/bot/provider.ts'
+import { overSsh } from './ask-daemon.ts'
+import { findNewestAssistantTurn } from './auth-health-check.ts'
+import { listModels } from './bot-provider.ts'
+import { INSTALL_CLAUDE } from './bot-ready.ts'
+import { defaultServiceDir } from './bot-service.ts'
+import { DAEMON_LABEL, DAEMON_UNIT, daemonUnit, daemonUnitPath, type DaemonUnit } from '../lib/system/daemon-unit.ts'
+import { machineWatchdogDir } from './ops-alert.ts'
+import { readDeliveryRecord } from './delivery.ts'
+import { deliveryStatus } from '../lib/channels/delivery.ts'
+import { compiledBinary } from '../lib/core/assets.ts'
+import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
+
+export interface MachineCheck {
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'channels' | 'ollama' | 'speech' | 'units' | 'cli'
+  label: string
+  required: boolean
+  /** warn = works, but look at it. unknown = cannot be told from here. */
+  state: 'ok' | 'warn' | 'fail' | 'unknown'
+  detail: string
+  fix?: { text: string; command?: string }
+}
+
+export interface MachineDeps {
+  seeyouraiHome: string
+  port: number
+  platform?: NodeJS.Platform
+  home?: string
+  env?: Record<string, string | undefined>
+  uid?: number
+  which?: (bin: string, path: string) => string | null
+  exec?: (cmd: string[]) => Promise<ExecResult>
+  newestTurn?: (botDir: string) => AssistantTurn | null
+  ollama?: () => Promise<{ ok: boolean; models?: number }>
+  owner?: (port: number, home: string) => Promise<DaemonOwner>
+  /** The PATH a running tmux server gives bots. */
+  tmuxPath?: () => Promise<string | null>
+  unitPath?: () => string | null
+  /** Whose the service file is; not asked when unitPath is given. */
+  unit?: () => DaemonUnit | null
+  /** Where systemd user units are. */
+  unitDir?: string
+  now?: () => number
+  exists?: (path: string) => boolean
+  /** For speech to text: see SpeechDeps. */
+  arch?: string
+  toolDirs?: string[]
+  osRelease?: () => string
+  /** The same checks, made by this account's dashboard: it runs in the login session, with its own settings. */
+  askDaemon?: () => Promise<MachineCheck[] | null>
+  /** Also say whether `seeyourai` is on this shell's PATH (asked at a command line). */
+  shell?: boolean
+  /** This is a binary install (that path): it needs no bun. Default: this process. */
+  binary?: string | null
+}
+
+type Found = Pick<MachineCheck, 'state' | 'detail' | 'fix'>
+
+const INSTALL = {
+  claude: { text: 'Install Claude Code.', command: INSTALL_CLAUDE },
+  bun: { text: 'Install Bun.', command: 'curl -fsSL https://bun.sh/install | bash' },
+}
+
+/** A tick runs every minute. */
+const TICK_STALE_MS = 5 * 60_000
+
+/** What a bot cannot do without, that is not there. (Signing in is a step of its own.) */
+export const blocking = (checks: MachineCheck[]) => checks.filter(c => ['claude', 'tmux', 'bun'].includes(c.id) && c.state === 'fail')
+
+/** Its row is not looked at here: Ollama is a step of its own. */
+export const noOllama = { ollama: async () => ({ ok: false }) }
+
+export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
+  const mac = (d.platform ?? process.platform) === 'darwin'
+  const env = d.env ?? process.env
+  const home = d.home ?? homedir()
+  const exec = d.exec ?? ((cmd: string[]) => execCapture(cmd, { timeoutMs: 10_000 }))
+  const now = (d.now ?? Date.now)()
+  // What decides whether a bot starts is the PATH its watchdog gives it.
+  const path = botPath((await (d.tmuxPath ?? serverPath)().catch(() => null)) ?? env.PATH)
+  // The launcher adds to PATH before this runs; this is what the shell had.
+  const shellPath = d.shell ? (env.SEEYOURAI_SHELL_PATH ?? env.PATH ?? '') : null
+  const usual = [join(home, '.local', 'bin'), join(home, '.bun', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'].join(':')
+  // A command run over SSH reads neither .zshrc nor .bashrc.
+  const profile = !mac ? '~/.bashrc' : env.SSH_CONNECTION && !env.SSH_TTY ? '~/.zshenv' : '~/.zshrc'
+  const which = d.which ?? ((bin: string, p: string) => Bun.which(bin, { PATH: p }))
+  const ssh = overSsh(env)
+  const binary = d.binary !== undefined ? d.binary : compiledBinary()
+
+  let asked: Promise<MachineCheck[] | null> | undefined
+  const fromDaemon = () => (asked ??= d.askDaemon ? d.askDaemon().catch(() => null) : Promise.resolve(null))
+
+  async function program(bin: string, args: string[], fix: MachineCheck['fix'], look = path): Promise<Found & { version?: string }> {
+    const at = which(bin, look)
+    if (!at) {
+      const elsewhere = which(bin, `${usual}:${shellPath ?? ''}`)
+      if (!elsewhere) return { state: 'fail', detail: 'Not installed, or not in any usual place.', fix }
+      return { state: 'fail', detail: `It is at ${elsewhere}, but not where bots look.`, fix: { text: 'Make it findable for bots.', command: `mkdir -p ~/.local/bin && ln -s ${elsewhere} ~/.local/bin/${bin}` } }
+    }
+    const r = await exec([at, ...args])
+    if (r.code !== 0) return { state: 'fail', detail: `${at} does not run (exit ${r.code}).`, fix }
+    const version = /\d+\.\d+(\.\d+)?\w*/.exec(r.stdout)?.[0]
+    const found: Found & { version?: string } = { state: 'ok', detail: `${version ? `${version}, ` : ''}${at}`, version }
+    if (shellPath !== null && !which(bin, shellPath)) {
+      const dir = dirname(at).replace(home, '$HOME')
+      return { ...found, state: 'warn', detail: `${found.detail}. Bots find it, but it is not on this shell's PATH.`, fix: { text: `To use it here, add this line to ${profile} and open a new terminal.`, command: `export PATH="${dir}:$PATH"` } }
+    }
+    return found
+  }
+
+  async function claude(): Promise<Found> {
+    const r = await program('claude', ['--version'], INSTALL.claude)
+    const v = r.version
+    if (!v) return r
+    const update = { text: 'Update it.', command: 'claude update' }
+    if (olderThan(v, MIN_CLAUDE)) return { state: 'fail', detail: `${r.detail}. Older than ${MIN_CLAUDE}: messages cannot reach a bot.`, fix: update }
+    if (r.state === 'ok' && olderThan(v, TESTED_CLAUDE)) return { state: 'warn', detail: `${r.detail}. Older than ${TESTED_CLAUDE}, which this was tested with.`, fix: update }
+    return r
+  }
+
+  /** What Claude Code itself says; null = it did not say. */
+  async function authStatus(): Promise<boolean | null> {
+    const at = which('claude', path)
+    if (!at) return null
+    const r = await exec([at, 'auth', 'status'])
+    try {
+      const v = (JSON.parse(r.stdout) as { loggedIn?: unknown }).loggedIn
+      return typeof v === 'boolean' ? v : null
+    } catch {
+      return null
+    }
+  }
+
+  async function login(): Promise<Found> {
+    const fix = { text: 'Run Claude Code in a terminal on this machine and log in (/login). Then restart any bot that was running.', command: 'claude' }
+    // What Claude last answered beats what is stored.
+    let newest: AssistantTurn | null = null
+    for (const dir of await claudeBotDirs(d.seeyouraiHome)) {
+      const t = (d.newestTurn ?? findNewestAssistantTurn)(dir)
+      if (t && (!newest || t.ts > newest.ts)) newest = t
+    }
+    const status = statusFromTurn(newest)
+    const age = status.kind === 'unknown' ? 0 : now - Date.parse(status.ts)
+    if (status.kind === 'ok' && age < 24 * 3600_000) return { state: 'ok', detail: `A bot got an answer from Claude ${ago(age)}.` }
+    if (status.kind === 'broken' && status.errorKind === 'authentication_failed') {
+      const since = age > 15 * 60_000 && (await authStatus()) === true
+      return since
+        ? { state: 'warn', detail: `Claude Code says it is logged in, but the last thing it told a bot (${ago(age)}) was that it is not.`, fix: { text: 'Restart that bot, or send it a message; the next answer settles it.' } }
+        : { state: 'fail', detail: `Claude told a bot it is not logged in, ${ago(age)}. (This clears at the next answer.)`, fix }
+    }
+    // Nothing recent to go by: is there a login at all?
+    const says = await authStatus()
+    if (says === true) return { state: 'ok', detail: 'Claude Code says it is logged in. A bot\'s first answer proves it.' }
+    if (mac && ssh) {
+      // The keychain is not open to an SSH session; the dashboard is not in one.
+      const theirs = (await fromDaemon())?.find(c => c.id === 'login')
+      if (theirs && theirs.state !== 'unknown') return { state: theirs.state, detail: `${theirs.detail} (Asked the dashboard: an SSH session cannot open the login keychain.)`, fix: theirs.fix }
+      return {
+        state: 'unknown', detail: 'Over SSH macOS keeps the login keychain shut, so Claude looks logged out here whether it is or not. That may be all this is.',
+        fix: { text: 'Start bots from the dashboard or their service, which run in the login session. To know, run doctor in a terminal at the machine.' },
+      }
+    }
+    if (says === false) return { state: 'fail', detail: 'Claude Code says it is not logged in.', fix }
+    return { state: 'unknown', detail: 'Claude Code did not say whether it is logged in.', fix: { text: 'Look for yourself.', command: 'claude auth status' } }
+  }
+
+  function cron(): Found {
+    const fix = { text: 'Run this in a terminal on this machine. macOS may ask whether it may administer your computer; allow it.', command: 'seeyourai install-cron' }
+    if (!mac) fix.text = 'Run this in a terminal on this machine.'
+    let at: number
+    try {
+      at = statSync(join(machineWatchdogDir(d.seeyouraiHome), 'last_tick')).mtimeMs
+    } catch {
+      return { state: 'fail', detail: 'It has never ticked, so schedules and memory sync do not run.', fix }
+    }
+    const age = now - at
+    if (age < TICK_STALE_MS) return { state: 'ok', detail: `Last tick ${ago(age)}.` }
+    return { state: 'fail', detail: `Last tick ${ago(age)}; it should be every minute.`, fix: { ...fix, text: `If this machine was just asleep, wait a minute. Otherwise: ${fix.text}` } }
+  }
+
+  async function daemon(): Promise<Found> {
+    const unit = (d.unitPath ?? (() => daemonUnitPath()))()
+    const theirs = (d.unit ?? (() => (d.unitPath ? null : daemonUnit())))()
+    const owner = await (d.owner ?? daemonOwner)(d.port, d.seeyouraiHome)
+    const up = owner !== 'none' && owner !== 'other'
+    if (!unit) return { state: 'unknown', detail: `${up ? 'It is running.' : 'It is not running.'} This system has no service manager that is known here.` }
+    if (theirs?.file && theirs.whose !== 'ours') {
+      const port = theirs.port === d.port || owner === 'other' ? d.port + 100 : d.port
+      const why = `This account has one dashboard service. ${theirs.why}`
+      return up ? { state: 'unknown', detail: `It is running, not as a service. ${why}` }
+        : { state: 'fail', detail: `It is not running. ${why}`, fix: { text: 'Run one for this home, and keep it open.', command: `seeyourai dashboard --port ${port}` } }
+    }
+    if (owner === 'other') return { state: 'fail', detail: `Not running. ${otherDaemon(d.port)}` }
+    const install = binary
+      ? { text: 'Install it as a service.', command: `${BINARY_INSTALL} --with-daemon` }
+      : { text: 'Install it as a service, in the seeyourai folder.', command: './install.sh --with-daemon' }
+    if (!existsSync(unit)) return { state: 'fail', detail: `${up ? 'It is running, but' : 'Not running, and'} not installed as a service, so it does not come back after a restart.`, fix: install }
+    const loaded = mac
+      ? (await exec(['launchctl', 'print', `gui/${d.uid ?? process.getuid?.() ?? 0}/${DAEMON_LABEL}`])).code === 0
+      : (await exec(['systemctl', '--user', 'is-active', DAEMON_UNIT])).code === 0
+    const start = { text: 'Start it.', command: 'seeyourai daemon start' }
+    if (!up) return { state: 'fail', detail: `Installed, but not answering on port ${d.port}.`, fix: start }
+    if (!loaded) return { state: ssh && mac ? 'unknown' : 'fail', detail: 'Running, but not as the installed service.', fix: start }
+    return { state: 'ok', detail: `Running as a service on port ${d.port}.` }
+  }
+
+  async function ollama(): Promise<Found> {
+    const r = await (d.ollama ?? (async () => {
+      const l = await listModels(DEFAULT_OLLAMA_URL, 1500)
+      return l.ok ? { ok: true, models: l.models.length } : { ok: false }
+    }))()
+    return r.ok
+      ? { state: 'ok', detail: `${r.models} model${r.models === 1 ? '' : 's'}.` }
+      : { state: 'unknown', detail: 'Not running here. Only needed for bots on a local model.', fix: { text: 'See docs/OLLAMA.md.' } }
+  }
+
+  /** What the microphone needs, where the dashboard looks for it. */
+  async function speech(): Promise<Found> {
+    const deps: SpeechDeps = { platform: d.platform, arch: d.arch, home, env, exists: d.exists, dirs: d.toolDirs, head: d.exists ? () => null : undefined, osRelease: d.osRelease }
+    const plan = speechPlan(deps)
+    const tried = plan.ready ? lastOutcome(plan, deps) : null
+    const ok: Found = tried?.ok === false
+      ? { state: 'warn', detail: `Speech to text is set up, but: ${tried.error}`, fix: tried.fix ?? { text: 'Try it again.', command: 'seeyourai speech setup' } }
+      : { state: 'ok', detail: tried ? 'Talk can hear you.' : 'What Talk needs to hear you is here.' }
+    if (plan.ready && !onlyOnThisPath(plan, deps)) return ok
+    // The dashboard's settings and PATH are what counts; a shell does not have them.
+    const theirs = (await fromDaemon())?.find(c => c.id === 'speech')
+    if (theirs) return theirs
+    if (plan.ready) return ok
+    const missing = plan.parts.filter(p => p.state !== 'ok').map(p => (p.detail.includes(p.path) ? p.detail : `${p.label}: ${p.detail[0]!.toLowerCase()}${p.detail.slice(1)}`)).join(' ')
+    const byHand = plan.manual.length > 1 ? { text: 'Some of this is to be done by hand. This says what.', command: 'seeyourai speech' } : plan.manual[0]
+    return {
+      state: 'warn', detail: `The microphone in Talk does not work. ${missing}`,
+      fix: byHand ?? { text: `Set it up here, or with the button on the Talk page${plan.download ? ` (downloads about ${mb(plan.download.bytes)})` : ''}.`, command: 'seeyourai speech setup' },
+    }
+  }
+
+  /** Unit files from before KillMode was in the templates. Not looked at: drop-ins. */
+  function oldUnits(): string[] {
+    const dir = d.unitDir ?? defaultServiceDir('linux', home)
+    return (existsSync(dir) ? readdirSync(dir) : []).filter(f => {
+      if (!f.endsWith('.service')) return false
+      const text = readFileSync(join(dir, f), 'utf8').replace(/^\s*[#;].*$/gm, '')
+      return /^ExecStart=.*(launch\s|internal daemon)/m.test(text) && /seeyourai|cli\.ts/.test(text) && !/^KillMode=(process|none)/m.test(text)
+    }).sort().map(f => join(dir, f))
+  }
+
+  const checks: Promise<MachineCheck>[] = []
+  const add = (id: MachineCheck['id'], label: string, required: boolean, f: () => Found | Promise<Found>) => checks.push(
+    (async () => ({ id, label, required, ...(await Promise.resolve().then(f).catch((e): Found => ({ state: 'unknown', detail: `Could not be checked: ${e instanceof Error ? e.message : String(e)}` }))) }))(),
+  )
+  add('claude', 'Claude Code', true, claude)
+  add('login', 'Logged in to Claude', true, login)
+  add('tmux', 'tmux', true, () => program('tmux', ['-V'], { text: 'Install tmux.', command: mac ? 'brew install tmux' : 'sudo apt install tmux' }, env.PATH ?? ''))
+  // The channel servers are started as plain `bun`, on the bot's PATH. A binary runs them itself.
+  add('bun', 'Bun', true, () => (binary ? { state: 'ok', detail: `Not needed: this seeyourai is one binary (${binary}).` } : program('bun', ['--version'], INSTALL.bun)))
+  add('cron', 'Every-minute tick', true, cron)
+  add('daemon', 'Dashboard service', true, daemon)
+  const old = mac ? [] : oldUnits()
+  if (old.length) {
+    add('units', 'Service files', false, () => ({
+      state: 'warn',
+      detail: `Stopping or restarting one of these can end every bot on this machine: ${old.join(', ')}.`,
+      fix: { text: 'Add the line KillMode=process under [Service] in each, then run this.', command: 'systemctl --user daemon-reload' },
+    }))
+  }
+  add('channels', 'Channel messages', false, () => channelDelivery(d.seeyouraiHome))
+  add('ollama', 'Ollama', false, ollama)
+  add('speech', 'Speech to text', false, speech)
+  if (d.shell) {
+    add('cli', 'seeyourai on PATH', false, () => {
+      const at = which('seeyourai', shellPath ?? '')
+      if (at) return { state: 'ok', detail: at }
+      return { state: 'fail', detail: `Not on this shell's PATH${ssh ? ' (a command run over SSH often gets a short PATH)' : ''}.`, fix: { text: `Use its full path (${join(d.seeyouraiHome, 'bin', 'seeyourai')}), or add this line to ${profile}.`, command: `export PATH="${join(d.seeyouraiHome, 'bin').replace(home, '$HOME')}:$PATH"` } }
+    })
+  }
+  return Promise.all(checks)
+}
+
+/**
+ * Do channel messages reach the bots? Each Claude bot's watchdog records it when Claude Code
+ * says they can't (lib/channels/delivery.ts). Typed instead is a warning; lost is a failure.
+ */
+async function channelDelivery(seeyouraiHome: string): Promise<Found> {
+  const said: { bot: string; text: string; error?: boolean }[] = []
+  for (const { name, env } of (await readDeclared(botsDirOf(seeyouraiHome), { sort: true, unreadable: 'empty' })) ?? []) {
+    if (env.BOT_PROVIDER && env.BOT_PROVIDER !== 'claude') continue
+    const s = deliveryStatus({ raw: env, record: readDeliveryRecord(join(declaredBotDir(seeyouraiHome, name, env), '.watchdog')) })
+    if (s.error || (s.mode === 'typed' && env.BOT_DELIVERY?.trim() !== 'typed')) said.push({ bot: name, ...s })
+  }
+  if (!said.length) return { state: 'ok', detail: 'No bot has found them off.' }
+  const detail = said.map(s => `${s.bot}: ${s.text}`).join('; ')
+  return said.some(s => s.error)
+    ? { state: 'fail', detail, fix: { text: 'Fix what it says, then restart that bot (seeyourai bot restart <bot>).' } }
+    : { state: 'warn', detail, fix: { text: 'Messages are typed into its session instead. Channels are tried again after a Claude Code update, or a day.' } }
+}
+
+/** Folders of declared bots that run on Claude. */
+async function claudeBotDirs(seeyouraiHome: string): Promise<string[]> {
+  const out: string[] = []
+  for (const { name, env } of (await readDeclared(botsDirOf(seeyouraiHome), { sort: false, unreadable: 'empty' })) ?? []) {
+    if (env.BOT_PROVIDER && env.BOT_PROVIDER !== 'claude') continue
+    out.push(declaredBotDir(seeyouraiHome, name, env))
+  }
+  return out
+}
+
+export function ago(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 90) return `${s}s ago`
+  if (s < 90 * 60) return `${Math.round(s / 60)} min ago`
+  if (s < 36 * 3600) return `${Math.round(s / 3600)}h ago`
+  return `${Math.round(s / 86400)} days ago`
+}
+
+export const machineOk = (checks: MachineCheck[]): boolean => !checks.some(c => c.required && c.state === 'fail')
+
+export function formatChecks(checks: MachineCheck[]): string {
+  const mark = { ok: 'ok  ', warn: 'warn', fail: 'FAIL', unknown: '?   ' } as const
+  const lines: string[] = []
+  for (const c of checks) {
+    lines.push(`${c.state === 'fail' && !c.required ? 'warn' : mark[c.state]}  ${c.label}${c.required ? '' : ' (optional)'}: ${c.detail}`)
+    if (c.state !== 'ok' && c.fix) {
+      lines.push(`        ${c.fix.text}`)
+      if (c.fix.command) lines.push(`          ${c.fix.command}`)
+    }
+  }
+  const bad = checks.filter(c => c.required && c.state === 'fail').length
+  lines.push('', bad ? `${bad} thing${bad === 1 ? '' : 's'} to fix.` : 'This machine is ready for bots.')
+  return lines.join('\n')
+}

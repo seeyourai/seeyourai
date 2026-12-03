@@ -1,0 +1,294 @@
+// How much of the operator's Claude plan is left: the 5-hour, 7-day and per-model weekly
+// windows, so a bot can look before it spends.
+//
+// From `GET https://api.anthropic.com/api/oauth/usage` with Claude Code's own OAuth token,
+// the source of its `/usage` screen. It costs nothing; reading the rate-limit headers of a
+// /v1/messages call spends a request and shows no per-model window.
+//
+// The token is READ ONLY. We never refresh it: that rotates a pair every Claude Code process
+// here shares, and a race can log the whole fleet out. Expired: reported, cache served.
+//
+// The result is cached on disk with a short TTL for every caller. On a failed fetch the cache
+// is served STALE, with its age.
+
+import { readFileSync, mkdirSync } from 'node:fs'
+import { defaultHarnessHome } from '../core/harness-home.ts'
+import { homedir, platform } from 'node:os'
+import { join, dirname } from 'node:path'
+import { expandTilde } from '../core/paths.ts'
+import { writeFileAtomicSync } from '../core/atomic-write.ts'
+
+const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage'
+const FETCH_TIMEOUT_MS = 8000
+const DEFAULT_TTL_MS = 60_000
+
+export interface LimitWindow {
+  /** Percent of the window consumed, 0–100. */
+  pct: number
+  /** ISO timestamp the window rolls over, or null if the API didn't say. */
+  resetsAt: string | null
+}
+
+export interface ScopedLimit {
+  /** e.g. `session`, `weekly_all`, `weekly_scoped`. */
+  kind: string
+  /** e.g. `session`, `weekly` — the window this limit belongs to. */
+  group: string
+  pct: number
+  /** The API's own read: `normal` | `warning` | … — trust it over a threshold of ours. */
+  severity: string
+  resetsAt: string | null
+  /** For `weekly_scoped`, which model the cap applies to (e.g. `Fable`); null when unscoped. */
+  model: string | null
+  /** Whether this limit is the one currently biting. */
+  active: boolean
+}
+
+export interface PlanLimits {
+  fiveHour: LimitWindow
+  sevenDay: LimitWindow
+  /** Every window the API reported, including the per-model weekly ones. */
+  limits: ScopedLimit[]
+  /** The window closest to its cap — the one worth deciding on. */
+  tightest: ScopedLimit | null
+  extraUsage: { enabled: boolean; pct: number; usedCredits: number; monthlyLimit: number } | null
+  /** Plan tier as the credentials store reports it (e.g. `max`). */
+  plan: string | null
+  /** When these numbers were fetched from the API (ISO). */
+  fetchedAt: string
+  /** Seconds since `fetchedAt`. 0-ish on a live read; large when serving stale cache. */
+  ageSeconds: number
+  source: 'live' | 'cache'
+  /** True when the live fetch failed and this is last-known-good. */
+  stale: boolean
+  /** Why the live fetch failed, when `stale`. */
+  error?: string
+}
+
+export interface PlanLimitsFailure {
+  ok: false
+  error: string
+}
+
+export type PlanLimitsResult = ({ ok: true } & PlanLimits) | PlanLimitsFailure
+
+interface Credentials {
+  accessToken: string
+  expiresAt?: number
+  subscriptionType?: string
+}
+
+function cachePath(home?: string): string {
+  const base = expandTilde(home || process.env.SEEYOURAI_HOME || defaultHarnessHome())
+  return join(base, 'cache', 'plan-limits.json')
+}
+
+/** Claude Code's OAuth token, read only. An env token wins: a headless host may have no
+ *  keychain and no credentials file. */
+async function readCredentials(): Promise<Credentials | { error: string }> {
+  const envToken = process.env.CLAUDE_CODE_OAUTH_TOKEN
+  if (envToken) return { accessToken: envToken }
+
+  if (platform() === 'darwin') {
+    try {
+      const proc = Bun.spawn(
+        ['security', 'find-generic-password', '-s', 'Claude Code-credentials', '-w'],
+        { stdout: 'pipe', stderr: 'pipe' },
+      )
+      const out = await new Response(proc.stdout).text()
+      if ((await proc.exited) === 0 && out.trim()) return parseCredentials(out)
+      // Fall through to the file: a Mac can still have a file-based store if
+      // the user logged in with CLAUDE_CODE_OAUTH_TOKEN or moved off keychain.
+    } catch {
+      /* fall through */
+    }
+  }
+
+  const file = join(homedir(), '.claude', '.credentials.json')
+  try {
+    return parseCredentials(readFileSync(file, 'utf8'))
+  } catch (err) {
+    return {
+      error:
+        platform() === 'darwin'
+          ? `no Claude credentials: keychain item 'Claude Code-credentials' unreadable and ${file} missing`
+          : `no Claude credentials at ${file} (${err instanceof Error ? err.message : String(err)})`,
+    }
+  }
+}
+
+function parseCredentials(raw: string): Credentials | { error: string } {
+  try {
+    const o = JSON.parse(raw)?.claudeAiOauth
+    if (!o?.accessToken) return { error: 'credentials store has no claudeAiOauth.accessToken' }
+    return { accessToken: o.accessToken, expiresAt: o.expiresAt, subscriptionType: o.subscriptionType }
+  } catch {
+    return { error: 'credentials store is not valid JSON' }
+  }
+}
+
+/** Unknown or absent windows become 0, never a throw: the payload has many nullable buckets. */
+export function normalizeUsage(raw: any, plan: string | null): PlanLimits {
+  const win = (b: any): LimitWindow => ({
+    pct: typeof b?.utilization === 'number' ? b.utilization : 0,
+    resetsAt: typeof b?.resets_at === 'string' ? b.resets_at : null,
+  })
+
+  const limits: ScopedLimit[] = Array.isArray(raw?.limits)
+    ? raw.limits.map((l: any) => ({
+        kind: String(l?.kind ?? 'unknown'),
+        group: String(l?.group ?? 'unknown'),
+        pct: typeof l?.percent === 'number' ? l.percent : 0,
+        severity: String(l?.severity ?? 'unknown'),
+        resetsAt: typeof l?.resets_at === 'string' ? l.resets_at : null,
+        model: typeof l?.scope?.model?.display_name === 'string' ? l.scope.model.display_name : null,
+        active: Boolean(l?.is_active),
+      }))
+    : []
+
+  const eu = raw?.extra_usage
+  const now = new Date().toISOString()
+
+  return {
+    fiveHour: win(raw?.five_hour),
+    sevenDay: win(raw?.seven_day),
+    limits,
+    tightest: limits.length ? limits.reduce((a, b) => (b.pct > a.pct ? b : a)) : null,
+    extraUsage: eu
+      ? {
+          enabled: Boolean(eu.is_enabled),
+          pct: typeof eu.utilization === 'number' ? eu.utilization : 0,
+          usedCredits: typeof eu.used_credits === 'number' ? eu.used_credits : 0,
+          monthlyLimit: typeof eu.monthly_limit === 'number' ? eu.monthly_limit : 0,
+        }
+      : null,
+    plan,
+    fetchedAt: now,
+    ageSeconds: 0,
+    source: 'live',
+    stale: false,
+  }
+}
+
+function readCache(home?: string): PlanLimits | null {
+  try {
+    const cached = JSON.parse(readFileSync(cachePath(home), 'utf8')) as PlanLimits
+    if (!cached?.fetchedAt) return null
+    return cached
+  } catch {
+    return null
+  }
+}
+
+function writeCache(data: PlanLimits, home?: string): void {
+  const file = cachePath(home)
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    // The daemon and a CLI invocation can land here at the same moment.
+    writeFileAtomicSync(file, JSON.stringify(data, null, 2))
+  } catch {
+    // A cache we can't write is a slower next call, not a failure.
+  }
+}
+
+function aged(cached: PlanLimits, error?: string): PlanLimits {
+  const age = Math.max(0, Math.round((Date.now() - Date.parse(cached.fetchedAt)) / 1000))
+  return { ...cached, ageSeconds: age, source: 'cache', stale: Boolean(error), ...(error ? { error } : {}) }
+}
+
+export interface PlanLimitsOpts {
+  /** Serve cache younger than this without hitting the network. Default 60s. */
+  ttlMs?: number
+  /** Ignore the cache and force a live read. */
+  fresh?: boolean
+  /** Answer from cache or not at all. For the per-turn context hook, which must never wait on
+   *  the network. */
+  cacheOnly?: boolean
+  /** Override SEEYOURAI_HOME (tests). */
+  home?: string
+}
+
+/** Current plan utilization. Never throws: every failure comes back as
+ *  `{ok:false,error}` or as stale cache with `stale:true` and the reason. */
+export async function planLimits(opts: PlanLimitsOpts = {}): Promise<PlanLimitsResult> {
+  const ttl = opts.ttlMs ?? DEFAULT_TTL_MS
+  const cached = readCache(opts.home)
+
+  if (!opts.fresh && cached) {
+    const ageMs = Date.now() - Date.parse(cached.fetchedAt)
+    if (ageMs >= 0 && ageMs < ttl) return { ok: true, ...aged(cached) }
+  }
+
+  const fail = (error: string): PlanLimitsResult =>
+    cached ? { ok: true, ...aged(cached, error) } : { ok: false, error }
+
+  // Cache-only callers stop here: stale-but-instant, or an honest miss.
+  if (opts.cacheOnly) return fail('cache-only read and the cache is empty')
+
+  const creds = await readCredentials()
+  if ('error' in creds) return fail(creds.error)
+  if (creds.expiresAt && creds.expiresAt < Date.now()) {
+    // Deliberately not refreshed — see the header. A host that runs bots keeps
+    // this fresh on its own; if it's expired here, something bigger is wrong.
+    return fail('Claude OAuth token is expired (harness does not refresh it — run any claude session to renew)')
+  }
+
+  try {
+    const res = await fetch(USAGE_URL, {
+      headers: {
+        Authorization: `Bearer ${creds.accessToken}`,
+        'anthropic-beta': 'oauth-2025-04-20',
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    })
+    if (!res.ok) return fail(`GET /api/oauth/usage → HTTP ${res.status}`)
+    const data = normalizeUsage(await res.json(), creds.subscriptionType ?? null)
+    writeCache(data, opts.home)
+    return { ok: true, ...data }
+  } catch (err) {
+    return fail(`GET /api/oauth/usage failed: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+function untilReset(iso: string | null): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso) - Date.now()
+  if (!Number.isFinite(ms)) return ''
+  if (ms <= 0) return ' (resetting)'
+  const h = Math.floor(ms / 3_600_000)
+  const m = Math.round((ms % 3_600_000) / 60_000)
+  return h > 0 ? ` (resets in ${h}h${m ? ` ${m}m` : ''})` : ` (resets in ${m}m)`
+}
+
+function bar(pct: number): string {
+  const filled = Math.max(0, Math.min(10, Math.round(pct / 10)))
+  return '█'.repeat(filled) + '·'.repeat(10 - filled)
+}
+
+export function formatPlanLimits(r: PlanLimitsResult): string {
+  if (!r.ok) return `plan limits unavailable: ${r.error}`
+
+  const lines: string[] = []
+  lines.push(`Claude plan usage${r.plan ? ` (${r.plan})` : ''}`)
+  lines.push(`  5-hour   ${bar(r.fiveHour.pct)} ${r.fiveHour.pct.toFixed(0).padStart(3)}%${untilReset(r.fiveHour.resetsAt)}`)
+  lines.push(`  7-day    ${bar(r.sevenDay.pct)} ${r.sevenDay.pct.toFixed(0).padStart(3)}%${untilReset(r.sevenDay.resetsAt)}`)
+
+  for (const l of r.limits) {
+    if (!l.model) continue // the unscoped ones are already the two lines above
+    const label = `7d ${l.model}`.padEnd(8)
+    lines.push(`  ${label} ${bar(l.pct)} ${l.pct.toFixed(0).padStart(3)}%${l.severity !== 'normal' ? `  ${l.severity}` : ''}`)
+  }
+
+  if (r.extraUsage) {
+    lines.push(
+      `  extra    ${r.extraUsage.enabled ? 'on' : 'off'}` +
+        (r.extraUsage.enabled ? ` — $${r.extraUsage.usedCredits.toFixed(2)} of $${r.extraUsage.monthlyLimit}` : ''),
+    )
+  }
+
+  if (r.stale) lines.push(`  ⚠ stale (${r.ageSeconds}s old): ${r.error}`)
+  else if (r.source === 'cache') lines.push(`  cached ${r.ageSeconds}s ago`)
+
+  return lines.join('\n')
+}

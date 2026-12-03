@@ -1,0 +1,8 @@
+{
+  "model": "claude-opus-5",
+  "history": [],
+  "rules": [
+    { "on": "hello|who are you", "say": "Hello! I am dinnerbot. Tell me what is in the fridge and I will find a dinner for it." },
+    { "on": "egg|rice", "say": "Egg fried rice. 15 minutes, one pan." }
+  ]
+}

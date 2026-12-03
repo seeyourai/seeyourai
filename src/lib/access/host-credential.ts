@@ -1,0 +1,166 @@
+// WHICH OTHER HOST IS THIS? For machine callers, which cannot type a PIN.
+//
+// Another seeyourai host reaches this one over the tailnet, and the local
+// Tailscale can say which machine a tailnet address is right now (`whois`). That
+// plus a list (`seeyourai auth hosts add <name>`, kept as the machine's stable
+// node id) is the whole credential: nothing to copy to the other host, nothing to
+// leak, and removing the line ends it.
+//
+// It says which MACHINE, not which program: anything running on a listed host,
+// as any user there, passes. That is why it opens only `hostRoute` below.
+
+import { isIP } from 'node:net'
+import { commandExists, execCapture } from '../system/proc.ts'
+import { UNVERIFIED } from '../channels/mail-address.ts'
+import { normalizeIp } from './peer-access.ts'
+import type { ListedHost } from './auth-store.ts'
+
+export { UNVERIFIED }
+
+export type TailnetNode = { nodeId: string; userId: string; tagged: boolean; name: string; hostname: string; ips: string[] }
+
+export type HostVerdict =
+  | { kind: 'listed'; name: string; aliases: string[]; chat: boolean }
+  /** This very machine, dialling its own tailnet address. */
+  | { kind: 'self'; name: string }
+  /** The owner's own machine, not on the list. */
+  | { kind: 'unlisted'; name: string }
+  /** Not on the tailnet, somebody else's, or Tailscale could not say. */
+  | { kind: 'unknown' }
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+const label = (v: unknown): string => {
+  const s = str(v).split('.')[0]!.toLowerCase()
+  return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(s) ? s : ''
+}
+const bare = (a: unknown): string => str(a).split('/')[0]!
+
+/** `tailscale whois --json <ip>`. */
+export function nodeFromWhois(raw: unknown): TailnetNode | null {
+  const n = (raw as { Node?: Record<string, unknown> } | null)?.Node
+  if (!n || !str(n.StableID) || typeof n.User !== 'number') return null
+  return {
+    nodeId: str(n.StableID), userId: String(n.User), tagged: Array.isArray(n.Tags) && n.Tags.length > 0,
+    name: label(n.Name) || label(n.ComputedName), hostname: label((n.Hostinfo as { Hostname?: unknown } | undefined)?.Hostname),
+    ips: Array.isArray(n.Addresses) ? n.Addresses.map(bare) : [],
+  }
+}
+
+/** One entry of `tailscale status --json` (Self, or a Peer). */
+export function nodeFromStatus(raw: unknown): TailnetNode | null {
+  const n = raw as Record<string, unknown> | null
+  if (!n || typeof n !== 'object' || !str(n.ID) || typeof n.UserID !== 'number') return null
+  return {
+    nodeId: str(n.ID), userId: String(n.UserID), tagged: Array.isArray(n.Tags) && n.Tags.length > 0,
+    name: label(n.DNSName) || label(n.HostName), hostname: label(n.HostName),
+    ips: Array.isArray(n.TailscaleIPs) ? n.TailscaleIPs.map(bare) : [],
+  }
+}
+
+export interface Tailnet {
+  whois(ip: string): Promise<TailnetNode | null>
+  status(): Promise<{ self: TailnetNode; peers: TailnetNode[] } | null>
+}
+
+/** The local Tailscale. Read-only commands; never run by the test suite. */
+export const localTailnet: Tailnet = {
+  async whois(ip) {
+    return nodeFromWhois(await tailscaleJson(['whois', '--json', ip]))
+  },
+  async status() {
+    const raw = (await tailscaleJson(['status', '--json'])) as { Self?: unknown; Peer?: Record<string, unknown> } | null
+    const self = nodeFromStatus(raw?.Self)
+    return self ? { self, peers: Object.values(raw?.Peer ?? {}).map(nodeFromStatus).filter((n): n is TailnetNode => !!n) } : null
+  },
+}
+
+/** A read-only question to the local Tailscale; null when it cannot say. */
+export async function tailscaleJson(args: string[]): Promise<unknown> {
+  if (process.env.SEEYOURAI_TEST_SANDBOX || !commandExists('tailscale')) return null
+  const r = await execCapture(['tailscale', ...args], { timeoutMs: 3000 })
+  if (r.code !== 0) return null
+  try { return JSON.parse(r.stdout) } catch { return null }
+}
+
+/** Same person's machine? A tagged one belongs to no person, and all tagged ones share one user id, so never. */
+const sameOwner = (a: TailnetNode, b: TailnetNode) => !a.tagged && !b.tagged && a.userId === b.userId
+
+export type HostVerifier = (ip: string | null | undefined, listed: readonly ListedHost[]) => Promise<HostVerdict>
+
+/** Answers are kept for a minute: an address can move to another machine, but not that often. */
+export function createHostVerifier(net: Tailnet = localTailnet, o: { ttlMs?: number; now?: () => number } = {}): HostVerifier {
+  const ttl = o.ttlMs ?? 60_000
+  const now = o.now ?? Date.now
+  const nodes = new Map<string, { at: number; node: Promise<TailnetNode | null> }>()
+  let self: { at: number; node: Promise<TailnetNode | null> } | null = null
+  return async (rawIp, listed) => {
+    const ip = normalizeIp(rawIp)
+    if (!ip || !isIP(ip)) return { kind: 'unknown' }
+    const t = now()
+    let hit = nodes.get(ip)
+    if (!hit || t - hit.at > ttl) {
+      if (nodes.size > 500) nodes.clear()
+      nodes.set(ip, (hit = { at: t, node: net.whois(ip).catch(() => null) }))
+    }
+    if (!self || t - self.at > ttl) self = { at: t, node: net.status().then(s => s?.self ?? null, () => null) }
+    const [node, me] = await Promise.all([hit.node, self.node])
+    // The address must be one that node holds, not one it merely routes for.
+    if (!node || !me || !node.ips.includes(ip) || !sameOwner(node, me)) return { kind: 'unknown' }
+    if (node.nodeId === me.nodeId) return { kind: 'self', name: me.name || UNVERIFIED }
+    const entry = listed.find(h => h.nodeId === node.nodeId && label(h.name) && label(h.name) !== UNVERIFIED)
+    if (!entry) return { kind: 'unlisted', name: node.name }
+    // The name it was listed under, so a renamed machine cannot become another one.
+    return { kind: 'listed', name: entry.name, aliases: [node.name, node.hostname, ...node.ips].filter(Boolean), chat: entry.chat === true }
+  }
+}
+
+/** The machine a name in `auth hosts add <name>` means, or why not. */
+export async function findHost(name: string, net: Tailnet = localTailnet): Promise<{ node: TailnetNode } | { error: string }> {
+  const want = name.trim().toLowerCase()
+  if (!label(want) || label(want) === UNVERIFIED) return { error: `'${name}' is not a host name` }
+  const st = await net.status()
+  if (!st) return { error: 'Tailscale is not running here, so no other host can be recognised' }
+  const all = st.peers.filter(p => p.name === label(want))
+  if (all.length !== 1) return { error: `no single machine named '${want}' on this tailnet (see: tailscale status)` }
+  const node = all[0]!
+  if (st.self.tagged) return { error: 'this machine is tagged in Tailscale, so it has no owner another one could share' }
+  if (node.tagged) return { error: `'${want}' is tagged in Tailscale, so it has no owner; only an untagged machine can be listed` }
+  if (!sameOwner(node, st.self)) return { error: `'${want}' belongs to someone else` }
+  return { node }
+}
+
+const SEG = '[A-Za-z0-9._-]+'
+const CHAT: [methods: string[], re: RegExp][] = [
+  [['GET', 'POST'], new RegExp(`^/api/chat/${SEG}/threads$`)],
+  [['GET'], new RegExp(`^/api/chat/${SEG}/threads/${SEG}$`)],
+  [['POST'], new RegExp(`^/api/chat/${SEG}/threads/${SEG}/(send|attach|react)$`)],
+  [['GET'], new RegExp(`^/api/chat/${SEG}/attachments/${SEG}$`)],
+]
+
+/**
+ * The machine routes: exactly what another host's daemon calls (commands/mail,
+ * discover, lib/channels/remote-bots). A bot name with an `@` is not one of them, so a
+ * listed host cannot use this one to reach a third.
+ */
+export function hostRoute(method: string, url: URL): 'mail' | 'describe' | 'chat' | null {
+  const p = url.pathname
+  if (p === '/api/mail') return method === 'POST' ? 'mail' : null
+  if (p === '/api/identity') return method === 'GET' ? 'describe' : null
+  if (p === '/api/fleet') return method === 'GET' && url.searchParams.get('local') === '1' ? 'describe' : null
+  return CHAT.some(([methods, re]) => methods.includes(method) && re.test(p)) ? 'chat' : null
+}
+
+/**
+ * Sent by every call one seeyourai daemon makes to another. A web page cannot
+ * add it to a request to another site without being let (CORS, which we never
+ * answer), and a browser's own navigations and images cannot carry it at all; Origin
+ * and Sec-Fetch alone would not do, as over http a plain GET has neither.
+ */
+export const HOST_CALL = { 'x-seeyourai-call': 'host' } as const
+
+/**
+ * One daemon calling another, as far as the request itself can say. Daemons dial
+ * addresses; a name in Host could be a page's own, pointed at us after it loaded.
+ */
+export const isHostCall = (req: Request): boolean =>
+  isIP((req.headers.get('host') ?? '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '')) !== 0 && req.headers.get('x-seeyourai-call') === 'host' && !req.headers.has('origin') && ![...req.headers.keys()].some(h => h.startsWith('sec-fetch-'))

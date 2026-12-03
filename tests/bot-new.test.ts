@@ -1,0 +1,577 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execCapture } from '../src/lib/system/proc.ts'
+import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { cleanPurpose, cloneQuietly, createBot, hideCredentials, nameError, NewBotError, planBot, repoError, renderAgentsMd, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
+import { renderConfigList } from '../src/commands/bots.ts'
+import { newBotRequest } from '../src/cli/bot-new-cli.ts'
+
+let root: string
+let home: string
+let bh: string
+let harness: string
+let bin: string
+let ollama: ReturnType<typeof Bun.serve> | undefined
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'syai-new-')))
+  home = join(root, 'home')
+  bh = join(home, '.seeyourai')
+  harness = join(root, 'harness')
+  bin = join(root, 'bin')
+  for (const d of [join(bh, 'bots'), bin, join(harness, 'src', 'commands'), join(harness, 'channels', 'web')]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(harness, 'src', 'commands', 'inject.ts'), '')
+  writeFileSync(join(harness, 'channels', 'web', 'server.ts'), '')
+})
+afterEach(() => {
+  ollama?.stop(true)
+  ollama = undefined
+  rmSync(root, { recursive: true, force: true })
+})
+
+const deps = (over: Partial<NewBotDeps> = {}): NewBotDeps => ({
+  seeyouraiHome: bh,
+  harnessDir: harness,
+  home,
+  shortcut: { bindir: bin, runner: ['/opt/seeyourai'] },
+  hasSession: async () => false,
+  which: () => null,
+  clone: async () => { throw new Error('no cloning here') },
+  channelDeps: async () => null,
+  ready: { which: () => '/usr/bin/claude', path: async () => null },
+  ...over,
+})
+const req = (over: Partial<NewBotRequest> = {}): NewBotRequest => ({ name: 'scout', purpose: 'Keeps the notes tidy.', where: 'new', consent: true, ...over })
+const envOf = (name = 'scout') => parseEnvFile(readFileSync(join(bh, 'bots', `${name}.env`), 'utf8'))
+const renderEnvKeys = (r: { envPath: string }) => Object.keys(parseEnvFile(readFileSync(r.envPath, 'utf8')))
+/** Everything under the test's folder. */
+const tree = () => [...new Bun.Glob('**/*').scanSync({ cwd: root, dot: true, onlyFiles: false })].sort()
+
+describe('the request', () => {
+  test('names', () => {
+    for (const n of ['scout', 'a', 'Scout-2', 'a_b']) expect(nameError(n)).toBeNull()
+    for (const n of ['', '-x', '../x', 'a/b', 'a b', 'a\nb', "a'b", 'a.b', 'a;rm', 'x'.repeat(65), 'seeyourai', 'dashboard', 'Dashboard']) expect(nameError(n), n).toBeString()
+  })
+
+  test('repositories: an address, never an option or a helper program', () => {
+    for (const r of ['https://example.com/a/b.git', 'ssh://git@example.com/a', 'git@example.com:a/b.git', 'example:a/b', 'file:///srv/a.git', '/srv/a.git', '~/code/a']) expect(repoError(r), r).toBeNull()
+    for (const r of ['', '-uo', '--upload-pack=touch /tmp/x', 'ext::sh -c id', 'ext::sh', 'fd::17', 'ssh://-oProxyCommand=id/x', 'ssh://u@-oProxyCommand=id/x', '-oProxyCommand=id:x', 'ftp://example.com/x', 'a\nb', 'https://example.com/a b', 'relative/path']) expect(repoError(r), r).toBeString()
+  })
+
+  test('folders that are refused', async () => {
+    mkdirSync(join(home, 'full'), { recursive: true })
+    writeFileSync(join(home, 'full', 'x'), '')
+    mkdirSync(join(home, 'taken'))
+    writeFileSync(join(bh, 'bots', 'other.env'), `BOT_DIR=${join(home, 'taken')}\n`)
+    symlinkSync(join(home, 'taken'), join(home, 'link'))
+    symlinkSync(harness, join(home, 'hlink'))
+    writeFileSync(join(home, 'file'), '')
+    const bad: [NewBotRequest['where'], string, RegExp][] = [
+      ['new', 'relative', /full path/],
+      ['new', '~', /home folder/],
+      ['existing', home, /home folder/],
+      ['existing', '/', /seeyourai itself/],
+      ['existing', root, /seeyourai itself/],
+      ['new', join(harness, 'bots', 'x'), /inside the seeyourai program/],
+      ['existing', harness, /inside the seeyourai program/],
+      ['new', join(home, 'hlink', 'x'), /inside the seeyourai program/],
+      ['new', join(home, 'nothere', '..', 'hlink', 'x'), /inside the seeyourai program/],
+      ['new', join(bh, 'x'), /keeps its own files/],
+      ['existing', join(home, 'taken'), /other already lives there/],
+      ['existing', join(home, 'link'), /other already lives there/],
+      ['new', join(home, 'full'), /already exists/],
+      ['repo', join(home, 'full'), /already exists/],
+      ['existing', join(home, 'nope'), /no such folder/],
+      ['existing', join(home, 'file'), /not a folder/],
+      ['new', join(home, 'a\nBOT_CMD=id'), /line breaks/],
+    ]
+    for (const [where, dir, why] of bad) {
+      const p = await planBot(req({ where, dir, repo: '/srv/x' }), deps())
+      expect(p.errors.dir ?? 'accepted', `${where} ${dir}`).toMatch(why)
+    }
+  })
+
+  test("macOS's other spelling of a taken folder", async () => {
+    mkdirSync(join(home, 'taken'))
+    if (!existsSync(join(home, 'TAKEN'))) return // a case-sensitive disk
+    writeFileSync(join(bh, 'bots', 'other.env'), `BOT_DIR=${join(home, 'taken')}\n`)
+    expect((await planBot(req({ where: 'existing', dir: join(home, 'TAKEN') }), deps())).errors.dir).toContain('other already lives there')
+  })
+
+  test("inside another bot's folder is allowed, and said", async () => {
+    mkdirSync(join(home, 'taken'))
+    writeFileSync(join(bh, 'bots', 'other.env'), `BOT_DIR=${join(home, 'taken')}\n`)
+    const p = await planBot(req({ dir: join(home, 'taken', 'x') }), deps())
+    expect(p.errors).toEqual({})
+    expect(p.warnings[0]).toContain("inside other's folder")
+  })
+
+  test('taken names: declared in any case, or a session', async () => {
+    writeFileSync(join(bh, 'bots', 'scout.env'), '')
+    expect((await planBot(req({ name: 'SCOUT' }), deps())).errors.name).toContain('already')
+    expect((await planBot(req({ name: 'fox' }), deps({ hasSession: async s => s === 'fox' }))).errors.name).toContain('session')
+    writeFileSync(join(bh, 'bots', 'a.env'), 'TMUX_SESSION=fox\n')
+    expect((await planBot(req({ name: 'fox' }), deps())).errors.name).toContain('session')
+  })
+
+  test('a purpose, unless the folder says it', async () => {
+    expect((await planBot(req({ purpose: ' ' }), deps())).errors.purpose).toBeString()
+    mkdirSync(join(home, 'old'))
+    writeFileSync(join(home, 'old', 'CLAUDE.md'), 'x')
+    const p = await planBot(req({ purpose: '', where: 'existing', dir: join(home, 'old') }), deps())
+    expect(p.errors).toEqual({})
+    expect(p.will).toContain('Keep its CLAUDE.md as it is')
+    expect(p.instructionsFile).toBe('CLAUDE.md')
+  })
+
+  test('an AGENTS.md says it too', async () => {
+    mkdirSync(join(home, 'old'))
+    writeFileSync(join(home, 'old', 'AGENTS.md'), 'x')
+    const p = await planBot(req({ purpose: '', where: 'existing', dir: join(home, 'old') }), deps())
+    expect(p.errors).toEqual({})
+    expect(p.will).toContain('Keep its AGENTS.md as it is')
+    expect(p.instructionsFile).toBe('AGENTS.md')
+  })
+
+  test('a new folder will get an AGENTS.md', async () => {
+    const p = await planBot(req(), deps())
+    expect(p.instructionsFile).toBeNull()
+    expect(p.will).toContain('Write AGENTS.md there, from what you said')
+  })
+})
+
+describe('create', () => {
+  test('a Claude bot: folder, channels, declaration, shortcut', async () => {
+    const r = await createBot(req(), deps())
+    const dir = join(home, 'bots', 'scout')
+    expect(r).toEqual({ name: 'scout', dir, envPath: join(bh, 'bots', 'scout.env'), shortcut: { link: join(bin, 'scout') }, warnings: [] })
+    expect(envOf().BOT_DIR).toBe(dir)
+    expect(envOf().BOT_CMD).toBe('claude --dangerously-skip-permissions --remote-control --dangerously-load-development-channels server:mail server:web')
+    expect(statSync(r.envPath).mode & 0o777).toBe(0o600)
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.'))
+    expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(false)
+    expect(Object.keys(JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers).sort()).toEqual(['mail', 'web'])
+  })
+
+  test('without Remote Control', async () => {
+    await createBot(req({ remoteControl: false }), deps())
+    expect(envOf().BOT_CMD).not.toContain('remote-control')
+  })
+
+  test('not without consent', async () => {
+    const before = tree()
+    for (const consent of [undefined, false, 'yes' as unknown as boolean]) await expect(createBot(req({ consent }), deps())).rejects.toThrow('permission prompts off')
+    expect(tree()).toEqual(before)
+  })
+
+  test("an existing folder: its CLAUDE.md and other servers stay, a stale harness's channels are replaced", async () => {
+    const dir = join(home, 'old')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'CLAUDE.md'), 'mine')
+    writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { mine: { command: 'x' }, web: { command: 'bun', args: ['/gone/channels/web/server.ts'] } } }))
+    await createBot(req({ where: 'existing', dir }), deps())
+    expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toBe('mine')
+    // Claude Code loads AGENTS.md only when there is no CLAUDE.md: never give it both.
+    expect(existsSync(join(dir, 'AGENTS.md'))).toBe(false)
+    const mcp = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers
+    expect(mcp.mine).toEqual({ command: 'x' })
+    expect(mcp.web.args).toEqual([join(harness, 'channels', 'web', 'server.ts')])
+  })
+
+  test('an existing folder with an AGENTS.md: kept, and no CLAUDE.md is written', async () => {
+    const dir = join(home, 'old')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'AGENTS.md'), 'mine')
+    await createBot(req({ where: 'existing', dir }), deps())
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe('mine')
+    expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(false)
+  })
+
+  test('a CLAUDE.md that is a link to nowhere is still not ours to write', async () => {
+    const dir = join(home, 'old')
+    mkdirSync(dir)
+    symlinkSync(join(root, 'elsewhere'), join(dir, 'CLAUDE.md'))
+    await createBot(req({ where: 'existing', dir }), deps())
+    expect(existsSync(join(root, 'elsewhere'))).toBe(false)
+    expect(lstatSync(join(dir, 'CLAUDE.md')).isSymbolicLink()).toBe(true)
+    expect(existsSync(join(dir, 'AGENTS.md'))).toBe(false)
+  })
+
+  test('an .mcp.json that is a link, or not JSON: refused, everything as it was', async () => {
+    const dir = join(home, 'old')
+    mkdirSync(dir)
+    writeFileSync(join(root, 'target.json'), '{}')
+    symlinkSync(join(root, 'target.json'), join(dir, '.mcp.json'))
+    let before = tree()
+    await expect(createBot(req({ where: 'existing', dir }), deps())).rejects.toThrow('symlink')
+    expect(tree()).toEqual(before)
+    expect(readFileSync(join(root, 'target.json'), 'utf8')).toBe('{}')
+    rmSync(join(dir, '.mcp.json'))
+    writeFileSync(join(dir, '.mcp.json'), '{nope')
+    before = tree()
+    await expect(createBot(req({ where: 'existing', dir }), deps())).rejects.toThrow('not valid JSON')
+    expect(tree()).toEqual(before)
+  })
+
+  test('a failure half way leaves nothing behind', async () => {
+    const before = tree()
+    chmodSync(join(bh, 'bots'), 0o500) // the declaration is written last
+    try {
+      await expect(createBot(req({ dir: join(home, 'a', 'b', 'c') }), deps())).rejects.toThrow()
+    } finally {
+      chmodSync(join(bh, 'bots'), 0o700)
+    }
+    expect(tree()).toEqual(before)
+  })
+
+  test('…and an existing folder as it was', async () => {
+    const dir = join(home, 'old')
+    mkdirSync(dir)
+    writeFileSync(join(dir, '.mcp.json'), '{"mcpServers":{}}')
+    const before = tree()
+    chmodSync(join(bh, 'bots'), 0o500)
+    try {
+      await expect(createBot(req({ where: 'existing', dir }), deps())).rejects.toThrow()
+    } finally {
+      chmodSync(join(bh, 'bots'), 0o700)
+    }
+    expect(tree()).toEqual(before)
+    expect(readFileSync(join(dir, '.mcp.json'), 'utf8')).toBe('{"mcpServers":{}}')
+  })
+
+  test('channel packages that cannot be installed: nothing is made', async () => {
+    const before = tree()
+    await expect(createBot(req(), deps({ channelDeps: async () => 'no network' }))).rejects.toThrow('no network')
+    expect(tree()).toEqual(before)
+  })
+
+  test('no claude: nothing is made, on Ollama either', async () => {
+    const before = tree()
+    for (const provider of ['claude', 'ollama'] as const) {
+      await expect(createBot(req({ provider, model: 'm' }), deps({ ready: { which: () => null, path: async () => null } }))).rejects.toThrow('Install Claude Code first')
+    }
+    expect(tree()).toEqual(before)
+  })
+
+  test('pressed twice: one bot', async () => {
+    const slow = deps({ channelDeps: async () => { await Bun.sleep(30); return null } })
+    const r = await Promise.allSettled([createBot(req(), slow), createBot(req(), slow)])
+    expect(r.map(x => x.status).sort()).toEqual(['fulfilled', 'rejected'])
+    const no = r.find(x => x.status === 'rejected') as PromiseRejectedResult
+    expect((no.reason as NewBotError).status).toBe(409)
+    expect(readdirSync(join(bh, 'bots'))).toEqual(['scout.env'])
+    // and again, later
+    await expect(createBot(req({ dir: join(home, 'elsewhere') }), deps())).rejects.toThrow('already a bot')
+    expect(existsSync(join(home, 'elsewhere'))).toBe(false)
+  })
+
+  test('what is typed cannot become another setting', async () => {
+    const evil = "Be nice.\r\nBOT_CMD='id'\n# Memory\n\u0007\u202Etxt ${HOME} `id` '\""
+    const plain = renderEnvKeys(await createBot(req({ name: 'plain' }), deps()))
+    const r = await createBot(req({ purpose: evil, dir: join(home, 'a b;id') }), deps())
+    expect(renderEnvKeys(r)).toEqual(plain)
+    expect(envOf().BOT_DIR).toBe(join(home, 'a b;id'))
+    expect(envOf().BOT_CMD).toBe(envOf('plain').BOT_CMD!)
+    expect(readFileSync(r.envPath, 'utf8')).not.toContain('Be nice')
+    const md = readFileSync(join(r.dir, 'AGENTS.md'), 'utf8')
+    expect(md).toContain("Be nice.\nBOT_CMD='id'\n# Memory\ntxt ${HOME} `id` '\"\n")
+    expect(md).not.toMatch(/[\r\u0007\u202e]/)
+    // A folder the .env cannot say is refused, and not made.
+    const before = tree()
+    await expect(createBot(req({ name: 'other', dir: join(home, "a\nBOT_CMD='id'") }), deps())).rejects.toThrow()
+    expect(tree()).toEqual(before)
+    await createBot(req({ name: 'other', dir: join(home, "a b$(id)'q") }), deps())
+    expect(renderEnvKeys({ envPath: join(bh, 'bots', 'other.env') })).toEqual(plain)
+    expect(envOf('other').BOT_DIR).toBe(join(home, "a b$(id)'q"))
+  })
+
+  test('the purpose, cleaned', () => {
+    expect(cleanPurpose('  a\r\nb\rc\n\td  ')).toBe('a\nb\nc\n\td')
+    expect(cleanPurpose('\u0000a\u0007b\u001b[31mc\u007f')).toBe('ab[31mc')
+    for (const c of ['\u200b', '\u200e', '\u200f', '\u202a', '\u202e', '\u2066', '\u2069', '\ufeff']) expect(cleanPurpose(`a${c}b`), escape(c)).toBe('ab')
+    expect(cleanPurpose('ümlaut 日本 \u200d')).toContain('日本') // joiners are writing
+    expect(cleanPurpose('\r\n \u200b')).toBe('')
+  })
+
+  describe('git', () => {
+    const line = () => readFileSync(join(bh, 'bots', 'scout.env'), 'utf8').match(/^#? ?GIT_SYNC=.*$/m)?.[0]
+    const put = () => { mkdirSync(join(home, 'mine')); writeFileSync(join(home, 'mine', 'x'), '') }
+    const said = async (r: NewBotRequest) => (await planBot(r, deps())).will.join('\n')
+
+    test('a folder that was there: nothing is committed unless asked for', async () => {
+      put()
+      const r = req({ where: 'existing', dir: join(home, 'mine') })
+      expect(await said(r)).toContain('Commit and push nothing')
+      await createBot(r, deps())
+      expect(envOf().GIT_SYNC).toBe('off')
+    })
+    test('asked for', async () => {
+      put()
+      const r = req({ where: 'existing', dir: join(home, 'mine'), gitSync: true })
+      expect(await said(r)).toContain('Commit and push everything in this folder, every minute')
+      await createBot(r, deps())
+      expect(envOf().GIT_SYNC).toBe('auto')
+    })
+    test('a repository', async () => {
+      const r = req({ where: 'repo', repo: 'https://example.com/a' })
+      expect(await said(r)).toContain('Commit and push nothing')
+      await createBot(r, deps({ clone: async (_r, d) => { mkdirSync(d, { recursive: true }); return true } }))
+      expect(envOf().GIT_SYNC).toBe('off')
+    })
+    test('a new folder: as for every bot, and said', async () => {
+      expect(await said(req())).toContain('in a git repository')
+      await createBot(req(), deps())
+      expect(envOf().GIT_SYNC).toBeUndefined()
+      expect(line()).toBe('# GIT_SYNC=off')
+    })
+  })
+
+  test('odd but honest folder names survive the .env', async () => {
+    for (const [i, n] of ['with space', 'ümlaut', 'a#b', 'a=b', 'a"b', "a'b", 'a$b', 'a\\b', ' x'].entries()) {
+      const name = `n${i}`
+      const dir = join(home, n)
+      const made = await createBot(req({ name, dir }), deps()).then(() => true, e => e.message as string)
+      if (made === true) expect(envOf(name).BOT_DIR, n).toBe(dir.trim())
+      else {
+        expect(made, n).toContain('cannot be written')
+        expect(existsSync(dir)).toBe(false)
+      }
+    }
+  })
+
+  test('a name that is a command already gets no shortcut', async () => {
+    const r = await createBot(req({ name: 'git' }), deps({ which: () => '/usr/bin/git' }))
+    expect(r.shortcut).toEqual({ why: '/usr/bin/git is already a command' })
+    expect(existsSync(join(bin, 'git'))).toBe(false)
+  })
+})
+
+describe('a repository', () => {
+  async function repo(files: Record<string, string>): Promise<string> {
+    const at = join(root, 'src.git')
+    mkdirSync(at)
+    for (const [f, t] of Object.entries(files)) writeFileSync(join(at, f), t)
+    const git = (...a: string[]) => execCapture(['git', '-C', at, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', ...a])
+    await git('init', '-q')
+    await git('add', '.')
+    await git('commit', '-qm', 'x')
+    return at
+  }
+
+  test('cloned, its CLAUDE.md kept', async () => {
+    const src = await repo({ 'CLAUDE.md': 'from the repo', 'a.txt': '1' })
+    const r = await createBot(req({ where: 'repo', repo: src, purpose: 'ignored' }), deps({ clone: cloneQuietly }))
+    expect(readFileSync(join(r.dir, 'CLAUDE.md'), 'utf8')).toBe('from the repo')
+    expect(existsSync(join(r.dir, 'AGENTS.md'))).toBe(false)
+    expect(readFileSync(join(r.dir, 'a.txt'), 'utf8')).toBe('1')
+    expect(envOf().BOT_REPO).toBe(src)
+  })
+
+  test('a clone that fails: why, and nothing left', async () => {
+    const before = tree()
+    await expect(createBot(req({ where: 'repo', repo: join(root, 'nope') }), deps({ clone: cloneQuietly }))).rejects.toThrow('could not clone')
+    expect(tree()).toEqual(before)
+  })
+
+  test('a clone whose .mcp.json is unusable is put away again', async () => {
+    const src = await repo({ '.mcp.json': 'not json' })
+    const before = tree()
+    await expect(createBot(req({ where: 'repo', repo: src }), deps({ clone: cloneQuietly }))).rejects.toThrow('not valid JSON')
+    expect(tree()).toEqual(before)
+  })
+
+  test('git itself refuses a helper, should one get past the check', async () => {
+    await expect(cloneQuietly(`ext::touch ${join(root, 'pwned')}`, join(root, 'out'))).rejects.toThrow('could not clone')
+    expect(existsSync(join(root, 'pwned'))).toBe(false)
+  })
+
+  test('what may be shown of its address', async () => {
+    const shown: Record<string, string> = {
+      'https://user:secret@example.com/x': 'https://***@example.com/x',
+      'https://tok/en@example.com/x': 'https://***@example.com/x',
+      'https://u:p@ss@example.com/x': 'https://***@example.com/x',
+      'https://u:p/a@ss/w@example.com/x': 'https://***@example.com/x',
+      'https://tok.en/rest@example.com/x': 'https://***@example.com/x',
+      "fatal: unable to access 'https://t0ken@example.com/x/': no": "fatal: unable to access 'https://***@example.com/x/': no",
+      'https://example.com/x': 'https://example.com/x',
+      'https://example.com/@scope/x': 'https://example.com/@scope/x',
+      'git@example.com:a/b': 'git@example.com:a/b',
+      'ssh://git@example.com/a': 'ssh://git@example.com/a',
+      'ssh://git:pw@example.com/a': 'ssh://***@example.com/a',
+    }
+    for (const [from, to] of Object.entries(shown)) expect(hideCredentials(from)).toBe(to)
+    const repo = 'https://t0k/en@example.com/x'
+    expect((await planBot(req({ where: 'repo', repo }), deps())).will.join()).not.toContain('t0k')
+    const lines: string[] = []
+    await createBot(req({ where: 'repo', repo }), deps({ say: l => void lines.push(l), clone: async (_r, d) => { mkdirSync(d, { recursive: true }); return true } }))
+    expect(envOf().BOT_REPO).toBe(repo)
+    expect(lines.join()).not.toContain('t0k')
+    expect(renderConfigList(readFileSync(join(bh, 'bots', 'scout.env'), 'utf8'))).not.toContain('t0k')
+  })
+
+  // A `git` that never ends, and whose child keeps its stderr.
+  const stuckGit = async (fn: (gitPid: () => number, childPid: () => number) => Promise<void>) => {
+    const fake = join(root, 'fakebin')
+    mkdirSync(fake)
+    writeFileSync(join(fake, 'git'), `#!/bin/sh\nfor a; do last=$a; done; mkdir -p "$last"; echo half > "$last/half"\nsleep 300 &\necho $! > ${root}/child\necho $$ > ${root}/git\nwait\n`)
+    chmodSync(join(fake, 'git'), 0o755)
+    const was = process.env.PATH
+    process.env.PATH = `${fake}:${was}`
+    const pid = (f: string) => Number(readFileSync(join(root, f), 'utf8'))
+    try {
+      await fn(() => pid('git'), () => pid('child'))
+    } finally {
+      process.env.PATH = was
+      for (const f of ['git', 'child']) try { process.kill(pid(f), 'SIGKILL') } catch { /* gone, as it should be */ }
+    }
+  }
+  const gone = async (pid: number) => {
+    for (let i = 0; i < 40; i++) {
+      try { process.kill(pid, 0) } catch { return true }
+      await Bun.sleep(50)
+    }
+    return false
+  }
+
+  test('a clone that gets nowhere is ended, with all it started, and leaves nothing', async () => {
+    await stuckGit(async (git, child) => {
+      const before = tree()
+      const t = Date.now()
+      await expect(createBot(req({ where: 'repo', repo: 'https://example.com/a' }), deps({ clone: (r, d) => cloneQuietly(r, d, 1) }))).rejects.toThrow('not done after')
+      expect(Date.now() - t).toBeLessThan(5000)
+      expect(await gone(git())).toBe(true)
+      expect(await gone(child())).toBe(true)
+      expect(tree().filter(x => x !== 'git' && x !== 'child')).toEqual(before)
+    })
+  }, 20_000)
+
+  test('a clone that is called off', async () => {
+    await stuckGit(async (git, child) => {
+      const stop = new AbortController()
+      setTimeout(() => stop.abort(), 700)
+      await expect(cloneQuietly('https://example.com/a', home, 60, stop.signal)).rejects.toThrow('stopped')
+      expect((await gone(git())) && (await gone(child()))).toBe(true)
+    })
+  }, 20_000)
+
+  // A clone in a process of its own, sent a signal once git is at it.
+  const signalled = async (sig: 'SIGTERM' | 'SIGHUP' | 'SIGINT', before = '') => {
+    let left: string[] = []
+    let p!: { signalCode: string | null; exitCode: number | null }
+    await stuckGit(async (git, child) => {
+      const src = `
+        import { placeBot } from '${join(import.meta.dir, '../src/commands/bot-create.ts')}'
+        import { cloneQuietly } from '${join(import.meta.dir, '../src/commands/bot-new.ts')}'
+        ${before}
+        await placeBot({ botDir: '${root}/new/deep/one', envPath: '${root}/one.env', env: '', repo: 'https://example.com/a', say() {}, check: () => ({ json: '', changed: false, before: null, said: '' }), clone: (r, d) => cloneQuietly(r, d, 60) })`
+      const proc = Bun.spawn([process.execPath, '-e', src], { env: process.env, stdout: 'ignore', stderr: 'ignore' })
+      for (let i = 0; i < 100 && !existsSync(join(root, 'git')); i++) await Bun.sleep(50)
+      expect(readdirSync(join(root, 'new', 'deep'))[0]).toStartWith('one.syai-new-')
+      proc.kill(sig)
+      await proc.exited
+      expect((await gone(git())) && (await gone(child()))).toBe(true)
+      left = readdirSync(root).filter(f => f === 'new' || f === 'one.env')
+      p = proc
+    })
+    return { left, signal: p.signalCode, code: p.exitCode }
+  }
+
+  for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const) {
+    test(`ended by ${sig} in the middle of a clone: git goes too, and the folder`, async () => {
+      expect(await signalled(sig)).toEqual({ left: [], signal: sig, code: null })
+    }, 20_000)
+  }
+
+  test('one that handles the signal itself still does', async () => {
+    expect(await signalled('SIGTERM', "process.on('SIGTERM', () => setTimeout(() => process.exit(7), 300))")).toEqual({ left: [], signal: null, code: 7 })
+  }, 20_000)
+
+  test('git that is gone while what it started holds its output', async () => {
+    const fake = join(root, 'fakebin')
+    mkdirSync(fake)
+    writeFileSync(join(fake, 'git'), `#!/bin/sh\necho no such host >&2\nsleep 20 &\necho $! > ${root}/child\nexit 128\n`)
+    chmodSync(join(fake, 'git'), 0o755)
+    const was = process.env.PATH
+    process.env.PATH = `${fake}:${was}`
+    try {
+      const t = Date.now()
+      await expect(cloneQuietly('https://example.com/a', join(root, 'out'), 60)).rejects.toThrow('no such host')
+      expect(Date.now() - t).toBeLessThan(5000)
+    } finally {
+      process.env.PATH = was
+      process.kill(Number(readFileSync(join(root, 'child'), 'utf8')), 'SIGKILL')
+    }
+  }, 20_000)
+})
+
+describe('on Ollama', () => {
+  const serve = (models: object[]) => {
+    ollama = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async r => {
+      if (new URL(r.url).pathname === '/api/tags') return Response.json({ models })
+      return Response.json({ parameters: 'num_ctx 65536', capabilities: ['tools'] })
+    } })
+    return `http://127.0.0.1:${ollama.port}`
+  }
+  test('the same checks as `add`, with an AGENTS.md', async () => {
+    const url = serve([{ name: 'm:1', capabilities: ['tools'] }])
+    const r = await createBot(req({ provider: 'ollama', model: 'm:1', ollamaUrl: url, replies: 'text' }), deps())
+    expect(envOf().BOT_PROVIDER_MODEL).toBe('m:1')
+    expect(envOf().BOT_CMD).not.toContain('skip-permissions')
+    expect(readFileSync(join(r.dir, 'AGENTS.md'), 'utf8')).toContain('Keeps the notes tidy.')
+    expect(Object.keys(JSON.parse(readFileSync(join(r.dir, '.mcp.json'), 'utf8')).mcpServers)).toEqual(['web'])
+  })
+  test('a model that is not there: nothing is made', async () => {
+    const url = serve([{ name: 'm:1', capabilities: ['tools'] }])
+    const before = tree()
+    await expect(createBot(req({ provider: 'ollama', model: 'other', ollamaUrl: url }), deps())).rejects.toThrow("no model 'other'")
+    expect(tree()).toEqual(before)
+  })
+})
+
+describe('seeyourai bot new', () => {
+  const io = (answers?: string[]) => {
+    const said: string[] = []
+    return { said, say: (l: string) => void said.push(l), ask: answers && (async (q: string) => { said.push(q); const a = answers.shift(); if (a === undefined) throw new Error('asked too much'); return a }) }
+  }
+
+  test('flags only: no question is asked', async () => {
+    const r = await newBotRequest(['scout', '--purpose', 'p', '--yes'], deps(), io())
+    expect(r).toMatchObject({ name: 'scout', purpose: 'p', where: 'new', provider: 'claude', consent: true })
+  })
+
+  test('nobody there and something missing: an error that names the flag', async () => {
+    await expect(newBotRequest(['scout'], deps(), io())).rejects.toThrow('--purpose')
+    await expect(newBotRequest(['--purpose', 'p', '--yes'], deps(), io())).rejects.toThrow('name:')
+    await expect(newBotRequest(['scout', '--purpose', 'p'], deps(), io())).rejects.toThrow('--yes')
+    await expect(newBotRequest(['scout', '--purpose', 'p', '--model', 'x', '--provider', 'claude'], deps(), io())).rejects.toThrow('--provider ollama')
+    await expect(newBotRequest(['scout', '--what'], deps(), io())).rejects.toThrow("unknown arg '--what'")
+  })
+
+  test('guided, with a wrong answer on the way', async () => {
+    const o = io(['bad name', 'scout', '1', 'Keeps notes.', '', 'n', 'y'])
+    const r = await newBotRequest([], deps(), o)
+    expect(r).toMatchObject({ name: 'scout', where: 'new', purpose: 'Keeps notes.', provider: 'claude', consent: true })
+    expect(o.said.join('\n')).toContain('permission prompts off')
+    expect(o.said.join('\n')).toContain(`Make the folder ${join(home, 'bots', 'scout')}`)
+  })
+
+  test('a service: asked for or a flag, and in what it will do', async () => {
+    const o = io(['1', 'y', 'y'])
+    expect((await newBotRequest(['scout', '--purpose', 'p', '--provider', 'claude'], deps(), o)).service).toBe(true)
+    const f = io()
+    expect((await newBotRequest(['scout', '--purpose', 'p', '--yes', '--service'], deps(), f)).service).toBe(true)
+    if (['darwin', 'linux'].includes(process.platform)) expect(f.said.join('\n')).toContain('so it starts at login')
+    expect((await newBotRequest(['scout', '--purpose', 'p', '--yes'], deps(), io())).service).toBe(false)
+  })
+  test('no at the end makes nothing', async () => {
+    await expect(newBotRequest(['scout', '--purpose', 'p', '--provider', 'claude'], deps(), io(['1', '', 'n']))).rejects.toThrow('nothing was created')
+  })
+
+  test('--dir with something in it is used as it is', async () => {
+    mkdirSync(join(home, 'old'))
+    writeFileSync(join(home, 'old', 'CLAUDE.md'), 'x')
+    expect((await newBotRequest(['scout', '--dir', join(home, 'old'), '--yes'], deps(), io())).where).toBe('existing')
+  })
+})

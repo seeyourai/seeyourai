@@ -1,0 +1,224 @@
+// The dashboard's web routes: the sign-in page and its API, the router's own sign-in
+// check when no daemon gate stands in front, device approval, then each area's
+// routes in turn (the *-routes.ts files). The daemon serves it (daemon.ts).
+
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { assets } from '../lib/core/assets.ts'
+import { authDir, checkSession, loadAuth, signInMode } from '../lib/access/auth-store.ts'
+import type { RosterOpts } from '../lib/bot/bot-roster.ts'
+import { clientAddress } from '../lib/access/caller.ts'
+import { notifierFromEnv, type DeviceNotifier } from '../lib/access/device-notifier.ts'
+import { sanitizeOwnerName, type SeenTracker } from '../lib/access/device-requests.ts'
+import { createPasswordGuard, type PasswordGuard } from '../lib/access/password-guard.ts'
+import { createPinGuard, type PinGuard } from '../lib/access/pin-guard.ts'
+import type { RemotePeer } from '../lib/channels/remote-bots.ts'
+import { safeNext } from '../lib/access/safe-next.ts'
+import type { SpeechDeps, SpeechSetup } from '../lib/voice/speech-setup.ts'
+import { createThrottle, type Throttle } from '../lib/access/throttle.ts'
+import { createVoiceService, type VoiceService } from '../lib/voice/voice.ts'
+import { authRoutes, parseCookies, SESSION_COOKIE } from './auth-routes.ts'
+import { botAdminRoutes, type BotAdminDeps } from './bot-admin-routes.ts'
+import { shortcutTarget } from './bot-shortcut.ts'
+import { chatRoutes } from './chat-routes.ts'
+import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
+import { insightRoutes } from './insight-routes.ts'
+import { loginPage } from './login-page.ts'
+import { mailRoutes } from './mail-routes.ts'
+import { createRemoteServices, type RemoteServices } from './remote-services.ts'
+import { homeOf, NO_STORE, nostore, type RouteCtx } from './route-kit.ts'
+import { setupRoutes, type SetupDeps } from './setup-routes.ts'
+import { speechRoutes } from './speech-routes.ts'
+import { staticRoutes } from './static-routes.ts'
+import { terminalRoutes } from './terminal-routes.ts'
+import { updateRoutes, type UpdateRouteDeps } from './update-routes.ts'
+import { botNames, dashboardSpeech, voiceRoutes } from './voice-routes.ts'
+import { isLoopback } from '../lib/access/request-guard.ts'
+
+export interface DashboardOpts {
+  port: number
+  /** interface to bind. Default 0.0.0.0 so it's reachable on the LAN/Tailscale. */
+  hostname?: string
+  botsDir?: string
+  seeyouraiHome?: string
+  hasSession: RosterOpts['hasSession']
+  /** Harness version, surfaced on /api/identity so peers can compare builds. */
+  version?: string
+  /** This harness clone's dir, for actions that run its own cli.ts. */
+  harnessDir?: string
+  /** Local speech (whisper/kokoro/piper) for /talk; injectable so tests never spawn binaries. */
+  voice?: VoiceService
+  /** Login-only CIDRs (lib/access/login-only) — a sign-in from inside them is a short one. */
+  loginOnlyCidrs?: string[]
+  /** The shared-secret guess throttle (password, recovery, enrollment, device secrets); one per server. */
+  throttle?: Throttle
+  /** The PIN's own limits (lib/access/pin-guard); one per server. */
+  pinGuard?: PinGuard
+  passwordGuard?: PasswordGuard
+  /** Who hears about a device-approval request; default from SEEYOURAI_APPROVER (lib/access/device-notifier). */
+  deviceNotifier?: DeviceNotifier
+  /** Last-seen times for sessions, fed by the daemon's gates (in memory). */
+  deviceSeen?: SeenTracker
+  /** Reverse DNS for device requests; injectable so tests never touch the network. */
+  resolveHostname?: (ip: string) => Promise<string | null>
+  /** Shown on the login page ("Ask <name> for access"); default SEEYOURAI_OWNER_NAME. */
+  ownerName?: string | null
+  /** Port other hosts' daemons are probed on; default SEEYOURAI_PEER_PORT, else `port`. */
+  peerPort?: number
+  /** Remote bots, prebuilt (the daemon shares one with its chat socket); default built from the options below. */
+  remote?: RemoteServices
+  /** The discovered peer list; injectable so tests never touch the tailnet. */
+  remotePeers?: () => Promise<RemotePeer[]>
+  /** What making, starting and stopping bots touches; injectable so tests touch nothing real. */
+  botAdmin?: BotAdminDeps
+  /** What the setup page touches; the same. */
+  setup?: SetupDeps
+  /** The Update button's plan and spawn (commands/update-routes.ts); injectable for tests. */
+  harnessUpdate?: UpdateRouteDeps
+  /** What setting up speech to text touches; injectable so tests install nothing. */
+  speech?: SpeechDeps
+  /** The daemon's own, so that it can end a run when it stops. */
+  speechSetup?: SpeechSetup
+  /** fetch() for calls to peers; injectable for tests. */
+  remoteFetch?: (input: string, init?: RequestInit) => Promise<Response>
+}
+
+/** The sign-in page and what it needs, for a router used without the daemon's gate. */
+function isLoginAsset(pathname: string): boolean {
+  return pathname === '/login' || pathname === '/icon.svg' || pathname === '/manifest.webmanifest' || pathname.startsWith('/auth/') ||
+    // "Ask the owner for access" — the requester has, by definition, no session.
+    pathname === '/api/devices/request' || pathname === '/api/devices/status'
+}
+
+export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) => Promise<Response | null> {
+  // One throttle and one PIN guard per server, shared by every request — their
+  // whole job is to remember across requests.
+  const throttle = opts.throttle ?? createThrottle()
+  const pinGuard = opts.pinGuard ?? createPinGuard()
+  const passwordGuard = opts.passwordGuard ?? createPasswordGuard()
+  // Device approval: one request store (it serializes its own writes), one poll
+  // limiter, one notifier per server.
+  const deviceStore = createDeviceRequestStore(authDir(opts.seeyouraiHome))
+  const devicePolls = createPollLimiter()
+  const deviceNotifier = opts.deviceNotifier ?? notifierFromEnv(process.env, { seeyouraiHome: homeOf(opts), port: opts.port })
+  const ownerName = sanitizeOwnerName(opts.ownerName === undefined ? process.env.SEEYOURAI_OWNER_NAME : opts.ownerName)
+  const extraHosts = (process.env.SEEYOURAI_DASHBOARD_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)
+  // Created once per server: the whisper serializer has to be shared by every
+  // request, or "one transcription at a time" would hold per-request only.
+  const voice = opts.voice ?? createVoiceService()
+  const speech = opts.speechSetup ?? dashboardSpeech(voice, opts.speech)
+  const remote = opts.remote ?? createRemoteServices(opts)
+  const roster = botNames(opts)
+  const harnessDir = opts.harnessDir ?? assets().root()
+  return async (req, ctx = {}) => {
+    const url = new URL(req.url)
+
+    // --- identity ---------------------------------------------------------
+    // The origin as the CLIENT sees it, which is what WebAuthn binds to: a
+    // signature is scoped to the exact scheme+host+port in the address bar, so
+    // reconstructing it from anything but the Host header would silently break
+    // every ceremony.
+    //
+    // When Tailscale terminates TLS on :443 and proxies to us over plain HTTP,
+    // the scheme we observe is http while the browser's address bar — and
+    // therefore the origin every signature is bound to — says https. So the
+    // forwarded scheme has to be honoured, but ONLY from loopback: an
+    // X-Forwarded-Proto header from anywhere else is just a claim by the caller,
+    // and trusting it would let someone inside the perimeter assert an https
+    // origin they never used.
+    const fromLoopback = !ctx.peerIp || isLoopback(ctx.peerIp)
+    const fwdProto = fromLoopback ? req.headers.get('x-forwarded-proto') : null
+    const proto = fwdProto === 'https' || url.protocol === 'https:' ? 'https' : 'http'
+    const origin = `${proto}://${req.headers.get('host') ?? url.host}`
+    const aDir = authDir(opts.seeyouraiHome)
+
+    if (url.pathname === '/login') {
+      // The page checks it too; a link that names another site does not even get that far.
+      const next = url.searchParams.get('next')
+      if (next && safeNext(next, url.origin) === '/') return new Response(null, { status: 302, headers: { location: '/login', ...NO_STORE } })
+      return new Response(loginPage({ ownerName }), { headers: { 'content-type': 'text/html; charset=utf-8', ...NO_STORE } })
+    }
+    const authState = await loadAuth(aDir)
+    // Once there is a PIN or sign-in is required, a proxy here must not make every
+    // caller behind it one address: they would share (and use up) each other's tries.
+    const clientIp = authState.pinHash !== null || authState.enforce ? clientAddress(req, ctx.peerIp) : ctx.peerIp ?? null
+    const authed = await authRoutes(req, url, ctx, { authDirPath: aDir, origin, peerIp: clientIp, loginOnlyCidrs: opts.loginOnlyCidrs, throttle, pinGuard, passwordGuard, placeIp: clientAddress(req, ctx.peerIp) })
+    if (authed) return authed
+
+    // The daemon's gate has already decided (lib/access/gate). Used without it, this
+    // router asks for a session itself.
+    if (!ctx.access && signInMode(authState) === 'on' && !isLoginAsset(url.pathname)) {
+      const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
+      if (!(await checkSession(authState, token ?? null))) return Response.json({ error: 'sign-in is required', login: '/login' }, { status: 401 })
+    }
+    // Device approval: request/status (login surface) and the owner's side.
+    {
+      const r = await deviceRoutes(req, url, ctx, {
+        authDirPath: aDir,
+        store: deviceStore,
+        notifier: deviceNotifier,
+        throttle,
+        peerIp: clientIp,
+        secure: origin.startsWith('https://'),
+        seen: opts.deviceSeen,
+        polls: devicePolls,
+        resolveHostname: opts.resolveHostname,
+        extraHosts,
+      })
+      if (r) return r
+    }
+    // Then each area in turn. Each answers only its own paths and passes on the rest.
+    return (
+      (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
+      (await mailRoutes(req, url, ctx, opts)) ??
+      (await terminalRoutes(req, url, ctx, opts)) ??
+      (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster })) ??
+      (await chatRoutes(req, url, ctx, { ...opts, remote })) ??
+      (await botAdminRoutes(req, url, ctx, {
+        seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: opts.botAdmin,
+      })) ??
+      (await setupRoutes(req, url, ctx, { seeyouraiHome: homeOf(opts), port: opts.port, hasSession: opts.hasSession, deps: opts.setup })) ??
+      (await updateRoutes(req, url, ctx, {
+        harnessDir, seeyouraiHome: homeOf(opts), port: opts.port, runner: shortcutTarget(homeOf(opts), harnessDir).runner, deps: opts.harnessUpdate,
+      })) ??
+      (await speechRoutes(req, url, ctx, speech)) ??
+      (await applogRoutes(req, url, ctx, opts)) ??
+      (await staticRoutes(req, url, ctx, opts))
+    )
+  }
+}
+
+async function applogRoutes(req: Request, url: URL, _ctx: RouteCtx, o: { seeyouraiHome?: string }): Promise<Response | null> {
+  // Log and crash sink for the mobile app. GET returns recent entries (?limit); GET ?clear=1 truncates.
+  if (url.pathname === '/api/applog') {
+    const home = homeOf(o)
+    const dir = join(home, 'applog')
+    const file = join(dir, 'applog.jsonl')
+    if (req.method === 'POST') {
+      const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
+      if (!body || typeof body !== 'object') return Response.json({ error: 'expected a JSON body' }, { status: 400 })
+      await mkdir(dir, { recursive: true })
+      await writeFile(file, JSON.stringify({ ...body, receivedAt: Date.now() }) + '\n', { flag: 'a' })
+      return Response.json({ ok: true }, nostore)
+    }
+    if (url.searchParams.get('clear') === '1') {
+      await writeFile(file, '').catch(() => {})
+      return Response.json({ ok: true, cleared: true }, nostore)
+    }
+    const raw = await readFile(file, 'utf8').catch(() => '')
+    const limit = Math.min(2000, Math.max(1, Number(url.searchParams.get('limit')) || 200))
+    const entries = raw
+      .split('\n')
+      .filter(Boolean)
+      .slice(-limit)
+      .map(line => {
+        try {
+          return JSON.parse(line) as Record<string, unknown>
+        } catch {
+          return { raw: line }
+        }
+      })
+    return Response.json({ count: entries.length, entries }, nostore)
+  }
+  return null
+}

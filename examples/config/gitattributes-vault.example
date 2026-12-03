@@ -1,0 +1,9 @@
+# git-crypt: encrypt only a sensitive SUBSET (a vault/ folder). Copy to your BOT
+# repo as `.gitattributes` if you'd rather keep most of the brain browsable on
+# GitHub and encrypt just the crown jewels (finances, passwords, IDs).
+#
+# Everything under vault/ is stored as ciphertext; the rest of the repo stays
+# plaintext. See docs/PRIVACY.md. (The whole-repo option is the recommended
+# default — see gitattributes-encrypt-all.example.)
+vault/**  filter=git-crypt diff=git-crypt
+vault/README.md  !filter !diff

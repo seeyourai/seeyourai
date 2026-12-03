@@ -1,0 +1,3 @@
+# Pantry
+
+- Rice, lentils, tomatoes

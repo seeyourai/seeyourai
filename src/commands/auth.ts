@@ -1,0 +1,372 @@
+// `seeyourai auth` — the operator side of logging in.
+//
+// The bootstrap problem: to register a passkey in a browser you must already be
+// trusted, but before the first passkey exists there is nothing to be trusted
+// BY. This command is the answer — proving you have a shell on the host stands
+// in for the credential you do not have yet. Everything else here exists so that
+// the one irreversible-feeling step (turning enforcement on) is preceded by a
+// step that proves it will work.
+
+import {
+  authDir,
+  createEnrollment,
+  hashPassword,
+  isConfigured,
+  loadAuth,
+  pinProblem,
+  signInMode,
+  type AuthState,
+  type ListedHost,
+  revokeAllSessions,
+  setRecoveryCode,
+  updateAuth,
+  ENROLL_TTL_MS,
+} from '../lib/access/auth-store.ts'
+import { findHost, localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
+import { loopbackRisks } from '../lib/access/loopback-risks.ts'
+import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, shortSignInPath } from '../lib/access/short-signin.ts'
+import { createDeviceRequestStore, listSessions, revokeHandle } from '../lib/access/device-requests.ts'
+
+export type AuthCliDeps = {
+  seeyouraiHome?: string
+  /** Where the operator should go to enrol, e.g. https://host.ts.net:4301 */
+  dashboardUrl?: string | null
+  now?: number
+  /** Which machines are on the tailnet; injectable so tests never ask the real one. */
+  tailnet?: Tailnet
+  /** Ways somebody else could look like this machine; default asks the local Tailscale. */
+  risks?: () => Promise<string[]>
+}
+
+const MODE_LINE = {
+  off: 'Sign-in: OFF — everyone on this machine, your tailnet and your trusted networks gets in without one.',
+  watch: 'Sign-in: WATCH — nobody is refused; the dashboard log says who would be ("SIGN-IN WATCH").',
+  on: 'Sign-in: REQUIRED — every device but this machine itself.',
+}
+
+export async function authStatus(deps: AuthCliDeps = {}): Promise<string> {
+  const dir = authDir(deps.seeyouraiHome)
+  const state = await loadAuth(dir)
+  const out: string[] = []
+  if (state.damaged) {
+    return [
+      `Sign-in: ⚠ ${dir}/auth.json is damaged. Until it is fixed sign-in counts as REQUIRED and nobody is signed in;`,
+      '  this machine itself is let in (http://localhost). Put back a good copy, or move the file away to start over.',
+    ].join('\n') + '\n'
+  }
+  if (!isConfigured(state)) {
+    out.push('Login: NOT SET UP — the dashboard is open to anyone inside the network perimeter.')
+    out.push('  start here:  seeyourai auth pin')
+    if (signInMode(state) !== 'off') out.push(MODE_LINE[signInMode(state)])
+    out.push(...hostLines(state))
+    return out.join('\n') + '\n'
+  }
+  out.push(MODE_LINE[signInMode(state)])
+  out.push(`Login: configured — ${state.pinHash ? 'PIN, ' : ''}${state.credentials.length} passkey(s)${state.passwordHash ? ' + password fallback' : ''}`)
+  for (const c of state.credentials) {
+    const used = c.lastUsedAt ? new Date(c.lastUsedAt).toISOString().slice(0, 16).replace('T', ' ') : 'never used'
+    out.push(`  · ${c.label} — added ${new Date(c.createdAt).toISOString().slice(0, 10)}, ${used}`)
+  }
+  if (!state.recoveryHash && state.credentials.length > 0) {
+    // Worth nagging about: a passkey lives in one device's secure enclave, so
+    // without this a lost phone means getting a shell on the host to recover.
+    out.push('  ⚠ no recovery code set — run: seeyourai auth recovery')
+  }
+  const sessions = Object.keys(state.sessions).length
+  out.push(`  ${sessions} active session(s)${sessions ? ' — revoke all with: seeyourai auth logout-all' : ''}`)
+  if (!state.pinHash) out.push('  no PIN — set one with: seeyourai auth pin')
+  if (!state.passwordHash) out.push('  no password fallback — set one with: seeyourai auth password')
+  out.push(...hostLines(state))
+  out.push(...(await shortSignInLines(authDir(deps.seeyouraiHome))))
+  return out.join('\n') + '\n'
+}
+
+/** Mint a one-time code and print the instructions for using it. */
+export async function authEnroll(deps: AuthCliDeps = {}): Promise<string> {
+  const dir = authDir(deps.seeyouraiHome)
+  const code = await createEnrollment(dir, deps.now)
+  const minutes = Math.round(ENROLL_TTL_MS / 60000)
+  const url = deps.dashboardUrl
+
+  const lines = [
+    '',
+    `  Enrollment code:   ${code.slice(0, 3)} ${code.slice(3, 6)} ${code.slice(6)}`,
+    `  Valid for:         ${minutes} minutes, one use`,
+    '',
+  ]
+  if (url) {
+    lines.push(`  On the device you want to unlock with — phone or laptop — open:`)
+    lines.push(`    ${url}/login`)
+    lines.push(`  enter the code, and confirm with your fingerprint or face.`)
+  } else {
+    // Being concrete about WHY there is no URL: passkeys are impossible without
+    // a real domain, so this is the actionable next step, not a warning.
+    lines.push('  ⚠ No HTTPS address is configured on this host, so a passkey cannot be')
+    lines.push('    registered yet — WebAuthn requires a real domain name and refuses to')
+    lines.push('    run against an IP address.')
+    lines.push('      seeyourai tls setup')
+  }
+  lines.push('')
+  lines.push('  Nothing is locked yet. Enroll, sign in to check it works, and only then:')
+  lines.push('    seeyourai auth require on')
+  lines.push('')
+  return lines.join('\n')
+}
+
+/** Set (or clear) the password fallback, for devices without biometrics. */
+export async function authSetPassword(password: string | null, deps: AuthCliDeps = {}): Promise<string> {
+  const dir = authDir(deps.seeyouraiHome)
+  if (password === null) {
+    // Removing the only way in is a foot-gun worth refusing outright.
+    const only = (s: AuthState) => s.credentials.length === 0 && !s.pinHash
+    const state = await updateAuth(dir, s => (only(s) ? null : { ...s, passwordHash: null }))
+    if (only(state)) return 'Refusing: that is the only login method configured — you would lock yourself out.\n'
+    return state.pinHash ? 'Password fallback removed. The PIN still works.\n' : 'Password fallback removed. Passkeys only.\n'
+  }
+  if (password.length < 12) {
+    return 'Too short — use at least 12 characters. This is the fallback for a device with no biometrics,\nso it is the weakest way in and should not be guessable.\n'
+  }
+  const passwordHash = await hashPassword(password)
+  await updateAuth(dir, s => ({ ...s, passwordHash }))
+  return 'Password fallback set (argon2id).\n'
+}
+
+/** Generate the single recovery code, shown once. */
+export async function authRecovery(deps: AuthCliDeps = {}): Promise<string> {
+  const dir = authDir(deps.seeyouraiHome)
+  const code = await setRecoveryCode(dir)
+  return [
+    '',
+    `  Recovery code:  ${code}`,
+    '',
+    '  Write it down somewhere that is not this machine and not the phone holding',
+    '  your passkey — its whole purpose is to work when one of those is gone.',
+    '  It is shown once. Generating a new one replaces it.',
+    '',
+  ].join('\n')
+}
+
+/** Set the PIN, or with null turn it off. Here only: there is no route that does. */
+export async function authPin(pin: string | null, deps: AuthCliDeps = {}): Promise<string> {
+  const dir = authDir(deps.seeyouraiHome)
+  if (pin === null) {
+    let said = ''
+    await updateAuth(dir, s => {
+      if (!s.pinHash) { said = 'There is no PIN.\n'; return null }
+      if (signInMode(s) === 'on' && !isConfigured({ ...s, pinHash: null })) {
+        said = 'Refusing: sign-in is required and the PIN is the only way to. First: seeyourai auth require off\n'
+        return null
+      }
+      said = 'PIN off. Browsers that used it stay signed in; end that with: seeyourai auth logout-all\n'
+      return { ...s, pinHash: null }
+    })
+    return said
+  }
+  const problem = pinProblem(pin)
+  if (problem) return `Not set: ${problem}.\n`
+  const pinHash = await hashPassword(pin)
+  let before: AuthState | undefined
+  const state = await updateAuth(dir, s => { before = s; return { ...s, pinHash } })
+  const had = !!before?.pinHash
+  return [
+    `PIN ${had ? 'changed' : 'set'}.${had ? ' Browsers that used the old one stay signed in; end that with: seeyourai auth logout-all' : ''}`,
+    ...(had || before?.passwordHash ? [] : [
+      'From now on devices on your local network that were refused until now (HTTP 403) get a sign-in page,',
+      'and may try this PIN there. A right one lets them in, whether sign-in is required or not.',
+    ]),
+    ...(signInMode(state) === 'on' ? [] : [
+      'Nothing is required yet. See who would be refused, then switch on:',
+      '  seeyourai auth require watch',
+      '  seeyourai auth require on',
+    ]),
+  ].join('\n') + '\n'
+}
+
+/**
+ * Turn the requirement on, off, or to watch.
+ *
+ * Refuses to lock a system with no way in — the check is cheap and the failure
+ * it prevents is "shell into the host at midnight".
+ */
+export async function authRequire(want: 'on' | 'off' | 'watch', deps: AuthCliDeps = {}): Promise<string> {
+  let refusal = ''
+  const state = await updateAuth(authDir(deps.seeyouraiHome), s => {
+    refusal = want === 'on' ? whyNotRequire(s) : ''
+    return refusal ? null : { ...s, enforce: want === 'on', watch: want === 'watch' }
+  })
+  if (refusal) return refusal
+  if (want === 'off') return 'Sign-in is no longer required. The dashboard is open to anyone inside the network perimeter.\n'
+  const risks = await (deps.risks ?? loopbackRisks)().catch(() => [])
+  const warnings = risks.length ? [...risks.map(r => `⚠ ${r}`), '  To ask this machine itself to sign in too: SEEYOURAI_TRUST_LOOPBACK=0 in the daemon\'s environment, then restart it.'] : []
+  if (want === 'watch') return ['Watching: nobody is refused. The dashboard log says who would be, once a day for each caller and page ("SIGN-IN WATCH").', ...warnings].join('\n') + '\n'
+  return [
+    'Sign-in is now REQUIRED on every device but this machine itself.',
+    'Browsers already signed in stay so, and so do open chat connections until they reconnect.',
+    'End sign-ins with: seeyourai auth logout-all',
+    ...(state.pinHash && !state.passwordHash && !state.credentials.length ? [
+      '⚠ The PIN is the only way in. Ten wrong ones a day, by anybody who can reach the sign-in page, close it for everyone for a while;',
+      '  away from this machine you would then need a device approval from someone here, and asking for one can be used up too. Set a second way: seeyourai auth password',
+    ] : []),
+    ...warnings,
+    state.hosts.length
+      ? `Other hosts let in: ${state.hosts.map(h => `${h.name} (${grants(h)})`).join(', ')}`
+      : 'Other seeyourai hosts are refused until listed: seeyourai auth hosts add <name>',
+  ].join('\n') + '\n'
+}
+
+function whyNotRequire(s: AuthState): string {
+  if (!isConfigured(s)) return 'Refusing: no PIN, password or passkey is set up, so no other device could get in.\n  Run: seeyourai auth pin\n'
+  if (s.credentials.length > 0 && !s.recoveryHash && !s.passwordHash && !s.pinHash) {
+    return [
+      'Refusing: your only way in would be a passkey on a single device, with no',
+      'PIN, recovery code or password. Lose or wipe that device and the dashboard is',
+      'unreachable except from this host.',
+      '',
+      '  seeyourai auth pin           (recommended)',
+      '  seeyourai auth recovery',
+      '  seeyourai auth password',
+      '',
+    ].join('\n')
+  }
+  return ''
+}
+
+const grants = (h: ListedHost) => (h.chat ? 'mail and chat' : 'mail')
+
+function hostLines(state: AuthState): string[] {
+  if (!state.hosts.length) return ['Other hosts let in when sign-in is required: none (seeyourai auth hosts add <name>)']
+  return ['Other hosts let in when sign-in is required:', ...state.hosts.map(h => `  · ${h.name} — ${grants(h)}, since ${when(h.addedAt)}`)]
+}
+
+/** `seeyourai auth hosts [add NAME [--chat] | remove NAME]` (lib/access/host-credential). */
+export async function authHosts(args: readonly string[], deps: AuthCliDeps = {}): Promise<string> {
+  const dir = authDir(deps.seeyouraiHome)
+  const chat = args.includes('--chat')
+  const [verb, name, ...more] = args.filter(a => a !== '--chat')
+  const usage = 'usage: seeyourai auth hosts [add NAME [--chat] | remove NAME]\n'
+  if (verb === undefined) return chat ? usage : hostLines(await loadAuth(dir)).join('\n') + '\n'
+  if ((verb !== 'add' && verb !== 'remove') || !name || more.length || (chat && verb !== 'add')) return usage
+  if (verb === 'add') {
+    const r = await findHost(name, deps.tailnet ?? localTailnet)
+    if ('error' in r) return `Not added: ${r.error}\n`
+    const n = r.node
+    const host: ListedHost = { name: n.name, nodeId: n.nodeId, addedAt: deps.now ?? Date.now(), ...(chat ? { chat } : {}) }
+    await updateAuth(dir, s => ({ ...s, hosts: [...s.hosts.filter(h => h.nodeId !== n.nodeId && h.name !== n.name), host] }))
+    return [
+      `Added ${n.name}: ${grants(host)}.`,
+      `Anything running on that machine can now send mail to the bots here and see which bots there are.`,
+      ...(chat ? [
+        `⚠ It can also read and write the chats here. What it sends reaches a bot as if a person had typed it, marked only as coming from ${n.name}.`,
+        `  If ${n.name} does not require sign-in itself, then everybody who can open ITS dashboard can do that too, and it may be your whole tailnet.`,
+        `  Run \`seeyourai auth require on\` there first.`,
+      ] : [`No chat: the bots here do not work from ${n.name}'s dashboard. To allow it: seeyourai auth hosts add ${n.name} --chat`]),
+      `For the other direction, run the same on ${n.name} with this machine's name.`,
+    ].join('\n') + '\n'
+  }
+  const gone = name.toLowerCase()
+  let there = false
+  await updateAuth(dir, s => {
+    const hosts = s.hosts.filter(h => h.name !== gone)
+    there = hosts.length !== s.hosts.length
+    return there ? { ...s, hosts } : null
+  })
+  return there ? `Removed ${gone}.\n` : `No host '${name}' on the list.\n`
+}
+
+export async function authLogoutAll(deps: AuthCliDeps = {}): Promise<string> {
+  const n = await revokeAllSessions(authDir(deps.seeyouraiHome))
+  return `Revoked ${n} session(s). Every signed-in browser will have to authenticate again.\n`
+}
+
+export async function authRemove(label: string, deps: AuthCliDeps = {}): Promise<string> {
+  let said = ''
+  await updateAuth(authDir(deps.seeyouraiHome), s => {
+    const match = s.credentials.filter(c => c.label.toLowerCase().includes(label.toLowerCase()))
+    if (match.length === 0) { said = `No passkey matching "${label}".\n`; return null }
+    if (match.length > 1) { said = `"${label}" matches ${match.length} passkeys: ${match.map(m => m.label).join(', ')}. Be more specific.\n`; return null }
+    const remaining = s.credentials.filter(c => c.id !== match[0]!.id)
+    if (remaining.length === 0 && !s.passwordHash && !s.pinHash) {
+      said = 'Refusing: that is the last passkey and there is no PIN or password — you would lock yourself out.\n  Set one first: seeyourai auth pin\n'
+      return null
+    }
+    said = `Removed "${match[0]!.label}". ${remaining.length} passkey(s) left.\n`
+    return { ...s, credentials: remaining }
+  })
+  return said
+}
+
+/** `seeyourai auth short-signin [add IP LABEL | remove IP | init]` (lib/access/short-signin). */
+export async function authShortSignIn(args: readonly string[], deps: AuthCliDeps = {}): Promise<string> {
+  const dir = authDir(deps.seeyouraiHome)
+  const [verb, ip, ...label] = args
+  const usage = 'usage: seeyourai auth short-signin [add IP [LABEL] | remove IP | init]\n'
+  if (verb !== undefined) {
+    const err = verb === 'add' && ip ? await addShortSignIn(dir, ip, label.join(' '))
+      : verb === 'remove' && ip ? await removeShortSignIn(dir, ip)
+      : verb === 'init' ? await initShortSignIn(dir)
+      : usage
+    if (err) return err === usage ? err : `Not changed: ${err}\n`
+  }
+  return (await shortSignInLines(dir)).join('\n') + '\n'
+}
+
+async function shortSignInLines(dir: string): Promise<string[]> {
+  const list = await loadShortSignIn(dir)
+  if (list.state === 'missing') return ['Short sign-ins: ⚠ no list, so EVERY sign-in lasts 2 hours.', '  start one:  seeyourai auth short-signin init']
+  if (list.state === 'corrupt') return [`Short sign-ins: ⚠ the list is damaged (${list.error}), so EVERY sign-in lasts 2 hours.`, `  fix or remove: ${shortSignInPath(dir)}`]
+  if (!list.devices.length) return ['Short sign-ins (2 hours): no devices listed']
+  return ['Short sign-ins (2 hours):', ...list.devices.map(d => `  · ${d.ip}${d.label ? ` "${d.label}"` : ''}`)]
+}
+
+const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ')
+
+/**
+ * `seeyourai auth devices` — pending device-approval requests and every live
+ * session (approved devices first). Never prints a secret, token or digest.
+ */
+export async function authDevices(deps: AuthCliDeps = {}): Promise<string> {
+  const dir = authDir(deps.seeyouraiHome)
+  const now = deps.now ?? Date.now()
+  const requests = await createDeviceRequestStore(dir).list(now)
+  const pending = requests.filter(r => r.status === 'pending')
+  const out: string[] = ['Pending device requests:']
+  if (!pending.length) out.push('  (none)')
+  for (const r of pending) {
+    out.push(`  · ${r.code}  ${r.name ? `"${r.name}" ` : ''}${r.device} from ${r.ip}${r.hostname ? ` (${r.hostname})` : ''} — expires ${when(r.expiresAt)}${r.shortSignIn ? `  ⚠ short sign-in: ${r.shortSignIn.label || '(unlabelled)'}` : ''}`)
+    out.push(`      id ${r.id}   approve: seeyourai auth devices approve ${r.code}   or: deny ${r.code}   or the Access page`)
+  }
+  const sessions = listSessions(await loadAuth(dir), undefined, now)
+  const devices = sessions.filter(s => s.kind === 'device')
+  const logins = sessions.filter(s => s.kind === 'login')
+  out.push('', 'Approved devices:')
+  if (!devices.length) out.push('  (none)')
+  for (const s of devices) out.push(`  · ${s.id}  ${s.label} — from ${s.ip ?? '?'}${s.hostname ? ` (${s.hostname})` : ''}, since ${when(s.createdAt)}, expires ${when(s.expiresAt)}`)
+  out.push('', 'Other signed-in sessions (PIN / password / passkey):')
+  if (!logins.length) out.push('  (none)')
+  for (const s of logins) out.push(`  · ${s.id}  ${s.label} — since ${when(s.createdAt)}, expires ${when(s.expiresAt)}`)
+  out.push('', 'Revoke one with: seeyourai auth devices revoke <id>')
+  return out.join('\n') + '\n'
+}
+
+/** `seeyourai auth devices approve|deny <code|id>`. ok = it was done. */
+export async function authDeviceDecide(what: string, verdict: 'approved' | 'denied', deps: AuthCliDeps = {}): Promise<{ ok: boolean; text: string }> {
+  const store = createDeviceRequestStore(authDir(deps.seeyouraiHome))
+  const now = deps.now ?? Date.now()
+  const asked = what.trim().toUpperCase()
+  const found = (await store.list(now)).filter(r => r.id === what || ((r.status === 'pending' || (verdict === 'denied' && r.status === 'approved')) && r.code.toUpperCase() === asked))
+  if (found.length !== 1) return { ok: false, text: found.length ? `More than one request has that code; give its id.\n` : `No pending request ${what.slice(0, 40)}  (see: seeyourai auth devices)\n` }
+  const r = found[0]!
+  const d = await store.decide(r.id, verdict, now)
+  if (d.kind === 'not-found') return { ok: false, text: 'That request is gone.\n' }
+  if (d.kind === 'expired') return { ok: false, text: 'That request has expired.\n' }
+  if (d.kind === 'already') return { ok: false, text: `It is already ${d.status}.\n` }
+  const who = `${d.request.code}: ${d.request.name ? `"${d.request.name}" ` : ''}${d.request.device} from ${d.request.ip}`
+  return { ok: true, text: verdict === 'approved' ? `Approved ${who}. That browser is let in when its page next asks.\n` : `Denied ${who}.\n` }
+}
+
+export async function authDeviceRevoke(id: string, deps: AuthCliDeps = {}): Promise<string> {
+  if (!/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(id)) return `Not a session id: ${id.slice(0, 40)}  (see: seeyourai auth devices)\n`
+  const dir = authDir(deps.seeyouraiHome)
+  const n = await revokeHandle(dir, createDeviceRequestStore(dir), id)
+  return n ? `Revoked ${id}. That browser must sign in (or ask) again.\n` : `No live session ${id}.\n`
+}

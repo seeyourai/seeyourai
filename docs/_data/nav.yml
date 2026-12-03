@@ -1,0 +1,33 @@
+# The docs sidebar (wide screens only). Same groups as index.md; add a page
+# here when you add it there.
+- title: Get started
+  pages:
+    - { title: Overview, url: / }
+    - { title: Install, url: /INSTALL.html }
+    - { title: Linux, url: /LINUX.html }
+    - { title: Gallery, url: /GALLERY.html }
+- title: Using it
+  pages:
+    - { title: Using seeyourai, url: /USING.html }
+    - { title: Schedules, url: /SCHEDULES.html }
+    - { title: Sync, url: /SYNC.html }
+    - { title: Ollama, url: /OLLAMA.html }
+- title: Channels
+  pages:
+    - { title: Telegram, url: /TELEGRAM.html }
+    - { title: Mail, url: /MAIL.html }
+- title: Talk & apps
+  pages:
+    - { title: App talk API, url: /app-talk-api.html }
+    - { title: Talk SDK, url: /talk-sdk.html }
+    - { title: Live talk primitives, url: /live-talk.html }
+    - { title: Talk journal, url: /talk-journal.html }
+- title: Security & privacy
+  pages:
+    - { title: Security, url: /SECURITY.html }
+    - { title: Privacy, url: /PRIVACY.html }
+    - { title: Device approval, url: /device-approval.html }
+- title: Reference
+  pages:
+    - { title: Channel status, url: /status-api.html }
+    - { title: links.json, url: /LINKS.html }

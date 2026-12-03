@@ -1,0 +1,3 @@
+#!/bin/sh
+# Build a fresh demo sandbox from examples/demo/seed, start it, print its URL.
+exec bun "$(dirname "$0")/kit/up.ts" "$@"

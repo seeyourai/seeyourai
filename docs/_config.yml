@@ -1,0 +1,28 @@
+# Jekyll config for docs.seeyour.ai, built by .github/workflows/docs.yml
+# (GitHub's own Pages build: the github-pages gem, no local toolchain).
+title: See Your AI
+description: Your own AI bots, on your own machines.
+
+# Internal design notes stay in the repo, off the site.
+exclude:
+  - design
+
+# The look (header, footer, colours) is docs/_layouts/default.html and
+# docs/assets/css/site.css, matching seeyour.ai. They replace the Pages
+# default theme (primer), whose stylesheet is still built but not linked.
+lang: en
+
+# All on GitHub Pages' plugin allow-list. The first three are on by default in
+# Pages builds; listed so the intent is visible. jekyll-seo-tag fills <head>.
+# relative-links turns `INSTALL.md` links into the built pages,
+# optional-front-matter builds .md files that have no front matter,
+# titles-from-headings takes each page's title from its first `# ` heading.
+plugins:
+  - jekyll-relative-links
+  - jekyll-optional-front-matter
+  - jekyll-titles-from-headings
+  - jekyll-seo-tag
+
+relative_links:
+  enabled: true
+  collections: false

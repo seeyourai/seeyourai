@@ -1,0 +1,194 @@
+// tmux wrapper used by launch/bot/watchdog/run-schedule/reconcile-check/restart.
+// Every target below is exact: `-t foo` also matches a session named `foobar`
+// when there is no `foo`, so a plain name can kill, type into or read another bot.
+
+import { basename, dirname } from 'node:path'
+import { execCapture, commandExists } from './proc.ts'
+
+export function tmuxAvailable(): boolean {
+  return commandExists('tmux')
+}
+
+/** A session, by exact name, where tmux wants a target-session. */
+const exactSession = (name: string) => `=${name}`
+/** The session's active pane, where tmux wants a target-pane or target-window. The
+ *  colon matters: without it `=` is not read as a session prefix there (most commands
+ *  then find no pane, and list-panes matches by prefix again). */
+const exactPane = (t: Target) => (typeof t === 'string' ? `=${t}:` : t.pane)
+
+/** A session by name, or one pane by its id (`%3`), which is exact already. */
+export type Target = string | { pane: string }
+
+/** The pane's mode count ('0' = not in copy mode), or null when there is no such pane. */
+export async function paneInMode(target: Target): Promise<string | null> {
+  const r = await execCapture(['tmux', 'display-message', '-p', '-t', exactPane(target), '#{pane_in_mode}'])
+  return r.code === 0 && r.stdout !== '' ? r.stdout : null
+}
+
+export async function hasSession(session: string): Promise<boolean> {
+  const r = await execCapture(['tmux', 'has-session', '-t', exactSession(session)])
+  return r.code === 0
+}
+
+export interface NewSessionOpts {
+  cwd: string
+  command: string[]
+  env?: Record<string, string>
+}
+
+/** tmux expands `#(command)` and `#{…}` in these; `##` is a plain `#`. */
+const literal = (s: string) => s.replaceAll('#', '##')
+
+// `tmux new-session -d -s <session> -c <cwd> [-e K=V ...] <command...>`
+export async function newSession(session: string, opts: NewSessionOpts): Promise<boolean> {
+  const args = ['tmux', 'new-session', '-d', '-s', literal(session), '-c', literal(opts.cwd)]
+  for (const [k, v] of Object.entries(opts.env ?? {})) {
+    args.push('-e', `${k}=${v}`)
+  }
+  args.push(...opts.command)
+  const r = await execCapture(args)
+  return r.code === 0
+}
+
+/** The PATH a new session starts with: the running server's, not ours. null = no server yet. */
+export async function serverPath(): Promise<string | null> {
+  const r = await execCapture(['tmux', 'show-environment', '-g', 'PATH'])
+  return r.code === 0 && r.stdout.startsWith('PATH=') ? r.stdout.slice(5) : null
+}
+
+/** What a new session starts with: the running server's environment, not ours. null = no server yet. */
+export async function serverEnv(): Promise<Record<string, string> | null> {
+  const r = await execCapture(['tmux', 'show-environment', '-g'])
+  return r.code === 0 ? parseServerEnv(r.stdout) : null
+}
+
+export function parseServerEnv(text: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const l of text.split('\n')) {
+    const m = /^([A-Za-z_]\w*)=(.*)$/.exec(l) // `-NAME` = removed
+    if (m) out[m[1]!] = m[2]!
+  }
+  return out
+}
+
+/** One variable of a session's own environment, or null. */
+export async function sessionEnv(session: string, name: string): Promise<string | null> {
+  const r = await execCapture(['tmux', 'show-environment', '-t', exactSession(session), name])
+  return r.code === 0 && r.stdout.startsWith(`${name}=`) ? r.stdout.slice(name.length + 1) : null
+}
+
+export async function killSession(session: string): Promise<boolean> {
+  const r = await execCapture(['tmux', 'kill-session', '-t', exactSession(session)])
+  return r.code === 0
+}
+
+// -l = literal (so tmux doesn't interpret a bracketed prefix like
+// "[scheduled-tick ...]" as a key binding), followed by a separate Enter.
+export async function sendKeysLiteral(session: string, text: string): Promise<void> {
+  await execCapture(['tmux', 'send-keys', '-t', exactPane(session), '-l', text])
+}
+
+export async function sendEnter(target: Target): Promise<boolean> {
+  return (await execCapture(['tmux', 'send-keys', '-t', exactPane(target), 'Enter'])).code === 0
+}
+
+// One named key (no Enter), e.g. to move a dialog's cursor.
+export async function sendKey(session: string, key: 'Up' | 'Down' | 'Enter'): Promise<void> {
+  await execCapture(['tmux', 'send-keys', '-t', exactPane(session), key])
+}
+
+// Monotonic per-process counter so concurrent pastes (several bots' schedules
+// firing in the same machine-level tick) never collide on a buffer name.
+let pasteSeq = 0
+
+// Paste a block with `-p` (bracketed paste): the TUI then treats newlines as soft, where a
+// send-keys would SUBMIT after the first line. The caller sends Enter. A uniquely named buffer
+// and `-d` leave the user's paste buffer alone. On stdin, because tmux refuses an argument over
+// 16 KB. False = nothing was pasted.
+export async function pasteBlock(target: Target, text: string): Promise<boolean> {
+  const buf = `syai-paste-${process.pid}-${pasteSeq++}`
+  if ((await execCapture(['tmux', 'load-buffer', '-b', buf, '-'], { stdin: text })).code !== 0) return false
+  if ((await execCapture(['tmux', 'paste-buffer', '-p', '-d', '-b', buf, '-t', exactPane(target)])).code === 0) return true
+  await execCapture(['tmux', 'delete-buffer', '-b', buf])
+  return false
+}
+
+export async function capturePane(target: Target, opts: { scrollbackLines?: number; escapes?: boolean } = {}): Promise<string | null> {
+  // -S -<N> pulls in N lines of history (0 = only the visible pane); -N
+  // preserves trailing spaces so captured text doesn't look ragged-right.
+  const args = ['tmux', 'capture-pane', '-t', exactPane(target), '-p', '-N']
+  if (opts.escapes) args.push('-e')
+  if (opts.scrollbackLines) args.push('-S', `-${opts.scrollbackLines}`)
+  const r = await execCapture(args)
+  return r.code === 0 ? r.stdout : null
+}
+
+// The pid of each pane: the ROOT of the session's process tree (pane -> watchdog -> claude ->
+// channels). Empty when absent or tmux fails, which means "unknown", never "not owned".
+export async function panePids(session: string): Promise<number[]> {
+  const r = await execCapture(['tmux', 'list-panes', '-t', exactPane(session), '-F', '#{pane_pid}'])
+  if (r.code !== 0) return []
+  return r.stdout
+    .split('\n')
+    .map(l => Number(l.trim()))
+    .filter(n => Number.isInteger(n) && n > 0)
+}
+
+// Every live tmux session (name + creation time). Used to surface ad-hoc
+// standalone sessions in the Terminal tab alongside the declared bots.
+export async function listSessions(): Promise<Array<{ name: string; created: string | null }>> {
+  // created-first + a space: session_created is numeric and session names never
+  // contain spaces, so splitting on the first space is unambiguous.
+  const r = await execCapture(['tmux', 'list-sessions', '-F', '#{session_created} #{session_name}'])
+  if (r.code !== 0) return []
+  return r.stdout
+    .split('\n')
+    .filter(l => l.trim())
+    .map(l => {
+      const sp = l.indexOf(' ')
+      const secs = Number(l.slice(0, sp))
+      const name = l.slice(sp + 1)
+      return { name, created: Number.isFinite(secs) && secs > 0 ? new Date(secs * 1000).toISOString() : null }
+    })
+    .filter(s => s.name)
+}
+
+// When the session was created, as an ISO timestamp (from tmux's
+// #{session_created} epoch-seconds), or null if the session isn't running.
+// Used for a bot's uptime on the Fleet board.
+export async function sessionCreated(session: string): Promise<string | null> {
+  const r = await execCapture(['tmux', 'display-message', '-p', '-t', exactPane(session), '#{session_created}'])
+  if (r.code !== 0) return null
+  const secs = Number(r.stdout.trim())
+  if (!Number.isFinite(secs) || secs <= 0) return null
+  return new Date(secs * 1000).toISOString()
+}
+
+// Name of the tmux session the CURRENT process is attached inside, if any
+// (mirrors `tmux display-message -p '#S'`, only meaningful when $TMUX is set).
+export async function currentSessionName(): Promise<string | null> {
+  if (!process.env.TMUX) return null
+  const r = await execCapture(['tmux', 'display-message', '-p', '#S'])
+  return r.code === 0 ? r.stdout : null
+}
+
+/** For a process that outlives the pane it was started in: not "inside" that session any
+ *  more. A server on the default socket of some folder is still the one it talks to. */
+export function leaveTmux(env: Record<string, string | undefined>): void {
+  const socket = env.TMUX?.split(',')[0]
+  if (!socket) return
+  if (basename(socket) !== 'default' || !/^tmux-\d+$/.test(basename(dirname(socket)))) return
+  env.TMUX_TMPDIR = dirname(dirname(socket))
+  delete env.TMUX
+  delete env.TMUX_PANE
+}
+
+export async function attach(session: string): Promise<number> {
+  const proc = Bun.spawn(['tmux', 'attach', '-t', exactSession(session)], { stdio: ['inherit', 'inherit', 'inherit'] })
+  return proc.exited
+}
+
+export async function switchClient(session: string): Promise<number> {
+  const proc = Bun.spawn(['tmux', 'switch-client', '-t', exactSession(session)], { stdio: ['inherit', 'inherit', 'inherit'] })
+  return proc.exited
+}

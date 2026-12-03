@@ -1,0 +1,163 @@
+// The minute tick: tickOne for one bot, tickAll for every declared bot. Keeping all
+// firing logic here means the crontab itself stays static — never rewritten when schedules
+// change. On macOS that avoids re-triggering the "administer your computer"
+// TCC prompt a crontab write would cause (the tick reaches tmux, which is
+// ad-hoc signed). Put custom filters (quiet hours, only when awake, etc.) in
+// this module, not in crontab.
+
+import { readdir, stat } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
+import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
+import type { Logger } from '../lib/core/log.ts'
+import { cronMatches } from '../lib/bot/cron.ts'
+import { parseCronFrontmatter } from '../lib/bot/schedule-file.ts'
+import { reconcileCheck } from './reconcile-check.ts'
+import { runSchedule, runWaitingSchedules } from './run-schedule.ts'
+import { advanceRuns, alertsSent, runInFlight } from './schedule-channel.ts'
+import { mailOwnershipCheck } from './mail-ownership-check.ts'
+import { idleClear, noteActive } from './idle-clear.ts'
+import { authHealthCheck } from './auth-health-check.ts'
+import { typedMailNotice } from './typed-mail-notice.ts'
+
+export async function tickOne(
+  ctx: BotContext,
+  deps: { autosync: () => Promise<void>; log: Logger },
+  now = new Date(),
+): Promise<void> {
+  const { autosync, log } = deps
+
+  try {
+    await autosync()
+  } catch {
+    await log('autosync failed')
+  }
+
+  // If autosync (or a restart) flagged a conflict it couldn't auto-merge,
+  // route it to the intelligent session to resolve semantically.
+  try {
+    await reconcileCheck(ctx, log)
+  } catch {
+    await log('reconcile-check failed')
+  }
+
+  // Watch the mailbox-ownership invariant: presence.json must name a live
+  // descendant of this bot's own session. A reader that is alive and draining
+  // but belongs to a DEAD session claims mail and delivers it nowhere, which is
+  // invisible to every other check — see mail-ownership-check.ts.
+  try {
+    await mailOwnershipCheck(ctx, log)
+  } catch {
+    await log('mail-ownership-check failed')
+  }
+
+  // Is Claude actually answering? A logged-out (or rate-limited) Claude keeps
+  // the process alive and the pane responsive while every turn — DMs and ticks
+  // alike — comes back as an error record, and every alert path that runs
+  // through Claude goes silent with it.
+  // Reads the transcript and alerts over the Telegram HTTP API, so it
+  // works precisely when Claude doesn't — see auth-health-check.ts.
+  try {
+    await authHealthCheck(ctx, log)
+  } catch {
+    await log('auth-health-check failed')
+  }
+
+  try {
+    await runWaitingSchedules(ctx, log)
+  } catch {
+    await log('waiting schedules failed')
+  }
+
+  // A bot on typed delivery gets no mail pushed: tell it, in a line of our own, that some waits.
+  try {
+    await typedMailNotice(ctx, log)
+  } catch (e) {
+    await log(`mail notice failed: ${e instanceof Error ? e.message : String(e)}`)
+  }
+
+  // Runs that are followed: one step on (does nothing for a bot that has none).
+  try {
+    await advanceRuns(ctx, log)
+  } catch (e) {
+    await log(`schedule runs failed: ${e instanceof Error ? e.message : String(e)}`)
+  }
+
+  let files: string[]
+  try {
+    files = (await readdir(ctx.schedulesDir)).filter(f => f.endsWith('.md'))
+  } catch {
+    return
+  }
+
+  const due: string[] = []
+  for (const f of files) {
+    const text = await Bun.file(join(ctx.schedulesDir, f)).text()
+    const cron = parseCronFrontmatter(text)
+    if (!cron) continue
+    if (cronMatches(cron, now)) {
+      const name = basename(f, '.md')
+      await log(`firing: ${name} (${cron})`)
+      due.push(name)
+    }
+  }
+
+  // One schedule does not wait on another, but the tick waits for all of them.
+  const ran = await Promise.allSettled(due.map(name => runSchedule(ctx, name, log)))
+  for (const [i, r] of ran.entries()) if (r.status === 'rejected') await log(`schedule ${due[i]} FAILED: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`)
+
+  // Opt-in idle cleanup (IDLE_CLEAR_MINUTES in the bot's .env). Runs AFTER
+  // dispatch on purpose: a schedule firing this minute counts as activity, so
+  // the clear is deferred rather than racing the prompt we just injected.
+  try {
+    if (runInFlight(ctx)) await noteActive(ctx)
+    else await idleClear(ctx, log)
+  } catch {
+    await log('idle-clear failed')
+  }
+}
+
+// Machine-level tick (one crontab line runs this every minute): walk every
+// declared bot and run its own per-bot tick.
+//
+// autosyncFn is threaded through rather than imported directly — sync.ts
+// (real autosync) is being written concurrently by another module. Callers
+// should pass the real implementation once available; the no-op default lets
+// this file compile and be tested independently in the meantime.
+export async function tickAll(
+  seeyouraiHome: string,
+  selfHarnessDir: string,
+  log: Logger,
+  autosyncFn: (ctx: BotContext) => Promise<void> = async () => {},
+): Promise<void> {
+  const files = await declaredFiles(botsDirOf(seeyouraiHome), { sort: false })
+  if (files === null) return
+
+  // One minute for all bots, taken before the first: with a clock read per bot, one
+  // slow bot would make a later one miss this minute's schedules and, as the next tick
+  // reads the same minute, fire the next one's twice.
+  const now = new Date()
+  const failed: string[] = []
+  for (const { name, envPath: botEnvPath } of files) {
+    try {
+      const ctx = await resolveBotContext({ selfHarnessDir, botEnvPath, botNameOverride: name })
+
+      let isDir = false
+      try {
+        isDir = (await stat(ctx.botDir)).isDirectory()
+      } catch {
+        isDir = false
+      }
+      if (!isDir) continue // not cloned yet — skip, matching bash's `[ -d "$BOT_DIR" ] || exit 0`
+
+      await tickOne(ctx, { autosync: () => autosyncFn(ctx), log }, now)
+    } catch (err) {
+      // One bad bot must not stop the others' schedules; the caller still hears of it.
+      const msg = `${name}: ${err instanceof Error ? err.message : String(err)}`
+      failed.push(msg)
+      await log(`tick failed for ${msg}`)
+    }
+  }
+  await alertsSent() // the bots did not wait for these
+  if (failed.length) throw new Error(failed.join('; '))
+}

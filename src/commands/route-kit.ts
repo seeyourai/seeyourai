@@ -1,0 +1,89 @@
+// What every web route shares: the one shape of a route function, what it is told
+// about the request, and the answers routes give over and over (never cached, an
+// error, a refusal to a device without full access, the bot named in a path).
+
+import type { Admitted } from '../lib/access/gate.ts'
+import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import type { RequestAccess } from '../lib/access/login-only.ts'
+
+/** What the daemon knows about a request beyond the request itself. */
+export interface RouteCtx {
+  peerIp?: string
+  /** How the daemon's gate admitted this request; absent = not gated (trusted / direct use). */
+  access?: RequestAccess
+  /** What let it in, the host it is when that was the reason, and whether sign-in is required (lib/access/gate). */
+  via?: Admitted['via']
+  host?: Admitted['host']
+  signIn?: boolean
+}
+
+/**
+ * A route function: the request, its URL, what the daemon knows about it, and the
+ * route's own options. It answers null when the path is not one of its own, so the
+ * caller tries the next.
+ */
+export type Route<O> = (req: Request, url: URL, ctx: RouteCtx, o: O) => Promise<Response | null>
+
+/** The header that keeps an answer out of every cache. */
+export const NO_STORE = { 'cache-control': 'no-store' } as const
+
+/** Response options for an answer that is never cached: `Response.json(body, nostore)`. */
+export const nostore = { headers: NO_STORE }
+
+/** What an exception says. */
+export function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/** A refusal or a failure, `{ error, ...more }`, never cached. */
+export function no(error: string, status: number, more: object = {}): Response {
+  return Response.json({ error, ...more }, { status, ...nostore })
+}
+
+/**
+ * An exception as `{ error }`, with no cache header. The dashboard's older routes
+ * answer this way, and their answers are kept as they are; a new route uses no().
+ */
+export function failed(err: unknown, status = 500): Response {
+  return Response.json({ error: errorText(err) }, { status })
+}
+
+/** Full access, or a request no gate has looked at. */
+export function hasFullAccess(access: RequestAccess | undefined): boolean {
+  return !access || access === 'full'
+}
+
+/** The refusal for a device without full access, or null when it has it. */
+export function requireFull(access: RequestAccess | undefined): Response | null {
+  return hasFullAccess(access) ? null : no('not allowed from this device', 403)
+}
+
+/**
+ * What a bot's name may be in a dashboard path: the same characters the path patterns
+ * (`/api/bot/([A-Za-z0-9._-]+)/…`) match. A new bot's name has its own, stricter rule
+ * (lib/bot/bot-name.ts); this one only has to keep a name from leaving its folder.
+ */
+const BOT_IN_PATH_RE = /^[A-Za-z0-9._-]+$/
+
+/**
+ * The bot of `/api/bot/<name>/<action>`, decoded, or null when that is not a bot's
+ * name. The caller has checked the path's start and end. A bad %-escape throws, as
+ * decodeURIComponent does.
+ */
+export function botFromPath(pathname: string, action: string): string | null {
+  const name = decodeURIComponent(pathname.slice('/api/bot/'.length, -`/${action}`.length))
+  return BOT_IN_PATH_RE.test(name) ? name : null
+}
+
+/** The harness home a route works in: the one it was given, or the default. */
+export function homeOf(o: { seeyouraiHome?: string }): string {
+  return o.seeyouraiHome ?? defaultHarnessHome()
+}
+
+/**
+ * The bots a route knows (lib/bot/bot-roster): those in its folder of brains and, when it
+ * was given a home, those declared there.
+ */
+export function knownBots(o: { botsDir?: string; seeyouraiHome?: string }): { botsDir?: string; seeyouraiHome?: string; includeDeclared: true } {
+  return { botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, includeDeclared: true }
+}

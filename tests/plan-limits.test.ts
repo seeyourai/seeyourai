@@ -1,0 +1,98 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { normalizeUsage, formatPlanLimits, planLimits, type PlanLimits } from '../src/lib/claude/plan-limits.ts'
+
+// A made-up payload in the shape `GET /api/oauth/usage` returns. The interesting
+// part is what we must NOT trip over: nullable buckets with names we do not know,
+// and per-model caps that live only in `limits[]`.
+const SAMPLE_PAYLOAD = {
+  five_hour: { utilization: 0.0, resets_at: '2026-01-01T07:00:00.000000+00:00', limit_dollars: null },
+  seven_day: { utilization: 60.0, resets_at: '2026-01-03T01:00:00.000000+00:00', limit_dollars: null },
+  seven_day_opus: null,
+  future_bucket_a: null,
+  future_bucket_b: { utilization: 0.0, resets_at: null },
+  extra_usage: {
+    is_enabled: false,
+    monthly_limit: 100,
+    used_credits: 0.0,
+    utilization: 0.0,
+    disabled_reason: 'disabled',
+  },
+  limits: [
+    { kind: 'session', group: 'session', percent: 0, severity: 'normal', resets_at: '2026-01-01T07:00:00.000000+00:00', scope: null, is_active: false },
+    { kind: 'weekly_all', group: 'weekly', percent: 60, severity: 'normal', resets_at: '2026-01-03T01:00:00.000000+00:00', scope: null, is_active: true },
+    { kind: 'weekly_scoped', group: 'weekly', percent: 25, severity: 'normal', resets_at: '2026-01-03T01:00:00.000000+00:00', scope: { model: { id: null, display_name: 'Fable' }, surface: null }, is_active: false },
+  ],
+}
+
+describe('normalizeUsage', () => {
+  test('lifts the two headline windows and the per-model caps out of the payload', () => {
+    const r = normalizeUsage(SAMPLE_PAYLOAD, 'max')
+    expect(r.fiveHour).toEqual({ pct: 0, resetsAt: '2026-01-01T07:00:00.000000+00:00' })
+    expect(r.sevenDay.pct).toBe(60)
+    expect(r.plan).toBe('max')
+    // The per-model cap is the whole reason we read `limits[]` and not just the
+    // two top-level windows — a bot can be fine on 7d overall and still be out
+    // of headroom on the model it was about to reach for.
+    const scoped = r.limits.find(l => l.kind === 'weekly_scoped')
+    expect(scoped?.model).toBe('Fable')
+    expect(scoped?.pct).toBe(25)
+  })
+
+  test('tightest is the window closest to its cap, not the first or the active one', () => {
+    // `weekly_all` at 60 is the one to decide on even though `is_active` is set
+    // on it and `session` sits at 0 — picking by is_active would have chosen
+    // differently the moment the session window started filling.
+    expect(normalizeUsage(SAMPLE_PAYLOAD, null).tightest?.kind).toBe('weekly_all')
+  })
+
+  test('a payload with nothing recognizable degrades to zeros instead of throwing', () => {
+    // The endpoint is undocumented and Anthropic may rename these
+    // buckets. A shape change
+    // must cost us the numbers, never the caller.
+    for (const junk of [{}, null, { limits: 'not-an-array' }, { five_hour: 'nope' }]) {
+      const r = normalizeUsage(junk, null)
+      expect(r.fiveHour.pct).toBe(0)
+      expect(r.limits).toEqual([])
+      expect(r.tightest).toBeNull()
+    }
+  })
+})
+
+describe('formatPlanLimits', () => {
+  test('renders each window once — per-model rows, no duplicate of the headline rows', () => {
+    const text = formatPlanLimits({ ok: true, ...normalizeUsage(SAMPLE_PAYLOAD, 'max') })
+    expect(text).toContain('5-hour')
+    expect(text).toContain('60%')
+    expect(text).toContain('7d Fable')
+    // weekly_all and session are already the 5-hour/7-day rows; printing them
+    // again from limits[] would show the same number twice.
+    expect(text.split('\n').filter(l => l.includes('60%'))).toHaveLength(1)
+  })
+
+  test('a failure says so rather than printing a confident zero', () => {
+    expect(formatPlanLimits({ ok: false, error: 'token expired' })).toContain('token expired')
+  })
+})
+
+describe('planLimits caching', () => {
+  test('a cache younger than the TTL is served without touching the network', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'plan-limits-'))
+    mkdirSync(join(home, 'cache'), { recursive: true })
+    const cached: PlanLimits = {
+      ...normalizeUsage(SAMPLE_PAYLOAD, 'max'),
+      fetchedAt: new Date(Date.now() - 5_000).toISOString(),
+    }
+    writeFileSync(join(home, 'cache', 'plan-limits.json'), JSON.stringify(cached))
+
+    const r = await planLimits({ home, ttlMs: 60_000 })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.source).toBe('cache')
+    expect(r.stale).toBe(false) // cache used because it was fresh, not because a fetch failed
+    expect(r.ageSeconds).toBeGreaterThanOrEqual(4)
+    expect(r.sevenDay.pct).toBe(60)
+  })
+})

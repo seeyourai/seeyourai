@@ -1,0 +1,115 @@
+// SPEECH OUT: the queue every page speaks through. Both voices (the host's, over
+// /api/voice/speak, and the browser's speechSynthesis) are injected.
+//
+//   say()   queues an item; resolves when it has been spoken (or dropped)
+//   hush()  drops the queue and stops at once (a new question, Mute)
+//   prime() banks the user activation during a press: Android Chrome will not speak without
+//           one, and the answer arrives long after
+//
+// With engine 'piper' the host voice comes first, sentence by sentence; whatever it cannot say
+// the browser voice says. Only speakable(text) is read out.
+
+import { speakable } from '../../../../src/lib/voice/speech-text.ts'
+import { playPieces, type RenderedPiece } from './pieces.ts'
+import type { Engine, VoicePrefs } from './prefs.ts'
+import { splitSpeech } from './sentences.ts'
+
+/** How loud a clip is: one value (0..1) per `windowMs`. */
+export interface SpeechEnvelope { windowMs: number; envelope: readonly number[] }
+
+export interface SpeechOutputs {
+  /** Bank a user activation (a silent utterance + a silent clip on the shared <audio>). */
+  prime(): void
+  /** Stop whatever is sounding now. */
+  stop(): void
+  /**
+   * Render one piece in the host's voice (`engine`: in this engine, see pieces.ts).
+   * `envelope`: if the host has it, or the promise of one (dom-envelope.ts). Nothing waits for it.
+   */
+  render(text: string, prefs: VoicePrefs, o: { engine: string | null; signal: AbortSignal }): Promise<RenderedPiece<Blob> & { envelope?: SpeechEnvelope | Promise<SpeechEnvelope | null> }>
+  /** Play a rendered piece; settles when it has ended or stop() was called. */
+  play(clip: Blob): Promise<void>
+  /** Say it with the browser's voice. */
+  browser(text: string, pitch: number, rate: number, live: () => boolean): Promise<void>
+  /** There is a browser voice to fall back to. Absent = yes. */
+  hasBrowser?(): boolean
+}
+
+export interface SpeakerClock { now?(): number; setTimeout?(fn: () => void, ms: number): unknown; clearTimeout?(t: unknown): void }
+
+export function createSpeaker(out: SpeechOutputs, clock: SpeakerClock = {}) {
+  const now = clock.now ?? Date.now
+  let chain: Promise<void> = Promise.resolve()
+  /** Aborted by hush(): everything said before it is over. */
+  let ctl = new AbortController()
+  let active = 0
+  const listeners = new Set<(speaking: boolean) => void>()
+  const set = (n: number) => {
+    const was = active > 0
+    active = n
+    if (was !== active > 0) for (const fn of [...listeners]) { try { fn(active > 0) } catch { /* */ } }
+  }
+
+  return {
+    get speaking() { return active > 0 },
+    /** Called with true when speech starts and false when the queue empties. */
+    onChange(fn: (speaking: boolean) => void): () => void {
+      listeners.add(fn)
+      return () => { listeners.delete(fn) }
+    },
+    prime(): void { try { out.prime() } catch { /* speech is a bonus */ } },
+    hush(): void {
+      const old = ctl
+      ctl = new AbortController()
+      old.abort()
+      try { out.stop() } catch { /* */ }
+      chain = Promise.resolve()
+      set(0)
+    },
+    /** `onStart`: the first sound is about to be heard (once; not when it is dropped before that).
+     *  `onPiece`: how loud a piece is from this moment on. */
+    say(raw: string, engine: Engine, prefs: VoicePrefs, onStart?: () => void, onPiece?: (e: SpeechEnvelope) => void): Promise<void> {
+      const text = speakable(raw)
+      if (!text) return Promise.resolve()
+      const signal = ctl.signal
+      const live = () => !signal.aborted
+      let started = false
+      const start = () => { if (!started && live()) { started = true; try { onStart?.() } catch { /* */ } } }
+      set(active + 1)
+      chain = chain.then(async () => {
+        let rest = text
+        if (engine === 'piper') {
+          const pieces = splitSpeech(text)
+          const left = await playPieces(pieces, {
+            render: async (t, o) => {
+              const r = await out.render(t, prefs, o)
+              void Promise.resolve(r.envelope).catch(() => { /* a piece that is never played */ })
+              return { clip: r, engine: r.engine, fellBack: r.fellBack }
+            },
+            play: r => {
+              const t0 = now()
+              let over = false
+              const tell = (e: SpeechEnvelope | null) => {
+                const rest = e?.envelope.slice(Math.floor(Math.max(0, now() - t0) / e.windowMs))
+                if (e && rest?.length && !over && live()) { try { onPiece?.({ windowMs: e.windowMs, envelope: rest }) } catch { /* */ } }
+              }
+              if (r.envelope instanceof Promise) void r.envelope.then(tell).catch(() => { /* it stays unknown */ })
+              else if (r.envelope) tell(r.envelope)
+              return out.play(r.clip).finally(() => { over = true })
+            },
+            onStart: start,
+            maxGapMs: out.hasBrowser?.() === false ? Infinity : undefined,
+            setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+          }, signal).catch(() => pieces)
+          if (left.length < pieces.length) rest = left.join(' ')
+        }
+        if (!rest) return
+        start()
+        if (live()) await out.browser(rest, prefs.pitch, prefs.rate, live).catch(() => { /* */ })
+      }).finally(() => { if (live()) set(Math.max(0, active - 1)) })
+      return chain
+    },
+  }
+}
+
+export type Speaker = ReturnType<typeof createSpeaker>

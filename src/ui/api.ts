@@ -1,0 +1,772 @@
+// Typed client for the dashboard's own JSON API. Add no endpoint just for the UI:
+// trusted addresses get no sign-in by default, so every endpoint is attack surface.
+// Types are hand-written because the server types live in a DOM-less project the
+// browser build must not import.
+
+// Pure formatting lives in ./format.ts (no DOM) so server-side tests can import it;
+// this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
+export * from './format.ts'
+import type { FleetModelUse } from './format.ts'
+import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
+import { registerBots, registerEmojis } from './bot-identity.ts'
+
+export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
+
+export interface ChannelState {
+  spec: string
+  kind: 'plugin' | 'server'
+  name: string
+  health: ChannelHealth
+  detail: string
+  pid?: number
+}
+
+export interface FleetBot {
+  bot: string
+  /** Set for a bot on another host (`bot` is then `<name>@<host>`). Only what the remote reported; `channels` may be absent. */
+  remote?: { host: string; bot: string; reachable: boolean; source: 'fleet' | 'identity' | 'last-known'; seenAt: string; version?: string; error?: string }
+  dir: string
+  running: boolean
+  session: string | null
+  model: string | null
+  effort?: string | null
+  channels: string[]
+  /** Observed per-channel state; `channels` is only what BOT_CMD declares. Absent = not reported, never green. */
+  channelStates?: ChannelState[]
+  /** Web messages are typed into the session, so no web channel is loaded. */
+  typedWeb?: boolean
+  /** Its .mcp.json declares the web server, so Talk and Chat can reach it. */
+  webServer?: boolean
+  /** Runs on a model provider instead of Claude; `error` = its launch would refuse it. */
+  provider?: { name: string; error?: string }
+  /** How messages reach it: `text` is one short line (`delivery: typed — …`); `error`: lost, or a launch command error. */
+  delivery?: { mode: 'channels' | 'typed'; text: string; error?: boolean }
+  uptimeSince: string | null
+  costToday: number
+  costMonth?: number
+  /** Optional display glyph from BOT_EMOJI — shown in place of the colour dot when set. */
+  emoji?: string
+  /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */
+  activeAgents?: number
+  /** Model from the newest assistant turn in the live transcript; `model` is only the declared `--model`. Absent if unreadable. */
+  observedModel?: string
+  /** ISO timestamp of the transcript line `observedModel` was read from. */
+  observedModelAt?: string
+  /** Today's spend by model, biggest first, with the sub-agent share. Absent if the host does not send it. */
+  modelsToday?: FleetModelUse[]
+  error?: string | null
+}
+
+// What a bot says it is serving, declared in its links.json. Mirrors lib/bot/bot-links.ts.
+export interface BotLink {
+  label: string
+  url: string
+  note: string | null
+  group: string | null
+  image: string | null
+  embed: string | null
+  /** Why this embed can never render (X-Frame-Options / CSP), when detected. */
+  embedBlocked: string | null
+  height: number | null
+  /** Came from the port shorthand — render against the viewer's own hostname. */
+  hostRelative: boolean
+  probeUrl: string
+  /** null = not probed. Never render that as broken. */
+  ok: boolean | null
+  status: number | null
+  detail: string | null
+}
+
+export interface BotLinks {
+  bot: string
+  path: string
+  present: boolean
+  links: BotLink[]
+  problems: string[]
+}
+
+export interface FleetLinks {
+  generatedAt: string
+  file: string
+  bots: BotLinks[]
+}
+
+/**
+ * A port-shorthand link is stored against this host's best-known name, but the
+ * hostname the viewer loaded the dashboard from is known to reach it. Prefer that.
+ */
+export function viewerUrl(link: { url: string; hostRelative: boolean }): string {
+  if (!link.hostRelative) return link.url
+  try {
+    const u = new URL(link.url)
+    u.hostname = location.hostname
+    return u.toString()
+  } catch {
+    return link.url
+  }
+}
+
+export interface Fleet {
+  generatedAt: string
+  /** THIS host only — remote bots are listed in `bots` but not counted here. */
+  totals: { bots: number; running: number; costToday: number; costMonth: number }
+  bots: FleetBot[]
+  /** Other hosts whose bots are in `bots`, and whether each answered. */
+  remote?: { hosts: { host: string; reachable: boolean; bots: number; version?: string; seenAt: string | null; error?: string }[] }
+}
+
+// Cross-host fleet from tailnet peer discovery: each peer is a host with the bots on it.
+export interface PeerBotRef { name: string; status: string }
+export interface Peer {
+  name: string // the host's short name — the `@host` half of a bot's identity
+  ip: string
+  os: string
+  online: boolean
+  reachable: boolean
+  self: boolean
+  version: string
+  rttMs: number | null
+  hostname: string
+  /** The port its dashboard answered on. */
+  port: number
+  bots: PeerBotRef[]
+}
+
+export interface ActivityEvent {
+  ts: string
+  bot: string
+  kind: string
+  text: string
+}
+
+export interface Activity {
+  generatedAt: string
+  events: ActivityEvent[]
+}
+
+export interface UsageModel {
+  model: string
+  cost: number
+  costMonth: number
+  messages: number
+  priced: boolean
+}
+
+export interface UsageProject {
+  key: string
+  label: string
+  bot: string | null
+  cost: number
+  costToday: number
+  costWeek: number
+  costMonth: number
+  tokens: { input: number; output: number; cacheWrite: number; cacheRead: number }
+}
+
+export interface UsageDay {
+  day: string // local YYYY-MM-DD
+  cost: number
+  byLabel: Record<string, number> // by bot
+  byModel: Record<string, number> // same spend, split by model
+}
+
+export interface Usage {
+  generatedAt: string
+  totals: {
+    cost: number; costToday: number; costWeek: number; costMonth: number
+    tokens: { input: number; output: number; cacheWrite: number; cacheRead: number }
+    messages: number
+  }
+  breakdown: { input: number; output: number; cacheRead: number; cacheWrite: number }
+  models: UsageModel[]
+  projects: UsageProject[]
+  monthLabel: string
+  weekLabel: string
+  series: UsageDay[]
+  seriesDays: number
+}
+
+export interface Skill { name: string; description: string; source: string; path: string; via?: string }
+export interface Command { name: string; description: string; source: string }
+export interface McpServer { name: string; command: string; source: string; envKeys: string[]; transport: string }
+export interface Channel { name: string; kind: string; provides: string }
+export interface Memory { name: string; description: string; type: string }
+
+export interface Inventory {
+  bot: string
+  dir: string
+  skills: Skill[]
+  commands: Command[]
+  mcpServers: McpServer[]
+  channels: Channel[]
+  memories: Memory[]
+  counts: { skills: number; commands: number; mcpServers: number; memories: number; schedules: number; channels: number }
+  note: string
+  errors: string[]
+}
+
+export interface FileEntry {
+  name: string
+  path: string
+  kind: 'dir' | 'file'
+  size: number | null
+  blocked: string | null
+}
+
+export interface Browse {
+  bot: string
+  path: string
+  parent: string | null
+  entries: FileEntry[]
+}
+
+export interface FileRead {
+  bot: string
+  path: string
+  size: number
+  truncated: boolean
+  content: string
+}
+
+export interface Recurring {
+  bot: string
+  schedule: string
+  cron: string
+  human: string
+  next: string | null
+  perDay: number
+  sampleDay: string
+  sampleIsToday: boolean
+  firstAt: string | null
+  lastAt: string | null
+  intervalMin: number | null
+  times: string[]
+  daysActive: string[]
+}
+
+export interface CalEvent {
+  iso: string
+  bot: string
+  schedule: string
+  cron: string
+  human: string
+  body: string
+}
+
+export interface CalDay {
+  key: string
+  label: string
+  weekday: string
+  day: number
+  month: string
+  events: CalEvent[]
+}
+
+export interface Calendar {
+  days: CalDay[]
+  recurring: Recurring[]
+  unfinished?: { bot: string; schedule: string; at: string; text: string }[] // an older daemon has none
+  generatedAt?: string
+}
+
+
+export interface ConfigEntry {
+  key: string
+  value: string   // '' when masked
+  secret: boolean // key name looks like a secret (TOKEN/SECRET/KEY)
+  masked: boolean // value withheld until ?reveal=1
+}
+// Mirrors commands/bot-provider.ts.
+export interface ProviderState {
+  bot: string
+  provider: 'claude' | 'ollama'
+  model: string
+  context: string
+  replies?: 'tool' | 'fallback' | 'text'
+  url?: string
+  refused?: string
+  blocker?: string
+  suggestedCmd?: string
+  suggestedTextCmd?: string
+  mute?: { cmd?: string }
+  notes: string[]
+  mcpSnippet?: string
+  configDir: string
+  rev: string
+}
+export interface OllamaModel {
+  name: string
+  size?: number
+  numCtx?: number | null
+  maxContext?: number
+  tools?: boolean
+  cloud?: boolean
+}
+export type ModelList = { ok: true; url: string; models: OllamaModel[] } | { ok: false; url?: string; reason: string }
+export interface ProviderChoice {
+  provider: 'claude' | 'ollama'
+  model?: string
+  context?: string
+  replies?: string
+  applySuggestedCmd?: boolean
+  rev: string
+}
+
+export interface NewBotRequest {
+  name: string
+  purpose: string
+  where: 'new' | 'existing' | 'repo'
+  dir?: string
+  repo?: string
+  provider: 'claude' | 'ollama'
+  model?: string
+  context?: string
+  replies?: string
+  noThinking?: boolean
+  remoteControl: boolean
+  gitSync?: boolean
+  service: boolean
+  consent?: boolean
+}
+export interface NewBotInfo { host: string; user: string; botsFolder: string; consent: { claude: string; ollama: string } }
+export interface NewBotPlan { name: string; dir: string; errors: Record<string, string>; warnings: string[]; will: string[]; instructionsFile: string | null }
+/** An action that was slow is `pending`: its outcome is in botState().job. */
+export interface ActionResult { pending?: true; did?: string[]; dir?: string; notStarted?: string }
+export interface BotState {
+  bot: string
+  /** none = not declared (yet). */
+  state: 'none' | 'stopped' | 'starting' | 'ready' | 'stuck'
+  stuck?: string
+  detail: string
+  fix?: { text: string; command?: string }
+  channels: { name: string; health: ChannelHealth }[]
+  dir?: string
+  envPath?: string
+  managed?: string
+  service?: { manager: string; id: string; file: string; loaded: boolean }
+  job?: { what: 'create' | 'start' | 'stop' | 'remove'; running: boolean; result?: ActionResult; failed?: { error: string; field?: string } }
+}
+export interface MachineCheck {
+  id: string
+  label: string
+  required: boolean
+  state: 'ok' | 'warn' | 'fail' | 'unknown'
+  detail: string
+  fix?: { text: string; command?: string }
+}
+
+/** This harness checkout and its last update run (commands/update-routes.ts). */
+export interface HarnessUpdateRun {
+  id: string
+  state: 'running' | 'done'
+  startedAt: string
+  finishedAt?: string
+  from?: 'cli' | 'dashboard'
+  oldSha?: string
+  newSha?: string
+  /** A binary install's run: the versions, as it has no commits. */
+  oldVersion?: string
+  newVersion?: string
+  outcome?: 'updated' | 'rolled-back' | 'rollback-unhealthy' | 'failed' | 'blocked' | 'up-to-date'
+  reason?: string
+  /** After a rollback: is the checkout back at oldSha? */
+  restored?: boolean
+  /** While it runs: the commands that put the checkout back, should it be ended part way. */
+  restore?: string
+  todo?: string
+  interrupted: boolean
+  log: string[]
+  childLog?: string[]
+}
+export interface HarnessUpdateInfo {
+  dir: string
+  version: string | null
+  run: HarnessUpdateRun | null
+  updating?: boolean
+  checkedAt?: string
+  branch?: string | null
+  sha?: string | null
+  target?: string
+  available?: boolean
+  newSha?: string
+  ahead?: number
+  behind?: number
+  commits?: { sha: string; subject: string }[]
+  depsChanged?: boolean
+  blocked?: string | null
+  vendored?: boolean
+  /** A binary install (install.sh --binary): updated to a release, not a commit. */
+  binary?: boolean
+  /** The latest release's version, and what installing it would be. */
+  latest?: string
+  downgrade?: boolean
+  summary?: string
+}
+
+/** What is true on this machine, for /setup (commands/setup-routes.ts). */
+export interface SetupNow {
+  host: string
+  bots: { name: string; provider: 'claude' | 'ollama'; running: boolean }[]
+  needs: MachineCheck[]
+  claude: { installed: boolean; loggedIn: boolean | null; note?: string }
+  login: SetupLogin
+  pull: SetupPull
+}
+export interface SetupLogin { state: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'failed' | 'cancelled' | 'timeout'; url?: string; problem?: string; detail?: string; endsAt?: number }
+export interface SetupPull { state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; model?: string; step?: string; done?: number; total?: number; detail?: string }
+export interface SetupOllama {
+  running: boolean
+  version?: string
+  reason?: string
+  models: OllamaModel[]
+  memory: string[]
+  download: string
+  suggested: { name: string; what: string }
+}
+export interface BotScreen { stuck: string; detail: string; text: string; id: string; rows?: string[]; enter?: boolean }
+
+export interface BotConfig { bot: string; path: string; entries: ConfigEntry[] }
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
+/** 401 with a `login` page: this browser is not (or no longer) signed in. Go there, and come back. */
+function signInIfAsked(status: number, body: unknown): void {
+  if (status !== 401 || typeof location === 'undefined') return
+  if (typeof (body as { login?: unknown } | null)?.login !== 'string') return
+  location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`)
+}
+
+/**
+ * The one way this page asks the server anything. A failure is an ApiError with the server's
+ * own {error} text when it gave one, else `HTTP <status>`; a 401 that names a login page goes
+ * there first. `json` is sent as JSON; `body` as it is.
+ */
+async function request(
+  path: string,
+  o: { method?: 'GET' | 'POST'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal } = {},
+): Promise<Response> {
+  const type = o.json !== undefined ? 'application/json' : o.type
+  const res = await fetch(path, {
+    method: o.method ?? 'GET',
+    ...(type ? { headers: { 'content-type': type } } : {}),
+    ...(o.json !== undefined ? { body: JSON.stringify(o.json ?? {}) } : o.body !== undefined ? { body: o.body } : {}),
+    cache: 'no-store',
+    ...(o.signal ? { signal: o.signal } : {}),
+  })
+  if (res.ok) return res
+  const body: unknown = await res.json().catch(() => null)
+  signInIfAsked(res.status, body)
+  throw new ApiError((body as { error?: string } | null)?.error || `HTTP ${res.status}`, res.status)
+}
+
+/** request(), and its answer as JSON. A 200 that carries an {error} is an error too. */
+async function requestJSON<T>(path: string, o: Parameters<typeof request>[1] = {}): Promise<T> {
+  const res = await request(path, o)
+  let body: unknown
+  try {
+    body = await res.json()
+  } catch {
+    throw new ApiError(`HTTP ${res.status}`, res.status)
+  }
+  const err = (body as { error?: string } | null)?.error
+  if (err) throw new ApiError(err, res.status)
+  return body as T
+}
+
+/** GET a JSON endpoint. */
+const getJSON = <T>(path: string): Promise<T> => requestJSON<T>(path)
+
+/** POST JSON, and read the JSON answer. */
+const postJSON = <T>(path: string, body: unknown): Promise<T> => requestJSON<T>(path, { method: 'POST', json: body ?? {} })
+
+
+export interface TermSession { name: string; running: boolean }
+export interface AdhocSession { name: string; running?: boolean }
+export interface TermSessions { bots: TermSession[]; adhoc: AdhocSession[] }
+export interface TermPane { bot: string; session: string; running: boolean; adhoc: boolean; text: string }
+
+
+export interface InboxThread { bot: string; last: string; total: number; unread: number }
+export interface InboxSummary { me: string; threads: InboxThread[] }
+export interface InboxMessageView {
+  id: string
+  dir: 'in' | 'out'
+  from: string
+  to: string
+  text: string
+  subject: string
+  ts: string
+  conversation_id: string
+  state: 'pending' | 'processed'
+}
+export interface InboxConversation { me: string; bot: string; messages: InboxMessageView[] }
+/** One message between bots (GET /api/mail). from/to may already be `bot@host`. */
+export interface MailMessage {
+  from: string
+  to: string
+  text: string
+  id: string
+  ts: string
+  hops: number
+  state: string
+  subject?: string
+}
+export interface MailSendResult { ok: true; conversationId?: string; id?: string }
+
+
+export interface TelemetryEvent {
+  id: string
+  ts: string
+  bot: string
+  session: string
+  model: string | null
+  kind: 'tool' | 'mcp'
+  tool: string
+  mcpServer: string | null
+  ok: boolean | null
+  durationMs: number | null
+  title: string
+  isSidechain: boolean
+}
+export interface ToolStat { tool: string; total: number; ok: number; fail: number; totalMs: number }
+export interface McpStat { server: string; tool: string; count: number; fail: number }
+export interface ModelStat { model: string; messages: number; tokensIn: number; tokensOut: number; costUsd: number }
+export interface SessionStat { session: string; bot: string; events: number; first: string; last: string }
+export interface Telemetry {
+  generatedAt: string
+  sinceHours: number
+  since: string
+  bots: string[]
+  events: TelemetryEvent[]
+  summary: {
+    tools: ToolStat[]
+    mcp: McpStat[]
+    models: ModelStat[]
+    sessions: SessionStat[]
+    totalCalls: number
+    mcpCalls: number
+    failed: number
+  }
+  truncated: boolean
+}
+
+
+/** One line of a bot's web-chat thread — mirrors ChatMessage in commands/chat.ts. */
+export interface ChatLine {
+  direction: 'in' | 'out'; text: string; ts: string; id: string
+  /** Emoji reactions on it, folded on the host (lib/channels/chat-reactions). Absent = none. */
+  reactions?: ReactionSummary[]
+  /** The other host it was sent through. */
+  from_host?: string
+}
+export interface VoiceAvailability {
+  /** early: the host knows `?early=1`. Absent = it does not, and would queue such a clip like any other: do not send one. */
+  transcribe: { ok: boolean; missing: string[]; early?: boolean }
+  /**
+   * voice = the host's default (Kokoro's "kokoro:af_heart" when installed, else a
+   * Piper name); voices = every pickable voice, Kokoro ids ("kokoro:<id>") first.
+   * engines is absent on a host older than Kokoro.
+   */
+  speak: {
+    ok: boolean
+    missing: string[]
+    voice: string
+    voices?: string[]
+    engines?: {
+      piper: { ok: boolean; missing: string[]; voice: string }
+      kokoro: { ok: boolean; missing: string[]; voice: string; running?: boolean; pid?: number | null }
+    }
+  }
+  maxBytes: number
+  pending: number
+}
+/** lib/voice/speech-setup SpeechStatus, and the machine it is about. */
+export interface SpeechStatus {
+  host: string
+  plan: {
+    ready: boolean
+    can: boolean
+    parts: { id: string; label: string; state: 'ok' | 'setup' | 'manual'; path: string; detail: string }[]
+    will: string[]
+    download?: { bytes: number }
+    manual: { text: string; command?: string }[]
+  }
+  running: boolean
+  stopping?: true
+  elsewhere?: true
+  progress?: { step: 'tools' | 'model' | 'verify' | 'check'; text: string; done?: number; total?: number }
+  /** None = not tried yet, as things are now. */
+  result?: { at: number } & ({ ok: true; said: string } | { ok: false; error: string; why: string; fix?: { text: string; command?: string } })
+}
+export interface Transcript { text: string; empty: boolean; reason?: 'silence' | 'nothing-heard' | 'too-short'; ms: number }
+
+/** ws(s)://<this origin>/ws/chat/<bot>/<thread> — push-only: full history, then each new line. */
+export function chatSocketUrl(bot: string, thread: string): string {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${scheme}://${location.host}/ws/chat/${encodeURIComponent(bot)}/${encodeURIComponent(thread)}`
+}
+
+/** Device approval (GET /api/devices). */
+export interface DeviceRequestInfo {
+  id: string; code: string; ip: string; hostname: string | null; device: string; name: string
+  shortSignIn: { label: string } | null
+  createdAt: number; expiresAt: number; status: 'pending' | 'approved' | 'denied' | 'expired' | 'claimed'
+  decidedAt: number | null; claimedAt: number | null
+}
+export interface SessionInfo {
+  id: string; kind: 'device' | 'login'; label: string; createdAt: number; expiresAt: number
+  ip: string | null; hostname: string | null; device: string | null; lastSeenAt: number | null
+}
+export interface DevicesState {
+  notifier: { kind: string; describe: string }
+  pending: DeviceRequestInfo[]
+  recent: DeviceRequestInfo[]
+  sessions: SessionInfo[]
+  mine: string | null
+  shortSignIn?: ShortSignInInfo
+  signIn?: SignInInfo
+}
+/** Whether sign-in is required here, and what there is to sign in with. Changed on the machine only. */
+export interface SignInInfo { mode: 'off' | 'watch' | 'on'; pin: boolean; password: boolean; passkeys: number; hosts: { name: string; chat: boolean }[]; damaged?: boolean }
+/** Devices whose sign-ins last 2 hours. Not 'ok' = the list is missing or damaged, and EVERY sign-in is short. */
+export interface ShortSignInInfo { state: 'ok' | 'missing' | 'corrupt'; devices?: { ip: string; label: string }[]; error?: string }
+export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean }
+
+export const api = {
+  // fleet/peers feed the identity maps (hue + emoji) so bot colors stay consistent; see registerBots.
+  fleet: () => getJSON<Fleet>('/api/fleet').then(f => {
+    registerBots(f.bots.map(b => b.bot))
+    registerEmojis(f.bots)
+    return f
+  }),
+  peers: () => getJSON<{ peers: Peer[] }>('/api/peers').then(p => {
+    registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
+    return p
+  }),
+  telemetry: (opts: { bot?: string; sinceHours?: number } = {}) => {
+    const q = new URLSearchParams()
+    if (opts.bot) q.set('bot', opts.bot)
+    if (opts.sinceHours) q.set('sinceHours', String(opts.sinceHours))
+    const qs = q.toString()
+    return getJSON<Telemetry>(`/api/telemetry${qs ? `?${qs}` : ''}`)
+  },
+  activity: (limit = 80) => getJSON<Activity>(`/api/activity?limit=${limit}`),
+  usage: () => getJSON<Usage>('/api/usage'),
+  calendar: () => getJSON<Calendar>('/api/calendar'),
+  inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
+  files: (bot: string, path: string) =>
+    getJSON<Browse>(`/api/bot-files?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(path)}`),
+  file: (bot: string, path: string) =>
+    getJSON<FileRead>(`/api/bot-file?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(path)}`),
+  links: (bot: string, probe = false) =>
+    getJSON<BotLinks>(`/api/links?bot=${encodeURIComponent(bot)}${probe ? '&probe=1' : ''}`),
+  allLinks: (probe = false) => getJSON<FleetLinks>(`/api/links${probe ? '?probe=1' : ''}`),
+  botConfig: (bot: string, reveal = false) =>
+    getJSON<BotConfig>(`/api/bot/${encodeURIComponent(bot)}/config${reveal ? '?reveal=1' : ''}`),
+  setConfig: (bot: string, key: string, value: string) =>
+    postJSON<{ ok: true; path: string; key: string }>(`/api/bot/${encodeURIComponent(bot)}/config`, { key, value }),
+  unsetConfig: (bot: string, key: string) =>
+    postJSON<{ ok: true; path: string; unset: string }>(`/api/bot/${encodeURIComponent(bot)}/config`, { key, unset: true }),
+  provider: (bot: string) => getJSON<ProviderState>(`/api/bot/${encodeURIComponent(bot)}/provider`),
+  providerModels: (bot: string) => getJSON<ModelList>(`/api/bot/${encodeURIComponent(bot)}/provider/models`),
+  setProvider: (bot: string, choice: ProviderChoice) =>
+    postJSON<{ ok: true; changed: boolean; keys: string[] }>(`/api/bot/${encodeURIComponent(bot)}/provider`, choice),
+  newBot: () => getJSON<NewBotInfo>('/api/new-bot'),
+  newBotModels: () => getJSON<{ models: OllamaModel[]; reason?: string }>('/api/new-bot/models'),
+  newBotPlan: (r: NewBotRequest) => postJSON<NewBotPlan>('/api/new-bot/plan', r),
+  createBot: (r: NewBotRequest) => postJSON<ActionResult>('/api/new-bot', r),
+  machine: () => getJSON<{ ok: boolean; checks: MachineCheck[] }>('/api/machine'),
+  harnessUpdate: (refresh = false) => getJSON<HarnessUpdateInfo>(`/api/harness/update${refresh ? '?refresh=1' : ''}`),
+  // A checkout: the commit the page showed. A binary install: the release tag it showed.
+  startHarnessUpdate: (to: { expect: string } | { version: string }) => postJSON<{ ok: true; id: string }>('/api/harness/update', to),
+  setup: () => getJSON<SetupNow>('/api/setup'),
+  setupOllama: () => getJSON<SetupOllama>('/api/setup/ollama'),
+  setupLogin: (what: 'start' | 'cancel' | 'clear') => postJSON<{ login: SetupLogin }>(`/api/setup/login${what === 'start' ? '' : `/${what}`}`, {}),
+  // In the body, never in an address.
+  setupCode: (code: string) => postJSON<{ login: SetupLogin }>('/api/setup/login/code', { code }),
+  setupPull: (model: string) => postJSON<{ pull: SetupPull }>('/api/setup/pull', { model }),
+  setupPullEnd: (what: 'cancel' | 'clear') => postJSON<{ pull: SetupPull }>(`/api/setup/pull/${what}`, {}),
+  setupModel: (model: string) => postJSON<{ model: string; context: number; did: string }>('/api/setup/model', { model }),
+  botScreen: (bot: string) => getJSON<{ screen: BotScreen | null }>(`/api/setup/screen/${encodeURIComponent(bot)}`),
+  answerScreen: (bot: string, id: string, choice: string) => postJSON<{ ok: true }>(`/api/setup/screen/${encodeURIComponent(bot)}`, { id, choice }),
+  botState: (bot: string) => getJSON<BotState>(`/api/bot/${encodeURIComponent(bot)}/state`),
+  // Same as `seeyourai bot restart <bot>`. One that fails is an ApiError (HTTP 500).
+  restartBot: (bot: string) => postJSON<{ ok: boolean; code: number; log: string[] }>(`/api/bot/${encodeURIComponent(bot)}/restart`, {}),
+  botAction: (bot: string, what: 'start' | 'stop' | 'remove', confirm?: string) =>
+    postJSON<ActionResult>(`/api/bot/${encodeURIComponent(bot)}/${what}`, { confirm }),
+  // Type a slash command into a bot's live REPL. `queued` = the pane was mid-turn and it runs next.
+  sendCommand: (bot: string, command: string) =>
+    postJSON<{ ok: true; sent: string; queued: boolean }>(
+      `/api/bot/${encodeURIComponent(bot)}/send-command`, { command }),
+
+  termSessions: () => getJSON<TermSessions>('/api/terminal/sessions'),
+  termPane: (name: string) => getJSON<TermPane>(`/api/terminal/${encodeURIComponent(name)}`),
+  termSend: (name: string, text: string) => postJSON<{ ok: true }>(`/api/terminal/${encodeURIComponent(name)}/send`, { text }),
+  // Spawn an ad-hoc session; kill only touches adhoc-* sessions.
+  termSpawn: (opts: { name?: string; cwd?: string; cmd?: string }) =>
+    postJSON<{ ok: true; session: string; cwd: string; cmd: string }>('/api/terminal/spawn', opts),
+  termKill: (name: string) => postJSON<{ ok: true }>(`/api/terminal/${encodeURIComponent(name)}/kill`, {}),
+
+  // Inbox: read is /api/inbox; send uses /api/mailgraph/send as the operator identity.
+  inboxThreads: () => getJSON<InboxSummary>('/api/inbox'),
+  inboxConversation: (bot: string) => getJSON<InboxConversation>(`/api/inbox?bot=${encodeURIComponent(bot)}`),
+  // Mark a peer's inbound mail read. Explicit POST, not a side effect of the GET.
+  inboxMarkRead: (bot: string) => postJSON<{ ok: true; moved: number }>('/api/inbox', { bot }),
+  // Web chat threads; the bot's answer is an "out" line written by its reply tool.
+  chatEnsureThread: (bot: string, id: string) =>
+    postJSON<{ id: string }>(`/api/chat/${encodeURIComponent(bot)}/threads`, { id }),
+  chatThread: (bot: string, thread: string) =>
+    getJSON<{ messages: ChatLine[] }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}`),
+  chatSend: (bot: string, thread: string, text: string) =>
+    postJSON<{ ok: true; id: string; thread: string }>(
+      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text }),
+  // 👍 a message, or remove=true to take it back. Answers with the message's reactions.
+  chatReact: (bot: string, thread: string, target: string, emoji: string, remove?: boolean) =>
+    postJSON<{ ok: true; target: string; emoji: string; on: boolean; reactions: ReactionSummary[] }>(
+      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/react`,
+      remove === undefined ? { target, emoji } : { target, emoji, remove }),
+  // Share files plus an optional caption: one "in" line naming each stored file by path (attachmentMessage in chat.ts).
+  chatAttach: (bot: string, thread: string, files: File[], caption = '') => {
+    const form = new FormData()
+    for (const f of files) form.append('file', f, f.name)
+    if (caption.trim()) form.append('text', caption)
+    return requestJSON<{ ok: true; id: string; thread: string }>(
+      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/attach`, { method: 'POST', body: form })
+  },
+  devices: () => getJSON<DevicesState>('/api/devices'),
+  deviceApprove: (id: string) => postJSON<{ ok: true }>('/api/devices/approve', { id }),
+  deviceDeny: (id: string) => postJSON<{ ok: true }>('/api/devices/deny', { id }),
+  deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),
+  shortSignInAdd: (ip: string, label: string) => postJSON<{ ok: true }>('/api/devices/short-signin/add', { ip, label }),
+  shortSignInRemove: (ip: string) => postJSON<{ ok: true }>('/api/devices/short-signin/remove', { ip }),
+  shortSignInInit: () => postJSON<{ ok: true }>('/api/devices/short-signin/init', {}),
+  authState: () => getJSON<AuthStateInfo>('/auth/state'),
+  logout: () => postJSON<{ ok: true }>('/auth/logout', {}),
+  voice: () => getJSON<VoiceAvailability>('/api/voice'),
+  speech: () => getJSON<SpeechStatus>('/api/speech'),
+  speechSetup: () => postJSON<SpeechStatus>('/api/speech/setup', {}),
+  speechCancel: () => postJSON<SpeechStatus>('/api/speech/cancel', {}),
+  transcribe: (audio: Blob, bot: string, o: { early?: boolean; signal?: AbortSignal } = {}) =>
+    requestJSON<Transcript>(`/api/voice/transcribe?bot=${encodeURIComponent(bot)}${o.early ? '&early=1' : ''}`, { method: 'POST', body: audio, type: audio.type || 'audio/webm', signal: o.signal }),
+  /** engine 'piper': do not try Kokoro (the rest of a reply whose beginning fell back). */
+  speak: async (
+    text: string, opts: { voice?: string; pitch?: number; rate?: number; engine?: string } = {}, signal?: AbortSignal,
+  ): Promise<{ clip: Blob; engine: string | null; fellBack: boolean }> => {
+    const res = await request('/api/voice/speak', { method: 'POST', json: { text, ...opts }, signal })
+    return { clip: await res.blob(), engine: res.headers.get('x-voice-engine'), fellBack: res.headers.has('x-voice-fallback') }
+  },
+  // The mail bots have sent each other, as the dashboard's mail log has it.
+  mail: () => getJSON<{ messages: MailMessage[] }>('/api/mail'),
+  mailSend: (to: string, body: string, opts: { conversationId?: string; subject?: string } = {}) =>
+    postJSON<MailSendResult>('/api/mailgraph/send', {
+      from: 'claude_dispatch',
+      to,
+      body,
+      subject: opts.subject ?? '',
+      conversation_id: opts.conversationId,
+    }),
+}

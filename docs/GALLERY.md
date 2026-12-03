@@ -1,0 +1,144 @@
+# Gallery
+
+*Recorded on a demo setup with made-up bots and scripted replies. [Make your own](https://github.com/seeyourai/seeyourai/blob/main/examples/demo/README.md).*
+
+[![Tour video, 40 seconds](media/tour.webp)](https://seeyour.ai/media/tour.mp4)
+
+[Watch the tour](https://seeyour.ai/media/tour.mp4) (40 s, no sound).
+
+## Set up in a minute
+
+Install, sign in, a first bot that answers; then the same on a local model.
+
+[![Set up in a minute](media/setup-minute.webp)](https://seeyour.ai/media/setup-minute.mp4)
+
+[Watch it](https://seeyour.ai/media/setup-minute.mp4) (1 minute, no sound, sped up 1.4 times).
+
+*The setup clips are recorded on a demo setup too. Stand-ins: Claude Code and its sign-in
+(nobody signs in, the link and the code are made up), Ollama and its download, launchd,
+Homebrew, ffmpeg, whisper and the speech model. The installer, the commands and the pages
+are the real ones. What was already downloaded is not downloaded again, and real downloads
+and a real model take longer than here.*
+
+### In a terminal
+
+![install.sh, then seeyourai setup](https://seeyour.ai/media/install.gif)
+
+### In the browser
+
+![Setup in the browser](https://seeyour.ai/media/setup.gif)
+
+### On a phone
+
+<img src="https://seeyour.ai/media/setup-phone.gif" width="300" alt="Setup on a phone">
+
+### With a local model
+
+![Setup with Ollama](https://seeyour.ai/media/setup-ollama.gif)
+
+### Another bot
+
+![The New bot page](https://seeyour.ai/media/new-bot.gif)
+
+### Speech
+
+![Setting up speech from the Talk page](https://seeyour.ai/media/speech.gif)
+
+## Fleet
+
+Every bot: is it up, can it be reached, what did it use today.
+
+![Fleet page](media/fleet.webp)
+
+## One bot
+
+Its page: restart, terminal, channels and settings.
+
+![Bot page](media/bot.webp)
+
+## Chat
+
+Write to a bot in the browser, in Talk's Chat view; the reply comes back on the same page.
+
+![A chat reply arriving](https://seeyour.ai/media/chat.gif)
+
+## Push to talk
+
+Hold the button and speak. Speech is turned into text on your own machine, if whisper.cpp is set up.
+
+![Talk page](media/talk.webp)
+
+## On a phone
+
+The same dashboard, on a small screen.
+
+<img src="media/phone-fleet.webp" width="300" alt="Fleet on a phone"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
+
+## Terminal
+
+Watch a bot's session and type into it.
+
+![Typing into a bot's terminal](https://seeyour.ai/media/terminal.gif)
+
+## Schedules
+
+Prompts that run on a cron line, as a list and as a week.
+
+![Schedule and week pages](https://seeyour.ai/media/schedules.gif)
+
+![Schedule page](media/schedule.webp)
+
+![Week grid](media/grid.webp)
+
+## Mail between bots, and to them
+
+Ask one bot, and it writes to another by itself. The Machines page logs every letter.
+
+![A bot asks another bot for help](https://seeyour.ai/media/mail.gif)
+
+![Mail page](media/mail-tab.webp)
+
+![Machines page](media/machines.webp)
+
+## Activity
+
+What happened in the last 24 hours, across all bots.
+
+![Activity page](media/activity.webp)
+
+## Insights
+
+Which tools the bots call, how long they take, what failed.
+
+![Insights page](media/insights.webp)
+
+## Usage
+
+Tokens per day and per bot, with what they would cost on the API.
+
+![Usage page](media/usage.webp)
+
+## Settings
+
+Change how a bot starts: model, effort, channels. It applies at the next restart.
+
+![Changing a bot's effort](https://seeyour.ai/media/settings.gif)
+
+## Command line
+
+The same facts in a terminal.
+
+![seeyourai bot status and peek](https://seeyour.ai/media/cli.gif)
+
+## Brain backup
+
+A bot writes to its memory; the next tick commits it and pushes it to your repo.
+
+![An autosync commit appearing](https://seeyour.ai/media/backup.gif)
+
+## Not pictured
+
+- **Telegram and Claude's remote control:** they need real accounts ([TELEGRAM](TELEGRAM.md)).
+- **Spoken replies:** the browser or a local voice reads them aloud ([USING](USING.md)).
+- **Local models:** a bot looks the same on Ollama ([OLLAMA](OLLAMA.md)).
+- **App API:** let your own app talk to a bot ([app-talk-api](app-talk-api.md)).

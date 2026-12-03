@@ -1,0 +1,38 @@
+{
+  "history": [
+    "",
+    "❯ one more",
+    "⏺ I bought a boat because it was for sail."
+  ],
+  "rules": [
+    {
+      "on": "^mail:",
+      "say": "",
+      "silent": true
+    },
+    {
+      "on": "daily-joke",
+      "steps": [
+        {
+          "tool": "Read",
+          "arg": "memory/MEMORY.md",
+          "out": "8 lines"
+        },
+        {
+          "tool": "Edit",
+          "arg": "memory/MEMORY.md",
+          "out": "1 line added",
+          "append": {
+            "file": "memory/MEMORY.md",
+            "text": "- told: the tomato that could not ketchup\n"
+          }
+        }
+      ],
+      "say": "Why did the tomato fall behind? It could not ketchup."
+    },
+    {
+      "on": ".",
+      "say": "I would tell you a gardening joke, but it needs time to grow."
+    }
+  ]
+}

@@ -1,0 +1,362 @@
+// Who is allowed in: credentials, sessions and enrollment, on disk in
+// ~/.seeyourai/auth/ at 0600. The perimeter (lib/access/peer-access) says whether an
+// address is inside the network; this is the identity half. Passkeys are primary,
+// a password is the fallback, and a recovery code covers a lost phone.
+//
+// Nothing is encrypted at rest: anyone who can read the directory can already
+// read the bot tokens. Nothing recoverable is stored: passwords are argon2id
+// hashes and session tokens are SHA-256 digests.
+
+import { mkdir, readFile } from 'node:fs/promises'
+import { defaultHarnessHome } from '../core/harness-home.ts'
+import { join } from 'node:path'
+import { withMachineLock } from '../system/machine-lock.ts'
+import { initShortSignInIfFresh } from './short-signin.ts'
+import { writeFileAtomic } from '../core/atomic-write.ts'
+
+export type StoredCredential = {
+  /** base64url credential id from the authenticator. */
+  id: string
+  /** base64url SPKI public key bytes, as the browser reported them. */
+  publicKeySpki: string
+  /** COSE algorithm identifier (-7 = ES256, -257 = RS256). */
+  algorithm: number
+  /** Operator-facing name, e.g. "My phone". */
+  label: string
+  createdAt: number
+  lastUsedAt: number | null
+  /** Authenticator signature counter; 0 when the authenticator does not use one. */
+  signCount: number
+}
+
+/**
+ * One live session. `kind: 'device'` marks one minted by device approval
+ * (lib/access/device-requests): it carries the request id as its public handle and
+ * what was known about the device, so the Access page can list and revoke it.
+ */
+export type SessionRecord = {
+  createdAt: number
+  expiresAt: number
+  label: string
+  kind?: 'device'
+  requestId?: string
+  ip?: string
+  hostname?: string | null
+  device?: string
+}
+
+export type AuthState = {
+  /** Passkeys, the primary method. */
+  credentials: StoredCredential[]
+  /** argon2id hash of the fallback password, or null when none is set. */
+  passwordHash: string | null
+  /** argon2id hash of the single recovery code, or null. */
+  recoveryHash: string | null
+  /** SHA-256 digests of live session tokens → metadata. */
+  sessions: Record<string, SessionRecord>
+  /** One-time enrollment codes, hashed, with expiry. */
+  enrollments: Record<string, { expiresAt: number }>
+  /**
+   * Whether a credential is required to reach the dashboard. Separate from whether
+   * one is configured, so a newly registered passkey can be tested before the
+   * lock is on.
+   */
+  enforce: boolean
+  /** `auth require watch`: say who WOULD be refused, refuse nobody. Ignored once `enforce` is on. */
+  watch: boolean
+  /** argon2id hash of the PIN, or null. Set on this machine only (`seeyourai auth pin`). */
+  pinHash: string | null
+  /** Other seeyourai hosts of the same tailnet owner that may use the machine routes (lib/access/host-credential). */
+  hosts: ListedHost[]
+  /** When every sign-in was last ended: nothing begun before then may still become one. */
+  logoutAllAt: number
+  /** Set by loadAuth, never stored: the file is there and cannot be read, so nothing in it is known. */
+  damaged?: true
+}
+
+/** A host let in by `seeyourai auth hosts add`: its tailnet node id, which a rename does not change. */
+export type ListedHost = {
+  name: string
+  nodeId: string
+  addedAt: number
+  /** It may also use the chats here; without this it has mail and the bot list. */
+  chat?: boolean
+}
+
+export type SignInMode = 'off' | 'watch' | 'on'
+/** A file we cannot read may have said "on", so it counts as on. */
+export const signInMode = (s: AuthState): SignInMode => (s.enforce || s.damaged ? 'on' : s.watch ? 'watch' : 'off')
+
+const EMPTY: AuthState = {
+  credentials: [],
+  passwordHash: null,
+  recoveryHash: null,
+  sessions: {},
+  enrollments: {},
+  enforce: false,
+  watch: false,
+  pinHash: null,
+  hosts: [],
+  logoutAllAt: 0,
+}
+
+export function authDir(seeyouraiHome?: string): string {
+  return join(seeyouraiHome ?? defaultHarnessHome(), 'auth')
+}
+
+function statePath(dir: string): string {
+  return join(dir, 'auth.json')
+}
+
+type Shape = Record<string, (v: unknown) => boolean>
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+const text = (v: unknown) => typeof v === 'string'
+const num = (v: unknown) => typeof v === 'number'
+const opt = (is: (v: unknown) => boolean) => (v: unknown) => v === undefined || is(v)
+const fits = (shape: Shape) => (v: unknown) => isObj(v) && Object.entries(shape).every(([k, is]) => is(v[k]))
+const listOf = (shape: Shape) => (v: unknown) => Array.isArray(v) && v.every(fits(shape))
+const mapOf = (shape: Shape) => (v: unknown) => isObj(v) && Object.values(v).every(fits(shape))
+const hash = (v: unknown) => v === null || text(v)
+const bool = (v: unknown) => typeof v === 'boolean'
+
+/** Every entry, not only the outside: one `null` in a list must not take the daemon down. */
+const looksLikeState = fits({
+  credentials: opt(listOf({ id: text, publicKeySpki: text, algorithm: num, label: text })),
+  sessions: opt(mapOf({ createdAt: num, expiresAt: num, label: text })),
+  enrollments: opt(mapOf({ expiresAt: num })),
+  hosts: opt(listOf({ name: text, nodeId: text, addedAt: num, chat: opt(bool) })),
+  passwordHash: opt(hash), recoveryHash: opt(hash), pinHash: opt(hash),
+  enforce: opt(bool), watch: opt(bool), logoutAllAt: opt(num),
+})
+
+export async function loadAuth(dir: string): Promise<AuthState> {
+  const damaged = (): AuthState => ({ ...structuredClone(EMPTY), damaged: true })
+  let raw: string
+  try {
+    raw = await readFile(statePath(dir), 'utf8')
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    return code === 'ENOENT' || code === 'ENOTDIR' ? structuredClone(EMPTY) : damaged()
+  }
+  try {
+    const v: unknown = JSON.parse(raw)
+    if (!looksLikeState(v)) return damaged()
+    // Merge over EMPTY so a file from an older version, missing a newer field, loads
+    // as "unconfigured" instead of throwing and locking the operator out.
+    const { damaged: _, ...state } = { ...structuredClone(EMPTY), ...(v as Partial<AuthState>) }
+    return state
+  } catch {
+    return damaged()
+  }
+}
+
+/** Writes what it is given. Everything in src/ goes through updateAuth instead. */
+export async function saveAuth(dir: string, state: AuthState): Promise<void> {
+  // Writing over a file we could not read would drop whatever it asked for.
+  if (state.damaged) throw new Error(`${statePath(dir)} is damaged: fix it, or move it away to start over`)
+  // Nor one that the next read would call damaged: that locks everybody out.
+  if (!looksLikeState(state)) throw new Error('not saved: that is not a sign-in state')
+  await mkdir(dir, { recursive: true })
+  // First state on this host: start an empty short sign-in list (a missing one
+  // means every sign-in is short).
+  await initShortSignInIfFresh(dir)
+  await writeFileAtomic(statePath(dir), JSON.stringify(state, null, 2), { mode: 0o600 })
+}
+
+/**
+ * THE way to change auth.json: read it, change that, write it, with nobody else
+ * writing in between (this process or another: the daemon and the CLI share the
+ * file). `change` gets the file as it is now, never as it was when a request
+ * began; null means write nothing. Do slow work (hashing) before, not inside.
+ */
+export function updateAuth(dir: string, change: (now: AuthState) => AuthState | null | Promise<AuthState | null>): Promise<AuthState> {
+  return withMachineLock(join(dir, 'auth.json.lock'), async () => {
+    const state = await loadAuth(dir)
+    const next = await change(state)
+    if (next) await saveAuth(dir, next)
+    return next ?? state
+  })
+}
+
+/** Is any login method configured? Until one is, the dashboard cannot be locked. */
+export function isConfigured(s: AuthState): boolean {
+  return s.credentials.length > 0 || s.passwordHash !== null || s.pinHash !== null
+}
+
+// base64url everywhere, as WebAuthn uses it on the wire.
+
+export function toB64Url(bytes: Uint8Array | ArrayBuffer): string {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export function fromB64Url(s: string): Uint8Array {
+  const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)
+  return Uint8Array.from(atob(b64), c => c.charCodeAt(0))
+}
+
+export function randomToken(bytes = 32): string {
+  return toB64Url(crypto.getRandomValues(new Uint8Array(bytes)))
+}
+
+/**
+ * Session tokens and enrollment codes are stored as plain SHA-256 digests: they
+ * are 256 bits of random data, so no slow KDF is needed. The human-chosen
+ * password gets argon2id.
+ */
+export async function digest(token: string): Promise<string> {
+  return toB64Url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))
+}
+
+/** Compare two strings without leaking their common prefix through timing. */
+export function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
+
+export async function hashPassword(plain: string): Promise<string> {
+  return Bun.password.hash(plain, { algorithm: 'argon2id' })
+}
+
+export async function verifyPassword(plain: string, hash: string | null): Promise<boolean> {
+  if (!hash) return false
+  return Bun.password.verify(plain, hash).catch(() => false)
+}
+
+
+/** Digits only, six or more; the cap only keeps a paste out of the slow hash. */
+export const PIN_RE = /^\d{6,12}$/
+
+/** Why this PIN will not do, or null. */
+export function pinProblem(pin: string): string | null {
+  if (!PIN_RE.test(pin)) return 'a PIN is 6 to 12 digits'
+  // 0 = all one digit; 1 and 9 = counting up or down, through 9-0 too.
+  const steps = [...pin].slice(1).map((d, i) => (Number(d) - Number(pin[i]) + 10) % 10)
+  if ([0, 1, 9].includes(steps[0]!) && steps.every(d => d === steps[0])) return 'too easy to guess (all one digit, or counting up or down)'
+  for (let n = 2; n <= pin.length / 2; n++) if ([...pin].every((d, i) => i < n || d === pin[i - n])) return 'too easy to guess (the same few digits again)'
+  return null
+}
+
+/** How long a browser that entered the PIN stays signed in. */
+export const PIN_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000
+
+
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000 // 30 days
+
+/**
+ * Mint a session, returning the raw token (stored only as a digest), or null when
+ * `allowed` says the credential it is for is no longer good. `also` changes the
+ * state in the same write.
+ */
+export async function createSession(
+  dir: string,
+  label: string,
+  o: { now?: number; ttlMs?: number; meta?: Omit<SessionRecord, 'createdAt' | 'expiresAt' | 'label'>; allowed?: (s: AuthState) => boolean; also?: (s: AuthState) => AuthState } = {},
+): Promise<string | null> {
+  const now = o.now ?? Date.now()
+  const token = randomToken()
+  const key = await digest(token)
+  let ok = false
+  await updateAuth(dir, s => {
+    ok = o.allowed?.(s) ?? true
+    if (!ok) return null
+    const next = o.also?.(s) ?? s
+    return { ...next, sessions: { ...pruneSessions(next.sessions, now), [key]: { ...o.meta, createdAt: now, expiresAt: now + (o.ttlMs ?? SESSION_TTL_MS), label } } }
+  })
+  return ok ? token : null
+}
+
+function pruneSessions(sessions: AuthState['sessions'], now = Date.now()): AuthState['sessions'] {
+  return Object.fromEntries(Object.entries(sessions).filter(([, v]) => v.expiresAt > now))
+}
+
+/** Is this raw token a live session? */
+export async function checkSession(state: AuthState, token: string | null, now = Date.now()): Promise<boolean> {
+  if (!token) return false
+  const key = await digest(token)
+  const s = Object.hasOwn(state.sessions, key) ? state.sessions[key] : undefined
+  return !!s && s.expiresAt > now
+}
+
+/** Writes nothing unless there is such a session: anyone may ask for this. */
+export async function revokeSession(dir: string, token: string): Promise<void> {
+  const key = await digest(token)
+  if (!Object.hasOwn((await loadAuth(dir)).sessions, key)) return
+  await updateAuth(dir, s => {
+    if (!Object.hasOwn(s.sessions, key)) return null
+    const { [key]: _, ...sessions } = s.sessions
+    return { ...s, sessions }
+  })
+}
+
+/** Drop every session, and whatever was on its way to becoming one. Returns how many sessions there were. */
+export async function revokeAllSessions(dir: string, now = Date.now()): Promise<number> {
+  let n = 0
+  await updateAuth(dir, s => {
+    n = Object.keys(s.sessions).length
+    return { ...s, sessions: {}, enrollments: {}, logoutAllAt: now }
+  })
+  return n
+}
+
+
+export const ENROLL_TTL_MS = 10 * 60 * 1000 // 10 minutes
+
+/**
+ * A short-lived code, shown once in the operator's terminal, that authorises
+ * registering a new passkey. Ten minutes, long enough to reach your phone and
+ * short enough not to linger in scrollback.
+ */
+export async function createEnrollment(dir: string, now = Date.now()): Promise<string> {
+  // Nine digits (~30 bits) are too few to resist online guessing alone. Safe only
+  // because the code expires in minutes, is single-use, and is reachable only
+  // inside the perimeter. The route rate-limits.
+  const code = Array.from(crypto.getRandomValues(new Uint8Array(9)), b => String(b % 10)).join('')
+  const key = await digest(code)
+  await updateAuth(dir, s => ({ ...s, enrollments: { ...pruneEnrollments(s.enrollments, now), [key]: { expiresAt: now + ENROLL_TTL_MS } } }))
+  return code
+}
+
+function pruneEnrollments(e: AuthState['enrollments'], now = Date.now()): AuthState['enrollments'] {
+  return Object.fromEntries(Object.entries(e).filter(([, v]) => v.expiresAt > now))
+}
+
+/** Spend an enrollment code. Single-use: valid once, then gone. */
+export async function consumeEnrollment(dir: string, code: string, now = Date.now()): Promise<boolean> {
+  const key = await digest(code)
+  const good = (s: AuthState) => Object.hasOwn(s.enrollments, key) && s.enrollments[key]!.expiresAt > now
+  if (!good(await loadAuth(dir))) return false
+  let ok = false
+  await updateAuth(dir, s => {
+    ok = good(s)
+    if (!ok) return null
+    const { [key]: _, ...enrollments } = s.enrollments
+    return { ...s, enrollments }
+  })
+  return ok
+}
+
+
+/**
+ * One recovery code, shown once at setup. A passkey lives on the device, so a
+ * lost or wiped phone takes it along; without this the fix is a shell on the host.
+ */
+export async function setRecoveryCode(dir: string): Promise<string> {
+  // Grouped for reading aloud; the dashes are cosmetic and stripped on entry.
+  const raw = randomToken(15).replace(/[-_]/g, '').slice(0, 20).toUpperCase()
+  const code = (raw.match(/.{1,5}/g) ?? []).join('-')
+  const recoveryHash = await hashPassword(normalizeRecovery(code))
+  await updateAuth(dir, s => ({ ...s, recoveryHash }))
+  return code
+}
+
+function normalizeRecovery(code: string): string {
+  return code.replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+}
+
+export async function verifyRecovery(state: AuthState, code: string): Promise<boolean> {
+  return verifyPassword(normalizeRecovery(code), state.recoveryHash)
+}

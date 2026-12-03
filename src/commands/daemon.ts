@@ -1,0 +1,383 @@
+// The all-in-one daemon: one HTTP server hosting the dashboard, the JSON API
+// (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
+
+import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import { assets } from '../lib/core/assets.ts'
+import { join } from 'node:path'
+import { daemonUnit } from '../lib/system/daemon-unit.ts'
+import { readFile } from 'node:fs/promises'
+import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
+import { isLoopback } from '../lib/access/request-guard.ts'
+import { webRoute, type DashboardOpts } from './web-routes.ts'
+import { createRemoteServices } from './remote-services.ts'
+import { dashboardSpeech } from './voice-routes.ts'
+import { parseRemoteBot } from '../lib/channels/remote-bots.ts'
+import { startPeriodic } from './journal-timer.ts'
+import { createVoiceService } from '../lib/voice/voice.ts'
+import { createMcpHandler } from './mcp.ts'
+import { APP_API_BASE, appApiPortFromEnv, apiError, startAppApiListener, type AppApiListener } from './app-api.ts'
+import {
+  chatWebSocketHandler,
+  makeChatSocketData,
+  makeRemoteChatSocketData,
+  matchChatWs,
+  remoteChatWebSocketHandler,
+  type ChatSocketData,
+  type RemoteChatSocketData,
+} from './chat-ws.ts'
+import { createRequestGuard } from '../lib/access/request-guard.ts'
+import { shortHostName } from '../lib/system/system-info.ts'
+import { parseTrustedCidrs, peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
+import { loginOnlyFromEnv, type LoginOnlyOpts } from '../lib/access/login-only.ts'
+import { authDir, loadAuth, signInMode } from '../lib/access/auth-store.ts'
+import { createGate } from '../lib/access/gate.ts'
+import { createHostVerifier, type HostVerifier } from '../lib/access/host-credential.ts'
+import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
+import { checkShortSignIn } from '../lib/access/short-signin.ts'
+import { createSeenTracker } from '../lib/access/device-requests.ts'
+import { notifierFromEnv } from '../lib/access/device-notifier.ts'
+import { ALARM_WHEN_DAYS_LEFT, ensureCert, renewalLogLine } from '../lib/access/tls-cert.ts'
+import type { ServerWebSocket } from 'bun'
+
+
+
+export interface DaemonOpts extends DashboardOpts {
+  version: string
+  /** Network perimeter rules; defaults to the environment (see lib/access/peer-access). */
+  peerAccess?: PeerAccessOpts
+  /** Addresses held to the sign-in page; defaults to the environment (see lib/access/login-only). */
+  loginOnly?: LoginOnlyOpts
+  /** Which other host an address is (lib/access/host-credential); default asks the local Tailscale. */
+  verifyHost?: HostVerifier
+  /** Set false to skip automatic TLS certificate renewal (tests, air-gapped hosts). */
+  tlsAutoRenew?: boolean
+  /** Loopback-only app talk API port (commands/app-api); null = off. Default SEEYOURAI_APP_PORT, else 4302. */
+  appApiPort?: number | null
+  /** The talk journal's once-a-minute check (commands/journal-timer). Unset = none. */
+  journalCheck?: () => Promise<unknown>
+  journalEveryMs?: number
+  /** The commit this daemon started on, for `update`'s health check; default the checkout's HEAD now. */
+  startedOn?: string | null
+}
+
+/** HEAD of the checkout this code runs from, read once at start: `update` waits for the new one. */
+function headAtStart(dir: string): string | null {
+  try {
+    const r = Bun.spawnSync(['git', '--no-optional-locks', '-C', dir, 'rev-parse', 'HEAD'], { stdout: 'pipe', stderr: 'ignore' })
+    const sha = r.stdout.toString().trim()
+    return r.exitCode === 0 && /^[0-9a-f]{40,64}$/.test(sha) ? sha : null
+  } catch {
+    return null
+  }
+}
+
+// Log each refused source address once an hour with a count, so a legitimate
+// client blocked by a bad CIDR is visible without a scanner burying the log.
+function refusalLogger(): (ip: string | undefined | null, path: string) => void {
+  const lastLogged = new Map<string, { at: number; suppressed: number }>()
+  const HOUR = 3_600_000
+  return (ip, path) => {
+    const key = ip ?? '<unknown>'
+    const now = Date.now()
+    const prev = lastLogged.get(key)
+    if (prev && now - prev.at < HOUR) {
+      prev.suppressed++
+      return
+    }
+    const also = prev?.suppressed ? ` (+${prev.suppressed} more since)` : ''
+    lastLogged.set(key, { at: now, suppressed: 0 })
+    process.stderr.write(
+      `daemon: REFUSED ${key} -> ${path}${also} — outside the trusted perimeter ` +
+        `(loopback + tailnet). Add SEEYOURAI_TRUSTED_CIDRS to allow more.\n`,
+    )
+  }
+}
+
+export interface DaemonServer {
+  port: number
+  url: string
+  /** The app talk API's loopback port, when it is listening. */
+  appApiPort?: number
+  stop: () => void
+}
+
+/** Whatever throws: no page of ours, and none of Bun's, which shows paths and source to anyone. */
+const quietErrors = {
+  development: false,
+  error(e: Error) {
+    process.stderr.write(`daemon: a request failed: ${e.stack ?? e.message}\n`)
+    return new Response('something went wrong', { status: 500 })
+  },
+}
+const badRequest = () => new Response('bad request', { status: 400 })
+
+export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
+  // Before the router, so sign-in routes and the gate share one list.
+  const loginOnly = opts.loginOnly ?? loginOnlyFromEnv()
+  const deviceNotifier = opts.deviceNotifier ?? notifierFromEnv(process.env, {
+    seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(),
+    port: opts.port,
+  })
+  console.error(`daemon: device approval requests → ${deviceNotifier.describe}`)
+  const deviceSeen = opts.deviceSeen ?? createSeenTracker()
+  // Carry the retired device map over once; a missing or damaged short sign-in list
+  // makes every sign-in short (lib/access/short-signin).
+  {
+    const m = await checkShortSignIn(authDir(opts.seeyouraiHome)).catch(e => ({ note: `SHORT SIGN-IN LIST: ${e instanceof Error ? e.message : String(e)}` }))
+    if (m.note) console.error(`daemon: ${m.note}`)
+  }
+  // Created here so stop() can shut its Kokoro worker down.
+  const voice = opts.voice ?? createVoiceService()
+  const remote = opts.remote ?? createRemoteServices(opts)
+  const daemonKey = opts.seeyouraiHome ? ensureDaemonKey(opts.seeyouraiHome) : null
+  const startedOn = opts.startedOn !== undefined ? opts.startedOn : headAtStart(opts.harnessDir ?? assets().root())
+  const speechSetup = dashboardSpeech(voice, opts.speech)
+  const web = webRoute({ ...opts, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen })
+  const mcp = createMcpHandler({
+    botsDir: opts.botsDir,
+    seeyouraiHome: opts.seeyouraiHome,
+    hasSession: opts.hasSession,
+    version: opts.version,
+  })
+
+  // Both WebSocket kinds share one handler; `kind` picks the dispatch.
+  type WsData = ChatSocketData | RemoteChatSocketData
+  const chatWs = chatWebSocketHandler()
+  const remoteChatWs = remoteChatWebSocketHandler((addr, thread) => remote.proxy.read(addr, thread))
+  // Host and Origin, for every request on both listeners (lib/access/request-guard).
+  const guard = createRequestGuard({ tailnetName: shortHostName })
+
+  // Resolved once at startup. Applied at the top of both listeners, above the
+  // WebSocket upgrades and /mcp, which are matched before the HTTP router.
+  const peerAccess = opts.peerAccess ?? peerAccessFromEnv()
+  const logRefusal = refusalLogger()
+
+  const gate = createGate({
+    authDirPath: authDir(opts.seeyouraiHome),
+    peerAccess,
+    loginOnly,
+    verifyHost: opts.verifyHost ?? createHostVerifier(),
+    tokenOf: req => parseCookies(req.headers.get('cookie'))[SESSION_COOKIE],
+    touched: token => deviceSeen.touch(token),
+    logRefusal,
+  })
+
+  // Print what the perimeter resolved to: an entry that does not parse is dropped,
+  // so a device the operator thinks is allowed is silently refused.
+  {
+    const { cidrs, invalid } = parseTrustedCidrs(peerAccess.extraCidrs)
+    if (invalid.length) {
+      console.error(
+        `daemon: IGNORING ${invalid.length} unparseable SEEYOURAI_TRUSTED_CIDRS ` +
+          `entr${invalid.length === 1 ? 'y' : 'ies'}: ${invalid.join(' | ')} — ` +
+          `those callers WILL be refused. Expected e.g. 192.168.1.5/32 or 192.168.1.0/24, ` +
+          `optionally followed by "# a label".`,
+      )
+    }
+    if (cidrs.length) console.error(`daemon: trusting ${cidrs.length} configured CIDR(s) beyond loopback + tailnet: ${cidrs.join(', ')}`)
+  }
+  // Same for login-only networks, where a dropped entry fails open.
+  if (loginOnly.invalid.length) {
+    console.error(
+      `daemon: IGNORING ${loginOnly.invalid.length} unparseable SEEYOURAI_LOGIN_ONLY_CIDRS ` +
+        `entr${loginOnly.invalid.length === 1 ? 'y' : 'ies'}: ${loginOnly.invalid.join(' | ')} — ` +
+        `those devices are NOT held to the sign-in page. Expected e.g. 192.168.1.5/32, ` +
+        `optionally followed by "# a label".`,
+    )
+  }
+  if (loginOnly.cidrs.length) console.error(`daemon: sign-in page only for ${loginOnly.cidrs.join(', ')}`)
+  {
+    const auth = await loadAuth(authDir(opts.seeyouraiHome))
+    const mode = signInMode(auth)
+    if (mode !== 'off') console.error(`daemon: sign-in is ${mode === 'on' ? 'REQUIRED' : 'being WATCHED (nobody is refused)'}; other hosts let in: ${auth.hosts.map(h => h.name).join(', ') || 'none'}`)
+  }
+
+  // Live chat WebSocket /ws/chat/<bot>/<thread>, for requests past `guard` and
+  // `gate`. false = not a chat path; undefined = upgraded.
+  type Upgrader = { upgrade(req: Request, o: { data: WsData }): boolean }
+  const chatUpgrade = (req: Request, url: URL, s: Upgrader): Response | undefined | false => {
+    const chat = matchChatWs(url.pathname)
+    if (!chat) return false
+    // `<bot>@<host>`: a bot on another host, polled through the chat proxy.
+    let addr: ReturnType<typeof parseRemoteBot> = null
+    try { addr = parseRemoteBot(chat.bot) } catch { return new Response('bad bot address', { status: 400 }) }
+    const data = addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome)
+    return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
+  }
+  const websocket = {
+    open(ws: ServerWebSocket<WsData>) {
+      if (ws.data.kind === 'remote-chat') remoteChatWs.open(ws as ServerWebSocket<RemoteChatSocketData>)
+      else void chatWs.open(ws as ServerWebSocket<ChatSocketData>)
+    },
+    message(ws: ServerWebSocket<WsData>) {
+      if (ws.data.kind === 'remote-chat') remoteChatWs.message()
+      else chatWs.message()
+    },
+    close(ws: ServerWebSocket<WsData>) {
+      if (ws.data.kind === 'remote-chat') remoteChatWs.close(ws as ServerWebSocket<RemoteChatSocketData>)
+      else chatWs.close(ws as ServerWebSocket<ChatSocketData>)
+    },
+  }
+
+  // Both listeners, after their own /healthz: the guard, the gate, the chat socket, then
+  // `own` (what only that listener serves; null = not its path), then the web routes.
+  const pastHealthz = async (
+    req: Request,
+    url: URL,
+    peer: string | undefined,
+    s: Upgrader,
+    own: () => Response | Promise<Response> | null = () => null,
+  ): Promise<Response | undefined> => {
+    // Is the page asking one of ours? Before the gates below, which only see an address.
+    const foreign = await guard(req, peer)
+    if (foreign) return foreign
+    // The app talk API lives only on its own 127.0.0.1 listener (see commands/app-api).
+    if (url.pathname === APP_API_BASE || url.pathname.startsWith(`${APP_API_BASE}/`)) {
+      return apiError(404, 'not_found', 'the app API is served on its own loopback port, not this one')
+    }
+    const g = await gate(req, url, peer)
+    if ('response' in g) return g.response
+    const chat = chatUpgrade(req, url, s)
+    if (chat !== false) return chat
+    const mine = own()
+    if (mine) return mine
+    // peer is the source IP; mail ingest derives the origin host from it, never from the payload.
+    return (await web(req, { peerIp: peer, ...g })) ?? new Response('not found', { status: 404 })
+  }
+
+  const server = Bun.serve<WsData>({
+    port: opts.port,
+    hostname: opts.hostname ?? '0.0.0.0',
+    ...quietErrors,
+    async fetch(req, server) {
+      const url = URL.parse(req.url)
+      if (!url) return badRequest()
+      const peer = server.requestIP(req)?.address
+      // /healthz answers everyone, login-only peers included. The CLI reads a refusal
+      // as "daemon down" and kickstarts it, so a login-only CIDR covering this machine
+      // must not make the daemon look dead.
+      if (url.pathname === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) {
+        const nonce = url.searchParams.get('nonce') ?? ''
+        const proof = daemonKey && isLoopback(peer) && NONCE_RE.test(nonce) ? daemonProof(daemonKey, nonce) : undefined
+        // Which process, on which commit: only beside a proof, so only to this home's own commands.
+        return Response.json({ ok: true, service: 'seeyourai', version: opts.version, ...(proof ? { proof, pid: process.pid, sha: startedOn } : {}) })
+      }
+      return pastHealthz(req, url, peer, server, () =>
+        url.pathname === '/mcp' ? mcp(req)
+        : url.pathname === '/healthz' ? Response.json({ ok: true, service: 'seeyourai', version: opts.version })
+        : null,
+      )
+    },
+    websocket,
+  })
+
+  // Optional self-signed HTTPS listener for the mobile app, on its own port (default
+  // 4443) and delegating to the same route handler. Starts only when cert and key
+  // exist in ~/.seeyourai/tls/.
+  let tlsServer: { stop: (force?: boolean) => void } | undefined
+  // Beside another home's service, only ports that were asked for: these are its own.
+  const its = daemonUnit()
+  const beside = its.file !== null && its.whose !== 'ours'
+  const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
+  const tlsDir = join(opts.seeyouraiHome ?? defaultHarnessHome(), 'tls')
+
+  const tlsFetch = async (req: Request, s: Upgrader & { requestIP(r: Request): { address: string } | null }) => {
+    const url = URL.parse(req.url)
+    if (!url) return badRequest()
+    const peerIp = s.requestIP(req)?.address
+    if (url.pathname === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) {
+      return Response.json({ ok: true, service: 'seeyourai', tls: true, version: opts.version })
+    }
+    // Same gate as the plain listener. TLS proves the SERVER's identity, never
+    // the caller's — so encryption must not be mistaken for authorization.
+    // No /mcp here: the plain listener only serves it.
+    return pastHealthz(req, url, peerIp, s)
+  }
+
+  // Returns false when there is no usable certificate.
+  const startTls = async (): Promise<boolean> => {
+    if (beside && !process.env.SEEYOURAI_TLS_PORT) return false
+    const certPem = await readFile(join(tlsDir, 'cert.pem'), 'utf8').catch(() => null)
+    const keyPem = await readFile(join(tlsDir, 'key.pem'), 'utf8').catch(() => null)
+    if (!certPem || !keyPem) return false
+    try {
+      tlsServer?.stop(true)
+      tlsServer = Bun.serve<WsData>({
+        port: tlsPort,
+        hostname: opts.hostname ?? '0.0.0.0',
+        tls: { cert: certPem, key: keyPem },
+        ...quietErrors,
+        fetch: tlsFetch,
+        websocket,
+      })
+      return true
+    } catch (err) {
+      // Never let a TLS misconfig take down the daemon — log loudly and carry on.
+      process.stderr.write(
+        `daemon: HTTPS listener on :${tlsPort} failed to start: ${err instanceof Error ? err.message : String(err)}\n`,
+      )
+      return false
+    }
+  }
+
+  // Renew before binding. A Bun.serve keeps the certificate it was built with, so a
+  // renewal must rebind the listener or the socket keeps serving the expired one.
+  // Auto-renewal only runs on hosts that already have TLS: issuing a certificate
+  // names the host in Certificate Transparency logs, which the daemon must not do
+  // unasked. It also keeps `tailscale cert` out of tests.
+  const hasCertOnDisk = await Bun.file(join(tlsDir, 'cert.pem')).exists()
+  const autoRenew = opts.tlsAutoRenew ?? hasCertOnDisk
+
+  const refreshCert = async (reason: 'startup' | 'daily') => {
+    if (!autoRenew) return
+    const r = await ensureCert({ tlsDir }).catch(err => ({
+      renewed: false,
+      state: { daysLeft: null, notAfter: null, missing: false },
+      note: `renewal errored: ${err instanceof Error ? err.message : String(err)}`,
+    }))
+    // Startup always reports once, so a healthy path is distinguishable from
+    // renewal not being wired in. The daily check reports only notable results.
+    const notable =
+      r.renewed || r.note.includes('FAILED') || r.note.includes('errored') || (r.state.daysLeft ?? 99) <= ALARM_WHEN_DAYS_LEFT
+    if (reason === 'startup' || notable) {
+      process.stderr.write(`${renewalLogLine(r)} (${reason})\n`)
+    }
+    if (r.renewed) await startTls()
+  }
+
+  await refreshCert('startup')
+  await startTls()
+
+  // Renewal opens 30 days before expiry, so a daily check gives ~30 chances to
+  // recover from a transient failure. `tailscale cert` returns its cache until near expiry.
+  const renewTimer = setInterval(() => void refreshCert('daily'), 24 * 60 * 60 * 1000)
+  renewTimer.unref?.()
+  const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000) : null
+
+  // The app talk API: a separate socket, always on 127.0.0.1. With no tokens it
+  // answers 401 to everything. SEEYOURAI_APP_PORT=off disables it.
+  const appPort = opts.appApiPort !== undefined ? opts.appApiPort : beside && !process.env.SEEYOURAI_APP_PORT ? null : appApiPortFromEnv()
+  const appApi: AppApiListener | null = appPort === null ? null : startAppApiListener({
+    port: appPort,
+    botsDir: opts.botsDir,
+    seeyouraiHome: opts.seeyouraiHome,
+    hasSession: opts.hasSession,
+    voice,
+  })
+
+  const port = server.port ?? opts.port
+  return {
+    port,
+    url: `http://localhost:${port}`,
+    appApiPort: appApi?.port,
+    stop: () => {
+      clearInterval(renewTimer)
+      stopJournal?.()
+      if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
+      server.stop(true)
+      tlsServer?.stop(true)
+      appApi?.stop()
+      void voice.close?.()  // optional: test fakes predate close()
+    },
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "history": [
+    "",
+    "❯ /packing-list",
+    "⏺ Read(memory/packing.md)",
+    "  ⎿  5 lines",
+    "⏺ Seven items. The plug adapter is the only one you do not have yet."
+  ],
+  "rules": [
+    {
+      "on": "mail:gardenbot",
+      "say": "",
+      "silent": true
+    },
+    {
+      "on": "mail:weatherbot",
+      "say": "",
+      "silent": true
+    },
+    {
+      "on": "pack",
+      "steps": [
+        {
+          "tool": "Read",
+          "arg": "memory/packing.md",
+          "out": "5 lines"
+        }
+      ],
+      "say": "Rain jacket, plug adapter, good shoes. 17 C and one wet day."
+    },
+    {
+      "on": "lisbon|trip|open",
+      "steps": [
+        {
+          "tool": "Read",
+          "arg": "memory/lisbon.md",
+          "out": "6 lines"
+        },
+        {
+          "mail": {
+            "to": "gardenbot",
+            "subject": "Away for four days",
+            "body": "Alex is away Thursday to Sunday. Can you take over the watering?"
+          }
+        }
+      ],
+      "say": "Three things are still open: museum tickets, a plug adapter and the early train. I also asked gardenbot to take over the watering."
+    }
+  ]
+}

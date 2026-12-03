@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS LaunchAgent for the seeyourai DAEMON — the single, always-on service
+  that hosts the web dashboard + JSON API + MCP endpoint for ALL bots on this
+  machine. There is only ONE of these (unlike the per-bot launch agents).
+  Everything is addressed through the `seeyourai` command, so this file never changes if the harness
+  is reimplemented.
+
+  Install (or just run `./install.sh --with-daemon`):
+    1. cp to ~/Library/LaunchAgents/ai.seeyour.daemon.plist
+    2. launchctl load -w ~/Library/LaunchAgents/ai.seeyour.daemon.plist
+
+  Then open http://localhost:4300  (MCP at http://localhost:4300/mcp).
+  Change the port by adding a SEEYOURAI_PORT entry to EnvironmentVariables.
+
+  The launcher runs the TypeScript CLI with `bun`, so bun must be on PATH. A
+  LaunchAgent starts with a minimal PATH, and `bash -l` does NOT pick up a
+  zsh login's Homebrew PATH — so we set PATH explicitly below to include
+  Homebrew (/opt/homebrew/bin on Apple Silicon, /usr/local/bin on Intel).
+  Without this the daemon fails to start with `exec: bun: not found`. Adjust
+  if bun lives elsewhere (`command -v bun` to check).
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.seeyour.daemon</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-lc</string>
+    <string>exec "$HOME/.seeyourai/bin/seeyourai" internal daemon</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/tmp/seeyourai.daemon.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/seeyourai.daemon.err.log</string>
+</dict>
+</plist>

@@ -1,0 +1,1008 @@
+import { test, expect, describe } from 'bun:test'
+import { mkdtemp, rm, mkdir, writeFile, readFile, readdir, lstat, readlink, rename, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execCapture } from '../src/lib/system/proc.ts'
+import { makeLogger } from '../src/lib/core/log.ts'
+import { resolveBotContext } from '../src/lib/bot/config.ts'
+import { makeTestCtx } from './fixtures/test-ctx.ts'
+import { autosync, pushWithRebase, watchdogSyncRepo } from '../src/commands/sync.ts'
+import { provisionAgentFolder, provisionHooks, provisionSkills, provisionTelegramEnv } from '../src/commands/bot-folder.ts'
+
+async function git(dir: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  return execCapture(['git', '-C', dir, ...args])
+}
+
+async function initBare(dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true })
+  const r = await git(dir, ['init', '--bare', '--initial-branch=main'])
+  expect(r.code).toBe(0)
+}
+
+async function initClone(origin: string, dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true })
+  const r = await execCapture(['git', 'clone', '--quiet', origin, dir])
+  expect(r.code).toBe(0)
+  await git(dir, ['config', 'user.email', 'test@example.com'])
+  await git(dir, ['config', 'user.name', 'Test'])
+  await git(dir, ['config', 'commit.gpgsign', 'false'])
+}
+
+async function commitAll(dir: string, message: string): Promise<void> {
+  await git(dir, ['add', '-A', '--', '.'])
+  const r = await git(dir, ['commit', '-m', message, '--quiet'])
+  expect(r.code).toBe(0)
+}
+
+// A working repo wired to `origin` via `git init` + `remote add` — NOT a clone.
+// The key difference from initClone(): the local branch has NO upstream
+// tracking configured, mirroring a real bot brain created with `git init`
+// (or one whose tracking was never set). A bare `git push` fails here.
+async function initNoUpstream(origin: string, dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true })
+  expect((await git(dir, ['init', '--initial-branch=main'])).code).toBe(0)
+  await git(dir, ['config', 'user.email', 'test@example.com'])
+  await git(dir, ['config', 'user.name', 'Test'])
+  await git(dir, ['config', 'commit.gpgsign', 'false'])
+  expect((await git(dir, ['remote', 'add', 'origin', origin])).code).toBe(0)
+}
+
+let counter = 0
+async function tempDir(): Promise<string> {
+  counter += 1
+  return mkdtemp(join(tmpdir(), `syai-sync-${counter}-`))
+}
+
+describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', () => {
+  test('pushWithRebase: clean push with nothing to rebase against returns 0', async () => {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const work = join(root, 'work')
+      await initBare(origin)
+      await initClone(origin, work)
+      await writeFile(join(work, 'a.txt'), 'hello\n')
+      await commitAll(work, 'initial')
+
+      const ctx = makeTestCtx('push-clean', { botDir: work, gitSync: 'auto' })
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+
+      const result = await pushWithRebase(ctx, log)
+      expect(result).toBe(0)
+
+      const r = await git(origin, ['log', '--oneline', '-1'])
+      expect(r.stdout).toContain('initial')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('an origin that is lost is a failure, not a choice', async () => {
+    const root = await tempDir()
+    try {
+      const work = join(root, 'work')
+      const origin = join(root, 'origin.git')
+      await git(root, ['init', '--bare', '-q', origin])
+      await initNoUpstream(origin, work)
+      const state = async (name: string) => {
+        const stateDir = join(root, name)
+        await mkdir(stateDir)
+        const ctx = makeTestCtx('lost-remote', { botDir: work, gitSync: 'auto', stateDir })
+        return { ctx, failed: () => Bun.file(join(stateDir, 'PUSH_FAILED')).exists() }
+      }
+      const lines: string[] = []
+      const log = async (m: string) => void lines.push(m)
+      const change = (n: string) => writeFile(join(work, 'f'), n)
+
+      // Seen with one, by a tick alone or a watchdog alone.
+      const had: [Awaited<ReturnType<typeof state>>, typeof autosync][] = [[await state('tick'), autosync], [await state('watchdog'), watchdogSyncRepo]]
+      for (const [i, [s, sync]] of had.entries()) {
+        await change(`here${i}`)
+        await sync(s.ctx, log)
+        expect(await s.failed()).toBe(false)
+      }
+      await git(work, ['remote', 'remove', 'origin'])
+      for (const [i, [s, sync]] of had.entries()) {
+        await change(`lost${i}`)
+        await sync(s.ctx, log)
+        expect(await s.failed()).toBe(true)
+      }
+      // Never looked at before, but its branch still follows one.
+      await git(work, ['config', 'branch.main.remote', 'origin'])
+      const fresh = await state('fresh')
+      await change('3')
+      await autosync(fresh.ctx, log)
+      expect(await fresh.failed()).toBe(true)
+      await git(work, ['config', '--unset', 'branch.main.remote'])
+      await git(work, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+      const refs = await state('refs')
+      await change('4')
+      await autosync(refs.ctx, log)
+      expect(await refs.failed()).toBe(true)
+      expect(lines.join()).not.toContain('no origin remote')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a pull by URL, or git failing once, does not make it one that had an origin', async () => {
+    const root = await tempDir()
+    const path = process.env.PATH
+    try {
+      const work = join(root, 'work')
+      const other = join(root, 'other.git')
+      await git(root, ['init', '--bare', '-q', other])
+      await initNoUpstream(other, work)
+      await writeFile(join(work, 'f'), '1')
+      await git(work, ['add', '.'])
+      await git(work, ['commit', '-qm', 'one'])
+      await git(work, ['push', '-q', other, 'HEAD:main'])
+      await git(work, ['remote', 'remove', 'origin'])
+      expect((await git(work, ['pull', '-q', other, 'main'])).code).toBe(0)
+      expect(Bun.file(join(work, '.git', 'FETCH_HEAD')).size).toBeGreaterThan(0)
+      const stateDir = join(root, 'state')
+      await mkdir(stateDir)
+      const ctx = makeTestCtx('pulled', { botDir: work, gitSync: 'auto', stateDir })
+      const there = (f: string) => Bun.file(join(stateDir, f)).exists()
+      const log = async () => {}
+      await writeFile(join(work, 'f'), '2')
+      await autosync(ctx, log)
+      expect([await there('NO_REMOTE'), await there('PUSH_FAILED')]).toEqual([true, false])
+      // A git whose `remote` fails.
+      const bin = join(root, 'bin')
+      await mkdir(bin)
+      await writeFile(join(bin, 'git'), `#!/bin/sh\n[ "$3" = remote ] && exit 128\nexec ${Bun.which('git')} "$@"\n`, { mode: 0o755 })
+      process.env.PATH = `${bin}:${path}`
+      await writeFile(join(work, 'f'), '3')
+      await autosync(ctx, log)
+      process.env.PATH = path
+      expect(await there('HAD_REMOTE')).toBe(false)
+      await writeFile(join(work, 'f'), '4')
+      await autosync(ctx, log)
+      expect(await there('PUSH_FAILED')).toBe(false)
+    } finally {
+      process.env.PATH = path
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('no origin: committed, said once in the log, no push and no alarm', async () => {
+    const root = await tempDir()
+    try {
+      const work = join(root, 'work')
+      await initNoUpstream('unused', work)
+      await git(work, ['remote', 'remove', 'origin'])
+      const stateDir = join(root, 'state')
+      await mkdir(stateDir)
+      const ctx = makeTestCtx('no-remote', { botDir: work, gitSync: 'auto', stateDir })
+      await writeFile(join(ctx.stateDir, 'PUSH_FAILED'), 'from before')
+      const lines: string[] = []
+      const log = async (m: string) => void lines.push(m)
+      for (const f of ['a', 'b']) {
+        await writeFile(join(work, f), f)
+        await watchdogSyncRepo(ctx, log)
+        await writeFile(join(work, f), f + f)
+        await autosync(ctx, log)
+      }
+      expect((await git(work, ['rev-list', '--count', 'HEAD'])).stdout.trim()).toBe('4')
+      expect(lines.filter(l => l.includes('no origin remote'))).toHaveLength(1)
+      expect(lines.filter(l => /FAIL|fail|rejected|push ok/.test(l))).toEqual([])
+      expect(await Bun.file(join(ctx.stateDir, 'PUSH_FAILED')).exists()).toBe(false)
+      // A remote that is there and fails is still loud.
+      await git(work, ['remote', 'add', 'origin', join(root, 'nowhere.git')])
+      await watchdogSyncRepo({ ...ctx, notifyCmd: undefined }, log)
+      expect(lines.join('\n')).toContain('FAILED at restart')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('pushWithRebase: rejected push rebases onto non-conflicting remote change and succeeds', async () => {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const workA = join(root, 'workA')
+      const workB = join(root, 'workB')
+      await initBare(origin)
+      await initClone(origin, workA)
+      await writeFile(join(workA, 'shared.txt'), 'base\n')
+      await commitAll(workA, 'base commit')
+      await git(workA, ['push', '--quiet', 'origin', 'main'])
+
+      // workB clones after the base commit, then advances origin independently.
+      await initClone(origin, workB)
+      await writeFile(join(workB, 'from-b.txt'), 'b was here\n')
+      await commitAll(workB, 'commit from B')
+      const pushB = await git(workB, ['push', '--quiet', 'origin', 'main'])
+      expect(pushB.code).toBe(0)
+
+      // workA makes its own local commit without having fetched B's push yet.
+      await writeFile(join(workA, 'from-a.txt'), 'a was here\n')
+      await commitAll(workA, 'commit from A')
+
+      const ctx = makeTestCtx('push-rebase-ok', { botDir: workA, gitSync: 'auto' })
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+
+      const result = await pushWithRebase(ctx, log)
+      expect(result).toBe(0)
+
+      const r = await git(origin, ['log', '--oneline'])
+      expect(r.stdout).toContain('commit from A')
+      expect(r.stdout).toContain('commit from B')
+      expect(await Bun.file(join(ctx.stateDir, 'RECONCILE_NEEDED')).exists()).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('pushWithRebase: same-line conflict aborts rebase and flags RECONCILE_NEEDED', async () => {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const workA = join(root, 'workA')
+      const workB = join(root, 'workB')
+      await initBare(origin)
+      await initClone(origin, workA)
+      await writeFile(join(workA, 'shared.txt'), 'line one\n')
+      await commitAll(workA, 'base commit')
+      await git(workA, ['push', '--quiet', 'origin', 'main'])
+
+      await initClone(origin, workB)
+      await writeFile(join(workB, 'shared.txt'), 'line one, edited by B\n')
+      await commitAll(workB, 'edit from B')
+      const pushB = await git(workB, ['push', '--quiet', 'origin', 'main'])
+      expect(pushB.code).toBe(0)
+
+      // workA edits the SAME line without having fetched B's push yet.
+      await writeFile(join(workA, 'shared.txt'), 'line one, edited by A\n')
+      await commitAll(workA, 'edit from A')
+
+      const ctx = makeTestCtx('push-rebase-conflict', { botDir: workA, gitSync: 'auto' })
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+
+      const result = await pushWithRebase(ctx, log)
+      expect(result).toBe(2)
+
+      expect(await Bun.file(join(ctx.stateDir, 'RECONCILE_NEEDED')).exists()).toBe(true)
+      const flagContent = await readFile(join(ctx.stateDir, 'RECONCILE_NEEDED'), 'utf8')
+      expect(flagContent.trim().length).toBeGreaterThan(0)
+
+      // Rebase must have been aborted — working tree left clean, not mid-rebase.
+      const status = await git(workA, ['status', '--porcelain=v1', '-b'])
+      expect(status.stdout).not.toContain('rebase')
+      const rebaseDirCheck = await git(workA, ['rev-parse', '--git-path', 'rebase-merge'])
+      const exists = await Bun.file(rebaseDirCheck.stdout).exists()
+      expect(exists).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('autosync: no local changes -> no commit created, no lock artifacts left', async () => {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const work = join(root, 'work')
+      await initBare(origin)
+      await initClone(origin, work)
+      await writeFile(join(work, 'a.txt'), 'hello\n')
+      await commitAll(work, 'initial')
+      await git(work, ['push', '--quiet', 'origin', 'main'])
+
+      const before = await git(work, ['rev-parse', 'HEAD'])
+
+      const ctx = makeTestCtx('autosync-clean', { botDir: work, gitSync: 'auto' })
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+      await autosync(ctx, log)
+
+      const after = await git(work, ['rev-parse', 'HEAD'])
+      expect(after.stdout).toBe(before.stdout)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('autosync: local changes get committed and pushed', async () => {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const work = join(root, 'work')
+      await initBare(origin)
+      await initClone(origin, work)
+      await writeFile(join(work, 'a.txt'), 'hello\n')
+      await commitAll(work, 'initial')
+      await git(work, ['push', '--quiet', 'origin', 'main'])
+
+      await writeFile(join(work, 'memory.md'), 'the agent learned something\n')
+
+      const ctx = makeTestCtx('autosync-dirty', { botDir: work, gitSync: 'auto' })
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+      await autosync(ctx, log)
+
+      const log1 = await git(work, ['log', '-1', '--pretty=%s'])
+      expect(log1.stdout).toContain('autosync-dirty: autosync')
+
+      const originLog = await git(origin, ['log', '-1', '--pretty=%s'])
+      expect(originLog.stdout).toBe(log1.stdout)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('autosync: the state dir is never committed, even with no .gitignore in the brain', async () => {
+    const root = await tempDir()
+    try {
+      const work = join(root, 'work')
+      await initBare(join(root, 'origin.git'))
+      await initClone(join(root, 'origin.git'), work)
+      const ctx = await resolveBotContext({
+        selfHarnessDir: root, botDirArg: work, botNameOverride: 'state-dir',
+        env: { SEEYOURAI_HOME: join(root, 'home') },
+      })
+      await writeFile(ctx.logFile, 'a line a minute\n')
+      await writeFile(join(work, 'note.md'), 'hello\n')
+      await autosync(ctx, makeLogger(join(root, 'test.log')))
+      const files = await git(work, ['ls-tree', '-r', '--name-only', 'HEAD'])
+      expect(files.stdout.trim()).toBe('note.md')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('autosync: skips entirely when RECONCILE_INPROGRESS is present', async () => {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const work = join(root, 'work')
+      await initBare(origin)
+      await initClone(origin, work)
+      await writeFile(join(work, 'a.txt'), 'hello\n')
+      await commitAll(work, 'initial')
+      await git(work, ['push', '--quiet', 'origin', 'main'])
+      await writeFile(join(work, 'dirty.txt'), 'uncommitted\n')
+
+      const ctx = makeTestCtx('autosync-inprogress', { botDir: work, gitSync: 'auto' })
+      await mkdir(ctx.stateDir, { recursive: true })
+      await writeFile(join(ctx.stateDir, 'RECONCILE_INPROGRESS'), 'x')
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+
+      const before = await git(work, ['rev-parse', 'HEAD'])
+      await autosync(ctx, log)
+      const after = await git(work, ['rev-parse', 'HEAD'])
+      expect(after.stdout).toBe(before.stdout)
+
+      const status = await git(work, ['status', '--porcelain'])
+      expect(status.stdout).toContain('dirty.txt')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('watchdogSyncRepo: commits local changes, rebases onto origin, and pushes unconditionally', async () => {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const workA = join(root, 'workA')
+      const workB = join(root, 'workB')
+      await initBare(origin)
+      await initClone(origin, workA)
+      await writeFile(join(workA, 'shared.txt'), 'base\n')
+      await commitAll(workA, 'base commit')
+      await git(workA, ['push', '--quiet', 'origin', 'main'])
+
+      await initClone(origin, workB)
+      await writeFile(join(workB, 'from-b.txt'), 'b\n')
+      await commitAll(workB, 'commit from B')
+      await git(workB, ['push', '--quiet', 'origin', 'main'])
+
+      // workA is behind (hasn't fetched B) and has an uncommitted local edit.
+      await writeFile(join(workA, 'from-a.txt'), 'a\n')
+
+      const ctx = makeTestCtx('watchdog-sync-ok', { botDir: workA, gitSync: 'auto' })
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+      await watchdogSyncRepo(ctx, log)
+
+      const status = await git(workA, ['status', '--porcelain'])
+      expect(status.stdout).toBe('')
+
+      const originLog = await git(origin, ['log', '--oneline'])
+      expect(originLog.stdout).toContain('watchdog-sync-ok: sync')
+      expect(originLog.stdout).toContain('commit from B')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('watchdogSyncRepo: pushes a branch with NO upstream configured (regression: bare `git push` fails there)', async () => {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const work = join(root, 'work')
+      await initBare(origin)
+      await initNoUpstream(origin, work)
+      await writeFile(join(work, 'memory.md'), 'agent learned a thing\n')
+      await commitAll(work, 'alphabot: sync of new memory')
+
+      // Sanity: a BARE push really does fail on this repo — proving the fix
+      // (explicit `origin <branch>`) is load-bearing, not cosmetic.
+      const bare = await git(work, ['push', '--quiet'])
+      expect(bare.code).not.toBe(0)
+      expect(bare.stderr).toContain('no upstream')
+
+      const ctx = makeTestCtx('watchdog-no-upstream', { botDir: work, gitSync: 'auto' })
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+      await watchdogSyncRepo(ctx, log)
+
+      // The commit must have reached origin, and no failure marker left behind.
+      const originLog = await git(origin, ['log', '--oneline'])
+      expect(originLog.stdout).toContain('alphabot: sync of new memory')
+      expect(await Bun.file(join(ctx.stateDir, 'PUSH_FAILED')).exists()).toBe(false)
+      const logText = await readFile(join(ctx.stateDir, 'test.log'), 'utf8')
+      expect(logText).toContain('push ok')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('watchdogSyncRepo: a genuinely failing push writes the loud PUSH_FAILED marker', async () => {
+    const root = await tempDir()
+    try {
+      // origin points at a path that does not exist — every push (and fetch)
+      // against it fails. Stands in for auth failure / unreachable remote.
+      const origin = join(root, 'does-not-exist.git')
+      const work = join(root, 'work')
+      await initNoUpstream(origin, work)
+      await writeFile(join(work, 'memory.md'), 'unsyncable memory\n')
+      await commitAll(work, 'alphabot: sync that cannot push')
+
+      const ctx = makeTestCtx('watchdog-push-fails', { botDir: work, gitSync: 'auto' })
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+      await watchdogSyncRepo(ctx, log)
+
+      const marker = join(ctx.stateDir, 'PUSH_FAILED')
+      expect(await Bun.file(marker).exists()).toBe(true)
+      expect(await readFile(marker, 'utf8')).toContain('failed')
+      const logText = await readFile(join(ctx.stateDir, 'test.log'), 'utf8')
+      expect(logText).toContain('is NOT reaching GitHub')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('watchdogSyncRepo: same-line conflict aborts rebase and flags RECONCILE_NEEDED, tree left clean', async () => {
+    const root = await tempDir()
+    try {
+      const origin = join(root, 'origin.git')
+      const workA = join(root, 'workA')
+      const workB = join(root, 'workB')
+      await initBare(origin)
+      await initClone(origin, workA)
+      await writeFile(join(workA, 'shared.txt'), 'line one\n')
+      await commitAll(workA, 'base commit')
+      await git(workA, ['push', '--quiet', 'origin', 'main'])
+
+      await initClone(origin, workB)
+      await writeFile(join(workB, 'shared.txt'), 'line one, edited by B\n')
+      await commitAll(workB, 'edit from B')
+      await git(workB, ['push', '--quiet', 'origin', 'main'])
+
+      // workA edits the same line locally without fetching B's push (uncommitted).
+      await writeFile(join(workA, 'shared.txt'), 'line one, edited by A\n')
+
+      const ctx = makeTestCtx('watchdog-sync-conflict', { botDir: workA, gitSync: 'auto' })
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+      await watchdogSyncRepo(ctx, log)
+
+      expect(await Bun.file(join(ctx.stateDir, 'RECONCILE_NEEDED')).exists()).toBe(true)
+
+      const rebaseDirCheck = await git(workA, ['rev-parse', '--git-path', 'rebase-merge'])
+      expect(await Bun.file(rebaseDirCheck.stdout).exists()).toBe(false)
+
+      // The local commit still exists (rebase aborted leaves it un-rebased on
+      // top of the OLD base), and it's still ahead of what got pushed.
+      const log1 = await git(workA, ['log', '-1', '--pretty=%s'])
+      expect(log1.stdout).toContain('watchdog-sync-conflict: sync')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('watchdogSyncRepo: non-git bot logs and returns without touching anything', async () => {
+    const root = await tempDir()
+    try {
+      const plain = join(root, 'plain-folder')
+      await mkdir(plain, { recursive: true })
+      await writeFile(join(plain, 'note.txt'), 'not a git repo\n')
+
+      const ctx = makeTestCtx('non-git-bot', { botDir: plain, gitSync: 'auto' })
+      const log = makeLogger(join(ctx.stateDir, 'test.log'))
+      await watchdogSyncRepo(ctx, log)
+
+      const logText = await readFile(join(ctx.stateDir, 'test.log'), 'utf8')
+      expect(logText).toContain('non-git bot — skipping git sync')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('provisionHooks — plan-usage context (PLAN_LIMIT_CONTEXT)', () => {
+  async function hooksFor(mode: string | undefined): Promise<any> {
+    const root = await tempDir()
+    const ctx = makeTestCtx('limits-hook', {
+      botDir: root,
+      harnessDir: root,
+      raw: mode === undefined ? {} : { PLAN_LIMIT_CONTEXT: mode },
+    })
+    await provisionHooks(ctx)
+    const settings = JSON.parse(await readFile(join(root, '.claude', 'settings.local.json'), 'utf8'))
+    return { settings, root }
+  }
+
+  const cmds = (blocks: any[] | undefined): string[] =>
+    (blocks ?? []).flatMap((b: any) => (b.hooks ?? []).map((h: any) => h.command as string))
+
+  // Default is session: inject it at session
+  // start. The cheap half is the default; the per-turn half is not.
+  test('default is SESSION — the baseline is on, the per-turn hook is not', async () => {
+    const { settings, root } = await hooksFor(undefined)
+    try {
+      expect(cmds(settings.hooks.SessionStart).some(c => c.includes('limits-context') && c.includes('--always'))).toBe(true)
+      expect(settings.hooks.UserPromptSubmit).toBeUndefined()
+      // the pre-existing back-online hook is untouched
+      expect(cmds(settings.hooks.SessionStart).some(c => c.includes('notify-restart'))).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  // A /clear wipes the context exactly as thoroughly as a relaunch does, and
+  // it can happen far more often (idle-clear). A baseline that
+  // only fires on `startup` is therefore absent from most of a bot's sessions.
+  test('the baseline fires on every kind of session start, not just startup', async () => {
+    const { settings, root } = await hooksFor('session')
+    try {
+      const block = (settings.hooks.SessionStart as any[]).find(b =>
+        (b.hooks ?? []).some((h: any) => (h.command as string).includes('limits-context')),
+      )
+      for (const kind of ['startup', 'resume', 'clear', 'compact']) {
+        expect(block.matcher.split('|')).toContain(kind)
+      }
+      // notify-restart DMs the operator, so it must stay startup-only — a /clear is not
+      // news worth a push notification.
+      const restart = (settings.hooks.SessionStart as any[]).find(b =>
+        (b.hooks ?? []).some((h: any) => (h.command as string).includes('notify-restart')),
+      )
+      expect(restart.matcher).toBe('startup')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("'session' adds the startup baseline only, never a per-turn hook", async () => {
+    const { settings, root } = await hooksFor('session')
+    try {
+      const start = cmds(settings.hooks.SessionStart)
+      expect(start.some(c => c.includes('limits-context') && c.includes('--always'))).toBe(true)
+      expect(settings.hooks.UserPromptSubmit).toBeUndefined()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("'on' adds both, and the per-turn one is NOT --always", async () => {
+    const { settings, root } = await hooksFor('on')
+    try {
+      expect(cmds(settings.hooks.SessionStart).some(c => c.includes('limits-context'))).toBe(true)
+      const turn = cmds(settings.hooks.UserPromptSubmit)
+      expect(turn).toHaveLength(1)
+      expect(turn[0]).toContain('limits-context')
+      expect(turn[0]).not.toContain('--always')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('the flag is case- and whitespace-insensitive', async () => {
+    const { settings, root } = await hooksFor('  On  ')
+    try {
+      expect(settings.hooks.UserPromptSubmit).toBeDefined()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('re-provisioning is idempotent — hooks do not accumulate across launches', async () => {
+    const root = await tempDir()
+    try {
+      const ctx = makeTestCtx('limits-idem', { botDir: root, harnessDir: root, raw: { PLAN_LIMIT_CONTEXT: 'on' } })
+      await provisionHooks(ctx)
+      await provisionHooks(ctx)
+      await provisionHooks(ctx)
+      const settings = JSON.parse(await readFile(join(root, '.claude', 'settings.local.json'), 'utf8'))
+      expect(cmds(settings.hooks.SessionStart).filter(c => c.includes('limits-context'))).toHaveLength(1)
+      expect(cmds(settings.hooks.SessionStart).filter(c => c.includes('notify-restart'))).toHaveLength(1)
+      expect(cmds(settings.hooks.UserPromptSubmit)).toHaveLength(1)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  // The switch must go both ways. A provisioner that only adds turns the flag
+  // into a latch you can only undo by hand-editing settings.local.json.
+  test('turning it back OFF removes both hooks on the next launch', async () => {
+    const root = await tempDir()
+    try {
+      await provisionHooks(makeTestCtx('limits-off', { botDir: root, harnessDir: root, raw: { PLAN_LIMIT_CONTEXT: 'on' } }))
+      let settings = JSON.parse(await readFile(join(root, '.claude', 'settings.local.json'), 'utf8'))
+      expect(settings.hooks.UserPromptSubmit).toBeDefined()
+
+      await provisionHooks(makeTestCtx('limits-off', { botDir: root, harnessDir: root, raw: { PLAN_LIMIT_CONTEXT: 'off' } }))
+      settings = JSON.parse(await readFile(join(root, '.claude', 'settings.local.json'), 'utf8'))
+      expect(settings.hooks.UserPromptSubmit).toBeUndefined()
+      expect(cmds(settings.hooks.SessionStart).some(c => c.includes('limits-context'))).toBe(false)
+      expect(cmds(settings.hooks.SessionStart).some(c => c.includes('notify-restart'))).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("a bot's own UserPromptSubmit hooks survive both enabling and disabling", async () => {
+    const root = await tempDir()
+    try {
+      await mkdir(join(root, '.claude'), { recursive: true })
+      await writeFile(
+        join(root, '.claude', 'settings.local.json'),
+        JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'mine.sh' }] }] } }),
+      )
+      await provisionHooks(makeTestCtx('limits-keep', { botDir: root, harnessDir: root, raw: { PLAN_LIMIT_CONTEXT: 'on' } }))
+      let settings = JSON.parse(await readFile(join(root, '.claude', 'settings.local.json'), 'utf8'))
+      expect(cmds(settings.hooks.UserPromptSubmit)).toContain('mine.sh')
+
+      // unset = the 'session' default: baseline only, so ours must be dropped
+      await provisionHooks(makeTestCtx('limits-keep', { botDir: root, harnessDir: root, raw: {} }))
+      settings = JSON.parse(await readFile(join(root, '.claude', 'settings.local.json'), 'utf8'))
+      expect(cmds(settings.hooks.UserPromptSubmit)).toEqual(['mine.sh'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('provisionHooks (real temp dir JSON merge)', () => {
+  test('creates settings.local.json with a SessionStart(startup) hook when none exists', async () => {
+    const root = await tempDir()
+    try {
+      const ctx = makeTestCtx('hooks-fresh', { botDir: root, harnessDir: root })
+      await provisionHooks(ctx)
+
+      const settingsPath = join(root, '.claude', 'settings.local.json')
+      const settings = JSON.parse(await readFile(settingsPath, 'utf8'))
+      // Two blocks now: the back-online ping and the plan-usage baseline that
+      // 'session' (the default) provisions. Assert on the ping specifically
+      // rather than on the count, which is not the property under test.
+      const ping = settings.hooks.SessionStart.filter((b: any) =>
+        b.hooks.some((h: any) => (h.command as string).includes('notify-restart')),
+      )
+      expect(ping).toHaveLength(1)
+      expect(ping[0].matcher).toBe('startup')
+      expect(ping[0].hooks[0].command).toContain('notify-restart')
+
+      const giti = await readFile(join(root, '.claude', '.gitignore'), 'utf8')
+      expect(giti.split('\n')).toContain('/settings.local.json')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('replaces a prior harness-managed block but preserves the bots own keys/hooks', async () => {
+    const root = await tempDir()
+    try {
+      await mkdir(join(root, '.claude'), { recursive: true })
+      const settingsPath = join(root, '.claude', 'settings.local.json')
+      const existing = {
+        somePref: true,
+        hooks: {
+          SessionStart: [
+            { matcher: 'startup', hooks: [{ type: 'command', command: '"/old/harness/bin/notify-restart.sh"' }] },
+          ],
+          Stop: [{ matcher: '', hooks: [{ type: 'command', command: 'echo bye' }] }],
+        },
+      }
+      await writeFile(settingsPath, JSON.stringify(existing, null, 2))
+
+      const ctx = makeTestCtx('hooks-merge', { botDir: root, harnessDir: root })
+      await provisionHooks(ctx)
+
+      const settings = JSON.parse(await readFile(settingsPath, 'utf8'))
+      expect(settings.somePref).toBe(true)
+      expect(settings.hooks.Stop).toEqual(existing.hooks.Stop)
+      const ping = settings.hooks.SessionStart.filter((b: any) =>
+        b.hooks.some((h: any) => (h.command as string).includes('notify-restart')),
+      )
+      // Exactly one: the stale block pointing at /old/harness was replaced, not
+      // appended to.
+      expect(ping).toHaveLength(1)
+      // The hook calls the bot's SELECTED harness by absolute path (harnessDir =
+      // root here), never a bare `seeyourai` that PATH could misresolve.
+      expect(ping[0].hooks[0].command).toBe(`"${join(root, 'bin', 'seeyourai')}" internal notify-restart`)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('is idempotent across repeated calls (single SessionStart block, not accumulating)', async () => {
+    const root = await tempDir()
+    try {
+      const ctx = makeTestCtx('hooks-idempotent', { botDir: root, harnessDir: root })
+      await provisionHooks(ctx)
+      await provisionHooks(ctx)
+      await provisionHooks(ctx)
+
+      const settingsPath = join(root, '.claude', 'settings.local.json')
+      const settings = JSON.parse(await readFile(settingsPath, 'utf8'))
+      // One block per harness-managed hook, however many launches happen.
+      expect(settings.hooks.SessionStart).toHaveLength(2)
+      const commands = settings.hooks.SessionStart.flatMap((b: any) => b.hooks.map((h: any) => h.command as string))
+      expect(commands.filter((c: string) => c.includes('notify-restart'))).toHaveLength(1)
+      expect(commands.filter((c: string) => c.includes('limits-context'))).toHaveLength(1)
+
+      const giti = await readFile(join(root, '.claude', '.gitignore'), 'utf8')
+      expect(giti.split('\n').filter((l: string) => l === '/settings.local.json')).toHaveLength(1)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('provisionTelegramEnv (telegram plugin token file)', () => {
+  test('writes $TELEGRAM_STATE_DIR/.env with token + chat id for a telegram bot', async () => {
+    const root = await tempDir()
+    try {
+      const stateDir = join(root, 'channels', 'tgbot', 'telegram')
+      const ctx = makeTestCtx('tgbot', {
+        botCmd: 'claude --channels plugin:telegram@claude-plugins-official',
+        telegramStateDir: stateDir,
+        telegramBotToken: '123456:AAHdummyTokenForTest',
+        telegramChatId: '1234567890',
+      })
+      await provisionTelegramEnv(ctx)
+
+      const env = await readFile(join(stateDir, '.env'), 'utf8')
+      expect(env).toContain('TELEGRAM_BOT_TOKEN=123456:AAHdummyTokenForTest')
+      expect(env).toContain('TELEGRAM_CHAT_ID=1234567890')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('is a no-op for a non-telegram bot (no token, no .env written)', async () => {
+    const root = await tempDir()
+    try {
+      const stateDir = join(root, 'channels', 'plainbot', 'telegram')
+      const ctx = makeTestCtx('plainbot', {
+        botCmd: 'claude --model claude-haiku-4-5',
+        telegramStateDir: stateDir,
+      })
+      await provisionTelegramEnv(ctx)
+      expect(await Bun.file(join(stateDir, '.env')).exists()).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('overwrites a stale token on each launch (rotation-safe)', async () => {
+    const root = await tempDir()
+    try {
+      const stateDir = join(root, 'channels', 'rotbot', 'telegram')
+      const base = {
+        botCmd: 'claude --channels plugin:telegram@claude-plugins-official',
+        telegramStateDir: stateDir,
+        telegramChatId: '1',
+      }
+      await provisionTelegramEnv(makeTestCtx('rotbot', { ...base, telegramBotToken: 'old:TOKEN' }))
+      await provisionTelegramEnv(makeTestCtx('rotbot', { ...base, telegramBotToken: 'new:TOKEN' }))
+      const env = await readFile(join(stateDir, '.env'), 'utf8')
+      expect(env).toContain('TELEGRAM_BOT_TOKEN=new:TOKEN')
+      expect(env).not.toContain('old:TOKEN')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('provisionSkills (real temp dirs, symlink-skip behavior)', () => {
+  test('symlinks harness skills into the bot, skips a real (non-symlink) dest of the same name', async () => {
+    const root = await tempDir()
+    try {
+      const harnessDir = join(root, 'harness')
+      const botDir = join(root, 'bot')
+      const harnessSkills = join(harnessDir, '.claude', 'skills')
+      await mkdir(join(harnessSkills, 'restart'), { recursive: true })
+      await writeFile(join(harnessSkills, 'restart', 'SKILL.md'), '# restart\n')
+      await mkdir(join(harnessSkills, 'shared-name'), { recursive: true })
+      await writeFile(join(harnessSkills, 'shared-name', 'SKILL.md'), '# harness version\n')
+
+      // Bot already has its OWN real (non-symlink) skill with the same name —
+      // it must win and be left untouched.
+      const botSkills = join(botDir, '.claude', 'skills')
+      await mkdir(join(botSkills, 'shared-name'), { recursive: true })
+      await writeFile(join(botSkills, 'shared-name', 'SKILL.md'), '# bots own version\n')
+
+      const ctx = makeTestCtx('skills-1', { botDir, harnessDir })
+      await provisionSkills(ctx)
+
+      const restartLink = await lstat(join(botSkills, 'restart'))
+      expect(restartLink.isSymbolicLink()).toBe(true)
+
+      const sharedEntry = await lstat(join(botSkills, 'shared-name'))
+      expect(sharedEntry.isSymbolicLink()).toBe(false)
+      const sharedContent = await readFile(join(botSkills, 'shared-name', 'SKILL.md'), 'utf8')
+      expect(sharedContent).toBe('# bots own version\n')
+
+      const giti = await readFile(join(botSkills, '.gitignore'), 'utf8')
+      const lines = giti.split('\n')
+      expect(lines).toContain('/restart')
+      expect(lines).not.toContain('/shared-name')
+      expect(lines).toContain('/.gitignore')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('re-provisioning overwrites a stale symlink rather than erroring (EEXIST handled)', async () => {
+    const root = await tempDir()
+    try {
+      const harnessDir = join(root, 'harness')
+      const botDir = join(root, 'bot')
+      const harnessSkills = join(harnessDir, '.claude', 'skills')
+      await mkdir(join(harnessSkills, 'foo'), { recursive: true })
+      await writeFile(join(harnessSkills, 'foo', 'SKILL.md'), '# v1\n')
+
+      const ctx = makeTestCtx('skills-2', { botDir, harnessDir })
+      await provisionSkills(ctx)
+      await provisionSkills(ctx)
+
+      const dest = join(botDir, '.claude', 'skills', 'foo')
+      const st = await lstat(dest)
+      expect(st.isSymbolicLink()).toBe(true)
+      const content = await readFile(join(dest, 'SKILL.md'), 'utf8')
+      expect(content).toBe('# v1\n')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('.agents/skills layout: a harness in it, a new bot gets it, .claude/skills a relative link', async () => {
+    const root = await tempDir()
+    try {
+      const harnessDir = join(root, 'harness')
+      const botDir = join(root, 'bot')
+      await mkdir(join(harnessDir, '.agents', 'skills', 'restart'), { recursive: true })
+      await writeFile(join(harnessDir, '.agents', 'skills', 'restart', 'SKILL.md'), '# restart\n')
+      await mkdir(join(harnessDir, '.claude'), { recursive: true })
+      await symlink('../.agents/skills', join(harnessDir, '.claude', 'skills'))
+      await mkdir(botDir, { recursive: true })
+
+      await provisionSkills(makeTestCtx('skills-agents', { botDir, harnessDir }))
+
+      const link = join(botDir, '.claude', 'skills')
+      expect((await lstat(link)).isSymbolicLink()).toBe(true)
+      expect(await readlink(link)).toBe(join('..', '.agents', 'skills'))
+      const dest = join(botDir, '.agents', 'skills', 'restart')
+      expect((await lstat(dest)).isSymbolicLink()).toBe(true)
+      // The canonical harness path, not one through the harness's own link.
+      expect(await readlink(dest)).toBe(join(harnessDir, '.agents', 'skills', 'restart'))
+      expect(await readdir(link)).toContain('restart')
+      expect(await readFile(join(link, 'restart', 'SKILL.md'), 'utf8')).toBe('# restart\n')
+      expect((await readFile(join(botDir, '.agents', 'skills', '.gitignore'), 'utf8')).split('\n')).toContain('/restart')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('an older bot with a real .claude/skills folder keeps it; no .agents is made', async () => {
+    const root = await tempDir()
+    try {
+      const harnessDir = join(root, 'harness')
+      const botDir = join(root, 'bot')
+      await mkdir(join(harnessDir, '.agents', 'skills', 'restart'), { recursive: true })
+      await mkdir(join(botDir, '.claude', 'skills', 'mine'), { recursive: true })
+
+      await provisionSkills(makeTestCtx('skills-old', { botDir, harnessDir }))
+
+      const skills = join(botDir, '.claude', 'skills')
+      expect((await lstat(skills)).isSymbolicLink()).toBe(false)
+      expect((await readdir(skills)).sort()).toEqual(['.gitignore', 'mine', 'restart'])
+      expect(await readdir(botDir)).toEqual(['.claude'])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a .claude/skills link to a missing .agents/skills: the link is kept and its target made', async () => {
+    const root = await tempDir()
+    try {
+      const harnessDir = join(root, 'harness')
+      const botDir = join(root, 'bot')
+      await mkdir(join(harnessDir, '.agents', 'skills', 'restart'), { recursive: true })
+      await mkdir(join(botDir, '.claude'), { recursive: true })
+      await symlink('../.agents/skills', join(botDir, '.claude', 'skills'))
+
+      await provisionSkills(makeTestCtx('skills-dangling', { botDir, harnessDir }))
+
+      expect(await readlink(join(botDir, '.claude', 'skills'))).toBe('../.agents/skills')
+      expect(await readdir(join(botDir, '.agents', 'skills'))).toContain('restart')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a renamed harness skill: its old link is removed; the bot\'s own skills and other links stay', async () => {
+    const root = await tempDir()
+    try {
+      const harnessDir = join(root, 'harness')
+      const botDir = join(root, 'bot')
+      const elsewhere = join(root, 'elsewhere')
+      await mkdir(join(harnessDir, '.agents', 'skills', 'restart'), { recursive: true })
+      await mkdir(join(harnessDir, '.agents', 'skills', 'configure'), { recursive: true })
+      await mkdir(botDir, { recursive: true })
+      await provisionSkills(makeTestCtx('skills-rename', { botDir, harnessDir }))
+
+      // The harness renames restart → seeyourai and drops configure.
+      await rename(join(harnessDir, '.agents', 'skills', 'restart'), join(harnessDir, '.agents', 'skills', 'seeyourai'))
+      await rm(join(harnessDir, '.agents', 'skills', 'configure'), { recursive: true })
+      const skills = join(botDir, '.agents', 'skills')
+      await mkdir(join(skills, 'mine'), { recursive: true })                          // the bot's own skill
+      await symlink(join(elsewhere, 'gone'), join(skills, 'not-ours'))               // a link we did not make
+
+      await provisionSkills(makeTestCtx('skills-rename', { botDir, harnessDir }))
+
+      expect((await readdir(skills)).sort()).toEqual(['.gitignore', 'mine', 'not-ours', 'seeyourai'])
+      const giti = (await readFile(join(skills, '.gitignore'), 'utf8')).split('\n')
+      expect(giti).toContain('/seeyourai')
+      expect(giti).not.toContain('/restart')
+      expect(giti).not.toContain('/configure')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('no harness skills dir -> no-op, no error', async () => {
+    const root = await tempDir()
+    try {
+      const botDir = join(root, 'bot')
+      await mkdir(botDir, { recursive: true })
+      const ctx = makeTestCtx('skills-none', { botDir, harnessDir: join(root, 'no-such-harness') })
+      await expect(provisionSkills(ctx)).resolves.toBeUndefined()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('provisionAgentFolder', () => {
+  test('a restricted bot gets no hooks and no skills, and the log says so; others do', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'syai-restricted-'))
+    try {
+      const harnessDir = join(root, 'harness')
+      await mkdir(join(harnessDir, '.claude', 'skills', 'restart'), { recursive: true })
+      const lines: string[] = []
+      const log = async (m: string) => void lines.push(m)
+      const locked = join(root, 'locked')
+      await mkdir(locked)
+      await provisionAgentFolder(makeTestCtx('locked', { botDir: locked, harnessDir, restricted: true }), log)
+      expect(await Bun.file(join(locked, '.claude', 'settings.local.json')).exists()).toBe(false)
+      expect(await readdir(locked)).toEqual([])
+      expect(lines.join('\n')).toContain('no back-online ping')
+      const open = join(root, 'open')
+      await mkdir(open)
+      await provisionAgentFolder(makeTestCtx('open', { botDir: open, harnessDir }), log)
+      expect(await Bun.file(join(open, '.claude', 'settings.local.json')).exists()).toBe(true)
+      expect(await readdir(join(open, '.claude', 'skills'))).toContain('restart')
+      expect(lines).toHaveLength(1)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})

@@ -1,0 +1,457 @@
+#!/usr/bin/env bash
+# Install the seeyourai CLI: from this checkout, or a release's binary.
+#
+#   ./install.sh                 dev-link install (default): put an opaque
+#                                `seeyourai` launcher on your PATH that runs
+#                                the TypeScript CLI from source, so edits to
+#                                src/*.ts take effect immediately. Needs bun.
+#
+#   ./install.sh --compiled      build a standalone binary
+#                                (`bun build --compile`) and install THAT — the
+#                                artifact end users run (no bun needed to run it;
+#                                bun is still needed here to build).
+#
+#   install.sh --binary          download a release's binary, check it against
+#                                the release's SHA256SUMS, and install it. No
+#                                checkout and no bun; works piped from curl:
+#     curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash -s -- --binary
+#
+# Flags:
+#   --bindir DIR     where to put the `seeyourai` launcher (default
+#                    $SEEYOURAI_BINDIR, else $SEEYOURAI_HOME/bin, else
+#                    ~/.seeyourai/bin)
+#   --compiled       compiled-binary install instead of dev-link
+#   --binary         a release's binary (macOS on Apple silicon, Linux x86-64)
+#   --version vX     with --binary: that release instead of the latest
+#                    (v2026.12.1 or 2026.12.1; a beta only when named)
+#   --with-cron      ALSO install the machine-wide `tick` crontab line. OFF by
+#                    default on purpose — see the warning below.
+#   --with-daemon    ALSO install + start the always-on daemon (web dashboard +
+#                    API + MCP) under launchd/systemd. Open http://localhost:4300.
+#                    A service file you already have keeps its settings: only a
+#                    launcher path that an earlier install wrote is updated.
+#   --switch         with --with-daemon: also when a dashboard is running here
+#                    from another checkout (refused without it)
+#
+# Env:
+#   SEEYOURAI_BINDIR     default bindir
+#   SEEYOURAI_HOME       where bots and state live (default ~/.seeyourai)
+#   SEEYOURAI_PORT       daemon port (default 4300)
+#   SEEYOURAI_NO_PATH=1  don't edit your shell rc; just print the PATH line
+#   SEEYOURAI_NO_LOAD=1  with --with-daemon: write the service file, don't start it
+#   SEEYOURAI_TOOL_DIRS  where else to look for tmux, bun and claude
+#   SEEYOURAI_RELEASE_URL  with --binary: the folder of release files to
+#                        download from (default the GitHub release's)
+#   SEEYOURAI_LAUNCHAGENTS, SEEYOURAI_SYSTEMD_USER   where that file goes
+#
+# --with-cron writes a managed crontab block keyed by a fixed marker. If another
+# seeyourai checkout already installed it on this machine, this replaces its
+# line, so only use --with-cron where this install is the sole harness.
+
+set -eu
+
+# A service and cron run from another directory, and nothing there expands a ~.
+abspath() {
+  case "$1" in
+    "~"|"~/"*) printf '%s\n' "$HOME${1#"~"}" ;;
+    /*)        printf '%s\n' "$1" ;;
+    *)         printf '%s\n' "$PWD/$1" ;;
+  esac
+}
+[ -z "${SEEYOURAI_HOME:-}" ] || { SEEYOURAI_HOME="$(abspath "$SEEYOURAI_HOME")"; export SEEYOURAI_HOME; }
+
+BINDIR="${SEEYOURAI_BINDIR:-${SEEYOURAI_HOME:-$HOME/.seeyourai}/bin}"
+MODE="dev"
+DO_CRON=0
+DO_DAEMON=0
+SWITCH=0
+RELEASE=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --bindir)     BINDIR="${2:?--bindir needs a path}"; shift 2 ;;
+    --compiled)   MODE="compiled"; shift ;;
+    --binary)     MODE="binary"; shift ;;
+    --version)    RELEASE="${2:?--version needs a release, like v2026.12.1}"; shift 2 ;;
+    --with-cron)  DO_CRON=1; shift ;;
+    --with-daemon) DO_DAEMON=1; shift ;;
+    --switch)     SWITCH=1; shift ;;
+    -h|--help)    awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;;
+    *) echo "install: unknown arg '$1'" >&2; exit 1 ;;
+  esac
+done
+BINDIR="$(abspath "$BINDIR")"
+[ -z "$RELEASE" ] || [ "$MODE" = binary ] || { echo "install: --version is for --binary" >&2; exit 1; }
+# A release tag, with or without its v: the pattern is RELEASE_TAG in src/lib/core/release-version.ts.
+if [ -n "$RELEASE" ]; then
+  case "$RELEASE" in v*) ;; *) RELEASE="v$RELEASE" ;; esac
+  [[ "$RELEASE" =~ ^v20[0-9]{2}\.([1-9]|1[0-2])\.[1-9][0-9]*(-beta\.[1-9][0-9]*)?$ ]] ||
+    { echo "install: --version takes a release, like v2026.12.1 or 2026.12.1 (not '${RELEASE#v}'); nothing was installed" >&2; exit 1; }
+fi
+
+# This checkout's root holds src/, bin/, VERSION, and .agents/skills together. A binary
+# install has none: piped from curl, there is no checkout at all.
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)"
+if [ "$MODE" != binary ]; then
+  [ -f "$ROOT/src/cli.ts" ]     || { echo "install: can't find src/cli.ts under $ROOT" >&2; exit 1; }
+  [ -f "$ROOT/bin/seeyourai" ]   || { echo "install: can't find bin/seeyourai under $ROOT" >&2; exit 1; }
+  [ -f "$ROOT/VERSION" ]        || { echo "install: can't find VERSION at $ROOT" >&2; exit 1; }
+fi
+
+# The launcher and the bots look in these too (bin/seeyourai, src/lib/bot/config.ts),
+# and the installers of bun and claude can leave them off a new account's PATH.
+SHELL_PATH="$PATH"
+for d in "$HOME/.bun/bin" "$HOME/.local/bin" ${SEEYOURAI_TOOL_DIRS-/opt/homebrew/bin /usr/local/bin}; do
+  if [ -d "$d" ]; then case ":$PATH:" in *":$d:"*) ;; *) PATH="$PATH:$d" ;; esac; fi
+done
+export PATH
+
+how_to_get() {
+  case "$1" in
+    bun)    echo "curl -fsSL https://bun.sh/install | bash" ;;
+    claude) echo "curl -fsSL https://claude.ai/install.sh | bash" ;;
+    tmux)   if [ "$(uname)" = Darwin ]; then echo "brew install tmux   (Homebrew: https://brew.sh)"; else echo "sudo apt install tmux   (or your package manager)"; fi ;;
+    git)    if [ "$(uname)" = Darwin ]; then echo "xcode-select --install"; else echo "sudo apt install git   (or your package manager)"; fi ;;
+  esac
+}
+# All of them at once. Only bun is needed to install from a checkout (a binary needs
+# none); a bot needs the rest.
+TOOLS="bun tmux claude git"
+[ "$MODE" != binary ] || TOOLS="tmux claude git"
+for tool in $TOOLS; do
+  if at="$(command -v "$tool")"; then
+    (PATH="$SHELL_PATH"; command -v "$tool" >/dev/null) && continue
+    case "$tool" in bun|claude) echo "note: $tool is in $(dirname "$at"), which is not on your PATH. To use it in a terminal, add to your shell's startup file:  export PATH=\"$(dirname "$at"):\$PATH\"" ;; esac
+  elif [ "$tool" = bun ]; then
+    echo "install: bun is required. Get it:  $(how_to_get bun)" >&2
+  else
+    echo "warn: '$tool' was not found; a bot will not start without it. Get it:  $(how_to_get "$tool")" >&2
+  fi
+done
+[ "$MODE" = binary ] || command -v bun >/dev/null 2>&1 || exit 1
+
+# --binary: the release's file for this machine, downloaded beside where it goes and
+# checked against the release's SHA256SUMS. It is put in place further down.
+DOWNLOADED=""
+SUMS=""
+fetch_binary() {
+  local asset base want got
+  case "$(uname -s) $(uname -m)" in
+    "Darwin arm64")              asset=seeyourai-darwin-arm64 ;;
+    "Linux x86_64"|"Linux amd64") asset=seeyourai-linux-x64 ;;
+    *) echo "install: no release binary for $(uname -s) $(uname -m); install from a checkout instead (docs/INSTALL.md)" >&2; exit 1 ;;
+  esac
+  if [ -n "${SEEYOURAI_RELEASE_URL:-}" ]; then base="${SEEYOURAI_RELEASE_URL%/}"
+  elif [ -n "$RELEASE" ]; then base="https://github.com/seeyourai/seeyourai/releases/download/$RELEASE"
+  else base="https://github.com/seeyourai/seeyourai/releases/latest/download"; fi
+  command -v curl >/dev/null 2>&1 || { echo "install: curl is needed to download the release" >&2; exit 1; }
+  mkdir -p "$BINDIR"
+  DOWNLOADED="$BINDIR/.seeyourai.download.$$"
+  SUMS="$DOWNLOADED.sums"
+  trap 'rm -f "$DOWNLOADED" "$SUMS"' EXIT
+  echo "downloading $asset${RELEASE:+ ($RELEASE)} from $base…"
+  curl -fsSL -o "$DOWNLOADED" "$base/$asset" || { echo "install: could not download $base/$asset" >&2; exit 1; }
+  curl -fsSL -o "$SUMS" "$base/SHA256SUMS" || { echo "install: could not download $base/SHA256SUMS" >&2; exit 1; }
+  want="$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$SUMS" | head -1)"
+  [ -n "$want" ] || { echo "install: SHA256SUMS has no line for $asset" >&2; exit 1; }
+  if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$DOWNLOADED" | awk '{print $1}')"
+  else got="$(shasum -a 256 "$DOWNLOADED" | awk '{print $1}')"; fi
+  [ "$got" = "$want" ] || { echo "install: $asset does not match SHA256SUMS (got $got, expected $want); nothing was installed" >&2; exit 1; }
+  chmod 755 "$DOWNLOADED"
+  echo "checksum: ok ($want)"
+  # Apple silicon runs nothing unsigned. The release is built on Linux; should its ad-hoc
+  # signature not hold here, sign it ad hoc (what the compiler does on a Mac).
+  if [ "$asset" = seeyourai-darwin-arm64 ] && command -v codesign >/dev/null 2>&1 && ! codesign -v "$DOWNLOADED" 2>/dev/null; then
+    codesign --sign - --force "$DOWNLOADED" >/dev/null 2>&1 && echo "signed: ad hoc, for this Mac" ||
+      echo "warn: could not sign $asset; macOS may refuse to run it" >&2
+  fi
+}
+[ "$MODE" != binary ] || fetch_binary
+SYA_BIN="$DOWNLOADED"   # the binary, until it is moved into place
+
+# The harness's own files, for what follows: from the checkout, or out of the binary.
+harness_file() {   # $1 = path in the repository
+  if [ "$MODE" = binary ]; then "$SYA_BIN" internal asset "$1"; else printf '%s\n' "$ROOT/$1"; fi
+}
+
+ensure_on_path() {   # $1 = bindir — wire it into the shell rc (idempotent).
+  local bindir="$1"
+  case ":$PATH:" in *":$bindir:"*) return 0 ;; esac
+  if [ "${SEEYOURAI_NO_PATH:-}" = "1" ]; then
+    echo "note: $bindir is not on your PATH — add:  export PATH=\"$bindir:\$PATH\""
+    return 0
+  fi
+  local rc=""
+  case "${SHELL:-}" in
+    *zsh)  rc="$HOME/.zshrc" ;;
+    *bash) [ -f "$HOME/.bash_profile" ] && rc="$HOME/.bash_profile" || rc="$HOME/.bashrc" ;;
+    *)     [ -f "$HOME/.zshrc" ] && rc="$HOME/.zshrc" || rc="$HOME/.profile" ;;
+  esac
+  if [ -f "$rc" ] && grep -qF "$bindir" "$rc" 2>/dev/null; then
+    echo "PATH: $bindir already in $rc  (new shell, or: source $rc)"
+    return 0
+  fi
+  if printf '\n# added by seeyourai install — CLI + per-bot join aliases\nexport PATH="%s:$PATH"\n' "$bindir" >> "$rc" 2>/dev/null; then
+    echo "PATH: added $bindir to $rc  (new shell, or: source $rc)"
+  else
+    echo "note: couldn't write $rc — add manually:  export PATH=\"$bindir:\$PATH\""
+  fi
+}
+
+# The launcher an existing service file runs, as it is spelled there.
+service_launcher() {   # $1 = file, $2 = plist|unit
+  if [ "$2" = plist ]; then sed -n 's/.*exec "\([^"]*\/seeyourai\)" internal daemon.*/\1/p' "$1"
+  else sed -n 's/^ExecStart="\{0,1\}\([^"]*\/seeyourai\)"\{0,1\} internal daemon.*/\1/p' "$1"; fi | head -1
+}
+
+# The same as a plain path.
+launcher_path() {   # $1 = as spelled, $2 = plist|unit
+  local abs
+  case "$1" in
+    '$HOME'/*) abs="$HOME${1#\$HOME}" ;;
+    %h/*)      abs="$HOME${1#%h}" ;;
+    *)         abs="$1" ;;
+  esac
+  if [ "$2" = plist ]; then abs="$(printf '%s' "$abs" | sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&amp;/\&/g')"
+  else abs="$(printf '%s' "$abs" | sed -e 's/%%/%/g')"; fi
+  printf '%s\n' "$abs"
+}
+
+# The checkout a launcher runs; nothing if it is not a link into one.
+checkout_of() {   # $1 = launcher
+  local to; to="$(readlink "$1" 2>/dev/null)" || return 0
+  case "$to" in */bin/seeyourai|*/dist/seeyourai) (cd "$(dirname "$to")/.." 2>/dev/null && pwd -P) || true ;; esac
+}
+
+# A dashboard that runs from another checkout is somebody's: it, and every bot of
+# this account, would be on this one from then on. Asked before anything is changed.
+refuse_to_switch() {
+  local file kind cur at
+  case "$(uname -s)" in
+    Darwin) file="${SEEYOURAI_LAUNCHAGENTS:-$HOME/Library/LaunchAgents}/ai.seeyour.daemon.plist"; kind=plist
+            launchctl list ai.seeyour.daemon >/dev/null 2>&1 || return 0 ;;
+    Linux)  file="${SEEYOURAI_SYSTEMD_USER:-$HOME/.config/systemd/user}/seeyourai-daemon.service"; kind=unit
+            systemctl --user is-active --quiet seeyourai-daemon >/dev/null 2>&1 || return 0 ;;
+    *) return 0 ;;
+  esac
+  [ -f "$file" ] || return 0
+  cur="$(service_launcher "$file" "$kind" 2>/dev/null)" || cur=""
+  [ -n "$cur" ] || return 0
+  at="$(checkout_of "$(launcher_path "$cur" "$kind")")"
+  if [ -z "$at" ] || [ "$at" = "$(cd "$ROOT" && pwd -P)" ]; then return 0; fi
+  echo "install: a dashboard is running here from another checkout: $at" >&2
+  echo "install: this would switch it, and the bots of this account, to $ROOT. Nothing was changed." >&2
+  echo "install: to update that one, use its own ./install.sh. To switch: ./install.sh --with-daemon --switch" >&2
+  exit 1
+}
+# The service is one per account. Another harness home's is not this one's to rewrite.
+refuse_other_home() {
+  local why
+  if [ "$MODE" = binary ]; then why="$("$SYA_BIN" internal daemon-unit 2>/dev/null)" || why=""
+  else why="$(bun "$ROOT/src/lib/system/daemon-unit.ts" 2>/dev/null)" || why=""; fi
+  [ -n "$why" ] || return 0
+  echo "install: $why Nothing was changed." >&2
+  echo "install: if you are updating that one, set its SEEYOURAI_HOME and run this again." >&2
+  echo "install: without --with-daemon this installs the command alone; 'seeyourai dashboard --port N' is a dashboard for this home. To give this home the service instead, move that file away first." >&2
+  exit 1
+}
+if [ "$DO_DAEMON$SWITCH" = 10 ] && [ "${SEEYOURAI_NO_LOAD:-}" != 1 ]; then refuse_to_switch; fi
+if [ "$DO_DAEMON" = 1 ]; then refuse_other_home; fi
+
+# Runtime deps (bun reads them from src/ at run time). Always run it: a checkout
+# moved to a newer release can need more than the node_modules it already has.
+if [ "$MODE" != binary ]; then
+  echo "installing dependencies (bun install)…"
+  if ! DEPS="$( cd "$ROOT" && bun install --frozen-lockfile 2>&1 )"; then
+    printf '%s\n' "$DEPS" >&2
+    echo "install: bun install failed in $ROOT (output above)" >&2
+    exit 1
+  fi
+fi
+
+mkdir -p "$BINDIR"
+
+if [ "$MODE" = "binary" ]; then
+  # Over the old command, link or file, in one rename.
+  mv -f "$DOWNLOADED" "$BINDIR/seeyourai"
+  SYA_BIN="$BINDIR/seeyourai"
+  echo "installed: $BINDIR/seeyourai (one binary; update it with: seeyourai update)"
+elif [ "$MODE" = "compiled" ]; then
+  OUT="$ROOT/dist/seeyourai"
+  mkdir -p "$ROOT/dist"
+  echo "building standalone binary…"
+  ( cd "$ROOT" && bun scripts/build.ts --outfile "$OUT" >/dev/null )
+  ln -sf "$OUT" "$BINDIR/seeyourai"
+  echo "compiled: $OUT"
+  echo "linked:   $BINDIR/seeyourai -> $OUT"
+else
+  # Point at the opaque launcher (stable path), not src/cli.ts directly, so a
+  # later swap to a compiled binary needs no change here or in the service.
+  # Services and cron run it too.
+  chmod +x "$ROOT/bin/seeyourai"
+  ln -sf "$ROOT/bin/seeyourai" "$BINDIR/seeyourai"
+  echo "dev-linked: $BINDIR/seeyourai -> $ROOT/bin/seeyourai (runs src/cli.ts; edits are live)"
+fi
+
+ensure_on_path "$BINDIR"
+
+# Install + start the single always-on daemon (web dashboard + API + MCP) under
+# the OS service manager, so it's up in the background like any daemon.
+# SEEYOURAI_NO_LOAD=1 installs the unit file but skips starting it (for tests).
+
+# A value as it must be spelled inside a service file.
+escape_for() {   # $1 = plist|unit, $2 = value
+  if [ "$1" = plist ]; then printf '%s' "$2" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+  else printf '%s' "$2" | sed -e 's/%/%%/g'; fi
+}
+
+# The service file for this install, on stdout: the template with the launcher
+# path this install used, and the overrides it was run with (a service inherits
+# none of your shell).
+render_service() {   # $1 = template, $2 = plist|unit
+  local var val extra="" tab=$'\t'
+  for var in $SERVICE_VARS; do
+    val="${!var:-}"; [ -n "$val" ] || continue
+    val="$(escape_for "$2" "$val")"
+    if [ "$2" = plist ]; then extra="$extra    <key>$var</key><string>$val</string>$tab"
+    else extra="$extra""Environment=\"$var=$val\"$tab"; fi
+  done
+  local launcher=""
+  [ "$BINDIR" = "$HOME/.seeyourai/bin" ] || launcher="$(escape_for "$2" "$BINDIR/seeyourai")"
+  # awk with literal matching: macOS still ships bash 3.2, whose ${x/a/b} can't
+  # take these strings. Values reach it through the environment, unescaped.
+  LAUNCHER="$launcher" EXTRA="$extra" awk -v kind="$2" '
+    BEGIN {
+      n = split(ENVIRON["EXTRA"], add, "\t")
+      old = (kind == "plist") ? "$HOME/.seeyourai/bin/seeyourai" : "%h/.seeyourai/bin/seeyourai"
+      at = (kind == "plist") ? "<key>PATH</key>" : "ExecStart="
+    }
+    index($0, at) && !/^#/ { for (i = 1; i < n; i++) print add[i] }
+    {
+      new = ENVIRON["LAUNCHER"]
+      p = index($0, old)
+      if (new != "" && p && !/^#/) {
+        if (kind == "unit") new = "\"" new "\""
+        $0 = substr($0, 1, p - 1) new substr($0, p + length(old))
+      }
+      print
+    }' "$1"
+}
+
+# An existing service file holds settings made by hand (who may reach the
+# dashboard, for one), so it is never rewritten from the template. Its launcher
+# path is updated if an earlier install put it there: a link into a checkout, or
+# one that is gone.
+keep_service() {   # $1 = file, $2 = plist|unit
+  local cur abs new quote="" names var tmp
+  echo "daemon: kept your $1, which is not what this install would write; its settings are unchanged"
+  if [ "$2" = plist ]; then names="$(sed -n 's/.*<key>\([A-Z][A-Z0-9_]*\)<\/key>.*/\1/p' "$1" 2>/dev/null | sort -u | tr '\n' ' ')"
+  else names="$(sed -n 's/^Environment="\{0,1\}\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$1" 2>/dev/null | sort -u | tr '\n' ' ')"; fi
+  [ -z "$names" ] || echo "daemon: environment kept: $names"
+  for var in $SERVICE_VARS; do
+    [ -z "${!var:-}" ] || grep -qF "$(escape_for "$2" "${!var}")" "$1" 2>/dev/null ||
+      echo "daemon: note — $var=${!var} is set here but not in that file; add it there if the daemon should use it"
+  done
+  echo "daemon: for a fresh file, move that one away and run this again"
+
+  cur="$(service_launcher "$1" "$2" 2>/dev/null)" || cur=""
+  [ -n "$cur" ] || { echo "daemon: note — that file does not run a seeyourai launcher this recognises, so check what it runs"; return 0; }
+  abs="$(launcher_path "$cur" "$2")"
+  [ "$abs" != "$BINDIR/seeyourai" ] || return 0
+  new="$(escape_for "$2" "$BINDIR/seeyourai")"
+  if [ -L "$1" ] || { [ -e "$abs" ] && case "$(readlink "$abs" 2>/dev/null)" in */bin/seeyourai|*/dist/seeyourai) false ;; esac; }; then
+    echo "daemon: note — it runs $cur, not the $BINDIR/seeyourai just installed; change it if you want this one"
+    return 0
+  fi
+  case "$2 $BINDIR" in "unit "*[[:space:]]*) grep -qF "ExecStart=\"" "$1" || quote='"' ;; esac
+  tmp="$1.new.$$"
+  cp -p "$1" "$tmp"   # keeps its mode
+  OLD="$cur" NEW="$quote$new$quote" awk '
+    { p = index($0, ENVIRON["OLD"]); if (p && index($0, "internal daemon")) $0 = substr($0, 1, p - 1) ENVIRON["NEW"] substr($0, p + length(ENVIRON["OLD"])); print }' "$1" > "$tmp"
+  mv -f "$tmp" "$1"
+  echo "daemon: its launcher path is now $BINDIR/seeyourai (was $cur)"
+}
+
+SERVICE_VARS="SEEYOURAI_HOME SEEYOURAI_PORT SEEYOURAI_APP_PORT SEEYOURAI_TLS_PORT"
+
+write_service() {   # $1 = template, $2 = destination, $3 = plist|unit
+  if [ ! -e "$2" ] && [ ! -L "$2" ]; then
+    render_service "$1" "$3" > "$2"
+    echo "daemon: installed $2"
+  elif render_service "$1" "$3" | cmp -s - "$2"; then
+    echo "daemon: $2 is already current"
+  else
+    keep_service "$2" "$3"
+  fi
+}
+
+# The service file is in place but nothing runs it. The rest of the install still
+# goes on; its exit code says this failed.
+DAEMON_FAILED=0
+daemon_not_started() {   # $1 = what was run, $2 = its output
+  DAEMON_FAILED=1
+  echo "daemon: NOT started: $1 failed${2:+: $2}" >&2
+}
+
+# A `seeyourai` command run before the service existed starts the daemon by
+# itself. That one holds the port, and the service can't take over until it exits.
+warn_stray_daemon() {
+  local port="${SEEYOURAI_PORT:-4300}" pid
+  curl -fsS -m 2 "http://localhost:$port/healthz" 2>/dev/null | grep -q '"seeyourai"' || return 0
+  pid="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -1)"
+  echo "daemon: note — port $port is already served by a daemon started by hand or by an earlier command${pid:+ (pid $pid)}."
+  echo "daemon: stop it so the service can take the port:  kill ${pid:-<pid>}"
+}
+
+install_daemon() {
+  case "$(uname -s)" in
+    Darwin)
+      local dir="${SEEYOURAI_LAUNCHAGENTS:-$HOME/Library/LaunchAgents}"
+      mkdir -p "$dir"
+      [ "${SEEYOURAI_NO_LOAD:-}" = "1" ] || [ -f "$dir/ai.seeyour.daemon.plist" ] || warn_stray_daemon
+      write_service "$(harness_file src/templates/services/macos/ai.seeyour.daemon.plist.example)" "$dir/ai.seeyour.daemon.plist" plist
+      if [ "${SEEYOURAI_NO_LOAD:-}" != "1" ]; then
+        launchctl unload "$dir/ai.seeyour.daemon.plist" 2>/dev/null || true
+        # load's exit code only reports bad usage, so ask whether the job is there.
+        local out
+        if out="$(launchctl load -w "$dir/ai.seeyour.daemon.plist" 2>&1)" && launchctl list ai.seeyour.daemon >/dev/null 2>&1
+        then echo "daemon: launched (launchctl)"
+        else daemon_not_started "launchctl load" "$out"; fi
+      fi ;;
+    Linux)
+      local dir="${SEEYOURAI_SYSTEMD_USER:-$HOME/.config/systemd/user}"
+      mkdir -p "$dir"
+      [ "${SEEYOURAI_NO_LOAD:-}" = "1" ] || [ -f "$dir/seeyourai-daemon.service" ] || warn_stray_daemon
+      write_service "$(harness_file src/templates/services/linux/seeyourai-daemon.service.example)" "$dir/seeyourai-daemon.service" unit
+      if [ "${SEEYOURAI_NO_LOAD:-}" != "1" ]; then
+        local out
+        if out="$(systemctl --user daemon-reload 2>&1 && systemctl --user enable --now seeyourai-daemon 2>&1)"
+        then echo "daemon: enabled (systemd --user)"
+        else daemon_not_started "systemctl --user enable --now" "$out"; fi
+      fi ;;
+    *) echo "daemon: unsupported OS — start it yourself: seeyourai internal daemon" >&2 ;;
+  esac
+}
+
+# The per-bot service templates in src/templates/services/ are copied by hand, so they can't follow this.
+if [ "$BINDIR" != "$HOME/.seeyourai/bin" ] || [ "${SEEYOURAI_HOME:-$HOME/.seeyourai}" != "$HOME/.seeyourai" ]; then
+  echo "note: in a per-bot service file from src/templates/services/, use the command $BINDIR/seeyourai${SEEYOURAI_HOME:+ and set SEEYOURAI_HOME=$SEEYOURAI_HOME}"
+fi
+
+if [ "$DO_DAEMON" = "1" ]; then
+  install_daemon
+else
+  echo "daemon: skipped (run with --with-daemon to auto-start the dashboard+API+MCP service)"
+fi
+
+# After the daemon: any other verb starts a daemon itself when none is running,
+# and that one would hold the port the service just installed needs.
+if [ "$DO_CRON" = "1" ]; then
+  if MSG="$("$BINDIR/seeyourai" install-cron 2>&1)"; then echo "cron: $MSG"; else echo "cron: (skipped) $MSG" >&2; fi
+else
+  echo "cron: skipped (run with --with-cron to install the machine tick; schedules do not fire without it)"
+fi
+
+echo "installed $("$BINDIR/seeyourai" version 2>/dev/null || echo 'seeyourai')"
+[ "$DAEMON_FAILED" = 0 ] || { echo "install: done, except that the daemon service did not start (see above)" >&2; exit 1; }
+echo "next: in a new terminal, seeyourai setup. Or the dashboard, http://localhost:${SEEYOURAI_PORT:-4300}/setup"

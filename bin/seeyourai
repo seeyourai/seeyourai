@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# seeyourai — launcher for the TypeScript CLI.
+#
+# This is an OPAQUE entry point: end users, the launchd/systemd service, cron,
+# and per-bot aliases all invoke `seeyourai` and never see that it's bun
+# running TypeScript from source underneath. That indirection is deliberate —
+# a compiled standalone binary can replace this file later (same path, same
+# name) with nothing above it changing. Running from source also means edits to
+# src/*.ts take effect immediately, with no build step.
+#
+# Requires `bun` on PATH (https://bun.sh).
+
+set -eu
+
+# Resolve this script's real directory even when invoked via a PATH symlink
+# (e.g. ~/.seeyourai/bin/seeyourai -> <checkout>/bin/seeyourai), so we find
+# the checkout's src/ regardless of how we were called.
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+done
+here="$(cd -P "$(dirname "$src")" && pwd)"
+
+# cron invokes us with a minimal PATH (/usr/bin:/bin), where neither `bun` nor
+# the `tmux` the tick shells out to is findable — the tick then dies 127 and no
+# schedule ever fires, with nobody told. register-cron writes a PATH=
+# line into the crontab for this, but that only helps a crontab written by the
+# current harness, and on macOS rewriting the crontab re-triggers tmux's
+# "administer your computer" TCC prompt (needs a human). Making the launcher
+# itself PATH-independent fixes every caller without touching the crontab.
+#
+# What the caller had, for `doctor`.
+export SEEYOURAI_SHELL_PATH="$PATH"
+
+# Prepend the usual runtime locations (Homebrew arm64 + Intel, a per-user Bun
+# install, standard bins) ahead of whatever PATH we inherited.
+for d in /opt/homebrew/bin /usr/local/bin "${HOME:-/nonexistent}/.bun/bin" /usr/bin /bin; do
+  [ -d "$d" ] || continue
+  case ":$PATH:" in *":$d:"*) ;; *) PATH="$d:$PATH" ;; esac
+done
+export PATH
+
+# If bun STILL isn't findable, do not die with a bare `bun: not found` (exit 127)
+# that only a mail spool ever sees. Fail LOUD and legible: say what's wrong, where
+# we looked, and how to fix it — to stderr AND to a durable breadcrumb the next
+# thing that runs (or a human) will find.
+if ! command -v bun >/dev/null 2>&1; then
+  msg="seeyourai: FATAL — 'bun' runtime not found on PATH.
+  The launcher needs bun (https://bun.sh) to run src/cli.ts, and could not find
+  it in PATH=$PATH.
+  Every 'seeyourai tick' will fail and NO schedule will fire until this is fixed.
+  Fix: install bun, or add its directory to PATH (e.g. /opt/homebrew/bin).
+  Invoked as: $0 $*"
+  printf '%s\n' "$msg" >&2
+  crumb="${SEEYOURAI_HOME:-${HOME:-/tmp}/.seeyourai}/.watchdog/launcher-error.log"
+  mkdir -p "$(dirname "$crumb")" 2>/dev/null && printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$msg" >>"$crumb" 2>/dev/null
+  exit 127
+fi
+
+exec bun "$here/../src/cli.ts" "$@"

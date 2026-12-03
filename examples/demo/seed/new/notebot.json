@@ -1,0 +1,7 @@
+{
+  "model": "a small local model",
+  "history": [],
+  "rules": [
+    { "on": "hello|who are you", "say": "Hello! I am notebot. I run on your own machine and keep your notes in order." }
+  ]
+}

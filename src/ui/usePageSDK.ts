@@ -1,0 +1,91 @@
+// The dashboard's React side of the talk SDK: one SDK per mounted page, fed by the page's
+// own data (the bot, the roster) and by the live thread. Returns the SDK object
+// (call it directly) and its state (re-rendered on every change).
+
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { api } from './api.ts'
+import { usePoll } from './hooks.ts'
+import { useChatThread } from './useChatThread.ts'
+import { THREAD, type ChatLine } from '../../packages/talk-sdk/src/browser/conversation.ts'
+import { domDeps } from './talk-dom.ts'
+import { NO_VOICE_HOST, type VoiceHost } from '../../packages/talk-sdk/src/browser/prefs.ts'
+import type { ProfileName } from '../../packages/talk-sdk/src/browser/profiles.ts'
+import { createPageSDK, type PageSDK, type SdkBot, type SdkCallbacks, type SdkHost, type SdkState } from '../../packages/talk-sdk/src/browser/sdk.ts'
+import type { VoiceAvailability } from './api.ts'
+
+export interface UsePageSdkOptions<B extends SdkBot> extends Omit<SdkCallbacks, 'refreshThread'> {
+  profile: ProfileName
+  bot: string | null
+  /** The roster this page may show. */
+  bots?: readonly B[]
+}
+
+export interface PageSdkHandle<B extends SdkBot> {
+  sdk: PageSDK<B>
+  host: SdkHost<B>
+  state: SdkState
+  /** The raw thread (for ChatThread, which draws pictures and audio). */
+  lines: ChatLine[]
+  live: boolean
+  threadError: string | null
+  /** GET /api/voice, for the parts of the page that explain what is missing. */
+  avail: VoiceAvailability | null
+  /** Ask the host again now. */
+  reloadAvail: () => void
+}
+
+function voiceHostOf(a: VoiceAvailability | null | undefined): VoiceHost {
+  if (!a) return NO_VOICE_HOST
+  return {
+    ok: !!a.speak?.ok,
+    kokoroOk: !!a.speak?.engines?.kokoro?.ok,
+    defaultVoice: a.speak?.voice ?? '',
+    voices: Array.isArray(a.speak?.voices) ? a.speak.voices : [],
+    // A host older than Kokoro reports no engines: then speak.ok IS Piper.
+    piperOk: a.speak?.engines ? !!a.speak.engines.piper?.ok : !!a.speak?.ok,
+    early: a.transcribe?.early === true,
+  }
+}
+
+export function usePageSDK<B extends SdkBot = SdkBot>(o: UsePageSdkOptions<B>): PageSdkHandle<B> {
+  const [{ sdk, host }] = useState(() => createPageSDK<B>({ ...domDeps(), profile: o.profile, bot: o.bot }))
+  useEffect(() => () => host.dispose(), [host])
+
+  // Callbacks: always the latest, without re-creating anything.
+  const cbRef = useRef(o)
+  cbRef.current = o
+
+  // The bot first, so the thread's lines below are never read against the old bot.
+  useEffect(() => { host.setBot(o.bot) }, [host, o.bot])
+
+  const { lines, live, error, refresh, setReactions } = useChatThread(o.bot, THREAD)
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
+  host.setCallbacks({
+    onReply: () => cbRef.current.onReply?.(),
+    onSelectBot: b => cbRef.current.onSelectBot?.(b),
+    refreshThread: () => refreshRef.current(),
+    onReactions: (id, reactions) => setReactions(id, reactions),
+  })
+  useEffect(() => { host.setLines(lines) }, [host, lines])
+
+  const avail = usePoll(() => api.voice(), 60_000)
+  useEffect(() => { host.setVoiceHost(voiceHostOf(avail.data)) }, [host, avail.data])
+
+  useEffect(() => { host.setBots(o.bots ?? []) }, [host, o.bots])
+
+  // Hidden or closing: end any recording and hand the mic back at once (Android gives it to one app at a time).
+  useEffect(() => {
+    const onHide = () => { if (document.hidden) host.hidden() }
+    const onPageHide = () => host.hidden()
+    document.addEventListener('visibilitychange', onHide)
+    addEventListener('pagehide', onPageHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      removeEventListener('pagehide', onPageHide)
+    }
+  }, [host])
+
+  const state = useSyncExternalStore(sdk.subscribe, sdk.getState)
+  return { sdk, host, state, lines, live, threadError: error, avail: avail.data, reloadAvail: avail.reload }
+}
