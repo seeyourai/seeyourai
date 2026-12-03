@@ -11,7 +11,7 @@ export const MIN_CONTEXT = 32768
 export const GIVES_UP = [
   'Telegram and every other channel except web chat and schedules, which are typed into its session.',
   'Remote Control.',
-  'Mail is not delivered: it waits until the bot reads it with incoming_mail.',
+  'Bot Mail is not delivered: it waits until the bot reads it with incoming_mail.',
   'Plan usage and cost: it spends none of your plan, and the usage pages do not count it.',
 ]
 

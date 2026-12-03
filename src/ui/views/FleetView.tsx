@@ -131,7 +131,7 @@ function FirstRun() {
       <b>No bots on this machine yet</b>
       <p className="muted" style={{ margin: '8px 0 14px', maxWidth: 640 }}>
         A bot is a folder with an AGENTS.md (what it is for) and a memory, and a Claude Code session that keeps
-        running in tmux. You reach it from Mail and Talk here.
+        running in tmux. You reach it from Bot Mail and Talk here.
       </p>
       <div className="row" style={{ flexWrap: 'wrap' }}>
         <Link className="btn" to="/setup">Set up this machine</Link>

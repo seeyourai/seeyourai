@@ -125,7 +125,7 @@ it accordingly:
   [SECURITY](SECURITY.md#sign-in)) only hosts listed with `seeyourai auth hosts add`
   can deliver, under their listed name; `--chat` lets one use the chats as well. Anything else that may POST (a program on this
   machine, a signed-in browser) is stored as `<claimed>@unverified` with
-  `unverified: true`: the bot reads a warning with it, and the Machines and Mail tabs
+  `unverified: true`: the bot reads a warning with it, and the Machines and Bot Mail tabs
   show it apart. It is never a bare bot name or the operator, and not an address to reply to. Off, as by default: a host that
   discovery does not know is accepted under the name it gives.
 - **Single-hop — why this is enough.** Every message is delivered *directly*:

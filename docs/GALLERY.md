@@ -96,7 +96,7 @@ Ask one bot, and it writes to another by itself. The Machines page logs every le
 
 ![A bot asks another bot for help](https://seeyour.ai/media/mail.gif)
 
-![Mail page](media/mail-tab.webp)
+![Bot Mail page](media/mail-tab.webp)
 
 ![Machines page](media/machines.webp)
 

@@ -23,7 +23,7 @@ import { api } from './api.ts'
 
 const TABS = [
   { id: 'fleet', label: 'Fleet' },
-  { id: 'mail', label: 'Mail' },
+  { id: 'mail', label: 'Bot Mail' },
   { id: 'talk', label: 'Talk' },
   { id: 'insights', label: 'Insights' },
   { id: 'agenda', label: 'Schedule' },

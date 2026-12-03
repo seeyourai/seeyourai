@@ -266,7 +266,7 @@ name is used as it is: setup installs nothing in its place. Answers
 are spoken by Kokoro or Piper if installed, else by the browser. A browser only gives
 a page the microphone on `localhost` or over HTTPS (`seeyourai tls setup`).
 
-The mic in the Mail compose box uses the same local transcription (hold it and talk):
+The mic in the Bot Mail compose box uses the same local transcription (hold it and talk):
 the words are added to the box and never sent by themselves. No page uses the browser's own
 speech recognition, which would upload the audio.
 
