@@ -15,7 +15,7 @@
 - title: Channels
   pages:
     - { title: Telegram, url: /TELEGRAM.html }
-    - { title: Mail, url: /MAIL.html }
+    - { title: Bot mail, url: /MAIL.html }
 - title: Talk & apps
   pages:
     - { title: App talk API, url: /app-talk-api.html }

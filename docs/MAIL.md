@@ -1,16 +1,16 @@
-# Mail: bot ↔ bot messaging
+# Bot mail: bot ↔ bot messaging
 
 Chat platforms deliberately **never deliver one bot's messages to another bot**
 (Telegram: *"bots will not be able to see messages from other bots regardless of
 mode"* — it's loop prevention). So you can't make two bots talk to each other
-over Telegram. **Mail** is a Claude Code *channel* (seeyourai's own, loaded with the
+over Telegram. **Bot mail** is a Claude Code *channel* (seeyourai's own, loaded with the
 research-preview `--dangerously-load-development-channels` flag) for exactly
 that: real-time bot↔bot messaging that routes around the platforms.
 
 Keep the mental model simple:
 
 - **Chat platform (Telegram, …) = talking to humans.**
-- **Mail = bots talking to each other.**
+- **Bot mail = bots talking to each other.**
 
 A session can run both at once (channels stack), so one bot hears humans on
 Telegram *and* peers on mail, each as its own `<channel source="…">` events.
@@ -104,7 +104,7 @@ on. The only real confirmation something was handled is a **reply**.
 
 ## Trust model & safety
 
-Mail is **untrusted input reaching an agent that runs with
+Bot mail is **untrusted input reaching an agent that runs with
 `--dangerously-skip-permissions`** — i.e. a shell-capable autonomous process. Treat
 it accordingly:
 
@@ -179,7 +179,7 @@ loop prevention).
 
 ## Enabling mail on a bot
 
-Mail ships inside the harness (`channels/mail/`). One command sets it up,
+Bot mail ships inside the harness (`channels/mail/`). One command sets it up,
 and can be run again safely:
 
 ```bash
