@@ -4,9 +4,19 @@
 // already asks where the harness is (src/cli/context.ts).
 
 import { useEmbeddedAssets, type EmbeddedAssets } from './lib/core/assets.ts'
+import { botPath } from './lib/bot/config.ts'
 
 export async function startBinary(embedded: EmbeddedAssets): Promise<void> {
   useEmbeddedAssets(embedded)
+  withToolPath(process.env)
   const { run } = await import('./cli.ts')
   await run(process.argv.slice(2))
+}
+
+/** What bin/seeyourai does for a checkout, which a binary has no launcher for: launchd, systemd
+ *  and cron start it with a PATH that has no Homebrew, so no tmux. What the caller had is kept
+ *  for `doctor`. */
+export function withToolPath(env: Record<string, string | undefined>): void {
+  env.SEEYOURAI_SHELL_PATH = env.PATH ?? ''
+  env.PATH = botPath(env.PATH)
 }
