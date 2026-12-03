@@ -146,7 +146,7 @@ export async function addOllamaBot(name: string, o: AddOllamaOpts, d: AddOllamaD
     check: folder => {
       const why = launchRefusal(raw, { envPath, bot: name, seeyouraiHome: d.seeyouraiHome, harnessDir }, folder)
       if (why) throw new Error(`a bot like this would not launch: ${why}`)
-      const mcp = mcpWith(join(folder, '.mcp.json'), [['web', webServerSpec(harnessDir)]])
+      const mcp = mcpWith(join(folder, '.mcp.json'), [['web', webServerSpec(harnessDir)]], true)
       return { ...mcp, said: mcp.before === null ? 'created' : 'added the web server to' }
     },
   })
