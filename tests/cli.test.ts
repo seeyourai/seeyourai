@@ -212,6 +212,20 @@ describe('noun-first commands', () => {
     expect((await cli(['bot', 'list'])).stdout).toContain('demo')
   })
 
+  test('bot add says the bot it declares has no channels, and how to give it them', async () => {
+    const dir = join(home, 'mine')
+    await mkdir(dir)
+    const r = await cli(['bot', 'add', 'demo', '--dir', dir, '--no-alias'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('demo has no channels')
+    expect(r.stdout).toContain('seeyourai mail setup demo')
+    expect(r.stdout).toContain(`seeyourai bot new demo --dir ${dir}`)
+    expect(existsSync(join(dir, '.mcp.json'))).toBe(false)
+    const repo = await cli(['bot', 'add', 'other', '--repo', 'https://example.com/d.git', '--no-alias'])
+    expect(repo.stdout).toContain('seeyourai mail setup other  (once it is cloned)')
+    expect(repo.stdout).not.toContain('bot new')
+  })
+
   test('bot list is list', async () => {
     await cli(['add', 'demo', '--no-alias'])
     const noun = await cli(['bot', 'list'])

@@ -166,6 +166,10 @@ echo 'You are mybot. Keep answers short. Save durable facts to memory/.' > AGENT
 seeyourai bot add mybot --dir ~/bots/mybot  # writes ~/.seeyourai/bots/mybot.env
 ```
 
+`add` only declares the bot: it leaves the folder alone, so the bot has no channels
+until `mail setup` below (and Talk, below that). `seeyourai bot new mybot --dir ~/bots/mybot`
+does all of step 3 in one go, Talk included.
+
 The launch command it writes includes `--remote-control` (drive the bot from the
 Claude app), which needs a Claude subscription login. **If you use an API key, take it
 out now:**

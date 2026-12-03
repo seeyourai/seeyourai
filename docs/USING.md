@@ -249,6 +249,10 @@ Talk (and the threaded chat in it) reaches a bot through the **web** channel. Ne
    ```json
    "web": { "command": "bun", "args": ["/path/to/seeyourai/channels/web/server.ts"] }
    ```
+   With the binary install, the server is in the binary; `mail` shows its path:
+   ```json
+   "web": { "command": "/Users/you/.seeyourai/bin/seeyourai", "args": ["internal", "channel", "web"] }
+   ```
 2. Add `server:web` right after `server:mail` in `BOT_CMD`, keeping the rest of
    the line. Print it, then set the new one:
    ```bash

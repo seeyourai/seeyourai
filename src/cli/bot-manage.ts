@@ -93,7 +93,7 @@ const add: Command = {
   help: [
     '  seeyourai bot add <name> [--repo URL] [--dir PATH] [--harness PATH] [--no-alias]',
     '                   [--provider ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text]]',
-    "                                       declare a bot without starting it ('new' does it all). On a local Ollama model it asks for what is left out (docs/OLLAMA.md)",
+    "                                       declare a bot without starting it, and on Claude without channels ('new' does it all). On a local Ollama model it asks for what is left out (docs/OLLAMA.md)",
   ],
   run: cmdAdd,
 }
@@ -126,6 +126,11 @@ async function cmdAdd(args: string[]): Promise<void> {
     } catch (err) {
       process.stdout.write(`no \`${name}\` shortcut: ${err instanceof Error ? err.message : String(err)}\n`)
     }
+  }
+  if (!ollama) {
+    // The declaration only: its folder is not touched, so nothing can message it yet.
+    process.stdout.write(`note: ${name} has no channels, so neither Bot Mail nor Talk reaches it. Bot Mail:  seeyourai mail setup ${name}${values.repo ? '  (once it is cloned)' : ''}   Talk: docs/USING.md#the-talk-tab\n`)
+    if (!values.repo) process.stdout.write(`      Both at once, for a folder you have:  seeyourai bot remove ${name} && seeyourai bot new ${name} --dir ${values.dir ?? '<folder>'}\n`)
   }
   if (ollama) {
     process.stdout.write(`start it:  seeyourai bot run ${name}   then talk to it in the dashboard's Talk tab\n`)
