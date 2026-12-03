@@ -34,6 +34,8 @@ export interface StatusInput {
   botCmd: string
   stateDir: string
   delivery?: DeliveryStatus
+  /** A bot on a local model, whose .mcp.json has the web server (it is not in BOT_CMD). */
+  mcpWeb?: boolean
 }
 
 /** ps rows carry etime only if we ask for it; a second cheap call keeps
@@ -58,7 +60,7 @@ async function agentInfo(subtree: Set<number>, bin: string): Promise<AgentInfo> 
 export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
   const bin = claudeBinFromBotCmd(input.botCmd)
   const [chan, rows, lastGood, current] = await Promise.all([
-    botChannelStatus(input.botName, input.tmuxSession, input.botCmd),
+    botChannelStatus(input.botName, input.tmuxSession, input.botCmd, undefined, { mcpWeb: input.mcpWeb }),
     readProcTable(),
     readLastGoodVersion(input.stateDir),
     readClaudeVersion(bin),

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  botChannels,
   declaredChannels,
   formatChannelStatus,
   resolveChannelStates,
@@ -106,6 +107,28 @@ describe('formatChannelStatus', () => {
     const out = formatChannelStatus(s)
     expect(out).toContain('✗ NOT CONNECTED')
     expect(out).toContain('telegram')
+  })
+})
+
+describe('a bot on a local model', () => {
+  // Its web server is loaded with --mcp-config .mcp.json; BOT_CMD has no channel flag.
+  const OLLAMA_CMD = 'claude --strict-mcp-config --mcp-config .mcp.json --allowedTools mcp__web__reply,mcp__web__react'
+  test('its .mcp.json web server is a channel it is reached on, observed like the others', () => {
+    expect(botChannels(OLLAMA_CMD)).toEqual([])
+    const channels = botChannels(OLLAMA_CMD, { mcpWeb: true })
+    expect(channels.map(c => c.name)).toEqual(['web'])
+    const up = resolveChannelStates(new Set([10, 11]), channels, [
+      { pid: 10, ppid: 1, command: 'claude --strict-mcp-config' },
+      { pid: 11, ppid: 10, command: '/h/.seeyourai/bin/seeyourai internal channel web' },
+    ])
+    expect(up[0]).toMatchObject({ health: 'connected', pid: 11 })
+    const s: BotChannelStatus = { bot: 'pip', agentUp: true, channels: up }
+    expect(formatChannelStatus(s)).not.toContain('no channels declared')
+    const down = resolveChannelStates(new Set([10]), channels, [{ pid: 10, ppid: 1, command: 'claude' }])
+    expect(down[0]!.detail).toStartWith('in .mcp.json but no process')
+  })
+  test('one declared in BOT_CMD is not listed twice', () => {
+    expect(botChannels(FIXED_CMD, { mcpWeb: true }).map(c => c.spec)).toEqual(declaredChannels(FIXED_CMD).map(c => c.spec))
   })
 })
 

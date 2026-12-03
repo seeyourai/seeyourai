@@ -226,6 +226,17 @@ describe('noun-first commands', () => {
     expect(repo.stdout).not.toContain('bot new')
   })
 
+  test('bot status counts the web server a bot on a local model loads from .mcp.json', async () => {
+    const dir = join(home, 'pip')
+    await mkdir(join(home, 'bots'), { recursive: true })
+    await mkdir(dir)
+    await writeFile(join(home, 'bots', 'pip.env'), `BOT_DIR=${dir}\nBOT_CMD='claude --strict-mcp-config --mcp-config .mcp.json'\nBOT_PROVIDER=ollama\nBOT_PROVIDER_MODEL=big\nBOT_PROVIDER_CONTEXT=65536\n`)
+    const status = async () => JSON.parse((await cli(['bot', 'status', 'pip', '--json'])).stdout).bots[0].channels.map((c: { name: string }) => c.name)
+    expect(await status()).toEqual([])
+    await writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'bun', args: ['/x/channels/web/server.ts'] } } }))
+    expect(await status()).toEqual(['web'])
+  })
+
   test('bot list is list', async () => {
     await cli(['add', 'demo', '--no-alias'])
     const noun = await cli(['bot', 'list'])

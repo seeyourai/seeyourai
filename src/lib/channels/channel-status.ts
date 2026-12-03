@@ -81,6 +81,16 @@ export function declaredChannels(botCmd: string): DeclaredChannel[] {
   return out
 }
 
+/** The web server of a bot on a local model: claude loads it from .mcp.json (`--mcp-config`),
+ *  so BOT_CMD names no channel for it, and messages are typed in rather than pushed. */
+export const MCP_WEB_CHANNEL: DeclaredChannel = { spec: 'mcp-config:web', kind: 'server', name: 'web', marker: '/channels/web/server.ts' }
+
+/** What a bot can be reached on: BOT_CMD's channels, and `mcpWeb`, a web server it loads from .mcp.json. */
+export function botChannels(botCmd: string, o: { mcpWeb?: boolean } = {}): DeclaredChannel[] {
+  const out = declaredChannels(botCmd)
+  return o.mcpWeb && !out.some(c => c.name === 'web') ? [...out, MCP_WEB_CHANNEL] : out
+}
+
 /** Resolve each declared channel against a real process table, scoped to the
  *  pids belonging to this bot. Two bots run the same plugin out of the same
  *  cache dir, so an unscoped match would report a dead channel as healthy. */
@@ -99,7 +109,7 @@ export function resolveChannelStates(
     return {
       ...c,
       health: 'not-connected' as const,
-      detail: 'declared in BOT_CMD but no process for it — the bot cannot send or receive here',
+      detail: `${c.spec === MCP_WEB_CHANNEL.spec ? 'in .mcp.json' : 'declared in BOT_CMD'} but no process for it — the bot cannot send or receive here`,
     }
   })
 }
@@ -119,8 +129,9 @@ export async function botChannelStatus(
   tmuxSession: string,
   botCmd: string,
   rows?: ProcRow[],
+  o: { mcpWeb?: boolean } = {},
 ): Promise<BotChannelStatus> {
-  const channels = declaredChannels(botCmd)
+  const channels = botChannels(botCmd, o)
   rows ??= await readProcTable()
   if (!rows.length) {
     return {
