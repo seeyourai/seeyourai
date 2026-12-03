@@ -254,9 +254,11 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   }
 }
 
-/** The PATH a bot's claude runs with. */
+/** The PATH a bot's claude runs with: the usual places of claude and Homebrew's tools first.
+ *  Each directory once, so that a PATH made from one of these again does not grow. */
 export function botPath(ambientPath: string | undefined, extraPath?: string): string {
-  return [...(extraPath ? [extraPath] : []), join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', ambientPath || ''].join(':')
+  const dirs = [...(extraPath ? [extraPath] : []), join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', ambientPath || ''].join(':').split(':')
+  return dirs.filter((d, i) => d && dirs.indexOf(d) === i).join(':')
 }
 
 /** What a bot's tmux session must be told. A running tmux server gives a new session

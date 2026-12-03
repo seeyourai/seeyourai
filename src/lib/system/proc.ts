@@ -39,8 +39,9 @@ export async function execCapture(
   }
 }
 
+/** On process.env's PATH as it is now: Bun.which alone looks on the one this process started with. */
 export function commandExists(name: string): boolean {
-  return Bun.which(name) !== null
+  return Bun.which(name, { PATH: process.env.PATH ?? '' }) !== null
 }
 
 export interface GroupResult extends ExecResult {

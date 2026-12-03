@@ -184,11 +184,11 @@ export function leaveTmux(env: Record<string, string | undefined>): void {
 }
 
 export async function attach(session: string): Promise<number> {
-  const proc = Bun.spawn(['tmux', 'attach', '-t', exactSession(session)], { stdio: ['inherit', 'inherit', 'inherit'] })
+  const proc = Bun.spawn(['tmux', 'attach', '-t', exactSession(session)], { stdio: ['inherit', 'inherit', 'inherit'], env: process.env })
   return proc.exited
 }
 
 export async function switchClient(session: string): Promise<number> {
-  const proc = Bun.spawn(['tmux', 'switch-client', '-t', exactSession(session)], { stdio: ['inherit', 'inherit', 'inherit'] })
+  const proc = Bun.spawn(['tmux', 'switch-client', '-t', exactSession(session)], { stdio: ['inherit', 'inherit', 'inherit'], env: process.env })
   return proc.exited
 }

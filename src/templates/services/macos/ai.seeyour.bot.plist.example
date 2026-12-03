@@ -12,9 +12,14 @@
     4. launchctl load -w ~/Library/LaunchAgents/ai.seeyour.bot.BOTNAME.plist
 
   Installed with bindir or SEEYOURAI_HOME set? Then also replace the path of the
-  command below with yours, and for SEEYOURAI_HOME add, after ProgramArguments:
-    <key>EnvironmentVariables</key>
-    <dict><key>SEEYOURAI_HOME</key><string>/your/folder</string></dict>
+  command below with yours, and for SEEYOURAI_HOME add, in EnvironmentVariables:
+    <key>SEEYOURAI_HOME</key><string>/your/folder</string>
+
+  A LaunchAgent starts with a minimal PATH (/usr/bin:/bin:/usr/sbin:/sbin), and
+  `bash -l` does not pick up a zsh login's Homebrew PATH, so PATH is set below to
+  include Homebrew (/opt/homebrew/bin on Apple Silicon, /usr/local/bin on Intel),
+  as the dashboard's own service does. Without it the bot cannot find tmux. Add a
+  directory if tmux or claude lives elsewhere (`command -v tmux` to check).
 
   `seeyourai bot launch BOTNAME` starts the watchdog
   in a detached tmux session and stays foregrounded, so KeepAlive relaunches it
@@ -32,6 +37,12 @@
     <string>-lc</string>
     <string>exec "$HOME/.seeyourai/bin/seeyourai" launch BOTNAME</string>
   </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
 
   <key>RunAtLoad</key>
   <true/>

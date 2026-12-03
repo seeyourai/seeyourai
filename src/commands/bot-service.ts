@@ -58,13 +58,21 @@ export async function renderService(name: string, d: ServiceDeps): Promise<strin
   if (mac) {
     text = text.replace(/<!--[\s\S]*?-->\n/, '')
     if (launcher !== join(usual, 'bin', 'seeyourai')) put('exec "$HOME/.seeyourai/bin/seeyourai"', `exec ${xml(sh(launcher))}`)
-    if (other) put('  </array>\n', `  </array>\n\n  <key>EnvironmentVariables</key>\n  <dict><key>SEEYOURAI_HOME</key><string>${xml(d.seeyouraiHome)}</string></dict>\n`)
+    if (other) put('    <key>PATH</key>\n', `    <key>SEEYOURAI_HOME</key><string>${xml(d.seeyouraiHome)}</string>\n    <key>PATH</key>\n`)
   } else {
     text = text.replace(/^(#.*\n)+\n?/, '')
     if (launcher !== join(usual, 'bin', 'seeyourai')) put('ExecStart=%h/.seeyourai/bin/seeyourai', `ExecStart=${unit(launcher.replaceAll('$', '$$$$'))}`)
     if (other) put('[Service]\n', `[Service]\nEnvironment=${unit(`SEEYOURAI_HOME=${d.seeyouraiHome}`)}\n`)
   }
   return text.replaceAll('BOTNAME', name)
+}
+
+/** A plist as renderService wrote it before it set PATH (release 2026.12.4 and older). */
+function withoutPath(plist: string): string {
+  return plist.replace(
+    /\n  <key>EnvironmentVariables<\/key>\n  <dict>\n(?: {4}(<key>SEEYOURAI_HOME<\/key><string>[^<]*<\/string>)\n)? {4}<key>PATH<\/key>\n {4}<string>[^<]*<\/string>\n  <\/dict>\n/,
+    (_, home?: string) => (home ? `\n  <key>EnvironmentVariables</key>\n  <dict>${home}</dict>\n` : ''),
+  )
 }
 
 /** Writes the bot's service file (Linux: and enables it). Returns the file. */
@@ -97,7 +105,8 @@ export async function removeOwnService(name: string, d: ServiceDeps): Promise<st
   const target = serviceTarget(name, d)
   if (!target) return null
   const ours = await renderService(name, d).catch(() => null)
-  if (ours === null || (await readFile(target.file, 'utf8').catch(() => null)) !== ours) return null
+  const text = await readFile(target.file, 'utf8').catch(() => null)
+  if (ours === null || (text !== ours && text !== withoutPath(ours))) return null
   const linux = (d.platform ?? process.platform) === 'linux'
   if (linux) await (d.exec ?? execCapture)(['systemctl', '--user', 'disable', target.id])
   await rm(target.file)

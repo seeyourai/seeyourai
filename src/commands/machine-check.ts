@@ -19,6 +19,7 @@ import { findNewestAssistantTurn } from './auth-health-check.ts'
 import { listModels } from './bot-provider.ts'
 import { INSTALL_CLAUDE } from './bot-ready.ts'
 import { defaultServiceDir } from './bot-service.ts'
+import { serviceFiles, serviceSays } from '../lib/system/service-file.ts'
 import { DAEMON_LABEL, DAEMON_UNIT, daemonUnit, daemonUnitPath, type DaemonUnit } from '../lib/system/daemon-unit.ts'
 import { machineWatchdogDir } from './ops-alert.ts'
 import { readDeliveryRecord } from './delivery.ts'
@@ -27,7 +28,7 @@ import { compiledBinary } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'channels' | 'ollama' | 'speech' | 'units' | 'cli'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'cli'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -53,7 +54,7 @@ export interface MachineDeps {
   unitPath?: () => string | null
   /** Whose the service file is; not asked when unitPath is given. */
   unit?: () => DaemonUnit | null
-  /** Where systemd user units are. */
+  /** Where systemd user units are; on macOS, the LaunchAgents. */
   unitDir?: string
   now?: () => number
   exists?: (path: string) => boolean
@@ -260,6 +261,22 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     }).sort().map(f => join(dir, f))
   }
 
+  /** Bot services that give a PATH with no tmux on it: such a bot ends as soon as it starts,
+   *  and is started again, over and over. What the command adds to PATH (botPath) counts. */
+  async function blindServices(): Promise<string[]> {
+    const dir = d.unitDir ?? defaultServiceDir(mac ? 'darwin' : 'linux', home)
+    // What launchd and systemd give a job that sets none.
+    const given = mac ? '/usr/bin:/bin:/usr/sbin:/sbin' : '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+    const out: string[] = []
+    for (const { name } of (await readDeclared(botsDirOf(d.seeyouraiHome), { sort: true, unreadable: 'empty' })) ?? []) {
+      for (const f of await serviceFiles(name, dir, mac ? '.plist' : '.service', { seeyouraiHome: d.seeyouraiHome, home })) {
+        const set = serviceSays(f.path, 'PATH', home)
+        if (set !== undefined && !which('tmux', botPath(set ?? given))) out.push(f.path)
+      }
+    }
+    return out
+  }
+
   const checks: Promise<MachineCheck>[] = []
   const add = (id: MachineCheck['id'], label: string, required: boolean, f: () => Found | Promise<Found>) => checks.push(
     (async () => ({ id, label, required, ...(await Promise.resolve().then(f).catch((e): Found => ({ state: 'unknown', detail: `Could not be checked: ${e instanceof Error ? e.message : String(e)}` }))) }))(),
@@ -278,6 +295,17 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
       detail: `Stopping or restarting one of these can end every bot on this machine: ${old.join(', ')}.`,
       fix: { text: 'Add the line KillMode=process under [Service] in each, then run this.', command: 'systemctl --user daemon-reload' },
     }))
+  }
+  const blind = await blindServices().catch(() => [])
+  if (blind.length) {
+    add('services', 'Bot services', false, () => {
+      const tmux = which('tmux', `${env.PATH ?? ''}:${usual}`)
+      return {
+        state: 'warn',
+        detail: `These cannot find tmux, so their bot does not start at login or come back when it ends: ${blind.join(', ')}.`,
+        fix: { text: `Add ${tmux ? dirname(tmux) : "tmux's folder"} to the PATH each one sets (EnvironmentVariables in a plist, Environment=PATH= in a unit), then stop and start the bot.` },
+      }
+    })
   }
   add('channels', 'Channel messages', false, () => channelDelivery(d.seeyouraiHome))
   add('ollama', 'Ollama', false, ollama)

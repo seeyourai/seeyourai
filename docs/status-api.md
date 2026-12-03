@@ -60,7 +60,9 @@ In code: `collectBotStatus()` in `src/commands/status.ts`, over
 }
 ```
 
-`channels` lists what BOT_CMD **declares**; `health` is what was **observed**. A
+`channels` lists what BOT_CMD **declares**; `health` is what was **observed**. A bot on
+a local model (docs/OLLAMA.md) loads its web server from `.mcp.json` instead; it is listed
+as `web` with the spec `mcp-config:web`. A
 channel absent from the array is not configured at all (deltabot has no
 `telegram` entry) — which is different from configured-and-down, and should look
 different in the UI.

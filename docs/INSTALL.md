@@ -166,6 +166,10 @@ echo 'You are mybot. Keep answers short. Save durable facts to memory/.' > AGENT
 seeyourai bot add mybot --dir ~/bots/mybot  # writes ~/.seeyourai/bots/mybot.env
 ```
 
+`add` only declares the bot: it leaves the folder alone, so the bot has no channels
+until `mail setup` below (and Talk, below that). `seeyourai bot new mybot --dir ~/bots/mybot`
+does all of step 3 in one go, Talk included.
+
 The launch command it writes includes `--remote-control` (drive the bot from the
 Claude app), which needs a Claude subscription login. **If you use an API key, take it
 out now:**
@@ -283,6 +287,8 @@ started, the machine restarts (a service), or `restart --all`.
 To restart it: `seeyourai bot restart mybot`. To remove it: stop it, then
 `seeyourai bot remove mybot` (its folder stays). On Linux, units from before
 `KillMode=process` need one line: [LINUX.md](LINUX.md#service-always-on--systemd-user-unit).
+A bot service gets a short PATH from launchd or systemd; `doctor` says if one cannot
+find tmux there, which keeps its bot from starting.
 
 On a laptop: while it sleeps, its bots, schedules and dashboard don't run. On macOS,
 `caffeinate -s` keeps it awake while it is plugged in and that command runs.

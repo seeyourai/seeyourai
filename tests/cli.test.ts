@@ -212,6 +212,31 @@ describe('noun-first commands', () => {
     expect((await cli(['bot', 'list'])).stdout).toContain('demo')
   })
 
+  test('bot add says the bot it declares has no channels, and how to give it them', async () => {
+    const dir = join(home, 'mine')
+    await mkdir(dir)
+    const r = await cli(['bot', 'add', 'demo', '--dir', dir, '--no-alias'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('demo has no channels')
+    expect(r.stdout).toContain('seeyourai mail setup demo')
+    expect(r.stdout).toContain(`seeyourai bot new demo --dir ${dir}`)
+    expect(existsSync(join(dir, '.mcp.json'))).toBe(false)
+    const repo = await cli(['bot', 'add', 'other', '--repo', 'https://example.com/d.git', '--no-alias'])
+    expect(repo.stdout).toContain('seeyourai mail setup other  (once it is cloned)')
+    expect(repo.stdout).not.toContain('bot new')
+  })
+
+  test('bot status counts the web server a bot on a local model loads from .mcp.json', async () => {
+    const dir = join(home, 'pip')
+    await mkdir(join(home, 'bots'), { recursive: true })
+    await mkdir(dir)
+    await writeFile(join(home, 'bots', 'pip.env'), `BOT_DIR=${dir}\nBOT_CMD='claude --strict-mcp-config --mcp-config .mcp.json'\nBOT_PROVIDER=ollama\nBOT_PROVIDER_MODEL=big\nBOT_PROVIDER_CONTEXT=65536\n`)
+    const status = async () => JSON.parse((await cli(['bot', 'status', 'pip', '--json'])).stdout).bots[0].channels.map((c: { name: string }) => c.name)
+    expect(await status()).toEqual([])
+    await writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'bun', args: ['/x/channels/web/server.ts'] } } }))
+    expect(await status()).toEqual(['web'])
+  })
+
   test('bot list is list', async () => {
     await cli(['add', 'demo', '--no-alias'])
     const noun = await cli(['bot', 'list'])

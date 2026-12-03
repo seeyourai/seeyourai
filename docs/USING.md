@@ -231,10 +231,13 @@ Without one, a bot started with `seeyourai bot start` or `run` keeps running in 
 machine restarts, and you start it again by hand. `seeyourai bot restart <bot>` works
 either way.
 
-Cron, launchd and systemd all start with a minimal PATH. The launcher adds the
-usual places for `bun` (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.bun/bin`), and
-`EXTRA_PATH` in the declaration is added for `claude` and `tmux`. If a log says
-`exec: bun: not found`, that is what to look at.
+Cron, launchd and systemd all start with a minimal PATH. The service templates set
+one with Homebrew's folders in it. The launcher adds the usual places for `bun` and
+`tmux` (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.bun/bin`); the binary, which needs
+no bun, adds `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. `EXTRA_PATH` in
+the declaration is added for `claude` and `tmux`. If a log says `exec: bun: not found` or
+`tmux not found on PATH`, that is what to look at; `seeyourai doctor` names a bot
+service that cannot find tmux.
 
 ## The Talk tab
 
@@ -245,6 +248,10 @@ Talk (and the threaded chat in it) reaches a bot through the **web** channel. Ne
 1. In the bot's `.mcp.json`, next to `mail`, add (with the path of your checkout):
    ```json
    "web": { "command": "bun", "args": ["/path/to/seeyourai/channels/web/server.ts"] }
+   ```
+   With the binary install, the server is in the binary; `mail` shows its path:
+   ```json
+   "web": { "command": "/Users/you/.seeyourai/bin/seeyourai", "args": ["internal", "channel", "web"] }
    ```
 2. Add `server:web` right after `server:mail` in `BOT_CMD`, keeping the rest of
    the line. Print it, then set the new one:

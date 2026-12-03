@@ -137,6 +137,18 @@ describe('what comes out', () => {
     expect(said).toEqual([])
   })
 
+  test("another harness's web channel in it is replaced with this one's, as `new` does for Claude", async () => {
+    mkdirSync(dir, { recursive: true })
+    const mcp = join(dir, '.mcp.json')
+    for (const stale of [{ command: 'bun', args: ['/gone/channels/web/server.ts'] }, { command: '/old/seeyourai', args: ['internal', 'channel', 'web'] }]) {
+      writeFileSync(mcp, JSON.stringify({ mcpServers: { other: { command: 'o' }, web: stale } }))
+      await add({ model: 'big' })
+      expect(JSON.parse(readFileSync(mcp, 'utf8')).mcpServers).toEqual({ other: { command: 'o' }, web: { command: 'bun', args: [`${ROOT}/channels/web/server.ts`] } })
+      expect(said).toEqual([`added the web server to ${mcp}`])
+      rmSync(envFile())
+    }
+  })
+
   test('without a folder it lives in checkouts; with a repository that is cloned first', async () => {
     expect((await add({ model: 'big', dir: undefined })).botDir).toBe(join(home, 'checkouts', 'pip'))
     expect(existsSync(join(home, 'checkouts', 'pip', '.mcp.json'))).toBe(true)
@@ -247,7 +259,7 @@ describe('the command', () => {
 
   test('without --provider nothing is different, and the Ollama flags are refused', async () => {
     const r = await cli('--dir', dir)
-    expect(r).toEqual({ code: 0, err: '', out: `created ${envFile()}\nnote: ${dir} does not exist yet; make it before starting the bot:  mkdir -p ${dir}\nstart it with:  seeyourai bot run pip\n` })
+    expect(r).toEqual({ code: 0, err: '', out: `created ${envFile()}\nnote: ${dir} does not exist yet; make it before starting the bot:  mkdir -p ${dir}\nnote: pip has no channels, so neither Bot Mail nor Talk reaches it. Bot Mail:  seeyourai mail setup pip   Talk: docs/USING.md#the-talk-tab\n      Both at once, for a folder you have:  seeyourai bot remove pip && seeyourai bot new pip --dir ${dir}\nstart it with:  seeyourai bot run pip\n` })
     expect(readFileSync(envFile(), 'utf8')).toBe(renderBotEnvScaffold('pip', { dir }))
     rmSync(envFile())
     await cli('--dir', dir, '--provider', 'claude')
