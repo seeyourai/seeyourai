@@ -156,7 +156,7 @@ launch.
   harness doesn't try to get around that. The **web** channel types each message
   into the bot's own tmux session instead, like a schedule (below).
 - **Telegram** (a plugin channel) and **Remote Control**.
-- **Bot mail is pull-only.** Peer mail is never typed into the session: typed
+- **Bot Mail is pull-only.** Peer mail is never typed into the session: typed
   input carries your authority, and a peer doesn't have it. When mail arrives the
   harness types a line of its own saying how many wait, and the bot reads them
   with `incoming_mail`. This is [typed delivery](USING.md#when-your-organization-turns-channels-off),

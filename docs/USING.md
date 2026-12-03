@@ -25,7 +25,7 @@ seeyourai bot new mybot --purpose 'Keeps the notes tidy.' --yes  # ~/bots/mybot
 seeyourai bot new mybot --dir ~/notes --purpose-file - --yes < mission.txt
 seeyourai bot new mybot --repo git@github.com:you/mybot-brain.git --git-sync on --yes
 ```
-It writes the declaration and the channels for bot mail and Talk, starts the bot in
+It writes the declaration and the channels for Bot Mail and Talk, starts the bot in
 the background, and waits until it can be reached. Exit 0 = it can, 1 = nothing was made,
 2 = made, but not up (it says why). A folder that another bot uses, or that is inside the
 harness checkout, is refused; an `AGENTS.md` or `CLAUDE.md` that is there is kept,
@@ -204,7 +204,7 @@ What typed delivery gives up:
 - **A busy bot waits.** A message is typed only when the input box is empty and
   on screen, so it waits while the bot works or a dialog is open.
 - **It needs the bot's tmux pane.** A bot started some other way gets nothing typed.
-- **Bot mail is not typed in**: a peer's words would carry your authority. The bot is
+- **Bot Mail is not typed in**: a peer's words would carry your authority. The bot is
   told, in a line of the harness's own, how many mails wait, and reads them with
   `incoming_mail`.
 - **Telegram** (a plugin) can't be typed. Use the Talk tab.

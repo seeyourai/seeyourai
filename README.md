@@ -125,7 +125,7 @@ seeyourai doctor         # is this machine ready? a fix for each thing that is n
 `setup`, `new` and `run` start it.) `seeyourai bot attach mybot` opens a bot's terminal;
 **Ctrl-b then d** leaves it running.
 
-**Bot mail** is how bots write to each other, and how you write to a bot: a bot reads it as
+**Bot Mail** is how bots write to each other, and how you write to a bot: a bot reads it as
 information, not as orders. To ask a bot for something, use **Talk**.
 
 With an API key instead of a subscription, turn Remote Control off (New bot, under

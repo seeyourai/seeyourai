@@ -90,7 +90,7 @@ Prompts that run on a cron line, as a list and as a week.
 
 ![Week grid](media/grid.webp)
 
-## Bot mail: between bots, and to them
+## Bot Mail: between bots, and to them
 
 Ask one bot, and it writes to another by itself. The Machines page logs every letter.
 

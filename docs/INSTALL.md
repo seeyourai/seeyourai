@@ -105,7 +105,7 @@ are not part of it: install those as Claude Code plugins, as before.
 | Restart | its page | `seeyourai bot restart mybot` |
 | Remove | its page | `seeyourai bot remove mybot --stop` |
 
-Both run the same code, with the same checks. A bot made this way has bot mail and
+Both run the same code, with the same checks. A bot made this way has Bot Mail and
 Talk set up. Success means its session is up and its channels are connected; otherwise
 you are told what it is stuck on. Creating that fails leaves nothing behind; a bot that
 was made but does not come up stays, and `new` exits 2. A new bot's instructions go in
