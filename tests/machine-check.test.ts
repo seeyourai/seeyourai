@@ -262,6 +262,29 @@ test('units whose stop would end every bot', async () => {
   expect(await get('units', deps({ unitDir }))).toBeUndefined() // not macOS
 })
 
+test('a bot service that cannot find tmux: its bot never starts at login', async () => {
+  const unitDir = join(root, 'LaunchAgents')
+  mkdirSync(unitDir)
+  addBot()
+  const plist = (env = '') => writeFileSync(join(unitDir, 'ai.seeyour.bot.one.plist'), `<plist version="1.0"><dict>
+  <key>Label</key><string>ai.seeyour.bot.one</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>-lc</string><string>exec "$HOME/.seeyourai/bin/seeyourai" launch one</string></array>
+  ${env}</dict></plist>`)
+  const tmuxIn = (dir: string) => deps({ unitDir, env: { PATH: `/usual:${dir}` }, which: (bin, p) => (bin === 'tmux' ? (p.split(':').includes(dir) ? `${dir}/tmux` : null) : p.includes('/usual') ? `/usual/${bin}` : null) })
+  plist()
+  // Homebrew's is found without a PATH in the plist: seeyourai looks there itself.
+  expect(await get('services', tmuxIn('/opt/homebrew/bin'))).toBeUndefined()
+  const c = await get('services', tmuxIn('/opt/local/bin'))
+  expect(c).toMatchObject({ state: 'warn', required: false })
+  expect(c.detail).toContain(join(unitDir, 'ai.seeyour.bot.one.plist'))
+  expect(c.fix!.text).toContain('Add /opt/local/bin to the PATH')
+  plist('<key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/local/bin:/usr/bin:/bin</string></dict>')
+  expect(await get('services', tmuxIn('/opt/local/bin'))).toBeUndefined()
+  // A unit with a PATH that has no tmux.
+  writeFileSync(join(unitDir, 'seeyourai-one.service'), '[Service]\nEnvironment=PATH=/usr/bin:/bin\nExecStart=%h/.seeyourai/bin/seeyourai launch one\n')
+  expect((await get('services', { ...tmuxIn('/opt/local/bin'), platform: 'linux' })).detail).toContain('seeyourai-one.service')
+})
+
 describe('whose daemon', () => {
   const serve = (key: string | null) => Bun.serve({ port: 0, hostname: 'localhost', fetch: r => {
     const n = new URL(r.url).searchParams.get('nonce') ?? ''

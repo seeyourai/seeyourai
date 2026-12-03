@@ -283,6 +283,8 @@ started, the machine restarts (a service), or `restart --all`.
 To restart it: `seeyourai bot restart mybot`. To remove it: stop it, then
 `seeyourai bot remove mybot` (its folder stays). On Linux, units from before
 `KillMode=process` need one line: [LINUX.md](LINUX.md#service-always-on--systemd-user-unit).
+A bot service gets a short PATH from launchd or systemd; `doctor` says if one cannot
+find tmux there, which keeps its bot from starting.
 
 On a laptop: while it sleeps, its bots, schedules and dashboard don't run. On macOS,
 `caffeinate -s` keeps it awake while it is plugged in and that command runs.
