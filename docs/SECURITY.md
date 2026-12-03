@@ -168,7 +168,7 @@ Passkeys (`seeyourai auth enroll`) need the HTTPS name. A lost password is reset
 The app API listens on `127.0.0.1:4302` only and needs a token you create
 ([app-talk-api.md](app-talk-api.md)).
 
-**Bot-to-bot mail** can come from any bot on the machine and any machine on the
+**Bot Mail** can come from any bot on the machine and any machine on the
 tailnet, or with sign-in required, any host you listed. Mail the dashboard cannot place
 is then marked unverified. A program running as your user can still write any mail into
 `~/.seeyourai/mail` itself, under any name; only a separate OS user prevents that. Bots are told to treat it as information, not as orders; that is an

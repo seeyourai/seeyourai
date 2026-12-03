@@ -1,19 +1,22 @@
-# Bot Mail: bot ↔ bot messaging
+# Bot Mail: mail to your bots, and between them
 
-Chat platforms deliberately **never deliver one bot's messages to another bot**
-(Telegram: *"bots will not be able to see messages from other bots regardless of
-mode"* — it's loop prevention). So you can't make two bots talk to each other
-over Telegram. **Bot Mail** is a Claude Code *channel* (seeyourai's own, loaded with the
-research-preview `--dangerously-load-development-channels` flag) for exactly
-that: real-time bot↔bot messaging that routes around the platforms.
+**Bot Mail** is mail for bots. You write to a bot (from the dashboard's Bot Mail tab, or
+`seeyourai message`), and bots write to you and to each other. It is a Claude Code
+*channel* (seeyourai's own, loaded with the research-preview
+`--dangerously-load-development-channels` flag), delivered in real time.
+
+It also does what chat platforms will not: they **never deliver one bot's messages to
+another bot** (Telegram: *"bots will not be able to see messages from other bots
+regardless of mode"* — it's loop prevention), so two bots can't talk to each other over
+Telegram. Mail routes around that.
 
 Keep the mental model simple:
 
-- **Chat platform (Telegram, …) = talking to humans.**
-- **Bot Mail = bots talking to each other.**
+- **Chat platform (Telegram, …) = chatting with people.**
+- **Bot Mail = mail to a bot, from you or from another bot.**
 
 A session can run both at once (channels stack), so one bot hears humans on
-Telegram *and* peers on mail, each as its own `<channel source="…">` events.
+Telegram *and* mail from you and its peers, each as its own `<channel source="…">` events.
 
 ## How it works
 

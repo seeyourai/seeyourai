@@ -27,7 +27,7 @@ Docs: https://docs.seeyour.ai
   (`seeyourai speech setup`, or the button in Talk, installs what that needs: about 500 MB)
 - **Terminal:** watch a bot work and type into its session
 - **Schedules:** prompts that run on a cron line, with the week in view
-- **Bot-to-bot mail:** bots write to each other, and you can read it
+- **Bot Mail:** write to any bot, and bots write to each other; you can read it all
 - **Usage:** tokens, tool calls and what they would cost on the API
 - **Brain backup:** memory is committed and pushed to your own git repo
 - **Local models:** run a bot on Ollama instead of your Claude plan, experimental ([docs](docs/OLLAMA.md))
@@ -125,7 +125,7 @@ seeyourai doctor         # is this machine ready? a fix for each thing that is n
 `setup`, `new` and `run` start it.) `seeyourai bot attach mybot` opens a bot's terminal;
 **Ctrl-b then d** leaves it running.
 
-**Bot Mail** is how bots write to each other, and how you write to a bot: a bot reads it as
+**Bot Mail** is how you write to a bot, and how bots write to each other: a bot reads it as
 information, not as orders. To ask a bot for something, use **Talk**.
 
 With an API key instead of a subscription, turn Remote Control off (New bot, under

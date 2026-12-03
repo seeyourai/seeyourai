@@ -227,7 +227,7 @@ seeyourai auth require on
 [SECURITY](SECURITY.md#sign-in) says what that covers, and what to do about a forgotten PIN.
 
 The rest of the dashboard shows the fleet, what each bot is doing, its schedules,
-token use, and bot-to-bot mail. You can edit a bot's settings there too.
+token use, and Bot Mail. You can edit a bot's settings there too.
 
 ### Speech
 

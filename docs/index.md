@@ -32,7 +32,7 @@ dashboard is as powerful as a shell. Read [Security](SECURITY.md) first.
 ## Channels
 
 - [Telegram](TELEGRAM.md): setting up a bot on Telegram, and the platform's gotchas
-- [Bot Mail](MAIL.md): bots write to each other, and you can read it
+- [Bot Mail](MAIL.md): write to any bot, and bots write to each other
 
 ## Talk & apps
 
