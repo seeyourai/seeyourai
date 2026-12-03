@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { bringUp, stopAndRemove, type LifecycleDeps } from '../src/commands/bot-lifecycle.ts'
 import { addService, removeOwnService, renderService } from '../src/commands/bot-service.ts'
+import { serviceSays } from '../src/lib/system/service-file.ts'
 
 let root: string
 let home: string
@@ -55,8 +56,21 @@ describe('its text', () => {
     expect(t).toContain('<string>ai.seeyour.bot.one</string>')
     expect(t).toContain('exec "$HOME/.seeyourai/bin/seeyourai" launch one')
     expect(t).not.toContain('BOTNAME')
-    expect(t).not.toContain('EnvironmentVariables')
     expect(await renderService('one', deps({ platform: 'linux' }))).toContain('ExecStart=%h/.seeyourai/bin/seeyourai launch one')
+  })
+  test('gives the bot a PATH with Homebrew, as the dashboard\'s service has: launchd\'s own has no tmux', async () => {
+    const at = (f: string, text: string) => (writeFileSync(join(root, f), text), join(root, f))
+    const daemon = readFileSync(join(harness, 'src/templates/services/macos/ai.seeyour.daemon.plist.example'), 'utf8')
+    const brew = serviceSays(at('d.plist', daemon), 'PATH', root)!
+    expect(brew).toContain('/opt/homebrew/bin')
+    expect(serviceSays(at('a.plist', await renderService('one', deps())), 'PATH', root)).toBe(brew)
+    const other = at('b.plist', await renderService('one', deps({ seeyouraiHome: '/h/other' })))
+    expect(serviceSays(other, 'PATH', root)).toBe(brew)
+    expect(serviceSays(other, 'SEEYOURAI_HOME', root)).toBe('/h/other')
+    expect(readFileSync(other, 'utf8').split('EnvironmentVariables').length).toBe(2)
+    for (const unit of [await renderService('one', deps({ platform: 'linux' })), readFileSync(join(harness, 'src/templates/services/linux/seeyourai-daemon.service.example'), 'utf8')]) {
+      expect(serviceSays(at('c.service', unit), 'PATH', root)).toContain('/home/linuxbrew/.linuxbrew/bin')
+    }
   })
   test('paths cannot break out of it', async () => {
     const odd = { seeyouraiHome: '/h/<a>&b', launcher: "/o p/it's $X %h/b" }
@@ -120,6 +134,43 @@ describe('with a new bot', () => {
     const up = await bringUp('one', true, deps())
     expect(up.did.join(' ')).toContain('does not start at login')
     expect(sessions.has('one')).toBe(true)
+  })
+  test('one written before services had a PATH is still ours to remove', async () => {
+    const before = (env = '') => `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>ai.seeyour.bot.one</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>-lc</string>
+    <string>exec ${env ? "'/h/other/bin/seeyourai'" : '"$HOME/.seeyourai/bin/seeyourai"'} launch one</string>
+  </array>
+${env}
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/tmp/seeyourai.one.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/seeyourai.one.err.log</string>
+</dict>
+</plist>
+`
+    mkdirSync(services)
+    const f = join(services, 'ai.seeyour.bot.one.plist')
+    writeFileSync(f, before())
+    expect(await removeOwnService('one', deps())).toBe(f)
+    writeFileSync(f, before('\n  <key>EnvironmentVariables</key>\n  <dict><key>SEEYOURAI_HOME</key><string>/h/other</string></dict>\n'))
+    const other = { seeyouraiHome: '/h/other', launcher: '/h/other/bin/seeyourai' }
+    expect(await removeOwnService('one', deps(other))).toBe(f)
+    writeFileSync(f, before().replace('<true/>', '<false/>'))
+    expect(await removeOwnService('one', deps())).toBeNull()
   })
   test('a service file someone changed is kept', async () => {
     const f = await addService('one', deps())
