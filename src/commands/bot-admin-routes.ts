@@ -30,7 +30,11 @@ export interface BotAdminDeps {
   machine?: Partial<MachineDeps>
   /** Answer 202 when an action takes longer than this. */
   answerWithinMs?: number
+  /** Settles when the answer time is up. Default a real timer; a test passes its own clock. */
+  timeUp?: (ms: number) => Promise<unknown>
 }
+
+const realTimer = (ms: number): Promise<unknown> => new Promise(r => setTimeout(r, ms))
 
 export interface BotAdminOpts {
   seeyouraiHome: string
@@ -57,7 +61,7 @@ interface Job {
 }
 const jobs = new Map<string, Job>()
 
-async function run(key: string, name: string, what: What, fn: () => Promise<object>, withinMs: number): Promise<Response> {
+async function run(key: string, name: string, what: What, fn: () => Promise<object>, timeUp: () => Promise<unknown>): Promise<Response> {
   const before = jobs.get(key)
   if (before && !before.done) return no(`${name} is being ${DOING[before.what]} right now`, 409)
   const job: Job = { what }
@@ -69,7 +73,7 @@ async function run(key: string, name: string, what: What, fn: () => Promise<obje
       body: { error: errorText(e), ...(e instanceof NewBotError && e.field ? { field: e.field } : {}) } as Record<string, unknown>,
     }),
   ).then(done => (job.done = done))
-  const first = await Promise.race([outcome, new Promise<null>(r => setTimeout(r, withinMs, null))])
+  const first = await Promise.race([outcome, timeUp().then(() => null)])
   return first ? Response.json(first.body, { status: first.status, ...nostore }) : Response.json({ pending: true }, { status: 202, ...nostore })
 }
 
@@ -212,7 +216,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
   }
   const ready: ReadyDeps = { hasSession: o.hasSession, ...d.ready }
   const jobKey = (name: string) => `${o.seeyouraiHome}\0${name}`
-  const within = d.answerWithinMs ?? 7000
+  const within = () => (d.timeUp ?? realTimer)(d.answerWithinMs ?? 7000)
   const method = botPath ? (botPath[2] === 'state' ? 'GET' : 'POST') : newPath === 'new-bot/plan' ? 'POST' : newPath === 'new-bot' ? null : 'GET'
   if (method ? req.method !== method : !['GET', 'POST'].includes(req.method)) return no(`${method ?? 'GET or POST'} only`, 405)
 

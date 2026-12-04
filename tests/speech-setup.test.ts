@@ -566,14 +566,15 @@ describe('watched from a page', () => {
     tools()
     let free = () => {}
     const held = new Promise<void>(r => { free = r })
-    const s = createSpeechSetup(deps({ check: async () => { await held; return { text: '', empty: true, ms: 5 } } }))
+    let checking = () => {}
+    const atCheck = new Promise<void>(r => { checking = r })
+    const s = createSpeechSetup(deps({ check: async () => { checking(); await held; return { text: '', empty: true, ms: 5 } } }))
     expect(s.status()).toMatchObject({ running: false, plan: { can: true } })
     expect(s.cancel()).toBe(false)
     expect(s.start().running).toBe(true)
     expect(() => s.start()).toThrow('already')
-    // The download comes first; a slow box can still be in it after 100 ms. Wait for
-    // the check (which is held), rather than a fixed time.
-    for (let i = 0; i < 250 && s.status().progress?.step !== 'check'; i++) await Bun.sleep(20)
+    // The download comes first; how long it takes is the box's business. The check says when it is reached.
+    await atCheck
     expect(s.status()).toMatchObject({ running: true, progress: { step: 'check' } })
     free()
     await s.settled()
