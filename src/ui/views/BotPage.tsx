@@ -12,6 +12,7 @@ import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES,
 import { BotAdmin, Removed } from '../components/BotAdmin.tsx'
 import { ProviderPanel } from '../components/ProviderPanel.tsx'
 import { AvatarPanel } from '../components/AvatarPanel.tsx'
+import { TelegramPanel } from '../components/TelegramPanel.tsx'
 
 function InventoryBlocks({ inv }: { inv: Inventory }) {
   return (
@@ -353,11 +354,14 @@ function BotCmdEditor({ value, busy, onSave, ollama }: { value: string; busy: bo
 // Config keys grouped into labeled sections so it's clear what each relates to.
 // First matching group wins; anything unmatched falls into "Other".
 const TELEMETRY_GROUP = 'Telemetry / OpenTelemetry'
+// Shown even with no TELEGRAM_* keys, so a bot without Telegram can be given it.
+const TELEGRAM_GROUP = 'Telegram'
+const TELEGRAM_TOKEN = 'TELEGRAM_BOT_TOKEN'
 const CONFIG_GROUPS: { title: string; match: (k: string) => boolean }[] = [
   { title: 'Launch command', match: k => k === 'BOT_CMD' },
   { title: 'Model provider', match: k => k.startsWith('BOT_PROVIDER') || k === 'BOT_CLAUDE_CONFIG_DIR' },
   { title: 'Identity & paths', match: k => ['BOT_DIR', 'SEEYOURAI_DIR', 'TMUX_SESSION', 'BOT_REPO', 'BRANCH', 'EXTRA_PATH', 'BOT_NAME', 'BOT_EMOJI'].includes(k) },
-  { title: 'Telegram', match: k => k.startsWith('TELEGRAM_') },
+  { title: TELEGRAM_GROUP, match: k => k.startsWith('TELEGRAM_') },
   { title: TELEMETRY_GROUP, match: k => k === 'CLAUDE_CODE_ENABLE_TELEMETRY' || k.startsWith('OTEL_') },
   { title: 'Sync & updates', match: k => ['GIT_SYNC', 'SEEYOURAI_AUTO_UPDATE', 'SEEYOURAI_VERSION', 'NOTIFY_CMD'].includes(k) },
 ]
@@ -369,7 +373,7 @@ function groupConfig(entries: ConfigEntry[]): { title: string; items: ConfigEntr
     if (!map.has(t)) map.set(t, [])
     map.get(t)!.push(e)
   }
-  return order.filter(t => map.has(t)).map(t => ({ title: t, items: map.get(t)! }))
+  return order.filter(t => map.has(t) || t === TELEGRAM_GROUP).map(t => ({ title: t, items: map.get(t) ?? [] }))
 }
 const groupHeadStyle: CSSProperties = { fontSize: 12, letterSpacing: '.04em', textTransform: 'uppercase', opacity: .7, marginBottom: 6 }
 
@@ -421,6 +425,11 @@ function BotConfigPanel({ bot }: { bot: string }) {
     setNewKey(''); setNewVal('')
     await load(reveal)
   }
+  // The Telegram section saves its token through the same config write, and lets a failure
+  // reach it, so it can say so next to the field.
+  const changed = async () => { setDirty(true); setEdits(n => n + 1); await load(reveal) }
+  const saveToken = async (value: string) => { await api.setConfig(bot, TELEGRAM_TOKEN, value); await changed() }
+  const removeToken = async () => { await api.unsetConfig(bot, TELEGRAM_TOKEN); await changed() }
   const restart = async () => {
     if (!window.confirm(`Restart "${bot}" to apply config changes? This interrupts its work.`)) return
     setBusy('__restart'); setErr(null)
@@ -446,7 +455,8 @@ function BotConfigPanel({ bot }: { bot: string }) {
           <AvatarPanel bot={bot} />
           {groupConfig(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
-            const rows = g.items.filter(e => !(e.key === 'BOT_CMD' && !e.masked))
+            const telegram = g.title === TELEGRAM_GROUP
+            const rows = g.items.filter(e => !(e.key === 'BOT_CMD' && !e.masked) && !(telegram && e.key === TELEGRAM_TOKEN))
             return (
               <div key={g.title} style={{ marginBottom: 16 }}>
                 <div className="h2" style={groupHeadStyle}>{g.title}</div>
@@ -454,6 +464,10 @@ function BotConfigPanel({ bot }: { bot: string }) {
                   <div className="tiny" style={{ color: 'var(--warn)', marginBottom: 8 }}>
                     ⚠️ Actually delivered via <code>.claude/settings.json</code> — editing these <code>.env</code> values alone won’t change what’s exported (the harness doesn’t forward arbitrary <code>.env</code> keys to the model process).
                   </div>
+                )}
+                {telegram && (
+                  <TelegramPanel bot={bot} token={g.items.find(e => e.key === TELEGRAM_TOKEN)} edits={edits}
+                    onSaveToken={saveToken} onRemoveToken={removeToken} onChanged={() => void changed()} />
                 )}
                 {cmd.map(e => (
                   <BotCmdEditor key={e.key} value={e.value} ollama={entries.some(x => x.key === 'BOT_PROVIDER' && x.value !== '')} busy={busy === e.key} onSave={v => save(e.key, v)} />

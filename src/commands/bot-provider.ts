@@ -9,7 +9,7 @@ import { declaredBotDir } from '../lib/bot/config.ts'
 import { parseEnvFile, setLiveEnvLine, type EnvRecord } from '../lib/bot/env-file.ts'
 import { channelServerSpec, type McpServerSpec } from '../lib/channels/channel-setup.ts'
 import { expandTilde } from '../lib/core/paths.ts'
-import { assertProviderLaunchable, deniesReply, PROVIDER_KEYS, providerUrl, resolveProvider, words } from '../lib/bot/provider.ts'
+import { assertProviderLaunchable, deniesReply, PROVIDER_KEYS, providerUrl, replyFallbackOn, resolveProvider, words } from '../lib/bot/provider.ts'
 import { attachmentsDir } from './chat.ts'
 import { hasWebServer } from './fleet.ts'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
@@ -24,6 +24,14 @@ export const MIN_CONTEXT = 32768
  */
 export const REPLIES = ['tool', 'fallback', 'text'] as const
 export type Replies = (typeof REPLIES)[number]
+/** When nothing is chosen. A .env without BOT_PROVIDER_REPLY_FALLBACK runs with it too. */
+export const DEFAULT_REPLIES: Replies = 'fallback'
+
+/** How this .env answers as it is; undefined = BOT_CMD takes the reply tool away and the fallback is off. */
+export function repliesOf(raw: EnvRecord): Replies | undefined {
+  const fallback = replyFallbackOn(raw)
+  return deniesReply(raw.BOT_CMD || 'claude') ? (fallback ? 'text' : undefined) : fallback ? 'fallback' : 'tool'
+}
 
 export interface ProviderPaths {
   /** The bot's declaration. */
@@ -203,15 +211,15 @@ export async function readProviderState(p: ProviderPaths): Promise<ProviderState
   const allowBypass = raw.BOT_PROVIDER_ALLOW_BYPASS === '1'
   const endpoint = providerUrl(raw)
   // What stands in the way apart from what this page sets.
-  const trial: EnvRecord = { ...raw, BOT_PROVIDER: 'ollama', BOT_PROVIDER_MODEL: 'model', BOT_PROVIDER_CONTEXT: '', BOT_PROVIDER_REPLY_FALLBACK: '' }
+  const trial: EnvRecord = { ...raw, BOT_PROVIDER: 'ollama', BOT_PROVIDER_MODEL: 'model', BOT_PROVIDER_CONTEXT: '', BOT_PROVIDER_REPLY_FALLBACK: '0' }
   const blocker = launchRefusal(trial, p)
   const suggest = (r: Replies) => {
     const s = suggestProviderCmd(cmd, allowBypass, r, attachmentsRule(p.seeyouraiHome, p.bot))
     return s && s !== cmd && !cmdRefusal({ ...trial, BOT_CMD: s }, p) ? s : undefined
   }
   const [suggestedCmd, suggestedTextCmd] = [suggest('tool'), suggest('text')]
-  const fallback = raw.BOT_PROVIDER_REPLY_FALLBACK === '1'
-  const replies = deniesReply(cmd) ? (fallback ? 'text' : undefined) : fallback ? 'fallback' : 'tool'
+  const fallback = replyFallbackOn(raw)
+  const replies = repliesOf(raw)
 
   const unmuted = withReplyTools(backOnClaude(raw) || 'claude')
 
@@ -303,11 +311,12 @@ export function saveProvider(p: ProviderPaths, c: ProviderChoice): { changed: bo
   } else {
     want.BOT_PROVIDER = 'ollama'
     want.BOT_PROVIDER_MODEL = text(c.model, 'model')
-    want.BOT_PROVIDER_CONTEXT = text(c.context, 'context') || null
-    const replies = REPLIES.find(r => r === c.replies)
+    // Left out keeps what is there; only an empty value takes it away. A new model is not a new context.
+    want.BOT_PROVIDER_CONTEXT = c.context === undefined ? (raw.BOT_PROVIDER_CONTEXT ?? null) : text(c.context, 'context') || null
+    const replies = c.replies === undefined ? repliesOf(raw) : REPLIES.find(r => r === c.replies)
     if (!replies) throw new ProviderSaveError('choose how it answers: tool, fallback or text')
-    if (replies !== 'tool') want.BOT_PROVIDER_REPLY_FALLBACK = '1'
-    else if (raw.BOT_PROVIDER_REPLY_FALLBACK !== '0') want.BOT_PROVIDER_REPLY_FALLBACK = null
+    // Written either way: without the line a bot gets the fallback.
+    want.BOT_PROVIDER_REPLY_FALLBACK = replies === 'tool' ? '0' : '1'
     if (c.applySuggestedCmd) {
       const s = suggestProviderCmd(raw.BOT_CMD || 'claude', raw.BOT_PROVIDER_ALLOW_BYPASS === '1', replies, attachmentsRule(p.seeyouraiHome, p.bot))
       if (s === null) throw new ProviderSaveError('BOT_CMD is not a plain claude command; change it by hand')

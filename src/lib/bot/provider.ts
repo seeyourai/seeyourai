@@ -20,6 +20,7 @@ import type { EnvRecord } from './env-file.ts'
 import { endTurn, leaveTurn, LOOKS_RUNNING_MS, looksRunningFile, looksRunningOk, ONE_AT_A_TIME } from '../claude/turn.ts'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { applyTypedDelivery } from '../channels/delivery.ts'
+import { setChannel, TELEGRAM_CHANNEL } from './channel-flags.ts'
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434'
 /** Nothing listens on the discard port: where a bad declaration's env points. */
@@ -100,6 +101,12 @@ export function plainClaude(cmd: string): boolean {
   return /^claude[\w.-]*$/.test(basename((run ?? '').replace(/['"]/g, '')))
 }
 
+/**
+ * Is the reply fallback on? Yes unless BOT_PROVIDER_REPLY_FALLBACK=0: a provider bot that made
+ * no choice gets it, since a small model often answers without its reply tool (docs/OLLAMA.md).
+ */
+export const replyFallbackOn = (raw: EnvRecord): boolean => (raw.BOT_PROVIDER_REPLY_FALLBACK ?? '') !== '0'
+
 /** BOT_CMD takes the web channel's reply tool away (--disallowedTools). */
 export function deniesReply(botCmd: string): boolean {
   return [...botCmd.matchAll(/--disallowed-?tools[=\s]+((?:(?!\s--).)*)/gi)].some(m => /\bmcp__web(__reply|__\*)?(?![\w*])/.test(m[1]!))
@@ -119,8 +126,8 @@ export function resolveProvider(i: ResolveProviderInput): BotProvider | undefine
     model: (raw.BOT_PROVIDER_MODEL ?? '').trim(),
     configDir: join(providerStateDir(i.seeyouraiHome, i.botName), 'claude'),
     allowBypass: raw.BOT_PROVIDER_ALLOW_BYPASS === '1',
-    replyFallback: raw.BOT_PROVIDER_REPLY_FALLBACK === '1',
-    textReplies: raw.BOT_PROVIDER_REPLY_FALLBACK === '1' && deniesReply(i.botCmd),
+    replyFallback: replyFallbackOn(raw),
+    textReplies: replyFallbackOn(raw) && deniesReply(i.botCmd),
   }
   const dir = raw.BOT_CLAUDE_CONFIG_DIR ? expandTilde(raw.BOT_CLAUDE_CONFIG_DIR) : ''
   const ctxRaw = (raw.BOT_PROVIDER_CONTEXT ?? '').trim()
@@ -160,11 +167,16 @@ export function resolveProvider(i: ResolveProviderInput): BotProvider | undefine
 }
 
 /**
+ * BOT_CMD as a provider bot launches it. Telegram is taken out: Claude Code turns channel
+ * plugins off on any endpoint but Anthropic's, so it could never reach the bot, and a poller
+ * nobody listens to only takes the messages. The saved BOT_CMD keeps it, for a switch back.
+ *
  * Claude Code's default permission mode is `auto`: the model judges its own tool
  * calls. On a small local model that is no check at all, so ask for prompts
  * unless BOT_CMD already picked a mode.
  */
 export function providerBotCmd(p: BotProvider, botCmd: string): string {
+  botCmd = setChannel(botCmd, TELEGRAM_CHANNEL, false)
   if (p.error || BYPASS.test(botCmd) || /--permission-mode\b/.test(botCmd)) return botCmd
   return `${botCmd} --permission-mode default`
 }

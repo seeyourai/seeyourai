@@ -61,7 +61,7 @@ A 2B model's first answer can take minutes.
    It lists the models Ollama has and asks which, takes the context from the model's
    `num_ctx`, and asks how the bot should answer (below). Without a terminal, say it
    all: `--model NAME [--context N] [--ollama-url URL] [--replies tool|fallback|text]`
-   (without `--replies`: `tool`). It writes the `.env` and adds the web channel to the
+   (without `--replies`: `fallback`). It writes the `.env` and adds the web channel to the
    bot's `.mcp.json`, so the bot is ready to run. With `--repo` it clones first. It checks what a launch checks, and if the
    bot would not work it says why and creates nothing.
 
@@ -106,7 +106,7 @@ BOT_CMD='claude --strict-mcp-config --mcp-config .mcp.json --allowedTools mcp__w
 | `BOT_PROVIDER_URL` | Default `http://127.0.0.1:11434`. |
 | `BOT_CLAUDE_CONFIG_DIR` | Default `<SEEYOURAI_HOME>/providers/<name>/claude`. Never your own `~/.claude`. |
 | `BOT_PROVIDER_ALLOW_BYPASS` | `1` allows `--dangerously-skip-permissions` and auto mode in `BOT_CMD`. |
-| `BOT_PROVIDER_REPLY_FALLBACK` | `1` posts a turn's final text when the model answered without `reply` (below). Default off. |
+| `BOT_PROVIDER_REPLY_FALLBACK` | `1` posts a turn's final text when the model answered without `reply` (below); `0` turns that off. Without the line it is on. |
 | `BOT_TURN_LOOKS_RUNNING_MS` | How long a turn that only looks running is watched before it counts as over (below), in ms. Default 1800000 (30 min); 300000 (5 min) to 86400000 (24 h). Read at launch. |
 
 In the bot folder's `.mcp.json`:
@@ -127,8 +127,12 @@ path has a space or quote in it; `--add-dir` instead stops at a trust dialog). L
 Config → **Runs on** switches a bot between Claude and Ollama. For Ollama it lists
 the models installed at `BOT_PROVIDER_URL` (or the default address; nothing else is
 ever asked), fills in the context from the model's `num_ctx`, warns when that is
-missing or under 32768, and asks how the bot should answer.
+missing or under 32768, and asks how the bot should answer (preselected: `fallback`,
+unless the bot says otherwise).
 
+- A model that has no `num_ctx` keeps the context that was there; only emptying the
+  field takes `BOT_PROVIDER_CONTEXT` out. That key tells Claude Code the size; Ollama
+  takes it from the model, so such a model still runs on Ollama's default.
 - It saves what a launch would accept, all keys together, and otherwise says why
   not and writes nothing. Other lines and comments stay.
 - It takes effect when you restart the bot from the dashboard or with
@@ -155,7 +159,9 @@ launch.
 - **Channel notifications.** Claude Code turns them off on other endpoints. The
   harness doesn't try to get around that. The **web** channel types each message
   into the bot's own tmux session instead, like a schedule (below).
-- **Telegram** (a plugin channel) and **Remote Control**.
+- **Telegram** (a plugin channel) and **Remote Control**. The launch leaves the
+  Telegram channel out, even when `BOT_CMD` names it, so no poller takes the
+  bot's messages; `BOT_CMD` keeps it for a switch back to Claude.
 - **Bot Mail is pull-only.** Peer mail is never typed into the session: typed
   input carries your authority, and a peer doesn't have it. When mail arrives the
   harness types a line of its own saying how many wait, and the bot reads them
@@ -254,8 +260,8 @@ message only when the turn before it has ended and its answer is posted.
 
 | `--replies` | |
 | --- | --- |
-| `tool` | The `reply` tool, as on Claude. Small models forget it, or repeat it: a 2B model posted 7 or more answers to one message. |
-| `fallback` | The same, and the turn's final text is posted when the model forgot. |
+| `tool` | The `reply` tool, as on Claude. Small models forget it, or repeat it: a 2B model posted 7 or more answers to one message. A message it forgets gets no answer at all. |
+| `fallback` | The default. The same, and the turn's final text is posted when the model forgot. |
 | `text` | **Text replies.** No `reply` or `react` tool; the turn's final text is posted. With the same 2B model, 10 of 10 messages got exactly one answer. |
 
 Text replies are `--disallowedTools mcp__web__reply,mcp__web__react` in `BOT_CMD`
@@ -267,7 +273,7 @@ next section says about the fallback.
 ## When the model forgets to reply
 
 Only the `reply` tool reaches the thread, and small models often just answer in
-their session. With `BOT_PROVIDER_REPLY_FALLBACK=1` a Stop hook in the bot's own
+their session. Unless `BOT_PROVIDER_REPLY_FALLBACK=0` (`tool`), a Stop hook in the bot's own
 `CLAUDE_CONFIG_DIR` (`settings.json`; the harness adds and removes it at launch)
 posts the turn's final text to the thread of the web message the turn left unanswered.
 

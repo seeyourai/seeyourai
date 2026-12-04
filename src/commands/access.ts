@@ -7,8 +7,14 @@ import { dirname, join } from 'node:path'
 import { telegramStateDirOf } from '../lib/bot/config.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 
-interface AccessState {
-  dmPolicy: 'pairing' | 'allowlist' | 'disabled'
+export const DM_POLICIES = ['pairing', 'allowlist', 'disabled'] as const
+export type DmPolicy = (typeof DM_POLICIES)[number]
+
+/** access.json as the Telegram plugin reads it. Keys this file does not know (ackReaction,
+ *  mentionPatterns, …) are kept as they are, so a write never drops the plugin's settings. */
+export interface AccessState {
+  [k: string]: unknown
+  dmPolicy: DmPolicy
   allowFrom: string[]
   groups: Record<string, unknown>
   pending: Record<string, { senderId: string; [k: string]: unknown }>
@@ -21,7 +27,11 @@ export async function botStateDir(seeyouraiHome: string, botsDir: string, botNam
   return telegramStateDirOf(seeyouraiHome, botName, (await file.exists()) ? parseEnvFile(await file.text()) : {})
 }
 
-async function readAccessState(accessFile: string): Promise<AccessState> {
+/** The access.json of a bot's state dir. */
+export const accessFileOf = (stateDir: string): string => join(stateDir, 'access.json')
+
+/** A missing or unreadable file reads as the plugin's own default: pairing, nobody allowed. */
+export async function readAccessState(accessFile: string): Promise<AccessState> {
   let d: Partial<AccessState> = {}
   try {
     d = JSON.parse(await readFile(accessFile, 'utf8'))
@@ -29,6 +39,7 @@ async function readAccessState(accessFile: string): Promise<AccessState> {
     d = {}
   }
   return {
+    ...d,
     dmPolicy: d.dmPolicy ?? 'pairing',
     allowFrom: d.allowFrom ?? [],
     groups: d.groups ?? {},
@@ -83,10 +94,10 @@ export async function accessBot(accessFile: string, sub: AccessSub, arg: string)
       return `removed ${arg} from allowFrom`
     }
     case 'policy': {
-      if (arg !== 'pairing' && arg !== 'allowlist' && arg !== 'disabled') {
+      if (!(DM_POLICIES as readonly string[]).includes(arg)) {
         throw new Error('policy must be: pairing | allowlist | disabled')
       }
-      d.dmPolicy = arg
+      d.dmPolicy = arg as DmPolicy
       await writeAccessState(accessFile, d)
       return `dmPolicy = ${arg}`
     }

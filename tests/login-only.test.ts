@@ -114,7 +114,7 @@ async function everyRoute(): Promise<string[]> {
     '/api/chat/alphabot/attachments/a.png', '/api/chat/alphabot/attach', '/api/chat/alphabot%40otherhost/threads',
     '/api/devices/short-signin/add', '/api/devices/short-signin/remove', '/api/devices/short-signin/init',
     '/ws/chat/alphabot/voice', '/ws/chat/alphabot%40otherhost/voice',
-    '/api/bot/alphabot/restart', '/api/bot/alphabot/send-command', '/api/bot/alphabot/config', '/api/bot/alphabot/provider', '/api/bot/alphabot/provider/models',
+    '/api/bot/alphabot/restart', '/api/bot/alphabot/send-command', '/api/bot/alphabot/config', '/api/bot/alphabot/provider', '/api/bot/alphabot/provider/models', '/api/bot/alphabot/telegram',
     '/api/bot/alphabot/state', '/api/bot/alphabot/start', '/api/bot/alphabot/stop', '/api/bot/alphabot/remove', '/api/new-bot', '/api/new-bot/plan', '/api/new-bot/models', '/api/machine', '/new',
     '/bot/alphabot', '/talk', '/talk/alphabot', '/fleet', '/access', '/terminal', '/mail', '/anything-else',
     '/', '/index.html', '/favicon.ico', '/mcp/', '/mcp/x', '/healthz/x',
@@ -124,7 +124,7 @@ async function everyRoute(): Promise<string[]> {
   ]) paths.add(p)
   return [...paths].filter(p => !SURFACE.includes(p) && p !== '/healthz').sort()
 }
-const PATTERN_ROUTES = 8
+const PATTERN_ROUTES = 9
 
 /** Only a refusal: 403, the sign-in redirect, or (the app API's own rule, for every caller) its 404. */
 async function expectRefused(label: string, r: Response, navigation: boolean, canSignIn: boolean, path: string) {

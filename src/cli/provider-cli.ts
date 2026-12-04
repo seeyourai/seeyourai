@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { deniesReply } from '../lib/bot/provider.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { plain } from './chat-cli.ts'
-import { listProviderModels, readProviderState, saveProvider, type ProviderPaths } from '../commands/bot-provider.ts'
+import { DEFAULT_REPLIES, listProviderModels, readProviderState, saveProvider, type ProviderPaths } from '../commands/bot-provider.ts'
 
 export const PROVIDER_USAGE = 'usage: seeyourai bot provider <bot> [claude | ollama [--model NAME] [--context N] [--replies tool|fallback|text]] [--fix-cmd] | <bot> models'
 
@@ -45,8 +45,8 @@ export async function setProvider(p: ProviderPaths, to: 'claude' | 'ollama', f: 
     provider: to,
     model: f.model ?? was.model,
     context: f.context ?? was.context,
-    // What is left out stays as it is.
-    replies: f.replies ?? was.replies ?? 'tool',
+    // What is left out stays as it is. A bot that never chose reads as the fallback.
+    replies: f.replies ?? was.replies ?? DEFAULT_REPLIES,
     applySuggestedCmd: f.fixCmd ?? false,
     rev: was.rev,
   })

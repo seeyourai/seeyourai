@@ -13,7 +13,7 @@ import { expandTilde } from '../lib/core/paths.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { INSTRUCTIONS_FILE, instructionsFileIn } from '../lib/bot/instructions-file.ts'
 import { DEFAULT_OLLAMA_URL, providerUrl } from '../lib/bot/provider.ts'
-import { attachmentsRule, launchRefusal, listModels, MIN_CONTEXT, REPLIES, suggestProviderCmd, THINKING_OFF, webServerSpec, type OllamaModel, type Replies } from './bot-provider.ts'
+import { attachmentsRule, DEFAULT_REPLIES, launchRefusal, listModels, MIN_CONTEXT, REPLIES, suggestProviderCmd, THINKING_OFF, webServerSpec, type OllamaModel, type Replies } from './bot-provider.ts'
 import { assertNewBot, renderBotEnvScaffold, type BotEnvScaffoldOpts } from './bots.ts'
 
 export interface AddOllamaOpts extends BotEnvScaffoldOpts {
@@ -81,11 +81,12 @@ export async function chooseModel(models: OllamaModel[], url: string, wanted: st
 export async function chooseReplies(ask: NonNullable<AddOllamaDeps['ask']>, say: AddOllamaDeps['say']): Promise<Replies> {
   say('How should it answer the chat?')
   say('  1) With its reply tool. Small models forget it, or call it over and over.')
-  say('  2) With its reply tool; when it forgets, its final text is posted.')
+  say('  2) With its reply tool; when it forgets, its final text is posted. (The default.)')
   say('  3) Text replies: no reply tool, the final text of each turn is posted. Steadiest with small models; no pictures or reactions.')
   say('With 2 and 3, what it wrote last, also about files or tool output, reaches everyone who can open the chat.')
   for (;;) {
-    const r = REPLIES[Number((await ask('Which one? (1, 2 or 3) ')).trim()) - 1]
+    const a = (await ask('Which one? (1, 2 or 3; Enter for 2) ')).trim()
+    const r = a ? REPLIES[Number(a) - 1] : DEFAULT_REPLIES
     if (r) return r
   }
 }
@@ -118,7 +119,7 @@ export async function addOllamaBot(name: string, o: AddOllamaOpts, d: AddOllamaD
   if (model.numCtx && n > model.numCtx) warn(`${model.name} is made with a context of ${model.numCtx}; with ${n} declared, what does not fit is cut off silently`)
   if (model.cloud) warn(`${model.name} runs on Ollama's servers: what this bot reads leaves this machine`)
 
-  const replies: Replies = wantedReplies ?? (d.ask ? await chooseReplies(d.ask, d.say) : 'tool')
+  const replies: Replies = wantedReplies ?? (d.ask ? await chooseReplies(d.ask, d.say) : DEFAULT_REPLIES)
 
   const dir = o.dir && !o.dir.startsWith('~') ? resolve(o.dir) : o.dir
   let env = renderBotEnvScaffold(name, { repo: o.repo, dir, gitSync: o.gitSync, harness: o.harness && harnessDir })
@@ -130,7 +131,8 @@ export async function addOllamaBot(name: string, o: AddOllamaOpts, d: AddOllamaD
     ...(endpoint.url === DEFAULT_OLLAMA_URL ? {} : { BOT_PROVIDER_URL: endpoint.url }),
     BOT_PROVIDER_MODEL: model.name,
     BOT_PROVIDER_CONTEXT: context,
-    ...(replies !== 'tool' ? { BOT_PROVIDER_REPLY_FALLBACK: '1' } : {}),
+    // Written either way: without the line a bot gets the fallback.
+    BOT_PROVIDER_REPLY_FALLBACK: replies === 'tool' ? '0' : '1',
   }
   for (const [k, v] of Object.entries(keys)) {
     if (/[\x00-\x1f\x7f]/.test(v)) throw new Error(`${k} must be a single line`)

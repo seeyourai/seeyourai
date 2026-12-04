@@ -1,0 +1,79 @@
+// The channel flags of a launch command (BOT_CMD): which channels it loads, and the one edit
+// that turns a channel on or off. No imports, because the dashboard's bundle uses it too
+// (ui/botcmd.ts builds the whole command from it).
+
+export const CHANNELS_FLAG = '--channels'
+export const DEV_CHANNELS_FLAG = '--dangerously-load-development-channels'
+
+/** The Telegram channel, as BOT_CMD names it. */
+export const TELEGRAM_CHANNEL = 'plugin:telegram@claude-plugins-official'
+
+/**
+ * The words that load these channels. Duplicates are dropped, first one kept. plugin: specs
+ * alone go in `--channels a,b`; with any server: channel, ALL go behind the development flag,
+ * because with both flags Claude Code silently drops the `--channels` entries.
+ */
+export function channelArgs(channels: readonly string[]): string[] {
+  const uniq: string[] = []
+  for (const c of channels) { const s = c.trim(); if (s && !uniq.includes(s)) uniq.push(s) }
+  const plugins = uniq.filter(c => c.startsWith('plugin:'))
+  const dev = uniq.filter(c => !c.startsWith('plugin:'))
+  if (dev.length) return [DEV_CHANNELS_FLAG, ...plugins, ...dev]
+  if (plugins.length) return [CHANNELS_FLAG, plugins.join(',')]
+  return []
+}
+
+/** `plugin:telegram@a` and `plugin:telegram@b` are the same channel from another marketplace. */
+const sameChannel = (a: string, b: string): boolean => a.replace(/@.*$/, '') === b.replace(/@.*$/, '')
+
+const unquote = (v: string): string => v.replace(/^['"]|['"]$/g, '')
+
+/** BOT_CMD's words, with the channels taken out and the place where they stood. */
+function splitChannels(cmd: string): { words: string[]; channels: string[]; at: number } {
+  const tokens = cmd.trim().split(/\s+/).filter(Boolean)
+  const words: string[] = []
+  const channels: string[] = []
+  let at = -1
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i]!
+    // --channels takes ONE comma-joined argument, as `--channels a,b` or `--channels=a,b`.
+    if (t === CHANNELS_FLAG || t.startsWith(`${CHANNELS_FLAG}=`)) {
+      if (at < 0) at = words.length
+      let v = t === CHANNELS_FLAG ? '' : t.slice(CHANNELS_FLAG.length + 1)
+      if (t === CHANNELS_FLAG && tokens[i + 1] && !tokens[i + 1]!.startsWith('-')) v = tokens[++i]!
+      for (const c of v.split(',')) { const s = unquote(c.trim()); if (s) channels.push(s) }
+      continue
+    }
+    // The development flag takes every word up to the next flag.
+    if (t === DEV_CHANNELS_FLAG) {
+      if (at < 0) at = words.length
+      while (i + 1 < tokens.length && !tokens[i + 1]!.startsWith('-')) channels.push(unquote(tokens[++i]!))
+      continue
+    }
+    words.push(t)
+  }
+  return { words, channels, at }
+}
+
+/** The channels BOT_CMD loads, as it names them. */
+export function channelsOf(cmd: string): string[] {
+  return splitChannels(cmd).channels
+}
+
+/** Whether BOT_CMD loads this channel (from any marketplace, for a plugin). */
+export function hasChannel(cmd: string, spec: string): boolean {
+  return channelsOf(cmd).some(c => sameChannel(c, spec))
+}
+
+/**
+ * BOT_CMD with one channel turned on or off, and nothing else changed: every other word stays
+ * where it was, and the channel flags are rebuilt where the first one stood (at the end when
+ * there was none). Off removes the channel from every marketplace. Already so = `cmd` as it is.
+ */
+export function setChannel(cmd: string, spec: string, on: boolean): string {
+  if (hasChannel(cmd, spec) === on) return cmd
+  const { words, channels, at } = splitChannels(cmd)
+  const next = on ? [...channels, spec] : channels.filter(c => !sameChannel(c, spec))
+  words.splice(at < 0 ? words.length : at, 0, ...channelArgs(next))
+  return words.join(' ')
+}

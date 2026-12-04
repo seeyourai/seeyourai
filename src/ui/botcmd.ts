@@ -1,6 +1,8 @@
 // The BOT_CMD grammar: parse a launch command into fields and rebuild it losslessly. No React
 // and no DOM types, because the server-side typecheck reaches this file through the tests.
 
+import { CHANNELS_FLAG, channelArgs, DEV_CHANNELS_FLAG, TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
+
 const EFFORT_FLAG = '--effort'
 
 // The model strings Claude Code accepts. A bare alias means the newest of that tier; `[1m]`
@@ -41,12 +43,10 @@ export const BOOL_FLAGS: { flag: string; label: string }[] = [
 //   plugin:*  →  --channels a,b                              (comma-joined)
 //   otherwise →  --dangerously-load-development-channels a b  (space-separated)
 export const KNOWN_CHANNELS: { spec: string; label: string; hint: string }[] = [
-  { spec: 'plugin:telegram@claude-plugins-official', label: 'Telegram', hint: 'operator DMs' },
+  { spec: TELEGRAM_CHANNEL, label: 'Telegram', hint: 'operator DMs' },
   { spec: 'server:mail', label: 'mail', hint: 'bot↔bot mail' },
   { spec: 'server:web', label: 'web', hint: 'dashboard Chat' },
 ]
-const CHANNELS_FLAG = '--channels'
-const DEV_CHANNELS_FLAG = '--dangerously-load-development-channels'
 
 // BOT_CMD runs as `sh -c "<cmd>"`, so a model like `opus[1m]` must be quoted: a file named
 // `opus1` in the bot's cwd would rewrite it to an invalid model.
@@ -108,17 +108,9 @@ export function buildBotCmd(
   for (const f of BOOL_FLAGS) if (flags.has(f.flag)) parts.push(f.flag)
   if (model) parts.push('--model', quoteArg(model))
   if (effort) parts.push(EFFORT_FLAG, effort)
-  // Dedupe, preserving first-seen order: a spec listed twice is harmless to the
-  // CLI but reads as a config error in the UI, and duplicate channel
-  // registrations can silently destroy mail.
-  const uniq: string[] = []
-  for (const c of channels) { const s = c.trim(); if (s && !uniq.includes(s)) uniq.push(s) }
-  const plugins = uniq.filter(c => c.startsWith('plugin:'))
-  const dev = uniq.filter(c => !c.startsWith('plugin:'))
-  // The two flags do NOT merge: with both, Claude Code SILENTLY DROPS the --channels entries.
-  // The development flag accepts plugin: specs, so with any server: channel all go there.
-  if (dev.length) parts.push(DEV_CHANNELS_FLAG, ...plugins, ...dev)
-  else if (plugins.length) parts.push(CHANNELS_FLAG, plugins.join(','))
+  // Deduped (a channel registered twice can silently destroy mail), and in ONE flag: with
+  // both, Claude Code SILENTLY DROPS the --channels entries (lib/bot/channel-flags.ts).
+  parts.push(...channelArgs(channels))
   parts.push(...rest)
   return parts.join(' ')
 }

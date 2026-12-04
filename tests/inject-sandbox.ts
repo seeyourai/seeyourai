@@ -79,7 +79,9 @@ export const cliEnv = (extra: Record<string, string> = {}) => ({
   BOT_INJECT_RETRY_MS: '200', BOT_INJECT_LOOK_MS: LOOK_MS, ...extra,
 })
 export const OLLAMA = () => ['BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=tiny', `BOT_PROVIDER_URL=http://127.0.0.1:${healthz.port}`]
-export function declare(lines: string[] = OLLAMA()) {
+/** A bot with its reply tool alone: said out loud, since without the line it gets the fallback. */
+export const TOOL = () => [...OLLAMA(), 'BOT_PROVIDER_REPLY_FALLBACK=0']
+export function declare(lines: string[] = TOOL()) {
   writeFileSync(join(home, 'claude'), `#!/bin/sh\nexec bun ${ROOT}/tests/fixtures/fake-claude.ts "$@"\n`, { mode: 0o755 })
   writeFileSync(join(home, 'bots', 'pip.env'), [`BOT_DIR=${home}/bot`, 'GIT_SYNC=off', ...(lines.some(l => l.startsWith('BOT_CMD=')) ? [] : [`BOT_CMD='${home}/claude'`]), ...lines, ''].join('\n'))
 }

@@ -86,7 +86,7 @@ describe('a provider bot', () => {
   test('gets the endpoint and nothing of the operator\'s login', async () => {
     const ctx = await resolve([...OLLAMA, 'BOT_PROVIDER_CONTEXT=32768', "BOT_CMD='claude --strict-mcp-config'", 'TMUX_SESSION=pip-s'])
     const configDir = join(home, 'providers', 'pip', 'claude')
-    expect(ctx.provider).toEqual({ name: 'ollama', url: 'http://127.0.0.1:11434', model: 'qwen3:8b', contextTokens: 32768, configDir, allowBypass: false, replyFallback: false, textReplies: false, error: undefined })
+    expect(ctx.provider).toEqual({ name: 'ollama', url: 'http://127.0.0.1:11434', model: 'qwen3:8b', contextTokens: 32768, configDir, allowBypass: false, replyFallback: true, textReplies: false, error: undefined })
     const claude = Object.fromEntries(Object.entries(ctx.childEnv).filter(([k]) => /^(ANTHROPIC|CLAUDE)/.test(k)))
     expect(claude).toEqual({
       ANTHROPIC_BASE_URL: 'http://127.0.0.1:11434',
@@ -113,6 +113,19 @@ describe('a provider bot', () => {
     const bypass = await resolve([...OLLAMA, "BOT_CMD='claude --dangerously-skip-permissions'", 'BOT_PROVIDER_ALLOW_BYPASS=1'])
     expect(bypass.botCmd).toBe('claude --dangerously-skip-permissions')
     expect(bypass.provider!.error).toBeUndefined()
+  })
+
+  test('launches without Telegram, which Claude Code turns off there', async () => {
+    const tg = 'plugin:telegram@claude-plugins-official'
+    const ctx = await resolve([...OLLAMA, `BOT_CMD='claude --channels ${tg}'`, 'TELEGRAM_BOT_TOKEN=123:abc', 'TELEGRAM_CHAT_ID=42'])
+    expect(ctx.botCmd).toBe('claude --permission-mode default')
+    expect(ctx.childEnv.TELEGRAM_BOT_TOKEN).toBeUndefined()
+    expect(ctx.childEnv.TELEGRAM_CHAT_ID).toBeUndefined()
+    // The harness's own alerts still go out with the token.
+    expect(ctx.telegramBotToken).toBe('123:abc')
+    // Other channels stay.
+    expect((await resolve([...OLLAMA, `BOT_CMD='claude --dangerously-load-development-channels ${tg} server:web'`])).botCmd)
+      .toBe('claude --dangerously-load-development-channels server:web --permission-mode default')
   })
 
   test('takes its own URL and config dir', async () => {
@@ -258,19 +271,25 @@ describe('the reply fallback hook', () => {
   const read = () => JSON.parse(readFileSync(settings(), 'utf8'))
   const seed = async (lines: string[], dir = '/opt/har ness') => seedProviderConfig((await resolve([...OLLAMA, ...lines])).provider!, botDir, dir)
   const ON = 'BOT_PROVIDER_REPLY_FALLBACK=1'
+  const OFF = 'BOT_PROVIDER_REPLY_FALLBACK=0'
   const ours = { hooks: [{ type: 'command', command: `'/opt/har ness/bin/seeyourai' internal reply-fallback`, timeout: 30 }] }
 
-  test('is off by default, and then no settings file is made', async () => {
-    await seed([])
+  test('is on unless the .env says 0, and when off no settings file is made', async () => {
+    await seed([OFF])
     expect(existsSync(settings())).toBe(false)
-    const env = (await resolve(OLLAMA)).childEnv
-    expect(env.BOT_PROVIDER_REPLY_FALLBACK).toBe('0')
+    expect((await resolve([...OLLAMA, OFF])).childEnv.BOT_PROVIDER_REPLY_FALLBACK).toBe('0')
+    // No line: no choice made, so the fallback, as the bot page shows it.
+    for (const lines of [[], ['BOT_PROVIDER_REPLY_FALLBACK='], [ON]]) {
+      expect((await resolve([...OLLAMA, ...lines])).childEnv.BOT_PROVIDER_REPLY_FALLBACK).toBe('1')
+    }
+    await seed([])
+    expect(read().hooks.Stop).toEqual([ours])
     expect((await resolve([])).childEnv.BOT_PROVIDER_REPLY_FALLBACK).toBeUndefined()
   })
 
   test('is added to the bot\'s own settings once, next to what is there, and taken out again', async () => {
     const other = { hooks: [{ type: 'command', command: 'mine' }] }
-    await seed([])
+    await seed([OFF])
     writeFileSync(settings(), JSON.stringify({ model: 'x', hooks: { Stop: [other], PreToolUse: [other] } }))
     await seed([ON], '/old/place')
     await seed([ON])
@@ -279,7 +298,7 @@ describe('the reply fallback hook', () => {
     const ino = statSync(settings()).ino
     await seed([ON])
     expect(statSync(settings()).ino).toBe(ino) // unchanged: not rewritten
-    await seed([])
+    await seed([OFF])
     expect(read()).toEqual({ model: 'x', hooks: { Stop: [other], PreToolUse: [other] } })
   })
 
@@ -292,7 +311,7 @@ describe('the reply fallback hook', () => {
   })
 
   test('refuses a settings file it cannot parse, and one that turns hooks off', async () => {
-    await seed([])
+    await seed([OFF])
     writeFileSync(settings(), '{"half":')
     await expect(seed([ON])).rejects.toThrow(/not valid JSON/)
     expect(readFileSync(settings(), 'utf8')).toBe('{"half":')
@@ -302,7 +321,7 @@ describe('the reply fallback hook', () => {
     writeFileSync(join(botDir, '.claude', 'settings.json'), '{"disableAllHooks":true}')
     const on = await resolve([...OLLAMA, ON])
     expect(() => assertProviderLaunchable(on)).toThrow(/disableAllHooks/)
-    const off = await resolve(OLLAMA)
+    const off = await resolve([...OLLAMA, OFF])
     expect(() => assertProviderLaunchable(off)).not.toThrow()
   })
 })

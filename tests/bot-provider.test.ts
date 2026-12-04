@@ -12,6 +12,7 @@ import { authSetPassword } from '../src/commands/auth.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { deniesReply, resolveProvider } from '../src/lib/bot/provider.ts'
 import { gatherFleet } from '../src/commands/fleet.ts'
+import { contextOnPick } from '../src/ui/provider-pick.ts'
 
 const GOOD_CMD = 'claude --strict-mcp-config --mcp-config .mcp.json --allowedTools mcp__web__reply,mcp__web__react'
 const TEXT_CMD = 'claude --strict-mcp-config --mcp-config .mcp.json --disallowedTools mcp__web__reply,mcp__web__react'
@@ -64,9 +65,9 @@ describe('save', () => {
     const ino = statSync(env).ino
     expect((await ollama({ replies: 'fallback' })).body).toEqual({ ok: true, changed: false, keys: [] })
     expect(statSync(env).ino).toBe(ino)
-    // Smaller changes leave the rest alone, and an empty context is no key at all.
+    // Smaller changes leave the rest alone, an empty context is no key at all, and the reply tool alone is written as 0.
     await ollama({ model: 'other', context: '' })
-    expect(file()).toBe(`${before}BOT_PROVIDER=ollama\nBOT_PROVIDER_MODEL=other\n`)
+    expect(file()).toBe(`${before}BOT_PROVIDER=ollama\nBOT_PROVIDER_MODEL=other\nBOT_PROVIDER_REPLY_FALLBACK=0\n`)
     // And back: as it was.
     expect((await save({ provider: 'claude' })).body.changed).toBe(true)
     expect(file()).toBe(before)
@@ -235,11 +236,52 @@ test('the suggested BOT_CMD lets it read what is sent in chat', () => {
   for (const h of ['/a b', "/a'b", '/a$(x)', '/a"b', '/a)b', '/a*b', 'rel']) expect(attachmentsRule(h, 'pip')).toBeUndefined()
 })
 
+test('another model keeps the context; only an empty one, sent on purpose, takes it out', async () => {
+  const was = [`BOT_CMD='${good()}'`, 'BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=qwen3.5-4b-32k:latest', 'BOT_PROVIDER_CONTEXT=32768', 'BOT_PROVIDER_REPLY_FALLBACK=1']
+  declare(...was)
+  // Left out: kept.
+  expect((await save({ provider: 'ollama', model: 'qwen3.5:4b' })).body).toMatchObject({ changed: true, keys: ['BOT_PROVIDER_MODEL'] })
+  expect(parseEnvFile(file())).toMatchObject({ BOT_PROVIDER_MODEL: 'qwen3.5:4b', BOT_PROVIDER_CONTEXT: '32768', BOT_PROVIDER_REPLY_FALLBACK: '1' })
+  // Empty, or null: taken out.
+  for (const context of ['', null, ' ']) {
+    declare(...was)
+    expect((await save({ provider: 'ollama', model: 'qwen3.5:4b', context })).status).toBe(200)
+    expect(parseEnvFile(file())).not.toHaveProperty('BOT_PROVIDER_CONTEXT')
+  }
+  // The page: a model that says its num_ctx fills the field in, one that says none (stock) leaves it.
+  expect(contextOnPick({ name: 'qwen3.5-4b-32k:latest', numCtx: 32768 }, '')).toBe('32768')
+  expect(contextOnPick({ name: 'qwen3.5:4b', numCtx: null }, '32768')).toBe('32768')
+  expect(contextOnPick({ name: 'qwen3.5:4b' }, '32768')).toBe('32768')
+  expect(contextOnPick(undefined, '32768')).toBe('32768')
+  expect(contextOnPick({ name: 'big', numCtx: 65536 }, '32768')).toBe('65536')
+})
+
+test('how it answers when nothing is chosen: the fallback; a bot that chose the reply tool keeps it', async () => {
+  const runs = () => resolveProvider({ raw: parseEnvFile(file()), ambient: {}, seeyouraiHome: home, botName: 'pip', botCmd: good() })!.replyFallback
+  declare(`BOT_CMD='${good()}'`)
+  expect((await get()).replies).toBe('fallback') // what the page preselects
+  expect((await save({ provider: 'ollama', model: 'tiny:1b', context: '40960' })).status).toBe(200)
+  expect(parseEnvFile(file()).BOT_PROVIDER_REPLY_FALLBACK).toBe('1')
+  // A bot from before, with no line: shown as what launch runs.
+  declare(`BOT_CMD='${good()}'`, 'BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=m')
+  expect([(await get()).replies, runs()]).toEqual(['fallback', true])
+  // The reply tool said out loud: shown, run, and kept by a save that leaves it out.
+  declare(`BOT_CMD='${good()}'`, 'BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=m', 'BOT_PROVIDER_REPLY_FALLBACK=0')
+  expect([(await get()).replies, runs()]).toEqual(['tool', false])
+  expect((await save({ provider: 'ollama', model: 'tiny:1b' })).status).toBe(200)
+  expect(parseEnvFile(file())).toMatchObject({ BOT_PROVIDER_MODEL: 'tiny:1b', BOT_PROVIDER_REPLY_FALLBACK: '0' })
+  // Chosen on the page: written either way.
+  expect((await save({ provider: 'ollama', model: 'tiny:1b', replies: 'fallback' })).status).toBe(200)
+  expect([parseEnvFile(file()).BOT_PROVIDER_REPLY_FALLBACK, runs()]).toEqual(['1', true])
+  expect((await save({ provider: 'ollama', model: 'tiny:1b', replies: 'tool' })).status).toBe(200)
+  expect([parseEnvFile(file()).BOT_PROVIDER_REPLY_FALLBACK, runs()]).toEqual(['0', false])
+})
+
 test('text replies: only together with BOT_CMD, and back again', async () => {
   declare(`BOT_CMD='${good()}'`)
-  expect(await get()).toMatchObject({ replies: 'tool', suggestedTextCmd: text() })
+  expect(await get()).toMatchObject({ replies: 'fallback', suggestedTextCmd: text() })
   await refused({ replies: 'text' }, 'take the reply tool away')
-  await refused({ replies: undefined }, 'choose how it answers')
+  await refused({ replies: 'nope' }, 'choose how it answers')
   expect((await ollama({ replies: 'text', applySuggestedCmd: true })).status).toBe(200)
   expect(parseEnvFile(file())).toMatchObject({ BOT_CMD: text(), BOT_PROVIDER_REPLY_FALLBACK: '1' })
   const s = await get()
@@ -248,8 +290,11 @@ test('text replies: only together with BOT_CMD, and back again', async () => {
   await refused({ replies: 'fallback' }, 'only text replies work')
   expect((await ollama({ replies: 'fallback', applySuggestedCmd: true })).status).toBe(200)
   expect(await get()).toMatchObject({ replies: 'fallback', notes: [] })
-  // Mute by hand: said, and no mode is claimed.
+  // Text by hand: no fallback line is the fallback, so text replies, as launch runs it.
   declare(`BOT_CMD='${text()}'`, 'BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=m')
+  expect((await get()).replies).toBe('text')
+  // Mute by hand: said, and no mode is claimed.
+  declare(`BOT_CMD='${text()}'`, 'BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=m', 'BOT_PROVIDER_REPLY_FALLBACK=0')
   const mute = await get()
   expect([mute.replies, mute.notes]).toEqual([undefined, [expect.stringContaining('nothing it says reaches the chat')]])
 })
