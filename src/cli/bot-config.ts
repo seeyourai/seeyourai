@@ -16,7 +16,7 @@ import { gapsForBotDir } from '../commands/idle-fit.ts'
 import { fitThreshold, formatFit } from '../lib/bot/idle-fit.ts'
 import { enableHint, missingImports } from '../commands/talk-journal.ts'
 import { infoReport } from '../commands/info.ts'
-import { accessBot, botStateDir, type AccessSub } from '../commands/access.ts'
+import { accessBot, accessFileOf, botStateDir, type AccessSub } from '../commands/access.ts'
 import { configGet, configList, configSet, configUnset, listBots } from '../commands/bots.ts'
 import { BOTS_DIR, die, managedHere, resolveBot, say, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
 import type { Command } from './command.ts'
@@ -157,7 +157,7 @@ async function cmdAccess(args: string[]): Promise<void> {
   const arg = args[2] ?? ''
   if (sub !== 'list' && !arg) die(`access ${sub} needs an argument`)
   const stateDir = await botStateDir(SEEYOURAI_HOME, BOTS_DIR, name)
-  const accessFile = join(stateDir, 'access.json')
+  const accessFile = accessFileOf(stateDir)
   process.stdout.write((await accessBot(accessFile, sub, arg)) + '\n')
 }
 

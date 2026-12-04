@@ -8,6 +8,16 @@ BotFather behavior.
 
 ## Setup — a fresh bot on Telegram
 
+From the dashboard, the bot page's **Config → Telegram** section does steps 1, 2
+and 6: save the token, test it (a `getMe` call, which never reads messages), turn
+the channel on or off in `BOT_CMD` (applies at the next restart), and edit the
+policy and allowlist. It also warns when another bot has the same token. The
+steps below are the same thing from the command line.
+
+![The bot page's Telegram section, with example data: on, token tested, a warning that another bot shares the token, and a two-id allowlist](media/telegram-form.webp)
+
+Telegram needs a bot that runs on Claude. A bot on a local model ([Ollama](OLLAMA.md)) can't use it, because Claude Code turns channel plugins off for those. So Telegram is off for such a bot: its launch leaves the channel out even when `BOT_CMD` names it, and the section shows it off and won't turn it on. Switch the bot back to Claude and it comes back.
+
 1. **Token:** DM [@BotFather](https://t.me/BotFather) → `/newbot` → copy the token.
    ```bash
    seeyourai bot config <bot> set TELEGRAM_BOT_TOKEN=123456:ABC...

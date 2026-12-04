@@ -177,7 +177,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
 
   let telegramBotToken: string | undefined
   let telegramChatId: string | undefined
-  if (botCmd.includes('telegram')) {
+  // The saved BOT_CMD: a provider bot's launch drops Telegram, and its alerts still use the token.
+  if ((raw.BOT_CMD || '').includes('telegram')) {
     telegramBotToken = raw.TELEGRAM_BOT_TOKEN || ambient[`${tgKey}_TELEGRAM_BOT_TOKEN`] || undefined
     telegramChatId = raw.TELEGRAM_CHAT_ID || ambient[`${tgKey}_TELEGRAM_CHAT_ID`] || undefined
   }
@@ -211,8 +212,11 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   delete (childEnv as any).TELEGRAM_CHAT_ID
   delete (childEnv as any).TELEGRAM_ADMIN_CHAT_ID
   childEnv.TELEGRAM_STATE_DIR = telegramStateDir
-  if (telegramBotToken) childEnv.TELEGRAM_BOT_TOKEN = telegramBotToken
-  if (telegramChatId) childEnv.TELEGRAM_CHAT_ID = telegramChatId
+  // Only a launch that loads the channel gets the token; a provider bot's does not (providerBotCmd).
+  if (botCmd.includes('telegram')) {
+    if (telegramBotToken) childEnv.TELEGRAM_BOT_TOKEN = telegramBotToken
+    if (telegramChatId) childEnv.TELEGRAM_CHAT_ID = telegramChatId
+  }
   // So a spawned channel (mail) can send its own alerts to the same operator.
   if (operatorChatId) childEnv.TELEGRAM_ADMIN_CHAT_ID = operatorChatId
   if (notifyCmd) childEnv.NOTIFY_CMD = notifyCmd

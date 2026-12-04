@@ -119,6 +119,7 @@ describe('who may', () => {
   const ROUTES: [string, string][] = [
     ['POST', '/api/new-bot'], ['POST', '/api/new-bot/plan'], ['GET', '/api/new-bot'], ['GET', '/api/new-bot/models'], ['GET', '/api/machine'],
     ['GET', '/api/bot/one/state'], ['POST', '/api/bot/one/start'], ['POST', '/api/bot/one/stop'], ['POST', '/api/bot/one/remove'],
+    ['GET', '/api/bot/one/telegram'], ['POST', '/api/bot/one/telegram'],
   ]
   const raw = (port: number, method: string, path: string, headers: Record<string, string>, body = '') => new Promise<number>((resolve, reject) => {
     const h = { host: `127.0.0.1:${port}`, connection: 'close', 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)), ...headers }
@@ -380,9 +381,139 @@ describe('start, stop, remove', () => {
   })
 })
 
+describe('telegram', () => {
+  const TOKEN = '123456789:AAHsecretSECRETsecret_-x'
+  const TG = 'plugin:telegram@claude-plugins-official'
+  const env = (name: string) => readFileSync(join(bh, 'bots', `${name}.env`), 'utf8')
+  const accessFile = (name: string) => join(bh, 'channels', name, 'telegram', 'access.json')
+  /** Telegram, as the test says it answers; every address asked is kept. */
+  const telegram = (answer: () => Response) => {
+    const asked: string[] = []
+    return { asked, fetch: async (url: string) => { asked.push(url); return answer() } }
+  }
+  const tg = (base: string, body?: unknown) => call(`${base}/api/bot/one/telegram`, body)
+
+  test('a bot with no Telegram keys still has a section: off, no token, pairing', async () => {
+    declare('one', 'BOT_CMD=claude\n')
+    const r = await tg(await up())
+    expect(r.status).toBe(200)
+    expect(r.body).toEqual({
+      bot: 'one', enabled: false, hasToken: false, sharedWith: [], localModel: false,
+      access: { file: accessFile('one'), dmPolicy: 'pairing', allowFrom: [], pending: 0 },
+    })
+  })
+
+  test('on is refused for a bot on a local model, and nothing is written', async () => {
+    declare('one', `BOT_PROVIDER=ollama\nTELEGRAM_BOT_TOKEN=123:abc\nBOT_CMD=claude\n`)
+    const before = env('one')
+    const r = await tg(await up(), { action: 'enable' })
+    expect(r.status).toBe(409)
+    expect(r.body.error).toContain('local model')
+    expect(env('one')).toBe(before)
+  })
+
+  test('on is refused without a token, and nothing is written', async () => {
+    declare('one', 'BOT_CMD=claude\n')
+    const before = env('one')
+    const r = await tg(await up(), { action: 'enable' })
+    expect(r.status).toBe(400)
+    expect(r.body.error).toContain('token')
+    expect(env('one')).toBe(before)
+  })
+
+  test('on and off edit only the channel in BOT_CMD, and the token never comes back', async () => {
+    declare('one', `BOT_CMD='claude --dangerously-skip-permissions --dangerously-load-development-channels server:mail server:web'\nTELEGRAM_BOT_TOKEN=${TOKEN}\n`)
+    const base = await up()
+    const on = await tg(base, { action: 'enable' })
+    expect([on.status, on.body.changed, on.body.enabled]).toEqual([200, true, true])
+    expect(env('one')).toContain(`BOT_CMD='claude --dangerously-skip-permissions --dangerously-load-development-channels ${TG} server:mail server:web'`)
+    expect((await tg(base, { action: 'enable' })).body.changed).toBe(false)
+    const got = await fetch(`${base}/api/bot/one/telegram`)
+    const text = await got.text()
+    expect(JSON.parse(text)).toMatchObject({ enabled: true, hasToken: true })
+    expect(text).not.toContain(TOKEN)
+    const off = await tg(base, { action: 'disable' })
+    expect([off.status, off.body.changed, off.body.enabled]).toEqual([200, true, false])
+    expect(env('one')).toContain("BOT_CMD='claude --dangerously-skip-permissions --dangerously-load-development-channels server:mail server:web'")
+    expect(env('one')).toContain(`TELEGRAM_BOT_TOKEN=${TOKEN}`)
+  })
+
+  test('a token another bot has: that bot is named, the token is not', async () => {
+    declare('one', `TELEGRAM_BOT_TOKEN=${TOKEN}\n`)
+    declare('two', `TELEGRAM_BOT_TOKEN=${TOKEN}\n`)
+    declare('three', 'TELEGRAM_BOT_TOKEN=987:zzz\n')
+    const t = telegram(() => Response.json({ ok: true, result: { username: 'pip_bot' } }))
+    const base = await up({ botAdmin: admin({ telegramFetch: t.fetch }) })
+    const r = await fetch(`${base}/api/bot/one/telegram`)
+    const text = await r.text()
+    expect(JSON.parse(text).sharedWith).toEqual(['two'])
+    expect(text).not.toContain(TOKEN)
+    // A typed token is checked against the others too.
+    expect((await tg(base, { action: 'test', token: '987:zzz' })).body).toEqual({ ok: true, username: 'pip_bot', sharedWith: ['three'] })
+  })
+
+  test('the test asks getMe with the saved token, or the typed one; never getUpdates', async () => {
+    declare('one', `TELEGRAM_BOT_TOKEN=${TOKEN}\n`)
+    const t = telegram(() => Response.json({ ok: true, result: { username: 'pip_bot' } }))
+    const base = await up({ botAdmin: admin({ telegramFetch: t.fetch }) })
+    expect((await tg(base, { action: 'test' })).body).toEqual({ ok: true, username: 'pip_bot', sharedWith: [] })
+    expect((await tg(base, { action: 'test', token: '42:typed' })).body.ok).toBe(true)
+    expect(t.asked).toEqual([`https://api.telegram.org/bot${TOKEN}/getMe`, 'https://api.telegram.org/bot42:typed/getMe'])
+    expect(t.asked.some(u => u.includes('getUpdates'))).toBe(false)
+  })
+
+  test('a token Telegram refuses, or no token: why, and never the token', async () => {
+    declare('one', `TELEGRAM_BOT_TOKEN=${TOKEN}\n`)
+    declare('two', '')
+    const t = telegram(() => Response.json({ ok: false, error_code: 401, description: 'Unauthorized' }, { status: 401 }))
+    const base = await up({ botAdmin: admin({ telegramFetch: t.fetch }) })
+    const r = await fetch(`${base}/api/bot/one/telegram`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'test' }) })
+    const text = await r.text()
+    expect(r.status).toBe(200)
+    expect(JSON.parse(text)).toMatchObject({ ok: false, reason: expect.stringContaining('does not know this token') })
+    expect(text).not.toContain(TOKEN)
+    expect((await call(`${base}/api/bot/two/telegram`, { action: 'test' })).body).toMatchObject({ ok: false, reason: expect.stringContaining('no token') })
+    expect(t.asked.length).toBe(1)
+  })
+
+  test('who may message it: policy, allow, disallow, in its own access.json, keeping what the plugin set', async () => {
+    declare('one')
+    mkdirSync(join(bh, 'channels', 'one', 'telegram'), { recursive: true })
+    writeFileSync(accessFile('one'), JSON.stringify({ dmPolicy: 'pairing', allowFrom: ['111'], groups: {}, pending: { abc: { senderId: '9' } }, ackReaction: '👀' }))
+    const base = await up()
+    expect((await tg(base)).body.access).toMatchObject({ dmPolicy: 'pairing', allowFrom: ['111'], pending: 1 })
+    expect((await tg(base, { action: 'policy', policy: 'allowlist' })).body.access.dmPolicy).toBe('allowlist')
+    expect((await tg(base, { action: 'allow', id: '222' })).body.access.allowFrom).toEqual(['111', '222'])
+    expect((await tg(base, { action: 'disallow', id: '111' })).body.access.allowFrom).toEqual(['222'])
+    const saved = JSON.parse(readFileSync(accessFile('one'), 'utf8'))
+    expect(saved).toMatchObject({ dmPolicy: 'allowlist', allowFrom: ['222'], ackReaction: '👀', pending: { abc: { senderId: '9' } } })
+  })
+
+  test('what is refused: a bad policy, a @username, an unknown action, an unknown bot', async () => {
+    declare('one')
+    const base = await up()
+    expect((await tg(base, { action: 'policy', policy: 'everyone' })).status).toBe(400)
+    expect((await tg(base, { action: 'allow', id: '@sam' })).status).toBe(400)
+    expect((await tg(base, { action: 'nope' })).status).toBe(400)
+    expect(existsSync(accessFile('one'))).toBe(false)
+    expect((await call(`${base}/api/bot/ghost/telegram`)).status).toBe(404)
+  })
+})
+
 test('this machine', async () => {
   const base = await up()
   const r = (await call(`${base}/api/machine`)).body
   expect(r.ok).toBe(false)
   expect(r.checks.map((c: { id: string }) => c.id)).toEqual(expect.arrayContaining(['claude', 'login', 'tmux', 'bun', 'cron', 'daemon', 'ollama']))
+})
+
+describe('cliCommand: how the daemon runs its own CLI', () => {
+  test('a binary install runs the binary itself: there is no src/cli.ts beside it', async () => {
+    const { cliCommand } = await import('../src/commands/bot-admin-routes.ts')
+    expect(cliCommand(true, '/runtime/2026.12.5-abc', ['bot', 'restart', 'one'])).toEqual([process.execPath, 'bot', 'restart', 'one'])
+  })
+  test('a checkout runs bun on its cli.ts', async () => {
+    const { cliCommand } = await import('../src/commands/bot-admin-routes.ts')
+    expect(cliCommand(false, '/src/seeyourai', ['bot', 'restart', 'one'])).toEqual([process.execPath, '/src/seeyourai/src/cli.ts', 'bot', 'restart', 'one'])
+  })
 })

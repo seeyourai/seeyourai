@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import { api, type ModelList, type OllamaModel, type ProviderState } from '../api.ts'
 import { ErrorBox, Loading } from './basics.tsx'
+import { contextOnPick } from '../provider-pick.ts'
 
 /** Smallest context worth running Claude Code in. */
 export const MIN_CONTEXT = 32768
@@ -92,8 +93,7 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
   const pickModel = (name: string) => {
     setModel(name); setDone(null)
     const m = list?.ok ? list.models.find(x => x.name === name) : undefined
-    if (m?.numCtx) setContext(String(m.numCtx))
-    else if (m) setContext('')
+    setContext(c => contextOnPick(m, c))
   }
 
   if (loadErr) return <div style={{ marginBottom: 12 }}><ErrorBox error={loadErr} /></div>

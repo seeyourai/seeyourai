@@ -167,7 +167,8 @@ export async function gatherFleet(opts: FleetOpts): Promise<Fleet> {
       session,
       model: providerModel || modelOf(botCmd) || 'system-default',
       effort: effortOf(botCmd) ?? 'session-default',
-      channels: channelsFromCmd(botCmd),
+      // A provider bot launches without Telegram (providerBotCmd), so it is not one of its channels.
+      channels: channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram')),
       ...((providerModel !== undefined || delivery.mode === 'typed') && webServer ? { typedWeb: true } : {}),
       webServer,
       delivery,

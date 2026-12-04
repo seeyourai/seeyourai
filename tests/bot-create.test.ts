@@ -77,12 +77,12 @@ describe('what comes out', () => {
 
   test('a declaration launch accepts, with nothing left to do', async () => {
     expect(await add({ model: 'big' })).toEqual({ envPath: envFile(), botDir: dir })
-    expect(env()).toEqual({ BOT_DIR: dir, TMUX_SESSION: 'pip', BOT_CMD: `${GOOD_CMD} ${photos()}`, BOT_PROVIDER: 'ollama', BOT_PROVIDER_URL: url, BOT_PROVIDER_MODEL: 'big:latest', BOT_PROVIDER_CONTEXT: '65536' })
+    expect(env()).toEqual({ BOT_DIR: dir, TMUX_SESSION: 'pip', BOT_CMD: `${GOOD_CMD} ${photos()}`, BOT_PROVIDER: 'ollama', BOT_PROVIDER_URL: url, BOT_PROVIDER_MODEL: 'big:latest', BOT_PROVIDER_CONTEXT: '65536', BOT_PROVIDER_REPLY_FALLBACK: '1' })
     expect(statSync(envFile()).mode & 0o777).toBe(0o600)
     const { command, args } = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers.web
     expect([command, existsSync(args[0])]).toEqual(['bun', true])
     const s = await readProviderState({ envPath: envFile(), bot: 'pip', seeyouraiHome: home, harnessDir: ROOT })
-    expect(s).toMatchObject({ provider: 'ollama', model: 'big:latest', notes: [], replies: 'tool' })
+    expect(s).toMatchObject({ provider: 'ollama', model: 'big:latest', notes: [], replies: 'fallback' })
     expect([s.refused, s.blocker, s.suggestedCmd, s.mcpSnippet]).toEqual([undefined, undefined, undefined, undefined])
     expect(said).toEqual([`created ${dir}/.mcp.json`])
     // The rest of the file is the ordinary scaffold.
@@ -91,15 +91,17 @@ describe('what comes out', () => {
   })
 
   test('asks for what was left out, and has no default model', async () => {
-    const a = answers('', '9', 'nope', '1', '', 'y', '2')
+    // Enter takes the default answer, the fallback.
+    const a = answers('', '9', 'nope', '1', 'y', '0', '')
     await add({}, a)
     expect(env()).toMatchObject({ BOT_PROVIDER_MODEL: 'big:latest', BOT_PROVIDER_CONTEXT: '65536', BOT_PROVIDER_REPLY_FALLBACK: '1' })
-    expect(a.asked).toEqual([...Array(4).fill('Which one? (number or name) '), ...Array(3).fill('Which one? (1, 2 or 3) ')])
+    expect(a.asked).toEqual([...Array(4).fill('Which one? (number or name) '), ...Array(3).fill('Which one? (1, 2 or 3; Enter for 2) ')])
     expect(said.join('\n')).toContain('1) big:latest  (1.5 GB, context 65536)')
     expect(said.join('\n')).toContain('There is no default')
     rmSync(envFile())
     await add({ model: 'small:1b' }, answers('1'))
-    expect(env()).not.toHaveProperty('BOT_PROVIDER_REPLY_FALLBACK')
+    // The reply tool alone is said out loud: without the line it would be the fallback.
+    expect(env()).toMatchObject({ BOT_PROVIDER_REPLY_FALLBACK: '0' })
     rmSync(envFile())
     await add({ model: 'small:1b', replies: 'tool' }, answers()) // told, so not asked
     rmSync(envFile())

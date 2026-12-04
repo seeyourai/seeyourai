@@ -49,13 +49,15 @@ test('refuses until BOT_CMD suits, writes nothing, and --fix-cmd does it', async
   expect(yes.out).toContain(`BOT_CMD was: ${CMD}`)
   expect(yes.out).toContain('does not bring back')
   let e = await raw()
-  expect([e.BOT_PROVIDER, e.BOT_PROVIDER_MODEL, e.BOT_PROVIDER_CONTEXT, e.SECRET]).toEqual(['ollama', 'qwen3.5:2b', '65536', 'x'])
+  // Without --replies: the fallback.
+  expect([e.BOT_PROVIDER, e.BOT_PROVIDER_MODEL, e.BOT_PROVIDER_CONTEXT, e.BOT_PROVIDER_REPLY_FALLBACK, e.SECRET]).toEqual(['ollama', 'qwen3.5:2b', '65536', '1', 'x'])
   expect(e.BOT_CMD).not.toContain('dangerously-skip-permissions')
-  // What is left out stays.
-  expect((await run('scout', 'ollama', '--replies', 'fallback')).code).toBe(0)
-  e = await raw()
-  expect([e.BOT_PROVIDER_MODEL, e.BOT_PROVIDER_CONTEXT, e.BOT_PROVIDER_REPLY_FALLBACK]).toEqual(['qwen3.5:2b', '65536', '1'])
   expect((await run('scout')).out).toContain('Ollama: qwen3.5:2b, context 65536, replies fallback')
+  // What is left out stays: another model keeps the context, and the reply tool chosen.
+  expect((await run('scout', 'ollama', '--replies', 'tool')).code).toBe(0)
+  expect((await run('scout', 'ollama', '--model', 'qwen3.5:4b')).code).toBe(0)
+  e = await raw()
+  expect([e.BOT_PROVIDER_MODEL, e.BOT_PROVIDER_CONTEXT, e.BOT_PROVIDER_REPLY_FALLBACK]).toEqual(['qwen3.5:4b', '65536', '0'])
   const back = await run('scout', 'claude')
   expect(back.code).toBe(0)
   expect(back.out).toContain('are not put back')

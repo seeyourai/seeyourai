@@ -427,6 +427,12 @@ export interface BotScreen { stuck: string; detail: string; text: string; id: st
 
 export interface BotConfig { bot: string; path: string; entries: ConfigEntry[] }
 
+// Mirrors commands/bot-telegram.ts. The token itself never comes back.
+export type DmPolicy = 'pairing' | 'allowlist' | 'disabled'
+export interface TelegramAccess { file: string; dmPolicy: DmPolicy; allowFrom: string[]; pending: number }
+export interface TelegramState { bot: string; enabled: boolean; hasToken: boolean; sharedWith: string[]; localModel: boolean; access: TelegramAccess }
+export type TelegramTest = { ok: true; username: string; sharedWith: string[] } | { ok: false; reason: string; sharedWith: string[] }
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message)
@@ -676,6 +682,16 @@ export const api = {
     requestJSON<{ ok: true; size: number }>(`/api/bot/${encodeURIComponent(bot)}/avatar`, { method: 'POST', body: file, type: 'model/gltf-binary' }),
   /** Use the default avatar again (the bot's own is moved aside to avatar.vrm.bak). */
   resetAvatar: (bot: string) => postJSON<{ ok: true; moved: boolean }>(`/api/bot/${encodeURIComponent(bot)}/avatar/reset`, {}),
+  telegram: (bot: string) => getJSON<TelegramState>(`/api/bot/${encodeURIComponent(bot)}/telegram`),
+  setTelegramEnabled: (bot: string, on: boolean) =>
+    postJSON<TelegramState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: on ? 'enable' : 'disable' }),
+  // A typed token goes in the body, never in an address.
+  testTelegram: (bot: string, token?: string) =>
+    postJSON<TelegramTest>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: 'test', ...(token ? { token } : {}) }),
+  telegramAccess: (bot: string, change: { policy: DmPolicy } | { allow: string } | { disallow: string }) => {
+    const body = 'policy' in change ? { action: 'policy', policy: change.policy } : 'allow' in change ? { action: 'allow', id: change.allow } : { action: 'disallow', id: change.disallow }
+    return postJSON<{ ok: true; access: TelegramAccess }>(`/api/bot/${encodeURIComponent(bot)}/telegram`, body)
+  },
   provider: (bot: string) => getJSON<ProviderState>(`/api/bot/${encodeURIComponent(bot)}/provider`),
   providerModels: (bot: string) => getJSON<ModelList>(`/api/bot/${encodeURIComponent(bot)}/provider/models`),
   setProvider: (bot: string, choice: ProviderChoice) =>

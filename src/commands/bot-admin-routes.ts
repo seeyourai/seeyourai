@@ -6,6 +6,7 @@
 import { readFile } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
+import { isCompiledPath } from '../lib/core/harness-root.ts'
 import { BotBusyError, botBusy } from '../lib/bot/bot-lock.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
@@ -19,6 +20,8 @@ import { CONSENT, createBot, nameError, NewBotError, planBot, type NewBotDeps, t
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
 import { botNow, type ReadyDeps } from './bot-ready.ts'
 import { configSet, configUnset, isSecretKey } from './bots.ts'
+import { changeTelegramAccess, readTelegramState, setTelegramEnabled, TelegramError, testTelegram } from './bot-telegram.ts'
+import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
 import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
@@ -32,6 +35,8 @@ export interface BotAdminDeps {
   answerWithinMs?: number
   /** Settles when the answer time is up. Default a real timer; a test passes its own clock. */
   timeUp?: (ms: number) => Promise<unknown>
+  /** What the Telegram test asks Telegram with. Default the real fetch; a test passes its own. */
+  telegramFetch?: FetchLike
 }
 
 const realTimer = (ms: number): Promise<unknown> => new Promise(r => setTimeout(r, ms))
@@ -92,8 +97,18 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
   return (
     (await controlRoutes(req, url, ctx, o)) ??
     (await lifecycleRoutes(req, url, ctx, o)) ??
-    (await providerRoutes(req, url, ctx, o))
+    (await providerRoutes(req, url, ctx, o)) ??
+    (await telegramRoutes(req, url, ctx, o))
   )
+}
+
+/**
+ * How the daemon runs its own CLI. A binary install is one file whose own argv is the CLI
+ * (there is no src/cli.ts beside it); a checkout runs bun on its cli.ts. Restart used the
+ * checkout form everywhere, so on a binary install the button answered 500.
+ */
+export function cliCommand(compiled: boolean, harnessDir: string, args: readonly string[]): string[] {
+  return compiled ? [process.execPath, ...args] : [process.execPath, join(harnessDir, 'src', 'cli.ts'), ...args]
 }
 
 // Restart, send-command and config: no full-access check of their own (the daemon's
@@ -110,7 +125,7 @@ async function controlRoutes(req: Request, url: URL, _ctx: RouteCtx, o: BotAdmin
     const busy = await botBusy(homeOf(o), name)
     if (busy) return Response.json({ error: busy }, { status: 409 })
     try {
-      const r = await execCapture([process.execPath, join(o.givenHarnessDir, 'src', 'cli.ts'), 'restart', name])
+      const r = await execCapture(cliCommand(isCompiledPath(import.meta.path), o.givenHarnessDir, ['bot', 'restart', name]))
       const log = `${r.stdout}\n${r.stderr}`.trim().split('\n').filter(Boolean).slice(-15)
       return Response.json(
         { ok: r.code === 0, code: r.code, log },
@@ -306,6 +321,42 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
     }
   }
   return null
+}
+
+// The Telegram section (bot-telegram.ts): GET what it shows, POST one change. Full access only,
+// as the provider routes. The token goes out of this machine only to Telegram's getMe, and
+// never back to the page.
+const TELEGRAM_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/telegram$/
+async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  const m = TELEGRAM_RE.exec(url.pathname)
+  if (!m) return null
+  const refused = requireFull(ctx.access)
+  if (refused) return refused
+  const home = homeOf(o)
+  const paths = { seeyouraiHome: home, botsDir: o.botsDir ?? botsDirOf(home), bot: m[1]! }
+  try {
+    if (req.method === 'GET') return Response.json(await readTelegramState(paths), nostore)
+    if (req.method !== 'POST') return no('GET or POST only', 405)
+    const b = (await req.json().catch(() => null)) as Record<string, unknown> | null
+    const str = (k: string) => (typeof b?.[k] === 'string' ? (b[k] as string) : '')
+    switch (b?.action) {
+      case 'enable':
+      case 'disable':
+        return Response.json({ ok: true, ...(await setTelegramEnabled(paths, b.action === 'enable')), ...(await readTelegramState(paths)) }, nostore)
+      case 'test':
+        return Response.json(await testTelegram(paths, str('token') || undefined, { fetch: o.deps?.telegramFetch }), nostore)
+      case 'policy':
+        return Response.json({ ok: true, access: await changeTelegramAccess(paths, { policy: str('policy') }) }, nostore)
+      case 'allow':
+        return Response.json({ ok: true, access: await changeTelegramAccess(paths, { add: str('id') }) }, nostore)
+      case 'disallow':
+        return Response.json({ ok: true, access: await changeTelegramAccess(paths, { remove: str('id') }) }, nostore)
+      default:
+        return no('action must be one of: enable, disable, test, policy, allow, disallow', 400)
+    }
+  } catch (e) {
+    return no(errorText(e), e instanceof TelegramError ? e.status : 500)
+  }
 }
 
 /** Only the fields a request has, and only of the type they have. */

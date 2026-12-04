@@ -10,6 +10,7 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf, declaredFiles, readDeclared } from '../lib/bot/bot-roster.ts'
 import { globalConfigPath, loadGlobalConfig, resolveOperator } from '../lib/channels/operator.ts'
 import { sendTelegram } from './notify.ts'
+import { telegramGetMe } from '../lib/channels/telegram-bot-api.ts'
 
 interface TgBot {
   name: string
@@ -36,13 +37,8 @@ async function pickTelegramBot(botsDir: string, prefer?: string): Promise<TgBot 
 }
 
 async function getMeUsername(token: string): Promise<string | null> {
-  try {
-    const res = await fetch(`https://api.telegram.org/bot${token}/getMe`, { signal: AbortSignal.timeout(8000) })
-    const j = (await res.json()) as { ok?: boolean; result?: { username?: string } }
-    return j.ok && j.result?.username ? j.result.username : null
-  } catch {
-    return null
-  }
+  const me = await telegramGetMe(token)
+  return me.ok ? me.username : null
 }
 
 interface Sender {
