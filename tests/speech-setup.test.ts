@@ -571,7 +571,9 @@ describe('watched from a page', () => {
     expect(s.cancel()).toBe(false)
     expect(s.start().running).toBe(true)
     expect(() => s.start()).toThrow('already')
-    await Bun.sleep(100)
+    // The download comes first; a slow box can still be in it after 100 ms. Wait for
+    // the check (which is held), rather than a fixed time.
+    for (let i = 0; i < 250 && s.status().progress?.step !== 'check'; i++) await Bun.sleep(20)
     expect(s.status()).toMatchObject({ running: true, progress: { step: 'check' } })
     free()
     await s.settled()
