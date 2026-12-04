@@ -33,11 +33,12 @@ green (see the testing convention below — real behavior, not syntax-only).
   — relaunch loop: commit/push/rebase the bot's brain, provision skills/hooks,
   auto-accept startup prompts, then run `BOT_CMD`. `src/commands/launch.ts`
   (`seeyourai bot launch`) runs it inside tmux (the service entrypoint).
-- **Scheduler** — ONE machine-wide crontab line runs **`seeyourai tick`** every
-  minute; it walks every declared bot and runs each one's tick (`src/commands/tick.ts`:
+- **Scheduler** — ONE machine-wide tick runs **`seeyourai tick`** every minute
+  (macOS: the `ai.seeyour.tick` LaunchAgent; Linux: a crontab line,
+  `src/commands/register-cron.ts`); it walks every declared bot and runs each one's tick (`src/commands/tick.ts`:
   autosync + fire `schedules/*.md` whose `cron:` matches via `src/lib/bot/cron.ts`,
   injecting a prompt into that bot's tmux session via `src/commands/run-schedule.ts`).
-  The crontab never changes as bots are added/removed.
+  The tick never changes as bots are added/removed.
 - **`seeyourai` CLI** (`src/cli.ts`) — noun-first: per-bot verbs are under `bot`
   (`seeyourai bot run|launch|restart|logs|list|add|remove|alias|config|access …`);
   the rest stay top-level (schedule/tick/update/…). A bot is declared

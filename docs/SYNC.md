@@ -19,7 +19,7 @@ both are skipped when BOT_DIR isn't a git repo or `GIT_SYNC=off` (what `seeyoura
 sets in an existing folder or a clone, unless asked). Without an `origin`, changes are
 committed and nothing is pushed; an `origin` that was there and is gone is a failed push
 (removed on purpose: delete `.watchdog/HAD_REMOTE`). The tick half
-needs the cron line (`seeyourai install-cron`).
+needs the tick (`seeyourai install-cron`; the one-line install sets it up).
 
 ## Single instance = essentially no conflicts
 

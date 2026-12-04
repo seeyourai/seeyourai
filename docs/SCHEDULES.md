@@ -12,10 +12,11 @@ The prompt body — what the agent should do when this fires.
 
 ## How it fires
 
-- The crontab holds **exactly one** managed block, installed once by
-  `./install.sh --with-cron` or `seeyourai install-cron`:
-  `* * * * * <seeyourai> tick`, with a `PATH=` line above it. Nothing fires
-  until you run one of those.
+- **One** machine-wide tick runs `<seeyourai> tick` every minute. The one-line
+  install sets it up; from a checkout, `./install.sh --with-tick` or
+  `seeyourai install-cron` does. On macOS it is a LaunchAgent (`ai.seeyour.tick`);
+  on Linux, one managed crontab block, `* * * * * <seeyourai> tick` with a `PATH=`
+  line above it. Nothing fires until it is installed.
 - Every minute `seeyourai tick` ([src/commands/tick.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/tick.ts))
   walks every declared bot and, for each:
   1. commits and pushes any brain changes ([sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/sync.ts)),
@@ -40,13 +41,14 @@ Keep bodies short and link to files in the brain for detail.
 `seeyourai schedules` lists what is declared; `seeyourai schedule <bot> <name>`
 runs one now.
 
-## Why one static crontab entry
+## Why one static tick
 
-Because the crontab is never rewritten when schedules change, macOS never
-re-prompts for the "administer your computer" TCC permission that a crontab write
-triggers (tmux is ad-hoc signed, so the grant isn't remembered). Add or remove
-schedule *files* freely — the crontab stays put. On Linux there's no TCC, but the
-single-entry design is still simpler.
+The tick never changes when schedules or bots do: add or remove schedule *files*
+freely. On macOS a crontab write asks whether your terminal may "administer your
+computer" (a TCC prompt a piped installer cannot answer), so the tick is a
+LaunchAgent there, and installing it takes out a crontab block an earlier install
+wrote, so it never runs twice. On Linux there's no such prompt, and one crontab
+entry is the simplest thing that runs as you whether or not you are logged in.
 
 ## Cron expression support
 

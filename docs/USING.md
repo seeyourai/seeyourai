@@ -163,9 +163,10 @@ seeyourai bot list
 seeyourai bot restart devbot
 ```
 
-Scheduling is machine-wide: one cron line (`seeyourai tick`, installed by
-`./install.sh --with-cron` or `seeyourai install-cron`; off until you do) walks
-every declared bot each minute and fires its due schedules. Adding/removing bots never touches the crontab.
+Scheduling is machine-wide: one tick (`seeyourai tick`, installed by the one-line install,
+or from a checkout by `./install.sh --with-tick` or `seeyourai install-cron`) walks every
+declared bot each minute and fires its due schedules. On macOS it is a LaunchAgent, on
+Linux a crontab line. Adding/removing bots never touches it.
 
 ## When your organization turns channels off
 
