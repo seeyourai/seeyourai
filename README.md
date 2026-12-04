@@ -60,17 +60,19 @@ Read [docs/SECURITY.md](docs/SECURITY.md) first. Also good to know:
 
 ## Install
 
-Install, open the dashboard, follow its setup. You need macOS or [Linux](docs/LINUX.md), [Bun](https://bun.sh),
-[tmux](https://github.com/tmux/tmux), git and [Claude Code](https://claude.com/claude-code).
-Windows is not supported.
+One line. It downloads the latest release (macOS on Apple silicon, Linux on x86-64),
+checks it against the release's checksums, and starts the dashboard:
 
 ```bash
-git clone https://github.com/seeyourai/seeyourai
-cd seeyourai
-./install.sh --with-daemon --with-cron
+curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash -s -- --binary --with-daemon --with-cron
 # --with-daemon: the dashboard, now and after a restart
 # --with-cron:   one crontab line that runs schedules and backup, every minute
 ```
+
+Then open the dashboard and follow its setup. You need macOS or [Linux](docs/LINUX.md),
+[tmux](https://github.com/tmux/tmux), git and [Claude Code](https://claude.com/claude-code);
+the installer says what is missing and how to get it. Windows is not supported. Open a
+new terminal for the `seeyourai` command.
 
 macOS may ask whether your terminal app may administer your computer: allow it, or the
 crontab line is not written and schedules and backup do not run.
@@ -79,22 +81,30 @@ crontab line is not written and schedules and backup do not run.
 
 *Recorded on a demo setup: a stand-in for Claude, scripted replies.* [The rest of setup, in a minute](docs/GALLERY.md#set-up-in-a-minute).
 
-If something is missing, the installer says what and how to get it. Keep the checkout:
-it is the program. Open a new terminal for the `seeyourai` command. Other ways to
-install: [INSTALL](docs/INSTALL.md).
-
-Or, without Bun or a checkout, one binary from the latest release (macOS on Apple
-silicon, Linux on x86-64), checked against the release's checksums:
+### Update
 
 ```bash
-curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash -s -- --binary --with-daemon --with-cron
+seeyourai update                      # the latest release
+seeyourai update --version v2026.12.5 # or one release
 ```
 
-Update it with `seeyourai update` (the latest release; `--version v2026.12.1` for one). [More](docs/INSTALL.md#or-one-binary-without-a-checkout).
+Or **Update** on the dashboard's Machines page. Your bots, their brains and your
+settings stay as they are. [More](docs/INSTALL.md#or-one-binary-without-a-checkout).
+
+### From source (advanced)
+
+To read or change the code, install from a checkout instead. This also needs
+[Bun](https://bun.sh), and the checkout is the program, so keep it:
+
+```bash
+git clone https://github.com/seeyourai/seeyourai
+cd seeyourai
+./install.sh --with-daemon --with-cron
+```
 
 Already running it on this machine? `--with-daemon` restarts its dashboard. From a second
 checkout it would move that dashboard, and the bots, to the second one: the installer
-refuses, unless you add `--switch`.
+refuses, unless you add `--switch`. Other ways to install: [INSTALL](docs/INSTALL.md).
 
 ## First bot
 
