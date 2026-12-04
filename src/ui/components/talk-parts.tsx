@@ -1,5 +1,5 @@
 // What is the owner's own on the talk page (TalkView): the talk SDK's pieces (its ui entry) put
-// together, the explainers, the voice menu.
+// together around the bot's avatar (the card), the explainers, the voice menu.
 
 import { useId, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import type { ChatLine, VoiceAvailability } from '../api.ts'
@@ -9,7 +9,8 @@ import { stripMarkers } from '../../lib/channels/chat-markers.ts'
 import { stripSuffix } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { FEATURED_VOICES, isKokoro, HIGH_PITCH, prettyVoice, speechEngineSentence } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
-import { Answer, Conversation, TalkStage } from '../../../packages/talk-sdk/src/ui.ts'
+import { Answer, Conversation, HoldButton, LiveButton, LiveNews, Orb, ORB_WORDS, OrbWord } from '../../../packages/talk-sdk/src/ui.ts'
+import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 
 // ---------------------------------------------------------------- explainers
 
@@ -49,7 +50,7 @@ export function micBlocked(state: SdkState, avail: VoiceAvailability | null): 'i
 }
 
 /** The stage, or the explainer for why there is none. */
-export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup }: {
+export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup, onMinimize }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   avail: VoiceAvailability | null
@@ -57,11 +58,93 @@ export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup }: {
   now: number
   /** In its place: setting up speech. */
   setup?: ReactNode
+  /** Shrink the avatar into the chat's header (the chat view). */
+  onMinimize?: () => void
 }) {
   if (micBlocked(state, avail) === 'insecure') return <InsecureExplainer />
   if (setup) return setup
-  return <TalkStage sdk={sdk} state={state} now={now} onPointerDown={onPointerDown} disabled={!avail?.transcribe.ok || !state.bot}
-    hint="Hold the button (or the space bar) while you talk, or tap Live and just talk." />
+  return <CardStage sdk={sdk} state={state} now={now} onPointerDown={onPointerDown} disabled={!avail?.transcribe.ok || !state.bot} onMinimize={onMinimize} />
+}
+
+/** The card's tag: what it is doing, in words for a face rather than a button. */
+const CARD_WORDS = { ...ORB_WORDS, idle: 'Ready to talk', error: 'Something went wrong' }
+
+const TOUCHED_KEY = 'sya:talk-avatar-touched'
+
+/**
+ * The card: the bot's avatar (or, while it loads or if it cannot be drawn, the orb) fills a
+ * rounded card in the bot's colour, its name and state on a tag over the card's foot, one line
+ * of what to do, then a wide hold-to-talk bar where the thumb is and Live as a pill under it.
+ */
+function CardStage({ sdk, state, now, onPointerDown, disabled, onMinimize }: {
+  sdk: PageSDK<SdkBot>
+  state: SdkState
+  now: number
+  onPointerDown: (e: RPointerEvent<HTMLElement>) => void
+  disabled: boolean
+  onMinimize?: () => void
+}) {
+  // "tap me · drag me" until the first touch, on this device.
+  const [touched, setTouched] = useState(() => { try { return localStorage.getItem(TOUCHED_KEY) === '1' } catch { return true } })
+  const touch = () => { if (!touched) { setTouched(true); try { localStorage.setItem(TOUCHED_KEY, '1') } catch { /* private mode */ } } }
+  const [drawn, setDrawn] = useState(false)
+  const bot = state.bot ?? ''
+  const { phase } = state
+  const on = state.live.on
+  const bar = on ? 'Stop live talk' : phase === 'recording' ? 'Let go to send' : phase === 'speaking' ? 'Hold to interrupt' : 'Hold to talk'
+  const line = state.status
+    || (on ? (state.live.note ? <LiveNews state={state} /> : 'Just talk, I am listening.')
+      : state.live.end ? <LiveNews state={state} />
+        : phase === 'idle' ? `Hold the button (or the space bar) and talk to ${bot || 'your bot'}, or tap Live.` : '')
+  const orb = <div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>
+  return (
+    <div className="talk-card-stage" style={bot ? avatarStyle(bot) : undefined}>
+      <div className="talk-card" onPointerDown={touch}>
+        {bot ? <BotAvatar key={bot} bot={bot} talk={sdk} touch fallback={orb} onShown={s => setDrawn(s !== 'none')} /> : <div className="bot-avatar-fallback">{orb}</div>}
+        {drawn && !touched && <span className="talk-card-hint" aria-hidden="true">tap me · drag me</span>}
+        {onMinimize && (
+          <button type="button" className="talk-card-min" onClick={onMinimize} onPointerDown={e => e.stopPropagation()} aria-label="Shrink to the chat" title="Shrink to the chat">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M10 14l-7 7M14 10l7-7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+        )}
+        <div className="talk-card-tag">
+          <b><BotName bot={bot} /></b>
+          <OrbWord sdk={sdk} state={state} now={now} words={CARD_WORDS} className="talk-card-word" />
+        </div>
+      </div>
+      <div className="talk-card-line" aria-live="polite">{line}</div>
+      <div className={`talk-card-bar ${phase}${on ? ' live' : ''}`}>
+        <HoldButton sdk={sdk} state={state} onPointerDown={onPointerDown} disabled={disabled}><span>{bar}</span></HoldButton>
+      </div>
+      {!on && sdk.can('live') && <div className="talk-card-live"><LiveButton sdk={sdk} state={state} disabled={disabled} /></div>}
+    </div>
+  )
+}
+
+/**
+ * The chat view's header: the bot's avatar, small and round, still listening and talking; tap
+ * it to grow it back into the card (the talk view).
+ */
+export function ChatAvatarBar({ sdk, state, now, onExpand }: {
+  sdk: PageSDK<SdkBot>
+  state: SdkState
+  now: number
+  onExpand: () => void
+}) {
+  const bot = state.bot
+  if (!bot) return null
+  return (
+    <div className="talk-mini" style={avatarStyle(bot)}>
+      <button type="button" className="talk-mini-face" onClick={onExpand} aria-label="Back to the big avatar" title="Back to the big avatar">
+        <BotAvatar key={bot} bot={bot} talk={sdk} fallback={<Orb sdk={sdk} state={state} />} />
+        <span className="talk-mini-grow" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg></span>
+      </button>
+      <div className="talk-mini-text">
+        <b><BotName bot={bot} /></b>
+        <OrbWord sdk={sdk} state={state} now={now} words={CARD_WORDS} className="talk-card-word" />
+      </div>
+    </div>
+  )
 }
 
 // ---------------------------------------------------------------- panels

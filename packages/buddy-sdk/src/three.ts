@@ -19,12 +19,14 @@
 // needs them, and the package's root entry never imports it.
 
 import {
-  AmbientLight, Box3, CanvasTexture, Mesh, MeshBasicMaterial, DirectionalLight, HemisphereLight, MathUtils, Object3D, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer,
+  AmbientLight, Box3, BufferAttribute, CanvasTexture, Color, Mesh, MeshBasicMaterial, DirectionalLight, HemisphereLight, MathUtils, Object3D, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer,
+  type BufferGeometry, type InterleavedBufferAttribute, type Material,
 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
 import { BUDDY_BONES, FEELING_FALLBACK, VISEMES, type FeelingName, type Phase, type VrmBone } from './standard.ts';
 import { INITIAL_STATE, applyUpdate, parseUpdate, type BuddyState, type BuddyUpdate } from './schema.ts';
+import { turnHue, turnHueHex, type Rgb } from './color.ts';
 
 export interface VrmBuddyOptions {
   /** The most the mouth ever opens (0..1 of the model's `aa`). Default 0.35: a small mouth that talks, not a big one. */
@@ -35,6 +37,13 @@ export interface VrmBuddyOptions {
   random?: () => number;
   /** The bot's name, printed on a model that has a `NameTag` mesh (like a shirt). Change it with `setName`. */
   name?: string;
+  /**
+   * Turn every coloured part of the model this many degrees round the colour wheel: material
+   * colours, vertex colours and the name's own gradient. Greys (white, black) stay as they are,
+   * and lightness is kept (color.ts), so one model can be drawn in a different colour for each
+   * bot. Default 0: the model's own colours.
+   */
+  hueShift?: number;
   /**
    * Relax a T-pose (default true). A VRM 1.0 model is made standing in a T-pose, arms straight
    * out; this lowers arms that stand out near level to hang at the sides, the forearms bent a
@@ -158,6 +167,37 @@ function relaxArms(bone: (n: 'leftUpperArm' | 'leftLowerArm' | 'rightUpperArm' |
   }
 }
 
+/** The name tag's gradient, before any hueShift. */
+const NAME_FROM = '#f97316', NAME_TO = '#ec4899';
+
+/** Turn the hue of every coloured material and vertex colour under `root` by `deg` (each one once). */
+function recolor(root: Object3D, deg: number) {
+  const mats = new Set<Material>(), geos = new Set<BufferGeometry>();
+  root.traverse((n) => {
+    const m = n as Mesh;
+    if (!m.isMesh) return;
+    for (const mat of Array.isArray(m.material) ? m.material : [m.material]) mats.add(mat);
+    geos.add(m.geometry);
+  });
+  const c = new Color();
+  for (const mat of mats) {
+    const col = (mat as Material & { color?: Color }).color;
+    if (!col?.isColor) continue;
+    const [r, g, b] = turnHue([col.r, col.g, col.b], deg);
+    col.setRGB(r, g, b);
+  }
+  for (const geo of geos) {
+    const a = geo.getAttribute('color') as BufferAttribute | InterleavedBufferAttribute | undefined;
+    if (!a) continue;
+    for (let i = 0; i < a.count; i++) {
+      c.fromBufferAttribute(a as BufferAttribute, i);
+      const t: Rgb = turnHue([c.r, c.g, c.b], deg);
+      a.setXYZ(i, t[0], t[1], t[2]);
+    }
+    a.needsUpdate = true;
+  }
+}
+
 /** Load a .vrm into a new buddy that fills `canvas`. */
 export async function createVrmBuddy(canvas: HTMLCanvasElement, url: string, o: VrmBuddyOptions = {}): Promise<VrmBuddy> {
   const mouthMax = o.mouthMax ?? 0.35;
@@ -191,12 +231,14 @@ export async function createVrmBuddy(canvas: HTMLCanvasElement, url: string, o: 
   VRMUtils.combineSkeletons(gltf.scene);
   VRMUtils.rotateVRM0(vrm);
   vrm.scene.traverse((n) => { n.frustumCulled = false; });
+  const hueShift = o.hueShift ?? 0;
+  if (hueShift % 360 !== 0) recolor(vrm.scene, hueShift);
   scene.add(vrm.scene);
 
   let tag: Mesh | undefined;
   vrm.scene.traverse((n) => { if (!tag && n.name === 'NameTag' && (n as Mesh).isMesh) tag = n as Mesh; });
   const tagMat = new MeshBasicMaterial({ transparent: true, depthWrite: false });
-  /** Text on a transparent canvas, as big as fits, in the brand's orange-to-pink. */
+  /** Text on a transparent canvas, as big as fits, in the brand's orange-to-pink (turned by hueShift). */
   const paintName = (text: string) => {
     if (!tag) return;
     const t = text.trim();
@@ -211,7 +253,7 @@ export async function createVrmBuddy(canvas: HTMLCanvasElement, url: string, o: 
     g.font = font(px);
     while (px > 24 && g.measureText(t).width > 470) { px -= 4; g.font = font(px); }
     const grad = g.createLinearGradient(0, 0, c.width, 0);
-    grad.addColorStop(0, '#f97316'); grad.addColorStop(1, '#ec4899');
+    grad.addColorStop(0, turnHueHex(NAME_FROM, hueShift)); grad.addColorStop(1, turnHueHex(NAME_TO, hueShift));
     g.fillStyle = grad; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(t, c.width / 2, c.height / 2 + px * 0.04);
     tagMat.map?.dispose();

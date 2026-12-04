@@ -671,6 +671,11 @@ export const api = {
     postJSON<{ ok: true; path: string; key: string }>(`/api/bot/${encodeURIComponent(bot)}/config`, { key, value }),
   unsetConfig: (bot: string, key: string) =>
     postJSON<{ ok: true; path: string; unset: string }>(`/api/bot/${encodeURIComponent(bot)}/config`, { key, unset: true }),
+  /** Set the bot's own avatar: the .vrm file is the body (commands/avatar-routes.ts). */
+  setAvatar: (bot: string, file: File) =>
+    requestJSON<{ ok: true; size: number }>(`/api/bot/${encodeURIComponent(bot)}/avatar`, { method: 'POST', body: file, type: 'model/gltf-binary' }),
+  /** Use the default avatar again (the bot's own is moved aside to avatar.vrm.bak). */
+  resetAvatar: (bot: string) => postJSON<{ ok: true; moved: boolean }>(`/api/bot/${encodeURIComponent(bot)}/avatar/reset`, {}),
   provider: (bot: string) => getJSON<ProviderState>(`/api/bot/${encodeURIComponent(bot)}/provider`),
   providerModels: (bot: string) => getJSON<ModelList>(`/api/bot/${encodeURIComponent(bot)}/provider/models`),
   setProvider: (bot: string, choice: ProviderChoice) =>
