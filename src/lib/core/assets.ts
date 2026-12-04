@@ -37,6 +37,10 @@ export interface EmbeddedAssets {
 
 /** The dashboard's JavaScript, built at release time. Only a binary has it; a checkout builds it on first request. */
 export const UI_BUNDLE = 'ui-bundle/next.js'
+/** The talk page's 3D renderer (the buddy SDK's three.js entry, three inside), built the same way: loaded only where an avatar is shown. */
+export const BUDDY_BUNDLE = 'ui-bundle/buddy.js'
+/** The default avatar, Eye-bot (examples/buddies/eyebot/make.ts), built the same way. */
+export const EYEBOT_VRM = 'ui-bundle/eyebot.vrm'
 
 /**
  * What a binary carries, besides UI_BUNDLE: files, and folders taken whole. Something read at
@@ -72,6 +76,8 @@ export interface Assets {
   has(rel: string): boolean
   /** Its text. Throws when there is none. */
   read(rel: string): Promise<string>
+  /** Its bytes. Throws when there is none. */
+  bytes(rel: string): Promise<Uint8Array>
   /** A real file on disk (written out first, in a binary). */
   path(rel: string): string
   /** The folder where every path resolves: the checkout, or the binary's runtime folder. */
@@ -96,14 +102,17 @@ export function createAssets(o: AssetOpts): Assets {
   const e = o.embedded
   let written: string | null = null
   const root = () => (e ? (written ??= writeOut(e, (o.home ?? harnessHome)())) : src)
+  /** Where a file is read from: the checkout, or inside the binary. */
+  const where = (rel: string) => {
+    if (!e) return join(src, rel)
+    const at = e.files[rel]
+    if (!at) throw new Error(`${rel} is not in this build of seeyourai`)
+    return at
+  }
   return {
     has: rel => (e ? rel in e.files : existsSync(join(src, rel))),
-    read: async rel => {
-      if (!e) return readFile(join(src, rel), 'utf8')
-      const at = e.files[rel]
-      if (!at) throw new Error(`${rel} is not in this build of seeyourai`)
-      return readFile(at, 'utf8')
-    },
+    read: async rel => readFile(where(rel), 'utf8'),
+    bytes: async rel => new Uint8Array(await readFile(where(rel))),
     path: rel => join(root(), rel),
     root,
     build: () => e,

@@ -10,8 +10,11 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 
-const ORANGE = new THREE.Color('#f97316');
-const PINK = new THREE.Color('#ec4899');
+/** Its two accent colours: the head, the eye and the mouth go from the first to the second. The hands and feet are a
+ *  lighter pink, and every other colour is a grey or a dark navy, so turning the accents' hue recolours the whole bot. */
+export const EYEBOT_ACCENTS = ['#f97316', '#ec4899'] as const;
+const ORANGE = new THREE.Color(EYEBOT_ACCENTS[0]);
+const PINK = new THREE.Color(EYEBOT_ACCENTS[1]);
 
 // ---- the head and its face -------------------------------------------------------------------
 const HEAD = { rx: 0.26, ry: 0.24, rz: 0.21, cy: 0.05 }; // ellipsoid, centre in the head bone's frame
@@ -235,7 +238,7 @@ export function buildEyebot(): THREE.Object3D {
   const a3 = bone('Antenna3', a2, 0, 0.06);
   a1.add(limb(new THREE.Vector3(0, 0.06, 0), 0.008, white, 'AntennaStem1'));
   a2.add(limb(new THREE.Vector3(0, 0.05, 0), 0.008, white, 'AntennaStem2'));
-  a3.add(ellipsoid(0.025, 0.025, 0.025, unlit('#f97316'), 'AntennaTip'));
+  a3.add(ellipsoid(0.025, 0.025, 0.025, unlit(EYEBOT_ACCENTS[0]), 'AntennaTip'));
 
   // arms: angled down 35 degrees, stubby
   const down = THREE.MathUtils.degToRad(35);

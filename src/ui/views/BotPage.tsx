@@ -11,6 +11,7 @@ import { ChannelChips, LinksSection, useHostMap } from '../components/bot-badges
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES, parseBotCmd } from '../botcmd.ts'
 import { BotAdmin, Removed } from '../components/BotAdmin.tsx'
 import { ProviderPanel } from '../components/ProviderPanel.tsx'
+import { AvatarPanel } from '../components/AvatarPanel.tsx'
 
 function InventoryBlocks({ inv }: { inv: Inventory }) {
   return (
@@ -442,6 +443,7 @@ function BotConfigPanel({ bot }: { bot: string }) {
       {entries === null ? <Loading what="config" /> : (
         <div style={{ marginTop: 10 }}>
           <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
+          <AvatarPanel bot={bot} />
           {groupConfig(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
             const rows = g.items.filter(e => !(e.key === 'BOT_CMD' && !e.masked))

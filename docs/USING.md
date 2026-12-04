@@ -274,6 +274,31 @@ name is used as it is: setup installs nothing in its place. Answers
 are spoken by Kokoro or Piper if installed, else by the browser. A browser only gives
 a page the microphone on `localhost` or over HTTPS (`seeyourai tls setup`).
 
+### Each bot's avatar
+
+On the Talk page each bot is a 3D avatar in a card: tap it for a hop, drag it sideways to
+turn it, and the corner button shrinks it into the chat's header (tap it there to grow it
+back). It listens while you talk and moves its mouth with the answer. Until it is drawn, or
+where the browser has no WebGL, it is the orb.
+
+- **The default** is Eye-bot (`examples/buddies/eyebot/`, built into seeyourai), with the
+  bot's name printed on its shirt.
+- **Its colour comes from the bot's name**: the name is hashed to a hue on the colour wheel,
+  and Eye-bot's orange-to-pink is turned to that hue at the same lightness, so the eye and the
+  name stay readable in every colour. The same name gets the same colour on every device, with
+  nothing to set: `alphabot`, `betabot` and `gammabot` come out purple, yellow-green and
+  coral. The card and the hold-to-talk bar are tinted to match.
+- **A bot's own model**: put a VRM 1.0 file at `avatar.vrm` in the bot's folder, or use
+  **Upload .vrm** under **Avatar** in the bot's Config. It is shown in its own colours, and
+  the bot's name is printed only if the model has a mesh named `NameTag`. Up to 30 MB; a file
+  that is not a glTF binary is refused, and one that does not load shows the default.
+- **Back to the default**: **Use default** moves the file aside to `avatar.vrm.bak` (it is
+  never deleted), or move it yourself.
+
+![Three example bots, each in its own colour](media/avatar-bots.webp)
+
+![The Avatar section in a bot's Config](media/avatar-bot-page.webp)
+
 The mic in the Bot Mail compose box uses the same local transcription (hold it and talk):
 the words are added to the box and never sent by themselves. No page uses the browser's own
 speech recognition, which would upload the audio.

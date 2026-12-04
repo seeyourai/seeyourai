@@ -6,9 +6,10 @@
 //   bun run build --target bun-linux-x64              dist/seeyourai-linux-x64 (cross-compiles)
 //   bun run build --target … --outfile PATH --version 2026.12.1
 //
-// 1. The dashboard's JavaScript is built from src/ui (a checkout builds it on first request).
+// 1. What the dashboard serves built (BUILT in src/commands/ui-built.ts: its JavaScript, the
+//    talk page's 3D renderer, the default avatar) is built (a checkout builds each on first request).
 // 2. Every file the harness reads at run time (EMBEDDED_PATHS in src/lib/core/assets.ts) and
-//    that bundle are embedded with `import … with { type: 'file' }`, from an entry point
+//    those are embedded with `import … with { type: 'file' }`, from an entry point
 //    written to dist/build/entry.ts that hands them to src/binary.ts.
 // 3. `bun build --compile` makes the binary, with the CLI, the channel servers
 //    (`seeyourai internal channel <name>`) and their packages inside.
@@ -16,11 +17,11 @@
 
 import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { parseArgs } from '../src/lib/core/args.ts'
-import { EMBEDDED_PATHS, UI_BUNDLE, type EmbeddedAssets } from '../src/lib/core/assets.ts'
+import { EMBEDDED_PATHS, type EmbeddedAssets } from '../src/lib/core/assets.ts'
 import { repoVersion } from '../src/lib/core/release-version.ts'
-import { buildDashboardJs } from '../src/commands/static-routes.ts'
+import { BUILT } from '../src/commands/ui-built.ts'
 import { sourceHash } from '../packages/talk-sdk/release.ts'
 
 const ROOT = join(import.meta.dir, '..')
@@ -46,15 +47,16 @@ async function main(argv: string[]): Promise<void> {
   const version = values.version ?? process.env.SEEYOURAI_BUILD_VERSION ?? repoVersion(ROOT).version
 
   rmSync(WORK, { recursive: true, force: true })
-  mkdirSync(join(WORK, 'ui-bundle'), { recursive: true })
 
-  const js = await buildDashboardJs()
-  if (!js) throw new Error('the dashboard bundle did not build (src/ui/main.tsx)')
-  writeFileSync(join(WORK, UI_BUNDLE), js)
-
-  // Repository path → where the file is now (the bundle is in WORK).
+  // Repository path → where the file is now (what is built is in WORK).
   const files = new Map<string, string>(EMBEDDED_PATHS.flatMap(filesUnder).map(rel => [rel, join(ROOT, rel)]))
-  files.set(UI_BUNDLE, join(WORK, UI_BUNDLE))
+  for (const [rel, make] of Object.entries(BUILT)) {
+    const out = await make()
+    if (!out) throw new Error(`${rel} did not build`)
+    mkdirSync(dirname(join(WORK, rel)), { recursive: true })
+    writeFileSync(join(WORK, rel), out)
+    files.set(rel, join(WORK, rel))
+  }
 
   const hash = createHash('sha256')
   const executable: string[] = []

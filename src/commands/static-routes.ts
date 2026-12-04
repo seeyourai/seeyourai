@@ -1,9 +1,9 @@
-// The dashboard's page and what it loads: the React bundle and its styles, the PWA
-// manifest, the service worker and the icon, and the page itself for any path that
-// is not an API.
+// The dashboard's page and what it loads: the React bundle and its styles, the talk
+// page's 3D renderer, the PWA manifest, the service worker and the icon, and the page
+// itself for any path that is not an API.
 
-import { join } from 'node:path'
-import { assets, SOURCE_ROOT, UI_BUNDLE } from '../lib/core/assets.ts'
+import { assets, BUDDY_BUNDLE, UI_BUNDLE } from '../lib/core/assets.ts'
+import { built } from './ui-built.ts'
 import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { knownBots, NO_STORE, type RouteCtx } from './route-kit.ts'
 
@@ -11,30 +11,6 @@ export interface StaticOpts {
   botsDir?: string
   seeyouraiHome?: string
   hasSession: RosterOpts['hasSession']
-}
-
-/** Builds the dashboard's React bundle from src/ui. scripts/build.ts runs it at release time. */
-export async function buildDashboardJs(): Promise<string | null> {
-  const res = await Bun.build({
-    entrypoints: [join(SOURCE_ROOT, 'src', 'ui', 'main.tsx')],
-    target: 'browser',
-    minify: true,
-    define: { 'process.env.NODE_ENV': '"production"' },
-  })
-  if (!res.success || !res.outputs[0]) return null
-  return res.outputs[0].text()
-}
-
-// The React UI bundle: the one built into a binary, or built from src/ui on first request; cached.
-let nextJsCache: string | null = null
-async function getNextJs(): Promise<string | null> {
-  if (nextJsCache) return nextJsCache
-  try {
-    nextJsCache = assets().has(UI_BUNDLE) ? await assets().read(UI_BUNDLE) : await buildDashboardJs()
-    return nextJsCache
-  } catch {
-    return null
-  }
 }
 
 // Inlined into the shell so the page is styled before the JS bundle loads.
@@ -118,8 +94,11 @@ async function nextShell(): Promise<string> {
 }
 
 export async function staticRoutes(_req: Request, url: URL, ctx: RouteCtx, o: StaticOpts): Promise<Response | null> {
-  if (url.pathname === '/next.js') {
-    const js = await getNextJs()
+  // The page's bundle, and the 3D renderer it imports where an avatar is shown (three.js
+  // inside, so it is not in every page's bundle).
+  const bundle = url.pathname === '/next.js' ? UI_BUNDLE : url.pathname === '/buddy.js' ? BUDDY_BUNDLE : null
+  if (bundle) {
+    const js = await built(bundle)
     return new Response(js ?? '/* see-your-ai bundle unavailable */', {
       status: js ? 200 : 500,
       headers: { 'content-type': 'application/javascript; charset=utf-8', ...NO_STORE },

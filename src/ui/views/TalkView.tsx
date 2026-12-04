@@ -19,7 +19,7 @@ import {
 } from '../../../packages/talk-sdk/src/ui.ts'
 import { usePageSDK } from '../usePageSDK.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
-import { HistoryPanel, micBlocked, OwnerStage, PrivacyNote, RepliesPanel, VoicePanel } from '../components/talk-parts.tsx'
+import { ChatAvatarBar, HistoryPanel, micBlocked, OwnerStage, PrivacyNote, RepliesPanel, VoicePanel } from '../components/talk-parts.tsx'
 
 /** Page-level prefs (the voice prefs live in the SDK — the SDK's prefs.ts has every key). */
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
@@ -207,7 +207,7 @@ export function TalkView() {
   // Whatever is being set up, that the microphone is on is to be seen.
   const micOn = liveOn || phase === 'recording'
   const stageEl = <OwnerStage sdk={sdk} state={state} avail={avail} onPointerDown={onPointerDown} now={now}
-    setup={!micOn && (settingUp || why === 'no-whisper') ? setupEl : undefined} />
+    setup={!micOn && (settingUp || why === 'no-whisper') ? setupEl : undefined} onMinimize={() => chooseMode('chat')} />
   // The composer's mic: the same hold-to-talk as the big button.
   const miniWhy = why === 'insecure' ? 'The microphone needs an https page' : null
   const miniMic = (
@@ -310,7 +310,7 @@ export function TalkView() {
         )}
         {full && notesEl}
         <div className="talk-main">
-          {mode === 'chat' ? chatEl : (
+          {mode === 'chat' ? <><ChatAvatarBar sdk={sdk} state={state} now={now} onExpand={() => chooseMode('talk')} />{chatEl}</> : (
             <>
               {stageEl}
               {bot && (
