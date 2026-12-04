@@ -91,6 +91,11 @@ function currentLabel(route: Route): string {
   return TABS.find(t => t.id === route.tab)?.label ?? 'See Your AI'
 }
 
+/** Phone location sharing is opt-in; the page says when it is on (static-routes LOCATION_META). */
+function locationOn(): boolean {
+  return typeof document !== 'undefined' && document.querySelector('meta[name="seeyourai-location"]')?.getAttribute('content') === 'on'
+}
+
 // The navigation destinations, as real links so cmd-click / new-tab / the back
 // button all keep working. Used by both the desktop bar and the mobile drawer.
 function NavLinks({ route, onNavigate, variant, onSignOut }: {
@@ -124,6 +129,12 @@ function NavLinks({ route, onNavigate, variant, onSignOut }: {
           </a>
         )
       })}
+      {/* The location map is a page of its own, not a React route: a full-page link. */}
+      {locationOn() && (variant === 'bar' ? (
+        <button key="location" onClick={() => { window.location.href = '/location' }}>Location</button>
+      ) : (
+        <a key="location" className="item" href="/location" onClick={onNavigate}>Location</a>
+      ))}
     </>
   )
 }

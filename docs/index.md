@@ -28,6 +28,7 @@ dashboard is as powerful as a shell. Read [Security](SECURITY.md) first.
 - [Schedules](SCHEDULES.md): prompts that run on a cron line
 - [Sync](SYNC.md): the brain is a git repo, committed and pushed as it changes
 - [Ollama](OLLAMA.md): run a bot on a local model instead of your Claude plan (experimental)
+- [Location](LOCATION.md): a phone's location on a map, kept on your machine (off unless you turn it on)
 
 ## Channels
 

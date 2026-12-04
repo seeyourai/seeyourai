@@ -37,6 +37,7 @@ import { checkShortSignIn } from '../lib/access/short-signin.ts'
 import { createSeenTracker } from '../lib/access/device-requests.ts'
 import { notifierFromEnv } from '../lib/access/device-notifier.ts'
 import { ALARM_WHEN_DAYS_LEFT, ensureCert, renewalLogLine } from '../lib/access/tls-cert.ts'
+import { locationSettings } from '../lib/location/location.ts'
 import type { ServerWebSocket } from 'bun'
 
 
@@ -159,6 +160,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     verifyHost: opts.verifyHost ?? createHostVerifier(),
     tokenOf: req => parseCookies(req.headers.get('cookie'))[SESSION_COOKIE],
     touched: token => deviceSeen.touch(token),
+    location: () => locationSettings(opts.seeyouraiHome ?? defaultHarnessHome()),
     logRefusal,
   })
 
@@ -186,6 +188,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     )
   }
   if (loginOnly.cidrs.length) console.error(`daemon: sign-in page only for ${loginOnly.cidrs.join(', ')}`)
+  {
+    // Read again on every request; this line only says how it started.
+    const loc = await locationSettings(opts.seeyouraiHome ?? defaultHarnessHome())
+    if (loc.on) {
+      console.error(`daemon: phone location sharing is ON (/api/location, /location); ${loc.token ? 'a post needs LOCATION_TOKEN' : 'no LOCATION_TOKEN set, so anyone the network lets in can post, and with sign-in required no phone can'}`)
+    }
+  }
   {
     const auth = await loadAuth(authDir(opts.seeyouraiHome))
     const mode = signInMode(auth)

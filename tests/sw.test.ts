@@ -3,7 +3,7 @@
 // routes here, with a stand-in for the browser's cache.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
@@ -87,9 +87,10 @@ describe('the offline shell', () => {
     expect([...empty.store.keys()]).toEqual([])
   })
 
-  test('a page of its own is not the app: /login, and a redirect that ended on one', async () => {
+  test('a page of its own is not the app: /login, /location (when on), and a redirect that ended on one', async () => {
+    await writeFile(join(home, 'config'), 'SEEYOURAI_LOCATION=on\n')
     const w = await worker(daemon)
-    for (const p of ['/login']) {
+    for (const p of ['/login', '/location']) {
       const r = (await w.go(p))!
       expect([p, r.status, r.headers.get('content-type')]).toEqual([p, 200, 'text/html; charset=utf-8'])
     }

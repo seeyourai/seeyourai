@@ -5,7 +5,8 @@
 import { join } from 'node:path'
 import { assets, SOURCE_ROOT, UI_BUNDLE } from '../lib/core/assets.ts'
 import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
-import { knownBots, NO_STORE, type RouteCtx } from './route-kit.ts'
+import { locationSettings } from '../lib/location/location.ts'
+import { homeOf, knownBots, NO_STORE, type RouteCtx } from './route-kit.ts'
 
 export interface StaticOpts {
   botsDir?: string
@@ -91,7 +92,10 @@ function buildManifest(bots: { name: string; running: boolean }[]): string {
   })
 }
 
-async function nextShell(): Promise<string> {
+/** The page tells the app which opt-in features are on: the nav shows a Location entry only then. */
+export const LOCATION_META = '<meta name="seeyourai-location" content="on">'
+
+async function nextShell(o: { location: boolean }): Promise<string> {
   const css = await getNextCss()
   return `<!doctype html>
 <html lang="en">
@@ -106,7 +110,7 @@ async function nextShell(): Promise<string> {
 <meta name="apple-mobile-web-app-title" content="See Your AI">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/icon.svg">
-<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon.svg">${o.location ? `\n${LOCATION_META}` : ''}
 <title>See Your AI</title>
 <style>${css}</style>
 </head>
@@ -147,7 +151,8 @@ export async function staticRoutes(_req: Request, url: URL, ctx: RouteCtx, o: St
   // The React UI is the catch-all for any non-API path not already claimed. An
   // unknown /api/* stays a 404 rather than being handed HTML.
   if (!url.pathname.startsWith('/api/')) {
-    return new Response(await nextShell(), { headers: { 'content-type': 'text/html; charset=utf-8' } })
+    const location = (await locationSettings(homeOf(o))).on
+    return new Response(await nextShell({ location }), { headers: { 'content-type': 'text/html; charset=utf-8' } })
   }
   return null
 }

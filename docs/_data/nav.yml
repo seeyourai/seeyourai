@@ -12,6 +12,7 @@
     - { title: Schedules, url: /SCHEDULES.html }
     - { title: Sync, url: /SYNC.html }
     - { title: Ollama, url: /OLLAMA.html }
+    - { title: Location, url: /LOCATION.html }
 - title: Channels
   pages:
     - { title: Telegram, url: /TELEGRAM.html }

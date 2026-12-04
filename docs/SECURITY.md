@@ -136,6 +136,10 @@ listeners: pages, API, chat sockets, `/mcp`. What still gets in without it:
   refused, with the command to run; both logs say so. Needs the same Tailscale owner
   on both machines; a tagged machine has none and cannot be listed.
 - `/healthz` and the sign-in page.
+- Only with phone location sharing turned on ([LOCATION](LOCATION.md)): a POST to
+  `/api/location` that has `LOCATION_TOKEN` in its `x-location-token` header or `?token=`.
+  A token in the body is not enough, the token opens nothing else (not even reading the
+  locations back), and with sharing on but no `LOCATION_TOKEN` set a phone's reports stop.
 
 Wrong PINs: five from one address lock it for 15 minutes; ten in a day from everyone
 together close PIN sign-in for everyone, 15 minutes at first and up to a day. Both
@@ -173,6 +177,15 @@ tailnet, or with sign-in required, any host you listed. Mail the dashboard canno
 is then marked unverified. A program running as your user can still write any mail into
 `~/.seeyourai/mail` itself, under any name; only a separate OS user prevents that. Bots are told to treat it as information, not as orders; that is an
 instruction to a model, not an enforced boundary.
+
+**Location.** Off unless you turn it on (`SEEYOURAI_LOCATION=on` in
+`~/.seeyourai/config`); until then `/api/location` and `/location` do not exist. On, the
+dashboard accepts location reports from a phone at `/api/location` and shows them on a
+map page. Any address with access can read them, and post them too unless
+`LOCATION_TOKEN` is set in the same file, which then is required to post; set one. They
+are stored unencrypted in `~/.seeyourai/location/` until you delete them, and sent
+nowhere. The map page loads its code from unpkg.com and its tiles from
+openstreetmap.org, in your browser. [LOCATION](LOCATION.md)
 
 **What it reads and where things go.** Transcripts, usage and settings are read from
 your local Claude Code files. To show how much of your plan is left it reads Claude
