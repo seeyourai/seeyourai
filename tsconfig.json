@@ -34,7 +34,7 @@
   // code too; its built output is no source at all.
   "exclude": [
     "src/ui/**/*",
-    "packages/talk-sdk/src/core.ts", "packages/talk-sdk/src/ui.ts", "packages/talk-sdk/src/browser/**/*", "packages/talk-sdk/src/react/**/*",
+    "packages/talk-sdk/src/core.ts", "packages/talk-sdk/src/ui.ts", "packages/talk-sdk/src/browser/**/*", "packages/talk-sdk/src/react/**/*", "packages/buddy-sdk/src/three.ts", "packages/buddy-sdk/demo/web/**/*",
     "packages/*/dist", "packages/*/out", "dist"
   ]
 }

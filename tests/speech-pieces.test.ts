@@ -689,3 +689,52 @@ describe('domSpeech', () => {
     expect(d.hasBrowser!()).toBe(true)
   })
 })
+
+describe('speaker: the mouth follows the player', () => {
+  // One piece with a known envelope (10 windows of 100 ms) and a player that says how far in it is.
+  function clockRig(playerAt: () => number, withClock = true) {
+    const clock = fakeClock()
+    const playing: (() => void)[] = []
+    const env = { windowMs: 100, envelope: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9] }
+    const out: SpeechOutputs = {
+      prime() {},
+      stop() { while (playing.length) playing.shift()!() },
+      render: async text => ({ clip: text as unknown as Blob, engine: 'kokoro', envelope: env }),
+      play: () => new Promise(res => playing.push(res)),
+      browser: async () => {},
+      ...(withClock ? { clockFor: () => playerAt } : {}),
+    }
+    const sp = createSpeaker(out, clock)
+    const pieces: { envelope: number[]; clock?: () => number }[] = []
+    void sp.say('Just the one sentence.', 'piper', P, undefined, (e, c) => { pieces.push({ envelope: [...e.envelope], ...(c ? { clock: c } : {}) }) })
+    return { pieces }
+  }
+  test('with a player clock, the piece comes with it, counted from the start of what is sent', async () => {
+    let at = 0
+    const r = clockRig(() => at)
+    await flush(30)
+    expect(r.pieces.length).toBe(1)
+    expect(r.pieces[0]!.envelope.length).toBe(10)
+    at = 0.35
+    expect(r.pieces[0]!.clock!()).toBeCloseTo(0.35)
+  })
+  test('an envelope that comes late skips what the PLAYER has played, and its clock is offset to match', async () => {
+    const r = clockRig(() => 0.3)
+    await flush(30)
+    expect(r.pieces[0]!.envelope).toEqual([0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9])
+    expect(r.pieces[0]!.clock!()).toBeCloseTo(0)
+  })
+  test('not sounding (negative) stays negative, so a mouth stays shut', async () => {
+    let at = 0
+    const r = clockRig(() => at)
+    await flush(30)
+    at = -1
+    expect(r.pieces[0]!.clock!()).toBeLessThan(0)
+  })
+  test('without a player clock nothing changes: no clock is passed', async () => {
+    const r = clockRig(() => 0, false)
+    await flush(30)
+    expect(r.pieces[0]!.clock).toBeUndefined()
+    expect(r.pieces[0]!.envelope.length).toBe(10)
+  })
+})

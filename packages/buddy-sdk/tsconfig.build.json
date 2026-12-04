@@ -1,0 +1,15 @@
+// The package's .d.ts files (build.ts runs it). Like the talk SDK's, they keep the repo's tree
+// under dist/types: the talk adapter takes its event types from the talk SDK's source.
+{
+  "extends": "../../tsconfig.ui.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "../..",
+    "outDir": "dist/types"
+  },
+  "include": [],
+  "exclude": [],
+  "files": ["src/index.ts", "src/three.ts"]
+}

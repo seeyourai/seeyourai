@@ -405,7 +405,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
   const sayWith = (text: string, prefs: VoicePrefs, engine = state.voice.effEngine, onStart?: () => void) => speaker.say(
     text, engine, prefs,
     () => { onStart?.(); news.step('speaking') },
-    envelope => news.piece(envelope),
+    (envelope, clock) => news.piece(envelope, clock),
   )
   /** Not an answer, but said when asked to. In live talk only while it listens, or its mic would take it for a person. */
   const sayNow = async (work: (onStart?: () => void) => Promise<unknown>): Promise<boolean> => {

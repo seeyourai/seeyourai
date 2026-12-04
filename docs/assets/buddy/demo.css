@@ -1,0 +1,91 @@
+/* The live buddy on buddy-sdk.html (docs/assets/buddy/demo.js builds the markup).
+ * Uses site.css's colours; the site is dark only. */
+
+.bd { margin: 1.6em 0 2em; }
+.bd-stage {
+  position: relative; aspect-ratio: 16 / 10; min-height: 300px; max-height: 70vh;
+  border-radius: var(--radius); border: 1px solid var(--border);
+  background:
+    radial-gradient(60% 70% at 50% 35%, rgba(236, 72, 153, .10), rgba(249, 115, 22, .04) 60%, transparent),
+    var(--surface);
+  overflow: hidden;
+}
+.bd-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.bd-canvas:active { cursor: grabbing; }
+.bd-lines, .bd-labels { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* Markers sit on any colour (a white shirt, skin, the dark stage): light dots in a dark ring, and
+ * light leader lines with a dark halo. The joint under the pointer is in the accent colour. */
+.bd-lines { filter: drop-shadow(0 0 1px rgba(0, 0, 0, .85)) drop-shadow(0 1px 2px rgba(0, 0, 0, .45)); }
+.bd-lead { stroke: rgba(240, 240, 242, .8); stroke-width: 1.25; }
+.bd-dot { fill: #f6f6f7; stroke: #0b0b0c; stroke-width: 2; }
+.bd-dot.bd-hot { fill: var(--from); }
+.bd-lead.bd-hot { stroke: var(--from); stroke-width: 1.75; }
+.bd-bone-hot { stroke: var(--from); stroke-width: 6; stroke-linecap: round; opacity: .8; }
+.bd-label {
+  position: absolute; transform: translateY(-50%); white-space: nowrap;
+  font: 12px/1 var(--mono); color: var(--text-dim);
+  padding: 2px 4px; border-radius: 4px; background: rgba(11, 11, 12, .55);
+}
+.bd-label.bd-hot { color: #fff; background: var(--from); }
+.bd-status {
+  position: absolute; left: 0; right: 0; bottom: 12px; margin: 0 !important; padding: 0 16px;
+  text-align: center; font-size: 15px; color: var(--text-dim);
+}
+.bd-status[hidden] { display: none; }
+.bd-progress {
+  display: block; width: min(320px, 70%); height: 6px; margin: 8px auto 0;
+  appearance: none; border: 0; border-radius: 3px; background: rgba(255, 255, 255, .12); overflow: hidden;
+}
+.bd-progress[hidden] { display: none; }
+.bd-progress::-webkit-progress-bar { background: rgba(255, 255, 255, .12); }
+.bd-progress::-webkit-progress-value { background: var(--from); border-radius: 3px; transition: width .15s; }
+.bd-progress::-moz-progress-bar { background: var(--from); border-radius: 3px; }
+.bd-about a { color: inherit; text-decoration: underline; word-break: break-all; }
+
+.bd-small { font-size: 14.5px; color: var(--text-dim); line-height: 1.5; }
+.bd-about { margin: .7em 0 0 !important; }
+.bd-own { margin: .6em 0 0; }
+.bd-own[hidden] { display: none; }
+.bd-own .bd-small { display: block; margin-top: .4em; }
+.bd-row { display: flex; gap: 8px; }
+.bd-row .bd-input { flex: 1; min-width: 0; }
+
+.bd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin: 1em 0 .6em; }
+.bd-talk { display: inline-flex; align-items: center; gap: 12px; margin-left: auto; }
+
+.bd-field { display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--text-dim); margin: .5em 0; }
+.bd-field output { font: 13px var(--mono); color: var(--text); min-width: 2.5em; }
+.bd-check { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--text-dim); cursor: pointer; }
+.bd-check input { accent-color: var(--to); width: 18px; height: 18px; margin: 0; }
+.bd-range { flex: 1; max-width: 280px; accent-color: var(--to); }
+
+.bd-select, .bd-input, .bd-btn, .bd-chip, .bd-file {
+  font: inherit; font-size: 15px; color: var(--text);
+  background: var(--raised); border: 1px solid var(--border); border-radius: 10px;
+}
+.bd-select, .bd-input { padding: 7px 10px; min-height: 40px; }
+.bd-input { width: 100%; max-width: 320px; }
+.bd-file { font-size: 14px; padding: 4px; max-width: 100%; }
+.bd-btn { padding: 8px 16px; min-height: 40px; cursor: pointer; }
+.bd-btn:hover, .bd-chip:hover { border-color: rgba(236, 72, 153, .55); }
+.bd-primary { border: 0; background: var(--grad); color: #fff; font-weight: 650; min-width: 84px; }
+
+.bd-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 28px; }
+.bd-group { min-width: 0; }
+.doc .bd-group h3 { margin: 1.4em 0 .3em; font-size: 1.05rem; }
+.bd-group .bd-small { margin: 0 0 .6em; }
+.bd-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: .4em 0; }
+.bd-chip { padding: 5px 11px; min-height: 36px; font-size: 14px; cursor: pointer; }
+.bd-chip[aria-pressed="true"] { border-color: transparent; background: var(--grad); color: #fff; }
+
+.doc pre.bd-code { margin: .5em 0 0; padding: 9px 12px; font-size: 13px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc pre.bd-code code { white-space: inherit; }
+.bd-updates { margin-top: 1.6em !important; }
+.doc pre.bd-log { max-height: 15em; overflow: auto; }
+
+@media (max-width: 600px) {
+  .bd-stage { aspect-ratio: 1 / 1; min-height: 0; }
+  .bd-label { font-size: 10px; padding: 1px 3px; }
+  .bd-talk { margin-left: 0; }
+  .bd-controls { grid-template-columns: 1fr; }
+}

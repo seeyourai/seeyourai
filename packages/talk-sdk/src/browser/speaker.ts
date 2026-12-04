@@ -29,6 +29,12 @@ export interface SpeechOutputs {
   render(text: string, prefs: VoicePrefs, o: { engine: string | null; signal: AbortSignal }): Promise<RenderedPiece<Blob> & { envelope?: SpeechEnvelope | Promise<SpeechEnvelope | null> }>
   /** Play a rendered piece; settles when it has ended or stop() was called. */
   play(clip: Blob): Promise<void>
+  /**
+   * Optional: how far into `clip` the listener is, in seconds, read from the player itself
+   * (audio.currentTime). Negative while `clip` is not the one sounding. A mouth or a meter that
+   * follows this stays in step with the voice however late playback starts.
+   */
+  clockFor?(clip: Blob): () => number
   /** Say it with the browser's voice. */
   browser(text: string, pitch: number, rate: number, live: () => boolean): Promise<void>
   /** There is a browser voice to fall back to. Absent = yes. */
@@ -68,7 +74,7 @@ export function createSpeaker(out: SpeechOutputs, clock: SpeakerClock = {}) {
     },
     /** `onStart`: the first sound is about to be heard (once; not when it is dropped before that).
      *  `onPiece`: how loud a piece is from this moment on. */
-    say(raw: string, engine: Engine, prefs: VoicePrefs, onStart?: () => void, onPiece?: (e: SpeechEnvelope) => void): Promise<void> {
+    say(raw: string, engine: Engine, prefs: VoicePrefs, onStart?: () => void, onPiece?: (e: SpeechEnvelope, clock?: () => number) => void): Promise<void> {
       const text = speakable(raw)
       if (!text) return Promise.resolve()
       const signal = ctl.signal
@@ -89,9 +95,19 @@ export function createSpeaker(out: SpeechOutputs, clock: SpeakerClock = {}) {
             play: r => {
               const t0 = now()
               let over = false
+              // What is left of the envelope from now (one that comes late skips what has been heard).
+              // "Now" is the player's own position when it can tell (out.clockFor), else time since
+              // play(); the clock that goes with it counts from the start of what is left.
+              const playerClock = out.clockFor?.(r.clip)
               const tell = (e: SpeechEnvelope | null) => {
-                const rest = e?.envelope.slice(Math.floor(Math.max(0, now() - t0) / e.windowMs))
-                if (e && rest?.length && !over && live()) { try { onPiece?.({ windowMs: e.windowMs, envelope: rest }) } catch { /* */ } }
+                if (!e || over || !live()) return
+                const heardMs = playerClock ? Math.max(0, playerClock() * 1000) : Math.max(0, now() - t0)
+                const skip = Math.floor(heardMs / e.windowMs)
+                const rest = e.envelope.slice(skip)
+                if (!rest.length) return
+                const from = (skip * e.windowMs) / 1000
+                const clock = playerClock && (() => { const c = playerClock(); return c < 0 ? -1 : c - from })
+                try { onPiece?.({ windowMs: e.windowMs, envelope: rest }, clock || undefined) } catch { /* */ }
               }
               if (r.envelope instanceof Promise) void r.envelope.then(tell).catch(() => { /* it stays unknown */ })
               else if (r.envelope) tell(r.envelope)

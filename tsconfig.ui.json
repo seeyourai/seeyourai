@@ -16,6 +16,6 @@
   "exclude": [],
   "include": [
     "src/ui/**/*",
-    "packages/talk-sdk/src/core.ts", "packages/talk-sdk/src/ui.ts", "packages/talk-sdk/src/browser/**/*", "packages/talk-sdk/src/react/**/*"
+    "packages/talk-sdk/src/core.ts", "packages/talk-sdk/src/ui.ts", "packages/talk-sdk/src/browser/**/*", "packages/talk-sdk/src/react/**/*", "packages/buddy-sdk/src/three.ts", "packages/buddy-sdk/demo/web/**/*"
   ]
 }
