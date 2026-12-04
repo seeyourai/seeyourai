@@ -24,6 +24,7 @@ examples/demo/out/
 
 # the talk SDK tarball (packages/talk-sdk/build.ts)
 packages/talk-sdk/out/
+packages/buddy-sdk/out/
 
 
 # Videos are hosted on the website (seeyour.ai/media), not in git.

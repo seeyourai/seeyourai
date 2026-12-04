@@ -34,6 +34,8 @@ export function createDomSpeech(render: SpeechOutputs['render']): SpeechOutputs 
   let silent: string | null = null
   /** Ends the clip that is playing: pausing an <audio> never fires `ended`. */
   let endClip: (() => void) | null = null
+  /** The clip the element holds now (for clockFor). */
+  let current: Blob | null = null
   const audio = () => {
     if (!el) { el = new Audio(); el.preload = 'auto' }
     return el
@@ -67,9 +69,13 @@ export function createDomSpeech(render: SpeechOutputs['render']): SpeechOutputs 
         endClip = resolve
         a.onended = () => resolve()
         a.onerror = () => reject(new Error('audio error'))
+        current = clip
         a.src = url
         a.play().catch(reject)
-      }).finally(() => { URL.revokeObjectURL(url) })
+      }).finally(() => { URL.revokeObjectURL(url); if (current === clip) current = null })
+    },
+    clockFor(clip) {
+      return () => (el && current === clip && !el.paused ? el.currentTime : -1)
     },
     hasBrowser: () => 'speechSynthesis' in window,
     browser(text, pitch, rate, live) {

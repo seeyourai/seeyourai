@@ -1,0 +1,19 @@
+{
+  "name": "@seeyourai/buddy-sdk",
+  "version": "0.0.0-dev",
+  "description": "A talking buddy any renderer can draw: a shared standard (a VRM-named skeleton, feelings, talking mouths, moves, talk phases), a small JSON state, a state machine with the talking mouth, an adapter that follows a talk SDK conversation, and an optional VRM renderer for three.js.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": { "types": "./dist/types/packages/buddy-sdk/src/index.d.ts", "default": "./dist/index.js" },
+    "./three": { "types": "./dist/types/packages/buddy-sdk/src/three.d.ts", "default": "./dist/three.js" },
+    "./build.json": "./dist/build.json",
+    "./package.json": "./package.json"
+  },
+  "peerDependencies": { "three": ">=0.160", "@pixiv/three-vrm": ">=3" },
+  "peerDependenciesMeta": { "three": { "optional": true }, "@pixiv/three-vrm": { "optional": true } },
+  "scripts": { "build": "bun build.ts" }
+}

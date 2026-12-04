@@ -36,6 +36,8 @@ export interface TurnNews {
   /** An error's own words, for a log. */
   detail?: string
   envelope?: SpeechEnvelope
+  /** With `envelope`, when the player can tell: seconds into that envelope's clip, read from the player (negative = not sounding). Follow it rather than your own timer. */
+  clock?: () => number
 }
 
 /** Holding: a voice that stopped this long ago is not there any more (longer than any syllable gap). */
@@ -77,7 +79,7 @@ export function createTurnNews(emit: (n: TurnNews) => void, now: () => number) {
       if (last !== 'listening' && last !== 'hearing') return
       if (on) { heardAt = now(); step('hearing') } else if (now() - heardAt > HEARD_HOLD_MS) step('listening')
     },
-    piece(envelope: SpeechEnvelope) { if (last === 'speaking') emit({ step: 'speaking', mode, envelope }) },
+    piece(envelope: SpeechEnvelope, clock?: () => number) { if (last === 'speaking') emit({ step: 'speaking', mode, envelope, ...(clock ? { clock } : {}) }) },
     cut() { if (last === 'speaking') step('interrupted') },
     end(reason: TurnReason, detail?: string) {
       if (!active) return

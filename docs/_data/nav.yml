@@ -20,6 +20,7 @@
   pages:
     - { title: App talk API, url: /app-talk-api.html }
     - { title: Talk SDK, url: /talk-sdk.html }
+    - { title: Buddy SDK, url: /buddy-sdk.html }
     - { title: Live talk primitives, url: /live-talk.html }
     - { title: Talk journal, url: /talk-journal.html }
 - title: Security & privacy

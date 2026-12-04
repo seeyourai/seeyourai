@@ -38,6 +38,7 @@ dashboard is as powerful as a shell. Read [Security](SECURITY.md) first.
 
 - [App talk API](app-talk-api.md): let your own app talk to a bot
 - [Talk SDK](talk-sdk.md): hold to talk, live talk and typing, from an app
+- [Buddy SDK](buddy-sdk.md): a 3D buddy that listens, thinks and talks along, live in the page
 - [Live talk primitives](live-talk.md): the hands-free loop under the talk SDK
 - [Talk journal](talk-journal.md): short notes of finished web chats, for bots that clear their context
 
