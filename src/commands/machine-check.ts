@@ -181,8 +181,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   }
 
   function cron(): Found {
-    const fix = { text: 'Run this in a terminal on this machine. macOS may ask whether it may administer your computer; allow it.', command: 'seeyourai install-cron' }
-    if (!mac) fix.text = 'Run this in a terminal on this machine.'
+    const fix = { text: 'Run this in a terminal on this machine.', command: 'seeyourai install-cron' }
     let at: number
     try {
       at = statSync(join(machineWatchdogDir(d.seeyouraiHome), 'last_tick')).mtimeMs
@@ -208,7 +207,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     }
     if (owner === 'other') return { state: 'fail', detail: `Not running. ${otherDaemon(d.port)}` }
     const install = binary
-      ? { text: 'Install it as a service.', command: `${BINARY_INSTALL} --with-daemon` }
+      ? { text: 'Install it as a service. This also updates the command to the latest release.', command: BINARY_INSTALL }
       : { text: 'Install it as a service, in the seeyourai folder.', command: './install.sh --with-daemon' }
     if (!existsSync(unit)) return { state: 'fail', detail: `${up ? 'It is running, but' : 'Not running, and'} not installed as a service, so it does not come back after a restart.`, fix: install }
     const loaded = mac

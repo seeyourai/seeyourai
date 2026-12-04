@@ -21,8 +21,8 @@ export const RELEASES = `https://github.com/${REPO}/releases`
 /** GitHub's API for this repository's releases. */
 export const RELEASES_API = `https://api.github.com/repos/${REPO}/releases`
 
-/** Installs the latest release's binary (and is how a binary install is made in the first place). */
-export const BINARY_INSTALL = `curl -fsSL ${RELEASES}/latest/download/install.sh | bash -s -- --binary`
+/** Installs the latest release's binary, with the dashboard service and the tick (and is how a binary install is made in the first place). */
+export const BINARY_INSTALL = `curl -fsSL ${RELEASES}/latest/download/install.sh | bash`
 
 /** The checksums file every release carries. */
 export const SUMS_ASSET = 'SHA256SUMS'
