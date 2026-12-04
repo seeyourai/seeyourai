@@ -357,6 +357,8 @@ const TELEMETRY_GROUP = 'Telemetry / OpenTelemetry'
 // Shown even with no TELEGRAM_* keys, so a bot without Telegram can be given it.
 const TELEGRAM_GROUP = 'Telegram'
 const TELEGRAM_TOKEN = 'TELEGRAM_BOT_TOKEN'
+// The Telegram section shows these itself, with what they are for.
+const TELEGRAM_OWN = [TELEGRAM_TOKEN, 'TELEGRAM_CHAT_ID']
 const CONFIG_GROUPS: { title: string; match: (k: string) => boolean }[] = [
   { title: 'Launch command', match: k => k === 'BOT_CMD' },
   { title: 'Model provider', match: k => k.startsWith('BOT_PROVIDER') || k === 'BOT_CLAUDE_CONFIG_DIR' },
@@ -428,8 +430,8 @@ function BotConfigPanel({ bot }: { bot: string }) {
   // The Telegram section saves its token through the same config write, and lets a failure
   // reach it, so it can say so next to the field.
   const changed = async () => { setDirty(true); setEdits(n => n + 1); await load(reveal) }
-  const saveToken = async (value: string) => { await api.setConfig(bot, TELEGRAM_TOKEN, value); await changed() }
-  const removeToken = async () => { await api.unsetConfig(bot, TELEGRAM_TOKEN); await changed() }
+  const saveKey = async (key: string, value: string) => { await api.setConfig(bot, key, value); await changed() }
+  const removeKey = async (key: string) => { await api.unsetConfig(bot, key); await changed() }
   const restart = async () => {
     if (!window.confirm(`Restart "${bot}" to apply config changes? This interrupts its work.`)) return
     setBusy('__restart'); setErr(null)
@@ -456,7 +458,7 @@ function BotConfigPanel({ bot }: { bot: string }) {
           {groupConfig(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
             const telegram = g.title === TELEGRAM_GROUP
-            const rows = g.items.filter(e => !(e.key === 'BOT_CMD' && !e.masked) && !(telegram && e.key === TELEGRAM_TOKEN))
+            const rows = g.items.filter(e => !(e.key === 'BOT_CMD' && !e.masked) && !(telegram && TELEGRAM_OWN.includes(e.key)))
             return (
               <div key={g.title} style={{ marginBottom: 16 }}>
                 <div className="h2" style={groupHeadStyle}>{g.title}</div>
@@ -467,7 +469,7 @@ function BotConfigPanel({ bot }: { bot: string }) {
                 )}
                 {telegram && (
                   <TelegramPanel bot={bot} token={g.items.find(e => e.key === TELEGRAM_TOKEN)} edits={edits}
-                    onSaveToken={saveToken} onRemoveToken={removeToken} onChanged={() => void changed()} />
+                    onSaveKey={saveKey} onRemoveKey={removeKey} onChanged={() => void changed()} onRestart={restart} />
                 )}
                 {cmd.map(e => (
                   <BotCmdEditor key={e.key} value={e.value} ollama={entries.some(x => x.key === 'BOT_PROVIDER' && x.value !== '')} busy={busy === e.key} onSave={v => save(e.key, v)} />

@@ -429,8 +429,19 @@ export interface BotConfig { bot: string; path: string; entries: ConfigEntry[] }
 
 // Mirrors commands/bot-telegram.ts. The token itself never comes back.
 export type DmPolicy = 'pairing' | 'allowlist' | 'disabled'
-export interface TelegramAccess { file: string; dmPolicy: DmPolicy; allowFrom: string[]; pending: number }
-export interface TelegramState { bot: string; enabled: boolean; hasToken: boolean; sharedWith: string[]; localModel: boolean; access: TelegramAccess }
+/** A pairing waiting for approval: the person was sent `code` in Telegram. Times are ms. */
+export interface PendingPairing { code: string; senderId: string; createdAt?: number; expiresAt?: number; expired: boolean }
+export interface TelegramAccess { file: string; dmPolicy: DmPolicy; allowFrom: string[]; pending: PendingPairing[] }
+export type PluginState = 'installed' | 'disabled' | 'missing'
+export interface TelegramPlugin { name: string; state: PluginState; fix: string; installing: boolean; lastError?: string }
+/** Observed, not configured: the bot's session is running, and its Telegram channel is up. */
+export interface ObservedTelegram { running: boolean; health: 'connected' | 'not-connected' | 'unknown'; detail: string }
+export interface TelegramAlerts { to?: string; via?: 'per-bot' | 'global' | 'legacy'; problem?: string }
+export interface TelegramState {
+  bot: string; enabled: boolean; hasToken: boolean; sharedWith: string[]; localModel: boolean
+  plugin: TelegramPlugin; observed: ObservedTelegram | null; chatId: string; alerts: TelegramAlerts; access: TelegramAccess
+}
+export interface TelegramApproved { ok: true; senderId: string; chatIdSet: string | null; alerts: TelegramAlerts; access: TelegramAccess; said: string }
 export type TelegramTest = { ok: true; username: string; sharedWith: string[] } | { ok: false; reason: string; sharedWith: string[] }
 
 export class ApiError extends Error {
@@ -688,10 +699,15 @@ export const api = {
   // A typed token goes in the body, never in an address.
   testTelegram: (bot: string, token?: string) =>
     postJSON<TelegramTest>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: 'test', ...(token ? { token } : {}) }),
-  telegramAccess: (bot: string, change: { policy: DmPolicy } | { allow: string } | { disallow: string }) => {
-    const body = 'policy' in change ? { action: 'policy', policy: change.policy } : 'allow' in change ? { action: 'allow', id: change.allow } : { action: 'disallow', id: change.disallow }
+  telegramAccess: (bot: string, change: { policy: DmPolicy } | { allow: string } | { disallow: string } | { deny: string }) => {
+    const body = 'policy' in change ? { action: 'policy', policy: change.policy } : 'allow' in change ? { action: 'allow', id: change.allow }
+      : 'deny' in change ? { action: 'deny', code: change.deny } : { action: 'disallow', id: change.disallow }
     return postJSON<{ ok: true; access: TelegramAccess }>(`/api/bot/${encodeURIComponent(bot)}/telegram`, body)
   },
+  approveTelegram: (bot: string, code: string) => postJSON<TelegramApproved>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: 'approve', code }),
+  /** 202 `{ pending: true }` = still installing: the GET says when it is done (plugin.installing). */
+  installTelegramPlugin: (bot: string) =>
+    postJSON<(TelegramState & { ok: true; output: string }) | { pending: true }>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: 'install-plugin' }),
   provider: (bot: string) => getJSON<ProviderState>(`/api/bot/${encodeURIComponent(bot)}/provider`),
   providerModels: (bot: string) => getJSON<ModelList>(`/api/bot/${encodeURIComponent(bot)}/provider/models`),
   setProvider: (bot: string, choice: ProviderChoice) =>

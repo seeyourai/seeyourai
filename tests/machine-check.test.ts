@@ -327,3 +327,46 @@ test('channel messages: typed instead is a warning, lost or a launch command err
   // Optional: the machine is still ready for bots.
   expect(machineOk(await machineChecks(deps()))).toBe(true)
 })
+
+describe('channel plugins', () => {
+  const TG = 'plugin:telegram@claude-plugins-official'
+  const lookup = (state: 'installed' | 'disabled' | 'missing') => async () => () => state
+
+  test('no bot loads a channel plugin: no row, and the plugins are never read', async () => {
+    addBot("BOT_CMD='claude --dangerously-load-development-channels server:mail'\n")
+    const never = async () => { throw new Error('read') }
+    expect(await get('plugins', deps({ plugins: never }))).toBeUndefined()
+  })
+
+  test('installed: ok, named', async () => {
+    addBot(`BOT_CMD='claude --channels ${TG}'\n`)
+    expect(await get('plugins', deps({ plugins: lookup('installed') }))).toMatchObject({ state: 'ok', detail: 'Installed: telegram@claude-plugins-official.' })
+  })
+
+  test('missing: a required failure that names the bot and the one command', async () => {
+    addBot(`BOT_CMD='claude --channels ${TG}'\n`)
+    const c = await get('plugins', deps({ plugins: lookup('missing') }))
+    expect(c).toMatchObject({ state: 'fail', required: true, fix: { command: 'claude plugin install telegram@claude-plugins-official --scope user' } })
+    expect(c.detail).toContain('one: plugin telegram@claude-plugins-official is not installed')
+    expect(machineOk(await machineChecks(deps({ plugins: lookup('missing') })))).toBe(false)
+  })
+
+  test('turned off: the fix is enable, not install', async () => {
+    addBot(`BOT_CMD='claude --channels ${TG}'\n`)
+    expect((await get('plugins', deps({ plugins: lookup('disabled') }))).fix?.command).toBe('claude plugin enable telegram@claude-plugins-official --scope user')
+  })
+
+  test('a bot on a local model gets no plugins, so it is not counted', async () => {
+    addBot(`BOT_PROVIDER=ollama\nBOT_CMD='claude --channels ${TG}'\n`)
+    expect(await get('plugins', deps({ plugins: lookup('missing') }))).toBeUndefined()
+  })
+
+  test('read from CLAUDE_CONFIG_DIR when nothing is passed', async () => {
+    addBot(`BOT_CMD='claude --channels ${TG}'\n`)
+    const dir = join(root, 'cfg')
+    mkdirSync(join(dir, 'plugins'), { recursive: true })
+    writeFileSync(join(dir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'telegram@claude-plugins-official': [{ scope: 'user', version: '0.0.7' }] } }))
+    expect((await get('plugins', deps({ env: { PATH: '/usual', CLAUDE_CONFIG_DIR: dir } }))).state).toBe('ok')
+    expect((await get('plugins', deps())).state).toBe('fail') // root/.claude has none
+  })
+})

@@ -20,7 +20,7 @@ import { CONSENT, createBot, nameError, NewBotError, planBot, type NewBotDeps, t
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
 import { botNow, type ReadyDeps } from './bot-ready.ts'
 import { configSet, configUnset, isSecretKey } from './bots.ts'
-import { changeTelegramAccess, readTelegramState, setTelegramEnabled, TelegramError, testTelegram } from './bot-telegram.ts'
+import { approveTelegramPairing, changeTelegramAccess, envOf, installTelegramPlugin, readTelegramState, setTelegramEnabled, TelegramError, testTelegram, type TelegramDeps } from './bot-telegram.ts'
 import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
@@ -37,6 +37,8 @@ export interface BotAdminDeps {
   timeUp?: (ms: number) => Promise<unknown>
   /** What the Telegram test asks Telegram with. Default the real fetch; a test passes its own. */
   telegramFetch?: FetchLike
+  /** What the Telegram section reads and runs: installed plugins, the channel's state, the plugin install. */
+  telegram?: Omit<TelegramDeps, 'fetch'>
 }
 
 const realTimer = (ms: number): Promise<unknown> => new Promise(r => setTimeout(r, ms))
@@ -325,8 +327,10 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
 
 // The Telegram section (bot-telegram.ts): GET what it shows, POST one change. Full access only,
 // as the provider routes. The token goes out of this machine only to Telegram's getMe, and
-// never back to the page.
+// never back to the page. Installing the plugin can outlast the server's 10-second idle limit:
+// past answerWithinMs the answer is 202, and GET says when it is done (plugin.installing).
 const TELEGRAM_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/telegram$/
+const TELEGRAM_ACTIONS = 'enable, disable, test, policy, allow, disallow, approve, deny, install-plugin'
 async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
   const m = TELEGRAM_RE.exec(url.pathname)
   if (!m) return null
@@ -334,25 +338,38 @@ async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
   if (refused) return refused
   const home = homeOf(o)
   const paths = { seeyouraiHome: home, botsDir: o.botsDir ?? botsDirOf(home), bot: m[1]! }
+  const deps: TelegramDeps = { ...o.deps?.telegram, fetch: o.deps?.telegramFetch }
   try {
-    if (req.method === 'GET') return Response.json(await readTelegramState(paths), nostore)
+    if (req.method === 'GET') return Response.json(await readTelegramState(paths, deps), nostore)
     if (req.method !== 'POST') return no('GET or POST only', 405)
     const b = (await req.json().catch(() => null)) as Record<string, unknown> | null
     const str = (k: string) => (typeof b?.[k] === 'string' ? (b[k] as string) : '')
     switch (b?.action) {
       case 'enable':
       case 'disable':
-        return Response.json({ ok: true, ...(await setTelegramEnabled(paths, b.action === 'enable')), ...(await readTelegramState(paths)) }, nostore)
+        return Response.json({ ok: true, ...(await setTelegramEnabled(paths, b.action === 'enable', deps)), ...(await readTelegramState(paths, deps)) }, nostore)
       case 'test':
-        return Response.json(await testTelegram(paths, str('token') || undefined, { fetch: o.deps?.telegramFetch }), nostore)
+        return Response.json(await testTelegram(paths, str('token') || undefined, deps), nostore)
       case 'policy':
-        return Response.json({ ok: true, access: await changeTelegramAccess(paths, { policy: str('policy') }) }, nostore)
+        return Response.json({ ok: true, access: await changeTelegramAccess(paths, { policy: str('policy') }, deps) }, nostore)
       case 'allow':
-        return Response.json({ ok: true, access: await changeTelegramAccess(paths, { add: str('id') }) }, nostore)
+        return Response.json({ ok: true, access: await changeTelegramAccess(paths, { add: str('id') }, deps) }, nostore)
       case 'disallow':
-        return Response.json({ ok: true, access: await changeTelegramAccess(paths, { remove: str('id') }) }, nostore)
+        return Response.json({ ok: true, access: await changeTelegramAccess(paths, { remove: str('id') }, deps) }, nostore)
+      case 'approve':
+        return Response.json({ ok: true, ...(await approveTelegramPairing(paths, str('code'), deps)) }, nostore)
+      case 'deny':
+        return Response.json({ ok: true, access: await changeTelegramAccess(paths, { deny: str('code') }, deps) }, nostore)
+      case 'install-plugin': {
+        await envOf(paths) // an unknown bot is a 404 before anything is installed
+        const timeUp = o.deps?.timeUp ?? realTimer
+        const r = await Promise.race([installTelegramPlugin(deps), timeUp(o.deps?.answerWithinMs ?? 7000).then(() => null)])
+        if (!r) return Response.json({ pending: true }, { status: 202, ...nostore })
+        if (!r.ok) return no(r.reason, 502)
+        return Response.json({ ok: true, output: r.output, ...(await readTelegramState(paths, deps)) }, nostore)
+      }
       default:
-        return no('action must be one of: enable, disable, test, policy, allow, disallow', 400)
+        return no(`action must be one of: ${TELEGRAM_ACTIONS}`, 400)
     }
   } catch (e) {
     return no(errorText(e), e instanceof TelegramError ? e.status : 500)

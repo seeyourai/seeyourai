@@ -10,6 +10,7 @@ import { providerProjectsRoot, resolveProvider } from '../lib/bot/provider.ts'
 import { channelsFromCmd, effortOf, modelOf } from '../lib/bot/bot-cmd.ts'
 import { readProcTable } from '../lib/system/proc.ts'
 import { botChannelStatus, type ChannelState } from '../lib/channels/channel-status.ts'
+import { userPlugins, type PluginLookup } from '../lib/claude/plugins.ts'
 import { sessionCreated } from '../lib/system/tmux.ts'
 import { countActiveSubagents } from '../lib/claude/subagents.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
@@ -88,6 +89,8 @@ export interface Fleet {
 export interface FleetOpts extends GatherOpts {
   /** Where Claude Code keeps its transcripts. */
   claudeProjectsDir?: string
+  /** Which Claude Code plugins are installed. Default: this user's, read once for the fleet. */
+  plugins?: PluginLookup
 }
 
 /** Does the bot's .mcp.json declare the web chat server? */
@@ -131,6 +134,10 @@ export async function gatherFleet(opts: FleetOpts): Promise<Fleet> {
   // ONE process-table read for the whole fleet — see botChannelStatus(rows).
   // Best-effort: if `ps` fails, every bot reports `unknown`, never a false green.
   const procRows = await readProcTable().catch(() => [])
+  // Read once too, and only if some bot loads a plugin channel: a channel whose plugin is not
+  // installed says so, instead of "no process".
+  let plugins: Promise<PluginLookup | null> | undefined = opts.plugins ? Promise.resolve(opts.plugins) : undefined
+  const pluginsOnce = () => (plugins ??= userPlugins().catch(() => null))
 
   const bots: FleetBot[] = []
   for (const s of scheds) {
@@ -172,7 +179,7 @@ export async function gatherFleet(opts: FleetOpts): Promise<Fleet> {
       ...((providerModel !== undefined || delivery.mode === 'typed') && webServer ? { typedWeb: true } : {}),
       webServer,
       delivery,
-      channelStates: (await botChannelStatus(s.bot, session, botCmd, procRows).catch(() => null))?.channels ?? [],
+      channelStates: (await botChannelStatus(s.bot, session, botCmd, procRows, { plugins: botCmd.includes('plugin:') ? await pluginsOnce() : null }).catch(() => null))?.channels ?? [],
       ...(provider ? { provider } : {}),
       emoji,
       uptimeSince: s.running ? await sessionCreated(session) : null,

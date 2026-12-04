@@ -1,58 +1,103 @@
 # Telegram
 
-Everything about running a bot on Telegram with the harness — the setup, and the
-handful of **non-obvious platform gotchas** nothing else warns you about. Most of these aren't seeyourai quirks; they're Telegram Bot API +
-BotFather behavior.
+How to talk to a bot from Telegram: setting it up from start to finish, and the
+**non-obvious platform gotchas** nothing else warns you about. Most of those aren't
+seeyourai quirks; they're Telegram Bot API and BotFather behavior.
 
 *Requires Claude Code v2.1.80+; channels are a research preview and may change.*
 
-## Setup — a fresh bot on Telegram
+## Setup, start to finish
 
-From the dashboard, the bot page's **Config → Telegram** section does steps 1, 2
-and 6: save the token, test it (a `getMe` call, which never reads messages), turn
-the channel on or off in `BOT_CMD` (applies at the next restart), and edit the
-policy and allowlist. It also warns when another bot has the same token. The
-steps below are the same thing from the command line.
+You need: a bot that runs on Claude, the Telegram app on your phone, and about five
+minutes. Open the dashboard, go to the bot's page, open **Config**, and find the
+**Telegram** section. Its checklist at the top shows what is done and what to do
+next. Work down it.
 
-![The bot page's Telegram section, with example data: on, token tested, a warning that another bot shares the token, and a two-id allowlist](media/telegram-form.webp)
+![A bot's Telegram section before setup, with example data: the checklist with nothing done yet, and a warning that the Telegram plugin is not installed](media/telegram-form-new.webp)
 
-Telegram needs a bot that runs on Claude. A bot on a local model ([Ollama](OLLAMA.md)) can't use it, because Claude Code turns channel plugins off for those. So Telegram is off for such a bot: its launch leaves the channel out even when `BOT_CMD` names it, and the section shows it off and won't turn it on. Switch the bot back to Claude and it comes back.
-
-1. **Token:** DM [@BotFather](https://t.me/BotFather) → `/newbot` → copy the token.
+1. **Install the Telegram plugin.** Press **Install plugin**. Claude Code hears
+   Telegram through a plugin, and a fresh machine does not have it. Without it
+   Claude Code starts the bot anyway and says nothing, so this step matters. It
+   installs for your user on this machine, once, for every bot. From a terminal it
+   is:
    ```bash
-   seeyourai bot config <bot> set TELEGRAM_BOT_TOKEN=123456:ABC...
+   claude plugin install telegram@claude-plugins-official --scope user
    ```
-2. **Enable the channel** in the bot's launch command (`BOT_CMD` in its `.env`):
-   `--channels plugin:telegram@claude-plugins-official`. If the bot also loads
-   mail or another development channel, put Telegram in *that* flag instead (see
+2. **Make a Telegram bot and save its token.** In Telegram, message
+   [@BotFather](https://t.me/BotFather), send `/newbot`, and answer its two
+   questions (a name, then a username ending in `bot`). It replies with a token
+   like `123456789:AAH…`. Paste it into **Bot token** and press **Save**.
+3. **Check the token works.** Press **Test connection**. It should say
+   `✓ Connected: this token is @your_bot`. The test only asks Telegram who the token
+   belongs to; it never reads messages.
+4. **Turn Telegram on.** Tick **Telegram on**.
+5. **Restart the bot.** Press **Restart** in the checklist (or the page's own
+   Restart button). The step turns green when the bot's Telegram channel is actually
+   running, not just configured.
+6. **Let yourself in.** In Telegram, open your new bot and send it any message. It
+   answers with a six-character code. On the page, under **Waiting to pair**, find that
+   same code and press **Approve**. The bot tells you in Telegram that you are
+   paired. Check the code matches the one you were sent: anyone who messages the bot
+   gets a code.
+
+   ![A pairing waiting for approval, with example data: a code, who sent it, and Approve and Deny buttons](media/telegram-pairing.webp)
+
+That's it. Message the bot and it answers.
+
+When you approve the first person, their id also goes into **Alerts**
+(`TELEGRAM_CHAT_ID`) if that is still empty. That is where the bot's own alerts go,
+like "back online" after a restart. See [the operator channel](#the-operator-channel-the-back-online-ping-and-alerts).
+
+**Optional: lock it down.** Once everyone who should reach the bot is in, set
+**Who can message it** to **allowlist**. Strangers are then ignored instead of being
+sent a code.
+
+![The Telegram section when it is set up, with example data: every step done, a warning that another bot shares the token, and a two-id allowlist](media/telegram-form.webp)
+
+### If a step won't go green
+
+- **Telegram plugin installed** stays red after pressing Install: the error is
+  shown under the button. Run the command above in a terminal to see the whole
+  message. `seeyourai doctor` also checks it for every bot.
+- **Token works** fails: copy the token again from @BotFather (`/mybots` → your bot
+  → API Token). A token has a number, a colon, then letters.
+- **Connected** stays red after a restart: `seeyourai bot status <bot>` says what the
+  channel is doing. If the plugin is missing it says so, with the command to run.
+- **The bot never answers with a code:** the bot is not connected yet (step 5), or
+  **Who can message it** is not **pairing**.
+- **Two bots share one token:** the section warns you. Only one of them can listen
+  at a time. Make each bot its own token with @BotFather.
+
+Telegram needs a bot that runs on Claude. A bot on a local model ([Ollama](OLLAMA.md))
+can't use it, because Claude Code turns channel plugins off for those. So Telegram is
+off for such a bot: its launch leaves the channel out even when `BOT_CMD` names it,
+and the section shows it off and won't turn it on. Switch the bot back to Claude and
+it comes back.
+
+### The same from the command line
+
+1. Install the plugin, once per machine:
+   ```bash
+   claude plugin install telegram@claude-plugins-official --scope user
+   claude plugin list   # -> telegram@claude-plugins-official ... enabled
+   ```
+2. Save the token:
+   ```bash
+   seeyourai bot config <bot> set TELEGRAM_BOT_TOKEN=123456789:AAH...
+   ```
+3. Turn the channel on in the bot's launch command (`BOT_CMD` in its `.env`):
+   `--channels plugin:telegram@claude-plugins-official`. If the bot also loads mail
+   or another development channel, put Telegram in *that* flag instead (see
    [MAIL.md](MAIL.md#enabling-mail-on-a-bot)).
-
-   > ⚠️ **Install the plugin first — it is NOT bundled.** On a fresh machine no
-   > plugins are installed, and `--channels plugin:telegram@…` then **silently
-   > no-ops**: the bot launches, `--remote-control` works, but nothing polls
-   > Telegram, so DMs are never received (and `seeyourai bot access <bot> list`
-   > shows no pending code no matter how many times you message it). Install once
-   > per machine, then confirm:
-   > ```bash
-   > claude plugin install telegram@claude-plugins-official
-   > claude plugin list   # -> telegram@claude-plugins-official ... enabled
-   > ```
-3. **Set the operator** — who gets the "back online" ping and the harness's alerts
-   (see below). Once per machine, and before the bot starts, or its own poller may
-   take the code:
-   ```bash
-   seeyourai admin enroll          # prints a code to DM to the bot
-   ```
-4. **Start it:** `seeyourai bot run <bot>`.
-5. **Pair yourself** — you never need to know your numeric id: DM the bot anything →
-   it replies with a 6-char code → approve it:
+4. Start or restart it: `seeyourai bot restart <bot>`.
+5. DM the bot, then approve the code it sends you:
    ```bash
    seeyourai bot access <bot> pair a1b2c3
    ```
-6. **Lock it down** once the right people are in:
-   ```bash
-   seeyourai bot access <bot> policy allowlist
-   ```
+6. Optional: `seeyourai bot access <bot> policy allowlist`.
+
+If the plugin is missing when the bot starts, its log says so on every launch, and
+the operator gets one alert with the command to run.
 
 ## Access is per-bot (multi-bot isolation)
 
@@ -62,12 +107,12 @@ allowlist, and inbox never collide between bots.
 
 ⚠️ The stock **`/telegram:access` skill hardcodes the global**
 `~/.claude/channels/telegram` path and ignores `TELEGRAM_STATE_DIR`, so it can't
-approve a pairing for an isolated bot. **Always use `seeyourai bot access <bot>`** —
-it targets the right per-bot `access.json`.
+approve a pairing for an isolated bot. **Use the bot's Telegram section, or
+`seeyourai bot access <bot>`.** Both target the right per-bot `access.json`.
 
 ```bash
 seeyourai bot access <bot> list               # policy, allowlist, pending, groups
-seeyourai bot access <bot> pair <code>        # approve a DM pairing
+seeyourai bot access <bot> pair <code>        # approve a DM pairing (the page's Approve does the same)
 seeyourai bot access <bot> policy allowlist   # pairing | allowlist | disabled
 ```
 
@@ -87,7 +132,11 @@ no id set, nothing is sent and the log says so. A bot with no token of its own
 borrows the token of another bot on the same machine, and the message still names
 the bot it is about; `OPERATOR_TRANSPORT_BOT` in the same file picks which.
 
-`TELEGRAM_CHAT_ID` is something else: the bot's own conversation chat.
+`TELEGRAM_CHAT_ID`, the **Alerts** field in a bot's Telegram section, is the
+fallback: when no `TELEGRAM_ADMIN_CHAT_ID` is set (for the bot or the machine), that
+bot's alerts go to `TELEGRAM_CHAT_ID`. Approving the first pairing on the page fills
+it with that person's id when it is empty. The section says where alerts go now, and
+which setting decided it. A change takes effect at the bot's next restart.
 
 ---
 
@@ -247,6 +296,12 @@ Under each bot's `TELEGRAM_STATE_DIR`:
   "dmPolicy": "pairing",                      // pairing | allowlist | disabled
   "allowFrom": ["1234567890"],                // approved DM user ids
   "groups": { "-100…": { "requireMention": false, "allowFrom": [] } },
-  "pending": {}                               // codes awaiting `access pair`
+  "pending": {                                // codes awaiting approval (at most 3, each good for 1 hour)
+    "a1b2c3": { "senderId": "1234567890", "chatId": "1234567890", "createdAt": 0, "expiresAt": 0, "replies": 1 }
+  }
 }
 ```
+
+Approving a code moves the sender into `allowFrom`, removes the code, and writes
+`approved/<senderId>` next to `access.json`. The plugin watches that folder, tells
+the person they are paired, and removes the file.

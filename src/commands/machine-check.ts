@@ -26,9 +26,11 @@ import { readDeliveryRecord } from './delivery.ts'
 import { deliveryStatus } from '../lib/channels/delivery.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
+import { claudeConfigDir, pluginOfChannel, pluginProblems, pluginSays, readPlugins, type PluginLookup } from '../lib/claude/plugins.ts'
+import { channelsOf } from '../lib/bot/channel-flags.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'cli'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'channels' | 'plugins' | 'ollama' | 'speech' | 'units' | 'services' | 'cli'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -68,6 +70,8 @@ export interface MachineDeps {
   shell?: boolean
   /** This is a binary install (that path): it needs no bun. Default: this process. */
   binary?: string | null
+  /** Which Claude Code plugins are installed. Default: read from CLAUDE_CONFIG_DIR in `env`, else `<home>/.claude`. */
+  plugins?: () => Promise<PluginLookup>
 }
 
 type Found = Pick<MachineCheck, 'state' | 'detail' | 'fix'>
@@ -307,6 +311,10 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     })
   }
   add('channels', 'Channel messages', false, () => channelDelivery(d.seeyouraiHome))
+  // Only when a bot loads a channel plugin. Required then if one is missing: that bot cannot get its messages.
+  const plugins = await channelPlugins(d.seeyouraiHome, d.plugins ?? (() => readPlugins(claudeConfigDir(env, home))))
+    .catch((e): Found => ({ state: 'unknown', detail: `Could not be checked: ${e instanceof Error ? e.message : String(e)}` }))
+  if (plugins) add('plugins', 'Channel plugins', plugins.state === 'fail', () => plugins)
   add('ollama', 'Ollama', false, ollama)
   add('speech', 'Speech to text', false, speech)
   if (d.shell) {
@@ -335,6 +343,38 @@ async function channelDelivery(seeyouraiHome: string): Promise<Found> {
   return said.some(s => s.error)
     ? { state: 'fail', detail, fix: { text: 'Fix what it says, then restart that bot (seeyourai bot restart <bot>).' } }
     : { state: 'warn', detail, fix: { text: 'Messages are typed into its session instead. Channels are tried again after a Claude Code update, or a day.' } }
+}
+
+/**
+ * Is every plugin a bot's BOT_CMD loads as a channel installed (Telegram's, today)? Claude Code
+ * starts a bot without a channel whose plugin is missing and says nothing, so this names the bot.
+ * null = no bot loads one.
+ */
+export async function channelPlugins(seeyouraiHome: string, plugins: () => Promise<PluginLookup>): Promise<Found | null> {
+  const used = new Set<string>()
+  const missing = new Map<string, { said: string; fix: string; bots: string[] }>()
+  let lookup: PluginLookup | undefined
+  for (const { name, env } of (await readDeclared(botsDirOf(seeyouraiHome), { sort: true, unreadable: 'empty' })) ?? []) {
+    if (env.BOT_PROVIDER && env.BOT_PROVIDER !== 'claude') continue // gets no channel plugins at all
+    const cmd = env.BOT_CMD || 'claude'
+    const mine = channelsOf(cmd).map(pluginOfChannel).filter((p): p is string => p !== null)
+    if (!mine.length) continue
+    lookup ??= await plugins()
+    for (const p of mine) used.add(p)
+    for (const p of pluginProblems(cmd, lookup, declaredBotDir(seeyouraiHome, name, env))) {
+      const m = missing.get(p.fix) ?? { said: pluginSays(p.plugin, p.state), fix: p.fix, bots: [] }
+      if (!m.bots.includes(name)) m.bots.push(name)
+      missing.set(p.fix, m)
+    }
+  }
+  if (!used.size) return null
+  if (!missing.size) return { state: 'ok', detail: `Installed: ${[...used].join(', ')}.` }
+  const all = [...missing.values()]
+  return {
+    state: 'fail',
+    detail: all.map(m => `${m.bots.join(', ')}: ${m.said}, so Claude Code starts ${m.bots.length === 1 ? 'it' : 'them'} without that channel and says nothing.`).join(' '),
+    fix: { text: `Run this once on this machine, then restart ${all.flatMap(m => m.bots).join(', ')} (seeyourai bot restart <bot>).`, command: all.map(m => m.fix).join(' && ') },
+  }
 }
 
 /** Folders of declared bots that run on Claude. */

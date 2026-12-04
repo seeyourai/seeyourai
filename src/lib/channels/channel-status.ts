@@ -5,6 +5,7 @@
 import { descendantPids, readProcTable, type ProcRow } from '../system/proc.ts'
 import { panePids } from '../system/tmux.ts'
 import { runsChannelServer } from './channel-setup.ts'
+import { pluginFix, pluginOfChannel, pluginSays, userPlugins, type PluginLookup } from '../claude/plugins.ts'
 
 export type ChannelKind = 'plugin' | 'server'
 
@@ -27,6 +28,8 @@ export interface ChannelState extends DeclaredChannel {
   detail: string
   /** PID of the process backing it, when connected. */
   pid?: number
+  /** The one command that fixes it, when that is known: its plugin is not installed. */
+  fix?: string
 }
 
 export interface BotChannelStatus {
@@ -91,13 +94,30 @@ export function botChannels(botCmd: string, o: { mcpWeb?: boolean } = {}): Decla
   return o.mcpWeb && !out.some(c => c.name === 'web') ? [...out, MCP_WEB_CHANNEL] : out
 }
 
+/** A plugin channel that cannot come up because its plugin is not installed (or is turned off).
+ *  Claude Code starts without it and says nothing, so this is the thing to say. */
+function pluginMissing(c: DeclaredChannel, plugins: PluginLookup | undefined): Pick<ChannelState, 'detail' | 'fix'> | null {
+  const plugin = c.kind === 'plugin' && plugins ? pluginOfChannel(c.spec) : null
+  const state = plugin ? plugins!(plugin) : 'installed'
+  if (!plugin || state === 'installed') return null
+  const fix = pluginFix(plugin, state)
+  return { detail: `${pluginSays(plugin, state)} on this machine — run: ${fix}, then restart the bot`, fix }
+}
+
+/** Not connected: why, as plainly as is known. */
+function notConnected(c: DeclaredChannel, why: string, plugins: PluginLookup | undefined): ChannelState {
+  return { ...c, health: 'not-connected', ...(pluginMissing(c, plugins) ?? { detail: why }) }
+}
+
 /** Resolve each declared channel against a real process table, scoped to the
  *  pids belonging to this bot. Two bots run the same plugin out of the same
- *  cache dir, so an unscoped match would report a dead channel as healthy. */
+ *  cache dir, so an unscoped match would report a dead channel as healthy.
+ *  `plugins` says which plugins are installed, so a channel whose plugin is not says that. */
 export function resolveChannelStates(
   subtreePids: Set<number>,
   channels: DeclaredChannel[],
   rows: readonly Pick<ProcRow, 'pid' | 'ppid' | 'command'>[],
+  plugins?: PluginLookup,
 ): ChannelState[] {
   if (!rows.length) {
     return channels.map(c => ({ ...c, health: 'unknown' as const, detail: 'process table unreadable — cannot verify' }))
@@ -106,12 +126,14 @@ export function resolveChannelStates(
   return channels.map(c => {
     const hit = mine.find(r => (c.kind === 'server' ? runsChannelServer(r.command, c.name) : r.command.includes(c.marker)))
     if (hit) return { ...c, health: 'connected' as const, detail: `live process pid ${hit.pid}`, pid: hit.pid }
-    return {
-      ...c,
-      health: 'not-connected' as const,
-      detail: `${c.spec === MCP_WEB_CHANNEL.spec ? 'in .mcp.json' : 'declared in BOT_CMD'} but no process for it — the bot cannot send or receive here`,
-    }
+    return notConnected(c, `${c.spec === MCP_WEB_CHANNEL.spec ? 'in .mcp.json' : 'declared in BOT_CMD'} but no process for it — the bot cannot send or receive here`, plugins)
   })
+}
+
+/** This user's installed plugins, read only when a plugin channel is declared. */
+export async function pluginsFor(channels: readonly DeclaredChannel[]): Promise<PluginLookup | undefined> {
+  if (!channels.some(c => c.kind === 'plugin')) return undefined
+  return userPlugins().catch(() => undefined)
 }
 
 /** Every pid under a bot's tmux session, including the pane roots themselves. */
@@ -129,9 +151,11 @@ export async function botChannelStatus(
   tmuxSession: string,
   botCmd: string,
   rows?: ProcRow[],
-  o: { mcpWeb?: boolean } = {},
+  /** `plugins`: which plugins are installed. Default this user's; null = don't look. */
+  o: { mcpWeb?: boolean; plugins?: PluginLookup | null } = {},
 ): Promise<BotChannelStatus> {
   const channels = botChannels(botCmd, o)
+  const plugins = o.plugins === null ? undefined : (o.plugins ?? (await pluginsFor(channels)))
   rows ??= await readProcTable()
   if (!rows.length) {
     return {
@@ -146,15 +170,11 @@ export async function botChannelStatus(
     return {
       bot,
       agentUp: false,
-      channels: channels.map(c => ({
-        ...c,
-        health: 'not-connected',
-        detail: 'the bot itself is not running, so no channel can be up',
-      })),
+      channels: channels.map(c => notConnected(c, 'the bot itself is not running, so no channel can be up', plugins)),
       note: `no tmux session '${tmuxSession}'`,
     }
   }
-  return { bot, agentUp: true, channels: resolveChannelStates(pids, channels, rows) }
+  return { bot, agentUp: true, channels: resolveChannelStates(pids, channels, rows, plugins) }
 }
 
 const MARK: Record<ChannelHealth, string> = { connected: '✓', 'not-connected': '✗', unknown: '?' }
