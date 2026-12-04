@@ -1,0 +1,112 @@
+// Home, a bot's tabs, More and Activity, each on a desktop and on a phone (stages/home.ts): the
+// sidebar on a desktop, the tab bar on a phone.
+
+import type { Page } from 'playwright-core'
+import { COMPOSER_NOISE, pair, until, type Scene } from '../scene-kit.ts'
+
+const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
+/** A bot page has drawn, on that tab. */
+const onTab = (label: string) => `${drawn} && document.querySelector('.bot-tab.on')?.textContent === ${JSON.stringify(label)} && !!document.querySelector('[data-testid="bot-banner"] .tag')`
+const still = { motion: 'reduce' } as const
+
+export const scenes: Scene[] = [
+  // Every bot as a chat, by computer; "Needs you" above (homebot is deaf, demo-linux is offline).
+  // This device saw helperbot's chat before its last reply: one unread.
+  ...pair('home', 'Home: every bot as a chat, by computer, and what needs you', 'bots', {
+    ...still, path: '/',
+    storage: { 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
+    ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && document.body.innerText.includes("homebot can't hear Telegram")
+      && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')`,
+  }),
+  // A computer with no bot yet: the welcome, its steps from the machine checks, and the phone card.
+  ...pair('home-first-run', 'Home on a computer with no bot yet: the welcome', 'no-bots', {
+    ...still, path: '/',
+    ready: `${drawn} && !!document.querySelector('[data-testid="first-run"]') && !document.querySelector('[data-state="checking"]') && !!document.querySelector('.qr')`,
+  }),
+  // A bot's page, on each of its tabs: the status above them, then the tab.
+  ...pair('bot-tabs-chat', "A bot's Chat tab, with Telegram, mail and schedules among the chat", 'bots', {
+    ...still, path: '/bot/helperbot', clock: 'paused', maxChanged: COMPOSER_NOISE,
+    storage: { 'sya:talk-all-channels': '1' },
+    ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-other')`,
+  }),
+  // A bot that needs you: what is wrong stays above the tabs, with the button that helps.
+  ...pair('bot-tabs-needs-you', 'A bot that needs you: what is wrong, above its tabs', 'bots', {
+    ...still, path: '/bot/homebot', clock: 'paused', maxChanged: COMPOSER_NOISE,
+    storage: { 'sya:talk-all-channels': '1' },
+    ready: `${onTab('Chat')} && !!document.querySelector('[data-testid="bot-help"] button')`,
+  }),
+  ...pair('bot-tabs-activity', "A bot's Activity tab, its Telegram and mail folded in", 'bots', {
+    ...still, path: '/bot/helperbot/activity',
+    ready: `${onTab('Activity')} && !!document.querySelector('.act-row[data-kind="telegram"]') && !!document.querySelector('.act-row[data-kind="mail"]')`,
+  }),
+  ...pair('bot-tabs-schedules', "A bot's Schedules tab", 'bots', {
+    ...still, path: '/bot/helperbot/schedules',
+    ready: `${onTab('Schedules')} && document.body.innerText.includes('morning-brief') && !document.body.innerText.includes('weekly-digest')`,
+  }),
+  ...pair('bot-tabs-memory', "A bot's Memory tab", 'bots', {
+    ...still, path: '/bot/helperbot/memory',
+    ready: `${onTab('Memory')} && /memories/i.test(document.body.innerText) && !!document.querySelector('.frow')`,
+  }),
+  ...pair('bot-tabs-settings', "A bot's Settings tab", 'bots', {
+    ...still, path: '/bot/helperbot/settings',
+    ready: `${onTab('Settings')} && !!document.querySelector('[data-testid="bot-admin"] button') && /launch command/i.test(document.body.innerText)`,
+  }),
+  // The pages that are not one of the four places, each with a line on what it is for.
+  ...pair('nav-more', 'More: every page that is not one of the four places', 'bots', {
+    ...still, path: '/more',
+    ready: `${drawn} && document.querySelectorAll('[data-testid="more"] .more-row').length > 0
+      && [...document.querySelectorAll('.nav-i.on, .tab-i.on')].every(e => e.textContent?.includes('More'))`,
+  }),
+  // Every bot, one list: chat, mail between the bots, and homebot's failed Telegram marked as a
+  // problem; the restarts that came up fine are folded and hidden behind "Show routine".
+  ...pair('activity', 'Activity: every bot, one list, problems marked', 'bots', {
+    ...still, path: '/activity',
+    ready: `${drawn} && !!document.querySelector('.act-row.is-problem') && document.body.innerText.includes('Parcel locker code')`,
+  }),
+  // Show routine on, the hour of helperbot's restart picked in the chart (2 hours ago: the 22nd
+  // of 24 bars), and that restart opened: the watchdog lines it was folded from.
+  ...pair('activity-open', "Activity: one hour picked, a restart opened to the watchdog's lines", 'bots', {
+    ...still, path: '/activity',
+    ready: `${drawn} && !!document.querySelector('[data-testid="show-routine"]')`,
+    act: async page => {
+      await page.locator('[data-testid="show-routine"]').click()
+      await page.locator('.act-bar').nth(21).dispatchEvent('click')
+      await until(page, `!!document.querySelector('[data-testid="hour-filter"]')`, false, 'the hour picked')
+      await page.locator('.act-row .act-text', { hasText: 'restarted · all channels connected' }).first().click()
+    },
+    then: `!!document.querySelector('[data-testid="act-lines"]') && !!document.querySelector('[data-testid="hour-filter"]')`,
+  }),
+  ...pair('activity-problems', 'Activity, problems only', 'bots', {
+    ...still, path: '/activity',
+    ready: `${drawn} && !!document.querySelector('.act-row.is-problem')`,
+    act: `document.querySelector('[data-testid="problems-only"]').click()`,
+    then: `[...document.querySelectorAll('.act-row')].length > 0 && [...document.querySelectorAll('.act-row')].every(r => r.classList.contains('is-problem'))`,
+  }),
+  // What tapping a bot opens: Talk, the conversation with its buddy small, on helperbot, although
+  // this device last talked to researchbot.
+  ...pair('chat-first-link', 'What tapping a bot opens: Talk on that bot, the buddy small', 'bots', {
+    ...still, path: '/talk?bot=helperbot', clock: 'paused', maxChanged: COMPOSER_NOISE,
+    storage: { 'sya:talk-bot': 'researchbot' },
+    ready: `document.body.innerText.includes('pick up the parcel') && document.querySelector('.talk-picker-name')?.textContent === 'helperbot'
+      && !!document.querySelector('.is-thread .talk-mini')`,
+  }),
+  // Live talk started from the composer: the buddy big, the conversation as captions under it.
+  ...pair('talk-live', 'Live talk: the buddy big, the conversation as captions under it', 'bots', {
+    ...still, path: '/talk?bot=helperbot', clock: 'paused',
+    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .psdk-live:not([disabled])')`,
+    // Started at the same page time every run, so the buddy is at the same point of its listening
+    // motion when the picture is taken.
+    act: async page => {
+      await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + 15_000)
+      await page.evaluate(() => (document.querySelector('.chat-composer .psdk-live') as HTMLElement).click())
+    },
+    then: `!!document.querySelector('.is-expanded .talk-card') && !!document.querySelector('.talk-captions .psdk-line') && !!document.querySelector('.psdk-sign')`,
+    // The buddy is driven by the live microphone, in real time: two renders differ by up to ~20,000 px. Live talk ends by itself after 60 s of quiet (page time): shoot well before that.
+    maxChanged: 25_000, shootAt: 40_000, final: `!!document.querySelector('.psdk-sign.listening')`,
+  }),
+  // The same page over plain http: no microphone, so its buttons are off, with one line on why.
+  ...pair('talk-no-mic', 'Talk over plain http: no microphone, one line on why', 'bots', {
+    ...still, path: '/talk?bot=helperbot', clock: 'paused', onHost: true, maxChanged: COMPOSER_NOISE,
+    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-micnote') && !!document.querySelector('.is-thread .talk-mini')`,
+  }),
+]

@@ -1,4 +1,4 @@
-// The real dashboard on a made-up machine, for the capacity pictures (media.ts) and the memory
+// The real dashboard on a made-up machine, for the capacity pictures (bun run media capacity) and the memory
 // measurement (footprint.ts): example bots, their transcript trees and a plan-meter reading,
 // all in a temp folder, served by startDaemon in this process with every outside call stubbed.
 //

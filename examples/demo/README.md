@@ -13,7 +13,9 @@ examples/demo/down            # stop it and delete the sandbox
 **Needs** macOS, Bun, tmux, git, ffmpeg, and Chrome or Chromium (`CHROME=/path` if it is
 not found). Linux is untested. Playwright's headless shell is used when it is installed.
 
-**Writes** stills to `docs/media/`, GIFs and MP4s to `examples/demo/out/` (not in git: they are served from seeyour.ai/media, so copy new ones there).
+**Writes** GIFs and MP4s to `examples/demo/out/` (not in git: they are served from seeyour.ai/media, so copy new ones there).
+The pictures in `docs/media` are made by `bun run media` ([tools/media](../../tools/media/README.md)),
+without tmux or a sandbox and the same every time.
 
 ## Change it
 
