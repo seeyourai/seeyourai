@@ -1,6 +1,6 @@
 # A release tag (vYYYY.M.N, src/lib/core/release-version.ts) builds the seeyourai binaries
 # and attaches them to that tag's GitHub release, with SHA256SUMS and install.sh:
-#   curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash -s -- --binary
+#   curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash
 # Both binaries are cross-compiled on one Linux runner. Never a macOS runner (billed at 10x)
 # and never a self-hosted one: this repository's code must not run on anyone's own machine.
 name: Release

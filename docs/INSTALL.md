@@ -9,12 +9,12 @@ The short version is in the [README](https://github.com/seeyourai/seeyourai/blob
 | macOS | 26.5, Apple Silicon | where it is developed and run daily |
 | Linux | Ubuntu 26.04 | supported; bots and the dashboard run as systemd services. See [LINUX.md](LINUX.md) |
 | Windows | not supported | |
-| [Bun](https://bun.sh) | 1.4.5 | older versions untested; the lockfile format needs 1.2. Not needed for [the binary](#or-one-binary-without-a-checkout) |
+| [Bun](https://bun.sh) | 1.4.5 | older versions untested; the lockfile format needs 1.2. Not needed for [the binary](#install) |
 | [tmux](https://github.com/tmux/tmux) | 3.6a | every bot lives in a tmux session |
 | [Claude Code](https://claude.com/claude-code) | 2.1.333 | signed in (the dashboard's setup does that), or bots run on [Ollama](OLLAMA.md). The message channels need 2.1.80 or newer and are a research preview |
 | git | 2.50 | to install; only needed afterwards for bots whose folder is a git repo |
 
-Also used: `cron` (schedules), `curl` and `lsof` (the installer, when it starts the
+Also used: `cron` (schedules, on Linux), `curl` and `lsof` (the installer, when it starts the
 service). Optional: [Tailscale](https://tailscale.com) (reach the dashboard from other
 devices, HTTPS); `ffmpeg`, `whisper.cpp` and a speech model (voice in the Talk tab;
 [set up from there](#speech), you need not install them first).
@@ -28,31 +28,47 @@ With Homebrew on macOS: `brew install tmux bun`.
 ## Install
 
 ```bash
-git clone https://github.com/seeyourai/seeyourai
-cd seeyourai
-./install.sh
+curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash
 ```
 
-This installs the dependencies inside the checkout, links the `seeyourai` command
-into `~/.seeyourai/bin`, and adds that directory to your
-shell's startup file
-(`SEEYOURAI_NO_PATH=1 ./install.sh` leaves the file alone and prints the line).
-Open a new terminal afterwards, or run `export PATH="$HOME/.seeyourai/bin:$PATH"`.
-The checkout is the program, so keep it where it is.
+Each release has `seeyourai` as one file, for macOS on Apple silicon
+(`seeyourai-darwin-arm64`) and Linux on x86-64 (`seeyourai-linux-x64`). It needs neither
+Bun nor a checkout; tmux, git and Claude Code are still needed.
 
-On its own, `./install.sh` does not touch cron or start anything at boot. Two flags do
-(the one-line installer on [seeyour.ai](https://seeyour.ai/) passes both for you; choose now: with a
-dashboard already running, `--with-daemon` asks you to end it first):
+The installer downloads the binary for this machine and the release's `SHA256SUMS`, and
+installs it only if the checksum matches, as `~/.seeyourai/bin/seeyourai` (or `--bindir`).
+It adds that directory to your shell's startup file (`SEEYOURAI_NO_PATH=1` leaves the
+file alone and prints the line). Open a new terminal afterwards, or run
+`export PATH="$HOME/.seeyourai/bin:$PATH"`. Then, with no flags, it also installs:
 
-- `--with-daemon` installs the dashboard as a service (launchd or systemd). Run again
-  later, it starts the service again but leaves a service file you have edited as it
-  is, apart from the path of the command, and says what it kept. If a
-  dashboard runs from another checkout, it changes nothing and stops; `--switch` moves
-  it, and the bots, to this one. Without
-  the service, most `seeyourai` commands start the dashboard in the background when it
-  isn't running, and it lasts until the machine restarts.
-- `--with-cron` installs one crontab line that fires schedules (see
-  [Schedules](SCHEDULES.md)).
+- **the dashboard** as a service (launchd or systemd), so it is up now and after a
+  restart. Run again later, it starts the service again but leaves a service file you
+  have edited as it is, apart from the path of the command, and says what it kept. If a
+  dashboard runs from a checkout, it changes nothing and stops; `--switch` moves it, and
+  the bots, to the binary. Without the service, most `seeyourai` commands start the
+  dashboard in the background when it isn't running, and it lasts until the machine
+  restarts.
+- **the tick**, which fires schedules and backup every minute (see
+  [Schedules](SCHEDULES.md)). On macOS it is a LaunchAgent, `ai.seeyour.tick`, which
+  replaces a crontab line an earlier install wrote. On Linux it is one crontab line.
+
+To leave one out, pass flags through bash:
+
+```bash
+curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash -s -- --no-daemon --no-tick
+```
+
+For one release instead of the latest, add `--version v2026.12.1` (or `2026.12.1`; a beta
+such as `v2026.12.2-beta.1` only when named). From then on, `seeyourai update` updates it
+([Update](#update)). To check by hand, download both files from the
+[releases](https://github.com/seeyourai/seeyourai/releases) and run
+`shasum -a 256 -c SHA256SUMS --ignore-missing`.
+
+The binary carries the dashboard, the channel servers (a bot's `.mcp.json` runs
+`seeyourai internal channel mail`, not `bun …/server.ts`) and the files a bot is given,
+such as its skills. Those files are written out once per release, under
+`~/.seeyourai/runtime/`; a folder there from an older release can be deleted. Plugins
+are not part of it: install those as Claude Code plugins, as before.
 
 Check it:
 
@@ -61,30 +77,29 @@ seeyourai version
 seeyourai --help
 ```
 
-### Or one binary, without a checkout
+### From a checkout (advanced)
 
-Each release also has `seeyourai` as one file, for macOS on Apple silicon
-(`seeyourai-darwin-arm64`) and Linux on x86-64 (`seeyourai-linux-x64`). It needs neither
-Bun nor a checkout; tmux, git and Claude Code are still needed.
+To read or change the code. This also needs Bun.
 
 ```bash
-curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash -s -- --binary --with-daemon --with-cron
+git clone https://github.com/seeyourai/seeyourai
+cd seeyourai
+./install.sh --with-daemon --with-tick
 ```
 
-The installer downloads the binary for this machine and the release's `SHA256SUMS`,
-installs it only if the checksum matches, as `~/.seeyourai/bin/seeyourai` (or `--bindir`),
-and takes `--with-daemon`, `--with-cron` and `SEEYOURAI_NO_PATH=1` as above. For one
-release instead of the latest, add `--version v2026.12.1` (or `2026.12.1`; a beta such as
-`v2026.12.2-beta.1` only when named). From then on, `seeyourai update` updates it
-([Update](#update)). To check by hand, download
-both files from the [releases](https://github.com/seeyourai/seeyourai/releases) and run
-`shasum -a 256 -c SHA256SUMS --ignore-missing`.
+This installs the dependencies inside the checkout and links the `seeyourai` command
+into `~/.seeyourai/bin`. The checkout is the program, so keep it where it is.
 
-The binary carries the dashboard, the channel servers (a bot's `.mcp.json` runs
-`seeyourai internal channel mail`, not `bun …/server.ts`) and the files a bot is given,
-such as its skills. Those files are written out once per release, under
-`~/.seeyourai/runtime/`; a folder there from an older release can be deleted. Plugins
-are not part of it: install those as Claude Code plugins, as before.
+From a checkout, `./install.sh` alone installs only the command: the service and the
+tick are asked for, so a second checkout never takes them over by accident (choose now:
+with a dashboard already running, `--with-daemon` asks you to end it first):
+
+- `--with-daemon` installs the dashboard as a service, as above. If a dashboard runs
+  from another checkout, it changes nothing and stops; `--switch` moves it, and the
+  bots, to this one.
+- `--with-tick` (or `--with-cron`) installs the tick, as above.
+
+`./install.sh --compiled` builds the binary from the checkout and installs that.
 
 ## First bot, with the details
 
@@ -128,7 +143,7 @@ on from there. Without a terminal `seeyourai setup` prints what is missing and e
   minutes. An API account works too; choose it on Claude's page. At a terminal the
   command has your terminal to itself.
 - macOS keeps the sign-in in the login keychain. A dashboard started over SSH may not get
-  at it; setup says so. Start it at the machine, or with `--with-daemon`.
+  at it; setup says so. Start it at the machine, or as the service the installer sets up.
 - *Claude Code's first questions* (theme, notes, the bypass warning) are shown in its own
   words, and a tap presses that key in the bot's terminal. Nothing is answered for you
   and no file of Claude Code's is edited. A question the page can't read as a list says
@@ -318,7 +333,7 @@ seeyourai bot restart mybot      # each bot, when it suits you
 
 ### A binary install
 
-In a binary install (`install.sh --binary`), `seeyourai update` installs another
+In a binary install (the one-line install), `seeyourai update` installs another
 release's binary over this one. The latest release is the default; name one with
 `--version`:
 
@@ -430,8 +445,11 @@ next command starts a new one.
 There is no uninstaller. In this order:
 
 ```bash
-# 1. schedules: remove the block between the SEEYOURAI TICK lines
-crontab -e
+# 1. the tick, so it starts nothing more
+launchctl bootout gui/$(id -u)/ai.seeyour.tick                 # macOS
+rm -f ~/Library/LaunchAgents/ai.seeyour.tick.plist
+crontab -e                                                      # Linux, or an older macOS install:
+                                                                #   remove the block between the SEEYOURAI TICK lines
 
 # 2. the services, if you installed them
 seeyourai provision list                                        # bots made for an app's users:

@@ -93,7 +93,9 @@ sya() { (cd "$T/work" && "$BH" "$@"); }
 step "no bun"; if command -v bun >/dev/null 2>&1; then bad "bun is on PATH: $(command -v bun)"; else ok "command -v bun fails"; fi
 
 step install
-run "install.sh --binary" 0 env SEEYOURAI_RELEASE_URL="file://$T/release" bash -c "cd '$T/work' && bash < '$ROOT/install.sh' -s -- --binary"
+# Piped, as from curl, it would also install the dashboard service and the tick, which are
+# one per account: this run starts its own dashboard instead, and has no tick.
+run "install.sh, piped" 0 env SEEYOURAI_RELEASE_URL="file://$T/release" bash -c "cd '$T/work' && bash < '$ROOT/install.sh' -s -- --no-daemon --no-tick"
 [ -x "$BH" ] && [ ! -L "$BH" ] || die "no binary was installed"
 cmp -s "$BH" "$T/release/$ASSET" && ok "the release's file" || ok "the release's file, signed here"
 # From here on, `update` (and the dashboard) read that folder too, never GitHub.

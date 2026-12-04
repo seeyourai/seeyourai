@@ -57,6 +57,12 @@ beforeAll(async () => {
   sockDir = await mkdtemp(join(tmpdir(), 'syai-test-tmux-'))
   origTmuxTmpdir = process.env.TMUX_TMPDIR
   process.env.TMUX_TMPDIR = sockDir
+  // Killing a server's last session makes it exit, and a session asked for while it exits
+  // fails (restart.ts retries for that reason). Every test here kills its sessions, and the
+  // next one asks for a session at once, so on a busy CI box a newSession could land on a
+  // dying server: it failed, and the guard test below found no session and no result 8 ms
+  // in. A session that lives as long as this file means the server never exits mid-file.
+  expect(await newSession(`syai-test-anchor-${process.pid}`, { cwd: scratch, command: ['sh', '-c', 'sleep 3600'] })).toBe(true)
 })
 
 afterAll(async () => {
@@ -287,16 +293,18 @@ describe('restartService', () => {
     // client — process.env.TMUX plus `tmux display-message -p '#S'` can't be
     // faked from this outer, non-tmux test process. So run a worker script
     // AS the session's own command; tmux sets $TMUX for it automatically.
-    await newSession(session, {
+    // The worker's own output too: if it dies before it writes a result, this says why.
+    const outFile = join(scratch, `${session}.out`)
+    expect(await newSession(session, {
       cwd: join(import.meta.dir, '..'),
-      command: ['bun', 'run', workerScript, session, resultFile, logFile],
-    })
+      command: ['sh', '-c', 'out=$1; shift; exec "$@" >"$out" 2>&1', 'sh', outFile, 'bun', 'run', workerScript, session, resultFile, logFile],
+    })).toBe(true)
 
     const ended = await waitUntil(async () => !(await hasSession(session)), 10_000)
-    expect(ended).toBe(true)
-
-    const result = await Bun.file(resultFile).text()
-    expect(result.startsWith('THREW:')).toBe(true)
+    const text = (p: string) => readFile(p, 'utf8').catch(e => `(${e.code ?? e})`)
+    const result = await text(resultFile)
+    const said = `result: ${result}\nlog: ${await text(logFile)}\noutput: ${await text(outFile)}`
+    expect({ ended, said }).toEqual({ ended: true, said: expect.stringContaining('result: THREW:') })
     expect(result).toContain(`refusing to run from inside the '${session}' tmux session`)
   }, 15_000)
 })

@@ -17,7 +17,7 @@ import { setScheduleDelivery } from '../commands/schedule-delivery.ts'
 import { autosync } from '../commands/sync.ts'
 import { tickAll } from '../commands/tick.ts'
 import { journalCommand, journalTokenPath, journalWorker, type JournalRunDeps } from '../commands/talk-journal.ts'
-import { registerCron } from '../commands/register-cron.ts'
+import { registerTick } from '../commands/register-cron.ts'
 import { opsAlert, checkTickLiveness, stampTick } from '../commands/ops-alert.ts'
 import { gatherSchedules } from '../commands/schedules.ts'
 import { formatSchedulesText } from '../lib/bot/schedule-view.ts'
@@ -171,14 +171,14 @@ async function cmdTick(): Promise<void> {
 
 const installCron: Command = {
   name: 'install-cron',
-  help: ['  seeyourai install-cron               install the machine-wide tick crontab line'],
+  help: ['  seeyourai install-cron               install the machine-wide tick (macOS: a LaunchAgent; Linux: a crontab line)'],
   run: cmdInstallCron,
 }
 
 async function cmdInstallCron(): Promise<void> {
-  // Use the stable launcher so the crontab line survives a dev-to-compiled swap.
-  const cronBin = isCompiledPath(SELF_SCRIPT) ? SELF_SHELL : join(SELF_HARNESS, 'bin', 'seeyourai')
-  process.stdout.write((await registerCron(cronBin, { env: process.env }).catch(e => die(e instanceof Error ? e.message : String(e)))) + '\n')
+  // Use the stable launcher so the tick survives a dev-to-compiled swap.
+  const tickBin = isCompiledPath(SELF_SCRIPT) ? SELF_SHELL : join(SELF_HARNESS, 'bin', 'seeyourai')
+  process.stdout.write((await registerTick(tickBin).catch(e => die(e instanceof Error ? e.message : String(e)))) + '\n')
 }
 
 export const scheduleCommands: Command[] = [schedule, schedules, journal, tick, installCron]

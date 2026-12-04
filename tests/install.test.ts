@@ -86,6 +86,21 @@ describe('install.sh', () => {
     expect(calls()).not.toMatch(/launchctl|systemctl|crontab/) // off unless asked
   })
 
+  test('from a checkout: a dev link, and no service or tick unless asked for', () => {
+    const r = install()
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('dev-linked:')
+    expect(r.out).toContain('daemon: skipped (run with --with-daemon')
+    expect(r.out).toContain('tick: skipped (run with --with-tick')
+    expect(calls()).not.toContain('curl')
+    expect(calls()).not.toContain('cli install-cron')
+    for (const flag of ['--with-tick', '--with-cron']) {
+      rmSync(join(dir, 'calls'), { force: true })
+      expect(install([flag]).out).toContain('tick: seeyourai 0.0.0')
+      expect(calls()).toContain('cli install-cron')
+    }
+  })
+
   test('SEEYOURAI_HOME moves the launcher too', () => {
     install([], { SEEYOURAI_HOME: join(dir, 'elsewhere'), SEEYOURAI_NO_PATH: '1' })
     expect(existsSync(join(dir, 'elsewhere/bin/seeyourai'))).toBe(true)
@@ -339,9 +354,13 @@ echo "curl $url" >> "${dir}/calls"
 case "$url" in file://*) cp "\${url#file://}" "$out" ;; *) exit 22 ;; esac`)
     rmSync(join(stubs, 'bun')) // a binary install needs none
   })
-  const binstall = (args: string[] = [], env: Record<string, string> = {}) => {
-    const r = Bun.spawnSync(['/bin/bash', join(alone, 'install.sh'), '--binary', ...args], {
-      cwd: alone,
+  const binstall = (args: string[] = [], env: Record<string, string> = {}) => bare(['--binary', ...args], env)
+  // As a file outside a checkout, or (`piped`) on stdin, as `curl … | bash` runs it, from `cwd`.
+  const bare = (args: string[] = [], env: Record<string, string> = {}, o: { piped?: boolean; cwd?: string } = {}) => {
+    const cmd = o.piped ? ['/bin/bash', '-s', '--', ...args] : ['/bin/bash', join(alone, 'install.sh'), ...args]
+    const r = Bun.spawnSync(cmd, {
+      cwd: o.cwd ?? alone,
+      stdin: o.piped ? readFileSync(join(alone, 'install.sh')) : 'ignore',
       env: {
         HOME: home, SHELL: '/bin/zsh', PATH: `${stubs}:/usr/bin:/bin:/usr/sbin:/sbin`, SEEYOURAI_NO_PATH: '1',
         SEEYOURAI_TOOL_DIRS: '', SEEYOURAI_LAUNCHAGENTS: join(dir, 'agents'), SEEYOURAI_SYSTEMD_USER: join(dir, 'units'),
@@ -396,6 +415,41 @@ case "$url" in file://*) cp "\${url#file://}" "$out" ;; *) exit 22 ;; esac`)
     expect(service()).toContain('internal daemon')
     expect(calls()).toContain('binary internal daemon-unit')
     expect(calls()).toMatch(/binary internal asset src\/templates\/services\//)
+  })
+
+  test.if(supported)('with no flags, outside a checkout: the binary, the dashboard service and the tick', () => {
+    const r = bare([], { SEEYOURAI_NO_LOAD: '1' })
+    expect(r.err).toBe('')
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('checksum: ok')
+    expect(readFileSync(join(home, '.seeyourai/bin/seeyourai'), 'utf8')).toBe(readFileSync(join(rel, asset), 'utf8'))
+    expect(service()).toContain('internal daemon')
+    expect(calls()).toContain('binary install-cron')
+    expect(r.out).toContain('tick: seeyourai 2026.12.1')
+  })
+
+  test.if(supported)('piped, it is the binary even from inside a checkout', () => {
+    const r = bare([], { SEEYOURAI_NO_LOAD: '1' }, { piped: true, cwd: root })
+    expect(r.code).toBe(0)
+    expect(calls()).toContain(`curl file://${rel}/${asset}`)
+    expect(readFileSync(join(home, '.seeyourai/bin/seeyourai'), 'utf8')).toBe(readFileSync(join(rel, asset), 'utf8'))
+    expect(calls()).toContain('binary install-cron')
+  })
+
+  test.if(supported)('--no-daemon and --no-tick leave them out', () => {
+    const r = bare(['--no-daemon', '--no-tick'])
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('daemon: skipped (--no-daemon)')
+    expect(r.out).toContain('tick: skipped (--no-tick')
+    expect(existsSync(join(dir, 'agents'))).toBe(false)
+    expect(existsSync(join(dir, 'units'))).toBe(false)
+    expect(calls()).not.toMatch(/launchctl|systemctl|crontab|install-cron/)
+    // Each one alone.
+    expect(bare(['--no-tick'], { SEEYOURAI_NO_LOAD: '1' }).code).toBe(0)
+    expect(service()).toContain('internal daemon')
+    expect(calls()).not.toContain('install-cron')
+    expect(bare(['--no-daemon']).out).toContain('daemon: skipped (--no-daemon)')
+    expect(calls()).toContain('binary install-cron')
   })
 
   test('--version is only for --binary', () => {

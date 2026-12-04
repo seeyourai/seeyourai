@@ -1,36 +1,44 @@
 #!/usr/bin/env bash
-# Install the seeyourai CLI: from this checkout, or a release's binary.
+# Install seeyourai: a release's binary, or the CLI from this checkout.
 #
-#   ./install.sh                 dev-link install (default): put an opaque
-#                                `seeyourai` launcher on your PATH that runs
-#                                the TypeScript CLI from source, so edits to
-#                                src/*.ts take effect immediately. Needs bun.
+#   curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash
+#                                piped, or run from anywhere but a checkout: download
+#                                the latest release's binary, check it against the
+#                                release's SHA256SUMS and install it, with the
+#                                dashboard service and the every-minute tick. No
+#                                checkout and no bun.
 #
-#   ./install.sh --compiled      build a standalone binary
+#   ./install.sh                 in a checkout: dev-link install. Put an opaque
+#                                `seeyourai` launcher on your PATH that runs the
+#                                TypeScript CLI from source, so edits to src/*.ts
+#                                take effect immediately. Needs bun. No service and
+#                                no tick unless asked for.
+#
+#   ./install.sh --compiled      in a checkout: build a standalone binary
 #                                (`bun build --compile`) and install THAT — the
 #                                artifact end users run (no bun needed to run it;
 #                                bun is still needed here to build).
-#
-#   install.sh --binary          download a release's binary, check it against
-#                                the release's SHA256SUMS, and install it. No
-#                                checkout and no bun; works piped from curl:
-#     curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash -s -- --binary
 #
 # Flags:
 #   --bindir DIR     where to put the `seeyourai` launcher (default
 #                    $SEEYOURAI_BINDIR, else $SEEYOURAI_HOME/bin, else
 #                    ~/.seeyourai/bin)
+#   --binary         a release's binary (macOS on Apple silicon, Linux x86-64);
+#                    the default when not run from a checkout
 #   --compiled       compiled-binary install instead of dev-link
-#   --binary         a release's binary (macOS on Apple silicon, Linux x86-64)
 #   --version vX     with --binary: that release instead of the latest
 #                    (v2026.12.1 or 2026.12.1; a beta only when named)
-#   --with-cron      ALSO install the machine-wide `tick` crontab line. OFF by
-#                    default on purpose — see the warning below.
-#   --with-daemon    ALSO install + start the always-on daemon (web dashboard +
-#                    API + MCP) under launchd/systemd. Open http://localhost:4300.
-#                    A service file you already have keeps its settings: only a
-#                    launcher path that an earlier install wrote is updated.
-#   --switch         with --with-daemon: also when a dashboard is running here
+#   --no-daemon      with --binary: do not install the dashboard service
+#   --no-tick        with --binary: do not install the tick
+#   --with-daemon    from a checkout: ALSO install + start the always-on daemon
+#                    (web dashboard + API + MCP) under launchd/systemd. Open
+#                    http://localhost:4300. A service file you already have keeps
+#                    its settings: only a launcher path that an earlier install
+#                    wrote is updated.
+#   --with-tick      from a checkout: ALSO install the machine-wide tick, which
+#                    fires schedules and backup every minute (--with-cron is the
+#                    same). macOS: a LaunchAgent; Linux: a crontab line.
+#   --switch         with the daemon: also when a dashboard is running here
 #                    from another checkout (refused without it)
 #
 # Env:
@@ -38,15 +46,16 @@
 #   SEEYOURAI_HOME       where bots and state live (default ~/.seeyourai)
 #   SEEYOURAI_PORT       daemon port (default 4300)
 #   SEEYOURAI_NO_PATH=1  don't edit your shell rc; just print the PATH line
-#   SEEYOURAI_NO_LOAD=1  with --with-daemon: write the service file, don't start it
+#   SEEYOURAI_NO_LOAD=1  write the service and tick files, don't start them
 #   SEEYOURAI_TOOL_DIRS  where else to look for tmux, bun and claude
 #   SEEYOURAI_RELEASE_URL  with --binary: the folder of release files to
 #                        download from (default the GitHub release's)
-#   SEEYOURAI_LAUNCHAGENTS, SEEYOURAI_SYSTEMD_USER   where that file goes
+#   SEEYOURAI_LAUNCHAGENTS, SEEYOURAI_SYSTEMD_USER   where those files go
 #
-# --with-cron writes a managed crontab block keyed by a fixed marker. If another
-# seeyourai checkout already installed it on this machine, this replaces its
-# line, so only use --with-cron where this install is the sole harness.
+# The tick is one per account. On Linux it is a managed crontab block keyed by a
+# fixed marker: if another seeyourai install already wrote it, this replaces its
+# line. On macOS the LaunchAgent replaces that block, and is not written over
+# another harness home's.
 
 set -eu
 
@@ -61,9 +70,9 @@ abspath() {
 [ -z "${SEEYOURAI_HOME:-}" ] || { SEEYOURAI_HOME="$(abspath "$SEEYOURAI_HOME")"; export SEEYOURAI_HOME; }
 
 BINDIR="${SEEYOURAI_BINDIR:-${SEEYOURAI_HOME:-$HOME/.seeyourai}/bin}"
-MODE="dev"
-DO_CRON=0
-DO_DAEMON=0
+MODE=""
+DO_TICK=""
+DO_DAEMON=""
 SWITCH=0
 RELEASE=""
 
@@ -73,14 +82,29 @@ while [ $# -gt 0 ]; do
     --compiled)   MODE="compiled"; shift ;;
     --binary)     MODE="binary"; shift ;;
     --version)    RELEASE="${2:?--version needs a release, like v2026.12.1}"; shift 2 ;;
-    --with-cron)  DO_CRON=1; shift ;;
+    --with-tick|--with-cron) DO_TICK=1; shift ;;
+    --no-tick)    DO_TICK=0; shift ;;
     --with-daemon) DO_DAEMON=1; shift ;;
+    --no-daemon)  DO_DAEMON=0; shift ;;
     --switch)     SWITCH=1; shift ;;
     -h|--help)    awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/,""); print}' "$0"; exit 0 ;;
     *) echo "install: unknown arg '$1'" >&2; exit 1 ;;
   esac
 done
 BINDIR="$(abspath "$BINDIR")"
+
+# This checkout's root holds src/, bin/, VERSION, and .agents/skills together. A binary
+# install has none: piped from curl, there is no script file and no checkout at all.
+SELF="${BASH_SOURCE[0]:-}"
+ROOT="$(cd "$(dirname "${SELF:-.}")" && pwd)"
+if [ -z "$MODE" ]; then
+  if [ -n "$SELF" ] && [ -f "$ROOT/src/cli.ts" ]; then MODE="dev"; else MODE="binary"; fi
+fi
+# A binary install is the whole thing: the dashboard service and the tick come with it.
+# From a checkout they are asked for, so a second checkout never takes them over unasked.
+if [ "$MODE" = binary ]; then ON=1; else ON=0; fi
+DO_DAEMON="${DO_DAEMON:-$ON}"
+DO_TICK="${DO_TICK:-$ON}"
 [ -z "$RELEASE" ] || [ "$MODE" = binary ] || { echo "install: --version is for --binary" >&2; exit 1; }
 # A release tag, with or without its v: the pattern is RELEASE_TAG in src/lib/core/release-version.ts.
 if [ -n "$RELEASE" ]; then
@@ -89,9 +113,6 @@ if [ -n "$RELEASE" ]; then
     { echo "install: --version takes a release, like v2026.12.1 or 2026.12.1 (not '${RELEASE#v}'); nothing was installed" >&2; exit 1; }
 fi
 
-# This checkout's root holds src/, bin/, VERSION, and .agents/skills together. A binary
-# install has none: piped from curl, there is no checkout at all.
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)"
 if [ "$MODE" != binary ]; then
   [ -f "$ROOT/src/cli.ts" ]     || { echo "install: can't find src/cli.ts under $ROOT" >&2; exit 1; }
   [ -f "$ROOT/bin/seeyourai" ]   || { echo "install: can't find bin/seeyourai under $ROOT" >&2; exit 1; }
@@ -240,19 +261,25 @@ refuse_to_switch() {
   at="$(checkout_of "$(launcher_path "$cur" "$kind")")"
   if [ -z "$at" ] || [ "$at" = "$(cd "$ROOT" && pwd -P)" ]; then return 0; fi
   echo "install: a dashboard is running here from another checkout: $at" >&2
-  echo "install: this would switch it, and the bots of this account, to $ROOT. Nothing was changed." >&2
-  echo "install: to update that one, use its own ./install.sh. To switch: ./install.sh --with-daemon --switch" >&2
+  local to="$ROOT"; [ "$MODE" != binary ] || to="the release binary"
+  echo "install: this would switch it, and the bots of this account, to $to. Nothing was changed." >&2
+  if [ "$MODE" = binary ]; then
+    echo "install: to switch, run this again with --switch. To install the command and leave that dashboard alone: --no-daemon" >&2
+  else
+    echo "install: to update that one, use its own ./install.sh. To switch: ./install.sh --with-daemon --switch" >&2
+  fi
   exit 1
 }
 # The service is one per account. Another harness home's is not this one's to rewrite.
 refuse_other_home() {
-  local why
+  local why alone
   if [ "$MODE" = binary ]; then why="$("$SYA_BIN" internal daemon-unit 2>/dev/null)" || why=""
   else why="$(bun "$ROOT/src/lib/system/daemon-unit.ts" 2>/dev/null)" || why=""; fi
   [ -n "$why" ] || return 0
   echo "install: $why Nothing was changed." >&2
   echo "install: if you are updating that one, set its SEEYOURAI_HOME and run this again." >&2
-  echo "install: without --with-daemon this installs the command alone; 'seeyourai dashboard --port N' is a dashboard for this home. To give this home the service instead, move that file away first." >&2
+  alone="without --with-daemon"; [ "$MODE" != binary ] || alone="with --no-daemon"
+  echo "install: $alone this installs the command alone; 'seeyourai dashboard --port N' is a dashboard for this home. To give this home the service instead, move that file away first." >&2
   exit 1
 }
 if [ "$DO_DAEMON$SWITCH" = 10 ] && [ "${SEEYOURAI_NO_LOAD:-}" != 1 ]; then refuse_to_switch; fi
@@ -441,15 +468,18 @@ fi
 if [ "$DO_DAEMON" = "1" ]; then
   install_daemon
 else
-  echo "daemon: skipped (run with --with-daemon to auto-start the dashboard+API+MCP service)"
+  if [ "$MODE" = binary ]; then echo "daemon: skipped (--no-daemon)"
+  else echo "daemon: skipped (run with --with-daemon to auto-start the dashboard+API+MCP service)"; fi
 fi
 
 # After the daemon: any other verb starts a daemon itself when none is running,
 # and that one would hold the port the service just installed needs.
-if [ "$DO_CRON" = "1" ]; then
-  if MSG="$("$BINDIR/seeyourai" install-cron 2>&1)"; then echo "cron: $MSG"; else echo "cron: (skipped) $MSG" >&2; fi
+if [ "$DO_TICK" = "1" ]; then
+  if MSG="$("$BINDIR/seeyourai" install-cron 2>&1)"; then echo "tick: $MSG"; else echo "tick: (skipped) $MSG" >&2; fi
+elif [ "$MODE" = binary ]; then
+  echo "tick: skipped (--no-tick; schedules and backup do not run until: seeyourai install-cron)"
 else
-  echo "cron: skipped (run with --with-cron to install the machine tick; schedules do not fire without it)"
+  echo "tick: skipped (run with --with-tick to install the machine tick; schedules do not fire without it)"
 fi
 
 echo "installed $("$BINDIR/seeyourai" version 2>/dev/null || echo 'seeyourai')"

@@ -95,6 +95,17 @@ const call = async (url: string, body?: unknown): Promise<R> => {
   return { status: r.status, body: await r.json() }
 }
 const NEW = { name: 'scout', purpose: 'Keeps the notes.', where: 'new', consent: true }
+// The answer clock (BotAdminDeps.timeUp): UP = the time is already up, NEVER = it never is.
+const UP = (): Promise<unknown> => Promise.resolve()
+const NEVER = (): Promise<unknown> => new Promise(() => {})
+/** Until /state says the bot's job is done: yields to the server, never a timed wait. */
+const jobDone = async (base: string, bot: string): Promise<void> => {
+  for (let i = 0; i < 1000; i++) {
+    if (!(await call(`${base}/api/bot/${bot}/state`)).body.job?.running) return
+    await Bun.sleep(0)
+  }
+  throw new Error(`${bot}: its job never finished`)
+}
 const declare = (name: string, extra = '') => {
   const dir = join(home, name)
   mkdirSync(dir, { recursive: true })
@@ -233,13 +244,13 @@ describe('make', () => {
   test('a slow one answers 202, refuses a second, and its outcome is in /state', async () => {
     let go!: () => void
     cloneGate = new Promise(r => (go = r))
-    const base = await up({ botAdmin: admin({ answerWithinMs: 30 }) })
+    const base = await up({ botAdmin: admin({ timeUp: UP }) })
     const body = { ...NEW, where: 'repo', repo: '/srv/slow' }
     expect((await call(`${base}/api/new-bot`, body)).status).toBe(202)
     expect((await call(`${base}/api/bot/scout/state`)).body).toMatchObject({ state: 'none', job: { what: 'create', running: true } })
     expect((await call(`${base}/api/new-bot`, body)).status).toBe(409)
     go()
-    for (let i = 0; i < 100 && (await call(`${base}/api/bot/scout/state`)).body.job.running; i++) await Bun.sleep(20)
+    await jobDone(base, 'scout')
     expect((await call(`${base}/api/bot/scout/state`)).body.job).toMatchObject({ running: false, result: { made: { name: 'scout' } } })
   })
 
@@ -356,12 +367,15 @@ describe('start, stop, remove', () => {
     sessions.add('one')
     let go!: () => void
     const gate = new Promise<void>(r => (go = r))
-    const d = admin({ answerWithinMs: 20 })
+    // The clock is the test's: time is up at once while the stop is held, and never after.
+    let clock = UP
+    const d = admin({ timeUp: () => clock() })
     const base = await up({ botAdmin: { ...d, lifecycle: { ...d.lifecycle, killSession: async s => { await gate; return sessions.delete(s) } } } })
     expect((await call(`${base}/api/bot/one/stop`, {})).status).toBe(202)
     for (const what of ['start', 'stop', 'remove']) expect((await call(`${base}/api/bot/one/${what}`, { confirm: 'one' })).status, what).toBe(409)
     go()
-    for (let i = 0; i < 100 && (await call(`${base}/api/bot/one/state`)).body.job.running; i++) await Bun.sleep(20)
+    await jobDone(base, 'one')
+    clock = NEVER
     expect((await call(`${base}/api/bot/one/start`, {})).status).toBe(200)
   })
 })
