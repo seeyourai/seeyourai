@@ -32,6 +32,7 @@ import {
   type MailRecord,
 } from './mail.ts'
 import { loadGuardConfig, makeGuards, classifyInbound, VerbatimForwardGuard, bounceableReason, type Decision } from './loop-guard.ts'
+import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 // Only stamps presence.host; the receiving daemon qualifies `from` from the tailnet peer.
@@ -325,8 +326,13 @@ function err(msg: string) {
 
 // Inbound: move each record to seen/ and, unless only peeking, push it as an envelope. The
 // rename is the delivered receipt: the channel took it, not that it was read.
+// Pushing waits until Claude Code has finished connecting, and stops while the bot is going to
+// sleep (../delivery-gate.ts): a record claimed then is marked delivered and lost. A pull
+// (incoming_mail, deliver:false) is the session asking, so it is never held back.
+let clientReady = false
 function drainInbox(opts: { deliver?: boolean } = {}): MailRecord[] {
   const deliver = opts.deliver !== false
+  if (deliver && (!clientReady || goingToSleep())) return []
   let files: string[]
   try {
     files = readdirSync(SELF_INBOX).filter(f => f.endsWith('.json') && !f.startsWith('.'))
@@ -418,6 +424,15 @@ function drainInbox(opts: { deliver?: boolean } = {}): MailRecord[] {
   return drained
 }
 
+// Pull-only when Claude Code ignores channel notifications (docs/OLLAMA.md): draining would
+// claim records and push them to nobody, and typing them in would give peer mail operator authority.
+const PULL_ONLY = process.env.BOT_CHANNEL_DELIVERY === 'inject'
+
+whenClientReady(mcp, how => {
+  clientReady = true
+  process.stderr.write(`mail: client ready (${how}); delivering what queued while it was down\n`)
+  if (!PULL_ONLY) drainInbox()
+})
 await mcp.connect(new StdioServerTransport())
 
 // Orphan reaper. A session's server can survive its death and keep claiming mail into
@@ -440,11 +455,7 @@ setInterval(exitIfOrphaned, 5_000).unref()
 writePresence(MAIL_DIR, SELF, SELF_HOST)
 setInterval(() => writePresence(MAIL_DIR, SELF, SELF_HOST), 20_000).unref()
 
-// Pull-only when Claude Code ignores channel notifications (docs/OLLAMA.md): draining would
-// claim records and push them to nobody, and typing them in would give peer mail operator authority.
-const PULL_ONLY = process.env.BOT_CHANNEL_DELIVERY === 'inject'
-
-if (!PULL_ONLY) drainInbox() // deliver anything queued while we were down
+// What queued while the bot was down is delivered from whenClientReady, above.
 
 // fs.watch with a debounce, plus a slow fallback sweep for missed events.
 let drainTimer: ReturnType<typeof setTimeout> | null = null

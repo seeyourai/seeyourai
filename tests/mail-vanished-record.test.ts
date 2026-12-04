@@ -11,6 +11,7 @@
 // A dangling symlink reproduces the vanished-file read deterministically (listed
 // by readdir, ENOENT on read) without racing anything.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { handshake } from './mcp-handshake.ts'
 import { mkdtemp, rm, mkdir, writeFile, readdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -33,11 +34,12 @@ afterEach(async () => {
 async function runChannel(): Promise<string> {
   proc = Bun.spawn(['bun', SERVER], {
     cwd: join(import.meta.dir, '..'),
-    env: { ...process.env, BOT_NAME: SELF, BOT_MAIL_DIR: mailRoot, BOT_MAIL_HOST: 'fixture-host', NOTIFY_CMD: '', TELEGRAM_BOT_TOKEN: '', TELEGRAM_ADMIN_CHAT_ID: '' },
+    env: { ...process.env, BOT_NAME: SELF, BOT_MAIL_DIR: mailRoot, BOT_MAIL_HOST: 'fixture-host', NOTIFY_CMD: '', TELEGRAM_BOT_TOKEN: '', TELEGRAM_ADMIN_CHAT_ID: '', CHANNEL_READY_SETTLE_MS: '1' },
     stdin: 'pipe',
     stdout: 'ignore',
     stderr: 'pipe',
   })
+  handshake(proc)
   // Give startup drain time to run, then snapshot stderr.
   await new Promise(r => setTimeout(r, 1500))
   proc.kill()
