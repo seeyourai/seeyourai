@@ -10,4 +10,8 @@
 set -e
 here=$(cd -P "$(dirname "$0")" && pwd)      # <harness>/.agents/skills/claude-plan-limits
 harness=$(cd "$here/../../.." && pwd)
-exec "$harness/bin/seeyourai" limits --advice "$@"
+cli="$harness/bin/seeyourai"
+# A binary install unpacks this skill under <home>/runtime/<version>/, which has no
+# bin/; the CLI is then <home>/bin/seeyourai.
+[ -x "$cli" ] || cli="$harness/../../bin/seeyourai"
+exec "$cli" limits --advice "$@"

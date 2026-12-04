@@ -40,6 +40,29 @@ async function layout(root: string): Promise<{ botDir: string; argsFile: string 
 }
 
 describe('claude-plan-limits skill', () => {
+  test('a binary install: the skill is under <home>/runtime/<version>, the CLI in <home>/bin', async () => {
+    const root = await tempDir()
+    try {
+      const home = join(root, 'home')
+      const argsFile = join(root, 'called-with.txt')
+      await mkdir(join(home, 'bin'), { recursive: true })
+      await writeFile(join(home, 'bin', 'seeyourai'), `#!/bin/sh\necho "$@" > ${JSON.stringify(argsFile)}\n`)
+      await chmod(join(home, 'bin', 'seeyourai'), 0o755)
+      const skillDir = join(home, 'runtime', '2026.12.5-abc', '.agents', 'skills', 'claude-plan-limits')
+      await mkdir(skillDir, { recursive: true })
+      await copyFile(join(REAL_SKILL, 'limits.sh'), join(skillDir, 'limits.sh'))
+      await chmod(join(skillDir, 'limits.sh'), 0o755)
+      const botDir = join(root, 'bot')
+      await mkdir(join(botDir, '.claude', 'skills'), { recursive: true })
+      await symlink(skillDir, join(botDir, '.claude', 'skills', 'claude-plan-limits'))
+      const r = await execCapture(['./.claude/skills/claude-plan-limits/limits.sh', '--json'], { cwd: botDir })
+      expect(r.code).toBe(0)
+      expect((await readFile(argsFile, 'utf8')).trim()).toBe('limits --advice --json')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   test('resolves its own harness through the symlink and asks for the advice form', async () => {
     const root = await tempDir()
     try {
