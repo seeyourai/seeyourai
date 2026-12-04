@@ -362,7 +362,9 @@ describe('start, stop, remove', () => {
     for (const what of ['start', 'stop', 'remove']) expect((await call(`${base}/api/bot/one/${what}`, { confirm: 'one' })).status, what).toBe(409)
     go()
     for (let i = 0; i < 100 && (await call(`${base}/api/bot/one/state`)).body.job.running; i++) await Bun.sleep(20)
-    expect((await call(`${base}/api/bot/one/start`, {})).status).toBe(200)
+    // Once the stop is done the bot takes a new job again. answerWithinMs is
+    // 20, so on a slow box the start is accepted (202) rather than finished (200).
+    expect([200, 202]).toContain((await call(`${base}/api/bot/one/start`, {})).status)
   })
 })
 
