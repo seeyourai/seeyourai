@@ -48,6 +48,7 @@ import { channelEnvelope, inject } from './inject.ts'
 import { copyOutboundFiles, withMarkers } from './outbound.ts'
 import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
+import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
@@ -395,11 +396,21 @@ function noteStuck(file: string, what: string, id: string, reason: string, lines
   }, wait || stuck.tries < 10 ? RETRY_MS : RETRY_MS * 5)
 }
 
+// Nothing is delivered before Claude Code has finished connecting, nor while the bot is
+// going to sleep (../delivery-gate.ts): a message notified then is dropped, after its line
+// was already marked read. A skipped drain leaves the line unread, for the next drain.
+let clientReady = false
 function drainAll(): void {
+  if (!clientReady || goingToSleep()) return
   if (INJECT) void injectAll()
   else notifyAll()
 }
 
+whenClientReady(mcp, how => {
+  clientReady = true
+  process.stderr.write(`web channel: client ready (${how}); delivering what queued while it was down\n`)
+  drainAll()
+})
 await mcp.connect(new StdioServerTransport())
 // A session that is gone has nothing to deliver to, and its successor has its own server:
 // don't linger as a second one, claiming messages for nobody (as orphaned mail servers
@@ -408,7 +419,7 @@ await mcp.connect(new StdioServerTransport())
 const owner = process.ppid
 process.stdin.on('end', () => process.exit(0))
 setInterval(() => process.ppid !== owner && process.exit(0), 5_000).unref()
-drainAll() // deliver anything queued while we were down
+// What queued while the bot was down is delivered from whenClientReady, above.
 
 let drainTimer: ReturnType<typeof setTimeout> | null = null
 function scheduleDrain() {

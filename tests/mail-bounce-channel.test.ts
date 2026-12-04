@@ -5,6 +5,7 @@
 // inert postmaster NDR lands in the SENDER's inbox while the dropped records are
 // dead-lettered. Fixtures are inert: fake sender/recipient names, DO-NOT-ACT body.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { handshake } from './mcp-handshake.ts'
 import { mkdtemp, rm, mkdir, writeFile, readdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -55,11 +56,13 @@ function startChannel(): void {
       NOTIFY_CMD: '',
       TELEGRAM_BOT_TOKEN: '',
       TELEGRAM_ADMIN_CHAT_ID: '',
+      CHANNEL_READY_SETTLE_MS: '1',
     },
     stdin: 'pipe',
     stdout: 'ignore',
     stderr: 'ignore',
   })
+  handshake(proc)
 }
 
 async function poll<T>(fn: () => Promise<T | null>, timeoutMs = 4000, stepMs = 100): Promise<T | null> {

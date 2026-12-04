@@ -4,6 +4,7 @@
 // meta). Skipped when the channel's own deps aren't installed (needs @mcp sdk),
 // so it never flakes in an environment where the plugin wasn't `bun install`ed.
 import { test, expect, describe } from 'bun:test'
+import { handshake } from './mcp-handshake.ts'
 import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, writeFile, readdir, readFile, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -29,9 +30,10 @@ async function waitFor(pred: () => Promise<boolean>, timeoutMs = 6000, stepMs = 
 // buffers. Returns getters + a stop() that guarantees teardown.
 function startChannel(mailRoot: string, home: string, extraEnv: Record<string, string> = {}) {
   const proc = Bun.spawn(['bun', CHANNEL], {
-    env: { ...process.env, BOT_NAME: 'chanself', BOT_MAIL_DIR: mailRoot, SEEYOURAI_HOME: home, BOT_MAIL_SWEEP_MS: '1000', ...extraEnv },
+    env: { ...process.env, BOT_NAME: 'chanself', BOT_MAIL_DIR: mailRoot, SEEYOURAI_HOME: home, BOT_MAIL_SWEEP_MS: '1000', CHANNEL_READY_SETTLE_MS: '1', ...extraEnv },
     stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
   })
+  handshake(proc)
   const dec = new TextDecoder()
   let out = '', err = ''
   const rOut = (proc.stdout as ReadableStream<Uint8Array>).getReader()
@@ -71,11 +73,12 @@ describe('mail channel — inbound mail + presence (subprocess)', () => {
     await mkdir(join(mailRoot, 'chanself', 'seen'), { recursive: true })
 
     const proc = Bun.spawn(['bun', CHANNEL], {
-      env: { ...process.env, BOT_NAME: 'chanself', BOT_MAIL_DIR: mailRoot, SEEYOURAI_HOME: home },
+      env: { ...process.env, BOT_NAME: 'chanself', BOT_MAIL_DIR: mailRoot, SEEYOURAI_HOME: home, CHANNEL_READY_SETTLE_MS: '1' },
       stdin: 'pipe', // held open so the stdio transport stays up
       stdout: 'pipe',
       stderr: 'pipe',
     })
+    handshake(proc)
     // Pump stdout into a buffer concurrently — the process stays alive (stdin
     // open), so we can't await EOF; we read chunks as they arrive.
     const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader()
@@ -137,6 +140,7 @@ describe('mail channel — inbound mail + presence (subprocess)', () => {
       env: { ...process.env, BOT_NAME: 'chanself', BOT_MAIL_DIR: mailRoot, SEEYOURAI_HOME: home, BOT_MAIL_MAX_HOPS: '30' },
       stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
     })
+    handshake(proc)
     const rOut = (proc.stdout as ReadableStream<Uint8Array>).getReader()
     const rErr = (proc.stderr as ReadableStream<Uint8Array>).getReader()
     const dec = new TextDecoder()
