@@ -99,7 +99,8 @@ describe('gatherFleet', () => {
       ].join('\n') + '\n',
     )
 
-    const fleet = await gatherFleet({ claudeProjectsDir: join(home, 'projects'), seeyouraiHome: home, hasSession: async () => false })
+    // Never the real ~/.claude: the plugin is installed, as the test says.
+    const fleet = await gatherFleet({ claudeProjectsDir: join(home, 'projects'), seeyouraiHome: home, hasSession: async () => false, plugins: () => 'installed' })
     expect(fleet.totals.bots).toBe(1)
     expect(fleet.totals.running).toBe(0)
     const bot = fleet.bots.find(b => b.bot === 'alpha')!
@@ -113,6 +114,13 @@ describe('gatherFleet', () => {
     expect(bot.channels).toContain('telegram')
     expect(bot.channelStates.every(c => c.health !== 'connected')).toBe(true)
     expect(bot.channelStates.find(c => c.name === 'telegram')?.health).toBe('not-connected')
+    expect(bot.channelStates.find(c => c.name === 'telegram')?.fix).toBeUndefined()
+    // Not installed: the channel says so, and how to fix it.
+    const missing = await gatherFleet({ claudeProjectsDir: join(home, 'projects'), seeyouraiHome: home, hasSession: async () => false, plugins: () => 'missing' })
+    const tg = missing.bots[0]!.channelStates.find(c => c.name === 'telegram')!
+    expect(tg.health).toBe('not-connected')
+    expect(tg.detail).toContain('plugin telegram@claude-plugins-official is not installed on this machine — run: claude plugin install telegram@claude-plugins-official --scope user')
+    expect(tg.fix).toBe('claude plugin install telegram@claude-plugins-official --scope user')
   })
 
   test('effort reaches the fleet row', async () => {

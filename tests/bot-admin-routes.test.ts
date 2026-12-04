@@ -23,6 +23,11 @@ let sessions: Set<string>
 let calls: string[]
 let loaded: boolean
 let cloneGate: Promise<void> | null
+/** The Telegram plugin, as the test says it is on this machine. */
+let plugin: 'installed' | 'disabled' | 'missing'
+/** What the test's `claude plugin …` was asked, and answers. */
+let pluginRuns: string[][]
+let pluginAnswer: () => Promise<{ code: number; stdout: string; stderr: string }>
 let server: { port: number; stop: () => void } | undefined
 const env = { tls: process.env.SEEYOURAI_TLS_PORT }
 
@@ -39,6 +44,9 @@ beforeEach(() => {
   calls = []
   loaded = false
   cloneGate = null
+  plugin = 'installed'
+  pluginRuns = []
+  pluginAnswer = async () => { plugin = 'installed'; return { code: 0, stdout: 'Installed telegram@claude-plugins-official', stderr: '' } }
 })
 afterEach(() => {
   server?.stop()
@@ -74,6 +82,13 @@ const admin = (over: BotAdminDeps = {}): BotAdminDeps => ({
   },
   ready: { ...claude, sessionCreated: async () => new Date().toISOString(), capture: async () => '❯ ', channels: async () => [] },
   machine: { which: () => null, exec: async () => ({ code: 1, stdout: '', stderr: '' }), newestTurn: () => null, ollama: async () => ({ ok: false }), owner: async () => 'none', tmuxPath: async () => null, unitPath: () => join(root, 'none'), env: {}, home },
+  // Never the real ~/.claude, ps or claude.
+  telegram: {
+    plugins: async () => () => plugin,
+    observe: async (_bot, session) => ({ running: sessions.has(session), health: 'not-connected', detail: 'no process for it' }),
+    claude: async () => '/usr/bin/claude',
+    run: async argv => { pluginRuns.push(argv); return pluginAnswer() },
+  },
   ...over,
 })
 
@@ -399,7 +414,9 @@ describe('telegram', () => {
     expect(r.status).toBe(200)
     expect(r.body).toEqual({
       bot: 'one', enabled: false, hasToken: false, sharedWith: [], localModel: false,
-      access: { file: accessFile('one'), dmPolicy: 'pairing', allowFrom: [], pending: 0 },
+      plugin: { name: 'telegram@claude-plugins-official', state: 'installed', fix: 'claude plugin install telegram@claude-plugins-official --scope user', installing: false },
+      observed: null, chatId: '', alerts: { problem: expect.stringContaining('no operator') },
+      access: { file: accessFile('one'), dmPolicy: 'pairing', allowFrom: [], pending: [] },
     })
   })
 
@@ -481,12 +498,118 @@ describe('telegram', () => {
     mkdirSync(join(bh, 'channels', 'one', 'telegram'), { recursive: true })
     writeFileSync(accessFile('one'), JSON.stringify({ dmPolicy: 'pairing', allowFrom: ['111'], groups: {}, pending: { abc: { senderId: '9' } }, ackReaction: '👀' }))
     const base = await up()
-    expect((await tg(base)).body.access).toMatchObject({ dmPolicy: 'pairing', allowFrom: ['111'], pending: 1 })
+    expect((await tg(base)).body.access).toMatchObject({ dmPolicy: 'pairing', allowFrom: ['111'], pending: [{ code: 'abc', senderId: '9', expired: false }] })
     expect((await tg(base, { action: 'policy', policy: 'allowlist' })).body.access.dmPolicy).toBe('allowlist')
     expect((await tg(base, { action: 'allow', id: '222' })).body.access.allowFrom).toEqual(['111', '222'])
     expect((await tg(base, { action: 'disallow', id: '111' })).body.access.allowFrom).toEqual(['222'])
     const saved = JSON.parse(readFileSync(accessFile('one'), 'utf8'))
     expect(saved).toMatchObject({ dmPolicy: 'allowlist', allowFrom: ['222'], ackReaction: '👀', pending: { abc: { senderId: '9' } } })
+  })
+
+  test('on is refused while the plugin is missing, and says how to install it; nothing is written', async () => {
+    declare('one', `TELEGRAM_BOT_TOKEN=${TOKEN}\nBOT_CMD=claude\n`)
+    plugin = 'missing'
+    const before = env('one')
+    const base = await up()
+    const r = await tg(base, { action: 'enable' })
+    expect(r.status).toBe(409)
+    expect(r.body.error).toContain('claude plugin install telegram@claude-plugins-official --scope user')
+    expect(env('one')).toBe(before)
+    expect((await tg(base)).body.plugin).toMatchObject({ state: 'missing', installing: false })
+    plugin = 'disabled'
+    expect((await tg(base, { action: 'enable' })).body.error).toContain('claude plugin enable telegram@claude-plugins-official --scope user')
+  })
+
+  test('install-plugin runs claude plugin install for the user, then the state says installed', async () => {
+    declare('one', `TELEGRAM_BOT_TOKEN=${TOKEN}\nBOT_CMD='claude ${'--channels'} ${TG}'\n`)
+    plugin = 'missing'
+    const r = await tg(await up(), { action: 'install-plugin' })
+    expect(r.status).toBe(200)
+    expect(pluginRuns).toEqual([['/usr/bin/claude', 'plugin', 'install', 'telegram@claude-plugins-official', '--scope', 'user']])
+    expect(r.body).toMatchObject({ ok: true, enabled: true, plugin: { state: 'installed', installing: false }, observed: { health: 'not-connected' } })
+  })
+
+  test('a plugin that is only turned off is turned on, not installed again', async () => {
+    declare('one')
+    plugin = 'disabled'
+    pluginAnswer = async () => { plugin = 'installed'; return { code: 0, stdout: '', stderr: '' } }
+    expect((await tg(await up(), { action: 'install-plugin' })).status).toBe(200)
+    expect(pluginRuns).toEqual([['/usr/bin/claude', 'plugin', 'enable', 'telegram@claude-plugins-official', '--scope', 'user']])
+  })
+
+  test('a failed install says why, and GET keeps saying it until one works', async () => {
+    declare('one')
+    plugin = 'missing'
+    pluginAnswer = async () => ({ code: 1, stdout: '', stderr: 'Plugin "telegram" not found in any marketplace' })
+    const base = await up()
+    const r = await tg(base, { action: 'install-plugin' })
+    expect(r.status).toBe(502)
+    expect(r.body.error).toContain('not found in any marketplace')
+    expect((await tg(base)).body.plugin).toMatchObject({ state: 'missing', lastError: expect.stringContaining('not found in any marketplace') })
+    pluginAnswer = async () => { plugin = 'installed'; return { code: 0, stdout: '', stderr: '' } }
+    expect((await tg(base, { action: 'install-plugin' })).status).toBe(200)
+    expect((await tg(base)).body.plugin.lastError).toBeUndefined()
+  })
+
+  test('an install that takes longer than the answer time: 202, and GET says installing until it is done', async () => {
+    declare('one')
+    plugin = 'missing'
+    let finish = () => {}
+    pluginAnswer = () => new Promise(r => { finish = () => { plugin = 'installed'; r({ code: 0, stdout: '', stderr: '' }) } })
+    const base = await up({ botAdmin: admin({ timeUp: UP }) })
+    const r = await tg(base, { action: 'install-plugin' })
+    expect([r.status, r.body]).toEqual([202, { pending: true }])
+    expect((await tg(base)).body.plugin).toMatchObject({ state: 'missing', installing: true })
+    // A second press while it runs starts no second install.
+    expect((await tg(base, { action: 'install-plugin' })).status).toBe(202)
+    finish()
+    for (let i = 0; i < 100 && (await tg(base)).body.plugin.installing; i++) await Bun.sleep(0)
+    expect((await tg(base)).body.plugin).toMatchObject({ state: 'installed', installing: false })
+    expect(pluginRuns.length).toBe(1)
+  })
+
+  test('approve a pairing: allowed, the plugin is told, and an empty TELEGRAM_CHAT_ID becomes theirs', async () => {
+    declare('one', `TELEGRAM_BOT_TOKEN=${TOKEN}\n`)
+    mkdirSync(join(bh, 'channels', 'one', 'telegram'), { recursive: true })
+    const later = Date.now() + 3600_000
+    writeFileSync(accessFile('one'), JSON.stringify({ dmPolicy: 'pairing', allowFrom: [], groups: {}, pending: {
+      a1b2c3: { senderId: '111111111', chatId: '111111111', createdAt: Date.now(), expiresAt: later, replies: 1 },
+      d4e5f6: { senderId: '222222222', chatId: '222222222', createdAt: Date.now(), expiresAt: later, replies: 1 },
+    } }))
+    const base = await up()
+    const r = await tg(base, { action: 'approve', code: 'a1b2c3' })
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ ok: true, senderId: '111111111', chatIdSet: '111111111', alerts: { to: '111111111', via: 'legacy' } })
+    expect(r.body.said).toContain('TELEGRAM_CHAT_ID was empty, so it is now 111111111')
+    expect(r.body.access).toMatchObject({ allowFrom: ['111111111'], pending: [{ code: 'd4e5f6' }] })
+    expect(env('one')).toContain('TELEGRAM_CHAT_ID=111111111')
+    expect(readFileSync(join(bh, 'channels', 'one', 'telegram', 'approved', '111111111'), 'utf8')).toBe('111111111')
+    // A second approval leaves TELEGRAM_CHAT_ID as it is.
+    const second = await tg(base, { action: 'approve', code: 'd4e5f6' })
+    expect(second.body).toMatchObject({ chatIdSet: null, access: { allowFrom: ['111111111', '222222222'], pending: [] } })
+    expect(env('one')).toContain('TELEGRAM_CHAT_ID=111111111')
+    expect((await tg(base)).body.chatId).toBe('111111111')
+  })
+
+  test('deny clears a code; an unknown or expired code is refused and changes nothing', async () => {
+    declare('one')
+    mkdirSync(join(bh, 'channels', 'one', 'telegram'), { recursive: true })
+    writeFileSync(accessFile('one'), JSON.stringify({ dmPolicy: 'pairing', allowFrom: [], groups: {}, pending: {
+      old111: { senderId: '333333333', chatId: '333333333', createdAt: 1, expiresAt: 2 },
+      new222: { senderId: '444444444', chatId: '444444444', createdAt: Date.now(), expiresAt: Date.now() + 3600_000 },
+    } }))
+    const base = await up()
+    expect((await tg(base)).body.access.pending).toMatchObject([{ code: 'old111', expired: true }, { code: 'new222', expired: false }])
+    const expired = await tg(base, { action: 'approve', code: 'old111' })
+    expect(expired.status).toBe(404)
+    expect(expired.body.error).toContain('expired')
+    expect((await tg(base, { action: 'approve', code: 'nope' })).status).toBe(404)
+    expect((await tg(base, { action: 'deny', code: 'nope' })).status).toBe(404)
+    expect((await tg(base, { action: 'deny', code: 'new222' })).body.access.pending).toMatchObject([{ code: 'old111' }])
+    const saved = JSON.parse(readFileSync(accessFile('one'), 'utf8'))
+    expect(saved.allowFrom).toEqual([])
+    expect(existsSync(join(bh, 'channels', 'one', 'telegram', 'approved'))).toBe(false)
+    expect(env('one')).not.toContain('TELEGRAM_CHAT_ID')
   })
 
   test('what is refused: a bad policy, a @username, an unknown action, an unknown bot', async () => {

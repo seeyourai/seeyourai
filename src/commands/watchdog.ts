@@ -21,6 +21,8 @@ import {
   verifyChannelsAfterLaunch,
 } from '../lib/channels/channel-health.ts'
 import { preparePluginChannels } from '../lib/channels/plugin-prewarm.ts'
+import { checkLaunchPlugins, PLUGIN_ALERT_LATCH } from '../lib/channels/plugin-check.ts'
+import { readPlugins, type PluginLookup } from '../lib/claude/plugins.ts'
 import { claudeJsonPath, ensureChannelsAllowed, pluginServerNames, projectKeyFor } from '../lib/channels/mcp-project-allowlist.ts'
 import {
   claudeBinFromBotCmd,
@@ -31,7 +33,7 @@ import {
 } from '../lib/claude/claude-version.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { tmuxAvailable } from '../lib/system/tmux.ts'
-import { assertProviderLaunchable, noteRunning, providerStateDir, seedProviderConfig } from '../lib/bot/provider.ts'
+import { assertProviderLaunchable, noteRunning, providerStateDir, seedProviderConfig, sessionConfigDir } from '../lib/bot/provider.ts'
 import { dropTurn } from './inject.ts'
 import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
 import { notify, launchFastExitsPath } from './notify.ts'
@@ -109,14 +111,32 @@ async function ensureAllowlistAdmitsChannels(
   }
 }
 
+/** checkLaunchPlugins, on this bot's own Claude config and state dir. Never stops a launch. */
+async function launchPluginCheck(ctx: BotContext, log: Logger, tell: (text: string) => Promise<unknown>, plugins: () => Promise<PluginLookup>): Promise<string> {
+  const latch = join(ctx.stateDir, PLUGIN_ALERT_LATCH)
+  try {
+    const r = await checkLaunchPlugins(ctx.botName, ctx.botCmd, ctx.botDir, plugins, {
+      log,
+      tell,
+      readLatch: () => readFile(latch, 'utf8').catch(() => ''),
+      writeLatch: async text => { if (text === null) await rm(latch, { force: true }); else await writeFile(latch, text) },
+    })
+    return r.watch
+  } catch {
+    return ctx.botCmd
+  }
+}
+
 /** What a test sets: the launch stagger, and how the channel check reads and waits. */
 export interface WatchdogOnceOpts {
   staggerMs?: number
   delivery?: Partial<DeliveryDeps> & { waitMs?: number; pollMs?: number }
   /** Told when the launch was ended to relaunch it typed: a deliberate restart, not a crash. */
   onSwitched?: () => void
-  /** How the operator is told about delivery (notify). */
+  /** How the operator is told: about delivery, and a channel plugin that is not installed (notify). */
   tell?: (text: string) => Promise<unknown>
+  /** The bot's Claude Code plugins (default: read from its config dir). */
+  plugins?: () => Promise<PluginLookup>
 }
 
 export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 0, o: WatchdogOnceOpts = {}): Promise<number> {
@@ -134,6 +154,8 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   }
   await provisionAgentFolder(ctx, log)
   await provisionTelegramEnv(ctx)
+  // A channel whose plugin is not installed: said now, and left out of the channel check below.
+  const watchCmd = ctx.provider ? ctx.botCmd : await launchPluginCheck(ctx, log, o.tell ?? (text => notify(ctx, text)), o.plugins ?? (() => readPlugins(sessionConfigDir(ctx))))
 
   // So the back-online ping can tell a deliberate restart (0) from a crash-loop relaunch
   // (>0) and throttle only the loop. See notify.ts readLaunchFastExits.
@@ -188,7 +210,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   // A declared plugin channel can silently fail to spawn (channel-health.ts): watch for it
   // in the background and bounce the agent. Not when messages are typed: channels are off for
   // it, or it doesn't use them.
-  void verifyChannelsAfterLaunch(delivery.mode === 'typed' ? '' : ctx.botCmd, child.pid, fileLog, {
+  void verifyChannelsAfterLaunch(delivery.mode === 'typed' ? '' : watchCmd, child.pid, fileLog, {
     // Say WHAT changed: claude is a binary that updates itself.
     diagnose: async missing => {
       const drift = await claudeVersionDrift(ctx.stateDir, claudeBinFromBotCmd(ctx.botCmd))

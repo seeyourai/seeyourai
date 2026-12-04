@@ -5,11 +5,19 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { botsSharingToken, LOCAL_MODEL_REFUSAL, readTelegramState, runsLocalModel, setTelegramEnabled } from '../src/commands/bot-telegram.ts'
+import { approvedSays, botsSharingToken, installTelegramPlugin, LOCAL_MODEL_REFUSAL, readTelegramState, runsLocalModel, setTelegramEnabled, type TelegramDeps } from '../src/commands/bot-telegram.ts'
 import { botEnvPath } from '../src/lib/bot/bot-roster.ts'
 import { telegramGetMe, type FetchLike } from '../src/lib/channels/telegram-bot-api.ts'
 
 const TOKEN = '123456789:AAHsecretSECRETsecret_-x'
+
+/** Never the real ~/.claude, ps or claude. */
+const NO_MACHINE: TelegramDeps = {
+  plugins: async () => () => 'installed',
+  observe: async () => ({ running: false, health: 'not-connected', detail: 'bot not running' }),
+  claude: async () => null,
+  run: async () => { throw new Error('nothing runs in this test') },
+}
 
 describe('botsSharingToken', () => {
   const bots: { name: string; env: Record<string, string> }[] = [
@@ -74,15 +82,60 @@ describe('a bot on a local model', () => {
     const file = botEnvPath(botsDir, 'pip')
     writeFileSync(file, `BOT_PROVIDER=ollama\nTELEGRAM_BOT_TOKEN=${TOKEN}\nBOT_CMD='claude --model qwen'\n`)
     const p = { seeyouraiHome: botsDir, botsDir, bot: 'pip' }
-    await expect(setTelegramEnabled(p, true)).rejects.toMatchObject({ message: LOCAL_MODEL_REFUSAL, status: 409 })
+    await expect(setTelegramEnabled(p, true, NO_MACHINE)).rejects.toMatchObject({ message: LOCAL_MODEL_REFUSAL, status: 409 })
     expect(readFileSync(file, 'utf8')).toContain("BOT_CMD='claude --model qwen'")
     // Off is still allowed, and here changes nothing.
-    expect(await setTelegramEnabled(p, false)).toEqual({ changed: false })
+    expect(await setTelegramEnabled(p, false, NO_MACHINE)).toEqual({ changed: false })
   })
   test('reads as off even when BOT_CMD still loads it: the launch leaves it out', async () => {
     const botsDir = mkdtempSync(join(tmpdir(), 'tg-local-'))
     writeFileSync(botEnvPath(botsDir, 'pip'), `BOT_PROVIDER=ollama\nTELEGRAM_BOT_TOKEN=${TOKEN}\nBOT_CMD='claude --channels plugin:telegram@claude-plugins-official'\n`)
-    const st = await readTelegramState({ seeyouraiHome: botsDir, botsDir, bot: 'pip' })
+    const st = await readTelegramState({ seeyouraiHome: botsDir, botsDir, bot: 'pip' }, NO_MACHINE)
     expect(st).toMatchObject({ enabled: false, localModel: true, hasToken: true })
+  })
+})
+
+describe('the Telegram plugin', () => {
+  test('install: no claude on the PATH says how to get it, and runs nothing', async () => {
+    let ran = 0
+    const r = await installTelegramPlugin({ ...NO_MACHINE, plugins: async () => () => 'missing', claude: async () => null, run: async () => { ran++; return { code: 0, stdout: '', stderr: '' } } })
+    expect(r.ok).toBe(false)
+    expect(ran).toBe(0)
+  })
+  test('install: already installed runs nothing', async () => {
+    const r = await installTelegramPlugin({ ...NO_MACHINE, claude: async () => '/bin/fake-claude' })
+    expect(r).toMatchObject({ ok: true })
+  })
+  test('two presses at once share one install', async () => {
+    let ran = 0
+    let finish = () => {}
+    const d: TelegramDeps = { ...NO_MACHINE, plugins: async () => () => 'missing', claude: async () => '/bin/fake-claude',
+      run: () => { ran++; return new Promise(r => { finish = () => r({ code: 0, stdout: 'ok', stderr: '' }) }) } }
+    const a = installTelegramPlugin(d)
+    const b = installTelegramPlugin(d)
+    for (let i = 0; i < 20 && ran === 0; i++) await Promise.resolve()
+    finish()
+    expect(await a).toEqual(await b)
+    expect(ran).toBe(1)
+  })
+  test('on is refused while the plugin is missing, after the token check; nothing is written', async () => {
+    const botsDir = mkdtempSync(join(tmpdir(), 'tg-plugin-'))
+    const file = botEnvPath(botsDir, 'pip')
+    writeFileSync(file, "BOT_CMD='claude'\n")
+    const p = { seeyouraiHome: botsDir, botsDir, bot: 'pip' }
+    const missing = { ...NO_MACHINE, plugins: async () => () => 'missing' as const }
+    await expect(setTelegramEnabled(p, true, missing)).rejects.toMatchObject({ status: 400 }) // no token yet: that comes first
+    writeFileSync(file, `TELEGRAM_BOT_TOKEN=${TOKEN}\nBOT_CMD='claude'\n`)
+    await expect(setTelegramEnabled(p, true, missing)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('claude plugin install telegram@claude-plugins-official --scope user') })
+    expect(readFileSync(file, 'utf8')).toContain("BOT_CMD='claude'\n")
+    expect(await setTelegramEnabled(p, true, NO_MACHINE)).toEqual({ changed: true })
+  })
+})
+
+describe('approvedSays', () => {
+  test('says when TELEGRAM_CHAT_ID was filled, and whether alerts really go there', () => {
+    expect(approvedSays({ senderId: '111', chatIdSet: null, alerts: {} })).toBe('Approved 111: they can message the bot now, and the bot tells them so in Telegram.')
+    expect(approvedSays({ senderId: '111', chatIdSet: '111', alerts: { to: '111', via: 'legacy' } })).toContain('alerts and its back-online message go there from its next restart')
+    expect(approvedSays({ senderId: '111', chatIdSet: '111', alerts: { to: '999', via: 'global' } })).toContain('alerts still go to 999 (TELEGRAM_ADMIN_CHAT_ID comes first)')
   })
 })
