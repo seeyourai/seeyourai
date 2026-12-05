@@ -88,8 +88,7 @@ Every message is an envelope, not a bare string.
   can't spoof it — same reason a process doesn't choose its own PID.
 - **`incoming_mail()`** — pull your own inbox *right now* and see what's waiting.
   Use it before asserting you received nothing: a mail that lands mid-turn is
-  otherwise indistinguishable from one that never came (this is the race that had
-  one bot swear it "never got" a message that had arrived 70 seconds earlier).
+  otherwise indistinguishable from one that never came.
 
 **Presence & receipts.** A live channel heartbeats `mail/<bot>/presence.json`, so a
 `send_mail` result tells the sender which world it landed in:
@@ -98,9 +97,8 @@ Every message is an envelope, not a bare string.
 - *left in a turn-based mailbox* (drained when it next runs; may sit),
 - *⚠️ left in an inbox nothing is draining* (no live reader — it may sit unseen).
 
-That last line is the fix for the silent black-hole: a bot whose reader wasn't
-running would otherwise swallow mail invisibly while reporting itself RUNNING. Now the
-**sending bot is told** (the dashboard and `seeyourai message` don't say it yet; use
+Without that last case, a bot whose reader is not running would hold mail unseen while
+showing as RUNNING. The **sending bot is told** (the dashboard and `seeyourai message` don't say it yet; use
 `seeyourai mail doctor`). A receipt of *delivered* means the channel put the mail into
 the recipient's session or inbox — **not** that it was read, understood, or acted
 on. The only real confirmation something was handled is a **reply**.

@@ -9,6 +9,10 @@ On the command line it is `seeyourai`. The code is on
 [GitHub](https://github.com/seeyourai/seeyourai), and its
 [README](https://github.com/seeyourai/seeyourai#readme) is the short version.
 
+**New here?** [Start here](START.md): who it is for, what you need, what it costs, and
+the words these docs use. Then [what you could do with it](USE-CASES.md): three
+everyday examples, with the steps.
+
 **A bot acts as you.** By default it runs with permission prompts off, and the
 dashboard is as powerful as a shell. Read [Security](SECURITY.md) first.
 
@@ -18,6 +22,8 @@ dashboard is as powerful as a shell. Read [Security](SECURITY.md) first.
 
 ## Get started
 
+- [New here? Start here](START.md): who it is for, what you need, a glossary
+- [What you could do with it](USE-CASES.md): a morning briefing, a bot you talk to from your phone, two bots that work together
 - [Install, update, uninstall](INSTALL.md): details, git sync, services, update, uninstall
 - [Linux](LINUX.md): running seeyourai on Linux
 - [Gallery](GALLERY.md): a picture of each thing it does

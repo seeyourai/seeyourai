@@ -25,7 +25,7 @@ on port 4300 on **every network interface** and decides by the caller's address:
 |---|---|
 | the same machine, through `localhost` (any local user) | full access, no password |
 | any Tailscale address, including machines others shared into your tailnet | full access, no password |
-| anyone else, no password set | refused, except `/healthz`, which says only that a daemon is here |
+| anyone else, no password set | refused, except `/healthz`, which says only that a dashboard is here, and its version |
 | anyone else, password set | the sign-in page |
 
 That is a fence made of network addresses, not a lock; [sign-in](#sign-in) is the lock,
@@ -46,8 +46,8 @@ arguments and one fixed download, checked by SHA-256; the caller chooses nothing
 start and stop. **This machine** shows full-access
 callers program versions and paths, and whether Claude Code is logged in, not the login.
 
-Full access can also **update the harness** (Machines page, This harness, Update): it runs
-`seeyourai update --yes --expect <commit>` on this checkout, which only fast-forwards
+Full access can also **update the harness** (Machines page, This harness, Update). In a
+checkout it runs `seeyourai update --yes --expect <commit>`, which only fast-forwards
 to what the checkout's own git remote already has, refuses uncommitted or unpushed work,
 and restarts the dashboard; the caller chooses no ref, only confirms the commit the page
 showed, and the run refuses any other. So whoever can push to that remote decides what
@@ -58,8 +58,13 @@ and the reasons it is blocked describe this machine. The update runs as a job of
 end it. It gets only the environment git and bun need (HOME, PATH, USER, LOGNAME, SHELL,
 TMPDIR, SSH_AUTH_SOCK, LANG, TZ, LC_*, XDG_*, npm_config_*, the proxy variables,
 SEEYOURAI_*), not the dashboard's, and its plist is
-readable by this account only; the dashboard removes it once the run is over. `/healthz` says which process is answering and which commit it runs only to a caller
-that proves it holds this home's key: in practice, this machine's own `seeyourai` commands, over loopback.
+readable by this account only; the dashboard removes it once the run is over.
+
+In a binary install (the one-line install) the same button runs
+`seeyourai update --yes --version <tag>` for the release the page showed: the binary is
+downloaded from the GitHub releases and installed only if it matches the release's
+checksums. So whoever can publish releases there decides what runs here, as they do for
+anyone who installs or updates.
 
 Setup adds three things full access can do, under the same gates:
 
@@ -85,8 +90,11 @@ Setup adds three things full access can do, under the same gates:
   without permission prompts, which then holds for the whole account. Typing into the
   terminal could do all of that already.
 
-Asked from the same machine, `/healthz` also proves to the same account's
-`seeyourai` whose dashboard it is; it names nobody.
+**`/healthz`** answers every caller with only that a seeyourai dashboard is here, and
+its version. Asked over loopback with a one-time value, it also returns a proof made with
+this home's key, so this account's own `seeyourai` commands can tell the dashboard is
+theirs; only with that proof does it add which process is answering and which commit it
+runs. It names no person and no bot.
 
 To tighten it, set these in the daemon's
 environment (the installed plist's `EnvironmentVariables` or the unit's `Environment=`,

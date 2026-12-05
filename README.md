@@ -172,6 +172,8 @@ top ([SCHEDULES](docs/SCHEDULES.md)).
 
 ## Docs
 
+- New here? [START](docs/START.md): who it is for, what you need, what it costs, the words these docs use
+- [USE-CASES](docs/USE-CASES.md): three everyday examples, with the steps
 - [INSTALL](docs/INSTALL.md): details, git sync, services, update, uninstall
 - [SECURITY](docs/SECURITY.md): what a bot and the dashboard can do, and how to tighten it
 - [USING](docs/USING.md): settings, several bots, the Talk tab
@@ -179,7 +181,7 @@ top ([SCHEDULES](docs/SCHEDULES.md)).
 - Building on it: [app-talk-api](docs/app-talk-api.md), [live-talk](docs/live-talk.md), [talk-journal](docs/talk-journal.md), [status-api](docs/status-api.md), [LINKS](docs/LINKS.md), [device-approval](docs/device-approval.md)
 - Every bot setting: [examples/config/bot.env.example](examples/config/bot.env.example)
 
-Early: no releases yet (a release will be a `vYYYY.M.N` tag), and settings can change. To work on seeyourai itself see
+Early: releases are `vYYYY.M.N` tags ([releases](https://github.com/seeyourai/seeyourai/releases)), and settings can still change between them. To work on seeyourai itself see
 [AGENTS.md](AGENTS.md); run its tests outside tmux
 (`env -u TMUX -u TMUX_PANE bun test`) if bots are running.
 

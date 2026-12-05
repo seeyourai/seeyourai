@@ -7,7 +7,7 @@ page is the reference for the rest.
 Everything machine-local lives under `~/.seeyourai/` (`SEEYOURAI_HOME` moves it):
 ```
 ~/.seeyourai/
-  bin/seeyourai          the command (a link to the checkout you installed from)
+  bin/seeyourai          the command (the binary, or a link into the checkout you installed from)
   bin/<bot>              join shortcuts made by `add`
   bots/<name>.env        bot declarations (non-git config)
   config                 machine-wide settings, e.g. TELEGRAM_ADMIN_CHAT_ID
@@ -327,13 +327,15 @@ skills. A bot's own real skill of the same name always wins.
 ```bash
 seeyourai update
 ```
-It checks the new code in a temporary worktree, then fast-forwards the checkout,
-restarts the dashboard (if its service runs this checkout) and rolls back if the dashboard
-does not come back on the new commit ([INSTALL](INSTALL.md#update)); the dashboard's
-Machines page has the same as an Update button. Bots are not restarted: each picks the new
-code up on its next restart (`seeyourai bot restart <bot>`). `--latest` (the newest
-`vYYYY.M.N` tag, never a beta) or a tag goes to a release instead, detached, and never backwards without `--force`. Until the first release is tagged, `--latest`
-has nothing to go to and says so.
+In a binary install (the one-line install) it installs the latest release's binary,
+checked against the release's checksums, and restarts the dashboard service if it runs
+that binary. In a checkout it checks the new code in a temporary worktree, then fast-forwards the checkout, restarts
+the dashboard (if its service runs this checkout) and rolls back if the dashboard does not
+come back on the new commit; there, `--latest` (the newest `vYYYY.M.N` tag, never a beta)
+or a tag goes to a release instead, detached, and never backwards without `--force`.
+Details for both: [INSTALL](INSTALL.md#update). The dashboard's Machines page has the same
+as an Update button. Bots are not restarted: each picks the new code up on its next
+restart (`seeyourai bot restart <bot>`).
 
 Opt into automatic updates per bot with `SEEYOURAI_AUTO_UPDATE=notify|latest` in its
 declaration (default `off`). On an applied update the watchdog re-execs itself so
