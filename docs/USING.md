@@ -168,6 +168,31 @@ or from a checkout by `./install.sh --with-tick` or `seeyourai install-cron`) wa
 declared bot each minute and fires its due schedules. On macOS it is a LaunchAgent, on
 Linux a crontab line. Adding/removing bots never touches it.
 
+## Bots on more than one computer
+
+Install seeyourai on each computer on your tailnet; each dashboard finds the others by
+itself. It also remembers every computer it has seen (`~/.seeyourai/computers.json`), so one
+that is switched off or has dropped off the tailnet is shown as **Offline · last seen 3h ago**
+with its last-known bots greyed on Home, never left out. Machines counts **computers online
+2 / 3**, and `seeyourai discover` lists the offline ones too.
+
+On the Machines page, each other computer has two buttons:
+
+- **Forget this computer** (offline ones): for a computer retired for good. It is taken off
+  the list, but if it is ever seen on the tailnet again, it is listed again.
+- **Hide**: for a computer this dashboard should leave alone, say a separate setup that should
+  not know about this one. A hidden computer is not contacted at all: no checks, no bots on
+  Home, no chat, and mail to one of its bots (`bot@that-computer`) fails with an
+  error saying it is hidden. It can't send you mail either: its mail is refused while it is
+  hidden. Hiding is one-way: the hidden computer isn't told, it only sees its calls refused.
+  It stays hidden after a restart and when it comes back online.
+  Hidden computers are listed under **Hidden** at the bottom of the Computers list, with
+  **Unhide**.
+
+![Home with one computer offline](media/fleet-computer-offline.webp)
+
+![The Machines page's Computers list, with a hidden computer](media/machines-computers-hidden.webp)
+
 ## When your organization turns channels off
 
 Messages reach a bot over Claude Code's *channels*: the web Talk tab, mail,

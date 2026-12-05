@@ -78,6 +78,27 @@ export function homeGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly
   return [self, ...rest]
 }
 
+/** A computer seen before (api.ts Peer, from /api/peers), with the bots it had when last seen. */
+export interface RememberedPeer { name: string; self: boolean; reachable: boolean; lastSeen?: string; bots: readonly { name: string }[] }
+
+/**
+ * The list, plus the last-known bots of every computer seen before that is not answering and is
+ * not already in it. The fleet list forgets a computer a while after it stops answering; the
+ * computers seen before (/api/peers) keep it until it is forgotten on Machines, so Home still
+ * shows it, offline. `offline` makes one such bot: not running, its computer not reachable.
+ */
+export function withRemembered<B extends HomeBot>(
+  list: HomeList<B>,
+  peers: readonly RememberedPeer[] | null | undefined,
+  offline: (host: string, bot: string, seenAt: string) => B,
+): HomeList<B> {
+  const listed = new Set(list.bots.flatMap(b => (b.remote ? [b.remote.host.toLowerCase()] : [])))
+  const extra = (peers ?? [])
+    .filter(p => !p.self && !p.reachable && p.lastSeen && !listed.has(p.name.toLowerCase()))
+    .flatMap(p => p.bots.map(b => offline(p.name, b.name, p.lastSeen!)))
+  return extra.length ? { ...list, bots: [...list.bots, ...extra] } : list
+}
+
 /** No bot anywhere: Home shows the welcome instead of the list. */
 export const isFirstRun = (list: { bots: readonly unknown[] }): boolean => list.bots.length === 0
 

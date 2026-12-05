@@ -9,7 +9,7 @@
 // the same one its page shows. Nothing here has an endpoint of its own.
 
 import { useState } from 'react'
-import { api, type BotBrief, type BotState, type Peer } from '../api.ts'
+import { api, computerState, type BotBrief, type BotState, type Peer } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Link } from '../components/bot-parts.tsx'
@@ -19,7 +19,7 @@ import { botChat } from '../bot-chat.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { BOT_STATUS, needsYouItems, statusOf, type NeedsYouItem } from '../bot-status.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { chatWhen, homeGroups, isFirstRun, needsSetup, offlineItems, phoneUrl, welcomeSteps, type HomeGroup } from '../home-list.ts'
+import { chatWhen, homeGroups, isFirstRun, needsSetup, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeGroup } from '../home-list.ts'
 
 /** Where a row goes: a bot here opens its page on Chat; a bot elsewhere, its chat through this
  *  dashboard (its page lives on its own computer); a computer not answering, nowhere (`why`). */
@@ -80,7 +80,7 @@ function HostHead({ g, peer, now }: { g: HomeGroup; peer?: Peer; now: Date }) {
       {note && <span>{note}</span>}
       <span className="sp" />
       <span className={g.reachable ? 'faint' : 'warn-t'}>
-        {g.reachable ? 'Online' : `Offline${g.seenAt ? ` · last seen ${chatWhen(g.seenAt, now)}` : ''}`}
+        {computerState({ reachable: g.reachable, lastSeen: peer?.lastSeen ?? g.seenAt ?? undefined }, now.getTime())}
       </span>
     </div>
   )
@@ -122,7 +122,10 @@ export function HomeView() {
 
   const now = new Date()
   const stateOf = new Map((states.data ?? []).filter((s): s is BotState => !!s).map(s => [s.bot, s]))
-  const groups = homeGroups(list.data, peers.data?.peers)
+  // A computer seen before and not answering stays listed, offline, with its last-known bots.
+  const listed = withRemembered(list.data, peers.data?.peers, (host, bot, seenAt): BotBrief =>
+    ({ bot: `${bot}@${host}`, running: false, channels: [], remote: { host, bot, reachable: false, source: 'last-known', seenAt } }))
+  const groups = homeGroups(listed, peers.data?.peers)
   const peerOf = new Map((peers.data?.peers ?? []).map(p => [p.name, p]))
   const items = [
     ...needsYouItems([...stateOf.values()], b => botTabHref(b, 'settings')),
@@ -139,7 +142,8 @@ export function HomeView() {
       {groups.map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
           <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
-          <div className="botlist">
+          {/* A computer not answering: its last-known bots, greyed. */}
+          <div className="botlist" style={g.reachable ? undefined : { opacity: 0.55 }}>
             {g.bots.length
               ? g.bots.map(b => <BotRow key={b.bot} b={b} state={stateOf.get(b.bot)} seenTs={seen[b.bot]} now={now} />)
               : <div className="botrow empty-row"><span className="muted small">No bots on this computer yet.</span><span className="sp" /><NewBot /></div>}

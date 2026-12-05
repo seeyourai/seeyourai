@@ -15,6 +15,9 @@
 import { HOST_CALL } from '../lib/access/host-credential.ts'
 import { execCapture, commandExists } from '../lib/system/proc.ts'
 import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
+import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import { hiddenIn, notAnswering, readKnownComputers, type KnownComputer } from '../lib/system/known-computers.ts'
+import { ago } from './machine-check.ts'
 
 /** A candidate host to probe, before we know if it runs seeyourai. */
 export interface PeerNode {
@@ -97,28 +100,34 @@ export interface DiscoverOpts {
   timeoutMs?: number
   /** Include hosts that answered but aren't seeyourai / didn't answer. */
   includeUnreachable?: boolean
+  /** The seeyourai home whose hidden computers are never probed (known-computers.ts); default this user's. */
+  seeyouraiHome?: string
+  /** The candidates to probe; default the tailnet's. Injectable so tests never touch it. */
+  nodes?: () => Promise<PeerNode[]>
+}
+
+/** The tailnet's nodes, from `tailscale status --json`; none when Tailscale is not here. */
+async function tailnetNodes(): Promise<PeerNode[]> {
+  if (!commandExists('tailscale')) return []
+  const res = await execCapture(['tailscale', 'status', '--json'])
+  if (res.code !== 0 || !res.stdout) return []
+  try {
+    return parseTailscaleStatus(JSON.parse(res.stdout))
+  } catch {
+    return []
+  }
 }
 
 // Enumerate the tailnet (via `tailscale status --json`) and probe each node's
 // /healthz concurrently. Returns seeyourai instances; with includeUnreachable
 // it returns every tailnet node and its probe result. Returns [] (not an error)
 // when Tailscale isn't installed — callers can then fall back to a LAN scan.
+// A computer hidden in the seeyourai home is not probed, and not in the result.
 export async function discover(opts: DiscoverOpts = {}): Promise<DiscoverResult[]> {
   const port = opts.port ?? DEFAULT_PORT
   const timeoutMs = opts.timeoutMs ?? 1500
-  if (!commandExists('tailscale')) return []
-
-  const res = await execCapture(['tailscale', 'status', '--json'])
-  if (res.code !== 0 || !res.stdout) return []
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(res.stdout)
-  } catch {
-    return []
-  }
-
-  const nodes = parseTailscaleStatus(parsed)
+  const known = readKnownComputers(opts.seeyouraiHome ?? defaultHarnessHome())
+  const nodes = (await (opts.nodes ?? tailnetNodes)()).filter(n => !hiddenIn(known, n))
   const results = await Promise.all(nodes.map(n => probe(n, port, timeoutMs)))
   const found = opts.includeUnreachable ? results : results.filter(r => r.reachable)
   // Reachable first, then by name, for a stable readable table.
@@ -151,6 +160,28 @@ export interface PeerRecord extends DiscoverResult {
   hostname?: string
   lanIp?: string
   bots?: PeerBot[]
+  /** ISO time it last answered: now for one that just did. */
+  lastSeen?: string
+}
+
+/**
+ * A remembered computer that did not answer (lib/system/known-computers.ts), in the
+ * shape of a discovered one: reachable and online false, its last-known bots marked
+ * 'offline', and when it was last seen. The one way an offline computer is described.
+ */
+export function offlinePeer(c: KnownComputer): PeerRecord {
+  return {
+    name: c.name,
+    ip: c.ip,
+    os: c.os ?? '?',
+    port: c.port,
+    online: false,
+    reachable: false,
+    ...(c.hostname ? { hostname: c.hostname } : {}),
+    ...(c.version ? { version: c.version } : {}),
+    bots: c.bots.map(b => ({ name: b.name, status: 'offline' })),
+    lastSeen: c.lastSeen,
+  }
 }
 
 // Ask a reachable host to describe itself. Returns null (not throw) when the
@@ -188,7 +219,7 @@ export async function fetchIdentity(ip: string, port: number, timeoutMs: number)
 export async function discoverPeers(opts: DiscoverOpts = {}): Promise<PeerRecord[]> {
   const port = opts.port ?? DEFAULT_PORT
   const timeoutMs = opts.timeoutMs ?? 1500
-  const base = await discover({ port, timeoutMs, includeUnreachable: opts.includeUnreachable })
+  const base = await discover({ ...opts, port, timeoutMs })
   return Promise.all(
     base.map(async (r): Promise<PeerRecord> => {
       if (!r.reachable) return r
@@ -201,9 +232,12 @@ export async function discoverPeers(opts: DiscoverOpts = {}): Promise<PeerRecord
 
 // Render results as an aligned text table. Kept separate from discover() so the
 // CLI can also emit --json straight from the structured results.
-export function formatDiscoverText(results: DiscoverResult[], port: number): string {
+// A row with `lastSeen` that is not reachable is a remembered computer (offlinePeer).
+// `hidden` names the computers hidden here, which discovery left alone.
+export function formatDiscoverText(results: PeerRecord[], port: number, now = Date.now(), hidden: readonly string[] = []): string {
+  const hid = hidden.length ? `\n${hidden.length} hidden, not contacted: ${hidden.join(', ')} (unhide on the dashboard's Machines page)` : ''
   if (!results.length) {
-    return `no seeyourai instances found (probed :${port} across the tailnet)\n`
+    return `no seeyourai instances found (probed :${port} across the tailnet)${hid}\n`
   }
   const rows = results.map(r => ({
     status: r.reachable ? '● up' : (r.online === false ? '○ offline' : '· no daemon'),
@@ -212,7 +246,7 @@ export function formatDiscoverText(results: DiscoverResult[], port: number): str
     os: r.os,
     detail: r.reachable
       ? `v${r.version ?? '?'} · ${r.rttMs ?? '?'}ms`
-      : '',
+      : r.lastSeen ? `last seen ${ago(now - Date.parse(r.lastSeen))}${r.bots?.length ? ` · had ${r.bots.map(b => b.name).join(', ')}` : ''}` : '',
   }))
   const w = (k: keyof (typeof rows)[number]) => Math.max(...rows.map(row => row[k].length))
   const ws = w('status'), wn = w('name'), wu = w('url'), wo = w('os')
@@ -220,5 +254,18 @@ export function formatDiscoverText(results: DiscoverResult[], port: number): str
     r => `${r.status.padEnd(ws)}  ${r.name.padEnd(wn)}  ${r.url.padEnd(wu)}  ${r.os.padEnd(wo)}  ${r.detail}`.trimEnd(),
   )
   const up = results.filter(r => r.reachable).length
-  return `${lines.join('\n')}\n\n${up} seeyourai instance${up === 1 ? '' : 's'} up on :${port}\n`
+  const gone = results.filter(r => !r.reachable && r.lastSeen).length
+  const tail = gone ? ` · ${gone} computer${gone === 1 ? '' : 's'} seen before not answering (forget one on the dashboard's Machines page)` : ''
+  return `${lines.join('\n')}\n\n${up} seeyourai instance${up === 1 ? '' : 's'} up on :${port}${tail}${hid}\n`
+}
+
+/**
+ * `results` with every remembered computer (in `home`) that did not answer added as
+ * offline, after the ones that did. A row --all already lists for a remembered computer
+ * is replaced by the remembered one, which says when it was last seen.
+ */
+export function withRemembered(results: DiscoverResult[], home: string): PeerRecord[] {
+  const offline = notAnswering(readKnownComputers(home), results.filter(r => r.reachable).map(r => r.name)).map(offlinePeer)
+  const isOffline = new Set(offline.map(o => o.name.toLowerCase()))
+  return [...results.filter(r => !isOffline.has(r.name.toLowerCase())), ...offline]
 }

@@ -171,3 +171,11 @@ export function lastDayLine(t: RunTally): string {
   if (!done && !t.running) return 'Last 24 h: nothing was due'
   return `Last 24 h: ${t.ran} of ${done} ran${t.running ? ` · ${t.running} running now` : ''}`
 }
+
+/** A computer's state in words: "Online", or "Offline · last seen 3h 12m ago" for one seen before that is not answering. */
+export function computerState(p: { reachable: boolean; lastSeen?: string }, now = Date.now()): string {
+  if (p.reachable) return 'Online'
+  if (!p.lastSeen || !Number.isFinite(Date.parse(p.lastSeen))) return 'Offline'
+  const ago = relative(p.lastSeen, now)
+  return `Offline · last seen ${ago === 'now' ? 'just now' : ago}`
+}
