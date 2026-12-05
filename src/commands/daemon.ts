@@ -12,7 +12,7 @@ import { webRoute, type DashboardOpts } from './web-routes.ts'
 import { createRemoteServices } from './remote-services.ts'
 import { dashboardSpeech } from './voice-routes.ts'
 import { parseRemoteBot } from '../lib/channels/remote-bots.ts'
-import { startPeriodic } from './journal-timer.ts'
+import { startPeriodic, type IntervalClock } from './journal-timer.ts'
 import { createVoiceService } from '../lib/voice/voice.ts'
 import { createMcpHandler } from './mcp.ts'
 import { APP_API_BASE, appApiPortFromEnv, apiError, startAppApiListener, type AppApiListener } from './app-api.ts'
@@ -56,6 +56,8 @@ export interface DaemonOpts extends DashboardOpts {
   /** The talk journal's once-a-minute check (commands/journal-timer). Unset = none. */
   journalCheck?: () => Promise<unknown>
   journalEveryMs?: number
+  /** What the journal check keeps time by; a test passes a fake one. */
+  journalClock?: IntervalClock
   /** The commit this daemon started on, for `update`'s health check; default the checkout's HEAD now. */
   startedOn?: string | null
 }
@@ -352,7 +354,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // recover from a transient failure. `tailscale cert` returns its cache until near expiry.
   const renewTimer = setInterval(() => void refreshCert('daily'), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()
-  const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000) : null
+  const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
 
   // The app talk API: a separate socket, always on 127.0.0.1. With no tokens it
   // answers 401 to everything. SEEYOURAI_APP_PORT=off disables it.
