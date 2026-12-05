@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gatherActivity } from '../src/commands/activity.ts'
+import { gatherActivity, LOG_TAIL_BYTES, MAIL_STALE_MS, parseHarnessLog, problemOf } from '../src/commands/activity.ts'
 
 let home: string
 const BOT = 'alpha'
@@ -88,3 +88,140 @@ describe('gatherActivity', () => {
   })
 })
 
+describe('problems', () => {
+  // Each line as the watchdog writes it (commands/watchdog.ts, lib/channels/channel-health.ts,
+  // commands/delivery.ts), and what it is.
+  const cases: [string, string | null][] = [
+    ['launching: claude --model x  (cwd=/tmp/x)', null],
+    ['agent exited with code 0', null],
+    ['agent exited with code 143', null],
+    ['agent exited with code 129', null],
+    ['agent exited with code 1', 'Crashed'],
+    // With what was on its screen after the code (the watchdog may add it): the same verdicts.
+    ['agent exited with code 1 — on its screen: "Error: something broke"', 'Crashed'],
+    ['agent exited with code -1 — on its screen: "…"', 'Crashed'],
+    ['agent exited with code 143 — on its screen: "…"', null],
+    ['agent exited with code 0 — on its screen: "Goodbye"', null],
+    ['agent exited with code 1300', 'Crashed'],
+    ['agent exited after 2.1s (fast exit #1) — backing off 2s before relaunch', 'Crashed'],
+    ['agent exited after 1.4s (fast exit #3) — backing off 8s before relaunch', 'Crash loop'],
+    ['channel check: telegram@claude-plugins-official never spawned (attempt 1) — letting the launch settle for 240s, THEN relaunching once.', 'Channel down'],
+    ['channel check: telegram@claude-plugins-official STILL absent after a settled relaunch — the bot is UP but unreachable there.', 'Channel down'],
+    ['channel check: telegram@claude-plugins-official FAILED TO SPAWN — expected a process matching telegram within 45s of launch, found none, across 2 restart(s). GIVING UP on channel restarts.', 'Channel gave up'],
+    ['channel check: telegram@claude-plugins-official came up on its own after we gave up — recovered. It was late, not absent; the FAILED TO SPAWN alert above is now stale.', null],
+    ['channel check: all declared channels are up after 2 restart(s) — recovered', null],
+    ['delivery: CHANNELS UNAVAILABLE (blocked): not allowed. BOT_DELIVERY=channels, so incoming messages are lost', 'Channel down'],
+    ['auto_accept: gave up after 60x2s without seeing the dev-channels prompt (bot may be stuck)', 'Stuck on a prompt'],
+    ['auto-accepted the dev-channels prompt', null],
+    ['push to origin/main FAILED at restart — memory is NOT reaching GitHub', 'Push failed'],
+    ["FAILED to restart 'alpha': no session", 'Restart failed'],
+  ]
+  for (const [line, want] of cases) test(`${want ?? 'not a problem'}: ${line.slice(0, 60)}`, () => expect(problemOf(line)).toBe(want))
+
+  test('the watchdog log: only lines that say something, each problem keeping its error', () => {
+    const log = [
+      '[2026-01-10 04:15:00] launching: claude',
+      '[2026-01-10 04:15:01] some noise that is not interesting',
+      '[2026-01-10 04:16:00] channel check: telegram@x FAILED TO SPAWN — expected a process. GIVING UP on channel restarts. ' + 'why '.repeat(60),
+      '[2026-01-10 04:20:00] agent exited with code 143',
+    ].join('\n')
+    const ev = parseHarnessLog(log, 'alpha')
+    expect(ev.map(e => [e.kind, e.problem ?? null])).toEqual([['system', null], ['system', 'Channel gave up'], ['system', null]])
+    // A problem keeps more than the usual 140 characters: the error is the point of it.
+    expect(ev[1]!.text.length).toBeGreaterThan(140)
+    expect(ev[1]!.text.length).toBeLessThanOrEqual(400)
+  })
+
+  test('a tail that starts mid-line drops its first, partial line', () => {
+    const ev = parseHarnessLog('6-01-10 04:15:00] agent exited with code 1\n[2026-01-10 04:16:00] agent exited with code 2\n', 'alpha', true)
+    expect(ev.map(e => e.text)).toEqual(['agent exited with code 2'])
+  })
+
+  test('a big watchdog log is read from its tail, not whole', async () => {
+    const botDir = await setup()
+    const old = '[2026-01-01 00:00:00] launching: claude --old\n'
+    const filler = '[2026-01-01 00:00:01] noise\n'.repeat(Math.ceil(LOG_TAIL_BYTES / 28) + 10)
+    await writeFile(join(botDir, '.watchdog', 'harness.log'), `${old}${filler}[2026-01-10 05:00:00] agent exited with code 1\n`)
+    const { events } = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false, bot: BOT })
+    const sys = events.filter(e => e.kind === 'system')
+    expect(sys.map(e => e.problem)).toEqual(['Crashed']) // the old launch is past the tail
+  })
+
+  test('a logged-out bot (its auth watch has an outage) is a problem, at the outage start', async () => {
+    const botDir = await setup()
+    await writeFile(join(botDir, '.watchdog', 'auth-health.json'), JSON.stringify({
+      v: 1, outage: { key: 'k', kind: 'authentication_failed', start: '2026-01-10T06:00:00Z', text: 'Login expired · Please run /login', alerted: true }, pendingRecovery: null,
+    }))
+    const { events } = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false })
+    const auth = events.find(e => e.problem === 'Logged out')!
+    expect(auth.ts).toBe('2026-01-10T06:00:00.000Z')
+    expect(auth.bot).toBe(BOT)
+    expect(auth.text).toContain('Login expired')
+  })
+
+  test('no outage, no event', async () => {
+    const botDir = await setup()
+    await writeFile(join(botDir, '.watchdog', 'auth-health.json'), JSON.stringify({ v: 1, outage: null, pendingRecovery: null }))
+    const { events } = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false })
+    expect(events.filter(e => e.problem)).toEqual([])
+  })
+})
+
+describe('mail in the list', () => {
+  async function pending(ts: string, to = BOT) {
+    const inbox = join(home, 'mail', to, 'inbox')
+    await mkdir(inbox, { recursive: true })
+    await writeFile(join(inbox, 'm2.json'), JSON.stringify({ from: 'beta', to, subject: 'Parcel', text: 'the locker code', id: 'm2', ts }))
+  }
+
+  test('carries who it went to, its subject and whether it was delivered', async () => {
+    await setup()
+    await pending('2026-01-10T02:30:00Z')
+    const now = new Date(Date.parse('2026-01-10T02:30:00Z') + MAIL_STALE_MS - 1)
+    const { events } = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false, now })
+    const m = events.find(e => e.kind === 'mail' && e.bot === 'beta')!
+    expect([m.peer, m.subject, m.state, m.problem]).toEqual([BOT, 'Parcel', 'pending', undefined])
+    expect(events.find(e => e.kind === 'mail' && e.bot === BOT)!.state).toBe('processed')
+  })
+
+  test('mail still in a bot\'s inbox after MAIL_STALE_MS was not picked up', async () => {
+    await setup()
+    await pending('2026-01-10T02:30:00Z')
+    const now = new Date(Date.parse('2026-01-10T02:30:00Z') + MAIL_STALE_MS + 1)
+    const { events } = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false, now })
+    const m = events.find(e => e.kind === 'mail' && e.bot === 'beta')!
+    expect(m.problem).toBe('Not picked up')
+    expect(m.text).toContain(`${BOT} has not read it`)
+  })
+
+  test('mail waiting for someone who is not a bot here (an operator inbox) is not a problem', async () => {
+    await setup()
+    await pending('2026-01-10T02:30:00Z', 'dashboard')
+    const now = new Date(Date.parse('2026-01-10T02:30:00Z') + 10 * MAIL_STALE_MS)
+    const { events } = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false, now })
+    expect(events.filter(e => e.problem)).toEqual([])
+  })
+})
+
+describe('one bot', () => {
+  test('?bot= keeps its own events and mail to or from it, nothing of another bot', async () => {
+    await setup()
+    // a second bot with its own log, and mail between two others
+    const other = join(home, 'brains', 'gamma')
+    await mkdir(join(other, '.watchdog'), { recursive: true })
+    await writeFile(join(other, 'CLAUDE.md'), '# gamma\n')
+    await writeFile(join(home, 'bots', 'gamma.env'), `BOT_DIR=${other}\nBOT_CMD='claude'\n`)
+    await writeFile(join(other, '.watchdog', 'harness.log'), '[2026-01-10 01:00:00] agent exited with code 1\n')
+    const seen = join(home, 'mail', 'gamma', 'seen')
+    await mkdir(seen, { recursive: true })
+    await writeFile(join(seen, 'm3.json'), JSON.stringify({ from: 'delta', to: 'gamma', text: 'not about alpha', id: 'm3', ts: '2026-01-10T02:10:00Z' }))
+    await writeFile(join(seen, 'm4.json'), JSON.stringify({ from: 'gamma', to: BOT, text: 'to alpha', id: 'm4', ts: '2026-01-10T02:20:00Z' }))
+
+    const all = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false })
+    expect(new Set(all.events.map(e => e.bot))).toEqual(new Set([BOT, 'gamma', 'delta']))
+    const one = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false, bot: BOT })
+    expect(one.events.every(e => e.bot === BOT || e.peer === BOT)).toBe(true)
+    expect(one.events.map(e => e.text)).toContain('to alpha')
+    expect(one.events.map(e => e.text)).not.toContain('not about alpha')
+  })
+})

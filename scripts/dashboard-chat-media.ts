@@ -1,7 +1,8 @@
 // Makes the dashboard's pictures in docs/media from made-up data: Home (your bots as a list of
 // chats, with "Needs you" above), the welcome on a computer with no bot yet, the chat link a
-// bot opens, a bot's page on each of its tabs (Chat, Activity, Schedules, Memory, Settings), and
-// More. Every picture shows the navigation: the sidebar on a desktop, the tab bar on a phone.
+// bot opens, a bot's page on each of its tabs (Chat, Activity, Schedules, Memory, Settings),
+// More, and the Activity page, all of it and Problems only. Every picture shows the navigation:
+// the sidebar on a desktop, the tab bar on a phone.
 //
 //   bun scripts/dashboard-chat-media.ts                    all of them, desktop and phone
 //   bun scripts/dashboard-chat-media.ts home tab-chat      some, by scene name
@@ -16,10 +17,12 @@
 // os.hostname() answers `demo-host` too, so nothing on a page names the real machine.
 //
 // Example bots on demo-host: helperbot (Telegram, mail and web; two schedules; a voice thread and
-// a transcript with Telegram, mail and schedule traffic), researchbot (mail and web) and homebot
-// (Telegram declared but not running: it "needs you"). Two other computers are "discovered":
-// demo-m1, which answers and has codebot, and demo-linux, which answered once (buildbot) and
-// then stopped. No network call leaves the machine.
+// a transcript with Telegram, mail and schedule traffic), researchbot (mail and web; it crashed
+// once, last night) and homebot (Telegram declared but not running: it "needs you", and its
+// watchdog log shows the relaunches that did not bring Telegram back). They mail each other.
+// Two other computers are "discovered": demo-m1, which answers and has codebot, and
+// demo-linux, which answered once (buildbot) and then stopped. No network call leaves the
+// machine.
 //
 // The welcome is pictured on a second example machine (/tmp/example-dashboard-chat-empty, port
 // 4398): no bots, and every required machine check passing, from stand-ins.
@@ -34,6 +37,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import { timestamp } from '../src/lib/core/log.ts'
 
 /** The example machine with bots, and the one with none (for the welcome). */
 const ROOTS = { bots: '/tmp/example-dashboard-chat', empty: '/tmp/example-dashboard-chat-empty' } as const
@@ -103,9 +107,10 @@ const SCENES: Record<string, Scene> = {
     file: 'bot-tabs-needs-you', path: '/bot/homebot',
     ready: `${onTab('Chat')} && !!document.querySelector('[data-testid="bot-help"] button')`,
   },
+  // The Activity page's list, filtered to helperbot, with its Telegram folded in.
   'tab-activity': {
     file: 'bot-tabs-activity', path: '/bot/helperbot/activity',
-    ready: `${onTab('Activity')} && !!document.querySelector('.chat-other')`,
+    ready: `${onTab('Activity')} && !!document.querySelector('.act-row[data-kind="telegram"]') && !!document.querySelector('.act-row[data-kind="mail"]')`,
   },
   'tab-schedules': {
     file: 'bot-tabs-schedules', path: '/bot/helperbot/schedules',
@@ -125,6 +130,19 @@ const SCENES: Record<string, Scene> = {
     file: 'nav-more', path: '/more',
     ready: `${drawn} && document.querySelectorAll('[data-testid="more"] .more-row').length === 7
       && [...document.querySelectorAll('.nav-i.on, .tab-i.on')].every(e => e.textContent?.includes('More'))`,
+  },
+  // Every bot, one list: chat, mail between the bots, the watchdog's launches, and homebot's
+  // failed Telegram marked as a problem.
+  activity: {
+    file: 'activity', path: '/activity',
+    ready: `${drawn} && !!document.querySelector('.act-row.is-problem') && document.body.innerText.includes('Parcel locker code')`,
+  },
+  // The same, Problems only.
+  'activity-problems': {
+    file: 'activity-problems', path: '/activity',
+    ready: `${drawn} && !!document.querySelector('.act-row.is-problem')`,
+    act: `document.querySelector('[data-testid="problems-only"]').click()`,
+    after: `[...document.querySelectorAll('.act-row')].length > 0 && [...document.querySelectorAll('.act-row')].every(r => r.classList.contains('is-problem'))`,
   },
   // What Chat opens: the Talk page in chat, on helperbot, although this device last used Talk
   // with researchbot.
@@ -219,6 +237,36 @@ function exampleMachine(now: number, bots: BotSpec[]): void {
     ['in', 'Remind me to water the plants at six', 26 * HOUR],
     ['out', 'I will remind you at 6:00 every evening.', 26 * HOUR],
   ])
+
+  // Each bot's watchdog log (local time, which is UTC here): its launches, researchbot's crash
+  // last night, and homebot's Telegram never coming up across two relaunches.
+  const watchdog = (bot: string, lines: [number, string][]) =>
+    writeFileSync(join(ROOT, 'bots', bot, '.watchdog', 'harness.log'), lines.map(([ago, l]) => `[${timestamp(new Date(now - ago))}] ${l}`).join('\n') + '\n')
+  const tg = 'telegram@claude-plugins-official'
+  watchdog('helperbot', [[9 * HOUR, 'launching: claude'], [9 * HOUR - 6000, 'auto-accepted the development-channels prompt']])
+  watchdog('researchbot', [
+    [14 * HOUR, 'launching: claude'],
+    [11 * HOUR, 'agent exited with code 1'],
+    [11 * HOUR - 2000, 'launching: claude'],
+  ])
+  watchdog('homebot', [
+    [9 * HOUR, 'launching: claude'],
+    [9 * HOUR - 50_000, `channel check: ${tg} never spawned (attempt 1) — letting the launch settle for 240s, THEN relaunching once.`],
+    [9 * HOUR - 290_000, 'agent exited with code 143'],
+    [9 * HOUR - 288_000, 'launching: claude'],
+    [9 * HOUR - 240_000, `channel check: ${tg} STILL absent after a settled relaunch — the bot is UP but unreachable there. Continuing to retry, backed off (up to 30m).`],
+    [8 * HOUR, `channel check: ${tg} FAILED TO SPAWN — expected a process matching telegram within 45s of launch, found none, across 2 restart(s). GIVING UP on channel restarts. The agent is LEFT RUNNING; it can neither send nor receive on ${tg} until this is fixed.`],
+  ])
+
+  // Mail between the bots, as the mail log keeps it.
+  const mail = (id: string, from: string, to: string, subject: string, body: string, ago: number) => {
+    const d = join(home, 'mail', to, 'seen')
+    mkdirSync(d, { recursive: true })
+    writeFileSync(join(d, `${id}.json`), JSON.stringify({ id, from, to, subject, body, text: body, ts: iso(ago), hops: 1, conversation_id: `c-${id}` }))
+  }
+  mail('m1', 'researchbot', 'helperbot', 'Parcel locker code', 'The locker code for the parcel is on the delivery note photo.', 37 * MIN)
+  mail('m2', 'helperbot', 'researchbot', 'Re: Parcel locker code', 'Got it, thanks. I will add it to the 4:00 reminder.', 36 * MIN)
+  mail('m3', 'homebot', 'helperbot', 'Telegram is down here', 'My Telegram did not come back after two relaunches. Can you tell the owner?', 7 * HOUR)
 
   // helperbot's transcript: what it did on its other channels around that thread.
   const projects = join(ROOT, '.claude', 'projects', escapeCwd(join(ROOT, 'bots', 'helperbot')))

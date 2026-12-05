@@ -97,7 +97,7 @@ describe('insight routes', () => {
   })
 
   test('activity and the schedules answer, with no-store', async () => {
-    for (const p of ['/api/activity?limit=5', '/api/schedules']) {
+    for (const p of ['/api/activity?limit=5', '/api/activity?limit=5&bot=alpha', '/api/schedules']) {
       const r = await call(p)
       expect(r.status).toBe(200)
       expect(r.nostore).toBe(true)

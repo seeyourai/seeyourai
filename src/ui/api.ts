@@ -11,6 +11,8 @@ import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import { registerBots, registerEmojis } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
 export type { ChannelItem }
+import type { ActivityEvent } from './activity-rows.ts'
+export type { ActivityEvent }
 
 export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
 
@@ -145,13 +147,6 @@ export interface Peer {
   /** The port its dashboard answered on. */
   port: number
   bots: PeerBotRef[]
-}
-
-export interface ActivityEvent {
-  ts: string
-  bot: string
-  kind: string
-  text: string
 }
 
 export interface Activity {
@@ -704,7 +699,9 @@ export const api = {
     const qs = q.toString()
     return getJSON<Telemetry>(`/api/telemetry${qs ? `?${qs}` : ''}`)
   },
-  activity: (limit = 80) => getJSON<Activity>(`/api/activity?limit=${limit}`),
+  /** Every bot's events, newest first; with `bot`, only that bot's (and mail to it). */
+  activity: (limit = 80, bot?: string) =>
+    getJSON<Activity>(`/api/activity?limit=${limit}${bot ? `&bot=${encodeURIComponent(bot)}` : ''}`),
   /** What one bot did on Telegram, mail and schedules (read-only), oldest first. */
   botActivity: (bot: string, limit = 100) =>
     getJSON<BotActivity>(`/api/bot/${encodeURIComponent(bot)}/activity?limit=${limit}`),
