@@ -7,7 +7,7 @@ import { assets, BUDDY_BUNDLE, UI_BUNDLE } from '../lib/core/assets.ts'
 import { built } from './ui-built.ts'
 import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { knownBots, NO_STORE, type RouteCtx } from './route-kit.ts'
-import { chatHref } from '../ui/links.ts'
+import { talkHref } from '../ui/links.ts'
 
 export interface StaticOpts {
   botsDir?: string
@@ -66,9 +66,9 @@ export function buildManifest(bots: { name: string; running: boolean }[], host =
       { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' },
     ],
     shortcuts: top.map(b => ({
-      name: `Message ${b.name}`,
+      name: `Talk to ${b.name}`,
       short_name: b.name,
-      url: chatHref(b.name),
+      url: talkHref(b.name),
       icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml' }],
     })),
   })

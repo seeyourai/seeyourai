@@ -22,7 +22,7 @@ Docs: https://docs.seeyour.ai
 ## What you can do
 
 - **Dashboard:** every bot on one page, from a computer or a phone
-- **Talk:** write to a bot in the browser (Talk's Chat view), or on Telegram
+- **Talk:** type or speak to a bot in the browser, on one page, or write on Telegram
 - **Voice:** hold a button and talk; speech is turned into text on your machine
   (`seeyourai speech setup`, or the button in Talk, installs what that needs: about 500 MB)
 - **Terminal:** watch a bot work and type into its session

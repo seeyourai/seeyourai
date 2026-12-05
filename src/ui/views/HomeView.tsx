@@ -1,6 +1,6 @@
 // Home (`/`): your bots, as a list of conversations, like a chat app. Each row is a bot (its
-// emoji, its status dot, its name, the last line of its chat and when) and opens that bot's
-// page on its Chat tab. Bots are grouped by the computer they run on. Above the list, "Needs
+// emoji, its status dot, its name, the last line of its chat and when) and opens Talk with that
+// bot; Talk's ⓘ menu leads on to the bot's page and its tabs. Bots are grouped by the computer they run on. Above the list, "Needs
 // you": one plain line per problem, each with the button that fixes it. With no bot anywhere,
 // a welcome takes the list's place.
 //
@@ -17,14 +17,15 @@ import { QrCode } from '../components/QrCode.tsx'
 import { botColor } from '../bot-identity.ts'
 import { botChat } from '../bot-chat.ts'
 import { botTabHref } from '../bot-tabs.ts'
+import { talkHref } from '../links.ts'
 import { BOT_STATUS, needsYouItems, statusOf, type NeedsYouItem } from '../bot-status.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { chatWhen, homeGroups, isFirstRun, needsSetup, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeGroup } from '../home-list.ts'
 
-/** Where a row goes: a bot here opens its page on Chat; a bot elsewhere, its chat through this
- *  dashboard (its page lives on its own computer); a computer not answering, nowhere (`why`). */
+/** Where a row goes: Talk with that bot. A bot elsewhere is talked to through this dashboard as
+ *  `bot@host`; a computer not answering, nowhere (`why`). */
 export function rowHref(b: Pick<BotBrief, 'bot' | 'remote'>): { href?: string; why?: string } {
-  if (!b.remote) return { href: botTabHref(b.bot, 'chat') }
+  if (!b.remote) return { href: talkHref(b.bot) }
   return botChat({ bot: b.remote.bot, host: b.remote.host, local: false, reachable: b.remote.reachable })
 }
 

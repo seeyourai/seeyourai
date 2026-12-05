@@ -9,9 +9,9 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { Glob } from 'bun'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { chatHref, movedTo, talkModeOf } from '../src/ui/links.ts'
+import { detailsHref, detailsMenu, movedTo, talkHref } from '../src/ui/links.ts'
 
-interface Route { kind: string; tab: string; bot?: string; to?: string; unknown?: true }
+interface Route { kind: string; tab: string; bot?: string; botTab?: string; to?: string; unknown?: true }
 // By a variable: a fixed path would put browser code in the server's typecheck.
 const ui = (p: string) => import(`../src/ui/${p}`)
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Route }
@@ -88,24 +88,37 @@ describe('routes', () => {
     expect(parseRoute('/nowhere')).toEqual({ kind: 'tab', tab: 'home', unknown: true })
   })
 
-  test("/messages, the shortcuts' old address, is sent on to the bot's chat", () => {
-    expect(parseRoute('/messages?bot=helperbot')).toEqual({ kind: 'moved', tab: 'home', to: '/talk?bot=helperbot&mode=chat' })
-    expect(movedTo('/messages/', 'bot=a%20b')).toBe(chatHref('a b'))
-    expect(movedTo('/messages', '')).toBe('/talk?mode=chat')
+  test("/messages, the shortcuts' old address, is sent on to Talk with the bot", () => {
+    expect(parseRoute('/messages?bot=helperbot')).toEqual({ kind: 'moved', tab: 'home', to: '/talk?bot=helperbot' })
+    expect(movedTo('/messages/', 'bot=a%20b')).toBe(talkHref('a b'))
+    expect(movedTo('/messages', '')).toBe('/talk')
     expect(movedTo('/mail', 'bot=x')).toBeNull()
     // Where it is sent is a page.
     expect(parseRoute(parseRoute('/messages?bot=x').to!).unknown).toBeUndefined()
   })
 
-  test("a bot's chat is the Talk page in its chat view, for any name", () => {
-    const href = chatHref('a&b')
-    expect(href).toBe('/talk?bot=a%26b&mode=chat')
-    const q = href.split('?')[1]!
-    expect(new URLSearchParams(q).get('bot')).toBe('a&b')
-    expect(talkModeOf(q)).toBe('chat')
-    expect(talkModeOf('mode=talk')).toBe('talk')
-    expect(talkModeOf('mode=grid')).toBeNull()
-    expect(talkModeOf('')).toBeNull()
+})
+
+describe("tapping a bot, and Talk's way out to its page", () => {
+  test('a bot opens its Talk page, for any name', () => {
+    const href = talkHref('a&b')
+    expect(href).toBe('/talk?bot=a%26b')
+    expect(parseRoute(href)).toEqual({ kind: 'tab', tab: 'talk' })
+    expect(new URLSearchParams(href.split('?')[1]).get('bot')).toBe('a&b')
+    expect(talkHref('codebot@demo-m1')).toBe('/talk?bot=codebot%40demo-m1')
+  })
+  test("the bot's name opens its page on Settings; a bot on another computer has none here", () => {
+    expect(detailsHref('helperbot')).toBe('/bot/helperbot/settings')
+    expect(parseRoute(detailsHref('helperbot')!)).toMatchObject({ kind: 'bot', bot: 'helperbot', botTab: 'settings' })
+    expect(detailsHref('codebot@demo-m1')).toBeNull()
+  })
+  test('the ⓘ menu: Settings first, then Activity, Usage, Schedules, Memory, each a real page', () => {
+    const items = detailsMenu('helperbot')
+    expect(items.map(i => i.label)).toEqual(['Settings', 'Activity', 'Usage', 'Schedules', 'Memory'])
+    expect(items.map(i => i.href)).toEqual(['/bot/helperbot/settings', '/bot/helperbot/activity', '/usage', '/bot/helperbot/schedules', '/bot/helperbot/memory'])
+    for (const i of items) expect(parseRoute(i.href).unknown).toBeUndefined()
+    expect(parseRoute(items[1]!.href)).toMatchObject({ kind: 'bot', botTab: 'activity' })
+    expect(detailsMenu('codebot@demo-m1')).toEqual([])
   })
 })
 
@@ -121,14 +134,15 @@ describe('the home-screen shortcuts', () => {
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 
-  test("each opens its bot's chat", async () => {
+  test("each opens Talk with its bot", async () => {
     const route = webRoute({ port: 0, seeyouraiHome: home, hasSession: async () => false, remotePeers: async () => [] })
     const res = (await route(new Request('http://127.0.0.1/manifest.webmanifest')))!
-    const { shortcuts } = (await res.json()) as { shortcuts: { short_name: string; url: string }[] }
+    const { shortcuts } = (await res.json()) as { shortcuts: { name: string; short_name: string; url: string }[] }
     expect(shortcuts.map(s => s.short_name)).toEqual(['alpha', 'beta'])
     for (const s of shortcuts) {
       expect(parseRoute(s.url)).toEqual({ kind: 'tab', tab: 'talk' })
-      expect(s.url).toBe(chatHref(s.short_name))
+      expect(s.url).toBe(talkHref(s.short_name))
+      expect(s.name).toBe(`Talk to ${s.short_name}`)
     }
   })
 })

@@ -1,8 +1,9 @@
 // Makes the dashboard's pictures in docs/media from made-up data: Home (your bots as a list of
-// chats, with "Needs you" above), the welcome on a computer with no bot yet, the chat link a
-// bot opens, a bot's page on each of its tabs (Chat, Activity, Schedules, Memory, Settings),
-// More, and the Activity page, all of it and Problems only. Every picture shows the navigation:
-// the sidebar on a desktop, the tab bar on a phone.
+// chats, with "Needs you" above), the welcome on a computer with no bot yet, Talk (what tapping a
+// bot opens: as is, with Live on, and with no microphone), a bot's page on each of its tabs
+// (Chat, Activity, Schedules, Memory, Settings), More, and the Activity page, all of it and
+// Problems only. Every picture shows the navigation: the sidebar on a desktop, the tab bar on a
+// phone.
 //
 //   bun scripts/dashboard-chat-media.ts                    all of them, desktop and phone
 //   bun scripts/dashboard-chat-media.ts home tab-chat      some, by scene name
@@ -66,6 +67,8 @@ interface Scene {
   path: string
   /** Which example machine (default: the one with bots). */
   machine?: Machine
+  /** Opened as http://demo-host (not loopback), so the page has no microphone. */
+  onDemoHost?: boolean
   /** What the device remembers (localStorage). */
   prefs?: Record<string, string>
   /** A JS expression, truthy once the page is ready for the picture. */
@@ -144,13 +147,25 @@ const SCENES: Record<string, Scene> = {
     act: `document.querySelector('[data-testid="problems-only"]').click()`,
     after: `[...document.querySelectorAll('.act-row')].length > 0 && [...document.querySelectorAll('.act-row')].every(r => r.classList.contains('is-problem'))`,
   },
-  // What Chat opens: the Talk page in chat, on helperbot, although this device last used Talk
-  // with researchbot.
+  // What tapping a bot opens: Talk, the conversation with its buddy small, on helperbot, although
+  // this device last talked to researchbot.
   link: {
-    file: 'chat-first-link', path: '/talk?bot=helperbot&mode=chat',
-    prefs: { 'sya:talk-mode': 'talk', 'sya:talk-bot': 'researchbot' },
+    file: 'chat-first-link', path: '/talk?bot=helperbot',
+    prefs: { 'sya:talk-bot': 'researchbot' },
     ready: `document.body.innerText.includes('pick up the parcel') && document.querySelector('.talk-picker-name')?.textContent === 'helperbot'
-      && document.querySelector('.talk-mode [aria-checked="true"]')?.textContent?.includes('Chat')`,
+      && !!document.querySelector('.is-thread .talk-mini')`,
+  },
+  // Live talk started from the composer: the buddy big, the conversation as captions under it.
+  'talk-live': {
+    file: 'talk-live', path: '/talk?bot=helperbot',
+    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .psdk-live:not([disabled])')`,
+    act: `document.querySelector('.chat-composer .psdk-live').click()`,
+    after: `!!document.querySelector('.is-expanded .talk-card') && !!document.querySelector('.talk-captions .psdk-line') && !!document.querySelector('.psdk-sign')`,
+  },
+  // The same page over plain http: no microphone, so its buttons are off, with one line on why.
+  'talk-no-mic': {
+    file: 'talk-no-mic', path: '/talk?bot=helperbot', onDemoHost: true,
+    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-micnote') && !!document.querySelector('.is-thread .talk-mini')`,
   },
 }
 
@@ -484,7 +499,7 @@ async function shoot(name: string, vp: Viewport, cdp: Cdp, out: string): Promise
     // What the device remembers, before the page's own script runs.
     await s('Page.enable')
     await s('Page.addScriptToEvaluateOnNewDocument', { source: Object.entries(sc.prefs ?? {}).map(([k, v]) => `localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)})`).join(';') })
-    await s('Page.navigate', { url: `http://127.0.0.1:${PORTS[sc.machine ?? 'bots']}${sc.path}` })
+    await s('Page.navigate', { url: `http://${sc.onDemoHost ? HOST : '127.0.0.1'}:${PORTS[sc.machine ?? 'bots']}${sc.path}` })
     await until(`${label} to be ready`, () => evaluate(sc.ready)).catch(async e => {
       throw new Error(`${e.message}; the page reads:\n${await evaluate('document.body.innerText')}`)
     })
@@ -518,8 +533,9 @@ async function main(): Promise<void> {
   for (const m of machines) if (await fetch(`http://127.0.0.1:${PORTS[m]}/healthz`).then(() => true, () => false)) throw new Error(`port ${PORTS[m]} is taken: stop what is on it`)
   const children = machines.map(m => startExample(m))
   const profile = mkdtempSync('/tmp/example-dashboard-chat-chrome-')
-  const browser = spawn([chromePath(), '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--force-color-profile=srgb', 'about:blank'], { stdout: 'ignore', stderr: 'ignore' })
+  // demo-host is this dashboard (an address with no microphone); the microphone is a fake one.
+  const browser = spawn([chromePath(), '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `--host-resolver-rules=MAP ${HOST} 127.0.0.1`,
+    '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--force-color-profile=srgb', 'about:blank'], { stdout: 'ignore', stderr: 'ignore' })
   try {
     await Promise.all(children.map(c => c.ready))
     const active = join(profile, 'DevToolsActivePort')

@@ -301,9 +301,10 @@ a page the microphone on `localhost` or over HTTPS (`seeyourai tls setup`).
 
 ### Each bot's avatar
 
-On the Talk page each bot is a 3D avatar in a card: tap it for a hop, drag it sideways to
-turn it, and the corner button shrinks it into the chat's header (tap it there to grow it
-back). It listens while you talk and moves its mouth with the answer. Until it is drawn, or
+On the Talk page each bot's avatar sits small in the conversation's header. Tap it, or start
+Live, and it grows into a card, with the conversation folded to its last lines under it;
+ending Live, or its corner button, makes it small again. In the card, tap it for a hop and
+drag it sideways to turn it. It listens while you talk and moves its mouth with the answer. Until it is drawn, or
 where the browser has no WebGL, it is the orb.
 
 - **The default** is Eye-bot (`examples/buddies/eyebot/`, built into seeyourai), with the

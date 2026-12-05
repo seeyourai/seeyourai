@@ -3,13 +3,13 @@
 
 import { useId, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import type { ChatLine, VoiceAvailability } from '../api.ts'
-import { MessageBody } from './ChatThread.tsx'
 import { BotName } from './bot-badges.tsx'
+import { Link } from './bot-parts.tsx'
 import { stripMarkers } from '../../lib/channels/chat-markers.ts'
 import { stripSuffix } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { FEATURED_VOICES, isKokoro, HIGH_PITCH, prettyVoice, speechEngineSentence } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
-import { Answer, Conversation, HoldButton, LiveButton, LiveNews, Orb, ORB_WORDS, OrbWord } from '../../../packages/talk-sdk/src/ui.ts'
+import { Conversation, HoldButton, LiveButton, LiveNews, Orb, ORB_WORDS, OrbWord } from '../../../packages/talk-sdk/src/ui.ts'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 
 // ---------------------------------------------------------------- explainers
@@ -67,7 +67,7 @@ export function micBlocked(state: SdkState, avail: VoiceAvailability | null): 'i
 
 /** The stage, or setting up speech in its place. With no microphone the card stays, its buttons
  *  off and the line under it saying why (MicNote). */
-export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup, onMinimize }: {
+export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup, onMinimize, details }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   avail: VoiceAvailability | null
@@ -75,13 +75,15 @@ export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup, onMin
   now: number
   /** In its place: setting up speech. */
   setup?: ReactNode
-  /** Shrink the avatar into the chat's header (the chat view). */
+  /** Make the buddy small again: back to the conversation. */
   onMinimize?: () => void
+  /** The bot's page (on Settings): its name on the card leads there. */
+  details?: string | null
 }) {
   const noMic = micBlocked(state, avail) === 'insecure'
   if (setup && !noMic) return setup
   return <CardStage sdk={sdk} state={state} now={now} onPointerDown={onPointerDown} disabled={noMic || !avail?.transcribe.ok || !state.bot}
-    note={noMic ? <MicNote /> : undefined} onMinimize={onMinimize} />
+    note={noMic ? <MicNote /> : undefined} onMinimize={onMinimize} details={details} />
 }
 
 /** The card's tag: what it is doing, in words for a face rather than a button. */
@@ -96,7 +98,7 @@ const TOUCHED_KEY = 'sya:talk-avatar-touched'
  * rounded card in the bot's colour, its name and state on a tag over the card's foot, one line
  * of what to do, then a wide hold-to-talk bar where the thumb is and Live as a pill under it.
  */
-function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize }: {
+function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize, details }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   now: number
@@ -105,6 +107,7 @@ function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize 
   /** How to turn the microphone on: opened by the "Mic is off" button. */
   note?: ReactNode
   onMinimize?: () => void
+  details?: string | null
 }) {
   // "tap me · drag me" until the first touch, on this device.
   const [touched, setTouched] = useState(() => { try { return localStorage.getItem(TOUCHED_KEY) === '1' } catch { return true } })
@@ -131,12 +134,12 @@ function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize 
         {bot ? <BotAvatar key={bot} bot={bot} talk={sdk} touch fallback={orb} onShown={s => setDrawn(s !== 'none')} /> : <div className="bot-avatar-fallback">{orb}</div>}
         {drawn && !touched && <span className="talk-card-hint" aria-hidden="true">tap me · drag me</span>}
         {onMinimize && (
-          <button type="button" className="talk-card-min" onClick={onMinimize} onPointerDown={e => e.stopPropagation()} aria-label="Shrink to the chat" title="Shrink to the chat">
+          <button type="button" className="talk-card-min" onClick={onMinimize} onPointerDown={e => e.stopPropagation()} aria-label="Make the buddy small" title="Make the buddy small">
             <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M10 14l-7 7M14 10l7-7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
         )}
         <div className="talk-card-tag">
-          <b><BotName bot={bot} /></b>
+          <NameTo bot={bot} details={details} />
           <OrbWord sdk={sdk} state={state} now={now} words={noBot ? NO_BOT_WORDS : CARD_WORDS} className="talk-card-word" />
         </div>
       </div>
@@ -158,26 +161,34 @@ function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize 
   )
 }
 
+/** A bot's name in bold; a link to its page when it has one here (`details`). */
+function NameTo({ bot, details }: { bot: string; details?: string | null }) {
+  const name = <b><BotName bot={bot} /></b>
+  return details ? <Link className="talk-name-link" to={details}>{name}<span className="talk-name-go" aria-hidden="true">›</span></Link> : name
+}
+
 /**
- * The chat view's header: the bot's avatar, small and round, still listening and talking; tap
- * it to grow it back into the card (the talk view).
+ * The conversation's header: the bot's buddy, small and round, still listening and talking; tap
+ * it to make it big (expanded: the card, with the conversation folded to captions).
  */
-export function ChatAvatarBar({ sdk, state, now, onExpand }: {
+export function BuddyBar({ sdk, state, now, onExpand, details }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   now: number
   onExpand: () => void
+  /** The bot's page (on Settings): its name leads there. */
+  details?: string | null
 }) {
   const bot = state.bot
   if (!bot) return null
   return (
     <div className="talk-mini" style={avatarStyle(bot)}>
-      <button type="button" className="talk-mini-face" onClick={onExpand} aria-label="Back to the big avatar" title="Back to the big avatar">
+      <button type="button" className="talk-mini-face" onClick={onExpand} aria-label="Make the buddy big" title="Make the buddy big">
         <BotAvatar key={bot} bot={bot} talk={sdk} fallback={<Orb sdk={sdk} state={state} />} />
         <span className="talk-mini-grow" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg></span>
       </button>
       <div className="talk-mini-text">
-        <b><BotName bot={bot} /></b>
+        <NameTo bot={bot} details={details} />
         <OrbWord sdk={sdk} state={state} now={now} words={CARD_WORDS} className="talk-card-word" />
       </div>
     </div>
@@ -185,15 +196,6 @@ export function ChatAvatarBar({ sdk, state, now, onExpand }: {
 }
 
 // ---------------------------------------------------------------- panels
-
-/** "You said …" and the bot's answer (tap to hear it again). */
-export function RepliesPanel({ sdk, state, onImage }: { sdk: PageSDK<SdkBot>; state: SdkState; onImage: (url: string) => void }) {
-  const bot = state.bot ?? ''
-  return <Answer heard={state.heard} typed={state.heardTyped} replies={state.replies} onReplay={() => void sdk.talk.replay()}
-    replied={<><BotName bot={bot} /> replied · tap to replay</>}
-    render={r => <MessageBody bot={bot} text={r.text} onImage={onImage} links={sdk.can('links')} />}
-    empty="What you say and the answer appear here." />
-}
 
 /** One line: mute, and everything about the voice folded away. */
 export function VoicePanel({ sdk, state, live }: { sdk: PageSDK<SdkBot>; state: SdkState; live: boolean }) {
@@ -274,17 +276,17 @@ function VoiceControls({ sdk, state }: { sdk: PageSDK<SdkBot>; state: SdkState }
   )
 }
 
-/** The last few lines of the voice thread, folded away. */
-export function HistoryPanel({ lines, bot, you = 'you' }: { lines: ChatLine[]; bot: string | null; you?: string }) {
-  const recent = lines.slice(-8).map(l => ({
+/** Expanded, the conversation folds to its last two lines, as captions under the buddy; tapping
+ *  them unfolds it again (`onOpen`). */
+export function Captions({ lines, bot, onOpen }: { lines: ChatLine[]; bot: string | null; onOpen: () => void }) {
+  const recent = lines.slice(-2).map(l => ({
     id: l.id, from: l.direction === 'in' ? 'me' as const : 'bot' as const, text: stripMarkers(stripSuffix(l.text)) || '🖼',
   }))
-  if (!recent.length) return null
   return (
-    <details className="talk-history">
-      <summary className="small muted">Recent in the voice thread</summary>
-      <Conversation lines={recent} you={you} bot={bot} />
-    </details>
+    <div className="talk-captions" aria-live="polite">
+      {recent.length ? <Conversation lines={recent} you="you" bot={bot} /> : <p className="small muted">What you say and the answers appear here.</p>}
+      <button type="button" className="chip talk-captions-open" onClick={onOpen}>Whole conversation</button>
+    </div>
   )
 }
 

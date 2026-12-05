@@ -597,7 +597,11 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 .talk-pitch { display: inline-flex; align-items: center; gap: 6px; color: var(--muted, inherit); }
 .talk-pitch input[type=range] { width: 120px; accent-color: currentColor; }
 .talk-voice { background: var(--raised); color: var(--text); border: 1px solid #3a3a3a; border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 0.85em; max-width: 100%; }
-.talk-history summary { cursor: pointer; }
+/* Expanded: the conversation's last two lines, as captions under the buddy (talk-parts Captions). */
+.talk-captions { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; max-width: 520px; margin: 0 auto; }
+.talk-captions .psdk-lines { width: 100%; }
+.talk-captions .psdk-line { font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.talk-captions .psdk-line:last-child { border-bottom: 0; }
 .talk-explainer h3 { margin: 0 0 8px; font-size: 15px; }
 .talk-explainer code { font-family: var(--mono); font-size: 12px; word-break: break-all; }
 .talk-explainer ol, .talk-explainer ul { padding-left: 20px; }
@@ -820,7 +824,6 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 }
 .chat-viewer-over { position: absolute; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; cursor: default; }
 .chat-viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.talk-mode { justify-content: center; }
 .psdk-reply .chat-img img { max-height: 260px; }
 /* Talk view's one-line "or type" box under the push-to-talk button. */
 .chat-composer.single { align-items: center; }
@@ -842,9 +845,8 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
   position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; border-radius: 50%; border: 0; padding: 0;
   background: rgba(0,0,0,.7); color: #fff; font-size: 16px; line-height: 24px; cursor: pointer;
 }
-/* Full talk page: bot picker + talk/chat toggle on ONE short line. */
+/* Full talk page: bot picker, ⓘ and full screen on ONE short line. */
 .talk-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.talk-bar .talk-mode { flex-wrap: nowrap; }
 .talk-picker { position: relative; min-width: 0; }
 .talk-picker-btn {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 34px; padding: 4px 10px;
@@ -864,6 +866,22 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 .talk-picker-list button:hover { background: var(--surface); }
 .talk-picker-list button.on { background: var(--surface); font-weight: 600; }
 .talk-picker-note { padding: 10px; color: var(--text-dim); font-size: 13px; }
+/* Talk's ⓘ menu, the way out to the bot's page and its tabs: beside the picker, as tall as it,
+ * never squeezed. On a phone it is the ⓘ alone (the word stays for screen readers). */
+.talk-details-box { position: relative; flex: none; }
+.talk-details { min-height: 34px; padding: 4px 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.talk-details > span[aria-hidden] { font-size: 17px; line-height: 1; }
+.talk-details-list { min-width: 180px; }
+.talk-details-item { display: flex; align-items: center; min-height: 40px; padding: 6px 10px; border-radius: var(--radius-sm); color: var(--text); }
+.talk-details-item:hover { background: var(--surface); }
+@media (max-width: 430px) {
+  .talk-details { width: 34px; padding: 0; justify-content: center; }
+  .talk-details-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* The bot's name over its avatar leads to the same page; the › says it can be tapped. */
+.talk-name-link { color: inherit; display: inline-flex; align-items: baseline; gap: 4px; }
+.talk-name-go { color: var(--text-faint); font-weight: 600; }
+.talk-name-link:hover b { text-decoration: underline; }
 /* fit (owner /talk chat): the list is sized in JS so the composer ends at the
  * screen bottom (above the phone's tab bar); the composer is ALSO sticky, so it stays on screen if the page
  * is scrolled anyway (chrome taller than the screen, keyboard edge cases). */
@@ -884,17 +902,16 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
   padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
 }
 .talk-full-bar { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; }
-.talk-full-bar .talk-mode { flex-wrap: nowrap; }
 .talk-full-exit {
   min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border); flex: none;
   background: var(--raised); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap;
 }
 .talk-full .talk-main { flex: 1 1 auto; min-height: 0; width: 100%; max-width: 900px; margin: 0 auto; }
-/* Talk: the stage, the type box and the replies scroll inside the overlay. */
-.talk-full.mode-talk .talk-main { overflow-y: auto; overscroll-behavior: contain; padding-bottom: 4px; }
-.talk-full.mode-talk { --psdk-size: min(76vw, 288px, 40dvh); }
-/* Chat: the thread fills, the composer is pinned. */
-.talk-full.mode-chat .talk-main { overflow: hidden; }
+/* Expanded: the buddy, the captions and the type box scroll inside the overlay. */
+.talk-full.is-expanded .talk-main { overflow-y: auto; overscroll-behavior: contain; padding-bottom: 4px; }
+.talk-full.is-expanded { --psdk-size: min(76vw, 288px, 40dvh); }
+/* The conversation: the thread fills, the composer is pinned. */
+.talk-full.is-thread .talk-main { overflow: hidden; }
 .talk-full .chat-thread { flex: 1 1 auto; min-height: 0; }
 .talk-full .chat-scroll { flex: 1 1 auto; min-height: 0; max-height: none; }
 .talk-full .chat-composer { flex: none; }

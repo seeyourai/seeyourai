@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { chatHref } from '../src/ui/links.ts'
+import { detailsHref, talkHref } from '../src/ui/links.ts'
 import { DESTS, MORE_ITEMS, PAGES, pageAt, pageOf } from '../src/ui/nav.ts'
 
 interface Route { kind: string; tab: string; to?: string; bot?: string; botTab?: string; unknown?: true }
@@ -25,6 +25,7 @@ const OLD: [string, { tab?: string; kind?: string; to?: string }][] = [
   ['/fleet', { to: '/' }],
   ['/talk', { tab: 'talk' }],
   ['/talk?bot=helperbot&mode=chat', { tab: 'talk' }],
+  ['/talk?bot=helperbot', { tab: 'talk' }],
   ['/mail', { tab: 'mail' }],
   ['/mail?bot=helperbot', { tab: 'mail' }],
   ['/insights', { tab: 'insights' }],
@@ -43,7 +44,7 @@ const OLD: [string, { tab?: string; kind?: string; to?: string }][] = [
   ['/new?made=helperbot', { kind: 'new' }],
   ['/bot/helperbot', { kind: 'bot' }],
   ['/bot/helperbot/settings', { kind: 'bot' }],
-  ['/messages?bot=helperbot', { to: chatHref('helperbot') }],
+  ['/messages?bot=helperbot', { to: talkHref('helperbot') }],
 ]
 
 describe('every address the dashboard has had', () => {
@@ -97,7 +98,8 @@ describe('the four places', () => {
   test("a bot, its chat and New bot are under Bots; the old tabs are under More or Schedules", () => {
     const lit = (href: string) => destOf(parseRoute(href))
     expect(lit('/bot/helperbot/memory')).toBe('bots')
-    expect(lit(chatHref('helperbot'))).toBe('bots')
+    expect(lit(talkHref('helperbot'))).toBe('bots')
+    expect(lit(detailsHref('helperbot')!)).toBe('bots')
     expect(lit('/new')).toBe('bots')
     expect(lit('/schedules/week')).toBe('schedules')
     for (const href of ['/machines', '/usage', '/capacity?window=week', '/access', '/mail', '/insights', '/terminal?bot=helperbot', '/setup']) expect(lit(href)).toBe('more')
