@@ -29,9 +29,11 @@ import { deliveryStatus } from '../lib/channels/delivery.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
+import { assets } from '../lib/core/assets.ts'
+import { parseTelegramBase, telegramUpstreamNote, type TelegramBase } from './telegram-upstream-check.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'cli'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'cli'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -75,6 +77,8 @@ export interface MachineDeps {
   servicesUp?: () => Promise<boolean>
   /** Only these checks (`seeyourai daemon status` asks for the dashboard's alone). Default: all. */
   only?: MachineCheck['id'][]
+  /** The Telegram channel's upstream base. Default: read from channels/telegram/UPSTREAM.md. */
+  telegramBase?: () => Promise<TelegramBase | null>
 }
 
 type Found = Pick<MachineCheck, 'state' | 'detail' | 'fix'>
@@ -340,6 +344,9 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     })
   }
   add('channels', 'Channel messages', false, () => channelDelivery(d.seeyouraiHome))
+  // Only when Claude Code has a newer official plugin than ours is based on: a note, not a fault.
+  const upstream = wanted('telegram') ? await telegramNote(home, d.telegramBase).catch(() => null) : null
+  if (upstream) add('telegram', 'Telegram', false, () => ({ state: 'warn', detail: upstream }))
   add('ollama', 'Ollama', false, ollama)
   add('speech', 'Speech to text', false, speech)
   if (d.shell) {
@@ -368,6 +375,11 @@ async function channelDelivery(seeyouraiHome: string): Promise<Found> {
   return said.some(s => s.error)
     ? { state: 'fail', detail, fix: { text: 'Fix what it says, then restart that bot (seeyourai bot restart <bot>).' } }
     : { state: 'warn', detail, fix: { text: 'Messages are typed into its session instead. Channels are tried again after a Claude Code update, or a day.' } }
+}
+
+const telegramNote = async (home: string, base = async () => parseTelegramBase(await assets().read('channels/telegram/UPSTREAM.md'))) => {
+  const b = await base()
+  return b ? telegramUpstreamNote(home, b) : null
 }
 
 /** Folders of declared bots that run on Claude. */

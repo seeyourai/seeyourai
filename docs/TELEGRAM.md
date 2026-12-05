@@ -54,6 +54,39 @@ Telegram needs a bot that runs on Claude. A bot on a local model ([Ollama](OLLAM
    seeyourai bot access <bot> policy allowlist
    ```
 
+## Switching a bot to `server:telegram`
+
+`server:telegram` is seeyourai's own copy of the plugin, patched
+([channels/README.md](../channels/README.md#telegram-servertelegram)): nothing to install, one
+poller per token, no message lost at startup, permission prompts only to the admin. Messages,
+tools, pairing and `access.json` stay as they are.
+
+Switch **one bot at a time**, and let it settle before the next. Never restart a fleet as a
+wave.
+
+1. In the bot's `BOT_CMD`, take out `plugin:telegram@claude-plugins-official` and add
+   `server:telegram` to `--dangerously-load-development-channels` (Claude Code loads `server:`
+   channels only from that flag):
+   ```
+   # before
+   claude --dangerously-load-development-channels plugin:telegram@claude-plugins-official server:mail server:web
+   # after
+   claude --dangerously-load-development-channels server:mail server:web server:telegram
+   ```
+2. Restart that bot: `seeyourai bot restart <bot>`. At launch the harness adds the `telegram`
+   server to the bot's `.mcp.json`.
+3. Check it: DM the bot, and look for `polling as @<username>` in its MCP log.
+
+**Rollback:** swap the two back and restart. The harness takes its `telegram` server out of
+`.mcp.json` again, so it can't poll beside the plugin.
+
+Who gets permission prompts: `"permissionChats": ["<chat id>"]` in `access.json`; without it,
+the bot's `TELEGRAM_CHAT_ID`, if that chat is paired. A `permission-chats` file in the state dir
+(ids split by commas or spaces) is read too. `[]` sends prompts nowhere; they still show in the
+terminal. One difference in tool names: Claude Code prefixes a plugin's tools
+`mcp__plugin_telegram_telegram__…` and this server's `mcp__telegram__…`, so a permission rule
+that names the old prefix needs the new one.
+
 ## Access is per-bot (multi-bot isolation)
 
 Each bot runs its Telegram channel **isolated** — its own token and its own

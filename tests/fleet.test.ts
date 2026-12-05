@@ -19,6 +19,9 @@ describe('channelsFromCmd', () => {
       'remote-control',
     ])
   })
+  test("seeyourai's own Telegram channel is Telegram too", () => {
+    expect(channelsFromCmd('claude --dangerously-load-development-channels server:mail server:telegram')).toEqual(['telegram', 'mail'])
+  })
   test('plain bot has no channels', () => {
     expect(channelsFromCmd('claude --model claude-haiku-4-5')).toEqual([])
   })

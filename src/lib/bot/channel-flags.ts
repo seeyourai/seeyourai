@@ -8,6 +8,9 @@ export const DEV_CHANNELS_FLAG = '--dangerously-load-development-channels'
 /** The Telegram channel, as BOT_CMD names it. */
 export const TELEGRAM_CHANNEL = 'plugin:telegram@claude-plugins-official'
 
+/** seeyourai's own Telegram channel (channels/telegram): the plugin, built in. Either one is Telegram. */
+export const OWN_TELEGRAM_CHANNEL = 'server:telegram'
+
 /**
  * The words that load these channels. Duplicates are dropped, first one kept. plugin: specs
  * alone go in `--channels a,b`; with any server: channel, ALL go behind the development flag,

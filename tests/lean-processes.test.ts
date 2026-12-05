@@ -52,7 +52,7 @@ describe('what long-lived processes load', () => {
         mcp: mcp.map(s => s.args.at(-1)),
       }
     })
-    expect(dirs.length).toBe(3)
+    expect(dirs.length).toBe(4)
     expect(found).toEqual(found.map(f => ({ dir: f.dir, start: 'bun server.ts', packages: [], locks: [], mcp: f.mcp.map(() => 'start') })))
   })
 })

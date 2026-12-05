@@ -56,6 +56,7 @@ export const EMBEDDED_PATHS: readonly string[] = [
   'src/ui/sw.js',
   'src/ui/icon.svg',
   'packages/talk-sdk/src/react/ui.css',
+  'channels/telegram/UPSTREAM.md', // doctor compares Claude Code's copy of the plugin with our base
 ]
 
 /** The checkout this file is in. Meaningless inside a compiled binary. */

@@ -1,0 +1,6 @@
+This folder is adapted from the Telegram channel plugin for Claude Code, version 0.0.7
+(anthropics/claude-plugins-official, external_plugins/telegram), published by Anthropic
+under the Apache License, Version 2.0 (see LICENSE in this folder).
+
+seeyourai changed it: every change in telegram.ts is marked PATCH(seeyourai), and UPSTREAM.md
+lists them. upstream/server-0.0.7.ts.txt is the unmodified upstream file.

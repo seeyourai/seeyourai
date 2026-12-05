@@ -53,6 +53,17 @@ describe('StdioMcpServer', () => {
     expect([called, sent.length]).toEqual([1, 0])
   })
 
+  test('onNotification: a notification from the client reaches its handler, gets no answer, and a throwing handler is only logged', async () => {
+    const { server, sent } = fake()
+    const got: unknown[] = []
+    server.onNotification('notifications/claude/channel/permission_request', params => void got.push(params))
+    server.onNotification('notifications/other', () => { throw new Error('boom') })
+    await server.receive('{"jsonrpc":"2.0","method":"notifications/claude/channel/permission_request","params":{"request_id":"abcde","tool_name":"Bash"}}')
+    await server.receive('{"jsonrpc":"2.0","method":"notifications/other"}')
+    await server.receive('{"jsonrpc":"2.0","method":"notifications/unhandled"}')
+    expect([got, sent]).toEqual([[{ request_id: 'abcde', tool_name: 'Bash' }], []])
+  })
+
   test('tools/list and tools/call go to their handlers; ping is answered', async () => {
     const { server, sent, feed, written } = fake()
     server.onRequest('tools/list', async () => ({ tools: [{ name: 'reply', inputSchema: { type: 'object' } }] }))

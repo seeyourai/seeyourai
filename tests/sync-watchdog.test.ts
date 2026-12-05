@@ -6,8 +6,9 @@ import { execCapture } from '../src/lib/system/proc.ts'
 import { makeLogger } from '../src/lib/core/log.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
+import type { BotProvider } from '../src/lib/bot/provider.ts'
 import { autosync, pushWithRebase, watchdogSyncRepo } from '../src/commands/sync.ts'
-import { provisionAgentFolder, provisionHooks, provisionSkills, provisionTelegramEnv } from '../src/commands/bot-folder.ts'
+import { provisionAgentFolder, provisionHooks, provisionSkills, provisionTelegramEnv, provisionTelegramServer } from '../src/commands/bot-folder.ts'
 
 async function git(dir: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return execCapture(['git', '-C', dir, ...args])
@@ -805,6 +806,54 @@ describe('provisionTelegramEnv (telegram plugin token file)', () => {
       const env = await readFile(join(stateDir, '.env'), 'utf8')
       expect(env).toContain('TELEGRAM_BOT_TOKEN=new:TOKEN')
       expect(env).not.toContain('old:TOKEN')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('provisionTelegramServer (.mcp.json follows BOT_CMD for server:telegram)', () => {
+  const ours = 'claude --dangerously-load-development-channels server:mail server:telegram'
+  const plugin = 'claude --dangerously-load-development-channels plugin:telegram@claude-plugins-official server:mail'
+  const mcpOf = async (dir: string) => JSON.parse(await readFile(join(dir, '.mcp.json'), 'utf8')).mcpServers
+
+  test('adds it next to the other servers, re-points a stale checkout, and takes it out on rollback', async () => {
+    const root = await tempDir()
+    try {
+      await writeFile(join(root, '.mcp.json'), JSON.stringify({ mcpServers: { mail: { command: 'bun', args: ['/h/channels/mail/server.ts'] } } }))
+      const lines: string[] = []
+      const log = async (l: string) => void lines.push(l)
+      await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/h', botCmd: ours }), log)
+      expect(await mcpOf(root)).toEqual({ mail: { command: 'bun', args: ['/h/channels/mail/server.ts'] }, telegram: { command: 'bun', args: ['/h/channels/telegram/server.ts'] } })
+
+      await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/new', botCmd: ours }), log)
+      expect((await mcpOf(root)).telegram).toEqual({ command: 'bun', args: ['/new/channels/telegram/server.ts'] })
+
+      await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/new', botCmd: plugin }), log)
+      expect(Object.keys(await mcpOf(root))).toEqual(['mail'])
+      expect(lines.at(-1)).toContain('BOT_CMD no longer loads it')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('never touches a hand-written telegram server, an unreadable .mcp.json, or a bot on a local model', async () => {
+    const root = await tempDir()
+    try {
+      const hand = JSON.stringify({ mcpServers: { telegram: { command: 'node', args: ['my-telegram.js'] } } })
+      await writeFile(join(root, '.mcp.json'), hand)
+      await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/h', botCmd: ours }))
+      await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/h', botCmd: plugin }))
+      expect(await readFile(join(root, '.mcp.json'), 'utf8')).toBe(hand)
+
+      await writeFile(join(root, '.mcp.json'), '{ not json')
+      await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/h', botCmd: ours }))
+      expect(await readFile(join(root, '.mcp.json'), 'utf8')).toBe('{ not json')
+
+      await rm(join(root, '.mcp.json'))
+      const provider = { name: 'ollama' } as BotProvider
+      await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/h', botCmd: ours, provider }))
+      expect(await Bun.file(join(root, '.mcp.json')).exists()).toBe(false)
     } finally {
       await rm(root, { recursive: true, force: true })
     }

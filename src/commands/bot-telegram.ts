@@ -8,7 +8,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { botEnvPath, readDeclared } from '../lib/bot/bot-roster.ts'
-import { hasChannel, setChannel, TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
+import { hasChannel, OWN_TELEGRAM_CHANNEL, setChannel, TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
 import { parseEnvFile, type EnvRecord } from '../lib/bot/env-file.ts'
 import { telegramGetMe, type FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { accessBot, accessFileOf, botStateDir, DM_POLICIES, readAccessState, type DmPolicy } from './access.ts'
@@ -96,7 +96,7 @@ export async function readTelegramState(p: TelegramPaths): Promise<TelegramState
   const localModel = runsLocalModel(env)
   return {
     bot: p.bot,
-    enabled: !localModel && hasChannel(env.BOT_CMD || 'claude', TELEGRAM_CHANNEL),
+    enabled: !localModel && telegramOn(env.BOT_CMD || 'claude'),
     hasToken: token !== '',
     sharedWith: await sharing(p, token),
     localModel,
@@ -104,14 +104,18 @@ export async function readTelegramState(p: TelegramPaths): Promise<TelegramState
   }
 }
 
-/** Turn the channel on or off in BOT_CMD. On needs a saved token. `changed` false = it already was. */
+/** Does BOT_CMD load Telegram, as the plugin or as seeyourai's own channel? */
+const telegramOn = (cmd: string): boolean => hasChannel(cmd, TELEGRAM_CHANNEL) || hasChannel(cmd, OWN_TELEGRAM_CHANNEL)
+
+/** Turn the channel on or off in BOT_CMD. On needs a saved token. `changed` false = it already was.
+ *  On adds the plugin unless either form is already there; off takes out both. */
 export async function setTelegramEnabled(p: TelegramPaths, on: boolean): Promise<{ changed: boolean }> {
   const env = await envOf(p)
   if (on && !(env[TOKEN_KEY] ?? '').trim()) throw new TelegramError('Save a bot token first: without one the Telegram channel cannot start.')
   // Off is always allowed, so a bot switched to a local model can still be cleaned up.
   if (on && runsLocalModel(env)) throw new TelegramError(LOCAL_MODEL_REFUSAL, 409)
   const cmd = env.BOT_CMD || 'claude'
-  const next = setChannel(cmd, TELEGRAM_CHANNEL, on)
+  const next = on ? (telegramOn(cmd) ? cmd : setChannel(cmd, TELEGRAM_CHANNEL, true)) : setChannel(setChannel(cmd, TELEGRAM_CHANNEL, false), OWN_TELEGRAM_CHANNEL, false)
   if (next === cmd) return { changed: false }
   await configSet(p.botsDir, p.bot, 'BOT_CMD', next)
   return { changed: true }

@@ -63,6 +63,20 @@ describe('telegramGetMe', () => {
   })
 })
 
+describe('server:telegram counts as Telegram on', () => {
+  test('reads as on; on leaves it alone; off takes it out', async () => {
+    const botsDir = mkdtempSync(join(tmpdir(), 'tg-own-'))
+    const file = botEnvPath(botsDir, 'pip')
+    writeFileSync(file, `TELEGRAM_BOT_TOKEN=${TOKEN}\nBOT_CMD='claude --dangerously-load-development-channels server:mail server:telegram'\n`)
+    const p = { seeyouraiHome: botsDir, botsDir, bot: 'pip' }
+    expect((await readTelegramState(p)).enabled).toBe(true)
+    expect(await setTelegramEnabled(p, true)).toEqual({ changed: false })
+    expect(await setTelegramEnabled(p, false)).toEqual({ changed: true })
+    expect(readFileSync(file, 'utf8')).not.toContain('telegram')
+    expect((await readTelegramState(p)).enabled).toBe(false)
+  })
+})
+
 describe('a bot on a local model', () => {
   test('BOT_PROVIDER set means a local model', () => {
     expect(runsLocalModel({ BOT_PROVIDER: 'ollama' })).toBe(true)

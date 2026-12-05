@@ -28,7 +28,7 @@ export function effortOf(botCmd: string): string | null {
 /** The human-meaningful channel names a BOT_CMD loads. */
 export function channelsFromCmd(botCmd: string): string[] {
   const out: string[] = []
-  if (/plugin:telegram|telegram@/.test(botCmd)) out.push('telegram')
+  if (/plugin:telegram|telegram@|\bserver:telegram\b/.test(botCmd)) out.push('telegram')
   if (/\bserver:mail\b|plugin:mail/.test(botCmd)) out.push('mail')
   if (/\bserver:web\b|plugin:web/.test(botCmd)) out.push('web')
   if (/--chrome\b/.test(botCmd)) out.push('chrome')

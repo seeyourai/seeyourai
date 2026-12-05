@@ -1,12 +1,12 @@
 /**
  * The part of MCP a channel server speaks, over stdio, with no packages. Shared by the
- * web, mail and scheduler channel servers.
+ * web, mail, scheduler and telegram channel servers.
  *
  * Why not the MCP SDK: its Server builds every schema of the whole protocol with zod
  * when it is loaded, about 8 MB in each process, and a bot runs two or three of these
  * servers for its whole life. A channel server needs five messages: `initialize`,
  * `notifications/initialized`, `ping`, `tools/list` and `tools/call`, plus the
- * notifications it sends. That is newline-delimited JSON-RPC 2.0, as the SDK's own
+ * notifications it sends (Telegram also takes one: `onNotification`). That is newline-delimited JSON-RPC 2.0, as the SDK's own
  * stdio transport frames it (tests/stdio-mcp.test.ts checks it against the SDK's client).
  *
  * The answers match the SDK's Server: the protocol version is the client's when it is
@@ -39,6 +39,7 @@ export class StdioMcpServer {
   /** Set by the server (channels/delivery-gate.ts): the client has finished connecting. */
   oninitialized?: () => void
   private readonly handlers = new Map<string, Handler>()
+  private readonly notificationHandlers = new Map<string, (params: McpRequest['params']) => unknown>()
   private out?: Writable
   private buffered = ''
   // A chunk can end inside a multi-byte character; the decoder keeps the part for the next one.
@@ -63,6 +64,11 @@ export class StdioMcpServer {
   /** What answers `method` (e.g. 'tools/list'); the handler gets the request and returns its result. */
   onRequest(method: string, handler: Handler): void {
     this.handlers.set(method, handler)
+  }
+
+  /** What handles a notification from the client (e.g. Telegram's permission requests); errors are logged. */
+  onNotification(method: string, handler: (params: McpRequest['params']) => unknown): void {
+    this.notificationHandlers.set(method, handler)
   }
 
   /** Sends a notification; resolves once it is written. */
@@ -98,6 +104,14 @@ export class StdioMcpServer {
     const req: McpRequest = { method: msg.method, params: msg.params && typeof msg.params === 'object' ? (msg.params as McpRequest['params']) : {} }
     if (msg.id === undefined || msg.id === null) {
       if (req.method === 'notifications/initialized') this.oninitialized?.()
+      const handler = this.notificationHandlers.get(req.method)
+      if (handler) {
+        try {
+          await handler(req.params)
+        } catch (e) {
+          process.stderr.write(`${this.info.name}: ${req.method} failed: ${e}\n`)
+        }
+      }
       return
     }
     const id = msg.id as Id
