@@ -138,7 +138,7 @@ const mail: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai mail doctor [bot]          self-test real-time mail delivery per bot (probe → transcript, with real latency)',
-    '  seeyourai mail setup <bot>           give a bot the mail channel (.mcp.json + BOT_CMD flag + deps), idempotent',
+    '  seeyourai mail setup <bot>           give a bot the mail channel (.mcp.json + BOT_CMD flag), idempotent',
     '  seeyourai mail log [--bot NAME] [--conversation ID] [--limit N]   audit mail traffic',
   ],
   run: cmdMail,

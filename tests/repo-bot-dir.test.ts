@@ -24,10 +24,10 @@ test('a --repo bot resolves to its clone, which nothing creates early', async ()
     expect((await resolve()).botDir).toBe(clone)
     await tickAll(home, process.cwd(), async () => {})
     expect(existsSync(clone)).toBe(false)
-    await expect(mailSetup(bots, 'gitbot', process.cwd(), { install: false })).rejects.toThrow(/clone it first/)
+    await expect(mailSetup(bots, 'gitbot', process.cwd())).rejects.toThrow(/clone it first/)
 
     await mkdir(clone, { recursive: true })
-    expect((await mailSetup(bots, 'gitbot', process.cwd(), { install: false })).botDir).toBe(clone)
+    expect((await mailSetup(bots, 'gitbot', process.cwd())).botDir).toBe(clone)
     expect(existsSync(join((await resolve()).stateDir, '.gitignore'))).toBe(true)
   } finally {
     if (prev === undefined) delete process.env.SEEYOURAI_HOME

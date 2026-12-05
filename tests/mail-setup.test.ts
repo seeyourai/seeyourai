@@ -1,9 +1,8 @@
 // End-to-end (real fs, temp dirs) proof that `mail setup` turns a deaf bot
 // into a channel: writes .mcp.json, adds the flag to its .env, and is a no-op the
-// second time. Never touches a live bot. install:false so we don't shell out to
-// bun in the test — the deps check is exercised as "missing → reported".
+// second time. Never touches a live bot.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, mkdir, writeFile, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mailSetup } from '../src/commands/mail-setup.ts'
@@ -19,7 +18,8 @@ beforeEach(async () => {
   harnessDir = join(home, 'harness')
   await mkdir(botsDir, { recursive: true })
   await mkdir(botDir, { recursive: true })
-  await mkdir(join(harnessDir, 'channels', 'mail', 'node_modules'), { recursive: true }) // pretend deps present
+  await mkdir(join(harnessDir, 'channels', 'mail'), { recursive: true })
+  await writeFile(join(harnessDir, 'channels', 'mail', 'server.ts'), '')
 })
 afterEach(async () => {
   await rm(home, { recursive: true, force: true })
@@ -31,7 +31,7 @@ const writeEnv = (cmd: string) =>
 describe('mailSetup — turns a deaf bot into a channel', () => {
   test('adds .mcp.json + the channel flag, flags a restart', async () => {
     await writeEnv('claude --dangerously-skip-permissions --remote-control')
-    const r = await mailSetup(botsDir, BOT, harnessDir, { install: false })
+    const r = await mailSetup(botsDir, BOT, harnessDir)
 
     expect(r.mcpChanged).toBe(true)
     expect(r.cmdChanged).toBe(true)
@@ -48,8 +48,8 @@ describe('mailSetup — turns a deaf bot into a channel', () => {
 
   test('second run is a clean no-op (idempotent)', async () => {
     await writeEnv('claude --dangerously-skip-permissions --remote-control')
-    await mailSetup(botsDir, BOT, harnessDir, { install: false })
-    const second = await mailSetup(botsDir, BOT, harnessDir, { install: false })
+    await mailSetup(botsDir, BOT, harnessDir)
+    const second = await mailSetup(botsDir, BOT, harnessDir)
     expect(second.mcpChanged).toBe(false)
     expect(second.cmdChanged).toBe(false)
     expect(second.needsRestart).toBe(false)
@@ -58,7 +58,7 @@ describe('mailSetup — turns a deaf bot into a channel', () => {
   test('preserves an existing OTHER server in the bot\'s .mcp.json', async () => {
     await writeEnv('claude --dangerously-load-development-channels server:web')
     await writeFile(join(botDir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'bun', args: ['/x/web.ts'] } } }))
-    await mailSetup(botsDir, BOT, harnessDir, { install: false })
+    await mailSetup(botsDir, BOT, harnessDir)
     const mcp = JSON.parse(await readFile(join(botDir, '.mcp.json'), 'utf8'))
     expect(mcp.mcpServers.web).toEqual({ command: 'bun', args: ['/x/web.ts'] }) // untouched
     expect(mcp.mcpServers['mail']).toBeDefined()
@@ -67,15 +67,16 @@ describe('mailSetup — turns a deaf bot into a channel', () => {
     expect(env.BOT_CMD).toContain('server:web server:mail')
   })
 
-  test('reports missing deps rather than failing (deps live outside git)', async () => {
-    await rm(join(harnessDir, 'channels', 'mail', 'node_modules'), { recursive: true, force: true })
+  test('a harness too old to have the mail channel: refused, nothing changed (there is nothing to install)', async () => {
+    await rm(join(harnessDir, 'channels', 'mail', 'server.ts'))
     await writeEnv('claude')
-    const r = await mailSetup(botsDir, BOT, harnessDir, { install: false })
-    expect(r.depsPresent).toBe(false)
+    await expect(mailSetup(botsDir, BOT, harnessDir)).rejects.toThrow(/no mail channel: update it first/)
+    expect(await readdir(botDir)).toEqual([])
+    expect(parseEnvFile(await readFile(join(botsDir, `${BOT}.env`), 'utf8')).BOT_CMD).toBe('claude')
   })
 
   test('a bot whose folder does not exist is a clear error (can\'t place .mcp.json)', async () => {
     await writeFile(join(botsDir, `${BOT}.env`), `SEEYOURAI_DIR=${harnessDir}\nBOT_CMD='claude'\n`)
-    await expect(mailSetup(botsDir, BOT, harnessDir, { install: false })).rejects.toThrow(/does not exist yet/)
+    await expect(mailSetup(botsDir, BOT, harnessDir)).rejects.toThrow(/does not exist yet/)
   })
 })

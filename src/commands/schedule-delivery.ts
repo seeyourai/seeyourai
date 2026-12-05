@@ -8,14 +8,12 @@ import { chmod, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { isMailboxName } from '../../channels/mail/mail.ts'
 import { cmdArgs, flagValue } from '../lib/bot/bot-cmd.ts'
-import { ensureChannelFlag, hasChannelFlag, mergeMcpServer, removeChannelFlag, removeMcpServer, schedulerServerSpec } from '../lib/channels/channel-setup.ts'
+import { ensureChannelFlag, hasChannelFlag, mergeMcpServer, missingChannelServer, removeChannelFlag, removeMcpServer, schedulerServerSpec } from '../lib/channels/channel-setup.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { expandTilde } from '../lib/core/paths.ts'
-import { compiledBinary } from '../lib/core/assets.ts'
 import { plainClaude } from '../lib/bot/provider.ts'
 import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { deliveryOf, type Delivery } from '../lib/bot/schedule-runs.ts'
-import { ensureChannelDeps } from './mail-setup.ts'
 
 type Env = Readonly<Record<string, string | undefined>>
 
@@ -63,7 +61,7 @@ export function channelRefusal(raw: Env): string | null {
 }
 
 /** `seeyourai schedules channel|tracked <bot> on|off`. Returns what to print. */
-export async function setScheduleDelivery(botsDir: string, bot: string, to: Delivery, selfHarnessDir: string, opts: { install?: boolean } = {}): Promise<string[]> {
+export async function setScheduleDelivery(botsDir: string, bot: string, to: Delivery, selfHarnessDir: string): Promise<string[]> {
   const envPath = join(botsDir, `${bot}.env`)
   let text: string
   try {
@@ -82,7 +80,8 @@ export async function setScheduleDelivery(botsDir: string, bot: string, to: Deli
     if (no) throw new Error(`${bot}: ${no}`)
     if (!isMailboxName(bot)) throw new Error(`${bot}: not a mailbox name`)
     if (!existsSync(botDir)) throw new Error(`${bot}: ${botDir} does not exist yet`)
-    if (!compiledBinary() && !existsSync(join(harnessDir, 'channels', 'scheduler', 'server.ts'))) throw new Error(`${bot}: its harness (${harnessDir}) has no scheduler channel: update it first`)
+    const missing = missingChannelServer('scheduler', harnessDir)
+    if (missing) throw new Error(`${bot}: ${missing}`)
   } else if (to === 'tracked') {
     const lost = unfollowed(env.BOT_CMD || 'claude', botDir)
     if (lost) throw new Error(`${bot}: ${lost}`)
@@ -104,10 +103,6 @@ export async function setScheduleDelivery(botsDir: string, bot: string, to: Deli
   let next = flag.changed ? setLiveEnvLine(text, 'BOT_CMD', flag.cmd) : text
   const cmdChanged = next !== text
   if (to !== deliveryOf(env)) next = setLiveEnvLine(next, 'SCHEDULE_DELIVERY', to === 'type' ? null : to)
-  if (on) {
-    const deps = opts.install === false ? null : await ensureChannelDeps(harnessDir, 'scheduler')
-    if (deps) throw new Error(`the packages of the channel are missing: ${deps}. Nothing was changed`)
-  }
   if (mcp !== null && mcp !== mcpText) await writeFile(mcpPath, mcp)
   if (next !== text) {
     await writeFile(envPath, next)

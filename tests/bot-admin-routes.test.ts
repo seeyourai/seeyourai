@@ -32,9 +32,9 @@ beforeEach(() => {
   bh = join(home, '.seeyourai')
   services = join(root, 'services')
   const harness = join(root, 'harness')
-  for (const d of [join(bh, 'bots'), services, join(root, 'bin'), join(harness, 'src', 'commands'), join(harness, 'channels', 'web')]) mkdirSync(d, { recursive: true })
+  for (const d of [join(bh, 'bots'), services, join(root, 'bin'), join(harness, 'src', 'commands'), join(harness, 'channels', 'web'), join(harness, 'channels', 'mail')]) mkdirSync(d, { recursive: true })
   writeFileSync(join(harness, 'src', 'commands', 'inject.ts'), '')
-  writeFileSync(join(harness, 'channels', 'web', 'server.ts'), '')
+  for (const c of ['web', 'mail']) writeFileSync(join(harness, 'channels', c, 'server.ts'), '')
   sessions = new Set()
   calls = []
   loaded = false
@@ -69,7 +69,7 @@ const admin = (over: BotAdminDeps = {}): BotAdminDeps => ({
     currentSession: async () => null, tmuxAvailable: () => true, sleep: async () => {},
   },
   create: {
-    harnessDir: join(root, 'harness'), home, shortcut: { bindir: join(root, 'bin'), runner: ['/opt/seeyourai'] }, which: () => null, channelDeps: async () => null, ready: claude,
+    harnessDir: join(root, 'harness'), home, shortcut: { bindir: join(root, 'bin'), runner: ['/opt/seeyourai'] }, which: () => null, ready: claude,
     clone: async (_r, dir) => { await cloneGate; mkdirSync(dir, { recursive: true }); return true },
   },
   ready: { ...claude, sessionCreated: async () => new Date().toISOString(), capture: async () => '❯ ', channels: async () => [] },

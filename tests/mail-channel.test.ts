@@ -1,8 +1,7 @@
 // Integration: boot the real mail channel as a subprocess and prove the
 // inbound MAIL path — it writes a presence heartbeat, drains a dropped record
 // into seen/, and emits a visible mail envelope (subject header + enriched
-// meta). Skipped when the channel's own deps aren't installed (needs @mcp sdk),
-// so it never flakes in an environment where the plugin wasn't `bun install`ed.
+// meta).
 import { test, expect, describe, afterEach } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { mkdtemp, mkdir, writeFile, readdir, readFile, rename } from 'node:fs/promises'

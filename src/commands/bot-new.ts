@@ -10,7 +10,7 @@ import { declaredBotDir } from '../lib/bot/config.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { expandTilde } from '../lib/core/paths.ts'
-import { mailServerSpec } from '../lib/channels/channel-setup.ts'
+import { mailServerSpec, missingChannelServer } from '../lib/channels/channel-setup.ts'
 import { execGroup } from '../lib/system/proc.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { hasSession } from '../lib/system/tmux.ts'
@@ -21,7 +21,6 @@ import { renderBotEnvScaffold } from './bots.ts'
 import { makeShortcut, noteShortcut } from './bot-shortcut.ts'
 import { missingProgram, missingProgramSays, type ReadyDeps } from './bot-ready.ts'
 import { serviceTarget } from './bot-service.ts'
-import { ensureChannelDeps } from './mail-setup.ts'
 import type { MachineCheck } from './machine-check.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
 
@@ -62,8 +61,6 @@ export interface NewBotDeps {
   hasSession?: (session: string) => Promise<boolean>
   which?: (bin: string) => string | null
   clone?: (repo: string, dir: string) => Promise<boolean>
-  /** Puts a channel's packages in place; the reason when it can't. */
-  channelDeps?: (harnessDir: string, channel: string) => Promise<string | null>
   say?: (line: string) => void
   serviceFile?: (name: string) => string | null
   /** How `claude` is looked for. */
@@ -392,9 +389,9 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
 
   const missing = await missingProgram('claude', undefined, d.ready, { service: r.service })
   if (missing) throw new NewBotError(missingProgramSays(missing), 400)
-  for (const channel of ollama ? ['web'] : ['mail', 'web']) {
-    const why = await (d.channelDeps ?? ensureChannelDeps)(d.harnessDir, channel)
-    if (why) throw new NewBotError(`the ${channel} channel's packages are missing and could not be installed: ${why}. Run ./install.sh in ${d.harnessDir}`, 500)
+  for (const channel of ollama ? (['web'] as const) : (['mail', 'web'] as const)) {
+    const why = missingChannelServer(channel, d.harnessDir)
+    if (why) throw new NewBotError(`the ${channel} channel cannot start: ${why}`, 500)
   }
 
   if (ollama) {

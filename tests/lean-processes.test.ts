@@ -3,7 +3,7 @@
 // own), so a package one of them loads is paid for that many times on every machine. The MCP
 // SDK alone was about 8 MB in each: its schemas are all built when it is loaded.
 import { describe, expect, test } from 'bun:test'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,5 +35,24 @@ describe('what long-lived processes load', () => {
     )
     expect(files.length).toBeGreaterThan(5)
     expect(packages).toEqual([])
+  })
+
+  // Nothing to install, so nothing installs: a `bun install` on every start was slower, used
+  // the network or bun's cache, and several bots starting at once raced in one node_modules.
+  test('a channel server starts without installing anything: no packages, no lockfile, start = the server', () => {
+    const dirs = readdirSync(join(ROOT, 'channels'), { withFileTypes: true }).filter(e => e.isDirectory()).map(e => join(ROOT, 'channels', e.name))
+    const found = dirs.map(dir => {
+      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))
+      const mcp = existsSync(join(dir, '.mcp.json')) ? (Object.values(JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers) as Array<{ args: string[] }>) : []
+      return {
+        dir,
+        start: pkg.scripts?.start,
+        packages: Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies, ...pkg.peerDependencies }),
+        locks: ['bun.lock', 'bun.lockb', 'package-lock.json'].filter(f => existsSync(join(dir, f))),
+        mcp: mcp.map(s => s.args.at(-1)),
+      }
+    })
+    expect(dirs.length).toBe(3)
+    expect(found).toEqual(found.map(f => ({ dir: f.dir, start: 'bun server.ts', packages: [], locks: [], mcp: f.mcp.map(() => 'start') })))
   })
 })
