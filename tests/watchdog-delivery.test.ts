@@ -200,7 +200,7 @@ describe('set by hand', () => {
 describe('why it exited', () => {
   test('its last words on screen go in the exit line, and a crash loop quotes them once', async () => {
     const ctx = await resolve(['BOT_DELIVERY=channels'])
-    claudeWill('registered', 300)
+    claudeWill('registered', 'after the check')
     const { logged } = await launch(ctx, '2.1.335', { screen: async () => `${'─'.repeat(20)}\n Not logged in · Please run /login\n${'─'.repeat(20)}\n❯ ` })
     expect(logged).toContain('agent exited with code 0 — on its screen: Not logged in · Please run /login')
     // makeLogger is not used here, so the line is put in the log the way the loop's logger would.
@@ -220,7 +220,7 @@ describe('why it exited', () => {
   }, 20_000)
   test('nothing readable on screen: the plain exit line', async () => {
     const ctx = await resolve(['BOT_DELIVERY=channels'])
-    claudeWill('registered', 300)
+    claudeWill('registered', 'after the check')
     const { logged } = await launch(ctx, '2.1.335', { screen: async () => { throw new Error('no pane') } })
     expect(logged).toContain('agent exited with code 0')
   }, 20_000)
