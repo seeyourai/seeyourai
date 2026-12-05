@@ -13,6 +13,7 @@ export interface HomeBot {
   running: boolean
   remote?: { host: string; bot: string; reachable: boolean; seenAt: string }
   lastChat?: { ts: string }
+  lastActivity?: { ts: string }
 }
 /** What is read of the list (api.ts BotList). */
 export interface HomeList<B extends HomeBot = HomeBot> { bots: B[]; remote?: { hosts: readonly { host: string; reachable: boolean; seenAt?: string | null }[] } }
@@ -39,9 +40,42 @@ const time = (iso: string | undefined): number => {
   return Number.isFinite(t) ? t : 0
 }
 
+/** When a bot last said or heard something, on any channel. */
+export const lastTs = (b: Pick<HomeBot, 'lastChat' | 'lastActivity'>): string | undefined => {
+  const a = b.lastActivity?.ts, c = b.lastChat?.ts
+  return a && time(a) > time(c) ? a : c ?? a
+}
+
+/** What is read of a bot's newest line on any channel (api.ts FleetBot.lastActivity). */
+export interface HomeLast {
+  source: 'web' | 'telegram' | 'mail' | 'schedule'
+  direction: 'in' | 'out'
+  text: string
+  ts: string
+  who?: string
+}
+
+const CHANNEL_TAG: Record<string, string> = { telegram: 'Telegram', mail: 'Mail', schedule: 'Schedule' }
+
+/**
+ * A bot's newest line on any channel, as the row shows it: the words, when, and a channel tag for
+ * everything but web chat ("Telegram · ", "Mail · "). The newer of `lastActivity` and the web
+ * chat's `lastChat` wins; a host that sends no `lastActivity` (an older one) leaves the web line.
+ * Null when it has neither.
+ */
+export function lastOf(b: { lastChat?: { direction: 'in' | 'out'; text: string; ts: string }; lastActivity?: HomeLast }): { line: string; ts: string } | null {
+  const a = b.lastActivity, c = b.lastChat
+  const l: HomeLast | undefined = a && (!c || time(a.ts) > time(c.ts)) ? a : c ? { source: 'web', ...c } : undefined
+  if (!l) return null
+  const text = l.text || '…'
+  const who = l.source === 'web' ? (l.direction === 'in' ? 'You: ' : '') : l.who ? (l.direction === 'in' ? `${l.who}: ` : `to ${l.who}: `) : ''
+  const tag = CHANNEL_TAG[l.source]
+  return { line: `${tag ? `${tag} · ` : ''}${who}${text}`, ts: l.ts }
+}
+
 /** Inside a group: the newest conversation first, then running bots, then by name. */
 export function byConversation(a: HomeBot, b: HomeBot): number {
-  return time(b.lastChat?.ts) - time(a.lastChat?.ts) || Number(b.running) - Number(a.running) || a.bot.localeCompare(b.bot)
+  return time(lastTs(b)) - time(lastTs(a)) || Number(b.running) - Number(a.running) || a.bot.localeCompare(b.bot)
 }
 
 /** The name this computer goes by: the peer list's own entry, else a plain phrase. */

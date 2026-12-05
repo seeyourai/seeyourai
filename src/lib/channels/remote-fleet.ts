@@ -4,6 +4,7 @@
 
 import { BOT_NAME_RE } from '../bot/bot-name.ts'
 import { HOST_CALL } from '../access/host-credential.ts'
+import { parseLastActivity, type LastActivity } from '../claude/last-activity.ts'
 import { type Fetch, findPeer, HOST_LABEL_RE, peerBase, type RemotePeer } from './remote-bots.ts'
 
 /** One remote bot as /api/fleet lists it. Field names match FleetBot where they overlap. */
@@ -37,6 +38,8 @@ export interface RemoteFleetBot {
   observedModel?: string
   observedModelAt?: string
   activeAgents?: number
+  /** Its newest message on any channel, when the host sends it (an older one does not). */
+  lastActivity?: LastActivity
   costToday: number
   costMonth: number
 }
@@ -87,6 +90,8 @@ function pickRemoteDetail(b: Record<string, unknown>): Partial<RemoteFleetBot> {
   for (const k of ['uptimeSince', 'lastActive'] as const) {
     if (typeof b[k] === 'string' || b[k] === null) (out as Record<string, unknown>)[k] = b[k]
   }
+  const last = parseLastActivity(b.lastActivity)
+  if (last) out.lastActivity = last
   if (typeof b.activeAgents === 'number') out.activeAgents = b.activeAgents
   if (typeof b.costToday === 'number') out.costToday = b.costToday
   if (typeof b.costMonth === 'number') out.costMonth = b.costMonth

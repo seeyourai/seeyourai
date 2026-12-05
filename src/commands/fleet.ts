@@ -28,6 +28,7 @@ import { readDeliveryRecord } from './delivery.ts'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
 import { gatherUsage } from './usage.ts'
 import { lastChat, type LastChat } from './chat.ts'
+import { createLastActivityCache, newestActivity, readNewestChannelItem, type LastActivity } from '../lib/claude/last-activity.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 
 /** What a bot is and whether it can hear: read from its declaration, its folder and one
@@ -75,6 +76,10 @@ export interface BotBrief {
   /** The newest message of its web chat (the thread Chat and Talk share), from a 16 KB tail read.
    *  Absent when it has none. Words a person wrote: the routes drop it for a caller without full access. */
   lastChat?: LastChat
+  /** The newest message on ANY channel (web chat, Telegram, mail, a schedule): what the Home row
+   *  shows (lib/claude/last-activity.ts). Words a person wrote: dropped for a caller without full
+   *  access, except a listed host allowed to chat. Absent: none, or an older host does not send it. */
+  lastActivity?: LastActivity
 }
 
 export interface FleetBot extends BotBrief {
@@ -145,6 +150,15 @@ export const modelCache = createModelCache({
   defer: run => { setTimeout(run, 0) },
 })
 
+/** The Home list's newest non-web message per bot, refreshed off the request path (lib/claude/last-activity.ts). */
+export const lastActivityCache = createLastActivityCache({
+  now: Date.now,
+  locate: (dir, root) => activeTranscript(dir, root),
+  stat: f => { try { const st = statSync(f); return { mtimeMs: st.mtimeMs, size: st.size } } catch { return null } },
+  read: readNewestChannelItem,
+  defer: run => { setTimeout(run, 0) },
+})
+
 /** One bot's brief, and where its transcripts are (for the fleet's costlier reads). */
 async function readBrief(
   s: { bot: string; dir: string; running: boolean },
@@ -201,7 +215,7 @@ async function readBrief(
       emoji,
       ...(updateReady ? { updateReady } : {}),
       ...(queued ? { restartWhenIdle: queued } : {}),
-      ...withLastChat(home, s.bot),
+      ...withLastChat(home, s.bot, s.dir, projects),
     },
   }
 }
@@ -217,9 +231,13 @@ function cachedModel(s: { bot: string; dir: string }, root: string | undefined, 
   }
 }
 
-const withLastChat = (home: string, bot: string): { lastChat?: LastChat } => {
+/** The web chat's newest line, and the newest line on any channel (the cache reads no file here). */
+const withLastChat = (home: string, bot: string, dir: string, root: string | undefined): { lastChat?: LastChat; lastActivity?: LastActivity } => {
   const last = lastChat(home, bot, THREAD)
-  return last ? { lastChat: last } : {}
+  const key = `${bot}\0${dir}`
+  lastActivityCache.touch(key, { dir, ...(root ? { root } : {}) })
+  const newest = newestActivity(last, lastActivityCache.peek(key))
+  return { ...(last ? { lastChat: last } : {}), ...(newest ? { lastActivity: newest } : {}) }
 }
 
 // ONE process-table read for the whole list — see botChannelStatus(rows).

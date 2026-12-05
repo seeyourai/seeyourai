@@ -67,6 +67,9 @@ export interface FleetBot {
   /** The newest message of its web chat (commands/chat.ts lastChat): one cleaned line, and how many
    *  bot messages end the thread. Absent: no chat, a bot on another computer, or no full access. */
   lastChat?: { direction: 'in' | 'out'; text: string; ts: string; replies: number }
+  /** Its newest message on ANY channel (web, Telegram, mail, schedule; lib/claude/last-activity.ts).
+   *  Absent: none, no full access, or a host that is older than this field (then lastChat is all there is). */
+  lastActivity?: { source: 'web' | 'telegram' | 'mail' | 'schedule'; direction: 'in' | 'out'; text: string; ts: string; who?: string }
   error?: string | null
 }
 
@@ -140,7 +143,7 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'emoji' | 'lastChat'> &
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'emoji' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle'>>
 export interface BotList {
   generatedAt: string

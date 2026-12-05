@@ -20,7 +20,7 @@ export type Admitted = {
   /** What let it in. 'perimeter' = the network alone (sign-in is not required). */
   via: 'loopback' | 'session' | 'host' | 'perimeter' | 'login'
   /** Set with via 'host': the name it is listed under, and what else it may call itself. */
-  host?: { name: string; aliases: string[] }
+  host?: { name: string; aliases: string[]; /** It may read this machine's chats (`auth hosts add --chat`). */ chat?: boolean }
   /** Sign-in is required here, so `via` is proof and not only an address. */
   signIn: boolean
 }
@@ -96,7 +96,7 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
       verdict = await d.verifyHost(peer, auth.hosts)
       const called = isHostCall(req)
       grant = verdict.kind === 'listed' && (route !== 'chat' || verdict.chat)
-      if (called && grant && verdict.kind === 'listed') return { access: 'host', via: 'host', host: { name: verdict.name, aliases: verdict.aliases }, signIn: true }
+      if (called && grant && verdict.kind === 'listed') return { access: 'host', via: 'host', host: { name: verdict.name, aliases: verdict.aliases, chat: verdict.chat }, signIn: true }
       // Discovery asks this machine about itself by its tailnet address.
       if (called && verdict.kind === 'self' && route === 'describe') return { access: 'host', via: 'host', host: { name: verdict.name, aliases: [] }, signIn: true }
     }

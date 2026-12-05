@@ -214,7 +214,15 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const list = remote ? mergeRemoteFleet(local, remote) : local
       // Each bot's last chat line is a person's words: only for a device with full access (a
       // peer host asking ?local=1 gets the list without them).
-      if (!hasFullAccess(ctx.access)) for (const b of list.bots as { lastChat?: unknown }[]) delete b.lastChat
+      // The newest line on any channel (lastActivity) also goes to a listed host that may read this
+      // computer's chats, so its Home can show it on the bot's row.
+      const chatHost = ctx.access === 'host' && ctx.host?.chat === true
+      if (!hasFullAccess(ctx.access)) {
+        for (const b of list.bots as { lastChat?: unknown; lastActivity?: unknown }[]) {
+          delete b.lastChat
+          if (!chatHost) delete b.lastActivity
+        }
+      }
       return Response.json(list, nostore)
     } catch (err) {
       return failed(err)

@@ -15,7 +15,7 @@ import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { SPOKEN_SUFFIX, THREAD } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_STATUS, needsYouHeadline, needsYouItems, statusOf, type Verdict } from '../src/ui/bot-status.ts'
 import { markSeen, NEVER_SEEN, readSeen, seedSeen, SEEN_KEY, unreadCount } from '../src/ui/chat-seen.ts'
-import { chatWhen, homeGroups, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
+import { byConversation, chatWhen, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
 import { botTabHref } from '../src/ui/bot-tabs.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 
@@ -28,11 +28,12 @@ type BotBrief = HomeBot & { channels: string[]; emoji?: string; provider?: { nam
 type BotState = Verdict
 type MachineCheck = HomeCheck & { state: 'ok' | 'warn' | 'fail' | 'unknown' }
 type Peer = HomePeer & { os: string; online: boolean; version: string; rttMs: number | null; hostname: string; bots: { name: string }[]; lastSeen?: string }
+type Act = { source: 'web' | 'telegram' | 'mail' | 'schedule'; direction: 'in' | 'out'; text: string; ts: string; who?: string }
 type RowProps = { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }
 const { BotRow, rowHref, lastLine } = (await ui('views/HomeView.tsx')) as {
   BotRow: (p: RowProps) => ReactElement
   rowHref: (b: Pick<BotBrief, 'bot' | 'remote'>) => { href?: string; why?: string }
-  lastLine: (b: Pick<BotBrief, 'lastChat' | 'remote'>) => string
+  lastLine: (b: Pick<BotBrief, 'lastChat' | 'remote'> | (Pick<BotBrief, 'lastChat' | 'remote'> & { lastActivity?: Act })) => string
 }
 
 const T0 = Date.parse('2026-12-04T15:00:00.000Z')
@@ -412,5 +413,53 @@ describe('the time beside a conversation', () => {
     expect(chatWhen(new Date(2026, 11, 1, 9, 0).toISOString(), now)).toBe(new Date(2026, 11, 1).toLocaleDateString([], { weekday: 'short' }))
     expect(chatWhen(new Date(2026, 10, 2, 9, 0).toISOString(), now)).toBe(new Date(2026, 10, 2).toLocaleDateString([], { month: 'short', day: 'numeric' }))
     expect(chatWhen('not a time', now)).toBe('')
+  })
+})
+
+// ---------------------------------------------------------------- every channel, not just web chat
+
+describe('a row\'s last line on any channel', () => {
+  const web = { direction: 'out' as const, text: 'Done, it is in the calendar.', ts: iso(300), replies: 1 }
+  const tg: Act = { source: 'telegram', direction: 'in', text: 'Are we out of milk?', ts: iso(60), who: 'alex' }
+  const mail: Act = { source: 'mail', direction: 'out', text: 'Re: rota', ts: iso(10), who: 'gardenbot' }
+  const host = { host: 'demo-host', bot: 'weatherbot', reachable: true, seenAt: iso(1), source: 'fleet' }
+
+  test('the newer of web chat and the other channels is the line and the time, with a channel tag', () => {
+    expect(lastOf({ lastChat: web, lastActivity: tg })).toEqual({ line: 'Telegram · alex: Are we out of milk?', ts: tg.ts })
+    expect(lastOf({ lastChat: web, lastActivity: mail })!.line).toBe('Mail · to gardenbot: Re: rota')
+    expect(lastOf({ lastChat: web, lastActivity: { source: 'schedule', direction: 'in', text: 'Say good morning.', ts: iso(5), who: 'morning-brief' } })!.line)
+      .toBe('Schedule · morning-brief: Say good morning.')
+  })
+
+  test('web chat newer than the others: no tag, as before; a tie is the web line', () => {
+    expect(lastOf({ lastChat: { ...web, ts: iso(5) }, lastActivity: tg })).toEqual({ line: 'Done, it is in the calendar.', ts: iso(5) })
+    expect(lastOf({ lastChat: { ...web, direction: 'in', ts: tg.ts }, lastActivity: tg })!.line).toBe('You: Done, it is in the calendar.')
+  })
+
+  test('a web-only bot reads exactly as it did; a bot with nothing has no line', () => {
+    expect(lastOf({ lastChat: web })).toEqual({ line: web.text, ts: web.ts })
+    expect(lastLine({ lastChat: { ...web, direction: 'in' } })).toBe('You: Done, it is in the calendar.')
+    expect(lastOf({})).toBeNull()
+  })
+
+  test('a bot on another computer shows its real line when that computer sends one', () => {
+    expect(lastLine({ remote: host, lastActivity: tg })).toBe('Telegram · alex: Are we out of milk?')
+    expect(lastLine({ remote: host, lastActivity: { ...tg, source: 'web', direction: 'in' } })).toBe('You: Are we out of milk?')
+  })
+
+  test('an OLDER peer sends none: today\'s text stays', () => {
+    expect(lastLine({ remote: host })).toBe('On demo-host. Tap to chat.')
+    expect(lastLine({ remote: { ...host, reachable: false } })).toBe('On demo-host, which is not answering.')
+  })
+
+  test('the row shows the other channel\'s time, and the list orders by it', () => {
+    expect(lastTs({ lastChat: { ts: web.ts }, lastActivity: { ts: tg.ts } })).toBe(tg.ts)
+    expect(lastTs({ lastChat: { ts: iso(5) }, lastActivity: { ts: tg.ts } })).toBe(iso(5))
+    expect(lastTs({})).toBeUndefined()
+    const quiet: HomeBot = { bot: 'a', running: true, lastChat: { ts: iso(300) } }
+    const onTelegram: HomeBot = { bot: 'b', running: true, lastChat: { ts: iso(900) }, lastActivity: { ts: iso(20) } }
+    expect([quiet, onTelegram].sort(byConversation).map(b => b.bot)).toEqual(['b', 'a'])
+    const html = renderToStaticMarkup(createElement(BotRow, { b: { bot: 'helperbot', running: true, channels: ['telegram'], lastChat: web, lastActivity: tg }, now: new Date(T0) }))
+    expect(html).toContain('Telegram · alex: Are we out of milk?')
   })
 })

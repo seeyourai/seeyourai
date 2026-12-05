@@ -8,7 +8,7 @@ import { useMemo, useState } from 'react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import {
-  activityBots, activityRow, chipCounts, filterActivity, kindLook, mergeActivity, NO_FILTER, telegramEvents,
+  activityBots, activityRow, chipCounts, filterActivity, kindLook, mergeActivity, newestTelegramEvents, NO_FILTER, telegramEvents,
   type ActivityEvent, type ActivityFilter,
 } from '../activity-rows.ts'
 import { groupActivity, hourBuckets, hourRange, hourTick, STACKS, type HourBucket } from '../activity-groups.ts'
@@ -200,6 +200,8 @@ export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null
 export function ActivityFeed({ bot }: { bot?: string }) {
   const state = usePoll(() => api.activity(400, bot), 20_000, [bot])
   const channels = usePoll(() => (bot ? api.botActivity(bot) : Promise.resolve(null)), bot ? 20_000 : 0, [bot])
+  // With no bot picked, each bot's newest Telegram line comes from the quick bot list.
+  const briefs = usePoll(() => (bot ? Promise.resolve(null) : api.bots()), bot ? 0 : 20_000, [bot])
   // Every bot here is on this computer: its @host would only crowd the row. Another's still shows.
   const { hostOf: hostMap, selfHost } = useHostMap()
   const hostOf = (b: string) => { const h = hostMap(b); return h && h !== selfHost ? h : null }
@@ -207,8 +209,8 @@ export function ActivityFeed({ bot }: { bot?: string }) {
 
   // The watchdog's lines, folded into one event per start, restart or failure.
   const events = useMemo(
-    () => groupActivity(mergeActivity(state.data?.events ?? [], bot ? telegramEvents(channels.data?.items ?? [], bot) : [])),
-    [state.data, channels.data, bot],
+    () => groupActivity(mergeActivity(state.data?.events ?? [], bot ? telegramEvents(channels.data?.items ?? [], bot) : newestTelegramEvents(briefs.data?.bots ?? []))),
+    [state.data, channels.data, briefs.data, bot],
   )
   if (!state.data) return state.error ? <ErrorBox error={state.error} /> : <Loading what="Reading activity" />
   const shown = filterActivity(events, filter)
