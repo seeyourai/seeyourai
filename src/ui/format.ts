@@ -113,3 +113,46 @@ export function relative(iso: string, now = Date.now()): string {
 
 export const shortModel = (m: string | null): string =>
   !m ? 'default' : String(m).replace(/^claude-/, '').replace(/-\d{8}$/, '')
+
+// --- schedule runs (GET /api/schedules/runs, lib/bot/schedule-history.ts) ---
+
+/** How a run went. */
+export type RunOutcome = 'ran' | 'running' | 'no-reply' | 'error' | 'missed'
+export interface RunView {
+  outcome: RunOutcome
+  at: string
+  due?: string
+  durationMs?: number
+  error?: string
+  errorKind?: string
+  way?: 'typed' | 'channel'
+}
+export interface RunTally { ran: number; running: number; noReply: number; error: number; missed: number }
+
+/** "2m 14s", "45s", "1h 3m". */
+export function took(ms: number): string {
+  const s = Math.round(ms / 1000)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ${s % 60}s`
+  return `${Math.floor(m / 60)}h ${m % 60}m`
+}
+
+/** One run in plain words, with its mark and its colour. */
+export function describeRunView(r: RunView, now = Date.now()): { mark: string; tone: string; text: string } {
+  const ago = relative(r.at, now)
+  switch (r.outcome) {
+    case 'ran': return { mark: '✓', tone: 'ok', text: `ran ${ago}${r.durationMs !== undefined ? ` · took ${took(r.durationMs)}` : ''}` }
+    case 'running': return { mark: '…', tone: '', text: `running now · started ${ago}` }
+    case 'no-reply': return { mark: '⚠', tone: 'warn', text: `no reply · sent ${ago}` }
+    case 'error': return { mark: '✕', tone: 'err', text: `error: ${r.error ?? 'unknown'} · ${ago}` }
+    case 'missed': return { mark: '○', tone: 'warn', text: `missed · was due ${ago}` }
+  }
+}
+
+/** "Last 24 h: 4 of 5 ran", not counting what is still running. */
+export function lastDayLine(t: RunTally): string {
+  const done = t.ran + t.noReply + t.error + t.missed
+  if (!done && !t.running) return 'Last 24 h: nothing was due'
+  return `Last 24 h: ${t.ran} of ${done} ran${t.running ? ` · ${t.running} running now` : ''}`
+}

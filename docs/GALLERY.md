@@ -88,6 +88,10 @@ Prompts that run on a cron line, as a list and as a week.
 
 ![Schedule page](media/schedule.webp)
 
+Did they run: each schedule's last run over the last 7 days, read from the transcripts.
+
+![Did they run? on a phone](media/schedule-runs-phone.webp)
+
 ![Week grid](media/grid.webp)
 
 ## Bot Mail: to your bots, and between them

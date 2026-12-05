@@ -41,6 +41,27 @@ Keep bodies short and link to files in the brain for detail.
 `seeyourai schedules` lists what is declared; `seeyourai schedule <bot> <name>`
 runs one now.
 
+## Did they run?
+
+The dashboard's Schedule page shows each schedule's last run, and above them a line
+such as "Last 24 h: 4 of 5 ran". It covers the last 7 days and reads only the
+bots' Claude Code transcripts, so it needs no setting and works with every way of
+delivery. Each run is found by its header line, and what came after it decides:
+
+| | |
+| --- | --- |
+| ✓ ran | answered, and its turn finished; the time it took is shown |
+| … running now | it reached the session less than 30 minutes ago, or its turn is still going |
+| ⚠ no reply | it reached the session, and no answer came in 30 minutes, or the session went on to something else |
+| ✕ error | the answer was an error (logged out, over a usage limit), it was interrupted, or it stopped before it finished |
+| ○ missed | a time its `cron:` was due, more than 15 minutes ago, with no header line in any transcript: the bot or its computer was off, or the text was lost on the way |
+
+A slot from before the schedule file existed is never counted as missed. A run
+started by hand counts too. `GET /api/schedules/runs?days=1-7&bot=<name>` answers
+the same as JSON.
+
+![Did they run?](media/schedule-runs.webp)
+
 ## Why one static tick
 
 The tick never changes when schedules or bots do: add or remove schedule *files*

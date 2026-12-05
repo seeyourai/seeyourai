@@ -6,7 +6,7 @@
 // Pure formatting lives in ./format.ts (no DOM) so server-side tests can import it;
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
-import type { FleetModelUse } from './format.ts'
+import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import { registerBots, registerEmojis } from './bot-identity.ts'
 
@@ -267,6 +267,23 @@ export interface Calendar {
   recurring: Recurring[]
   unfinished?: { bot: string; schedule: string; at: string; text: string }[] // an older daemon has none
   generatedAt?: string
+}
+
+/** GET /api/schedules/runs: did the schedules run (lib/bot/schedule-history.ts). */
+export interface ScheduleRunHistory {
+  name: string
+  cron: string | null
+  human: string
+  last: RunView | null
+  counts: RunTally
+  lastDay: RunTally
+  recent: RunView[]
+}
+export interface ScheduleRuns {
+  generatedAt: string
+  days: number
+  lastDay: RunTally
+  bots: { bot: string; running: boolean; schedules: ScheduleRunHistory[] }[]
 }
 
 
@@ -663,6 +680,7 @@ export const api = {
   activity: (limit = 80) => getJSON<Activity>(`/api/activity?limit=${limit}`),
   usage: () => getJSON<Usage>('/api/usage'),
   calendar: () => getJSON<Calendar>('/api/calendar'),
+  scheduleRuns: (days = 7) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}`),
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
   files: (bot: string, path: string) =>
     getJSON<Browse>(`/api/bot-files?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(path)}`),
