@@ -32,12 +32,21 @@ import {
 import { loadGuardConfig, makeGuards, classifyInbound, VerbatimForwardGuard, bounceableReason, type Decision } from './loop-guard.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { exitWhenOrphaned, followDir } from '../follow.ts'
+import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 // Only stamps presence.host; the receiving daemon qualifies `from` from the tailnet peer.
 const SELF_HOST = process.env.BOT_MAIL_HOST || String(hostname()).split('.')[0]
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
 const MAIL_DIR = process.env.BOT_MAIL_DIR || join(HOME_DIR, 'mail')
+
+// HISTORY_TO_REPO=on: each mail sent or delivered is also written to the bot's repo,
+// history/mail/<conversation>.jsonl (docs/SYNC.md). Never in the way of delivery: a failure is logged.
+const HISTORY_BOT_DIR = historyBotDir(process.env)
+const HISTORY = HISTORY_BOT_DIR ? new History({ botDir: HISTORY_BOT_DIR, known: secretsFor(HOME_DIR, SELF, process.env) }) : null
+function keepMail(rec: Partial<MailRecord> & { conversation_id: string }): void {
+  HISTORY?.record('mail', rec.conversation_id, rec).catch(e => process.stderr.write(`mail[${SELF}] history: could not keep ${rec.id ?? '?'}: ${e}\n`))
+}
 
 // Loop prevention, see ./loop-guard.ts.
 const GUARD = loadGuardConfig()
@@ -232,6 +241,10 @@ async function sendRemote(
   }
   const j = (await res.json().catch(() => ({}))) as { error?: string; id?: string; conversationId?: string; ip?: string }
   if (!res.ok || j.error) return err(`send to ${bot}@${host} failed: ${j.error || `HTTP ${res.status}`}`)
+  keepMail({
+    from: SELF, to: `${bot}@${host}`, subject, body, text: body, id: String(j.id ?? ''), ts: new Date().toISOString(),
+    hops, conversation_id: String(j.conversationId ?? conversationId), ...(inReplyTo ? { in_reply_to: inReplyTo } : {}),
+  })
   return ok(
     `sent to ${bot}@${host}${j.ip ? ` (${j.ip})` : ''} (id ${j.id ?? '?'}, conversation ${j.conversationId ?? '?'}) — delivered to the peer's inbox; a reply comes back separately.`,
   )
@@ -284,6 +297,7 @@ async function deliverMail(rawTo: string, subject: string, body: string, convers
   const tmp = join(inbox, `.${fname}.tmp`) // write-then-rename = atomic delivery
   writeFileSync(tmp, JSON.stringify(rec))
   renameSync(tmp, join(inbox, fname))
+  keepMail(rec)
 
   // Presence: tell the sender which world it's in (live / turn-based / no reader).
   const status = presenceStatus(MAIL_DIR, dest)
@@ -397,6 +411,7 @@ function drainInbox(opts: { deliver?: boolean } = {}): MailRecord[] {
     // Remember this body so send_mail can refuse to forward it verbatim later.
     verbatimGuard.remember(bodyOf(rec))
     drained.push(rec)
+    keepMail({ ...rec, conversation_id: conversationId })
 
     if (!deliver) continue
 

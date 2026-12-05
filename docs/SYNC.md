@@ -21,6 +21,60 @@ committed and nothing is pushed; an `origin` that was there and is gone is a fai
 (removed on purpose: delete `.watchdog/HAD_REMOTE`). The tick half
 needs the tick (`seeyourai install-cron`; the one-line install sets it up).
 
+## Keep the conversations too (opt-in)
+
+Off by default. With `HISTORY_TO_REPO=on` in the bot's `.env`, the bot's channels write its
+conversations straight into `<BOT_DIR>/history/`, and autosync commits and pushes them with
+the rest of the bot's folder. They are stored there, not copied there: the Chat view reads
+the bot's threads from the same files.
+
+```
+seeyourai bot config mybot set HISTORY_TO_REPO=on
+seeyourai bot restart mybot
+```
+
+It takes effect when the bot restarts (all its channels together). On that restart the bot's
+existing chat threads are brought into `history/web/` once, so the Chat view keeps them;
+the old folder is left as it was. Turned off again, the Chat view goes back to that old
+folder, without what was said while it was on (that stays in `history/`).
+
+```
+history/web/<thread>.jsonl          chat and Talk threads, the Chat view's own files
+history/mail/<conversation>.jsonl   mail the bot sent and was delivered
+history/telegram/<chat_id>.jsonl    Telegram messages in and out
+history/attachments/<sha256>.<ext>  photos and files, each content once
+```
+
+One JSON object per line. Each channel keeps its own shape: web lines are the Chat view's
+(`direction`, `text`, `ts`, `id`, reactions), mail lines are the mail record (`from`, `to`,
+`subject`, `body`, `conversation_id`, …), and Telegram lines are Telegram's own message
+(`message_id`, `chat`, `from`, `date`, `text` or `caption`, `reply_to_message`, `photo` /
+`document` / … metadata, and `edit_date` for an edit), written by the Telegram channel as
+messages arrive and as the bot sends or edits them.
+
+A line that carried files lists them as `attachments`: name, size, `sha256` and, when it was
+copied, `file` (its path under `history/`). The same bytes sent twice are one file. A file over
+10 MB is not copied; its line keeps the name, size and sha256 only. A Telegram document the bot
+never downloaded is not copied either (its Telegram metadata is on the line).
+
+Every text field of every line goes through a secret scan before it is written, with no off
+switch: the values of the bot's own `.env` keys named like `*TOKEN*`, `*SECRET*`, `*PASSWORD*`
+or `*KEY*`, common token formats, `NAME=value` secrets, passwords in URLs and private-key blocks
+are masked, and the line is marked `"redacted": true`. Because the web store is these files, a
+secret pasted into the Chat view reaches the bot masked too: give a bot its secrets in its
+`.env`, not in chat.
+
+**Pictures and files cannot be scanned.** A screenshot of a password, a photo of a card or a
+PDF with an account number goes into the repo as it is, and the text scan is a pattern list,
+not a guarantee. Keep the repo private, and **leave `HISTORY_TO_REPO` off for any bot whose
+chats must not be in git.**
+
+Writes hold the same repo lock autosync commits under, and a line is appended whole or not at
+all, so a commit never takes half a message. For Telegram and mail the copy is beside delivery,
+never on its path: if writing fails (a full disk, say) the channel logs it and the message is
+delivered anyway. If `history/` is in the repo's `.gitignore`, the files stay on disk and are
+not pushed.
+
 ## Single instance = essentially no conflicts
 
 If you run **one** bot instance (the norm), there's a single writer, so pushes

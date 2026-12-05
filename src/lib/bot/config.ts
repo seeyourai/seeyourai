@@ -9,6 +9,7 @@ import { basename, join, resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import { expandTilde } from '../core/paths.ts'
 import { parseEnvFile, type EnvRecord } from './env-file.ts'
+import { historyEnabled } from './history.ts'
 import { sessionOf } from './bot-roster.ts'
 import { resolveOperator } from '../channels/operator.ts'
 import { isRestrictedBot } from './restricted.ts'
@@ -229,6 +230,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   // value must never describe some other bot.
   const restricted = isRestrictedBot(raw, botCmd)
   childEnv.BOT_RESTRICTED = restricted ? '1' : '0'
+  // The channels write the bot's conversations into its repo (docs/SYNC.md). Both ways, like the above.
+  childEnv.HISTORY_TO_REPO = historyEnabled(raw) ? 'on' : 'off'
 
   return {
     seeyouraiHome,

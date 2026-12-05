@@ -13,6 +13,7 @@ import { authSetPassword } from '../src/commands/auth.ts'
 import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'
 import { isLoginOnlyPeer, loginOnlyFromEnv } from '../src/lib/access/login-only.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { tlsTestPort } from './fixtures/tls-port.ts'
 
 const PW = 'correct horse battery'
 const LAN = '192.0.2.0/24'
@@ -45,9 +46,7 @@ type H = { lan: string; trusted: string; lanTls: string; home: string; logs: str
 async function withDaemon(o: Partial<DaemonOpts> & { password?: boolean; enforce?: boolean }, fn: (h: H) => Promise<void>) {
   const { password = true, enforce, ...daemon } = o
   const home = await mkdtemp(join(tmpdir(), 'syai-login-only-'))
-  const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
-  const tlsPort = probe.port!
-  probe.stop(true)
+  const tlsPort = tlsTestPort()
   await mkdir(join(home, 'tls'), { recursive: true })
   await mkdir(join(home, 'bots'), { recursive: true })
   await mkdir(join(home, 'bot', 'memory'), { recursive: true })

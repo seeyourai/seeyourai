@@ -18,7 +18,7 @@ import { makeLogger } from '../lib/core/log.ts'
 import { providerStateDir } from '../lib/bot/provider.ts'
 import { closeTurn, forgetDropped, giveUpTurn, openTurn, readDropped, readOpenTurn } from '../lib/claude/turn.ts'
 import { sleep } from '../lib/system/proc.ts'
-import { chatDir, sanitizeId, threadPath } from './chat.ts'
+import { chatDir, sanitizeId, threadHistory, threadPath, withThreadStore } from './chat.ts'
 
 /** Longest text posted; the rest stays in the session. */
 export const MAX_FALLBACK_CHARS = 8000
@@ -233,7 +233,8 @@ export async function postNotice(o: { home: string; bot: string; messages: reado
   const told: string[] = []
   const threads = new Set(o.messages.map(m => m.thread).filter(t => sanitizeId(t) === t))
   if (!threads.size) return told
-  await withLock(chatDir(o.home, o.bot), () => {
+  const kept = threadHistory(o.home, o.bot)
+  await withThreadStore(o.home, o.bot, () => withLock(chatDir(o.home, o.bot), () => {
     for (const thread of threads) {
       const file = threadPath(o.home, o.bot, thread)
       const recs = existsSync(file) ? readLines(file) : []
@@ -241,10 +242,11 @@ export async function postNotice(o: { home: string; bot: string; messages: reado
         recs.some(r => r.direction === 'in' && r.id === id) &&
         !recs.some(r => [r.fallback_for, r.unmatched, r.unsure].some(l => Array.isArray(l) && l.includes(id))))
       if (!due.length) continue
-      appendFileSync(file, `${JSON.stringify({ direction: 'out', text: o.text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), [o.mark ?? 'unmatched']: due })}\n`)
+      const rec = { direction: 'out', text: o.text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), [o.mark ?? 'unmatched']: due }
+      appendFileSync(file, `${JSON.stringify(kept ? kept.scan(rec) : rec)}\n`)
       told.push(...due)
     }
-  })
+  }))
   return told
 }
 
@@ -380,7 +382,8 @@ async function replyFallback(input: Rec, env: Record<string, string | undefined>
     if (!ids.includes(id)) byThread.set(thread, [...ids, id])
   }
   const notes: string[] = []
-  await withLock(chatDir(home, bot), () => {
+  const kept = threadHistory(home, bot)
+  await withThreadStore(home, bot, () => withLock(chatDir(home, bot), () => {
     for (const [thread, ids] of byThread) {
       const file = threadPath(home, bot, thread)
       const recs = existsSync(file) ? readLines(file) : []
@@ -396,10 +399,10 @@ async function replyFallback(input: Rec, env: Record<string, string | undefined>
         continue
       }
       const rec = { direction: 'out', text: cap(text), ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), fallback_for: due }
-      appendFileSync(file, `${JSON.stringify(rec)}\n`)
+      appendFileSync(file, `${JSON.stringify(kept ? kept.scan(rec) : rec)}\n`)
       notes.push(`reply fallback: posted the turn's final text to thread ${thread} for ${JSON.stringify(due)} (no reply call)`)
     }
-  })
+  }))
   for (const n of notes) await log(n)
   return ended()
 }

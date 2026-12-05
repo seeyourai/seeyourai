@@ -45,6 +45,11 @@ of rewriting.
    missing token throws for [`server.ts`](server.ts) to report instead of exiting mid-module;
    environment, fetch, clock and stdio are options, for tests.
 
+7. **History in the bot's repo.** With `HISTORY_TO_REPO=on`, each message in and out (and each
+   edit) is also written to `<BOT_DIR>/history/telegram/<chat_id>.jsonl` in the Bot API's
+   message shape, photos and sent files kept by sha256 ([`docs/SYNC.md`](../../docs/SYNC.md)).
+   Off by default; beside delivery, never on its path.
+
 Not changed: the `<channel source="telegram" …>` messages and their attributes, the four tools
 and their schemas, `access.json`, pairing, groups and mentions, attachments, chunking,
 `reply_to`, files, typing, the ack reaction, edits, the `approved/` folder, static mode.

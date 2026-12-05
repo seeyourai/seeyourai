@@ -2,7 +2,7 @@
 // fetch, clock, stdio and the process table are all handed in. Nothing here talks to Telegram,
 // and no real token is ever used (a second poller on a live token would take over that bot).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startTelegramChannel, chunk, CONFLICT_ALERT_AFTER, type TelegramChannel } from '../channels/telegram/telegram.ts'
@@ -643,5 +643,63 @@ describe('startup', () => {
     const [code, err] = await Promise.all([p.exited, new Response(p.stderr).text()])
     expect(code).toBe(1)
     expect(err).toContain('telegram channel: TELEGRAM_BOT_TOKEN required')
+  })
+})
+
+describe('history in the bot\'s repo (HISTORY_TO_REPO=on)', () => {
+  const kept = (botDir: string, chat: string): any[] => {
+    const p = join(botDir, 'history', 'telegram', `${chat}.jsonl`)
+    return existsSync(p) ? readFileSync(p, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []
+  }
+  /** History is written beside delivery: let queued work (and the lock's git probe) run until it is there. */
+  async function until(pred: () => boolean): Promise<void> {
+    for (let i = 0; i < 1_000_000 && !pred(); i++) await tick()
+    expect(pred()).toBe(true)
+  }
+
+  test('in and out, in the Bot API message shape, one file per chat; the photo kept once by its sha256', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'syai-tg-hist-'))
+    dirs.push(dir)
+    const botDir = join(dir, 'bot')
+    mkdirSync(botDir)
+    const { api, session } = await start({ access: allowed, dir, env: { HISTORY_TO_REPO: 'on', BOT_DIR: botDir, SEEYOURAI_HOME: dir } })
+    api.push(dm(ADMIN, `hi, my key is ${TOKEN}`, { reply_to_message: { message_id: 5, date: 0, chat: { id: Number(ADMIN), type: 'private' }, text: 'older' } }))
+    await session.waitFor(isInbound)
+    api.setFile('BIG', { file_path: 'photos/p.jpg' })
+    api.files.set('photos/p.jpg', new TextEncoder().encode('JPEG'))
+    api.push(dm(ADMIN, '', { message_id: 78, text: undefined, caption: 'look', photo: [{ file_id: 'SMALL', file_unique_id: 's', width: 90 }, { file_id: 'BIG', file_unique_id: 'b', width: 1280 }] }))
+    await session.waitFor(m => isInbound(m) && m.params.content === 'look')
+    await until(() => kept(botDir, ADMIN).length === 2)
+
+    const pic = join(dir, 'chart.png')
+    writeFileSync(pic, 'JPEG') // same bytes as the photo: one file in attachments/
+    await callTool(session, 'reply', { chat_id: ADMIN, text: 'got it', reply_to: 78, files: [pic] })
+    await callTool(session, 'edit_message', { chat_id: ADMIN, message_id: 500, text: 'got it!' })
+    await until(() => kept(botDir, ADMIN).length === 5)
+
+    const [hi, photo, out, outPic, edit] = kept(botDir, ADMIN)
+    expect(hi).toMatchObject({ message_id: 77, date: 1_700_000_000, chat: { id: Number(ADMIN), type: 'private' }, from: { id: Number(ADMIN), username: `user${ADMIN}` }, reply_to_message: { message_id: 5 }, redacted: true })
+    expect(hi.text).not.toContain(TOKEN.split(':')[1]!)
+    expect(hi.reply_to_message.text).toBeUndefined()
+    expect(photo).toMatchObject({ message_id: 78, caption: 'look', photo: [{ file_id: 'SMALL', width: 90 }, { file_id: 'BIG', width: 1280 }] })
+    expect(photo.attachments).toEqual([expect.objectContaining({ size: 4, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), file: expect.stringMatching(/^attachments\/[0-9a-f]{64}\.jpg$/) })])
+    expect(out).toMatchObject({ message_id: 500, chat: { id: Number(ADMIN) }, text: 'got it', reply_to_message: { message_id: 78 }, from: { is_bot: true, username: 'helper_bot' } })
+    expect(outPic).toMatchObject({ message_id: 501, reply_to_message: { message_id: 78 } })
+    expect(outPic.attachments[0].sha256).toBe(photo.attachments[0].sha256)
+    expect(edit).toMatchObject({ message_id: 500, text: 'got it!', edit_date: expect.any(Number) })
+    expect(outPic.attachments[0].file).toBe(photo.attachments[0].file)
+    expect(readdirSync(join(botDir, 'history', 'attachments'))).toHaveLength(1) // one content, sent under two names
+  })
+
+  test('off: nothing is written', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'syai-tg-hist-'))
+    dirs.push(dir)
+    const botDir = join(dir, 'bot')
+    mkdirSync(botDir)
+    const { api, session } = await start({ access: allowed, dir, env: { BOT_DIR: botDir } })
+    api.push(dm(ADMIN, 'hi'))
+    await session.waitFor(isInbound)
+    await callTool(session, 'reply', { chat_id: ADMIN, text: 'hello' })
+    expect(existsSync(join(botDir, 'history'))).toBe(false)
   })
 })
