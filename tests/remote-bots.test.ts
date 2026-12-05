@@ -331,6 +331,21 @@ describe('remote fleet', () => {
     expect(s.seen[0]!.search).toBe('?local=1')
   })
 
+  test('a newer peer\'s lastActivity comes through, checked; an older peer sends none and the bot has none', async () => {
+    const sent = { source: 'telegram', direction: 'in', text: 'Are we out of milk?', ts: '2026-12-04T15:00:00.000Z', who: 'alex' } as const
+    const s = startPeer({
+      handler: (_r, u) => (u.pathname === '/api/fleet'
+        ? Response.json({ bots: [
+          { bot: 'weatherbot', running: true, lastActivity: sent },
+          { bot: 'stalebot', running: false, lastActivity: { source: 'carrier-pigeon', text: 1 } }, // not the shape: dropped
+          { bot: 'oldbot', running: true }, // an older peer: nothing
+        ] })
+        : null),
+    })
+    const r = await createRemoteFleet({ peers: async () => [peerFor(s)], log: () => {} }).get()
+    expect(r.bots.map(b => b.lastActivity)).toEqual([sent, undefined, undefined])
+  })
+
   test('cached: repeated polls inside the TTL ask the peer once', async () => {
     const s = startPeer()
     const rf = createRemoteFleet({ peers: async () => [peerFor(s)], ttlMs: 60_000, log: () => {} })

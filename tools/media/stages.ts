@@ -33,6 +33,7 @@ export const STAGES = {
   'new-bot-signed-out': { module: 'new-bot', arg: 'signed-out', host: 'demo-host', port: 4393, about: 'no bot yet, not signed in to Claude' },
   'schedule-runs': { host: 'demo-host', port: 4394, about: 'one bot with four schedules: ran, no reply, an error, never reached' },
   'talk-open': { host: 'demo-host', port: 4397, about: 'three bots, one on another computer, and a chat beside Telegram, mail and schedules' },
+  'home-channels': { host: 'demo-host', port: 4397, about: 'three bots whose last word was on Telegram, mail and web chat, and another computer with two more' },
   capacity: {
     host: 'demo-host', port: 4395, about: 'three bots and their sub-agents, by model and depth, and the plan meter',
     // tools/capacity/stage.ts keeps its home one folder down.

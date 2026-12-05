@@ -149,7 +149,7 @@ describe('on', () => {
     for (const [method, p] of yes) {
       const r = await g.call(TAILNET, p, { method, headers: HOST_CALL })
       expect([method, p, r.in]).toEqual([method, p, 'host/host'])
-      expect(r.admitted!.host).toEqual({ name: 'linuxbox', aliases: ['linuxbox', TAILNET] })
+      expect(r.admitted!.host).toEqual({ name: 'linuxbox', aliases: ['linuxbox', TAILNET], chat: true })
       // A browser on that machine is a person, who has a PIN. One over http sends
       // neither of these on a GET, only never the daemon's own header.
       const bare = await g.call(TAILNET, p, { method })

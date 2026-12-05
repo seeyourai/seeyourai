@@ -23,7 +23,7 @@ import { botTabHref } from '../bot-tabs.ts'
 import { talkHref } from '../links.ts'
 import { BOT_STATUS, needsYouItems, statusOf, type NeedsYouItem } from '../bot-status.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { chatWhen, homeGroups, isFirstRun, needsSetup, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeGroup } from '../home-list.ts'
+import { chatWhen, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeGroup } from '../home-list.ts'
 
 /** Where a row goes: Talk with that bot. A bot elsewhere is talked to through this dashboard as
  *  `bot@host`; a computer not answering, nowhere (`why`). */
@@ -33,8 +33,9 @@ export function rowHref(b: Pick<BotBrief, 'bot' | 'remote'>): { href?: string; w
 }
 
 /** The line under a bot's name. */
-export function lastLine(b: Pick<BotBrief, 'lastChat' | 'remote'>): string {
-  if (b.lastChat) return `${b.lastChat.direction === 'in' ? 'You: ' : ''}${b.lastChat.text || '…'}`
+export function lastLine(b: Pick<BotBrief, 'lastChat' | 'lastActivity' | 'remote'>): string {
+  const last = lastOf(b)
+  if (last) return last.line
   if (b.remote) return b.remote.reachable ? `On ${b.remote.host}. Tap to chat.` : `On ${b.remote.host}, which is not answering.`
   return 'No messages yet. Say hello.'
 }
@@ -73,7 +74,7 @@ export function BotRow({ b, state, seenTs, now }: { b: BotBrief; state?: BotStat
         </span>
         <span className="last">{lastLine(b)}</span>
       </span>
-      <span className="when">{b.lastChat ? chatWhen(b.lastChat.ts, now) : ''}</span>
+      <span className="when">{lastTs(b) ? chatWhen(lastTs(b)!, now) : ''}</span>
     </>
   )
   return go.href

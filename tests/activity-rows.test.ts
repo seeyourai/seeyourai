@@ -6,7 +6,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  activityBots, activityRow, filterActivity, kindCounts, kindLook, mergeActivity, NO_FILTER, rowHref, telegramEvents,
+  activityBots, activityRow, filterActivity, kindCounts, kindLook, mergeActivity, newestTelegramEvents, NO_FILTER, rowHref, telegramEvents,
   type ActivityEvent,
 } from '../src/ui/activity-rows.ts'
 import type { ChannelItem } from '../src/ui/chat-activity.ts'
@@ -129,5 +129,24 @@ describe('the rows, drawn', () => {
   test('a mail shows sender → recipient and its subject', () => {
     expect(html).toContain('Weekly digest')
     expect(html).toMatch(/researchbot<\/span>.*?→.*?helperbot/)
+  })
+})
+
+describe('the page with no bot picked: each bot\'s newest Telegram line', () => {
+  const at = '2026-12-04T15:00:00.000Z'
+  test('a bot whose newest line is Telegram gets one event; web, mail and a bot with none get none', () => {
+    const events = newestTelegramEvents([
+      { bot: 'helperbot', lastActivity: { source: 'telegram', direction: 'in', text: 'Are we out of milk?', ts: at, who: 'alex' } },
+      { bot: 'gardenbot', lastActivity: { source: 'telegram', direction: 'out', text: 'Yes, I added it.', ts: at } },
+      { bot: 'quietbot', lastActivity: { source: 'web', direction: 'in', text: 'hi', ts: at } },
+      { bot: 'mailbot', lastActivity: { source: 'mail', direction: 'out', text: 'Re: rota', ts: at, who: 'gardenbot' } },
+      { bot: 'newbot' },
+      { bot: 'weatherbot@demo-host', lastActivity: { source: 'telegram', direction: 'in', text: 'Rain later', ts: at } },
+    ])
+    expect(events.map(e => [e.bot, e.kind, e.text])).toEqual([
+      ['helperbot', 'telegram', 'alex → Are we out of milk?'],
+      ['gardenbot', 'telegram', 'gardenbot → Yes, I added it.'],
+      ['weatherbot@demo-host', 'telegram', 'someone → Rain later'],
+    ])
   })
 })

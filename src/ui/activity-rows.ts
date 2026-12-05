@@ -105,6 +105,20 @@ export function telegramEvents(items: readonly ChannelItem[], bot: string): Acti
     .map(i => ({ ts: i.ts, bot, kind: 'telegram', text: `${i.direction === 'in' ? `${i.from || 'someone'} →` : `${bot} →`} ${i.text}` }))
 }
 
+/**
+ * The page with no bot picked has no Telegram of its own: reading every bot's transcripts for
+ * it would be far too much. Each bot's newest line on any channel (GET /api/bots lastActivity) is
+ * there already, so when that line is a Telegram message it joins the list: the newest per bot,
+ * so a bot that talked on Telegram an hour ago is not silent here. A bot on another computer
+ * shows its own when that computer sends it.
+ */
+export function newestTelegramEvents(bots: readonly { bot: string; lastActivity?: { source: string; direction: 'in' | 'out'; text: string; ts: string; who?: string } }[]): ActivityEvent[] {
+  return bots.flatMap(b => {
+    const a = b.lastActivity
+    return a && a.source === 'telegram' ? [{ ts: a.ts, bot: b.bot, kind: 'telegram', text: `${a.direction === 'in' ? `${a.who || 'someone'} →` : `${b.bot} →`} ${a.text}` }] : []
+  })
+}
+
 /** Two lists as one, newest first. */
 export function mergeActivity(...lists: readonly (readonly ActivityEvent[])[]): ActivityEvent[] {
   return lists.flat().sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0))
