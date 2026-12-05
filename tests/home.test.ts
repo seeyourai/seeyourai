@@ -289,9 +289,11 @@ describe('a row', () => {
     expect(h).toContain('You: Remind me at four')
     expect(h).toContain('class="st ok"')
   })
-  test('a bot on a local model is marked with it, in red when it would not launch', () => {
-    expect(html({ b: local('codebot', { provider: { name: 'Ollama' } }) })).toMatch(/class="tag warn"[^>]*>Ollama</)
-    expect(html({ b: local('codebot', { provider: { name: 'Ollama', error: 'no model' } }) })).toContain('Ollama · broken')
+  test('a row says what the bot runs, and a local model that would not launch is marked broken', () => {
+    expect(html({ b: local('codebot', { provider: { name: 'ollama' }, model: 'qwen3.5:2b' } as never) })).toMatch(/class="botrow-runs"[^>]*>Ollama · qwen3.5:2b</)
+    expect(html({ b: local('helperbot', { observedModel: 'claude-opus-5-5', effortSetting: { level: 'high' } } as never) })).toMatch(/class="botrow-runs"[^>]*>Claude · Opus 5.5 · high</)
+    const broken = html({ b: local('codebot', { provider: { name: 'ollama', error: 'no model' } }) })
+    expect(broken).toMatch(/class="tag err"[^>]*>broken</)
   })
   test('no chat yet, or a bot elsewhere: a line that says so', () => {
     expect(lastLine(local('a'))).toBe('No messages yet. Say hello.')

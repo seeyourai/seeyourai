@@ -4,9 +4,10 @@
 // Containment is enforced on the SERVER (lib/bot/botfiles.ts), never here. A withheld file is
 // listed as withheld, with the server's reason.
 
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { api, bytes, modelMix, modelNotes, money, relative, shortModel, type ConfigEntry, type FileEntry, type Inventory } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
+import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { Empty, ErrorBox, Loading, Panel, Stat } from '../components/basics.tsx'
 import { ChannelChips, LinksSection, useHostMap } from '../components/bot-badges.tsx'
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES, parseBotCmd } from '../botcmd.ts'
@@ -384,6 +385,35 @@ const groupHeadStyle: CSSProperties = { fontSize: 12, letterSpacing: '.04em', te
 
 // The bot's .env. Secrets are masked behind Reveal. Edits reach disk at once but take effect
 // on restart, so the panel says so.
+// Which model and effort this bot runs. The model is read off its newest turn (so it is what ran,
+// whatever /model said); the effort is only what is configured, since Claude does not record it.
+function ModelEffortPanel({ bot }: { bot: string }) {
+  const state = usePoll(() => api.botModel(bot), 30_000, [bot])
+  const m = state.data?.bot === bot ? state.data : null
+  if (!m) return null
+  const row = (label: string, value: ReactNode, note?: string) => (
+    <div className="row" style={{ gap: 8, alignItems: 'baseline', marginBottom: 4, flexWrap: 'wrap' }}>
+      <span className="faint" style={{ minWidth: 110 }}>{label}</span>
+      <span>{value}</span>
+      {note && <span className="tiny faint">{note}</span>}
+    </div>
+  )
+  return (
+    <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
+      <div className="mono-sm" style={{ marginBottom: 8 }}>Model &amp; effort</div>
+      {row('Running on', m.observed
+        ? <><b title={m.observed.model}>{friendlyModel(m.observed.model)}</b> <span className="tiny faint" style={{ whiteSpace: 'nowrap' }}>{m.observed.model}</span></>
+        : <span className="faint">not seen yet</span>,
+      m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
+      {row('Launch command', m.configured ? friendlyModel(m.configured) : <span className="faint">no --model: Claude's default</span>)}
+      {row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
+      <div className="tiny faint" style={{ marginTop: 6 }}>
+        The model is read from the bot's latest turn. Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.
+      </div>
+    </div>
+  )
+}
+
 function BotConfigPanel({ bot }: { bot: string }) {
   const [entries, setEntries] = useState<ConfigEntry[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -684,6 +714,7 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
                 <BotAdmin key={bot} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
                 <TerminalLink bot={bot} />
                 <BotLinksPanel bot={bot} />
+                <ModelEffortPanel bot={bot} />
                 <ChannelStatusPanel key={life} bot={bot} />
                 <BotConfigPanel bot={bot} />
               </>

@@ -9,6 +9,8 @@
 // the same one its page shows. Nothing here has an endpoint of its own.
 
 import { useState } from 'react'
+import { runLabel, runParts } from '../run-label.ts'
+import { useRunDrop } from '../hooks.ts'
 import { api, computerState, type BotBrief, type BotState, type Peer } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
@@ -52,6 +54,10 @@ export function BotRow({ b, state, seenTs, now }: { b: BotBrief; state?: BotStat
   const name = b.remote?.bot ?? b.bot
   const unread = unreadCount(b.lastChat, seenTs)
   const go = rowHref(b)
+  const drop = useRunDrop()
+  const parts = runParts(b)
+  const runs = parts ? runLabel(parts, drop) : ''
+  const runsTitle = parts ? `${runLabel(parts)}${parts.effort ? ' (effort is the configured setting)' : ''}` : ''
   const inner = (
     <>
       <Avatar b={b} tone={tone} />
@@ -60,7 +66,8 @@ export function BotRow({ b, state, seenTs, now }: { b: BotBrief; state?: BotStat
           <span className="botrow-name">{name}</span>
           {unread > 0 && <span className="unread" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{unread}</span>}
           {kind !== 'online' && <span className={`botrow-status ${tone}`}>{word}</span>}
-          {b.provider && <span className={`tag ${b.provider.error ? 'err' : 'warn'}`} title={b.provider.error ?? 'runs on a local model, not on Claude'}>{b.provider.name}{b.provider.error ? ' · broken' : ''}</span>}
+          {runs && <span className="botrow-runs" title={runsTitle}>{runs}</span>}
+          {b.provider?.error && <span className="tag err" title={b.provider.error}>broken</span>}
         </span>
         <span className="last">{lastLine(b)}</span>
       </span>
