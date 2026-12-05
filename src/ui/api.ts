@@ -114,6 +114,10 @@ export interface FleetLinks {
   generatedAt: string
   file: string
   bots: BotLinks[]
+  /** Bots on the other computers, with `host`; each link already points at that computer. Only with `fleet`. */
+  remote?: (BotLinks & { host: string })[]
+  /** The other computers asked, and any that did not answer (named, not hidden). Only with `fleet`. */
+  hosts?: { host: string; reachable: boolean; error?: string }[]
 }
 
 /**
@@ -778,7 +782,11 @@ export const api = {
     getJSON<FileRead>(`/api/bot-file?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(path)}`),
   links: (bot: string, probe = false) =>
     getJSON<BotLinks>(`/api/links?bot=${encodeURIComponent(bot)}${probe ? '&probe=1' : ''}`),
-  allLinks: (probe = false) => getJSON<FleetLinks>(`/api/links${probe ? '?probe=1' : ''}`),
+  // `fleet` also asks the other computers what their bots serve (one call each, so opt-in).
+  allLinks: (probe = false, fleet = false) => {
+    const q = [probe ? 'probe=1' : '', fleet ? 'fleet=1' : ''].filter(Boolean).join('&')
+    return getJSON<FleetLinks>(`/api/links${q ? `?${q}` : ''}`)
+  },
   botConfig: (bot: string, reveal = false) =>
     getJSON<BotConfig>(`/api/bot/${encodeURIComponent(bot)}/config${reveal ? '?reveal=1' : ''}`),
   setConfig: (bot: string, key: string, value: string) =>

@@ -92,7 +92,7 @@ function linkTone(link: BotLink): { cls: string; title: string } {
 }
 
 /** Full card: label, note, optional screenshot, optional live embed. */
-function LinkCard({ link }: { link: BotLink }) {
+export function LinkCard({ link }: { link: BotLink }) {
   const href = viewerUrl(link)
   const tone = linkTone(link)
   // A broken <img> collapses to a 2px sliver that reads as a rendering bug.
