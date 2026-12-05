@@ -46,21 +46,23 @@ export interface StatusInput {
 
 /** ps rows carry etime only if we ask for it; a second cheap call keeps
  *  readProcTable's shape (and its tests) untouched. */
-async function agentInfo(subtree: Set<number>, bin: string): Promise<AgentInfo> {
-  const { execCapture } = await import('../lib/system/proc.ts')
-  const { code, stdout } = await execCapture(['ps', '-ax', '-o', 'pid=,etime=,comm='])
-  if (code !== 0) return { up: false }
-  for (const line of stdout.split('\n')) {
+export function findAgent(psOutput: string, subtree: Set<number>, bin: string): AgentInfo {
+  const name = bin.split('/').pop() || 'claude'
+  for (const line of psOutput.split('\n')) {
     const m = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line)
     if (!m) continue
     const pid = Number(m[1])
     if (!subtree.has(pid)) continue
     // comm is the executable name; the agent is the claude binary itself.
-    if ((m[3] ?? '').endsWith(bin.split('/').pop() ?? 'claude')) {
-      return { up: true, pid, uptime: m[2] }
-    }
+    if ((m[3] ?? '').endsWith(name)) return { up: true, pid, uptime: m[2] }
   }
   return { up: false }
+}
+
+async function agentInfo(subtree: Set<number>, bin: string): Promise<AgentInfo> {
+  const { execCapture } = await import('../lib/system/proc.ts')
+  const { code, stdout } = await execCapture(['ps', '-ax', '-o', 'pid=,etime=,comm='])
+  return code !== 0 ? { up: false } : findAgent(stdout, subtree, bin)
 }
 
 export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
