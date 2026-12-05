@@ -4,7 +4,7 @@
 
 import { defaultClaudeProjects } from '../src/lib/core/harness-home.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { encodeProjectDir, gatherUsage } from '../src/commands/usage.ts'
@@ -373,6 +373,26 @@ describe('gatherUsage · sub-agent sidechains', () => {
     expect(m.subMessagesToday).toBe(1)
     expect(m.subCostToday).toBeCloseTo(25, 5)
     expect(m.subCost).toBeCloseTo(50, 5)
+  })
+})
+
+// The fleet page and /api/usage poll this; after the first walk only appended bytes are parsed.
+describe('gatherUsage · incremental reads', () => {
+  const NOW = new Date('2026-07-09T12:00:00Z')
+
+  test('an append between calls is counted once, and a deleted transcript drops out', async () => {
+    const dir = encodeProjectDir('/tmp/bots/growbot')
+    await writeProject(dir, 'a.jsonl', [line({ id: 'm1', model: 'claude-opus-5', ts: '2026-07-09T10:00:00Z', output: 1_000_000 })])
+    await writeProject(dir, 'b.jsonl', [line({ id: 'm9', model: 'claude-opus-5', ts: '2026-07-09T10:00:00Z', output: 1_000_000 })])
+    expect((await gatherUsage({ claudeProjectsDir: base, now: NOW })).totals.messages).toBe(2)
+
+    await appendFile(join(base, dir, 'a.jsonl'), line({ id: 'm2', model: 'claude-opus-5', ts: '2026-07-09T11:00:00Z', output: 1_000_000 }) + '\n')
+    const u = await gatherUsage({ claudeProjectsDir: base, now: NOW })
+    expect(u.totals.messages).toBe(3)
+    expect(u.totals.cost).toBeCloseTo(75, 5)
+
+    await unlink(join(base, dir, 'b.jsonl'))
+    expect((await gatherUsage({ claudeProjectsDir: base, now: NOW })).totals.messages).toBe(2)
   })
 })
 

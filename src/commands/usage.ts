@@ -3,11 +3,12 @@
 // dir. On a subscription nothing is billed per request, so the cost is the equivalent API
 // cost at published prices.
 
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defaultClaudeProjects } from '../lib/core/harness-home.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { breakTotal, costParts, zeroBreak, type CostBreakdown } from '../lib/claude/pricing.ts'
+import { hasAny, TranscriptCache, type TranscriptFold } from '../lib/claude/transcript-cache.ts'
 
 // Re-exported for callers of this module; pricing itself is in lib/claude/pricing.ts.
 export type { CostBreakdown }
@@ -166,7 +167,59 @@ async function collectFiles(projPath: string): Promise<Array<{ path: string; sub
   return out
 }
 
-// A short memo: the walk can be gigabytes, and every open dashboard polls the fleet endpoint.
+// One priced assistant message, as read from a transcript. Its cost depends on its own
+// timestamp, never on "now", so it is computed once at parse time.
+interface UsageRecord {
+  key: string | null // message id + request id, the cross-file dedupe key
+  ts: string | undefined
+  model: string
+  input: number
+  output: number
+  cacheWrite: number
+  cacheRead: number
+  parts: CostBreakdown
+  priced: boolean
+}
+
+const USAGE_LINES = [Buffer.from('"usage"')]
+
+const usageFold: TranscriptFold<UsageRecord[]> = {
+  init: () => [],
+  weight: recs => 64 + recs.length * 400, // measured: ~35 MB of heap for ~96k records
+  keep: bytes => hasAny(bytes, USAGE_LINES), // only assistant lines carry usage; the rest are never decoded
+  clipStrings: 4096, // only numbers, the model and ids are read; a long text or tool input is not
+  line: (recs, line) => {
+    let obj: any
+    try {
+      obj = JSON.parse(line)
+    } catch {
+      return
+    }
+    const msg = obj.message ?? obj
+    const u = msg?.usage
+    if (!u || !msg?.model) return
+    const ts = obj.timestamp as string | undefined
+    const { parts, priced } = costParts(msg.model, u, u.cache_creation, ts ? new Date(ts) : undefined)
+    recs.push({
+      key: msg.id ? `${msg.id}:${obj.requestId ?? ''}` : null,
+      ts,
+      model: msg.model,
+      input: u.input_tokens ?? 0,
+      output: u.output_tokens ?? 0,
+      cacheWrite: u.cache_creation_input_tokens ?? 0,
+      cacheRead: u.cache_read_input_tokens ?? 0,
+      parts,
+      priced,
+    })
+  },
+}
+
+// Every transcript's records, kept between calls: the walk re-parses only appended bytes, so a
+// poll costs a stat per file, not a read of gigabytes (lib/claude/transcript-cache.ts). The
+// records are small (a few hundred bytes per assistant message), and the cache is bounded.
+const usageCache = new TranscriptCache(usageFold, { maxFiles: 8192, maxWeight: 96 * 1024 * 1024 })
+
+// A short memo: every open dashboard polls the fleet endpoint, and the walk stats every transcript.
 // Bypassed when the caller pins `now` or the projects dir (tests and the one-shot CLI).
 const GATHER_TTL_MS = 15_000
 let cached: { key: string; at: number; usage: Usage } | null = null
@@ -216,6 +269,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
   // Claude Code copies prior history into new transcripts on resume and compaction. Message
   // ids are globally unique, so dedupe across all files.
   const seen = new Set<string>()
+  const seenPaths = new Set<string>() // what the walk found, so the cache can forget the rest
 
   const bumpModel = (
     map: Map<string, ModelUsage>,
@@ -278,47 +332,35 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
     let lastActive: string | null = null
 
     for (const f of files) {
-      let text = ''
-      try {
-        text = await readFile(f.path, 'utf8')
-      } catch {
-        continue
-      }
-      for (const line of text.split('\n')) {
-        if (!line.includes('"usage"')) continue // skip non-assistant lines fast
-        let obj: any
-        try {
-          obj = JSON.parse(line)
-        } catch {
-          continue
+      const recs = await usageCache.read(f.path)
+      if (!recs) continue
+      seenPaths.add(f.path)
+      // No await from here to the next read, so the records cannot change under us. Files are
+      // folded in walk order, so the first copy of a message wins exactly as a straight read.
+      for (const r of recs) {
+        if (r.key) {
+          if (seen.has(r.key)) continue
+          seen.add(r.key)
         }
-        const msg = obj.message ?? obj
-        const u = msg?.usage
-        if (!u || !msg?.model) continue
-        if (msg.id) {
-          const key = `${msg.id}:${obj.requestId ?? ''}`
-          if (seen.has(key)) continue
-          seen.add(key)
-        }
-        const ts = obj.timestamp as string | undefined
+        const ts = r.ts
         const when = ts ? new Date(ts) : undefined
         const isThisMonth = when
           ? when.getFullYear() === now.getFullYear() && when.getMonth() === now.getMonth()
           : false
         const isToday = when ? when.getTime() >= todayStart.getTime() : false
         const isThisWeek = when ? when.getTime() >= weekStart.getTime() : false
-        const { parts, priced } = costParts(msg.model, u, u.cache_creation, when)
+        const parts = r.parts
         const c = breakTotal(parts)
 
         messages++
-        tok.input += u.input_tokens ?? 0
-        tok.output += u.output_tokens ?? 0
-        tok.cacheWrite += u.cache_creation_input_tokens ?? 0
-        tok.cacheRead += u.cache_read_input_tokens ?? 0
+        tok.input += r.input
+        tok.output += r.output
+        tok.cacheWrite += r.cacheWrite
+        tok.cacheRead += r.cacheRead
         addBreak(brk, parts)
         cost += c
-        bumpModel(models, msg.model, c, isThisMonth ? c : 0, isToday ? c : 0, isToday, f.sub, priced)
-        bumpModel(totalModels, msg.model, c, isThisMonth ? c : 0, isToday ? c : 0, isToday, f.sub, priced)
+        bumpModel(models, r.model, c, isThisMonth ? c : 0, isToday ? c : 0, isToday, f.sub, r.priced)
+        bumpModel(totalModels, r.model, c, isThisMonth ? c : 0, isToday ? c : 0, isToday, f.sub, r.priced)
         if (f.sub) {
           subCost += c
           if (isToday) subCostToday += c
@@ -334,7 +376,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
           byLabel.set(projLabel, (byLabel.get(projLabel) ?? 0) + c)
           let byModel = dayModelCost.get(dk)
           if (!byModel) { byModel = new Map(); dayModelCost.set(dk, byModel) }
-          byModel.set(msg.model, (byModel.get(msg.model) ?? 0) + c)
+          byModel.set(r.model, (byModel.get(r.model) ?? 0) + c)
         }
         if (ts) {
           if (!lastActive || ts > lastActive) lastActive = ts
@@ -376,6 +418,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
     totalMessages += messages
   }
 
+  usageCache.retain(seenPaths, base + '/') // files that are gone (Claude Code ages them out)
   projects.sort((a, b) => b.cost - a.cost)
   return {
     generatedAt: now.toISOString(),
