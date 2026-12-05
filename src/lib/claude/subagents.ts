@@ -7,8 +7,9 @@
 //        agent-<id>.meta.json    ← written once at spawn (type, description)
 //
 // No file has a status. A STOP is a `<task-notification>` with `<task-id>…</task-id>` in the
-// PARENT transcript. Running = an agent file with no stop, or with an mtime LATER than its
-// newest stop (an agent resumed via SendMessage appends again).
+// PARENT transcript (task-notification.ts decides which lines are real ones). Running = an
+// agent file with no stop, or with an mtime LATER than its newest stop (an agent resumed via
+// SendMessage appends again).
 //
 // Traps:
 //   1. "tool_use without tool_result" does not work: an async launch gets a receipt at once.
@@ -16,6 +17,8 @@
 //   3. Background Bash tasks emit the same notification. Joining on the agent FILENAME's id
 //      drops them.
 //   4. An agent killed without a notification leaves its file forever: the freshness window.
+//   5. A tool result that QUOTES a notification (a Read or grep of a transcript) carries the
+//      same tag and stops nothing.
 //
 // Polled for every bot, and a parent transcript can be hundreds of MB, so the mtime filter
 // comes FIRST and usually the transcript is never opened. Every error is 0.
@@ -24,6 +27,7 @@ import { createReadStream } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { stoppedTaskIds, TASK_TAG, type NotificationEntry } from './task-notification.ts'
 import { activeTranscript, projectsRoot } from './transcript.ts'
 
 /** An agent file untouched this long is a zombie, not a worker. */
@@ -33,7 +37,6 @@ const FRESH_MS = 30 * 60_000
 const RESUME_SLACK_MS = 2_000
 
 const AGENT_FILE = /^agent-(.+)\.jsonl$/
-const TASK_ID = /<task-id>([^<]*)<\/task-id>/g
 
 /** Newest stop time (ms) per task-id, from the parent transcript. Streams the
  *  file line by line — it is far too big to read whole. */
@@ -44,20 +47,18 @@ async function stopTimes(transcript: string): Promise<Map<string, number>> {
     for await (const line of rl) {
       // Cheap substring gate — only a handful of lines in a session are ever
       // notifications, and JSON.parse on the rest would dominate the cost.
-      if (!line.includes('<task-id>')) continue
-      let o: { type?: string; timestamp?: string }
+      if (!line.includes(TASK_TAG)) continue
+      let o: NotificationEntry & { timestamp?: string }
       try {
         o = JSON.parse(line)
       } catch {
         continue // partial/garbled line — the file is being appended to live
       }
-      if (o.type !== 'user' && o.type !== 'queue-operation') continue
+      const ids = stoppedTaskIds(o)
+      if (ids.length === 0) continue
       const ts = Date.parse(o.timestamp ?? '')
       if (!Number.isFinite(ts)) continue
-      // The tag survives JSON encoding verbatim, so match the raw line rather
-      // than re-stringifying (the content field's shape differs by entry type).
-      for (const m of line.matchAll(TASK_ID)) {
-        const id = m[1]!
+      for (const id of ids) {
         if (ts > (out.get(id) ?? -1)) out.set(id, ts)
       }
     }

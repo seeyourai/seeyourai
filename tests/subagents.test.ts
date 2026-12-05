@@ -113,6 +113,48 @@ describe('countActiveSubagents', () => {
     expect(await countActiveSubagents(CWD, root)).toBe(2)
   })
 
+  test('a tool result QUOTING a notification does not stop a running agent', async () => {
+    // A Read or grep of an old transcript puts the same bytes in a tool result, which Claude
+    // Code writes as a `user` entry. Only the notification's own text is a stop.
+    await agent('a8888888888888888', 60_000)
+    await agent('a9999999999999999', 60_000)
+    const quoted = `<task-notification>\n<task-id>a8888888888888888</task-id>\n<status>completed</status>\n</task-notification>`
+    await writeFile(
+      transcript,
+      [
+        JSON.stringify({
+          type: 'user',
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_01', content: quoted }] },
+          timestamp: at(30_000).toISOString(),
+        }),
+        JSON.stringify({
+          type: 'user',
+          message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_02', content: [{ type: 'text', text: quoted }] }] },
+          timestamp: at(30_000).toISOString(),
+        }),
+        // A bare tag in a prompt, outside any notification, stops nothing either.
+        JSON.stringify({
+          type: 'user',
+          message: { role: 'user', content: 'what happened to <task-id>a9999999999999999</task-id>?' },
+          timestamp: at(30_000).toISOString(),
+        }),
+      ].join('\n') + '\n',
+    )
+    expect(await countActiveSubagents(CWD, root)).toBe(2)
+
+    // A real notification as a text block of a user message does stop it.
+    await writeFile(
+      transcript,
+      JSON.stringify({
+        type: 'user',
+        message: { role: 'user', content: [{ type: 'text', text: quoted }] },
+        timestamp: at(30_000).toISOString(),
+      }) + '\n',
+      { flag: 'a' },
+    )
+    expect(await countActiveSubagents(CWD, root)).toBe(1)
+  })
+
   test('only the ACTIVE session is consulted (an older session\'s agents do not count)', async () => {
     const old = 'old00000-0000-0000-0000-000000000000'
     await mkdir(join(dir, old, 'subagents'), { recursive: true })
