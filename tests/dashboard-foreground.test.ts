@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { foregroundAppApi, foregroundRefusal, portHeld } from '../src/commands/daemon-service.ts'
+import { alreadyAnswering, foregroundAppApi, foregroundRefusal, portHeld } from '../src/commands/daemon-service.ts'
 import { healsDaemon } from '../src/cli.ts'
 import type { DaemonUnit } from '../src/lib/system/daemon-unit.ts'
 
@@ -49,6 +49,20 @@ describe('a dashboard on a service\'s port', () => {
     expect(foregroundRefusal({ ...ours, port: null }, 4999, true)).toBeNull()
     expect(foregroundRefusal({ whose: 'ours', file: null, port: null, why: '' }, 4300, false)).toBeNull()
     expect(foregroundRefusal({ ...other, file: null }, 4300, false)).toBeNull()
+  })
+})
+
+describe('a dashboard already answering on the port', () => {
+  test("this home's (a background process or the service): said plainly, with how to stop it, not as an error", () => {
+    for (const owner of ['ours', 'unknown'] as const) {
+      expect(alreadyAnswering(4300, owner)).toEqual({ text: 'seeyourai: the dashboard is already running at http://localhost:4300. Stop it with: seeyourai daemon stop', error: false })
+    }
+  })
+  test("another account's or home's: an error, saying to give this one its own port", () => {
+    const r = alreadyAnswering(4300, 'other')
+    expect(r.error).toBe(true)
+    expect(r.text).toContain("another account's seeyourai")
+    expect(r.text).not.toContain('kill it by PID')
   })
 })
 

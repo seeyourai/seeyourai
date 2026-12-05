@@ -4,7 +4,7 @@
 // manager, daemon or real home is touched.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,7 +31,8 @@ import {
 import { planUpdate, type Exec } from '../src/commands/update-plan.ts'
 import { readUpdateState, updateFiles, writeUpdateState, type UpdateState } from '../src/commands/update-state.ts'
 import { parseLstartUtc, processStart } from '../src/lib/system/process-start.ts'
-import { daemonControl } from '../src/commands/update-daemon.ts'
+import { commandRuns, daemonControl } from '../src/commands/update-daemon.ts'
+import { daemonPidFile, type BackgroundDeps } from '../src/commands/daemon-background.ts'
 
 /** This home's lock alone, through the public path: `home` is not a git checkout, so it has no checkout lock. */
 const acquireUpdateLock = (home: string, me: UpdateLock) => {
@@ -1152,9 +1153,88 @@ describe('the dashboard restart', () => {
     expect(c).toEqual({ service: false, why: 'it is the other one' })
   })
 
-  test('no service file: not a service', async () => {
-    const c = await daemonControl({ port: 4300, home, dir, unit: { whose: 'ours', file: null, port: null, why: '' }, platform: 'darwin', exec: exec({}) })
+  /** A background dashboard's process table: `running` answers on the port as this home's. */
+  function background(running?: { pid: number; cmd: string }) {
+    const t = { killed: [] as number[], spawned: [] as string[][], alive: new Set(running ? [running.pid] : []) }
+    const deps: BackgroundDeps = {
+      spawn: cmd => {
+        t.spawned.push(cmd)
+        const pid = 5000 + t.spawned.length
+        t.alive.add(pid)
+        writeFileSync(daemonPidFile(home), `${pid}\n`) // what the started process does
+        return pid
+      },
+      alive: pid => t.alive.has(pid),
+      command: async pid => (running && pid === running.pid && t.alive.has(pid) ? running.cmd : ''),
+      kill: pid => { t.killed.push(pid); t.alive.delete(pid) },
+      running: async () => false,
+      portPid: async () => (running && t.alive.has(running.pid) ? running.pid : null),
+      pause: async () => {},
+      tries: 3,
+    }
+    return { t, deps }
+  }
+  const noSystemd = { whose: 'ours', file: '/u/seeyourai-daemon.service', port: 4300, why: '' } as const
+
+  test('no service file and no background dashboard running: nothing to restart', async () => {
+    const c = await daemonControl({ port: 4300, home, dir, unit: { whose: 'ours', file: null, port: null, why: '' }, platform: 'darwin', exec: exec({}), background: background().deps })
+    expect(c).toEqual({ service: false, why: "no background dashboard of this home's is running" })
+  })
+
+  test('no systemd --user: the background dashboard that runs this binary is stopped and started again from it', async () => {
+    const binary = join(base, 'bin', 'seeyourai')
+    const bg = background({ pid: 4242, cmd: `${binary} internal daemon --port 4300 --background` })
+    const seen: string[][] = []
+    const c = await daemonControl({ port: 4300, home, dir, binary, unit: noSystemd, platform: 'linux', exec: exec({}, seen), background: bg.deps })
+    expect(c.service).toBe(true)
+    if (c.service) {
+      expect(c.describe).toBe('the background process, pid 4242')
+      await c.restart()
+      expect(bg.t.killed).toEqual([4242])
+      expect(bg.t.spawned).toEqual([[binary, 'internal', 'daemon', '--port', '4300', '--background']])
+    }
+    expect(seen).toEqual([['systemctl', '--user', 'show-environment']]) // asked which kind, nothing else of systemd
+  })
+
+  test('no systemd --user, a checkout: started again from its cli.ts', async () => {
+    const bg = background({ pid: 4242, cmd: `/usr/bin/bun ${dir}/src/cli.ts internal daemon --port 4300 --background` })
+    const c = await daemonControl({ port: 4300, home, dir, unit: noSystemd, platform: 'linux', exec: exec({}), background: bg.deps })
+    expect(c.service).toBe(true)
+    if (c.service) await c.restart()
+    expect(bg.t.spawned).toEqual([[process.execPath, join(dir, 'src', 'cli.ts'), 'internal', 'daemon', '--port', '4300', '--background']])
+  })
+
+  test('a background dashboard that runs another binary is not restarted, and it says so', async () => {
+    const bg = background({ pid: 4242, cmd: '/other/seeyourai internal daemon --port 4300 --background' })
+    const c = await daemonControl({ port: 4300, home, dir, binary: join(base, 'bin', 'seeyourai'), unit: noSystemd, platform: 'linux', exec: exec({}), background: bg.deps })
     expect(c.service).toBe(false)
+    if (!c.service) expect(c.why).toContain('(pid 4242) runs /other/seeyourai internal daemon --port 4300 --background, not ')
+    expect(bg.t.killed).toEqual([])
+  })
+
+  test('a background dashboard from a worktree or binary whose path starts with this one is not restarted', async () => {
+    const wt = background({ pid: 4242, cmd: `/usr/bin/bun ${dir}-wt/src/cli.ts internal daemon --port 4300 --background` })
+    const c = await daemonControl({ port: 4300, home, dir, unit: noSystemd, platform: 'linux', exec: exec({}), background: wt.deps })
+    expect(c.service).toBe(false)
+    if (!c.service) expect(c.why).toContain(`runs /usr/bin/bun ${dir}-wt/src/cli.ts internal daemon`)
+    const binary = join(base, 'bin', 'seeyourai')
+    const dev = background({ pid: 4243, cmd: `${binary}-dev internal daemon --port 4300 --background` })
+    expect((await daemonControl({ port: 4300, home, dir, binary, unit: noSystemd, platform: 'linux', exec: exec({}), background: dev.deps })).service).toBe(false)
+    expect([wt.t.killed, dev.t.killed]).toEqual([[], []])
+  })
+
+  test('commandRuns: a whole word of the line is the file, through a symlink, or with a space in its path', async () => {
+    const file = join(base, 'command-runs', 'seeyourai')
+    await mkdir(join(base, 'command-runs'), { recursive: true })
+    await writeFile(file, '')
+    const link = join(base, 'command-runs', 'linked')
+    if (!existsSync(link)) await symlink(file, link)
+    expect(commandRuns(`${file} internal daemon`, file)).toBe(true)
+    expect(commandRuns(`${link} internal daemon`, file)).toBe(true)
+    expect(commandRuns(`${file}-dev internal daemon`, file)).toBe(false)
+    expect(commandRuns(`/usr/bin/bun /a b/src/cli.ts internal daemon`, '/a b/src/cli.ts')).toBe(true)
+    expect(commandRuns(`/usr/bin/bun /a b-wt/src/cli.ts internal daemon`, '/a b/src/cli.ts')).toBe(false)
+    expect(commandRuns('', file)).toBe(false)
   })
 
   test('the service runs ANOTHER checkout: not restarted, and it says so', async () => {
@@ -1204,6 +1284,7 @@ describe('the dashboard restart', () => {
       unit: { whose: 'ours', file: unit, port: 4300, why: '' },
       platform: 'linux',
       exec: exec({
+        'systemctl --user show-environment': { code: 0 },
         'systemctl --user is-active': { code: 0, stdout: 'active' },
         'systemctl --user show': { code: 0, stdout: 'ActiveState=active\nKillMode=control-group' },
       }),

@@ -202,5 +202,14 @@ Where `systemctl --user` cannot be reached ("Failed to connect to user scope bus
 is no service to install. The installer says so, writes no unit, and runs the dashboard as
 a background process instead (`seeyourai daemon start`); the every-minute tick starts it
 again if it stops, and after a reboot. Its pid is in `~/.seeyourai/.watchdog/daemon.pid`
-and its output in `daemon.log` beside it. `seeyourai daemon status|start|stop|restart`
-and `doctor` all work the same way there.
+and its output in `daemon.log` beside it. `seeyourai daemon status|start|stop|restart`,
+`seeyourai update` (it restarts the dashboard on the new version) and `doctor` all work
+the same way there.
+
+Only one runs per home: when the tick and a command start it at the same moment, one
+starts it and the other says it is already starting.
+
+After a reboot nothing starts it at boot itself. The first tick does, within a minute,
+and so does any `seeyourai` command run before that. Where cron does not run either (many
+containers have no cron daemon), it comes back only when you run a `seeyourai` command,
+such as `seeyourai daemon start`.

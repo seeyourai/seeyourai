@@ -60,8 +60,8 @@ async function cmdInternal(args: string[]): Promise<void> {
 
   // Machine-level, not bot-scoped: handled before resolving a bot. The launchd/systemd unit runs this.
   if (sub === 'daemon') {
-    const { values } = parseArgs(args.slice(1), { valueFlags: ['port', 'bots-dir'] })
-    await runDaemon(values.port ? Number(values.port) : DAEMON_PORT, values['bots-dir'])
+    const { values, bools } = parseArgs(args.slice(1), { valueFlags: ['port', 'bots-dir'], boolFlags: ['background'] })
+    await runDaemon(values.port ? Number(values.port) : DAEMON_PORT, values['bots-dir'], { background: bools.background })
     return
   }
 
