@@ -10,12 +10,13 @@
 // SECURITY: names, args and content may be shown, a literal secret VALUE never, because
 // screenshots leak those. Every surfaced string passes through maskSecrets().
 
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defaultClaudeProjects } from '../core/harness-home.ts'
 import { expandTilde } from '../core/paths.ts'
 import { encodeProjectDir } from '../../commands/usage.ts'
 import { messageCostUsd } from './pricing.ts'
+import { everyTimestampBefore, hasAny, nodeTranscriptFs, TranscriptCache, type FileId, type TranscriptFold, type TranscriptFs } from './transcript-cache.ts'
 
 export interface TelemetryEvent {
   id: string // tool_use id — unique, and the dedupe key
@@ -64,6 +65,8 @@ export interface TelemetryOpts {
   sinceHours?: number
   now?: Date
   maxEvents?: number
+  /** File access, for tests. Each fs gets its own cache. */
+  fs?: TranscriptFs
 }
 
 const DEFAULT_SINCE_HOURS = 24
@@ -111,7 +114,135 @@ function titleFor(tool: string, input: unknown): string {
   return tool
 }
 
-interface RawTool { id: string; ts: string; bot: string; name: string; input: unknown; model: string | null; session: string; isSidechain: boolean }
+// What one transcript contributes inside the window, kept between calls so the next call parses
+// only the bytes appended since (lib/claude/transcript-cache.ts). The tool input is reduced to
+// its title at parse time: the raw input can be a whole file's contents.
+interface FileTool { id: string; ts: string; name: string; title: string; model: string | null; session: string; isSidechain: boolean }
+interface FileResult { id: string; ts: string; isError: boolean }
+interface FileMessage { key: string | null; ts: string; model: string; tokensIn: number; tokensOut: number; costUsd: number }
+interface FileTelemetry {
+  floorMs: number // nothing older than this was kept
+  tools: FileTool[]
+  results: FileResult[]
+  messages: FileMessage[]
+  lastAssistant: string // newest assistant line's ts in the window, '' if none
+}
+interface Window { sinceMs: number; since: string; sinceBytes: Uint8Array }
+const TELEMETRY_LINES = [Buffer.from('"assistant"'), Buffer.from('"tool_result"')]
+
+const telemetryFold: TranscriptFold<FileTelemetry, Window> = {
+  init: w => ({ floorMs: w.sinceMs, tools: [], results: [], messages: [], lastAssistant: '' }),
+  // A state that kept only a narrower window cannot answer a wider one. The window here is the
+  // widest one asked for recently (keptHours), so viewers on different windows do not thrash it.
+  stale: (f, w) => w.sinceMs < f.floorMs,
+  // The window slides forward with the clock: drop what fell out of it.
+  settle: (f, w) => {
+    if (w.sinceMs <= f.floorMs) return
+    f.floorMs = w.sinceMs
+    const keep = (r: { ts: string }) => r.ts >= w.since
+    f.tools = f.tools.filter(keep)
+    f.results = f.results.filter(keep)
+    f.messages = f.messages.filter(keep)
+    if (f.lastAssistant < w.since) f.lastAssistant = ''
+  },
+  weight: f => 64 + f.tools.reduce((n, t) => n + 160 + 2 * t.title.length, 0) + f.results.length * 96 + f.messages.length * 160,
+  // Only assistant lines and tool results in the window matter. Everything else is skipped on its
+  // raw bytes, before it costs a decode and a JSON.parse: a session's transcript holds its whole
+  // history, and the window is usually the last day of it.
+  keep: (bytes, w) => hasAny(bytes, TELEMETRY_LINES) && !everyTimestampBefore(bytes, w.sinceBytes),
+  // Ids, names and timestamps are short and a title is 140 characters: a tool result's content,
+  // which can run to megabytes, is never needed whole.
+  clipStrings: 8192,
+  line: (f, line, w) => {
+    let o: Record<string, unknown>
+    try {
+      o = JSON.parse(line)
+    } catch {
+      return
+    }
+    const ts = o.timestamp as string | undefined
+    if (!ts || ts < w.since) return // outside the window
+    const type = o.type
+    const msg = (o.message ?? {}) as Record<string, unknown>
+
+    if (type === 'assistant') {
+      if (ts > f.lastAssistant) f.lastAssistant = ts
+      const model = (msg.model as string) ?? null
+      const usage = msg.usage as Record<string, number> | undefined
+      const session = shortSession(o.sessionId as string | undefined)
+      const isSidechain = !!o.isSidechain
+      // token/cost per assistant message; deduped across files by message id at gather time
+      if (model && usage) {
+        const mid = (msg.id as string) ?? ''
+        f.messages.push({
+          key: mid ? `${mid}:${(o.requestId as string) ?? ''}` : null,
+          ts,
+          model,
+          tokensIn: (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0),
+          tokensOut: usage.output_tokens ?? 0,
+          costUsd: messageCostUsd(model, usage, new Date(ts)),
+        })
+      }
+      for (const block of (msg.content as Record<string, unknown>[]) ?? []) {
+        if (block?.type === 'tool_use') {
+          const id = block.id as string
+          if (!id) continue
+          const name = block.name as string
+          f.tools.push({ id, ts, name, title: titleFor(name, block.input), model, session, isSidechain })
+        }
+      }
+    } else if (type === 'user') {
+      for (const block of (msg.content as Record<string, unknown>[]) ?? []) {
+        if (block?.type === 'tool_result') {
+          const id = block.tool_use_id as string
+          if (id) f.results.push({ id, ts, isError: !!block.is_error })
+        }
+      }
+    }
+  },
+}
+
+// How long a requested window keeps its records cached after the last request for it. Two
+// viewers on different windows (24 h and 7 d, say) share one cache: it keeps the widest window
+// asked for in this long, and each gather filters to its own. Without this, each request would
+// narrow or widen the cache in turn and every poll would re-read every recent file from byte 0.
+// Longer than a few 60 s polls, so a tab hidden for a moment does not cost a re-read.
+const WINDOW_MEMORY_MS = 30 * 60_000
+
+// One cache per file access (one for the process outside tests): the dashboard polls this, and
+// a re-read of an unchanged transcript costs a stat. Bounded, so it holds the widest recent
+// window's records, not the history.
+interface TelemetryReader {
+  cache: TranscriptCache<FileTelemetry, Window>
+  asked: Map<number, number> // sinceHours → when it was last asked for (ms)
+}
+const readers = new WeakMap<TranscriptFs, TelemetryReader>()
+function readerFor(fs: TranscriptFs): TelemetryReader {
+  let r = readers.get(fs)
+  if (!r) {
+    r = { cache: new TranscriptCache(telemetryFold, { maxFiles: 2048, maxWeight: 48 * 1024 * 1024, fs }), asked: new Map() }
+    readers.set(fs, r)
+  }
+  return r
+}
+
+// The window to keep cached: the widest one asked for within WINDOW_MEMORY_MS, this one included.
+function keptHours(r: TelemetryReader, sinceHours: number, nowMs: number): number {
+  r.asked.set(sinceHours, nowMs)
+  let widest = sinceHours
+  for (const [h, at] of r.asked) {
+    if (nowMs - at > WINDOW_MEMORY_MS) r.asked.delete(h)
+    else if (h > widest) widest = h
+  }
+  return widest
+}
+
+function windowFrom(sinceMs: number): Window {
+  const since = new Date(sinceMs).toISOString()
+  return { sinceMs, since, sinceBytes: Buffer.from(since) }
+}
+
+interface RawTool extends FileTool { bot: string }
 
 export async function gatherTelemetry(opts: TelemetryOpts = {}): Promise<Telemetry> {
   const now = opts.now ?? new Date()
@@ -119,6 +250,12 @@ export async function gatherTelemetry(opts: TelemetryOpts = {}): Promise<Telemet
   const maxEvents = opts.maxEvents ?? DEFAULT_MAX_EVENTS
   const sinceMs = now.getTime() - sinceHours * 3600_000
   const since = new Date(sinceMs).toISOString()
+  const fs = opts.fs ?? nodeTranscriptFs
+  const reader = readerFor(fs)
+  const telemetryCache = reader.cache
+  // The cache keeps the widest recent window; what this call returns is filtered to its own.
+  const kept = windowFrom(now.getTime() - keptHours(reader, sinceHours, now.getTime()) * 3600_000)
+  const inWindow = (r: { ts: string }) => r.ts >= since
   const base = expandTilde(opts.claudeProjectsDir ?? defaultClaudeProjects())
 
   // Which project dirs map to which bot. Restrict to one bot when asked.
@@ -143,69 +280,45 @@ export async function gatherTelemetry(opts: TelemetryOpts = {}): Promise<Telemet
     }
     for (const f of files) {
       const full = join(dir, f)
-      // A file's mtime is ≥ its newest event, so one modified before `since`
-      // cannot contain events after it — skip without reading. This is what
-      // keeps the parse cheap (hours of window, not the whole history).
+      // A file's mtime is ≥ its newest event, so one modified before the kept window
+      // cannot contain events in it — skip without reading. This is what keeps the
+      // parse cheap (hours of window, not the whole history).
+      let id: FileId
       try {
-        const st = await stat(full)
-        if (st.mtimeMs < sinceMs) continue
+        id = await fs.stat(full)
       } catch {
+        telemetryCache.drop(full)
         continue
       }
-      let text = ''
-      try {
-        text = await readFile(full, 'utf8')
-      } catch {
+      if (id.mtimeMs < kept.sinceMs) {
+        telemetryCache.drop(full)
         continue
       }
-      for (const line of text.split('\n')) {
-        if (!line) continue
-        let o: Record<string, unknown>
-        try {
-          o = JSON.parse(line)
-        } catch {
-          continue
+      if (id.mtimeMs < sinceMs) continue // kept for a wider window, nothing in this one
+      const ft = await telemetryCache.read(full, kept, id)
+      if (!ft) continue
+      // Fold this file in, in file order, so first-seen wins exactly as a straight read would.
+      // No await between here and the next read: the state cannot change under us.
+      if (ft.lastAssistant >= since) botsSeen.add(botName)
+      for (const m of ft.messages) {
+        if (!inWindow(m)) continue
+        if (m.key) {
+          if (seenMsg.has(m.key)) continue
+          seenMsg.add(m.key)
         }
-        const ts = o.timestamp as string | undefined
-        if (!ts || ts < since) continue // outside the window
-        const type = o.type
-        const msg = (o.message ?? {}) as Record<string, unknown>
-
-        if (type === 'assistant') {
-          botsSeen.add(botName)
-          const model = (msg.model as string) ?? null
-          const usage = msg.usage as Record<string, number> | undefined
-          const session = shortSession(o.sessionId as string | undefined)
-          const isSidechain = !!o.isSidechain
-          // token/cost per assistant message, deduped by message id
-          const mid = (msg.id as string) ?? ''
-          const dk = `${mid}:${(o.requestId as string) ?? ''}`
-          if (model && usage && (!mid || !seenMsg.has(dk))) {
-            if (mid) seenMsg.add(dk)
-            const m = modelAgg.get(model) ?? { model, messages: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 }
-            m.messages++
-            m.tokensIn += (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0)
-            m.tokensOut += usage.output_tokens ?? 0
-            m.costUsd += messageCostUsd(model, usage, new Date(ts))
-            modelAgg.set(model, m)
-          }
-          for (const block of (msg.content as Record<string, unknown>[]) ?? []) {
-            if (block?.type === 'tool_use') {
-              const id = block.id as string
-              if (!id || seen.has(id)) continue
-              seen.add(id)
-              tools.push({ id, ts, bot: botName, name: block.name as string, input: block.input, model, session, isSidechain })
-            }
-          }
-        } else if (type === 'user') {
-          for (const block of (msg.content as Record<string, unknown>[]) ?? []) {
-            if (block?.type === 'tool_result') {
-              const tid = block.tool_use_id as string
-              if (tid && !resultById.has(tid)) resultById.set(tid, { ts, isError: !!block.is_error })
-            }
-          }
-        }
+        const agg = modelAgg.get(m.model) ?? { model: m.model, messages: 0, tokensIn: 0, tokensOut: 0, costUsd: 0 }
+        agg.messages++
+        agg.tokensIn += m.tokensIn
+        agg.tokensOut += m.tokensOut
+        agg.costUsd += m.costUsd
+        modelAgg.set(m.model, agg)
       }
+      for (const t of ft.tools) {
+        if (!inWindow(t) || seen.has(t.id)) continue
+        seen.add(t.id)
+        tools.push({ ...t, bot: botName })
+      }
+      for (const r of ft.results) if (inWindow(r) && !resultById.has(r.id)) resultById.set(r.id, { ts: r.ts, isError: r.isError })
     }
   }
 
@@ -225,7 +338,7 @@ export async function gatherTelemetry(opts: TelemetryOpts = {}): Promise<Telemet
       mcpServer: mcp ? mcp[1]! : null,
       ok: res ? !res.isError : null,
       durationMs: durationMs !== null && durationMs >= 0 ? durationMs : null,
-      title: titleFor(t.name, t.input),
+      title: t.title,
       isSidechain: t.isSidechain,
     }
   })

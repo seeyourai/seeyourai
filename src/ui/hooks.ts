@@ -2,6 +2,7 @@
 // be a heavier dependency than the whole UI it serves.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { startPolling } from './poll.ts'
 
 export interface Async<T> {
   data: T | null
@@ -10,8 +11,9 @@ export interface Async<T> {
   reload: () => void
 }
 
-/** Fetch on mount and on an interval. A failed poll leaves the LAST GOOD data and shows the
- *  error beside it. A response after unmount is dropped. */
+/** Fetch on mount and on an interval, paused while the tab is hidden (see poll.ts). A failed
+ *  poll leaves the LAST GOOD data and shows the error beside it. A response after unmount is
+ *  dropped. */
 export function usePoll<T>(fn: () => Promise<T>, everyMs = 30_000, deps: unknown[] = []): Async<T> {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -25,7 +27,6 @@ export function usePoll<T>(fn: () => Promise<T>, everyMs = 30_000, deps: unknown
 
   useEffect(() => {
     alive.current = true
-    let timer: ReturnType<typeof setInterval> | null = null
 
     const run = async () => {
       try {
@@ -41,11 +42,10 @@ export function usePoll<T>(fn: () => Promise<T>, everyMs = 30_000, deps: unknown
       }
     }
 
-    void run()
-    if (everyMs > 0) timer = setInterval(run, everyMs)
+    const stop = startPolling(() => void run(), everyMs, typeof document === 'undefined' ? undefined : document)
     return () => {
       alive.current = false
-      if (timer) clearInterval(timer)
+      stop()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [everyMs, nonce, ...deps])

@@ -1,0 +1,95 @@
+// Tests for startPolling — the dashboard's poll loop: now, then on an interval, but never while
+// the tab is hidden. A fake page and fake timers stand in for the browser; no real time passes.
+
+import { describe, expect, test } from 'bun:test'
+import { startPolling, type PollPage, type PollTimers } from '../src/ui/poll.ts'
+
+function fakePage(hidden = false) {
+  const fns = new Set<() => void>()
+  const page: PollPage & { hidden: boolean } = {
+    hidden,
+    addEventListener: (_t, fn) => { fns.add(fn) },
+    removeEventListener: (_t, fn) => { fns.delete(fn) },
+  }
+  return { page, listeners: fns, set(h: boolean) { page.hidden = h; for (const f of [...fns]) f() } }
+}
+
+function fakeTimers() {
+  const live = new Map<number, () => void>()
+  let next = 1
+  const timers: PollTimers = {
+    setInterval: fn => { live.set(next, fn); return next++ },
+    clearInterval: h => { live.delete(h as number) },
+  }
+  return { timers, live, tick() { for (const fn of [...live.values()]) fn() } }
+}
+
+describe('startPolling', () => {
+  test('polls now and on every tick while visible', () => {
+    const { page } = fakePage()
+    const t = fakeTimers()
+    let runs = 0
+    startPolling(() => runs++, 60_000, page, t.timers)
+    expect(runs).toBe(1)
+    t.tick()
+    t.tick()
+    expect(runs).toBe(3)
+  })
+
+  test('a hidden tab polls nothing; showing it polls at once and resumes', () => {
+    const p = fakePage()
+    const t = fakeTimers()
+    let runs = 0
+    startPolling(() => runs++, 60_000, p.page, t.timers)
+    p.set(true)
+    expect(t.live.size).toBe(0) // interval cleared, nothing to tick
+    t.tick()
+    expect(runs).toBe(1)
+    p.set(false)
+    expect(runs).toBe(2) // refreshed on show
+    t.tick()
+    expect(runs).toBe(3)
+    expect(t.live.size).toBe(1)
+  })
+
+  test('mounted in a hidden tab, it waits until shown', () => {
+    const p = fakePage(true)
+    const t = fakeTimers()
+    let runs = 0
+    startPolling(() => runs++, 60_000, p.page, t.timers)
+    expect(runs).toBe(0)
+    p.set(false)
+    expect(runs).toBe(1)
+  })
+
+  test('stop clears the interval and the listener', () => {
+    const p = fakePage()
+    const t = fakeTimers()
+    let runs = 0
+    const stop = startPolling(() => runs++, 60_000, p.page, t.timers)
+    stop()
+    expect(t.live.size).toBe(0)
+    expect(p.listeners.size).toBe(0)
+    p.set(false)
+    t.tick()
+    expect(runs).toBe(1)
+  })
+
+  test('everyMs <= 0 runs once and sets nothing up', () => {
+    const p = fakePage()
+    const t = fakeTimers()
+    let runs = 0
+    startPolling(() => runs++, 0, p.page, t.timers)
+    expect(runs).toBe(1)
+    expect(t.live.size).toBe(0)
+    expect(p.listeners.size).toBe(0)
+  })
+
+  test('with no page it polls as if always visible', () => {
+    const t = fakeTimers()
+    let runs = 0
+    startPolling(() => runs++, 1000, undefined, t.timers)
+    t.tick()
+    expect(runs).toBe(2)
+  })
+})

@@ -168,7 +168,7 @@ export function InsightsView() {
   const [bot, setBot] = useState<string | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
   const { hostOf } = useHostMap()
-  const state = usePoll(() => api.telemetry({ sinceHours: hours, bot: bot ?? undefined }), 15_000, [hours, bot])
+  const state = usePoll(() => api.telemetry({ sinceHours: hours, bot: bot ?? undefined }), 60_000, [hours, bot])
 
   if (!state.data) return state.error ? <ErrorBox error={state.error} /> : <Loading what="Reading telemetry" />
   const t = state.data

@@ -3,11 +3,12 @@
 // temp projects dir of hand-written transcript lines, mirroring the real schema.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { encodeProjectDir } from '../src/commands/usage.ts'
 import { gatherTelemetry, maskSecrets } from '../src/lib/claude/telemetry.ts'
+import { nodeTranscriptFs, type TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
 
 let base: string
 
@@ -136,6 +137,78 @@ describe('gatherTelemetry', () => {
     const ev = t.events[0]!
     expect(ev.title).not.toContain(fakeKey('abcdef0123456789'))
     expect(ev.title).toContain('•')
+  })
+})
+
+// The dashboard polls this, so a transcript is parsed once and then only its appended bytes.
+describe('gatherTelemetry · incremental reads', () => {
+  const gather = (sinceHours = 24) => gatherTelemetry({ claudeProjectsDir: base, bots: [{ name: BOT, dir: BOT_DIR }], now: NOW, sinceHours })
+
+  test('an append between polls adds just the new calls, and a late result links up', async () => {
+    await writeTranscript(BOT_DIR, 's.jsonl', [
+      assistant({ ts: ts(30), id: 'm1', tools: [{ id: 'tu1', name: 'Bash', input: { command: 'ls' } }] }),
+    ])
+    const first = await gather()
+    expect(first.summary.totalCalls).toBe(1)
+    expect(first.events[0]!.ok).toBeNull() // no result yet
+
+    const p = join(base, encodeProjectDir(BOT_DIR), 's.jsonl')
+    await appendFile(p, toolResult({ ts: ts(29), toolUseId: 'tu1' }) + '\n')
+    await appendFile(p, assistant({ ts: ts(20), id: 'm2', tools: [{ id: 'tu2', name: 'Read' }] }) + '\n')
+    const second = await gather()
+    expect(second.summary.totalCalls).toBe(2)
+    expect(second.events.map(e => e.id).sort()).toEqual(['tu1', 'tu2'])
+    const tu1 = second.events.find(e => e.id === 'tu1')!
+    expect(tu1.ok).toBe(true)
+    expect(tu1.durationMs).toBe(60_000)
+    expect(second.summary.models[0]!.messages).toBe(2) // m1 is not counted twice
+  })
+
+  test('a wider window after a narrower one still finds the older calls', async () => {
+    await writeTranscript(BOT_DIR, 's.jsonl', [
+      assistant({ ts: ts(60 * 30), id: 'old', tools: [{ id: 'tu-old', name: 'Bash' }] }), // 30h ago
+      assistant({ ts: ts(10), id: 'new', tools: [{ id: 'tu-new', name: 'Bash' }] }),
+    ])
+    expect((await gather(24)).summary.totalCalls).toBe(1)
+    expect((await gather(48)).summary.totalCalls).toBe(2)
+    expect((await gather(24)).summary.totalCalls).toBe(1)
+  })
+
+  // Two viewers, one on 24 h and one on 7 d, poll in turn. The cache keeps the wider window for
+  // both, so neither poll re-reads the file from byte 0.
+  test('viewers on 24 h and 7 d in turn read the file once each way, then never again', async () => {
+    await writeTranscript(BOT_DIR, 's.jsonl', [
+      assistant({ ts: ts(60 * 24 * 3), id: 'old', tools: [{ id: 'tu-old', name: 'Bash' }] }), // 3 days ago
+      toolResult({ ts: ts(60 * 24 * 3), toolUseId: 'tu-old' }),
+      assistant({ ts: ts(10), id: 'new', tools: [{ id: 'tu-new', name: 'Bash' }] }),
+    ])
+    let opens = 0
+    const fs: TranscriptFs = { stat: nodeTranscriptFs.stat, open: p => { opens++; return nodeTranscriptFs.open(p) } }
+    const at = (sinceHours: number, min = 0) =>
+      gatherTelemetry({ claudeProjectsDir: base, bots: [{ name: BOT, dir: BOT_DIR }], now: new Date(NOW.getTime() + min * 60_000), sinceHours, fs })
+
+    const day = await at(24)
+    expect(day.events.map(e => e.id)).toEqual(['tu-new'])
+    expect(day.summary.models[0]!.messages).toBe(1)
+    expect(opens).toBe(1)
+
+    const week = await at(168, 1)
+    expect(week.events.map(e => e.id)).toEqual(['tu-new', 'tu-old'])
+    expect(week.events[1]!.ok).toBe(true)
+    expect(week.summary.models[0]!.messages).toBe(2)
+    expect(opens).toBe(2) // widening reads once
+
+    for (let poll = 2; poll < 8; poll++) {
+      const d = await at(poll % 2 ? 168 : 24, poll)
+      expect(d.summary.totalCalls).toBe(poll % 2 ? 2 : 1)
+      expect(d.summary.models[0]!.messages).toBe(poll % 2 ? 2 : 1)
+    }
+    expect(opens).toBe(2) // and alternating never reads again
+
+    // Once nobody has asked for 7 d in a while, the cache narrows back to 24 h.
+    expect((await at(24, 60)).summary.totalCalls).toBe(1)
+    expect((await at(168, 61)).summary.totalCalls).toBe(2)
+    expect(opens).toBe(3)
   })
 })
 
