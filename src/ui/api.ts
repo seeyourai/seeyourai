@@ -9,6 +9,8 @@ export * from './format.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import { registerBots, registerEmojis } from './bot-identity.ts'
+import type { ChannelItem } from './chat-activity.ts'
+export type { ChannelItem }
 
 export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
 
@@ -590,6 +592,8 @@ export interface Telemetry {
 }
 
 
+/** GET /api/bot/<name>/activity: what it did on Telegram, mail and schedules, oldest first. */
+export interface BotActivity { bot: string; items: ChannelItem[] }
 /** One line of a bot's web-chat thread — mirrors ChatMessage in commands/chat.ts. */
 export interface ChatLine {
   direction: 'in' | 'out'; text: string; ts: string; id: string
@@ -696,6 +700,9 @@ export const api = {
     return getJSON<Telemetry>(`/api/telemetry${qs ? `?${qs}` : ''}`)
   },
   activity: (limit = 80) => getJSON<Activity>(`/api/activity?limit=${limit}`),
+  /** What one bot did on Telegram, mail and schedules (read-only), oldest first. */
+  botActivity: (bot: string, limit = 100) =>
+    getJSON<BotActivity>(`/api/bot/${encodeURIComponent(bot)}/activity?limit=${limit}`),
   usage: () => getJSON<Usage>('/api/usage'),
   calendar: () => getJSON<Calendar>('/api/calendar'),
   scheduleRuns: (days = 7) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}`),
