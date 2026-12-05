@@ -59,7 +59,7 @@ describe('warnIfMissing gating', () => {
   })
 })
 
-import { relaunchDelay, RELAUNCH_BASE_MS, RELAUNCH_MAX_MS, HEALTHY_UPTIME_MS } from '../src/commands/watchdog.ts'
+import { crashStreak, relaunchDelay, RELAUNCH_BASE_MS, RELAUNCH_MAX_MS, HEALTHY_UPTIME_MS } from '../src/commands/watchdog.ts'
 
 describe('relaunchDelay (crash-loop backoff)', () => {
   test('a healthy-length session relaunches at the base delay and resets the counter', () => {
@@ -87,5 +87,20 @@ describe('relaunchDelay (crash-loop backoff)', () => {
     const d = relaunchDelay(2_000, 0)
     expect(d.fastExits).toBe(1)
     expect(d.delayMs).toBe(RELAUNCH_BASE_MS) // 2000 * 2^0
+  })
+})
+
+describe('crashStreak (what the crash-loop alert counts)', () => {
+  test('only fast exits of an agent that ran; a launch that started none neither counts nor ends it', () => {
+    let crashes = 0
+    let fast = 0
+    const seen: number[] = []
+    for (const [ranForMs, ran] of [[1_000, false], [1_000, false], [1_000, false], [1_000, true], [1_000, true], [1_000, false], [1_000, true]] as const) {
+      fast = relaunchDelay(ranForMs, fast).fastExits
+      crashes = crashStreak(crashes, fast, ran)
+      seen.push(crashes)
+    }
+    expect(seen).toEqual([0, 0, 0, 1, 2, 2, 3])
+    expect(crashStreak(3, relaunchDelay(HEALTHY_UPTIME_MS, 7).fastExits, true)).toBe(0) // a healthy run ends it
   })
 })

@@ -47,6 +47,7 @@ async function cmdStatus(args: string[]): Promise<void> {
         stateDir: ctx.stateDir,
         delivery,
         mcpWeb: webOverMcp(ctx.botDir, delivery),
+        logFile: ctx.logFile,
       }),
     )
   }

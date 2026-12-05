@@ -1,6 +1,7 @@
 // `seeyourai bot new`: flags, or questions at a terminal, into the same request the
 // dashboard sends. Never asks when nobody is there.
 
+import { SIGN_IN_LINE } from '../lib/claude/sign-in.ts'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from '../lib/core/args.ts'
@@ -130,11 +131,12 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
   say('')
   for (const w of plan.will) say(`  - ${w}`)
   for (const w of plan.warnings) say(`warning: ${w}`)
+  if (plan.notSignedIn) say(`not signed in: ${plan.notSignedIn.detail} To sign in, ${SIGN_IN_LINE}.`)
   say('')
   say(CONSENT[r.provider])
   if (!r.consent) {
     if (!ask) throw new Error('nothing was created: say yes to that with --yes')
-    r.consent = /^y(es)?$/i.test((await ask(`Create ${r.name}? (y/N) `)).trim())
+    r.consent = /^y(es)?$/i.test((await ask(`Create ${r.name}${plan.notSignedIn ? ' (start after you sign in)' : ''}? (y/N) `)).trim())
     if (!r.consent) throw new Error('nothing was created')
   }
   return r

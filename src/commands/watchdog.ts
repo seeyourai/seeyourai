@@ -6,7 +6,7 @@ import { readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
-import { makeLogger, type Logger } from '../lib/core/log.ts'
+import { makeLogger, tailFile, type Logger } from '../lib/core/log.ts'
 import {
   checkoutQuiet,
   describeTags,
@@ -30,7 +30,9 @@ import {
   recordGoodVersion,
 } from '../lib/claude/claude-version.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
-import { tmuxAvailable } from '../lib/system/tmux.ts'
+import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
+import { crashLoopAlert, exitLine, exitsIn, lastWords, NO_AGENT } from '../lib/bot/last-exit.ts'
+import { logSince } from '../lib/bot/bot-readiness.ts'
 import { assertProviderLaunchable, noteRunning, providerStateDir, seedProviderConfig } from '../lib/bot/provider.ts'
 import { dropTurn } from './inject.ts'
 import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
@@ -117,7 +119,13 @@ export interface WatchdogOnceOpts {
   onSwitched?: () => void
   /** How the operator is told about delivery (notify). */
   tell?: (text: string) => Promise<unknown>
+  /** The bot's screen, read when the agent has exited: what it said last. Default its tmux pane. */
+  screen?: () => Promise<string | null>
 }
+
+/** Its own tmux pane, when it has one. */
+const ownPane = (ctx: BotContext) => async (): Promise<string | null> =>
+  tmuxAvailable() && (await hasSession(ctx.tmuxSession)) ? capturePane(ctx.tmuxSession) : null
 
 export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 0, o: WatchdogOnceOpts = {}): Promise<number> {
   await maybeAutoUpdate(ctx, log)
@@ -273,7 +281,9 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   const exitCode = await child.exited
   if ((await checked) === 'switched') o.onSwitched?.()
 
-  await log(`agent exited with code ${exitCode}`)
+  // What it said as it ended is still on its screen until the next launch clears it.
+  const said = lastWords(await (o.screen ?? ownPane(ctx))().catch(() => null))
+  await log(exitLine(exitCode, said))
   return exitCode
 }
 
@@ -297,20 +307,41 @@ export function relaunchDelay(
 }
 
 /**
- * One launch. A provider bot that may not launch is tried again with the usual backoff,
- * and the operator is told once per reason.
+ * One launch; true when an agent ran. A provider bot that may not launch is tried again with
+ * the usual backoff, and the operator is told once per reason.
  */
-export async function launchOrWait(ctx: BotContext, log: Logger, fastExits: number, told: Set<string>, tell: (ctx: BotContext, text: string) => Promise<unknown> = notify, o: WatchdogOnceOpts = {}): Promise<void> {
+export async function launchOrWait(ctx: BotContext, log: Logger, fastExits: number, told: Set<string>, tell: (ctx: BotContext, text: string) => Promise<unknown> = notify, o: WatchdogOnceOpts = {}): Promise<boolean> {
   try {
     await runWatchdogOnce(ctx, log, fastExits, o)
+    return true
   } catch (e) {
     if (!ctx.provider) throw e
     const why = e instanceof Error ? e.message : String(e)
-    if (told.has(why)) return
+    if (told.has(why)) return false
     told.add(why)
     await log(`${why} (trying again; after a change to the .env: seeyourai bot restart ${ctx.botName})`)
     await tell(ctx, `🛑 ${why}. Fix it, then: seeyourai bot restart ${ctx.botName}`).catch(() => {})
+    return false
   }
+}
+
+/**
+ * The streak the crash-loop alert counts: fast exits of an agent that ran. A launch that
+ * started none (a provider bot that may not launch, told on its own) neither counts nor ends it.
+ */
+export function crashStreak(prev: number, fastExits: number, ran: boolean): number {
+  return fastExits === 0 ? 0 : ran ? prev + 1 : prev
+}
+
+/**
+ * Once a streak of fast exits: the operator is told, with what it said as it ended, from the
+ * exit line this launch (started at `sinceMs`) logged, never an earlier one's.
+ */
+export async function tellCrashLoop(ctx: BotContext, crashes: number, sinceMs: number | null, tell: (ctx: BotContext, text: string) => Promise<unknown> = notify): Promise<boolean> {
+  const alert = crashLoopAlert(ctx.botName, crashes, exitsIn(logSince(tailFile(ctx.logFile, 8192), sinceMs)).said)
+  if (!alert) return false
+  await tell(ctx, alert).catch(() => {})
+  return true
 }
 
 export async function runWatchdogLoop(ctx: BotContext, log: Logger): Promise<never> {
@@ -322,20 +353,23 @@ export async function runWatchdogLoop(ctx: BotContext, log: Logger): Promise<nev
   })
 
   let fastExits = 0
+  let crashes = 0
   const told = new Set<string>()
   for (;;) {
     const startedAt = Date.now()
     let switched = false
-    await launchOrWait(ctx, log, fastExits, told, undefined, { onSwitched: () => (switched = true) })
+    const ran = await launchOrWait(ctx, log, fastExits, told, undefined, { onSwitched: () => (switched = true) })
     // Switched to typed delivery (delivery.ts): ended on purpose, so no backoff.
     const ranForMs = switched ? HEALTHY_UPTIME_MS : Date.now() - startedAt
 
     const decision = relaunchDelay(ranForMs, fastExits)
     fastExits = decision.fastExits
+    crashes = crashStreak(crashes, fastExits, ran)
     if (fastExits > 0) {
-      await log(
-        `agent exited after ${(ranForMs / 1000).toFixed(1)}s (fast exit #${fastExits}) — backing off ${(decision.delayMs / 1000).toFixed(0)}s before relaunch`,
-      )
+      const backoff = `backing off ${(decision.delayMs / 1000).toFixed(0)}s before relaunch`
+      await log(ran ? `agent exited after ${(ranForMs / 1000).toFixed(1)}s (fast exit #${fastExits}) — ${backoff}` : `${NO_AGENT} (try #${fastExits}) — ${backoff}`)
+      // Not when no agent ran: that is not Claude Code exiting, and was told as it is.
+      if (ran) await tellCrashLoop(ctx, crashes, startedAt)
     }
     await sleep(decision.delayMs)
   }

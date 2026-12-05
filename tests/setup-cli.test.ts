@@ -128,6 +128,7 @@ test('what is missing comes first; a bot that is there needs no second', async (
 
 test('nobody there: what is missing', async () => {
   expect(await missing(deps())).toEqual([expect.stringContaining('not signed in'), 'Bots: none yet.'])
+  expect((await missing(deps()))[0]).toBe("Claude: not signed in. To sign in, run claude auth login in a terminal on this machine, or use Log in with Claude on the dashboard's setup page. Or run bots on Ollama.")
   bots = [{ name: 'a', provider: 'ollama', running: true }]
   expect(await missing(deps())).toEqual([])
   bots = [{ name: 'a', provider: 'claude', running: true }]

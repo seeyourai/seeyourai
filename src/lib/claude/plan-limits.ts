@@ -11,6 +11,7 @@
 // The result is cached on disk with a short TTL for every caller. On a failed fetch the cache
 // is served STALE, with its age.
 
+import { SIGN_IN_LINE } from './sign-in.ts'
 import { readFileSync, mkdirSync } from 'node:fs'
 import { defaultHarnessHome } from '../core/harness-home.ts'
 import { homedir, platform } from 'node:os'
@@ -68,6 +69,8 @@ export interface PlanLimits {
 export interface PlanLimitsFailure {
   ok: false
   error: string
+  /** No Claude sign-in on this machine at all; `error` then says how to sign in. */
+  signedOut?: true
 }
 
 export type PlanLimitsResult = ({ ok: true } & PlanLimits) | PlanLimitsFailure
@@ -78,6 +81,11 @@ interface Credentials {
   subscriptionType?: string
 }
 
+/** What reading the sign-in found: a token, or why not (`signedOut` = there is none). */
+export type CredentialsRead = Credentials | { error: string; signedOut?: true }
+
+const NOT_SIGNED_IN = `Not signed in to Claude: ${SIGN_IN_LINE}.`
+
 function cachePath(home?: string): string {
   const base = expandTilde(home || process.env.SEEYOURAI_HOME || defaultHarnessHome())
   return join(base, 'cache', 'plan-limits.json')
@@ -85,18 +93,23 @@ function cachePath(home?: string): string {
 
 /** Claude Code's OAuth token, read only. An env token wins: a headless host may have no
  *  keychain and no credentials file. */
-async function readCredentials(): Promise<Credentials | { error: string }> {
-  const envToken = process.env.CLAUDE_CODE_OAUTH_TOKEN
+export async function readCredentials(o: { env?: Record<string, string | undefined>; home?: string; mac?: boolean } = {}): Promise<CredentialsRead> {
+  const envToken = (o.env ?? process.env).CLAUDE_CODE_OAUTH_TOKEN
   if (envToken) return { accessToken: envToken }
 
-  if (platform() === 'darwin') {
+  // `security` exits 44 when there is no such item; anything else (a locked keychain over SSH)
+  // means there may be a sign-in we cannot read.
+  let keychainLocked = false
+  if (o.mac ?? platform() === 'darwin') {
     try {
       const proc = Bun.spawn(
         ['security', 'find-generic-password', '-s', 'Claude Code-credentials', '-w'],
         { stdout: 'pipe', stderr: 'pipe' },
       )
       const out = await new Response(proc.stdout).text()
-      if ((await proc.exited) === 0 && out.trim()) return parseCredentials(out)
+      const code = await proc.exited
+      if (code === 0 && out.trim()) return parseCredentials(out)
+      keychainLocked = code !== 0 && code !== 44
       // Fall through to the file: a Mac can still have a file-based store if
       // the user logged in with CLAUDE_CODE_OAUTH_TOKEN or moved off keychain.
     } catch {
@@ -104,16 +117,17 @@ async function readCredentials(): Promise<Credentials | { error: string }> {
     }
   }
 
-  const file = join(homedir(), '.claude', '.credentials.json')
+  const file = join(o.home ?? homedir(), '.claude', '.credentials.json')
   try {
     return parseCredentials(readFileSync(file, 'utf8'))
   } catch (err) {
-    return {
-      error:
-        platform() === 'darwin'
-          ? `no Claude credentials: keychain item 'Claude Code-credentials' unreadable and ${file} missing`
-          : `no Claude credentials at ${file} (${err instanceof Error ? err.message : String(err)})`,
+    // No keychain item and no file: this machine was never signed in (or was signed out).
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return keychainLocked
+        ? { error: "Claude's sign-in in the keychain could not be read (is the keychain locked? Over SSH it usually is)" }
+        : { error: NOT_SIGNED_IN, signedOut: true }
     }
+    return { error: `Claude credentials at ${file} unreadable (${err instanceof Error ? err.message : String(err)})` }
   }
 }
 
@@ -206,6 +220,8 @@ export interface PlanLimitsOpts {
   cacheOnly?: boolean
   /** Override SEEYOURAI_HOME (tests). */
   home?: string
+  /** Read the sign-in (tests). Default: Claude Code's own store. */
+  credentials?: () => Promise<CredentialsRead>
 }
 
 /** Current plan utilization. Never throws: every failure comes back as
@@ -219,14 +235,14 @@ export async function planLimits(opts: PlanLimitsOpts = {}): Promise<PlanLimitsR
     if (ageMs >= 0 && ageMs < ttl) return { ok: true, ...aged(cached) }
   }
 
-  const fail = (error: string): PlanLimitsResult =>
-    cached ? { ok: true, ...aged(cached, error) } : { ok: false, error }
+  const fail = (error: string, signedOut?: true): PlanLimitsResult =>
+    cached ? { ok: true, ...aged(cached, error) } : { ok: false, error, ...(signedOut ? { signedOut } : {}) }
 
   // Cache-only callers stop here: stale-but-instant, or an honest miss.
   if (opts.cacheOnly) return fail('cache-only read and the cache is empty')
 
-  const creds = await readCredentials()
-  if ('error' in creds) return fail(creds.error)
+  const creds = await (opts.credentials ?? (() => readCredentials()))()
+  if ('error' in creds) return fail(creds.error, creds.signedOut)
   if (creds.expiresAt && creds.expiresAt < Date.now()) {
     // Deliberately not refreshed — see the header. A host that runs bots keeps
     // this fresh on its own; if it's expired here, something bigger is wrong.
@@ -267,7 +283,7 @@ function bar(pct: number): string {
 }
 
 export function formatPlanLimits(r: PlanLimitsResult): string {
-  if (!r.ok) return `plan limits unavailable: ${r.error}`
+  if (!r.ok) return r.signedOut ? r.error : `plan limits unavailable: ${r.error}`
 
   const lines: string[] = []
   lines.push(`Claude plan usage${r.plan ? ` (${r.plan})` : ''}`)

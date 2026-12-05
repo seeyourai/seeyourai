@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveBotContext, type BotContext } from '../src/lib/bot/config.ts'
-import { runWatchdogOnce, type WatchdogOnceOpts } from '../src/commands/watchdog.ts'
+import { runWatchdogOnce, tellCrashLoop, type WatchdogOnceOpts } from '../src/commands/watchdog.ts'
 import { deliveryRecordPath, readDeliveryRecord } from '../src/commands/delivery.ts'
 import { typeWithCare } from '../src/lib/bot/provider.ts'
 import { killTestServer } from './tmux-sandbox.ts'
@@ -183,4 +183,33 @@ describe('set by hand', () => {
     expect(existsSync(deliveryRecordPath(ctx.stateDir))).toBe(false)
     expect(existsSync(typedMarker())).toBe(true)
   }, 30_000)
+})
+
+describe('why it exited', () => {
+  test('its last words on screen go in the exit line, and a crash loop quotes them once', async () => {
+    const ctx = await resolve(['BOT_DELIVERY=channels'])
+    claudeWill('registered', 300)
+    const { logged } = await launch(ctx, '2.1.335', { screen: async () => `${'─'.repeat(20)}\n Not logged in · Please run /login\n${'─'.repeat(20)}\n❯ ` })
+    expect(logged).toContain('agent exited with code 0 — on its screen: Not logged in · Please run /login')
+    // makeLogger is not used here, so the line is put in the log the way the loop's logger would.
+    writeFileSync(ctx.logFile, `[2026-01-01 10:00:00] ${logged.find(l => l.startsWith('agent exited'))}\n`)
+    const sent: string[] = []
+    const tell = async (_: BotContext, t: string) => void sent.push(t)
+    for (const n of [1, 2, 3, 4, 5]) await tellCrashLoop(ctx, n, null, tell)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain('It said: "Not logged in · Please run /login".')
+    expect(sent[0]).toContain('claude auth login')
+    // An exit line from before this launch began is not this launch's words.
+    sent.length = 0
+    await tellCrashLoop(ctx, 3, new Date(2026, 0, 1, 10, 5, 0).getTime(), tell)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).not.toContain('Not logged in')
+    expect(sent[0]).toContain('Nothing was left on its screen')
+  }, 20_000)
+  test('nothing readable on screen: the plain exit line', async () => {
+    const ctx = await resolve(['BOT_DELIVERY=channels'])
+    claudeWill('registered', 300)
+    const { logged } = await launch(ctx, '2.1.335', { screen: async () => { throw new Error('no pane') } })
+    expect(logged).toContain('agent exited with code 0')
+  }, 20_000)
 })

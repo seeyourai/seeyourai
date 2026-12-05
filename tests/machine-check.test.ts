@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { daemonStatus, formatChecks, machineChecks, machineOk, type MachineCheck, type MachineDeps } from '../src/commands/machine-check.ts'
+import { daemonStatus, formatChecks, loginCheck, machineChecks, machineOk, type MachineCheck, type MachineDeps } from '../src/commands/machine-check.ts'
 import { daemonOwner, daemonProof, ensureDaemonKey, NONCE_RE } from '../src/lib/access/daemon-proof.ts'
 import { olderThan } from '../src/lib/claude/claude-version.ts'
 import { runSpeechSetup } from '../src/lib/voice/speech-setup.ts'
@@ -104,10 +104,18 @@ describe('login', () => {
     auth = '{"loggedIn":false}'
     expect((await get('login', deps({ newestTurn: turn(null, 5) }))).state).toBe('ok')
     auth = '{"loggedIn":true}'
-    expect((await get('login', deps({ newestTurn: turn('authentication_failed', 5) }))).state).toBe('fail')
     expect((await get('login', deps({ newestTurn: turn('authentication_failed', 60) }))).state).toBe('warn')
     auth = '{"loggedIn":false}'
     expect((await get('login', deps({ newestTurn: turn('authentication_failed', 60) }))).state).toBe('fail')
+  })
+  test('signed in a minute after a bot was told it is not: Claude Code is asked, not a 15-minute wait', async () => {
+    addBot()
+    auth = '{"loggedIn":true}'
+    asked = []
+    expect(await get('login', deps({ newestTurn: turn('authentication_failed', 1) }))).toMatchObject({ state: 'warn', detail: expect.stringContaining('says it is logged in') })
+    expect(asked).toContain('/usual/claude auth status')
+    auth = '{"loggedIn":false}'
+    expect((await get('login', deps({ newestTurn: turn('authentication_failed', 1) }))).state).toBe('fail')
   })
   test("an Ollama bot's answer says nothing about Claude", async () => {
     addBot('BOT_PROVIDER=ollama\n')
@@ -146,6 +154,25 @@ describe('login', () => {
     expect((await get('login', deps({ env: ssh, askDaemon: theirs('unknown') }))).detail).toContain('Over SSH')
     for (const askDaemon of [async () => null, async () => { throw new Error('x') }]) expect((await get('login', deps({ env: ssh, askDaemon }))).state).toBe('unknown')
     expect((await get('login', deps({ askDaemon: theirs('ok') }))).state).toBe('fail')
+  })
+  test('logged out: the one sign-in instruction', async () => {
+    auth = '{"loggedIn":false}'
+    const c = await get('login')
+    expect(c.fix?.command).toBe('claude auth login')
+    expect(c.fix?.text).toContain('setup page')
+  })
+  test('no Claude Code: not checked yet, rather than a guess', async () => {
+    expect(await get('login', deps({ which: () => null }))).toMatchObject({ state: 'unknown', detail: expect.stringContaining('installed') })
+  })
+  test('loginCheck: that row alone, and nothing else is looked at', async () => {
+    auth = '{"loggedIn":false}'
+    asked = []
+    const { seeyouraiHome, ...rest } = deps()
+    const c = await loginCheck({ seeyouraiHome, ...rest, owner: async () => { throw new Error('the dashboard is not asked') } })
+    expect(c).toMatchObject({ id: 'login', label: 'Logged in to Claude', state: 'fail' })
+    expect(asked).toEqual(['/usual/claude auth status'])
+    auth = '{"loggedIn":true}'
+    expect((await loginCheck(deps())).state).toBe('ok')
   })
   test('a password is never asked for', async () => {
     await machineChecks(deps({ env: { PATH: '/usual', SSH_CONNECTION: 'x' } }))

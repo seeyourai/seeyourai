@@ -6,6 +6,7 @@ import type { ClaudeLogin } from '../commands/claude-login.ts'
 import type { MachineCheck } from '../commands/machine-check.ts'
 import { DEFAULT_MODEL, memoryNotes, OLLAMA_DOWNLOAD, ollamaNow, OllamaPull, prepareModel, sameModel, type OllamaDeps } from '../commands/ollama-setup.ts'
 import type { DeclaredBrief } from '../lib/bot/bot-roster.ts'
+import { SIGN_IN_LINE } from '../lib/claude/sign-in.ts'
 
 export interface SetupCliIO {
   /** Rejects when they leave. */
@@ -42,7 +43,7 @@ export async function missing(d: SetupCliDeps): Promise<string[]> {
   const out = (await d.needs()).flatMap(fixLines)
   const bots = await d.bots()
   // Only bots that run on Ollama need no login.
-  if ((!bots.length || bots.some(b => b.provider !== 'ollama')) && (await d.login.status()).loggedIn !== true) out.push('Claude: not signed in. Log in (claude auth login), or run bots on Ollama.')
+  if ((!bots.length || bots.some(b => b.provider !== 'ollama')) && (await d.login.status()).loggedIn !== true) out.push(`Claude: not signed in. To sign in, ${SIGN_IN_LINE}. Or run bots on Ollama.`)
   if (!bots.length) out.push('Bots: none yet.')
   return out
 }

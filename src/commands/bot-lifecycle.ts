@@ -280,7 +280,7 @@ const loadCommand = (s: BotService, d: Filled): string[] =>
       : ['launchctl', 'bootstrap', `gui/${d.uid}`, s.file]
 
 /** A bot that was just made: its service when asked for, and its first start. */
-export async function bringUp(name: string, service: boolean | undefined, deps: LifecycleDeps & { watchdogCommand?: string[] }): Promise<{ did: string[]; notStarted?: string }> {
+export async function bringUp(name: string, service: boolean | undefined, deps: LifecycleDeps & { watchdogCommand?: string[] }, o: { notNow?: string } = {}): Promise<{ did: string[]; notStarted?: string }> {
   const did: string[] = []
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
   if (service) {
@@ -290,6 +290,8 @@ export async function bringUp(name: string, service: boolean | undefined, deps: 
       did.push(`It does not start at login: ${why(e)}.`)
     }
   }
+  // Held back on purpose (Claude is not signed in): the service waits for the next login or start.
+  if (o.notNow) return { did, notStarted: o.notNow }
   try {
     return { did: [...did, ...(await startBot(name, deps)).did] }
   } catch (e) {

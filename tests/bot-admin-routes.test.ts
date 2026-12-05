@@ -233,6 +233,22 @@ describe('make', () => {
     expect((await call(`${base}/api/bot/scout/state`)).body.state).toBe('stopped')
   })
 
+  test('Claude not signed in: made, but not started; the page and the plan agree', async () => {
+    const d = admin()
+    // The same check the page's "Logged in to Claude" row makes: claude auth status says no.
+    const signedOut = { ...d.machine, which: (b: string) => (b === 'claude' ? '/usr/bin/claude' : null), exec: async (cmd: string[]) => ({ code: 0, stdout: cmd[1] === 'auth' ? '{"loggedIn":false}' : '', stderr: '' }) }
+    const base = await up({ botAdmin: { ...d, machine: signedOut } })
+    expect((await call(`${base}/api/machine`)).body.checks.find((c: { id: string }) => c.id === 'login')).toMatchObject({ state: 'fail', fix: { command: 'claude auth login' } })
+    const plan = (await call(`${base}/api/new-bot/plan`, NEW)).body
+    expect(plan.notSignedIn).toMatchObject({ fix: { command: 'claude auth login' } })
+    const r = await call(`${base}/api/new-bot`, NEW)
+    expect(r).toMatchObject({ status: 200, body: { did: [], made: { name: 'scout', notSignedIn: { fix: { command: 'claude auth login' } } }, notStarted: expect.stringContaining('not signed in') } })
+    expect(existsSync(join(bh, 'bots', 'scout.env'))).toBe(true)
+    expect(sessions.has('scout')).toBe(false)
+    expect(calls.filter(c => c.startsWith('session') || c.includes('bootstrap') || c.includes('kickstart'))).toEqual([])
+    expect((await call(`${base}/api/bot/scout/state`)).body).toMatchObject({ state: 'stopped', job: { result: { made: { notSignedIn: expect.any(Object) } } } })
+  })
+
   test('pressed twice, together and after: one bot', async () => {
     const base = await up()
     const both = await Promise.all([call(`${base}/api/new-bot`, NEW), call(`${base}/api/new-bot`, NEW)])

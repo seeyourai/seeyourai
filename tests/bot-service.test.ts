@@ -123,6 +123,13 @@ describe('with a new bot', () => {
     expect(r.did.join(' ')).not.toContain('starts again')
     expect(existsSync(join(root, 'one'))).toBe(true)
   })
+  test('held back (not signed in): the service is written, nothing is started', async () => {
+    const up = await bringUp('one', true, deps(), { notNow: 'Claude is not signed in on this machine, so it was not started.' })
+    expect(up).toEqual({ did: [expect.stringContaining('starts at login')], notStarted: 'Claude is not signed in on this machine, so it was not started.' })
+    expect(existsSync(join(services, 'ai.seeyour.bot.one.plist'))).toBe(true)
+    expect(calls.filter(c => c.startsWith('launchctl bootstrap') || c.startsWith('launchctl kickstart') || c === 'new one')).toEqual([])
+    expect(sessions.has('one')).toBe(false)
+  })
   test('not asked for: none', async () => {
     await bringUp('one', false, deps())
     expect(existsSync(services)).toBe(false)

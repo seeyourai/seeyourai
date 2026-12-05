@@ -39,6 +39,10 @@ In code: `collectBotStatus()` in `src/commands/status.ts`, over
       "lastGoodClaudeVersion": "2.0.0",
       "versionDrifted": false,          // claude moved since the last healthy launch
       "note": "no tmux session 'x'",    // only when we could not inspect
+      "lastExit": {                     // only when its session runs and Claude Code does not
+        "code": "1",
+        "said": "Not logged in · Please run /login"   // its last words on screen; null = none
+      },
       "delivery": {                     // how messages reach the session (docs/USING.md)
         "mode": "typed",                // "channels" | "typed"
         "text": "delivery: typed — channels off for your organization (set channelsEnabled: true in managed settings)",
@@ -91,6 +95,8 @@ no round-trip probe). Worth knowing before the UI promises more than that.
   next to a down channel turns a mystery into a one-line lead.
 - `agent.up === false` makes every channel `not-connected` with a detail saying
   the bot itself is down; don't report those as N separate channel outages.
+- `lastExit.said` is why it is down, in Claude Code's own words (the last lines on its
+  screen when it exited, from the watchdog's log). Quote it rather than "see its log".
 
 The dashboard should consume this endpoint rather than re-deriving channel state
 from BOT_CMD — parsing config tells you the intention, and the intention
