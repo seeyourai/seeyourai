@@ -1,6 +1,7 @@
 // Makes the dashboard's pictures in docs/media from made-up data: Home (your bots as a list of
 // chats, with "Needs you" above), the welcome on a computer with no bot yet, the chat link a
-// bot opens, and a bot's page on each of its tabs (Chat, Activity, Schedules, Memory, Settings):
+// bot opens, a bot's page on each of its tabs (Chat, Activity, Schedules, Memory, Settings), and
+// More. Every picture shows the navigation: the sidebar on a desktop, the tab bar on a phone.
 //
 //   bun scripts/dashboard-chat-media.ts                    all of them, desktop and phone
 //   bun scripts/dashboard-chat-media.ts home tab-chat      some, by scene name
@@ -117,6 +118,13 @@ const SCENES: Record<string, Scene> = {
   'tab-settings': {
     file: 'bot-tabs-settings', path: '/bot/helperbot/settings',
     ready: `${onTab('Settings')} && !!document.querySelector('[data-testid="bot-admin"] button') && /launch command/i.test(document.body.innerText)`,
+  },
+  // More: the pages that are not one of the four places (Bots, Activity, Schedules, More), each
+  // with a line on what it is for. More is lit in the sidebar and the tab bar.
+  more: {
+    file: 'nav-more', path: '/more',
+    ready: `${drawn} && document.querySelectorAll('[data-testid="more"] .more-row').length === 7
+      && [...document.querySelectorAll('.nav-i.on, .tab-i.on')].every(e => e.textContent?.includes('More'))`,
   },
   // What Chat opens: the Talk page in chat, on helperbot, although this device last used Talk
   // with researchbot.

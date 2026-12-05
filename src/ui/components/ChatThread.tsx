@@ -543,12 +543,13 @@ export function ChatThread({
     if (el && pinned.current) el.scrollTop = el.scrollHeight
   }
 
-  // fit: list height = visible viewport - list top - everything below the list. Measured in
+  // fit: list height = visible viewport - tab bar - list top - everything below the list. Measured in
   // document coordinates; re-measured on resize, keyboard and content changes.
   useLayoutEffect(() => {
     const root = rootRef.current
     const sc = scrollRef.current
     if (!fit || !root || !sc) return
+    const tabbar = document.querySelector('.tabbar')
     let raf = 0
     const apply = () => {
       raf = 0
@@ -556,7 +557,9 @@ export function ChatThread({
       const vh = vv && Math.abs(vv.scale - 1) < 0.01 ? vv.height : window.innerHeight
       const r = sc.getBoundingClientRect()
       const below = root.getBoundingClientRect().bottom - r.bottom
-      const h = Math.max(FIT_MIN_PX, Math.floor(vh - (r.top + window.scrollY) - below - 8))
+      // The phone's tab bar (App.tsx) covers the bottom of the screen; 0 where it is not shown.
+      const bar = tabbar?.getBoundingClientRect().height ?? 0
+      const h = Math.max(FIT_MIN_PX, Math.floor(vh - bar - (r.top + window.scrollY) - below - 8))
       const px = `${h}px`
       if (sc.style.height !== px) { sc.style.height = px; sc.style.maxHeight = 'none' }
       if (pinned.current) sc.scrollTop = sc.scrollHeight
@@ -566,6 +569,7 @@ export function ChatThread({
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null
     ro?.observe(root)
     ro?.observe(document.body)
+    if (tabbar) ro?.observe(tabbar) // it steps aside while typing
     addEventListener('resize', schedule)
     window.visualViewport?.addEventListener('resize', schedule)
     return () => {

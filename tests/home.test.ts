@@ -283,9 +283,9 @@ describe('a row', () => {
 })
 
 describe('the address', () => {
-  test('Home is `/`; the old /fleet still opens it, and so does anything unknown', () => {
+  test('Home is `/`; the old /fleet is sent there, and anything unknown opens it', () => {
     expect(parseRoute('/')).toMatchObject({ kind: 'tab', tab: 'home' })
-    expect(parseRoute('/fleet')).toMatchObject({ kind: 'tab', tab: 'home' })
+    expect(parseRoute('/fleet')).toMatchObject({ kind: 'moved', to: '/' })
     expect(parseRoute('/nowhere')).toMatchObject({ kind: 'tab', tab: 'home' })
     expect(tabHref('home')).toBe('/')
     expect(tabHref('machines')).toBe('/machines')
