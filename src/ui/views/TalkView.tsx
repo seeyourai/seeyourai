@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type BotBrief } from '../api.ts'
+import { friendlyModel, modelEffortLine } from '../../lib/claude/model-name.ts'
 import { ChatComposer, ChatThread, type ChatSender } from '../components/ChatThread.tsx'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
@@ -50,8 +51,10 @@ function PickerName({ name }: { name: string }) {
 
 /** `bots` null = the list is still coming (the page is already talking to `bot`). `ask` opens the
  *  list by itself, once: there is no bot yet and one has to be chosen. */
-function BotPicker({ bots, error, bot, ask, onPick }: {
+function BotPicker({ bots, error, bot, ask, onPick, sub }: {
   bots: TalkBot[] | null; error: string | null; bot: string | null; ask: boolean; onPick: (b: string) => void
+  /** A muted line under the name: the model and effort. */
+  sub?: { text: string; title: string }
 }) {
   const [open, setOpen] = useState(false)
   useEffect(() => { if (ask) setOpen(true) }, [ask])
@@ -72,7 +75,10 @@ function BotPicker({ bots, error, bot, ask, onPick }: {
       <button type="button" className="talk-picker-btn" aria-haspopup="listbox" aria-expanded={open}
         aria-label={`Talking to ${bot ?? 'no bot'} — change bot`} onClick={() => setOpen(o => !o)}>
         <span className={`dot ${dot}`} />
-        <span className="talk-picker-name">{bot ? <PickerName name={bot} /> : 'Pick a bot'}</span>
+        <span className="talk-picker-text">
+          <span className="talk-picker-name">{bot ? <PickerName name={bot} /> : 'Pick a bot'}</span>
+          {sub?.text && <span className="talk-picker-sub" title={sub.title}>{sub.text}</span>}
+        </span>
         <span aria-hidden="true" className="talk-picker-caret">▾</span>
       </button>
       {open && (
@@ -94,6 +100,24 @@ function BotPicker({ bots, error, bot, ask, onPick }: {
       )}
     </div>
   )
+}
+
+// ---------------------------------------------------------------- model and effort
+
+/** "Opus 5.5 · high" under the bot's name, with the long form as its tooltip. A bot on another
+ *  computer has no route of ours to ask, so it shows what that computer's list carried. */
+function useModelSub(bot: string | null, info: TalkBot | undefined): { text: string; title: string } | undefined {
+  const remote = !!info?.remote
+  const own = usePoll(() => (bot && !remote ? api.botModel(bot) : Promise.resolve(null)), 60_000, [bot, remote])
+  const m = own.data?.bot === bot ? own.data : null
+  const model = remote ? info?.observedModel : m?.observed?.model
+  const effort = remote ? info?.effortSetting?.level ?? info?.effort : m?.effort.level
+  const text = modelEffortLine(model, effort)
+  if (!text) return undefined
+  const source = remote ? info?.effortSetting?.source : m?.effort.source
+  const title = `${friendlyModel(model) || 'Model not seen yet'} (what it last ran on)` +
+    (effort ? ` · effort ${effort}${source ? `, ${source}` : ''}. It is the configured setting, unless changed in the session with /effort.` : '')
+  return { text, title }
 }
 
 // ---------------------------------------------------------------- the ⓘ menu
@@ -333,6 +357,7 @@ export function TalkView() {
       {threadError && <ErrorBox error={`voice thread: ${threadError}`} />}
     </>
   )
+  const modelSub = useModelSub(bot, botInfo)
   const detailsEl = bot ? <DetailsMenu bot={bot} /> : null
   const onPick = (b: string) => { void sdk.bots.select(b).catch(() => { /* not in the roster any more */ }) }
 
@@ -340,7 +365,7 @@ export function TalkView() {
     <div className="talk">
       {!full && (
         <div className="talk-bar">
-          <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} />
+          <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} sub={modelSub} />
           {detailsEl}
           <span className="spacer" />
           <button type="button" className="chip talk-full-btn" onClick={enterFull} aria-label="Full screen" title="Full screen">⛶</button>
@@ -353,7 +378,7 @@ export function TalkView() {
         aria-label={full ? `Talk with ${bot ?? 'a bot'}` : undefined}>
         {full && (
           <div className="talk-full-bar">
-            <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} />
+            <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} sub={modelSub} />
             {detailsEl}
             <span className="spacer" />
             <button type="button" className="talk-full-exit" onClick={exitFull} aria-label="Exit full screen">✕ Exit</button>

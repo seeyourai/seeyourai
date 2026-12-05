@@ -30,6 +30,7 @@ export interface RemoteFleetBot {
   channelStates?: unknown[]
   model?: string
   effort?: string
+  effortSetting?: { level: string; source: string }
   emoji?: string
   uptimeSince?: string | null
   lastActive?: string | null
@@ -81,6 +82,8 @@ function pickRemoteDetail(b: Record<string, unknown>): Partial<RemoteFleetBot> {
   for (const k of ['model', 'effort', 'emoji', 'observedModel', 'observedModelAt'] as const) {
     if (typeof b[k] === 'string') (out as Record<string, unknown>)[k] = b[k]
   }
+  const es = b.effortSetting as { level?: unknown; source?: unknown } | null | undefined
+  if (es && typeof es.level === 'string' && typeof es.source === 'string') out.effortSetting = { level: es.level, source: es.source }
   for (const k of ['uptimeSince', 'lastActive'] as const) {
     if (typeof b[k] === 'string' || b[k] === null) (out as Record<string, unknown>)[k] = b[k]
   }

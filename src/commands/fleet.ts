@@ -12,11 +12,15 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botEnvPath, botRoster, botsDirOf, sessionOf, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { providerProjectsRoot, resolveProvider } from '../lib/bot/provider.ts'
 import { channelsFromCmd, effortOf, modelOf } from '../lib/bot/bot-cmd.ts'
+import { readEffort, type EffortSetting } from '../lib/bot/effort.ts'
+import { createModelCache } from '../lib/claude/model-cache.ts'
+import { statSync } from 'node:fs'
+import { activeTranscript } from '../lib/claude/transcript.ts'
 import { readProcTable, type ProcRow } from '../lib/system/proc.ts'
 import { botChannelStatus, type ChannelState } from '../lib/channels/channel-status.ts'
 import { sessionCreated } from '../lib/system/tmux.ts'
 import { countActiveSubagents } from '../lib/claude/subagents.ts'
-import { observedModel } from '../lib/claude/observed-model.ts'
+import { observedModel, transcriptModel } from '../lib/claude/observed-model.ts'
 import { deliveryStatus, type DeliveryStatus } from '../lib/channels/delivery.ts'
 import { readDeliveryRecord } from './delivery.ts'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
@@ -38,6 +42,11 @@ export interface BotBrief {
   model: string
   /** Reasoning effort from `--effort`, or 'session-default' when unset. */
   effort: string
+  /** The effort in effect and where it comes from (lib/bot/effort.ts): configured, never observed. */
+  effortSetting?: EffortSetting
+  /** The model of its newest turn and when, from the daemon's cache (absent until the first refresh, and for a provider bot). */
+  observedModel?: string
+  observedModelAt?: string
   channels: string[] // e.g. ['telegram','mail','web','chrome','remote-control']
   /** OBSERVED per-channel state (live process under this bot's tmux subtree),
    *  as opposed to `channels` above, which is only what BOT_CMD DECLARES. The
@@ -120,6 +129,16 @@ export interface BotBriefs {
   bots: BotBrief[]
 }
 
+/** The Home list's model and effort per bot: refreshed off the request path, at most once a minute (lib/claude/model-cache.ts). */
+export const modelCache = createModelCache({
+  now: Date.now,
+  locate: (dir, root) => activeTranscript(dir, root),
+  stat: f => { try { const st = statSync(f); return { mtimeMs: st.mtimeMs, size: st.size } } catch { return null } },
+  readModel: transcriptModel,
+  effort: (c, model) => readEffort({ botDir: c.dir, botCmd: c.botCmd, env: c.env, observedModel: model }),
+  defer: run => { setTimeout(run, 0) },
+})
+
 /** One bot's brief, and where its transcripts are (for the fleet's costlier reads). */
 async function readBrief(
   s: { bot: string; dir: string; running: boolean },
@@ -163,6 +182,7 @@ async function readBrief(
       session,
       model: providerModel || modelOf(botCmd) || 'system-default',
       effort: effortOf(botCmd) ?? 'session-default',
+      ...(provider ? {} : cachedModel(s, projects, botCmd, raw)),
       // A provider bot launches without Telegram (providerBotCmd), so it is not one of its channels.
       channels: typedWeb && !channels.includes('web') ? [...channels, 'web'] : channels,
       ...(typedWeb ? { typedWeb: true } : {}),
@@ -173,6 +193,17 @@ async function readBrief(
       emoji,
       ...withLastChat(home, s.bot),
     },
+  }
+}
+
+/** What the cache last found for a Claude bot (a model provider's model is its declaration). Reads no file. */
+function cachedModel(s: { bot: string; dir: string }, root: string | undefined, botCmd: string, env: Record<string, string>): Partial<BotBrief> {
+  const key = `${s.bot}\0${s.dir}`
+  modelCache.touch(key, { dir: s.dir, ...(root ? { root } : {}), botCmd, env })
+  const hit = modelCache.peek(key)
+  return {
+    ...(hit?.observed ? { observedModel: hit.observed.model, observedModelAt: hit.observed.at } : {}),
+    ...(hit?.effort ? { effortSetting: hit.effort } : {}),
   }
 }
 

@@ -34,6 +34,8 @@ export interface FleetBot {
   session: string | null
   model: string | null
   effort?: string | null
+  /** The effort in effect and where it comes from. Configured, not observed. */
+  effortSetting?: { level: string; source: string }
   channels: string[]
   /** Observed per-channel state; `channels` is only what BOT_CMD declares. Absent = not reported, never green. */
   channelStates?: ChannelState[]
@@ -62,6 +64,15 @@ export interface FleetBot {
    *  bot messages end the thread. Absent: no chat, a bot on another computer, or no full access. */
   lastChat?: { direction: 'in' | 'out'; text: string; ts: string; replies: number }
   error?: string | null
+}
+
+/** GET /api/bot/<name>/model: what it ran on last, what its launch command names, and the effort. */
+export interface BotModelInfo {
+  bot: string
+  observed: { model: string; at: string } | null
+  /** `--model` in the launch command; null = none, so Claude's default. */
+  configured: string | null
+  effort: { level: string; source: string }
 }
 
 // What a bot says it is serving, declared in its links.json. Mirrors lib/bot/bot-links.ts.
@@ -125,7 +136,8 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'emoji' | 'lastChat'>
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'emoji' | 'lastChat'> &
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt'>>
 export interface BotList {
   generatedAt: string
   bots: BotBrief[]
@@ -728,6 +740,7 @@ export const api = {
     registerEmojis(l.bots)
     return l
   }),
+  botModel: (bot: string) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model`),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
     return p

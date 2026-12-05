@@ -21,6 +21,9 @@ import type { RemoteServices } from './remote-services.ts'
 import { errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 import { gatherScheduleRuns, gatherSchedules } from './schedules.ts'
 import { buildCalendar } from '../lib/bot/schedule-view.ts'
+import { observedModel } from '../lib/claude/observed-model.ts'
+import { readEffort } from '../lib/bot/effort.ts'
+import { modelOf } from '../lib/bot/bot-cmd.ts'
 import { gatherUsage } from './usage.ts'
 
 export interface InsightOpts {
@@ -30,6 +33,7 @@ export interface InsightOpts {
   remote: RemoteServices
 }
 
+const MODEL_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/model$/
 const ACTIVITY_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/activity$/
 
 export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
@@ -219,6 +223,27 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   // GET /api/bot/<name>/activity?limit=: what the bot did on Telegram, mail and schedules, read
   // from the tails of its transcripts (lib/claude/channel-activity.ts) for Talk's "All channels".
   // The text is the people's own, so a full-access device only.
+  // GET /api/bot/<name>/model: the model it last ran on (read off its transcript), the model its
+  // launch command names if any, and the configured effort with where that comes from. A model
+  // id and a level are no one's words, so no full access is needed. Cheap: one tail read.
+  const modelRoute = MODEL_RE.exec(url.pathname)
+  if (modelRoute) {
+    if (req.method !== 'GET') return no('GET only', 405)
+    try {
+      const ref = await resolveBotRef(modelRoute[1]!, bots)
+      if (!ref) return no(`unknown bot: ${modelRoute[1]}`, 404)
+      const home = homeOf(o)
+      const raw = await readFile(botEnvPath(o.botsDir ?? botsDirOf(home), ref.name), 'utf8')
+        .then(t => parseEnvFile(t), () => ({} as Record<string, string>)) // a folder bot has no .env
+      const botCmd = raw.BOT_CMD ?? ''
+      const root = declaredProjectsRoot(raw, home, ref.name)
+      const observed = await observedModel(ref.dir, root)
+      const effort = await readEffort({ botDir: ref.dir, botCmd, env: raw, observedModel: observed?.model ?? null })
+      return Response.json({ bot: ref.name, observed, configured: modelOf(botCmd), effort }, nostore)
+    } catch (err) {
+      return no(errorText(err), 500)
+    }
+  }
   const activity = ACTIVITY_RE.exec(url.pathname)
   if (activity) {
     const denied = requireFull(ctx.access)

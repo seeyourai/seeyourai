@@ -119,3 +119,17 @@ export function usePersistentSet(key: string): {
 
   return { has: (v: string) => values.includes(v), toggle, values }
 }
+
+/** How much of a bot's run label (ui/run-label.ts) fits: the effort goes first on a narrow screen, then the provider word. */
+export function useRunDrop(): 0 | 1 | 2 {
+  const get = (): 0 | 1 | 2 => (typeof matchMedia === 'undefined' ? 0 : matchMedia('(max-width: 319px)').matches ? 2 : matchMedia('(max-width: 359px)').matches ? 1 : 0)
+  const [drop, setDrop] = useState(get)
+  useEffect(() => {
+    if (typeof matchMedia === 'undefined') return
+    const on = () => setDrop(get())
+    const qs = [matchMedia('(max-width: 319px)'), matchMedia('(max-width: 359px)')]
+    qs.forEach(q => q.addEventListener('change', on))
+    return () => qs.forEach(q => q.removeEventListener('change', on))
+  }, [])
+  return drop
+}
