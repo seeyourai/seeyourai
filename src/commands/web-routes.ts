@@ -26,7 +26,7 @@ import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './dev
 import { insightRoutes } from './insight-routes.ts'
 import { loginPage } from './login-page.ts'
 import { mailRoutes } from './mail-routes.ts'
-import { createRemoteServices, type RemoteServices } from './remote-services.ts'
+import { createRemoteServices, refuseHiddenCaller, type RemoteServices, type RemoteServicesOpts } from './remote-services.ts'
 import { homeOf, NO_STORE, nostore, type RouteCtx } from './route-kit.ts'
 import { setupRoutes, type SetupDeps } from './setup-routes.ts'
 import { speechRoutes } from './speech-routes.ts'
@@ -70,6 +70,8 @@ export interface DashboardOpts {
   remote?: RemoteServices
   /** The discovered peer list; injectable so tests never touch the tailnet. */
   remotePeers?: () => Promise<RemotePeer[]>
+  /** The computers that answer right now, this one marked `self` (remote-services.ts); injectable so tests never touch the tailnet. */
+  findComputers?: RemoteServicesOpts['findComputers']
   /** What making, starting and stopping bots touches; injectable so tests touch nothing real. */
   botAdmin?: BotAdminDeps
   /** What the setup page touches; the same. */
@@ -168,10 +170,13 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       })
       if (r) return r
     }
+    // A call in from a computer hidden here is refused (remote-services.ts).
+    const fromHidden = await refuseHiddenCaller(req, url, ctx, remote.computers.hiddenAs)
+    if (fromHidden) return fromHidden
     // Then each area in turn. Each answers only its own paths and passes on the rest.
     return (
       (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
-      (await mailRoutes(req, url, ctx, opts)) ??
+      (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
       (await terminalRoutes(req, url, ctx, opts)) ??
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster })) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote })) ??

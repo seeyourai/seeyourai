@@ -7,6 +7,8 @@ import { randomBytes } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { expandTilde } from '../lib/core/paths.ts'
 import { discoverPeers } from './discover.ts'
+import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import { hiddenComputer, HiddenComputerError } from '../lib/system/known-computers.ts'
 import { isMailboxName, UNVERIFIED, type BotAddress } from '../lib/channels/mail-address.ts'
 import { HOST_CALL } from '../lib/access/host-credential.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -188,14 +190,21 @@ export async function messageBotRemote(
     hops?: number
     inReplyTo?: string
     originHost?: string
+    /** Whose hidden computers are refused (known-computers.ts); default this user's seeyourai home. */
+    seeyouraiHome?: string
   } = {},
 ): Promise<RemoteSendResult> {
   const port = opts.port ?? DEFAULT_PORT
   const timeoutMs = opts.timeoutMs ?? 4000
+  const home = opts.seeyouraiHome ?? defaultHarnessHome()
+
+  // A hidden computer is never contacted: refused out loud, never dropped.
+  const hidden = hiddenComputer(home, IPV4.test(host) ? { ip: host } : { name: host })
+  if (hidden) throw new HiddenComputerError(hidden.name)
 
   let ip = IPV4.test(host) ? host : ''
   if (!ip) {
-    const peers = await discoverPeers({ port })
+    const peers = await discoverPeers({ port, seeyouraiHome: home })
     const match = peers.find(
       p => p.reachable && (p.name === host || p.hostname === host || p.ip === host),
     )
@@ -272,6 +281,7 @@ export async function routeMessage(
 
   const stampedFrom = opts.from && opts.originHost ? `${opts.from}@${opts.originHost}` : opts.from
   const r = await messageBotRemote(addr.host!, addr.bot, text, {
+    seeyouraiHome,
     from: stampedFrom,
     conversationId: opts.conversationId,
     port: opts.port,

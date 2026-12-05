@@ -8,7 +8,8 @@ import { shortHostName } from '../lib/system/system-info.ts'
 import { routeMessage, mailLog, readInbox, mailParticipantExists, isRegisteredSender, bodyOf, subjectOf } from '../commands/mail.ts'
 import { mailDoctor, formatDoctor } from '../commands/mail-doctor.ts'
 import { mailSetup, formatMailSetup } from '../commands/mail-setup.ts'
-import { discover, formatDiscoverText } from '../commands/discover.ts'
+import { discover, formatDiscoverText, withRemembered } from '../commands/discover.ts'
+import { readKnownComputers } from '../lib/system/known-computers.ts'
 import { declaredBot } from '../commands/bot-lifecycle.ts'
 import { hasWebServer } from '../lib/channels/channel-status.ts'
 import { sanitizeId } from '../commands/chat.ts'
@@ -182,16 +183,19 @@ async function cmdMailLog(args: string[]): Promise<void> {
 
 const discoverDaemons: Command = {
   name: 'discover',
-  help: ['  seeyourai discover [--port N] [--all] [--json]  find other seeyourai daemons on the tailnet'],
+  help: ['  seeyourai discover [--port N] [--all] [--json]  find other seeyourai computers on the tailnet, and the ones seen before that are offline'],
   run: cmdDiscover,
 }
 
 async function cmdDiscover(args: string[]): Promise<void> {
   const { values, bools } = parseArgs(args, { valueFlags: ['port'], boolFlags: ['all', 'json'] })
   const port = values.port ? Number(values.port) : DAEMON_PORT
-  const results = await discover({ port, includeUnreachable: bools.all })
+  // Computers seen before that did not answer are listed as offline, never left out;
+  // hidden ones are not contacted, only named.
+  const results = withRemembered(await discover({ port, includeUnreachable: bools.all, seeyouraiHome: SEEYOURAI_HOME }), SEEYOURAI_HOME)
+  const hidden = readKnownComputers(SEEYOURAI_HOME).filter(c => c.hidden).map(c => c.name)
   process.stdout.write(
-    bools.json ? JSON.stringify(results, null, 2) + '\n' : formatDiscoverText(results, port),
+    bools.json ? JSON.stringify(results, null, 2) + '\n' : formatDiscoverText(results, port, Date.now(), hidden),
   )
 }
 

@@ -15,7 +15,7 @@ import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { SPOKEN_SUFFIX, THREAD } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_STATUS, needsYouHeadline, needsYouItems, statusOf, type Verdict } from '../src/ui/bot-status.ts'
 import { markSeen, NEVER_SEEN, readSeen, seedSeen, SEEN_KEY, unreadCount } from '../src/ui/chat-seen.ts'
-import { chatWhen, homeGroups, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
+import { chatWhen, homeGroups, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
 import { botTabHref } from '../src/ui/bot-tabs.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 
@@ -27,7 +27,7 @@ const { parseRoute, tabHref } = (await ui('App.tsx')) as { parseRoute(p: string)
 type BotBrief = HomeBot & { channels: string[]; emoji?: string; provider?: { name: string; error?: string }; lastChat?: { direction: 'in' | 'out'; text: string; ts: string; replies: number }; remote?: HomeBot['remote'] & { source: string } }
 type BotState = Verdict
 type MachineCheck = HomeCheck & { state: 'ok' | 'warn' | 'fail' | 'unknown' }
-type Peer = HomePeer & { os: string; online: boolean; version: string; rttMs: number | null; hostname: string; bots: unknown[] }
+type Peer = HomePeer & { os: string; online: boolean; version: string; rttMs: number | null; hostname: string; bots: { name: string }[]; lastSeen?: string }
 type RowProps = { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }
 const { BotRow, rowHref, lastLine } = (await ui('views/HomeView.tsx')) as {
   BotRow: (p: RowProps) => ReactElement
@@ -170,6 +170,25 @@ describe('the list, by computer', () => {
     // The host list's own word wins over a bot's.
     const fresh = homeGroups({ bots, remote: { hosts: [{ host: 'demo-linux', reachable: false, seenAt: iso(10) }] } }, peers).find(x => x.host === 'demo-linux')!
     expect(fresh.seenAt).toBe(iso(10))
+  })
+  test('a computer seen before and not answering stays listed, offline, with its last-known bots', () => {
+    const offline = (host: string, bot: string, seenAt: string): BotBrief =>
+      ({ bot: `${bot}@${host}`, running: false, channels: [], remote: { host, bot, reachable: false, source: 'last-known', seenAt } })
+    const known = [
+      ...peers,
+      peer('demo-lab', { reachable: false, online: false, rttMs: null, lastSeen: iso(185), bots: [{ name: 'labbot' }, { name: 'testbot' }] }),
+      // Already in the list from the fleet's own look: not added twice.
+      peer('demo-linux', { reachable: false, online: false, rttMs: null, lastSeen: iso(200), bots: [{ name: 'buildbot' }] }),
+    ]
+    const g = homeGroups(withRemembered({ bots }, known, offline), known)
+    const lab = g.find(x => x.host === 'demo-lab')!
+    expect(lab).toMatchObject({ self: false, reachable: false, seenAt: iso(185) })
+    expect(lab.bots.map(b => [b.bot, b.running])).toEqual([['labbot@demo-lab', false], ['testbot@demo-lab', false]])
+    expect(g.find(x => x.host === 'demo-linux')!.bots.map(b => b.bot)).toEqual(['buildbot@demo-linux'])
+    expect(g.map(x => x.host).slice(-3)).toEqual(['demo-alpha', 'demo-lab', 'demo-linux'])
+    // Nothing remembered: the same list.
+    const list = { bots }
+    expect(withRemembered(list, peers, offline)).toBe(list)
   })
   test('first run is no bot on any computer', () => {
     expect(isFirstRun({ bots: [] })).toBe(true)

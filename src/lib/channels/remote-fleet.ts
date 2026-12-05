@@ -62,6 +62,8 @@ export interface RemoteFleetOpts {
   ttlMs?: number
   /** How long a host that vanished keeps its bots listed (as offline). */
   forgetAfterMs?: number
+  /** A host hidden here (lib/system/known-computers.ts): `peers` leaves it out, and its last-known bots are dropped, not listed offline. */
+  hidden?: (host: string) => boolean
   timeoutMs?: number
   now?: () => number
   log?: (line: string) => void
@@ -193,7 +195,7 @@ export function createRemoteFleet(opts: RemoteFleetOpts): { get: () => Promise<R
     // Hosts gone from discovery: last-known bots, offline.
     for (const [host, e] of cache) {
       if (liveNames.has(host)) continue
-      if (now() - e.seenAt > forgetAfter) { cache.delete(host); down.delete(host); continue }
+      if (now() - e.seenAt > forgetAfter || opts.hidden?.(host)) { cache.delete(host); down.delete(host); continue }
       const error = peersError ?? 'host not reachable on the tailnet'
       if (!down.has(host)) { down.add(host); log(`remote bots: host '${host}' is UNREACHABLE — listing its ${e.bots.length} bot(s) as offline (${error})`) }
       const seenAt = new Date(e.seenAt).toISOString()

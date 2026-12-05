@@ -142,12 +142,19 @@ export interface Peer {
   reachable: boolean
   self: boolean
   version: string
-  rttMs: number | null
+  /** Absent for an offline computer. */
+  rttMs?: number | null
   hostname: string
   /** The port its dashboard answered on. */
   port: number
   bots: PeerBotRef[]
+  /** ISO time it last answered. An offline computer (seen before, not answering now) has
+   *  reachable and online false, and its last-known bots with status 'offline'. */
+  lastSeen?: string
 }
+
+/** A computer hidden here: kept on the list, never contacted, until it is un-hidden. */
+export interface HiddenComputer { name: string; ip: string; os?: string; lastSeen: string }
 
 export interface Activity {
   generatedAt: string
@@ -721,7 +728,7 @@ export const api = {
     registerEmojis(l.bots)
     return l
   }),
-  peers: () => getJSON<{ peers: Peer[] }>('/api/peers').then(p => {
+  peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
     return p
   }),
@@ -871,4 +878,9 @@ export const api = {
       subject: opts.subject ?? '',
       conversation_id: opts.conversationId,
     }),
+  /** Stop remembering an offline computer that is retired for good. It is listed again if it ever answers. */
+  forgetComputer: (name: string) => postJSON<{ ok: true; forgotten: string }>('/api/peers/forget', { name }),
+  /** Hide a computer (nothing here contacts it until it is un-hidden), or show it again. */
+  hideComputer: (name: string, hidden: boolean) =>
+    postJSON<{ ok: true; name: string; hidden: boolean }>(hidden ? '/api/peers/hide' : '/api/peers/unhide', { name }),
 }

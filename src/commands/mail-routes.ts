@@ -24,8 +24,8 @@ import {
   routeMessage,
 } from './mail.ts'
 import { gatherMailGraph } from './mailgraph.ts'
-import { getPeersCached, peerPortFor } from './remote-services.ts'
-import { failed, homeOf, knownBots, nostore, type RouteCtx } from './route-kit.ts'
+import type { RemoteServices } from './remote-services.ts'
+import { failed, homeOf, knownBots, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
 
 export interface MailOpts {
@@ -37,6 +37,8 @@ export interface MailOpts {
   hasSession: RosterOpts['hasSession']
   /** Harness version, surfaced on /api/identity so peers can compare builds. */
   version?: string
+  /** The computers known here (remote-services.ts), for /api/peers. */
+  remote: Pick<RemoteServices, 'computers'>
 }
 
 export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailOpts): Promise<Response | null> {
@@ -63,7 +65,7 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
         } else if (!unverified && peerIp && !isLoopback(peerIp)) {
           // Loopback is the daemon's own channel; a tailnet peer has a routable address.
           try {
-            const peers = await discoverPeers({ port: o.port })
+            const peers = await discoverPeers({ port: o.port, seeyouraiHome: home })
             const match = peers.find(p => p.ip === peerIp)
             if (match) {
               originHost = match.name || match.hostname || peerIp
@@ -157,7 +159,31 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
   }
   if (url.pathname === '/api/peers') {
     try {
-      return Response.json(await getPeersCached(peerPortFor(o)), nostore)
+      return Response.json(await o.remote.computers.get(), nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // A remembered computer, by {name}: forget one retired for good (it is listed again if it
+  // ever answers), or hide one this dashboard leaves alone until it is un-hidden. Full access only.
+  const computerAction = url.pathname === '/api/peers/forget' ? 'forget' : url.pathname === '/api/peers/hide' ? 'hide' : url.pathname === '/api/peers/unhide' ? 'unhide' : null
+  if (computerAction) {
+    if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+    const refused = requireFull(ctx.access)
+    if (refused) return refused
+    const name = String(((await req.json().catch(() => null)) as { name?: unknown } | null)?.name ?? '').trim()
+    if (!name) return Response.json({ error: 'name required' }, { status: 400 })
+    const unknown = () => Response.json({ error: `no computer called ${name} is remembered` }, { status: 404 })
+    try {
+      if (computerAction === 'forget') {
+        const r = await o.remote.computers.forget(name)
+        if (r === 'online') return Response.json({ error: `${name} is online right now, so it would be remembered again at once (hide it instead)` }, { status: 409 })
+        if (r === 'unknown') return unknown()
+        return Response.json({ ok: true, forgotten: name }, nostore)
+      }
+      const hidden = computerAction === 'hide'
+      if ((await o.remote.computers.setHidden(name, hidden)) === 'unknown') return unknown()
+      return Response.json({ ok: true, name, hidden }, nostore)
     } catch (err) {
       return failed(err)
     }
