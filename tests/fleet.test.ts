@@ -165,8 +165,11 @@ describe('gatherFleet', () => {
     expect(briefs.bots.map(b => b.bot)).toEqual(['amy', 'bob', 'zed']) // by name, running first
     for (const b of briefs.bots) {
       const row = fleet.bots.find(f => f.bot === b.bot)!
-      const { uptimeSince, costToday, costMonth, lastActive, scheduleCount, activeAgents, observedModel, observedModelAt, modelsToday, ...rest } = row
-      expect(b).toEqual(rest)
+      // effortSetting and observedModel come from the daemon's model cache, which fills off the
+      // request path: whichever of the two reads peeks after a refresh sees it, so leave them out.
+      const { uptimeSince, costToday, costMonth, lastActive, scheduleCount, activeAgents, observedModel, observedModelAt, modelsToday, effortSetting, ...rest } = row
+      const { effortSetting: _e, observedModel: _m, observedModelAt: _a, ...brief } = b
+      expect(brief).toEqual(rest)
     }
     expect(briefs.bots.find(b => b.bot === 'zed')).toMatchObject({ emoji: '🦓', model: 'claude-opus-4-8', effort: 'low' })
     expect(briefs.bots.find(b => b.bot === 'amy')).toMatchObject({ webServer: true, channels: ['web'] })
