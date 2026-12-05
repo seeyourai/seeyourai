@@ -39,6 +39,17 @@ function pair(i: number): string {
   return `${a}\n${u}\n`
 }
 
+// Every RUN_EVERY pairs, a scheduled run and its answer: no usage and no tool call, so the
+// telemetry and usage counts are the pairs alone.
+const RUN_EVERY = 1000
+let runs = 0
+function scheduledRun(i: number): string {
+  const ts = new Date(NOW.getTime() - 3600_000 + (i % 3_000_000)).toISOString()
+  runs++
+  return `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, timestamp: ts, message: { role: 'user', content: `[scheduled-tick 2026-01-22 11:00] Time to run the "brief" schedule — do it ${i}` } })}\n` +
+    `${JSON.stringify({ type: 'assistant', timestamp: ts, message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'done' }] } })}\n`
+}
+
 beforeAll(async () => {
   base = await mkdtemp(join(tmpdir(), 'syai-budget-'))
   const dir = join(base, encodeProjectDir(BOT_DIR))
@@ -48,7 +59,10 @@ beforeAll(async () => {
     let written = 0
     while (written < SIZE_MB * 1024 * 1024) {
       let batch = ''
-      for (let k = 0; k < 200; k++) batch += pair(pairs++)
+      for (let k = 0; k < 200; k++) {
+        if (pairs % RUN_EVERY === 0) batch += scheduledRun(pairs)
+        batch += pair(pairs++)
+      }
       await fh.write(batch)
       written += Buffer.byteLength(batch)
     }
@@ -61,7 +75,7 @@ afterAll(async () => {
   await rm(base, { recursive: true, force: true })
 })
 
-async function gatherInChild(what: 'telemetry' | 'usage'): Promise<{ growthMb: number; count: number }> {
+async function gatherInChild(what: 'telemetry' | 'usage' | 'schedules'): Promise<{ growthMb: number; count: number }> {
   const args = [process.execPath, CHILD, what, base, BOT_DIR, NOW.toISOString()]
   if (process.env.TRANSCRIPT_BUDGET_ROOT) args.push(process.env.TRANSCRIPT_BUDGET_ROOT)
   const proc = Bun.spawn(args, { stdout: 'pipe', stderr: 'inherit' })
@@ -82,6 +96,13 @@ describe(`reading a ${SIZE_MB} MB transcript stays within the memory budget`, ()
   test('usage', async () => {
     const { growthMb, count } = await gatherInChild('usage')
     expect(count).toBe(pairs)
+    expect(growthMb).toBeLessThan(GROWTH_LIMIT_MB)
+  }, 30_000)
+
+  // The first read parses the file; the polls after it find it unchanged.
+  test('schedule runs, read and polled', async () => {
+    const { growthMb, count } = await gatherInChild('schedules')
+    expect(count).toBe(runs)
     expect(growthMb).toBeLessThan(GROWTH_LIMIT_MB)
   }, 30_000)
 })

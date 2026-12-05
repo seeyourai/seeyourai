@@ -1,4 +1,5 @@
-// Schedule — the next seven days of routine firings, plus the always-on ones.
+// Schedule — did the routines run (the last 7 days, read from the transcripts), then the next
+// seven days of firings, plus the always-on ones.
 //
 // Why an always-on section: a day with a routine firing 30 times must not render
 // as "No routines scheduled" just because frequent routines are summarised
@@ -6,7 +7,7 @@
 // ones. An empty-looking day must say what is actually running.
 
 import { useState } from 'react'
-import { api, clock, relative, type CalDay, type Recurring } from '../api.ts'
+import { api, clock, describeRunView, lastDayLine, relative, type CalDay, type Recurring, type ScheduleRuns } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { Panel } from '../components/basics.tsx'
 import { BotDot } from '../components/bot-badges.tsx'
@@ -90,12 +91,55 @@ function Day({ day, alwaysOn }: { day: CalDay; alwaysOn: Recurring[] }) {
   )
 }
 
+function RunHistory({ data }: { data: ScheduleRuns }) {
+  const rows = data.bots.flatMap(b => b.schedules.map(s => ({ bot: b.bot, s })))
+  if (!rows.length) return null
+  const t = data.lastDay
+  const problems = [t.missed && `${t.missed} missed`, t.noReply && `${t.noReply} no reply`, t.error && `${t.error} error${t.error === 1 ? '' : 's'}`].filter(Boolean)
+  return (
+    <>
+      <div className="h2">Did they run? · last {data.days} days</div>
+      <div className="card">
+        <div className="row between" style={{ flexWrap: 'wrap' }}>
+          <b className="runs-summary">{lastDayLine(t)}</b>
+          {problems.length > 0 && <span className="small" style={{ color: 'var(--warn)' }}>{problems.join(' · ')}</span>}
+        </div>
+        <div className="list" style={{ marginTop: 6 }}>
+          {rows.map(({ bot, s }) => {
+            const d = s.last && describeRunView(s.last)
+            return (
+              <div className="item run-row" key={`${bot}-${s.name}`}>
+                <BotDot bot={bot} />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="row between" style={{ gap: 8 }}>
+                    <b className="run-name">{s.name}</b>
+                    <span className="small faint">{bot}</span>
+                  </div>
+                  <div className={`small run-last ${d ? (d.tone ? `run-${d.tone}` : '') : 'faint'}`}>
+                    {d ? <><span className="run-mark">{d.mark}</span> {d.text}</> : `no runs in the last ${data.days} days`}
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+        <div className="tiny faint" style={{ marginTop: 8 }}>
+          Missed: it was due but never reached the bot, so the bot or its computer was probably off.
+          No reply: it reached the bot, which never answered.
+        </div>
+      </div>
+    </>
+  )
+}
+
 export function AgendaView() {
   const state = usePoll(() => api.calendar(), 30_000)
+  const runs = usePoll(() => api.scheduleRuns(), 60_000)
   return (
     <Panel state={state} what="Reading schedules">
       {cal => (
         <>
+          {runs.data && <RunHistory data={runs.data} />}
           {!!cal.unfinished?.length && (
             <>
               <div className="h2">Not done</div>

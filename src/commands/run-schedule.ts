@@ -25,14 +25,11 @@ import { tmuxAvailable, hasSession, sendKeysLiteral, sendEnter, pasteBlock } fro
 import { providerStateDir, sessionConfigDir, typeWithCare } from '../lib/bot/provider.ts'
 import { injectText } from './inject.ts'
 import { advanceRuns, followsRuns, queueRun } from './schedule-channel.ts'
-import { scheduleBody } from '../lib/bot/schedule-file.ts'
+import { scheduleBody, tickStamp } from '../lib/bot/schedule-file.ts'
 import { runTag } from '../lib/bot/schedule-runs.ts'
 import { mapImagePaths } from '../../channels/web/inject.ts'
 
-export function tickStamp(d = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
+export { tickStamp }
 
 // Pure prompt builder (unit-tested): a stamped header naming the schedule and
 // the file, followed by the inline instruction body. Falls back to the header

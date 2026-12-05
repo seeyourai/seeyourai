@@ -35,3 +35,9 @@ export function scheduleBody(text: string): string {
   }
   return text.trim()
 }
+
+/** The local minute a run was due, as its header line says it: `2026-01-07 09:00`. */
+export function tickStamp(d = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}

@@ -13,7 +13,7 @@ import { gatherActivity } from './activity.ts'
 import { gatherFleet } from './fleet.ts'
 import type { RemoteServices } from './remote-services.ts'
 import { failed, homeOf, knownBots, nostore, type RouteCtx } from './route-kit.ts'
-import { gatherSchedules } from './schedules.ts'
+import { gatherScheduleRuns, gatherSchedules } from './schedules.ts'
 import { buildCalendar } from '../lib/bot/schedule-view.ts'
 import { gatherUsage } from './usage.ts'
 
@@ -35,6 +35,17 @@ export async function insightRoutes(_req: Request, url: URL, _ctx: RouteCtx, o: 
         return Response.json(buildCalendar(data, new Date(), days), nostore)
       }
       return Response.json(data, nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // Did the schedules run: each one's last run, and its runs and missed slots over the last
+  // ?days= days (1-7, default 7), read from the transcripts (lib/bot/schedule-history.ts). ?bot= for one.
+  if (url.pathname === '/api/schedules/runs') {
+    try {
+      const days = Number(url.searchParams.get('days')) || undefined
+      const bot = url.searchParams.get('bot') || undefined
+      return Response.json(await gatherScheduleRuns({ ...running, days, bot }), nostore)
     } catch (err) {
       return failed(err)
     }
