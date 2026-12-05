@@ -19,6 +19,7 @@ import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRe
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
 import { botNow, type ReadyDeps } from './bot-ready.ts'
+import { botTrouble } from './bot-trouble.ts'
 import { configSet, configUnset, isSecretKey } from './bots.ts'
 import { changeTelegramAccess, readTelegramState, setTelegramEnabled, TelegramError, testTelegram } from './bot-telegram.ts'
 import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
@@ -285,8 +286,12 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     }
     if (what === 'state') {
       const service = await botService(name, life)
+      const now = await botNow(bot, { service: service !== null, ...ready })
+      // When it is not fine: what is wrong, for the help banner on its page (bot-trouble.ts).
+      const trouble = botTrouble(bot, now, { seeyouraiHome: o.seeyouraiHome, nowMs: ready.now?.() })
       return Response.json({
-        bot: name, ...(await botNow(bot, { service: service !== null, ...ready })), dir: bot.dir, session: bot.session, envPath: bot.envPath,
+        bot: name, ...now, dir: bot.dir, session: bot.session, envPath: bot.envPath,
+        ...(trouble ? { trouble } : {}),
         ...jobState(jobKey(name)),
         ...(managedElsewhere(bot) ? { managed: managedElsewhere(bot) } : {}),
         ...(service ? { service: { manager: service.manager, id: service.id, file: service.file, loaded: service.loaded } } : {}),

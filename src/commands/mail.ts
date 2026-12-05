@@ -47,7 +47,7 @@ export function subjectOf(rec: Partial<MailRecord> | null | undefined): string {
 }
 
 // Mirrors config.ts's BOT_MAIL_DIR resolution.
-function resolveMailDir(seeyouraiHome: string): string {
+export function resolveMailDir(seeyouraiHome: string): string {
   const dir = expandTilde(process.env.BOT_MAIL_DIR || join(seeyouraiHome, 'mail'))
   assertMailSandboxed(dir)
   return dir
