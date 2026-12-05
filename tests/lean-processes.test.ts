@@ -1,0 +1,23 @@
+// What a bot's long-lived processes load. Every bot runs a launcher and a watchdog for its whole
+// life, each its own process (so each bot restarts on its own), so a package one of them loads is
+// paid for that many times on every machine. The MCP SDK alone was about 8 MB in each: its schemas
+// are all built when it is loaded.
+import { describe, expect, test } from 'bun:test'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const ROOT = join(import.meta.dir, '..')
+
+describe('what long-lived processes load', () => {
+  test("the CLI's table of commands (launcher, watchdog, tick, every command) loads no package", async () => {
+    const home = join(tmpdir(), `syai-lean-${process.pid}`)
+    const probe = `await import(${JSON.stringify(join(ROOT, 'src', 'cli.ts'))}); console.log(JSON.stringify(Object.keys(require.cache).filter(k => k.includes('/node_modules/'))))`
+    const p = Bun.spawn(['bun', '-e', probe], {
+      env: { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: home, SEEYOURAI_TEST_SANDBOX: '1' },
+      stdout: 'pipe', stderr: 'pipe',
+    })
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
+    expect({ code, err }).toEqual({ code: 0, err: '' })
+    expect(JSON.parse(out)).toEqual([])
+  })
+})

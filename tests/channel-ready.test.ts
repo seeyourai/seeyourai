@@ -67,3 +67,26 @@ describe('a message that queued while the bot was down', () => {
     expect(readdirSync(inbox).filter(f => f.endsWith('.json'))).toHaveLength(0)
   })
 })
+
+// The web channel's sweep reads a thread file again only when it changed (size, mtime) or its
+// read position was moved by someone else: the harness puts positions back after a launch whose
+// messages Claude Code dropped (src/commands/delivery.ts, returnUndelivered).
+describe('web: what the sweep reads again', () => {
+  test('a read position put back from outside is honoured, though the file did not change', async () => {
+    const web = join(home, 'channels', 'pip', 'web')
+    const threads = join(web, 'threads')
+    mkdirSync(threads, { recursive: true })
+    writeFileSync(join(threads, 'main.jsonl'), JSON.stringify({ direction: 'in', text: 'once', id: 'aaaa1111', ts: '2026-01-01T00:00:00.000Z' }) + '\n')
+
+    const s = start('channels/web/server.ts', {})
+    await s.handshake()
+    await s.until(() => s.delivered().length === 1, 'the first delivery')
+    await s.settled() // the drain that delivered it has written its read position by now
+    expect(existsSync(join(web, '.server-state.json'))).toBe(true)
+
+    writeFileSync(join(web, '.server-state.json'), JSON.stringify({ processed: {} }))
+    writeFileSync(join(threads, 'unrelated.tmp'), '') // any change in the folder starts a drain
+    await s.until(() => s.delivered().length === 2, 'the line again, from the position put back')
+    expect(s.delivered()[1].content).toContain('once')
+  })
+})
