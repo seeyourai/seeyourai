@@ -450,38 +450,57 @@ next command starts a new one.
 
 ## Uninstall
 
-There is no uninstaller. In this order:
-
 ```bash
-# 1. the tick, so it starts nothing more
-launchctl bootout gui/$(id -u)/ai.seeyour.tick                 # macOS
-rm -f ~/Library/LaunchAgents/ai.seeyour.tick.plist
-crontab -e                                                      # Linux, or an older macOS install:
-                                                                #   remove the block between the SEEYOURAI TICK lines
-
-# 2. the services, if you installed them
-seeyourai provision list                                        # bots made for an app's users:
-seeyourai provision remove --bot <bot>                          #   each one
-launchctl unload ~/Library/LaunchAgents/ai.seeyour.*.plist     # macOS: the dashboard and each bot
-rm -f ~/Library/LaunchAgents/ai.seeyour.*.plist
-grep -l seeyourai ~/Library/LaunchAgents/*.plist                # any left: unload and delete those too
-systemctl --user disable --now seeyourai-daemon                 # Linux, and each seeyourai-<bot>
-rm -f ~/.config/systemd/user/seeyourai*.service
-
-# 3. the bots, one by one, and a dashboard that is not a service
-seeyourai bot stop mybot
-kill $(lsof -ti tcp:4300 -sTCP:LISTEN)
-
-# 4. the command, all declarations, tokens, mail and chat history, checkouts/
-#    (the bots added with --repo), provisioned/ (an app's users: their bots and
-#    chats) and providers/ (Ollama bots' transcripts). Push or move what you want to keep first. With SEEYOURAI_HOME set,
-#    this is that folder; with --bindir, the command and the shortcuts are there
-rm -rf ~/.seeyourai
+seeyourai uninstall --dry-run    # the exact list of what it would remove; changes nothing
+seeyourai uninstall              # shows the same list, then asks before removing anything
+seeyourai uninstall --yes        # does not ask (a script, or no terminal)
+seeyourai uninstall --purge      # also removes ~/.seeyourai: settings, tokens, chats, secrets (never bot folders)
 ```
 
-Then delete the line marked `added by seeyourai install` and the `export PATH` line under it from your shell's startup file,
-and the checkout. Bot folders you made yourself stay. In each one
-seeyourai made `.watchdog/`, `.claude/settings.local.json`, `.claude/.gitignore`, links
-under `.claude/skills/` (in a newer bot, `.agents/skills/` and the `.claude/skills` link
-to it), and `mail` and `web` entries in `.mcp.json`. Service logs are
-`/tmp/seeyourai.*.log`.
+It removes what the installer and `seeyourai install-cron` put down, in this order:
+
+1. **The tick**, so nothing starts again: its LaunchAgent on macOS, or its block in your
+   crontab on Linux. Only the lines between the two `SEEYOURAI TICK` markers go; every other
+   line of your crontab stays exactly as it was.
+2. **Every bot**, stopped one at a time as `seeyourai bot stop` stops it, and a bot's own
+   service (`bot new --service`) put away.
+3. **The dashboard**: its LaunchAgent or systemd `--user` unit (stopped first), or the
+   dashboard running in the background where there is no service manager.
+4. **The `seeyourai` command** and the `<bot>` shortcuts next to it, the two lines the
+   installer added to your shell's startup file, and `~/.seeyourai/runtime`, the files the
+   binary writes out. A command in a seeyourai checkout stays, and so does the checkout.
+
+It keeps:
+
+- **Your bots' folders**, with their memory, always, `--purge` too: they may be your git
+  repos. A bot declared without a `BOT_DIR` lives in `~/.seeyourai/checkouts/<bot>`; that
+  folder stays with `--purge` as well. Delete a bot's folder yourself when you no longer want
+  it. Push it first if it is a repo you want to keep.
+- **`~/.seeyourai`**: settings, bot declarations, Telegram tokens and other secrets, mail and
+  chat history. `--purge` removes these. Decide before you run it: a plain uninstall removes
+  the `seeyourai` command too, so afterwards delete the folder yourself.
+- **Three folders in `~/.seeyourai`, with `--purge` too**, kept whole, because what is in
+  them belongs to bots that may no longer be declared: `checkouts/` (bots' folders; `bot
+  remove` keeps a removed bot's), `provisioned/` (an app's users, and `provisioned/.removed/`,
+  where `provision remove` puts a removed one) and `providers/` (Ollama bots' Claude Code
+  sessions). The list says where each is; delete one yourself with `rm -rf` when you no
+  longer want it. A declared bot's folder elsewhere in `~/.seeyourai` stays too.
+
+It lists everything before it does anything, removes only those exact paths, and removes a
+link as a link: nothing it points to is touched. A service file or crontab block that belongs
+to another `SEEYOURAI_HOME`, or a startup-file line that is not exactly as the installer wrote
+it, is left alone and named. At the end it prints what was removed and what failed. If a step
+fails, for example a bot that would not stop, the steps that would remove seeyourai itself
+(the command, the shortcuts, the PATH line, the runtime and, with `--purge`, `~/.seeyourai`)
+are skipped, so `seeyourai uninstall` is still there to run again. The exit code is 1 if
+anything failed or could not be checked, for example a crontab it could not read. Run it
+again after fixing the problem.
+
+With `SEEYOURAI_HOME` set, it uninstalls that home. A command installed with `--bindir` is
+found through the dashboard service, the tick or `SEEYOURAI_BINDIR`.
+
+What it does not remove: a bot folder you made yourself has `.watchdog/`,
+`.claude/settings.local.json`, `.claude/.gitignore`, links under `.claude/skills/` (in a
+newer bot, `.agents/skills/` and the `.claude/skills` link to it), and `mail` and `web`
+entries in `.mcp.json`, all made by seeyourai. Service logs are `/tmp/seeyourai.*.log`.
+Tools you installed for seeyourai (bun, tmux, Claude Code, whisper-cpp) stay.

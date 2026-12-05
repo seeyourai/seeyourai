@@ -1,5 +1,6 @@
-// `seeyourai spawn-session|spawn-worktree|update|version`: this machine and this checkout.
+// `seeyourai spawn-session|spawn-worktree|update|uninstall|version`: this machine and this checkout.
 
+import { homedir } from 'node:os'
 import { parseArgs } from '../lib/core/args.ts'
 import { hasSession } from '../lib/system/tmux.ts'
 import { runUpdate } from '../commands/update.ts'
@@ -12,7 +13,12 @@ import { launchedHow } from '../commands/update-job.ts'
 import { daemonControl } from '../commands/update-daemon.ts'
 import { spawnSession } from '../commands/spawn-session.ts'
 import { spawnWorktree } from '../commands/spawn-worktree.ts'
-import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
+import { botServices, stopAndRetire } from '../commands/bot-lifecycle.ts'
+import { backgroundDeps } from '../commands/daemon-background.ts'
+import { declaredBotsHere, execRaw, realFs, uninstall } from '../commands/uninstall.ts'
+import { daemonUnit } from '../lib/system/daemon-unit.ts'
+import { userServicesUp } from '../lib/system/service-manager.ts'
+import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
 
@@ -124,4 +130,50 @@ const version: Command = {
   run: async () => void process.stdout.write(`seeyourai ${harnessVersion()}\n`),
 }
 
-export const machineCommands: Command[] = [spawnSessionCmd, spawnWorktreeCmd, update, version]
+const uninstallCmd: Command = {
+  name: 'uninstall',
+  // It must not start the dashboard it is about to remove.
+  startsDaemon: false,
+  help: [
+    '  seeyourai uninstall [--dry-run] [--yes] [--purge]',
+    '                                       remove what install put down: the tick (only its own crontab',
+    '                                       lines), every bot stopped one at a time and its service put away,',
+    '                                       the dashboard service or background process, the command and its',
+    '                                       <bot> shortcuts, the PATH line, ~/.seeyourai/runtime. Lists all of',
+    '                                       it first and asks (--yes: does not ask). Keeps bot folders and',
+    '                                       ~/.seeyourai (settings, declarations, secrets); --purge removes',
+    '                                       ~/.seeyourai too, but never a bot folder, checkouts/, provisioned/',
+    '                                       or providers/. A failed step keeps the command, to run it again.',
+    '                                       --dry-run: list it, change nothing. Exit 1 = something failed or',
+    '                                       could not be checked',
+  ],
+  run: cmdUninstall,
+}
+
+async function cmdUninstall(args: string[]): Promise<void> {
+  const { positionals, bools } = parseArgs(args, { boolFlags: ['dry-run', 'yes', 'purge'] })
+  if (positionals.length) die('usage: seeyourai uninstall [--dry-run] [--yes] [--purge]')
+  const life = lifecycle(undefined)
+  process.exitCode = await uninstall(
+    { purge: !!bools.purge, dryRun: !!bools['dry-run'], yes: !!bools.yes },
+    {
+      platform: process.platform, home: homedir(), seeyouraiHome: SEEYOURAI_HOME, env: process.env, uid: process.getuid?.() ?? 0,
+      exec: execRaw, fs: realFs,
+      bots: {
+        declared: () => declaredBotsHere(SEEYOURAI_HOME, { hasSession, services: async name => (await botServices(name, life)).map(s => s.file) }),
+        stop: async name => (await stopAndRetire(name, life)).did,
+      },
+      unit: () => daemonUnit(),
+      servicesUp: () => userServicesUp(),
+      background: backgroundDeps(DAEMON_PORT, SEEYOURAI_HOME),
+      binary: compiledBinary(),
+      pause: () => Bun.sleep(250),
+    },
+    {
+      out: text => void process.stdout.write(text),
+      confirm: atTerminal() ? async q => /^y(es)?$/i.test((await askOnce(q)).trim()) : null,
+    },
+  )
+}
+
+export const machineCommands: Command[] = [spawnSessionCmd, spawnWorktreeCmd, update, uninstallCmd, version]

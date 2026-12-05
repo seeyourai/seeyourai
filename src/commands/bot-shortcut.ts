@@ -70,7 +70,7 @@ export async function makeShortcut(runner: string[], bindir: string, name: strin
 }
 
 /** Is this file a `<bot>` shortcut: the wrapper script, or the link older versions made? */
-async function isShortcut(path: string): Promise<boolean> {
+export async function isShortcut(path: string): Promise<boolean> {
   const target = await readlink(path).catch(() => null)
   if (target !== null) return target.endsWith('/bin/seeyourai')
   return (await readFile(path, 'utf8').catch(() => '')).startsWith("#!/bin/sh\n# seeyourai alias for '")

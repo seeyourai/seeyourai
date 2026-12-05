@@ -375,13 +375,26 @@ export async function retireServices(name: string, deps: LifecycleDeps): Promise
   return did
 }
 
+/** Stops it, and puts away what would start it again. Run under the bot's lock. */
+async function stopRetired(name: string, deps: LifecycleDeps): Promise<string[]> {
+  const stopped = await stop(name, deps)
+  const did = stopped.did.filter(l => !stopped.services.some(s => l === staysSays(s.file)))
+  did.push(...(await retireServices(name, deps)))
+  return did
+}
+
+/** Stop a bot and put its services away, as `seeyourai uninstall` does: nothing is left to
+ *  start it again. Its declaration and its folder stay. */
+export async function stopAndRetire(name: string, deps: LifecycleDeps): Promise<LifecycleResult> {
+  await mustBe(name, deps)
+  return withBotLock(deps.seeyouraiHome, name, 'stop', async () => ({ ok: true, did: await stopRetired(name, deps) }))
+}
+
 /** Stop a bot, then remove its declaration. Its folder is never touched. */
 export async function stopAndRemove(name: string, deps: LifecycleDeps & { bindir: string | null }): Promise<RemoveResult> {
   const bot = await mustBe(name, deps)
   return withBotLock(deps.seeyouraiHome, name, 'remove', async () => {
-    const stopped = await stop(name, deps)
-    const did = stopped.did.filter(l => !stopped.services.some(s => l === staysSays(s.file)))
-    did.push(...(await retireServices(name, deps)))
+    const did = await stopRetired(name, deps)
     const { envPath, alias } = await removeDeclaration(botsDirOf(deps.seeyouraiHome), name, deps.bindir)
     did.push(`Removed ${envPath}.`)
     if (alias) did.push(`Removed the '${name}' command (${alias}).`)
