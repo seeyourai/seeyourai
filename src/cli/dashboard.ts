@@ -6,8 +6,8 @@ import { daemonOwner } from '../lib/access/daemon-proof.ts'
 import { journalTickAll } from '../commands/journal-timer.ts'
 import { tlsSetup, tlsStatus } from '../commands/tls.ts'
 import { startDaemon } from '../commands/daemon.ts'
-import { daemonAction, daemonHow, daemonRunning, daemonServiceAction, describePortHolder, foregroundAppApi, foregroundRefusal } from '../commands/daemon-service.ts'
-import { backgroundDeps } from '../commands/daemon-background.ts'
+import { alreadyAnswering, daemonAction, daemonHow, daemonRunning, daemonServiceAction, describePortHolder, foregroundAppApi, foregroundRefusal } from '../commands/daemon-service.ts'
+import { backgroundDeps, claimBackground } from '../commands/daemon-background.ts'
 import { daemonStatus, machineChecks } from '../commands/machine-check.ts'
 import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { userServicesUp } from '../lib/system/service-manager.ts'
@@ -30,15 +30,20 @@ const dashboard: Command = {
 async function cmdDashboard(args: string[]): Promise<void> {
   const { values } = parseArgs(args, { valueFlags: ['port', 'bots-dir'] })
   const port = values.port ? Number(values.port) : DAEMON_PORT
-  // Never starts or kicks the service: this home's that answers is left to run (runDaemon says so).
+  // Never starts or kicks the service: this home's that answers is left to run.
   const answering = await daemonRunning(port)
   const unit = daemonUnit()
   const why = foregroundRefusal(unit, port, !!values.port, answering, unit.file === null || answering || (await userServicesUp()))
   if (why) throw new Error(why)
-  if (answering) return runDaemon(port, values['bots-dir'])
+  if (answering) {
+    const said = alreadyAnswering(port, await daemonOwner(port, SEEYOURAI_HOME))
+    if (said.error) throw new Error(said.text)
+    process.stdout.write(said.text + '\n')
+    return
+  }
   const app = await foregroundAppApi({ port, env: process.env })
   if (app.note) process.stderr.write(`seeyourai dashboard: ${app.note}\n`)
-  await runDaemon(port, values['bots-dir'], app.appApiPort)
+  await runDaemon(port, values['bots-dir'], { appApiPort: app.appApiPort })
 }
 
 const daemon: Command = {
@@ -71,7 +76,7 @@ async function cmdDaemon(args: string[]): Promise<void> {
     const said = await daemonAction(sub, {
       how: () => daemonHow(),
       service: action => daemonServiceAction(action, { bootstrapIfUnloaded: action === 'start' }),
-      background: backgroundDeps(() => daemonRunning(port)),
+      background: backgroundDeps(port, SEEYOURAI_HOME),
       home: SEEYOURAI_HOME, selfRun: SELF_RUN, port,
     })
     process.stdout.write(said + '\n')
@@ -107,8 +112,13 @@ async function cmdTls(args: string[]): Promise<void> {
   die(`tls: unknown subcommand '${sub}' (status|setup)`)
 }
 
-// Start the daemon if it is not running and block until interrupted.
-export async function runDaemon(port: number, botsDir: string | undefined, appApiPort?: null): Promise<void> {
+// Start the daemon if it is not running and block until interrupted. `background`: it is this
+// home's background dashboard (daemon-background.ts), which runs once: a second one exits.
+export async function runDaemon(port: number, botsDir: string | undefined, o: { appApiPort?: null; background?: boolean } = {}): Promise<void> {
+  if (o.background && !claimBackground(SEEYOURAI_HOME)) {
+    process.stderr.write(`seeyourai daemon (pid ${process.pid}): this home's background dashboard is already starting or running; this one exits.\n`)
+    return
+  }
   if (await daemonRunning(port)) {
     process.stdout.write(`seeyourai daemon already running at http://localhost:${port}\n`)
     // Name the holder: under KeepAlive this repeats, and a stray daemon (different env)
@@ -130,7 +140,7 @@ export async function runDaemon(port: number, botsDir: string | undefined, appAp
   leaveTmux(process.env)
   let server
   try {
-    server = await startDaemon({ port, botsDir, seeyouraiHome: SEEYOURAI_HOME, hasSession, version: harnessVersion(), harnessDir: SELF_HARNESS, appApiPort,
+    server = await startDaemon({ port, botsDir, seeyouraiHome: SEEYOURAI_HOME, hasSession, version: harnessVersion(), harnessDir: SELF_HARNESS, appApiPort: o.appApiPort,
       journalCheck: () => journalTickAll({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, deps: { spawn: spawnJournalWorker } }),
     })
   } catch (err) {

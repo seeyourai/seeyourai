@@ -5,6 +5,7 @@
 // foreground. The server itself is daemon.ts.
 
 import { existsSync } from 'node:fs'
+import { otherDaemon, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { assertDaemonOurs, DAEMON_LABEL, DAEMON_UNIT, DEFAULT_PORT, daemonUnit, daemonUnitPath, type DaemonUnit } from '../lib/system/daemon-unit.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
@@ -122,7 +123,7 @@ function defaultEnsureDeps(opts: { port: number; selfRun: string[]; home?: strin
     exists: existsSync,
     unit: () => daemonUnit(),
     servicesUp: () => userServicesUp(),
-    spawnDetached: () => startBackground({ home, selfRun: opts.selfRun, port: opts.port, wait: false }, backgroundDeps(() => daemonRunning(opts.port))),
+    spawnDetached: () => startBackground({ home, selfRun: opts.selfRun, port: opts.port, wait: false }, backgroundDeps(opts.port, home)),
     warn: line => process.stderr.write(line + '\n'),
   }
 }
@@ -167,6 +168,16 @@ export function foregroundRefusal(unit: DaemonUnit, port: number, portGiven: boo
   // Nothing can run that service here (no systemd --user), so its port is free to use.
   if (answering || !servicesUp) return null
   return `port ${port} is this home's dashboard service (${unit.file}), which is not running. Start it: seeyourai daemon start. Or run one here on another port: seeyourai dashboard --port N`
+}
+
+/**
+ * What `seeyourai dashboard` says when a dashboard already answers on its port: plainly, that
+ * it is running and how to stop it. Another account's or home's is an error: this one cannot
+ * run there.
+ */
+export function alreadyAnswering(port: number, owner: DaemonOwner): { text: string; error: boolean } {
+  if (owner === 'other') return { text: otherDaemon(port), error: true }
+  return { text: `seeyourai: the dashboard is already running at http://localhost:${port}. Stop it with: seeyourai daemon stop`, error: false }
 }
 
 export async function ensureDaemonRunning(
@@ -258,8 +269,10 @@ export async function daemonAction(action: DaemonAction, d: DaemonActionDeps): P
   }
   if (action === 'restart') await stopBackground(d.home, d.background)
   else if (await d.background.running()) return `daemon: already running at ${url}`
-  const pid = await startBackground({ home: d.home, selfRun: d.selfRun, port: d.port, wait: true }, d.background)
-  return `daemon ${action} → a background process (pid ${pid}) at ${url}\n  ${how.why} ${tick}`
+  const r = await startBackground({ home: d.home, selfRun: d.selfRun, port: d.port, wait: true }, d.background)
+  if (r.state === 'started') return `daemon ${action} → a background process (pid ${r.pid}) at ${url}\n  ${how.why} ${tick}`
+  if (r.state === 'running') return `daemon: already running at ${url}`
+  return `daemon: already starting${r.pid === null ? '' : ` (pid ${r.pid})`}: another seeyourai command, or the tick, is starting it. It answers at ${url} in a moment (seeyourai daemon status).`
 }
 
 // Who holds the daemon port, so a supervised instance that finds a daemon already
