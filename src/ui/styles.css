@@ -898,3 +898,18 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
 .talk-full .chat-thread { flex: 1 1 auto; min-height: 0; }
 .talk-full .chat-scroll { flex: 1 1 auto; min-height: 0; max-height: none; }
 .talk-full .chat-composer { flex: none; }
+
+/* ---------- capacity: agent trees ---------- */
+
+.cap-takeaways { display: flex; flex-direction: column; gap: 6px; border-left: 3px solid var(--accent-from); }
+.cap-kids { border-left: 1px solid var(--border); margin-left: 3px; padding-left: 12px; }
+.cap-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; min-width: 0; }
+.cap-model { flex: none; }
+.cap-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap-meta { flex: none; margin-left: auto; }
+/* A phone has no room for one line: the description and numbers wrap under the model. */
+@media (max-width: 600px) {
+  .cap-row { flex-wrap: wrap; row-gap: 2px; }
+  .cap-desc { flex-basis: 100%; order: 5; white-space: normal; padding-left: 15px; }
+  .cap-kids { padding-left: 9px; }
+}

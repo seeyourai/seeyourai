@@ -17,7 +17,7 @@ const BOT_COLORS = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#908
 
 // Recognizable, stable colors for the common model families, so "opus" reads as
 // the same band every time; anything unknown falls back to a hashed hue.
-function modelColor(model: string): string {
+export function modelColor(model: string): string {
   const m = model.toLowerCase()
   if (m.includes('opus')) return '#f97316' // accent orange — the expensive one
   if (m.includes('sonnet')) return '#38bdf8'
