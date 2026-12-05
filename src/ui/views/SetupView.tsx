@@ -9,6 +9,7 @@ import { THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { useChatThread } from '../useChatThread.ts'
 import { Command, Link } from '../components/bot-parts.tsx'
 import { SIGN_IN_COMMAND } from '../../lib/claude/sign-in.ts'
+import { botTabHref } from '../bot-tabs.ts'
 import { Form, Progress, type Settled } from './NewBotView.tsx'
 import { MIN_CONTEXT, modelLabel, Warn } from '../components/ProviderPanel.tsx'
 
@@ -433,7 +434,7 @@ function Chat({ bot }: { bot: string }) {
           <b>It answers. You are done.</b>
           <div className="row" style={{ flexWrap: 'wrap', marginTop: 10 }}>
             <Link className="btn" to={`/talk?bot=${encodeURIComponent(bot)}`}>Go on talking</Link>
-            <Link className="btn ghost" to={`/bot/${encodeURIComponent(bot)}`}>Its page</Link>
+            <Link className="btn ghost" to={botTabHref(bot, 'settings')}>Its page</Link>
             <Link className="btn ghost" to="/fleet">All bots</Link>
           </div>
         </div>

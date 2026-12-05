@@ -1,8 +1,9 @@
-// Makes the "Chat is the way in" pictures in docs/media from made-up data: the Chat button on
-// every bot card and on a bot's page, and the chat link it opens:
+// Makes the dashboard's "Chat is the way in" pictures in docs/media from made-up data: the Chat
+// button on every bot card, the chat link it opens, and a bot's page on each of its tabs (Chat,
+// Activity, Schedules, Memory, Settings):
 //
 //   bun scripts/dashboard-chat-media.ts                    all of them, desktop and phone
-//   bun scripts/dashboard-chat-media.ts fleet bot          some, by scene name
+//   bun scripts/dashboard-chat-media.ts fleet tab-chat     some, by scene name
 //   bun scripts/dashboard-chat-media.ts --out DIR fleet    somewhere else (a before/after set)
 //
 // The real dashboard (startDaemon) runs in a process of its own, on an example home in
@@ -62,16 +63,42 @@ interface Scene {
 /** The page has drawn its data. */
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 
+/** A bot page has drawn, on that tab. */
+const onTab = (label: string) => `${drawn} && document.querySelector('.bot-tab.on')?.textContent === ${JSON.stringify(label)} && !!document.querySelector('[data-testid="bot-banner"] .tag')`
+
 const SCENES: Record<string, Scene> = {
   // Every bot, by computer; each card with its Chat button (or, before, without).
   fleet: {
     file: 'chat-first-fleet', path: '/',
     ready: `${drawn} && document.body.innerText.includes('codebot') && document.body.innerText.includes('homebot')`,
   },
-  // A bot's page: the status, then Chat as the main button and Terminal beside it.
-  bot: {
-    file: 'chat-first-bot', path: '/bot/helperbot',
-    ready: `${drawn} && !!document.querySelector('[data-testid="bot-admin"] .tag, [data-testid="bot-admin"] b') && document.body.innerText.includes('helperbot')`,
+  // A bot's page, on each of its tabs: the status above them, then the tab.
+  'tab-chat': {
+    file: 'bot-tabs-chat', path: '/bot/helperbot',
+    // All channels on: Telegram, mail and schedules among the chat.
+    prefs: { 'sya:talk-all-channels': '1' },
+    ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-other')`,
+  },
+  // A bot that needs you: what is wrong stays above the tabs, with the way to Settings.
+  'tab-needs-you': {
+    file: 'bot-tabs-needs-you', path: '/bot/homebot',
+    ready: `${onTab('Chat')} && /in Settings/.test(document.querySelector('[data-testid="bot-banner"]')?.textContent ?? '')`,
+  },
+  'tab-activity': {
+    file: 'bot-tabs-activity', path: '/bot/helperbot/activity',
+    ready: `${onTab('Activity')} && !!document.querySelector('.chat-other')`,
+  },
+  'tab-schedules': {
+    file: 'bot-tabs-schedules', path: '/bot/helperbot/schedules',
+    ready: `${onTab('Schedules')} && document.body.innerText.includes('morning-brief') && !document.body.innerText.includes('weekly-digest')`,
+  },
+  'tab-memory': {
+    file: 'bot-tabs-memory', path: '/bot/helperbot/memory',
+    ready: `${onTab('Memory')} && /memories/i.test(document.body.innerText) && !!document.querySelector('.frow')`,
+  },
+  'tab-settings': {
+    file: 'bot-tabs-settings', path: '/bot/helperbot/settings',
+    ready: `${onTab('Settings')} && !!document.querySelector('[data-testid="bot-admin"] button') && /launch command/i.test(document.body.innerText)`,
   },
   // What Chat opens: the Talk page in chat, on helperbot, although this device last used Talk
   // with researchbot.

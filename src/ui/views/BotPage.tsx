@@ -1,4 +1,5 @@
-// A single bot: what it is made of, and a read-only look inside its folder.
+// A single bot: how it is doing (above the tabs), then its tabs (bot-tabs.ts): Chat, Activity,
+// Schedules, Memory (what it is made of, and a read-only look inside its folder) and Settings.
 //
 // Containment is enforced on the SERVER (lib/bot/botfiles.ts), never here. A withheld file is
 // listed as withheld, with the server's reason.
@@ -9,12 +10,14 @@ import { navigate, usePoll } from '../hooks.ts'
 import { Empty, ErrorBox, Loading, Panel, Stat } from '../components/basics.tsx'
 import { ChannelChips, LinksSection, useHostMap } from '../components/bot-badges.tsx'
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES, parseBotCmd } from '../botcmd.ts'
-import { BotAdmin, Removed } from '../components/BotAdmin.tsx'
+import { BotAdmin, BotBanner, Removed } from '../components/BotAdmin.tsx'
 import { ProviderPanel } from '../components/ProviderPanel.tsx'
 import { AvatarPanel } from '../components/AvatarPanel.tsx'
 import { TelegramPanel } from '../components/TelegramPanel.tsx'
-import { Link } from '../components/bot-parts.tsx'
-import { chatHref } from '../links.ts'
+import { Link, useBotState } from '../components/bot-parts.tsx'
+import { botTabHref, type BotTab } from '../bot-tabs.ts'
+import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
+import { AgendaView } from './AgendaView.tsx'
 
 function InventoryBlocks({ inv }: { inv: Inventory }) {
   return (
@@ -115,7 +118,7 @@ function FileBrowser({ bot, initialPath }: { bot: string; initialPath: string })
 
   // Keep the URL in step so a folder can be linked, bookmarked and refreshed.
   useEffect(() => {
-    const url = `/bot/${encodeURIComponent(bot)}${path ? `?path=${encodeURIComponent(path)}` : ''}`
+    const url = botTabHref(bot, 'memory', path)
     if (location.pathname + location.search !== url) history.replaceState({}, '', url)
   }, [bot, path])
 
@@ -626,27 +629,24 @@ function BotLinksPanel({ bot }: { bot: string }) {
   return <LinksSection data={state.data} />
 }
 
-// The way in: Chat (the Talk page's chat view, for this bot) first; the Terminal view, where
-// commands are typed into the live session, beside it.
-export function TalkToBot({ bot }: { bot: string }) {
-  const terminal = `/terminal?bot=${encodeURIComponent(bot)}`
+// Chat is a tab now; the Terminal view, where commands are typed into the live session, is here.
+export function TerminalLink({ bot }: { bot: string }) {
   return (
-    <div className="card bot-talk" style={{ marginBottom: 18 }} data-testid="bot-talk">
-      <span className="small muted">Talk to {bot}, or type a command into its live session.</span>
-      <div className="bot-talk-actions">
-        <Link className="btn chat-cta" to={chatHref(bot)}>💬 Chat</Link>
-        <Link className="btn ghost" to={terminal}>Terminal</Link>
-      </div>
+    <div className="card bot-talk" style={{ marginBottom: 18 }} data-testid="bot-terminal">
+      <span className="small muted">Type a command into {bot}'s live session.</span>
+      <Link className="btn ghost" to={`/terminal?bot=${encodeURIComponent(bot)}`}>Terminal</Link>
     </div>
   )
 }
 
-export function BotPage({ bot, initialPath }: { bot: string; initialPath: string }) {
+export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; initialPath: string }) {
   const state = usePoll(() => api.inventory(bot), 0, [bot])
   const { hostOf } = useHostMap()
   const host = hostOf(bot)
+  // Read once, for the banner (every tab) and Start / Stop / Restart / Remove (Settings).
+  const live = useBotState(bot, 4000)
   // Started or stopped: what is connected has to be asked again.
-  const [life, setLife] = useState('')
+  const life = live.state?.state ?? ''
   const [removed, setRemoved] = useState<{ bot: string; did: string[] } | null>(null)
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
   return (
@@ -668,13 +668,26 @@ export function BotPage({ bot, initialPath }: { bot: string; initialPath: string
               {inv.bot}<span className="botname-host" style={{ fontSize: 18 }}>@{host ?? '…'}</span>
             </h1>
             <div className="mono-sm faint" style={{ marginBottom: 18 }}>{inv.dir}</div>
-            <BotAdmin key={bot} bot={bot} onRemoved={did => setRemoved({ bot, did })} onState={setLife} />
-            <TalkToBot bot={bot} />
-            <BotLinksPanel bot={bot} />
-            <ChannelStatusPanel key={life} bot={bot} />
-            <BotConfigPanel bot={bot} />
-            <InventoryBlocks inv={inv} />
-            <FileBrowser bot={bot} initialPath={initialPath} />
+            <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
+            <BotTabBar bot={bot} tab={tab} />
+            {tab === 'chat' && <BotChatTab bot={bot} />}
+            {tab === 'activity' && <BotActivityTab bot={bot} />}
+            {tab === 'schedules' && <AgendaView bot={bot} />}
+            {tab === 'memory' && (
+              <>
+                <InventoryBlocks inv={inv} />
+                <FileBrowser bot={bot} initialPath={initialPath} />
+              </>
+            )}
+            {tab === 'settings' && (
+              <>
+                <BotAdmin key={bot} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
+                <TerminalLink bot={bot} />
+                <BotLinksPanel bot={bot} />
+                <ChannelStatusPanel key={life} bot={bot} />
+                <BotConfigPanel bot={bot} />
+              </>
+            )}
           </>
         )}
       </Panel>

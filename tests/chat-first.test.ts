@@ -1,6 +1,6 @@
-// Chat is the way in to a bot: every bot card and every bot page links to that bot's chat, the
-// Talk page in its chat view (`/talk?bot=X&mode=chat`), and a bot on a computer that is not
-// answering says why instead.
+// Chat is the way in to a bot: every bot card links to that bot's chat, the Talk page in its chat
+// view (`/talk?bot=X&mode=chat`), and a bot on a computer that is not answering says why instead.
+// (A bot's own page opens on its Chat tab: bot-tabs.test.ts.)
 
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
@@ -14,7 +14,6 @@ const ui = (f: string) => import(`../src/ui/${f}`)
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): { kind: string; tab: string } }
 type CardBot = { bot: string; host: string; local: boolean; reachable?: boolean }
 const { BotCardActions } = (await ui('views/FleetView.tsx')) as { BotCardActions: (p: { b: CardBot }) => ReactElement }
-const { TalkToBot } = (await ui('views/BotPage.tsx')) as { TalkToBot: (p: { bot: string }) => ReactElement }
 
 /** What the Talk page makes of an address: its route, the bot it talks to and the view it opens in. */
 function opened(href: string, remembered: { bot?: string; mode?: 'talk' | 'chat' } = {}) {
@@ -69,12 +68,5 @@ describe('the buttons', () => {
     const html = renderToStaticMarkup(createElement(BotCardActions, { b: { bot: 'buildbot', host: 'demo-linux', local: false, reachable: false } }))
     expect(hrefs(html)).toEqual([])
     expect(html).toContain('demo-linux is not answering')
-  })
-  test('a bot page: Chat is the main button, Terminal the second', () => {
-    const html = renderToStaticMarkup(createElement(TalkToBot, { bot: 'helperbot' }))
-    expect(hrefs(html)).toEqual(['/talk?bot=helperbot&mode=chat', '/terminal?bot=helperbot'])
-    expect(html).toMatch(/class="btn chat-cta"[^>]*>💬 Chat</)
-    expect(html).toMatch(/class="btn ghost"[^>]*>Terminal</)
-    expect(html).not.toContain('Open terminal')
   })
 })

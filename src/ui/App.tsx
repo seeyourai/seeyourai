@@ -18,6 +18,7 @@ import { TalkView } from './views/TalkView.tsx'
 import { SetupView } from './views/SetupView.tsx'
 import { NewBotView } from './views/NewBotView.tsx'
 import { BotPage } from './views/BotPage.tsx'
+import { botTabOf, type BotTab } from './bot-tabs.ts'
 import { AccessView } from './views/AccessView.tsx'
 import { api } from './api.ts'
 import { movedTo } from './links.ts'
@@ -46,6 +47,8 @@ interface Route {
   /** No page has this address: Fleet is shown instead. */
   unknown?: true
   bot?: string
+  /** A bot's page: which of its tabs (bot-tabs.ts). */
+  botTab?: BotTab
   path?: string
   /** Setup: what was chosen. Whether it is done is read off the machine. */
   on?: string
@@ -57,9 +60,10 @@ export function parseRoute(pathname: string): Route {
   const p = rawPath || '/'
   const query = new URLSearchParams(rawQuery ?? '')
 
-  const bot = /^\/bot\/([^/]+)\/?$/.exec(p)
+  const bot = /^\/bot\/([^/]+)(?:\/([^/]+))?\/?$/.exec(p)
   if (bot?.[1]) {
-    return { kind: 'bot', tab: 'fleet', bot: decodeURIComponent(bot[1]), path: query.get('path') ?? '' }
+    const path = query.get('path') ?? ''
+    return { kind: 'bot', tab: 'fleet', bot: decodeURIComponent(bot[1]), botTab: botTabOf(bot[2], path), path }
   }
   // `made` = a bot made here a moment ago, whose start is being watched.
   if (/^\/new\/?$/.test(p)) return { kind: 'new', tab: 'fleet', bot: query.get('made') ?? undefined }
@@ -215,7 +219,7 @@ export function App() {
       )}
 
       {route.kind === 'bot' && route.bot
-        ? <BotPage bot={route.bot} initialPath={route.path ?? ''} />
+        ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} />
         : route.kind === 'new' ? <NewBotView made={route.bot} />
         : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
         : route.kind === 'moved' ? null
