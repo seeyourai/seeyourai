@@ -10,7 +10,8 @@
   },
   "scripts": {
     "test": "bun test --parallel=4 --timeout=20000",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.ui.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.ui.json && tsc --noEmit -p tools/media/tsconfig.json",
+    "media": "bun tools/media/media.ts",
     "build": "bun scripts/build.ts"
   },
   "dependencies": {
@@ -24,6 +25,8 @@
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@types/three": "0.187.0",
+    "pixelmatch": "8.0.0",
+    "playwright-core": "1.64.1",
     "three": "0.187.0",
     "typescript": "^5.6.0"
   }

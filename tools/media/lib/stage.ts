@@ -1,0 +1,80 @@
+// Starts one example machine's dashboard (stage-server.ts) in a process of its own, with an
+// environment built from nothing, and waits until it answers. Each stage gets a fresh folder
+// under SEEYOURAI_MEDIA_DIR (default /tmp/seeyourai-media), made by this run and deleted by the
+// next; a folder this tool did not make is never touched.
+
+import { existsSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { STAGES, type StageDef, type StageName } from '../stages.ts'
+import { TZ } from './clock.ts'
+
+export const MEDIA_DIR = process.env.SEEYOURAI_MEDIA_DIR || '/tmp/seeyourai-media'
+const MARKER = '.seeyourai-media'
+
+export interface Stage {
+  name: StageName
+  url: string
+  port: number
+  root: string
+  stop: () => Promise<void>
+}
+
+/** A free loopback port. */
+function freePort(): number {
+  const s = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() })
+  const p = s.port!
+  s.stop(true)
+  return p
+}
+
+/** A fresh, empty folder of our own. */
+function freshFolder(dir: string): void {
+  if (existsSync(dir)) {
+    if (!existsSync(join(dir, MARKER))) throw new Error(`${dir} exists and was not made by bun run media: move it away or set SEEYOURAI_MEDIA_DIR`)
+    rmSync(dir, { recursive: true, force: true })
+  }
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  writeFileSync(join(dir, MARKER), 'made by bun run media (tools/media); deleted by the next run\n')
+}
+
+export async function startStage(name: StageName): Promise<Stage> {
+  const def: StageDef = STAGES[name]
+  if (!existsSync(MEDIA_DIR)) freshFolder(MEDIA_DIR)
+  else if (!existsSync(join(MEDIA_DIR, MARKER))) throw new Error(`${MEDIA_DIR} exists and was not made by bun run media: set SEEYOURAI_MEDIA_DIR`)
+  const root = join(MEDIA_DIR, name)
+  freshFolder(root)
+  const log = join(MEDIA_DIR, `${name}.log`)
+  for (const d of ['bin', 'tmp']) mkdirSync(join(root, d))
+  const port = def.port
+  if (await fetch(`http://127.0.0.1:${port}/healthz`).then(() => true, () => false)) throw new Error(`port ${port} is taken: stop what is on it`)
+
+  // Built from nothing: a bot session's BOT_*, SEEYOURAI_* and TELEGRAM_* must not get in.
+  const env: Record<string, string> = {
+    HOME: root, USER: 'demo', LOGNAME: 'demo', SHELL: '/bin/sh', LANG: 'en_US.UTF-8', TZ, PATH: join(root, 'bin'), TMPDIR: join(root, 'tmp'),
+    CLAUDE_CONFIG_DIR: join(root, '.claude'), SEEYOURAI_HOME: join(root, '.seeyourai'),
+    SEEYOURAI_APP_PORT: 'off', SEEYOURAI_KOKORO: 'off', SEEYOURAI_TLS_PORT: String(freePort()),
+    // The harness's own backstop: no service, LaunchAgent, peer or live mailbox is touched.
+    SEEYOURAI_TEST_SANDBOX: '1', SEEYOURAI_TEST_HOME: join(root, '.seeyourai'),
+    TMUX_TMPDIR: join(root, 'tmux'),
+    ...def.env?.(root),
+  }
+  const out = openSync(log, 'w')
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, 'stage-server.ts'), name, root, String(port)], { cwd: root, env, stdin: 'ignore', stdout: out, stderr: out })
+  const url = `http://127.0.0.1:${port}`
+  for (let i = 0; ; i++) {
+    if (await fetch(`${url}/healthz`).then(r => r.ok, () => false)) break
+    if (child.exitCode !== null || i > 300) {
+      child.kill()
+      await child.exited
+      throw new Error(`the example dashboard (${name}) did not start: see ${log}`)
+    }
+    await Bun.sleep(100)
+  }
+  return {
+    name, url, port, root,
+    stop: async () => {
+      child.kill()
+      await child.exited
+    },
+  }
+}

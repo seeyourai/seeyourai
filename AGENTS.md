@@ -72,6 +72,12 @@ green (see the testing convention below — real behavior, not syntax-only).
   tmux, isolate with a private `TMUX_TMPDIR` (short path — the socket has a
   ~104-byte limit) so tests never hit this machine's real sessions. Don't ship
   engine changes on typecheck alone.
+- **Every picture in `docs/media` can be made again.** `bun run media` makes them
+  from made-up data ([tools/media](tools/media/README.md)), one scene per file; it
+  is the only way they are made. A PR that adds or changes one adds or changes its
+  scene (`tools/media/scenes/`), runs `bun run media <scene>` and looks at the
+  result, then runs `bun run media --check-churn` and puts back any picture it
+  lists (changed bytes, same look). That check is local: CI has no webp tools.
 - **Keep both consumption models working** (the shared install, and a submodule
   inside a bot's repo) — they share `config.ts`'s `resolveBotContext` `BOT_DIR`/`SEEYOURAI_DIR`
   resolution.
