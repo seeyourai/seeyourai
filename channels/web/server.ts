@@ -40,7 +40,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync } from 'fs'
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -298,10 +298,28 @@ function threadFiles(): string[] {
   }
 }
 
+// Each thread file as it was when last read whole: its size and mtime, and its line count.
+// A drain (a watch event, or the fallback sweep in ../follow.ts) reads only a file that
+// changed since, or whose read position was moved by someone else; and writes the read
+// positions only when one moved.
+const lastRead = new Map<string, { sig: string; total: number }>()
+function fileSig(f: string): string | null {
+  try {
+    const st = statSync(join(THREADS_DIR, f))
+    return `${st.size}:${st.mtimeMs}`
+  } catch {
+    return null
+  }
+}
+
 function notifyAll(): void {
   const state = readState()
+  let moved = false
   for (const f of threadFiles()) {
     const tid = f.replace(/\.jsonl$/, '')
+    const sig = fileSig(f)
+    const was = lastRead.get(f)
+    if (sig !== null && was?.sig === sig && state.processed[tid] === was.total) continue
     const got = newInbound(f, state.processed[tid] ?? 0)
     if (!got) continue
     for (const { content, meta } of got.items) {
@@ -312,9 +330,11 @@ function notifyAll(): void {
         .then(() => process.stderr.write(`web channel: delivered ${what}\n`))
         .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
     }
+    if (state.processed[tid] !== got.total) moved = true
     state.processed[tid] = got.total // also resyncs a file that shrank
+    if (sig !== null) lastRead.set(f, { sig, total: got.total })
   }
-  writeState(state)
+  if (moved) writeState(state)
 }
 
 // Inject mode. At least once: a line counts as processed only after the harness

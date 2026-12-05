@@ -4,9 +4,7 @@
 // Bots use the `claude-plan-limits` SKILL and not this tool: an MCP server's schemas are re-sent with
 // every request, a skill costs one line until invoked. This is for other MCP clients.
 
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
 import { planLimits } from '../lib/claude/plan-limits.ts'
 import { planAdvice } from '../lib/claude/plan-advice.ts'
@@ -43,7 +41,21 @@ const TOOLS = [
   },
 ]
 
-function buildServer(opts: McpOpts): Server {
+// The MCP SDK is loaded on the first /mcp request, not with this module: its schemas take about
+// 8 MB, and every seeyourai process loads the daemon's modules (the CLI's table of commands),
+// including each bot's watchdog for its whole life.
+type Sdk = Awaited<ReturnType<typeof importSdk>>
+const importSdk = async () => {
+  const [{ Server }, { WebStandardStreamableHTTPServerTransport }, { CallToolRequestSchema, ListToolsRequestSchema }] = await Promise.all([
+    import('@modelcontextprotocol/sdk/server/index.js'),
+    import('@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'),
+    import('@modelcontextprotocol/sdk/types.js'),
+  ])
+  return { Server, WebStandardStreamableHTTPServerTransport, CallToolRequestSchema, ListToolsRequestSchema }
+}
+let sdk: Promise<Sdk> | undefined
+
+function buildServer({ Server, CallToolRequestSchema, ListToolsRequestSchema }: Sdk, opts: McpOpts): Server {
   const gather = () =>
     gatherSchedules({
       botsDir: opts.botsDir,
@@ -88,8 +100,9 @@ function buildServer(opts: McpOpts): Server {
 // fresh server+transport per request — cheap for a low-traffic admin endpoint.
 export function createMcpHandler(opts: McpOpts): (req: Request) => Promise<Response> {
   return async req => {
-    const server = buildServer(opts)
-    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
+    const loaded = await (sdk ??= importSdk().catch(e => { sdk = undefined; throw e }))
+    const server = buildServer(loaded, opts)
+    const transport = new loaded.WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
     await server.connect(transport)
     try {
       return await transport.handleRequest(req)

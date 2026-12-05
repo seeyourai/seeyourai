@@ -19,7 +19,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { launchService } from '../src/commands/launch.ts'
+import { ASK_TMUX_EVERY, launchService, whileSessionLives } from '../src/commands/launch.ts'
 import { attachOrStart } from '../src/commands/bot.ts'
 import { restartService } from '../src/commands/restart.ts'
 import { hasSession, leaveTmux, newSession, killSession } from '../src/lib/system/tmux.ts'
@@ -133,6 +133,42 @@ describe('launchService', () => {
     expect(dumped).toContain(`BOT_NAME=${session}`)
     expect(dumped).toContain(`BOT_ENV=${ctx.botEnvPath}`)
   }, 10_000)
+})
+
+// What launch does every 5 s for a bot's whole life, with tmux and the clock replaced: each
+// look either asks tmux (a process) or only checks the pane's pid (a syscall).
+describe('whileSessionLives', () => {
+  function world(o: { alive: (look: number) => boolean; session: (look: number) => boolean }) {
+    let look = 0
+    const asked: number[] = []
+    const deps = {
+      hasSession: async () => (asked.push(look), o.session(look)),
+      panePids: async () => [4242],
+      pidAlive: (pid: number) => pid === 4242 && o.alive(look),
+      sleep: async () => void look++,
+    }
+    return { deps, asked, looks: () => look }
+  }
+
+  test('while the pane process lives, tmux is asked only every ASK_TMUX_EVERY looks', async () => {
+    const w = world({ alive: () => true, session: look => look < 3 * ASK_TMUX_EVERY })
+    await whileSessionLives('s', { deps: w.deps })
+    expect(w.asked).toEqual([0, ASK_TMUX_EVERY, 2 * ASK_TMUX_EVERY, 3 * ASK_TMUX_EVERY])
+  })
+
+  test('the look after the pane process dies asks tmux, and an ended session returns at once', async () => {
+    const w = world({ alive: look => look < 5, session: look => look < 5 })
+    await whileSessionLives('s', { deps: w.deps })
+    expect(w.asked).toEqual([0, 5])
+    expect(w.looks()).toBe(5)
+  })
+
+  test('a session that outlives its pane process is asked about on every look until it ends', async () => {
+    // pidAlive is false from look 2 on, but the session lives until look 7: tmux is asked each look.
+    const w = world({ alive: look => look < 2, session: look => look < 7 })
+    await whileSessionLives('s', { deps: w.deps })
+    expect(w.asked).toEqual([0, 2, 3, 4, 5, 6, 7])
+  })
 })
 
 describe('attachOrStart', () => {

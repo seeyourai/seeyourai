@@ -9,8 +9,8 @@
 import type { BotContext } from '../lib/bot/config.ts'
 import { assertProviderLaunchable } from '../lib/bot/provider.ts'
 import type { Logger } from '../lib/core/log.ts'
-import { tmuxAvailable, hasSession } from '../lib/system/tmux.ts'
-import { sleep } from '../lib/system/proc.ts'
+import { tmuxAvailable, hasSession, panePids } from '../lib/system/tmux.ts'
+import { pidAlive, sleep } from '../lib/system/proc.ts'
 import { startDetached } from './bot-lifecycle.ts'
 
 
@@ -42,8 +42,37 @@ export async function launchService(ctx: BotContext, watchdogCommand: string[], 
 
   // Stay in the foreground while the session lives so launchd/systemd
   // supervise it.
-  while (await hasSession(ctx.tmuxSession)) {
-    await sleep(o.pollMs ?? 5000)
-  }
+  await whileSessionLives(ctx.tmuxSession, { pollMs: o.pollMs })
   await log(`session '${ctx.tmuxSession}' ended`)
+}
+
+export interface SessionWatchDeps {
+  hasSession: (session: string) => Promise<boolean>
+  panePids: (session: string) => Promise<number[]>
+  pidAlive: (pid: number) => boolean
+  sleep: (ms: number) => Promise<void>
+}
+
+/** How many looks in a row may trust the pane's process alone before tmux is asked again. */
+export const ASK_TMUX_EVERY = 12
+
+/**
+ * Returns once the session has ended, looking every `pollMs`. Most looks cost no process:
+ * while the pane's process (the watchdog) is alive the session is too, which `kill(pid, 0)`
+ * answers. tmux is asked when that process is gone (or unknown), and every ASK_TMUX_EVERY-th
+ * look anyway, for a session that outlives its first process. Asking tmux each time was a
+ * `tmux has-session` every 5 s for every bot's whole life.
+ */
+export async function whileSessionLives(session: string, o: { pollMs?: number; deps?: Partial<SessionWatchDeps> } = {}): Promise<void> {
+  const d: SessionWatchDeps = { hasSession, panePids, pidAlive, sleep, ...o.deps }
+  let pids: number[] = []
+  for (let look = 0; ; look++) {
+    if (look % ASK_TMUX_EVERY !== 0 && pids.some(d.pidAlive)) {
+      await d.sleep(o.pollMs ?? 5000)
+      continue
+    }
+    if (!(await d.hasSession(session))) return
+    pids = await d.panePids(session)
+    await d.sleep(o.pollMs ?? 5000)
+  }
 }
