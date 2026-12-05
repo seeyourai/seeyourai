@@ -1,4 +1,4 @@
-// A bot's page has tabs (Chat · Activity · Schedules · Memory · Settings), opening on Chat, and the
+// A bot's page has tabs (Chat · Board · Activity · Schedules · Memory · Settings), opening on Chat, and the
 // tab is in the address: /bot/<name> is Chat, /bot/<name>/<tab> the others, ?path= the folder
 // open on Memory.
 
@@ -49,10 +49,10 @@ describe('the tab in the address', () => {
 })
 
 describe('the tab bar', () => {
-  test('five tabs in order, Chat first, the open one marked', () => {
+  test('six tabs in order, Chat first, the open one marked', () => {
     const html = renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'schedules' }))
-    expect(hrefs(html)).toEqual(['/bot/helperbot', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory', '/bot/helperbot/settings'])
-    expect([...html.matchAll(/>([A-Z][a-z]+)</g)].map(m => m[1])).toEqual(['Chat', 'Activity', 'Schedules', 'Memory', 'Settings'])
+    expect(hrefs(html)).toEqual(['/bot/helperbot', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory', '/bot/helperbot/settings'])
+    expect([...html.matchAll(/>([A-Z][a-z]+)</g)].map(m => m[1])).toEqual(['Chat', 'Board', 'Activity', 'Schedules', 'Memory', 'Settings'])
     expect(html.match(/class="bot-tab on"[^>]*>([A-Za-z]+)</)?.[1]).toBe('Schedules')
     expect(html.match(/bot-tab on/g)).toHaveLength(1)
   })

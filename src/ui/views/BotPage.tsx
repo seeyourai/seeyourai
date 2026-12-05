@@ -1,4 +1,4 @@
-// A single bot: how it is doing (above the tabs), then its tabs (bot-tabs.ts): Chat, Activity,
+// A single bot: how it is doing (above the tabs), then its tabs (bot-tabs.ts): Chat, Board, Activity,
 // Schedules, Memory (what it is made of, and a read-only look inside its folder) and Settings.
 //
 // Containment is enforced on the SERVER (lib/bot/botfiles.ts), never here. A withheld file is
@@ -18,6 +18,7 @@ import { TelegramPanel } from '../components/TelegramPanel.tsx'
 import { Link, useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../bot-tabs.ts'
 import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
+import { BoardTab } from '../components/BoardTab.tsx'
 import { AgendaView } from './AgendaView.tsx'
 
 function InventoryBlocks({ inv }: { inv: Inventory }) {
@@ -701,6 +702,7 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
             <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
             <BotTabBar bot={bot} tab={tab} />
             {tab === 'chat' && <BotChatTab bot={bot} />}
+            {tab === 'board' && <BoardTab bot={bot} />}
             {tab === 'activity' && <BotActivityTab bot={bot} />}
             {tab === 'schedules' && <AgendaView bot={bot} />}
             {tab === 'memory' && (

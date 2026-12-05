@@ -1,0 +1,109 @@
+// What a board is, with no file or DOM in it: the shapes the daemon answers with and the page
+// draws, and who a task is assigned to. lib/bot/board.ts (the files) re-exports it.
+
+export interface BoardComment { author: string; created: string; body: string }
+
+export interface BoardTask {
+  id: string
+  title: string
+  status: string
+  assignee: string[]
+  labels: string[]
+  dependencies: string[]
+  created: string
+  updated: string
+  /** Position within its lane: lower first. Absent = after those that have one. */
+  ordinal?: number
+  priority?: string
+  description: string
+  notes: string
+  comments: BoardComment[]
+}
+
+export interface Board {
+  /** false: no backlog/ folder yet (the page shows its empty state). */
+  exists: boolean
+  statuses: string[]
+  /** The lane a new task starts in. */
+  defaultStatus: string
+  /** What a finished task's status is called. */
+  doneStatus: string
+  tasks: BoardTask[]
+}
+
+/** One change a person makes on the board: what the page sends, what the daemon applies. */
+export type BoardAction =
+  | { action: 'add'; title: string; description?: string; status?: string; assignee?: string[]; labels?: string[] }
+  | { action: 'edit'; id: string; title?: string; description?: string; assignee?: string[]; labels?: string[]; priority?: string }
+  | { action: 'move'; id: string; status: string; index?: number }
+  | { action: 'done'; id: string }
+  | { action: 'note'; id: string; text: string }
+
+// ---------------------------------------------------------------- who is who
+
+/** Assignees that mean the person, not a bot. Compared without a leading @, lower-cased. */
+export const HUMAN_NAMES = ['human', 'owner', 'me']
+/** What the board writes for the person. */
+export const HUMAN = '@human'
+
+const bare = (a: string) => a.trim().replace(/^@/, '').toLowerCase()
+
+/** An assignee as a chip: the person, the bot whose board it is, or another bot. */
+export function assigneeKind(assignee: string, bot: string): 'human' | 'self' | 'other' {
+  const a = bare(assignee)
+  if (HUMAN_NAMES.includes(a)) return 'human'
+  return a === bot.toLowerCase() ? 'self' : 'other'
+}
+
+export const isHuman = (assignee: string): boolean => HUMAN_NAMES.includes(bare(assignee))
+
+/** Finished: the status Done (any case), or the last lane of a board that has several. */
+export function isDone(status: string, statuses: string[]): boolean {
+  if (status.trim().toLowerCase() === 'done') return true
+  return statuses.length > 1 && status === statuses[statuses.length - 1]
+}
+
+// ---------------------------------------------------------------- what to do first
+
+export const PRIORITIES = ['none', 'low', 'medium', 'high'] as const
+export type Priority = (typeof PRIORITIES)[number]
+
+/** A task's `priority` as one of the four, whatever its case; anything else (or nothing) is none. */
+export function priorityOf(p: string | undefined): Priority {
+  const v = (p ?? '').trim().toLowerCase()
+  return (PRIORITIES as readonly string[]).includes(v) ? (v as Priority) : 'none'
+}
+
+/**
+ * A task id as a dependency names it. Backlog.md writes `task-3`, `TASK-3` or just `3` for the
+ * same task (and `task-3.1` for a subtask), so the prefix and the case do not count: the
+ * number does. An id with no number is compared as lower-cased text.
+ */
+export function taskKey(id: string): string {
+  const n = /(\d+(?:\.\d+)*)\s*$/.exec(id.trim())?.[1]
+  return n ?? id.trim().toLowerCase()
+}
+
+/** How many OTHER unfinished tasks on the board list `task` in their dependencies: what finishing it frees. */
+export function countBlocked(task: Pick<BoardTask, 'id'>, tasks: BoardTask[], statuses: string[]): number {
+  const key = taskKey(task.id)
+  return tasks.filter(t => t.id !== task.id && !isDone(t.status, statuses) && t.dependencies.some(d => taskKey(d) === key)).length
+}
+
+export interface WaitingItem { bot: string; task: BoardTask; blocks: number }
+
+/**
+ * The order of the person's inbox: higher priority first, then the task that frees the most
+ * other work, then the oldest (created, else updated; no date last). Ties keep a steady order
+ * by bot and id so the list does not shuffle between polls.
+ */
+export function compareWaiting(a: WaitingItem, b: WaitingItem): number {
+  const rank = (x: WaitingItem) => PRIORITIES.indexOf(priorityOf(x.task.priority))
+  const age = (x: WaitingItem) => x.task.created || x.task.updated || '\uffff'
+  const [da, db] = [age(a), age(b)]
+  return rank(b) - rank(a)
+    || b.blocks - a.blocks
+    || (da < db ? -1 : da > db ? 1 : 0)
+    || a.bot.localeCompare(b.bot)
+    || a.task.id.localeCompare(b.task.id, undefined, { numeric: true })
+}
