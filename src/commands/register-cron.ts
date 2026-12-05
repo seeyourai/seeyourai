@@ -16,6 +16,7 @@ import { xmlEscape as xml } from '../lib/core/xml.ts'
 import { execCapture, type ExecResult } from '../lib/system/proc.ts'
 import { serviceLoaded } from '../lib/system/service-manager.ts'
 import { expand, real, serviceSays } from '../lib/system/service-file.ts'
+import { toolDirs } from '../lib/system/tool-dirs.ts'
 
 const BEGIN = '# >>> SEEYOURAI TICK (managed by seeyourai; do not edit) >>>'
 const END = '# <<< SEEYOURAI TICK <<<'
@@ -39,13 +40,14 @@ async function toolPath(tools: string[], base: string[]): Promise<string> {
 
 // cron runs with a minimal PATH (typically /usr/bin:/bin) that has neither `bun` nor
 // `tmux`, so the managed block sets one. Without it every tick dies with `bun: not found`.
+// The usual tool folders follow (toolDirs), for a tool installed after the line was written.
 export function resolveCronPath(): Promise<string> {
-  return toolPath(['bun', 'tmux'], ['/usr/local/bin', '/usr/bin', '/bin'])
+  return toolPath(['bun', 'tmux'], [...toolDirs(), '/usr/bin', '/bin'])
 }
 
 /** A LaunchAgent starts with a minimal PATH too; Homebrew's folders are where tmux usually is. */
 export function resolveTickPath(): Promise<string> {
-  return toolPath(['tmux', 'claude', 'bun'], ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'])
+  return toolPath(['tmux', 'claude', 'bun'], [...toolDirs(), '/usr/bin', '/bin'])
 }
 
 function buildDesiredCrontab(existing: string, blockLines: string[]): string {

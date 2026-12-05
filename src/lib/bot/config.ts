@@ -5,7 +5,6 @@
 
 import { mkdir, readdir } from 'node:fs/promises'
 import { defaultHarnessHome } from '../core/harness-home.ts'
-import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import { expandTilde } from '../core/paths.ts'
@@ -14,6 +13,7 @@ import { sessionOf } from './bot-roster.ts'
 import { resolveOperator } from '../channels/operator.ts'
 import { isRestrictedBot } from './restricted.ts'
 import { showSuperprojectWorkingTree } from '../system/git.ts'
+import { toolDirs } from '../system/tool-dirs.ts'
 import { applyProviderEnv, dropLeakedProviderEnv, providerBotCmd, resolveProvider, type BotProvider } from './provider.ts'
 
 export const NOTIFY_CMD_INTERNAL_TELEGRAM = 'internal:telegram'
@@ -258,10 +258,11 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   }
 }
 
-/** The PATH a bot's claude runs with: the usual places of claude and Homebrew's tools first.
- *  Each directory once, so that a PATH made from one of these again does not grow. */
+/** The PATH a bot's claude runs with: the usual places of claude, bun, Homebrew's and
+ *  Linuxbrew's tools first (toolDirs). Each directory once, so that a PATH made from one of
+ *  these again does not grow. */
 export function botPath(ambientPath: string | undefined, extraPath?: string): string {
-  const dirs = [...(extraPath ? [extraPath] : []), join(homedir(), '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', ambientPath || ''].join(':').split(':')
+  const dirs = [...(extraPath ? [extraPath] : []), ...toolDirs(), ambientPath || ''].join(':').split(':')
   return dirs.filter((d, i) => d && dirs.indexOf(d) === i).join(':')
 }
 

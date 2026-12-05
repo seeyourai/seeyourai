@@ -56,8 +56,19 @@ describe('seeyourai CLI', () => {
     expect(r.stdout).toMatch(/^seeyourai /)
   })
 
-  test('--help lists the verbs', async () => {
+  test('--help is the short list, and says where the rest is', async () => {
     const r = await cli(['--help'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('seeyourai setup')
+    expect(r.stdout).toContain('seeyourai bot new [name]')
+    expect(r.stdout).not.toContain('seeyourai bot run <bot>')
+    expect(r.stdout).toContain('seeyourai --help all')
+    expect(r.stdout.split('\n').length).toBeLessThan(50)
+    expect((await cli([])).stdout).toBe(r.stdout)
+  })
+
+  test('--help all lists the verbs', async () => {
+    const r = await cli(['--help', 'all'])
     expect(r.code).toBe(0)
     expect(r.stdout).toContain('seeyourai bot run <bot>')
     expect(r.stdout).toContain('seeyourai bot add <name>')
@@ -185,7 +196,7 @@ describe('seeyourai CLI', () => {
 // schedules run, so both must reach the same command, with the same result.
 describe('noun-first commands', () => {
   test('help is grouped by noun, and lists bot commands under the bot noun only', async () => {
-    const r = await cli(['--help'])
+    const r = await cli(['--help', 'all'])
     expect(r.code).toBe(0)
     expect(r.stdout).toContain('Bots: seeyourai bot <verb>')
     for (const line of ['seeyourai bot restart <bot>', 'seeyourai bot list', 'seeyourai bot new [name]', 'seeyourai bot logs <bot>', 'seeyourai bot config <bot>',

@@ -1,13 +1,17 @@
 // The dashboard daemon as a service: start, stop and restart it through launchd or systemd
-// (daemonServiceAction), the self-heal every `seeyourai` command runs (ensureDaemonRunning),
-// and what `seeyourai dashboard` checks before it serves in the foreground. The server itself
-// is daemon.ts.
+// (daemonServiceAction), or as a background process where it has no service (daemonAction
+// decides, daemon-background.ts runs it), the self-heal every `seeyourai` command runs
+// (ensureDaemonRunning), and what `seeyourai dashboard` checks before it serves in the
+// foreground. The server itself is daemon.ts.
 
 import { existsSync } from 'node:fs'
 import { assertDaemonOurs, DAEMON_LABEL, DAEMON_UNIT, DEFAULT_PORT, daemonUnit, daemonUnitPath, type DaemonUnit } from '../lib/system/daemon-unit.ts'
 import { execCapture } from '../lib/system/proc.ts'
-import { assertUnitKeepsTmux } from '../lib/system/service-manager.ts'
+import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import { expandTilde } from '../lib/core/paths.ts'
+import { assertUnitKeepsTmux, NO_USER_SYSTEMD, userServicesUp } from '../lib/system/service-manager.ts'
 import { DEFAULT_APP_API_PORT } from './app-api.ts'
+import { backgroundDeps, startBackground, stopBackground, type BackgroundDeps } from './daemon-background.ts'
 
 type Exec = (cmd: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
 
@@ -102,20 +106,25 @@ export interface EnsureDaemonDeps {
   unitPath: () => string | null
   exists: (path: string) => boolean
   unit: () => DaemonUnit
-  spawnDetached: (cmd: string[]) => void
+  /** Can the service manager be asked at all (userServicesUp)? */
+  servicesUp: () => Promise<boolean>
+  /** Starts the background dashboard (daemon-background.ts) without waiting for it. */
+  spawnDetached: () => Promise<unknown>
   warn: (line: string) => void
 }
 
-const defaultEnsureDeps: EnsureDaemonDeps = {
-  running: daemonRunning,
-  serviceStart: () => daemonServiceAction('start'),
-  unitPath: () => daemonUnitPath(),
-  exists: existsSync,
-  unit: () => daemonUnit(),
-  spawnDetached: cmd => {
-    Bun.spawn({ cmd, stdout: 'ignore', stderr: 'ignore', stdin: 'ignore' }).unref()
-  },
-  warn: line => process.stderr.write(line + '\n'),
+function defaultEnsureDeps(opts: { port: number; selfRun: string[]; home?: string }): EnsureDaemonDeps {
+  const home = opts.home ?? expandTilde(process.env.SEEYOURAI_HOME || defaultHarnessHome())
+  return {
+    running: daemonRunning,
+    serviceStart: () => daemonServiceAction('start'),
+    unitPath: () => daemonUnitPath(),
+    exists: existsSync,
+    unit: () => daemonUnit(),
+    servicesUp: () => userServicesUp(),
+    spawnDetached: () => startBackground({ home, selfRun: opts.selfRun, port: opts.port, wait: false }, backgroundDeps(() => daemonRunning(opts.port))),
+    warn: line => process.stderr.write(line + '\n'),
+  }
 }
 
 /** Does something listen on 127.0.0.1:`port`? A doubt (no answer in time) counts as yes. */
@@ -152,18 +161,19 @@ export async function foregroundAppApi(o: { port: number; env: Record<string, st
  * answering or not, or this home's, not answering. null = it may (this home's, `answering`, is
  * left to say it is already running). Starting the service is left to the person.
  */
-export function foregroundRefusal(unit: DaemonUnit, port: number, portGiven: boolean, answering = false): string | null {
+export function foregroundRefusal(unit: DaemonUnit, port: number, portGiven: boolean, answering = false, servicesUp = true): string | null {
   if (unit.file === null || !(unit.port === port || (unit.port === null && !portGiven))) return null
   if (unit.whose !== 'ours') return `port ${port} is another harness home's. ${unit.why} Give another one: seeyourai dashboard --port N`
-  if (answering) return null
+  // Nothing can run that service here (no systemd --user), so its port is free to use.
+  if (answering || !servicesUp) return null
   return `port ${port} is this home's dashboard service (${unit.file}), which is not running. Start it: seeyourai daemon start. Or run one here on another port: seeyourai dashboard --port N`
 }
 
 export async function ensureDaemonRunning(
-  opts: { port: number; selfRun: string[] },
+  opts: { port: number; selfRun: string[]; home?: string },
   deps: Partial<EnsureDaemonDeps> = {},
 ): Promise<EnsureDaemonOutcome> {
-  const d = { ...defaultEnsureDeps, ...deps }
+  const d = { ...defaultEnsureDeps(opts), ...deps }
   if (await d.running(opts.port)) return 'running'
   try {
     await d.serviceStart()
@@ -186,7 +196,9 @@ export async function ensureDaemonRunning(
     d.warn(`seeyourai: no dashboard was started. ${its.why} ${how}`)
     return 'left-to-supervisor'
   }
-  if (unit !== null && its.whose === 'ours') {
+  // A service file nothing can run (no systemd --user here) supervises nothing: the
+  // background process is how the dashboard runs, as when there is no file.
+  if (unit !== null && its.whose === 'ours' && (await d.servicesUp().catch(() => true))) {
     d.warn(
       `seeyourai: daemon not answering on port ${opts.port} and its supervised unit is not running ` +
         `(${unit} is installed but not loaded/started). Not spawning an unsupervised daemon — ` +
@@ -195,11 +207,59 @@ export async function ensureDaemonRunning(
     return 'left-to-supervisor'
   }
   try {
-    d.spawnDetached([...opts.selfRun, 'internal', 'daemon'])
+    await d.spawnDetached()
     return 'spawned-detached'
   } catch {
     return 'spawn-failed' // best-effort only
   }
+}
+
+/**
+ * How this home's dashboard runs here: by the service manager when its service is installed
+ * and the manager can be asked, otherwise as a background process (`why` says which). Another
+ * home's service is left to daemonServiceAction, which refuses it; a home with no service
+ * file at all (a custom SEEYOURAI_HOME, say) runs in the background like any other.
+ */
+export type DaemonHow = { how: 'service' } | { how: 'background'; why: string }
+
+export async function daemonHow(o: { unit?: DaemonUnit; servicesUp?: () => Promise<boolean> } = {}): Promise<DaemonHow> {
+  const unit = o.unit ?? daemonUnit()
+  if (unit.file !== null && unit.whose !== 'ours') return { how: 'service' }
+  if (!(await (o.servicesUp ?? (() => userServicesUp()))())) return { how: 'background', why: NO_USER_SYSTEMD }
+  if (unit.file === null) return { how: 'background', why: 'The dashboard is not installed as a service here.' }
+  return { how: 'service' }
+}
+
+/** What `seeyourai daemon start|stop|restart` does: through the service, or the background process. */
+export interface DaemonActionDeps {
+  how: () => Promise<DaemonHow>
+  service: (action: DaemonAction) => Promise<string>
+  background: BackgroundDeps
+  home: string
+  selfRun: string[]
+  port: number
+}
+
+export async function daemonAction(action: DaemonAction, d: DaemonActionDeps): Promise<string> {
+  const how = await d.how()
+  const url = `http://localhost:${d.port}`
+  if (how.how === 'service') {
+    // A background one from before the service was installed holds the port: it goes first.
+    const stray = action === 'stop' ? null : await stopBackground(d.home, d.background).catch(() => null)
+    const said = await d.service(action)
+    return stray === null ? said : `${said}\n  (stopped the background dashboard, pid ${stray}, that held the port)`
+  }
+  const tick = 'The every-minute tick (seeyourai install-cron) starts it again if it stops, and after a reboot.'
+  if (action === 'stop') {
+    const pid = await stopBackground(d.home, d.background)
+    if (pid !== null) return `daemon stop → stopped the background dashboard (pid ${pid}). The tick starts it again within a minute unless it is removed.`
+    if (await d.background.running()) throw new Error(`a dashboard answers on port ${d.port}, but this did not start it, so it was left alone. Stop it by its pid: lsof -nP -iTCP:${d.port} -sTCP:LISTEN`)
+    return 'daemon: not running; nothing to stop'
+  }
+  if (action === 'restart') await stopBackground(d.home, d.background)
+  else if (await d.background.running()) return `daemon: already running at ${url}`
+  const pid = await startBackground({ home: d.home, selfRun: d.selfRun, port: d.port, wait: true }, d.background)
+  return `daemon ${action} → a background process (pid ${pid}) at ${url}\n  ${how.why} ${tick}`
 }
 
 // Who holds the daemon port, so a supervised instance that finds a daemon already

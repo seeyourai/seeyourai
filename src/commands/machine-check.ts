@@ -21,6 +21,8 @@ import { INSTALL_CLAUDE } from './bot-ready.ts'
 import { defaultServiceDir } from './bot-service.ts'
 import { serviceFiles, serviceSays } from '../lib/system/service-file.ts'
 import { DAEMON_LABEL, DAEMON_UNIT, daemonUnit, daemonUnitPath, type DaemonUnit } from '../lib/system/daemon-unit.ts'
+import { NO_USER_SYSTEMD, userServicesUp } from '../lib/system/service-manager.ts'
+import { howToInstall, toolDirs } from '../lib/system/tool-dirs.ts'
 import { machineWatchdogDir } from './ops-alert.ts'
 import { readDeliveryRecord } from './delivery.ts'
 import { deliveryStatus } from '../lib/channels/delivery.ts'
@@ -28,7 +30,7 @@ import { compiledBinary } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'cli'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'cli'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -68,6 +70,10 @@ export interface MachineDeps {
   shell?: boolean
   /** This is a binary install (that path): it needs no bun. Default: this process. */
   binary?: string | null
+  /** Can the service manager be asked at all (userServicesUp)? Default: asked with `exec`. */
+  servicesUp?: () => Promise<boolean>
+  /** Only these checks (`seeyourai daemon status` asks for the dashboard's alone). Default: all. */
+  only?: MachineCheck['id'][]
 }
 
 type Found = Pick<MachineCheck, 'state' | 'detail' | 'fix'>
@@ -96,13 +102,15 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   const path = botPath((await (d.tmuxPath ?? serverPath)().catch(() => null)) ?? env.PATH)
   // The launcher adds to PATH before this runs; this is what the shell had.
   const shellPath = d.shell ? (env.SEEYOURAI_SHELL_PATH ?? env.PATH ?? '') : null
-  const usual = [join(home, '.local', 'bin'), join(home, '.bun', 'bin'), '/opt/homebrew/bin', '/usr/local/bin'].join(':')
+  const usual = toolDirs(home).join(':')
   // A command run over SSH reads neither .zshrc nor .bashrc.
   const profile = !mac ? '~/.bashrc' : env.SSH_CONNECTION && !env.SSH_TTY ? '~/.zshenv' : '~/.zshrc'
   const which = d.which ?? ((bin: string, p: string) => Bun.which(bin, { PATH: p }))
   const ssh = overSsh(env)
   const binary = d.binary !== undefined ? d.binary : compiledBinary()
 
+  let services: Promise<boolean> | undefined
+  const servicesUp = () => (services ??= (d.servicesUp ?? (() => userServicesUp({ platform: d.platform, exec })))().catch(() => true))
   let asked: Promise<MachineCheck[] | null> | undefined
   const fromDaemon = () => (asked ??= d.askDaemon ? d.askDaemon().catch(() => null) : Promise.resolve(null))
 
@@ -198,7 +206,8 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     const theirs = (d.unit ?? (() => (d.unitPath ? null : daemonUnit())))()
     const owner = await (d.owner ?? daemonOwner)(d.port, d.seeyouraiHome)
     const up = owner !== 'none' && owner !== 'other'
-    if (!unit) return { state: 'unknown', detail: `${up ? 'It is running.' : 'It is not running.'} This system has no service manager that is known here.` }
+    const start = { text: 'Start it.', command: 'seeyourai daemon start' }
+    if (!unit) return up ? { state: 'ok', detail: 'Running as a background process. This system has no service manager that is known here.' } : { state: 'fail', detail: 'Not running. This system has no service manager that is known here.', fix: start }
     if (theirs?.file && theirs.whose !== 'ours') {
       const port = theirs.port === d.port || owner === 'other' ? d.port + 100 : d.port
       const why = `This account has one dashboard service. ${theirs.why}`
@@ -206,6 +215,12 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
         : { state: 'fail', detail: `It is not running. ${why}`, fix: { text: 'Run one for this home, and keep it open.', command: `seeyourai dashboard --port ${port}` } }
     }
     if (owner === 'other') return { state: 'fail', detail: `Not running. ${otherDaemon(d.port)}` }
+    // A container, WSL without systemd, a minimal VM: a background process is how it runs.
+    if (!(await servicesUp())) {
+      return up
+        ? { state: 'warn', detail: `Running as a background process. ${NO_USER_SYSTEMD} The every-minute tick starts it again if it stops.` }
+        : { state: 'fail', detail: `Not running. ${NO_USER_SYSTEMD}`, fix: { text: 'Start it as a background process.', command: 'seeyourai daemon start' } }
+    }
     const install = binary
       ? { text: 'Install it as a service. This also updates the command to the latest release.', command: BINARY_INSTALL }
       : { text: 'Install it as a service, in the seeyourai folder.', command: './install.sh --with-daemon' }
@@ -213,10 +228,24 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     const loaded = mac
       ? (await exec(['launchctl', 'print', `gui/${d.uid ?? process.getuid?.() ?? 0}/${DAEMON_LABEL}`])).code === 0
       : (await exec(['systemctl', '--user', 'is-active', DAEMON_UNIT])).code === 0
-    const start = { text: 'Start it.', command: 'seeyourai daemon start' }
     if (!up) return { state: 'fail', detail: `Installed, but not answering on port ${d.port}.`, fix: start }
     if (!loaded) return { state: ssh && mac ? 'unknown' : 'fail', detail: 'Running, but not as the installed service.', fix: start }
     return { state: 'ok', detail: `Running as a service on port ${d.port}.` }
+  }
+
+  /** A server you SSH into: without linger, systemd ends the dashboard and bots at logout. */
+  async function linger(): Promise<Found> {
+    const user = env.USER || env.LOGNAME || ''
+    const r = user ? await exec(['loginctl', 'show-user', user, '-p', 'Linger']) : null
+    const said = r?.code === 0 ? /^Linger=(yes|no)$/m.exec(r.stdout)?.[1] : undefined
+    if (said === 'yes') return { state: 'ok', detail: 'Services keep running after you log out.' }
+    if (said === 'no') {
+      return {
+        state: 'warn', detail: 'Your user services stop when you log out (Linger=no): on a machine you SSH into, the dashboard and bots end with your last session.',
+        fix: { text: 'Keep them running after logout (asks for your password):', command: 'sudo loginctl enable-linger $USER' },
+      }
+    }
+    return { state: 'unknown', detail: `Could not ask loginctl whether your services outlive a logout${r?.stderr ? ` (${r.stderr})` : ''}.`, fix: { text: 'On a machine you SSH into, keep them running after logout:', command: 'sudo loginctl enable-linger $USER' } }
   }
 
   async function ollama(): Promise<Found> {
@@ -277,17 +306,19 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   }
 
   const checks: Promise<MachineCheck>[] = []
-  const add = (id: MachineCheck['id'], label: string, required: boolean, f: () => Found | Promise<Found>) => checks.push(
+  const wanted = (id: MachineCheck['id']) => !d.only || d.only.includes(id)
+  const add = (id: MachineCheck['id'], label: string, required: boolean, f: () => Found | Promise<Found>) => wanted(id) && checks.push(
     (async () => ({ id, label, required, ...(await Promise.resolve().then(f).catch((e): Found => ({ state: 'unknown', detail: `Could not be checked: ${e instanceof Error ? e.message : String(e)}` }))) }))(),
   )
   add('claude', 'Claude Code', true, claude)
   add('login', 'Logged in to Claude', true, login)
-  add('tmux', 'tmux', true, () => program('tmux', ['-V'], { text: 'Install tmux.', command: mac ? 'brew install tmux' : 'sudo apt install tmux' }, env.PATH ?? ''))
+  add('tmux', 'tmux', true, () => program('tmux', ['-V'], { text: 'Install tmux.', command: howToInstall('tmux', { platform: d.platform, has: cmd => which(cmd, `${env.PATH ?? ''}:${usual}`) !== null }) }, env.PATH ?? ''))
   // The channel servers are started as plain `bun`, on the bot's PATH. A binary runs them itself.
   add('bun', 'Bun', true, () => (binary ? { state: 'ok', detail: `Not needed: this seeyourai is one binary (${binary}).` } : program('bun', ['--version'], INSTALL.bun)))
   add('cron', 'Every-minute tick', true, cron)
   add('daemon', 'Dashboard service', true, daemon)
-  const old = mac ? [] : oldUnits()
+  if (wanted('linger') && (d.platform ?? process.platform) === 'linux' && (await servicesUp())) add('linger', 'Services after logout', false, linger)
+  const old = mac || !wanted('units') ? [] : oldUnits()
   if (old.length) {
     add('units', 'Service files', false, () => ({
       state: 'warn',
@@ -295,7 +326,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
       fix: { text: 'Add the line KillMode=process under [Service] in each, then run this.', command: 'systemctl --user daemon-reload' },
     }))
   }
-  const blind = await blindServices().catch(() => [])
+  const blind = wanted('services') ? await blindServices().catch(() => []) : []
   if (blind.length) {
     add('services', 'Bot services', false, () => {
       const tmux = which('tmux', `${env.PATH ?? ''}:${usual}`)
@@ -353,6 +384,20 @@ export function ago(ms: number): string {
   if (s < 90 * 60) return `${Math.round(s / 60)} min ago`
   if (s < 36 * 3600) return `${Math.round(s / 3600)}h ago`
   return `${Math.round(s / 86400)} days ago`
+}
+
+/**
+ * What `seeyourai daemon status` prints, and its exit code: 0 running, 3 not (as `systemctl
+ * is-active`). The advice is doctor's own "Dashboard service" check, so the two never disagree.
+ */
+export function daemonStatus(owner: DaemonOwner, check: MachineCheck | undefined, port: number): { text: string; code: number } {
+  const up = owner !== 'none' && owner !== 'other'
+  const lines = [up ? `daemon: running at http://localhost:${port}  (dashboard + /api + /mcp)` : owner === 'other' ? `daemon: not running. ${otherDaemon(port)}` : `daemon: not running on port ${port}`]
+  if (check && check.state !== 'ok' && owner !== 'other') {
+    lines.push(`  ${check.detail}`)
+    if (check.fix) lines.push(`  ${check.fix.text}`, ...(check.fix.command ? [`    ${check.fix.command}`] : []))
+  }
+  return { text: lines.join('\n') + '\n', code: up ? 0 : 3 }
 }
 
 export const machineOk = (checks: MachineCheck[]): boolean => !checks.some(c => c.required && c.state === 'fail')

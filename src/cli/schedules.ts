@@ -171,6 +171,8 @@ async function cmdTick(): Promise<void> {
 
 const installCron: Command = {
   name: 'install-cron',
+  // Writing a crontab line or a LaunchAgent needs no dashboard; the first tick starts it.
+  startsDaemon: false,
   help: ['  seeyourai install-cron               install the machine-wide tick (macOS: a LaunchAgent; Linux: a crontab line)'],
   run: cmdInstallCron,
 }

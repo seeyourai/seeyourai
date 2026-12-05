@@ -119,26 +119,43 @@ if [ "$MODE" != binary ]; then
   [ -f "$ROOT/VERSION" ]        || { echo "install: can't find VERSION at $ROOT" >&2; exit 1; }
 fi
 
-# The launcher and the bots look in these too (bin/seeyourai, src/lib/bot/config.ts),
-# and the installers of bun and claude can leave them off a new account's PATH.
+# Where tools are when they are not on PATH; the installers of bun, claude and Linuxbrew
+# can leave them off a new account's PATH. The command, doctor and the tick look in the same
+# folders: this is the list in src/lib/system/tool-dirs.ts, and a test holds the two equal.
+TOOL_HOME_DIRS=".local/bin .bun/bin .linuxbrew/bin"
+TOOL_DIRS="/opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin"
 SHELL_PATH="$PATH"
-for d in "$HOME/.bun/bin" "$HOME/.local/bin" ${SEEYOURAI_TOOL_DIRS-/opt/homebrew/bin /usr/local/bin}; do
-  if [ -d "$d" ]; then case ":$PATH:" in *":$d:"*) ;; *) PATH="$PATH:$d" ;; esac; fi
-done
+add_tool_dir() {
+  if [ -d "$1" ]; then case ":$PATH:" in *":$1:"*) ;; *) PATH="$PATH:$1" ;; esac; fi
+}
+for d in $TOOL_HOME_DIRS; do add_tool_dir "$HOME/$d"; done
+for d in ${SEEYOURAI_TOOL_DIRS-$TOOL_DIRS}; do add_tool_dir "$d"; done
 export PATH
 
+# The one command that installs it here: the same as howToInstall in src/lib/system/tool-dirs.ts.
 how_to_get() {
   case "$1" in
-    bun)    echo "curl -fsSL https://bun.sh/install | bash" ;;
-    claude) echo "curl -fsSL https://claude.ai/install.sh | bash" ;;
-    tmux)   if [ "$(uname)" = Darwin ]; then echo "brew install tmux   (Homebrew: https://brew.sh)"; else echo "sudo apt install tmux   (or your package manager)"; fi ;;
-    git)    if [ "$(uname)" = Darwin ]; then echo "xcode-select --install"; else echo "sudo apt install git   (or your package manager)"; fi ;;
+    bun)    echo "curl -fsSL https://bun.sh/install | bash"; return ;;
+    claude) echo "curl -fsSL https://claude.ai/install.sh | bash"; return ;;
   esac
+  if [ "$(uname)" = Darwin ]; then
+    if [ "$1" = git ]; then echo "xcode-select --install"; else echo "brew install $1   (Homebrew: https://brew.sh)"; fi
+    return
+  fi
+  if command -v brew >/dev/null 2>&1; then echo "brew install $1"
+  elif command -v apt-get >/dev/null 2>&1; then echo "sudo apt-get install -y $1"
+  elif command -v dnf >/dev/null 2>&1; then echo "sudo dnf install -y $1"
+  elif command -v yum >/dev/null 2>&1; then echo "sudo yum install -y $1"
+  elif command -v pacman >/dev/null 2>&1; then echo "sudo pacman -S --noconfirm $1"
+  elif command -v zypper >/dev/null 2>&1; then echo "sudo zypper install -y $1"
+  elif command -v apk >/dev/null 2>&1; then echo "sudo apk add $1"
+  else echo "install $1 with your package manager"; fi
 }
 # All of them at once. Only bun is needed to install from a checkout (a binary needs
-# none); a bot needs the rest.
+# none); a bot needs the rest. What is missing is said again at the end.
 TOOLS="bun tmux claude git"
 [ "$MODE" != binary ] || TOOLS="tmux claude git"
+MISSING=""
 for tool in $TOOLS; do
   if at="$(command -v "$tool")"; then
     (PATH="$SHELL_PATH"; command -v "$tool" >/dev/null) && continue
@@ -146,6 +163,7 @@ for tool in $TOOLS; do
   elif [ "$tool" = bun ]; then
     echo "install: bun is required. Get it:  $(how_to_get bun)" >&2
   else
+    MISSING="$MISSING $tool"
     echo "warn: '$tool' was not found; a bot will not start without it. Get it:  $(how_to_get "$tool")" >&2
   fi
 done
@@ -415,9 +433,28 @@ write_service() {   # $1 = template, $2 = destination, $3 = plist|unit
 # The service file is in place but nothing runs it. The rest of the install still
 # goes on; its exit code says this failed.
 DAEMON_FAILED=0
+DAEMON_STATE="skipped"   # for the summary at the end
 daemon_not_started() {   # $1 = what was run, $2 = its output
   DAEMON_FAILED=1
+  DAEMON_STATE="NOT started (see above)"
   echo "daemon: NOT started: $1 failed${2:+: $2}" >&2
+}
+
+# No service manager to run it (a container, WSL without systemd, a minimal VM): the dashboard
+# runs as a background process. `seeyourai daemon start` does that, and says how it is kept up.
+start_background() {   # $1 = why
+  local out
+  echo "daemon: $1 It runs as a background process instead."
+  if out="$("$BINDIR/seeyourai" daemon start 2>&1)"; then
+    printf '%s\n' "$out" | sed 's/^/daemon: /'
+    DAEMON_STATE="running as a background process (no service manager here; seeyourai daemon start starts it again)"
+  else daemon_not_started "seeyourai daemon start" "$out"; fi
+}
+
+# Can systemd --user be asked at all? Not in a container, WSL without systemd, or a minimal
+# VM: there is no user bus. The same question as userServicesUp in src/lib/system/service-manager.ts.
+user_systemd_up() {
+  command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1
 }
 
 # A `seeyourai` command run before the service existed starts the daemon by
@@ -442,10 +479,16 @@ install_daemon() {
         # load's exit code only reports bad usage, so ask whether the job is there.
         local out
         if out="$(launchctl load -w "$dir/ai.seeyour.daemon.plist" 2>&1)" && launchctl list ai.seeyour.daemon >/dev/null 2>&1
-        then echo "daemon: launched (launchctl)"
+        then echo "daemon: launched (launchctl)"; DAEMON_STATE="running as a service (launchd)"
         else daemon_not_started "launchctl load" "$out"; fi
+      else DAEMON_STATE="service written, not started (SEEYOURAI_NO_LOAD=1)"
       fi ;;
     Linux)
+      if [ "${SEEYOURAI_NO_LOAD:-}" != "1" ] && ! user_systemd_up; then
+        NO_USER_SYSTEMD=1
+        start_background "this machine has no working systemd --user (a container, WSL without systemd, or a minimal VM?), so the dashboard cannot be a service here."
+        return
+      fi
       local dir="${SEEYOURAI_SYSTEMD_USER:-$HOME/.config/systemd/user}"
       mkdir -p "$dir"
       [ "${SEEYOURAI_NO_LOAD:-}" = "1" ] || [ -f "$dir/seeyourai-daemon.service" ] || warn_stray_daemon
@@ -453,10 +496,11 @@ install_daemon() {
       if [ "${SEEYOURAI_NO_LOAD:-}" != "1" ]; then
         local out
         if out="$(systemctl --user daemon-reload 2>&1 && systemctl --user enable --now seeyourai-daemon 2>&1)"
-        then echo "daemon: enabled (systemd --user)"
+        then echo "daemon: enabled (systemd --user)"; DAEMON_STATE="running as a service (systemd --user)"
         else daemon_not_started "systemctl --user enable --now" "$out"; fi
+      else DAEMON_STATE="service written, not started (SEEYOURAI_NO_LOAD=1)"
       fi ;;
-    *) echo "daemon: unsupported OS — start it yourself: seeyourai internal daemon" >&2 ;;
+    *) start_background "there is no service manager this knows on $(uname -s)." ;;
   esac
 }
 
@@ -465,23 +509,50 @@ if [ "$BINDIR" != "$HOME/.seeyourai/bin" ] || [ "${SEEYOURAI_HOME:-$HOME/.seeyou
   echo "note: in a per-bot service file from src/templates/services/, use the command $BINDIR/seeyourai${SEEYOURAI_HOME:+ and set SEEYOURAI_HOME=$SEEYOURAI_HOME}"
 fi
 
+NO_USER_SYSTEMD=0
 if [ "$DO_DAEMON" = "1" ]; then
   install_daemon
 else
-  if [ "$MODE" = binary ]; then echo "daemon: skipped (--no-daemon)"
-  else echo "daemon: skipped (run with --with-daemon to auto-start the dashboard+API+MCP service)"; fi
+  if [ "$MODE" = binary ]; then echo "daemon: skipped (--no-daemon)"; DAEMON_STATE="skipped (--no-daemon); any seeyourai command starts it in the background"
+  else echo "daemon: skipped (run with --with-daemon to auto-start the dashboard+API+MCP service)"; DAEMON_STATE="skipped (--with-daemon makes it a service); any seeyourai command starts it in the background"; fi
 fi
 
-# After the daemon: any other verb starts a daemon itself when none is running,
-# and that one would hold the port the service just installed needs.
+# The tick needs no dashboard: writing a crontab line or a LaunchAgent is all it is, and
+# install-cron does not start one.
+TICK_STATE="skipped"
 if [ "$DO_TICK" = "1" ]; then
-  if MSG="$("$BINDIR/seeyourai" install-cron 2>&1)"; then echo "tick: $MSG"; else echo "tick: (skipped) $MSG" >&2; fi
+  if MSG="$("$BINDIR/seeyourai" install-cron 2>&1)"; then echo "tick: $MSG"; TICK_STATE="every minute"
+  else
+    echo "tick: (skipped) $MSG" >&2
+    TICK_STATE="NOT installed: ${MSG#seeyourai: }. Schedules and backup do not run until it is: seeyourai install-cron"
+  fi
 elif [ "$MODE" = binary ]; then
   echo "tick: skipped (--no-tick; schedules and backup do not run until: seeyourai install-cron)"
+  TICK_STATE="skipped (--no-tick): seeyourai install-cron installs it"
 else
   echo "tick: skipped (run with --with-tick to install the machine tick; schedules do not fire without it)"
+  TICK_STATE="skipped (--with-tick installs it)"
 fi
 
+# On a machine you SSH into, systemd ends a user's services at logout unless linger is on.
+LINGER=""
+if [ "$(uname -s)" = Linux ] && [ "$DO_DAEMON" = 1 ] && [ "$NO_USER_SYSTEMD" = 0 ] && [ "${SEEYOURAI_NO_LOAD:-}" != 1 ] && command -v loginctl >/dev/null 2>&1; then
+  LINGER="$(loginctl show-user "${USER:-$(id -un)}" -p Linger 2>/dev/null)" || LINGER=""
+fi
+
+# The summary: what is here, what is still missing, and the next step, whatever happened above.
+PORT="${SEEYOURAI_PORT:-4300}"
+echo
 echo "installed $("$BINDIR/seeyourai" version 2>/dev/null || echo 'seeyourai')"
-[ "$DAEMON_FAILED" = 0 ] || { echo "install: done, except that the daemon service did not start (see above)" >&2; exit 1; }
-echo "next: in a new terminal, seeyourai setup. Or the dashboard, http://localhost:${SEEYOURAI_PORT:-4300}/setup"
+echo "  command:   $BINDIR/seeyourai"
+echo "  dashboard: $DAEMON_STATE"
+echo "  tick:      $TICK_STATE"
+if [ -n "$MISSING" ]; then
+  echo "Still needed before a bot can start:"
+  for tool in $MISSING; do printf '  %-8s %s\n' "$tool" "$(how_to_get "$tool")"; done
+fi
+if [ "$LINGER" = "Linger=no" ]; then
+  echo "note: your user services stop when you log out (Linger=no). On a machine you SSH into, keep the dashboard and bots running after logout:  sudo loginctl enable-linger \$USER"
+fi
+echo "next: in a new terminal, seeyourai setup. Or the dashboard, http://localhost:$PORT/setup"
+[ "$DAEMON_FAILED" = 0 ] || { echo "install: done, except that the dashboard did not start (see above). Try: seeyourai daemon start" >&2; exit 1; }

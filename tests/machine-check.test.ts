@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { formatChecks, machineChecks, machineOk, type MachineCheck, type MachineDeps } from '../src/commands/machine-check.ts'
+import { daemonStatus, formatChecks, machineChecks, machineOk, type MachineCheck, type MachineDeps } from '../src/commands/machine-check.ts'
 import { daemonOwner, daemonProof, ensureDaemonKey, NONCE_RE } from '../src/lib/access/daemon-proof.ts'
 import { olderThan } from '../src/lib/claude/claude-version.ts'
 import { runSpeechSetup } from '../src/lib/voice/speech-setup.ts'
@@ -64,7 +64,8 @@ describe('programs', () => {
     expect(await get('claude', deps({ which: () => null }))).toMatchObject({ state: 'fail', fix: { command: 'curl -fsSL https://claude.ai/install.sh | bash' } })
   })
   test('installed where bots do not look', async () => {
-    const c = await get('bun', deps({ which: (b, p) => (p.includes('/.bun/bin') && b === 'bun' ? `${root}/.bun/bin/bun` : null) }))
+    // Bots look in the usual folders (toolDirs), so: a folder only this shell has.
+    const c = await get('bun', deps({ shell: true, env: { PATH: '/usual', SEEYOURAI_SHELL_PATH: '/odd' }, which: (b, p) => (p.includes('/odd') && b === 'bun' ? '/odd/bun' : null) }))
     expect(c.state).toBe('fail')
     expect(c.detail).toContain('not where bots look')
   })
@@ -237,6 +238,81 @@ describe('dashboard service', () => {
   })
   test("somebody else's is said", async () => {
     expect((await get('daemon', deps({ owner: async () => 'other' }))).detail).toContain('another account')
+  })
+  test('no systemd --user (a container, WSL, a minimal VM): a background process, and one way to start it', async () => {
+    const linux = { platform: 'linux' as const, servicesUp: async () => false }
+    for (const unitPath of [() => join(root, 'unit.plist'), () => join(root, 'none')]) {
+      const up = await get('daemon', deps({ ...linux, unitPath }))
+      expect(up).toMatchObject({ state: 'warn', detail: expect.stringContaining('Running as a background process. This machine has no working systemd --user') })
+      const down = await get('daemon', deps({ ...linux, unitPath, owner: async () => 'none' }))
+      expect(down).toMatchObject({ state: 'fail', fix: { command: 'seeyourai daemon start' } })
+      expect(down.detail).toContain('no working systemd --user')
+    }
+    // Not installed as a service where there is a manager: install it, as fits this install.
+    expect((await get('daemon', deps({ unitPath: () => join(root, 'none'), binary: '/b/seeyourai', owner: async () => 'none' }))).fix!.command).toContain('install.sh | bash')
+    expect((await get('daemon', deps({ unitPath: () => join(root, 'none'), binary: null, owner: async () => 'none' }))).fix!.command).toBe('./install.sh --with-daemon')
+  })
+  test('no service manager known at all: running is fine; down says how to start it', async () => {
+    expect(await get('daemon', deps({ unitPath: () => null }))).toMatchObject({ state: 'ok' })
+    expect(await get('daemon', deps({ unitPath: () => null, owner: async () => 'none' }))).toMatchObject({ state: 'fail', fix: { command: 'seeyourai daemon start' } })
+  })
+})
+
+describe('daemon status', () => {
+  test('agrees with doctor, and exits 3 when it is not running', async () => {
+    const check = await get('daemon', deps({ platform: 'linux', servicesUp: async () => false, owner: async () => 'none' }))
+    const down = daemonStatus('none', check, 4300)
+    expect(down.code).toBe(3)
+    expect(down.text).toContain('daemon: not running on port 4300')
+    expect(down.text).toContain('seeyourai daemon start')
+    expect(down.text).not.toContain('install.sh')
+    const up = daemonStatus('ours', await get('daemon'), 4300)
+    expect(up).toEqual({ code: 0, text: 'daemon: running at http://localhost:4300  (dashboard + /api + /mcp)\n' })
+    expect(daemonStatus('other', check, 4300).code).toBe(3)
+  })
+  test('a binary install is never told to run ./install.sh', async () => {
+    const check = await get('daemon', deps({ unitPath: () => join(root, 'none'), binary: '/b/seeyourai', owner: async () => 'none' }))
+    expect(daemonStatus('none', check, 4300).text).not.toContain('./install.sh')
+  })
+  test('only the asked check is made', async () => {
+    const c = await machineChecks(deps({ only: ['daemon'] }))
+    expect(c.map(x => x.id)).toEqual(['daemon'])
+  })
+})
+
+describe('services after logout (Linux)', () => {
+  const linger = (stdout: string, code = 0) => deps({
+    platform: 'linux', servicesUp: async () => true, env: { PATH: '/usual', USER: 'demo' },
+    exec: async cmd => { asked.push(cmd.join(' ')); return cmd[0] === 'loginctl' ? { code, stdout, stderr: code ? 'Failed to connect to bus' : '' } : { ...ok, stdout: 'x 3.6a' } },
+  })
+  test('Linger=no warns, with the line that fixes it; nothing is changed', async () => {
+    const c = await get('linger', linger('Linger=no'))
+    expect(c).toMatchObject({ state: 'warn', required: false, fix: { command: 'sudo loginctl enable-linger $USER' } })
+    expect(c.detail).toContain('stop when you log out')
+    expect(asked).toContain('loginctl show-user demo -p Linger')
+    expect(asked.some(a => a.includes('enable-linger'))).toBe(false)
+  })
+  test('Linger=yes is fine; no answer is unknown', async () => {
+    expect((await get('linger', linger('Linger=yes'))).state).toBe('ok')
+    expect((await get('linger', linger('', 1))).state).toBe('unknown')
+  })
+  test('not asked on macOS, nor where there is no systemd --user', async () => {
+    expect((await machineChecks(deps())).some(c => c.id === 'linger')).toBe(false)
+    expect((await machineChecks(deps({ platform: 'linux', servicesUp: async () => false }))).some(c => c.id === 'linger')).toBe(false)
+  })
+})
+
+describe('tmux, where it is not', () => {
+  test('Linux: the install command for the package manager there; Homebrew first', async () => {
+    const none = (has: string[]) => deps({ platform: 'linux', servicesUp: async () => true, which: (bin, p) => (has.includes(bin) && p.includes('/usual') ? `/usual/${bin}` : null) })
+    expect((await get('tmux', none(['apt-get']))).fix!.command).toBe('sudo apt-get install -y tmux')
+    expect((await get('tmux', none(['brew', 'apt-get']))).fix!.command).toBe('brew install tmux')
+  })
+  test('Linuxbrew counts as a usual place', async () => {
+    const at = '/home/linuxbrew/.linuxbrew/bin'
+    const c = await get('tmux', deps({ platform: 'linux', servicesUp: async () => true, env: { PATH: '/usr/bin' }, which: (bin, p) => (bin === 'tmux' && p.split(':').includes(at) ? `${at}/tmux` : null) }))
+    expect(c.detail).not.toContain('Not installed')
+    expect(c.detail).toContain(at)
   })
 })
 

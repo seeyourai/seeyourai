@@ -164,7 +164,7 @@ seeyourai bot peek mybot     # a snapshot of its terminal, and any prompt it is 
 seeyourai bot restart mybot
 seeyourai schedules          # what runs, and when
 seeyourai update             # update seeyourai (or Update on the dashboard's Machines page)
-seeyourai --help             # everything; "seeyourai bot new --help" for one command
+seeyourai --help             # the first commands; "--help all" for every one, "seeyourai bot new --help" for one
 ```
 
 A schedule is a Markdown file in the bot's `schedules/` folder, with a `cron:` line on

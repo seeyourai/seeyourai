@@ -39,6 +39,11 @@ describe('a dashboard on a service\'s port', () => {
     expect(foregroundRefusal(ours, 4300, false, true)).toBeNull()
     expect(foregroundRefusal(ours, 4999, true, true)).toBeNull()
   })
+  test('this home\'s service that nothing can run here (no systemd --user) does not hold its port: no loop back to daemon start', () => {
+    expect(foregroundRefusal(ours, 4300, false, false, false)).toBeNull()
+    expect(foregroundRefusal(ours, 4300, true, false, false)).toBeNull()
+    expect(foregroundRefusal(other, 4300, false, false, false)).toContain('another harness home')
+  })
   test('anywhere else, or with no service, runs', () => {
     expect(foregroundRefusal(ours, 4999, true)).toBeNull()
     expect(foregroundRefusal({ ...ours, port: null }, 4999, true)).toBeNull()

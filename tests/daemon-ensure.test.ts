@@ -12,7 +12,7 @@ import { daemonServiceAction, describePortHolder, ensureDaemonRunning, type Ensu
 import { daemonUnit, daemonUnitPath, type DaemonUnit } from '../src/lib/system/daemon-unit.ts'
 
 function harness(over: Partial<EnsureDaemonDeps> & { unitOnDisk?: boolean; startOk?: boolean; up?: boolean }) {
-  const calls = { start: 0, spawned: [] as string[][], warned: [] as string[] }
+  const calls = { start: 0, spawned: [] as string[], warned: [] as string[] }
   const deps: Partial<EnsureDaemonDeps> = {
     running: async () => over.up ?? false,
     serviceStart: async () => {
@@ -22,7 +22,8 @@ function harness(over: Partial<EnsureDaemonDeps> & { unitOnDisk?: boolean; start
     unitPath: () => '/fake/LaunchAgents/ai.seeyour.daemon.plist',
     exists: () => over.unitOnDisk ?? false,
     unit: () => OURS,
-    spawnDetached: cmd => { calls.spawned.push(cmd) },
+    servicesUp: async () => true,
+    spawnDetached: async () => { calls.spawned.push('background') },
     warn: line => { calls.warned.push(line) },
     ...over,
   }
@@ -57,7 +58,14 @@ describe('ensureDaemonRunning', () => {
   test('no unit installed + kickstart fails → detached fallback spawn', async () => {
     const { deps, calls } = harness({ unitOnDisk: false, startOk: false })
     expect(await ensureDaemonRunning(opts, deps)).toBe('spawned-detached')
-    expect(calls.spawned).toEqual([['/bin/seeyourai', 'internal', 'daemon']])
+    expect(calls.spawned).toEqual(['background'])
+    expect(calls.warned).toEqual([])
+  })
+
+  test('unit installed but no service manager to run it (no systemd --user) → background, no warning', async () => {
+    const { deps, calls } = harness({ unitOnDisk: true, startOk: false, servicesUp: async () => false })
+    expect(await ensureDaemonRunning(opts, deps)).toBe('spawned-detached')
+    expect(calls.spawned).toEqual(['background'])
     expect(calls.warned).toEqual([])
   })
 
@@ -68,7 +76,7 @@ describe('ensureDaemonRunning', () => {
   })
 
   test('never throws, even if spawn throws', async () => {
-    const { deps } = harness({ spawnDetached: () => { throw new Error('ENOENT') } })
+    const { deps } = harness({ spawnDetached: async () => { throw new Error('ENOENT') } })
     expect(await ensureDaemonRunning(opts, deps)).toBe('spawn-failed')
   })
 })
