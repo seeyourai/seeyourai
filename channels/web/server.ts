@@ -37,9 +37,7 @@
  * logged (and its failure, if any) to stderr, and process-level rejection/
  * exception handlers keep a bad delivery from silently killing the server.
  */
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { StdioMcpServer } from '../stdio-mcp.ts'
 import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
@@ -88,7 +86,7 @@ process.on('uncaughtException', err => process.stderr.write(`web channel: uncaug
 // (docs/OLLAMA.md, "Text replies").
 const TEXT_REPLIES = process.env.BOT_WEB_REPLIES === 'text'
 
-const mcp = new Server(
+const mcp = new StdioMcpServer(
   { name: 'web', version: '0.2.0' },
   {
     capabilities: { tools: {}, experimental: { 'claude/channel': {} } },
@@ -157,7 +155,7 @@ const TOOLS = [
   },
 ]
 
-mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TEXT_REPLIES ? [] : TOOLS }))
+mcp.onRequest('tools/list', async () => ({ tools: TEXT_REPLIES ? [] : TOOLS }))
 
 // processed[threadId] = number of lines already scanned in that thread's file.
 interface ServerState {
@@ -214,7 +212,7 @@ function react(args: { thread?: unknown; message_id?: unknown; emoji?: unknown; 
   return { content: [{ type: 'text', text: `${args.remove ? 'removed' : 'reacted'} ${args.emoji} (thread ${thread}, message ${target})` }] }
 }
 
-mcp.setRequestHandler(CallToolRequestSchema, async req => {
+mcp.onRequest('tools/call', async req => {
   if (req.params.name === 'react') return react((req.params.arguments || {}) as Record<string, unknown>)
   if (req.params.name !== 'reply') throw new Error(`unknown tool: ${req.params.name}`)
   const args = (req.params.arguments || {}) as { text?: string; thread?: string; files?: unknown }
@@ -436,7 +434,7 @@ whenClientReady(mcp, how => {
   process.stderr.write(`web channel: client ready (${how}); delivering what queued while it was down\n`)
   drainAll()
 })
-await mcp.connect(new StdioServerTransport())
+await mcp.connect()
 // A session that is gone has nothing to deliver to, and its successor has its own server:
 // don't linger as a second one, claiming messages for nobody (as orphaned mail servers
 // did) or posting about stuck ones. Its stdin closes with it; or, failing that, this is
