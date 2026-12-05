@@ -36,6 +36,14 @@ import { showsTurn } from '../lib/claude/turn.ts'
 import { projectsRoot } from '../lib/claude/transcript.ts'
 import { findNewestAssistantTurn } from './auth-health-check.ts'
 
+/** Is it safe to type into this pane? `busy` = a turn is running (or the pane can't be seen), `blocked` = a numbered prompt is open. */
+export function paneFree(pane: string | null): 'free' | 'busy' | 'blocked' {
+  if (pane === null) return 'busy' // can't see it → don't touch it
+  if (looksBlockedOnPrompt(pane)) return 'blocked'
+  if (showsTurn(pane, { spinner: false })) return 'busy'
+  return 'free'
+}
+
 export type ClearDecision =
   | { clear: false; reason: 'disabled' | 'busy' | 'blocked' | 'not-idle-yet' | 'already-clear' }
   | { clear: true; reason: 'idle' }
@@ -57,9 +65,8 @@ export function decideClear(args: {
 }): ClearDecision {
   const { pane, idleMs, thresholdMs, turnSinceClear = true } = args
   if (thresholdMs <= 0) return { clear: false, reason: 'disabled' }
-  if (pane === null) return { clear: false, reason: 'busy' } // can't see it → don't touch it
-  if (looksBlockedOnPrompt(pane)) return { clear: false, reason: 'blocked' }
-  if (showsTurn(pane, { spinner: false })) return { clear: false, reason: 'busy' }
+  const free = paneFree(pane)
+  if (free !== 'free') return { clear: false, reason: free }
   if (idleMs < thresholdMs) return { clear: false, reason: 'not-idle-yet' }
   if (!turnSinceClear) return { clear: false, reason: 'already-clear' }
   return { clear: true, reason: 'idle' }

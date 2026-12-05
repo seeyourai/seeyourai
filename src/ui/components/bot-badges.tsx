@@ -194,3 +194,14 @@ export function BotName({ bot, host, dot }: { bot: string; host?: string | null;
     </span>
   )
 }
+
+/** What a bot that started before the last update says: it runs the old code until it restarts. */
+export const OLD_VERSION_TEXT = 'Running an older version. Restart to update.'
+
+/** The small "Update ready" tag on Home and on a bot's page; "waiting until idle…" once a restart is queued. */
+export function UpdateReadyTag({ bot }: { bot: Pick<FleetBot, 'updateReady' | 'restartWhenIdle'> }) {
+  if (bot.restartWhenIdle === 'restarting') return <span className="tag warn" data-testid="update-ready">restarting…</span>
+  if (bot.restartWhenIdle === 'waiting') return <span className="tag warn" data-testid="update-ready" title={OLD_VERSION_TEXT}>waiting until idle…</span>
+  if (!bot.updateReady) return null
+  return <span className="tag warn" data-testid="update-ready" title={OLD_VERSION_TEXT}>Update ready</span>
+}

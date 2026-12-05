@@ -15,6 +15,7 @@ import { api, computerState, type BotBrief, type BotState, type Peer } from '../
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Link } from '../components/bot-parts.tsx'
+import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
 import { botColor } from '../bot-identity.ts'
 import { botChat } from '../bot-chat.ts'
@@ -67,6 +68,7 @@ export function BotRow({ b, state, seenTs, now }: { b: BotBrief; state?: BotStat
           {unread > 0 && <span className="unread" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{unread}</span>}
           {kind !== 'online' && <span className={`botrow-status ${tone}`}>{word}</span>}
           {runs && <span className="botrow-runs" title={runsTitle}>{runs}</span>}
+          <UpdateReadyTag bot={b} />
           {b.provider?.error && <span className="tag err" title={b.provider.error}>broken</span>}
         </span>
         <span className="last">{lastLine(b)}</span>
@@ -90,6 +92,33 @@ function HostHead({ g, peer, now }: { g: HomeGroup; peer?: Peer; now: Date }) {
       <span className={g.reachable ? 'faint' : 'warn-t'}>
         {computerState({ reachable: g.reachable, lastSeen: peer?.lastSeen ?? g.seenAt ?? undefined }, now.getTime())}
       </span>
+    </div>
+  )
+}
+
+/** Bots that run old code, and the one action for all of them: restarted one at a time, each when idle. */
+function StaleBots({ bots, onDone }: { bots: BotBrief[]; onDone: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const stale = bots.filter(b => !b.remote && b.updateReady && !b.restartWhenIdle)
+  const queued = bots.filter(b => !b.remote && b.restartWhenIdle).length
+  if (!stale.length && !queued) return null
+  const go = async () => {
+    setBusy(true); setErr(null)
+    try { await api.restartStaleWhenIdle() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false); onDone() }
+  }
+  return (
+    <div className="attn warn" data-testid="stale-bots">
+      <span className="attn-ic" aria-hidden>⬆️</span>
+      <span className="t">
+        <b>{stale.length ? `${stale.length} bot${stale.length === 1 ? '' : 's'} can update` : 'Restarting to update'}</b>
+        <span className="small muted">
+          {OLD_VERSION_TEXT}{queued ? ` ${queued} waiting until idle, one at a time.` : ' They restart one at a time, each when it is idle.'}
+        </span>
+        {err && <ErrorBox error={err} />}
+      </span>
+      {stale.length > 0 && <button className="btn slim ghost" disabled={busy} onClick={go}>Restart all when idle</button>}
     </div>
   )
 }
@@ -146,6 +175,7 @@ export function HomeView() {
     <div className="home" data-testid="home">
       <div className="ph"><h1>Your bots</h1><span className="sp" /><NewBot /></div>
       {list.error && <div style={{ marginBottom: 10 }}><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
+      <StaleBots bots={list.data.bots} onDone={list.reload} />
       <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : emojiOf.get(k.slice(4)) || '⚠️')} />
       {groups.map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>

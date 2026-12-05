@@ -11,7 +11,7 @@
 
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { HANDOFF_MS, lockHolderMe, releaseUpdateLocks, takeUpdateLocks, updateHolder, type Locks, type UpdateLock } from './update-lock.ts'
-import { appendUpdateHistory, readUpdateState, updateFiles, writeUpdateState, type UpdateState } from './update-state.ts'
+import { appendUpdateHistory, markCodeUpdated, readUpdateState, updateFiles, writeUpdateState, type UpdateState } from './update-state.ts'
 
 export const EXIT = { ok: 0, error: 1, rolledBack: 2, rollbackUnhealthy: 3, available: 10 } as const
 
@@ -112,6 +112,8 @@ export async function withRunFrame(o: FrameOpts, d: FrameDeps, body: (f: RunFram
       await writeUpdateState(o.home, done).catch(() => {})
     }
     await appendUpdateHistory(o.home, done).catch(() => {})
+    // New code is in place: bots that started before now run the old code (the dashboard badges them).
+    if (done.outcome === 'updated') await markCodeUpdated(o.home, Date.now()).catch(() => {})
   }
   const lock = async (): Promise<string | null> => {
     try {

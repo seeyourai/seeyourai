@@ -7,6 +7,8 @@ import { api } from '../api.ts'
 import { ErrorBox } from './basics.tsx'
 import { BotStatus, Command, Link, type useBotState } from './bot-parts.tsx'
 import { BotHelp } from './BotHelp.tsx'
+import { OLD_VERSION_TEXT, UpdateReadyTag } from './bot-badges.tsx'
+import { usePoll } from '../hooks.ts'
 
 /** How long to watch that a stopped bot stays stopped. */
 const WATCH_MS = 20_000
@@ -54,6 +56,9 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
   const [err, setErr] = useState<string | null>(null)
   const [stoppedAt, setStoppedAt] = useState(0)
   const [now, setNow] = useState(0)
+  // Whether it runs old code, and whether a restart is queued for when it is idle.
+  const brief = usePoll(api.bots, 5_000)
+  const mine = brief.data?.bots.find(b => b.bot === bot && !b.remote)
 
   useEffect(() => {
     if (!stoppedAt) return
@@ -96,6 +101,12 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
     finally { setBusy(null); void reload() }
   }
 
+  const queue = async (cancel: boolean) => {
+    setErr(null)
+    try { await api.restartWhenIdle(bot, cancel) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { brief.reload() }
+  }
+
   const open = (what: typeof ask) => { setAsk(a => (a === what ? null : what)); setTyped(''); setErr(null) }
   const running = s ? s.state !== 'stopped' : true
   const back = stoppedAt > 0 && running
@@ -111,6 +122,16 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
         {s && !s.managed && <button className="btn ghost danger" disabled={!!busy} onClick={() => open('remove')}>{busy === 'remove' ? 'Removing…' : 'Remove'}</button>}
       </div>
       {s?.managed && <div className="small muted wrap" style={{ marginTop: 10 }}>{s.managed}</div>}
+
+      {running && mine && (mine.updateReady || mine.restartWhenIdle) && (
+        <div className="row" style={{ gap: 10, marginTop: 12, flexWrap: 'wrap', alignItems: 'center' }} data-testid="update-ready-card">
+          <UpdateReadyTag bot={mine} />
+          <span className="small muted">{OLD_VERSION_TEXT}</span>
+          {mine.restartWhenIdle === 'waiting'
+            ? <button className="btn slim ghost" onClick={() => queue(true)}>Cancel</button>
+            : !mine.restartWhenIdle && <button className="btn slim" onClick={() => queue(false)}>Restart when idle</button>}
+        </div>
+      )}
 
       {ask === 'restart' && (
         <Ask text={`Restart ${bot}? What it is doing is interrupted.`} action="Restart it" onYes={restart} onNo={() => setAsk(null)} busy={!!busy} />

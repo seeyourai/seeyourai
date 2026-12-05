@@ -64,3 +64,25 @@ export async function appendUpdateHistory(home: string, s: UpdateState): Promise
 
 export const RUN_ID_RE = /^[A-Za-z0-9-]{1,64}$/
 export const SHA_RE = /^[0-9a-f]{7,64}$/
+
+/** The moment the last successful update put new code in place. Bots started before it run the old code. */
+const codeUpdatedFile = (home: string): string => join(updateFiles(home).dir, 'code-updated-at')
+
+export async function markCodeUpdated(home: string, at: number): Promise<void> {
+  await mkdir(updateFiles(home).dir, { recursive: true })
+  await writeFileAtomic(codeUpdatedFile(home), `${at}\n`)
+}
+
+export function readCodeUpdatedMs(home: string): number | null {
+  try {
+    const n = Number(readFileSync(codeUpdatedFile(home), 'utf8').trim())
+    return Number.isFinite(n) && n > 0 ? n : null
+  } catch {
+    return null
+  }
+}
+
+/** A running bot is stale when its session began before the last update: it still runs the code it started with. */
+export function runsOldCode(o: { startedMs: number | null; updatedMs: number | null }): boolean {
+  return o.startedMs !== null && o.updatedMs !== null && o.startedMs < o.updatedMs
+}
