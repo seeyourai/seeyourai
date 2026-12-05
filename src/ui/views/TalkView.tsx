@@ -22,6 +22,7 @@ import {
 import { usePageSDK } from '../usePageSDK.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
+import { AllChannelsChip, useAllChannels } from '../components/AllChannels.tsx'
 import { ChatAvatarBar, HistoryPanel, micBlocked, MicNote, OwnerStage, PrivacyNote, RepliesPanel, VoicePanel } from '../components/talk-parts.tsx'
 import { micSupported } from '../../../packages/talk-sdk/src/browser/dom-mic.ts'
 import { initialTalkMode, type TalkMode } from '../talk-mode.ts'
@@ -110,15 +111,8 @@ export function TalkView() {
   // Talk ↔ chat. With no microphone here it opens in chat (talk-mode.ts).
   const [mode, setMode] = useState<TalkMode>(() => initialTalkMode(kv.get('sya:talk-mode'), micSupported()))
   const chooseMode = (m: TalkMode) => { setMode(m); kv.set('sya:talk-mode', m) }
-  // Chat's "All channels": what the bot does on Telegram, mail and schedules, among the voice
-  // thread, read-only (the composer still sends on web). Remembered per device. Not for a bot on
-  // another host: its transcripts are there.
-  const [allChannels, setAllChannels] = useState(() => kv.get('sya:talk-all-channels') === '1')
-  const toggleAll = () => { const next = !allChannels; setAllChannels(next); kv.set('sya:talk-all-channels', next ? '1' : '0') }
-  const canAll = !!bot && !bot.includes('@')
-  const showAll = allChannels && canAll && mode === 'chat'
-  const activity = usePoll(() => (showAll && bot ? api.botActivity(bot) : Promise.resolve(null)), showAll ? 10_000 : 0, [showAll, bot])
-  const others = showAll && activity.data?.bot === bot ? activity.data.items : undefined
+  // Chat's "All channels" (AllChannels.tsx).
+  const all = useAllChannels(bot, mode === 'chat')
   // Full screen is a fixed overlay, never the Fullscreen API, so the phone's status bar stays.
   // Remembered per device.
   //
@@ -281,20 +275,10 @@ export function TalkView() {
       // Fill the screen down to the composer (the overlay does its own sizing).
       fit={!full}
       emptyText={`Nothing in ${bot}'s voice thread yet.`}
-      others={others}
+      others={all.others}
     />
   ) : null
-  const channelsEl = canAll ? (
-    <div className="chat-channels">
-      <button type="button" className={`chip ${allChannels ? 'on' : ''}`} aria-pressed={allChannels} onClick={toggleAll}
-        title="Also show Telegram, mail and schedules (read-only)">{allChannels ? '✓ ' : ''}All channels</button>
-      {showAll && (
-        <span className="note tiny faint" aria-live="polite">
-          {activity.error ? `Couldn't read them: ${activity.error}` : 'Telegram, mail and schedules · read-only'}
-        </span>
-      )}
-    </div>
-  ) : null
+  const channelsEl = <AllChannelsChip all={all} />
   const notesEl = (
     <>
       {!listed && list.error && <div className="talk-note warn">Couldn't list the bots: {list.error}</div>}

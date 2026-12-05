@@ -11,6 +11,7 @@ import { api, clock, describeRunView, lastDayLine, relative, type CalDay, type R
 import { usePoll } from '../hooks.ts'
 import { Panel } from '../components/basics.tsx'
 import { BotDot } from '../components/bot-badges.tsx'
+import { calendarFor } from '../bot-calendar.ts'
 
 function cadence(r: Recurring): string {
   const parts: string[] = []
@@ -132,9 +133,20 @@ function RunHistory({ data }: { data: ScheduleRuns }) {
   )
 }
 
-export function AgendaView() {
-  const state = usePoll(() => api.calendar(), 30_000)
-  const runs = usePoll(() => api.scheduleRuns(), 60_000)
+/** One bot's runs, its last-24-hours line counted over its own schedules only. */
+function runsFor(data: ScheduleRuns, bot: string): ScheduleRuns {
+  const bots = data.bots.filter(b => b.bot === bot)
+  const lastDay = { ran: 0, running: 0, noReply: 0, error: 0, missed: 0 }
+  for (const s of bots.flatMap(b => b.schedules)) {
+    for (const k of Object.keys(lastDay) as (keyof typeof lastDay)[]) lastDay[k] += s.lastDay[k]
+  }
+  return { ...data, bots, lastDay }
+}
+
+/** `bot`: only that bot's routines (its page's Schedules tab). */
+export function AgendaView({ bot }: { bot?: string } = {}) {
+  const state = usePoll(() => api.calendar().then(c => (bot ? calendarFor(c, bot) : c)), 30_000, [bot])
+  const runs = usePoll(() => api.scheduleRuns().then(r => (bot ? runsFor(r, bot) : r)), 60_000, [bot])
   return (
     <Panel state={state} what="Reading schedules">
       {cal => (

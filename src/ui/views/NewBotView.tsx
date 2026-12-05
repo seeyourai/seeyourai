@@ -9,6 +9,7 @@ import { BotStatus, Command, Link, useBotState } from '../components/bot-parts.t
 import { SIGN_IN_PAGE } from '../../lib/claude/sign-in.ts'
 import { MachinePanel } from '../components/MachinePanel.tsx'
 import { chatHref } from '../links.ts'
+import { botTabHref } from '../bot-tabs.ts'
 import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, REPLIES, Warn } from '../components/ProviderPanel.tsx'
 
 export function NewBotView({ made }: { made?: string }) {
@@ -340,7 +341,7 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
         )}
         {s && s.state !== 'none' && s.state !== 'ready' && !failed && (
           <div className="small muted" style={{ marginTop: 14 }}>
-            {s.state === 'stopped' && !starting ? <>It stays, stopped. <Link to={`/bot/${enc}`}>Start or remove it on its page.</Link></> : <>This page keeps looking.{s.state === 'stuck' ? '' : ' A start takes up to a minute or two.'} <Link to={`/bot/${enc}`}>Its page</Link></>}
+            {s.state === 'stopped' && !starting ? <>It stays, stopped. <Link to={botTabHref(name, 'settings')}>Start or remove it on its page.</Link></> : <>This page keeps looking.{s.state === 'stuck' ? '' : ' A start takes up to a minute or two.'} <Link to={`/bot/${enc}`}>Its page</Link></>}
           </div>
         )}
         {s?.dir && <div className="tiny faint mono-sm wrap" style={{ marginTop: 12 }}>{s.dir}</div>}

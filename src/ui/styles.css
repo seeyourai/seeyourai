@@ -218,10 +218,19 @@ code, pre, .mono { font-family: var(--mono); }
 .bot-card { display: flex; flex-direction: column; }
 .bot-card-open { display: block; flex: 1 1 auto; }
 .bot-card-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
-/* A bot's page: Chat first, the terminal beside it. */
+/* A bot's page: how it is doing, then its tabs, which scroll sideways when they don't fit. */
+.bot-banner { margin-bottom: 14px; }
+.bot-tabs { display: flex; gap: 2px; margin: 0 0 16px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+.bot-tabs::-webkit-scrollbar { display: none; }
+.bot-tab { padding: 9px 13px; margin-bottom: -1px; color: var(--text-dim); border-bottom: 2px solid transparent; white-space: nowrap; font-size: 14px; text-decoration: none; }
+.bot-tab:hover { color: var(--text); }
+.bot-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+@media (max-width: 859px) { .bot-tab { padding: 9px 10px; font-size: 13.5px; } }
+.bot-chat-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0; }
+.bot-chat-bar .chat-channels { margin-bottom: 0; }
+.bot-chat-bar .chip { flex: none; white-space: nowrap; }
+.bot-chat-bar a.chip { text-decoration: none; }
 .bot-talk { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.bot-talk-actions { display: flex; gap: 8px; }
-.btn.chat-cta { padding: 9px 20px; font-size: 14px; }
 
 .row { display: flex; align-items: center; gap: 10px; }
 .between { justify-content: space-between; }

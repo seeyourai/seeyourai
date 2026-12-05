@@ -1,0 +1,89 @@
+// A bot's page has tabs (Chat · Activity · Schedules · Memory · Settings), opening on Chat, and the
+// tab is in the address: /bot/<name> is Chat, /bot/<name>/<tab> the others, ?path= the folder
+// open on Memory.
+
+import { describe, expect, test } from 'bun:test'
+import { createElement, type ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { BOT_TABS, botTabHref, botTabOf, type BotTab } from '../src/ui/bot-tabs.ts'
+import { calendarFor } from '../src/ui/bot-calendar.ts'
+
+// Imported by a computed name: these are browser files, outside the test tsconfig's libs.
+const ui = (f: string) => import(`../src/ui/${f}`)
+type Route = { kind: string; tab: string; bot?: string; botTab?: string; path?: string }
+const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Route }
+const { BotTabBar } = (await ui('components/BotTabs.tsx')) as { BotTabBar: (p: { bot: string; tab: BotTab }) => ReactElement }
+const { TerminalLink } = (await ui('views/BotPage.tsx')) as { TerminalLink: (p: { bot: string }) => ReactElement }
+
+const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(m => m[1]!.replaceAll('&amp;', '&'))
+
+describe('the tab in the address', () => {
+  test('a bot page opens on Chat', () => {
+    expect(parseRoute('/bot/helperbot')).toMatchObject({ kind: 'bot', bot: 'helperbot', botTab: 'chat', path: '' })
+    expect(parseRoute('/bot/helperbot/')).toMatchObject({ kind: 'bot', botTab: 'chat' })
+  })
+  test('each tab has its own address, and reads back as that tab', () => {
+    for (const { id } of BOT_TABS) {
+      expect(parseRoute(botTabHref('helperbot', id))).toMatchObject({ kind: 'bot', bot: 'helperbot', botTab: id })
+    }
+    expect(botTabHref('helperbot', 'chat')).toBe('/bot/helperbot')
+    expect(botTabHref('helperbot', 'settings')).toBe('/bot/helperbot/settings')
+  })
+  test("Memory keeps the file browser's folder; other tabs drop it", () => {
+    const href = botTabHref('helperbot', 'memory', 'memory/notes')
+    expect(href).toBe('/bot/helperbot/memory?path=memory%2Fnotes')
+    expect(parseRoute(href)).toMatchObject({ botTab: 'memory', path: 'memory/notes' })
+    expect(botTabHref('helperbot', 'settings', 'memory/notes')).toBe('/bot/helperbot/settings')
+  })
+  test('an old file link (from before the tabs) opens on Memory, at that folder', () => {
+    expect(parseRoute('/bot/helperbot?path=memory')).toMatchObject({ botTab: 'memory', path: 'memory' })
+  })
+  test('an unknown tab is Chat, still on that bot', () => {
+    expect(botTabOf('nonsense', '')).toBe('chat')
+    expect(parseRoute('/bot/helperbot/nonsense')).toMatchObject({ kind: 'bot', bot: 'helperbot', botTab: 'chat' })
+  })
+  test("a bot's name is decoded, and encoded back", () => {
+    expect(botTabHref('my bot', 'activity')).toBe('/bot/my%20bot/activity')
+    expect(parseRoute('/bot/my%20bot/activity')).toMatchObject({ bot: 'my bot', botTab: 'activity' })
+  })
+})
+
+describe('the tab bar', () => {
+  test('five tabs in order, Chat first, the open one marked', () => {
+    const html = renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'schedules' }))
+    expect(hrefs(html)).toEqual(['/bot/helperbot', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory', '/bot/helperbot/settings'])
+    expect([...html.matchAll(/>([A-Z][a-z]+)</g)].map(m => m[1])).toEqual(['Chat', 'Activity', 'Schedules', 'Memory', 'Settings'])
+    expect(html.match(/class="bot-tab on"[^>]*>([A-Za-z]+)</)?.[1]).toBe('Schedules')
+    expect(html.match(/bot-tab on/g)).toHaveLength(1)
+  })
+  test('Settings has the terminal, the way to type into its live session', () => {
+    const html = renderToStaticMarkup(createElement(TerminalLink, { bot: 'helperbot' }))
+    expect(hrefs(html)).toEqual(['/terminal?bot=helperbot'])
+    expect(html).toContain('Terminal')
+  })
+})
+
+describe('the Schedules tab', () => {
+  const ev = (bot: string, schedule: string) => ({ iso: '2026-12-05T08:00:00Z', bot, schedule, cron: '0 8 * * *', human: 'daily 08:00', body: '' })
+  const rec = (bot: string, schedule: string) => ({
+    bot, schedule, cron: '*/30 * * * *', human: 'every 30 min', next: null, perDay: 48, sampleDay: 'sat', sampleIsToday: true,
+    firstAt: '00:00', lastAt: '23:30', intervalMin: 30, times: [], daysActive: ['sat'],
+  })
+  const cal = {
+    days: [{ key: 'sat', label: 'Today', weekday: 'Sat', day: 5, month: 'Dec', events: [ev('helperbot', 'morning-brief'), ev('homebot', 'plant-watering')] }],
+    recurring: [rec('helperbot', 'plant-check'), rec('researchbot', 'feed-watch')],
+    unfinished: [{ bot: 'homebot', schedule: 'plant-watering', at: '2026-12-05T07:00:00Z', text: 'no reply' }],
+    generatedAt: '2026-12-05T07:30:00Z',
+  }
+  test("shows only this bot's firings, always-on and not-done routines, on the same days", () => {
+    const mine = calendarFor(cal, 'helperbot')
+    expect(mine.days.map(d => d.key)).toEqual(['sat'])
+    expect(mine.days[0]!.events.map(e => e.schedule)).toEqual(['morning-brief'])
+    expect(mine.recurring.map(r => r.schedule)).toEqual(['plant-check'])
+    expect(mine.unfinished).toEqual([])
+    expect(calendarFor(cal, 'homebot').unfinished?.map(u => u.schedule)).toEqual(['plant-watering'])
+  })
+  test('an older daemon with no not-done list stays without one', () => {
+    expect(calendarFor({ ...cal, unfinished: undefined }, 'helperbot').unfinished).toBeUndefined()
+  })
+})

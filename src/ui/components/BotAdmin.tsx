@@ -1,15 +1,38 @@
-// Start, stop, restart, remove, and what the bot is really doing meanwhile.
+// What the bot is really doing (BotBanner, above a bot page's tabs), and start, stop, restart,
+// remove (BotAdmin, on its Settings tab). The page reads the state once (useBotState) and hands
+// it to both.
 
 import { useEffect, useState } from 'react'
 import { api } from '../api.ts'
 import { ErrorBox } from './basics.tsx'
-import { BotStatus, Command, Link, useBotState } from './bot-parts.tsx'
+import { BotStatus, Command, Link, type useBotState } from './bot-parts.tsx'
 
 /** How long to watch that a stopped bot stays stopped. */
 const WATCH_MS = 20_000
 
-export function BotAdmin({ bot, onRemoved, onState }: { bot: string; onRemoved: (did: string[]) => void; onState: (state: string) => void }) {
-  const { state: s, gone, error, reload } = useBotState(bot, 4000)
+/** A bot's observed state, as useBotState keeps it. */
+export type LiveBot = ReturnType<typeof useBotState>
+
+/** What the bot is doing, and what to do when it needs you. Seen from every tab. */
+export function BotBanner({ live, settings }: {
+  live: LiveBot
+  /** Off the Settings tab: where its Start / Restart are, for a bot that is stopped or stuck. */
+  settings?: string
+}) {
+  const s = live.state
+  return (
+    <div className="card bot-banner" data-testid="bot-banner">
+      {live.error && <ErrorBox error={live.error} />}
+      {s ? <BotStatus s={s} /> : !live.gone && <div className="small muted">Looking…</div>}
+      {settings && s && (s.state === 'stopped' || s.state === 'stuck') && (
+        <div className="small" style={{ marginTop: 8 }}><Link to={settings}>Start, stop and restart are in Settings →</Link></div>
+      )}
+    </div>
+  )
+}
+
+export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot; onRemoved: (did: string[]) => void }) {
+  const { state: s, reload } = live
   const [ask, setAsk] = useState<'stop' | 'remove' | 'restart' | null>(null)
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
@@ -17,8 +40,6 @@ export function BotAdmin({ bot, onRemoved, onState }: { bot: string; onRemoved: 
   const [err, setErr] = useState<string | null>(null)
   const [stoppedAt, setStoppedAt] = useState(0)
   const [now, setNow] = useState(0)
-
-  useEffect(() => { if (s) onState(s.state) }, [s?.state])
 
   useEffect(() => {
     if (!stoppedAt) return
@@ -67,11 +88,9 @@ export function BotAdmin({ bot, onRemoved, onState }: { bot: string; onRemoved: 
   const watching = stoppedAt > 0 && !back
   return (
     <div className="card" style={{ marginBottom: 18 }} data-testid="bot-admin">
-      {error && <ErrorBox error={error} />}
-      {s ? <BotStatus s={s} /> : !gone && <div className="small muted">Looking…</div>}
-      {back && <div style={{ marginTop: 10 }}><ErrorBox error={`Something started ${bot} again${s?.service ? ` (its ${s.service.manager} service is ${s.service.id})` : ''}.`} /></div>}
+      {back && <div style={{ marginBottom: 10 }}><ErrorBox error={`Something started ${bot} again${s?.service ? ` (its ${s.service.manager} service is ${s.service.id})` : ''}.`} /></div>}
 
-      <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
         {s && !running && <button className="btn" disabled={!!busy} onClick={() => act('start')}>{busy === 'start' ? 'Starting…' : 'Start'}</button>}
         {s && running && !s.managed && <button className="btn ghost" disabled={!!busy} onClick={() => open('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</button>}
         {running && <button className="btn ghost" disabled={!!busy} onClick={() => open('restart')}>{busy === 'restart' ? 'Restarting…' : 'Restart'}</button>}
