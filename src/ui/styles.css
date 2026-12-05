@@ -287,6 +287,13 @@ a.botrow:hover { background: #141414; }
 @media (max-width: 430px) { .phone-card { flex-direction: column; align-items: flex-start; } }
 /* A bot's page: how it is doing, then its tabs, which scroll sideways when they don't fit. */
 .bot-banner { margin-bottom: 14px; }
+/* When it is broken: what is wrong and the button that helps (components/BotHelp.tsx). */
+.bot-help { border-color: rgba(239,68,68,.45); background: linear-gradient(0deg, rgba(239,68,68,.07), rgba(239,68,68,.07)), var(--surface); }
+.bot-help.calm { border-color: var(--border); background: var(--surface); }
+.bot-help-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+.bot-help-title { font-size: 15px; }
+.bot-help-line { margin: 6px 0 0; line-height: 1.45; }
+.bot-help-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
 .bot-tabs { display: flex; gap: 2px; margin: 0 0 16px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .bot-tabs::-webkit-scrollbar { display: none; }
 .bot-tab { padding: 9px 13px; margin-bottom: -1px; color: var(--text-dim); border-bottom: 2px solid transparent; white-space: nowrap; font-size: 14px; text-decoration: none; }

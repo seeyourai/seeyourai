@@ -97,10 +97,10 @@ const SCENES: Record<string, Scene> = {
     prefs: { 'sya:talk-all-channels': '1' },
     ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-other')`,
   },
-  // A bot that needs you: what is wrong stays above the tabs, with the way to Settings.
+  // A bot that needs you: what is wrong stays above the tabs, with the button that helps.
   'tab-needs-you': {
     file: 'bot-tabs-needs-you', path: '/bot/homebot',
-    ready: `${onTab('Chat')} && /in Settings/.test(document.querySelector('[data-testid="bot-banner"]')?.textContent ?? '')`,
+    ready: `${onTab('Chat')} && !!document.querySelector('[data-testid="bot-help"] button')`,
   },
   'tab-activity': {
     file: 'bot-tabs-activity', path: '/bot/helperbot/activity',

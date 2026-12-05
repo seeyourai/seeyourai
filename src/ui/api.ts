@@ -379,6 +379,8 @@ export interface BotState {
   managed?: string
   service?: { manager: string; id: string; file: string; loaded: boolean }
   job?: { what: 'create' | 'start' | 'stop' | 'remove'; running: boolean; result?: ActionResult; failed?: { error: string; field?: string } }
+  /** What is wrong, when it is not fine (lib/bot/bot-trouble.ts). */
+  trouble?: import('../lib/bot/bot-trouble.ts').BotTrouble
 }
 export interface MachineCheck {
   id: string

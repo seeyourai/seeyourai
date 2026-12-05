@@ -88,7 +88,7 @@ async function maybeAutoUpdate(ctx: BotContext, log: Logger): Promise<'updated' 
 }
 
 /** One outage = one operator alert; removed when the channel recovers. */
-const CHANNEL_ALERT_LATCH = 'channel_giveup_alerted'
+export const CHANNEL_ALERT_LATCH = 'channel_giveup_alerted'
 
 /**
  * Keep the per-project MCP allowlist in ~/.claude.json from excluding this bot's declared

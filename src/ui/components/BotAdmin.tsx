@@ -1,4 +1,4 @@
-// What the bot is really doing (BotBanner, above a bot page's tabs), and start, stop, restart,
+// What the bot is really doing (BotBanner, above a bot page's tabs; BotHelp when it is broken), and start, stop, restart,
 // remove (BotAdmin, on its Settings tab). The page reads the state once (useBotState) and hands
 // it to both.
 
@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api.ts'
 import { ErrorBox } from './basics.tsx'
 import { BotStatus, Command, Link, type useBotState } from './bot-parts.tsx'
+import { BotHelp } from './BotHelp.tsx'
 
 /** How long to watch that a stopped bot stays stopped. */
 const WATCH_MS = 20_000
@@ -13,18 +14,31 @@ const WATCH_MS = 20_000
 /** A bot's observed state, as useBotState keeps it. */
 export type LiveBot = ReturnType<typeof useBotState>
 
-/** What the bot is doing, and what to do when it needs you. Seen from every tab. */
+/**
+ * What the bot is doing. Seen from every tab: one line when it is fine; when it is not, the help
+ * banner (BotHelp) says what is wrong and has the button that helps.
+ */
 export function BotBanner({ live, settings }: {
   live: LiveBot
   /** Off the Settings tab: where its Start / Restart are, for a bot that is stopped or stuck. */
   settings?: string
 }) {
   const s = live.state
+  if (s?.trouble) {
+    return (
+      <div className="bot-banner" data-testid="bot-banner">
+        {live.error && <ErrorBox error={live.error} />}
+        <BotHelp s={s} trouble={s.trouble} reload={live.reload} />
+      </div>
+    )
+  }
+  const down = !!s && (s.state === 'stopped' || s.state === 'stuck')
   return (
-    <div className="card bot-banner" data-testid="bot-banner">
+    <div className={`bot-banner${down ? ' card' : ''}`} data-testid="bot-banner">
       {live.error && <ErrorBox error={live.error} />}
       {s ? <BotStatus s={s} /> : !live.gone && <div className="small muted">Looking…</div>}
-      {settings && s && (s.state === 'stopped' || s.state === 'stuck') && (
+      {/* Stopped or stuck with nothing more to say: the buttons are in Settings. */}
+      {settings && down && (
         <div className="small" style={{ marginTop: 8 }}><Link to={settings}>Start, stop and restart are in Settings →</Link></div>
       )}
     </div>
