@@ -22,3 +22,12 @@ test('an error is an error; the usual is not shown', () => {
   // No channel states reported: still said.
   expect(chips({ delivery: { mode: 'typed', text: 'delivery: typed — set by BOT_DELIVERY=typed' } })).toContain('set by BOT_DELIVERY=typed')
 })
+
+test("a stopped bot's channels are grey, not red: red is for what needs you", () => {
+  const down = { spec: 'plugin:telegram', name: 'telegram', kind: 'plugin', health: 'not-connected', detail: 'not running' }
+  expect(chips({ states: [down] })).toContain('class="tag err"')
+  const stopped = chips({ states: [down, web], running: false })
+  expect(stopped).not.toContain('err')
+  expect(stopped).not.toContain('class="tag ok"')
+  expect(stopped).toContain('title="telegram: off while the bot is stopped"')
+})

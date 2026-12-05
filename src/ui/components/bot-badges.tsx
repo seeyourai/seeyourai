@@ -15,8 +15,9 @@ export function BotDot({ bot }: { bot: string }) {
   return <span className="dot" style={{ background: botColor(bot) }} />
 }
 
-// Coloured by OBSERVED state: red means declared and NOT running. `unknown` (the process
-// table could not be read) has its own colour.
+// Coloured by OBSERVED state: red means declared and NOT running, on a bot that is (red is for
+// what needs you). `unknown` (the process table could not be read) has its own colour. A stopped
+// bot's channels are all down because the bot is, so they are grey, with no mark.
 const HEALTH_CLASS: Record<ChannelHealth, string> = {
   connected: 'ok',
   'not-connected': 'err',
@@ -35,7 +36,13 @@ function DeliveryChip({ delivery }: { delivery?: FleetBot['delivery'] }) {
   )
 }
 
-export function ChannelChips({ states, declared, delivery }: { states?: ChannelState[]; declared: string[]; delivery?: FleetBot['delivery'] }) {
+export function ChannelChips({ states, declared, delivery, running = true }: {
+  states?: ChannelState[]
+  declared: string[]
+  delivery?: FleetBot['delivery']
+  /** false: the bot is stopped. */
+  running?: boolean
+}) {
   // No observed data (remote host, or an older harness): show the declaration,
   // but never dressed up as health — no colour, and say which it is on hover.
   if (!states || states.length === 0) {
@@ -57,10 +64,12 @@ export function ChannelChips({ states, declared, delivery }: { states?: ChannelS
   const extras = declared.filter(d => !observed.has(d))
   return (
     <div className="chips" style={{ marginTop: 10 }}>
-      {states.map(c => (
+      {states.map(c => running ? (
         <span key={c.spec} className={`tag ${HEALTH_CLASS[c.health]}`} title={`${c.name}: ${c.detail}`}>
           {HEALTH_MARK[c.health]} {c.name}
         </span>
+      ) : (
+        <span key={c.spec} className="tag" title={`${c.name}: off while the bot is stopped`}>{c.name}</span>
       ))}
       {extras.map(d => (
         <span key={d} className="tag" title="capability flag — not a channel, so it has no connection state">

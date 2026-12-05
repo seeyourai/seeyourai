@@ -8,6 +8,7 @@ import { ErrorBox } from '../components/basics.tsx'
 import { BotStatus, Command, Link, useBotState } from '../components/bot-parts.tsx'
 import { SIGN_IN_PAGE } from '../../lib/claude/sign-in.ts'
 import { MachinePanel } from '../components/MachinePanel.tsx'
+import { chatHref } from '../links.ts'
 import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, REPLIES, Warn } from '../components/ProviderPanel.tsx'
 
 export function NewBotView({ made }: { made?: string }) {
@@ -332,7 +333,7 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
           : job?.result?.notStarted && <div style={{ marginTop: 10 }}><ErrorBox error={`It could not be started: ${job.result.notStarted}`} /></div>)}
         {s?.state === 'ready' && settled && !next && (
           <div className="row" style={{ marginTop: 14, flexWrap: 'wrap' }}>
-            <Link className="btn" to={`/messages?bot=${enc}`}>Chat with it</Link>
+            <Link className="btn" to={chatHref(name)}>Chat with it</Link>
             <Link className="btn ghost" to={`/talk?bot=${enc}`}>Talk</Link>
             <Link className="btn ghost" to={`/bot/${enc}`}>Its page</Link>
           </div>

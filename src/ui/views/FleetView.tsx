@@ -77,7 +77,7 @@ function BotCard({ b }: { b: HostBot }) {
             )}
             {b.detail.uptimeSince && <> · up {relative(b.detail.uptimeSince).replace(' ago', '')}</>}
           </div>
-          <ChannelChips states={b.detail.channelStates} declared={b.detail.channels} delivery={b.detail.delivery} />
+          <ChannelChips states={b.detail.channelStates} declared={b.detail.channels} delivery={b.detail.delivery} running={b.running} />
           {/* What this bot is serving — the dev server, the preview build. Only
               the local host can answer this; a remote bot's links live on its
               own host's dashboard, which its card already links out to. */}

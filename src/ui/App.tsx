@@ -3,7 +3,7 @@
 // NAMING: the product a human looks at is "See Your AI"; the command, the package and
 // the repo are `seeyourai`, so text that tells someone what to RUN says seeyourai.
 
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { navigate, usePathname } from './hooks.ts'
 import { FleetView } from './views/FleetView.tsx'
 import { AgendaView } from './views/AgendaView.tsx'
@@ -20,6 +20,7 @@ import { NewBotView } from './views/NewBotView.tsx'
 import { BotPage } from './views/BotPage.tsx'
 import { AccessView } from './views/AccessView.tsx'
 import { api } from './api.ts'
+import { movedTo } from './links.ts'
 
 const TABS = [
   { id: 'fleet', label: 'Fleet' },
@@ -38,8 +39,12 @@ const TABS = [
 type TabId = (typeof TABS)[number]['id']
 
 interface Route {
-  kind: 'tab' | 'bot' | 'new' | 'setup'
+  /** `moved`: an old address, sent on to `to`. */
+  kind: 'tab' | 'bot' | 'new' | 'setup' | 'moved'
   tab: TabId
+  to?: string
+  /** No page has this address: Fleet is shown instead. */
+  unknown?: true
   bot?: string
   path?: string
   /** Setup: what was chosen. Whether it is done is read off the machine. */
@@ -59,10 +64,10 @@ export function parseRoute(pathname: string): Route {
   // `made` = a bot made here a moment ago, whose start is being watched.
   if (/^\/new\/?$/.test(p)) return { kind: 'new', tab: 'fleet', bot: query.get('made') ?? undefined }
   if (/^\/setup\/?$/.test(p)) return { kind: 'setup', tab: 'fleet', on: query.get('on') ?? undefined, model: query.get('model') ?? undefined, bot: query.get('bot') ?? undefined }
-  const raw = p.replace(/^\//, '')
-  const tab = raw as TabId
-  const known = TABS.some(t => t.id === tab)
-  return { kind: 'tab', tab: known ? tab : 'fleet' }
+  const to = movedTo(p, rawQuery ?? '')
+  if (to) return { kind: 'moved', tab: 'fleet', to }
+  const tab = (p.replace(/^\//, '') || 'fleet') as TabId
+  return TABS.some(t => t.id === tab) ? { kind: 'tab', tab } : { kind: 'tab', tab: 'fleet', unknown: true }
 }
 
 /** The eye-in-rounded-square motif — the only mark that already existed. */
@@ -145,6 +150,9 @@ export function App() {
     return () => document.removeEventListener('keydown', onKey)
   }, [menuOpen])
 
+  // An old address: replace it (so Back skips it) before anything is drawn.
+  useLayoutEffect(() => { if (route.kind === 'moved' && route.to) navigate(route.to, { replace: true }) }, [route])
+
   // A route change (from anywhere) closes the drawer.
   useEffect(() => { setMenuOpen(false) }, [pathname])
 
@@ -210,6 +218,7 @@ export function App() {
         ? <BotPage bot={route.bot} initialPath={route.path ?? ''} />
         : route.kind === 'new' ? <NewBotView made={route.bot} />
         : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
+        : route.kind === 'moved' ? null
         : route.tab === 'fleet' ? <FleetView />
           : route.tab === 'mail' ? <MailView />
           : route.tab === 'talk' ? <TalkView />

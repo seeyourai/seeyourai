@@ -52,6 +52,12 @@ export function MicNote() {
 
 // ---------------------------------------------------------------- the stage
 
+/** Why there is no microphone on this page, in a few words: the chat composer's mic button and
+ *  the talk card say the same. */
+export function micOffWords(): string {
+  return window.isSecureContext ? 'This browser cannot record' : 'The microphone needs an https page'
+}
+
 /** Why the mic can't be used here (null = it can). */
 export function micBlocked(state: SdkState, avail: VoiceAvailability | null): 'insecure' | 'no-whisper' | null {
   if (!state.mic) return 'insecure'
@@ -80,6 +86,8 @@ export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup, onMin
 
 /** The card's tag: what it is doing, in words for a face rather than a button. */
 const CARD_WORDS = { ...ORB_WORDS, idle: 'Ready to talk', error: 'Something went wrong' }
+/** With no bot picked there is no one to be ready for. */
+const NO_BOT_WORDS = { ...CARD_WORDS, idle: 'Pick a bot' }
 
 const TOUCHED_KEY = 'sya:talk-avatar-touched'
 
@@ -94,7 +102,7 @@ function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize 
   now: number
   onPointerDown: (e: RPointerEvent<HTMLElement>) => void
   disabled: boolean
-  /** In place of the line of what to do (the microphone can't be used). */
+  /** How to turn the microphone on: opened by the "Mic is off" button. */
   note?: ReactNode
   onMinimize?: () => void
 }) {
@@ -104,12 +112,18 @@ function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize 
   const [drawn, setDrawn] = useState(false)
   const bot = state.bot ?? ''
   const { phase } = state
+  // No bot yet: the card asks for one and its button is off. No microphone on this page: the card
+  // says so, and its button opens how to turn it on.
+  const noBot = !state.bot
+  const micOff = !state.mic
+  const [help, setHelp] = useState(false)
+  const helpId = useId()
   const on = state.live.on
   const bar = on ? 'Stop live talk' : phase === 'recording' ? 'Let go to send' : phase === 'speaking' ? 'Hold to interrupt' : 'Hold to talk'
-  const line = note ?? (state.status
+  const line = state.status
     || (on ? (state.live.note ? <LiveNews state={state} /> : 'Just talk, I am listening.')
       : state.live.end ? <LiveNews state={state} />
-        : phase === 'idle' ? `Hold the button (or the space bar) and talk to ${bot || 'your bot'}, or tap Live.` : ''))
+        : phase === 'idle' ? `Hold the button (or the space bar) and talk to ${bot || 'your bot'}, or tap Live.` : '')
   const orb = <div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>
   return (
     <div className="talk-card-stage" style={bot ? avatarStyle(bot) : undefined}>
@@ -123,14 +137,23 @@ function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize 
         )}
         <div className="talk-card-tag">
           <b><BotName bot={bot} /></b>
-          <OrbWord sdk={sdk} state={state} now={now} words={CARD_WORDS} className="talk-card-word" />
+          <OrbWord sdk={sdk} state={state} now={now} words={noBot ? NO_BOT_WORDS : CARD_WORDS} className="talk-card-word" />
         </div>
       </div>
-      <div className="talk-card-line" aria-live="polite">{line}</div>
+      <div className="talk-card-line" aria-live="polite">{noBot ? 'Pick a bot at the top to talk to.' : micOff ? `${micOffWords()}.` : line}</div>
       <div className={`talk-card-bar ${phase}${on ? ' live' : ''}`}>
-        <HoldButton sdk={sdk} state={state} onPointerDown={onPointerDown} disabled={disabled}><span>{bar}</span></HoldButton>
+        {micOff ? (
+          <button type="button" className="psdk-hold talk-card-fix" aria-expanded={help} aria-controls={helpId} onClick={() => setHelp(o => !o)}>
+            <span>Mic is off: how to fix</span>
+          </button>
+        ) : (
+          <HoldButton sdk={sdk} state={state} onPointerDown={onPointerDown} disabled={disabled || noBot} why={noBot ? 'Pick a bot' : undefined}>
+            <span>{bar}</span>
+          </HoldButton>
+        )}
       </div>
-      {!on && sdk.can('live') && <div className="talk-card-live"><LiveButton sdk={sdk} state={state} disabled={disabled} /></div>}
+      {micOff && <div id={helpId} className="talk-card-help" hidden={!help}>{note ?? <MicNote />}</div>}
+      {!on && !micOff && sdk.can('live') && <div className="talk-card-live"><LiveButton sdk={sdk} state={state} disabled={disabled} /></div>}
     </div>
   )
 }
