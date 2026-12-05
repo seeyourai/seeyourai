@@ -10,7 +10,7 @@ import { inventoryBot } from '../lib/bot/inspect.ts'
 import { mergeRemoteFleet } from '../lib/channels/remote-fleet.ts'
 import { gatherTelemetry } from '../lib/claude/telemetry.ts'
 import { gatherActivity } from './activity.ts'
-import { gatherFleet } from './fleet.ts'
+import { gatherBriefs, gatherFleet } from './fleet.ts'
 import type { RemoteServices } from './remote-services.ts'
 import { failed, homeOf, knownBots, nostore, type RouteCtx } from './route-kit.ts'
 import { gatherSchedules } from './schedules.ts'
@@ -142,14 +142,18 @@ export async function insightRoutes(_req: Request, url: URL, _ctx: RouteCtx, o: 
   }
   // Fleet status per bot. Bots on other hosts are appended as `<bot>@<host>`
   // unless ?local=1, which peers send so hosts never list each other's lists back.
-  if (url.pathname === '/api/fleet') {
+  // /api/bots is the same list, briefly: no transcripts, no usage, and it never waits on a
+  // peer's own /api/fleet, so a page can draw from it at once (fleet.ts gatherBriefs).
+  if (url.pathname === '/api/fleet' || url.pathname === '/api/bots') {
     try {
-      const local = await gatherFleet({ botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, hasSession: o.hasSession })
+      const brief = url.pathname === '/api/bots'
       const wantRemote = url.searchParams.get('local') !== '1'
-      return Response.json(
-        wantRemote ? mergeRemoteFleet(local, await o.remote.fleet.get()) : local,
-        nostore,
-      )
+      // This host and the others at the same time: a slow peer and a slow local read overlap.
+      const [local, remote] = await Promise.all([
+        brief ? gatherBriefs(running) : gatherFleet(running),
+        wantRemote ? (brief ? o.remote.fleet.list() : o.remote.fleet.get()) : null,
+      ])
+      return Response.json(remote ? mergeRemoteFleet(local, remote) : local, nostore)
     } catch (err) {
       return failed(err)
     }

@@ -1,6 +1,6 @@
 // The FLEET half of remote bots (remote-bots.ts): every reachable peer's bots, listed beside the
-// local ones in /api/fleet as `<bot>@<host>`. A host that drops off keeps its bots listed, as
-// offline, for a while.
+// local ones in /api/fleet and /api/bots as `<bot>@<host>`. A host that drops off keeps its bots
+// listed, as offline, for a while.
 
 import { BOT_NAME_RE } from '../bot/bot-name.ts'
 import { HOST_CALL } from '../access/host-credential.ts'
@@ -93,7 +93,7 @@ function pickRemoteDetail(b: Record<string, unknown>): Partial<RemoteFleetBot> {
  * falling back to the bot list from its /api/identity. A host that drops off keeps
  * its bots listed as offline for a while, and says so in `hosts` and on stderr.
  */
-export function createRemoteFleet(opts: RemoteFleetOpts): { get: () => Promise<RemoteFleet> } {
+export function createRemoteFleet(opts: RemoteFleetOpts): { get: () => Promise<RemoteFleet>; list: () => Promise<RemoteFleet> } {
   const doFetch: Fetch = opts.fetch ?? ((u, i) => fetch(u, i))
   const ttl = opts.ttlMs ?? 20_000
   const forgetAfter = opts.forgetAfterMs ?? 30 * 60_000
@@ -106,19 +106,29 @@ export function createRemoteFleet(opts: RemoteFleetOpts): { get: () => Promise<R
   const inFlight = new Map<string, Promise<Entry>>()
   const down = new Set<string>()
 
-  const fetchHost = async (peer: RemotePeer): Promise<Entry> => {
+  const base = (peer: RemotePeer, t: number, b: { name: string; status: string }, source: 'fleet' | 'identity'): RemoteFleetBot => {
     const host = peer.name.toLowerCase()
-    const t = now()
-    const seenAt = new Date(t).toISOString()
-    const identityBots = (peer.bots ?? []).filter(b => BOT_NAME_RE.test(b?.name ?? ''))
-    const base = (b: { name: string; status: string }, source: 'fleet' | 'identity'): RemoteFleetBot => ({
+    return {
       bot: `${b.name}@${host}`,
       running: b.status === 'RUNNING',
       status: b.status,
-      remote: { host, bot: b.name, reachable: true, version: peer.version, source, seenAt },
+      remote: { host, bot: b.name, reachable: true, version: peer.version, source, seenAt: new Date(t).toISOString() },
       costToday: 0,
       costMonth: 0,
-    })
+    }
+  }
+  /** The bot list discovery already brought back from the host's /api/identity. */
+  const fromIdentity = (peer: RemotePeer, t: number, error?: string): Entry => ({
+    at: t,
+    seenAt: t,
+    bots: (peer.bots ?? []).filter(b => BOT_NAME_RE.test(b?.name ?? '')).map(b => base(peer, t, b, 'identity')),
+    version: peer.version,
+    source: 'identity',
+    ...(error ? { error } : {}),
+  })
+
+  const fetchHost = async (peer: RemotePeer): Promise<Entry> => {
+    const t = now()
     try {
       // ?local=1 stops a newer peer returning its own remote bots (us among them). Older
       // peers ignore it; anything with an `@` is filtered out below anyway.
@@ -134,23 +144,18 @@ export function createRemoteFleet(opts: RemoteFleetOpts): { get: () => Promise<R
         const name = typeof b?.bot === 'string' ? b.bot : ''
         if (!BOT_NAME_RE.test(name)) continue // also drops any `x@y` the peer relayed
         const running = b.running === true
-        bots.push({ ...base({ name, status: running ? 'RUNNING' : 'stopped' }, 'fleet'), ...pickRemoteDetail(b), running })
+        bots.push({ ...base(peer, t, { name, status: running ? 'RUNNING' : 'stopped' }, 'fleet'), ...pickRemoteDetail(b), running })
       }
       return { at: t, seenAt: t, bots, version: peer.version, source: 'fleet' }
     } catch (err) {
       // Discovery just answered, so the identity bot list is current, minus channel detail.
-      return {
-        at: t,
-        seenAt: t,
-        bots: identityBots.map(b => base(b, 'identity')),
-        version: peer.version,
-        source: 'identity',
-        error: `its /api/fleet failed (${err instanceof Error ? err.message : String(err)}); showing the bot list from discovery`,
-      }
+      return fromIdentity(peer, t, `its /api/fleet failed (${err instanceof Error ? err.message : String(err)}); showing the bot list from discovery`)
     }
   }
 
-  const hostEntry = (peer: RemotePeer): Promise<Entry> => {
+  /** `wait: false`: a host never asked yet is answered from discovery's bot list at once,
+   *  and asked in the background (for the next call). */
+  const hostEntry = (peer: RemotePeer, wait: boolean): Promise<Entry> => {
     const host = peer.name.toLowerCase()
     const hit = cache.get(host)
     if (hit && now() - hit.at < ttl) return Promise.resolve(hit)
@@ -162,43 +167,50 @@ export function createRemoteFleet(opts: RemoteFleetOpts): { get: () => Promise<R
       inFlight.set(host, p)
     }
     // Stale-while-revalidate: a slow peer must not hold the local fleet up.
-    return hit ? Promise.resolve(hit) : p
+    if (hit) return Promise.resolve(hit)
+    return wait ? p : Promise.resolve(fromIdentity(peer, now()))
+  }
+
+  const collect = async (wait: boolean): Promise<RemoteFleet> => {
+    let peers: readonly RemotePeer[] = []
+    let peersError: string | undefined
+    try {
+      peers = await opts.peers()
+    } catch (err) {
+      peersError = `peer discovery failed: ${err instanceof Error ? err.message : String(err)}`
+    }
+    const live = peers.filter(p => !p.self && p.reachable && HOST_LABEL_RE.test(p.name) && findPeer(p.name, [p]))
+    const liveNames = new Set(live.map(p => p.name.toLowerCase()))
+    const entries = await Promise.all(live.map(p => hostEntry(p, wait).then(e => [p.name.toLowerCase(), e] as const)))
+
+    const bots: RemoteFleetBot[] = []
+    const hosts: RemoteHostStatus[] = []
+    for (const [host, e] of entries) {
+      if (down.delete(host)) log(`remote bots: host '${host}' is reachable again (${e.bots.length} bot(s))`)
+      bots.push(...e.bots)
+      hosts.push({ host, reachable: true, bots: e.bots.length, version: e.version, seenAt: new Date(e.seenAt).toISOString(), error: e.error })
+    }
+    // Hosts gone from discovery: last-known bots, offline.
+    for (const [host, e] of cache) {
+      if (liveNames.has(host)) continue
+      if (now() - e.seenAt > forgetAfter) { cache.delete(host); down.delete(host); continue }
+      const error = peersError ?? 'host not reachable on the tailnet'
+      if (!down.has(host)) { down.add(host); log(`remote bots: host '${host}' is UNREACHABLE — listing its ${e.bots.length} bot(s) as offline (${error})`) }
+      const seenAt = new Date(e.seenAt).toISOString()
+      for (const b of e.bots) {
+        bots.push({ ...b, running: false, status: 'unreachable', remote: { ...b.remote, reachable: false, source: 'last-known', seenAt, error } })
+      }
+      hosts.push({ host, reachable: false, bots: e.bots.length, version: e.version, seenAt, error })
+    }
+    return { bots, hosts }
   }
 
   return {
-    async get(): Promise<RemoteFleet> {
-      let peers: readonly RemotePeer[] = []
-      let peersError: string | undefined
-      try {
-        peers = await opts.peers()
-      } catch (err) {
-        peersError = `peer discovery failed: ${err instanceof Error ? err.message : String(err)}`
-      }
-      const live = peers.filter(p => !p.self && p.reachable && HOST_LABEL_RE.test(p.name) && findPeer(p.name, [p]))
-      const liveNames = new Set(live.map(p => p.name.toLowerCase()))
-      const entries = await Promise.all(live.map(p => hostEntry(p).then(e => [p.name.toLowerCase(), e] as const)))
-
-      const bots: RemoteFleetBot[] = []
-      const hosts: RemoteHostStatus[] = []
-      for (const [host, e] of entries) {
-        if (down.delete(host)) log(`remote bots: host '${host}' is reachable again (${e.bots.length} bot(s))`)
-        bots.push(...e.bots)
-        hosts.push({ host, reachable: true, bots: e.bots.length, version: e.version, seenAt: new Date(e.seenAt).toISOString(), error: e.error })
-      }
-      // Hosts gone from discovery: last-known bots, offline.
-      for (const [host, e] of cache) {
-        if (liveNames.has(host)) continue
-        if (now() - e.seenAt > forgetAfter) { cache.delete(host); down.delete(host); continue }
-        const error = peersError ?? 'host not reachable on the tailnet'
-        if (!down.has(host)) { down.add(host); log(`remote bots: host '${host}' is UNREACHABLE — listing its ${e.bots.length} bot(s) as offline (${error})`) }
-        const seenAt = new Date(e.seenAt).toISOString()
-        for (const b of e.bots) {
-          bots.push({ ...b, running: false, status: 'unreachable', remote: { ...b.remote, reachable: false, source: 'last-known', seenAt, error } })
-        }
-        hosts.push({ host, reachable: false, bots: e.bots.length, version: e.version, seenAt, error })
-      }
-      return { bots, hosts }
-    },
+    /** Every peer's bots, with the detail from each one's /api/fleet (waits for a host never asked yet). */
+    get: () => collect(true),
+    /** The same list without waiting on any peer's /api/fleet: only on discovery. A host not
+     *  asked yet is listed from its /api/identity bot list (names and running, no channels). */
+    list: () => collect(false),
   }
 }
 

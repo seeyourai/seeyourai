@@ -1,14 +1,18 @@
 // Fleet control room: every bot on this machine, its model, channels, uptime and cost. It
 // only combines other modules' data (schedules, usage, each bot's .env, tmux).
+//
+// Two depths of the same list: gatherBriefs (declaration, folder, one `ps`; a page can wait on
+// it) and gatherFleet (that, plus cost from every transcript, uptime and the live session's
+// model; seconds on a big machine, so nothing waits on it to draw).
 
 import { readFile } from 'node:fs/promises'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { join } from 'node:path'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { botEnvPath, botsDirOf, sessionOf } from '../lib/bot/bot-roster.ts'
+import { botEnvPath, botRoster, botsDirOf, sessionOf, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { providerProjectsRoot, resolveProvider } from '../lib/bot/provider.ts'
 import { channelsFromCmd, effortOf, modelOf } from '../lib/bot/bot-cmd.ts'
-import { readProcTable } from '../lib/system/proc.ts'
+import { readProcTable, type ProcRow } from '../lib/system/proc.ts'
 import { botChannelStatus, type ChannelState } from '../lib/channels/channel-status.ts'
 import { sessionCreated } from '../lib/system/tmux.ts'
 import { countActiveSubagents } from '../lib/claude/subagents.ts'
@@ -18,7 +22,10 @@ import { readDeliveryRecord } from './delivery.ts'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
 import { gatherUsage } from './usage.ts'
 
-export interface FleetBot {
+/** What a bot is and whether it can hear: read from its declaration, its folder and one
+ *  process-table read. No transcripts and no usage, so it is cheap enough for a page to wait
+ *  on (GET /api/bots). FleetBot adds what costs more. */
+export interface BotBrief {
   bot: string
   dir: string
   running: boolean
@@ -48,6 +55,9 @@ export interface FleetBot {
   /** Optional display glyph from BOT_EMOJI in the .env — '' when unset. The UI
    *  shows it in place of the computed colour dot (opt-in per bot). */
   emoji: string
+}
+
+export interface FleetBot extends BotBrief {
   uptimeSince: string | null // ISO — when the tmux session started
   costToday: number
   costMonth: number
@@ -100,6 +110,81 @@ export async function hasWebServer(dir: string): Promise<boolean> {
   }
 }
 
+export interface BotBriefs {
+  generatedAt: string
+  bots: BotBrief[]
+}
+
+/** One bot's brief, and where its transcripts are (for the fleet's costlier reads). */
+async function readBrief(
+  s: { bot: string; dir: string; running: boolean },
+  home: string,
+  procRows: ProcRow[],
+  claudeProjectsDir: string | undefined,
+): Promise<{ brief: BotBrief; projects: string | undefined }> {
+  // Read the bot's declaration for model/channels/session.
+  let botCmd = ''
+  let session = s.bot
+  let emoji = ''
+  let providerModel: string | undefined
+  let projects: string | undefined = claudeProjectsDir
+  let provider: BotBrief['provider']
+  let raw: Record<string, string> = {}
+  try {
+    raw = parseEnvFile(await readFile(botEnvPath(botsDirOf(home), s.bot), 'utf8'))
+    botCmd = raw.BOT_CMD ?? ''
+    session = sessionOf(s.bot, raw)
+    emoji = raw.BOT_EMOJI ?? ''
+    if (raw.BOT_PROVIDER) providerModel = raw.BOT_PROVIDER_MODEL
+    const p = resolveProvider({ raw, ambient: process.env, seeyouraiHome: home, botName: s.bot, botCmd: raw.BOT_CMD || 'claude' })
+    if (p) provider = { name: p.name || 'invalid', ...(p.error ? { error: p.error } : {}) }
+    projects = providerProjectsRoot(p)
+  } catch {
+    // folder bot with no declaration — fine, defaults apply
+  }
+  const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')) })
+  const [webServer, status] = await Promise.all([
+    hasWebServer(s.dir),
+    botChannelStatus(s.bot, session, botCmd, procRows).catch(() => null),
+  ])
+  return {
+    projects,
+    brief: {
+      bot: s.bot,
+      dir: s.dir,
+      running: s.running,
+      session,
+      model: providerModel || modelOf(botCmd) || 'system-default',
+      effort: effortOf(botCmd) ?? 'session-default',
+      // A provider bot launches without Telegram (providerBotCmd), so it is not one of its channels.
+      channels: channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram')),
+      ...((providerModel !== undefined || delivery.mode === 'typed') && webServer ? { typedWeb: true } : {}),
+      webServer,
+      delivery,
+      channelStates: status?.channels ?? [],
+      ...(provider ? { provider } : {}),
+      emoji,
+    },
+  }
+}
+
+// ONE process-table read for the whole list — see botChannelStatus(rows).
+// Best-effort: if `ps` fails, every bot reports `unknown`, never a false green.
+const procTable = () => readProcTable().catch((): ProcRow[] => [])
+
+/** Running bots first. */
+const byRunning = (a: { running: boolean }, b: { running: boolean }) => Number(b.running) - Number(a.running)
+
+/** Every bot on this machine, briefly: what Talk and other pickers need, in well under a
+ *  second. gatherFleet is the same list with cost, uptime and the live transcript read on top. */
+export async function gatherBriefs(opts: Omit<RosterOpts, 'includeDeclared'>): Promise<BotBriefs> {
+  const home = opts.seeyouraiHome ?? defaultHarnessHome()
+  const [roster, procRows] = await Promise.all([botRoster({ ...opts, seeyouraiHome: home, includeDeclared: true }), procTable()])
+  const bots = await Promise.all(roster.map(async r => (await readBrief({ bot: r.name, dir: r.dir, running: r.running }, home, procRows, undefined)).brief))
+  bots.sort((a, b) => byRunning(a, b) || a.bot.localeCompare(b.bot))
+  return { generatedAt: new Date().toISOString(), bots }
+}
+
 export async function gatherFleet(opts: FleetOpts): Promise<Fleet> {
   const now = new Date()
   const home = opts.seeyouraiHome ?? defaultHarnessHome()
@@ -108,9 +193,28 @@ export async function gatherFleet(opts: FleetOpts): Promise<Fleet> {
   // bots/*.env when seeyouraiHome is set, so passing opts through unresolved
   // made gatherFleet({hasSession}) report an empty fleet on a machine full of
   // bots — the default applied here but not one call deeper.
-  const scheds = await gatherSchedules({ ...opts, seeyouraiHome: home, includeDeclared: true })
-  // usage is best-effort; pass the bot→dir mapping so cost is attributed per bot.
-  const usage = await gatherUsage({ bots: scheds.map(s => ({ name: s.bot, dir: s.dir })), ...(opts.claudeProjectsDir ? { claudeProjectsDir: opts.claudeProjectsDir } : {}) }).catch(() => null)
+  const [scheds, procRows] = await Promise.all([gatherSchedules({ ...opts, seeyouraiHome: home, includeDeclared: true }), procTable()])
+  // usage is best-effort; pass the bot→dir mapping so cost is attributed per bot. It walks
+  // every transcript, so it runs beside the per-bot reads below, not before them.
+  const usageP = gatherUsage({ bots: scheds.map(s => ({ name: s.bot, dir: s.dir })), ...(opts.claudeProjectsDir ? { claudeProjectsDir: opts.claudeProjectsDir } : {}) }).catch(() => null)
+
+  // Each bot's reads are independent of the others', so they run together.
+  const live = await Promise.all(scheds.map(async s => {
+    const { brief, projects } = await readBrief(s, home, procRows, opts.claudeProjectsDir)
+    // Same defensive shape as activeAgents: only bother for a running bot, and
+    // a failure here must never fail the fleet response.
+    const [observed, uptimeSince, activeAgents] = s.running
+      ? await Promise.all([
+        observedModel(s.dir, projects).catch(() => null),
+        sessionCreated(brief.session),
+        // Skipping stopped bots also spares the readdir. Best-effort — never fails the fleet response.
+        countActiveSubagents(s.dir, projects).catch(() => 0),
+      ])
+      : [null, null, 0]
+    return { s, brief, observed, uptimeSince, activeAgents }
+  }))
+
+  const usage = await usageP
   const costByBot = new Map<string, { today: number; month: number; last: string | null; modelsToday: FleetModelUse[] }>()
   for (const p of usage?.projects ?? []) {
     if (!p.bot) continue
@@ -128,69 +232,24 @@ export async function gatherFleet(opts: FleetOpts): Promise<Fleet> {
     costByBot.set(p.bot, { today: p.costToday, month: p.costMonth, last: p.lastActive, modelsToday })
   }
 
-  // ONE process-table read for the whole fleet — see botChannelStatus(rows).
-  // Best-effort: if `ps` fails, every bot reports `unknown`, never a false green.
-  const procRows = await readProcTable().catch(() => [])
-
-  const bots: FleetBot[] = []
-  for (const s of scheds) {
-    // Read the bot's declaration for model/channels/session.
-    let botCmd = ''
-    let session = s.bot
-    let emoji = ''
-    let providerModel: string | undefined
-    let projects: string | undefined = opts.claudeProjectsDir
-    let provider: FleetBot['provider']
-    let raw: Record<string, string> = {}
-    try {
-      raw = parseEnvFile(await readFile(botEnvPath(botsDirOf(home), s.bot), 'utf8'))
-      botCmd = raw.BOT_CMD ?? ''
-      session = sessionOf(s.bot, raw)
-      emoji = raw.BOT_EMOJI ?? ''
-      if (raw.BOT_PROVIDER) providerModel = raw.BOT_PROVIDER_MODEL
-      const p = resolveProvider({ raw, ambient: process.env, seeyouraiHome: home, botName: s.bot, botCmd: raw.BOT_CMD || 'claude' })
-      if (p) provider = { name: p.name || 'invalid', ...(p.error ? { error: p.error } : {}) }
-      projects = providerProjectsRoot(p)
-    } catch {
-      // folder bot with no declaration — fine, defaults apply
-    }
-    const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')) })
+  const bots: FleetBot[] = live.map(({ s, brief, observed, uptimeSince, activeAgents }) => {
     const cost = costByBot.get(s.bot)
-    // Same defensive shape as activeAgents: only bother for a running bot, and
-    // a failure here must never fail the fleet response.
-    const observed = s.running ? await observedModel(s.dir, projects).catch(() => null) : null
-    const webServer = await hasWebServer(s.dir)
-    bots.push({
-      bot: s.bot,
-      dir: s.dir,
-      running: s.running,
-      session,
-      model: providerModel || modelOf(botCmd) || 'system-default',
-      effort: effortOf(botCmd) ?? 'session-default',
-      // A provider bot launches without Telegram (providerBotCmd), so it is not one of its channels.
-      channels: channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram')),
-      ...((providerModel !== undefined || delivery.mode === 'typed') && webServer ? { typedWeb: true } : {}),
-      webServer,
-      delivery,
-      channelStates: (await botChannelStatus(s.bot, session, botCmd, procRows).catch(() => null))?.channels ?? [],
-      ...(provider ? { provider } : {}),
-      emoji,
-      uptimeSince: s.running ? await sessionCreated(session) : null,
+    return {
+      ...brief,
+      uptimeSince,
       costToday: cost?.today ?? 0,
       costMonth: cost?.month ?? 0,
       lastActive: cost?.last ?? null,
       scheduleCount: s.schedules.length,
-      // Only a running bot can have running agents; skipping stopped ones also
-      // spares the readdir. Best-effort — never fails the fleet response.
-      activeAgents: s.running ? await countActiveSubagents(s.dir, projects).catch(() => 0) : 0,
+      activeAgents,
       observedModel: observed?.model,
       observedModelAt: observed?.at,
       modelsToday: cost?.modelsToday ?? [],
-    })
-  }
+    }
+  })
 
   // Running bots first, then by today's spend.
-  bots.sort((a, b) => Number(b.running) - Number(a.running) || b.costToday - a.costToday)
+  bots.sort((a, b) => byRunning(a, b) || b.costToday - a.costToday)
 
   return {
     generatedAt: now.toISOString(),

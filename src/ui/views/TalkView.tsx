@@ -8,16 +8,17 @@
 // because it uploads audio. (speechSynthesis OUTPUT is local.)
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, type FleetBot } from '../api.ts'
+import { api, type BotBrief } from '../api.ts'
 import { ChatComposer, ChatThread, ImageViewer, type ChatSender } from '../components/ChatThread.tsx'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
-import { ErrorBox, Loading } from '../components/basics.tsx'
+import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import {
   FACE, HOLD_LEVEL_WORDS, HoldButton, LiveButton, LiveNews, LiveSign, MicIcon, MicLevel, OrbWord, Ring, useHoldToTalk, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
 import { usePageSDK } from '../usePageSDK.ts'
+import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
 import { ChatAvatarBar, HistoryPanel, micBlocked, OwnerStage, PrivacyNote, RepliesPanel, VoicePanel } from '../components/talk-parts.tsx'
 
@@ -26,8 +27,9 @@ const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStora
 /** history.state marker of the full-screen entry (see TalkView). */
 const FULL_KEY = 'syaTalkFull'
 
-/** What the page needs to know about a bot. */
-type TalkBot = Pick<FleetBot, 'bot' | 'running'> & Partial<Pick<FleetBot, 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'delivery'>>
+/** What the page needs to know about a bot: the quick list (GET /api/bots), never the fleet. */
+type TalkBot = BotBrief
+const NO_BOTS: TalkBot[] = []
 
 // ---------------------------------------------------------------- bot picker
 
@@ -39,8 +41,13 @@ function PickerName({ name }: { name: string }) {
   return <>{name.slice(0, at)}<span className="botname-host">{name.slice(at)}</span></>
 }
 
-function BotPicker({ bots, bot, onPick }: { bots: TalkBot[]; bot: string | null; onPick: (b: string) => void }) {
+/** `bots` null = the list is still coming (the page is already talking to `bot`). `ask` opens the
+ *  list by itself, once: there is no bot yet and one has to be chosen. */
+function BotPicker({ bots, error, bot, ask, onPick }: {
+  bots: TalkBot[] | null; error: string | null; bot: string | null; ask: boolean; onPick: (b: string) => void
+}) {
   const [open, setOpen] = useState(false)
+  useEffect(() => { if (ask) setOpen(true) }, [ask])
   const boxRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (!open) return
@@ -50,18 +57,24 @@ function BotPicker({ bots, bot, onPick }: { bots: TalkBot[]; bot: string | null;
     addEventListener('keydown', onKey)
     return () => { removeEventListener('pointerdown', onDown); removeEventListener('keydown', onKey) }
   }, [open])
-  const cur = bots.find(b => b.bot === bot)
+  const cur = bots?.find(b => b.bot === bot)
+  // Not known yet is neither running nor stopped.
+  const dot = cur ? (cur.running ? 'ok' : 'off') : 'unknown'
   return (
     <div className="talk-picker" ref={boxRef}>
       <button type="button" className="talk-picker-btn" aria-haspopup="listbox" aria-expanded={open}
         aria-label={`Talking to ${bot ?? 'no bot'} — change bot`} onClick={() => setOpen(o => !o)}>
-        <span className={`dot ${cur?.running ? 'ok' : 'off'}`} />
+        <span className={`dot ${dot}`} />
         <span className="talk-picker-name">{bot ? <PickerName name={bot} /> : 'Pick a bot'}</span>
         <span aria-hidden="true" className="talk-picker-caret">▾</span>
       </button>
       {open && (
         <ul className="talk-picker-list" role="listbox" aria-label="Bot to talk to">
-          {bots.map(b => (
+          {bots === null && (
+            <li className="talk-picker-note" aria-live="polite">{error ? `Couldn't list the bots: ${error}` : 'Loading bots…'}</li>
+          )}
+          {bots?.length === 0 && <li className="talk-picker-note">No bots on this machine yet.</li>}
+          {bots?.map(b => (
             <li key={b.bot} role="option" aria-selected={b.bot === bot}>
               <button type="button" className={b.bot === bot ? 'on' : ''} title={b.running ? 'running' : 'not running'}
                 onClick={() => { setOpen(false); if (b.bot !== bot) onPick(b.bot) }}>
@@ -81,16 +94,13 @@ function BotPicker({ bots, bot, onPick }: { bots: TalkBot[]; bot: string | null;
 export function TalkView() {
   const pathname = usePathname()
   const queryBot = new URLSearchParams(pathname.split('?')[1] ?? '').get('bot')
-  const fleet = usePoll<{ bots: TalkBot[] }>(() => api.fleet(), 30_000)
-  const bots: TalkBot[] = useMemo(() => fleet.data?.bots ?? [], [fleet.data])
-  const stored = kv.get('sya:talk-bot') ?? ''
-  const bot = queryBot
-    ?? (bots.some(b => b.bot === stored) ? stored : null)
-    ?? bots.find(b => b.running)?.bot
-    ?? bots[0]?.bot
-    ?? null
+  // The list loads beside the page, never in front of it: only the picker and the notes need it.
+  const list = usePoll(() => api.bots(), 30_000)
+  const listed: TalkBot[] | null = list.data?.bots ?? null
+  const bots = listed ?? NO_BOTS
+  const { bot, ask } = chooseTalkBot({ query: queryBot, stored: kv.get('sya:talk-bot'), bots: listed })
   useEffect(() => { if (bot) kv.set('sya:talk-bot', bot) }, [bot])
-  const botInfo = bots.find(b => b.bot === bot)
+  const botInfo = listed?.find(b => b.bot === bot)
 
   // Talk ↔ chat.
   const [mode, setMode] = useState<'talk' | 'chat'>(() => (kv.get('sya:talk-mode') === 'chat' ? 'chat' : 'talk'))
@@ -195,8 +205,6 @@ export function TalkView() {
   }), [sdk])
 
   // ---- render
-  if (!fleet.data) return fleet.error ? <ErrorBox error={fleet.error} /> : <Loading what="Finding bots" />
-
   const { phase } = state
   const why = micBlocked(state, avail)
   const blocked = why !== null || !avail?.transcribe.ok || !bot
@@ -256,6 +264,7 @@ export function TalkView() {
   ) : null
   const notesEl = (
     <>
+      {!listed && list.error && <div className="talk-note warn">Couldn't list the bots: {list.error}</div>}
       {botInfo && !botInfo.running && (
         <div className="talk-note warn">{botInfo.bot} isn't running. Your message will wait in its "voice" thread until it's back.</div>
       )}
@@ -289,7 +298,7 @@ export function TalkView() {
     <div className="talk">
       {!full && (
         <div className="talk-bar">
-          <BotPicker bots={bots} bot={bot} onPick={onPick} />
+          <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} />
           <span className="spacer" />
           {modeEl}
           <button type="button" className="chip talk-full-btn" onClick={enterFull} aria-label="Full screen" title="Full screen">⛶</button>
@@ -302,7 +311,7 @@ export function TalkView() {
         aria-label={full ? `${mode === 'chat' ? 'Chat' : 'Talk'} with ${bot ?? 'a bot'}` : undefined}>
         {full && (
           <div className="talk-full-bar">
-            <BotPicker bots={bots} bot={bot} onPick={onPick} />
+            <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} />
             <span className="spacer" />
             {modeEl}
             <button type="button" className="talk-full-exit" onClick={exitFull} aria-label="Exit full screen">✕ Exit</button>
