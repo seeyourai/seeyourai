@@ -14,29 +14,39 @@ import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 
 // ---------------------------------------------------------------- explainers
 
-function InsecureExplainer() {
+/**
+ * No microphone on this page: one small line, with how to turn it on folded under it. Small on
+ * purpose: chat and typing still work, so it must not read as the page being broken.
+ */
+export function MicNote() {
   const origin = location.origin
+  const insecure = !window.isSecureContext
   return (
-    <div className="card talk-explainer">
-      <h3>🔒 The microphone needs a secure page</h3>
-      {!window.isSecureContext ? (
-        <>
-          <p className="small">
-            Browsers only allow microphone access on <b>https</b> pages (or <code>localhost</code>). This page was
-            opened at <code>{origin}</code>, which is plain http, so recording is blocked.
+    <details className="talk-micnote">
+      <summary>
+        <span>🎙 {insecure ? 'No microphone on a plain http page.' : 'This browser cannot record.'}</span>{' '}
+        <span className="talk-micnote-how">{insecure ? 'How to turn it on' : 'Why'}</span>
+      </summary>
+      {insecure ? (
+        <div className="talk-micnote-body">
+          <p>
+            Browsers only allow the microphone on <b>https</b> pages (or <code>localhost</code>), and this page is{' '}
+            <code>{origin}</code>.
           </p>
-          <p className="small"><b>Option 1 —</b> open the dashboard over https, if this host has an https address (for example its tailnet name).</p>
-          <p className="small"><b>Option 2 —</b> tell Chrome to treat this address as secure:</p>
-          <ol className="small">
+          <p><b>Option 1 —</b> open the dashboard over https, if this host has an https address (for example its tailnet name).</p>
+          <p><b>Option 2 —</b> tell Chrome to treat this address as secure:</p>
+          <ol>
             <li>Open <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code></li>
             <li>Add <code>{origin}</code> to the box and set it to <b>Enabled</b></li>
             <li>Relaunch Chrome, then reload this page</li>
           </ol>
-        </>
+        </div>
       ) : (
-        <p className="small">This browser has no microphone recording API (<code>navigator.mediaDevices</code> / <code>MediaRecorder</code>). Try a current Chrome.</p>
+        <div className="talk-micnote-body">
+          <p>This browser has no microphone recording API (<code>navigator.mediaDevices</code> / <code>MediaRecorder</code>). Try a current Chrome.</p>
+        </div>
       )}
-    </div>
+    </details>
   )
 }
 
@@ -49,7 +59,8 @@ export function micBlocked(state: SdkState, avail: VoiceAvailability | null): 'i
   return null
 }
 
-/** The stage, or the explainer for why there is none. */
+/** The stage, or setting up speech in its place. With no microphone the card stays, its buttons
+ *  off and the line under it saying why (MicNote). */
 export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup, onMinimize }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
@@ -61,9 +72,10 @@ export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup, onMin
   /** Shrink the avatar into the chat's header (the chat view). */
   onMinimize?: () => void
 }) {
-  if (micBlocked(state, avail) === 'insecure') return <InsecureExplainer />
-  if (setup) return setup
-  return <CardStage sdk={sdk} state={state} now={now} onPointerDown={onPointerDown} disabled={!avail?.transcribe.ok || !state.bot} onMinimize={onMinimize} />
+  const noMic = micBlocked(state, avail) === 'insecure'
+  if (setup && !noMic) return setup
+  return <CardStage sdk={sdk} state={state} now={now} onPointerDown={onPointerDown} disabled={noMic || !avail?.transcribe.ok || !state.bot}
+    note={noMic ? <MicNote /> : undefined} onMinimize={onMinimize} />
 }
 
 /** The card's tag: what it is doing, in words for a face rather than a button. */
@@ -76,12 +88,14 @@ const TOUCHED_KEY = 'sya:talk-avatar-touched'
  * rounded card in the bot's colour, its name and state on a tag over the card's foot, one line
  * of what to do, then a wide hold-to-talk bar where the thumb is and Live as a pill under it.
  */
-function CardStage({ sdk, state, now, onPointerDown, disabled, onMinimize }: {
+function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   now: number
   onPointerDown: (e: RPointerEvent<HTMLElement>) => void
   disabled: boolean
+  /** In place of the line of what to do (the microphone can't be used). */
+  note?: ReactNode
   onMinimize?: () => void
 }) {
   // "tap me · drag me" until the first touch, on this device.
@@ -92,10 +106,10 @@ function CardStage({ sdk, state, now, onPointerDown, disabled, onMinimize }: {
   const { phase } = state
   const on = state.live.on
   const bar = on ? 'Stop live talk' : phase === 'recording' ? 'Let go to send' : phase === 'speaking' ? 'Hold to interrupt' : 'Hold to talk'
-  const line = state.status
+  const line = note ?? (state.status
     || (on ? (state.live.note ? <LiveNews state={state} /> : 'Just talk, I am listening.')
       : state.live.end ? <LiveNews state={state} />
-        : phase === 'idle' ? `Hold the button (or the space bar) and talk to ${bot || 'your bot'}, or tap Live.` : '')
+        : phase === 'idle' ? `Hold the button (or the space bar) and talk to ${bot || 'your bot'}, or tap Live.` : ''))
   const orb = <div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>
   return (
     <div className="talk-card-stage" style={bot ? avatarStyle(bot) : undefined}>

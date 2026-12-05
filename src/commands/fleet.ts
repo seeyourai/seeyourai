@@ -143,10 +143,12 @@ async function readBrief(
     // folder bot with no declaration — fine, defaults apply
   }
   const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')) })
-  const [webServer, status] = await Promise.all([
-    hasWebServer(s.dir),
-    botChannelStatus(s.bot, session, botCmd, procRows).catch(() => null),
-  ])
+  const webServer = await hasWebServer(s.dir)
+  // Its web messages are typed in, through the web server in .mcp.json: BOT_CMD names no web
+  // channel, so it is added to both lists here, or a bot reached only on web shows no web.
+  const typedWeb = (providerModel !== undefined || delivery.mode === 'typed') && webServer
+  const status = await botChannelStatus(s.bot, session, botCmd, procRows, { mcpWeb: typedWeb }).catch(() => null)
+  const channels = channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram'))
   return {
     projects,
     brief: {
@@ -157,8 +159,8 @@ async function readBrief(
       model: providerModel || modelOf(botCmd) || 'system-default',
       effort: effortOf(botCmd) ?? 'session-default',
       // A provider bot launches without Telegram (providerBotCmd), so it is not one of its channels.
-      channels: channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram')),
-      ...((providerModel !== undefined || delivery.mode === 'typed') && webServer ? { typedWeb: true } : {}),
+      channels: typedWeb && !channels.includes('web') ? [...channels, 'web'] : channels,
+      ...(typedWeb ? { typedWeb: true } : {}),
       webServer,
       delivery,
       channelStates: status?.channels ?? [],

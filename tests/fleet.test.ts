@@ -69,6 +69,15 @@ describe('gatherFleet', () => {
     expect(web('localnoweb')).toBe(false)
     expect(fleet.bots.find(b => b.bot === 'plain')!.delivery).toEqual({ mode: 'channels', text: 'delivery: channels' })
     expect(fleet.bots.find(b => b.bot === 'local')!.delivery).toEqual({ mode: 'typed', text: 'delivery: typed — runs on ollama' })
+    // Reached on web through .mcp.json, which BOT_CMD does not name: web is still one of its
+    // channels, declared and checked, so the card shows it.
+    const local = fleet.bots.find(b => b.bot === 'local')!
+    expect(local.channels).toEqual(['web'])
+    expect(local.channelStates.map(c => c.name)).toEqual(['web'])
+    for (const n of ['localnoweb', 'plain']) {
+      const b = fleet.bots.find(x => x.bot === n)!
+      expect([n, b.channels, b.channelStates.length]).toEqual([n, [], 0])
+    }
   })
 
   test('a bot that found channels off for its organization: typed, and said why', async () => {
@@ -83,6 +92,7 @@ describe('gatherFleet', () => {
     const corp = fleet.bots.find(b => b.bot === 'corp')!
     expect(corp.delivery).toEqual({ mode: 'typed', text: 'delivery: typed — channels off for your organization (set channelsEnabled: true in managed settings)' })
     expect(corp.typedWeb).toBe(true)
+    expect(corp.channels).toEqual(['web'])
   })
 
   test('reports declared bots with model, channels and running state', async () => {
