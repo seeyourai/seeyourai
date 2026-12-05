@@ -11,7 +11,7 @@ import { channelServerSpec, type McpServerSpec } from '../lib/channels/channel-s
 import { expandTilde } from '../lib/core/paths.ts'
 import { assertProviderLaunchable, deniesReply, PROVIDER_KEYS, providerUrl, replyFallbackOn, resolveProvider, words } from '../lib/bot/provider.ts'
 import { attachmentsDir } from './chat.ts'
-import { hasWebServer } from './fleet.ts'
+import { hasWebServer } from '../lib/channels/channel-status.ts'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 
 /** Smallest context worth running Claude Code in (docs/OLLAMA.md). */
@@ -227,7 +227,7 @@ export async function readProviderState(p: ProviderPaths): Promise<ProviderState
   const dir = declaredBotDir(p.seeyouraiHome, p.bot, raw)
   const otherMcp = /--mcp-config[= ]+(?!['"]?(?:\.\/)?\.mcp\.json\b)/.test(cmd)
   let mcpSnippet: string | undefined
-  if (!otherMcp && !(await hasWebServer(dir))) {
+  if (!otherMcp && !hasWebServer(dir)) {
     const there = existsSync(join(dir, '.mcp.json'))
     notes.push(`${join(dir, '.mcp.json')} ${there ? 'has no "web" server' : 'does not exist'}: without one, web chat cannot reach this bot.`)
     mcpSnippet = JSON.stringify({ mcpServers: { web: webServerSpec(p.harnessDir) } }, null, 2)

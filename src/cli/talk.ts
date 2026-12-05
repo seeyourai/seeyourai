@@ -10,7 +10,7 @@ import { mailDoctor, formatDoctor } from '../commands/mail-doctor.ts'
 import { mailSetup, formatMailSetup } from '../commands/mail-setup.ts'
 import { discover, formatDiscoverText } from '../commands/discover.ts'
 import { declaredBot } from '../commands/bot-lifecycle.ts'
-import { hasWebServer } from '../commands/fleet.ts'
+import { hasWebServer } from '../lib/channels/channel-status.ts'
 import { sanitizeId } from '../commands/chat.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SAY_IN, say, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
 import type { Command } from './command.ts'
@@ -38,7 +38,7 @@ async function cmdChat(args: string[]): Promise<void> {
   const wait = count(values.wait, 'wait', 300)
   if (bools.threads) return chatThreads(d, name)
   if (!text && values.file === undefined) return chatShow(d, name, thread, limit)
-  if (!(await hasWebServer(bot.dir))) die(`${name} has no web chat channel (.mcp.json in ${bot.dir}), so it would not get this`)
+  if (!hasWebServer(bot.dir)) die(`${name} has no web chat channel (.mcp.json in ${bot.dir}), so it would not get this`)
   if (!(await hasSession(bot.session))) die(`${name} is not running: seeyourai bot start ${name}`)
   if (await chatSend(d, name, thread, text, wait * 1000, values.file === undefined ? undefined : expandTilde(values.file))) return
   say([`Sent. No answer ${wait ? `in ${wait} seconds` : 'waited for'}; it may still come: seeyourai chat ${name}${values.thread ? ` --thread ${sanitizeId(thread)}` : ''}`])

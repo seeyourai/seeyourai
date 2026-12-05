@@ -2,9 +2,12 @@
 // OBSERVED state: ✓ only for a live process inside that bot's own tmux subtree. Anything that
 // could not be confirmed says so.
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { descendantPids, readProcTable, type ProcRow } from '../system/proc.ts'
 import { panePids } from '../system/tmux.ts'
 import { runsChannelServer } from './channel-setup.ts'
+import type { DeliveryMode } from './delivery.ts'
 
 export type ChannelKind = 'plugin' | 'server'
 
@@ -85,7 +88,32 @@ export function declaredChannels(botCmd: string): DeclaredChannel[] {
  *  so BOT_CMD names no channel for it, and messages are typed in rather than pushed. */
 export const MCP_WEB_CHANNEL: DeclaredChannel = { spec: 'mcp-config:web', kind: 'server', name: 'web', marker: '/channels/web/server.ts' }
 
-/** What a bot can be reached on: BOT_CMD's channels, and `mcpWeb`, a web server it loads from .mcp.json. */
+/** Does the bot's .mcp.json (in its folder) declare the MCP server `name`? Unreadable = no. */
+export function mcpServerDeclared(botDir: string, name: string): boolean {
+  try {
+    return Boolean(JSON.parse(readFileSync(join(botDir, '.mcp.json'), 'utf8'))?.mcpServers?.[name])
+  } catch {
+    return false
+  }
+}
+
+/** Does the bot's .mcp.json declare the web chat server? */
+export const hasWebServer = (botDir: string): boolean => mcpServerDeclared(botDir, 'web')
+
+/** The `mcpWeb` of botChannels, decided one way for `bot status` and the fleet: the web server
+ *  in .mcp.json is how the bot is reached only when its messages are typed in (a local model,
+ *  or BOT_DELIVERY=typed). A bot on pushed channels is reached through BOT_CMD's web, if any. */
+export function webOverMcp(botDir: string, delivery: { mode: DeliveryMode }): boolean {
+  return delivery.mode === 'typed' && hasWebServer(botDir)
+}
+
+/** Does this bot have a mail channel at all: `server:mail` in BOT_CMD, or a mail server in
+ *  .mcp.json (typed delivery)? Without one there is no mailbox reader to check. */
+export function hasMailChannel(botCmd: string, botDir: string): boolean {
+  return declaredChannels(botCmd).some(c => c.name === 'mail') || mcpServerDeclared(botDir, 'mail')
+}
+
+/** What a bot can be reached on: BOT_CMD's channels, and `mcpWeb`, a web server it loads from .mcp.json (webOverMcp). */
 export function botChannels(botCmd: string, o: { mcpWeb?: boolean } = {}): DeclaredChannel[] {
   const out = declaredChannels(botCmd)
   return o.mcpWeb && !out.some(c => c.name === 'web') ? [...out, MCP_WEB_CHANNEL] : out

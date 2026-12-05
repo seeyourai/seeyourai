@@ -18,7 +18,8 @@ import { test, expect, describe } from 'bun:test'
 import { classifyOwnership } from '../src/lib/channels/mail-ownership.ts'
 import { isDescendantOf } from '../src/lib/system/proc.ts'
 import { classifyProbe } from '../src/commands/mail-doctor.ts'
-import { shouldAlert } from '../src/commands/mail-ownership-check.ts'
+import { logKey, logLine, mailOwnershipCheck, shouldAlert, shouldLog } from '../src/commands/mail-ownership-check.ts'
+import type { BotContext } from '../src/lib/bot/config.ts'
 
 // pane 100 -> watchdog 200 -> claude 300 -> mail server 400; orphan 900 -> init
 const PARENTS = new Map<number, number>([[100, 1], [200, 100], [300, 200], [400, 300], [900, 1]])
@@ -130,5 +131,33 @@ describe('shouldAlert', () => {
 
   test.each(['owned', 'dead-reader', 'no-presence', 'undetermined'])('never pages for %s', v => {
     expect(shouldAlert(v, 0, T)).toBe(false)
+  })
+})
+
+describe('the tick log line', () => {
+  const T = 1_000_000_000
+
+  test('names its bot: the tick log is shared by every bot', () => {
+    expect(logLine({ bot: 'helperbot', verdict: 'no-presence', detail: 'no presence.json' })).toBe('mail ownership: helperbot: no-presence — no presence.json')
+  })
+
+  test('a verdict that does not change is logged once an hour, not every minute', () => {
+    const key = logKey({ verdict: 'dead-reader', pid: 42 })
+    expect(shouldLog(key, null, T)).toBe(true)
+    expect(shouldLog(key, { key, at: T - 59 * 60_000 }, T)).toBe(false)
+    expect(shouldLog(key, { key, at: T - 60 * 60_000 }, T)).toBe(true)
+  })
+
+  test('a new verdict or a new reader is logged at once', () => {
+    const last = { key: logKey({ verdict: 'dead-reader', pid: 42 }), at: T - 60_000 }
+    expect(shouldLog(logKey({ verdict: 'foreign', pid: 42 }), last, T)).toBe(true)
+    expect(shouldLog(logKey({ verdict: 'dead-reader', pid: 43 }), last, T)).toBe(true)
+  })
+
+  test('a bot with no mail channel is not checked, and logs nothing', async () => {
+    const logged: string[] = []
+    const ctx = { botName: 'helperbot', botCmd: 'claude --channels server:web', botDir: '/nonexistent/helperbot' } as BotContext
+    expect(await mailOwnershipCheck(ctx, async m => void logged.push(m), T)).toBe('no-mail')
+    expect(logged).toEqual([])
   })
 })

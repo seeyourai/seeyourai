@@ -11,20 +11,13 @@ import type { Logger } from '../lib/core/log.ts'
 import { providerStateDir, sessionConfigDir, typeWithCare } from '../lib/bot/provider.ts'
 import { hasSession } from '../lib/system/tmux.ts'
 import { injectText, type InjectResult } from './inject.ts'
+import { mcpServerDeclared } from '../lib/channels/channel-status.ts'
 
 /** The newest inbox file the running session was told about. Removed at each launch (noteRunning). */
 export const MAIL_NOTICED = 'mail-noticed'
 
 export function mailNoticeText(waiting: number): string {
   return `[See Your AI] ${waiting === 1 ? '1 new mail is' : `${waiting} new mails are`} waiting. Read ${waiting === 1 ? 'it' : 'them'} with incoming_mail.`
-}
-
-function hasMailServer(botDir: string): boolean {
-  try {
-    return Boolean(JSON.parse(readFileSync(join(botDir, '.mcp.json'), 'utf8'))?.mcpServers?.mail)
-  } catch {
-    return false
-  }
 }
 
 export interface MailNoticeDeps {
@@ -34,7 +27,7 @@ export interface MailNoticeDeps {
 
 /** Returns what it did, for the tests. */
 export async function typedMailNotice(ctx: BotContext, log: Logger, deps: MailNoticeDeps = {}): Promise<'typed' | 'none' | 'not-typed'> {
-  if (!typeWithCare(ctx) || !hasMailServer(ctx.botDir)) return 'none'
+  if (!typeWithCare(ctx) || !mcpServerDeclared(ctx.botDir, 'mail')) return 'none'
   const inbox = join(ctx.botMailDir, ctx.botName, 'inbox')
   // `<ms>-<id>.json`: by name is by arrival.
   const waiting = (existsSync(inbox) ? readdirSync(inbox) : []).filter(f => f.endsWith('.json') && !f.startsWith('.')).sort()

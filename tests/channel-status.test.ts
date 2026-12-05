@@ -1,9 +1,16 @@
-import { describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   botChannels,
   declaredChannels,
   formatChannelStatus,
+  hasMailChannel,
+  hasWebServer,
+  mcpServerDeclared,
   resolveChannelStates,
+  webOverMcp,
   type BotChannelStatus,
 } from '../src/lib/channels/channel-status.ts'
 import { describeDrift, claudeBinFromBotCmd } from '../src/lib/claude/claude-version.ts'
@@ -153,5 +160,39 @@ describe('claude version drift', () => {
     expect(claudeBinFromBotCmd('/opt/pinned/claude --foo')).toBe('/opt/pinned/claude')
     expect(claudeBinFromBotCmd('claude --foo')).toBe('claude')
     expect(claudeBinFromBotCmd('--weird')).toBe('claude')
+  })
+})
+
+describe('what a bot folder\'s .mcp.json declares', () => {
+  const root = mkdtempSync(join(tmpdir(), 'syai-mcp-'))
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  const folder = (name: string, mcp?: string) => {
+    const dir = join(root, name)
+    mkdirSync(dir)
+    if (mcp !== undefined) writeFileSync(join(dir, '.mcp.json'), mcp)
+    return dir
+  }
+  const both = folder('both', JSON.stringify({ mcpServers: { web: { command: 'bun' }, mail: { command: 'bun' } } }))
+  const webOnly = folder('web-only', JSON.stringify({ mcpServers: { web: { command: 'bun' } } }))
+  const none = folder('none')
+  const broken = folder('broken', '{ not json')
+
+  test('reads servers by name; missing or broken is none', () => {
+    expect([mcpServerDeclared(both, 'mail'), mcpServerDeclared(webOnly, 'mail'), hasWebServer(webOnly)]).toEqual([true, false, true])
+    expect([hasWebServer(none), hasWebServer(broken)]).toEqual([false, false])
+  })
+
+  // `bot status` and the fleet both ask this: the web server in .mcp.json is a channel only for
+  // a bot whose messages are typed in.
+  test('web through .mcp.json counts on typed delivery only', () => {
+    expect(webOverMcp(webOnly, { mode: 'typed' })).toBe(true)
+    expect(webOverMcp(webOnly, { mode: 'channels' })).toBe(false)
+    expect(webOverMcp(none, { mode: 'typed' })).toBe(false)
+  })
+
+  test('a mail channel: in BOT_CMD, or in .mcp.json; a web-only bot has none', () => {
+    expect(hasMailChannel(FIXED_CMD, none)).toBe(true)
+    expect(hasMailChannel('claude', both)).toBe(true)
+    expect(hasMailChannel('claude --channels server:web', webOnly)).toBe(false)
   })
 })

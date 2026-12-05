@@ -18,19 +18,26 @@
 // messages, caches, logs). Anything held only in context is lost by a clear.
 //
 // OPT-IN per bot: set IDLE_CLEAR_MINUTES in the bot's .env. Unset or 0 = off.
+//
+// ONE clear per quiet spell. The clear restarts the idle clock like any activity, so without a
+// memory of it a bot nobody talks to was cleared again every IDLE_CLEAR_MINUTES, all day, on a
+// session that was already empty. The time of the last clear is kept, and a clear is sent
+// only when the transcript has a turn newer than it.
 
 import { join } from 'node:path'
-import { stat, writeFile } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
-import { providerStateDir, typeWithCare } from '../lib/bot/provider.ts'
+import { providerProjectsRoot, providerStateDir, typeWithCare } from '../lib/bot/provider.ts'
 import { pasteMayStillCome, turnRunning, withInputLock } from './inject.ts'
 import { tmuxAvailable, hasSession, capturePane, sendKeysLiteral, sendEnter } from '../lib/system/tmux.ts'
 import { inputBoxState, looksBlockedOnPrompt } from '../lib/bot/prompt-detect.ts'
 import { showsTurn } from '../lib/claude/turn.ts'
+import { projectsRoot } from '../lib/claude/transcript.ts'
+import { findNewestAssistantTurn } from './auth-health-check.ts'
 
 export type ClearDecision =
-  | { clear: false; reason: 'disabled' | 'busy' | 'blocked' | 'not-idle-yet' }
+  | { clear: false; reason: 'disabled' | 'busy' | 'blocked' | 'not-idle-yet' | 'already-clear' }
   | { clear: true; reason: 'idle' }
 
 /**
@@ -44,18 +51,41 @@ export function decideClear(args: {
   pane: string | null
   idleMs: number
   thresholdMs: number
+  /** False: the session has had no turn since our last clear, so it is empty already.
+   *  Unknown counts as true: a clear too many costs a keystroke, one too few a full context. */
+  turnSinceClear?: boolean
 }): ClearDecision {
-  const { pane, idleMs, thresholdMs } = args
+  const { pane, idleMs, thresholdMs, turnSinceClear = true } = args
   if (thresholdMs <= 0) return { clear: false, reason: 'disabled' }
   if (pane === null) return { clear: false, reason: 'busy' } // can't see it → don't touch it
   if (looksBlockedOnPrompt(pane)) return { clear: false, reason: 'blocked' }
   if (showsTurn(pane, { spinner: false })) return { clear: false, reason: 'busy' }
   if (idleMs < thresholdMs) return { clear: false, reason: 'not-idle-yet' }
+  if (!turnSinceClear) return { clear: false, reason: 'already-clear' }
   return { clear: true, reason: 'idle' }
+}
+
+/**
+ * Pure: what the transcript adds to the marker. `lastTurnMs` is the newest assistant turn
+ * (null = unknown), `clearedMs` our last clear (null = none yet). A turn the once-a-minute
+ * screen never saw still counts as activity, and no turn since the clear means nothing to clear.
+ */
+export function idleFacts(o: { now: number; markerMs: number; lastTurnMs: number | null; clearedMs: number | null }): {
+  idleMs: number
+  turnSinceClear: boolean
+} {
+  const lastActive = Math.max(o.markerMs, o.lastTurnMs ?? 0)
+  const turnSinceClear = o.clearedMs === null || o.lastTurnMs === null || o.lastTurnMs > o.clearedMs
+  return { idleMs: o.now - lastActive, turnSinceClear }
 }
 
 function markerPath(ctx: BotContext): string {
   return join(ctx.botDir, '.watchdog', 'last-active')
+}
+
+/** When we last sent `/clear`, in ms, as its content: the marker's mtime is touched by more than the clear. */
+function clearedPath(ctx: BotContext): string {
+  return join(ctx.botDir, '.watchdog', 'idle-cleared')
 }
 
 async function readMarkerMs(path: string): Promise<number | null> {
@@ -64,6 +94,21 @@ async function readMarkerMs(path: string): Promise<number | null> {
   } catch {
     return null
   }
+}
+
+async function readClearedMs(path: string): Promise<number | null> {
+  try {
+    const ms = Number((await readFile(path, 'utf8')).trim())
+    return Number.isFinite(ms) && ms > 0 ? ms : null
+  } catch {
+    return null
+  }
+}
+
+function newestTurnMs(ctx: BotContext): number | null {
+  const turn = findNewestAssistantTurn(ctx.botDir, providerProjectsRoot(ctx.provider) ?? projectsRoot())
+  const ms = turn ? Date.parse(turn.ts) : NaN
+  return Number.isFinite(ms) ? ms : null
 }
 
 async function touchMarker(path: string): Promise<void> {
@@ -101,7 +146,14 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
     return { clear: false, reason: 'not-idle-yet' }
   }
 
-  const decision = decideClear({ pane, idleMs: now - markerMs, thresholdMs })
+  let idleMs = now - markerMs
+  let decision = decideClear({ pane, idleMs, thresholdMs })
+  // The pane and the marker say idle: only now read the transcript (a few stats and a tail).
+  if (decision.clear) {
+    const facts = idleFacts({ now, markerMs, lastTurnMs: newestTurnMs(ctx), clearedMs: await readClearedMs(clearedPath(ctx)) })
+    idleMs = facts.idleMs
+    decision = decideClear({ pane, thresholdMs, ...facts })
+  }
 
   if (!decision.clear) {
     // Busy or blocked means the session is doing something: reset the clock so
@@ -113,7 +165,7 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
   // A provider bot runs with permission prompts on (as in run-schedule.ts): only
   // its empty input box is safe to type at, and not every dialog is a known one.
   const clear = async () => {
-    const idleMin = Math.round((now - markerMs) / 60_000)
+    const idleMin = Math.round(idleMs / 60_000)
     await log(`idle ${idleMin}m ≥ ${minutes}m — sending /clear to tmux(${ctx.tmuxSession})`)
     await sendKeysLiteral(ctx.tmuxSession, '/clear')
     await sendEnter(ctx.tmuxSession)
@@ -121,8 +173,8 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
   if (typeWithCare(ctx)) {
     const sent = await withInputLock(providerStateDir(ctx.seeyouraiHome, ctx.botName), async () => {
       const dir = providerStateDir(ctx.seeyouraiHome, ctx.botName)
-      const now = (await capturePane(ctx.tmuxSession, { escapes: true })) ?? ''
-      if (inputBoxState(now) !== 'ready' || pasteMayStillCome(dir) || (await turnRunning(dir, now))) return false
+      const screen = (await capturePane(ctx.tmuxSession, { escapes: true })) ?? ''
+      if (inputBoxState(screen) !== 'ready' || pasteMayStillCome(dir) || (await turnRunning(dir, screen))) return false
       await clear()
       return true
     })
@@ -132,5 +184,6 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
     }
   } else await clear()
   await touchMarker(path)
+  await writeFile(clearedPath(ctx), `${now}\n`).catch(() => {})
   return decision
 }
