@@ -1,5 +1,5 @@
-// Every picture and clip, in order. A new one is a few lines: a name, a page and
-// steps. Stills become docs/media/<name>.webp, clips docs/media/<name>.gif (and
+// Every clip, in order. A new one is a few lines: a name, a page and steps. Clips
+// become docs/media/<name>.gif (and
 // examples/demo/out/<name>.mp4), the tour docs/media/<name>.mp4 with a poster picture
 // (videos are git-ignored; they are published on the website, seeyour.ai/media).
 import type { Driver } from './kit/driver.ts'
@@ -65,17 +65,7 @@ const withClaude = (typing: number) => async (d: Driver) => {
 }
 
 export const shots: Shot[] = [
-  { name: 'bot', kind: 'still', page: '/bot/gardenbot', size: [1280, 800] },
-  { name: 'mail-tab', kind: 'still', page: '/mail', size: [1280, 480], steps: async d => { await d.click('text=gardenbot'); await d.sleep(1500); await d.eval(`document.getElementById('demo-cursor')?.remove()`) } },
-  { name: 'talk', kind: 'still', page: '/talk', size: [1280, 800], storage: talk('talk') },
-  { name: 'schedule', kind: 'still', page: '/', tab: 'Schedule', size: [1280, 800] },
-  { name: 'grid', kind: 'still', page: '/', tab: 'Grid', size: [1280, 800] },
-  { name: 'activity', kind: 'still', page: '/', tab: 'Activity', size: [1280, 800] },
-  { name: 'machines', kind: 'still', page: '/', tab: 'Machines', size: [1280, 800] },
-  { name: 'insights', kind: 'still', page: '/', tab: 'Insights', size: [1280, 800] },
-  { name: 'usage', kind: 'still', page: '/usage', size: [1280, 965] },
-  { name: 'phone-chat', kind: 'still', page: '/talk', size: [390, 780], scale: 2, phone: true, storage: talk('chat') },
-
+  // The stills in docs/media are made by `bun run media` (tools/media), not here.
   {
     name: 'chat', kind: 'clip', page: '/talk', storage: talk('chat'),
     steps: async d => {

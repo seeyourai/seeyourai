@@ -1,0 +1,44 @@
+// The example machines the dashboard pictures are taken on. Each is a made-up seeyourai home
+// (bots, logs, mail, transcripts) and stand-ins for the tools the dashboard asks about the
+// machine, built by stages/<module>.ts inside a dashboard process of its own (lib/stage.ts).
+//
+// This file only names them, so the scene list and its test can read it without starting
+// anything. A stage runs alone: the next one starts when the last one has stopped, so two
+// stages may share a port. The port is fixed because some pages show it, and it is never a
+// real dashboard's (4300-4302) nor the demo kit's (4390).
+
+export interface StageDef {
+  /** stages/<module>.ts; the stage's own name when absent. */
+  module?: string
+  /** Handed to the module's serve(): a variant of the same machine. */
+  arg?: string
+  /** The made-up host's name: what hostname() and the stand-ins answer. */
+  host: string
+  port: number
+  /** Extra environment for the dashboard's process, given the stage's folder. */
+  env?: (root: string) => Record<string, string>
+  about: string
+}
+
+export const STAGES = {
+  demo: { host: 'demo-mac', port: 4391, about: 'the made-up bots of examples/demo/seed, their mail, chats and a month of usage' },
+  // Not 'home': the folder's name shows in bot paths, and /home/... reads as a home folder.
+  bots: { module: 'home', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'three bots (one deaf to Telegram, one that crashed), mail between them, two other computers' },
+  'no-bots': { module: 'home', arg: 'empty', host: 'demo-host', port: 4398, about: 'no bot yet, every machine check passing' },
+  'broken-bot': { host: 'demo-host', port: 4398, about: 'a crash loop, a bot signed out of Claude, a deaf one, a stopped one and a healthy one' },
+  computers: { host: 'demo-host', port: 4392, about: 'this computer, one that answers, one offline since 3h 5m, one hidden' },
+  fixes: { host: 'demo-host', port: 4398, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'a running bot and a stopped one, both on Telegram' },
+  'talk-http': { host: 'demo-host', port: 4399, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'a Claude bot and a local-model bot, opened over plain http' },
+  'new-bot-signed-in': { module: 'new-bot', arg: 'signed-in', host: 'demo-host', port: 4393, about: 'no bot yet, signed in to Claude' },
+  'new-bot-signed-out': { module: 'new-bot', arg: 'signed-out', host: 'demo-host', port: 4393, about: 'no bot yet, not signed in to Claude' },
+  'schedule-runs': { host: 'demo-host', port: 4394, about: 'one bot with four schedules: ran, no reply, an error, never reached' },
+  'talk-open': { host: 'demo-host', port: 4397, about: 'three bots, one on another computer, and a chat beside Telegram, mail and schedules' },
+  capacity: {
+    host: 'demo-host', port: 4395, about: 'three bots and their sub-agents, by model and depth, and the plan meter',
+    // tools/capacity/stage.ts keeps its home one folder down.
+    env: root => ({ HOME: `${root}/home`, SEEYOURAI_HOME: `${root}/home/.seeyourai`, SEEYOURAI_TEST_HOME: `${root}/home/.seeyourai`, CLAUDE_CONFIG_DIR: `${root}/home/.claude` }),
+  },
+  settings: { host: 'demo-host', port: 4389, about: 'bots in their own colours, and Telegram set up on one, off on another' },
+} as const satisfies Record<string, StageDef>
+
+export type StageName = keyof typeof STAGES

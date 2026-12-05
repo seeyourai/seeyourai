@@ -1,0 +1,29 @@
+// Every picture in docs/media, and how it is made: one scene per file (scene-kit.ts), grouped by
+// the example machine it is taken on (scenes/<group>.ts, stages.ts). The files that are NOT made
+// here are in SKIPPED, each with the reason and what makes it instead.
+//
+// This file only lists scenes; it imports no browser and starts nothing, so a test can read it.
+
+import type { Scene } from './scene-kit.ts'
+import { scenes as brokenBot } from './scenes/broken-bot.ts'
+import { scenes as buddy } from './scenes/buddy.ts'
+import { scenes as capacity } from './scenes/capacity.ts'
+import { scenes as computers } from './scenes/computers.ts'
+import { scenes as demo } from './scenes/demo.ts'
+import { scenes as fixes } from './scenes/fixes.ts'
+import { scenes as home } from './scenes/home.ts'
+import { scenes as newBot } from './scenes/new-bot.ts'
+import { scenes as scheduleRuns } from './scenes/schedule-runs.ts'
+import { scenes as settings } from './scenes/settings.ts'
+import { scenes as talkOpen } from './scenes/talk-open.ts'
+
+export type { Scene } from './scene-kit.ts'
+
+export const scenes: Scene[] = [...demo, ...home, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...talkOpen, ...capacity, ...settings, ...buddy]
+
+/** In docs/media, not made by a scene: why, and what makes it. */
+export const SKIPPED: Record<string, string> = {
+  'tour.webp': 'the poster of tour.mp4, a frame of the recorded screen tour: `examples/demo/record tour`',
+  'setup-minute.webp': 'the poster of the setup video (install, Claude sign-in, first bot), a frame of the recording: `examples/demo/record setup-minute`',
+  'film-poster.jpg': 'the first frame of the edited film with music (seeyour.ai/media/film.mp4), which is cut outside this repo',
+}

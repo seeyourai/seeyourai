@@ -1,6 +1,6 @@
 // A made-up Claude Code transcript tree: a lead session and its sub-agents, nested, written the
 // way Claude Code writes them (subagents.ts and agent-scan.ts have the layout). Used by the
-// capacity tests, the capacity pictures (media.ts) and the memory measurement (footprint.ts).
+// capacity tests, the capacity pictures (bun run media capacity) and the memory measurement (footprint.ts).
 // Every name, model mix and number in it is invented.
 
 import { mkdirSync, utimesSync, writeFileSync, appendFileSync } from 'node:fs'

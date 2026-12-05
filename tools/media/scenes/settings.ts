@@ -1,0 +1,81 @@
+// A bot's look and its Telegram (stages/settings.ts): bots in the colour worked out from their
+// names, the Avatar panel on a bot's Settings, and the Telegram section with a token that was
+// tested (and is helperbot's too), and with Telegram not set up yet.
+
+import type { Page } from 'playwright-core'
+import { AVATAR_NOISE, COMPOSER_NOISE, takeShot, until, settlePaused, type Scene, type SceneEnv } from '../scene-kit.ts'
+
+const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
+const talkReady = (bot: string) => `${drawn} && document.querySelector('.talk-picker-name')?.textContent === ${JSON.stringify(bot)} && !!document.querySelector('canvas')`
+const talk = (bot: string, mode: 'talk' | 'chat') => ({ 'sya:talk-bot': bot, 'sya:talk-mode': mode, 'sya:talk-full': '0' })
+
+/** The Telegram section of a bot's Settings: the element after the "Telegram" heading. */
+const TELEGRAM = { js: `[...document.querySelectorAll('.h2')].find(h => h.textContent.trim() === 'Telegram').nextElementSibling` }
+const telegramReady = (more: string) => `${drawn} && !!(${TELEGRAM.js}) && /Telegram o(n|ff)/.test((${TELEGRAM.js}).innerText) && ${more}`
+
+/** Telegram tested: the token is @example_demo_bot, and helperbot has it too. */
+async function tested(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Test connection' }).click()
+  await until(page, `document.body.innerText.includes('@example_demo_bot') && document.body.innerText.includes('Also used by helperbot')`, false, 'the Telegram test')
+}
+
+/** Three bots side by side, each in its own colour: their talk cards, as the talk page shows them. */
+async function threeBots(env: SceneEnv): Promise<Uint8Array> {
+  const cards: string[] = []
+  for (const bot of ['alphabot', 'betabot', 'gammabot']) {
+    const page = await env.page({ url: `${env.url}/talk?bot=${bot}`, width: 1280, height: 900, scale: 1, storage: talk(bot, 'talk'), clock: 'paused', motion: 'reduce' })
+    // Talk opens with the buddy small: make it big.
+    await until(page, `${talkReady(bot)} && !!document.querySelector('.talk-mini-face')`, true, bot)
+    await page.locator('.talk-mini-face').click()
+    await until(page, `!!document.querySelector('.is-expanded .talk-card-stage')`, true, `${bot}'s card`)
+    await settlePaused(page)
+    cards.push(Buffer.from(await page.locator('.talk-card-stage').first().screenshot({ type: 'png' })).toString('base64'))
+  }
+  // Side by side, on the page's own background.
+  const sheet = await env.page({ url: 'about:blank', width: 1800, height: 900, scale: 1, clock: 'fixed' })
+  await sheet.setContent('<body style="margin:0;background:#0b0b0c;display:inline-flex;align-items:flex-start;gap:24px;padding:24px"></body>')
+  await sheet.evaluate(async pngs => {
+    for (const p of pngs) {
+      const img = new Image()
+      img.src = `data:image/png;base64,${p}`
+      await img.decode()
+      img.style.width = `${img.naturalWidth}px`
+      document.body.append(img)
+    }
+  }, cards)
+  return await sheet.locator('body').screenshot({ type: 'png' })
+}
+
+export const scenes: Scene[] = [
+  { name: 'avatar-bots', file: 'avatar-bots.webp', about: 'Three bots, each in a colour worked out from its name', stage: 'settings', maxChanged: AVATAR_NOISE, shoot: threeBots },
+  {
+    name: 'avatar-bot-page', file: 'avatar-bot-page.webp', about: "The Avatar panel on a bot's Settings", stage: 'settings',
+    shoot: env => takeShot(env, {
+      path: '/bot/alphabot/settings', size: [1508, 900], scale: 1, clock: 'paused', motion: 'reduce',
+      ready: `${drawn} && !!document.querySelector('[data-testid="avatar-panel"] canvas')`, clip: '[data-testid="avatar-panel"]',
+    }),
+  },
+  {
+    name: 'avatar-chat', file: 'avatar-chat.webp', about: 'Chat with a stopped bot, its avatar small', stage: 'settings', maxChanged: COMPOSER_NOISE,
+    shoot: env => takeShot(env, { path: '/talk?bot=gammabot', size: [390, 844], scale: 1, storage: talk('gammabot', 'chat'), clock: 'paused', motion: 'reduce', ready: talkReady('gammabot') }),
+  },
+  {
+    name: 'avatar-phone', file: 'avatar-phone.webp', about: "Talk on a phone, with a bot whose web channel isn't connected", stage: 'settings', maxChanged: COMPOSER_NOISE,
+    shoot: env => takeShot(env, {
+      path: '/talk?bot=betabot', size: [390, 844], scale: 1, storage: talk('betabot', 'talk'), clock: 'paused', motion: 'reduce',
+      ready: `${talkReady('betabot')} && /web channel/.test(document.body.innerText)`,
+    }),
+  },
+  {
+    name: 'telegram-form', file: 'telegram-form.webp', about: "A bot's Telegram: token tested, shared with another bot, who may message it", stage: 'settings',
+    shoot: env => takeShot(env, { path: '/bot/alphabot/settings', size: [1508, 1400], scale: 1, motion: 'reduce', ready: telegramReady(`/111111111/.test(document.body.innerText)`), act: tested, clip: TELEGRAM }),
+  },
+  {
+    name: 'telegram-form-new', file: 'telegram-form-new.webp', about: "A bot's Telegram, not set up yet", stage: 'settings',
+    shoot: env => takeShot(env, { path: '/bot/betabot/settings', size: [1508, 1400], scale: 1, motion: 'reduce', ready: telegramReady('true'), clip: TELEGRAM }),
+  },
+  {
+    name: 'telegram-form-phone', file: 'telegram-form-phone.webp', about: "A bot's Telegram on a phone", stage: 'settings',
+    shoot: env => takeShot(env, { path: '/bot/alphabot/settings', size: [390, 3200], scale: 1, motion: 'reduce', ready: telegramReady(`/111111111/.test(document.body.innerText)`), act: tested, clip: TELEGRAM }),
+  },
+]

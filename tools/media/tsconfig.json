@@ -1,0 +1,13 @@
+// Typecheck config for the files of `bun run media` that hand functions to the browser
+// (page.evaluate), and its test: they need the DOM lib as well as bun-types. The root tsconfig.json
+// stays DOM-free, so these are excluded there and checked here. The rest of tools/media (the example
+// home, the stand-ins, the dashboard it starts) is server code and is checked by the root config.
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["bun-types"]
+  },
+  "exclude": [],
+  "include": ["media.ts", "scenes.ts", "scene-kit.ts", "scenes/**/*.ts", "lib/browser.ts", "../../tests/media-scenes.test.ts"]
+}

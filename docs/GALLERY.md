@@ -139,7 +139,7 @@ Tokens per day and per bot, with what they would cost on the API.
 
 How many agents and sub-agents ran, on which models and how deep, who spawned whom, and their
 tokens, beside the plan meter: now, in the last hour, today or over 7 days. Made by
-`bun tools/capacity/media.ts`, from made-up data.
+`bun run media capacity`, from made-up data.
 
 ![Capacity page](media/capacity.webp)
 
