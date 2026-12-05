@@ -1,4 +1,4 @@
-# The docs sidebar (wide screens only). Same groups as index.md; add a page
+# The docs sidebar (a sticky column on wide screens, a drawer under Menu on narrow ones). Same groups as index.md; add a page
 # here when you add it there.
 - title: Get started
   pages:
