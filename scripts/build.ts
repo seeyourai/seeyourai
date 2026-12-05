@@ -11,8 +11,8 @@
 // 2. Every file the harness reads at run time (EMBEDDED_PATHS in src/lib/core/assets.ts) and
 //    those are embedded with `import … with { type: 'file' }`, from an entry point
 //    written to dist/build/entry.ts that hands them to src/binary.ts.
-// 3. `bun build --compile` makes the binary, with the CLI, the channel servers
-//    (`seeyourai internal channel <name>`) and their packages inside.
+// 3. `bun build --compile` makes the binary, with the CLI and the channel servers
+//    (`seeyourai internal channel <name>`) inside.
 // The version is the checkout's (src/lib/core/release-version.ts) unless --version says.
 
 import { createHash } from 'node:crypto'

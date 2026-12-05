@@ -189,8 +189,8 @@ seeyourai bot restart <bot>
 ```
 
 It adds a `mail` server to `.mcp.json` in the bot's folder, adds
-`--dangerously-load-development-channels server:mail` to `BOT_CMD`, and installs
-the channel's dependencies. Check it with `seeyourai bot status <bot>` and
+`--dangerously-load-development-channels server:mail` to `BOT_CMD`. Nothing is
+installed: the channel server uses no packages. Check it with `seeyourai bot status <bot>` and
 `seeyourai mail doctor <bot>` (the doctor puts one test message in the bot's
 session).
 

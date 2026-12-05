@@ -11,12 +11,10 @@
 // idempotent so provisioning is safe to run repeatedly and never clobbers a bot's
 // other MCP servers or launch flags.
 //
-// NOTE (deliberately not automatic yet): the channel server has its OWN deps
-// (channels/mail/node_modules, gitignored), so a plain `git pull` on another
-// host does NOT make it runnable — `bun install` must run in that dir first. That
-// unmet-dependency is why launch-time auto-provisioning is a larger design
-// and why this ships first as an explicit, safe command.
+// A channel server imports no packages (channels/stdio-mcp.ts speaks MCP), so nothing is
+// installed for it: a checkout that has the server file can run it, and a binary has it built in.
 
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { compiledBinary } from '../core/assets.ts'
 
@@ -38,6 +36,14 @@ export type ChannelServer = (typeof CHANNEL_SERVERS)[number]
  */
 export function channelServerSpec(name: ChannelServer, harnessDir: string, binary: string | null = compiledBinary()): McpServerSpec {
   return binary ? { command: binary, args: ['internal', 'channel', name] } : { command: 'bun', args: [join(harnessDir, 'channels', name, 'server.ts')] }
+}
+
+/** Why this harness cannot run channel `name`, or null when it can. Only a checkout too old
+ *  to have the server can't: there is nothing to install. */
+export function missingChannelServer(name: ChannelServer, harnessDir: string, binary: string | null = compiledBinary()): string | null {
+  if (binary) return null
+  const file = join(harnessDir, 'channels', name, 'server.ts')
+  return existsSync(file) ? null : `its harness (${harnessDir}) has no ${name} channel: update it first`
 }
 
 export const mailServerSpec = (harnessDir: string, binary?: string | null): McpServerSpec => channelServerSpec('mail', harnessDir, binary)

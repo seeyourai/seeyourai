@@ -22,9 +22,9 @@ beforeEach(() => {
   bh = join(home, '.seeyourai')
   harness = join(root, 'harness')
   bin = join(root, 'bin')
-  for (const d of [join(bh, 'bots'), bin, join(harness, 'src', 'commands'), join(harness, 'channels', 'web')]) mkdirSync(d, { recursive: true })
+  for (const d of [join(bh, 'bots'), bin, join(harness, 'src', 'commands'), join(harness, 'channels', 'web'), join(harness, 'channels', 'mail')]) mkdirSync(d, { recursive: true })
   writeFileSync(join(harness, 'src', 'commands', 'inject.ts'), '')
-  writeFileSync(join(harness, 'channels', 'web', 'server.ts'), '')
+  for (const c of ['web', 'mail']) writeFileSync(join(harness, 'channels', c, 'server.ts'), '')
 })
 afterEach(() => {
   ollama?.stop(true)
@@ -40,7 +40,6 @@ const deps = (over: Partial<NewBotDeps> = {}): NewBotDeps => ({
   hasSession: async () => false,
   which: () => null,
   clone: async () => { throw new Error('no cloning here') },
-  channelDeps: async () => null,
   ready: { which: () => '/usr/bin/claude', path: async () => null },
   ...over,
 })
@@ -242,9 +241,10 @@ describe('create', () => {
     expect(readFileSync(join(dir, '.mcp.json'), 'utf8')).toBe('{"mcpServers":{}}')
   })
 
-  test('channel packages that cannot be installed: nothing is made', async () => {
+  test('a harness without the mail channel: nothing is made', async () => {
+    rmSync(join(harness, 'channels', 'mail', 'server.ts'))
     const before = tree()
-    await expect(createBot(req(), deps({ channelDeps: async () => 'no network' }))).rejects.toThrow('no network')
+    await expect(createBot(req(), deps())).rejects.toThrow('the mail channel cannot start')
     expect(tree()).toEqual(before)
   })
 
@@ -257,8 +257,7 @@ describe('create', () => {
   })
 
   test('pressed twice: one bot', async () => {
-    const slow = deps({ channelDeps: async () => { await Bun.sleep(30); return null } })
-    const r = await Promise.allSettled([createBot(req(), slow), createBot(req(), slow)])
+    const r = await Promise.allSettled([createBot(req(), deps()), createBot(req(), deps())])
     expect(r.map(x => x.status).sort()).toEqual(['fulfilled', 'rejected'])
     const no = r.find(x => x.status === 'rejected') as PromiseRejectedResult
     expect((no.reason as NewBotError).status).toBe(409)

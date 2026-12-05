@@ -16,7 +16,7 @@ export async function up(m: Mode = 'seeded'): Promise<void> {
   await sh(['sh', '-c', `mkdir -p '${COPY}' && tar -C '${REPO}' --null -T '${files}' -cf - | tar -C '${COPY}' -xf -`])
   const ollama = 'tests/fixtures/fake-ollama.ts'
   mkdirSync(join(COPY, dirname(ollama)), { recursive: true }); cpSync(join(REPO, ollama), join(COPY, ollama))
-  for (const d of ['.', 'channels/web', 'channels/mail']) await sh(['bun', 'install', '--silent'], { cwd: join(COPY, d) })
+  await sh(['bun', 'install', '--silent'], { cwd: COPY })
   await sh(['bun', 'build', join(COPY, 'examples/demo/kit/claude.ts'), '--compile', '--outfile', join(STUB, 'claude')])
   seedAnswers()
   if (hasBots(m)) { await seed(); await startBots() }

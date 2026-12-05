@@ -15,7 +15,7 @@
 // with another release's instead, in the same frame.
 //
 // The live checkout is shared: cron ticks from it every minute, a bot relaunch starts on it,
-// and the bots' channel servers load from its node_modules. So the new code is installed and
+// and the bots' channel servers start from its files. So the new code is installed and
 // checked in a throwaway `git worktree` first, and this checkout moves only once it passed.
 // The window where it holds new code the dashboard does not yet run is the fast-forward,
 // `bun install --frozen-lockfile` when the dependencies changed, and the restart.

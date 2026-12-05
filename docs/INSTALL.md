@@ -411,9 +411,8 @@ In order:
    was changed (exit 1).
 2. Only then is this checkout fast-forwarded, and `bun install --frozen-lockfile` run in
    it if the dependencies changed. **This is the window to know about:** cron's tick,
-   a bot relaunch, and the bots' channel servers start from this checkout and its
-   `node_modules`, so from the fast-forward on they get the new code, before the dashboard
-   has proved it. It lasts the fast-forward, that install (fast: the packages are in bun's
+   a bot relaunch, and the bots' channel servers start from this checkout, so from the
+   fast-forward on they get the new code, before the dashboard has proved it. It lasts the fast-forward, that install (fast: the packages are in bun's
    cache from step 1), and the restart below — seconds, not the minute the checks take.
 3. The dashboard is restarted if it is this home's service **and runs this checkout**.
    `update` reads the service file (the plist's ProgramArguments, the unit's ExecStart and

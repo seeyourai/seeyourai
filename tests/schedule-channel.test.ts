@@ -1844,7 +1844,7 @@ describe('schedules channel on|off', () => {
     return {
       env: () => readFileSync(envPath, 'utf8'),
       mcp: () => readFileSync(join(dir, '.mcp.json'), 'utf8'),
-      set: (on: boolean | Delivery) => setScheduleDelivery(join(home, 'bots'), 'pip', on === true ? 'channel' : on || 'type', ROOT, { install: false }),
+      set: (on: boolean | Delivery) => setScheduleDelivery(join(home, 'bots'), 'pip', on === true ? 'channel' : on || 'type', ROOT),
     }
   }
 
@@ -1873,7 +1873,7 @@ describe('schedules channel on|off', () => {
     const moved = join(home, 'moved')
     mkdirSync(join(moved, 'channels', 'scheduler'), { recursive: true })
     writeFileSync(join(moved, 'channels', 'scheduler', 'server.ts'), '')
-    await setScheduleDelivery(join(home, 'bots'), 'pip', 'channel', moved, { install: false })
+    await setScheduleDelivery(join(home, 'bots'), 'pip', 'channel', moved)
     expect(d.mcp()).toContain(moved)
     await d.set(false)
     expect(JSON.parse(d.mcp())).toEqual({ mcpServers: { web: { command: 'bun' } } })
