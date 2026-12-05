@@ -6,7 +6,7 @@
 //   sya:talk-voice   a host voice id ('kokoro:af_heart', a Piper name, '' = host default)
 //   sya:talk-pitch   0.5–2
 //   sya:talk-rate    0.5–2
-// Page-level keys (not voice): sya:talk-bot, sya:talk-mode, sya:talk-full.
+// Page-level keys (not voice): sya:talk-bot, sya:talk-full.
 
 export interface KV {
   get(key: string): string | null

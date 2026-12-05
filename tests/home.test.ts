@@ -262,10 +262,12 @@ describe('a row', () => {
   const html = (p: Omit<RowProps, 'now'>) => renderToStaticMarkup(createElement(BotRow, { ...p, now }))
   const hrefs = (h: string) => [...h.matchAll(/href="([^"]*)"/g)].map(m => m[1]!.replaceAll('&amp;', '&'))
 
-  test("a bot here opens its own page on Chat; a bot elsewhere, its chat by bot@host; an offline one, nothing", () => {
-    expect(rowHref(local('helperbot'))).toEqual({ href: '/bot/helperbot' })
-    expect(parseRoute(rowHref(local('helperbot')).href!)).toMatchObject({ kind: 'bot', botTab: 'chat' })
-    expect(rowHref(remote('codebot', 'demo-m1', true))).toEqual({ href: '/talk?bot=codebot%40demo-m1&mode=chat' })
+  test("a bot opens Talk; a bot elsewhere by bot@host; an offline one, nothing", () => {
+    expect(rowHref(local('helperbot'))).toEqual({ href: '/talk?bot=helperbot' })
+    expect(parseRoute(rowHref(local('helperbot')).href!)).toMatchObject({ kind: 'tab', tab: 'talk' })
+    // No ?mode: Talk is one view.
+    expect(new URLSearchParams(rowHref(local('helperbot')).href!.split('?')[1]).has('mode')).toBe(false)
+    expect(rowHref(remote('codebot', 'demo-m1', true))).toEqual({ href: '/talk?bot=codebot%40demo-m1' })
     const off = rowHref(remote('buildbot', 'demo-linux', false))
     expect(off.href).toBeUndefined()
     expect(off.why).toContain('demo-linux is not answering')
@@ -279,7 +281,7 @@ describe('a row', () => {
     expect(h).toContain('class="unread"')
     expect(h).toMatch(/class="unread"[^>]*>2</)
     expect(h).toContain('class="st err"')
-    expect(hrefs(h)).toEqual([`/bot/${name}`])
+    expect(hrefs(h)).toEqual([`/talk?bot=${name}`])
   })
   test('online says nothing extra; the last line says who spoke', () => {
     const h = html({ b: local('helperbot', { lastChat: chat('in', 3, 'Remind me at four') }), state: state('helperbot', 'ready') })

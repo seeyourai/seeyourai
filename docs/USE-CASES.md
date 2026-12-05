@@ -64,8 +64,8 @@ seeyourai bot new projectbot --yes \
    ```
    `tls setup` gets a certificate from Tailscale, which puts this computer's Tailscale
    name in public certificate logs.
-3. On your phone, open that address, go to **Talk**, pick projectbot, hold the button and
-   talk. Or type, in Talk's Chat view.
+3. On your phone, open that address, go to **Talk**, pick projectbot, then type, or hold
+   the mic button and talk.
 
 **What you see:** your words as text, then the bot's answer in the chat, read aloud.
 Your speech is turned into text on your own computer, not uploaded. Every device on your

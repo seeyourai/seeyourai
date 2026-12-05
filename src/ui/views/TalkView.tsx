@@ -1,6 +1,9 @@
-// Talk: the owner's push-to-talk and chat page, with any bot. The audio is transcribed on
-// this host, the text goes to the bot over the web chat channel (thread "voice"), and the
-// answer appears here and is read aloud.
+// Talk: the owner's page for talking with any bot, by typing or by voice: one view. It is the
+// conversation (the thread and its composer, with a push-to-talk mic and Live), the bot's buddy
+// small in its header. Tapping the buddy, or starting Live, EXPANDS it: the buddy big, the
+// conversation folded to its last lines as captions; ending Live, or making the buddy small,
+// folds it back. Audio is transcribed on this host, the text goes to the bot over the web chat
+// channel (thread "voice"), and when expanded the answer is read aloud.
 //
 // The engine is the talk SDK (packages/talk-sdk), profile 'owner'; this file is the owner's LAYOUT.
 //
@@ -9,12 +12,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type BotBrief } from '../api.ts'
-import { ChatComposer, ChatThread, ImageViewer, type ChatSender } from '../components/ChatThread.tsx'
+import { ChatComposer, ChatThread, type ChatSender } from '../components/ChatThread.tsx'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
-import { talkModeOf } from '../links.ts'
+import { detailsHref, detailsMenu } from '../links.ts'
+import { Link } from '../components/bot-parts.tsx'
 import { micOffWords } from '../components/talk-parts.tsx'
 import {
   FACE, HOLD_LEVEL_WORDS, HoldButton, LiveButton, LiveNews, LiveSign, MicIcon, MicLevel, OrbWord, Ring, useHoldToTalk, useWaitClock,
@@ -23,9 +27,7 @@ import { usePageSDK } from '../usePageSDK.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
 import { AllChannelsChip, useAllChannels } from '../components/AllChannels.tsx'
-import { ChatAvatarBar, HistoryPanel, micBlocked, MicNote, OwnerStage, PrivacyNote, RepliesPanel, VoicePanel } from '../components/talk-parts.tsx'
-import { micSupported } from '../../../packages/talk-sdk/src/browser/dom-mic.ts'
-import { initialTalkMode, type TalkMode } from '../talk-mode.ts'
+import { BuddyBar, Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, VoicePanel } from '../components/talk-parts.tsx'
 
 /** Page-level prefs (the voice prefs live in the SDK — the SDK's prefs.ts has every key). */
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
@@ -94,11 +96,44 @@ function BotPicker({ bots, error, bot, ask, onPick }: {
   )
 }
 
+// ---------------------------------------------------------------- the ⓘ menu
+
+/** The rest of what there is about a bot: its page's tabs, Settings first (links.ts detailsMenu).
+ *  Beside the picker in both bars, so it is on screen on a phone too. Back comes back here. */
+function DetailsMenu({ bot }: { bot: string }) {
+  const items = detailsMenu(bot)
+  const [open, setOpen] = useState(false)
+  const boxRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => { if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    addEventListener('pointerdown', onDown)
+    addEventListener('keydown', onKey)
+    return () => { removeEventListener('pointerdown', onDown); removeEventListener('keydown', onKey) }
+  }, [open])
+  if (!items.length) return null
+  return (
+    <div className="talk-details-box" ref={boxRef}>
+      <button type="button" className="chip talk-details" aria-haspopup="menu" aria-expanded={open}
+        aria-label={`About ${bot}: settings, activity, usage, schedules, memory`} title={`About ${bot}`} onClick={() => setOpen(o => !o)}>
+        <span aria-hidden="true">ⓘ</span><span className="talk-details-word">Details</span>
+      </button>
+      {open && (
+        <ul className="talk-picker-list talk-details-list" role="menu" aria-label={`About ${bot}`}>
+          {items.map(i => (
+            <li key={i.label} role="none"><Link className="talk-details-item" to={i.href}><span role="menuitem">{i.label}</span></Link></li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------- the view
 
 export function TalkView() {
   const pathname = usePathname()
-  const queryMode = talkModeOf(pathname.split('?')[1] ?? '')
   const queryBot = new URLSearchParams(pathname.split('?')[1] ?? '').get('bot')
   // The list loads beside the page, never in front of it: only the picker and the notes need it.
   const list = usePoll(() => api.bots(), 30_000)
@@ -107,12 +142,13 @@ export function TalkView() {
   const { bot, ask } = chooseTalkBot({ query: queryBot, stored: kv.get('sya:talk-bot'), bots: listed })
   useEffect(() => { if (bot) kv.set('sya:talk-bot', bot) }, [bot])
   const botInfo = listed?.find(b => b.bot === bot)
+  const details = bot ? detailsHref(bot) : null
 
-  // Talk ↔ chat. With no microphone here it opens in chat (talk-mode.ts).
-  const [mode, setMode] = useState<TalkMode>(() => initialTalkMode(kv.get('sya:talk-mode'), micSupported()))
-  const chooseMode = (m: TalkMode) => { setMode(m); kv.set('sya:talk-mode', m) }
-  // Chat's "All channels" (AllChannels.tsx).
-  const all = useAllChannels(bot, mode === 'chat')
+  // Expanded: the buddy big, the conversation folded to captions. Not remembered: Talk opens on
+  // the conversation. (An old `?mode=` on the address is ignored.)
+  const [expanded, setExpanded] = useState(false)
+  // The conversation's "All channels" (AllChannels.tsx), while it is shown.
+  const all = useAllChannels(bot, !expanded)
   // Full screen is a fixed overlay, never the Fullscreen API, so the phone's status bar stays.
   // Remembered per device.
   //
@@ -193,23 +229,14 @@ export function TalkView() {
       removeEventListener('keydown', onKey)
     }
   }, [full, exitFull])
-  // An address that names a view (a bot's chat link: `?mode=chat`) opens in it, once per address,
-  // before it is drawn (set while rendering). Not remembered: the view this device chose stays.
-  const [modeFor, setModeFor] = useState<string | null>(null)
-  if (pathname !== modeFor) {
-    setModeFor(pathname)
-    if (queryMode) setMode(queryMode)
-  }
-
   // ---- the engine
   const { sdk, state, lines, live, threadError, avail, reloadAvail } = usePageSDK<TalkBot>({ profile: 'owner', bot, bots, onSelectBot: pickBot })
   const { onPointerDown } = useHoldToTalk(sdk)
   const now = useWaitClock(state.waitStart)
-  const [viewing, setViewing] = useState<string | null>(null)
   // Setting up speech: asked for (chat's mic), or under way, or just over.
   const [settingUp, setSettingUp] = useState(false)
-  // The chat view's composer: the person is reading there, so its sends are quiet
-  // (nothing read aloud). The talk view's one-line box asks like a spoken question.
+  // The conversation's composer: the person is reading there, so its sends are quiet (nothing
+  // read aloud). Expanded, the one-line box under the buddy asks like a spoken question.
   const quietSender: ChatSender = useMemo(() => ({
     text: t => sdk.chat.send(t, { quiet: true }),
     pictures: (f, c) => sdk.chat.attach(f, c, { quiet: true }),
@@ -227,10 +254,17 @@ export function TalkView() {
 
   const setupEl = <SpeechSetup onHold={() => setSettingUp(true)} onReady={reloadAvail} onClose={() => setSettingUp(false)} />
   const liveOn = state.live.on
+  // Live expands the buddy, and its end folds it back (an edge, so a tap in between is kept).
+  const wasLive = useRef(liveOn)
+  useEffect(() => {
+    if (liveOn === wasLive.current) return
+    wasLive.current = liveOn
+    setExpanded(liveOn)
+  }, [liveOn])
   // Whatever is being set up, that the microphone is on is to be seen.
   const micOn = liveOn || phase === 'recording'
   const stageEl = <OwnerStage sdk={sdk} state={state} avail={avail} onPointerDown={onPointerDown} now={now}
-    setup={!micOn && (settingUp || why === 'no-whisper') ? setupEl : undefined} onMinimize={() => chooseMode('chat')} />
+    setup={!micOn && (settingUp || why === 'no-whisper') ? setupEl : undefined} onMinimize={() => setExpanded(false)} details={details} />
   // The composer's mic: the same hold-to-talk as the big button.
   const miniWhy = why === 'insecure' ? micOffWords() : null
   const miniMic = (
@@ -299,16 +333,7 @@ export function TalkView() {
       {threadError && <ErrorBox error={`voice thread: ${threadError}`} />}
     </>
   )
-  const modeEl = (
-    <div className="chips talk-mode" role="radiogroup" aria-label="View">
-      {(['talk', 'chat'] as const).map(m => (
-        <button key={m} type="button" role="radio" aria-checked={mode === m} className={`chip ${mode === m ? 'on' : ''}`}
-          onClick={() => chooseMode(m)}>
-          {m === 'talk' ? '🎙 Talk' : '💬 Chat'}
-        </button>
-      ))}
-    </div>
-  )
+  const detailsEl = bot ? <DetailsMenu bot={bot} /> : null
   const onPick = (b: string) => { void sdk.bots.select(b).catch(() => { /* not in the roster any more */ }) }
 
   return (
@@ -316,29 +341,30 @@ export function TalkView() {
       {!full && (
         <div className="talk-bar">
           <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} />
+          {detailsEl}
           <span className="spacer" />
-          {modeEl}
           <button type="button" className="chip talk-full-btn" onClick={enterFull} aria-label="Full screen" title="Full screen">⛶</button>
         </div>
       )}
       {!full && notesEl}
       {/* One wrapper either way, so the thread (a half-typed message, a staged
           picture, a recording) survives going in and out of full screen. */}
-      <div ref={fullRef} className={full ? `talk-full mode-${mode}` : 'talk-body'} role={full ? 'dialog' : undefined}
-        aria-label={full ? `${mode === 'chat' ? 'Chat' : 'Talk'} with ${bot ?? 'a bot'}` : undefined}>
+      <div ref={fullRef} className={`${full ? 'talk-full' : 'talk-body'} ${expanded ? 'is-expanded' : 'is-thread'}`} role={full ? 'dialog' : undefined}
+        aria-label={full ? `Talk with ${bot ?? 'a bot'}` : undefined}>
         {full && (
           <div className="talk-full-bar">
             <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} />
+            {detailsEl}
             <span className="spacer" />
-            {modeEl}
             <button type="button" className="talk-full-exit" onClick={exitFull} aria-label="Exit full screen">✕ Exit</button>
           </div>
         )}
         {full && notesEl}
         <div className="talk-main">
-          {mode === 'chat' ? <><ChatAvatarBar sdk={sdk} state={state} now={now} onExpand={() => chooseMode('talk')} />{channelsEl}{chatEl}</> : (
+          {!expanded ? <><BuddyBar sdk={sdk} state={state} now={now} onExpand={() => setExpanded(true)} details={details} />{channelsEl}{chatEl}</> : (
             <>
               {stageEl}
+              <Captions lines={lines} bot={bot} onOpen={() => setExpanded(false)} />
               {bot && (
                 <ChatComposer
                   className="talk-type"
@@ -350,17 +376,14 @@ export function TalkView() {
                   sender={askSender}
                 />
               )}
-              <RepliesPanel sdk={sdk} state={state} onImage={setViewing} />
               <VoicePanel sdk={sdk} state={state} live={live} />
-              <HistoryPanel lines={lines} bot={bot} />
               <PrivacyNote state={state} />
             </>
           )}
         </div>
-        {/* Below the part that scrolls, so it is on screen for as long as the mic is on. (Chat has it at its composer.) */}
-        {mode === 'talk' && <LiveSign sdk={sdk} state={state} className="talk-sign" />}
+        {/* Below the part that scrolls, so it is on screen for as long as the mic is on. (The conversation has it at its composer.) */}
+        {expanded && <LiveSign sdk={sdk} state={state} className="talk-sign" />}
       </div>
-      <ImageViewer url={viewing} onClose={() => setViewing(null)} over={viewerSign} />
     </div>
   )
 }

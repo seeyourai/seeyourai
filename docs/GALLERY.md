@@ -46,7 +46,7 @@ and a real model take longer than here.*
 
 ## Your bots
 
-Home is your bots as a list of chats, by computer: each one's last line, when, and a dot for how it is. Anything that needs you is at the top, with the button that fixes it.
+Home is your bots as a list of chats, by computer: each one's last line, when, and a dot for how it is. Anything that needs you is at the top, with the button that fixes it. Tap a bot to talk to it: by typing, or by voice where the browser has a microphone.
 
 ![Home: your bots, with "Needs you" above](media/home-desktop.webp)
 
@@ -56,19 +56,19 @@ With no bot yet, a welcome: is this computer ready, are you logged in to Claude,
 
 ## One bot
 
-Its page: restart, terminal, channels and settings.
+Its page, from Talk's **ⓘ** menu (Settings, Activity, Usage, Schedules, Memory) or the bot's name there: restart, terminal, channels and settings, on tabs. Back returns to Talk.
 
 ![Bot page](media/bot.webp)
 
 ## Chat
 
-Write to a bot in the browser, in Talk's Chat view; the reply comes back on the same page.
+Write to a bot in the browser, on its Talk page; the reply comes back on the same page.
 
 ![A chat reply arriving](https://seeyour.ai/media/chat.gif)
 
 ## Push to talk
 
-Hold the button and speak. Speech is turned into text on your own machine, if whisper.cpp is set up.
+Hold the mic and speak, or tap Live: the bot's avatar grows and the conversation folds to captions under it. Speech is turned into text on your own machine, if whisper.cpp is set up.
 
 ![Talk page](media/talk.webp)
 
