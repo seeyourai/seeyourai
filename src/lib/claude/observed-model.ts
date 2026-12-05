@@ -48,8 +48,15 @@ function newestModelInTail(tail: string, truncated: boolean): ObservedModel | nu
 export async function observedModel(botDir: string, root = projectsRoot()): Promise<ObservedModel | null> {
   try {
     const transcript = activeTranscript(botDir, root)
-    if (!transcript) return null
+    return transcript ? transcriptModel(transcript) : null
+  } catch {
+    return null
+  }
+}
 
+/** The same, for one transcript file. */
+export function transcriptModel(transcript: string): ObservedModel | null {
+  try {
     const small = readTail(transcript, TAIL_BYTES)
     if (small) {
       const hit = newestModelInTail(small.text, small.truncated)

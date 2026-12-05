@@ -130,6 +130,16 @@ Tokens per day and per bot, with what they would cost on the API.
 
 ![Usage page](media/usage.webp)
 
+## Capacity
+
+How many agents and sub-agents ran, on which models and how deep, who spawned whom, and their
+tokens, beside the plan meter: now, in the last hour, today or over 7 days. Made by
+`bun tools/capacity/media.ts`, from made-up data.
+
+![Capacity page](media/capacity.webp)
+
+![Capacity page on a phone](media/capacity-phone.webp)
+
 ## Settings
 
 Change how a bot starts: model, effort, channels. It applies at the next restart.

@@ -100,14 +100,14 @@ describe('the four places', () => {
     expect(lit(chatHref('helperbot'))).toBe('bots')
     expect(lit('/new')).toBe('bots')
     expect(lit('/schedules/week')).toBe('schedules')
-    for (const href of ['/machines', '/usage', '/access', '/mail', '/insights', '/terminal?bot=helperbot', '/setup']) expect(lit(href)).toBe('more')
+    for (const href of ['/machines', '/usage', '/capacity?window=week', '/access', '/mail', '/insights', '/terminal?bot=helperbot', '/setup']) expect(lit(href)).toBe('more')
   })
 })
 
 describe('More', () => {
   test('lists every page under More, each once, in a fixed order', () => {
     expect(MORE_ITEMS.map(i => pageOf(i.page).label)).toEqual([
-      'Computers', 'Usage', 'Sign-in & devices', 'Bot Mail', 'Tool calls', 'Terminal', 'Set up this computer',
+      'Computers', 'Usage', 'Capacity', 'Sign-in & devices', 'Bot Mail', 'Tool calls', 'Terminal', 'Set up this computer',
     ])
     const under = PAGES.filter(p => p.dest === 'more' && p.id !== 'more').map(p => p.id).sort()
     expect(MORE_ITEMS.map(i => i.page).sort()).toEqual(under)

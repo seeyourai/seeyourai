@@ -128,7 +128,7 @@ const SCENES: Record<string, Scene> = {
   // with a line on what it is for. More is lit in the sidebar and the tab bar.
   more: {
     file: 'nav-more', path: '/more',
-    ready: `${drawn} && document.querySelectorAll('[data-testid="more"] .more-row').length === 7
+    ready: `${drawn} && document.querySelectorAll('[data-testid="more"] .more-row').length === 8
       && [...document.querySelectorAll('.nav-i.on, .tab-i.on')].every(e => e.textContent?.includes('More'))`,
   },
   // Every bot, one list: chat, mail between the bots, the watchdog's launches, and homebot's

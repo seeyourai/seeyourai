@@ -5,6 +5,8 @@
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { botEnvPath, botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { gatherCapacity, isCapacityWindow } from '../lib/claude/capacity.ts'
+import { planLimits } from '../lib/claude/plan-limits.ts'
 import { browseBotDir, fileBrowserPolicy, readBotAsset, readBotFile } from '../lib/bot/botfiles.ts'
 import { gatherLinks, LINKS_FILE } from '../lib/bot/bot-links.ts'
 import { inventoryBot } from '../lib/bot/inspect.ts'
@@ -156,6 +158,41 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     } catch (err) {
       return failed(err)
     }
+  }
+  // How many agents and sub-agents ran, on which models, how deep, and their tokens
+  // (lib/claude/capacity.ts), beside the plan meter. ?window=now|hour|today|week (default today).
+  // The meter is the cached reading only (lib/claude/plan-limits.ts): bot sessions keep it warm.
+  // POST /api/capacity/plan below is the only live read.
+  if (url.pathname === '/api/capacity') {
+    const window = url.searchParams.get('window') ?? 'today'
+    if (!isCapacityWindow(window)) return Response.json({ error: 'window must be now, hour, today or week' }, { status: 400, ...nostore })
+    try {
+      const home = homeOf(o)
+      const refs = await botRefs(bots)
+      const list = await Promise.all(refs.map(async r => ({
+        name: r.name,
+        dir: r.dir,
+        running: await o.hasSession(r.session),
+        projectsRoot: await readFile(botEnvPath(botsDirOf(home), r.name), 'utf8')
+          .then(t => declaredProjectsRoot(parseEnvFile(t), home, r.name)).catch(() => undefined),
+      })))
+      const [capacity, plan] = await Promise.all([
+        gatherCapacity({ bots: list, window }),
+        planLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
+      ])
+      return Response.json({ ...capacity, plan }, nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // The plan meter's Refresh: one live read (it reads Claude Code's credentials), which also
+  // updates the cached reading every other caller serves. Only when asked, never on a poll, and
+  // only for a device with full access.
+  if (url.pathname === '/api/capacity/plan') {
+    if (req.method !== 'POST') return Response.json({ error: 'POST to refresh the plan meter' }, { status: 405, ...nostore })
+    const refused = requireFull(ctx.access)
+    if (refused) return refused
+    return Response.json(await planLimits({ fresh: true, home: homeOf(o) }), nostore)
   }
   // Fleet status per bot. Bots on other hosts are appended as `<bot>@<host>`
   // unless ?local=1, which peers send so hosts never list each other's lists back.

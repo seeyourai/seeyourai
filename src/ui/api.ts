@@ -573,6 +573,39 @@ export interface ToolStat { tool: string; total: number; ok: number; fail: numbe
 export interface McpStat { server: string; tool: string; count: number; fail: number }
 export interface ModelStat { model: string; messages: number; tokensIn: number; tokensOut: number; costUsd: number }
 export interface SessionStat { session: string; bot: string; events: number; first: string; last: string }
+// Agents and sub-agents by model and depth, beside the plan meter. Mirrors lib/claude/capacity.ts
+// and lib/claude/plan-limits.ts.
+export type CapacityWindow = 'now' | 'hour' | 'today' | 'week'
+export interface CapacityTokens { input: number; output: number; cacheRead: number; cacheWrite: number }
+export interface CapacitySlice { agents: number; tokens: CapacityTokens; agentMs: number }
+export interface CapacityAgentNode {
+  id: string; agentType: string | null; description: string | null; model: string | null; requestedModel: string | null
+  parentModel: string | null; depth: number; running: boolean; startedAt: string; lastAt: string; runMs: number
+  tokens: CapacityTokens; children: CapacityAgentNode[]
+}
+export interface CapacitySession {
+  bot: string; session: string; live: boolean; model: string | null; agents: number; running: number
+  tokens: CapacityTokens; tree: CapacityAgentNode[]
+}
+export interface PlanWindow { pct: number; resetsAt: string | null }
+export type PlanMeter =
+  | { ok: true; fiveHour: PlanWindow; sevenDay: PlanWindow; limits: Array<{ kind: string; group: string; pct: number; severity: string; resetsAt: string | null; model: string | null; active: boolean }>; plan: string | null; fetchedAt: string; ageSeconds: number; stale: boolean; error?: string }
+  | { ok: false; error: string }
+export interface Capacity {
+  generatedAt: string
+  window: CapacityWindow
+  since: string | null
+  live: { sessions: number; agents: number; byModel: Array<{ model: string; agents: number }> }
+  totals: CapacitySlice & { peak: { agents: number; at: string | null } }
+  byModel: Array<CapacitySlice & { model: string }>
+  byDepth: Array<CapacitySlice & { depth: number }>
+  byType: Array<{ type: string; agents: number }>
+  handoffs: Array<{ from: string; to: string; agents: number }>
+  sessions: CapacitySession[]
+  takeaways: string[]
+  plan: PlanMeter
+}
+
 export interface Telemetry {
   generatedAt: string
   sinceHours: number
@@ -706,6 +739,9 @@ export const api = {
   botActivity: (bot: string, limit = 100) =>
     getJSON<BotActivity>(`/api/bot/${encodeURIComponent(bot)}/activity?limit=${limit}`),
   usage: () => getJSON<Usage>('/api/usage'),
+  capacity: (window: CapacityWindow) => getJSON<Capacity>(`/api/capacity?window=${window}`),
+  /** Read the plan meter live, once, and update the cached reading. Full access only. */
+  refreshPlan: () => postJSON<PlanMeter>('/api/capacity/plan', {}),
   calendar: () => getJSON<Calendar>('/api/calendar'),
   scheduleRuns: (days = 7) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}`),
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
