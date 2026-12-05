@@ -214,6 +214,15 @@ code, pre, .mono { font-family: var(--mono); }
 .grid.cols3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .grid.cols4 { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 
+/* A bot's card: the body opens its page, the Chat button below it is the way in. */
+.bot-card { display: flex; flex-direction: column; }
+.bot-card-open { display: block; flex: 1 1 auto; }
+.bot-card-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+/* A bot's page: Chat first, the terminal beside it. */
+.bot-talk { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.bot-talk-actions { display: flex; gap: 8px; }
+.btn.chat-cta { padding: 9px 20px; font-size: 14px; }
+
 .row { display: flex; align-items: center; gap: 10px; }
 .between { justify-content: space-between; }
 

@@ -7,9 +7,11 @@ import { ErrorBox, Loading, Stat } from '../components/basics.tsx'
 import { BotName, ChannelChips, LinkChips } from '../components/bot-badges.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { MachinePanel } from '../components/MachinePanel.tsx'
+import { botChat } from '../bot-chat.ts'
 
 // A bot on some host. `detail` is present only for local bots (from /api/fleet).
-interface HostBot { bot: string; host: string; running: boolean; local: boolean; detail?: FleetBot; hostAddr?: string; links?: BotLink[] }
+// `reachable`: whether its computer answers (a bot elsewhere).
+interface HostBot { bot: string; host: string; running: boolean; local: boolean; detail?: FleetBot; hostAddr?: string; links?: BotLink[]; reachable?: boolean }
 
 function BotCard({ b }: { b: HostBot }) {
   const href = `/bot/${encodeURIComponent(b.bot)}`
@@ -104,27 +106,36 @@ function BotCard({ b }: { b: HostBot }) {
       )}
     </>
   )
-  if (b.local) {
-    return (
-      <a
-        className="card"
-        href={href}
-        onClick={e => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
-          e.preventDefault()
-          navigate(href)
-        }}
-        style={{ display: 'block' }}
-      >
-        {inner}
-      </a>
-    )
-  }
-  if (remoteHref) {
-    // Cross-host: full navigation to the other host's dashboard (different origin).
-    return <a className="card" href={remoteHref} style={{ display: 'block' }}>{inner}</a>
-  }
-  return <div className="card" style={{ display: 'block' }}>{inner}</div>
+  // The card opens the bot's page (a bot elsewhere: on its own host's dashboard); Chat sits
+  // below it, outside the link, as the card's one button.
+  const body = b.local ? (
+    <a
+      className="bot-card-open"
+      href={href}
+      onClick={e => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
+        e.preventDefault()
+        navigate(href)
+      }}
+    >
+      {inner}
+    </a>
+  ) // Cross-host: full navigation to the other host's dashboard (different origin).
+    : remoteHref ? <a className="bot-card-open" href={remoteHref}>{inner}</a>
+    : <div className="bot-card-open">{inner}</div>
+  return <div className="card bot-card">{body}<BotCardActions b={b} /></div>
+}
+
+/** The card's Chat button, or why there is none. */
+export function BotCardActions({ b }: { b: Pick<HostBot, 'bot' | 'host' | 'local' | 'reachable'> }) {
+  const chat = botChat(b)
+  return (
+    <div className="bot-card-actions">
+      {chat.href
+        ? <Link className="btn slim" to={chat.href}>💬 Chat</Link>
+        : <span className="tiny faint" data-testid="no-chat">{chat.why}</span>}
+    </div>
+  )
 }
 
 // Nothing here yet: what a bot is, and how to get one.
@@ -223,7 +234,7 @@ export function FleetView() {
   // Remote host groups, from discovery — appended as peers resolves.
   const remoteGroups = peers.filter(p => !p.self).map(peer => ({
     peer,
-    bots: peer.bots.map<HostBot>(b => ({ bot: b.name, host: peer.name, running: b.status === 'RUNNING', local: false, hostAddr: peer.ip || peer.hostname || peer.name })),
+    bots: peer.bots.map<HostBot>(b => ({ bot: b.name, host: peer.name, running: b.status === 'RUNNING', local: false, hostAddr: peer.ip || peer.hostname || peer.name, reachable: peer.reachable })),
   }))
 
   const knownBots = localGroup.bots.length + remoteGroups.flatMap(g => g.bots).length
