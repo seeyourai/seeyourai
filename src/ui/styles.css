@@ -561,7 +561,10 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 }
 .talk-card-bar.recording .psdk-hold { transform: scale(.98); filter: brightness(1.08); box-shadow: 0 0 0 4px rgb(229 72 77 / .55), 0 6px 18px rgb(0 0 0 / .2); }
 .talk-card-bar.live .psdk-hold { background: var(--psdk-live); }
-.talk-card-bar .psdk-hold:disabled { filter: grayscale(.6); }
+.talk-card-bar .psdk-hold:disabled { filter: grayscale(1); opacity: .45; box-shadow: none; cursor: not-allowed; }
+/* No microphone: the bar is a plain button that opens how to turn it on (talk-parts.tsx). */
+.talk-card-bar .talk-card-fix { background: var(--raised); color: var(--text); border: 1px solid var(--border); text-shadow: none; box-shadow: none; font-size: 18px; }
+.talk-card-help { width: 100%; }
 .talk-card-live .psdk-live { border-radius: 999px; }
 /* The chat view's header: the avatar small and round; tap it to grow it back. */
 .talk-mini { display: flex; align-items: center; gap: 12px; padding: 6px 10px 6px 6px; margin-bottom: 8px; border-radius: 20px; background: var(--raised); animation: talk-mini-in .32s cubic-bezier(.2,.8,.2,1); }

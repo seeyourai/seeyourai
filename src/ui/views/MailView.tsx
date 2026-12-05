@@ -233,7 +233,7 @@ export function MailView() {
 
   const hostOf = (b: string): string | null => peers.find(p => p.bot === b)?.host ?? null
 
-  const setBot = (b: string) => navigate(`/messages?bot=${encodeURIComponent(b)}`)
+  const setBot = (b: string) => navigate(`/mail?bot=${encodeURIComponent(b)}`)
   const pinned = usePersistentSet('sya:pinned-bots')
   const unreadOf = (b: string) => peers.find(p => p.bot === b)?.unread ?? 0
   // Pinned order follows the pin list; keep only pins that still resolve to a

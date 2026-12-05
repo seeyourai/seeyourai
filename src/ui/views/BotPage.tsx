@@ -597,7 +597,7 @@ function ChannelStatusPanel({ bot }: { bot: string }) {
         </div>
       ) : (
         <>
-          <ChannelChips states={states} declared={me.channels} delivery={me.delivery} />
+          <ChannelChips states={states} declared={me.channels} delivery={me.delivery} running={me.running} />
           <div style={{ marginTop: 10 }}>
             {states.map(c => (
               <div key={c.spec} className="tiny" style={{ marginBottom: 3 }}>

@@ -14,6 +14,8 @@ import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
+import { talkModeOf } from '../links.ts'
+import { micOffWords } from '../components/talk-parts.tsx'
 import {
   FACE, HOLD_LEVEL_WORDS, HoldButton, LiveButton, LiveNews, LiveSign, MicIcon, MicLevel, OrbWord, Ring, useHoldToTalk, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
@@ -95,6 +97,7 @@ function BotPicker({ bots, error, bot, ask, onPick }: {
 
 export function TalkView() {
   const pathname = usePathname()
+  const queryMode = talkModeOf(pathname.split('?')[1] ?? '')
   const queryBot = new URLSearchParams(pathname.split('?')[1] ?? '').get('bot')
   // The list loads beside the page, never in front of it: only the picker and the notes need it.
   const list = usePoll(() => api.bots(), 30_000)
@@ -187,6 +190,13 @@ export function TalkView() {
       removeEventListener('keydown', onKey)
     }
   }, [full, exitFull])
+  // An address that names a view (a bot's chat link: `?mode=chat`) opens in it, once per address,
+  // before it is drawn (set while rendering). Not remembered: the view this device chose stays.
+  const [modeFor, setModeFor] = useState<string | null>(null)
+  if (pathname !== modeFor) {
+    setModeFor(pathname)
+    if (queryMode) setMode(queryMode)
+  }
 
   // ---- the engine
   const { sdk, state, lines, live, threadError, avail, reloadAvail } = usePageSDK<TalkBot>({ profile: 'owner', bot, bots, onSelectBot: pickBot })
@@ -219,7 +229,7 @@ export function TalkView() {
   const stageEl = <OwnerStage sdk={sdk} state={state} avail={avail} onPointerDown={onPointerDown} now={now}
     setup={!micOn && (settingUp || why === 'no-whisper') ? setupEl : undefined} onMinimize={() => chooseMode('chat')} />
   // The composer's mic: the same hold-to-talk as the big button.
-  const miniWhy = why === 'insecure' ? 'The microphone needs an https page' : null
+  const miniWhy = why === 'insecure' ? micOffWords() : null
   const miniMic = (
     <>
       {why === 'no-whisper' ? (

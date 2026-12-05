@@ -59,14 +59,18 @@ export function usePathname(): string {
   useEffect(() => {
     const on = () => setPath(location.pathname + location.search)
     addEventListener('popstate', on)
+    // Catch up: an address changed before this listened (an old one sent on at first draw).
+    on()
     return () => removeEventListener('popstate', on)
   }, [])
   return path
 }
 
-/** Push a URL without a reload, then tell the app to re-read the route. */
-export function navigate(url: string): void {
-  history.pushState({}, '', url)
+/** Go to a URL without a reload, then tell the app to re-read the route. `replace`: in place of
+ *  the current history entry, so Back does not return to it. */
+export function navigate(url: string, o: { replace?: boolean } = {}): void {
+  if (o.replace) history.replaceState({}, '', url)
+  else history.pushState({}, '', url)
   dispatchEvent(new PopStateEvent('popstate'))
 }
 
