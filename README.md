@@ -32,6 +32,7 @@ Docs: https://docs.seeyour.ai
 - **Brain backup:** memory is committed and pushed to your own git repo
 - **Local models:** run a bot on Ollama instead of your Claude plan, experimental ([docs](docs/OLLAMA.md))
 - **App API:** let your own app talk to a bot ([docs](docs/app-talk-api.md))
+- **Location:** a phone's location on a map, kept on your machine; off unless you turn it on ([docs](docs/LOCATION.md))
 
 ![A chat reply arriving](https://seeyour.ai/media/chat.gif)
 
@@ -175,7 +176,7 @@ top ([SCHEDULES](docs/SCHEDULES.md)).
 - [INSTALL](docs/INSTALL.md): details, git sync, services, update, uninstall
 - [SECURITY](docs/SECURITY.md): what a bot and the dashboard can do, and how to tighten it
 - [USING](docs/USING.md): settings, several bots, the Talk tab
-- [SCHEDULES](docs/SCHEDULES.md), [SYNC](docs/SYNC.md), [PRIVACY](docs/PRIVACY.md), [TELEGRAM](docs/TELEGRAM.md), [MAIL](docs/MAIL.md), [LINUX](docs/LINUX.md)
+- [SCHEDULES](docs/SCHEDULES.md), [SYNC](docs/SYNC.md), [PRIVACY](docs/PRIVACY.md), [TELEGRAM](docs/TELEGRAM.md), [MAIL](docs/MAIL.md), [LINUX](docs/LINUX.md), [LOCATION](docs/LOCATION.md)
 - Building on it: [app-talk-api](docs/app-talk-api.md), [live-talk](docs/live-talk.md), [talk-journal](docs/talk-journal.md), [status-api](docs/status-api.md), [LINKS](docs/LINKS.md), [device-approval](docs/device-approval.md)
 - Every bot setting: [examples/config/bot.env.example](examples/config/bot.env.example)
 

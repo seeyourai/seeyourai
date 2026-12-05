@@ -25,7 +25,7 @@ self.addEventListener('activate', event => {
 // Keep a good answer as the offline copy. A refusal, an error, a missing page or
 // a redirect (to the sign-in page) is shown but never kept: the caller checks.
 // A page is kept only if it is the app itself, which is the one that loads its
-// bundle; a page of its own (/login) is not what '/' should open as.
+// bundle; a page of its own (/login, /location) is not what '/' should open as.
 async function keep(res, isNavigation, req) {
   if (isNavigation) {
     if (!/^text\/html\b/.test(res.headers.get('content-type') || '')) return

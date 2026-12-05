@@ -26,6 +26,8 @@ import { findHost, localTailnet, type Tailnet } from '../lib/access/host-credent
 import { loopbackRisks } from '../lib/access/loopback-risks.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, shortSignInPath } from '../lib/access/short-signin.ts'
 import { createDeviceRequestStore, listSessions, revokeHandle } from '../lib/access/device-requests.ts'
+import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import { locationSettings } from '../lib/location/location.ts'
 
 export type AuthCliDeps = {
   seeyouraiHome?: string
@@ -198,6 +200,10 @@ export async function authRequire(want: 'on' | 'off' | 'watch', deps: AuthCliDep
   if (want === 'off') return 'Sign-in is no longer required. The dashboard is open to anyone inside the network perimeter.\n'
   const risks = await (deps.risks ?? loopbackRisks)().catch(() => [])
   const warnings = risks.length ? [...risks.map(r => `⚠ ${r}`), '  To ask this machine itself to sign in too: SEEYOURAI_TRUST_LOOPBACK=0 in the daemon\'s environment, then restart it.'] : []
+  const loc = await locationSettings(deps.seeyouraiHome ?? defaultHarnessHome())
+  const phone = !loc.on ? []
+    : loc.token ? ['Phone location sharing is on: a phone can post its location with LOCATION_TOKEN in a header (or ?token=), not in the body.']
+    : ['⚠ Phone location sharing is on, but LOCATION_TOKEN is not set, so no phone can post its location now. Set it in ~/.seeyourai/config (docs/LOCATION.md).']
   if (want === 'watch') return ['Watching: nobody is refused. The dashboard log says who would be, once a day for each caller and page ("SIGN-IN WATCH").', ...warnings].join('\n') + '\n'
   return [
     'Sign-in is now REQUIRED on every device but this machine itself.',
@@ -208,6 +214,7 @@ export async function authRequire(want: 'on' | 'off' | 'watch', deps: AuthCliDep
       '  away from this machine you would then need a device approval from someone here, and asking for one can be used up too. Set a second way: seeyourai auth password',
     ] : []),
     ...warnings,
+    ...phone,
     state.hosts.length
       ? `Other hosts let in: ${state.hosts.map(h => `${h.name} (${grants(h)})`).join(', ')}`
       : 'Other seeyourai hosts are refused until listed: seeyourai auth hosts add <name>',

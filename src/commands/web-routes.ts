@@ -24,6 +24,7 @@ import { shortcutTarget } from './bot-shortcut.ts'
 import { chatRoutes } from './chat-routes.ts'
 import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
 import { insightRoutes } from './insight-routes.ts'
+import { locationRoutes } from './location-routes.ts'
 import { loginPage } from './login-page.ts'
 import { mailRoutes } from './mail-routes.ts'
 import { createRemoteServices, type RemoteServices } from './remote-services.ts'
@@ -185,6 +186,8 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       })) ??
       (await speechRoutes(req, url, ctx, speech)) ??
       (await applogRoutes(req, url, ctx, opts)) ??
+      // Opt-in; off, it passes on every path, so /api/location is unknown and /location is the app.
+      (await locationRoutes(req, url, ctx, opts)) ??
       (await staticRoutes(req, url, ctx, opts))
     )
   }

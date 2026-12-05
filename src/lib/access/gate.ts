@@ -4,9 +4,11 @@
 // Two questions, in order:
 //   1. the network (lib/access/peer-access, lib/access/login-only): who may come near at all;
 //   2. sign-in (`seeyourai auth require`): off, everyone who passed 1 is in.
-//      On, only a session is, with two exceptions:
+//      On, only a session is, with these exceptions:
 //        - someone at this machine (lib/access/caller);
-//        - another listed host, on the machine routes (lib/access/host-credential).
+//        - another listed host, on the machine routes (lib/access/host-credential);
+//        - only when phone location sharing is on and LOCATION_TOKEN is set: a POST
+//          to /api/location carrying that token (lib/location/location).
 //      Watch: decided as if on, said in the log, and nobody is refused.
 
 import { checkSession, isConfigured, loadAuth, signInMode, type AuthState } from './auth-store.ts'
@@ -14,11 +16,12 @@ import { clientAddress, isDirectLocal } from './caller.ts'
 import { hostRoute, isHostCall, type HostVerdict, type HostVerifier } from './host-credential.ts'
 import { isLoginOnlyPeer, type LoginOnlyOpts, type RequestAccess } from './login-only.ts'
 import { judgePeer, refusalResponse, type PeerAccessOpts } from './peer-access.ts'
+import { tokenMatches, tokenOfRequest, type LocationSettings } from '../location/location.ts'
 
 export type Admitted = {
   access: RequestAccess
   /** What let it in. 'perimeter' = the network alone (sign-in is not required). */
-  via: 'loopback' | 'session' | 'host' | 'perimeter' | 'login'
+  via: 'loopback' | 'session' | 'host' | 'token' | 'perimeter' | 'login'
   /** Set with via 'host': the name it is listed under, and what else it may call itself. */
   host?: { name: string; aliases: string[] }
   /** Sign-in is required here, so `via` is proof and not only an address. */
@@ -35,6 +38,8 @@ export type GateDeps = {
   tokenOf: (req: Request) => string | undefined
   /** A session was used (Access page: last seen). */
   touched?: (token: string) => Promise<void> | void
+  /** Phone location sharing (lib/location/location); unset = off. */
+  location?: () => Promise<LocationSettings>
   /** Refused by the network, not by sign-in. */
   logRefusal: (peer: string | null | undefined, path: string) => void
   log?: (line: string) => void
@@ -99,6 +104,11 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
       if (called && grant && verdict.kind === 'listed') return { access: 'host', via: 'host', host: { name: verdict.name, aliases: verdict.aliases }, signIn: true }
       // Discovery asks this machine about itself by its tailnet address.
       if (called && verdict.kind === 'self' && route === 'describe') return { access: 'host', via: 'host', host: { name: verdict.name, aliases: [] }, signIn: true }
+    }
+    // The phone's location POST, on its own token. Never the body: the gate reads no bodies.
+    if (url.pathname === '/api/location' && req.method === 'POST' && d.location) {
+      const loc = await d.location()
+      if (loc.on && loc.token && tokenMatches(tokenOfRequest(req, url), loc.token)) return { access: 'host', via: 'token', signIn: true }
     }
     if (onSurface(INSIDE_SURFACE, url.pathname, auth)) return { access: 'login', via: 'login', signIn: true }
     if (isNavigation(req) && isConfigured(auth)) return { response: toLogin(url), why: 'no sign-in' }
