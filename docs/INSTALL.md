@@ -128,11 +128,13 @@ was made but does not come up stays, and `new` exits 2. A new bot's instructions
 Without a terminal `new` asks nothing: give it everything, with `--yes` for "it runs
 with permission prompts off".
 
-Over SSH macOS keeps the login keychain shut, so Claude Code looks logged out and a bot
-whose tmux server is made there may come up signed out. `doctor` then asks your dashboard,
-or says it can't tell; `start` and `new` have the dashboard start the bot, or its service. Bots find programs on the
-PATH their watchdog gives them, which is not your shell's: `doctor` checks that one,
-and `EXTRA_PATH` in a bot's declaration adds to it.
+> **Over SSH on macOS:** macOS keeps the login keychain locked in an SSH session, so
+> Claude Code there looks logged out, and a bot started from that session may come up
+> signed out. `doctor` then asks your dashboard, or says it can't tell; `start` and `new`
+> have the dashboard start the bot (or its service) instead.
+
+Bots find programs on the PATH their watchdog gives them, which is not your shell's:
+`doctor` checks that one, and `EXTRA_PATH` in a bot's declaration adds to it.
 
 **Setup** keeps no state of its own: each step is done when the machine says so (`claude
 auth status`, the models Ollama has, the bots declared), so a refresh or another day goes
@@ -276,8 +278,9 @@ uninstall whisper-cpp ffmpeg` (if nothing else of yours uses them) and delete
 
 A bot writes what it learns to `memory/` in its folder. A plain folder works. If the
 folder is a git repository, seeyourai commits and pushes it for you every minute
-something changed (once cron is on) and rebases when the remote moved. Use a
-**private** repository, set your git name and email, and read
+something changed (once the tick is installed; the one-line install does that) and
+rebases when the remote moved. Use a **private** repository, set your git name and
+email, and read
 [PRIVACY.md](PRIVACY.md) and [SYNC.md](SYNC.md) first.
 
 ```bash
@@ -362,13 +365,12 @@ One update runs at a time: its locks are the home's and one beside the binary
 (`.seeyourai.update.lock`). Folders an older release wrote under `~/.seeyourai/runtime/`
 can be deleted once no bot runs it.
 
-The releases are read from GitHub (`api.github.com`). While the repository is private,
-`update` needs a token: `GH_TOKEN` or `GITHUB_TOKEN`, or else that of a signed-in `gh`
-(`gh auth token`). It is sent to GitHub's API only, and never printed. A dashboard
-started as a service does not have your shell's `GH_TOKEN`, so its Update button relies
-on `gh` being signed in. `SEEYOURAI_RELEASE_URL` points `update` at a folder of one
-release's files instead, as it does the installer; such a folder says its version only
-through its binary, so `--check` downloads it to tell.
+The releases are read from GitHub (`api.github.com`); no token is needed. If there is
+one (`GH_TOKEN` or `GITHUB_TOKEN`, or else that of a signed-in `gh`), it is sent to
+GitHub's API only, and never printed. A dashboard started as a service does not have
+your shell's `GH_TOKEN`, so there only a signed-in `gh` counts. `SEEYOURAI_RELEASE_URL`
+points `update` at a folder of one release's files instead, as it does the installer;
+such a folder says its version only through its binary, so `--check` downloads it to tell.
 
 Or press **Update** under This harness on the dashboard's Machines page: in a binary
 install it shows this version and the latest release (asked at most every 10 minutes, or

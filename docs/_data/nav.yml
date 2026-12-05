@@ -2,6 +2,8 @@
 # here when you add it there.
 - title: Get started
   pages:
+    - { title: "New here? Start here", url: /START.html }
+    - { title: What you could do, url: /USE-CASES.html }
     - { title: Overview, url: / }
     - { title: Install, url: /INSTALL.html }
     - { title: Linux, url: /LINUX.html }

@@ -9,7 +9,7 @@ The harness shells out to these — install them first:
 
 | Tool | Why | Install (Ubuntu) |
 |------|-----|------------------|
-| `bun` | runs the harness | <https://bun.sh> (installs to `~/.bun/bin`) |
+| `bun` | only to run the harness from a checkout; the one-line install's binary needs none | <https://bun.sh> (installs to `~/.bun/bin`) |
 | `git` | brain sync (skipped for non-git bots) | `sudo apt install git` |
 | `tmux` | every bot runs in a tmux session (`run` fails with *"tmux not found on PATH"* if missing) | `sudo apt install tmux` |
 | `cron` / `crontab` | the single machine-wide schedule tick | `sudo apt install cron` if missing |
@@ -156,7 +156,7 @@ Run each bot as a **systemd user service** so it survives crashes and reboots.
 Copy [`src/templates/services/linux/seeyourai.service.example`](https://github.com/seeyourai/seeyourai/blob/main/src/templates/services/linux/seeyourai.service.example)
 to `~/.config/systemd/user/seeyourai-<bot>.service` and replace `BOTNAME`.
 
-**The thing that bites on Linux is the unit's `PATH`.** A user service does not get
+**On Linux, check the unit's `PATH`.** A user service does not get
 your shell's PATH. The template lists the usual places (`~/.bun/bin`,
 `~/.local/bin`, Linuxbrew, the system dirs); if `bun`, `tmux` or `claude` lives
 elsewhere, add its directory there.

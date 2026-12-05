@@ -29,7 +29,7 @@
       <a class="docs-tag" href="{{ '/' | relative_url }}"{% if page.url == "/" %} aria-current="page"{% endif %}>Docs</a>
     </div>
     <nav class="top-nav" aria-label="Docs">
-      {%- assign nav = "INSTALL:Install,USING:Using,SCHEDULES:Schedules,MAIL:Bot Mail,TELEGRAM:Telegram,SECURITY:Security" | split: "," -%}
+      {%- assign nav = "START:Start here,INSTALL:Install,USING:Using,SCHEDULES:Schedules,MAIL:Bot Mail,TELEGRAM:Telegram,SECURITY:Security" | split: "," -%}
       {%- for item in nav -%}
         {%- assign parts = item | split: ":" -%}
         {%- assign slug = "/" | append: parts[0] -%}
