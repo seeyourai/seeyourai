@@ -241,3 +241,18 @@ motion it stands still: ring and colour still differ per look.
 
 Something else in its place: `<TalkStage button={<Mine />} />`, or no stage at all and
 `sdk.on('turn')`. Keep `LiveSign` on the page whenever live can be on.
+
+## On the host: phone calls (`/ws/call/<bot>`)
+
+The same turn detector also runs on the daemon, for a phone app that streams its microphone
+instead of running the page's: `src/lib/call/session.ts`, behind `/ws/call/<bot>` (same guard
+and gate as `/ws/chat`). The phone sends PCM s16le, 16 kHz, mono, in frames of any size, plus
+`{"type":"playback","on":…}` and `{"type":"hangup"}`. The daemon times turns by the sample
+count, transcribes at the pause as above, and sends back `state`, `heard`, `said`, one WAV per
+spoken piece, `stop` when it was talked over, and `end`.
+
+Each call is a web chat thread `call-<date>-<time>-<hex>` whose lines carry `mode: "call"`.
+The bot sees `mode="call"` on the message, picks up by replying (the phone rings until then,
+30 s at most), and hangs up with `reply { text, thread, end_call: true }`. Whisper and Kokoro
+stay the voice service's: a call adds no process, only one turn's audio (30 s at most, about
+1 MB).
