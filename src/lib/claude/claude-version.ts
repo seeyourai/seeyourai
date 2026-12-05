@@ -12,7 +12,9 @@ const LAST_GOOD_FILE = 'last_good_claude_version'
  *  point at a pinned build, and diagnosing the wrong binary is worse than
  *  saying nothing. */
 export function claudeBinFromBotCmd(botCmd: string): string {
-  const first = botCmd.trim().split(/\s+/)[0]
+  // A provider bot's BOT_CMD starts with `KEY=value …` (a value may be quoted, with spaces in it).
+  const rest = botCmd.replace(/^\s*(?:[A-Za-z_]\w*=(?:'[^']*'|"[^"]*"|\S*)\s+)*/, '')
+  const first = rest.trim().split(/\s+/)[0]
   return first && !first.startsWith('-') ? first : 'claude'
 }
 
