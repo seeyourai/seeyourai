@@ -86,18 +86,20 @@ describe('launchService', () => {
     await newSession(session, { cwd: scratch, command: ['sh', '-c', 'sleep 8'] })
 
     const logs: string[] = []
+    let logged!: () => void
+    const firstLine = new Promise<void>(r => { logged = r })
     const log = async (m: string) => {
       logs.push(m)
+      logged()
     }
 
     const pending = launchService(ctx, ['sh', '-c', 'sleep 100'], log, { pollMs: 100 })
 
-    // Give launchService a moment to observe the pre-existing session and log
-    // the "already running" branch (it must NOT spawn a duplicate/second
-    // session — there's only ever one tmux session per name anyway, so a
-    // silent no-op would be indistinguishable from a crash without this
-    // check).
-    await sleep(300)
+    // launchService observes the pre-existing session and logs the "already running" branch (it
+    // must NOT spawn a duplicate/second session — there's only ever one tmux session per name
+    // anyway, so a silent no-op would be indistinguishable from a crash without this check).
+    // Its first line is that one.
+    await firstLine
     expect(logs.some(l => l.includes(`session '${session}' already running`))).toBe(true)
 
     await killSession(session)

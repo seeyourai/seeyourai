@@ -300,8 +300,10 @@ describe('the run', () => {
     tools()
     let free = () => {}
     const held = new Promise<void>(r => { free = r })
-    const first = go(deps({ check: async () => { await held; return { text: 'x', empty: false, ms: 1 } } }))
-    await Bun.sleep(50)
+    let checking = () => {}
+    const atCheck = new Promise<void>(r => { checking = r })
+    const first = go(deps({ check: async () => { checking(); await held; return { text: 'x', empty: false, ms: 1 } } }))
+    await atCheck
     expect(speechSetupRunning(deps())).toBe(true)
     expect((await fails(deps())).why).toBe('busy')
     free()
@@ -554,9 +556,15 @@ describe('the runner', () => {
     expect(existsSync(join(root, 'mark'))).toBe(false)
   })
   test('what it starts later, and what goes on after a stop, is not touched when nobody stops it', async () => {
-    const r = await run(`(trap '' INT; sleep 1; echo done > ${join(root, 'mark')}) > /dev/null 2>&1 & echo one`)
+    // What it starts waits for the test (a FIFO), so it is surely still there when the run is
+    // over; then it is let go, and says when it is done.
+    const [go, done] = [join(root, 'go'), join(root, 'done')]
+    Bun.spawnSync(['mkfifo', go, done])
+    const r = await run(`(trap '' INT; read x < ${go}; echo done > ${join(root, 'mark')}; echo > ${done}) > /dev/null 2>&1 & echo one`)
     expect(r).toMatchObject({ code: 0, lines: ['one'] })
-    await Bun.sleep(1500)
+    const finished = Bun.spawn(['cat', done], { stdout: 'ignore' }).exited
+    await Bun.spawn(['/bin/sh', '-c', `echo > ${go}`]).exited
+    await finished
     expect(existsSync(join(root, 'mark'))).toBe(true)
   })
 })
@@ -650,6 +658,8 @@ describe('watched from a page', () => {
     for (let i = 0; i < 100 && s.status().progress?.text !== 'up'; i++) await Bun.sleep(20)
     expect(s.status()).not.toHaveProperty('stopping')
     expect(s.cancel()).toBe(true)
+    // Wall time on purpose (bounded): that it is still waiting a while after the stop, Homebrew
+    // having ignored it, is the point; nothing marks "a while".
     await Bun.sleep(700)
     expect(s.status()).toMatchObject({ running: true, stopping: true, progress: { text: expect.stringContaining('Stopping') } })
     expect(s.cancel()).toBe(true)

@@ -29,6 +29,10 @@ const inheritedMailDirs = Object.entries(process.env)
   .filter(([k, v]) => botVar(k) && k.endsWith('_DIR') && k !== 'BOT_DIR' && v)
   .map(([, v]) => v!)
 for (const k of Object.keys(process.env)) if (ours(k) || botVar(k)) delete process.env[k]
+// And a bot's Telegram token and admin chat, and its notify command: the mail server alerts
+// the operator when it dead-letters a record, and tests dead-letter on purpose. With these
+// inherited, a test run inside a bot session sent each of those alerts to the real operator.
+for (const k of Object.keys(process.env)) if (k.startsWith('TELEGRAM_') || k === 'NOTIFY_CMD') delete process.env[k]
 
 // No test may bind a FIXED port by accident: startDaemon() also opens the
 // loopback app talk API on 4302 by default, which would collide with a live

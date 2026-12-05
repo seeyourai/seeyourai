@@ -17,7 +17,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/system/proc.ts'
-import { killTestServer } from './tmux-sandbox.ts'
+import { killTestServer, signalWritten, untilWritten } from './tmux-sandbox.ts'
 import { hasSession, killSession } from '../src/lib/system/tmux.ts'
 import { spawnSession } from '../src/commands/spawn-session.ts'
 import { spawnWorktree } from '../src/commands/spawn-worktree.ts'
@@ -172,7 +172,8 @@ describe('spawnSession (isolated tmux server + fake claude shim)', () => {
     // Stands in for the real `claude` CLI: records its argv and idles, so a
     // spawned pane stays alive long enough for has-session / capture-pane
     // checks without ever running the real, dangerous, network-touching CLI.
-    const shim = `#!/bin/bash\necho "$@" >> '${markerFile}'\nexec sleep 60\n`
+    // It says when it has (signalWritten, see untilWritten), so no test waits on the clock.
+    const shim = `#!/bin/bash\necho "$@" >> '${markerFile}'\n${signalWritten(markerFile, 'claude')}\nexec sleep 60\n`
     const claudePath = join(binDir, 'claude')
     await writeFile(claudePath, shim)
     await chmod(claudePath, 0o755)
@@ -218,8 +219,7 @@ describe('spawnSession (isolated tmux server + fake claude shim)', () => {
     expect(logs.some(l => l.startsWith('spawned:'))).toBe(true)
     expect(logs.some(l => l.includes('prompt: hello world'))).toBe(true)
 
-    await Bun.sleep(500)
-    const marker = await readFile(markerFile, 'utf8')
+    const marker = await untilWritten(markerFile, 'claude', t => t.includes(result.sessionName))
     expect(marker).toContain('--dangerously-skip-permissions')
     expect(marker).toContain('--remote-control')
     expect(marker).toContain(result.sessionName)
@@ -232,8 +232,7 @@ describe('spawnSession (isolated tmux server + fake claude shim)', () => {
 
     const first = await spawnSession(dir, undefined, {}, () => {})
     sessionsToKill.push(first.sessionName)
-    await Bun.sleep(300)
-    const before = await readFile(markerFile, 'utf8').catch(() => '')
+    const before = await untilWritten(markerFile, 'claude', t => t.includes(first.sessionName))
     const invocationsBefore = before.split('\n').filter(Boolean).length
 
     const logs: string[] = []
@@ -243,10 +242,12 @@ describe('spawnSession (isolated tmux server + fake claude shim)', () => {
     expect(second.sessionName).toBe(first.sessionName)
     expect(logs.some(l => l.includes('already running'))).toBe(true)
 
-    await Bun.sleep(300)
+    // No second `claude` was launched for the already-running dir: it would run in a session of its
+    // own, and spawnSession has made any session it makes by the time it returns.
+    const sessions = (await execCapture(['tmux', 'list-sessions', '-F', '#{session_name}'])).stdout.split('\n').filter(Boolean)
+    expect(sessions.filter(n => n.startsWith('projdir2-on-'))).toEqual([first.sessionName])
     const after = await readFile(markerFile, 'utf8').catch(() => '')
     const invocationsAfter = after.split('\n').filter(Boolean).length
-    // No second `claude` process was launched for the already-running dir.
     expect(invocationsAfter).toBe(invocationsBefore)
   })
 

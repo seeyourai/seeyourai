@@ -165,7 +165,8 @@ describe('a bot that answers by its final text', () => {
     writeFileSync(file, JSON.stringify({ ...t, at: old, since: old, mono: t.mono - 16 * 60_000 }))
     utimesSync(t.transcript, old / 1000, old / 1000)
     at('other question', 'b1', 2, 'other')
-    await Bun.sleep(1500)
+    // The channel has tried it once with the turn looking 16 minutes old: refused, or typed (wrong).
+    await until(() => /(NOT DELIVERED|typed) id=b1/.test(read(f('mcp.err'))), 'a try at the other message')
     unlinkSync(f('dialog')) // approved: the turn goes on
     await until(() => answers('other').length === 1, 'both answers', 30000)
     expect([answers(), answers('other')]).toEqual([['answer to a1'], ['answer to b1']])

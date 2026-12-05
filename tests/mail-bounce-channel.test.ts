@@ -5,19 +5,18 @@
 // inert postmaster NDR lands in the SENDER's inbox while the dropped records are
 // dead-lettered. Fixtures are inert: fake sender/recipient names, DO-NOT-ACT body.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { handshake } from './mcp-handshake.ts'
 import { mkdtemp, rm, mkdir, writeFile, readdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildMail, POSTMASTER } from '../channels/mail/mail.ts'
+import { startChannelServer, type ChannelServer } from './channel-server.ts'
 
-const SERVER = join(import.meta.dir, '..', 'channels', 'mail', 'server.ts')
 const RECIPIENT = 'fixture-recipient'
 const SENDER = 'fixture-sender'
 const INERT = 'TEST-FIXTURE-DO-NOT-ACT'
 
 let mailRoot: string
-let proc: ReturnType<typeof Bun.spawn> | null = null
+let server: ChannelServer | null = null
 
 beforeEach(async () => {
   mailRoot = await mkdtemp(join(tmpdir(), 'syai-bounce-e2e-'))
@@ -28,7 +27,8 @@ beforeEach(async () => {
   }
 })
 afterEach(async () => {
-  if (proc) { proc.kill(); proc = null }
+  await server?.stop()
+  server = null
   await rm(mailRoot, { recursive: true, force: true })
 })
 
@@ -40,39 +40,21 @@ async function queue(from: string, n: number, over: Record<string, unknown> = {}
   }
 }
 
-function startChannel(): void {
-  proc = Bun.spawn(['bun', SERVER], {
-    cwd: join(import.meta.dir, '..'),
-    env: {
-      ...process.env,
-      BOT_NAME: RECIPIENT,
-      BOT_MAIL_DIR: mailRoot,
-      BOT_MAIL_HOST: 'fixture-host',
-      // Trip the per-pair rate limit fast: 2 deliver, the rest are dropped+bounced.
-      BOT_MAIL_PAIR_MAX: '2',
-      BOT_MAIL_GLOBAL_MAX: '999',
-      BOT_MAIL_THREAD_MAX: '999',
-      // No operator transport — the bounce path must not depend on Telegram.
-      NOTIFY_CMD: '',
-      TELEGRAM_BOT_TOKEN: '',
-      TELEGRAM_ADMIN_CHAT_ID: '',
-      CHANNEL_READY_SETTLE_MS: '1',
-    },
-    stdin: 'pipe',
-    stdout: 'ignore',
-    stderr: 'ignore',
-  })
-  handshake(proc)
-}
-
-async function poll<T>(fn: () => Promise<T | null>, timeoutMs = 4000, stepMs = 100): Promise<T | null> {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const v = await fn()
-    if (v) return v
-    if (Date.now() > deadline) return null
-    await new Promise(r => setTimeout(r, stepMs))
-  }
+/** Starts the channel and returns once it has drained what was queued before it started. */
+async function startChannel(): Promise<void> {
+  server = startChannelServer('channels/mail/server.ts', {
+    BOT_NAME: RECIPIENT,
+    BOT_MAIL_DIR: mailRoot,
+    BOT_MAIL_HOST: 'fixture-host',
+    // Trip the per-pair rate limit fast: 2 deliver, the rest are dropped+bounced.
+    BOT_MAIL_PAIR_MAX: '2',
+    BOT_MAIL_GLOBAL_MAX: '999',
+    BOT_MAIL_THREAD_MAX: '999',
+  }, { cwd: join(import.meta.dir, '..') })
+  await server.handshake()
+  // That drain follows this line at once, and is over before the server answers the next request.
+  await server.logged('mail: client ready')
+  await server.settled()
 }
 
 async function ndrsIn(bot: string): Promise<Array<Record<string, unknown>>> {
@@ -92,16 +74,12 @@ async function ndrsIn(bot: string): Promise<Array<Record<string, unknown>>> {
 describe('the real channel bounces a dropped message to the sender', () => {
   test('rate-limited burst from a local sender → one inert NDR back to it + dead-lettered records', async () => {
     await queue(SENDER, 5) // 2 deliver, 3 exceed the pair limit
-    startChannel()
+    await startChannel()
 
-    const ndrs = await poll(async () => {
-      const found = await ndrsIn(SENDER)
-      return found.length ? found : null
-    })
-    expect(ndrs).not.toBeNull()
+    const ndrs = await ndrsIn(SENDER)
     // Deduped: at most ONE NDR per (sender, reason) despite 3 drops — no reverse-flood.
-    expect(ndrs!.length).toBe(1)
-    const ndr = ndrs![0]!
+    expect(ndrs.length).toBe(1)
+    const ndr = ndrs[0]!
     expect(ndr.from).toBe(POSTMASTER)
     expect(ndr.to).toBe(SENDER)
     expect(String(ndr.subject)).toContain('undelivered')
@@ -110,15 +88,14 @@ describe('the real channel bounces a dropped message to the sender', () => {
     // The dropped records are dead-lettered under the recipient — never vanished.
     const failed = await readdir(join(mailRoot, RECIPIENT, 'failed'))
     expect(failed.filter(f => f.endsWith('.json')).length).toBeGreaterThanOrEqual(1)
-  }, 15000)
+  })
 
   test('never bounces a bounce — an inbound NDR that gets dropped does not spawn another', async () => {
     // Pre-seed the sender inbox so we can tell any NEW ndr from this one.
     await queue(POSTMASTER, 5, { ndr: true }) // 5 NDR-flagged records from the postmaster, over the limit
-    startChannel()
-    // Give it time to drain + (not) bounce.
-    await new Promise(r => setTimeout(r, 1500))
+    await startChannel()
+    expect((await readdir(join(mailRoot, RECIPIENT, 'failed'))).length).toBeGreaterThanOrEqual(1) // some were dropped
     const ndrs = await ndrsIn(SENDER)
     expect(ndrs.length).toBe(0) // a dropped NDR must NEVER generate another NDR
-  }, 15000)
+  })
 })

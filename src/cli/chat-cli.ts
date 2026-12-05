@@ -8,6 +8,8 @@ export interface ChatCliDeps {
   seeyouraiHome: string
   say: (line: string) => void
   pollMs?: number
+  /** How it waits between looks for the answer (a test passes its own). */
+  sleep?: (ms: number) => Promise<void>
 }
 
 /** What the Talk tab takes. */
@@ -47,7 +49,7 @@ export async function chatSend(d: ChatCliDeps, bot: string, thread: string, text
   const end = Date.now() + waitMs
   for (;;) {
     const left = end - Date.now()
-    const answer = replyAfter(await waitForReply(d.seeyouraiHome, bot, id, { after: sent.id, waitMs: Math.min(MAX_WAIT_MS, left), pollMs: d.pollMs }), sent.id)
+    const answer = replyAfter(await waitForReply(d.seeyouraiHome, bot, id, { after: sent.id, waitMs: Math.min(MAX_WAIT_MS, left), pollMs: d.pollMs, sleep: d.sleep }), sent.id)
     if (answer) {
       d.say(plain(answer.text))
       return true

@@ -13,6 +13,7 @@ import { createRemoteFleet, mergeRemoteFleet } from '../src/lib/channels/remote-
 import { webRoute } from '../src/commands/web-routes.ts'
 import { makeRemoteChatSocketData, remoteChatWebSocketHandler } from '../src/commands/chat-ws.ts'
 import type { ChatMessage } from '../src/commands/chat.ts'
+import { Changes } from './wait.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 
 // ---------------------------------------------------------------- a stub peer
@@ -445,21 +446,28 @@ describe('remote chat socket', () => {
 
   test('pushes each line once, as the local socket does', async () => {
     let lines = [msg('a', 'in', 'q')]
-    const h = remoteChatWebSocketHandler(async () => lines, { pollMs: 20 })
+    // Each read says it came; the reads come one after another, so read n+1 means read n was handled.
+    const reads = new Changes()
+    let n = 0
+    const h = remoteChatWebSocketHandler(async () => { n++; reads.ping(); return lines }, { pollMs: 20 })
     const ws = fakeWs()
     h.open(ws as never)
-    await Bun.sleep(60)
+    await reads.until(() => n >= 2, 'two reads')
     lines = [...lines, msg('b', 'out', 'answer')]
-    await Bun.sleep(80)
+    await reads.until(() => n >= 4, 'two more reads')
     h.close(ws as never)
     expect(ws.sent.map(s => (JSON.parse(s) as { message: ChatMessage }).message.id)).toEqual(['a', 'b'])
   })
 
   test('a peer that stops answering closes the socket instead of looking live', async () => {
-    const h = remoteChatWebSocketHandler(async () => { throw new Error('down') }, { pollMs: 10, maxFailures: 3 })
+    let n = 0
+    const h = remoteChatWebSocketHandler(async () => { n++; throw new Error('down') }, { pollMs: 10, maxFailures: 3 })
     const ws = fakeWs()
+    const closed = new Changes()
+    const close = ws.close
+    ws.close = c => { close(c); closed.ping() }
     h.open(ws as never)
-    await Bun.sleep(150)
-    expect(ws.closed).toBe(1011)
+    await closed.until(() => ws.closed, 'the socket to be closed')
+    expect([ws.closed, n]).toEqual([1011, 3])
   })
 })

@@ -16,6 +16,14 @@ export function fakeClock(start = 1_000_000) {
     now: () => t,
     setTimeout: (fn: () => void, ms: number): unknown => { const id = nextId++; timers.set(id, { at: t + ms, fn }); return id },
     clearTimeout: (id: unknown) => { timers.delete(id as number) },
+    clearInterval: (id: unknown) => { timers.delete(id as number) },
+    /** Fires every `ms` until cleared (clearTimeout clears it too). */
+    setInterval(fn: () => void, ms: number): unknown {
+      const id = nextId++
+      const again = () => { timers.set(id, { at: t + ms, fn: () => { again(); fn() } }) }
+      again()
+      return id
+    },
     pending: () => timers.size,
     /** Move time forward, firing every timer that comes due, in order. */
     advance(ms: number) {

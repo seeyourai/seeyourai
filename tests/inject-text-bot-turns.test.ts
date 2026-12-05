@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { suggestProviderCmd } from '../src/commands/bot-provider.ts'
 import { openTurn, readDropped, readOpenTurn } from '../src/lib/claude/turn.ts'
 import { dropTurn } from '../src/commands/inject.ts'
-import { useInjectSandbox, ROOT, home, f, read, until, declare, TEXT, turns, outs, answers, at, upText } from './inject-sandbox.ts'
+import { useInjectSandbox, ROOT, home, f, read, until, declare, TEXT, turns, outs, answers, at, upText, submitted } from './inject-sandbox.ts'
 
 useInjectSandbox()
 
@@ -28,7 +28,10 @@ describe('a bot that answers by its final text', () => {
     at('1', 'a1', 1)
     await until(() => turns().length === 1, 'the first turn')
     at('2', 'a2', 2)
-    await Bun.sleep(4000)
+    // The whole 6s of the first turn, the second message is not typed: not before its answer is in
+    // the transcript (and the harness learns that only from a screen that stays still for 1s).
+    await until(() => read(f('transcript.jsonl')).includes('answer to a1'), 'the end of the first turn', 30000)
+    expect(submitted().filter(p => p.includes('id="a2"'))).toEqual([])
     expect(turns()).toEqual([['a1']])
     await until(() => answers().length === 2, 'both answers', 30000)
     expect(outs().some(r => r.undelivered)).toBe(false) // waiting its turn is nothing to report

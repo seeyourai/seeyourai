@@ -147,10 +147,10 @@ describe('seeyourai dashboard, run', () => {
     })
     children.push({ kill: () => p.kill('SIGKILL') })
     let err = ''
-    void (async () => {
+    const errEnd = (async () => {
       for await (const c of p.stderr as unknown as AsyncIterable<Uint8Array>) err += new TextDecoder().decode(c)
     })()
-    return { p, err: () => err }
+    return { p, err: () => err, errEnd }
   }
   const launchctl = () => (existsSync(join(home, 'launchctl.log')) ? readFileSync(join(home, 'launchctl.log'), 'utf8') : '')
 
@@ -192,10 +192,10 @@ describe('seeyourai dashboard, run', () => {
       `<plist><dict><key>Label</key><string>ai.seeyour.daemon</string><key>ProgramArguments</key><array><string>/x/bin/seeyourai</string><string>internal</string><string>daemon</string></array>` +
       `<key>EnvironmentVariables</key><dict><key>SEEYOURAI_HOME</key><string>${bh}</string><key>SEEYOURAI_PORT</key><string>${port}</string></dict></dict></plist>`)
     const run = async (args: string[], env: Record<string, string>) => {
-      const { p, err } = cli(args, env)
-      const code = await Promise.race([p.exited, Bun.sleep(15_000).then(() => 'still running')])
+      const { p, err, errEnd } = cli(args, env)
+      const code = await Promise.race([p.exited, Bun.sleep(15_000).then(() => 'still running')]) // (a safety net: it exits)
       const out = await new Response(p.stdout as ReadableStream).text()
-      await Bun.sleep(50)
+      if (code !== 'still running') await errEnd // all it said
       return { code, out, err: err() }
     }
 

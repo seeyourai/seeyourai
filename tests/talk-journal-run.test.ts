@@ -14,6 +14,7 @@ import { LOG_HEADER } from '../src/lib/talk/talk-log.ts'
 import { NOTHING_TOKEN } from '../src/lib/talk/talk-journal.ts'
 import { journalTickAll, startPeriodic } from '../src/commands/journal-timer.ts'
 import { startDaemon } from '../src/commands/daemon.ts'
+import { fakeClock, flush } from './talk-sdk-fakes.ts'
 import {
   guidancePath, journalCommand, MAX_AUTH_BACKOFF_MIN, journalLockPath, journalStatePath, journalTick, journalWorker, MAX_BACKFILL, MAX_OUTPUT_FAILURES, MAX_PER_RUN,
   parseSince, readJournalState, storeFor, type JournalRunDeps,
@@ -156,39 +157,51 @@ describe('tick', () => {
 
 describe('the timer', () => {
   test('repeats, never overlaps, survives failures, stops', async () => {
+    const clock = fakeClock()
     let started = 0
     let open = 0
     let most = 0
     const reports: string[] = []
+    const runs: (() => void)[] = [] // each run, until the test lets it end
     const stop = startPeriodic(async () => {
       started++
       most = Math.max(most, ++open)
-      await Bun.sleep(25)
+      await new Promise<void>(r => runs.push(r))
       open--
       if (started === 1) throw new Error('first one fails')
-    }, 5, l => { reports.push(l) })
-    await Bun.sleep(150)
-    stop()
-    const n = started
-    expect(n).toBeGreaterThan(2)
-    expect(n).toBeLessThan(8)
-    expect(most).toBe(1)
+    }, 5, l => { reports.push(l) }, clock)
+    expect(started).toBe(0)
+    clock.advance(5)
+    expect(started).toBe(1)
+    clock.advance(20) // four more times while the first one runs: none starts beside it
+    expect(started).toBe(1)
+    runs.shift()!()
+    await flush()
     expect(reports).toEqual([expect.stringContaining('first one fails')])
-    await Bun.sleep(60)
-    expect(started).toBe(n)
+    for (const n of [2, 3]) {
+      clock.advance(5) // a failure does not stop it
+      expect(started).toBe(n)
+      runs.shift()!()
+      await flush()
+    }
+    stop()
+    clock.advance(100)
+    expect([started, most, clock.pending()]).toEqual([3, 1, 0])
+    expect(reports).toHaveLength(1)
   })
   test('in the daemon: runs while it is up, and not after stop()', async () => {
     let n = 0
+    let thrice!: () => void
+    const ranThrice = new Promise<void>(r => { thrice = r })
     const server = await startDaemon({
       port: 0, hostname: '127.0.0.1', seeyouraiHome: home, hasSession: async () => false, version: 't', tlsAutoRenew: false, appApiPort: null,
-      journalCheck: async () => { n++; throw new Error('only logged') }, journalEveryMs: 10,
+      journalCheck: async () => { if (++n === 3) thrice(); throw new Error('only logged') }, journalEveryMs: 10,
     })
-    await Bun.sleep(80)
-    expect(n).toBeGreaterThan(2)
+    await ranThrice
     expect((await fetch(`${server.url}/healthz`)).status).toBeGreaterThan(0) // still up
     server.stop()
     const at = n
-    await Bun.sleep(50)
+    await Bun.sleep(50) // wall time on purpose (bounded): five periods in which it does NOT run
     expect(n).toBe(at)
   })
   test('a detached worker outlives its parent AND a kill of the parent\'s process group (what launchd does)', async () => {

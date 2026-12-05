@@ -13,7 +13,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, renameSync, existsSync, watch } from 'fs'
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, renameSync, existsSync } from 'fs'
 import { homedir, hostname } from 'os'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -33,6 +33,7 @@ import {
 } from './mail.ts'
 import { loadGuardConfig, makeGuards, classifyInbound, VerbatimForwardGuard, bounceableReason, type Decision } from './loop-guard.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
+import { exitWhenOrphaned, followDir } from '../follow.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 // Only stamps presence.host; the receiving daemon qualifies `from` from the tailnet peer.
@@ -428,6 +429,9 @@ function drainInbox(opts: { deliver?: boolean } = {}): MailRecord[] {
 // claim records and push them to nobody, and typing them in would give peer mail operator authority.
 const PULL_ONLY = process.env.BOT_CHANNEL_DELIVERY === 'inject'
 
+// fs.watch with a debounce, plus a slow fallback sweep for missed events (../follow.ts). Started
+// before anything can drain, so that nothing lands between the first drain and the watch.
+if (!PULL_ONLY) followDir(SELF_INBOX, () => void drainInbox(), s => process.stderr.write(`mail: ${s}\n`))
 whenClientReady(mcp, how => {
   clientReady = true
   process.stderr.write(`mail: client ready (${how}); delivering what queued while it was down\n`)
@@ -436,19 +440,8 @@ whenClientReady(mcp, how => {
 await mcp.connect(new StdioServerTransport())
 
 // Orphan reaper. A session's server can survive its death and keep claiming mail into
-// seen/ (the delivered receipt) while emitting to no one, silently losing it. An orphan
-// is reparented, so a changed ppid means the session is gone: exit.
-const OWNER_PID = process.ppid
-function exitIfOrphaned(): void {
-  if (process.ppid === OWNER_PID) return
-  process.stderr.write(
-    `mail: owning session ${OWNER_PID} is gone (reparented to ${process.ppid}) — ` +
-      `exiting so this orphan cannot claim "${SELF}" mail\n`,
-  )
-  process.exit(0)
-}
-exitIfOrphaned() // in case the session died during our own startup
-setInterval(exitIfOrphaned, 5_000).unref()
+// seen/ (the delivered receipt) while emitting to no one, silently losing it.
+exitWhenOrphaned(s => process.stderr.write(`mail[${SELF}]: ${s}, so that it cannot claim this bot's mail\n`))
 
 // Presence heartbeat (startup + every 20s; mail.ts freshness is 60s) so senders can tell a
 // live reader from a black-hole inbox.
@@ -456,22 +449,4 @@ writePresence(MAIL_DIR, SELF, SELF_HOST)
 setInterval(() => writePresence(MAIL_DIR, SELF, SELF_HOST), 20_000).unref()
 
 // What queued while the bot was down is delivered from whenClientReady, above.
-
-// fs.watch with a debounce, plus a slow fallback sweep for missed events.
-let drainTimer: ReturnType<typeof setTimeout> | null = null
-function scheduleDrain() {
-  if (drainTimer) return
-  drainTimer = setTimeout(() => { drainTimer = null; drainInbox() }, 50)
-}
-if (!PULL_ONLY) {
-  try {
-    watch(SELF_INBOX, scheduleDrain)
-  } catch (e) {
-    process.stderr.write(`mail: fs.watch failed (${e}); relying on fallback poll\n`)
-  }
-  // The sweep is what delivers a record whose watch event was lost (it happens on a loaded
-  // Linux box). BOT_MAIL_SWEEP_MS exists for tests, which cannot wait 15s for it.
-  const sweepMs = Number(process.env.BOT_MAIL_SWEEP_MS) > 0 ? Number(process.env.BOT_MAIL_SWEEP_MS) : 15000
-  setInterval(() => drainInbox(), sweepMs).unref()
-}
 process.stderr.write(`mail: up as "${SELF}" (mailboxes in ${MAIL_DIR}, max ${MAX_HOPS} hops/conversation, presence on${PULL_ONLY ? '; pull-only: incoming_mail' : ''})\n`)

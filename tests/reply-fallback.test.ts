@@ -154,6 +154,8 @@ describe('posts the final text', () => {
     prompt(web('m1'))
     write()
     const running = run(hook('the answer'))
+    // Wall time on purpose: the hook is another process and says nothing while it waits for the
+    // transcript (up to 2s). Written sooner, the test still passes, only it no longer tests this.
     await Bun.sleep(500)
     reply('main')
     say('the answer')
