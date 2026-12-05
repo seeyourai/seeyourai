@@ -165,10 +165,14 @@ Over Tailscale both are encrypted; on a LAN use HTTPS.
 `seeyourai auth require off` switches the requirement off, and the dashboard at
 <http://localhost:4300> there needs neither (the PIN is never set over the network).
 Changing it does not sign browsers out; `seeyourai auth logout-all` does. A chat
-connection that is already open stays open until it reconnects.
+connection that is already open is asked every few seconds whether it would still be let
+in, and is closed when it would not (signed out, revoked, expired, or sign-in turned on).
 
 If `~/.seeyourai/auth/auth.json` cannot be read, sign-in counts as required and nobody
-is signed in: this machine still gets in, and `auth status` says what to do.
+is signed in: this machine still gets in, and `auth status` says what to do. A missing
+file counts the same while sign-in is required: `~/.seeyourai/auth.enforced` records
+that it was, so deleting the file does not open the dashboard. (A missing file on a host
+that never required sign-in is just "not set up".)
 
 Passkeys (`seeyourai auth enroll`) need the HTTPS name. A lost password is reset with
 `seeyourai auth password` on the machine.

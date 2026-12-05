@@ -10,6 +10,7 @@
 import {
   authDir,
   createEnrollment,
+  enforceMarkerPath,
   hashPassword,
   isConfigured,
   loadAuth,
@@ -51,7 +52,8 @@ export async function authStatus(deps: AuthCliDeps = {}): Promise<string> {
   if (state.damaged) {
     return [
       `Sign-in: ⚠ ${dir}/auth.json is damaged. Until it is fixed sign-in counts as REQUIRED and nobody is signed in;`,
-      '  this machine itself is let in (http://localhost). Put back a good copy, or move the file away to start over.',
+      '  this machine itself is let in (http://localhost). Put back a good copy. To start over instead, move the file away AND delete',
+      `  ${enforceMarkerPath(dir)} (it records that sign-in was required, so a missing file is not read as "never set up").`,
     ].join('\n') + '\n'
   }
   if (!isConfigured(state)) {

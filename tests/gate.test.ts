@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createSession, loadAuth, pinProblem, saveAuth, signInMode, type AuthState } from '../src/lib/access/auth-store.ts'
+import { createSession, enforceMarkerPath, loadAuth, markEnforced, pinProblem, saveAuth, signInMode, type AuthState } from '../src/lib/access/auth-store.ts'
 import { clientAddress, isDirectLocal, isLoopbackHost, wasForwarded } from '../src/lib/access/caller.ts'
 import { createGate, type GateDeps } from '../src/lib/access/gate.ts'
 import { HOST_CALL, type HostVerdict } from '../src/lib/access/host-credential.ts'
@@ -16,7 +16,7 @@ const LAN = '192.0.2.7'
 const STRANGER = '203.0.113.5'
 
 const homes: string[] = []
-afterEach(async () => { for (const h of homes.splice(0)) await rm(h, { recursive: true, force: true }) })
+afterEach(async () => { for (const h of homes.splice(0)) await Promise.all([rm(h, { recursive: true, force: true }), rm(enforceMarkerPath(h), { force: true })]) })
 
 async function rig(auth: Partial<AuthState> | string | null, over: Partial<GateDeps> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'syai-gate-'))
@@ -213,11 +213,41 @@ describe('on', () => {
       await expect(saveAuth(g.dir, await loadAuth(g.dir))).rejects.toThrow('damaged')
     }
   })
-  test('a folder where the file should be counts too; a missing one does not', async () => {
+  test('a folder where the file should be counts too; a missing one, on a host that never required sign-in, does not', async () => {
     const g = await rig(null)
     expect(signInMode(await loadAuth(g.dir))).toBe('off')
     await mkdir(join(g.dir, 'auth.json'))
     expect((await g.call(TAILNET, '/api/fleet')).status).toBe(401)
+  })
+  test('a file that has gone missing while sign-in was required counts as on, and is not written over', async () => {
+    const g = await rig(ON)
+    expect((await g.call(TAILNET, '/api/fleet')).status).toBe(401)
+    await rm(join(g.dir, 'auth.json'))
+    const s = await loadAuth(g.dir)
+    expect([s.damaged, signInMode(s)]).toEqual([true, 'on'])
+    expect((await g.call(TAILNET, '/api/fleet')).status).toBe(401)
+    expect((await g.call(LOCAL, '/api/fleet')).in).toBe('full/loopback')
+    await expect(saveAuth(g.dir, s)).rejects.toThrow('damaged')
+    // The whole directory too.
+    await rm(g.dir, { recursive: true })
+    expect(signInMode(await loadAuth(g.dir))).toBe('on')
+  })
+  test('turning sign-in off takes the marker away, so a missing file is then just "not set up"', async () => {
+    const g = await rig(ON)
+    expect(await Bun.file(enforceMarkerPath(g.dir)).exists()).toBe(true)
+    await saveAuth(g.dir, { ...(await loadAuth(g.dir)), enforce: false })
+    expect(await Bun.file(enforceMarkerPath(g.dir)).exists()).toBe(false)
+    await rm(join(g.dir, 'auth.json'))
+    expect(signInMode(await loadAuth(g.dir))).toBe('off')
+  })
+  test('a host from before the marker existed gets one when the daemon starts (markEnforced)', async () => {
+    const g = await rig(null)
+    await writeFile(join(g.dir, 'auth.json'), JSON.stringify({ enforce: true, pinHash: 'x' }))
+    expect(await Bun.file(enforceMarkerPath(g.dir)).exists()).toBe(false)
+    await markEnforced(g.dir, true)
+    await markEnforced(g.dir, true) // again: nothing to say
+    await rm(join(g.dir, 'auth.json'))
+    expect(signInMode(await loadAuth(g.dir))).toBe('on')
   })
 })
 
