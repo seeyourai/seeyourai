@@ -7,6 +7,7 @@ import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { cleanPurpose, cloneQuietly, createBot, hideCredentials, nameError, NewBotError, planBot, repoError, renderAgentsMd, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
 import { renderConfigList } from '../src/commands/bots.ts'
 import { newBotRequest } from '../src/cli/bot-new-cli.ts'
+import type { MachineCheck } from '../src/commands/machine-check.ts'
 
 let root: string
 let home: string
@@ -345,6 +346,39 @@ describe('create', () => {
     const r = await createBot(req({ name: 'git' }), deps({ which: () => '/usr/bin/git' }))
     expect(r.shortcut).toEqual({ why: '/usr/bin/git is already a command' })
     expect(existsSync(join(bin, 'git'))).toBe(false)
+  })
+})
+
+describe('not signed in to Claude', () => {
+  const check = (state: MachineCheck['state']) => async (): Promise<MachineCheck> => ({ id: 'login', label: 'Logged in to Claude', required: true, state, detail: 'Claude Code says it is not logged in.' })
+  test('it is made, and said that it will not be started', async () => {
+    const plan = await planBot(req(), deps({ signedIn: check('fail') }))
+    expect(plan.notSignedIn).toEqual({ detail: 'Claude Code says it is not logged in.', fix: { text: expect.stringContaining('setup page'), command: 'claude auth login' } })
+    expect(plan.will.at(-1)).toContain('Not start it yet')
+    expect(plan.will.join('\n')).not.toContain('Start it, and wait')
+    const made = await createBot(req(), deps({ signedIn: check('fail') }))
+    expect(made.notSignedIn?.fix.command).toBe('claude auth login')
+    expect(existsSync(made.envPath)).toBe(true)
+  })
+  test('signed in, unknown, or never asked: as before', async () => {
+    for (const d of [deps({ signedIn: check('ok') }), deps({ signedIn: check('unknown') }), deps({ signedIn: check('warn') }), deps({ signedIn: async () => { throw new Error('x') } }), deps()]) {
+      const plan = await planBot(req(), d)
+      expect(plan.notSignedIn).toBeUndefined()
+      expect(plan.will.at(-1)).toBe('Start it, and wait until it can be reached')
+    }
+  })
+  test('a bot on Ollama does not need Claude', async () => {
+    let asked = 0
+    const plan = await planBot(req({ provider: 'ollama', model: 'm:1' }), deps({ signedIn: async () => (asked++, check('fail')()) }))
+    expect(plan.notSignedIn).toBeUndefined()
+    expect(asked).toBe(0)
+  })
+  test('seeyourai bot new says so, and asks the same question as the button', async () => {
+    const said: string[] = []
+    const asked: string[] = []
+    await newBotRequest(['scout', '--purpose', 'p', '--provider', 'claude'], deps({ signedIn: check('fail') }), { say: l => void said.push(l), ask: async q => (asked.push(q), /^Create/.test(q) ? 'y' : '') })
+    expect(said.join('\n')).toContain('not signed in: Claude Code says it is not logged in. To sign in, run claude auth login')
+    expect(asked.at(-1)).toBe('Create scout (start after you sign in)? (y/N) ')
   })
 })
 

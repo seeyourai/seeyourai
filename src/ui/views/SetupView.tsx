@@ -8,6 +8,7 @@ import { ErrorBox, Loading } from '../components/basics.tsx'
 import { THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { useChatThread } from '../useChatThread.ts'
 import { Command, Link } from '../components/bot-parts.tsx'
+import { SIGN_IN_COMMAND } from '../../lib/claude/sign-in.ts'
 import { Form, Progress, type Settled } from './NewBotView.tsx'
 import { MIN_CONTEXT, modelLabel, Warn } from '../components/ProviderPanel.tsx'
 
@@ -213,7 +214,7 @@ function Claude({ now, view, set, reload }: { now: SetupNow; view: SetupLogin; s
           <button className="btn ghost slim" onClick={() => act(() => api.setupLogin('cancel'))}>Cancel</button>
         </div>
       )}
-      {ended && <details className="small muted nb"><summary>Or in a terminal on this machine</summary><Command>claude auth login</Command></details>}
+      {ended && <details className="small muted nb"><summary>Or in a terminal on this machine</summary><Command>{SIGN_IN_COMMAND}</Command></details>}
     </div>
   )
 }

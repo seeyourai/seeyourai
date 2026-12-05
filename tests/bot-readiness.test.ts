@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asksForTool, classify, firstRunScreen, logSince, type Observed } from '../src/lib/bot/bot-readiness.ts'
 import { THINKING_OFF } from '../src/commands/bot-provider.ts'
+import { exitLine } from '../src/lib/bot/last-exit.ts'
 import { botNow, expectedChannels, launchedBinary, waitUntilReady } from '../src/commands/bot-ready.ts'
 import type { DeclaredBot } from '../src/commands/bot-lifecycle.ts'
 
@@ -55,6 +56,30 @@ test('ready only with its prompt on screen and every channel running', () => {
     const r = at(o)
     expect(r).toMatchObject({ state: 'stuck', stuck: kind })
     expect(r.fix?.text).toBeString()
+  })
+
+  describe('a crash loop says why, in its own words', () => {
+    const twice = (said: string | null) => ['launching: c', exitLine(1, 'an older reason'), 'launching: c', exitLine(1, said)].join('\n')
+    test('the words logged at the last exit', () => {
+      const r = at({ pane: '', log: twice('Error: unknown option --bogus') })
+      expect(r).toMatchObject({ state: 'stuck', stuck: 'exits' })
+      expect(r.detail).toBe('Claude Code keeps exiting (2 times, last with code 1). It said: "Error: unknown option --bogus".')
+      expect(r.detail).not.toContain('older reason')
+      expect(r.fix).toEqual({ text: 'Fix what it says, then restart it.', command: 'seeyourai bot restart scout' })
+    })
+    test('not logged in, as it exits: the sign-in verdict, with the one instruction', () => {
+      const r = at({ pane: '', log: twice('Not logged in · Please run /login') })
+      expect(r).toMatchObject({ state: 'stuck', stuck: 'login' })
+      expect(r.fix?.command).toBe('claude auth login')
+      expect(r.fix?.text).toContain('seeyourai bot restart scout')
+    })
+    test('nothing logged: what is still on its screen; nothing there either: say so', () => {
+      expect(at({ pane: 'Error: boom', log: twice(null) }).detail).toContain('It said: "Error: boom".')
+      const r = at({ pane: '', log: twice(null) })
+      expect(r.detail).toContain('It left nothing on its screen.')
+      expect(r.detail).not.toContain('say why')
+      expect(r.fix?.command).toBe('seeyourai bot logs scout')
+    })
   })
 
   test('the watchdog gets to answer its two dialogs first', () => {

@@ -1,13 +1,13 @@
 // What a bot is doing right now, observed: its session, its screen, its channel
 // processes, its log. The verdict is lib/bot/bot-readiness.ts.
 
-import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { classify, logSince, type Observed, type Readiness } from '../lib/bot/bot-readiness.ts'
 import { botPath } from '../lib/bot/config.ts'
 import { botSubtreePids, declaredChannels, resolveChannelStates, type ChannelState, type DeclaredChannel } from '../lib/channels/channel-status.ts'
 import { readProcTable } from '../lib/system/proc.ts'
 import { expandTilde } from '../lib/core/paths.ts'
+import { tailFile } from '../lib/core/log.ts'
 import { sleep as realSleep } from '../lib/system/proc.ts'
 import { capturePane, hasSession, serverPath, sessionCreated } from '../lib/system/tmux.ts'
 import type { DeclaredBot } from './bot-lifecycle.ts'
@@ -79,23 +79,6 @@ async function observedChannels(bot: DeclaredBot): Promise<ChannelState[]> {
   return resolveChannelStates(await botSubtreePids(bot.session, rows), expectedChannels(bot), rows)
 }
 
-function tail(file: string, bytes = 32 * 1024): string {
-  try {
-    const size = statSync(file).size
-    const len = Math.min(size, bytes)
-    const buf = Buffer.alloc(len)
-    const fd = openSync(file, 'r')
-    try {
-      readSync(fd, buf, 0, len, size - len)
-    } finally {
-      closeSync(fd)
-    }
-    return buf.toString('utf8')
-  } catch {
-    return ''
-  }
-}
-
 export interface BotNow extends Readiness {
   session: string
   ageSec: number | null
@@ -116,7 +99,7 @@ export async function botNow(bot: DeclaredBot, deps: ReadyDeps = {}): Promise<Bo
     ...(missing ? { missingBinary: missing } : {}),
     pane: up ? await (deps.capture ?? (s => capturePane(s, { escapes: true })))(bot.session) : null,
     channels,
-    log: up ? logSince(tail(bot.raw.LOG_FILE ? expandTilde(bot.raw.LOG_FILE) : join(bot.dir, '.watchdog', 'harness.log')), createdMs) : '',
+    log: up ? logSince(tailFile(bot.raw.LOG_FILE ? expandTilde(bot.raw.LOG_FILE) : join(bot.dir, '.watchdog', 'harness.log')), createdMs) : '',
   }
   return { ...classify(o), session: bot.session, ageSec, channels: channels.map(c => ({ name: c.name, health: c.health })) }
 }

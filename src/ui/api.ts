@@ -356,9 +356,11 @@ export interface NewBotRequest {
   consent?: boolean
 }
 export interface NewBotInfo { host: string; user: string; botsFolder: string; consent: { claude: string; ollama: string } }
-export interface NewBotPlan { name: string; dir: string; errors: Record<string, string>; warnings: string[]; will: string[]; instructionsFile: string | null }
+/** Claude is not signed in on this machine (commands/bot-new.ts): a new bot is made, not started. */
+export interface NotSignedIn { detail: string; fix: { text: string; command: string } }
+export interface NewBotPlan { name: string; dir: string; errors: Record<string, string>; warnings: string[]; will: string[]; instructionsFile: string | null; notSignedIn?: NotSignedIn }
 /** An action that was slow is `pending`: its outcome is in botState().job. */
-export interface ActionResult { pending?: true; did?: string[]; dir?: string; notStarted?: string }
+export interface ActionResult { pending?: true; did?: string[]; dir?: string; notStarted?: string; made?: { notSignedIn?: NotSignedIn } }
 export interface BotState {
   bot: string
   /** none = not declared (yet). */

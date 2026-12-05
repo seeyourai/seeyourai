@@ -38,3 +38,8 @@ test('/setup is a page, with what was chosen', () => {
   expect(parseRoute('/setup')).toMatchObject({ kind: 'setup' })
   expect(parseRoute('/setup?on=ollama&model=a-32k&bot=b')).toMatchObject({ kind: 'setup', on: 'ollama', model: 'a-32k', bot: 'b' })
 })
+
+test('the sign-in link every page gives opens setup at Log in with Claude', async () => {
+  const { SIGN_IN_PAGE } = await import('../src/lib/claude/sign-in.ts')
+  expect(parseRoute(SIGN_IN_PAGE)).toMatchObject({ kind: 'setup', on: 'claude' })
+})

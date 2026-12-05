@@ -6,6 +6,8 @@ import { parseMenu } from './menu.ts'
 import { analyzePrompt, inputBox } from './prompt-detect.ts'
 import { trustDialogHint } from './trust-dialog.ts'
 import { showsTurn } from '../claude/turn.ts'
+import { SAYS_NOT_SIGNED_IN, signInFix } from '../claude/sign-in.ts'
+import { exitsIn, lastWords, quoted } from './last-exit.ts'
 
 export type StuckKind =
   | 'claude-missing'
@@ -126,14 +128,18 @@ export function classify(o: Observed): Readiness {
   }
   if (lines.slice(-14).some(l => NOT_LOGGED_IN.test(l))) return notLoggedIn(o.bot)
 
-  const exits = [...o.log.matchAll(/agent exited with code (\S+)/g)].map(m => m[1]!)
+  const { codes: exits, said: logged } = exitsIn(o.log)
   if (exits.at(-1) === '127' && box === 'absent') {
     return stuck('claude-missing', 'Its launch command could not be found.', { text: 'Install Claude Code, then restart the bot.', command: `seeyourai bot restart ${o.bot}` })
   }
   if (exits.length >= 2 && box === 'absent') {
-    return stuck('exits', `Claude Code keeps exiting (${exits.length} times, last with code ${exits.at(-1)}).`, {
-      text: 'Its log and screen say why.', command: `seeyourai bot logs ${o.bot}`,
-    })
+    // Its words as it ended: in the log line, else still on the screen between launches.
+    const said = logged ?? lastWords(plain)
+    if (said && SAYS_NOT_SIGNED_IN.test(said)) return notLoggedIn(o.bot)
+    const keeps = `Claude Code keeps exiting (${exits.length} times, last with code ${exits.at(-1)}).`
+    return said
+      ? stuck('exits', `${keeps} ${quoted(said)}`, { text: 'Fix what it says, then restart it.', command: `seeyourai bot restart ${o.bot}` })
+      : stuck('exits', `${keeps} It left nothing on its screen.`, { text: 'Its log may say why.', command: `seeyourai bot logs ${o.bot}` })
   }
 
   const up = box !== 'absent' || showsTurn(plain)
@@ -160,7 +166,7 @@ function notLoggedIn(bot: string): Readiness {
     state: 'stuck',
     stuck: 'login',
     detail: 'Claude Code is not logged in.',
-    fix: { text: 'Open its terminal, type /login and follow it (or run "claude" in a terminal on this machine and log in there), then restart the bot.', command: `seeyourai bot attach ${bot}` },
+    fix: signInFix(`Then restart it: seeyourai bot restart ${bot}`),
   }
 }
 

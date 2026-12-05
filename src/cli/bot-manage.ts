@@ -12,7 +12,10 @@ import { freshly, restartService, restartFleet, formatFleetResults } from '../co
 import { daemonServiceAction } from '../commands/daemon-service.ts'
 import { addOllamaBot } from '../commands/bot-create.ts'
 import { bringUp, declaredBot, removeDeclaration, retireServices, startBot, stayedStopped, STAYS_MS, stopAndRemove, stopBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
-import { cloneQuietly, createBot, type NewBotDeps } from '../commands/bot-new.ts'
+import { cloneQuietly, createBot, NOT_SIGNED_IN_YET, type NewBotDeps } from '../commands/bot-new.ts'
+import { loginCheck, type MachineCheck } from '../commands/machine-check.ts'
+import { daemonMachine } from '../commands/ask-daemon.ts'
+import { SIGN_IN_LINE } from '../lib/claude/sign-in.ts'
 import { waitUntilReady } from '../commands/bot-ready.ts'
 import { addBot, configGet, listBots } from '../commands/bots.ts'
 import { aliasBot, noteShortcut } from '../commands/bot-shortcut.ts'
@@ -60,7 +63,10 @@ export async function makeBot(args: string[], daemon: DaemonStart): Promise<{ na
       seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS,
       shortcut: args.includes('--no-alias') ? null : { bindir: defaultBindir(), runner: ALIAS_RUN },
       say: l => say([l]),
+      // Asked once, however often the plan is made. Over SSH on a Mac, the dashboard is asked.
+      signedIn: () => (signedIn ??= loginCheck({ seeyouraiHome: SEEYOURAI_HOME, askDaemon: () => daemonMachine(DAEMON_PORT, SEEYOURAI_HOME) })),
     }
+    let signedIn: Promise<MachineCheck> | undefined
     const r = await newBotRequest(args, deps, { ask: prompt?.ask, say: l => say([l]) })
     prompt?.close()
     const made = await createBot(r, { ...deps, clone: async (repo, dir) => {
@@ -74,8 +80,13 @@ export async function makeBot(args: string[], daemon: DaemonStart): Promise<{ na
       }
     } })
     say([`created ${made.envPath}`, 'link' in made.shortcut ? `alias: ${made.shortcut.link}  →  seeyourai bot run ${made.name}` : `no \`${made.name}\` shortcut: ${made.shortcut.why}`])
-    const up = await bringUp(made.name, r.service, lifecycle(daemon))
+    const up = await bringUp(made.name, r.service, lifecycle(daemon), made.notSignedIn ? { notNow: NOT_SIGNED_IN_YET } : {})
     say(up.did)
+    if (made.notSignedIn) {
+      say([`${made.name} is made, but not started: ${made.notSignedIn.detail}`, `To sign in, ${SIGN_IN_LINE}.`, `Then start it:  seeyourai bot start ${made.name}`])
+      process.exitCode = 2
+      return null
+    }
     if (up.notStarted) {
       say([`${made.name} is made, but could not be started: ${up.notStarted}`, `Try again with:  seeyourai bot start ${made.name}`])
       process.exitCode = 2

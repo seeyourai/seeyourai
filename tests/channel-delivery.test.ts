@@ -163,4 +163,9 @@ describe('seeyourai bot status', async () => {
     expect(lost).toContain('\n  ✗ delivery: channels — error: web: x')
     expect(lost).toContain('1 bot(s) with a delivery error: pip')
   })
+  test('down between launches: how it last exited, in its own words', () => {
+    const down = (lastExit: object) => ({ bot: 'pip', agent: { up: false }, channels: [], versionDrifted: false, lastExit }) as never
+    expect(formatFleetStatus([down({ code: '1', said: 'Not logged in · Please run /login' })])).toContain('\n  Claude Code exited with code 1. It said: "Not logged in · Please run /login".')
+    expect(formatFleetStatus([down({ code: '1', said: null })])).toContain('\n  Claude Code exited with code 1. It left nothing on its screen.')
+  })
 })

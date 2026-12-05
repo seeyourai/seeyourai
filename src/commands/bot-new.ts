@@ -22,6 +22,8 @@ import { makeShortcut, noteShortcut } from './bot-shortcut.ts'
 import { missingProgram, missingProgramSays, type ReadyDeps } from './bot-ready.ts'
 import { serviceTarget } from './bot-service.ts'
 import { ensureChannelDeps } from './mail-setup.ts'
+import type { MachineCheck } from './machine-check.ts'
+import { signInFix } from '../lib/claude/sign-in.ts'
 
 export type Where = 'new' | 'existing' | 'repo'
 
@@ -66,6 +68,18 @@ export interface NewBotDeps {
   serviceFile?: (name: string) => string | null
   /** How `claude` is looked for. */
   ready?: Pick<ReadyDeps, 'which' | 'path'>
+  /** "Logged in to Claude" (machine-check's loginCheck). Not signed in: the bot is made but
+   *  not started. Absent: not asked. */
+  signedIn?: () => Promise<MachineCheck | null>
+}
+
+/** Why a new bot was not started. */
+export const NOT_SIGNED_IN_YET = 'Claude is not signed in on this machine, so it was not started.'
+
+/** Claude is not signed in on this machine: why we think so, and how to sign in. */
+export interface NotSignedIn {
+  detail: string
+  fix: { text: string; command: string }
 }
 
 export type NewBotField = 'name' | 'purpose' | 'dir' | 'repo' | 'model' | 'context' | 'replies' | 'consent'
@@ -80,6 +94,8 @@ export interface NewBotPlan {
   /** The instructions file the folder already has (AGENTS.md or CLAUDE.md), so what it is
    *  for is already written; null when it has none. */
   instructionsFile: string | null
+  /** Claude is not signed in, so it is made but not started. */
+  notSignedIn?: NotSignedIn
 }
 
 export class NewBotError extends Error {
@@ -252,8 +268,15 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   }
   const service = r.service && !errors.name ? (d.serviceFile ?? (n => serviceTarget(n, { home })?.file ?? null))(name) : null
   if (service) will.push(`Write ${service}, so it starts at login`)
-  will.push('Start it, and wait until it can be reached')
-  return { name, dir, errors, warnings, will, instructionsFile }
+  const notSignedIn = ollama ? null : await signedOut(d)
+  will.push(notSignedIn ? 'Not start it yet: Claude is not signed in on this machine. Start it once you have signed in' : 'Start it, and wait until it can be reached')
+  return { name, dir, errors, warnings, will, instructionsFile, ...(notSignedIn ? { notSignedIn } : {}) }
+}
+
+/** Only a plain "not signed in" holds a bot back; not knowing does not. */
+async function signedOut(d: NewBotDeps): Promise<NotSignedIn | null> {
+  const c = await d.signedIn?.().catch(() => null)
+  return c?.state === 'fail' ? { detail: c.detail, fix: signInFix() } : null
 }
 
 /** GIT_SYNC for a new bot; undefined = leave it unset. */
@@ -333,6 +356,8 @@ export interface CreatedBot {
   /** The shortcut, or why there is none. */
   shortcut: { link: string } | { why: string }
   warnings: string[]
+  /** Claude is not signed in: do not start it. */
+  notSignedIn?: NotSignedIn
 }
 
 let making = false
@@ -395,5 +420,5 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const taken = d.shortcut && shadowed(name, d)
   const shortcut = !d.shortcut ? { why: 'none asked for' } : taken ? { why: `${taken} is already a command` } : await makeShortcut(d.shortcut.runner, d.shortcut.bindir, name)
   if ('link' in shortcut) await noteShortcut(d.seeyouraiHome, name, shortcut.link).catch(() => {})
-  return { name, dir, envPath, shortcut, warnings: plan.warnings }
+  return { name, dir, envPath, shortcut, warnings: plan.warnings, ...(plan.notSignedIn ? { notSignedIn: plan.notSignedIn } : {}) }
 }

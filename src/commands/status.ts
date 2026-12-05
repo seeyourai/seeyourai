@@ -6,6 +6,8 @@ import { readProcTable } from '../lib/system/proc.ts'
 import { readLastGoodVersion, readClaudeVersion, claudeBinFromBotCmd } from '../lib/claude/claude-version.ts'
 import { botSubtreePids } from '../lib/channels/channel-status.ts'
 import type { DeliveryStatus } from '../lib/channels/delivery.ts'
+import { tailFile } from '../lib/core/log.ts'
+import { exitsIn, quoted } from '../lib/bot/last-exit.ts'
 
 export interface AgentInfo {
   up: boolean
@@ -26,6 +28,8 @@ export interface BotStatus {
   note?: string
   /** Pushed over channels or typed in, and why (lib/channels/delivery.ts). */
   delivery?: DeliveryStatus
+  /** Its watchdog runs but the agent does not: how it last exited, and what it said then. */
+  lastExit?: { code: string; said: string | null }
 }
 
 export interface StatusInput {
@@ -36,6 +40,8 @@ export interface StatusInput {
   delivery?: DeliveryStatus
   /** A bot on a local model, whose .mcp.json has the web server (it is not in BOT_CMD). */
   mcpWeb?: boolean
+  /** Its watchdog's log, where each exit is a line. */
+  logFile?: string
 }
 
 /** ps rows carry etime only if we ask for it; a second cheap call keeps
@@ -67,6 +73,8 @@ export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
   ])
   const subtree = rows.length ? await botSubtreePids(input.tmuxSession, rows) : new Set<number>()
   const agent = subtree.size ? await agentInfo(subtree, bin) : { up: false }
+  // Its session runs and the agent does not: between two launches, so the last exit is why.
+  const exits = subtree.size && !agent.up && input.logFile ? exitsIn(tailFile(input.logFile, 8192)) : null
   return {
     bot: input.botName,
     agent,
@@ -76,6 +84,7 @@ export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
     versionDrifted: Boolean(current && lastGood && current !== lastGood),
     note: chan.note,
     ...(input.delivery ? { delivery: input.delivery } : {}),
+    ...(exits?.codes.length ? { lastExit: { code: exits.codes.at(-1)!, said: exits.said } } : {}),
   }
 }
 
@@ -83,7 +92,9 @@ function formatBotStatus(s: BotStatus): string {
   const head = s.agent.up
     ? `${s.bot.padEnd(20)} agent: up (pid ${s.agent.pid}, ${s.agent.uptime})`
     : `${s.bot.padEnd(20)} agent: DOWN${s.note ? ` (${s.note})` : ''}`
-  const lines = [head, formatChannelStatus({ bot: s.bot, agentUp: s.agent.up, channels: s.channels } as BotChannelStatus)]
+  const lines = [head]
+  if (s.lastExit) lines.push(`  Claude Code exited with code ${s.lastExit.code}. ${s.lastExit.said ? quoted(s.lastExit.said) : 'It left nothing on its screen.'}`)
+  lines.push(formatChannelStatus({ bot: s.bot, agentUp: s.agent.up, channels: s.channels } as BotChannelStatus))
   if (s.delivery) lines.push(`  ${s.delivery.error ? '✗ ' : ''}${s.delivery.text}`)
   if (s.versionDrifted) {
     lines.push(

@@ -8,6 +8,8 @@
 // Detection is STRUCTURAL ONLY. A text match on "Login expired" or "authentication_failed"
 // fires on every note and grep that mentions those strings.
 
+import { SIGN_IN_LINE } from './sign-in.ts'
+
 export interface AssistantTurn {
   /** ISO timestamp of the record. */
   ts: string
@@ -231,7 +233,7 @@ export function outageMessage(who: Who, o: Pick<Outage, 'kind' | 'start' | 'text
     return (
       `🔴 ${who.botName}: Claude LOGIN EXPIRED since ${since}. Every message and scheduled task is failing.\n` +
       `${last}\n` +
-      `Fix: attach (tmux attach -t ${who.tmuxSession}) and run /login. All bots share one login, so the others are probably down too.`
+      `Fix: ${SIGN_IN_LINE}; then restart each bot (seeyourai bot restart ${who.botName}). All bots share one login, so the others are probably down too.`
     )
   }
   if (o.kind === 'rate_limit') {

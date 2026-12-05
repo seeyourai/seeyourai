@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { normalizeUsage, formatPlanLimits, planLimits, type PlanLimits } from '../src/lib/claude/plan-limits.ts'
+import { normalizeUsage, formatPlanLimits, planLimits, readCredentials, type PlanLimits } from '../src/lib/claude/plan-limits.ts'
+import { SIGN_IN_COMMAND, SIGN_IN_LINE } from '../src/lib/claude/sign-in.ts'
 
 // A made-up payload in the shape `GET /api/oauth/usage` returns. The interesting
 // part is what we must NOT trip over: nullable buckets with names we do not know,
@@ -74,6 +75,33 @@ describe('formatPlanLimits', () => {
 
   test('a failure says so rather than printing a confident zero', () => {
     expect(formatPlanLimits({ ok: false, error: 'token expired' })).toContain('token expired')
+  })
+})
+
+describe('not signed in', () => {
+  test('no token, no keychain item and no credentials file: signed out', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'plan-limits-'))
+    expect(await readCredentials({ env: {}, home, mac: false })).toEqual({ error: `Not signed in to Claude: ${SIGN_IN_LINE}.`, signedOut: true })
+    mkdirSync(join(home, '.claude'))
+    writeFileSync(join(home, '.claude', '.credentials.json'), '{"claudeAiOauth":{"accessToken":"t"}}')
+    expect(await readCredentials({ env: {}, home, mac: false })).toMatchObject({ accessToken: 't' })
+    expect(await readCredentials({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'e' }, home: join(home, 'none'), mac: false })).toEqual({ accessToken: 'e' })
+  })
+  test('says so, and how to sign in, instead of a file error', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'plan-limits-'))
+    const r = await planLimits({ home, fresh: true, credentials: async () => ({ error: `Not signed in to Claude: ${SIGN_IN_LINE}.`, signedOut: true }) })
+    expect(r).toMatchObject({ ok: false, signedOut: true })
+    const text = formatPlanLimits(r)
+    expect(text).toStartWith('Not signed in to Claude: ')
+    expect(text).toContain(SIGN_IN_COMMAND)
+    expect(text).not.toContain('ENOENT')
+    expect(text).not.toContain('unavailable')
+  })
+  test('another failure is still a failure, not a sign-in', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'plan-limits-'))
+    const r = await planLimits({ home, fresh: true, credentials: async () => ({ error: 'credentials store is not valid JSON' }) })
+    expect(r).toEqual({ ok: false, error: 'credentials store is not valid JSON' })
+    expect(formatPlanLimits(r)).toBe('plan limits unavailable: credentials store is not valid JSON')
   })
 })
 

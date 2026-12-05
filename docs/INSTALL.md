@@ -126,7 +126,10 @@ with a dashboard already running, `--with-daemon` asks you to end it first):
 Both run the same code, with the same checks. A bot made this way has Bot Mail and
 Talk set up. Success means its session is up and its channels are connected; otherwise
 you are told what it is stuck on. Creating that fails leaves nothing behind; a bot that
-was made but does not come up stays, and `new` exits 2. A new bot's instructions go in
+was made but does not come up stays, and `new` exits 2. If Claude is not signed in on
+this machine, a Claude bot is still made but not started (the button says *Create (start
+after you sign in)*; `new` says so and exits 2): sign in with `claude auth login`, or *Log
+in with Claude* on the setup page, then `seeyourai bot start mybot`. A new bot's instructions go in
 `AGENTS.md`; an `AGENTS.md` or `CLAUDE.md` already in the folder is never changed.
 Without a terminal `new` asks nothing: give it everything, with `--yes` for "it runs
 with permission prompts off".

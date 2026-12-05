@@ -28,6 +28,7 @@ import { readDeliveryRecord } from './delivery.ts'
 import { deliveryStatus } from '../lib/channels/delivery.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
+import { signInFix } from '../lib/claude/sign-in.ts'
 
 export interface MachineCheck {
   id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'cli'
@@ -156,7 +157,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   }
 
   async function login(): Promise<Found> {
-    const fix = { text: 'Run Claude Code in a terminal on this machine and log in (/login). Then restart any bot that was running.', command: 'claude' }
+    const fix = signInFix('Then restart any bot that was running.')
     // What Claude last answered beats what is stored.
     let newest: AssistantTurn | null = null
     for (const dir of await claudeBotDirs(d.seeyouraiHome)) {
@@ -167,12 +168,13 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     const age = status.kind === 'unknown' ? 0 : now - Date.parse(status.ts)
     if (status.kind === 'ok' && age < 24 * 3600_000) return { state: 'ok', detail: `A bot got an answer from Claude ${ago(age)}.` }
     if (status.kind === 'broken' && status.errorKind === 'authentication_failed') {
-      const since = age > 15 * 60_000 && (await authStatus()) === true
-      return since
+      // Signed in since? Claude Code is asked first, however recent the failure.
+      return (await authStatus()) === true
         ? { state: 'warn', detail: `Claude Code says it is logged in, but the last thing it told a bot (${ago(age)}) was that it is not.`, fix: { text: 'Restart that bot, or send it a message; the next answer settles it.' } }
         : { state: 'fail', detail: `Claude told a bot it is not logged in, ${ago(age)}. (This clears at the next answer.)`, fix }
     }
     // Nothing recent to go by: is there a login at all?
+    if (!which('claude', path)) return { state: 'unknown', detail: 'Not checked until Claude Code is installed.' }
     const says = await authStatus()
     if (says === true) return { state: 'ok', detail: 'Claude Code says it is logged in. A bot\'s first answer proves it.' }
     if (mac && ssh) {
@@ -398,6 +400,11 @@ export function daemonStatus(owner: DaemonOwner, check: MachineCheck | undefined
     if (check.fix) lines.push(`  ${check.fix.text}`, ...(check.fix.command ? [`    ${check.fix.command}`] : []))
   }
   return { text: lines.join('\n') + '\n', code: up ? 0 : 3 }
+}
+
+/** "Logged in to Claude", alone: the row the New bot page shows, and what decides whether a new bot is started. */
+export async function loginCheck(d: Omit<MachineDeps, 'port' | 'only'>): Promise<MachineCheck> {
+  return (await machineChecks({ ...d, port: 0, only: ['login'] }))[0]!
 }
 
 export const machineOk = (checks: MachineCheck[]): boolean => !checks.some(c => c.required && c.state === 'fail')

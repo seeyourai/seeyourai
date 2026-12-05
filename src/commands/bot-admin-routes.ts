@@ -16,7 +16,7 @@ import { DEFAULT_OLLAMA_URL } from '../lib/bot/provider.ts'
 import { decideSend } from '../lib/bot/send-command.ts'
 import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
 import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
-import { CONSENT, createBot, nameError, NewBotError, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
+import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
 import { botNow, type ReadyDeps } from './bot-ready.ts'
 import { configSet, configUnset, isSecretKey } from './bots.ts'
@@ -37,6 +37,8 @@ export interface BotAdminDeps {
   timeUp?: (ms: number) => Promise<unknown>
   /** What the Telegram test asks Telegram with. Default the real fetch; a test passes its own. */
   telegramFetch?: FetchLike
+  /** This machine's name, as the New bot page shows it. Default the system's. */
+  hostName?: () => string
 }
 
 const realTimer = (ms: number): Promise<unknown> => new Promise(r => setTimeout(r, ms))
@@ -225,9 +227,20 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
   const d = o.deps ?? {}
   // Asked for from a page, so never from inside a bot's session, whatever started this process.
   const life = { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession, currentSession: async () => null, ...d.lifecycle }
+  // This machine's checks, a few seconds old at most: the New bot page asks for them, and for its plan, often.
+  const machineNow = () => {
+    const key = o.seeyouraiHome
+    if (!machineCache || machineCache.key !== key || Date.now() - machineCache.at > 5000) {
+      machineCache = { key, at: Date.now(), checks: machineChecks({ seeyouraiHome: o.seeyouraiHome, port: o.port, ...d.machine }) }
+    }
+    return machineCache.checks
+  }
   const create: NewBotDeps = {
     seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession,
-    shortcut: shortcutTarget(o.seeyouraiHome, o.harnessDir), ...d.create,
+    shortcut: shortcutTarget(o.seeyouraiHome, o.harnessDir),
+    // The same "Logged in to Claude" the page shows.
+    signedIn: async () => (await machineNow()).find(c => c.id === 'login') ?? null,
+    ...d.create,
   }
   const ready: ReadyDeps = { hasSession: o.hasSession, ...d.ready }
   const jobKey = (name: string) => `${o.seeyouraiHome}\0${name}`
@@ -237,11 +250,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
 
   try {
     if (newPath === 'machine') {
-      const key = o.seeyouraiHome
-      if (!machineCache || machineCache.key !== key || Date.now() - machineCache.at > 5000) {
-        machineCache = { key, at: Date.now(), checks: machineChecks({ seeyouraiHome: o.seeyouraiHome, port: o.port, ...d.machine }) }
-      }
-      const checks = await machineCache.checks
+      const checks = await machineNow()
       return Response.json({ ok: machineOk(checks), checks }, nostore)
     }
     if (newPath === 'new-bot/models') {
@@ -251,7 +260,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     }
     if (newPath === 'new-bot' && req.method === 'GET') {
       const home = create.home ?? homedir()
-      return Response.json({ host: hostname().split('.')[0], user: userInfo().username, botsFolder: join(home, 'bots').replace(home, '~'), consent: CONSENT, replies: REPLIES, minContext: MIN_CONTEXT }, nostore)
+      return Response.json({ host: (d.hostName ?? hostname)().split('.')[0], user: userInfo().username, botsFolder: join(home, 'bots').replace(home, '~'), consent: CONSENT, replies: REPLIES, minContext: MIN_CONTEXT }, nostore)
     }
     if (newPath) {
       const body = request(await req.json().catch(() => null))
@@ -263,7 +272,8 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       return await run(jobKey(name), name, 'create', async () => {
         const made = await createBot(body, create)
         // Made, not up: whether it is up, only /state says.
-        return { made, ...(await bringUp(made.name, body.service, life)) }
+        // Not signed in to Claude: made (and its service written), but not started.
+        return { made, ...(await bringUp(made.name, body.service, life, made.notSignedIn ? { notNow: NOT_SIGNED_IN_YET } : {})) }
       }, within)
     }
 

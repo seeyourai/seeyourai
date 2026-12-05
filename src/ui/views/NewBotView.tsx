@@ -2,10 +2,11 @@
 // this page asks it as you type and shows what it says.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, ApiError, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest } from '../api.ts'
+import { api, ApiError, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
-import { BotStatus, Link, useBotState } from '../components/bot-parts.tsx'
+import { BotStatus, Command, Link, useBotState } from '../components/bot-parts.tsx'
+import { SIGN_IN_PAGE } from '../../lib/claude/sign-in.ts'
 import { MachinePanel } from '../components/MachinePanel.tsx'
 import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, REPLIES, Warn } from '../components/ProviderPanel.tsx'
 
@@ -245,6 +246,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
             ? <ol className="small muted wrap" style={{ margin: '6px 0 0', paddingLeft: 20 }}>{plan.will.map(w => <li key={w}>{w}</li>)}</ol>
             : <div className="small faint" style={{ marginTop: 4 }}>Give it a name to see.</div>}
           {plan?.warnings.map(w => <Warn key={w}>{w}</Warn>)}
+          {plan?.notSignedIn && r.provider === 'claude' && <SignIn why={plan.notSignedIn} lead="Claude is not signed in on this machine, so it is made but not started yet." />}
         </div>
 
         <label className="pick consent" data-testid="consent">
@@ -254,12 +256,38 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
 
         {err && <div style={{ marginTop: 14 }}><ErrorBox error={`Not made: ${err.text}`} /></div>}
         <div className="row" style={{ marginTop: 16, flexWrap: 'wrap' }}>
-          <button className="btn big" disabled={!canSend} onClick={create}>{busy ? 'Making it…' : 'Create and start'}</button>
+          <button className="btn big" disabled={!canSend} onClick={create}>{busy ? 'Making it…' : plan?.notSignedIn && r.provider === 'claude' ? 'Create (start after you sign in)' : 'Create and start'}</button>
           {!busy && !canSend && plan && <span className="small faint">{wrong.length ? missing(wrong) : 'Tick the box above first.'}</span>}
         </div>
       </div>
     </>
   )
+}
+
+/** Not signed in to Claude: why we think so, and the one way to sign in (lib/claude/sign-in.ts). */
+function SignIn({ why, lead, children }: { why: NotSignedIn; lead: string; children?: ReactNode }) {
+  return (
+    <div className="small" data-testid="not-signed-in" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, border: '1px solid rgba(245,165,36,.35)', background: 'rgba(245,165,36,.05)', overflowWrap: 'anywhere' }}>
+      <div><b>{lead}</b> <span className="muted">{why.detail}</span></div>
+      <div style={{ marginTop: 6 }}>{why.fix.text}<Command>{why.fix.command}</Command></div>
+      <div className="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+        <Link className="btn slim" to={SIGN_IN_PAGE}>Sign in on the setup page</Link>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/** Start it, once signed in. */
+function StartIt({ name, then }: { name: string; then: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const start = async () => {
+    setBusy(true)
+    setErr(null)
+    try { await api.botAction(name, 'start') } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false); then() }
+  }
+  return <><button className="btn slim ghost" disabled={busy} onClick={() => void start()}>{busy ? 'Starting…' : 'I signed in: start it'}</button>{err && <span className="small field-err">{err}</span>}</>
 }
 
 const CALLED: Record<string, string> = { name: 'name', purpose: 'what it is for', dir: 'folder', repo: 'repository', model: 'model', context: 'context', replies: 'how it answers' }
@@ -299,7 +327,9 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
                   : begun.current ? <BotStatus s={{ ...s, state: 'starting', detail: 'Checking.', fix: undefined }} />
                     : <div className="small muted">Checking.</div>
         )}
-        {!failed && job?.result?.notStarted && s?.state === 'stopped' && <div style={{ marginTop: 10 }}><ErrorBox error={`It could not be started: ${job.result.notStarted}`} /></div>}
+        {!failed && s?.state === 'stopped' && (job?.result?.made?.notSignedIn
+          ? <SignIn why={job.result.made.notSignedIn} lead="Not started: Claude is not signed in on this machine."><StartIt name={name} then={() => void reload()} /></SignIn>
+          : job?.result?.notStarted && <div style={{ marginTop: 10 }}><ErrorBox error={`It could not be started: ${job.result.notStarted}`} /></div>)}
         {s?.state === 'ready' && settled && !next && (
           <div className="row" style={{ marginTop: 14, flexWrap: 'wrap' }}>
             <Link className="btn" to={`/messages?bot=${enc}`}>Chat with it</Link>
