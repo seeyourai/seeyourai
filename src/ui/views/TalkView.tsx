@@ -20,7 +20,9 @@ import {
 import { usePageSDK } from '../usePageSDK.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
-import { ChatAvatarBar, HistoryPanel, micBlocked, OwnerStage, PrivacyNote, RepliesPanel, VoicePanel } from '../components/talk-parts.tsx'
+import { ChatAvatarBar, HistoryPanel, micBlocked, MicNote, OwnerStage, PrivacyNote, RepliesPanel, VoicePanel } from '../components/talk-parts.tsx'
+import { micSupported } from '../../../packages/talk-sdk/src/browser/dom-mic.ts'
+import { initialTalkMode, type TalkMode } from '../talk-mode.ts'
 
 /** Page-level prefs (the voice prefs live in the SDK — the SDK's prefs.ts has every key). */
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
@@ -102,9 +104,9 @@ export function TalkView() {
   useEffect(() => { if (bot) kv.set('sya:talk-bot', bot) }, [bot])
   const botInfo = listed?.find(b => b.bot === bot)
 
-  // Talk ↔ chat.
-  const [mode, setMode] = useState<'talk' | 'chat'>(() => (kv.get('sya:talk-mode') === 'chat' ? 'chat' : 'talk'))
-  const chooseMode = (m: 'talk' | 'chat') => { setMode(m); kv.set('sya:talk-mode', m) }
+  // Talk ↔ chat. With no microphone here it opens in chat (talk-mode.ts).
+  const [mode, setMode] = useState<TalkMode>(() => initialTalkMode(kv.get('sya:talk-mode'), micSupported()))
+  const chooseMode = (m: TalkMode) => { setMode(m); kv.set('sya:talk-mode', m) }
   // Full screen is a fixed overlay, never the Fullscreen API, so the phone's status bar stays.
   // Remembered per device.
   //
@@ -255,7 +257,7 @@ export function TalkView() {
       reactor={(id, emoji, remove) => sdk.chat.react(id, emoji, remove)}
       links={sdk.can('links')}
       composerExtra={miniMic}
-      composerNote={settingUp && !micOn && why !== 'insecure' ? setupEl : miniStatus}
+      composerNote={settingUp && !micOn && why !== 'insecure' ? setupEl : miniStatus ?? (why === 'insecure' ? <MicNote /> : null)}
       viewerOver={viewerSign}
       // Fill the screen down to the composer (the overlay does its own sizing).
       fit={!full}

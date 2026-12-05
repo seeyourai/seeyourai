@@ -2,6 +2,7 @@
 // page's 3D renderer, the PWA manifest, the service worker and the icon, and the page
 // itself for any path that is not an API.
 
+import { hostname } from 'node:os'
 import { assets, BUDDY_BUNDLE, UI_BUNDLE } from '../lib/core/assets.ts'
 import { built } from './ui-built.ts'
 import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
@@ -40,15 +41,20 @@ async function uiFile(name: string): Promise<string> {
   return body
 }
 
+/** This machine's short name, as the dashboard shows it elsewhere: no `.local`, no tailnet suffix. */
+export const shortHost = (h = hostname()): string => h.split('.')[0] || h
+
 // The PWA manifest. Shortcuts come from the live roster (running bots first, max
-// 4) so a long-press on the homescreen icon opens a bot's inbox thread.
-function buildManifest(bots: { name: string; running: boolean }[]): string {
+// 4) so a long-press on the homescreen icon opens a bot's inbox thread. Named for its host,
+// so the dashboards of two machines install as two apps you can tell apart. The short name
+// (under the icon, where a launcher cuts it short) puts the host first.
+export function buildManifest(bots: { name: string; running: boolean }[], host = shortHost()): string {
   const top = [...bots]
     .sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name))
     .slice(0, 4)
   return JSON.stringify({
-    name: 'See Your AI',
-    short_name: 'See Your AI',
+    name: host ? `See Your AI · ${host}` : 'See Your AI',
+    short_name: host ? `${host} · See Your AI` : 'See Your AI',
     description: 'Live view of your always-on AI bots — inbox, insights, control.',
     start_url: '/',
     scope: '/',
@@ -67,8 +73,11 @@ function buildManifest(bots: { name: string; running: boolean }[]): string {
   })
 }
 
+const escapeAttr = (s: string): string => s.replace(/[&"<>]/g, c => `&#${c.charCodeAt(0)};`)
+
 async function nextShell(): Promise<string> {
   const css = await getNextCss()
+  const host = shortHost() // iOS names the installed app from this, not the manifest
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -79,7 +88,7 @@ async function nextShell(): Promise<string> {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="See Your AI">
+<meta name="apple-mobile-web-app-title" content="${host ? `${escapeAttr(host)} · ` : ''}See Your AI">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/icon.svg">
 <link rel="apple-touch-icon" href="/icon.svg">

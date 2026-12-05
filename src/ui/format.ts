@@ -43,12 +43,14 @@ export function dur(ms: number | null): string {
 
 /** The caveats beside an observed model, in priority order, rendered as one `(a · b)`: not
  *  PINNED (no `--model`, so a restart resets it), the flag DISAGREES with what runs, or the
- *  reading is OLD. */
+ *  reading is OLD — or from before the bot's current launch (`launchedAt`), when it says
+ *  "last run" with its age, however recent: this run has not taken a turn yet. */
 export function modelNotes(
   observed: string | null | undefined,
   declared: string | null | undefined,
   observedAt?: string | null,
   now = Date.now(),
+  launchedAt?: string | null,
 ): string[] {
   const notes: string[] = []
   if (observed) {
@@ -56,9 +58,22 @@ export function modelNotes(
     if (!declared || declared === 'system-default') notes.push('system default')
     else if (declared !== observed) notes.push(`declared ${shortModel(declared)}`)
   }
+  if (observedAt && observedBeforeLaunch(observedAt, launchedAt)) {
+    notes.push(`last run · ${relative(observedAt, now)}`)
+    return notes
+  }
   const stale = staleAge(observedAt, now)
   if (stale) notes.push(stale)
   return notes
+}
+
+/** The observed model was read off a turn from before the bot's current launch, so it is
+ *  what the PREVIOUS run used. Unknown either side = false (shown as current, as before). */
+export function observedBeforeLaunch(observedAt: string | null | undefined, launchedAt: string | null | undefined): boolean {
+  if (!observedAt || !launchedAt) return false
+  const seen = Date.parse(observedAt)
+  const launched = Date.parse(launchedAt)
+  return Number.isFinite(seen) && Number.isFinite(launched) && seen < launched
 }
 
 /** Today's model mix as short strings: "opus-5 $8.10 🤖40%". The 🤖 share is the part spent by

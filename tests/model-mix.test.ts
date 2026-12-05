@@ -6,7 +6,7 @@
 // dollars, what gets truncated) are the whole feature.
 
 import { describe, expect, test } from 'bun:test'
-import { modelMix, modelNotes, type FleetModelUse } from '../src/ui/format.ts'
+import { modelMix, modelNotes, observedBeforeLaunch, type FleetModelUse } from '../src/ui/format.ts'
 
 const use = (o: Partial<FleetModelUse> & { model: string }): FleetModelUse => ({
   cost: 0,
@@ -74,5 +74,28 @@ describe('modelNotes', () => {
     const old = new Date(now - 60 * 60_000).toISOString()
     expect(modelNotes('claude-opus-5', 'claude-opus-5', fresh, now)).toEqual([])
     expect(modelNotes('claude-opus-5', 'claude-opus-5', old, now)).toEqual(['1h 0m ago'])
+  })
+  test('a reading from before the current launch says "last run", however recent', () => {
+    // The fleet card that read "15h 17m ago" on a bot "up 14h 16m".
+    const now = Date.parse('2026-12-04T22:00:00Z')
+    const seen = new Date(now - (15 * 60 + 17) * 60_000).toISOString()
+    const launched = new Date(now - (14 * 60 + 16) * 60_000).toISOString()
+    expect(modelNotes('claude-opus-5', 'system-default', seen, now, launched)).toEqual(['system default', 'last run · 15h 17m ago'])
+    // Fresh, but still the previous run's: a restart a minute after its last turn.
+    const justBefore = new Date(now - 2 * 60_000).toISOString()
+    const justLaunched = new Date(now - 60_000).toISOString()
+    expect(modelNotes('claude-opus-5', 'claude-opus-5', justBefore, now, justLaunched)).toEqual(['last run · 2m ago'])
+    // A turn since the launch is this run's: only its age, once old.
+    expect(modelNotes('claude-opus-5', 'claude-opus-5', launched, now, seen)).toEqual(['14h 16m ago'])
+  })
+})
+
+describe('observedBeforeLaunch', () => {
+  test('true only when both times are known and the reading is the older', () => {
+    expect(observedBeforeLaunch('2026-12-04T06:00:00Z', '2026-12-04T07:00:00Z')).toBe(true)
+    expect(observedBeforeLaunch('2026-12-04T08:00:00Z', '2026-12-04T07:00:00Z')).toBe(false)
+    expect(observedBeforeLaunch('2026-12-04T06:00:00Z', null)).toBe(false)
+    expect(observedBeforeLaunch(undefined, '2026-12-04T07:00:00Z')).toBe(false)
+    expect(observedBeforeLaunch('garbage', '2026-12-04T07:00:00Z')).toBe(false)
   })
 })

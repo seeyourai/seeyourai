@@ -1,7 +1,7 @@
 // Fleet: every bot on every host of the tailnet. /api/peers enumerates them; /api/fleet adds
 // detail for this host only. An unreachable host is shown as such, never dropped.
 
-import { api, modelMix, modelNotes, money, relative, shortModel, type BotLink, type FleetBot, type Peer } from '../api.ts'
+import { api, modelMix, modelNotes, money, observedBeforeLaunch, relative, shortModel, type BotLink, type FleetBot, type Peer } from '../api.ts'
 import { usePoll, navigate } from '../hooks.ts'
 import { ErrorBox, Loading, Stat } from '../components/basics.tsx'
 import { BotName, ChannelChips, LinkChips } from '../components/bot-badges.tsx'
@@ -16,6 +16,7 @@ function BotCard({ b }: { b: HostBot }) {
   // Local bots → in-dashboard detail page (SPA nav). Remote bots link OUT to that
   // bot's page on ITS host's dashboard, since the detail/files live on that host.
   const remoteHref = b.hostAddr ? `http://${b.hostAddr}:4300/bot/${encodeURIComponent(b.bot)}` : null
+  const prevRun = observedBeforeLaunch(b.detail?.observedModelAt, b.detail?.uptimeSince)
   const inner = (
     <>
       {/* Wraps: the name is what it is all about, and gives way to no tag. */}
@@ -46,10 +47,12 @@ function BotCard({ b }: { b: HostBot }) {
                 observedModel is read off the live transcript's newest turn, so
                 it's what's actually running right now. A mismatch between the
                 two is worth surfacing, not hiding. */}
+            {/* A reading older than the current launch is the PREVIOUS run's model:
+                dimmed, and the notes say "last run". */}
             {b.detail.observedModel ? (
               <span
-                className="mono-sm"
-                title={`observed on last turn${b.detail.observedModelAt ? ` · ${relative(b.detail.observedModelAt)}` : ''}`}
+                className={`mono-sm${prevRun ? ' faint' : ''}`}
+                title={`${prevRun ? 'observed in the previous run' : 'observed on last turn'}${b.detail.observedModelAt ? ` · ${relative(b.detail.observedModelAt)}` : ''}`}
               >
                 {shortModel(b.detail.observedModel)}
               </span>
@@ -64,7 +67,7 @@ function BotCard({ b }: { b: HostBot }) {
                 hovers there; a stale value that looks current is the one failure
                 this field exists to prevent. */}
             {(() => {
-              const notes = modelNotes(b.detail!.observedModel, b.detail!.model, b.detail!.observedModelAt)
+              const notes = modelNotes(b.detail!.observedModel, b.detail!.model, b.detail!.observedModelAt, Date.now(), b.detail!.uptimeSince)
               return notes.length ? (
                 <span className="tiny faint" title="how much to trust the model shown"> ({notes.join(' · ')})</span>
               ) : null

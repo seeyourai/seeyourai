@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
+import { buildManifest, shortHost } from '../src/commands/static-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 
 let home = ''
@@ -165,5 +166,18 @@ describe('the app log and the manifest', () => {
     const names = (r: { body: string }) => (json(r.body).shortcuts as { short_name: string }[]).map(s => s.short_name)
     expect(names(await call('/manifest.webmanifest'))).toEqual(['alpha', 'a-b', 'beta'])
     expect(names(await call('/manifest.webmanifest', {}, { access: 'login' }))).toEqual([])
+  })
+
+  test('the manifest is named for its host, so two machines install as two apps', async () => {
+    expect(shortHost('Example-Mac-mini.local')).toBe('Example-Mac-mini')
+    expect(shortHost('linuxbox.tail1234.ts.net')).toBe('linuxbox')
+    expect(shortHost('m1')).toBe('m1')
+    const m = (host: string) => JSON.parse(buildManifest([], host)) as { name: string; short_name: string }
+    expect(m('linuxbox')).toMatchObject({ name: 'See Your AI · linuxbox', short_name: 'linuxbox · See Your AI' })
+    expect(m('')).toMatchObject({ name: 'See Your AI', short_name: 'See Your AI' })
+    // Served with this machine's name, and still cacheable (no no-store).
+    const r = await call('/manifest.webmanifest')
+    expect(json(r.body).name).toBe(`See Your AI · ${shortHost()}`)
+    expect(r.nostore).toBe(false)
   })
 })
