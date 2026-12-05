@@ -13,6 +13,8 @@ import { BotAdmin, Removed } from '../components/BotAdmin.tsx'
 import { ProviderPanel } from '../components/ProviderPanel.tsx'
 import { AvatarPanel } from '../components/AvatarPanel.tsx'
 import { TelegramPanel } from '../components/TelegramPanel.tsx'
+import { Link } from '../components/bot-parts.tsx'
+import { chatHref } from '../links.ts'
 
 function InventoryBlocks({ inv }: { inv: Inventory }) {
   return (
@@ -624,20 +626,16 @@ function BotLinksPanel({ bot }: { bot: string }) {
   return <LinksSection data={state.data} />
 }
 
-// Commands are typed in the Terminal view; this is the link to it, with the bot pre-selected.
-function RunCommandLink({ bot }: { bot: string }) {
-  const href = `/terminal?bot=${encodeURIComponent(bot)}`
+// The way in: Chat (the Talk page's chat view, for this bot) first; the Terminal view, where
+// commands are typed into the live session, beside it.
+export function TalkToBot({ bot }: { bot: string }) {
+  const terminal = `/terminal?bot=${encodeURIComponent(bot)}`
   return (
-    <div className="card" style={{ marginBottom: 18 }}>
-      <div className="row between" style={{ gap: 12, flexWrap: 'wrap' }}>
-        <span className="small muted">Run a command — type into the live session from the Terminal view.</span>
-        <a
-          className="btn"
-          href={href}
-          onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(href) }}
-        >
-          Open terminal →
-        </a>
+    <div className="card bot-talk" style={{ marginBottom: 18 }} data-testid="bot-talk">
+      <span className="small muted">Talk to {bot}, or type a command into its live session.</span>
+      <div className="bot-talk-actions">
+        <Link className="btn chat-cta" to={chatHref(bot)}>💬 Chat</Link>
+        <Link className="btn ghost" to={terminal}>Terminal</Link>
       </div>
     </div>
   )
@@ -671,8 +669,8 @@ export function BotPage({ bot, initialPath }: { bot: string; initialPath: string
             </h1>
             <div className="mono-sm faint" style={{ marginBottom: 18 }}>{inv.dir}</div>
             <BotAdmin key={bot} bot={bot} onRemoved={did => setRemoved({ bot, did })} onState={setLife} />
+            <TalkToBot bot={bot} />
             <BotLinksPanel bot={bot} />
-            <RunCommandLink bot={bot} />
             <ChannelStatusPanel key={life} bot={bot} />
             <BotConfigPanel bot={bot} />
             <InventoryBlocks inv={inv} />
