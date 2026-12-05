@@ -77,6 +77,20 @@ server red. A bad cert on a *remote* host is still reported as down.
   example. The browser gives a page no way to detect that, so the daemon checks
   the headers during the probe and says so instead of drawing a dead frame.
 
+## Links from the other computers
+
+The Links page (More, then Links) lists every bot's links on this computer and on the other
+seeyourai computers on your network. It asks each one for its bots' links, the way the bot list
+asks for their bots, so each computer works out its own links and nothing is guessed here.
+
+- A port-shorthand link from another computer opens at the address this computer reached that
+  one on, not the hostname you used for this dashboard (that would be the wrong machine).
+  A link with a full URL is left as declared.
+- A computer that does not answer in a few seconds, or runs a version without this, is named in
+  one line above the list and left out. Nothing else on the page waits for it.
+- An image kept in the other bot's folder is not shown here; use an `http(s)` image URL.
+- The other computer has to list this one for mail (`seeyourai auth hosts add`), as for the bot list.
+
 ## Security notes
 
 - Images resolve through the same containment as the file browser
@@ -94,4 +108,6 @@ server red. A bad cert on a *remote* host is still reported as down.
 | `GET /api/links` | Every local bot's declared links. |
 | `GET /api/links?bot=<name>` | One bot's. |
 | `&probe=1` | Also check reachability (cached ~20s). |
+| `&fleet=1` | Also ask the other computers: their bots come back as `remote` (each with `host`), and `hosts` says which did not answer. |
+| `?local=1` | What another computer asks: this computer's bots only. |
 | `GET /api/bot-asset?bot=<name>&path=<rel>` | An image from inside that bot's folder. |

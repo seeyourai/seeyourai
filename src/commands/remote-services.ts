@@ -12,6 +12,7 @@ import {
 import { findPeer, type RemotePeer } from '../lib/channels/remote-bots.ts'
 import { createRemoteChatProxy, type RemoteChatProxy } from '../lib/channels/remote-chat-proxy.ts'
 import { createRemoteFleet } from '../lib/channels/remote-fleet.ts'
+import { createPeerLinks } from '../lib/bot/peer-links.ts'
 import { hostRoute, isHostCall } from '../lib/access/host-credential.ts'
 import { normalizeIp } from '../lib/access/peer-access.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
@@ -173,6 +174,8 @@ export function createComputerList(o: { home: string; find: () => Promise<PeerRe
 export interface RemoteServices {
   computers: ComputerList
   fleet: ReturnType<typeof createRemoteFleet>
+  /** What the other computers' bots serve (/api/links?fleet=1). */
+  links: ReturnType<typeof createPeerLinks>
   proxy: RemoteChatProxy
 }
 
@@ -198,6 +201,7 @@ export function createRemoteServices(opts: RemoteServicesOpts): RemoteServices {
   return {
     computers,
     fleet: createRemoteFleet({ peers, hidden: host => !!computers.hiddenAs({ name: host }), fetch: opts.remoteFetch }),
+    links: createPeerLinks({ peers, fetch: opts.remoteFetch }),
     proxy: createRemoteChatProxy({
       resolvePeer: async host => {
         const hidden = computers.hiddenAs({ name: host })

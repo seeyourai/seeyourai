@@ -127,6 +127,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   if (url.pathname === '/api/links') {
     const probe = url.searchParams.get('probe') === '1'
     const name = url.searchParams.get('bot')
+    const wantFleet = url.searchParams.get('fleet') === '1' && url.searchParams.get('local') !== '1'
     try {
       if (name) {
         const ref = await resolveBotRef(name, bots)
@@ -134,9 +135,17 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         const [one] = await gatherLinks([{ name: ref.name, dir: ref.dir }], { probe })
         return Response.json(one, nostore)
       }
-      const all = await gatherLinks((await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir })), { probe })
+      const [all, peer] = await Promise.all([
+        gatherLinks((await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir })), { probe }),
+        // The other computers' links too: only when asked (`fleet=1`, one call per computer), and
+        // never when a peer is the one asking (`local=1`), so hosts do not list each other's back.
+        wantFleet ? o.remote.links.get({ probe }) : null,
+      ])
       return Response.json(
-        { generatedAt: new Date().toISOString(), file: LINKS_FILE, bots: all },
+        {
+          generatedAt: new Date().toISOString(), file: LINKS_FILE, bots: all,
+          ...(peer ? { remote: peer.bots, hosts: peer.hosts } : {}),
+        },
         nostore,
       )
     } catch (err) {
