@@ -22,6 +22,8 @@ afterAll(async () => {
   else process.env.TMUX_TMPDIR = before
 })
 
+// A screen says nothing when it changes, so this looks every 50ms (at most 2.5s): for a
+// condition, never for a fixed time.
 const until = async (ok: () => Promise<boolean>) => {
   for (let i = 0; i < 50 && !(await ok()); i++) await Bun.sleep(50)
 }
@@ -60,7 +62,11 @@ test.if(hasTmux)('no call reaches a session the name is only a prefix of', async
   await sendEnter('foo')
   expect(await pasteBlock('foo', 'WRONG')).toBe(false)
   expect(await paneInMode('foo')).toBeNull()
-  await Bun.sleep(200)
+  // A line sent to foobar after them all: once it shows, anything of theirs that reached it would show too.
+  await sendKeysLiteral('foobar', 'after-them')
+  await sendEnter('foobar')
+  await until(async () => ((await capturePane('foobar')) ?? '').includes('after-them'))
+  expect(await capturePane('foobar')).toContain('after-them')
   expect(await capturePane('foobar')).not.toContain('WRONG')
   expect(await killSession('foo')).toBe(false)
   expect(await hasSession('foobar')).toBe(true)

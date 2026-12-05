@@ -11,39 +11,35 @@
 // A dangling symlink reproduces the vanished-file read deterministically (listed
 // by readdir, ENOENT on read) without racing anything.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { handshake } from './mcp-handshake.ts'
 import { mkdtemp, rm, mkdir, writeFile, readdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { startChannelServer } from './channel-server.ts'
 
-const SERVER = join(import.meta.dir, '..', 'channels', 'mail', 'server.ts')
 const SELF = 'fixture-recipient'
 
 let mailRoot: string
-let proc: ReturnType<typeof Bun.spawn> | null = null
 
 beforeEach(async () => {
   mailRoot = await mkdtemp(join(tmpdir(), 'syai-vanish-'))
   for (const sub of ['inbox', 'seen', 'failed']) await mkdir(join(mailRoot, SELF, sub), { recursive: true })
 })
 afterEach(async () => {
-  if (proc) { proc.kill(); proc = null }
   await rm(mailRoot, { recursive: true, force: true })
 })
 
+/** Its stderr, from start to the end of the drain it makes once the client is ready. */
 async function runChannel(): Promise<string> {
-  proc = Bun.spawn(['bun', SERVER], {
-    cwd: join(import.meta.dir, '..'),
-    env: { ...process.env, BOT_NAME: SELF, BOT_MAIL_DIR: mailRoot, BOT_MAIL_HOST: 'fixture-host', NOTIFY_CMD: '', TELEGRAM_BOT_TOKEN: '', TELEGRAM_ADMIN_CHAT_ID: '', CHANNEL_READY_SETTLE_MS: '1' },
-    stdin: 'pipe',
-    stdout: 'ignore',
-    stderr: 'pipe',
-  })
-  handshake(proc)
-  // Give startup drain time to run, then snapshot stderr.
-  await new Promise(r => setTimeout(r, 1500))
-  proc.kill()
-  return await new Response(proc.stderr as ReadableStream).text()
+  const s = startChannelServer('channels/mail/server.ts', { BOT_NAME: SELF, BOT_MAIL_DIR: mailRoot, BOT_MAIL_HOST: 'fixture-host' }, { cwd: join(import.meta.dir, '..') })
+  try {
+    await s.handshake()
+    // That drain follows this line at once, and is over before the server answers the next request.
+    await s.logged('mail: client ready')
+    await s.settled()
+  } finally {
+    await s.stop() // and its stderr has been read to the end
+  }
+  return s.stderr()
 }
 
 describe('a record that vanished before it could be read', () => {
@@ -57,7 +53,7 @@ describe('a record that vanished before it could be read', () => {
 
     // …and it does not manufacture a dead-letter for a file that never existed.
     expect((await readdir(join(mailRoot, SELF, 'failed'))).length).toBe(0)
-  }, 15000)
+  })
 
   test('genuinely corrupt content IS still dead-lettered and surfaced', async () => {
     // The real malformed case must keep working — this is the safety net we want.
@@ -67,5 +63,5 @@ describe('a record that vanished before it could be read', () => {
     expect(err).toContain('DEAD-LETTERED')
     expect(err).toContain('malformed')
     expect((await readdir(join(mailRoot, SELF, 'failed'))).length).toBe(1)
-  }, 15000)
+  })
 })

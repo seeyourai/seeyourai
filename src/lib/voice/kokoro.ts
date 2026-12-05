@@ -230,7 +230,15 @@ export interface KokoroWorkerOpts {
   coolDownMs?: number
   log?: (line: string) => void
   now?: () => number
+  /** Every timer it sets (idle, start, render, gone): a test passes a fake clock. */
+  timers?: Timers
 }
+
+export interface Timers {
+  setTimeout(fn: () => void, ms: number): unknown
+  clearTimeout(timer: unknown): void
+}
+const realTimers: Timers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: t => clearTimeout(t as ReturnType<typeof setTimeout>) }
 
 const KOKORO_START_TIMEOUT_MS = 30_000
 // MAX_SPEAK_CHARS (2000) is ~2 min of speech; int8 renders ~8x realtime warm.
@@ -251,7 +259,7 @@ export class KokoroWorker {
   private ready: Promise<void> | null = null
   private waiters = new Map<number, Waiter>()
   private nextId = 1
-  private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private idleTimer: unknown = null
   private failures = 0
   private coolUntil = 0
   private warmedAt = -Infinity
@@ -263,6 +271,7 @@ export class KokoroWorker {
   private readonly spawn: WorkerSpawner
   private readonly log: (line: string) => void
   private readonly now: () => number
+  private readonly timers: Timers
   /** How many times a worker process was started (for tests and /api/voice). */
   starts = 0
   lastError: string | null = null
@@ -272,6 +281,7 @@ export class KokoroWorker {
     this.spawn = opts.spawn ?? bunWorkerSpawner
     this.log = opts.log ?? (l => process.stderr.write(`voice: ${l}\n`))
     this.now = opts.now ?? Date.now
+    this.timers = opts.timers ?? realTimers
   }
 
   get running(): boolean { return this.proc !== null }
@@ -340,9 +350,9 @@ export class KokoroWorker {
   /** Wait until a worker that was told to stop is gone, at most `ms`. Is it? */
   private async gone(ms = this.opts.goneTimeoutMs ?? GONE_TIMEOUT_MS): Promise<boolean> {
     if (!this.dying) return true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    await Promise.race([this.dying, new Promise<void>(r => { timer = setTimeout(r, ms) })])
-    clearTimeout(timer)
+    let timer: unknown
+    await Promise.race([this.dying, new Promise<void>(r => { timer = this.timers.setTimeout(r, ms) })])
+    this.timers.clearTimeout(timer)
     return this.dying === null
   }
 
@@ -360,7 +370,7 @@ export class KokoroWorker {
     let settle!: { resolve: () => void; reject: (e: Error) => void }
     const ready = new Promise<void>((resolve, reject) => { settle = { resolve, reject } })
     ready.catch(() => {}) // observed by render(); never an unhandled rejection
-    const startTimer = setTimeout(
+    const startTimer = this.timers.setTimeout(
       () => settle.reject(new KokoroWorkerError(`worker did not start within ${(this.opts.startTimeoutMs ?? KOKORO_START_TIMEOUT_MS) / 1000}s`)),
       this.opts.startTimeoutMs ?? KOKORO_START_TIMEOUT_MS,
     )
@@ -369,7 +379,7 @@ export class KokoroWorker {
         let msg: { ready?: boolean; load_ms?: number; id?: number; ok?: boolean; error?: string } & Partial<KokoroReply>
         try { msg = JSON.parse(line) } catch { this.log(`kokoro: ignoring non-protocol line ${JSON.stringify(line.slice(0, 120))}`); continue }
         if (msg.ready) {
-          clearTimeout(startTimer)
+          this.timers.clearTimeout(startTimer)
           this.log(`kokoro: worker ready in ${this.now() - t0}ms (model load ${msg.load_ms ?? '?'}ms)`)
           settle.resolve()
           continue
@@ -382,7 +392,7 @@ export class KokoroWorker {
       }
     })().catch(() => {})
     void p.exited.then(code => {
-      clearTimeout(startTimer)
+      this.timers.clearTimeout(startTimer)
       const why = `worker exited (${code ?? 'signal'})`
       settle.reject(new KokoroWorkerError(why))
       if (this.proc === p) {
@@ -403,19 +413,19 @@ export class KokoroWorker {
     if (!p) return Promise.reject(new KokoroWorkerError('worker is not running'))
     const id = this.nextId++
     return new Promise<KokoroReply>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = this.timers.setTimeout(() => {
         this.waiters.delete(id)
         reject(new KokoroWorkerError(`render timed out after ${timeoutMs / 1000}s`))
       }, timeoutMs)
       this.waiters.set(id, {
-        resolve: r => { clearTimeout(timer); resolve(r) },
-        reject: e => { clearTimeout(timer); reject(e) },
+        resolve: r => { this.timers.clearTimeout(timer); resolve(r) },
+        reject: e => { this.timers.clearTimeout(timer); reject(e) },
       })
       try {
         p.send(JSON.stringify({ id, ...req }))
       } catch (err) {
         this.waiters.delete(id)
-        clearTimeout(timer)
+        this.timers.clearTimeout(timer)
         reject(new KokoroWorkerError(`could not write to worker: ${err instanceof Error ? err.message : String(err)}`))
       }
     })
@@ -424,12 +434,12 @@ export class KokoroWorker {
   private armIdle(): void {
     this.clearIdle()
     if (!this.proc) return
-    this.idleTimer = setTimeout(() => { void this.stop(`idle ${Math.round(this.opts.idleMs / 1000)}s`) }, this.opts.idleMs)
-    ;(this.idleTimer as { unref?: () => void }).unref?.()
+    this.idleTimer = this.timers.setTimeout(() => { void this.stop(`idle ${Math.round(this.opts.idleMs / 1000)}s`) }, this.opts.idleMs)
+    ;(this.idleTimer as { unref?: () => void } | null)?.unref?.()
   }
 
   private clearIdle(): void {
-    if (this.idleTimer) clearTimeout(this.idleTimer)
+    if (this.idleTimer) this.timers.clearTimeout(this.idleTimer)
     this.idleTimer = null
   }
 
@@ -444,9 +454,9 @@ export class KokoroWorker {
     this.log(`kokoro: stopping worker pid ${p.pid} (${reason})`)
     p.closeStdin()
     p.kill('SIGTERM')
-    const hard = setTimeout(() => p.kill('SIGKILL'), 2000)
+    const hard = this.timers.setTimeout(() => p.kill('SIGKILL'), 2000)
     const gone = p.exited.finally(() => {
-      clearTimeout(hard)
+      this.timers.clearTimeout(hard)
       if (this.dying === gone) this.dying = null
     })
     this.dying = gone

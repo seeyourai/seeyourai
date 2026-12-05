@@ -40,7 +40,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, watch } from 'fs'
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, readdirSync, renameSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -49,6 +49,7 @@ import { copyOutboundFiles, withMarkers } from './outbound.ts'
 import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
+import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
@@ -406,6 +407,10 @@ function drainAll(): void {
   else notifyAll()
 }
 
+// fs.watch on the dir (new threads AND appended lines both fire), debounced, plus a slow sweep
+// for missed events (../follow.ts). Started before anything can drain, so that nothing lands
+// between the first drain and the watch.
+followDir(THREADS_DIR, drainAll, s => process.stderr.write(`web channel: ${s}\n`))
 whenClientReady(mcp, how => {
   clientReady = true
   process.stderr.write(`web channel: client ready (${how}); delivering what queued while it was down\n`)
@@ -416,24 +421,8 @@ await mcp.connect(new StdioServerTransport())
 // don't linger as a second one, claiming messages for nobody (as orphaned mail servers
 // did) or posting about stuck ones. Its stdin closes with it; or, failing that, this is
 // reparented.
-const owner = process.ppid
 process.stdin.on('end', () => process.exit(0))
-setInterval(() => process.ppid !== owner && process.exit(0), 5_000).unref()
+exitWhenOrphaned(s => process.stderr.write(`web channel: ${s}\n`))
 // What queued while the bot was down is delivered from whenClientReady, above.
 
-let drainTimer: ReturnType<typeof setTimeout> | null = null
-function scheduleDrain() {
-  if (drainTimer) return
-  drainTimer = setTimeout(() => {
-    drainTimer = null
-    drainAll()
-  }, 50)
-}
-try {
-  // Watch the dir (recursive:false) so new threads AND appended lines both fire.
-  watch(THREADS_DIR, scheduleDrain)
-} catch (e) {
-  process.stderr.write(`web channel: fs.watch failed (${e}); relying on fallback poll\n`)
-}
-setInterval(drainAll, 15000).unref() // fallback sweep for missed events
-process.stderr.write(`web channel: up as "${SELF}" (threads ${THREADS_DIR}, fs.watch + 15s fallback${INJECT ? '; delivery: typed into the session' : ''}; files: ${FILE_POLICY.kind === 'inside' ? `only inside ${FILE_POLICY.root}` : FILE_POLICY.kind})\n`)
+process.stderr.write(`web channel: up as "${SELF}" (threads ${THREADS_DIR}, fs.watch + ${SWEEP_MS / 1000}s fallback${INJECT ? '; delivery: typed into the session' : ''}; files: ${FILE_POLICY.kind === 'inside' ? `only inside ${FILE_POLICY.root}` : FILE_POLICY.kind})\n`)

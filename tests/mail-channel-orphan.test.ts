@@ -4,11 +4,12 @@
 // session that no longer exists, so the mail is silently lost. The server checks its parent
 // every 5 s and exits once it has been reparented (channels/mail/server.ts).
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gone, startOrphanable } from './channel-server.ts'
 
-const SERVER = join(import.meta.dir, '..', 'channels', 'mail', 'server.ts')
+const SERVER = 'channels/mail/server.ts'
 let home: string
 const started: number[] = []
 
@@ -29,50 +30,18 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true })
 })
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-async function until(pred: () => boolean, ms: number): Promise<boolean> {
-  const end = performance.now() + ms
-  while (!pred() && performance.now() < end) await Bun.sleep(100)
-  return pred()
-}
-
 test('it exits when its session is killed, though its stdin stays open', async () => {
   const mail = join(home, 'mail')
   for (const d of ['inbox', 'seen', 'failed']) mkdirSync(join(mail, 'pip', d), { recursive: true })
-  // A stand-in for Claude Code: starts the server on the stdin this test holds open, so only
-  // the parent's death can tell it the session is gone, and prints its pid.
-  const parent = join(home, 'parent.ts')
-  writeFileSync(parent, `
-    const p = Bun.spawn(['bun', ${JSON.stringify(SERVER)}], { stdin: 'inherit', stdout: 'ignore', stderr: 'ignore', env: process.env })
-    console.log(p.pid)
-    await p.exited
-  `)
-  const proc = Bun.spawn(['bun', parent], {
-    stdin: 'pipe',
-    stdout: 'pipe',
-    stderr: 'inherit',
-    env: { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: join(home, 'syai'), BOT_NAME: 'pip', BOT_MAIL_DIR: mail },
-  })
-  started.push(proc.pid)
-  let out = ''
-  void (async () => {
-    for await (const chunk of proc.stdout as unknown as AsyncIterable<Uint8Array>) out += new TextDecoder().decode(chunk)
-  })()
-  expect(await until(() => /^\d+\n/.test(out), 15_000)).toBe(true)
-  const server = Number(out.split('\n')[0])
-  started.push(server)
+  const s = await startOrphanable(SERVER, 'held', { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: join(home, 'syai'), BOT_NAME: 'pip', BOT_MAIL_DIR: mail }, home)
+  started.push(s.proc.pid, s.pid)
   // Up: it has written its presence heartbeat.
-  expect(await until(() => existsSync(join(mail, 'pip', 'presence.json')), 15_000)).toBe(true)
-  expect(alive(server)).toBe(true)
+  await s.logged('mail: up as')
+  expect(existsSync(join(mail, 'pip', 'presence.json'))).toBe(true)
+  expect(gone(s.pid)).toBe(false)
 
-  proc.kill('SIGKILL')
-  // One 5 s check interval, plus slack for a busy machine.
-  expect(await until(() => !alive(server), 15_000)).toBe(true)
-}, 45_000)
+  s.proc.kill('SIGKILL')
+  await s.ended()
+  expect(s.stderr()).toContain('is gone (reparented to')
+  expect(gone(s.pid)).toBe(true)
+})

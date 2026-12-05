@@ -18,17 +18,18 @@ import {
   zipMemberNames,
   type KokoroConfig,
   type WorkerProc,
+  type Timers,
   type WorkerSpawner,
 } from '../src/lib/voice/kokoro.ts'
 import { createVoiceService, type RunResult, type Runner, type VoiceConfig } from '../src/lib/voice/voice.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { voiceOf } from '../src/lib/voice/bot-voice.ts'
+import { fakeClock, flush } from './talk-sdk-fakes.ts'
+import { Changes } from './wait.ts'
 
 let tmpRoot: string
 beforeEach(async () => { tmpRoot = await mkdtemp(join(tmpdir(), 'syai-kokoro-test-')) })
 afterEach(async () => { await rm(tmpRoot, { recursive: true, force: true }) })
-
-const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 /** A minimal stored zip: what an npz of voices looks like to the allowlist. */
 function zipOf(names: string[]): Uint8Array {
@@ -139,6 +140,8 @@ interface FakeOpts {
   slowExitMs?: number
   /** Answer ok:false (one bad request; the worker lives). */
   reject?: boolean
+  /** Called when a worker says it is ready. */
+  onReady?: () => void
 }
 
 function fakeSpawner(opts: FakeOpts = {}) {
@@ -154,7 +157,7 @@ function fakeSpawner(opts: FakeOpts = {}) {
     peak = Math.max(peak, procs.filter(p => p.alive).length)
     const push = (msg: unknown) => { queue.push(JSON.stringify(msg)); wake?.() }
     const die = (code: number | null) => { if (!rec.alive) return; rec.alive = false; exit(code); wake?.() }
-    if (!opts.silent) setTimeout(() => push({ ready: true, pid: rec.pid, load_ms: 5 }), 1)
+    if (!opts.silent) setTimeout(() => { push({ ready: true, pid: rec.pid, load_ms: 5 }); opts.onReady?.() }, 1)
     const lines: AsyncIterable<string> = {
       async *[Symbol.asyncIterator]() {
         for (;;) {
@@ -208,10 +211,12 @@ describe('KokoroWorker lifecycle', () => {
 
   test('exits after the idle timeout, and the next render starts a fresh one', async () => {
     const f = fakeSpawner()
-    const w = new KokoroWorker(['py'], { spawn: f.spawn, idleMs: 40, log: () => {} })
+    const clock = fakeClock()
+    const w = new KokoroWorker(['py'], { spawn: f.spawn, idleMs: 40, log: () => {}, timers: clock })
     await w.render(req())
+    clock.advance(39)
     expect(w.running).toBe(true)
-    await sleep(120)
+    clock.advance(1)
     expect(w.running).toBe(false)
     expect(f.procs[0]!.alive).toBe(false)
     expect(f.procs[0]!.killed).toContain('SIGTERM')
@@ -222,11 +227,13 @@ describe('KokoroWorker lifecycle', () => {
 
   test('the idle clock restarts with every render', async () => {
     const f = fakeSpawner()
-    const w = new KokoroWorker(['py'], { spawn: f.spawn, idleMs: 80, log: () => {} })
-    for (let i = 0; i < 4; i++) { await w.render(req(i)); await sleep(40) }
+    const clock = fakeClock()
+    const w = new KokoroWorker(['py'], { spawn: f.spawn, idleMs: 80, log: () => {}, timers: clock })
+    for (let i = 0; i < 4; i++) { await w.render(req(i)); clock.advance(79) }
     expect(w.running).toBe(true)
     expect(w.starts).toBe(1)
-    await w.stop()
+    clock.advance(1) // 80 since the last one
+    expect(w.running).toBe(false)
   })
 
   test('a crash mid-render is a KokoroWorkerError and the next render restarts', async () => {
@@ -344,7 +351,7 @@ async function kokoroService(fake = fakeSpawner(), exists: (p: string) => boolea
 }
 
 describe('warming', () => {
-  const worker = (f: ReturnType<typeof fakeSpawner>, o: { idleMs?: number; now?: () => number; startTimeoutMs?: number } = {}) =>
+  const worker = (f: ReturnType<typeof fakeSpawner>, o: { idleMs?: number; now?: () => number; startTimeoutMs?: number; timers?: Timers } = {}) =>
     new KokoroWorker(['py'], { spawn: f.spawn, idleMs: 60_000, log: () => {}, ...o })
   test('it starts the worker; the render after it uses that one', async () => {
     const f = fakeSpawner()
@@ -365,22 +372,26 @@ describe('warming', () => {
   })
   test('not used: it goes away after the idle time like any other', async () => {
     const f = fakeSpawner()
-    const w = worker(f, { idleMs: 30 })
+    const clock = fakeClock()
+    const w = worker(f, { idleMs: 30, timers: clock })
     await w.warm()
-    await Bun.sleep(80)
+    expect(w.running).toBe(true)
+    clock.advance(30)
     expect(w.running).toBe(false)
     expect(f.procs[0]!.killed).toContain('SIGTERM')
   })
   test('one that is there already is not started again, and its idle time starts over', async () => {
     const f = fakeSpawner()
-    const w = worker(f, { idleMs: 80 })
+    const clock = fakeClock()
+    const w = worker(f, { idleMs: 80, timers: clock })
     await w.render(req())
-    await Bun.sleep(50)
+    clock.advance(50)
     await w.warm()
-    await Bun.sleep(50)
+    clock.advance(79)
     expect(w.running).toBe(true)
     expect(w.starts).toBe(1)
-    await w.stop()
+    clock.advance(1)
+    expect(w.running).toBe(false)
   })
   test('one attempt a minute; a worker that will not start is stopped at once, and warm() does not throw', async () => {
     const f = fakeSpawner({ silent: true })
@@ -401,16 +412,23 @@ describe('warming', () => {
     test('after a failed render, while the old one is still going away: no warming, and the next render waits for it', async () => {
       const opts: FakeOpts = { hang: true, slowExitMs: 60 }
       const f = fakeSpawner(opts)
-      const w = new KokoroWorker(['py'], { spawn: f.spawn, idleMs: 60_000, log: () => {}, renderTimeoutMs: 20 })
+      const clock = fakeClock()
+      let sent!: () => void
+      const asked = new Promise<void>(r => { sent = r })
+      // The fake's worker, which says when a request has been sent to it.
+      const spawn: WorkerSpawner = (cmd, log) => { const p = f.spawn(cmd, log); const real = p.send; p.send = l => { real(l); sent() }; return p }
+      const w = new KokoroWorker(['py'], { spawn, idleMs: 60_000, log: () => {}, renderTimeoutMs: 20, timers: clock })
       const failing = w.render(req(1)).catch(e => e)
-      for (let i = 0; i < 100 && !f.procs[0]?.killed.length; i++) await Bun.sleep(2)
+      await asked // the request is out: its timer is set
+      clock.advance(20)
+      await flush()
       expect(f.procs[0]!.killed).toContain('SIGTERM')
       expect(f.procs[0]!.alive).toBe(true)
       await w.warm()
       expect(f.procs.length).toBe(1)
       opts.hang = false
       const next = w.render(req(2))
-      await Bun.sleep(5)
+      await flush() // it waits for the old one to be gone (60ms, by the fake's real clock)
       expect(f.procs.length).toBe(1)
       expect((await next).sr).toBe(24000)
       expect(await failing).toBeInstanceOf(KokoroWorkerError)
@@ -420,9 +438,10 @@ describe('warming', () => {
     })
     test('warming after an idle stop that takes a while', async () => {
       const f = fakeSpawner({ slowExitMs: 60 })
-      const w = worker(f, { idleMs: 10 })
+      const clock = fakeClock()
+      const w = worker(f, { idleMs: 10, timers: clock })
       await w.render(req())
-      await Bun.sleep(40)
+      clock.advance(10)
       expect(w.running).toBe(false)
       await w.warm()
       expect(f.procs.length).toBe(1)
@@ -434,10 +453,15 @@ describe('warming', () => {
     })
     test('one that never goes: the render fails, it does not wait for ever', async () => {
       const f = fakeSpawner({ slowExitMs: Infinity })
-      const w = new KokoroWorker(['py'], { spawn: f.spawn, idleMs: 60_000, log: () => {}, goneTimeoutMs: 30 })
+      const clock = fakeClock()
+      const w = new KokoroWorker(['py'], { spawn: f.spawn, idleMs: 60_000, log: () => {}, goneTimeoutMs: 30, timers: clock })
       await w.render(req())
       void w.stop()
-      const err = await Promise.race([w.render(req()).catch(e => e), Bun.sleep(1000)])
+      let err: unknown
+      const failed = w.render(req()).catch(e => (err = e))
+      // Each wait for it to go is 30ms: one before the render, one in the stop after it failed.
+      for (let i = 0; i < 5 && !err; i++) { await flush(); clock.advance(30); await flush() }
+      await failed
       expect(err).toBeInstanceOf(KokoroWorkerError)
       expect(f.procs.length).toBe(1)
     })
@@ -498,16 +522,17 @@ describe('warming', () => {
       const cfg = await voiceCfg()
       const fake = fakeSpawner(o)
       const whispers: ((heard: string) => void)[] = []
+      const started = new Changes() // a whisper run started
       /** Kokoro workers that were alive when a whisper started. */
       const beside: number[] = []
       const run: Runner = cmd => {
         if (cmd[0] !== cfg.whisper) return Promise.resolve(ok())
         beside.push(fake.procs.filter(p => p.alive).length)
-        return new Promise(res => whispers.push(heard => res({ ...ok(), stdout: heard })))
+        return new Promise(res => { whispers.push(heard => res({ ...ok(), stdout: heard })); started.ping() })
       }
       const svc = createVoiceService(cfg, { run, exists: () => true, tmpRoot, log: () => {}, spawnWorker: fake.spawn })
       const clip = (opts = {}) => svc.transcribe(new Uint8Array(4096), 'audio/webm', opts)
-      const until = async (n: number) => { for (let i = 0; i < 200 && whispers.length < n; i++) await Bun.sleep(5); expect(whispers.length).toBe(n) }
+      const until = async (n: number) => { await started.until(() => whispers.length >= n, `whisper run ${n}`); expect(whispers.length).toBe(n) }
       return { svc, fake, whispers, beside, clip, until }
     }
     test('somebody else is waiting to be transcribed: not yet', async () => {
@@ -548,10 +573,13 @@ describe('warming', () => {
       await s.svc.close()
     })
     test('a worker that is loaded stays: transcribing does not stop it', async () => {
-      const s = await make()
+      let loaded!: () => void
+      const ready = new Promise<void>(r => { loaded = r })
+      const s = await make({ onReady: () => loaded() })
       const a = s.clip()
       await s.until(1); s.whispers[0]!('One.'); await a
-      await Bun.sleep(20)
+      await ready // warmed after the first clip, and loaded
+      await flush()
       const b = s.clip()
       await s.until(2); s.whispers[1]!('Two.'); await b
       expect(s.fake.procs.length).toBe(1)

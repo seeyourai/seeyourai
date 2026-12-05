@@ -7,6 +7,7 @@
 //   keys             whatever was typed while the dialog was up
 //   draft            text sitting unsent in the box
 //   slow             milliseconds a paste takes to show up
+//   pastes           one line per paste: `arrived` when its end came in, `landed` when it shows
 //   on-paste         once, when a paste arrives: `dialog` opens one, `lose` drops the
 //                    paste, other text is typed behind it
 //   empty            once: someone empties the box
@@ -126,7 +127,11 @@ process.stdin.on('data', d => {
       if (at < 0) { buf = buf.slice(keep); break }
       const [text, then] = [pasted, once('on-paste')]
       pasted = ''
-      const land = () => { if (then !== 'lose') box += text + (then === 'dialog' ? '' : then) }
+      appendFileSync(f('pastes'), 'arrived\n')
+      const land = () => {
+        if (then !== 'lose') box += text + (then === 'dialog' ? '' : then)
+        appendFileSync(f('pastes'), 'landed\n')
+      }
       if (then === 'dialog') writeFileSync(f('dialog'), '')
       if (existsSync(f('slow'))) setTimeout(land, Number(readFileSync(f('slow'), 'utf8')))
       else land()

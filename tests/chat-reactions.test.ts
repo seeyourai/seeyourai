@@ -24,6 +24,8 @@ import { createPageSDK } from '../packages/talk-sdk/src/browser/sdk.ts'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { fakeClock, fakeMic, fakeSpeech, fakeTransport } from './talk-sdk-fakes.ts'
 import * as channel from '../channels/web/reactions.ts'
+import { startChannelServer } from './channel-server.ts'
+import { Changes } from './wait.ts'
 import { splitCode } from '../src/ui/chat-code.ts'
 
 const TS = '2026-01-01T00:00:00.000Z'
@@ -269,13 +271,16 @@ describe('chat socket frames', () => {
 
   test('the remote socket pushes a message once, then reaction changes', async () => {
     let lines: ChatMessage[] = [msg('a', 'in', 'q')]
-    const h = remoteChatWebSocketHandler(async () => lines, { pollMs: 15 })
+    // Reads come one after another: read n+1 means read n was handled.
+    const reads = new Changes()
+    let n = 0
+    const h = remoteChatWebSocketHandler(async () => { n++; reads.ping(); return lines }, { pollMs: 15 })
     const sent: string[] = []
     const ws = { data: makeRemoteChatSocketData({ bot: 'weatherbot', host: 'otherhost' }, 'voice'), send: (s: string) => { sent.push(s) }, close: () => {} }
     h.open(ws as never)
-    await Bun.sleep(50)
+    await reads.until(() => n >= 2, 'two reads')
     lines = [{ ...lines[0]!, reactions: [{ emoji: '👍', by: ['bot'] }] }]
-    await Bun.sleep(60)
+    await reads.until(() => n >= 4, 'two more reads')
     h.close(ws as never)
     expect(parse(sent)).toEqual([
       { type: 'message', message: msg('a', 'in', 'q') },
@@ -436,74 +441,43 @@ describe('web channel server, run for real (stdio MCP)', () => {
     // Pretend the server already delivered everything so far.
     const dir = join(home, 'channels', BOT, 'web')
     await writeFile(join(dir, '.server-state.json'), JSON.stringify({ processed: { voice: 1 } }))
-    const proc = Bun.spawn(['bun', join(import.meta.dir, '..', 'channels', 'web', 'server.ts')], {
-      env: { ...process.env, BOT_NAME: BOT, SEEYOURAI_HOME: home },
-      stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
-    })
-    const seen: Record<string, unknown>[] = []
-    const reader = (async () => {
-      const dec = new TextDecoder()
-      let buf = ''
-      for await (const chunk of proc.stdout as unknown as AsyncIterable<Uint8Array>) {
-        buf += dec.decode(chunk)
-        let i: number
-        while ((i = buf.indexOf('\n')) >= 0) {
-          const line = buf.slice(0, i)
-          buf = buf.slice(i + 1)
-          try { seen.push(JSON.parse(line)) } catch { /* not ours */ }
-        }
-      }
-    })()
-    const send = (o: unknown) => { proc.stdin.write(JSON.stringify(o) + '\n'); proc.stdin.flush() }
-    const until = async (pred: () => boolean, ms = 5000) => {
-      const end = Date.now() + ms
-      while (!pred() && Date.now() < end) await Bun.sleep(20)
-      if (!pred()) throw new Error(`timed out; saw ${JSON.stringify(seen)}`)
-    }
+    const s = startChannelServer('channels/web/server.ts', { BOT_NAME: BOT, SEEYOURAI_HOME: home })
     try {
-      send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } } })
-      await until(() => seen.some(s => s.id === 1))
-      send({ jsonrpc: '2.0', method: 'notifications/initialized' })
-      send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
-      await until(() => seen.some(s => s.id === 2))
-      const tools = (seen.find(s => s.id === 2) as { result: { tools: { name: string }[] } }).result.tools.map(t => t.name)
+      await s.handshake()
+      const tools = ((await s.call('tools/list')) as { tools: { name: string }[] }).tools.map(t => t.name)
       expect(tools).toEqual(['reply', 'react'])
+      const tool = (name: string, args: object) => s.call('tools/call', { name, arguments: args }) as Promise<{ isError?: boolean }>
 
       // The bot reacts to the human's question.
-      send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'react', arguments: { thread: 'voice', message_id: m.id, emoji: '👍' } } })
-      await until(() => seen.some(s => s.id === 3))
-      expect(JSON.stringify(seen.find(s => s.id === 3))).toContain('reacted')
+      expect(JSON.stringify(await tool('react', { thread: 'voice', message_id: m.id, emoji: '👍' }))).toContain('reacted')
       expect((await readThread(home, BOT, 'voice'))[0]!.reactions).toEqual([{ emoji: '👍', by: ['bot'] }])
       // …and is refused for a message that does not exist, or a non-emoji.
-      send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'react', arguments: { thread: 'voice', message_id: 'nope1234', emoji: '👍' } } })
-      send({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'react', arguments: { thread: 'voice', message_id: m.id, emoji: 'ok' } } })
-      await until(() => seen.some(s => s.id === 4) && seen.some(s => s.id === 5))
-      for (const id of [4, 5]) expect((seen.find(s => s.id === id) as { result: { isError?: boolean } }).result.isError).toBe(true)
+      expect((await tool('react', { thread: 'voice', message_id: 'nope1234', emoji: '👍' })).isError).toBe(true)
+      expect((await tool('react', { thread: 'voice', message_id: m.id, emoji: 'ok' })).isError).toBe(true)
 
       // The bot replies; the human 👍s the reply through the dashboard path.
-      send({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'reply', arguments: { thread: 'voice', text: 'Yes — sunny all day.' } } })
-      await until(() => seen.some(s => s.id === 6))
+      await tool('reply', { thread: 'voice', text: 'Yes — sunny all day.' })
       const reply = (await readThread(home, BOT, 'voice')).at(-1)!
       await appendReaction(home, BOT, 'voice', { target: reply.id, emoji: '👍', by: 'human' })
 
-      const notes = () => seen.filter(s => s.method === 'notifications/claude/channel') as { params: { content: string; meta: Record<string, string> } }[]
-      await until(() => notes().length >= 1)
-      await Bun.sleep(150) // nothing else should follow (the bot's own reaction/reply are not delivered)
+      const notes = () => s.delivered() as { content: string; meta: Record<string, string> }[]
+      await s.until(() => notes().length >= 1, 'the reaction note')
+      // Nothing else follows: the bot's own reaction and reply come before it in the thread, so
+      // had either been delivered, it would have been delivered first.
+      await s.settled()
       expect(notes().length).toBe(1)
-      expect(notes()[0]!.params.content).toBe('[reaction 👍 on your message "Yes — sunny all day."] — acknowledgment; no reply needed unless it answers a question you asked')
-      expect(notes()[0]!.params.meta).toMatchObject({ thread: 'voice', kind: 'reaction', reaction_to: reply.id })
+      expect(notes()[0]!.content).toBe('[reaction 👍 on your message "Yes — sunny all day."] — acknowledgment; no reply needed unless it answers a question you asked')
+      expect(notes()[0]!.meta).toMatchObject({ thread: 'voice', kind: 'reaction', reaction_to: reply.id })
 
       // A message another host sent on is delivered with where it came through.
       await appendMessage(home, BOT, 'voice', 'in', 'hello', 'hostb')
-      await until(() => notes().some(n => n.params.content.endsWith('hello')))
-      const through = notes().at(-1)!.params
+      await s.until(() => notes().some(n => n.content.endsWith('hello')), 'the message from another host')
+      const through = notes().at(-1)!
       expect([through.content, through.meta.from_host]).toEqual(['[sent through host "hostb", whose own sign-in decides who can; not checked here]\nhello', 'hostb'])
     } finally {
-      proc.kill()
-      await proc.exited
-      await reader.catch(() => {})
+      await s.stop()
     }
-  }, 15000)
+  })
 })
 
 // ---------------------------------------------------------------- code blocks in a bubble

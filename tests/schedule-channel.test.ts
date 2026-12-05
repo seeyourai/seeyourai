@@ -19,7 +19,8 @@ import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { capturePane, newSession } from '../src/lib/system/tmux.ts'
-import { killTestServer, stopServers } from './tmux-sandbox.ts'
+import { killTestServer, paneSignal, stopServers, untilWritten, writeDownLines } from './tmux-sandbox.ts'
+import { startChannelServer, type ChannelServer } from './channel-server.ts'
 
 const ROOT = join(import.meta.dir, '..')
 const ID = 'mabc1234-0011aabb'
@@ -463,10 +464,15 @@ describe('a run by channel', () => {
     const b = bot({ raw: { SCHEDULE_DELIVERY: 'tracked' } })
     for (const n of ['second', 'third']) writeFileSync(join(b.ctx.schedulesDir, `${n}.md`), 'Go.')
     let done!: () => void
-    b.deps.type = () => new Promise<null>(r => (done = () => r(null)))
+    let typing!: () => void
+    const reached = new Promise<void>(r => (typing = r))
+    b.deps.type = () => {
+      typing()
+      return new Promise<null>(r => (done = () => r(null)))
+    }
     await b.queue()
     const slow = b.tick(0)
-    await Bun.sleep(50)
+    await reached // it holds the lock now
     for (const n of ['second', 'third']) {
       b.now++
       await b.queue(n)
@@ -1627,20 +1633,28 @@ describe('readScreen', () => {
 describe('runSchedule', () => {
   afterEach(() => killTestServer(process.env.TMUX_TMPDIR))
 
+  /** A pane that writes down each line typed into it, and says when it is reading and when it wrote a line. */
   async function pane(ctx: BotContext) {
     const out = join(home, 'typed.txt')
-    await execCapture(['tmux', 'new-session', '-d', '-s', ctx.tmuxSession, `cat > '${out}'`])
-    await Bun.sleep(300)
-    return async (want: string) => {
-      for (let i = 0; i < 40 && !(existsSync(out) && readFileSync(out, 'utf8').includes(want)); i++) await Bun.sleep(50)
-      return readFileSync(out, 'utf8')
+    const made = await execCapture(['tmux', 'new-session', '-d', '-s', ctx.tmuxSession, `tmux wait-for -S reading; ${writeDownLines(out, 'line')}`])
+    if (made.code !== 0) throw new Error(`no pane: ${made.stderr}`)
+    await paneSignal('reading')
+    return {
+      /** What was typed, once `want` has come. */
+      typedText: (want: string) => untilWritten(out, 'line', text => text.includes(want)),
+      /** Types a line of its own, behind anything typed before it, and returns what came before. */
+      before: async (mark: string) => {
+        await execCapture(['tmux', 'send-keys', '-t', ctx.tmuxSession, '-l', mark])
+        await execCapture(['tmux', 'send-keys', '-t', ctx.tmuxSession, 'Enter'])
+        return (await untilWritten(out, 'line', text => text.endsWith(`${mark}\n`))).slice(0, -`${mark}\n`.length)
+      },
     }
   }
 
   for (const raw of [{}, { SCHEDULE_DELIVERY: 'type' }, { SCHEDULE_DELIVERY: 'chanel' }] as Record<string, string>[])
     test(`typed at once, no run kept: ${JSON.stringify(raw)}`, async () => {
       const b = bot({ raw })
-      const typedText = await pane(b.ctx)
+      const { typedText } = await pane(b.ctx)
       await runSchedule(b.ctx, 'brief', b.log)
       const text = await typedText('good morning')
       const stamp = /scheduled-tick (.{16})\]/.exec(text)![1]!
@@ -1651,7 +1665,7 @@ describe('runSchedule', () => {
 
   test('opted in, but a folder that is not declared, which no tick looks after: typed', async () => {
     const b = bot({ botEnvPath: undefined })
-    const typedText = await pane(b.ctx)
+    const { typedText } = await pane(b.ctx)
     await runSchedule(b.ctx, 'brief', b.log)
     expect(await typedText('good morning')).toMatch(/^\[scheduled-tick .{16}\] /)
     expect(existsSync(join(home, 'scheduler'))).toBe(false)
@@ -1659,11 +1673,10 @@ describe('runSchedule', () => {
 
   test('opted in: queued, and nothing typed into a pane without an input box', async () => {
     const b = bot()
-    const typedText = await pane(b.ctx)
+    const { before } = await pane(b.ctx)
     await runSchedule(b.ctx, 'brief', b.log)
     expect(b.run()).toMatchObject({ state: 'queued', note: expect.stringContaining('input box') })
-    await Bun.sleep(200)
-    expect(await typedText('').catch(() => '')).toBe('')
+    expect(await before('mark')).toBe('')
   })
 
   test('not running: as before without it, held with it', async () => {
@@ -1679,43 +1692,21 @@ describe('runSchedule', () => {
 // --- the channel server -----------------------------------------------------------
 
 describe('channels/scheduler/server.ts', () => {
-  let proc: ReturnType<typeof Bun.spawn> | undefined
-  afterEach(() => proc?.kill())
+  const running: ChannelServer[] = []
+  afterEach(async () => {
+    for (const s of running.splice(0)) await s.stop()
+  })
 
-  async function server(env: Record<string, string> = {}, shake = true) {
-    const p = Bun.spawn(['bun', join(ROOT, 'channels/scheduler/server.ts')], {
-      env: { ...process.env, BOT_NAME: 'pip', SEEYOURAI_HOME: home, CHANNEL_READY_SETTLE_MS: '1', ...env },
-      stdin: 'pipe', stdout: 'pipe', stderr: 'ignore',
-    })
-    proc = p
-    const got: any[] = []
-    void (async () => {
-      let buf = ''
-      for await (const chunk of p.stdout) {
-        buf += new TextDecoder().decode(chunk)
-        const lines = buf.split('\n')
-        buf = lines.pop()!
-        for (const l of lines) if (l.trim()) got.push(JSON.parse(l))
-      }
-    })()
-    const send = (o: object) => {
-      p.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n')
-      p.stdin.flush()
+  /** Started and handshaken, then waits for the line that says where it got to (`up` = presence written, inbox drained, watching). */
+  async function server(env: Record<string, string> = {}, o: { shake?: boolean; until?: string } = {}) {
+    const s = startChannelServer('channels/scheduler/server.ts', { BOT_NAME: 'pip', SEEYOURAI_HOME: home, ...env })
+    running.push(s)
+    const init = await s.initialize()
+    if (o.shake !== false) {
+      s.initialized()
+      await s.logged(o.until ?? ']: up\n')
     }
-    const until = async (f: () => unknown) => {
-      for (let i = 0; i < 100 && !f(); i++) await Bun.sleep(50)
-    }
-    let n = 0
-    const call = async (method: string, params: object) => {
-      const id = ++n
-      send({ id, method, params })
-      await until(() => got.some(m => m.id === id))
-      return got.find(m => m.id === id)?.result
-    }
-    const init = await call('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 't', version: '0' } })
-    const shaken = () => send({ method: 'notifications/initialized' })
-    if (shake) shaken()
-    return { init, shaken, call, until, messages: () => got.filter(m => m.method === 'notifications/claude/channel').map(m => m.params) }
+    return { ...s, init, messages: s.delivered }
   }
 
   const D = () => join(home, 'scheduler', 'pip')
@@ -1734,47 +1725,48 @@ describe('channels/scheduler/server.ts', () => {
     expect(s.init.instructions).toContain('Do them.')
     expect((await s.call('tools/list', {})).tools.map((t: { name: string }) => t.name)).toEqual(['schedule_done'])
     mail(`${ID}-1.json`, rec(ID))
-    await s.until(() => s.messages().length)
+    await s.until(() => s.messages().length, 'the run')
     expect(s.messages()).toEqual([{ content: 'do it', meta: { schedule: 'brief', id: ID, attempt: '1', ts: iso(T0) } }])
     expect(readdirSync(join(D(), 'seen'))).toEqual([`${ID}-1.json`])
     expect(readdirSync(join(D(), 'inbox'))).toEqual([])
-    expect(JSON.parse(readFileSync(join(D(), 'presence.json'), 'utf8')).pid).toBe(proc!.pid)
-  }, 20_000)
+    expect(JSON.parse(readFileSync(join(D(), 'presence.json'), 'utf8')).pid).toBe(s.proc.pid)
+  })
 
   test('before the handshake is done, and while the bot goes to sleep, it takes nothing', async () => {
     mkdirSync(join(home, 'brain', '.watchdog'), { recursive: true })
     const sleep = (state: string) => writeFileSync(join(home, 'brain', '.watchdog', 'idle-state.json'), JSON.stringify({ state }))
     sleep('sleeping')
     mail(`${ID}-1.json`, rec(ID))
-    const s = await server({ BOT_DIR: join(home, 'brain') }, false)
-    await Bun.sleep(300)
+    const s = await server({ BOT_DIR: join(home, 'brain') }, { shake: false })
+    // It has answered a request since it connected: one that did not wait would be present by now.
+    await s.settled()
     expect(existsSync(join(D(), 'presence.json'))).toBe(false)
-    s.shaken()
-    await s.until(() => existsSync(join(D(), 'presence.json')))
-    await Bun.sleep(300)
+    s.initialized()
+    await s.logged(']: up\n')
+    await s.settled()
+    expect(existsSync(join(D(), 'presence.json'))).toBe(true)
     expect([s.messages().length, readdirSync(join(D(), 'inbox')).length]).toEqual([0, 1])
     sleep('awake')
     const two = 'mabc1234-00000002'
     mail(`${two}-1.json`, rec(two))
-    await s.until(() => s.messages().length === 2)
+    await s.until(() => s.messages().length === 2, 'both runs')
     expect(s.messages().map(m => m.meta.id).sort()).toEqual([ID, two].sort())
-  }, 20_000)
+  })
 
   test('no name of a bot: it takes nothing, makes nothing, and has no tool', async () => {
     mkdirSync(join(home, 'scheduler', 'bot', 'inbox'), { recursive: true })
     const at = join(home, 'scheduler', 'bot', 'inbox', `${ID}-1.json`)
     writeFileSync(at, JSON.stringify(rec(ID)), { mode: 0o600 })
     for (const BOT_NAME of ['', '../bot']) {
-      const s = await server({ BOT_NAME })
-      await Bun.sleep(300)
-      expect(s.messages()).toEqual([])
+      const s = await server({ BOT_NAME }, { until: ']: off: no usable BOT_NAME' })
       expect((await s.call('tools/list', {})).tools).toEqual([])
-      proc!.kill()
+      expect(s.messages()).toEqual([])
+      await s.stop()
     }
     expect(existsSync(at)).toBe(true)
     expect(readdirSync(join(home, 'scheduler'))).toEqual(['bot'])
     expect(readdirSync(join(home, 'scheduler', 'bot'))).toEqual(['inbox'])
-  }, 20_000)
+  })
 
   test('not: a link, a file others can write, an old one, something else', async () => {
     const outside = join(home, 'x.json')
@@ -1785,17 +1777,17 @@ describe('channels/scheduler/server.ts', () => {
     mail('mabc1234-00000003-1.json', rec('mabc1234-00000003', { expires: Date.now() - 1 }))
     mail('mabc1234-00000004-1.json', { hello: 1 })
     mail('mabc1234-00000005-1.json', rec('mabc1234-00000005'))
+    // Up = it has been through the inbox once; settled = all that it sent then has been read.
     const s = await server()
-    await s.until(() => s.messages().length)
-    await Bun.sleep(200)
+    await s.settled()
     expect(s.messages().map(m => m.meta.id)).toEqual(['mabc1234-00000005'])
     expect(readdirSync(join(D(), 'inbox')).sort()).toEqual(['mabc1234-00000001-1.json', 'mabc1234-00000002-1.json'])
-  }, 20_000)
+  })
 
   test('schedule_done records, for a run it was sent, and nothing else', async () => {
     const s = await server()
     mail(`${ID}-1.json`, rec(ID))
-    await s.until(() => s.messages().length)
+    await s.until(() => s.messages().length, 'the run')
     const done = (args: object) => s.call('tools/call', { name: 'schedule_done', arguments: args })
     expect((await done({ id: 'mabc1234-99999999', line: 'x' })).isError).toBe(true)
     expect((await done({ id: '../../pwned', line: 'x' })).isError).toBe(true)
@@ -1803,44 +1795,40 @@ describe('channels/scheduler/server.ts', () => {
     expect((await done({ id: ID, line: 'all\ngood' })).isError).toBe(false)
     expect(readdirSync(join(D(), 'acks'))).toEqual([`${ID}.json`])
     expect(JSON.parse(readFileSync(join(D(), 'acks', `${ID}.json`), 'utf8'))).toMatchObject({ id: ID, line: 'all good' })
-  }, 20_000)
+  })
 
   test('where Claude Code takes no channel messages it claims nothing and is not present', async () => {
     mail(`${ID}-1.json`, rec(ID))
-    const s = await server({ BOT_CHANNEL_DELIVERY: 'inject' })
-    await Bun.sleep(300)
+    const s = await server({ BOT_CHANNEL_DELIVERY: 'inject' }, { until: ']: off: this bot takes no channel messages' })
+    await s.settled()
     expect(s.messages()).toEqual([])
     expect(readdirSync(join(D(), 'inbox'))).toEqual([`${ID}-1.json`])
     expect(existsSync(join(D(), 'presence.json'))).toBe(false)
-  }, 20_000)
+  })
 
   test('a second one, of a claude that the bot itself started, takes nothing; when the first goes it takes over', async () => {
     const one = await server()
-    const first = proc!
-    await one.until(() => existsSync(join(D(), 'presence.json')))
-    const two = await server()
-    try {
-      for (let i = 10; i < 30; i++) mail(`mabc1234-000000${i}-1.json`, rec(`mabc1234-000000${i}`))
-      await one.until(() => one.messages().length === 20)
-      expect([one.messages().length, two.messages().length]).toEqual([20, 0])
-      expect(JSON.parse(readFileSync(join(D(), 'presence.json'), 'utf8')).pid).toBe(first.pid)
-    } finally {
-      first.kill()
-    }
+    const two = await server({}, { until: 'another session of this bot reads already; waiting' })
+    for (let i = 10; i < 30; i++) mail(`mabc1234-000000${i}-1.json`, rec(`mabc1234-000000${i}`))
+    await one.until(() => one.messages().length === 20, 'all 20 runs')
+    await two.settled()
+    expect([one.messages().length, two.messages().length]).toEqual([20, 0])
+    expect(JSON.parse(readFileSync(join(D(), 'presence.json'), 'utf8')).pid).toBe(one.proc.pid)
+    await one.stop()
     mail(`${ID}-1.json`, rec(ID))
-    await two.until(() => two.messages().length)
+    await two.until(() => two.messages().length, 'the run, by the second one')
     expect(two.messages().map(m => m.meta.id)).toEqual([ID])
-  }, 20_000)
+  })
 
   test('takes what the harness writes: the two ends fit', async () => {
     const b = bot()
     const s = await server()
     const id = (await b.queue()).id
     await b.tick(0)
-    await s.until(() => s.messages().length)
+    await s.until(() => s.messages().length, 'the run')
     expect(s.messages()[0].meta).toMatchObject({ id, schedule: 'brief', attempt: '1' })
     expect(s.messages()[0].content).toContain('Say good morning.')
-  }, 20_000)
+  })
 })
 
 // --- on and off --------------------------------------------------------------------

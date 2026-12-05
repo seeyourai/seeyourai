@@ -40,10 +40,20 @@ export async function journalTickAll(o: JournalTickAllOpts): Promise<void> {
   }
 }
 
+/** What startPeriodic keeps time by; a test passes a fake one. */
+export interface IntervalClock {
+  setInterval(fn: () => void, ms: number): unknown
+  clearInterval(timer: unknown): void
+}
+const realClock: IntervalClock = {
+  setInterval: (fn, ms) => setInterval(fn, ms),
+  clearInterval: t => clearInterval(t as ReturnType<typeof setInterval>),
+}
+
 /** Run `fn` every `everyMs`, never two at once; a failure is reported and the next run still happens. Returns stop(). */
-export function startPeriodic(fn: () => Promise<unknown>, everyMs: number, report: (line: string) => void = toStderr): () => void {
+export function startPeriodic(fn: () => Promise<unknown>, everyMs: number, report: (line: string) => void = toStderr, clock: IntervalClock = realClock): () => void {
   let running = false
-  const timer = setInterval(() => {
+  const timer = clock.setInterval(() => {
     if (running) return
     running = true
     void (async () => {
@@ -56,6 +66,6 @@ export function startPeriodic(fn: () => Promise<unknown>, everyMs: number, repor
       }
     })()
   }, everyMs)
-  timer.unref?.()
-  return () => clearInterval(timer)
+  ;(timer as { unref?: () => void }).unref?.()
+  return () => clock.clearInterval(timer)
 }

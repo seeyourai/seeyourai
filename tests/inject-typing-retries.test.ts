@@ -95,12 +95,21 @@ describe('typing into a session', () => {
     writeFileSync(join(dir(), 'turn.json'), JSON.stringify({ ...t, at: old, since: old, mono: t.mono! - 16 * 60_000 }))
     const lock = join(home, 'channels/pip/web/.reply-fallback.lock')
     mkdirSync(lock) // the notice takes a while
-    const r = injectText('pip', SHORT, dir())
-    await Bun.sleep(1500)
-    writeFileSync(f('draft'), 'a person')
-    await until(async () => (await screen()).includes('a person'), 'the draft')
-    rmdirSync(lock)
-    expect(await r).toEqual({ ok: false, reason: 'something else was typed, or a dialog opened, right before the paste' })
+    const real = lockClock.sleep
+    let waiting!: () => void
+    const atLock = new Promise<void>(r => { waiting = r })
+    lockClock.sleep = ms => { waiting(); return real(ms) } // says when the notice waits for the lock
+    let r: ReturnType<typeof injectText>
+    try {
+      r = injectText('pip', SHORT, dir())
+      await atLock
+      writeFileSync(f('draft'), 'a person')
+      await until(async () => (await screen()).includes('a person'), 'the draft')
+      rmdirSync(lock)
+      expect(await r).toEqual({ ok: false, reason: 'something else was typed, or a dialog opened, right before the paste' })
+    } finally {
+      lockClock.sleep = real
+    }
     expect([toldOf(), readOpenTurn(dir())]).toEqual([['m0'], null])
     unlinkSync(f('draft'))
     await until(async () => !(await screen()).includes('a person'), 'the empty box')
@@ -111,6 +120,9 @@ describe('typing into a session', () => {
     await start()
     const ping = 'the same each time'
     expect(await injectText('pip', ping, dir())).toEqual({ ok: true })
+    // Wall time on purpose: the next paste's time is compared with this prompt's in the transcript,
+    // which another process writes by the real clock, and the monotonic clock counts whole seconds.
+    // A paste less than a second later could be taken for this one; that is not what this tests.
     await Bun.sleep(1500)
     writeFileSync(f('on-paste'), 'lose')
     expect((await injectText('pip', ping, dir())).ok).toBe(false)
@@ -166,20 +178,25 @@ describe('typing into a session', () => {
     await start()
     const p = Bun.spawn(['bun', '-e', `import { injectText } from '${ROOT}/src/commands/inject.ts'; await injectText('pip', ${JSON.stringify(MSG)}, '${dir()}')`], { env: cliEnv() })
     writeFileSync(f('slow'), '1200')
-    await until(() => read(join(dir(), 'inject.json')).includes('m1'), 'the paste')
-    await Bun.sleep(400)
+    await until(() => read(f('pastes')).includes('arrived'), 'the paste') // in the pane; it shows 1.2s later
     p.kill('SIGKILL') // the lock goes with it
     await p.exited
     unlinkSync(f('slow'))
-    await Bun.sleep(1500)
+    await until(() => read(f('pastes')).includes('landed'), 'the paste in the box')
     expect(await injectText('pip', MSG, dir())).toEqual({ ok: true })
     expect(submitted()).toEqual([MSG])
   }, 30000)
 
   test('the lock is waited for, then given up', async () => {
-    const held = withInputLock(dir(), () => Bun.sleep(600))
-    expect(await withInputLock(dir(), async () => 1, 100)).toBeNull()
-    expect(await withInputLock(dir(), async () => 1, 5000)).toBe(1)
+    let release!: () => void
+    const held = withInputLock(dir(), () => new Promise<void>(r => { release = r }))
+    expect(await withInputLock(dir(), async () => 1, 100)).toBeNull() // (its 100ms poll: one look, then gives up)
+    let got = 0
+    const after = withInputLock(dir(), async () => (got = 1))
+    await withInputLock(dir(), async () => 0, 150) // a while later, still held
+    expect(got).toBe(0)
+    release()
+    expect(await after).toBe(1)
     await held
   })
 

@@ -13,11 +13,12 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, watch } from 'fs'
+import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { isMailboxName, writePresence } from '../mail/mail.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
+import { exitWhenOrphaned, followDir } from '../follow.ts'
 import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
 import { writeFileAtomicSync } from '../../src/lib/core/atomic-write.ts'
 
@@ -125,14 +126,7 @@ const ready = new Promise<void>(done => whenClientReady(mcp, () => done()))
 await mcp.connect(new StdioServerTransport())
 
 // As in mail: the server of a dead session must not go on claiming.
-const OWNER_PID = process.ppid
-function exitIfOrphaned(): void {
-  if (process.ppid === OWNER_PID) return
-  say('its session is gone')
-  process.exit(0)
-}
-exitIfOrphaned()
-setInterval(exitIfOrphaned, 5_000).unref()
+exitWhenOrphaned(say)
 
 if (off) say(`off: ${off}`)
 else {
@@ -145,18 +139,9 @@ else {
   for (; !held; held = lock()) await Bun.sleep(2000)
   writePresence(ROOT, SELF)
   setInterval(() => writePresence(ROOT, SELF), 20_000).unref()
+  // Watch first, then take what is there: the other way round, a run that the harness wrote in
+  // between was seen by neither and waited for the sweep.
+  followDir(INBOX, drain, say)
   drain()
-  let timer: ReturnType<typeof setTimeout> | null = null
-  try {
-    watch(INBOX, () => {
-      timer ??= setTimeout(() => {
-        timer = null
-        drain()
-      }, 50)
-    })
-  } catch (e) {
-    say(`fs.watch failed (${e}); polling`)
-  }
-  setInterval(drain, 15_000).unref()
   say('up')
 }

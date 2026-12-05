@@ -9,6 +9,7 @@ import { createBot, type NewBotDeps } from '../src/commands/bot-new.ts'
 import { waitUntilReady } from '../src/commands/bot-ready.ts'
 import { hasSession, killSession, newSession } from '../src/lib/system/tmux.ts'
 import { killTestServer } from './tmux-sandbox.ts'
+import { Changes } from './wait.ts'
 
 const harnessDir = join(import.meta.dir, '..')
 let root: string
@@ -62,11 +63,21 @@ test('made, started, reachable; stopped for good; removed, folder kept', async (
   writeFileSync(join(services, 'x.plist'), '<plist><dict><key>Label</key><string>com.example.scout</string><key>ProgramArguments</key><array><string>seeyourai</string><string>launch</string><string>scout</string></array></dict></plist>')
   let loaded = true
   let revived = 0
+  // Each round of it is a signal: waiting for "it has looked again, twice" needs no clock.
+  const rounds = new Changes()
+  let round = 0
   const watch = setInterval(async () => {
-    if (!loaded || (await hasSession('scout')) || !loaded) return
-    revived++
-    await newSession('scout', { cwd: root, command: ['sleep', '60'] })
+    try {
+      if (!loaded || (await hasSession('scout')) || !loaded) return
+      await newSession('scout', { cwd: root, command: ['sleep', '60'] })
+      revived++ // counted once its session is there
+    } finally {
+      round++
+      rounds.ping()
+    }
   }, 100)
+  /** Resolves when `n` whole rounds have run that started after now. */
+  const roundsFromNow = async (n: number): Promise<void> => { const t = round + n + 1; await rounds.until(() => round >= t, `${n} rounds of the service`) }
   const supervised = (): LifecycleDeps => ({ ...life(), platform: 'darwin', uid: 501, exec: async cmd => {
     if (cmd[1] === 'bootout') loaded = false
     if (cmd[1] === 'bootstrap') loaded = true
@@ -75,18 +86,19 @@ test('made, started, reachable; stopped for good; removed, folder kept', async (
   try {
     // It does bring it back when only the session is ended.
     await killSession('scout')
-    // Counted when the service starts it, so wait for the session itself too: a stop that came
-    // first would find nothing to stop, and the session that came next would look revived.
-    for (let i = 0; i < 50 && !(revived && (await hasSession('scout'))); i++) await Bun.sleep(100)
+    // Wait for the session itself: a stop that came first would find nothing to stop, and the
+    // session that came next would look revived.
+    await rounds.until(() => revived, 'the service to bring it back')
     expect(revived).toBe(1)
     expect(await hasSession('scout')).toBe(true)
     await stopBot('scout', supervised())
-    expect(await stayedStopped('scout', supervised(), 3000)).toBe(true)
+    // It looks every half second for 3 s: here, once after each round of the service instead.
+    expect(await stayedStopped('scout', { ...supervised(), sleep: () => roundsFromNow(1) }, 3000)).toBe(true)
     expect(revived).toBe(1)
     await startBot('scout', supervised())
     expect(loaded).toBe(true)
     await stopAndRemove('scout', { ...supervised(), bindir: null })
-    await Bun.sleep(1500)
+    await roundsFromNow(3) // a service still loaded would have brought it back by now
     expect(await hasSession('scout')).toBe(false)
   } finally {
     clearInterval(watch)

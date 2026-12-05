@@ -23,8 +23,11 @@ afterEach(async () => {
 
 test('sends, waits, prints the answer to this message only', async () => {
   await appendMessage(home, 'scout', 'voice', 'out', 'an older line')
-  const going = chatSend(d(), 'scout', 'voice', 'hello', 5000)
-  await Bun.sleep(150)
+  let looked!: () => void
+  const waiting = new Promise<void>(r => { looked = r })
+  // Its first wait between looks: it has sent, looked, and found no answer to this message.
+  const going = chatSend({ ...d(), sleep: ms => { looked(); return Bun.sleep(ms) } }, 'scout', 'voice', 'hello', 5000)
+  await waiting
   expect(out).toEqual([])
   await appendMessage(home, 'scout', 'voice', 'out', 'hi\x1b]0;title\x07 there\x9b2J\nsecond line')
   expect(await going).toBe(true)
