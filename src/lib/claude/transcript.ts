@@ -100,6 +100,12 @@ export const WIDE_TAIL_BYTES = 4 * 1024 * 1024
 /** The last `tailBytes` of `file`. `truncated`: it starts mid-file, so its first line is a
  *  fragment. Null when the file is empty or cannot be read. */
 export function readTail(file: string, tailBytes: number): { text: string; truncated: boolean } | null {
+  const t = readTailBytes(file, tailBytes)
+  return t && { text: t.bytes.toString('utf8'), truncated: t.truncated }
+}
+
+/** The same, as bytes: a reader that decodes only the lines it wants never holds the whole as a string. */
+export function readTailBytes(file: string, tailBytes: number): { bytes: Buffer; truncated: boolean } | null {
   let size: number
   try {
     size = statSync(file).size
@@ -123,5 +129,5 @@ export function readTail(file: string, tailBytes: number): { text: string; trunc
   } finally {
     closeSync(fd)
   }
-  return { text: buf.toString('utf8'), truncated: start > 0 }
+  return { bytes: buf, truncated: start > 0 }
 }

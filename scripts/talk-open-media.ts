@@ -1,4 +1,5 @@
-// Makes the Talk-opens-at-once pictures in docs/media from made-up data:
+// Makes the Talk page pictures in docs/media from made-up data (Talk opens at once; Chat's
+// "All channels"):
 //
 //   bun scripts/talk-open-media.ts                 all of them
 //   bun scripts/talk-open-media.ts talk-open       some, by scene name
@@ -9,7 +10,8 @@
 // dashboard asks about the machine: `tmux` (each running bot's pane and when its session started),
 // `ps` (the processes under it, so its channels read connected), and `tailscale`, `hostname` and
 // `ifconfig` (this host is `demo-host`). One example peer host, `demo-m1`, is "discovered"; its
-// fleet is answered in-process. No network call leaves the machine.
+// fleet is answered in-process. No network call leaves the machine. helperbot has a Claude Code
+// transcript (in the example CLAUDE_CONFIG_DIR) holding Telegram, mail and schedule traffic.
 //
 // Discovery of other hosts is HELD until a scene needs it released (a line on the dashboard's
 // stdin, no timers), so the picker can be pictured while the bot list is still coming, exactly
@@ -25,6 +27,7 @@ import { spawn, type Subprocess } from 'bun'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
+import { escapeCwd } from '../src/lib/claude/transcript.ts'
 
 const ROOT = '/tmp/example-talk-open'
 const REPO = join(import.meta.dir, '..')
@@ -47,6 +50,8 @@ interface Scene {
   path: string
   /** Talk or Chat, as remembered on the device. */
   mode: 'talk' | 'chat'
+  /** Other things the device remembers (localStorage). */
+  prefs?: Record<string, string>
   /** Discovery of other hosts: still running (the bot list has not come), or done. */
   discovery: 'held' | 'released'
   /** A JS expression, truthy once the page is ready for the picture. */
@@ -76,6 +81,20 @@ const SCENES: Record<string, Scene> = {
     ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-picker-btn .dot.ok')`,
     act: `document.querySelector('.talk-picker-btn').click()`,
     after: `/buildbot/.test(document.querySelector('.talk-picker-list')?.textContent ?? '')`,
+  },
+  // Chat with "All channels" on: Telegram, mail and schedules among the voice thread, read-only.
+  'chat-all-channels': {
+    file: 'chat-all-channels.webp', width: 390, height: 844, path: `/talk?bot=${BOT}`, mode: 'chat', discovery: 'released',
+    prefs: { 'sya:talk-all-channels': '1' },
+    ready: `document.body.innerText.includes('pick up the parcel') && document.querySelectorAll('.chat-other').length >= 6`,
+  },
+  // The same, scrolled up: a schedule and the Telegram before the thread began.
+  'chat-all-channels-top': {
+    file: 'chat-all-channels-top.webp', width: 390, height: 844, path: `/talk?bot=${BOT}`, mode: 'chat', discovery: 'released',
+    prefs: { 'sya:talk-all-channels': '1' },
+    ready: `document.body.innerText.includes('pick up the parcel') && document.querySelectorAll('.chat-other').length >= 6`,
+    act: `document.querySelector('.chat-scroll').scrollTop = 0`,
+    after: `document.querySelector('.chat-scroll').scrollTop === 0`,
   },
 }
 
@@ -111,6 +130,23 @@ function exampleMachine(): void {
     line('m2', 'out', 'Three things: water the tomatoes, reply to the plumber, and pick up the parcel before five.', 1),
     line('m3', 'in', 'Remind me about the parcel at four.', 2),
     line('m4', 'out', 'Done. I will ping you at 4:00.', 2),
+  ].join('\n') + '\n')
+  // helperbot's transcript: what it did on its other channels around that thread.
+  const projects = join(ROOT, '.claude', 'projects', escapeCwd(join(ROOT, 'bots', BOT)))
+  mkdirSync(projects, { recursive: true })
+  const when = (min: number) => new Date(t0 + min * 60_000).toISOString()
+  const prompt = (content: string, min: number) =>
+    JSON.stringify({ type: 'user', isMeta: true, origin: { kind: 'channel' }, message: { role: 'user', content }, timestamp: when(min) })
+  const call = (id: string, name: string, input: object, min: number) =>
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', model: 'example', content: [{ type: 'tool_use', id, name, input }] }, timestamp: when(min) })
+  writeFileSync(join(projects, 'example-session.jsonl'), [
+    prompt(`<channel source="scheduler" schedule="plant-check" id="r1" attempt="1" ts="${when(-3)}">\n[scheduled-tick 2026-12-04 14:57, run r1] Time to run the "plant-check" schedule — its full instructions follow (also saved in schedules/plant-check.md). Execute them now.\n\nLook at the soil sensor and say if anything needs water.\n</channel>`, -3),
+    call('tu1', 'mcp__plugin_telegram_telegram__reply', { chat_id: '5550001', text: 'The tomatoes are dry: 18% soil moisture.' }, -2),
+    prompt(`<channel source="plugin:telegram:telegram" chat_id="5550001" message_id="41" user="alex" ts="${when(-1.5)}">\nThanks, I will water them after lunch.\n</channel>`, -1.5),
+    prompt(`<channel source="mail" from="gardenbot" to="${BOT}" subject="Parcel locker code" id="m1" ts="${when(1.5)}" hops="1" conversation_id="c1">\n✉️  Parcel locker code\n\nThe locker code for the parcel is on the delivery note photo.\n</channel>`, 1.5),
+    call('tu2', 'mcp__mail__send_mail', { to: 'gardenbot', subject: 'Re: Parcel locker code', body: 'Got it, thanks. I will add it to the 4:00 reminder.' }, 1.6),
+    prompt(`<channel source="plugin:telegram:telegram" chat_id="5550001" message_id="42" user="alex" image_path="/tmp/example/inbox/delivery-note.jpg" ts="${when(3)}">\nHere is the delivery note.\n</channel>`, 3),
+    call('tu3', 'mcp__plugin_telegram_telegram__reply', { chat_id: '5550001', text: 'Saved. The locker code goes in your 4:00 reminder.' }, 3.2),
   ].join('\n') + '\n')
 
   const sh = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
@@ -264,7 +300,8 @@ async function shoot(name: string, cdp: Cdp): Promise<string> {
     await s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] })
     // What the device remembers, before the page's own script runs.
     await s('Page.enable')
-    await s('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('sya:talk-mode', ${JSON.stringify(sc.mode)})` })
+    const prefs = { 'sya:talk-mode': sc.mode, ...sc.prefs }
+    await s('Page.addScriptToEvaluateOnNewDocument', { source: Object.entries(prefs).map(([k, v]) => `localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)})`).join(';') })
     await s('Page.navigate', { url: `http://127.0.0.1:${PORT}${sc.path}` })
     await until(`${name} to be ready`, () => evaluate(sc.ready)).catch(async e => {
       throw new Error(`${e.message}; the page reads:\n${await evaluate('document.body.innerText')}`)

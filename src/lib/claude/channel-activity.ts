@@ -1,0 +1,308 @@
+// What a bot is doing on its other channels: Telegram, mail and schedules, read back from its
+// Claude Code transcripts for the Chat view's "All channels" (read-only).
+//
+// In: a prompt that is one `<channel source="…" …>body</channel>` envelope — Telegram (the
+// plugin names itself `plugin:telegram:telegram`), mail, or the scheduler — or a typed schedule
+// run (`[scheduled-tick …]`, commands/run-schedule.ts). Claude Code records the same message as a
+// queue-operation, a queued_command attachment (mid-turn) and/or a user record (idle): it
+// counts once, by its opening tag.
+// Out: the assistant's call of the Telegram reply tool or mail's send_mail.
+//
+// Web messages are left out: the thread already shows them. Attachments are named, never read.
+// Text is as the channel delivered it, and untrusted: the page shows it as plain text. A text
+// longer than MAX_TEXT is cut with a note saying how much was left out.
+//
+// Bounded: only the tails of the newest transcripts are read, ACTIVITY_TAIL_BYTES in all, and
+// as bytes: only a line that can be one of ours is decoded and parsed. A transcript reaches
+// hundreds of MB and the daemon has 0.5 GB. (An incremental per-file reader could later replace
+// the tail read; the parser takes any run of lines.)
+
+import { readdirSync, statSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { projectsRoot, readTailBytes, transcriptDir } from './transcript.ts'
+
+export type ChannelSource = 'telegram' | 'mail' | 'schedule'
+
+export interface ChannelItem {
+  /** Unique among the items: for list keys. */
+  key: string
+  /** ISO. When the channel says it was sent, else when the transcript recorded it. */
+  ts: string
+  source: ChannelSource
+  direction: 'in' | 'out'
+  /** in: who sent it (a Telegram user, a mail sender, a schedule's name). */
+  from?: string
+  /** out: who it went to (a Telegram chat, by its user's name when an inbound message gave one). */
+  to?: string
+  /** Mail only. */
+  subject?: string
+  text: string
+  /** Names of attached files; their contents are never read. */
+  files?: string[]
+}
+
+export interface ChannelActivity {
+  /** Oldest first, at most `limit`. */
+  items: ChannelItem[]
+  /** Bytes read, over `files` transcripts. */
+  scannedBytes: number
+  files: number
+}
+
+/** All the transcript bytes one call reads. */
+export const ACTIVITY_TAIL_BYTES = 4 * 1024 * 1024
+/** Newest transcripts looked at: a /clear starts a new one, so the last few hold the activity. */
+export const ACTIVITY_MAX_FILES = 8
+export const ACTIVITY_LIMIT = 100
+/** Longest text kept per item. */
+export const MAX_TEXT = 2000
+
+type Rec = Record<string, any>
+
+const ENVELOPE = /^<channel source="([^"<>]*)"((?:\s+[A-Za-z_][\w.:-]*="[^"]*")*)\s*>\n?([^]*?)\n?<\/channel>$/
+const PASTED = /^<pasted_content id="([^"<>]*)">([^]*)<\/pasted_content id="([^"<>]*)">$/
+const TICK = /^\[scheduled-tick [^\]\n]*\][^\n]*?the "([^"\n]+)" schedule/
+const TELEGRAM_REPLY = /^mcp__.*telegram.*__reply$/
+const SEND_MAIL = /^mcp__.+__send_mail$/
+
+/** Attribute values as Claude Code escapes them. */
+const unescape = (v: string) =>
+  v.replace(/&(quot|apos|lt|gt|amp|#\d+|#x[0-9a-f]+);/gi, (m, e: string) => {
+    const k = e.toLowerCase()
+    if (k === 'quot') return '"'
+    if (k === 'apos') return "'"
+    if (k === 'lt') return '<'
+    if (k === 'gt') return '>'
+    if (k === 'amp') return '&'
+    const n = k.startsWith('#x') ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10)
+    return Number.isFinite(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m
+  })
+
+function sourceOf(s: string): ChannelSource | null {
+  if (s === 'mail' || s === 'bot-mesh') return 'mail'
+  if (s === 'scheduler') return 'schedule'
+  if (/(^|:)telegram$/.test(s)) return 'telegram'
+  return null // web (the thread shows it), or one we do not know
+}
+
+/** A time to show: the channel's own (ISO, or ms since the epoch), else the record's. */
+function isoOf(...cands: unknown[]): string | null {
+  for (const c of cands) {
+    if (typeof c !== 'string' || !c) continue
+    const ms = /^\d{10,}$/.test(c) ? Number(c) : Date.parse(c)
+    if (Number.isFinite(ms)) return new Date(ms).toISOString()
+  }
+  return null
+}
+
+function capped(text: string): string {
+  if (text.length <= MAX_TEXT) return text
+  return `${text.slice(0, MAX_TEXT)}\n[… ${text.length - MAX_TEXT} more characters not shown]`
+}
+
+/** The text of a prompt: a string, or its text blocks (a tool's result is no prompt). */
+function promptOf(c: unknown): string {
+  if (typeof c === 'string') return c
+  if (!Array.isArray(c) || c.some(b => b?.type === 'tool_result')) return ''
+  return c.filter(b => b?.type === 'text' && typeof b.text === 'string').map(b => b.text as string).join('\n')
+}
+
+const unwrap = (s: string): string => {
+  const t = s.trim()
+  const w = PASTED.exec(t)
+  return w && w[1] === w[3] ? w[2]!.trim() : t
+}
+
+interface Inbound {
+  key: string
+  item: Omit<ChannelItem, 'key' | 'ts'>
+  ts: string | null
+  /** Telegram: the chat and who wrote in it. */
+  chat?: { id: string; name: string }
+}
+
+/** One prompt as an inbound item, or null when it is none of ours. */
+function inbound(prompt: string): Inbound | null {
+  const s = unwrap(prompt)
+  const env = ENVELOPE.exec(s)
+  if (env) {
+    const source = sourceOf(env[1]!)
+    if (!source) return null
+    const a: Record<string, string> = {}
+    for (const [, k, v] of env[2]!.matchAll(/([A-Za-z_][\w.:-]*)="([^"]*)"/g)) a[k!] = unescape(v!)
+    let body = env[3]!
+    const key = s.slice(0, s.indexOf('>') + 1)
+    const ts = isoOf(a.ts)
+    if (source === 'telegram') {
+      const files = [a.image_path ? basename(a.image_path) : '', a.attachment_name || a.attachment_kind || ''].filter(Boolean)
+      const name = a.user || a.user_id || a.chat_id || ''
+      return {
+        key, ts,
+        item: { source, direction: 'in', ...(name ? { from: name } : {}), text: capped(body), ...(files.length ? { files } : {}) },
+        ...(a.chat_id && name ? { chat: { id: a.chat_id, name } } : {}),
+      }
+    }
+    if (source === 'mail') {
+      // The channel puts the subject on top of the body (channels/mail/mail.ts); it is shown apart.
+      const head = a.subject ? `✉️  ${a.subject}\n\n` : ''
+      if (head && body.startsWith(head)) body = body.slice(head.length)
+      return { key, ts, item: { source, direction: 'in', ...(a.from ? { from: a.from } : {}), ...(a.subject ? { subject: a.subject } : {}), text: capped(body) } }
+    }
+    return { key, ts, item: { source, direction: 'in', ...(a.schedule ? { from: a.schedule } : {}), text: capped(body) } }
+  }
+  const tick = TICK.exec(s)
+  if (tick) {
+    // A typed run carries no run id, so its stamp is only the minute: the whole first line, which
+    // names the schedule, keeps two schedules due in the same minute apart.
+    const nl = s.indexOf('\n')
+    return { key: nl < 0 ? s : s.slice(0, nl), ts: null, item: { source: 'schedule', direction: 'in', from: tick[1]!, text: capped(s) } }
+  }
+  return null
+}
+
+/** The prompt a record carries, if it is one that can begin a turn. */
+function promptIn(r: Rec): string {
+  if (r.isSidechain) return ''
+  if (r.type === 'user') return promptOf(r.message?.content)
+  if (r.type === 'attachment' && r.attachment?.type === 'queued_command') return promptOf(r.attachment.prompt)
+  if (r.type === 'queue-operation' && r.operation === 'enqueue') return promptOf(r.content)
+  return ''
+}
+
+const fileNames = (v: unknown): string[] | undefined => {
+  if (!Array.isArray(v)) return undefined
+  const names = v.filter((f): f is string => typeof f === 'string' && !!f).map(f => basename(f))
+  return names.length ? names : undefined
+}
+
+const byTime = (a: ChannelItem, b: ChannelItem) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0)
+
+/** Is this line worth decoding and a JSON.parse? Most of a transcript is tool results and thinking. */
+const candidate = (line: Buffer) =>
+  line.includes('<channel source=') || line.includes('[scheduled-tick ') ||
+  (line.includes('"tool_use"') && (line.includes('__reply"') || line.includes('__send_mail"')))
+
+/** The candidate lines of a chunk, decoded one by one: the chunk itself never becomes a string. */
+function* candidateLines(chunk: Buffer, cut: boolean): Generator<string> {
+  let start = 0
+  if (cut) {
+    const nl = chunk.indexOf(0x0a)
+    if (nl < 0) return
+    start = nl + 1
+  }
+  while (start < chunk.length) {
+    let end = chunk.indexOf(0x0a, start)
+    if (end < 0) end = chunk.length
+    const line = chunk.subarray(start, end)
+    if (candidate(line)) yield line.toString('utf8')
+    start = end + 1
+  }
+}
+
+/**
+ * Items in a run of transcript lines, oldest first. `cut`: it starts mid-file, so its first
+ * line is a fragment and is dropped. Malformed lines are skipped.
+ */
+export function parseChannelActivity(chunk: Buffer | string, cut = false): ChannelItem[] {
+  const out: ChannelItem[] = []
+  const seen = new Set<string>()
+  const chats = new Map<string, string>()
+  const replies: { item: ChannelItem; chat: string }[] = []
+  for (const line of candidateLines(typeof chunk === 'string' ? Buffer.from(chunk) : chunk, cut)) {
+    let r: Rec
+    try {
+      r = JSON.parse(line)
+    } catch {
+      continue // a fragment, or the line still being written
+    }
+    if (!r || typeof r !== 'object') continue
+    const prompt = promptIn(r)
+    if (prompt) {
+      const got = inbound(prompt)
+      if (!got) continue
+      if (got.chat) chats.set(got.chat.id, got.chat.name)
+      const key = `in ${got.key}`
+      if (seen.has(key)) continue
+      const ts = got.ts ?? isoOf(r.timestamp)
+      if (!ts) continue
+      seen.add(key)
+      out.push({ key, ts, ...got.item })
+      continue
+    }
+    if (r.type !== 'assistant' || r.isSidechain || !Array.isArray(r.message?.content)) continue
+    const ts = isoOf(r.timestamp)
+    if (!ts) continue
+    for (const b of r.message.content as Rec[]) {
+      if (b?.type !== 'tool_use' || typeof b.name !== 'string') continue
+      const input: Rec = b.input && typeof b.input === 'object' ? b.input : {}
+      const key = `out ${String(b.id ?? `${ts} ${out.length}`)}`
+      if (seen.has(key)) continue
+      if (TELEGRAM_REPLY.test(b.name)) {
+        seen.add(key)
+        const chat = input.chat_id === undefined ? '' : String(input.chat_id)
+        const files = fileNames(input.files)
+        const item: ChannelItem = { key, ts, source: 'telegram', direction: 'out', text: capped(String(input.text ?? '')), ...(files ? { files } : {}) }
+        out.push(item)
+        replies.push({ item, chat })
+      } else if (SEND_MAIL.test(b.name)) {
+        seen.add(key)
+        out.push({
+          key, ts, source: 'mail', direction: 'out',
+          ...(input.to ? { to: String(input.to) } : {}),
+          ...(input.subject ? { subject: String(input.subject) } : {}),
+          text: capped(String(input.body ?? '')),
+        })
+      }
+    }
+  }
+  // A reply names its chat by the person who wrote in it, when the tail shows one.
+  for (const { item, chat } of replies) if (chat) item.to = chats.get(chat) ?? chat
+  return out.sort(byTime)
+}
+
+export interface ReadActivityOpts {
+  /** Claude Code's projects folder (a provider bot has its own). */
+  root?: string
+  limit?: number
+  /** Bytes read in all. */
+  budget?: number
+  maxFiles?: number
+}
+
+/** The newest `limit` items of the bot in `botDir`. Never reads more than `budget` bytes. Never throws. */
+export function readChannelActivity(botDir: string, o: ReadActivityOpts = {}): ChannelActivity {
+  const limit = Math.max(1, o.limit ?? ACTIVITY_LIMIT)
+  let left = Math.max(0, o.budget ?? ACTIVITY_TAIL_BYTES)
+  const res: ChannelActivity = { items: [], scannedBytes: 0, files: 0 }
+  const dir = transcriptDir(botDir, o.root ?? projectsRoot())
+  if (!dir) return res
+  let files: { path: string; mtime: number; size: number }[] = []
+  try {
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.jsonl')) continue
+      try {
+        const st = statSync(join(dir, f))
+        if (st.isFile() && st.size > 0) files.push({ path: join(dir, f), mtime: st.mtimeMs, size: st.size })
+      } catch { /* gone meanwhile */ }
+    }
+  } catch {
+    return res
+  }
+  files = files.sort((a, b) => b.mtime - a.mtime).slice(0, o.maxFiles ?? ACTIVITY_MAX_FILES)
+  // Newest first: once these hold `limit` items, older files can only add older ones. A message
+  // is known by its envelope's opening tag, a typed run's first line or its tool call's id, so a
+  // session resumed into a new file (which repeats its history) shows it once.
+  const found = new Map<string, ChannelItem>()
+  for (const f of files) {
+    if (left <= 0 || found.size >= limit) break
+    const take = Math.min(left, f.size)
+    const tail = readTailBytes(f.path, take)
+    if (!tail) continue
+    left -= take
+    res.scannedBytes += take
+    res.files++
+    for (const it of parseChannelActivity(tail.bytes, tail.truncated)) if (!found.has(it.key)) found.set(it.key, it)
+  }
+  res.items = [...found.values()].sort(byTime).slice(-limit)
+  return res
+}

@@ -8,12 +8,14 @@
 // `links`: http(s) addresses open in a new tab (not inside code blocks).
 // `reactions`: double-tap/double-click a bubble to 👍; the ☺ button or a right-click
 // opens a picker. A single tap and a long-press are left to the browser.
+// `others`: what the bot did on its other channels, set in by time, read-only: a chip names the
+// channel, the text is plain (never markers, links or HTML) and attachments are names only.
 
 import {
   useEffect, useLayoutEffect, useRef, useState,
   type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
 } from 'react'
-import { api, type ChatLine } from '../api.ts'
+import { api, type ChannelItem, type ChatLine } from '../api.ts'
 import type { ReactionSummary } from '../../lib/channels/chat-reactions.ts'
 import {
   DEFAULT_REACTION, REACTION_PICKER, hasReaction, isDoubleTap, reactionsSig, toggledReactions, type Tap,
@@ -22,6 +24,7 @@ import { splitMarkers } from '../../lib/channels/chat-markers.ts'
 import { splitCode } from '../chat-code.ts'
 import { LinkedText } from './LinkedText.tsx'
 import { addStaged, removeStaged, sendPlan, type Staged } from '../chat-staging.ts'
+import { interleave, otherWho, SOURCE_LABEL } from '../chat-activity.ts'
 
 /** A code block in a message: monospace, scrolls sideways, its own Copy (just this block). */
 function CodeBlock({ code, copy, lang }: { code: string; copy: string; lang?: string }) {
@@ -147,6 +150,8 @@ export interface ChatThreadProps {
   reactor?: Reactor
   /** http(s) addresses in messages are links (new tab). Off unless set: plain text. */
   links?: boolean
+  /** The bot's other channels (Telegram, mail, schedules), shown among the lines by time. */
+  others?: readonly ChannelItem[]
 }
 
 /**
@@ -448,14 +453,46 @@ function MessageRow({
   )
 }
 
+/** Longer than this, an other channel's text is folded to a few lines until tapped. */
+const FOLD_CHARS = 280
+
+/** One thing from another channel: its chip, who, the plain text, file names. No reactions. */
+function OtherRow({ bot, item }: { bot: string; item: ChannelItem }) {
+  const long = item.text.length > FOLD_CHARS
+  const [open, setOpen] = useState(false)
+  const who = otherWho(item, bot)
+  return (
+    <div className={`chat-row ${item.direction} chat-other src-${item.source}`}>
+      <div className="chat-col">
+        <div className="chat-bubble">
+          <div className="chat-other-head tiny">
+            <span className="chat-src">{SOURCE_LABEL[item.source]}</span>
+            {who && <span className="chat-other-who">{who}</span>}
+          </div>
+          {item.subject && <div className="chat-other-subject small">{item.subject}</div>}
+          {item.text && <div className={`chat-text${long && !open ? ' folded' : ''}`}>{item.text}</div>}
+          {long && (
+            <button type="button" className="chat-other-more tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+              {open ? 'Show less' : 'Show all'}
+            </button>
+          )}
+          {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
+          <div className="chat-meta tiny faint">{timeOf(item.ts)}</div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /** Smallest list height `fit` will set; below that the page scrolls instead. */
 const FIT_MIN_PX = 160
 
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
   formatText, youLabel = 'you', botLabel, onSent, sender, composerExtra, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
-  reactions: reactionsOn = false, reactor, links = false,
+  reactions: reactionsOn = false, reactor, links = false, others,
 }: ChatThreadProps) {
+  const rows = interleave(lines, others ?? [])
   const [viewing, setViewing] = useState<string | null>(null)
   // Optimistic reactions until the lines catch up; dropped once the line says the same.
   const [over, setOver] = useState<Record<string, ReactionSummary[]>>({})
@@ -499,7 +536,7 @@ export function ChatThread({
   useLayoutEffect(() => {
     const el = scrollRef.current
     if (el && pinned.current) el.scrollTop = el.scrollHeight
-  }, [lines.length])
+  }, [rows.length])
   // A loaded picture changes the height.
   const onImgLoad = () => {
     const el = scrollRef.current
@@ -543,12 +580,12 @@ export function ChatThread({
   return (
     <div ref={rootRef} className={`chat-thread${fit ? ' fit' : ''}${className ? ` ${className}` : ''}`}>
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
-        {lines.length === 0 && <div className="chat-empty small muted">{emptyText}</div>}
-        {lines.map(l => (
-          <MessageRow key={l.id} bot={bot} line={l} text={formatText ? formatText(l) : l.text}
-            reactions={shownReactions(l)} canReact={reactionsOn} picking={picker === l.id} links={links}
+        {rows.length === 0 && <div className="chat-empty small muted">{emptyText}</div>}
+        {rows.map(r => r.kind === 'other' ? <OtherRow key={`o:${r.item.key}`} bot={bot} item={r.item} /> : (
+          <MessageRow key={r.line.id} bot={bot} line={r.line} text={formatText ? formatText(r.line) : r.line.text}
+            reactions={shownReactions(r.line)} canReact={reactionsOn} picking={picker === r.line.id} links={links}
             youLabel={youLabel} botLabel={botLabel ?? bot} onImage={setViewing} onLoad={onImgLoad}
-            onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} />
+            onReact={e => react(r.line, e)} onPicker={open => setPicker(open ? r.line.id : null)} />
         ))}
       </div>
       {reactErr && <div className="chat-err small" role="alert">{reactErr}</div>}

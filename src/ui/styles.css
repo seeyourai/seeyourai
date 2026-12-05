@@ -673,6 +673,23 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 }
 .chat-code-copy:hover, .chat-code-copy:focus-visible { color: var(--text); }
 .chat-meta { align-self: flex-end; }
+/* "All channels": what the bot did on Telegram, mail and schedules, among the thread. Read-only,
+   so it looks unlike a message of the thread: dashed, on the list's own background, a channel chip. */
+.chat-other .chat-bubble, .chat-row.in.chat-other .chat-bubble { border-style: dashed; border-color: var(--src, var(--border)); background: var(--surface); font-size: 13.5px; }
+.chat-other.src-telegram { --src: color-mix(in srgb, var(--info) 55%, var(--border)); --src-text: var(--info); }
+.chat-other.src-mail { --src: color-mix(in srgb, var(--warn) 55%, var(--border)); --src-text: var(--warn); }
+.chat-other.src-schedule { --src: color-mix(in srgb, #a78bfa 55%, var(--border)); --src-text: #a78bfa; }
+.chat-other-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; color: var(--text-dim); }
+.chat-src {
+  flex: none; padding: 0 7px; border-radius: 999px; border: 1px solid var(--src, var(--border));
+  color: var(--src-text, var(--text-dim)); font-weight: 600; letter-spacing: .02em;
+}
+.chat-other-who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.chat-other-subject { font-weight: 600; }
+.chat-other .chat-text.folded { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.chat-other-more { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--info); cursor: pointer; font: inherit; }
+.chat-channels { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0; }
+.chat-channels .note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .chat-img { padding: 0; border: 0; background: none; cursor: zoom-in; display: block; border-radius: 10px; overflow: hidden; }
 .chat-img img { display: block; max-width: 100%; max-height: 320px; object-fit: contain; border-radius: 10px; }
 .chat-file { color: var(--info); text-decoration: underline; }

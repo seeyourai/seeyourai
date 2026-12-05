@@ -1,18 +1,22 @@
 // The read-only insight routes: the schedules and the calendar, what is in a bot's
 // folder, the links bots declare, usage and telemetry from their transcripts, the
-// fleet and recent activity.
+// fleet and recent activity, and what one bot did on its other channels.
 
+import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { botRefs, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { botEnvPath, botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { browseBotDir, fileBrowserPolicy, readBotAsset, readBotFile } from '../lib/bot/botfiles.ts'
 import { gatherLinks, LINKS_FILE } from '../lib/bot/bot-links.ts'
 import { inventoryBot } from '../lib/bot/inspect.ts'
 import { mergeRemoteFleet } from '../lib/channels/remote-fleet.ts'
 import { gatherTelemetry } from '../lib/claude/telemetry.ts'
+import { ACTIVITY_LIMIT, readChannelActivity } from '../lib/claude/channel-activity.ts'
+import { declaredProjectsRoot } from '../lib/bot/provider.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { gatherActivity } from './activity.ts'
 import { gatherBriefs, gatherFleet } from './fleet.ts'
 import type { RemoteServices } from './remote-services.ts'
-import { failed, homeOf, knownBots, nostore, type RouteCtx } from './route-kit.ts'
+import { errorText, failed, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 import { gatherScheduleRuns, gatherSchedules } from './schedules.ts'
 import { buildCalendar } from '../lib/bot/schedule-view.ts'
 import { gatherUsage } from './usage.ts'
@@ -24,7 +28,9 @@ export interface InsightOpts {
   remote: RemoteServices
 }
 
-export async function insightRoutes(_req: Request, url: URL, _ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
+const ACTIVITY_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/activity$/
+
+export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
   const bots = knownBots(o)
   const running = { ...bots, hasSession: o.hasSession }
   if (url.pathname === '/api/schedules' || url.pathname === '/api/calendar') {
@@ -167,6 +173,28 @@ export async function insightRoutes(_req: Request, url: URL, _ctx: RouteCtx, o: 
       return Response.json(remote ? mergeRemoteFleet(local, remote) : local, nostore)
     } catch (err) {
       return failed(err)
+    }
+  }
+  // GET /api/bot/<name>/activity?limit=: what the bot did on Telegram, mail and schedules, read
+  // from the tails of its transcripts (lib/claude/channel-activity.ts) for Talk's "All channels".
+  // The text is the people's own, so a full-access device only.
+  const activity = ACTIVITY_RE.exec(url.pathname)
+  if (activity) {
+    const denied = requireFull(ctx.access)
+    if (denied) return denied
+    if (req.method !== 'GET') return no('GET only', 405)
+    try {
+      const ref = await resolveBotRef(activity[1]!, bots)
+      if (!ref) return no(`unknown bot: ${activity[1]}`, 404)
+      const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || ACTIVITY_LIMIT))
+      const home = homeOf(o)
+      // A provider bot keeps its transcripts in its own config folder.
+      const root = await readFile(botEnvPath(o.botsDir ?? botsDirOf(home), ref.name), 'utf8')
+        .then(t => declaredProjectsRoot(parseEnvFile(t), home, ref.name), () => undefined) // a folder bot has no .env
+      const { items } = readChannelActivity(ref.dir, { limit, ...(root ? { root } : {}) })
+      return Response.json({ bot: ref.name, items }, nostore)
+    } catch (err) {
+      return no(errorText(err), 500)
     }
   }
   if (url.pathname === '/api/activity') {
