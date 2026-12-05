@@ -9,7 +9,6 @@ import {
   audioExt,
   createVoiceService,
   defaultRunner,
-  isNothing,
   isPromptEcho,
   installedVoices,
   clampPitch,
@@ -78,16 +77,6 @@ describe('transcript helpers', () => {
     expect(sanitizeTranscript(' Hello\nthere [BLANK_AUDIO]\t\u001b[31m ')).toBe('Hello there [31m')
     expect(sanitizeTranscript('x'.repeat(5000)).length).toBe(2000)
   })
-  test('isNothing catches silence tokens and stock hallucinations, not real speech', () => {
-    for (const t of ['', '[BLANK_AUDIO]', '(music)', 'you', 'Thank you.', 'Thanks for watching!', 'ok', 'Okay.', 'Um.', '.', 'x']) {
-      expect(isNothing(t)).toBe(true)
-    }
-    expect(isNothing('What is on the shopping list?')).toBe(false)
-    // Ordinary answers in a conversation, not silence.
-    for (const t of ['No.', 'Yes.', 'Yeah.', "I don't know.", '56.', '7', 'B.', 'Hi!']) {
-      expect({ t, nothing: isNothing(t) }).toEqual({ t, nothing: false })
-    }
-  })
   test('isPromptEcho drops whisper reciting its prompt, keeps real requests', () => {
     const prompt = vocabPrompt(CFG, 'alphabot', ['alphabot', 'devbot', 'gammabot'])
     // Two made-up clips where whisper recites its prompt.
@@ -149,6 +138,19 @@ describe('transcribe', () => {
     const f = fakeRunner({ whisperOut: ' you\n' })
     const r = await service(f.run).transcribe(audio(), 'audio/webm')
     expect(r).toMatchObject({ text: '', empty: true, reason: 'nothing-heard' })
+  })
+
+  test('a cough is not sent: "Ahem." and "(coughs)" come back empty', async () => {
+    for (const out of [' Ahem.\n', ' (coughs)\n', ' [Music]\n', ' ...\n']) {
+      const r = await service(fakeRunner({ whisperOut: out }).run).transcribe(audio(), 'audio/webm')
+      expect({ out, r }).toMatchObject({ out, r: { text: '', empty: true, reason: 'nothing-heard' } })
+    }
+  })
+
+  test('annotations are stripped and the words around them are sent', async () => {
+    const f = fakeRunner({ whisperOut: ' (coughs) What time is it? [BLANK_AUDIO]\n' })
+    const r = await service(f.run).transcribe(audio(), 'audio/webm')
+    expect(r).toMatchObject({ text: 'What time is it?', empty: false })
   })
 
   test('missing binaries: a clear 503 naming what is missing, and nothing is run', async () => {
