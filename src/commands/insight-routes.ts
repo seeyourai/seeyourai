@@ -205,8 +205,10 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       const limit = Math.min(1000, Math.max(1, Number(url.searchParams.get('limit')) || 300))
       const sinceHours = Number(url.searchParams.get('sinceHours')) || undefined
+      // ?bot=: one bot's (its page's Activity tab), so its events are not crowded out of `limit`.
+      const bot = url.searchParams.get('bot') || undefined
       return Response.json(
-        await gatherActivity({ botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, hasSession: o.hasSession, limit, sinceHours }),
+        await gatherActivity({ botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, hasSession: o.hasSession, limit, sinceHours, bot }),
         nostore,
       )
     } catch (err) {

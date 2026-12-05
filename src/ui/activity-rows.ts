@@ -1,0 +1,135 @@
+// The Activity list, as data: what a row says, which rows a filter keeps, and where a row leads.
+// The same list is the top-level Activity page and a bot's Activity tab (filtered to it), so both
+// read from here. Pure, and imports only other pure modules, so the tests compile it (api.ts
+// reads `location`).
+
+import type { ChannelItem } from './chat-activity.ts'
+import { botTabHref } from './bot-tabs.ts'
+import { clock, relative } from './format.ts'
+
+/** One event (GET /api/activity, commands/activity.ts — by hand: no server import here). */
+export interface ActivityEvent {
+  ts: string
+  bot: string
+  kind: string
+  text: string
+  detail?: string
+  /** mail: the recipient (`bot` is the sender). */
+  peer?: string
+  subject?: string
+  /** mail: still in the recipient's inbox, or delivered. */
+  state?: 'pending' | 'processed'
+  /** Something went wrong: a short label. The text says what. */
+  problem?: string
+}
+
+/** How a kind looks. A new source adds its kind here; an unknown kind shows under its own name. */
+export interface KindLook { label: string; tone: string }
+export const KINDS: Record<string, KindLook> = {
+  chat: { label: 'chat', tone: 'var(--accent)' },
+  telegram: { label: 'telegram', tone: 'var(--info)' },
+  mail: { label: 'mail', tone: 'var(--info)' },
+  system: { label: 'system', tone: 'var(--text-faint)' },
+}
+export const kindLook = (kind: string): KindLook => KINDS[kind] ?? { label: kind, tone: 'var(--text-faint)' }
+
+export interface ActivityFilter {
+  /** Only events this bot took part in (it, or mail to it). */
+  bot: string | null
+  kind: string | null
+  problemsOnly: boolean
+}
+export const NO_FILTER: ActivityFilter = { bot: null, kind: null, problemsOnly: false }
+
+/** It is this bot's event, or mail to it. */
+export const involves = (e: ActivityEvent, bot: string): boolean => e.bot === bot || e.peer === bot
+
+export function filterActivity(events: readonly ActivityEvent[], f: ActivityFilter): ActivityEvent[] {
+  return events.filter(e =>
+    (!f.bot || involves(e, f.bot)) && (!f.kind || e.kind === f.kind) && (!f.problemsOnly || !!e.problem))
+}
+
+/** Every bot in the list (senders and recipients), for the bot filter. */
+export function activityBots(events: readonly ActivityEvent[]): string[] {
+  return [...new Set(events.flatMap(e => (e.peer ? [e.bot, e.peer] : [e.bot])))].filter(Boolean).sort()
+}
+
+/** The kinds in the list, each with how many. */
+export function kindCounts(events: readonly ActivityEvent[]): [string, number][] {
+  const n = new Map<string, number>()
+  for (const e of events) n.set(e.kind, (n.get(e.kind) ?? 0) + 1)
+  return [...n].sort(([a], [b]) => a.localeCompare(b))
+}
+
+/**
+ * A bot's Telegram traffic (its transcripts, GET /api/bot/<name>/activity) as events, for its
+ * Activity tab. Its mail is already in the list from the mail log, and its schedules have their
+ * own history, so only Telegram is taken.
+ */
+export function telegramEvents(items: readonly ChannelItem[], bot: string): ActivityEvent[] {
+  return items
+    .filter(i => i.source === 'telegram')
+    .map(i => ({ ts: i.ts, bot, kind: 'telegram', text: `${i.direction === 'in' ? `${i.from || 'someone'} →` : `${bot} →`} ${i.text}` }))
+}
+
+/** Two lists as one, newest first. */
+export function mergeActivity(...lists: readonly (readonly ActivityEvent[])[]): ActivityEvent[] {
+  return lists.flat().sort((a, b) => (a.ts < b.ts ? 1 : a.ts > b.ts ? -1 : 0))
+}
+
+/** What a row shows. */
+export interface ActivityRow {
+  key: string
+  /** "4:15 PM"; `full` is the date and time. */
+  time: string
+  full: string
+  ago: string
+  bot: string
+  /** mail: who it went to. */
+  to?: string
+  kind: KindLook
+  problem: string | null
+  /** mail: "pending" while it waits in the inbox. */
+  state?: string
+  subject?: string
+  text: string
+  /** Where tapping it goes, or nowhere. */
+  href: string | null
+  /** A problem's link, said out loud ("Open homebot ›"). */
+  open: string | null
+}
+
+const remote = (bot: string) => bot.includes('@')
+
+/**
+ * Where a row leads. Chat and Telegram: the bot's chat. A problem: the bot's page, where what
+ * is wrong is explained and Restart is (on its own page already: its live session, in Terminal);
+ * mail that was not picked up: the recipient's page. Anything else, from the whole-fleet list:
+ * the bot's own Activity. A bot on another computer is not linked.
+ */
+export function rowHref(e: ActivityEvent, scopedTo: string | null): string | null {
+  const who = e.problem && e.kind === 'mail' && e.peer ? e.peer : e.bot
+  if (!who || remote(who)) return null
+  if (e.kind === 'chat' || e.kind === 'telegram') return botTabHref(who, 'chat')
+  if (e.problem) return who === scopedTo ? `/terminal?bot=${encodeURIComponent(who)}` : botTabHref(who, 'chat')
+  return scopedTo ? null : botTabHref(who, 'activity')
+}
+
+export function activityRow(e: ActivityEvent, i: number, o: { now: number; scopedTo?: string | null }): ActivityRow {
+  const href = rowHref(e, o.scopedTo ?? null)
+  return {
+    key: `${e.ts}-${e.kind}-${i}`,
+    time: clock(e.ts),
+    full: new Date(e.ts).toLocaleString(),
+    ago: relative(e.ts, o.now),
+    bot: e.bot,
+    ...(e.kind === 'mail' && e.peer ? { to: e.peer } : {}),
+    kind: kindLook(e.kind),
+    problem: e.problem ?? null,
+    ...(e.state === 'pending' ? { state: 'pending' } : {}),
+    ...(e.subject ? { subject: e.subject } : {}),
+    text: e.text,
+    href,
+    open: !e.problem || !href ? null : href.startsWith('/terminal') ? 'Open its terminal ›' : `Open ${e.kind === 'mail' && e.peer ? e.peer : e.bot} ›`,
+  }
+}

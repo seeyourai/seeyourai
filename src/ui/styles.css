@@ -348,6 +348,45 @@ a.botrow:hover { background: #141414; }
 .chip:hover { color: var(--text); }
 .chip.on { color: var(--text); border-color: #3a3a3a; background: var(--raised); }
 
+/* ---------- activity (components/ActivityFeed.tsx) ---------- */
+
+.act-filters { margin: 14px 0 10px; }
+select.chip { appearance: none; -webkit-appearance: none; font: inherit; font-size: 12px; padding-right: 24px;
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 9px center; }
+.chip.act-problems-on { border-color: rgba(239,68,68,.45); }
+/* Wide: one line — time, bot, kind, text, how long ago — in columns shared by every row. */
+.act-list { display: grid; grid-template-columns: 76px max-content max-content minmax(0, 1fr) max-content; column-gap: 10px; padding-top: 4px; padding-bottom: 4px; }
+.act-row {
+  grid-column: 1 / -1; display: grid; grid-template-columns: subgrid;
+  grid-template-areas: "when who tags text ago"; align-items: baseline;
+  padding: 9px 2px; border-bottom: 1px solid var(--border-soft); font-size: 13px;
+}
+.act-row:last-child { border-bottom: 0; }
+.act-row.is-problem { box-shadow: inset 2px 0 0 var(--err); background: rgba(239,68,68,.05); padding-left: 10px; }
+.act-when { grid-area: when; font-family: var(--mono); font-size: 12px; color: var(--text-faint); }
+.act-who { grid-area: who; display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+/* The bot's whole name, always, never cut to "hel…". */
+.act-who .botname { flex-wrap: wrap; }
+.act-who .botname-name { overflow: visible; }
+.act-tags { grid-area: tags; display: inline-flex; gap: 5px; }
+.act-ago { grid-area: ago; font-size: 11px; color: var(--text-faint); white-space: nowrap; }
+.act-text { grid-area: text; min-width: 0; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.act-text.open { white-space: pre-wrap; overflow-wrap: anywhere; }
+.act-row.is-problem .act-text { color: var(--text); white-space: normal; overflow-wrap: anywhere; }
+.act-open { color: var(--info); white-space: nowrap; }
+/* A phone: the time, the whole name and the tags, then the text on its own line. The tags drop
+   below the name when both do not fit; the name itself never breaks. */
+@media (max-width: 859px) {
+  .act-list { display: block; }
+  .act-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+  .act-who { flex-wrap: wrap; white-space: normal; }
+  .act-who .botname-name { overflow-wrap: normal; white-space: nowrap; }
+  .act-tags { margin-left: auto; }
+  .act-ago { display: none; }
+  .act-text { flex-basis: 100%; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
+  .act-text.open { display: block; -webkit-line-clamp: unset; }
+}
+
 /* ---------- tables / rows ---------- */
 
 .list { display: flex; flex-direction: column; }

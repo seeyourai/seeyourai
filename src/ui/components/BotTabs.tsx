@@ -1,15 +1,15 @@
-// A bot's page: its tab bar, and the two tabs that are new here, Chat and Activity. The other
-// tabs hold the page's existing panels, moved (views/BotPage.tsx).
+// A bot's page: its tab bar, and the two tabs that are new here, Chat and Activity (the Activity
+// page's list, components/ActivityFeed.tsx). The other tabs hold the page's existing panels,
+// moved (views/BotPage.tsx).
 
-import { api } from '../api.ts'
-import { usePoll } from '../hooks.ts'
 import { useChatThread } from '../useChatThread.ts'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_TABS, botTabHref, type BotTab } from '../bot-tabs.ts'
-import { ErrorBox, Loading } from './basics.tsx'
+import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { ChatThread } from './ChatThread.tsx'
 import { AllChannelsChip, useAllChannels } from './AllChannels.tsx'
+import { ActivityFeed } from './ActivityFeed.tsx'
 
 /** The tabs, as links: each is an address (cmd-click, Back). Scrolls sideways on a phone. */
 export function BotTabBar({ bot, tab }: { bot: string; tab: BotTab }) {
@@ -57,17 +57,7 @@ export function BotChatTab({ bot }: { bot: string }) {
   )
 }
 
-/** What the bot did on Telegram, mail and schedules (GET /api/bot/<name>/activity), read-only. */
+/** What the bot did: its chat, Telegram, mail, restarts and problems. The Activity page's list, filtered to it. */
 export function BotActivityTab({ bot }: { bot: string }) {
-  const state = usePoll(() => api.botActivity(bot), 10_000, [bot])
-  if (!state.data) return state.error ? <ErrorBox error={state.error} /> : <Loading what="Reading its activity" />
-  return (
-    <>
-      {state.error && <ErrorBox error={state.error} />}
-      <div className="tiny faint" style={{ marginBottom: 8 }}>Telegram, mail and schedules · newest at the bottom · read-only</div>
-      {/* The same rows as Chat's All channels, with no web thread among them. */}
-      <ChatThread bot={bot} thread={THREAD} lines={[]} others={state.data.items} readOnly fit
-        emptyText={`Nothing from ${bot} on Telegram, mail or schedules yet.`} />
-    </>
-  )
+  return <ActivityFeed bot={bot} />
 }
