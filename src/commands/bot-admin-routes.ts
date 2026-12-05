@@ -18,6 +18,8 @@ import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
 import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
+import { RestartQueue, useSharedRestartQueue } from './restart-queue.ts'
+import { staleBots } from './stale-bots.ts'
 import { botNow, type ReadyDeps } from './bot-ready.ts'
 import { botTrouble } from './bot-trouble.ts'
 import { configSet, configUnset, isSecretKey } from './bots.ts'
@@ -114,9 +116,51 @@ export function cliCommand(compiled: boolean, harnessDir: string, args: readonly
   return compiled ? [process.execPath, ...args] : [process.execPath, join(harnessDir, 'src', 'cli.ts'), ...args]
 }
 
+const restartNow = (o: BotAdminOpts, name: string) =>
+  execCapture(cliCommand(isCompiledPath(import.meta.path), o.givenHarnessDir!, ['bot', 'restart', name]))
+
+/** The queue of "restart when idle" bots: one restart at a time, each on an idle pane. */
+const idleQueue = (o: BotAdminOpts): RestartQueue => useSharedRestartQueue(() => new RestartQueue({
+  now: Date.now,
+  paneOf: async bot => {
+    const session = (await declaredBot(homeOf(o), bot))?.session ?? bot
+    return (await o.hasSession(session)) ? capturePane(session) : null
+  },
+  restart: async bot => {
+    // A bot that someone else is already restarting is left to them.
+    if (await botBusy(homeOf(o), bot)) return
+    await restartNow(o, bot)
+  },
+}))
+
 // Restart, send-command and config: no full-access check of their own (the daemon's
 // gate decides), and errors answered as the dashboard always has.
 async function controlRoutes(req: Request, url: URL, _ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  // Restart when idle: queue the bot (or take it out with {cancel:true}). The queue restarts them
+  // one at a time, each only when its pane is neither busy nor on a prompt (restart-queue.ts).
+  // Restart-all: every bot that runs old code.
+  if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/restart-when-idle')) {
+    if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+    const name = botFromPath(url.pathname, 'restart-when-idle')
+    if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    if (!o.givenHarnessDir) return Response.json({ error: 'harness dir unknown on this daemon' }, { status: 500 })
+    const body = (await req.json().catch(() => ({}))) as { cancel?: boolean }
+    const q = idleQueue(o)
+    if (body.cancel) q.cancel(name)
+    else {
+      if (!(await declaredBot(homeOf(o), name))) return Response.json({ error: `unknown bot: ${name}` }, { status: 404 })
+      q.add(name)
+    }
+    return Response.json({ ok: true, state: q.stateOf(name) }, nostore)
+  }
+  if (url.pathname === '/api/bots/restart-stale-when-idle') {
+    if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+    if (!o.givenHarnessDir) return Response.json({ error: 'harness dir unknown on this daemon' }, { status: 500 })
+    const queued = await staleBots(homeOf(o), o.hasSession)
+    const q = idleQueue(o)
+    for (const b of queued) q.add(b)
+    return Response.json({ ok: true, queued }, nostore)
+  }
   // Restart one bot's session, same path as `seeyourai bot restart <bot>`. The name
   // is passed as a spawn arg (no shell) and validated.
   if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/restart')) {
@@ -128,7 +172,7 @@ async function controlRoutes(req: Request, url: URL, _ctx: RouteCtx, o: BotAdmin
     const busy = await botBusy(homeOf(o), name)
     if (busy) return Response.json({ error: busy }, { status: 409 })
     try {
-      const r = await execCapture(cliCommand(isCompiledPath(import.meta.path), o.givenHarnessDir, ['bot', 'restart', name]))
+      const r = await restartNow(o, name)
       const log = `${r.stdout}\n${r.stderr}`.trim().split('\n').filter(Boolean).slice(-15)
       return Response.json(
         { ok: r.code === 0, code: r.code, log },

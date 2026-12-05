@@ -52,6 +52,10 @@ export interface FleetBot {
   costMonth?: number
   /** Optional display glyph from BOT_EMOJI — shown in place of the colour dot when set. */
   emoji?: string
+  /** Started before the last update: runs the old code until it restarts. */
+  updateReady?: boolean
+  /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
+  restartWhenIdle?: 'waiting' | 'restarting'
   /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */
   activeAgents?: number
   /** Model from the newest assistant turn in the live transcript; `model` is only the declared `--model`. Absent if unreadable. */
@@ -137,7 +141,7 @@ export interface Fleet {
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'emoji' | 'lastChat'> &
-  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt'>>
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle'>>
 export interface BotList {
   generatedAt: string
   bots: BotBrief[]
@@ -817,6 +821,10 @@ export const api = {
   answerScreen: (bot: string, id: string, choice: string) => postJSON<{ ok: true }>(`/api/setup/screen/${encodeURIComponent(bot)}`, { id, choice }),
   botState: (bot: string) => getJSON<BotState>(`/api/bot/${encodeURIComponent(bot)}/state`),
   // Same as `seeyourai bot restart <bot>`. One that fails is an ApiError (HTTP 500).
+  /** Queue a restart for when the bot is idle (cancel: take it out of the queue). */
+  restartWhenIdle: (bot: string, cancel = false) => postJSON<{ ok: boolean; state: 'waiting' | 'restarting' | null }>(`/api/bot/${encodeURIComponent(bot)}/restart-when-idle`, { cancel }),
+  /** Queue every bot that runs old code; they restart one at a time. */
+  restartStaleWhenIdle: () => postJSON<{ ok: boolean; queued: string[] }>('/api/bots/restart-stale-when-idle', {}),
   restartBot: (bot: string) => postJSON<{ ok: boolean; code: number; log: string[] }>(`/api/bot/${encodeURIComponent(bot)}/restart`, {}),
   botAction: (bot: string, what: 'start' | 'stop' | 'remove', confirm?: string) =>
     postJSON<ActionResult>(`/api/bot/${encodeURIComponent(bot)}/${what}`, { confirm }),

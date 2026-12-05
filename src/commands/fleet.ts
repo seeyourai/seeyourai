@@ -19,6 +19,8 @@ import { activeTranscript } from '../lib/claude/transcript.ts'
 import { readProcTable, type ProcRow } from '../lib/system/proc.ts'
 import { botChannelStatus, type ChannelState } from '../lib/channels/channel-status.ts'
 import { sessionCreated } from '../lib/system/tmux.ts'
+import { sharedRestartQueue } from './restart-queue.ts'
+import { isStale } from './stale-bots.ts'
 import { countActiveSubagents } from '../lib/claude/subagents.ts'
 import { observedModel, transcriptModel } from '../lib/claude/observed-model.ts'
 import { deliveryStatus, type DeliveryStatus } from '../lib/channels/delivery.ts'
@@ -66,6 +68,10 @@ export interface BotBrief {
   /** Optional display glyph from BOT_EMOJI in the .env — '' when unset. The UI
    *  shows it in place of the computed colour dot (opt-in per bot). */
   emoji: string
+  /** It started before the last update, so it runs the old code until it restarts. */
+  updateReady?: boolean
+  /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
+  restartWhenIdle?: 'waiting' | 'restarting'
   /** The newest message of its web chat (the thread Chat and Talk share), from a 16 KB tail read.
    *  Absent when it has none. Words a person wrote: the routes drop it for a caller without full access. */
   lastChat?: LastChat
@@ -173,6 +179,8 @@ async function readBrief(
   const typedWeb = (providerModel !== undefined || delivery.mode === 'typed') && webServer
   const status = await botChannelStatus(s.bot, session, botCmd, procRows, { mcpWeb: typedWeb }).catch(() => null)
   const channels = channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram'))
+  const updateReady = s.running && (await isStale(home, session))
+  const queued = sharedRestartQueue()?.stateOf(s.bot)
   return {
     projects,
     brief: {
@@ -191,6 +199,8 @@ async function readBrief(
       channelStates: status?.channels ?? [],
       ...(provider ? { provider } : {}),
       emoji,
+      ...(updateReady ? { updateReady } : {}),
+      ...(queued ? { restartWhenIdle: queued } : {}),
       ...withLastChat(home, s.bot),
     },
   }
