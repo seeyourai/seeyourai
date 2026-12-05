@@ -134,11 +134,26 @@ const SCENES: Record<string, Scene> = {
     ready: `${drawn} && document.querySelectorAll('[data-testid="more"] .more-row').length === 8
       && [...document.querySelectorAll('.nav-i.on, .tab-i.on')].every(e => e.textContent?.includes('More'))`,
   },
-  // Every bot, one list: chat, mail between the bots, the watchdog's launches, and homebot's
-  // failed Telegram marked as a problem.
+  // Every bot, one list: chat, mail between the bots, and homebot's failed Telegram marked as a
+  // problem; the restarts that came up fine are folded and hidden behind "Show routine".
   activity: {
     file: 'activity', path: '/activity',
     ready: `${drawn} && !!document.querySelector('.act-row.is-problem') && document.body.innerText.includes('Parcel locker code')`,
+  },
+  // Show routine on, the hour of helperbot's restart picked in the chart (2 hours ago: the
+  // 22nd of 24 bars), and that restart opened: the watchdog lines it was folded from.
+  'activity-open': {
+    file: 'activity-open', path: '/activity',
+    ready: `${drawn} && !!document.querySelector('[data-testid="show-routine"]')`,
+    act: `(async () => {
+      const tick = () => new Promise(r => setTimeout(r, 200))
+      document.querySelector('[data-testid="show-routine"]').click()
+      await tick()
+      document.querySelectorAll('.act-bar')[21].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      await tick()
+      ;[...document.querySelectorAll('.act-row .act-text')].find(e => e.textContent.includes('restarted · all channels connected')).click()
+    })()`,
+    after: `!!document.querySelector('[data-testid="act-lines"]') && !!document.querySelector('[data-testid="hour-filter"]')`,
   },
   // The same, Problems only.
   'activity-problems': {
@@ -258,11 +273,24 @@ function exampleMachine(now: number, bots: BotSpec[]): void {
   const watchdog = (bot: string, lines: [number, string][]) =>
     writeFileSync(join(ROOT, 'bots', bot, '.watchdog', 'harness.log'), lines.map(([ago, l]) => `[${timestamp(new Date(now - ago))}] ${l}`).join('\n') + '\n')
   const tg = 'telegram@claude-plugins-official'
-  watchdog('helperbot', [[9 * HOUR, 'launching: claude'], [9 * HOUR - 6000, 'auto-accepted the development-channels prompt']])
+  // A start or restart writes a burst of lines; the Activity page folds each into one event.
+  const upLines = (bot: string, ago: number, how: 'start' | 'restart'): [number, string][] => [
+    ...(how === 'restart' ? [[ago + 1000, `restarting its service 'bot.${bot}'…`] as [number, string]] : []),
+    [ago, `started session '${bot}'`],
+    [ago - 500, `session '${bot}' is back up. attach with: tmux attach -t ${bot}`],
+    [ago - 900, 'rebased onto origin/main (1a2b3c4)'],
+    [ago - 1200, 'push ok'],
+    [ago - 1500, 'launching: claude'],
+    [ago - 6000, 'auto-accepted the development-channels prompt'],
+    [ago - 9000, 'delivery: channels work (Claude Code registered their messages)'],
+  ]
+  watchdog('helperbot', [...upLines('helperbot', 9 * HOUR, 'start'), ...upLines('helperbot', 2 * HOUR, 'restart')])
   watchdog('researchbot', [
     [14 * HOUR, 'launching: claude'],
     [11 * HOUR, 'agent exited with code 1'],
     [11 * HOUR - 2000, 'launching: claude'],
+    [5 * HOUR, 'agent exited with code 143'],
+    ...upLines('researchbot', 5 * HOUR - 3000, 'start'),
   ])
   watchdog('homebot', [
     [9 * HOUR, 'launching: claude'],

@@ -110,11 +110,16 @@ Ask one bot, and it writes to another by itself. The Machines page logs every le
 
 ## Activity
 
-What happened, across all bots: chat, mail between the bots, launches, and what went wrong, marked
-and linked to the bot. Filter by bot, or show the problems only. A bot's own Activity tab is the
-same list, filtered to it.
+What happened, across all bots: chat, mail between the bots, and what went wrong, marked and
+linked to the bot. The watchdog's lines are folded into one plain event per start, restart or
+failure ("restarted · all channels connected", "telegram failed to connect"); the routine ones
+hide behind Show routine, and a tap opens the lines an event was made from. The chart counts each
+hour by kind, problems in red; tap a bar for that hour. Filter by bot, or show the problems only.
+A bot's own Activity tab is the same list, filtered to it.
 
 ![Activity page](media/activity-desktop.webp)
+
+![One hour picked in the chart, a restart opened, on a phone](media/activity-open-phone.webp)
 
 ![Problems only, on a phone](media/activity-problems-phone.webp)
 

@@ -21,6 +21,10 @@ export interface ActivityEvent {
   state?: 'pending' | 'processed'
   /** Something went wrong: a short label. The text says what. */
   problem?: string
+  /** A run of watchdog lines folded into this one event (activity-groups.ts), oldest first. */
+  lines?: ActivityEvent[]
+  /** Nothing to look at: a start or restart that came up fine, or upkeep. Hidden by default. */
+  routine?: boolean
 }
 
 /** How a kind looks. A new source adds its kind here; an unknown kind shows under its own name. */
@@ -38,15 +42,44 @@ export interface ActivityFilter {
   bot: string | null
   kind: string | null
   problemsOnly: boolean
+  /** Show routine events too (starts, restarts that came up fine). A problem always shows. */
+  showRoutine: boolean
+  /** Only this hour (its start, ms), picked in the chart. */
+  hour: number | null
 }
-export const NO_FILTER: ActivityFilter = { bot: null, kind: null, problemsOnly: false }
+/** What the page opens on: chat, mail and anything that went wrong; routine starts hidden. */
+export const NO_FILTER: ActivityFilter = { bot: null, kind: null, problemsOnly: false, showRoutine: false, hour: null }
+
+/** An event the default view leaves out. */
+export const isRoutine = (e: ActivityEvent): boolean => !!e.routine && !e.problem
 
 /** It is this bot's event, or mail to it. */
 export const involves = (e: ActivityEvent, bot: string): boolean => e.bot === bot || e.peer === bot
 
 export function filterActivity(events: readonly ActivityEvent[], f: ActivityFilter): ActivityEvent[] {
   return events.filter(e =>
-    (!f.bot || involves(e, f.bot)) && (!f.kind || e.kind === f.kind) && (!f.problemsOnly || !!e.problem))
+    (!f.bot || involves(e, f.bot)) && (!f.kind || e.kind === f.kind) && (!f.problemsOnly || !!e.problem)
+    && (f.showRoutine || !isRoutine(e)) && (f.hour === null || inHour(e, f.hour)))
+}
+
+const inHour = (e: ActivityEvent, start: number): boolean => {
+  const t = Date.parse(e.ts)
+  return t >= start && t < start + 3600_000
+}
+
+/**
+ * What the filter chips count: the events the list would show for each choice, so a chip's
+ * number is the rows it gives. Everything but the kind and "Problems only" applies (the bot, the
+ * hour, Show routine); `routine` is how many routine events there are (hidden unless shown).
+ */
+export function chipCounts(events: readonly ActivityEvent[], f: ActivityFilter): {
+  all: number; problems: number; kinds: [string, number][]; routine: number
+} {
+  const base = filterActivity(events, { ...f, kind: null, problemsOnly: false })
+  const kinds = kindCounts(base)
+  if (f.kind && !kinds.some(([k]) => k === f.kind)) kinds.push([f.kind, 0])
+  const routine = filterActivity(events, { ...f, kind: null, problemsOnly: false, showRoutine: true }).filter(isRoutine).length
+  return { all: base.length, problems: base.filter(e => e.problem).length, kinds, routine }
 }
 
 /** Every bot in the list (senders and recipients), for the bot filter. */

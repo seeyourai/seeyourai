@@ -1,5 +1,6 @@
 // The Activity list: one timeline of chat, mail and system events (GET /api/activity), with a
-// bot filter, the kinds, and "Problems only". It is the top-level Activity page and, given a
+// bot filter, the kinds, "Problems only" and "Show routine". The watchdog's lines are folded
+// into one event per start, restart or failure (../activity-groups.ts). It is the top-level Activity page and, given a
 // bot, that bot's Activity tab (with its Telegram traffic folded in). What a row says, and what a
 // filter keeps, is decided in ../activity-rows.ts.
 
@@ -7,63 +8,88 @@ import { useMemo, useState } from 'react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import {
-  activityBots, activityRow, filterActivity, kindCounts, kindLook, mergeActivity, NO_FILTER, telegramEvents,
+  activityBots, activityRow, chipCounts, filterActivity, kindLook, mergeActivity, NO_FILTER, telegramEvents,
   type ActivityEvent, type ActivityFilter,
 } from '../activity-rows.ts'
+import { groupActivity, hourBuckets, hourRange, hourTick, STACKS, type HourBucket } from '../activity-groups.ts'
+import { clock } from '../format.ts'
 import { Empty, ErrorBox, Loading } from './basics.tsx'
 import { BotName, useHostMap } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
 
-/** Events per hour for the last 24h, scaled to the busiest. An empty hour keeps its slot. */
-function ActivityPulse({ events }: { events: ActivityEvent[] }) {
-  const buckets = useMemo(() => {
-    const now = Date.now()
-    const out = Array.from({ length: 24 }, (_, i) => ({
-      hoursAgo: 23 - i,
-      n: 0,
-      label: new Date(now - (23 - i) * 3600_000).toLocaleTimeString([], { hour: 'numeric' }),
-    }))
-    for (const e of events) {
-      const ago = Math.floor((now - new Date(e.ts).getTime()) / 3600_000)
-      if (ago >= 0 && ago < 24) {
-        const b = out[23 - ago]
-        if (b) b.n++
-      }
-    }
-    return out
-  }, [events])
+/** The stacks from the bottom: problems first, so a red one is never lost on top of the rest. */
+const BOTTOM_UP = ['problem', 'system', 'mail', 'chat'].map(k => STACKS.find(s => s.key === k)!)
 
-  const max = Math.max(1, ...buckets.map(b => b.n))
+/**
+ * Events per hour for the last 24 clock hours, stacked by kind (a problem is red, whatever its
+ * kind), with a legend, an hour axis and a caption. It counts what the list can show (the bot
+ * picked, Show routine), so a bar and the rows agree. Tapping a bar shows that hour's rows.
+ */
+export function ActivityChart({ events, now, hour, onHour }: {
+  events: readonly ActivityEvent[]
+  now: number
+  hour: number | null
+  onHour: (start: number | null) => void
+}) {
+  const buckets = useMemo(() => hourBuckets(events, now), [events, now])
+  const max = Math.max(1, ...buckets.map(b => b.total))
   const W = 720, H = 68, gap = 3
   const bw = (W - gap * (buckets.length - 1)) / buckets.length
+  const pct = (i: number) => ((i * (bw + gap) + bw / 2) / W) * 100
+  const says = (b: HourBucket) => {
+    const parts = STACKS.filter(s => b.counts[s.key]).map(s => `${b.counts[s.key]} ${s.label}`)
+    return `${hourRange(b.start)}: ${parts.length ? parts.join(', ') : 'nothing'}`
+  }
 
   return (
-    <div className="card">
-      <div className="row between" style={{ marginBottom: 10 }}>
-        <span className="tiny faint" style={{ textTransform: 'uppercase', letterSpacing: '.08em' }}>Last 24 hours</span>
-        <span className="tiny faint mono-sm">peak {max}/h</span>
+    <div className="card act-chart" data-testid="activity-chart">
+      <div className="act-chart-head">
+        <span className="tiny faint">Messages and events per hour, last 24 hours</span>
+        <span className="act-legend">
+          {STACKS.map(s => (
+            <span key={s.key} className="act-legend-i"><span className="act-swatch" style={{ background: s.tone }} />{s.label}</span>
+          ))}
+          <span className="tiny faint mono-sm">busiest {max}/h</span>
+        </span>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="img" aria-label="Events per hour over the last 24 hours">
-        <defs>
-          <linearGradient id="pulse" x1="0" y1="1" x2="0" y2="0">
-            <stop offset="0%" stopColor="var(--accent-from)" />
-            <stop offset="100%" stopColor="var(--accent-to)" />
-          </linearGradient>
-        </defs>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" role="group" aria-label="Events per hour over the last 24 hours">
         {buckets.map((b, i) => {
-          const h = b.n === 0 ? 2 : Math.max(3, (b.n / max) * (H - 8))
+          const x = i * (bw + gap)
+          const picked = hour === b.start
+          const dim = hour !== null && !picked
+          let y = H
+          const scale = (H - 6) / max
           return (
-            <rect key={i} x={i * (bw + gap)} y={H - h} width={bw} height={h} rx={2} fill={b.n === 0 ? 'var(--border)' : 'url(#pulse)'}>
-              <title>{`${b.label} — ${b.n} event${b.n === 1 ? '' : 's'}`}</title>
-            </rect>
+            <g key={b.start} className={`act-bar${picked ? ' on' : ''}`} opacity={dim ? 0.35 : 1}
+              role="button" tabIndex={0} aria-label={says(b)} aria-pressed={picked}
+              onClick={() => onHour(picked ? null : b.start)}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onHour(picked ? null : b.start) } }}>
+              <title>{says(b)}</title>
+              <rect x={x} y={0} width={bw} height={H} fill="transparent" />
+              {b.total === 0 && <rect x={x} y={H - 2} width={bw} height={2} fill="var(--border)" />}
+              {BOTTOM_UP.map(s => {
+                const n = b.counts[s.key]
+                if (!n) return null
+                const h = Math.max(3, n * scale)
+                y -= h
+                return <rect key={s.key} x={x} y={y} width={bw} height={h} fill={s.tone} />
+              })}
+            </g>
           )
         })}
       </svg>
+      <div className="act-axis" aria-hidden>
+        {buckets.map((_, i) => {
+          const t = hourTick(buckets, i)
+          return t ? <span key={i} style={{ left: `${pct(i)}%` }}>{t}</span> : null
+        })}
+      </div>
     </div>
   )
 }
 
-/** The filters: which bot (not on a bot's own tab), which kind, and Problems only. */
+/** The filters: which bot (not on a bot's own tab), Problems only, which kind, Show routine, and
+ *  the hour picked in the chart. Every count is the rows that choice shows. */
 export function ActivityFilters({ events, filter, onChange, scoped }: {
   events: readonly ActivityEvent[]
   filter: ActivityFilter
@@ -71,9 +97,7 @@ export function ActivityFilters({ events, filter, onChange, scoped }: {
   scoped: boolean
 }) {
   const bots = activityBots(events)
-  // The kinds and their counts follow the bot picked, before the kind and Problems only.
-  const forBot = filterActivity(events, { ...NO_FILTER, bot: filter.bot })
-  const problems = forBot.filter(e => e.problem).length
+  const n = chipCounts(events, filter)
   return (
     <div className="chips act-filters">
       {!scoped && (
@@ -82,20 +106,33 @@ export function ActivityFilters({ events, filter, onChange, scoped }: {
           {bots.map(b => <option key={b} value={b}>{b}</option>)}
         </select>
       )}
+      {filter.hour !== null && (
+        <span className="chip on act-hour" data-testid="hour-filter">
+          {hourRange(filter.hour)}
+          <button type="button" className="act-hour-x" aria-label="Show every hour" onClick={() => onChange({ ...filter, hour: null })}>×</button>
+        </span>
+      )}
       <span className={`chip ${filter.problemsOnly ? 'on act-problems-on' : ''}`} role="switch" aria-checked={filter.problemsOnly}
         data-testid="problems-only" onClick={() => onChange({ ...filter, problemsOnly: !filter.problemsOnly })}>
-        <span className="dot" style={{ background: problems ? 'var(--err)' : 'var(--border)' }} />
-        Problems only <span className="faint">{problems}</span>
+        <span className="dot" style={{ background: n.problems ? 'var(--err)' : 'var(--border)' }} />
+        Problems only <span className="faint">{n.problems}</span>
       </span>
       <span className={`chip ${filter.kind === null ? 'on' : ''}`} onClick={() => onChange({ ...filter, kind: null })}>
-        all <span className="faint">{forBot.length}</span>
+        all <span className="faint">{n.all}</span>
       </span>
-      {kindCounts(forBot).map(([k, n]) => (
+      {n.kinds.map(([k, c]) => (
         <span key={k} className={`chip ${filter.kind === k ? 'on' : ''}`} onClick={() => onChange({ ...filter, kind: k })}>
           <span className="dot" style={{ background: kindLook(k).tone }} />
-          {kindLook(k).label} <span className="faint">{n}</span>
+          {kindLook(k).label} <span className="faint">{c}</span>
         </span>
       ))}
+      {n.routine > 0 && (
+        <span className={`chip ${filter.showRoutine ? 'on' : ''}`} role="switch" aria-checked={filter.showRoutine}
+          data-testid="show-routine" title="Starts and restarts that came up fine"
+          onClick={() => onChange({ ...filter, showRoutine: !filter.showRoutine })}>
+          Show routine <span className="faint">{n.routine}</span>
+        </span>
+      )}
     </div>
   )
 }
@@ -103,15 +140,17 @@ export function ActivityFilters({ events, filter, onChange, scoped }: {
 /**
  * The rows. On a wide screen each is one line: time, bot, kind, text. On a phone, two: the
  * time, the bot's whole name and its tags, then the text on a line of its own. A long text opens
- * on a tap.
+ * on a tap; so does a group of watchdog lines, which then shows the lines themselves, wrapped.
  */
-export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null }: {
+export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null, opened = [] }: {
   events: readonly ActivityEvent[]
   now: number
   scopedTo?: string | null
   hostOf?: (bot: string) => string | null
+  /** Rows open from the start, by key (tests). */
+  opened?: readonly string[]
 }) {
-  const [open, setOpen] = useState<Set<string>>(() => new Set())
+  const [open, setOpen] = useState<Set<string>>(() => new Set(opened))
   const toggle = (k: string) => setOpen(s => {
     const n = new Set(s)
     if (n.has(k)) n.delete(k); else n.add(k)
@@ -135,10 +174,21 @@ export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null
               {r.problem && <span className="tag err">{r.problem}</span>}
             </span>
             <span className="act-ago" title={r.full}>{r.ago}</span>
-            <div className={`act-text${open.has(r.key) ? ' open' : ''}`} onClick={() => toggle(r.key)}>
+            <div className={`act-text${open.has(r.key) ? ' open' : ''}`} onClick={() => toggle(r.key)}
+              {...(e.lines ? { role: 'button', 'aria-expanded': open.has(r.key) } : {})}>
               {r.subject && <b>{r.subject} · </b>}{r.text}
+              {e.lines && <span className="act-more"> · {open.has(r.key) ? 'hide' : e.lines.length === 1 ? '1 line' : `${e.lines.length} lines`}</span>}
               {r.open && r.href && <> <Link className="act-open" to={r.href}>{r.open}</Link></>}
             </div>
+            {e.lines && open.has(r.key) && (
+              <div className="act-lines" data-testid="act-lines">
+                {e.lines.map((l, j) => (
+                  <div key={j} className={l.problem ? 'is-problem' : undefined}>
+                    <span className="act-line-when">{clock(l.ts)}</span> {l.text}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )
       })}
@@ -148,29 +198,35 @@ export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null
 
 /** The whole list. With `bot`, that bot's: its events, mail to it, and its Telegram. */
 export function ActivityFeed({ bot }: { bot?: string }) {
-  const state = usePoll(() => api.activity(200, bot), 20_000, [bot])
+  const state = usePoll(() => api.activity(400, bot), 20_000, [bot])
   const channels = usePoll(() => (bot ? api.botActivity(bot) : Promise.resolve(null)), bot ? 20_000 : 0, [bot])
   // Every bot here is on this computer: its @host would only crowd the row. Another's still shows.
   const { hostOf: hostMap, selfHost } = useHostMap()
   const hostOf = (b: string) => { const h = hostMap(b); return h && h !== selfHost ? h : null }
   const [filter, setFilter] = useState<ActivityFilter>(NO_FILTER)
 
+  // The watchdog's lines, folded into one event per start, restart or failure.
   const events = useMemo(
-    () => mergeActivity(state.data?.events ?? [], bot ? telegramEvents(channels.data?.items ?? [], bot) : []),
+    () => groupActivity(mergeActivity(state.data?.events ?? [], bot ? telegramEvents(channels.data?.items ?? [], bot) : [])),
     [state.data, channels.data, bot],
   )
   if (!state.data) return state.error ? <ErrorBox error={state.error} /> : <Loading what="Reading activity" />
   const shown = filterActivity(events, filter)
+  const now = Date.now()
+  // The chart counts what the list can show: the bot and Show routine, not the kind or the hour.
+  const charted = filterActivity(events, { ...filter, kind: null, problemsOnly: false, hour: null })
 
   return (
     <>
       {state.error && <ErrorBox error={state.error} />}
-      {!bot && <ActivityPulse events={events} />}
+      {!bot && <ActivityChart events={charted} now={now} hour={filter.hour} onHour={h => setFilter({ ...filter, hour: h })} />}
       <ActivityFilters events={events} filter={filter} onChange={setFilter} scoped={!!bot} />
       {shown.length === 0 ? (
-        <Empty>{filter.problemsOnly ? 'Nothing went wrong in this list.' : bot ? `Nothing from ${bot} yet.` : 'No activity recorded for this filter.'}</Empty>
+        <Empty>{filter.problemsOnly ? 'Nothing went wrong in this list.'
+          : filter.hour !== null ? 'Nothing to show in that hour.'
+            : bot ? `Nothing from ${bot} yet.` : 'No activity recorded for this filter.'}</Empty>
       ) : (
-        <ActivityRows events={shown} now={Date.now()} scopedTo={bot ?? null} hostOf={hostOf} />
+        <ActivityRows events={shown} now={now} scopedTo={bot ?? null} hostOf={hostOf} />
       )}
     </>
   )

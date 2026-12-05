@@ -374,6 +374,26 @@ select.chip { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .act-text.open { white-space: pre-wrap; overflow-wrap: anywhere; }
 .act-row.is-problem .act-text { color: var(--text); white-space: normal; overflow-wrap: anywhere; }
 .act-open { color: var(--info); white-space: nowrap; }
+.act-more { color: var(--text-faint); font-size: 12px; white-space: nowrap; }
+/* A group's own watchdog lines, opened: every line whole, wrapped, never cut. */
+.act-lines { grid-column: 1 / -1; margin: 6px 0 2px; padding: 8px 10px; border-radius: 8px; background: var(--raised);
+  font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: var(--text-dim); white-space: pre-wrap; overflow-wrap: anywhere; }
+.act-lines .is-problem { color: var(--err); }
+.act-line-when { color: var(--text-faint); }
+/* The chart: caption and legend, the bars, the hour axis. */
+.act-chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 14px; margin-bottom: 10px; }
+.act-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: var(--text-dim); }
+.act-legend-i { display: inline-flex; align-items: center; gap: 5px; }
+.act-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.act-chart svg { display: block; overflow: visible; }
+.act-bar { cursor: pointer; outline: none; }
+.act-bar:focus-visible rect:first-of-type { fill: var(--raised); }
+.act-axis { position: relative; height: 16px; margin-top: 4px; font-size: 11px; color: var(--text-faint); }
+.act-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.act-axis span:last-child { transform: translateX(-100%); }
+.act-hour { gap: 4px; padding-right: 4px; }
+.act-hour-x { border: 0; background: none; color: var(--text-dim); font: inherit; font-size: 15px; line-height: 1; padding: 0 5px; cursor: pointer; border-radius: 999px; }
+.act-hour-x:hover { color: var(--text); background: var(--surface); }
 /* A phone: the time, the whole name and the tags, then the text on its own line. The tags drop
    below the name when both do not fit; the name itself never breaks. */
 @media (max-width: 859px) {
@@ -385,6 +405,7 @@ select.chip { appearance: none; -webkit-appearance: none; font: inherit; font-si
   .act-ago { display: none; }
   .act-text { flex-basis: 100%; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
   .act-text.open { display: block; -webkit-line-clamp: unset; }
+  .act-lines { flex-basis: 100%; }
 }
 
 /* ---------- tables / rows ---------- */
