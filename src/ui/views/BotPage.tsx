@@ -654,8 +654,8 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
       <div className="small" style={{ marginBottom: 14 }}>
         <a
           className="linkish"
-          href="/fleet"
-          onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate('/fleet') }}
+          href="/"
+          onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate('/') }}
         >
           ← all bots
         </a>

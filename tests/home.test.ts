@@ -1,0 +1,393 @@
+// Home (`/`): bots as a list of conversations, grouped by computer, with a "Needs you" strip
+// above and a welcome when there is no bot yet. The pure parts (home-list.ts, bot-status.ts,
+// chat-seen.ts), the routes they lead to, and the one field the server adds for them: each
+// bot's last chat line (commands/chat.ts lastChat), read from the end of the file only.
+
+import { afterEach, describe, expect, test } from 'bun:test'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createElement, type ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { LAST_CHAT_BYTES, LAST_CHAT_CHARS, LAST_CHAT_MAX_BYTES, lastChat, threadPath } from '../src/commands/chat.ts'
+import { webRoute } from '../src/commands/web-routes.ts'
+import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
+import { SPOKEN_SUFFIX, THREAD } from '../packages/talk-sdk/src/browser/conversation.ts'
+import { BOT_STATUS, needsYouHeadline, needsYouItems, statusOf, type Verdict } from '../src/ui/bot-status.ts'
+import { markSeen, NEVER_SEEN, readSeen, seedSeen, SEEN_KEY, unreadCount } from '../src/ui/chat-seen.ts'
+import { chatWhen, homeGroups, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
+import { botTabHref } from '../src/ui/bot-tabs.ts'
+import type { VoiceService } from '../src/lib/voice/voice.ts'
+
+// Imported by a computed name: these are browser files, outside the test tsconfig's libs.
+const ui = (f: string) => import(`../src/ui/${f}`)
+const { parseRoute, tabHref } = (await ui('App.tsx')) as { parseRoute(p: string): { kind: string; tab: string; botTab?: string }; tabHref(id: string): string }
+// The page's own types live in api.ts, browser code this program does not load: these are the
+// parts the tests use.
+type BotBrief = HomeBot & { channels: string[]; emoji?: string; provider?: { name: string; error?: string }; lastChat?: { direction: 'in' | 'out'; text: string; ts: string; replies: number }; remote?: HomeBot['remote'] & { source: string } }
+type BotState = Verdict
+type MachineCheck = HomeCheck & { state: 'ok' | 'warn' | 'fail' | 'unknown' }
+type Peer = HomePeer & { os: string; online: boolean; version: string; rttMs: number | null; hostname: string; bots: unknown[] }
+type RowProps = { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }
+const { BotRow, rowHref, lastLine } = (await ui('views/HomeView.tsx')) as {
+  BotRow: (p: RowProps) => ReactElement
+  rowHref: (b: Pick<BotBrief, 'bot' | 'remote'>) => { href?: string; why?: string }
+  lastLine: (b: Pick<BotBrief, 'lastChat' | 'remote'>) => string
+}
+
+const T0 = Date.parse('2026-12-04T15:00:00.000Z')
+const iso = (minAgo: number) => new Date(T0 - minAgo * 60_000).toISOString()
+
+const local = (bot: string, o: Partial<BotBrief> = {}): BotBrief => ({ bot, running: true, channels: [], emoji: '', ...o })
+const remote = (bot: string, host: string, reachable: boolean, seenMinAgo = 0, o: Partial<BotBrief> = {}): BotBrief =>
+  ({ bot: `${bot}@${host}`, running: true, channels: [], remote: { host, bot, reachable, source: reachable ? 'fleet' : 'last-known', seenAt: iso(seenMinAgo) }, ...o })
+const chat = (direction: 'in' | 'out', minAgo: number, text = 'hi', replies = direction === 'out' ? 1 : 0) => ({ direction, text, ts: iso(minAgo), replies })
+const peer = (name: string, o: Partial<Peer> = {}): Peer =>
+  ({ name, ip: '100.64.0.9', os: 'macOS', online: true, reachable: true, self: false, version: 'x', rttMs: 3, hostname: name, port: 4300, bots: [], ...o })
+const state = (bot: string, s: BotState['state'], o: Partial<BotState> = {}): BotState => ({ bot, state: s, detail: `${bot} detail`, channels: [], ...o })
+
+// ---------------------------------------------------------------- the server's last line
+
+describe('a bot\'s last chat line (server)', () => {
+  let home = ''
+  afterEach(() => { if (home) rmSync(home, { recursive: true, force: true }); home = '' })
+  const write = (lines: object[]) => {
+    home = mkdtempSync(join(tmpdir(), 'home-last-'))
+    const f = threadPath(home, 'helperbot', THREAD)
+    mkdirSync(join(f, '..'), { recursive: true })
+    writeFileSync(f, lines.map(l => JSON.stringify(l)).join('\n') + '\n')
+    return f
+  }
+
+  test('the newest message, and how many bot messages end the thread; reactions skipped', () => {
+    write([
+      { id: 'a', direction: 'in', text: 'What is on today?', ts: iso(30) },
+      { id: 'b', direction: 'out', text: 'Three things.', ts: iso(29) },
+      { id: 'c', direction: 'out', text: 'Also: the parcel.', ts: iso(28) },
+      { kind: 'reaction', target: 'c', emoji: '👍', by: 'human', ts: iso(27) },
+    ])
+    expect(lastChat(home, 'helperbot', THREAD)).toEqual({ direction: 'out', text: 'Also: the parcel.', ts: iso(28), replies: 2 })
+  })
+
+  test('the person spoke last: no replies waiting', () => {
+    write([{ id: 'a', direction: 'out', text: 'Hello', ts: iso(5) }, { id: 'b', direction: 'in', text: 'Thanks', ts: iso(1) }])
+    expect(lastChat(home, 'helperbot', THREAD)).toMatchObject({ direction: 'in', text: 'Thanks', replies: 0 })
+  })
+
+  test('one clean line: the spoken suffix gone, a picture named, never a path; long words cut', () => {
+    write([{ id: 'a', direction: 'in', text: `Look at this\n[attached image: /srv/x/.seeyourai/channels/helperbot/web/attachments/p1.jpg]${SPOKEN_SUFFIX}`, ts: iso(2) }])
+    expect(lastChat(home, 'helperbot', THREAD)!.text).toBe('Look at this (a picture)')
+    write([{ id: 'a', direction: 'out', text: 'word '.repeat(100), ts: iso(2) }])
+    const t = lastChat(home, 'helperbot', THREAD)!.text
+    expect(t.length).toBe(LAST_CHAT_CHARS)
+    expect(t.endsWith('…')).toBe(true)
+  })
+
+  test('reads only the end of a long thread', () => {
+    const f = write([{ id: 'first', direction: 'in', text: 'the very first line', ts: iso(600) }])
+    for (let i = 0; i < 400; i++) appendFileSync(f, JSON.stringify({ id: `m${i}`, direction: 'out', text: 'x'.repeat(100), ts: iso(500 - i) }) + '\n')
+    const last = lastChat(home, 'helperbot', THREAD)!
+    expect(last.ts).toBe(iso(101))
+    // Each line is ~170 bytes: the bot lines in the last LAST_CHAT_BYTES are counted, not all 400,
+    // and the person's line at the top is out of reach.
+    expect(last.replies).toBeLessThan(LAST_CHAT_BYTES / 150)
+    expect(last.replies).toBeGreaterThan(LAST_CHAT_BYTES / 200)
+  })
+
+  test('a newest message longer than the tail is still shown: it reads further back, but never past a bound', () => {
+    write([
+      { id: 'a', direction: 'in', text: 'Write it all out', ts: iso(3) },
+      { id: 'b', direction: 'out', text: `Here it is. ${'y'.repeat(20_000)}`, ts: iso(2) },
+      { kind: 'reaction', target: 'b', emoji: '👍', by: 'human', ts: iso(1) },
+    ])
+    const last = lastChat(home, 'helperbot', THREAD)!
+    expect(last).toMatchObject({ direction: 'out', ts: iso(2), replies: 1 })
+    expect(last.text.startsWith('Here it is. yyy')).toBe(true)
+    expect(last.text.length).toBe(LAST_CHAT_CHARS)
+    // Longer than the bound: nothing, rather than reading the whole file.
+    write([{ id: 'a', direction: 'out', text: 'z'.repeat(LAST_CHAT_MAX_BYTES + 10), ts: iso(2) }])
+    expect(lastChat(home, 'helperbot', THREAD)).toBeNull()
+  })
+
+  test('no thread, an empty one, or only reactions: nothing', () => {
+    home = mkdtempSync(join(tmpdir(), 'home-last-'))
+    expect(lastChat(home, 'helperbot', THREAD)).toBeNull()
+    write([])
+    expect(lastChat(home, 'helperbot', THREAD)).toBeNull()
+    write([{ kind: 'reaction', target: 'x', emoji: '👍', by: 'bot', ts: iso(1) }])
+    expect(lastChat(home, 'helperbot', THREAD)).toBeNull()
+  })
+
+  test('GET /api/bots carries it to a full-access device, and never to another computer', async () => {
+    write([{ id: 'a', direction: 'out', text: 'Done. I will ping you at 4:00.', ts: iso(3) }])
+    const dir = join(home, 'brains', 'helperbot')
+    mkdirSync(join(home, 'bots'), { recursive: true })
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${dir}\nBOT_CMD='claude'\n`)
+    const voice = { availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, voices: [] } }), pending: 0, close: async () => {} } as unknown as VoiceService
+    const route = webRoute({ port: 0, seeyouraiHome: home, hasSession: async () => false, voice, remotePeers: async () => [] })
+    const read = async (path: string, access?: 'host') =>
+      ((await (await route(new Request(`http://h${path}`), access ? { access } : undefined))!.json()) as { bots: BotBrief[] }).bots[0]!
+    expect((await read('/api/bots')).lastChat).toMatchObject({ direction: 'out', text: 'Done. I will ping you at 4:00.' })
+    expect(await read('/api/fleet?local=1', 'host')).not.toHaveProperty('lastChat')
+    expect(await read('/api/bots?local=1', 'host')).not.toHaveProperty('lastChat')
+  })
+})
+
+// ---------------------------------------------------------------- grouping and order
+
+describe('the list, by computer', () => {
+  const bots = [
+    local('researchbot', { lastChat: chat('out', 120) }),
+    local('homebot', { running: false }),
+    local('helperbot', { lastChat: chat('out', 5) }),
+    remote('buildbot', 'demo-linux', false, 90),
+    remote('codebot', 'demo-m1', true),
+    remote('webbot', 'demo-alpha', false, 30),
+  ]
+  const peers = [peer('demo-host', { self: true }), peer('demo-m1')]
+
+  test('this computer first, then computers that answer, then those that do not, each by name', () => {
+    const g = homeGroups({ bots }, peers)
+    expect(g.map(x => [x.host, x.self, x.reachable])).toEqual([
+      ['demo-host', true, true], ['demo-m1', false, true], ['demo-alpha', false, false], ['demo-linux', false, false],
+    ])
+  })
+  test('inside a group: the newest conversation first, then running bots, then by name', () => {
+    expect(homeGroups({ bots }, peers)[0]!.bots.map(b => b.bot)).toEqual(['helperbot', 'researchbot', 'homebot'])
+    const tie = homeGroups({ bots: [local('zbot'), local('abot', { running: false }), local('mbot')] }, peers)[0]!.bots.map(b => b.bot)
+    expect(tie).toEqual(['mbot', 'zbot', 'abot'])
+  })
+  test('before discovery answers, this computer is "this computer"; it is listed even with no bots', () => {
+    const g = homeGroups({ bots: [remote('codebot', 'demo-m1', true)] }, null)
+    expect(g[0]).toMatchObject({ host: 'this computer', self: true, bots: [] })
+    expect(g).toHaveLength(2)
+  })
+  test('a computer that stopped answering keeps its bots, with when it was last seen', () => {
+    const linux = homeGroups({ bots }, peers).find(x => x.host === 'demo-linux')!
+    expect(linux.bots.map(b => b.bot)).toEqual(['buildbot@demo-linux'])
+    expect(linux.seenAt).toBe(iso(90))
+    // The host list's own word wins over a bot's.
+    const fresh = homeGroups({ bots, remote: { hosts: [{ host: 'demo-linux', reachable: false, seenAt: iso(10) }] } }, peers).find(x => x.host === 'demo-linux')!
+    expect(fresh.seenAt).toBe(iso(10))
+  })
+  test('first run is no bot on any computer', () => {
+    expect(isFirstRun({ bots: [] })).toBe(true)
+    expect(isFirstRun({ bots: [remote('codebot', 'demo-m1', true)] })).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------- status and "Needs you"
+
+describe('one status vocabulary', () => {
+  test('the four words and their colours, and Offline for a computer that is not answering', () => {
+    expect(Object.fromEntries(Object.entries(BOT_STATUS).map(([k, v]) => [k, `${v.word}/${v.tone}`]))).toEqual({
+      online: 'Online/ok', needs: 'Needs you/err', starting: 'Starting/warn', stopped: 'Stopped/off', offline: 'Offline/off',
+    })
+    expect(statusOf(local('a'), state('a', 'ready'))).toBe('online')
+    expect(statusOf(local('a'), state('a', 'stuck'))).toBe('needs')
+    expect(statusOf(local('a'), state('a', 'starting'))).toBe('starting')
+    expect(statusOf(local('a'), state('a', 'stopped'))).toBe('stopped')
+    expect(statusOf(local('a'), state('a', 'none'))).toBe('stopped')
+  })
+  test('before its verdict is read, running says it; an unreachable computer beats both', () => {
+    expect(statusOf(local('a'))).toBe('online')
+    expect(statusOf(local('a', { running: false }))).toBe('stopped')
+    expect(statusOf(remote('b', 'demo-linux', false), state('b', 'ready'))).toBe('offline')
+    expect(statusOf(remote('b', 'demo-m1', true, 0, { running: false }))).toBe('stopped')
+  })
+})
+
+describe('"Needs you"', () => {
+  const settings = (b: string) => botTabHref(b, 'settings')
+  const deaf = state('homebot', 'stuck', {
+    stuck: 'channels', detail: 'It is running, but telegram is not connected, so messages there do not reach it.',
+    channels: [{ name: 'telegram', health: 'not-connected' }, { name: 'web', health: 'connected' }],
+  })
+
+  test('a stuck bot is one plain line, the verdict\'s own detail under it, and Fix opens its Settings', () => {
+    const items = needsYouItems([state('helperbot', 'ready'), deaf, null, state('researchbot', 'starting')], settings)
+    expect(items).toEqual([{
+      key: 'bot:homebot', tone: 'err', title: "homebot can't hear Telegram",
+      detail: deaf.detail, action: { label: 'Fix', href: '/bot/homebot/settings' },
+    }])
+  })
+  test('each kind of stuck in words', () => {
+    const say = (stuck: string, o: Partial<BotState> = {}) => needsYouHeadline(state('codebot', 'stuck', { stuck, ...o }))
+    expect(say('channels', { channels: [{ name: 'telegram', health: 'not-connected' }, { name: 'mail', health: 'not-connected' }] })).toBe("codebot can't hear Telegram or mail")
+    expect(say('channels', { channels: [{ name: 'telegram', health: 'unknown' }] })).toBe("codebot: can't tell if its channels are connected")
+    expect(say('login')).toBe('codebot is not signed in to Claude')
+    expect(say('claude-missing')).toBe("codebot can't find Claude Code")
+    expect(say('exits')).toBe('codebot keeps stopping')
+    for (const k of ['trust', 'bypass', 'dev-channels', 'mcp-approval', 'prompt']) expect(say(k)).toBe('codebot is waiting for an answer')
+    expect(say('something-new')).toBe('codebot needs you')
+  })
+  test('several, in name order', () => {
+    const items = needsYouItems([deaf, state('alphabot', 'stuck', { stuck: 'exits' })], settings)
+    expect(items.map(i => i.title)).toEqual(['alphabot keeps stopping', "homebot can't hear Telegram"])
+  })
+  test('a computer that stopped answering: a warning, since when, whose chats wait, See → Machines', () => {
+    const g = homeGroups({ bots: [remote('buildbot', 'demo-linux', false, 90), remote('codebot', 'demo-m1', true)] }, [peer('demo-host', { self: true })])
+    const items = offlineItems(g, () => '01:12')
+    expect(items).toEqual([{
+      key: 'host:demo-linux', tone: 'warn', title: 'demo-linux is offline',
+      detail: "Last seen 01:12 · buildbot can't be reached until it's back.", action: { label: 'See', href: '/machines' },
+    }])
+  })
+})
+
+// ---------------------------------------------------------------- rows and routes
+
+describe('a row', () => {
+  const now = new Date(T0)
+  const html = (p: Omit<RowProps, 'now'>) => renderToStaticMarkup(createElement(BotRow, { ...p, now }))
+  const hrefs = (h: string) => [...h.matchAll(/href="([^"]*)"/g)].map(m => m[1]!.replaceAll('&amp;', '&'))
+
+  test("a bot here opens its own page on Chat; a bot elsewhere, its chat by bot@host; an offline one, nothing", () => {
+    expect(rowHref(local('helperbot'))).toEqual({ href: '/bot/helperbot' })
+    expect(parseRoute(rowHref(local('helperbot')).href!)).toMatchObject({ kind: 'bot', botTab: 'chat' })
+    expect(rowHref(remote('codebot', 'demo-m1', true))).toEqual({ href: '/talk?bot=codebot%40demo-m1&mode=chat' })
+    const off = rowHref(remote('buildbot', 'demo-linux', false))
+    expect(off.href).toBeUndefined()
+    expect(off.why).toContain('demo-linux is not answering')
+  })
+  test('shows the whole name, the last line, the status word when not online, and the unread count', () => {
+    const name = 'a-very-long-bot-name-that-goes-on-and-on'
+    const h = html({ b: local(name, { emoji: '🏠', lastChat: chat('out', 3, 'Done. I will ping you at 4:00.', 2) }), state: state(name, 'stuck'), seenTs: iso(10) })
+    expect(h).toContain(`>${name}<`)
+    expect(h).toContain('Done. I will ping you at 4:00.')
+    expect(h).toContain('Needs you')
+    expect(h).toContain('class="unread"')
+    expect(h).toMatch(/class="unread"[^>]*>2</)
+    expect(h).toContain('class="st err"')
+    expect(hrefs(h)).toEqual([`/bot/${name}`])
+  })
+  test('online says nothing extra; the last line says who spoke', () => {
+    const h = html({ b: local('helperbot', { lastChat: chat('in', 3, 'Remind me at four') }), state: state('helperbot', 'ready') })
+    expect(h).not.toContain('Online')
+    expect(h).toContain('You: Remind me at four')
+    expect(h).toContain('class="st ok"')
+  })
+  test('a bot on a local model is marked with it, in red when it would not launch', () => {
+    expect(html({ b: local('codebot', { provider: { name: 'Ollama' } }) })).toMatch(/class="tag warn"[^>]*>Ollama</)
+    expect(html({ b: local('codebot', { provider: { name: 'Ollama', error: 'no model' } }) })).toContain('Ollama · broken')
+  })
+  test('no chat yet, or a bot elsewhere: a line that says so', () => {
+    expect(lastLine(local('a'))).toBe('No messages yet. Say hello.')
+    expect(lastLine(remote('codebot', 'demo-m1', true))).toBe('On demo-m1. Tap to chat.')
+    expect(lastLine(remote('buildbot', 'demo-linux', false))).toBe('On demo-linux, which is not answering.')
+    const h = html({ b: remote('buildbot', 'demo-linux', false) })
+    expect(hrefs(h)).toEqual([])
+    expect(h).toContain('Offline')
+  })
+})
+
+describe('the address', () => {
+  test('Home is `/`; the old /fleet still opens it, and so does anything unknown', () => {
+    expect(parseRoute('/')).toMatchObject({ kind: 'tab', tab: 'home' })
+    expect(parseRoute('/fleet')).toMatchObject({ kind: 'tab', tab: 'home' })
+    expect(parseRoute('/nowhere')).toMatchObject({ kind: 'tab', tab: 'home' })
+    expect(tabHref('home')).toBe('/')
+    expect(tabHref('machines')).toBe('/machines')
+  })
+})
+
+// ---------------------------------------------------------------- unread, per device
+
+describe('unread replies, per device', () => {
+  test('the bot spoke last, after what this device saw: its replies count', () => {
+    expect(unreadCount(chat('out', 1, 'x', 3), iso(10))).toBe(3)
+    expect(unreadCount(chat('out', 1, 'x', 3), iso(0))).toBe(0)
+    expect(unreadCount(chat('in', 1), iso(10))).toBe(0)
+    expect(unreadCount(undefined, undefined)).toBe(0)
+    expect(unreadCount(chat('out', 1, 'x', 2), undefined)).toBe(2)
+  })
+  test('the first time a device lists a bot, its chat so far counts as read', () => {
+    const kv = memoryKV()
+    const seen = seedSeen(kv, [local('helperbot', { lastChat: chat('out', 5) }), local('homebot')])
+    expect(seen).toEqual({ helperbot: iso(5), homebot: NEVER_SEEN })
+    expect(JSON.parse(kv.dump()[SEEN_KEY]!)).toEqual({ helperbot: iso(5), homebot: NEVER_SEEN })
+    // Later replies are new; an existing mark is not moved by seeding.
+    expect(seedSeen(kv, [local('helperbot', { lastChat: chat('out', 1) })])).toEqual({ helperbot: iso(5), homebot: NEVER_SEEN })
+  })
+  test('a bot listed before it had any chat: its first reply is new, not seeded as read', () => {
+    const kv = memoryKV()
+    seedSeen(kv, [local('homebot')])
+    const first = chat('out', 1, 'Hello, I am homebot.')
+    const seen = seedSeen(kv, [local('homebot', { lastChat: first })])
+    expect(unreadCount(first, seen.homebot)).toBe(1)
+    // A bot on another computer never carries its chat here: having none is not "no chat yet".
+    expect(seedSeen(memoryKV(), [remote('awaybot', 'demo-m1', true)])).toEqual({})
+  })
+  test('seeing the chat moves the mark forward, never back; junk storage reads as nothing', () => {
+    const kv = memoryKV({ [SEEN_KEY]: JSON.stringify({ helperbot: iso(5) }) })
+    markSeen(kv, 'helperbot', iso(9))
+    expect(readSeen(kv)).toEqual({ helperbot: iso(5) })
+    markSeen(kv, 'helperbot', iso(1))
+    expect(readSeen(kv)).toEqual({ helperbot: iso(1) })
+    expect(readSeen(memoryKV({ [SEEN_KEY]: '[1,2' }))).toEqual({})
+    expect(readSeen(memoryKV({ [SEEN_KEY]: '["a"]' }))).toEqual({})
+  })
+})
+
+// ---------------------------------------------------------------- first run
+
+describe('the welcome', () => {
+  const check = (id: string, s: MachineCheck['state'], required = true): MachineCheck => ({ id, label: id === 'tmux' ? 'tmux' : id, required, state: s, detail: `${id} says ${s}` })
+  const all = (over: Record<string, MachineCheck['state']> = {}) =>
+    ['claude', 'login', 'tmux', 'bun', 'cron', 'daemon'].map(id => check(id, over[id] ?? 'ok')).concat(check('speech', 'warn', false))
+
+  test('while the checks load: checking, and the button step is not yet "now"', () => {
+    expect(welcomeSteps(null).map(s => s.state)).toEqual(['checking', 'checking', 'later', 'later'])
+  })
+  test('all good: two ticks, then make a bot', () => {
+    const s = welcomeSteps(all())
+    expect(s.map(x => [x.id, x.state])).toEqual([['machine', 'done'], ['login', 'done'], ['bot', 'now'], ['hello', 'later']])
+    expect(s.map(x => x.title)).toEqual(['This computer is ready', 'Logged in to Claude', 'Make your first bot', 'Say hello'])
+  })
+  test('a required check failing names it; a warning or an optional one does not stop it', () => {
+    const s = welcomeSteps(all({ tmux: 'fail', cron: 'fail', claude: 'warn' }))
+    expect(s[0]).toMatchObject({ state: 'failed', detail: 'Not yet: tmux, cron.' })
+    expect(s[2]!.state).toBe('later')
+  })
+  test('the guided setup is offered while a tool or the login is missing, not while loading or once ready', () => {
+    expect(needsSetup(welcomeSteps(null))).toBe(false)
+    expect(needsSetup(welcomeSteps(all()))).toBe(false)
+    expect(needsSetup(welcomeSteps(all({ tmux: 'fail' })))).toBe(true)
+    expect(needsSetup(welcomeSteps(all({ login: 'fail' })))).toBe(true)
+  })
+  test('signed in is the login check alone, the one the New bot page shows', () => {
+    const out = welcomeSteps(all({ login: 'fail' }))
+    expect(out[0]!.state).toBe('done')
+    expect(out[1]).toMatchObject({ state: 'failed', detail: 'login says fail' })
+    expect(welcomeSteps(all({ login: 'unknown' }))[1]!.state).toBe('failed')
+  })
+
+  test('the phone address: the page\'s own when opened from elsewhere; from loopback, this computer\'s', () => {
+    const loc = (hostname: string, port = '4300') => ({ protocol: 'http:', hostname, port, origin: `http://${hostname}${port ? `:${port}` : ''}` })
+    expect(phoneUrl(loc('100.64.0.1'), null)).toBe('http://100.64.0.1:4300/')
+    expect(phoneUrl(loc('demo-host.local'), null)).toBe('http://demo-host.local:4300/')
+    expect(phoneUrl(loc('127.0.0.1'), { ip: '100.64.0.1', port: 4300 })).toBe('http://100.64.0.1:4300/')
+    expect(phoneUrl(loc('localhost', '4396'), { ip: '100.64.0.1', port: 4396 })).toBe('http://100.64.0.1:4396/')
+    expect(phoneUrl(loc('127.0.0.1'), null)).toBeNull()
+  })
+})
+
+describe('the boxes that moved to Machines', () => {
+  test('computers online and bots online, all computers counted; a bot on an offline computer is not online', () => {
+    const s = networkStats([peer('demo-host', { self: true }), peer('demo-m1'), peer('demo-linux', { reachable: false })],
+      [local('a'), local('b', { running: false }), remote('codebot', 'demo-m1', true), remote('buildbot', 'demo-linux', false)])
+    expect(s).toEqual({ computers: { up: 2, of: 3 }, bots: { up: 2, of: 4 } })
+    expect(networkStats(null, null)).toEqual({ computers: null, bots: null })
+  })
+})
+
+describe('the time beside a conversation', () => {
+  const now = new Date(2026, 11, 4, 15, 0)
+  test('yesterday, this week, and older', () => {
+    expect(chatWhen(new Date(2026, 11, 3, 23, 50).toISOString(), now)).toBe('Yesterday')
+    expect(chatWhen(new Date(2026, 11, 1, 9, 0).toISOString(), now)).toBe(new Date(2026, 11, 1).toLocaleDateString([], { weekday: 'short' }))
+    expect(chatWhen(new Date(2026, 10, 2, 9, 0).toISOString(), now)).toBe(new Date(2026, 10, 2).toLocaleDateString([], { month: 'short', day: 'numeric' }))
+    expect(chatWhen('not a time', now)).toBe('')
+  })
+})

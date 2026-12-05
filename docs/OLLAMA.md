@@ -12,7 +12,7 @@ Checked with Claude Code 2.1.333, Ollama 0.40.19, 2026-12-01.
 
 ## Set it up on the dashboard
 
-**Set up this machine** on Fleet (`/setup`) does all of it, as does `seeyourai setup`
+**Set up this machine** (`/setup`, from the welcome on the Bots page) does all of it, as does `seeyourai setup`
 in a terminal:
 
 - Ollama must be [installed](https://ollama.com/download) and running; nothing here
@@ -151,7 +151,7 @@ unless the bot says otherwise).
   list. It allows nothing: without bypass, add `--allowedTools mcp__web__reply` or every
   reply waits for a permission prompt.
 
-The fleet page marks these bots **Ollama**, in red when the declaration would not
+Home (the list of your bots) marks these bots **Ollama**, in red when the declaration would not
 launch.
 
 ## What doesn't work

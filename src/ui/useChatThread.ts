@@ -8,11 +8,16 @@
 //
 // A reaction adds no line: the socket sends { type: 'reactions', id, reactions }. Only
 // well-formed MESSAGES are kept, so a raw reaction line never becomes a bubble.
+//
+// Lines of the shared thread (THREAD) that arrive while the page is showing count as seen on
+// this device (chat-seen.ts): the Home list's unread count.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, chatSocketUrl, type ChatLine } from './api.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import { isMessageLine, withReactions } from '../lib/channels/chat-reactions.ts'
+import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
+import { deviceKV, markSeen } from './chat-seen.ts'
 
 /** A line we will draw: a message with an id and text. */
 const isLine = (m: unknown): m is ChatLine =>
@@ -41,6 +46,9 @@ export function useChatThread(
     let backoff = 1000
     let reconnect: ReturnType<typeof setTimeout> | null = null
     const seen = new Set<string>()
+    // The newest line held, marked seen whenever the page is in view.
+    let newest = ''
+    const markRead = () => { if (thread === THREAD && newest && !document.hidden) markSeen(deviceKV, bot, newest) }
 
     const ingest = (msgs: ChatLine[]) => {
       if (closed) return
@@ -50,6 +58,8 @@ export function useChatThread(
       const known = new Map<string, ReactionSummary[] | undefined>()
       for (const m of good) if (seen.has(m.id)) known.set(m.id, m.reactions)
       for (const m of fresh) seen.add(m.id)
+      for (const m of fresh) if (Date.parse(m.ts) > Date.parse(newest || '0')) newest = m.ts
+      if (fresh.length) markRead()
       if (!fresh.length && !known.size) return
       setLines(prev => {
         const updated = known.size ? withReactions(prev, known) : prev
@@ -99,7 +109,7 @@ export function useChatThread(
       if (ws && ws.readyState === WebSocket.OPEN) return
       fetchAll()
     }, 4000)
-    const onVisible = () => { if (!document.hidden) fetchAll() }
+    const onVisible = () => { if (!document.hidden) { markRead(); fetchAll() } }
     document.addEventListener('visibilitychange', onVisible)
 
     return () => {

@@ -1,10 +1,10 @@
-// Makes the dashboard's "Chat is the way in" pictures in docs/media from made-up data: the Chat
-// button on every bot card, the chat link it opens, and a bot's page on each of its tabs (Chat,
-// Activity, Schedules, Memory, Settings):
+// Makes the dashboard's pictures in docs/media from made-up data: Home (your bots as a list of
+// chats, with "Needs you" above), the welcome on a computer with no bot yet, the chat link a
+// bot opens, and a bot's page on each of its tabs (Chat, Activity, Schedules, Memory, Settings):
 //
 //   bun scripts/dashboard-chat-media.ts                    all of them, desktop and phone
-//   bun scripts/dashboard-chat-media.ts fleet tab-chat     some, by scene name
-//   bun scripts/dashboard-chat-media.ts --out DIR fleet    somewhere else (a before/after set)
+//   bun scripts/dashboard-chat-media.ts home tab-chat      some, by scene name
+//   bun scripts/dashboard-chat-media.ts --out DIR home     somewhere else (a before/after set)
 //
 // The real dashboard (startDaemon) runs in a process of its own, on an example home in
 // /tmp/example-dashboard-chat with a clean environment: HOME, CLAUDE_CONFIG_DIR and SEEYOURAI_HOME
@@ -17,11 +17,14 @@
 // Example bots on demo-host: helperbot (Telegram, mail and web; two schedules; a voice thread and
 // a transcript with Telegram, mail and schedule traffic), researchbot (mail and web) and homebot
 // (Telegram declared but not running: it "needs you"). Two other computers are "discovered":
-// demo-m1, which answers and has codebot, and demo-linux, which does not answer. No network call
-// leaves the machine.
+// demo-m1, which answers and has codebot, and demo-linux, which answered once (buildbot) and
+// then stopped. No network call leaves the machine.
 //
-// The dashboard listens on 127.0.0.1:4396 only, and probes that same port for peers, so it can
-// never reach a real dashboard (4300-4302). Headless Chrome is driven over its DevTools protocol:
+// The welcome is pictured on a second example machine (/tmp/example-dashboard-chat-empty, port
+// 4398): no bots, and every required machine check passing, from stand-ins.
+//
+// The dashboards listen on 127.0.0.1:4396 and 4398 only, and probe their own port for peers, so
+// they can never reach a real dashboard (4300-4302). Headless Chrome is driven over its DevTools protocol:
 // SEEYOURAI_MEDIA_CHROME, else the system's. Pictures are encoded with `cwebp -q 88`. The page is
 // checked for anything that is not example data before saving.
 
@@ -31,7 +34,12 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 
-const ROOT = '/tmp/example-dashboard-chat'
+/** The example machine with bots, and the one with none (for the welcome). */
+const ROOTS = { bots: '/tmp/example-dashboard-chat', empty: '/tmp/example-dashboard-chat-empty' } as const
+type Machine = keyof typeof ROOTS
+/** This process's: the serve child's machine, or (for shots) the one with bots. */
+const MACHINE: Machine = process.argv.includes('--empty') ? 'empty' : 'bots'
+const ROOT = ROOTS[MACHINE]
 const REPO = join(import.meta.dir, '..')
 const HOST = 'demo-host'
 /** Example addresses in the tailnet range. This host's is this dashboard (over loopback). */
@@ -39,7 +47,7 @@ const TAILNET_IP = '100.64.0.1'
 const PEER_IP = '100.64.0.2'
 const OFF_IP = '100.64.0.3'
 /** Fixed and not a real dashboard's: discovery probes it and nothing else. */
-const PORT = 4396
+const PORTS: Record<Machine, number> = { bots: 4396, empty: 4398 }
 
 const VIEWPORTS = {
   desktop: { width: 1280, height: 800, mobile: false },
@@ -51,6 +59,8 @@ type Viewport = keyof typeof VIEWPORTS
 interface Scene {
   file: string
   path: string
+  /** Which example machine (default: the one with bots). */
+  machine?: Machine
   /** What the device remembers (localStorage). */
   prefs?: Record<string, string>
   /** A JS expression, truthy once the page is ready for the picture. */
@@ -67,10 +77,18 @@ const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Lookingâ
 const onTab = (label: string) => `${drawn} && document.querySelector('.bot-tab.on')?.textContent === ${JSON.stringify(label)} && !!document.querySelector('[data-testid="bot-banner"] .tag')`
 
 const SCENES: Record<string, Scene> = {
-  // Every bot, by computer; each card with its Chat button (or, before, without).
-  fleet: {
-    file: 'chat-first-fleet', path: '/',
-    ready: `${drawn} && document.body.innerText.includes('codebot') && document.body.innerText.includes('homebot')`,
+  // Home: every bot as a chat, by computer; "Needs you" above (homebot is deaf, demo-linux is
+  // offline). This device saw helperbot's chat before its last reply: one unread.
+  home: {
+    file: 'home', path: '/',
+    prefs: { 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
+    ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && document.body.innerText.includes("homebot can't hear Telegram")
+      && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')`,
+  },
+  // A computer with no bot yet: the welcome, its steps from the machine checks, and the phone card.
+  welcome: {
+    file: 'home-first-run', path: '/', machine: 'empty',
+    ready: `${drawn} && !!document.querySelector('[data-testid="first-run"]') && !document.querySelector('[data-state="checking"]') && !!document.querySelector('.qr')`,
   },
   // A bot's page, on each of its tabs: the status above them, then the tab.
   'tab-chat': {
@@ -135,7 +153,7 @@ const BOTS: BotSpec[] = [
   { name: 'homebot', pane: 3000, emoji: 'ðŸ ', cmd: `claude --channels ${TELEGRAM} --dangerously-load-development-channels server:mail server:web`, procs: ['mail', 'web'], token: '987654321:AAHexampleExampleExampleExample11' },
 ]
 
-function exampleMachine(now: number): void {
+function exampleMachine(now: number, bots: BotSpec[]): void {
   const home = join(ROOT, '.seeyourai')
   const botsDir = join(home, 'bots')
   rmSync(ROOT, { recursive: true, force: true })
@@ -144,7 +162,10 @@ function exampleMachine(now: number): void {
   mkdirSync(bin)
   const iso = (ago: number) => new Date(now - ago).toISOString()
 
-  for (const b of BOTS) {
+  // The dashboard's tick: the machine check reads when it last ran.
+  mkdirSync(join(home, '.watchdog'), { recursive: true })
+  writeFileSync(join(home, '.watchdog', 'last_tick'), '')
+  for (const b of bots) {
     const dir = join(ROOT, 'bots', b.name)
     for (const d of ['memory', 'schedules', '.watchdog']) mkdirSync(join(dir, d), { recursive: true })
     writeFileSync(join(dir, 'AGENTS.md'), `# ${b.name}\n\nAn example bot.\n`)
@@ -152,6 +173,16 @@ function exampleMachine(now: number): void {
     writeFileSync(join(dir, 'memory', 'reminders.md'), `---\nname: reminders\n---\nReminders go out 30 minutes before.\n`)
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'seeyourai', args: ['internal', 'channel', 'web'] } } }))
     writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, `BOT_CMD='${b.cmd}'`, `BOT_EMOJI=${b.emoji}`, ...(b.token ? [`TELEGRAM_BOT_TOKEN=${b.token}`] : [])].join('\n') + '\n')
+  }
+  const sh = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  sh('hostname', `echo ${HOST}`)
+  sh('ifconfig', `printf '\\tinet 127.0.0.1 netmask 0xff000000\\n\\tinet ${TAILNET_IP} netmask 0xffffffff\\n'`)
+  const self = { HostName: HOST, DNSName: `${HOST}.example.`, TailscaleIPs: [TAILNET_IP], OS: 'macOS', Online: true }
+  if (!bots.length) {
+    // No bot, no other computer: the welcome's machine.
+    sh('tailscale', `case "$*" in *status*) printf '%s\\n' '${JSON.stringify({ Self: self, Peer: {} })}' ;; *) exit 1 ;; esac`)
+    sh('tmux', 'exit 1')
+    return
   }
   const sched = (bot: string, name: string, cron: string, body: string) =>
     writeFileSync(join(ROOT, 'bots', bot, 'schedules', `${name}.md`), `---\ncron: "${cron}"\n---\n${body}\n`)
@@ -176,6 +207,10 @@ function exampleMachine(now: number): void {
     ['in', 'Summarise the three papers I sent', 3 * HOUR],
     ['out', 'Here are the three summaries, one paragraph each.', 2 * HOUR],
   ])
+  thread('homebot', 'voice', [
+    ['in', 'Remind me to water the plants at six', 26 * HOUR],
+    ['out', 'I will remind you at 6:00 every evening.', 26 * HOUR],
+  ])
 
   // helperbot's transcript: what it did on its other channels around that thread.
   const projects = join(ROOT, '.claude', 'projects', escapeCwd(join(ROOT, 'bots', 'helperbot')))
@@ -193,12 +228,11 @@ function exampleMachine(now: number): void {
     call('tu3', 'mcp__plugin_telegram_telegram__reply', { chat_id: '5550001', text: 'Saved. The locker code goes in your 4:00 reminder.' }, 35 * MIN),
   ].join('\n') + '\n')
 
-  const sh = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   const started = Math.floor((now - 9 * HOUR) / 1000)
   // tmux: each bot's pane, its screen and when its session started. Anything else: no server.
   sh('tmux', `args="$*"
 case "$args" in
-${BOTS.map(b => `  *=${b.name}:*pane_pid*) echo ${b.pane} ;;\n  *=${b.name}:*session_created*) echo ${started} ;;`).join('\n')}
+${bots.map(b => `  *=${b.name}:*pane_pid*) echo ${b.pane} ;;\n  *=${b.name}:*session_created*) echo ${started} ;;`).join('\n')}
   *capture-pane*) printf '%s\\n' ${SCREEN.map(l => `'${l}'`).join(' ')} ;;
   *) exit 1 ;;
 esac`)
@@ -209,45 +243,52 @@ esac`)
     mail: 'seeyourai internal channel mail',
     web: 'seeyourai internal channel web',
   }
-  const rows = BOTS.flatMap(b => [
+  const rows = bots.flatMap(b => [
     [b.pane, 1, '-zsh'], [b.pane + 1, b.pane, 'claude'],
     ...b.procs.map((c, i) => [b.pane + 2 + i, b.pane + 1, proc[c]]),
   ]).map(([pid, ppid, cmd]) => `${pid} ${ppid} ${pid} S ${at} ${cmd}`)
   sh('ps', `printf '%s\\n' ${rows.map(r => `'${r}'`).join(' ')}`)
   // tailscale, hostname, ifconfig: this host is demo-host, at an example tailnet address.
-  const status = JSON.stringify({ Self: { HostName: HOST, DNSName: `${HOST}.example.`, TailscaleIPs: [TAILNET_IP], OS: 'macOS', Online: true }, Peer: {
+  const status = JSON.stringify({ Self: self, Peer: {
     a: { HostName: 'demo-m1', DNSName: 'demo-m1.example.', TailscaleIPs: [PEER_IP], OS: 'macOS', Online: true },
     b: { HostName: 'demo-linux', DNSName: 'demo-linux.example.', TailscaleIPs: [OFF_IP], OS: 'linux', Online: false },
   } })
   sh('tailscale', `case "$*" in *status*) printf '%s\\n' '${status}' ;; *) exit 1 ;; esac`)
-  sh('hostname', `echo ${HOST}`)
-  sh('ifconfig', `printf '\\tinet 127.0.0.1 netmask 0xff000000\\n\\tinet ${TAILNET_IP} netmask 0xffffffff\\n'`)
 }
 
 async function serve(port: number): Promise<void> {
   const now = Date.now()
-  exampleMachine(now)
-  // Two other computers: demo-m1 answers (codebot), demo-linux does not.
-  const peerBots = [{ name: 'codebot', status: 'RUNNING' }]
-  const peers = [
-    { name: 'demo-m1', ip: PEER_IP, port, hostname: 'demo-m1', reachable: true, self: false, version: 'example', os: 'macOS', bots: peerBots },
-    { name: 'demo-linux', ip: OFF_IP, port, hostname: 'demo-linux', reachable: false, self: false, version: '', os: 'linux', bots: [] },
+  const bots = MACHINE === 'empty' ? [] : BOTS
+  exampleMachine(now, bots)
+  // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
+  // start, then stops, so it is listed from what it said last.
+  let linuxUp = MACHINE === 'bots'
+  const peerBots: Record<string, { name: string; status: string }[]> = { 'demo-m1': [{ name: 'codebot', status: 'RUNNING' }], 'demo-linux': [{ name: 'buildbot', status: 'RUNNING' }] }
+  const peerOf = (ip: string) => (ip === PEER_IP ? 'demo-m1' : ip === OFF_IP && linuxUp ? 'demo-linux' : null)
+  const peers = () => MACHINE === 'empty' ? [] : [
+    { name: 'demo-m1', ip: PEER_IP, port, hostname: 'demo-m1', reachable: true, self: false, version: 'example', os: 'macOS', bots: peerBots['demo-m1'] },
+    { name: 'demo-linux', ip: OFF_IP, port, hostname: 'demo-linux', reachable: linuxUp, self: false, version: linuxUp ? 'example' : '', os: 'linux', bots: linuxUp ? peerBots['demo-linux'] : [] },
   ]
-  // What demo-m1's dashboard answers (only ever asked here, in-process).
-  const fromPeer = (path: string): Response => path === '/healthz' ? Response.json({ service: 'seeyourai', version: 'example' })
-    : path === '/api/identity' ? Response.json({ service: 'seeyourai', version: 'example', os: 'darwin', hostname: 'demo-m1', port, bots: peerBots })
-    : path === '/api/fleet' ? Response.json({ bots: [{ bot: 'codebot', running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }] }] })
+  // What another computer's dashboard answers (only ever asked here, in-process).
+  const fromPeer = (host: string, path: string): Response => path === '/healthz' ? Response.json({ service: 'seeyourai', version: 'example' })
+    : path === '/api/identity' ? Response.json({ service: 'seeyourai', version: 'example', os: host === 'demo-m1' ? 'darwin' : 'linux', hostname: host, port, bots: peerBots[host] })
+    : path === '/api/fleet' ? Response.json({ bots: peerBots[host]!.map(b => ({ bot: b.name, running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }] })) })
     : new Response('not here', { status: 404 })
   const realFetch = globalThis.fetch
   globalThis.fetch = ((u: string | URL | Request, o?: RequestInit) => {
     const url = new URL(typeof u === 'string' ? u : u instanceof URL ? u.href : u.url)
     // This host's tailnet address is this dashboard; demo-m1 is answered here; nothing else leaves.
     if (url.hostname === TAILNET_IP && typeof u !== 'object') { url.hostname = '127.0.0.1'; return realFetch(url.href, o) }
-    if (url.hostname === PEER_IP) return Promise.resolve(fromPeer(url.pathname))
+    if (url.hostname === PEER_IP) return Promise.resolve(fromPeer('demo-m1', url.pathname))
     if (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') return Promise.reject(new Error(`example dashboard: no network (${url.host})`))
     return realFetch(u as Request, o)
   }) as typeof fetch
-  const remoteFetch = async (u: string) => fromPeer(new URL(u).pathname)
+  const remoteFetch = async (u: string) => {
+    const url = new URL(u)
+    const host = peerOf(url.hostname)
+    if (!host) throw new Error(`example dashboard: ${url.host} is not answering`)
+    return fromPeer(host, url.pathname)
+  }
   // Pages that name this machine from os.hostname(): the example host.
   const os = await import('node:os')
   ;(os.default as { hostname: () => string }).hostname = () => HOST
@@ -268,14 +309,14 @@ async function serve(port: number): Promise<void> {
     botsDir: join(home, 'bots'),
     seeyouraiHome: home,
     harnessDir: REPO,
-    hasSession: async (s: string) => BOTS.some(b => b.name === s),
+    hasSession: async (s: string) => bots.some(b => b.name === s),
     version: 'example',
     startedOn: null,
     tlsAutoRenew: false,
     appApiPort: null,
     ownerName: null,
     voice,
-    remotePeers: async () => peers,
+    remotePeers: async () => peers(),
     remoteFetch,
     deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) },
     loginOnly: { cidrs: [], invalid: [] },
@@ -284,10 +325,37 @@ async function serve(port: number): Promise<void> {
     botAdmin: {
       ready: { ...claude, capture: async () => SCREEN.join('\n') },
       lifecycle: { platform: 'darwin', uid: 501, ready: claude, env: {}, watchdogCommand: ['watchdog'], exec: async () => ({ code: 1, stdout: '', stderr: '' }), sleep: async () => {} },
-      machine: { which: () => null, exec: async () => ({ code: 1, stdout: '', stderr: '' }), newestTurn: () => null, ollama: async () => ({ ok: false }), owner: async () => 'none', tmuxPath: async () => null, env: {}, home: ROOT },
+      machine: MACHINE === 'empty' ? readyMachine() : { which: () => null, exec: async () => ({ code: 1, stdout: '', stderr: '' }), newestTurn: () => null, ollama: async () => ({ ok: false }), owner: async () => 'none', tmuxPath: async () => null, env: {}, home: ROOT },
     },
   } as unknown as Parameters<typeof startDaemon>[0])
+  if (linuxUp) {
+    // demo-linux's one answer, then it goes quiet.
+    await realFetch(`http://127.0.0.1:${server.port}/api/fleet`)
+    linuxUp = false
+  }
   console.log(`READY ${server.port}`)
+}
+
+/** A machine whose every required check passes: Claude Code (logged in), tmux, the tick, the
+ *  dashboard service. Stand-ins all; nothing is run. */
+function readyMachine() {
+  const unit = join(ROOT, 'seeyourai-dashboard.plist')
+  writeFileSync(unit, '')
+  const answer = (cmd: string[]): string | null => {
+    const [bin, ...args] = cmd
+    const a = args.join(' ')
+    if (bin?.endsWith('claude')) return a === '--version' ? '2.1.340 (Claude Code)' : a === 'auth status' ? '{"loggedIn":true}' : ''
+    if (bin?.endsWith('tmux')) return 'tmux 3.5'
+    if (bin?.endsWith('bun')) return '1.4.5'
+    if (bin === 'launchctl') return ''
+    return null
+  }
+  return {
+    which: (b: string) => (['claude', 'tmux', 'bun'].includes(b) ? `/usr/local/bin/${b}` : null),
+    exec: async (cmd: string[]) => { const out = answer(cmd); return out === null ? { code: 1, stdout: '', stderr: '' } : { code: 0, stdout: out, stderr: '' } },
+    newestTurn: () => null, ollama: async () => ({ ok: false }), owner: async () => 'ours', tmuxPath: async () => '/usr/local/bin:/usr/bin:/bin',
+    unitPath: () => unit, env: {}, home: ROOT,
+  }
 }
 
 // ---- Chrome over its DevTools protocol ----
@@ -360,7 +428,7 @@ async function shoot(name: string, vp: Viewport, cdp: Cdp, out: string): Promise
     // What the device remembers, before the page's own script runs.
     await s('Page.enable')
     await s('Page.addScriptToEvaluateOnNewDocument', { source: Object.entries(sc.prefs ?? {}).map(([k, v]) => `localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(v)})`).join(';') })
-    await s('Page.navigate', { url: `http://127.0.0.1:${PORT}${sc.path}` })
+    await s('Page.navigate', { url: `http://127.0.0.1:${PORTS[sc.machine ?? 'bots']}${sc.path}` })
     await until(`${label} to be ready`, () => evaluate(sc.ready)).catch(async e => {
       throw new Error(`${e.message}; the page reads:\n${await evaluate('document.body.innerText')}`)
     })
@@ -390,25 +458,14 @@ async function main(): Promise<void> {
   const names = args.length ? args : Object.keys(SCENES)
   mkdirSync(`${ROOT}-shots`, { recursive: true })
   mkdirSync(out, { recursive: true })
-  if (await fetch(`http://127.0.0.1:${PORT}/healthz`).then(() => true, () => false)) throw new Error(`port ${PORT} is taken: stop what is on it`)
-  const env = {
-    HOME: ROOT, PATH: join(ROOT, 'bin'), CLAUDE_CONFIG_DIR: join(ROOT, '.claude'), SEEYOURAI_HOME: join(ROOT, '.seeyourai'),
-    SEEYOURAI_TEST_SANDBOX: '1', SEEYOURAI_TEST_HOME: join(ROOT, '.seeyourai'), SEEYOURAI_APP_PORT: 'off', SEEYOURAI_KOKORO: 'off',
-    SEEYOURAI_TLS_PORT: String(PORT + 1), TMUX_TMPDIR: join(ROOT, 'tmux'), TMPDIR: '/tmp', LANG: 'en_US.UTF-8', TZ: 'UTC',
-  }
-  const child: Subprocess<'ignore', 'pipe', 'inherit'> = spawn([process.execPath, import.meta.path, '--serve', String(PORT)], { cwd: REPO, env, stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' })
+  const machines = [...new Set(names.map(n => SCENES[n]!.machine ?? 'bots'))]
+  for (const m of machines) if (await fetch(`http://127.0.0.1:${PORTS[m]}/healthz`).then(() => true, () => false)) throw new Error(`port ${PORTS[m]} is taken: stop what is on it`)
+  const children = machines.map(m => startExample(m))
   const profile = mkdtempSync('/tmp/example-dashboard-chat-chrome-')
   const browser = spawn([chromePath(), '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--force-color-profile=srgb', 'about:blank'], { stdout: 'ignore', stderr: 'ignore' })
   try {
-    const reader = child.stdout.getReader()
-    let buf = ''
-    await until('the example dashboard', async () => {
-      const { value, done } = await reader.read()
-      if (done) throw new Error('the example dashboard exited')
-      buf += new TextDecoder().decode(value)
-      return /READY (\d+)/.exec(buf)?.[1] === String(PORT)
-    })
+    await Promise.all(children.map(c => c.ready))
     const active = join(profile, 'DevToolsActivePort')
     const [cport, path] = await until('Chrome', async () => existsSync(active) && readFileSync(active, 'utf8').trim().split('\n').length >= 2 && readFileSync(active, 'utf8').trim().split('\n'))
     const cdp = await Cdp.open(`ws://127.0.0.1:${cport}${path}`)
@@ -416,10 +473,32 @@ async function main(): Promise<void> {
     cdp.close()
   } finally {
     browser.kill()
-    child.kill()
-    await Promise.all([browser.exited, child.exited])
+    for (const c of children) c.proc.kill()
+    await Promise.all([browser.exited, ...children.map(c => c.proc.exited)])
     rmSync(profile, { recursive: true, force: true })
   }
+}
+
+/** One example machine's dashboard, in a process of its own with a clean environment. */
+function startExample(m: Machine): { proc: Subprocess<'ignore', 'pipe', 'inherit'>; ready: Promise<unknown> } {
+  const root = ROOTS[m]
+  const port = PORTS[m]
+  const env = {
+    HOME: root, PATH: join(root, 'bin'), CLAUDE_CONFIG_DIR: join(root, '.claude'), SEEYOURAI_HOME: join(root, '.seeyourai'),
+    SEEYOURAI_TEST_SANDBOX: '1', SEEYOURAI_TEST_HOME: join(root, '.seeyourai'), SEEYOURAI_APP_PORT: 'off', SEEYOURAI_KOKORO: 'off',
+    SEEYOURAI_TLS_PORT: String(port + 1), TMUX_TMPDIR: join(root, 'tmux'), TMPDIR: '/tmp', LANG: 'en_US.UTF-8', TZ: 'UTC',
+  }
+  const proc: Subprocess<'ignore', 'pipe', 'inherit'> = spawn([process.execPath, import.meta.path, '--serve', String(port), ...(m === 'empty' ? ['--empty'] : [])],
+    { cwd: REPO, env, stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' })
+  const reader = proc.stdout.getReader()
+  let buf = ''
+  const ready = until(`the example dashboard (${m})`, async () => {
+    const { value, done } = await reader.read()
+    if (done) throw new Error(`the example dashboard (${m}) exited`)
+    buf += new TextDecoder().decode(value)
+    return /READY (\d+)/.exec(buf)?.[1] === String(port)
+  })
+  return { proc, ready }
 }
 
 if (process.argv[2] === '--serve') await serve(Number(process.argv[3]))

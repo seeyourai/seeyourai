@@ -6,7 +6,7 @@ bot's transcript and nowhere else: you had to ask the bot what port it was on.
 
 A bot declares its links in **`links.json` at the root of its own folder**
 (`BOT_DIR` — the same folder the file browser and inventory read). The dashboard
-renders them on the bot's page, and as chips on its fleet card.
+renders them on the bot's page.
 
 Nothing writes this file for the bot. The bot writes it when it starts serving
 something, and the file rides along with its memory on the next autosync.
@@ -66,9 +66,8 @@ server red. A bad cert on a *remote* host is still reported as down.
 ## What the dashboard tells you
 
 - **`up 200` / `no response`** — an actual request, made when you open the bot's
-  page. On the fleet page links are *not* probed (it would fire a request per
-  link per poll for bots you aren't looking at), so chips there are neutral:
-  grey means "not checked", never "down".
+  page, and only there: a list of bots would fire a request per link per poll
+  for bots you aren't looking at.
 - **A rejected entry is shown, not dropped.** Bad JSON, an unsupported scheme, an
   image path pointing outside the bot's folder — each comes back as a problem on
   the bot's page. A links file that silently rendered empty would leave the bot

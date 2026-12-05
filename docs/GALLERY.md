@@ -44,11 +44,15 @@ and a real model take longer than here.*
 
 ![Setting up speech from the Talk page](https://seeyour.ai/media/speech.gif)
 
-## Fleet
+## Your bots
 
-Every bot: is it up, can it be reached, what did it use today.
+Home is your bots as a list of chats, by computer: each one's last line, when, and a dot for how it is. Anything that needs you is at the top, with the button that fixes it.
 
-![Fleet page](media/fleet.webp)
+![Home: your bots, with "Needs you" above](media/home-desktop.webp)
+
+With no bot yet, a welcome: is this computer ready, are you logged in to Claude, then make one. The code opens the same page on your phone.
+
+![The welcome on a computer with no bots](media/home-first-run-desktop.webp)
 
 ## One bot
 
@@ -72,7 +76,7 @@ Hold the button and speak. Speech is turned into text on your own machine, if wh
 
 The same dashboard, on a small screen.
 
-<img src="media/phone-fleet.webp" width="300" alt="Fleet on a phone"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
+<img src="media/home-phone.webp" width="300" alt="Your bots on a phone"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
 
 ## Terminal
 

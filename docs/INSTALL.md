@@ -115,9 +115,9 @@ with a dashboard already running, `--with-daemon` asks you to end it first):
 
 | | Dashboard | Terminal |
 |---|---|---|
-| Sign in or get a model, first bot, hello | **Set up this machine** on Fleet (`/setup`) | `seeyourai setup` |
+| Sign in or get a model, first bot, hello | **Set up this machine** (`/setup`, from the welcome on Bots) | `seeyourai setup` |
 | Is this machine ready | **This machine**, on the New bot page | `seeyourai doctor` |
-| Make one and start it | **New bot** on Fleet | `seeyourai bot new mybot` |
+| Make one and start it | **＋ New bot** on Bots | `seeyourai bot new mybot` |
 | Start at login | **Start at login**, under Advanced | `seeyourai bot new mybot --service` |
 | Start, stop | its page | `seeyourai bot start mybot`, `stop mybot` |
 | Restart | its page | `seeyourai bot restart mybot` |
@@ -253,7 +253,7 @@ seeyourai auth require on
 
 [SECURITY](SECURITY.md#sign-in) says what that covers, and what to do about a forgotten PIN.
 
-The rest of the dashboard shows the fleet, what each bot is doing, its schedules,
+The rest of the dashboard shows your bots, what each one is doing, its schedules,
 token use, and Bot Mail. You can edit a bot's settings there too.
 
 ### Speech

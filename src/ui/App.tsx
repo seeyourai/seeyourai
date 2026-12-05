@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { navigate, usePathname } from './hooks.ts'
-import { FleetView } from './views/FleetView.tsx'
+import { HomeView } from './views/HomeView.tsx'
 import { AgendaView } from './views/AgendaView.tsx'
 import { ActivityView } from './views/ActivityView.tsx'
 import { UsageView } from './views/UsageView.tsx'
@@ -24,7 +24,8 @@ import { api } from './api.ts'
 import { movedTo } from './links.ts'
 
 const TABS = [
-  { id: 'fleet', label: 'Fleet' },
+  // Home: your bots, as a list of conversations. Its address is `/` (`/fleet` still opens it).
+  { id: 'home', label: 'Bots' },
   { id: 'mail', label: 'Bot Mail' },
   { id: 'talk', label: 'Talk' },
   { id: 'insights', label: 'Insights' },
@@ -63,16 +64,24 @@ export function parseRoute(pathname: string): Route {
   const bot = /^\/bot\/([^/]+)(?:\/([^/]+))?\/?$/.exec(p)
   if (bot?.[1]) {
     const path = query.get('path') ?? ''
-    return { kind: 'bot', tab: 'fleet', bot: decodeURIComponent(bot[1]), botTab: botTabOf(bot[2], path), path }
+    return { kind: 'bot', tab: 'home', bot: decodeURIComponent(bot[1]), botTab: botTabOf(bot[2], path), path }
   }
   // `made` = a bot made here a moment ago, whose start is being watched.
-  if (/^\/new\/?$/.test(p)) return { kind: 'new', tab: 'fleet', bot: query.get('made') ?? undefined }
-  if (/^\/setup\/?$/.test(p)) return { kind: 'setup', tab: 'fleet', on: query.get('on') ?? undefined, model: query.get('model') ?? undefined, bot: query.get('bot') ?? undefined }
+  if (/^\/new\/?$/.test(p)) return { kind: 'new', tab: 'home', bot: query.get('made') ?? undefined }
+  if (/^\/setup\/?$/.test(p)) return { kind: 'setup', tab: 'home', on: query.get('on') ?? undefined, model: query.get('model') ?? undefined, bot: query.get('bot') ?? undefined }
   const to = movedTo(p, rawQuery ?? '')
-  if (to) return { kind: 'moved', tab: 'fleet', to }
-  const tab = (p.replace(/^\//, '') || 'fleet') as TabId
-  return TABS.some(t => t.id === tab) ? { kind: 'tab', tab } : { kind: 'tab', tab: 'fleet', unknown: true }
+  if (to) return { kind: 'moved', tab: 'home', to }
+  const raw = p.replace(/^\//, '')
+  const tab = raw as TabId
+  const known = TABS.some(t => t.id === tab)
+  // Anything else, `/fleet` (the old Home) included, is Home. Only an address that was never a
+  // page is `unknown` (dashboard-links.test.ts checks no link in the code leads to one).
+  if (known) return { kind: 'tab', tab }
+  return raw === '' || raw === 'fleet' ? { kind: 'tab', tab: 'home' } : { kind: 'tab', tab: 'home', unknown: true }
 }
+
+/** A tab's address: Home is `/`. */
+export const tabHref = (id: TabId): string => (id === 'home' ? '/' : `/${id}`)
 
 /** The eye-in-rounded-square motif — the only mark that already existed. */
 function Wordmark() {
@@ -118,7 +127,7 @@ function NavLinks({ route, onNavigate, variant, onSignOut }: {
       )}
       {TABS.map(t => {
         const active = route.kind === 'tab' && route.tab === t.id
-        const href = `/${t.id}`
+        const href = tabHref(t.id)
         const onClick = (e: MouseEvent) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
           e.preventDefault()
@@ -223,7 +232,7 @@ export function App() {
         : route.kind === 'new' ? <NewBotView made={route.bot} />
         : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
         : route.kind === 'moved' ? null
-        : route.tab === 'fleet' ? <FleetView />
+        : route.tab === 'home' ? <HomeView />
           : route.tab === 'mail' ? <MailView />
           : route.tab === 'talk' ? <TalkView />
           : route.tab === 'insights' ? <InsightsView />

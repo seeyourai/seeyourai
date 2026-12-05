@@ -146,7 +146,7 @@ export function Removed({ bot, did }: { bot: string; did: string[] }) {
     <div className="card" data-testid="removed">
       <b>{bot} is removed</b>
       <ul className="small muted wrap" style={{ margin: '8px 0 14px', paddingLeft: 18 }}>{did.map(d => <li key={d}>{d}</li>)}</ul>
-      <Link className="btn" to="/fleet">All bots</Link>
+      <Link className="btn" to="/">All bots</Link>
     </div>
   )
 }

@@ -21,6 +21,8 @@ import { deliveryStatus, type DeliveryStatus } from '../lib/channels/delivery.ts
 import { readDeliveryRecord } from './delivery.ts'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
 import { gatherUsage } from './usage.ts'
+import { lastChat, type LastChat } from './chat.ts'
+import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 
 /** What a bot is and whether it can hear: read from its declaration, its folder and one
  *  process-table read. No transcripts and no usage, so it is cheap enough for a page to wait
@@ -55,6 +57,9 @@ export interface BotBrief {
   /** Optional display glyph from BOT_EMOJI in the .env — '' when unset. The UI
    *  shows it in place of the computed colour dot (opt-in per bot). */
   emoji: string
+  /** The newest message of its web chat (the thread Chat and Talk share), from a 16 KB tail read.
+   *  Absent when it has none. Words a person wrote: the routes drop it for a caller without full access. */
+  lastChat?: LastChat
 }
 
 export interface FleetBot extends BotBrief {
@@ -166,8 +171,14 @@ async function readBrief(
       channelStates: status?.channels ?? [],
       ...(provider ? { provider } : {}),
       emoji,
+      ...withLastChat(home, s.bot),
     },
   }
+}
+
+const withLastChat = (home: string, bot: string): { lastChat?: LastChat } => {
+  const last = lastChat(home, bot, THREAD)
+  return last ? { lastChat: last } : {}
 }
 
 // ONE process-table read for the whole list — see botChannelStatus(rows).

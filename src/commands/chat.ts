@@ -13,6 +13,8 @@ import {
   type ReactionBy, type ReactionSummary,
 } from '../lib/channels/chat-reactions.ts'
 import { sleep as realSleep } from '../lib/system/proc.ts'
+import { readTail } from '../lib/claude/transcript.ts'
+import { spokenText } from '../lib/talk/talk-journal.ts'
 
 export interface ChatMessage {
   direction: 'in' | 'out'
@@ -100,6 +102,69 @@ export async function readThread(home: string, bot: string, threadId: string, li
   }
   const out = foldThread<ChatMessage>(records)
   return limit > 0 ? out.slice(-limit) : out
+}
+
+/** How much of a thread lastChat() reads: the end only, whatever the file's size. */
+export const LAST_CHAT_BYTES = 16 * 1024
+/** When the newest message is longer than that, it reads further back, 4× each time, up to this. */
+export const LAST_CHAT_MAX_BYTES = 256 * 1024
+/** The newest message's words are cut to this (one line in a list). */
+export const LAST_CHAT_CHARS = 160
+
+/** A thread's newest message, for a list of conversations. */
+export interface LastChat {
+  direction: 'in' | 'out'
+  /** One line: the spoken-page suffix and any header dropped, attachments as "(a picture)" / "(a file)". */
+  text: string
+  ts: string
+  /** Bot messages at the end, after the person's last one (counted within the bytes read). */
+  replies: number
+}
+
+/**
+ * A thread's newest message and how many bot messages end it, from its last LAST_CHAT_BYTES
+ * (GET /api/bots asks for every bot, so this never reads a whole file). Only when no whole
+ * message is in that tail (the newest is longer) does it read further back, up to
+ * LAST_CHAT_MAX_BYTES. Reaction lines are skipped. Null when the thread is empty or missing, or
+ * its newest message is longer than LAST_CHAT_MAX_BYTES.
+ */
+export function lastChat(home: string, bot: string, threadId: string): LastChat | null {
+  const file = threadPath(home, bot, threadId)
+  for (let bytes = LAST_CHAT_BYTES; ; bytes *= 4) {
+    const t = readTail(file, bytes)
+    if (!t) return null
+    const last = lastIn(t.text, t.truncated)
+    if (last || !t.truncated || bytes >= LAST_CHAT_MAX_BYTES) return last
+  }
+}
+
+function lastIn(text: string, truncated: boolean): LastChat | null {
+  const lines = text.split('\n')
+  if (truncated) lines.shift() // starts mid-line
+  let last: LastChat | null = null
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i]!.trim()
+    if (!l) continue
+    let m: Partial<ChatMessage> & { kind?: string }
+    try {
+      m = JSON.parse(l)
+    } catch {
+      continue
+    }
+    if (m.kind || (m.direction !== 'in' && m.direction !== 'out') || typeof m.text !== 'string') continue
+    if (!last) {
+      const words = spokenText(m.direction, m.text).replace(/\s+/g, ' ').trim()
+      last = {
+        direction: m.direction,
+        text: words.length > LAST_CHAT_CHARS ? `${words.slice(0, LAST_CHAT_CHARS - 1)}…` : words,
+        ts: typeof m.ts === 'string' ? m.ts : '',
+        replies: 0,
+      }
+    }
+    if (m.direction === 'in') break
+    last.replies++
+  }
+  return last
 }
 
 export async function listThreads(home: string, bot: string): Promise<ThreadInfo[]> {

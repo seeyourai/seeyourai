@@ -1,0 +1,212 @@
+// Home (`/`): your bots, as a list of conversations, like a chat app. Each row is a bot (its
+// emoji, its status dot, its name, the last line of its chat and when) and opens that bot's
+// page on its Chat tab. Bots are grouped by the computer they run on. Above the list, "Needs
+// you": one plain line per problem, each with the button that fixes it. With no bot anywhere,
+// a welcome takes the list's place.
+//
+// What is read: GET /api/bots (fast, with each bot's last chat line), GET /api/peers (this
+// computer's name and address), and each local bot's own verdict, GET /api/bot/<name>/state,
+// the same one its page shows. Nothing here has an endpoint of its own.
+
+import { useState } from 'react'
+import { api, type BotBrief, type BotState, type Peer } from '../api.ts'
+import { usePoll } from '../hooks.ts'
+import { ErrorBox, Loading } from '../components/basics.tsx'
+import { Link } from '../components/bot-parts.tsx'
+import { QrCode } from '../components/QrCode.tsx'
+import { botColor } from '../bot-identity.ts'
+import { botChat } from '../bot-chat.ts'
+import { botTabHref } from '../bot-tabs.ts'
+import { BOT_STATUS, needsYouItems, statusOf, type NeedsYouItem } from '../bot-status.ts'
+import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
+import { chatWhen, homeGroups, isFirstRun, needsSetup, offlineItems, phoneUrl, welcomeSteps, type HomeGroup } from '../home-list.ts'
+
+/** Where a row goes: a bot here opens its page on Chat; a bot elsewhere, its chat through this
+ *  dashboard (its page lives on its own computer); a computer not answering, nowhere (`why`). */
+export function rowHref(b: Pick<BotBrief, 'bot' | 'remote'>): { href?: string; why?: string } {
+  if (!b.remote) return { href: botTabHref(b.bot, 'chat') }
+  return botChat({ bot: b.remote.bot, host: b.remote.host, local: false, reachable: b.remote.reachable })
+}
+
+/** The line under a bot's name. */
+export function lastLine(b: Pick<BotBrief, 'lastChat' | 'remote'>): string {
+  if (b.lastChat) return `${b.lastChat.direction === 'in' ? 'You: ' : ''}${b.lastChat.text || '…'}`
+  if (b.remote) return b.remote.reachable ? `On ${b.remote.host}. Tap to chat.` : `On ${b.remote.host}, which is not answering.`
+  return 'No messages yet. Say hello.'
+}
+
+function Avatar({ b, tone }: { b: BotBrief; tone: string }) {
+  const name = b.remote?.bot ?? b.bot
+  return (
+    <span className="av" style={b.emoji ? undefined : { background: botColor(b.bot), color: '#111' }} aria-hidden>
+      {b.emoji || name.charAt(0).toUpperCase()}
+      <span className={`st ${tone}`} />
+    </span>
+  )
+}
+
+export function BotRow({ b, state, seenTs, now }: { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }) {
+  const kind = statusOf(b, state)
+  const { word, tone } = BOT_STATUS[kind]
+  const name = b.remote?.bot ?? b.bot
+  const unread = unreadCount(b.lastChat, seenTs)
+  const go = rowHref(b)
+  const inner = (
+    <>
+      <Avatar b={b} tone={tone} />
+      <span className="t">
+        <span className="n">
+          <span className="botrow-name">{name}</span>
+          {unread > 0 && <span className="unread" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{unread}</span>}
+          {kind !== 'online' && <span className={`botrow-status ${tone}`}>{word}</span>}
+          {b.provider && <span className={`tag ${b.provider.error ? 'err' : 'warn'}`} title={b.provider.error ?? 'runs on a local model, not on Claude'}>{b.provider.name}{b.provider.error ? ' · broken' : ''}</span>}
+        </span>
+        <span className="last">{lastLine(b)}</span>
+      </span>
+      <span className="when">{b.lastChat ? chatWhen(b.lastChat.ts, now) : ''}</span>
+    </>
+  )
+  return go.href
+    ? <Link className="botrow" to={go.href}>{inner}</Link>
+    : <div className="botrow" title={go.why} data-testid="no-chat">{inner}</div>
+}
+
+function HostHead({ g, peer, now }: { g: HomeGroup; peer?: Peer; now: Date }) {
+  const note = [g.self ? 'this computer' : '', peer?.os ?? ''].filter(Boolean).join(' · ')
+  return (
+    <div className="hosthead">
+      <span className={`st ${g.reachable ? 'ok' : 'off'}`} />
+      <b>{g.host}</b>
+      {note && <span>{note}</span>}
+      <span className="sp" />
+      <span className={g.reachable ? 'faint' : 'warn-t'}>
+        {g.reachable ? 'Online' : `Offline${g.seenAt ? ` · last seen ${chatWhen(g.seenAt, now)}` : ''}`}
+      </span>
+    </div>
+  )
+}
+
+function NeedsYou({ items, iconOf }: { items: NeedsYouItem[]; iconOf: (key: string) => string }) {
+  if (!items.length) return null
+  return (
+    <div className="attn-list" data-testid="needs-you">
+      {items.map(i => (
+        <Link key={i.key} className={`attn ${i.tone === 'warn' ? 'warn' : ''}`} to={i.action.href}>
+          <span className="attn-ic" aria-hidden>{iconOf(i.key)}</span>
+          <span className="t"><b>{i.title}</b><span className="small muted">{i.detail}</span></span>
+          <span className={`btn slim ${i.tone === 'warn' ? 'ghost' : ''}`}>{i.action.label}</span>
+        </Link>
+      ))}
+    </div>
+  )
+}
+
+const NewBot = () => <Link className="btn slim ghost" to="/new">＋ New bot</Link>
+
+export function HomeView() {
+  const list = usePoll(api.bots, 15_000)
+  const peers = usePoll(api.peers, 30_000)
+  const local = (list.data?.bots ?? []).filter(b => !b.remote).map(b => b.bot)
+  // Each bot's own verdict, the one its page shows: what the strip and the dots say.
+  const states = usePoll(() => Promise.all(local.map(n => api.botState(n).catch(() => null))), 15_000, [local.join(',')])
+
+  if (!list.data) {
+    return (
+      <>
+        <div className="ph"><h1>Your bots</h1><span className="sp" /><NewBot /></div>
+        {list.error ? <ErrorBox error={list.error} /> : <Loading what="Loading your bots" />}
+      </>
+    )
+  }
+  if (isFirstRun(list.data)) return <Welcome peers={peers.data?.peers ?? null} />
+
+  const now = new Date()
+  const stateOf = new Map((states.data ?? []).filter((s): s is BotState => !!s).map(s => [s.bot, s]))
+  const groups = homeGroups(list.data, peers.data?.peers)
+  const peerOf = new Map((peers.data?.peers ?? []).map(p => [p.name, p]))
+  const items = [
+    ...needsYouItems([...stateOf.values()], b => botTabHref(b, 'settings')),
+    ...offlineItems(groups, iso => chatWhen(iso, now)),
+  ]
+  const emojiOf = new Map(list.data.bots.map(b => [b.bot, b.emoji]))
+  const seen = seedSeen(deviceKV, list.data.bots)
+
+  return (
+    <div className="home" data-testid="home">
+      <div className="ph"><h1>Your bots</h1><span className="sp" /><NewBot /></div>
+      {list.error && <div style={{ marginBottom: 10 }}><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
+      <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : emojiOf.get(k.slice(4)) || '⚠️')} />
+      {groups.map(g => (
+        <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
+          <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
+          <div className="botlist">
+            {g.bots.length
+              ? g.bots.map(b => <BotRow key={b.bot} b={b} state={stateOf.get(b.bot)} seenTs={seen[b.bot]} now={now} />)
+              : <div className="botrow empty-row"><span className="muted small">No bots on this computer yet.</span><span className="sp" /><NewBot /></div>}
+          </div>
+        </section>
+      ))}
+      <p className="hint">Tap a bot to chat with it. Its status dot: green online, red needs you, amber starting, grey stopped or offline.</p>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- first run
+
+const MARK: Record<string, string> = { done: '✓', failed: '✗' }
+
+function Welcome({ peers }: { peers: Peer[] | null }) {
+  const machine = usePoll(api.machine, 10_000)
+  const steps = welcomeSteps(machine.data?.checks ?? (machine.error ? [] : null))
+  const notReady = needsSetup(steps)
+  return (
+    <div className="welcome" data-testid="first-run">
+      <div className="ph"><h1>Welcome 👋</h1></div>
+      <p className="muted">
+        A bot is an assistant that keeps running on this computer, remembers what you tell it, and answers you here,
+        in the phone app or on Telegram.
+      </p>
+      <div className="card">
+        {steps.map((s, i) => (
+          <div key={s.id} className="wstep" data-step={s.id} data-state={s.state}>
+            <span className={`wbx ${s.state === 'done' ? 'ok' : s.state === 'failed' ? 'err' : 'todo'}`}>{MARK[s.state] ?? i + 1}</span>
+            <span className="wrap"><b>{s.title}</b><div className="small muted">{s.state === 'checking' ? 'Checking…' : s.detail}</div></span>
+          </div>
+        ))}
+        {notReady && <Link className="btn welcome-go" to="/setup" data-testid="setup-link">Set up this machine</Link>}
+        <Link className={`btn big welcome-go ${notReady ? 'ghost' : ''}`} to="/new">Make my first bot</Link>
+      </div>
+      <PhoneCard self={peers?.find(p => p.self) ?? null} />
+      <p className="hint" style={{ textAlign: 'center' }}>Already have bots? This screen only shows when there are none.</p>
+    </div>
+  )
+}
+
+function PhoneCard({ self }: { self: Peer | null }) {
+  const url = phoneUrl(location, self)
+  const [copied, setCopied] = useState<'yes' | 'no' | null>(null)
+  const copy = () => {
+    if (!url) return
+    navigator.clipboard?.writeText(url).then(() => setCopied('yes'), () => setCopied('no')) ?? setCopied('no')
+  }
+  return (
+    <div className="card phone-card" data-testid="phone-card">
+      {url && <QrCode text={url} />}
+      <div className="wrap" style={{ minWidth: 0 }}>
+        <b>Then use it from your phone</b>
+        <div className="small muted">
+          {url
+            ? 'Scan to open this page on your phone. Chat works anywhere on your network.'
+            : `Open this page on your phone at this computer's network address, port ${location.port || '4300'}.`}
+        </div>
+        {url && (
+          <div className="phone-url">
+            <code className="mono-sm">{url}</code>
+            <button className="btn slim ghost" onClick={copy}>{copied === 'yes' ? 'Copied' : 'Copy'}</button>
+          </div>
+        )}
+        {copied === 'no' && <div className="tiny faint">This browser would not copy it here: select it and copy.</div>}
+      </div>
+    </div>
+  )
+}
