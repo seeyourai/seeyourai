@@ -136,8 +136,10 @@ interface FakeOpts {
   crashOnRender?: boolean
   /** Never answer a request (a wedged render). */
   hang?: boolean
-  /** Gone this long after it was told to stop (Infinity = never). */
+  /** Gone this long after it was told to stop (Infinity = never), by `timers`. */
   slowExitMs?: number
+  /** What slowExitMs is counted on: a test passes the worker's fake clock. Default: the real one. */
+  timers?: Timers
   /** Answer ok:false (one bad request; the worker lives). */
   reject?: boolean
   /** Called when a worker says it is ready. */
@@ -183,7 +185,7 @@ function fakeSpawner(opts: FakeOpts = {}) {
       kill: sig => {
         rec.killed.push(sig)
         if (!opts.slowExitMs) die(null)
-        else if (opts.slowExitMs !== Infinity) setTimeout(() => die(null), opts.slowExitMs)
+        else if (opts.slowExitMs !== Infinity) (opts.timers ?? globalThis).setTimeout(() => die(null), opts.slowExitMs)
       },
       closeStdin: () => { if (!opts.slowExitMs) setTimeout(() => die(0), 1) },
     }
@@ -193,6 +195,13 @@ function fakeSpawner(opts: FakeOpts = {}) {
 }
 
 const req = (n = 0) => ({ text: 'hi', voice: 'af_heart', speed: 1, lang: 'en-us', out: join(tmpRoot, `o${n}.wav`) })
+
+/** stop() a worker whose fake takes `ms` on `clock` to go away. */
+async function stopped(w: KokoroWorker, clock: ReturnType<typeof fakeClock>, ms: number) {
+  const stopping = w.stop()
+  clock.advance(ms)
+  await stopping
+}
 
 describe('KokoroWorker lifecycle', () => {
   test('lazy: nothing starts until the first render; one process serves many', async () => {
@@ -410,9 +419,9 @@ describe('warming', () => {
   })
   describe('never two workers', () => {
     test('after a failed render, while the old one is still going away: no warming, and the next render waits for it', async () => {
-      const opts: FakeOpts = { hang: true, slowExitMs: 60 }
-      const f = fakeSpawner(opts)
       const clock = fakeClock()
+      const opts: FakeOpts = { hang: true, slowExitMs: 60, timers: clock }
+      const f = fakeSpawner(opts)
       let sent!: () => void
       const asked = new Promise<void>(r => { sent = r })
       // The fake's worker, which says when a request has been sent to it.
@@ -428,17 +437,20 @@ describe('warming', () => {
       expect(f.procs.length).toBe(1)
       opts.hang = false
       const next = w.render(req(2))
-      await flush() // it waits for the old one to be gone (60ms, by the fake's real clock)
+      await flush()
+      clock.advance(59) // it waits for the old one to be gone
+      await flush()
       expect(f.procs.length).toBe(1)
+      clock.advance(1)
       expect((await next).sr).toBe(24000)
       expect(await failing).toBeInstanceOf(KokoroWorkerError)
       expect(f.procs.length).toBe(2)
       expect(f.peak).toBe(1)
-      await w.stop()
+      await stopped(w, clock, 60)
     })
     test('warming after an idle stop that takes a while', async () => {
-      const f = fakeSpawner({ slowExitMs: 60 })
       const clock = fakeClock()
+      const f = fakeSpawner({ slowExitMs: 60, timers: clock })
       const w = worker(f, { idleMs: 10, timers: clock })
       await w.render(req())
       clock.advance(10)
@@ -446,9 +458,12 @@ describe('warming', () => {
       await w.warm()
       expect(f.procs.length).toBe(1)
       const r = w.render(req())
+      await flush()
+      expect(f.procs.length).toBe(1)
+      clock.advance(60)
       await r
       expect(f.peak).toBe(1)
-      await w.stop()
+      await stopped(w, clock, 60)
       expect(f.procs.every(p => !p.alive)).toBe(true)
     })
     test('one that never goes: the render fails, it does not wait for ever', async () => {
@@ -466,36 +481,50 @@ describe('warming', () => {
       expect(f.procs.length).toBe(1)
     })
     test('two renders that wait for it start one', async () => {
-      const f = fakeSpawner({ slowExitMs: 30 })
-      const w = worker(f)
+      const clock = fakeClock()
+      const f = fakeSpawner({ slowExitMs: 30, timers: clock })
+      const w = worker(f, { timers: clock })
       await w.render(req())
       void w.stop()
-      await Promise.all([w.render(req(1)), w.render(req(2))])
+      const both = Promise.all([w.render(req(1)), w.render(req(2))])
+      await flush()
+      clock.advance(30)
+      await both
       expect(f.procs.length).toBe(2)
       expect(f.peak).toBe(1)
-      await w.stop()
+      await stopped(w, clock, 30)
     })
   })
   describe('unwarm', () => {
     test('a load that nobody waits for is stopped, and gone when it resolves', async () => {
-      const f = fakeSpawner({ silent: true, slowExitMs: 20 })
-      const w = worker(f)
+      const clock = fakeClock()
+      const f = fakeSpawner({ silent: true, slowExitMs: 20, timers: clock })
+      const w = worker(f, { timers: clock })
       const warming = w.warm()
       expect(w.onlyWarming).toBe(true)
-      await w.unwarm(1000)
+      const unwarmed = w.unwarm(1000)
+      clock.advance(20)
+      await unwarmed
       expect(f.procs[0]!.alive).toBe(false)
       await warming
       expect(w.onlyWarming).toBe(false)
     })
     test('but not for ever; and asked twice, the second waits as well', async () => {
-      const f = fakeSpawner({ silent: true, slowExitMs: 150 })
-      const w = worker(f)
+      const clock = fakeClock()
+      const f = fakeSpawner({ silent: true, slowExitMs: 150, timers: clock })
+      const w = worker(f, { timers: clock })
       void w.warm()
-      const t0 = performance.now()
-      await w.unwarm(20)
-      expect(performance.now() - t0).toBeLessThan(100)
+      let first = false
+      const once = w.unwarm(20).then(() => { first = true })
+      clock.advance(19)
+      await flush()
+      expect(first).toBe(false)
+      clock.advance(1) // 20: it stops waiting, while the worker is still going away
+      await once
       expect(f.procs[0]!.alive).toBe(true)
-      await w.unwarm(1000)
+      const twice = w.unwarm(1000)
+      clock.advance(130) // 150: gone
+      await twice
       expect(f.procs[0]!.alive).toBe(false)
     })
     test('not one a render waits for, not one that is there', async () => {

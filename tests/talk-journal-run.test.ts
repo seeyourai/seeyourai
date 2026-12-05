@@ -190,19 +190,22 @@ describe('the timer', () => {
     expect(reports).toHaveLength(1)
   })
   test('in the daemon: runs while it is up, and not after stop()', async () => {
+    const clock = fakeClock()
     let n = 0
-    let thrice!: () => void
-    const ranThrice = new Promise<void>(r => { thrice = r })
     const server = await startDaemon({
       port: 0, hostname: '127.0.0.1', seeyouraiHome: home, hasSession: async () => false, version: 't', tlsAutoRenew: false, appApiPort: null,
-      journalCheck: async () => { if (++n === 3) thrice(); throw new Error('only logged') }, journalEveryMs: 10,
+      journalCheck: async () => { n++; throw new Error('only logged') }, journalEveryMs: 10, journalClock: clock,
     })
-    await ranThrice
+    for (const runs of [1, 2, 3]) {
+      clock.advance(10)
+      expect(n).toBe(runs)
+      await flush()
+    }
     expect((await fetch(`${server.url}/healthz`)).status).toBeGreaterThan(0) // still up
     server.stop()
-    const at = n
-    await Bun.sleep(50) // wall time on purpose (bounded): five periods in which it does NOT run
-    expect(n).toBe(at)
+    expect(clock.pending()).toBe(0)
+    clock.advance(50) // five periods in which it does NOT run
+    expect(n).toBe(3)
   })
   test('a detached worker outlives its parent AND a kill of the parent\'s process group (what launchd does)', async () => {
     const pidFile = join(tmp, 'worker.pid')

@@ -10,8 +10,11 @@
 // the file `fake-channels`: `registered`, or a reason it skipped them (`policy`, `session`,
 // `disabled`); no file, no word on channels at all. Other files in its folder:
 //   fake-drain     like a channel server that pushed into the void: the web channel reads on,
-//                  and the inbox goes to seen/
-//   fake-exit-ms   exits after this long
+//                  and the inbox goes to seen/. Done before the MCP log is written, so whoever
+//                  has read that log knows it is done.
+//   fake-exit-on   exits once a file has a text in it past an offset: three lines, the file, the
+//                  offset, the text (an empty text: at once). A test waits on what the watchdog
+//                  logs about the launch, never on a timer.
 //   fake-env.json  written at start (with $FAKE_CLAUDE_CACHE): its environment
 //   fake-mcp-log   finishes each server's MCP handshake and appends what the server writes
 //                  to fake-mcp-<name>.log: a channel's notifications show there
@@ -30,6 +33,13 @@ const REASONS: Record<string, string> = {
   disabled: 'channels feature is not currently available',
   session: 'server web not in --channels list for this session',
 }
+if (existsSync('fake-drain')) {
+  const { SEEYOURAI_HOME: home, BOT_NAME: bot, BOT_MAIL_DIR: mail } = process.env
+  writeFileSync(join(home!, 'channels', bot!, 'web', '.server-state.json'), JSON.stringify({ processed: { main: 99 } }))
+  const inbox = join(mail!, bot!, 'inbox')
+  mkdirSync(join(mail!, bot!, 'seen'), { recursive: true })
+  for (const f of readdirSync(inbox)) renameSync(join(inbox, f), join(mail!, bot!, 'seen', f.replace(/^\d+-/, '')))
+}
 if (process.env.FAKE_CLAUDE_CACHE) {
   writeFileSync('fake-env.json', JSON.stringify(process.env))
   const argv = process.argv.slice(2)
@@ -47,14 +57,14 @@ if (process.env.FAKE_CLAUDE_CACHE) {
     writeFileSync(join(dir, `${started}.jsonl`), lines.join('\n') + '\n')
   }
 }
-if (existsSync('fake-drain')) {
-  const { SEEYOURAI_HOME: home, BOT_NAME: bot, BOT_MAIL_DIR: mail } = process.env
-  writeFileSync(join(home!, 'channels', bot!, 'web', '.server-state.json'), JSON.stringify({ processed: { main: 99 } }))
-  const inbox = join(mail!, bot!, 'inbox')
-  mkdirSync(join(mail!, bot!, 'seen'), { recursive: true })
-  for (const f of readdirSync(inbox)) renameSync(join(inbox, f), join(mail!, bot!, 'seen', f.replace(/^\d+-/, '')))
+if (existsSync('fake-exit-on')) {
+  const [file = '', from = '0', text = ''] = readFileSync('fake-exit-on', 'utf8').split('\n')
+  const look = () => {
+    if (!text || (existsSync(file) && readFileSync(file).subarray(Number(from)).toString().includes(text))) process.exit(0)
+  }
+  look()
+  setInterval(look, 10)
 }
-if (existsSync('fake-exit-ms')) setTimeout(() => process.exit(0), Number(readFileSync('fake-exit-ms', 'utf8')))
 const rule = '─'.repeat(60)
 const screens: Record<string, string> = {
   bypass: `${rule}\r\n WARNING: Claude Code running in Bypass Permissions mode\r\n\r\n In Bypass Permissions mode, Claude Code will not ask for your approval before\r\n running potentially dangerous commands.\r\n\r\n ❯ 1. No, exit\r\n   2. Yes, I accept\r\n\r\n Enter to confirm · Esc to cancel`,
