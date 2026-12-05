@@ -83,7 +83,7 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
     <div style={{ maxWidth: 640, margin: '0 auto' }} data-testid="setup">
       <div className="row between" style={{ alignItems: 'baseline' }}>
         <h1 className="page">Set up {data.host}</h1>
-        <Link className="linkish small" to="/fleet">{made || data.bots.length ? 'Close' : 'Skip for now'}</Link>
+        <Link className="linkish small" to="/">{made || data.bots.length ? 'Close' : 'Skip for now'}</Link>
       </div>
       {error && <div style={{ marginBottom: 12 }}><ErrorBox error={error} /></div>}
 
@@ -435,7 +435,7 @@ function Chat({ bot }: { bot: string }) {
           <div className="row" style={{ flexWrap: 'wrap', marginTop: 10 }}>
             <Link className="btn" to={`/talk?bot=${encodeURIComponent(bot)}`}>Go on talking</Link>
             <Link className="btn ghost" to={botTabHref(bot, 'settings')}>Its page</Link>
-            <Link className="btn ghost" to="/fleet">All bots</Link>
+            <Link className="btn ghost" to="/">All bots</Link>
           </div>
         </div>
       )}

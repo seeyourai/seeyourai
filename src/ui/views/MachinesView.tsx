@@ -1,5 +1,6 @@
-// Machines — this harness (its version and the Update button), the other harnesses on the
-// tailnet, and the mail bots send each other.
+// Machines — how many computers and bots are up (the boxes that were on Home), this harness
+// (its version and the Update button), the other harnesses on the tailnet, and the mail bots
+// send each other.
 //
 // Both panels are read-only renderings of endpoints that already existed. The
 // message bodies are shown as TEXT and never as markup: this is content written
@@ -11,9 +12,15 @@
 import { useState } from 'react'
 import { api, relative } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { Empty, Panel } from '../components/basics.tsx'
+import { Empty, Panel, Stat } from '../components/basics.tsx'
 import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
+import { networkStats } from '../home-list.ts'
+
+/** "2/3", and its colour: all up is green, some down amber. */
+function Count({ c, k }: { c: { up: number; of: number } | null; k: string }) {
+  return <Stat n={c ? `${c.up}/${c.of}` : '…'} k={k} tone={c ? (c.up === c.of ? 'ok' : 'warn') : undefined} />
+}
 
 // A mail from/to may ALREADY be qualified (bot@host, stamped on a cross-host
 // send) or a bare local name. Render both as bot@host: split an existing
@@ -32,11 +39,17 @@ const stateTone = (s: string): string =>
 export function MachinesView() {
   const mail = usePoll(api.mail, 20_000)
   const peers = usePoll(api.peers, 60_000)
+  const bots = usePoll(api.bots, 30_000)
+  const stats = networkStats(peers.data?.peers, bots.data?.bots)
   const { hostOf } = useHostMap()
   const [open, setOpen] = useState<string | null>(null)
 
   return (
     <>
+      <div className="grid cols4 pairs" data-testid="network-stats" style={{ marginBottom: 6 }}>
+        <Count c={stats.computers} k="computers online" />
+        <Count c={stats.bots} k="bots online" />
+      </div>
       <HarnessPanel />
       <div className="h2">Other harnesses on the network</div>
       <Panel state={peers} what="Discovering peers">

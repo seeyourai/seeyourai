@@ -15,7 +15,7 @@ import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, REPLIES, Warn } from '../com
 export function NewBotView({ made }: { made?: string }) {
   return (
     <div style={{ maxWidth: 720, margin: '0 auto' }}>
-      <div className="small row between" style={{ marginBottom: 14 }}><Link to="/fleet">← all bots</Link><Link to="/setup">Step-by-step setup</Link></div>
+      <div className="small row between" style={{ marginBottom: 14 }}><Link to="/">← all bots</Link><Link to="/setup">Step-by-step setup</Link></div>
       {made ? <Progress key={made} name={made} /> : <Form />}
       <MachinePanel />
     </div>
@@ -110,7 +110,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
       // No answer is not a no: if the host is making it, watch that.
       const there = status ? null : await api.botState(name).catch(() => null)
       if (there?.job?.what === 'create') navigate(madeAt(name))
-      else setErr({ text: status ? (e as Error).message : `No answer from the dashboard (${e instanceof Error ? e.message : e}). Look at the Fleet page before trying again.` })
+      else setErr({ text: status ? (e as Error).message : `No answer from the dashboard (${e instanceof Error ? e.message : e}). Look at your bots on the Bots page before trying again.` })
     } finally {
       sending.current = false
       setBusy(false)

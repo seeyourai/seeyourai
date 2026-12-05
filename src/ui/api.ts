@@ -56,6 +56,9 @@ export interface FleetBot {
   observedModelAt?: string
   /** Today's spend by model, biggest first, with the sub-agent share. Absent if the host does not send it. */
   modelsToday?: FleetModelUse[]
+  /** The newest message of its web chat (commands/chat.ts lastChat): one cleaned line, and how many
+   *  bot messages end the thread. Absent: no chat, a bot on another computer, or no full access. */
+  lastChat?: { direction: 'in' | 'out'; text: string; ts: string; replies: number }
   error?: string | null
 }
 
@@ -120,7 +123,7 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'emoji'>
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'emoji' | 'lastChat'>
 export interface BotList {
   generatedAt: string
   bots: BotBrief[]

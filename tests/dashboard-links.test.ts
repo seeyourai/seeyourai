@@ -65,7 +65,7 @@ describe('links in the code', () => {
   test('the scan finds the links it is meant to', () => {
     const hrefs = links.map(l => l.href)
     // One of each kind of context, so a scan that stops matching cannot pass by finding nothing.
-    for (const h of ['/new', '/fleet', '/setup', '/bot/demo', '/talk?bot=demo', '/terminal?bot=demo', '/mail?bot=demo', '/new?made=demo']) {
+    for (const h of ['/new', '/setup', '/bot/demo', '/talk?bot=demo', '/terminal?bot=demo', '/mail?bot=demo', '/new?made=demo']) {
       expect(hrefs).toContain(h)
     }
     expect(links.length).toBeGreaterThan(15)
@@ -81,15 +81,15 @@ describe('links in the code', () => {
 })
 
 describe('routes', () => {
-  test('a page parses to itself; an address no page has is marked, and shows Fleet', () => {
-    expect(parseRoute('/')).toEqual({ kind: 'tab', tab: 'fleet' })
+  test('a page parses to itself; an address no page has is marked, and shows Home', () => {
+    expect(parseRoute('/')).toEqual({ kind: 'tab', tab: 'home' })
     expect(parseRoute('/mail?bot=helperbot')).toEqual({ kind: 'tab', tab: 'mail' })
     expect(parseRoute('/talk?bot=helperbot&mode=chat')).toEqual({ kind: 'tab', tab: 'talk' })
-    expect(parseRoute('/nowhere')).toEqual({ kind: 'tab', tab: 'fleet', unknown: true })
+    expect(parseRoute('/nowhere')).toEqual({ kind: 'tab', tab: 'home', unknown: true })
   })
 
   test("/messages, the shortcuts' old address, is sent on to the bot's chat", () => {
-    expect(parseRoute('/messages?bot=helperbot')).toEqual({ kind: 'moved', tab: 'fleet', to: '/talk?bot=helperbot&mode=chat' })
+    expect(parseRoute('/messages?bot=helperbot')).toEqual({ kind: 'moved', tab: 'home', to: '/talk?bot=helperbot&mode=chat' })
     expect(movedTo('/messages/', 'bot=a%20b')).toBe(chatHref('a b'))
     expect(movedTo('/messages', '')).toBe('/talk?mode=chat')
     expect(movedTo('/mail', 'bot=x')).toBeNull()

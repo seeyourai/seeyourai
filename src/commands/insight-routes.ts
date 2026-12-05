@@ -16,7 +16,7 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { gatherActivity } from './activity.ts'
 import { gatherBriefs, gatherFleet } from './fleet.ts'
 import type { RemoteServices } from './remote-services.ts'
-import { errorText, failed, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 import { gatherScheduleRuns, gatherSchedules } from './schedules.ts'
 import { buildCalendar } from '../lib/bot/schedule-view.ts'
 import { gatherUsage } from './usage.ts'
@@ -170,7 +170,11 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         brief ? gatherBriefs(running) : gatherFleet(running),
         wantRemote ? (brief ? o.remote.fleet.list() : o.remote.fleet.get()) : null,
       ])
-      return Response.json(remote ? mergeRemoteFleet(local, remote) : local, nostore)
+      const list = remote ? mergeRemoteFleet(local, remote) : local
+      // Each bot's last chat line is a person's words: only for a device with full access (a
+      // peer host asking ?local=1 gets the list without them).
+      if (!hasFullAccess(ctx.access)) for (const b of list.bots as { lastChat?: unknown }[]) delete b.lastChat
+      return Response.json(list, nostore)
     } catch (err) {
       return failed(err)
     }

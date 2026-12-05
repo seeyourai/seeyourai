@@ -134,7 +134,7 @@ BOT_CMD='claude --dangerously-skip-permissions --model haiku --effort low'
 
 Turning it down on a bot that judges or debugs degrades output slowly and
 without any error to notice — that is the failure mode to avoid, not the spend.
-The Fleet page and each bot's page show the effort in force, and
+Each bot's Settings tab shows the effort in force, and
 `session-default` where none is set. A change takes effect at the bot's next
 restart, since `BOT_CMD` is read when the watchdog relaunches the agent.
 

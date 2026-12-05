@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, type BotState } from '../api.ts'
 import { navigate } from '../hooks.ts'
+import { BOT_STATUS, statusOfState } from '../bot-status.ts'
 
 export function Link({ to, className, children }: { to: string; className?: string; children: ReactNode }) {
   return (
@@ -52,15 +53,19 @@ export function useBotState(bot: string | undefined, everyMs: number): { state: 
   return { state, gone, error, reload }
 }
 
-const TONE: Record<BotState['state'], string> = { none: '', stopped: '', starting: 'warn', ready: 'ok', stuck: 'err' }
-const WORD: Record<BotState['state'], string> = { none: 'not there', stopped: 'stopped', starting: 'starting', ready: 'ready', stuck: 'needs you' }
+/** The tag: the words every page uses (bot-status.ts). A bot not made yet has no status. */
+function statusTag(s: BotState['state']): { word: string; tone: string } {
+  if (s === 'none') return { word: 'not there', tone: '' }
+  const { word, tone } = BOT_STATUS[statusOfState(s)]
+  return { word, tone: tone === 'off' ? '' : tone }
+}
 
 /** What it is doing, and what to do about it (`instead`: another way to do it). */
 export function BotStatus({ s, instead }: { s: BotState; instead?: ReactNode }) {
   return (
     <div data-testid="bot-status" data-state={s.state}>
       <div className="row" style={{ gap: 8, alignItems: 'baseline' }}>
-        <span className={`tag ${TONE[s.state]}`} style={{ flex: 'none' }}>{WORD[s.state]}</span>
+        <span className={`tag ${statusTag(s.state).tone}`} style={{ flex: 'none' }}>{statusTag(s.state).word}</span>
         <span className="small wrap">{s.detail}</span>
       </div>
       {instead}

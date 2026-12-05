@@ -1,0 +1,186 @@
+// The Home page's list, worked out without a DOM: bots grouped by the computer they run on, the
+// order inside a group, the strip lines for computers that stopped answering, the first-run
+// steps, and the address a phone should open.
+
+import type { NeedsYouItem } from './bot-status.ts'
+
+// The shapes it reads are its own (api.ts's BotBrief, BotList, Peer and MachineCheck fit them):
+// api.ts is browser code, and this module is tested without a DOM.
+
+/** What is read of a bot in the list (api.ts BotBrief). */
+export interface HomeBot {
+  bot: string
+  running: boolean
+  remote?: { host: string; bot: string; reachable: boolean; seenAt: string }
+  lastChat?: { ts: string }
+}
+/** What is read of the list (api.ts BotList). */
+export interface HomeList<B extends HomeBot = HomeBot> { bots: B[]; remote?: { hosts: readonly { host: string; reachable: boolean; seenAt?: string | null }[] } }
+/** What is read of a discovered computer (api.ts Peer). */
+export interface HomePeer { name: string; self: boolean; reachable: boolean; ip: string; port: number }
+/** What is read of a machine check (api.ts MachineCheck). */
+export interface HomeCheck { id: string; label: string; required: boolean; state: string; detail: string }
+
+/** One computer's bots. */
+export interface HomeGroup<B extends HomeBot = HomeBot> {
+  /** Its name: the `@host` of its bots, or this computer's own. */
+  host: string
+  /** This computer. */
+  self: boolean
+  /** It answered on the last look (always true for this computer). */
+  reachable: boolean
+  /** When it last answered, for a computer that is not answering now. */
+  seenAt: string | null
+  bots: B[]
+}
+
+const time = (iso: string | undefined): number => {
+  const t = Date.parse(iso ?? '')
+  return Number.isFinite(t) ? t : 0
+}
+
+/** Inside a group: the newest conversation first, then running bots, then by name. */
+export function byConversation(a: HomeBot, b: HomeBot): number {
+  return time(b.lastChat?.ts) - time(a.lastChat?.ts) || Number(b.running) - Number(a.running) || a.bot.localeCompare(b.bot)
+}
+
+/** The name this computer goes by: the peer list's own entry, else a plain phrase. */
+export function selfName(peers: readonly Pick<HomePeer, 'name' | 'self'>[] | null | undefined): string {
+  return peers?.find(p => p.self)?.name ?? 'this computer'
+}
+
+/**
+ * The groups, in the order Home shows them: this computer first, then the other computers that
+ * answer, then those that do not, each by name. This computer is listed even with no bots (it is
+ * where a new bot goes); another computer only when it has bots.
+ */
+export function homeGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly Pick<HomePeer, 'name' | 'self'>[] | null | undefined): HomeGroup<B>[] {
+  const self: HomeGroup<B> = { host: selfName(peers), self: true, reachable: true, seenAt: null, bots: [] }
+  const others = new Map<string, HomeGroup<B>>()
+  for (const b of list.bots) {
+    if (!b.remote) { self.bots.push(b); continue }
+    const host = b.remote.host
+    const g: HomeGroup<B> = others.get(host) ?? { host, self: false, reachable: b.remote.reachable, seenAt: null, bots: [] }
+    // The newest look at any of its bots stands for the computer.
+    if (time(b.remote.seenAt) > time(g.seenAt ?? undefined)) g.seenAt = b.remote.seenAt
+    g.reachable = g.reachable && b.remote.reachable
+    g.bots.push(b)
+    others.set(host, g)
+  }
+  for (const h of list.remote?.hosts ?? []) {
+    const g = others.get(h.host)
+    if (!g) continue
+    g.reachable = h.reachable
+    if (h.seenAt && time(h.seenAt) > time(g.seenAt ?? undefined)) g.seenAt = h.seenAt
+  }
+  for (const g of [self, ...others.values()]) g.bots.sort(byConversation)
+  const rest = [...others.values()].sort((a, b) => Number(b.reachable) - Number(a.reachable) || a.host.localeCompare(b.host))
+  return [self, ...rest]
+}
+
+/** No bot anywhere: Home shows the welcome instead of the list. */
+export const isFirstRun = (list: { bots: readonly unknown[] }): boolean => list.bots.length === 0
+
+const names = (bots: readonly HomeBot[]): string => {
+  const n = bots.map(b => b.remote?.bot ?? b.bot)
+  return n.length <= 2 ? n.join(' and ') : `${n.slice(0, 2).join(', ')} and ${n.length - 2} more`
+}
+
+/** A strip line for each computer that stopped answering: since when, and whose chats wait on it. */
+export function offlineItems(groups: readonly HomeGroup[], when: (iso: string) => string): NeedsYouItem[] {
+  return groups
+    .filter(g => !g.self && !g.reachable)
+    .map(g => ({
+      key: `host:${g.host}`,
+      tone: 'warn' as const,
+      title: `${g.host} is offline`,
+      detail: `${g.seenAt ? `Last seen ${when(g.seenAt)} · ` : ''}${names(g.bots)} can't be reached until it's back.`,
+      action: { label: 'See', href: '/machines' },
+    }))
+}
+
+/** The time beside a conversation: the clock today, "Yesterday", the weekday this week, else the date. */
+export function chatWhen(iso: string, now: Date): string {
+  const t = new Date(iso)
+  if (!Number.isFinite(t.getTime())) return ''
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((day(now) - day(t)) / 86_400_000)
+  if (days <= 0) return t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  if (days === 1) return 'Yesterday'
+  if (days < 7) return t.toLocaleDateString([], { weekday: 'short' })
+  return t.toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
+// ---------------------------------------------------------------- first run
+
+export type StepState = 'done' | 'failed' | 'now' | 'later' | 'checking'
+
+export interface WelcomeStep {
+  id: 'machine' | 'login' | 'bot' | 'hello'
+  title: string
+  detail: string
+  state: StepState
+}
+
+/**
+ * The welcome's four steps, from GET /api/machine (null while it loads). Step 1 is every
+ * required check but the Claude login (that is step 2, the same check the New bot page shows);
+ * a failing one is named.
+ */
+export function welcomeSteps(checks: readonly HomeCheck[] | null): WelcomeStep[] {
+  const required = (checks ?? []).filter(c => c.required && c.id !== 'login')
+  const failing = required.filter(c => c.state === 'fail')
+  const login = checks?.find(c => c.id === 'login')
+  const machine: StepState = !checks ? 'checking' : failing.length ? 'failed' : 'done'
+  const signedIn: StepState = !checks ? 'checking' : login && login.state === 'ok' ? 'done' : 'failed'
+  const ready = machine === 'done' && signedIn === 'done'
+  return [
+    {
+      id: 'machine',
+      title: 'This computer is ready',
+      detail: failing.length ? `Not yet: ${failing.map(c => c.label).join(', ')}.` : 'Claude Code, tmux and the scheduler are set up.',
+      state: machine,
+    },
+    {
+      id: 'login',
+      title: 'Logged in to Claude',
+      detail: signedIn === 'failed' ? (login?.detail || 'Not logged in yet.') : 'Bots use your Claude plan.',
+      state: signedIn,
+    },
+    { id: 'bot', title: 'Make your first bot', detail: 'A name and what it is for. Takes a minute.', state: ready ? 'now' : 'later' },
+    { id: 'hello', title: 'Say hello', detail: 'You land in its chat as soon as it starts.', state: 'later' },
+  ]
+}
+
+/** Something the guided setup (/setup) does is not done yet: a missing tool, or the Claude login. */
+export const needsSetup = (steps: readonly WelcomeStep[]): boolean => steps.some(s => (s.id === 'machine' || s.id === 'login') && s.state === 'failed')
+
+// ---------------------------------------------------------------- the phone's address
+
+const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i
+
+/**
+ * The address a phone on the same network should open. The page's own when it is not loopback
+ * (it was already opened from elsewhere); from loopback, this computer's network address (the
+ * one `seeyourai discover` prints) and the port its dashboard answers on. Null when there is
+ * none to give (no network discovery).
+ */
+export function phoneUrl(loc: { protocol: string; hostname: string; port: string; origin: string }, self: Pick<HomePeer, 'ip' | 'port'> | null | undefined): string | null {
+  if (!LOOPBACK.test(loc.hostname)) return `${loc.origin}/`
+  if (!self?.ip) return null
+  const port = self.port || Number(loc.port) || 0
+  return `${loc.protocol}//${self.ip}${port ? `:${port}` : ''}/`
+}
+
+// ---------------------------------------------------------------- the network, in numbers
+
+/**
+ * The Machines page's boxes (they were on Home): how many computers answer, and how many bots
+ * are up, on all of them. A computer counts once discovery has listed it.
+ */
+export function networkStats(peers: readonly Pick<HomePeer, 'reachable'>[] | null | undefined, bots: readonly Pick<HomeBot, 'running' | 'remote'>[] | null | undefined): { computers: { up: number; of: number } | null; bots: { up: number; of: number } | null } {
+  return {
+    computers: peers ? { up: peers.filter(p => p.reachable).length, of: peers.length } : null,
+    bots: bots ? { up: bots.filter(b => b.running && (!b.remote || b.remote.reachable)).length, of: bots.length } : null,
+  }
+}

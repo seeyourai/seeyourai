@@ -214,10 +214,77 @@ code, pre, .mono { font-family: var(--mono); }
 .grid.cols3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
 .grid.cols4 { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
 
-/* A bot's card: the body opens its page, the Chat button below it is the way in. */
-.bot-card { display: flex; flex-direction: column; }
-.bot-card-open { display: block; flex: 1 1 auto; }
-.bot-card-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+/* ---------- Home (views/HomeView.tsx): bots as a list of conversations ---------- */
+
+.ph { display: flex; align-items: center; gap: 10px; margin: 2px 0 16px; }
+.ph h1 { font-size: 21px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+.ph .sp, .hosthead .sp, .botrow .sp { flex: 1 1 auto; }
+.home, .welcome { max-width: 760px; }
+.welcome { margin: 10px auto 0; max-width: 560px; }
+.hint { font-size: 12px; color: var(--text-faint); margin-top: 10px; }
+.warn-t { color: var(--warn); }
+
+/* The status dot, one vocabulary everywhere: ok online, err needs you, warn starting, off stopped or offline. */
+.st { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; background: var(--text-faint); }
+.st.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(34,197,94,.15); }
+.st.warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(245,165,36,.15); }
+.st.err { background: var(--err); box-shadow: 0 0 0 3px rgba(239,68,68,.18); }
+.st.off { background: #444; }
+
+/* "Needs you": one line per problem. The words wrap; the button keeps its place. */
+.attn-list { margin-bottom: 6px; }
+.attn {
+  display: flex; gap: 12px; align-items: center; margin-bottom: 10px; padding: 12px 14px; border-radius: var(--radius);
+  background: linear-gradient(0deg, rgba(239,68,68,.07), rgba(239,68,68,.07)), var(--surface); border: 1px solid #4a1d1d;
+}
+.attn.warn { border-color: #4a3a14; background: linear-gradient(0deg, rgba(245,165,36,.06), rgba(245,165,36,.06)), var(--surface); }
+.attn .t { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.attn b { display: block; }
+.attn .small { display: block; }
+.attn-ic { font-size: 22px; flex: none; }
+.attn .btn { flex: none; }
+
+.hosthead { display: flex; align-items: center; gap: 8px; margin: 18px 2px 8px; font-size: 12px; color: var(--text-dim); flex-wrap: wrap; }
+.hosthead b { color: var(--text); font-family: var(--mono); font-weight: 600; }
+
+.botlist { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.botrow { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-top: 1px solid var(--border-soft); width: 100%; }
+.botrow:first-child { border-top: 0; }
+a.botrow:hover { background: #141414; }
+.botrow .t { flex: 1 1 auto; min-width: 0; }
+/* The name never truncates: it wraps. Only the last line gives way. */
+.botrow .n { font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.botrow-name { overflow-wrap: anywhere; min-width: 0; }
+.botrow .last { display: block; color: var(--text-dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.botrow .when { font-size: 11.5px; color: var(--text-faint); font-family: var(--mono); flex: none; align-self: flex-start; margin-top: 3px; }
+.botrow-status { font-size: 11px; font-weight: 500; color: var(--text-faint); }
+.botrow-status.err { color: var(--err); }
+.botrow-status.warn { color: var(--warn); }
+.unread {
+  font-size: 11px; font-weight: 650; color: #fff; min-width: 18px; padding: 0 6px; border-radius: 999px; text-align: center; line-height: 18px;
+  background: linear-gradient(90deg, var(--accent-from), var(--accent-to));
+}
+.empty-row { padding: 14px; }
+
+/* The avatar: the bot's emoji (or initial, on its colour), its status dot at the corner. */
+.av {
+  width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; font-weight: 650;
+  flex: none; background: #1c1c1c; border: 1px solid var(--border); position: relative;
+}
+.av .st { position: absolute; right: -3px; bottom: -3px; border: 2px solid var(--surface); width: 12px; height: 12px; box-shadow: none; }
+
+/* First run: the four steps, and the phone card. */
+.wstep { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; }
+.wbx { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; font-size: 12px; flex: none; margin-top: 1px; }
+.wbx.ok { background: rgba(34,197,94,.15); color: var(--ok); }
+.wbx.err { background: rgba(239,68,68,.15); color: var(--err); }
+.wbx.todo { border: 1px solid var(--border); color: var(--text-faint); }
+.welcome-go { display: block; width: 100%; text-align: center; margin-top: 10px; }
+.phone-card { display: flex; gap: 14px; align-items: center; margin-top: 10px; }
+.qr { flex: none; border-radius: 10px; }
+.phone-url { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.phone-url code { overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 430px) { .phone-card { flex-direction: column; align-items: flex-start; } }
 /* A bot's page: how it is doing, then its tabs, which scroll sideways when they don't fit. */
 .bot-banner { margin-bottom: 14px; }
 .bot-tabs { display: flex; gap: 2px; margin: 0 0 16px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
@@ -444,18 +511,6 @@ textarea.field { resize: vertical; line-height: 1.5; }
 .bubble-ts { font-size: 10px; color: var(--text-faint); font-family: var(--mono); padding: 0 4px; }
 
 /* ---------- links a bot declares about its own work ---------- */
-
-/* Chips reuse .tag, so an unprobed link is deliberately the same neutral grey
- * as any other declaration — colour here always means "we checked". */
-/* Tinted toward the link colour so a row of destinations is not mistaken for
- * the channel-health row directly above it. Health colours still win when a
- * link has actually been probed. */
-.link-chip { text-transform: none; letter-spacing: 0; font-weight: 500; max-width: 100%;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: var(--info); border-color: rgba(56,189,248,.25); }
-.link-chip:hover { border-color: rgba(56,189,248,.5); }
-.link-chip.ok { color: var(--ok); }
-.link-chip.err { color: var(--err); }
 
 .link-card { display: flex; flex-direction: column; gap: 4px; }
 /* A URL is the one string here that must never be silently shortened into a

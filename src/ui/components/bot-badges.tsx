@@ -81,7 +81,7 @@ export function ChannelChips({ states, declared, delivery, running = true }: {
   )
 }
 
-// Links (links.json): chips for a fleet card, cards with previews for the bot page.
+// Links (links.json): cards with previews, on the bot page.
 // `ok === null` means NOT CHECKED and is neutral, never the colour of "down". A link's URL
 // is always visible on hover.
 
@@ -89,32 +89,6 @@ function linkTone(link: BotLink): { cls: string; title: string } {
   if (link.ok === null) return { cls: '', title: `${link.url} — reachability not checked` }
   if (link.ok) return { cls: 'ok', title: `${link.url} — responded${link.status ? ` (HTTP ${link.status})` : ''} at ${link.probeUrl}` }
   return { cls: 'err', title: `${link.url} — no response at ${link.probeUrl}${link.detail ? `: ${link.detail}` : ''}` }
-}
-
-/** One-line chips: the fleet card's "what is this bot serving" row. */
-export function LinkChips({ links }: { links: BotLink[] }) {
-  if (links.length === 0) return null
-  return (
-    <div className="chips" style={{ marginTop: 10 }}>
-      {links.map(l => {
-        const tone = linkTone(l)
-        return (
-          <a
-            key={l.url}
-            className={`tag link-chip ${tone.cls}`}
-            href={viewerUrl(l)}
-            title={tone.title}
-            target="_blank"
-            rel="noreferrer noopener"
-            // The card behind this chip is itself a link to the bot page.
-            onClick={e => e.stopPropagation()}
-          >
-            {l.ok === false ? '✗ ' : '↗ '}{l.label}
-          </a>
-        )
-      })}
-    </div>
-  )
 }
 
 /** Full card: label, note, optional screenshot, optional live embed. */

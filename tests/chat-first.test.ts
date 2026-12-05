@@ -1,10 +1,8 @@
-// Chat is the way in to a bot: every bot card links to that bot's chat, the Talk page in its chat
-// view (`/talk?bot=X&mode=chat`), and a bot on a computer that is not answering says why instead.
-// (A bot's own page opens on its Chat tab: bot-tabs.test.ts.)
+// Chat is the way in to a bot: a chat link opens the Talk page in its chat view
+// (`/talk?bot=X&mode=chat`), and a bot on a computer that is not answering says why instead.
+// (A bot's own page opens on its Chat tab: bot-tabs.test.ts. Home's rows: home.test.ts.)
 
 import { describe, expect, test } from 'bun:test'
-import { createElement, type ReactElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { botChat } from '../src/ui/bot-chat.ts'
 import { chatHref, talkModeOf } from '../src/ui/links.ts'
 import { chooseTalkBot } from '../src/ui/talk-bot.ts'
@@ -12,8 +10,6 @@ import { chooseTalkBot } from '../src/ui/talk-bot.ts'
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): { kind: string; tab: string } }
-type CardBot = { bot: string; host: string; local: boolean; reachable?: boolean }
-const { BotCardActions } = (await ui('views/FleetView.tsx')) as { BotCardActions: (p: { b: CardBot }) => ReactElement }
 
 /** What the Talk page makes of an address: its route, the bot it talks to and the view it opens in. */
 function opened(href: string, remembered: { bot?: string; mode?: 'talk' | 'chat' } = {}) {
@@ -21,8 +17,6 @@ function opened(href: string, remembered: { bot?: string; mode?: 'talk' | 'chat'
   const { bot } = chooseTalkBot({ query: new URLSearchParams(query).get('bot'), stored: remembered.bot ?? null, bots: null })
   return { route: parseRoute(href), bot, mode: talkModeOf(query) ?? remembered.mode ?? 'talk' }
 }
-
-const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(m => m[1]!.replaceAll('&amp;', '&'))
 
 describe('the chat link', () => {
   test("opens the Talk page in chat, on that bot, whatever this device last chose", () => {
@@ -43,7 +37,7 @@ describe('the chat link', () => {
   })
 })
 
-describe('where a bot card\'s Chat goes', () => {
+describe('where a bot\'s chat link goes', () => {
   test('a bot here: its chat', () => {
     expect(botChat({ bot: 'helperbot', host: 'demo-host', local: true })).toEqual({ href: chatHref('helperbot') })
   })
@@ -55,18 +49,5 @@ describe('where a bot card\'s Chat goes', () => {
     expect(off.href).toBeUndefined()
     expect(off.why).toContain('demo-linux is not answering')
     expect(botChat({ bot: 'buildbot', local: false }).why).toContain('not known')
-  })
-})
-
-describe('the buttons', () => {
-  test('a card has one Chat button, to that bot\'s chat', () => {
-    const html = renderToStaticMarkup(createElement(BotCardActions, { b: { bot: 'helperbot', host: 'demo-host', local: true } }))
-    expect(html).toContain('Chat')
-    expect(hrefs(html)).toEqual(['/talk?bot=helperbot&mode=chat'])
-  })
-  test('an offline computer\'s card says why, and has no button', () => {
-    const html = renderToStaticMarkup(createElement(BotCardActions, { b: { bot: 'buildbot', host: 'demo-linux', local: false, reachable: false } }))
-    expect(hrefs(html)).toEqual([])
-    expect(html).toContain('demo-linux is not answering')
   })
 })

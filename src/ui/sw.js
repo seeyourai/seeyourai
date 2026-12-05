@@ -45,7 +45,7 @@ self.addEventListener('fetch', event => {
   if (url.pathname.startsWith('/api/')) return
 
   const isAsset = SHELL.includes(url.pathname)
-  const isNavigation = req.mode === 'navigate' // a client route (/, /fleet, /bot/x, …)
+  const isNavigation = req.mode === 'navigate' // a client route (/, /bot/x, /talk, …)
   if (!isAsset && !isNavigation) return
 
   // Network-first, cache only as an offline fallback — live state is never served

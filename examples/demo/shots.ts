@@ -65,7 +65,6 @@ const withClaude = (typing: number) => async (d: Driver) => {
 }
 
 export const shots: Shot[] = [
-  { name: 'fleet', kind: 'still', page: '/', size: [1280, 600] },
   { name: 'bot', kind: 'still', page: '/bot/gardenbot', size: [1280, 800] },
   { name: 'mail-tab', kind: 'still', page: '/mail', size: [1280, 480], steps: async d => { await d.click('text=gardenbot'); await d.sleep(1500); await d.eval(`document.getElementById('demo-cursor')?.remove()`) } },
   { name: 'talk', kind: 'still', page: '/talk', size: [1280, 800], storage: talk('talk') },
@@ -75,7 +74,6 @@ export const shots: Shot[] = [
   { name: 'machines', kind: 'still', page: '/', tab: 'Machines', size: [1280, 800] },
   { name: 'insights', kind: 'still', page: '/', tab: 'Insights', size: [1280, 800] },
   { name: 'usage', kind: 'still', page: '/usage', size: [1280, 965] },
-  { name: 'phone-fleet', kind: 'still', page: '/', size: [390, 780], scale: 2, phone: true },
   { name: 'phone-chat', kind: 'still', page: '/talk', size: [390, 780], scale: 2, phone: true, storage: talk('chat') },
 
   {
