@@ -25,6 +25,10 @@ export interface ChatMessage {
   fallback_for?: string[]
   /** Folded from the thread's reaction lines; absent when there are none. */
   reactions?: ReactionSummary[]
+  /** "call": said on a phone call (lib/call): the bot answers in short spoken sentences. */
+  mode?: 'call'
+  /** An "out" line the bot hung up the call with (reply { end_call: true }). */
+  end_call?: boolean
 }
 export interface ThreadInfo {
   id: string
@@ -136,8 +140,13 @@ export async function appendMessage(
   direction: 'in' | 'out',
   text: string,
   fromHost?: string,
+  mode?: 'call',
 ): Promise<ChatMessage> {
-  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}) }
+  const rec: ChatMessage = {
+    direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'),
+    ...(fromHost ? { from_host: fromHost } : {}),
+    ...(mode ? { mode } : {}),
+  }
   await mkdir(threadsDir(home, bot), { recursive: true })
   await appendFile(threadPath(home, bot, threadId), `${JSON.stringify(rec)}\n`)
   return rec

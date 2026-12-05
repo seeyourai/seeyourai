@@ -49,6 +49,7 @@ import { copyOutboundFiles, withMarkers } from './outbound.ts'
 import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
+import { CALL_INSTRUCTIONS, CALL_INSTRUCTIONS_TEXT, callMeta, endCallField } from './call.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
@@ -101,6 +102,8 @@ const mcp = new Server(
       'A message may carry a line like `[attached image: /abs/path.jpg]`: the file is ALREADY on this host at that path. Read it.',
       '',
       'A note like `[reaction 👍 on your message "…"]` is an acknowledgment, not a question.',
+      '',
+      CALL_INSTRUCTIONS_TEXT,
     ] : [
       `You are the bot "${SELF}", chatting with a human over the See Your AI dashboard's web "Talk" tab — NOT Telegram, NOT mail.`,
       '',
@@ -114,6 +117,8 @@ const mcp = new Server(
       `SENDING A PICTURE BACK. Pass \`files: ["/abs/path.png", …]\` to \`reply\`: each file is copied into ${ATTACHMENTS_DIR} and shown inline in the chat. Only files in that directory are shown as pictures.${FILE_LIMIT ? ` ${FILE_LIMIT}` : ''}`,
       '',
       'REACTIONS. When the human taps an emoji on a message you get a short note like `[reaction 👍 on your message "…"]` — an acknowledgment, not a question; do not reply to it unless it answers something you asked. To react yourself (e.g. a quick 👍 instead of a "got it" reply), call `react` with { thread, message_id, emoji } — message_id is the `id` of the message you are reacting to.',
+      '',
+      CALL_INSTRUCTIONS,
     ]).join('\n'),
   },
 )
@@ -135,6 +140,7 @@ const TOOLS = [
             'Optional absolute paths of images (or other files) to send. Each is copied into this bot\'s web attachments dir and shown inline in the chat. Max 25MB total.' +
             (FILE_LIMIT ? ` ${FILE_LIMIT}` : ''),
         },
+        end_call: { type: 'boolean', description: 'On a phone call (mode="call"): hang up after this line is spoken.' },
       },
       required: ['text', 'thread'],
     },
@@ -216,12 +222,14 @@ function react(args: { thread?: unknown; message_id?: unknown; emoji?: unknown; 
 mcp.setRequestHandler(CallToolRequestSchema, async req => {
   if (req.params.name === 'react') return react((req.params.arguments || {}) as Record<string, unknown>)
   if (req.params.name !== 'reply') throw new Error(`unknown tool: ${req.params.name}`)
-  const args = (req.params.arguments || {}) as { text?: string; thread?: string; files?: unknown }
+  const args = (req.params.arguments || {}) as { text?: string; thread?: string; files?: unknown; end_call?: unknown }
   let text = String(args.text ?? '')
   const thread = sanitizeId(String(args.thread ?? 'main'))
   const files = Array.isArray(args.files) ? args.files : []
   if (args.files !== undefined && !Array.isArray(args.files)) return err('reply: `files` must be a list of absolute paths')
   if (!text && !files.length) return err('reply needs { text } or { files }')
+  const hangUp = endCallField(args.end_call)
+  if ('error' in hangUp) return err(hangUp.error)
   if (files.length) {
     try {
       text = withMarkers(text, copyOutboundFiles(ATTACHMENTS_DIR, thread, files, FILE_POLICY))
@@ -231,7 +239,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
   }
 
   const id = randomBytes(4).toString('hex')
-  const rec = { direction: 'out', text, ts: new Date().toISOString(), id }
+  const rec = { direction: 'out', text, ts: new Date().toISOString(), id, ...hangUp }
   appendFileSync(threadFile(thread), JSON.stringify(rec) + '\n')
   process.stderr.write(`web channel: replied to ${SELF}'s human in thread ${thread} (id ${id})\n`)
   return { content: [{ type: 'text', text: `sent (thread ${thread}, id ${id})` }] }
@@ -284,7 +292,7 @@ function newInbound(f: string, seen: number): { total: number; items: Inbound[];
     }
     if (rec?.direction !== 'in') continue // "out" lines are our own replies; reaction lines have no direction
     const host = fromHost(rec)
-    items.push({ index: i, content: hostNote(host) + String(rec.text ?? ''), meta: { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}) } })
+    items.push({ index: i, content: hostNote(host) + String(rec.text ?? ''), meta: { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}), ...callMeta(rec) } })
   }
   return { total: lines.length, items, lines }
 }

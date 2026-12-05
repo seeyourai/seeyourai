@@ -25,6 +25,9 @@ import {
   type ChatSocketData,
   type RemoteChatSocketData,
 } from './chat-ws.ts'
+import { callWebSocketHandler, makeCallSocketData, matchCallWs, type CallSocketData, type CallSocketOptions } from './call-ws.ts'
+import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { knownBots } from './route-kit.ts'
 import { createRequestGuard } from '../lib/access/request-guard.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { parseTrustedCidrs, peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
@@ -58,6 +61,8 @@ export interface DaemonOpts extends DashboardOpts {
   journalEveryMs?: number
   /** The commit this daemon started on, for `update`'s health check; default the checkout's HEAD now. */
   startedOn?: string | null
+  /** Phone calls on /ws/call (commands/call-ws): tests shorten the ring and inject timers. */
+  calls?: CallSocketOptions
 }
 
 /** HEAD of the checkout this code runs from, read once at start: `update` waits for the new one. */
@@ -140,9 +145,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     version: opts.version,
   })
 
-  // Both WebSocket kinds share one handler; `kind` picks the dispatch.
-  type WsData = ChatSocketData | RemoteChatSocketData
+  // Every WebSocket kind shares one handler; `kind` picks the dispatch.
+  type WsData = ChatSocketData | RemoteChatSocketData | CallSocketData
   const chatWs = chatWebSocketHandler()
+  const callWs = callWebSocketHandler(voice, { log: line => console.error(line), ...opts.calls })
   const remoteChatWs = remoteChatWebSocketHandler((addr, thread) => remote.proxy.read(addr, thread))
   // Host and Origin, for every request on both listeners (lib/access/request-guard).
   const guard = createRequestGuard({ tailnetName: shortHostName })
@@ -204,17 +210,29 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     const data = addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome)
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
+  // A phone call, /ws/call/<bot> (commands/call-ws), for requests past `guard` and `gate`.
+  // false = not a call path; undefined = upgraded.
+  const callUpgrade = async (req: Request, url: URL, s: Upgrader, fromHost: string | undefined): Promise<Response | undefined | false> => {
+    const call = matchCallWs(url.pathname)
+    if (!call) return false
+    // A call to a bot on another host is not proxied (yet): call it on its own host.
+    if (!(await resolveBotRef(call.bot, knownBots(opts)))) return new Response(`unknown bot '${call.bot}'`, { status: 404 })
+    return s.upgrade(req, { data: makeCallSocketData(call.bot, opts.seeyouraiHome, fromHost) }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
+  }
   const websocket = {
     open(ws: ServerWebSocket<WsData>) {
       if (ws.data.kind === 'remote-chat') remoteChatWs.open(ws as ServerWebSocket<RemoteChatSocketData>)
+      else if (ws.data.kind === 'call') void callWs.open(ws as ServerWebSocket<CallSocketData>)
       else void chatWs.open(ws as ServerWebSocket<ChatSocketData>)
     },
-    message(ws: ServerWebSocket<WsData>) {
+    message(ws: ServerWebSocket<WsData>, message: string | Buffer) {
       if (ws.data.kind === 'remote-chat') remoteChatWs.message()
+      else if (ws.data.kind === 'call') callWs.message(ws as ServerWebSocket<CallSocketData>, message)
       else chatWs.message()
     },
     close(ws: ServerWebSocket<WsData>) {
       if (ws.data.kind === 'remote-chat') remoteChatWs.close(ws as ServerWebSocket<RemoteChatSocketData>)
+      else if (ws.data.kind === 'call') callWs.close(ws as ServerWebSocket<CallSocketData>)
       else chatWs.close(ws as ServerWebSocket<ChatSocketData>)
     },
   }
@@ -239,6 +257,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     if ('response' in g) return g.response
     const chat = chatUpgrade(req, url, s)
     if (chat !== false) return chat
+    const call = await callUpgrade(req, url, s, g.via === 'host' ? g.host?.name : undefined)
+    if (call !== false) return call
     const mine = own()
     if (mine) return mine
     // peer is the source IP; mail ingest derives the origin host from it, never from the payload.
