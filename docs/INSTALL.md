@@ -46,8 +46,11 @@ file alone and prints the line). Open a new terminal afterwards, or run
   have edited as it is, apart from the path of the command, and says what it kept. If a
   dashboard runs from a checkout, it changes nothing and stops; `--switch` moves it, and
   the bots, to the binary. Without the service, most `seeyourai` commands start the
-  dashboard in the background when it isn't running, and it lasts until the machine
-  restarts.
+  dashboard in the background when it isn't running, and the tick starts it again. On a
+  Linux machine with no working systemd --user (a container, WSL, a minimal VM) that is
+  how it runs: see [LINUX.md](LINUX.md#no-systemd---user-a-container-wsl-a-minimal-vm).
+  The install ends with a summary: the dashboard, the tick, what is still needed before a
+  bot can start (with the command to install it), and the next step.
 - **the tick**, which fires schedules and backup every minute (see
   [Schedules](SCHEDULES.md)). On macOS it is a LaunchAgent, `ai.seeyour.tick`, which
   replaces a crontab line an earlier install wrote. On Linux it is one crontab line.
@@ -225,7 +228,7 @@ Bots start at least 15 seconds apart, so a start or restart can take a moment.
 ## First message through the dashboard
 
 Open <http://localhost:4300> on the same machine. `seeyourai daemon status` says
-whether it is running.
+whether it is running (exit 3 when it is not), and how to start it.
 
 - **Terminal** works with any bot: pick it, see its terminal, type to it.
 - **Mail** is a conversation with one bot, by mail. It needs step 3's `mail setup` (`new` does it). Pick the

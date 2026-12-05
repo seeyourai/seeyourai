@@ -4,6 +4,22 @@ import { execCapture, type ExecResult } from './proc.ts'
 
 export type Exec = (cmd: string[]) => Promise<ExecResult>
 
+/**
+ * Can this account's service manager be asked at all? launchd always can. systemd --user
+ * cannot in a container, WSL without systemd or a minimal VM: there is no user bus, and every
+ * `systemctl --user` fails with "Failed to connect to … bus". There the dashboard runs as a
+ * background process instead (commands/daemon-background.ts). install.sh asks the same.
+ */
+export async function userServicesUp(o: { platform?: NodeJS.Platform; exec?: Exec } = {}): Promise<boolean> {
+  const platform = o.platform ?? process.platform
+  if (platform === 'darwin') return true
+  if (platform !== 'linux') return false
+  return (await (o.exec ?? (cmd => execCapture(cmd, { timeoutMs: 10_000 })))(['systemctl', '--user', 'show-environment'])).code === 0
+}
+
+/** What a person is told when userServicesUp says no. */
+export const NO_USER_SYSTEMD = 'This machine has no working systemd --user (a container, WSL without systemd, or a minimal VM?), so the dashboard cannot be a service here.'
+
 /** Loaded right now, so it would start what it runs again. */
 export async function serviceLoaded(s: { manager: 'launchd' | 'systemd'; id: string }, o: { uid?: number; exec?: Exec } = {}): Promise<boolean> {
   const exec = o.exec ?? (cmd => execCapture(cmd))

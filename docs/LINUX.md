@@ -192,3 +192,15 @@ manager starts at boot instead of at first graphical login:
 ```bash
 sudo loginctl enable-linger "$USER"
 ```
+
+`seeyourai doctor` and the installer say when lingering is off (`Linger=no`); neither turns
+it on for you.
+
+### No systemd --user (a container, WSL, a minimal VM)
+
+Where `systemctl --user` cannot be reached ("Failed to connect to user scope bus"), there
+is no service to install. The installer says so, writes no unit, and runs the dashboard as
+a background process instead (`seeyourai daemon start`); the every-minute tick starts it
+again if it stops, and after a reboot. Its pid is in `~/.seeyourai/.watchdog/daemon.pid`
+and its output in `daemon.log` beside it. `seeyourai daemon status|start|stop|restart`
+and `doctor` all work the same way there.

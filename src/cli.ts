@@ -6,7 +6,7 @@
 import { usageOf } from './lib/core/args.ts'
 import { helpPath, routeCommand } from './lib/core/command-route.ts'
 import { ensureDaemonRunning } from './commands/daemon-service.ts'
-import { BOTS_DIR, DAEMON_PORT, die, SELF_RUN, type DaemonStart } from './cli/context.ts'
+import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME, SELF_RUN, type DaemonStart } from './cli/context.ts'
 import type { Command } from './cli/command.ts'
 import { setupCommands } from './cli/setup.ts'
 import { botManageCommands } from './cli/bot-manage.ts'
@@ -25,7 +25,7 @@ const help: Command = {
   name: 'help',
   aliases: ['-h', '--help'],
   startsDaemon: false,
-  run: async args => usage(helpPath(args, BOT_VERBS)),
+  run: async args => (args[0] === 'all' ? void process.stdout.write(usageText()) : usage(helpPath(args, BOT_VERBS))),
 }
 
 /** Every command, by group. */
@@ -64,27 +64,48 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['This machine', ['spawn-session', 'spawn-worktree', 'tick', 'install-cron', 'update', 'version']],
 ]
 
+/** What the short help (`seeyourai --help`) lists: the first things a newcomer runs. The rest is in `--help all`. */
+export const SHORT_HELP: readonly string[] = ['setup', 'doctor', 'list', 'new', 'start', 'stop', 'restart', 'attach', 'logs', 'status', 'config', 'chat', 'dashboard', 'daemon']
+
 const listed = HELP_SECTIONS.flatMap(([, names]) => names.map(n => commandFor(n)!))
 
 /** The verbs of the `bot` noun, in the order help lists them. Each is also a flat command. */
 export const BOT_VERBS: readonly string[] = listed.filter(c => c.botVerb).map(c => c.name)
 
-const usageText = (): string =>
-  `seeyourai — manage and drive bots on this machine
+const HEAD = `seeyourai — manage and drive bots on this machine
 
 Usage: seeyourai <noun> <verb> [args]   or   seeyourai <command> [args]
        seeyourai <noun> --help, seeyourai <noun> <verb> --help: the part about that
 
-` +
-  HELP_SECTIONS.map(([title, names]) => [title, ...names.flatMap(n => commandFor(n)!.help!)].join('\n') + '\n').join('\n') +
-  `
-Bots are declared in ${BOTS_DIR}/<name>.env (non-git config home).
-The older spellings still work: \`seeyourai restart <bot>\` is \`seeyourai bot restart <bot>\`.
 `
 
-/** All of it, or one command's part when there is such a command (`path`: e.g. ['bot', 'restart']). */
+/** The help's sections, with only the commands `keep` says. */
+const sectionsText = (keep: (name: string) => boolean): string =>
+  HELP_SECTIONS.map(([title, names]) => [title, names.filter(keep)] as const)
+    .filter(([, names]) => names.length)
+    .map(([title, names]) => [title, ...names.flatMap(n => commandFor(n)!.help!)].join('\n') + '\n')
+    .join('\n')
+
+const FOOT = `Bots are declared in ${BOTS_DIR}/<name>.env (non-git config home).
+`
+
+/** All of it: `seeyourai --help all`. */
+const usageText = (): string =>
+  HEAD + sectionsText(() => true) + `
+${FOOT}The older spellings still work: \`seeyourai restart <bot>\` is \`seeyourai bot restart <bot>\`.
+`
+
+/** What `seeyourai` and `seeyourai --help` print: the first commands, and where the rest is. */
+const shortText = (): string => {
+  const hidden = HELP_SECTIONS.filter(([, names]) => !names.some(n => SHORT_HELP.includes(n))).map(([title]) => title.replace(/:.*/, '').toLowerCase())
+  return HEAD + sectionsText(n => SHORT_HELP.includes(n)) + `
+Every command, with ${hidden.join(', ')}: seeyourai --help all
+${FOOT}`
+}
+
+/** The short help, or one command's part when there is such a command (`path`: e.g. ['bot', 'restart']). */
 function usage(path: readonly string[] = []): void {
-  process.stdout.write(usageOf(usageText(), path) || usageText())
+  process.stdout.write(usageOf(usageText(), path) || shortText())
 }
 
 /** Does running `verb args` first start the dashboard service when it is down? An unknown verb does not: it is a typo, not a command. */
@@ -125,7 +146,7 @@ export async function main(argv: string[]): Promise<void> {
     // sandbox: it would start the real one.
     let daemon: DaemonStart
     if (process.env.SEEYOURAI_TEST_SANDBOX !== '1' && healsDaemon(verb, args)) {
-      daemon = await ensureDaemonRunning({ port: DAEMON_PORT, selfRun: SELF_RUN })
+      daemon = await ensureDaemonRunning({ port: DAEMON_PORT, selfRun: SELF_RUN, home: SEEYOURAI_HOME })
       if ((daemon === 'started' || daemon === 'spawned-detached') && !cmd?.unattended) {
         process.stderr.write(`started the dashboard: http://localhost:${DAEMON_PORT}\n`)
       }

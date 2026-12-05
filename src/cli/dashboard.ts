@@ -2,13 +2,16 @@
 
 import { parseArgs } from '../lib/core/args.ts'
 import { hasSession, leaveTmux } from '../lib/system/tmux.ts'
-import { daemonOwner, otherDaemon } from '../lib/access/daemon-proof.ts'
+import { daemonOwner } from '../lib/access/daemon-proof.ts'
 import { journalTickAll } from '../commands/journal-timer.ts'
 import { tlsSetup, tlsStatus } from '../commands/tls.ts'
 import { startDaemon } from '../commands/daemon.ts'
-import { daemonRunning, daemonServiceAction, describePortHolder, foregroundAppApi, foregroundRefusal } from '../commands/daemon-service.ts'
+import { daemonAction, daemonHow, daemonRunning, daemonServiceAction, describePortHolder, foregroundAppApi, foregroundRefusal } from '../commands/daemon-service.ts'
+import { backgroundDeps } from '../commands/daemon-background.ts'
+import { daemonStatus, machineChecks } from '../commands/machine-check.ts'
 import { daemonUnit } from '../lib/system/daemon-unit.ts'
-import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
+import { userServicesUp } from '../lib/system/service-manager.ts'
+import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import type { Command } from './command.ts'
 import { spawnJournalWorker } from './schedules.ts'
 
@@ -29,7 +32,8 @@ async function cmdDashboard(args: string[]): Promise<void> {
   const port = values.port ? Number(values.port) : DAEMON_PORT
   // Never starts or kicks the service: this home's that answers is left to run (runDaemon says so).
   const answering = await daemonRunning(port)
-  const why = foregroundRefusal(daemonUnit(), port, !!values.port, answering)
+  const unit = daemonUnit()
+  const why = foregroundRefusal(unit, port, !!values.port, answering, unit.file === null || answering || (await userServicesUp()))
   if (why) throw new Error(why)
   if (answering) return runDaemon(port, values['bots-dir'])
   const app = await foregroundAppApi({ port, env: process.env })
@@ -40,7 +44,11 @@ async function cmdDashboard(args: string[]): Promise<void> {
 const daemon: Command = {
   name: 'daemon',
   startsDaemon: false,
-  help: ['  seeyourai daemon [status|start|stop|restart]   control the always-on daemon service'],
+  help: [
+    '  seeyourai daemon [status|start|stop|restart]   the always-on dashboard: as a service, or as a background',
+    '                                       process where it has none (no systemd --user, as in a container or WSL).',
+    '                                       status exits 3 when it is not running',
+  ],
   run: cmdDaemon,
 }
 
@@ -49,19 +57,24 @@ async function cmdDaemon(args: string[]): Promise<void> {
   const sub = positionals[0] ?? 'status'
   const port = values.port ? Number(values.port) : DAEMON_PORT
   if (sub === 'status') {
+    // The same check, and the same fix, as doctor's "Dashboard service".
     const owner = await daemonOwner(port, SEEYOURAI_HOME)
-    process.stdout.write(
-      owner === 'other' ? `daemon: not running. ${otherDaemon(port)}\n`
-      : owner !== 'none'
-        ? `daemon: running at http://localhost:${port}  (dashboard + /api + /mcp)\n`
-        : `daemon: not running on port ${port}  (start it: ./install.sh --with-daemon, or seeyourai internal daemon)\n`,
-    )
+    const [check] = await machineChecks({ seeyouraiHome: SEEYOURAI_HOME, port, only: ['daemon'], owner: async () => owner })
+    const { text, code } = daemonStatus(owner, check, port)
+    process.stdout.write(text)
+    process.exitCode = code
     return
   }
   if (sub === 'start' || sub === 'stop' || sub === 'restart') {
     // An explicit `daemon start` may re-load an unloaded unit (e.g. after
     // `daemon stop`, which is a launchd bootout); the implicit self-heal never does.
-    process.stdout.write((await daemonServiceAction(sub, { bootstrapIfUnloaded: sub === 'start' })) + '\n')
+    const said = await daemonAction(sub, {
+      how: () => daemonHow(),
+      service: action => daemonServiceAction(action, { bootstrapIfUnloaded: action === 'start' }),
+      background: backgroundDeps(() => daemonRunning(port)),
+      home: SEEYOURAI_HOME, selfRun: SELF_RUN, port,
+    })
+    process.stdout.write(said + '\n')
     // The daemon is read-only insight; bouncing it never touches running bots.
     if (sub !== 'stop') process.stdout.write('  (dashboard/API/MCP only — running bots are unaffected)\n')
     return

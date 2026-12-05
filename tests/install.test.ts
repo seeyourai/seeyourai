@@ -243,6 +243,7 @@ describe('install.sh', () => {
       expect(r.code).not.toBe(0)
       expect(r.err).toContain('NOT started')
       expect(r.out).toMatch(/installed seeyourai 0\.0\.0/)
+      expect(r.out).toContain('next: in a new terminal, seeyourai setup')
       expect(r.out).not.toContain('launched')
       expect(calls()).toContain('cli install-cron')
     }
@@ -251,6 +252,78 @@ describe('install.sh', () => {
     const r = install(['--with-daemon'])
     expect(r.code).not.toBe(0)
     expect(r.err).toContain('Failed to connect to bus')
+  })
+
+  test('no systemd --user (a container, WSL, a minimal VM): the dashboard runs in the background, the tick still goes in, and it ends with the next step', () => {
+    stub('uname', 'echo Linux')
+    stub('systemctl', `echo "systemctl $*" >> "${dir}/calls"; echo "Failed to connect to user scope bus via local transport: No such file or directory" >&2; exit 1`)
+    stub('loginctl', `echo "loginctl $*" >> "${dir}/calls"; echo Linger=no`)
+    const r = install(['--with-daemon', '--with-tick'])
+    expect(r.err).toBe('')
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('daemon: this machine has no working systemd --user')
+    expect(r.out).toContain('daemon: seeyourai 0.0.0') // what `seeyourai daemon start` said
+    expect(r.out).toContain('  dashboard: running as a background process')
+    expect(r.out).toContain('  tick:      every minute')
+    expect(r.out.trimEnd().split('\n').at(-1)).toMatch(/^next: in a new terminal, seeyourai setup/)
+    expect(calls()).toContain('cli daemon start')
+    expect(calls()).toContain('cli install-cron')
+    expect(calls()).not.toMatch(/enable --now|loginctl/) // no service to start, no linger to ask about
+    expect(existsSync(join(dir, 'units', 'seeyourai-daemon.service'))).toBe(false) // a file nothing can run is not written
+  })
+
+  test('a dashboard that does not start, or a tick that cannot go in, still ends with the summary and the next step', () => {
+    stub('uname', 'echo Linux')
+    stub('systemctl', `case "$*" in *enable*) echo "Failed to connect to bus" >&2; exit 1 ;; esac`)
+    const failed = install(['--with-daemon'])
+    expect(failed.code).toBe(1)
+    expect(failed.out).toContain('  dashboard: NOT started (see above)')
+    expect(failed.out).toContain('next: in a new terminal, seeyourai setup')
+    expect(failed.err).toContain('Try: seeyourai daemon start')
+
+    writeFileSync(join(root, 'bin', 'seeyourai'), `#!/bin/bash\necho "cli $*" >> "${dir}/calls"\ncase "$1" in install-cron) echo "seeyourai: could not read your crontab, so it was left alone: denied" >&2; exit 1 ;; esac\necho "seeyourai 0.0.0"\n`)
+    const noTick = install(['--with-tick'])
+    expect(noTick.code).toBe(0)
+    expect(noTick.out).toContain('  tick:      NOT installed: could not read your crontab, so it was left alone: denied. Schedules and backup do not run until it is: seeyourai install-cron')
+    expect(noTick.out).toContain('next: in a new terminal, seeyourai setup')
+  })
+
+  test('what is still missing is said again at the end, with the command for this platform', () => {
+    stub('uname', 'echo Linux')
+    for (const t of ['tmux', 'claude']) rmSync(join(stubs, t))
+    stub('apt-get', ':')
+    // A tmux the system installed (Linux puts it in /usr/bin) cannot be hidden from PATH.
+    const hostTmux = ['/usr/bin/tmux', '/bin/tmux'].some(t => existsSync(t))
+    const r = install()
+    expect(r.code).toBe(0)
+    const summary = r.out.slice(r.out.indexOf('installed seeyourai'))
+    expect(summary).toContain('Still needed before a bot can start:')
+    expect(summary).toMatch(/ {2}claude +curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash/)
+    if (!hostTmux) expect(summary).toMatch(/ {2}tmux +sudo apt-get install -y tmux/)
+    stub('brew', ':') // Homebrew (or Linuxbrew) there: no sudo needed
+    if (!hostTmux) expect(install().out).toMatch(/ {2}tmux +brew install tmux/)
+    expect(install().out).toMatch(/next: .*\n?$/)
+  })
+
+  test('tmux from Linuxbrew is found, as the command and doctor find it', () => {
+    rmSync(join(stubs, 'tmux'))
+    mkdirSync(join(home, '.linuxbrew', 'bin'), { recursive: true })
+    writeFileSync(join(home, '.linuxbrew', 'bin', 'tmux'), '#!/bin/bash\n:\n', { mode: 0o755 })
+    const r = install()
+    expect(r.err).not.toContain("'tmux' was not found")
+    expect(r.out).not.toContain('Still needed')
+  })
+
+  test('Linux with Linger=no: says user services stop at logout, and the line that fixes it; never runs it', () => {
+    stub('uname', 'echo Linux')
+    for (const [linger, note] of [['no', true], ['yes', false]] as const) {
+      stub('loginctl', `echo "loginctl $*" >> "${dir}/calls"; echo Linger=${linger}`)
+      const r = install(['--with-daemon'])
+      expect(r.code).toBe(0)
+      expect(r.out.includes('sudo loginctl enable-linger $USER')).toBe(note)
+    }
+    expect(calls()).toContain('loginctl show-user')
+    expect(calls()).not.toContain('enable-linger')
   })
 
   test('paths in the service file are absolute, and & is legal XML', () => {
