@@ -12,6 +12,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { readBodyUpTo } from '../core/read-body.ts'
+import { isNonSpeech, stripAnnotations } from './non-speech.ts'
 import {
   KOKORO_PREFIX,
   KokoroWorker,
@@ -220,28 +221,6 @@ export function sanitizeTranscript(raw: string): string {
     .slice(0, 2000)
 }
 
-// Whisper marks non-speech with tokens like these.
-const NOISE = /^[\s.]*(\[(BLANK_AUDIO|SILENCE|MUSIC|NOISE|INAUDIBLE)\]|\(.*\)|\*.*\*)?[\s.]*$/i
-
-// On silence whisper hallucinates a stock phrase ("you"). An utterance that is ONLY one of
-// these is never a real request.
-const HALLUCINATIONS = new Set([
-  'you', 'so', 'okay', 'ok', 'uh', 'um', 'hmm', 'mm', 'bye', 'the',
-  'thank you', 'thanks', 'thanks for watching', 'thank you for watching',
-  'please subscribe', 'you know',
-])
-// Not above: "yeah" and "I don't know", ordinary answers. ("Okay." stays: whisper produces
-// it from plain noise.) Below: answers the length floor would drop.
-const SHORT_ANSWERS = new Set(['no', 'hi', 'me', 'us', 'go', 'up', 'on', 'a', 'b', 'c', 'd'])
-
-/** True when a transcript carries nothing worth sending. */
-export function isNothing(t: string): boolean {
-  if (!t || NOISE.test(t)) return true
-  const bare = t.toLowerCase().replace(/[^a-z ]+/g, '').replace(/\s+/g, ' ').trim()
-  if (/\d/.test(t) || SHORT_ANSWERS.has(bare)) return false // "56." is an answer
-  return bare.length < 3 || HALLUCINATIONS.has(bare)
-}
-
 const words = (s: string): string[] =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean)
 
@@ -335,8 +314,8 @@ const CONTEXT_CONFIRM_LIKENESS = 0.4
  * hint is dropped.
  */
 export function reconcileContext(withContext: string, without: string): string {
-  if (isNothing(without)) return ''
-  if (isNothing(withContext)) return without
+  if (isNonSpeech(without)) return ''
+  if (isNonSpeech(withContext)) return without
   return transcriptLikeness(withContext, without) >= CONTEXT_CONFIRM_LIKENESS ? withContext : without
 }
 
@@ -741,11 +720,11 @@ export function createVoiceService(cfg: VoiceConfig = voiceConfigFromEnv(), deps
           { timeoutMs: WHISPER_TIMEOUT_MS },
         )
         if (w.code !== 0 || w.timedOut) throw failed('whisper', w, { quiet: !!context })
-        return sanitizeTranscript(w.stdout)
+        return stripAnnotations(sanitizeTranscript(w.stdout))
       }
       let text = await listen(hostPrompt)
       let how = ''
-      if (context && !isNothing(text)) {
+      if (context && !isNonSpeech(text)) {
         // Heard something unprompted, so there is speech to spell better. See reconcileContext.
         const picked = reconcileContext(await listen(context), text)
         how = picked === text ? ', context changed nothing' : ', context wording used'
@@ -753,7 +732,7 @@ export function createVoiceService(cfg: VoiceConfig = voiceConfigFromEnv(), deps
       }
       const ms = Date.now() - t0
       log(`transcribed in ${ms}ms (peak ${peak ?? '?'} dBFS, ${text.length} chars${how})`)
-      if (isNothing(text)) return { text: '', empty: true, reason: 'nothing-heard', peakDb: peak ?? undefined, ms }
+      if (isNonSpeech(text)) return { text: '', empty: true, reason: 'nothing-heard', peakDb: peak ?? undefined, ms }
       if (hostPrompt && isPromptEcho(text, hostPrompt)) {
         log(`dropped a prompt echo: ${JSON.stringify(text.slice(0, 80))}`)
         return { text: '', empty: true, reason: 'nothing-heard', peakDb: peak ?? undefined, ms }
