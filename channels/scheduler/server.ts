@@ -10,9 +10,7 @@
  * A claim proves nothing: whether the session read it is for the harness to find in
  * the transcript. There is no tool to send. The only tool records "done".
  */
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { StdioMcpServer } from '../stdio-mcp.ts'
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
@@ -36,7 +34,7 @@ const say = (s: string) => process.stderr.write(`scheduler[${SELF}]: ${s}\n`)
 const off = !isMailboxName(SELF) ? 'no usable BOT_NAME' : process.env.BOT_CHANNEL_DELIVERY === 'inject' ? 'this bot takes no channel messages' : ''
 if (!off) for (const d of [ROOT, DIR, INBOX, SEEN, ACKS]) mkdirSync(d, { recursive: true, mode: 0o700 })
 
-const mcp = new Server(
+const mcp = new StdioMcpServer(
   { name: 'scheduler', version: '0.1.0' },
   {
     capabilities: { tools: {}, experimental: { 'claude/channel': {} } },
@@ -52,7 +50,7 @@ const mcp = new Server(
   },
 )
 
-mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
+mcp.onRequest('tools/list', async () => ({
   tools: off ? [] : [
     {
       name: 'schedule_done',
@@ -69,7 +67,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
   ],
 }))
 
-mcp.setRequestHandler(CallToolRequestSchema, async req => {
+mcp.onRequest('tools/call', async req => {
   const text = (t: string, isError = false) => ({ content: [{ type: 'text', text: t }], isError })
   if (off || req.params.name !== 'schedule_done') return text(`no such tool: ${req.params.name}`, true)
   const id = String(req.params.arguments?.id ?? '')
@@ -123,7 +121,7 @@ function drain(): void {
 
 // What is sent before the handshake is done is dropped (delivery-gate.ts).
 const ready = new Promise<void>(done => whenClientReady(mcp, () => done()))
-await mcp.connect(new StdioServerTransport())
+await mcp.connect()
 
 // As in mail: the server of a dead session must not go on claiming.
 exitWhenOrphaned(say)

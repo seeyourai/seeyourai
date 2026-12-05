@@ -10,9 +10,7 @@
  *
  * `from` is the process's BOT_NAME, set by the harness, so the agent cannot claim another identity.
  */
-import { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { StdioMcpServer } from '../stdio-mcp.ts'
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, renameSync, existsSync } from 'fs'
 import { homedir, hostname } from 'os'
 import { join } from 'path'
@@ -56,7 +54,7 @@ mkdirSync(SELF_INBOX, { recursive: true })
 mkdirSync(SELF_SEEN, { recursive: true })
 mkdirSync(SELF_FAILED, { recursive: true })
 
-const mcp = new Server(
+const mcp = new StdioMcpServer(
   { name: 'mail', version: '0.2.0' },
   {
     capabilities: { tools: {}, experimental: { 'claude/channel': {} } },
@@ -113,7 +111,7 @@ const TOOLS = [
   },
 ]
 
-mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }))
+mcp.onRequest('tools/list', async () => ({ tools: TOOLS }))
 
 // Reply depth per conversation, so a ping-pong climbs toward the hop ceiling.
 const lastHopsByConversation = new Map<string, number>()
@@ -303,7 +301,7 @@ function checkInbox() {
   return ok(`you have ${msgs.length} new mail message(s):\n\n${lines.join('\n\n')}`)
 }
 
-mcp.setRequestHandler(CallToolRequestSchema, async req => {
+mcp.onRequest('tools/call', async req => {
   const name = req.params.name
   const args = (req.params.arguments || {}) as Record<string, unknown>
   if (name === 'send_mail') {
@@ -437,7 +435,7 @@ whenClientReady(mcp, how => {
   process.stderr.write(`mail: client ready (${how}); delivering what queued while it was down\n`)
   if (!PULL_ONLY) drainInbox()
 })
-await mcp.connect(new StdioServerTransport())
+await mcp.connect()
 
 // Orphan reaper. A session's server can survive its death and keep claiming mail into
 // seen/ (the delivered receipt) while emitting to no one, silently losing it.

@@ -15,6 +15,11 @@ when delivering is safe: not before Claude Code has finished connecting, and not
 while the bot is going to sleep. A message sent at either moment would be marked
 delivered and then lost.
 
+[`stdio-mcp.ts`](stdio-mcp.ts) is not a channel either. It is the little MCP they speak
+over stdio, written out instead of loading the MCP SDK, whose schemas cost about 8 MB in
+each server process. A bot runs its channel servers for as long as it runs, so they import
+no packages at all (`tests/lean-processes.test.ts` checks that).
+
 Telegram works the same way, but it is Anthropic's plugin, not part of seeyourai.
 
 An organization can turn channels off. The servers still start, but Claude Code
