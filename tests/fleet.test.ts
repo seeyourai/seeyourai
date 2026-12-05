@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gatherFleet } from '../src/commands/fleet.ts'
+import { gatherBriefs, gatherFleet } from '../src/commands/fleet.ts'
 import { channelsFromCmd, effortOf } from '../src/lib/bot/bot-cmd.ts'
 
 describe('channelsFromCmd', () => {
@@ -139,5 +139,26 @@ describe('gatherFleet', () => {
     const fleet = await gatherFleet({ claudeProjectsDir: join(home, 'projects'), seeyouraiHome: home, hasSession: async s => s === 'up' })
     expect(fleet.bots[0]!.bot).toBe('up')
     expect(fleet.bots[0]!.running).toBe(true)
+  })
+
+  test('gatherBriefs is the fleet list without the costly reads: same bots, same brief fields', async () => {
+    await mkdir(join(home, 'bots'), { recursive: true })
+    for (const [name, cmd] of [['zed', "claude --model claude-opus-4-8 --effort low"], ['amy', 'claude --dangerously-load-development-channels server:web'], ['bob', 'claude']]) {
+      const d = join(home, 'brains', name!)
+      await mkdir(d, { recursive: true })
+      await writeFile(join(d, 'CLAUDE.md'), '# x\n')
+      if (name === 'amy') await writeFile(join(d, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'x' } } }))
+      await writeFile(join(home, 'bots', `${name}.env`), `BOT_DIR=${d}\nBOT_EMOJI=${name === 'zed' ? '🦓' : ''}\nBOT_CMD='${cmd}'\n`)
+    }
+    const opts = { claudeProjectsDir: join(home, 'projects'), seeyouraiHome: home, hasSession: async () => false }
+    const [briefs, fleet] = await Promise.all([gatherBriefs(opts), gatherFleet(opts)])
+    expect(briefs.bots.map(b => b.bot)).toEqual(['amy', 'bob', 'zed']) // by name, running first
+    for (const b of briefs.bots) {
+      const row = fleet.bots.find(f => f.bot === b.bot)!
+      const { uptimeSince, costToday, costMonth, lastActive, scheduleCount, activeAgents, observedModel, observedModelAt, modelsToday, ...rest } = row
+      expect(b).toEqual(rest)
+    }
+    expect(briefs.bots.find(b => b.bot === 'zed')).toMatchObject({ emoji: '🦓', model: 'claude-opus-4-8', effort: 'low' })
+    expect(briefs.bots.find(b => b.bot === 'amy')).toMatchObject({ webServer: true, channels: ['web'] })
   })
 })

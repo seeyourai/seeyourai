@@ -374,6 +374,35 @@ describe('remote fleet', () => {
     expect((await rf.get()).bots).toEqual([])
   })
 
+  test('list() never waits on a peer\'s /api/fleet: discovery\'s names now, the detail on a later call', async () => {
+    // The peer's /api/fleet answers only when the test says so: no timers anywhere.
+    let answer: (r: Response) => void = () => {}
+    const asked: string[] = []
+    const fetch = (u: string) => {
+      asked.push(new URL(u).pathname)
+      return new Promise<Response>(r => { answer = r })
+    }
+    const peer: RemotePeer = { name: 'otherhost', ip: '127.0.0.1', port: 1, reachable: true, version: '0.1.0', bots: [{ name: 'weatherbot', status: 'RUNNING' }] }
+    const rf = createRemoteFleet({ peers: async () => [peer], fetch, log: () => {} })
+
+    const first = await rf.list() // resolves while the peer has not answered
+    expect(first.bots.map(b => [b.bot, b.running, b.remote.source])).toEqual([['weatherbot@otherhost', true, 'identity']])
+    expect(first.bots[0]!.channels).toBeUndefined() // nothing claimed that was not seen
+    expect(first.hosts).toEqual([expect.objectContaining({ host: 'otherhost', reachable: true, bots: 1 })])
+    expect(first.hosts[0]!.error).toBeUndefined() // not asked yet is not a failure
+    expect(asked).toEqual(['/api/fleet']) // ...but it was asked, in the background
+
+    await rf.list() // still not answered: one question in flight, not two
+    expect(asked.length).toBe(1)
+
+    // get() would have waited for this; list() finds it already cached.
+    const got = rf.get()
+    answer(Response.json({ bots: [{ bot: 'weatherbot', running: true, channels: ['web'] }] }))
+    await got
+    const later = await rf.list()
+    expect(later.bots.map(b => [b.bot, b.remote.source, b.channels])).toEqual([['weatherbot@otherhost', 'fleet', ['web']]])
+  })
+
   test('discovery itself throwing never throws out of the fleet', async () => {
     const r = await createRemoteFleet({ peers: async () => { throw new Error('no tailscale') }, log: () => {} }).get()
     expect(r).toEqual({ bots: [], hosts: [] })
@@ -385,7 +414,7 @@ describe('remote fleet', () => {
 describe('dashboard routes for remote bots', () => {
   let home = ''
   afterEach(async () => { if (home) await rm(home, { recursive: true, force: true }) })
-  const setup = async (peers: RemotePeer[], heard: { bot?: string | null; roster?: string[]; altModel?: boolean }[] = []) => {
+  const setup = async (peers: RemotePeer[], heard: { bot?: string | null; roster?: string[]; altModel?: boolean }[] = [], remoteFetch?: (u: string, i?: RequestInit) => Promise<Response>) => {
     home = await mkdtemp(join(tmpdir(), 'remote-bots-'))
     await mkdir(join(home, 'bots'), { recursive: true })
     const voice = {
@@ -394,7 +423,7 @@ describe('dashboard routes for remote bots', () => {
       transcribe: async (_a: Uint8Array, _c: string | null, o?: { bot?: string | null; roster?: string[]; altModel?: boolean }) => { heard.push(o ?? {}); return { text: 'hello', empty: false } },
       close: async () => {},
     } as unknown as VoiceService
-    return webRoute({ port: 0, seeyouraiHome: home, hasSession: async () => false, voice, remotePeers: async () => peers })
+    return webRoute({ port: 0, seeyouraiHome: home, hasSession: async () => false, voice, remotePeers: async () => peers, ...(remoteFetch ? { remoteFetch } : {}) })
   }
 
   test('GET /api/chat/<bot>@<host>/threads is proxied; /api/fleet lists the remote bot; ?local=1 does not', async () => {
@@ -408,6 +437,27 @@ describe('dashboard routes for remote bots', () => {
     expect(fleet.remote.hosts.length).toBe(1)
     const localOnly = (await (await web(new Request('http://h/api/fleet?local=1')))!.json()) as { bots: { bot: string }[]; remote?: unknown }
     expect(localOnly.bots.some(b => b.bot.includes('@'))).toBe(false)
+    expect(localOnly.remote).toBeUndefined()
+  })
+
+  test('GET /api/bots answers while a peer\'s /api/fleet hangs: local bots in brief, the remote from discovery', async () => {
+    const hang = () => new Promise<Response>(() => {}) // a peer that never answers
+    const web = await setup([{ name: 'otherhost', ip: '127.0.0.1', port: 1, reachable: true, bots: [{ name: 'weatherbot', status: 'RUNNING' }] }], [], hang)
+    const dir = join(home, 'brains', 'localbot')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'x' } } }))
+    await writeFile(join(home, 'bots', 'localbot.env'), `BOT_DIR=${dir}\nBOT_EMOJI=🌱\nBOT_CMD='claude --dangerously-load-development-channels server:web'\n`)
+    const r = (await web(new Request('http://h/api/bots')))!
+    expect(r.status).toBe(200)
+    const body = (await r.json()) as { bots: Record<string, unknown>[]; remote: { hosts: unknown[] } }
+    expect(body.bots.map(b => [b.bot, b.running])).toEqual([['localbot', false], ['weatherbot@otherhost', true]])
+    const local = body.bots[0]!
+    expect(local).toMatchObject({ emoji: '🌱', webServer: true, channels: ['web'], delivery: { mode: 'channels' } })
+    // Brief: nothing that needs the transcripts.
+    for (const k of ['costToday', 'costMonth', 'lastActive', 'observedModel', 'activeAgents', 'uptimeSince']) expect(local).not.toHaveProperty(k)
+    expect(body.remote.hosts.length).toBe(1)
+    const localOnly = (await (await web(new Request('http://h/api/bots?local=1')))!.json()) as { bots: { bot: string }[]; remote?: unknown }
+    expect(localOnly.bots.map(b => b.bot)).toEqual(['localbot'])
     expect(localOnly.remote).toBeUndefined()
   })
 

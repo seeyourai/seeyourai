@@ -115,6 +115,16 @@ export interface Fleet {
   remote?: { hosts: { host: string; reachable: boolean; bots: number; version?: string; seenAt: string | null; error?: string }[] }
 }
 
+/** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
+ *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
+ *  asked for detail has only its name and running. */
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'emoji'>
+export interface BotList {
+  generatedAt: string
+  bots: BotBrief[]
+  remote?: Fleet['remote']
+}
+
 // Cross-host fleet from tailnet peer discovery: each peer is a host with the bots on it.
 export interface PeerBotRef { name: string; status: string }
 export interface Peer {
@@ -660,11 +670,17 @@ export interface ShortSignInInfo { state: 'ok' | 'missing' | 'corrupt'; devices?
 export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean }
 
 export const api = {
-  // fleet/peers feed the identity maps (hue + emoji) so bot colors stay consistent; see registerBots.
+  // fleet/bots/peers feed the identity maps (hue + emoji) so bot colors stay consistent; see registerBots.
   fleet: () => getJSON<Fleet>('/api/fleet').then(f => {
     registerBots(f.bots.map(b => b.bot))
     registerEmojis(f.bots)
     return f
+  }),
+  /** The quick list, for pages that only need to know which bots there are (Talk). */
+  bots: () => getJSON<BotList>('/api/bots').then(l => {
+    registerBots(l.bots.map(b => b.bot))
+    registerEmojis(l.bots)
+    return l
   }),
   peers: () => getJSON<{ peers: Peer[] }>('/api/peers').then(p => {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
