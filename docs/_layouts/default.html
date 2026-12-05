@@ -8,6 +8,7 @@
 {% seo %}
 <link rel="icon" href="{{ '/assets/favicon.svg' | relative_url }}" type="image/svg+xml">
 <link rel="stylesheet" href="{{ '/assets/css/site.css' | relative_url }}">
+<script>document.documentElement.className = "js";</script>
 </head>
 <body>
 
@@ -27,6 +28,10 @@
         <span>See Your AI</span>
       </a>
       <a class="docs-tag" href="{{ '/' | relative_url }}"{% if page.url == "/" %} aria-current="page"{% endif %}>Docs</a>
+      <button class="menu-btn" type="button" aria-expanded="false" aria-controls="side-nav">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>
+        Menu
+      </button>
     </div>
     <nav class="top-nav" aria-label="Docs">
       {%- assign nav = "START:Start here,INSTALL:Install,USING:Using,SCHEDULES:Schedules,MAIL:Bot Mail,TELEGRAM:Telegram,SECURITY:Security" | split: "," -%}
@@ -41,7 +46,8 @@
 </header>
 
 <div class="wrap page">
-  <nav class="side" aria-label="All docs">
+  <nav class="side" id="side-nav" aria-label="All docs">
+    <button class="side-close" type="button" aria-label="Close menu">Close</button>
     {%- for group in site.data.nav %}
     <p class="side-head">{{ group.title }}</p>
     <ul>
@@ -57,6 +63,7 @@
   </article>
 </main>
 </div>
+<div class="scrim" hidden></div>
 
 <footer class="foot">
   <div class="wrap foot-inner">
@@ -71,5 +78,27 @@
   </div>
 </footer>
 
+<script>
+/* Phone-width docs menu: the same nav as the desktop sidebar, as a drawer. */
+(function () {
+  var btn = document.querySelector(".menu-btn"), side = document.getElementById("side-nav");
+  var scrim = document.querySelector(".scrim"), close = document.querySelector(".side-close");
+  if (!btn || !side) return;
+  function set(open) {
+    document.body.classList.toggle("menu-open", open);
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    scrim.hidden = !open;
+    if (open) { var a = side.querySelector("a[aria-current]") || side.querySelector("a"); if (a) a.focus(); }
+    else if (document.activeElement && side.contains(document.activeElement)) btn.focus();
+  }
+  btn.addEventListener("click", function () { set(btn.getAttribute("aria-expanded") !== "true"); });
+  close.addEventListener("click", function () { set(false); });
+  scrim.addEventListener("click", function () { set(false); });
+  side.addEventListener("click", function (e) { if (e.target.closest("a")) set(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && document.body.classList.contains("menu-open")) set(false); });
+  /* back to a wide screen: drop the drawer state */
+  window.matchMedia("(min-width: 1100px)").addEventListener("change", function (e) { if (e.matches) set(false); });
+})();
+</script>
 </body>
 </html>
