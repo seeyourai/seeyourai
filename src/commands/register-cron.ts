@@ -94,6 +94,19 @@ export function withoutCronBlock(existing: string): string {
   return out.join('\n')
 }
 
+/** seeyourai's tick block in a crontab: its lines, and the SEEYOURAI_HOME it sets (null = none,
+ *  so the usual home). null = there is no block; 'unterminated' = it has no end marker. */
+export function cronTickBlock(text: string): { lines: string[]; seeyouraiHome: string | null } | 'unterminated' | null {
+  const lines = text.split('\n')
+  const at = lines.indexOf(BEGIN)
+  if (at < 0) return null
+  const end = lines.indexOf(END, at)
+  if (end < 0) return 'unterminated'
+  const block = lines.slice(at, end + 1)
+  const home = block.find(l => l.startsWith('SEEYOURAI_HOME='))
+  return { lines: block, seeyouraiHome: home ? home.slice('SEEYOURAI_HOME='.length) : null }
+}
+
 /** The overrides this install runs with, as name and value; a cron job or LaunchAgent inherits none of your shell. */
 export function tickEnv(env: Record<string, string | undefined>, home = homedir()): [string, string][] {
   return ['SEEYOURAI_HOME', 'SEEYOURAI_PORT', 'SEEYOURAI_APP_PORT', 'SEEYOURAI_TLS_PORT'].flatMap((k): [string, string][] => {

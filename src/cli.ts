@@ -61,7 +61,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Sign-in and operator', ['auth', 'admin']],
   ['Apps', ['app', 'provision']],
   ['Usage and plan', ['usage', 'limits']],
-  ['This machine', ['spawn-session', 'spawn-worktree', 'tick', 'install-cron', 'update', 'version']],
+  ['This machine', ['spawn-session', 'spawn-worktree', 'tick', 'install-cron', 'update', 'uninstall', 'version']],
 ]
 
 /** What the short help (`seeyourai --help`) lists: the first things a newcomer runs. The rest is in `--help all`. */

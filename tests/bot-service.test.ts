@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { bringUp, stopAndRemove, type LifecycleDeps } from '../src/commands/bot-lifecycle.ts'
+import { bringUp, stopAndRemove, stopAndRetire, type LifecycleDeps } from '../src/commands/bot-lifecycle.ts'
 import { addService, removeOwnService, renderService } from '../src/commands/bot-service.ts'
 import { serviceSays } from '../src/lib/system/service-file.ts'
 
@@ -129,6 +129,17 @@ describe('with a new bot', () => {
     expect(existsSync(join(services, 'ai.seeyour.bot.one.plist'))).toBe(true)
     expect(calls.filter(c => c.startsWith('launchctl bootstrap') || c.startsWith('launchctl kickstart') || c === 'new one')).toEqual([])
     expect(sessions.has('one')).toBe(false)
+  })
+
+  test('stopAndRetire (uninstall): stopped and its service gone, its declaration and folder kept', async () => {
+    await bringUp('one', true, deps())
+    const r = await stopAndRetire('one', deps())
+    expect(r.ok).toBe(true)
+    expect(sessions.has('one')).toBe(false)
+    expect(existsSync(join(services, 'ai.seeyour.bot.one.plist'))).toBe(false)
+    expect(existsSync(join(home, 'bots', 'one.env'))).toBe(true)
+    expect(existsSync(join(root, 'one'))).toBe(true)
+    expect(r.did.join(' ')).not.toContain('starts again')
   })
   test('not asked for: none', async () => {
     await bringUp('one', false, deps())
