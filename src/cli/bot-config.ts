@@ -11,7 +11,7 @@ import { botDelivery } from '../commands/delivery.ts'
 import { FsMemoryStore } from '../lib/bot/memory-store.ts'
 import { parseJournalConfig } from '../lib/talk/talk-journal.ts'
 import { collectBotStatus, formatFleetStatus } from '../commands/status.ts'
-import { hasWebServer } from '../commands/fleet.ts'
+import { webOverMcp } from '../lib/channels/channel-status.ts'
 import { gapsForBotDir } from '../commands/idle-fit.ts'
 import { fitThreshold, formatFit } from '../lib/bot/idle-fit.ts'
 import { enableHint, missingImports } from '../commands/talk-journal.ts'
@@ -38,14 +38,15 @@ async function cmdStatus(args: string[]): Promise<void> {
   const rows = []
   for (const name of names) {
     const ctx = await resolveBot(name)
+    const delivery = botDelivery(ctx)
     rows.push(
       await collectBotStatus({
         botName: ctx.botName,
         tmuxSession: ctx.tmuxSession,
         botCmd: ctx.botCmd,
         stateDir: ctx.stateDir,
-        delivery: botDelivery(ctx),
-        mcpWeb: Boolean(ctx.provider) && (await hasWebServer(ctx.botDir)),
+        delivery,
+        mcpWeb: webOverMcp(ctx.botDir, delivery),
       }),
     )
   }
