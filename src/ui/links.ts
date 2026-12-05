@@ -10,13 +10,18 @@ export function talkModeOf(query: string): 'talk' | 'chat' | null {
   return m === 'talk' || m === 'chat' ? m : null
 }
 
+const MOVED: Record<string, string> = { '/fleet': '/', '/agenda': '/schedules', '/grid': '/schedules/week' }
+
 /** Where an address that is no longer a page goes now, or null. An installed home-screen shortcut
- *  keeps its address for good, so an old one is sent on, never dropped:
- *  - `/messages?bot=X`, the shortcuts' "Message X": X's chat. */
+ *  or a bookmark keeps its address for good, so an old one is sent on, never dropped:
+ *  - `/messages?bot=X`, the shortcuts' "Message X": X's chat.
+ *  - `/fleet`, the old Home: Home.
+ *  - `/agenda` and `/grid`, the old Schedule and Grid tabs: Schedules, as a list or as a week. */
 export function movedTo(path: string, query: string): string | null {
   if (/^\/messages\/?$/.test(path)) {
     const bot = new URLSearchParams(query).get('bot')
     return bot ? chatHref(bot) : '/talk?mode=chat'
   }
-  return null
+  const to = MOVED[path.length > 1 ? path.replace(/\/+$/, '') : path]
+  return to ? `${to}${query ? `?${query}` : ''}` : null
 }

@@ -62,17 +62,34 @@ html, body {
 a { color: inherit; text-decoration: none; }
 code, pre, .mono { font-family: var(--mono); }
 
-/* ---------- app shell ---------- */
+/* ---------- app shell: a sidebar on a desktop, a bottom tab bar on a phone ---------- */
 
-.app { max-width: 1400px; margin: 0 auto; padding: 0 20px 64px; }
+/* The phone's tab bar is fixed over the bottom of the page: anything pinned to the bottom
+ * (the chat composer) sits on top of it, by this height. 0 where there is no tab bar. */
+:root { --tabbar-h: 0px; }
 
-.topbar {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 18px 0 14px;
-  flex-wrap: wrap;
+.shell { display: flex; min-height: 100vh; }
+.app { flex: 1 1 auto; min-width: 0; max-width: 1400px; margin: 0 auto; padding: 22px 24px 64px; }
+
+.side {
+  width: 220px; flex: none; align-self: flex-start; position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 16px 12px; border-right: 1px solid var(--border-soft);
 }
+.side .wordmark { padding: 4px 8px 14px; }
+.side .wordmark .sub { display: none; }
+.nav-i { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; color: var(--text-dim); }
+.nav-i:hover { background: var(--raised); color: var(--text); }
+.nav-i.on { background: var(--raised); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.nav-i .ic { width: 18px; text-align: center; }
+
+/* The phone's: the wordmark and where you are on top, the four places at the bottom. */
+.topbar { display: none; align-items: center; gap: 10px; padding: 12px 0; min-width: 0; }
+.nav-current {
+  font-size: 15px; font-weight: 600; color: var(--text); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tabbar { display: none; }
 
 /* The wordmark. Text, not an asset — there is no real logo file, and inventing
  * one would be overbuilding. */
@@ -103,21 +120,6 @@ code, pre, .mono { font-family: var(--mono); }
   border-left: 1px solid var(--border); padding-left: 9px; margin-left: 2px;
 }
 
-.nav { display: flex; gap: 2px; flex-wrap: wrap; }
-.nav button {
-  background: transparent; border: 1px solid transparent; color: var(--text-dim);
-  font: inherit; font-size: 13px; padding: 6px 12px; border-radius: var(--radius-sm);
-  cursor: pointer; transition: color .12s, background .12s;
-}
-.nav button:hover { color: var(--text); background: var(--surface); }
-.nav button.on {
-  color: #fff;
-  background: linear-gradient(90deg, var(--accent-from), var(--accent-to));
-  border-color: transparent;
-}
-
-.spacer { flex: 1 1 auto; }
-
 /* A two-pane layout (a list beside a detail panel) that STACKS on narrow
  * screens instead of letting the detail pane get crushed to a sliver. Used by
  * Mail, Chat and Terminal. */
@@ -130,65 +132,50 @@ code, pre, .mono { font-family: var(--mono); }
   .split > .split-main { width: 100%; }
 }
 
-/* ---------- responsive navigation ---------- */
+/* Above a page: where it sits (More's pages), or which view (Schedules: List or Week). */
+.page-crumb { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 13px; color: var(--text-faint); }
+.page-crumb a { color: var(--text-dim); }
+.page-crumb a:hover { color: var(--text); }
+.page-crumb [aria-current] { color: var(--text); font-weight: 600; }
+.view-switch { display: inline-flex; gap: 2px; padding: 2px; margin: 0 0 14px; border: 1px solid var(--border); border-radius: 999px; }
+.view-switch a { padding: 4px 14px; border-radius: 999px; font-size: 13px; color: var(--text-dim); }
+.view-switch a:hover { color: var(--text); }
+.view-switch a.on { background: var(--raised); color: var(--text); }
 
-/* The hamburger and the collapsed "current view" label are mobile-only; the
- * horizontal nav is the desktop form. Both are styled well — narrow collapses,
- * it does not merely hide the desktop bar. */
-.hamburger { display: none; }
-.nav-current { display: none; }
+/* More: one row per page, with what it is for. */
+.more { max-width: 640px; }
+.card.more-list { padding: 0; overflow: hidden; }
+.more-row { display: flex; align-items: center; gap: 12px; padding: 13px 16px; border-top: 1px solid var(--border-soft); }
+.more-row:first-child { border-top: 0; }
+.more-row:hover { background: var(--raised); }
+.more-ic { flex: none; width: 24px; text-align: center; font-size: 18px; }
+.more-row .t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.more-row .s { font-size: 12.5px; color: var(--text-dim); }
+.more-go { color: var(--text-faint); font-size: 18px; }
 
-.hamburger {
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm);
-  color: var(--text); width: 38px; height: 38px; flex: none;
-  align-items: center; justify-content: center; cursor: pointer; padding: 0;
-}
-.hamburger:hover { border-color: #3a3a3a; }
-.hamburger svg { width: 18px; height: 18px; display: block; }
-.nav-current {
-  font-size: 15px; font-weight: 600; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-
-/* Drawer: a full-height panel sliding in from the left, over a scrim. */
-.drawer-scrim {
-  position: fixed; inset: 0; background: rgba(0, 0, 0, .6);
-  z-index: 40; opacity: 0; animation: scrim-in .15s ease forwards;
-}
-@keyframes scrim-in { to { opacity: 1; } }
-.drawer {
-  position: fixed; top: 0; left: 0; bottom: 0; z-index: 41;
-  width: min(78vw, 300px);
-  background: var(--surface); border-right: 1px solid var(--border);
-  padding: 16px 14px; display: flex; flex-direction: column; gap: 4px;
-  transform: translateX(-100%); animation: drawer-in .18s ease forwards;
-  overflow-y: auto;
-}
-@keyframes drawer-in { to { transform: translateX(0); } }
-.drawer .drawer-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
-.drawer .close {
-  background: transparent; border: 0; color: var(--text-dim); cursor: pointer;
-  font-size: 22px; line-height: 1; padding: 4px 8px; border-radius: var(--radius-sm);
-}
-.drawer .close:hover { color: var(--text); background: var(--raised); }
-.drawer a.item {
-  display: flex; align-items: center; gap: 10px;
-  padding: 11px 12px; border-radius: var(--radius-sm);
-  color: var(--text-dim); font-size: 15px; border: 1px solid transparent;
-}
-.drawer a.item:hover { color: var(--text); background: var(--raised); }
-.drawer a.item.on {
-  color: #fff; background: linear-gradient(90deg, var(--accent-from), var(--accent-to));
-}
-
-/* The breakpoint. Below it, the horizontal nav collapses into the hamburger. */
+/* The breakpoint. Below it the sidebar becomes the bottom tab bar. */
 @media (max-width: 859px) {
-  .nav { display: none; }
-  .hamburger { display: inline-flex; }
-  .nav-current { display: block; }
-  /* The descriptor beside the name is desktop-only chrome; on a phone the current
-   * view label earns the space, and the product is unmistakably See Your AI. */
+  :root { --tabbar-h: calc(60px + env(safe-area-inset-bottom)); }
+  .side { display: none; }
+  .app { padding: 0 14px calc(40px + var(--tabbar-h)); }
+  .topbar { display: flex; }
+  /* The descriptor beside the name is desktop chrome; on a phone the current view earns the space. */
   .wordmark .sub { display: none; }
+  .tabbar {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; height: var(--tabbar-h);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    background: rgba(14, 14, 14, .96); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border);
+  }
+  .tab-i { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 10.5px; color: var(--text-faint); }
+  .tab-i .ic { font-size: 19px; line-height: 1.2; filter: grayscale(1); opacity: .75; }
+  .tab-i.on { color: var(--text); }
+  .tab-i.on .ic { filter: none; opacity: 1; }
+  /* The week grid is for a wide screen; a phone has the list (/schedules/week still opens). */
+  .view-switch { display: none; }
+  /* Typing: the keyboard covers the bottom of the screen, so the tab bar steps aside. */
+  html:has(:is(textarea, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="file"])):focus) { --tabbar-h: 0px; }
+  html:has(:is(textarea, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="file"])):focus) .tabbar { display: none; }
 }
 
 .pill {
@@ -556,7 +543,7 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
   --psdk-raised: var(--raised); --psdk-border: var(--border); --psdk-border-soft: var(--border-soft); --psdk-radius: var(--radius);
 }
 /* Live talk's mic-on sign stays on screen while the page scrolls under it. */
-.talk-sign { position: sticky; bottom: max(8px, env(safe-area-inset-bottom)); z-index: 5; flex: none; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.talk-sign { position: sticky; bottom: max(calc(var(--tabbar-h) + 8px), env(safe-area-inset-bottom)); z-index: 5; flex: none; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 
 .talk { display: flex; flex-direction: column; gap: 14px; max-width: 680px; margin: 0 auto; }
 .talk-note { font-size: 13px; padding: 9px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); }
@@ -676,7 +663,7 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 .access-label { max-width: 220px; }
 .access-ok { color: var(--ok); }
 .access-err { color: var(--err); }
-.nav-signout { margin-left: 6px; }
+.nav-signout { flex: none; }
 
 /* ---------- ChatThread (components/ChatThread.tsx): /talk chat view ---------- */
 .chat-thread { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -839,11 +826,11 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 .talk-picker-list button.on { background: var(--surface); font-weight: 600; }
 .talk-picker-note { padding: 10px; color: var(--text-dim); font-size: 13px; }
 /* fit (owner /talk chat): the list is sized in JS so the composer ends at the
- * screen bottom; the composer is ALSO sticky, so it stays on screen if the page
+ * screen bottom (above the phone's tab bar); the composer is ALSO sticky, so it stays on screen if the page
  * is scrolled anyway (chrome taller than the screen, keyboard edge cases). */
 .chat-thread.fit .chat-composer {
-  position: sticky; bottom: 0; z-index: 3; background: var(--bg);
-  padding: 6px 0 max(6px, env(safe-area-inset-bottom));
+  position: sticky; bottom: var(--tabbar-h); z-index: 3; background: var(--bg);
+  padding: 6px 0 max(6px, calc(env(safe-area-inset-bottom) - var(--tabbar-h)));
 }
 /* Full screen (owner /talk, talk AND chat): a fixed overlay — never the
  * Fullscreen API, so the phone's status bar stays — sized to the VISIBLE

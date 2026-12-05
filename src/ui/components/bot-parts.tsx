@@ -5,9 +5,9 @@ import { api, ApiError, type BotState } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { BOT_STATUS, statusOfState } from '../bot-status.ts'
 
-export function Link({ to, className, children }: { to: string; className?: string; children: ReactNode }) {
+export function Link({ to, className, current, children }: { to: string; className?: string; current?: boolean; children: ReactNode }) {
   return (
-    <a className={className ?? 'linkish'} href={to}
+    <a className={className ?? 'linkish'} href={to} aria-current={current ? 'page' : undefined}
       onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(to) }}>
       {children}
     </a>
