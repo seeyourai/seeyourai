@@ -16,6 +16,8 @@ kotlin {
         minSdk = libs.versions.android.minSdk.get().toInt()
         // commonTest runs on the host JVM: ./gradlew :composeApp:testAndroidHostTest
         withHostTest { }
+        // The call notification's own icons (res/drawable: speaker on/off, microphone on/off).
+        androidResources { enable = true }
     }
 
     sourceSets {

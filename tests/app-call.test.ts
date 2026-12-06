@@ -390,6 +390,40 @@ describe('the speaker in a call (capability 4)', () => {
     expect(c.speaker()?.on).toBe(true)
   })
 
+  test('a report after the answer that disagrees with the wish wins at once (switched back in the notification)', async () => {
+    const f = fakes({ call: 4, speaker: () => ({ speaker: false, speakerAvailable: true }) }) // "not yet"
+    const c = await callOn(f)
+    f.appAudio({ speaker: false, speakerAvailable: true, route: 'earpiece' })
+    c.setSpeaker(true)
+    await settle() // the answer is in
+    expect(c.speaker()?.pending).toBe(true)
+    // The move landed, and before the page heard it the notification's Speaker turned it off again:
+    // the app reports only the latest, which disagrees with the wish. It is the truth, not hidden for 3 s.
+    f.appAudio({ speaker: false, speakerAvailable: true, route: 'bluetooth' })
+    expect(c.speaker()).toEqual({ on: false, available: true, pending: false })
+    // ...and the next report is shown as it comes, with no timer left over.
+    f.appAudio({ speaker: true, speakerAvailable: true, route: 'speaker' })
+    expect(c.speaker()).toEqual({ on: true, available: true, pending: false })
+    f.tick(SPEAKER_PENDING_MS)
+    expect(c.speaker()?.on).toBe(true)
+  })
+
+  test('a report before the answer does not end the wish (it may be older than the request)', async () => {
+    let answer: (v: unknown) => void = () => {}
+    const f = fakes({ call: 4, speaker: () => new Promise(r => { answer = r }) })
+    const c = await callOn(f)
+    f.appAudio({ speaker: false, speakerAvailable: true, route: 'bluetooth' })
+    c.setSpeaker(true)
+    await settle()
+    f.appAudio({ speaker: false, speakerAvailable: true, route: 'earpiece' }) // (sent before the app saw the request)
+    expect(c.speaker()).toEqual({ on: true, available: true, pending: true })
+    answer({ speaker: false, speakerAvailable: true })
+    await settle()
+    expect(c.speaker()?.pending).toBe(true)
+    f.appAudio({ speaker: true, speakerAvailable: true, route: 'speaker' })
+    expect(c.speaker()).toEqual({ on: true, available: true, pending: false })
+  })
+
   test('an answer that already agrees settles it without waiting for the event', async () => {
     const f = fakes({ call: 4, speaker: a => ({ speaker: (a as { on: boolean }).on, speakerAvailable: true }) })
     const c = await callOn(f)

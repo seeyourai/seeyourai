@@ -33,7 +33,9 @@
 //                                                   by call.audio), rejects when it cannot switch
 //
 // The button shows what the app reports. A tap shows the wish at once (pending) until the app's
-// report agrees, the request is refused, or SPEAKER_PENDING_MS pass; then the report is the truth.
+// report agrees, the request is refused, any report arrives after the request's answer (agreeing
+// or not: the app was switched again, say from its notification), or SPEAKER_PENDING_MS pass;
+// then the report is the truth.
 //
 // A call starts unmuted and the app is told only of a change from that. The call itself stays up
 // while muted: only what the microphone hears stops counting.
@@ -163,14 +165,24 @@ export function createAppCall(o: {
   let reported: { speaker: boolean; speakerAvailable: boolean } | null = null
   let wish: boolean | null = null
   let wishTimer: unknown = null
+  /** The app has answered the wish's call.speaker: every report from now on is newer than the request. */
+  let wishAnswered = false
+  /** Bumped by every tap: an answer to an older tap says nothing about this wish. */
+  let wishSeq = 0
   const dropWish = () => {
     if (wishTimer !== null) { timers.clearTimeout(wishTimer); wishTimer = null }
     wish = null
+    wishAnswered = false
   }
-  /** A report from the app: the truth; a wish it agrees with is done. */
+  /**
+   * A report from the app: the truth. A wish it agrees with is done; so is one it disagrees with
+   * once the app has answered the request (it reports only changes, so that report is newer than
+   * the move: switched back from the notification, or the move failed). A report from before the
+   * answer may predate the request, so the wish stands until it or SPEAKER_PENDING_MS ends it.
+   */
   const report = (a: { speaker: boolean; speakerAvailable: boolean }) => {
     reported = a
-    if (wish !== null && (a.speaker === wish || !a.speakerAvailable)) dropWish()
+    if (wish !== null && (a.speaker === wish || !a.speakerAvailable || wishAnswered)) dropWish()
     changed()
   }
   const forgetSpeaker = () => {
@@ -276,6 +288,7 @@ export function createAppCall(o: {
       const bot = held
       dropWish()
       wish = want
+      const mine = ++wishSeq
       wishTimer = timers.setTimeout(() => { wishTimer = null; if (wish !== null) { wish = null; changed() } }, SPEAKER_PENDING_MS)
       changed()
       later(async () => {
@@ -285,9 +298,10 @@ export function createAppCall(o: {
           if (held !== bot) return
           // (Already so: the answer is the truth. Not yet: call.audio will say when it is.)
           if (a && a.speaker === want) report(a)
+          else if (mine === wishSeq && wish === want) wishAnswered = true
         } catch {
           // Refused (no call, or no speaker now): back to what the app reported.
-          if (held === bot && wish === want) { dropWish(); changed() }
+          if (held === bot && mine === wishSeq && wish === want) { dropWish(); changed() }
         }
       })
       return true

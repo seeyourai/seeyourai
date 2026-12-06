@@ -17,8 +17,8 @@ android {
         // A release build gets -PappVersionName/-PappVersionCode from the tag (scripts/android-version.ts:
         // 2026.12.17 -> 26121799). The small defaults below are for local builds, so one can never
         // outrank a release; give a test build a higher versionCode by hand (an update needs one).
-        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 6
-        versionName = (findProperty("appVersionName") as String?) ?: "0.4.0"
+        versionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 7
+        versionName = (findProperty("appVersionName") as String?) ?: "0.4.1"
     }
 
     signingConfigs {

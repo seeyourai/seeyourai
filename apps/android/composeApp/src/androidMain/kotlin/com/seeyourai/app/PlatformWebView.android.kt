@@ -185,24 +185,29 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         }
     }
 
+    /**
+     * An event to the page's current document: the one place the app speaks first. Main thread
+     * only (CallHub moves Telecom's reports there). A failure is logged, never swallowed.
+     */
+    fun toPage(event: String, data: Map<String, Any?>) {
+        val p = pageProxy ?: run { Log.w(TAG, "no page to tell $event"); return }
+        try { p.postMessage(eventJson(event, data)) } catch (e: Exception) { Log.w(TAG, "could not tell the page $event: ${e.message}") }
+    }
+
     DisposableEffect(webView) {
         // Ended by the OS (Hang up in the notification, the service gone): tell the page.
-        call.onEndedNatively = { reason ->
-            pageProxy?.let { p -> runCatching { p.postMessage(eventJson("call.ended", mapOf("reason" to reason))) } }
-        }
+        call.onEndedNatively = { reason -> toPage("call.ended", mapOf("reason" to reason)) }
         // While a call is on, the page runs as if on screen (see CallAwareWebView).
         call.onStateChange = { s -> webView.keepVisible = s != CallState.Idle }
         CallHub.onNativeEnd = { reason -> call.endedNatively(reason) }
         // call.audio (where the sound is) and call.mute (the notification's Mute) to the page.
-        call.onPageEvent = { event, data ->
-            pageProxy?.let { p -> runCatching { p.postMessage(eventJson(event, data)) } }
-        }
+        call.onPageEvent = { event, data -> toPage(event, data) }
         CallHub.controller = call
         // A newer build: the app's own prompt, and the page hears it too (app.update).
         updater.onOffer = { build ->
             if (build != null && build != offer) updateStep = null
             offer = build
-            pageProxy?.let { p -> runCatching { p.postMessage(eventJson("app.update", updateToPage(build, updater.installedVersion()))) } }
+            toPage("app.update", updateToPage(build, updater.installedVersion()))
         }
         AppUpdater.onFailure = { why -> updateStep = AppUpdater.Step.Failed(why) }
         // Foreground and background: a confirmation Android could not show while away, and the
