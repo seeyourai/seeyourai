@@ -358,7 +358,7 @@ them is that card's own feed, newest first, with **Add a note…** at its end; t
 Send back to ideas. On a wide screen the description and feed sit left and the properties right.
 An old `?task=` address still works and goes to the card's page.
 
-**Home** lists what each bot is **working on now** and what is **queued**, every line a link to its
+**Home** lists, first, what is **waiting on you**, one block per bot (the bot with the most urgent card first, and inside a block the high priority cards first), then what each bot is **working on now** and what is **queued**, every line a link to its
 card, and the **same two lists sit at the top of that bot's own page**. The bot's name opens its page,
 and beside it are **Call** (opens Talk and starts the call in the same tap; if Live cannot start there, for want of a microphone or a secure address, Talk just opens) and **Text** (its chat),
 shown only for a bot that can be reached. A bot on another computer links to that computer's own

@@ -256,9 +256,12 @@ function exampleResearchBoard(root: string, now: number): void {
   const dir = join(root, 'bots', 'researchbot', 'backlog')
   mkdirSync(join(dir, 'tasks'), { recursive: true })
   writeFileSync(join(dir, 'config.yml'), 'statuses:\n  - To Do\n  - In Progress\n  - Done\ndefault_status: To Do\ntask_prefix: task\n')
-  const rows: [string, string, number][] = [['Summarise the energy tariffs', 'In Progress', 1000], ['Compare two heat pump quotes', 'To Do', 1000], ['Find the boiler manual', 'To Do', 2000]]
-  rows.forEach(([title, status, ordinal], i) => {
-    const raw = newTaskFile({ id: `task-${i + 1}`, title, status, assignee: ['@researchbot'], labels: [], ordinal, description: '' }, new Date(now - (i + 1) * HOUR))
+  const rows: [string, string, number, string[]?, string?][] = [['Summarise the energy tariffs', 'In Progress', 1000], ['Compare two heat pump quotes', 'To Do', 1000], ['Find the boiler manual', 'To Do', 2000],
+    // Two for you: Home's Waiting on you then has researchbot beside helperbot, with a high and a low one.
+    ['Choose which tariff to switch to', 'To Do', 3000, ['@human'], 'high'], ['Approve the survey budget', 'To Do', 4000, ['@human'], 'low']]
+  rows.forEach(([title, status, ordinal, assignee, priority], i) => {
+    let raw = newTaskFile({ id: `task-${i + 1}`, title, status, assignee: assignee ?? ['@researchbot'], labels: [], ordinal, description: '' }, new Date(now - (i + 1) * HOUR))
+    if (priority) raw = patchTaskFile(raw, { title, priority }, new Date(now - (i + 1) * HOUR))
     writeFileSync(join(dir, 'tasks', `task-${i + 1} - ${title}.md`), raw)
   })
 }

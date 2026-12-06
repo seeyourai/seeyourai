@@ -53,8 +53,14 @@ export const scenes: Scene[] = [
   // Home with each line a link to its card, and Call and Text beside each bot's name.
   shot('home-links-phone', 'Home: work in progress and queued, each line a link to its card, the bot name a link to its page, Call and Text beside it (phone)', 'board', {
     path: '/', size: [390, 1300], motion: 'reduce',
-    ready: `${drawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && !!document.querySelector('[data-testid="reach"]')`,
+    ready: `${drawn} && document.querySelectorAll('[data-testid="waiting-bot"]').length === 2 && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && !!document.querySelector('[data-testid="reach"]')`,
     final: `document.querySelectorAll('[data-testid="work-summary"] a.wq-card').length >= 6`,
+  }),
+  // The same on a desktop: Waiting on you as one block per bot, above Working on now and Queue.
+  shot('home-waiting-desktop', 'Home: waiting on you as one block per bot, the most urgent first, above what each bot is working on and has queued (desktop)', 'board', {
+    path: '/', size: [1280, 800], motion: 'reduce', fullPage: true,
+    ready: `${drawn} && document.querySelectorAll('[data-testid="waiting-bot"]').length === 2 && !!document.querySelector('[data-testid="work-summary"] a.wq-card')`,
+    final: `document.querySelectorAll('[data-testid="waiting-bot"]').length === 2`,
   }),
   // A bot's own page: its Now and Queue at the top.
   shot('bot-work-summary-phone', "A bot's page with its work in progress and queued on top, the lines linking to the cards (phone)", 'board', {

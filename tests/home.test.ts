@@ -15,7 +15,7 @@ import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { SPOKEN_SUFFIX, THREAD } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_STATUS, needsYouHeadline, needsYouItems, statusOf, type Verdict } from '../src/ui/bot-status.ts'
 import { markSeen, NEVER_SEEN, readSeen, seedSeen, SEEN_KEY, unreadCount } from '../src/ui/chat-seen.ts'
-import { byConversation, chatWhen, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
+import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
 import { botTabHref } from '../src/ui/bot-tabs.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 
@@ -31,7 +31,7 @@ type Peer = HomePeer & { os: string; online: boolean; version: string; rttMs: nu
 type Act = { source: 'web' | 'telegram' | 'mail' | 'schedule'; direction: 'in' | 'out'; text: string; ts: string; who?: string }
 type RowProps = { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }
 const { BotRow, rowHref, lastLine, WaitingList } = (await ui('views/HomeView.tsx')) as {
-  WaitingList: (p: { items: { bot: string; id: string; title: string; status: string; priority: string; blocks: number; updated: string }[]; emojiOf: Map<string, string | undefined> }) => ReactElement
+  WaitingList: (p: { items: { bot: string; host?: string; id: string; title: string; status: string; priority: string; blocks: number; updated: string }[]; peers?: { name: string; ip: string; port: number }[] }) => ReactElement
   BotRow: (p: RowProps) => ReactElement
   rowHref: (b: Pick<BotBrief, 'bot' | 'remote'>) => { href?: string; why?: string }
   lastLine: (b: Pick<BotBrief, 'lastChat' | 'remote'> | (Pick<BotBrief, 'lastChat' | 'remote'> & { lastActivity?: Act })) => string
@@ -466,16 +466,63 @@ describe('a row\'s last line on any channel', () => {
 })
 
 describe('"Waiting on you"', () => {
-  const item = (bot: string, id: string, title: string) => ({ bot, id, title, status: 'To Do', priority: 'none', blocks: 0, updated: '2026-12-03 10:00' })
+  const item = (bot: string, id: string, title: string, o: { priority?: string; host?: string; blocks?: number } = {}) =>
+    ({ bot, ...(o.host ? { host: o.host } : {}), id, title, status: 'To Do', priority: o.priority ?? 'none', blocks: o.blocks ?? 0, updated: '2026-12-03 10:00' })
   const hrefsOf = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(m => m[1]!)
+  const ids = (gs: { bot: string; host?: string; items: { id: string }[] }[]) => gs.map(g => `${g.host ? `${g.bot}@${g.host}` : g.bot}: ${g.items.map(i => i.id).join(',')}`)
 
   test("each row opens that task's page, not the Board", () => {
-    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('alpha', 'back-100.2', 'Choose the paint'), item('beta', 'TASK 7', 'Sign the form')], emojiOf: new Map() }))
-    expect(hrefsOf(html)).toEqual(['/bot/alpha/task/back-100.2', '/bot/beta/task/TASK%207'])
+    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('alpha', 'back-100.2', 'Choose the paint'), item('beta', 'TASK 7', 'Sign the form')] }))
+    expect(hrefsOf(html)).toContain('/bot/alpha/task/back-100.2')
+    expect(hrefsOf(html)).toContain('/bot/beta/task/TASK%207')
     expect(html).toContain('Choose the paint')
   })
+  test('one block per bot: the name once as a heading, Call and Text, no avatar, the count in the header', () => {
+    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('alpha', 'a1', 'One'), item('alpha', 'a2', 'Two'), item('beta', 'b1', 'Three')] }))
+    expect(html.match(/data-testid="waiting-bot"/g)).toHaveLength(2)
+    expect(html).not.toContain('To Do · ')
+    expect(html).not.toContain('class="av')
+    expect(html).toContain('Call alpha')
+    expect(html).toContain('3 tasks on your bots')
+  })
+  test('priority and blocks tags stay on the line', () => {
+    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('alpha', 'a1', 'One', { priority: 'high', blocks: 2 })] }))
+    expect(html).toContain('data-testid="waiting-meta"')
+    expect(html).toContain('blocks 2')
+  })
   test('nothing waiting: nothing drawn', () => {
-    expect(renderToStaticMarkup(createElement(WaitingList, { items: [], emojiOf: new Map() }))).toBe('')
+    expect(renderToStaticMarkup(createElement(WaitingList, { items: [] }))).toBe('')
+  })
+
+  test('groupWaiting: empty in, empty out', () => {
+    expect(groupWaiting([])).toEqual([])
+  })
+  test('groupWaiting: one group per bot; inside it high, medium, low, none, ties in the order they came', () => {
+    const g = groupWaiting([
+      item('a', 'n1', '', { priority: 'none' }), item('a', 'l1', '', { priority: 'low' }), item('a', 'h1', '', { priority: 'high' }),
+      item('a', 'm1', '', { priority: 'medium' }), item('a', 'h2', '', { priority: 'high' }), item('a', 'n2', '', { priority: 'none' }),
+    ])
+    expect(ids(g)).toEqual(['a: h1,h2,m1,l1,n1,n2'])
+  })
+  test('groupWaiting: the bot with the most urgent card first; ties go to more cards, then to the earlier one', () => {
+    const g = groupWaiting([
+      item('low', '1', '', { priority: 'low' }),
+      item('med', '2', '', { priority: 'medium' }),
+      item('high1', '3', '', { priority: 'high' }),
+      item('high2', '4', '', { priority: 'high' }), item('high2', '5', '', { priority: 'none' }),
+      item('high3', '6', '', { priority: 'high' }),
+      item('none', '7', ''),
+    ])
+    expect(g.map(x => x.bot)).toEqual(['high2', 'high1', 'high3', 'med', 'low', 'none'])
+  })
+  test('groupWaiting: a bot on another computer is its own block, even with the same name', () => {
+    const g = groupWaiting([item('same', 'a', '', { priority: 'low' }), item('same', 'b', '', { priority: 'high', host: 'demo-m1' }), item('same', 'c', '', { priority: 'low' })])
+    expect(ids(g)).toEqual(['same@demo-m1: b', 'same: a,c'])
+  })
+  test('a bot elsewhere shows "on <computer>" and links to that computer', () => {
+    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('farbot', 'x1', 'Far job', { host: 'demo-m1' })], peers: [{ name: 'demo-m1', ip: '10.0.0.7', port: 4300 }] }))
+    expect(html).toContain('on demo-m1')
+    expect(hrefsOf(html)).toContain('http://10.0.0.7:4300/bot/farbot/task/x1')
   })
 })
 
