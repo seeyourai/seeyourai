@@ -596,6 +596,8 @@ function FoldRow({ bot, items, you }: { bot: string; items: readonly ChannelItem
 
 /** Smallest list height `fit` will set; below that the page scrolls instead. */
 const FIT_MIN_PX = 160
+/** ...and never less than this share of the visible screen, so what sits above the chat (a long work list) cannot squeeze it to a strip. */
+const FIT_MIN_SHARE = 0.6
 
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
@@ -675,7 +677,7 @@ export function ChatThread({
       const vh = vv && Math.abs(vv.scale - 1) < 0.01 ? vv.height : window.innerHeight
       const r = sc.getBoundingClientRect()
       const below = root.getBoundingClientRect().bottom - r.bottom
-      const h = Math.max(FIT_MIN_PX, Math.floor(vh - (r.top + window.scrollY) - below - 8))
+      const h = Math.max(FIT_MIN_PX, Math.floor(vh * FIT_MIN_SHARE), Math.floor(vh - (r.top + window.scrollY) - below - 8))
       const px = `${h}px`
       if (sc.style.height !== px) { sc.style.height = px; sc.style.maxHeight = 'none' }
       if (pinned.current) sc.scrollTop = sc.scrollHeight

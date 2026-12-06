@@ -26,6 +26,7 @@ export const STAGES = {
   bots: { module: 'home', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'three bots (one deaf to Telegram, one that crashed), mail between them, two other computers' },
   'no-bots': { module: 'home', arg: 'empty', host: 'demo-host', port: 4398, about: 'no bot yet, every machine check passing' },
   board: { module: 'home', arg: 'board', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's Board: a to-do list, two things on it for you" },
+  'long-queue': { module: 'home', arg: 'long-queue', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "researchbot with one thing in hand and a long queue (18 cards)" },
   'broken-bot': { host: 'demo-host', port: 4398, about: 'a crash loop, a bot signed out of Claude, a deaf one, a stopped one and a healthy one' },
   computers: { host: 'demo-host', port: 4392, about: 'this computer, one that answers, one offline since 3h 5m, one hidden' },
   fixes: { host: 'demo-host', port: 4398, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'a running bot and a stopped one, both on Telegram' },
