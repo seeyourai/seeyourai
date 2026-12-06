@@ -2,7 +2,7 @@
 // sidebar on a desktop, the header with its Menu on a phone (and the Menu open, once).
 
 import type { Page } from 'playwright-core'
-import { COMPOSER_NOISE, pair, shot, tapCall, until, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, MIC_STANDIN, pair, shot, tapCall, until, type Scene } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 /** A bot page has drawn, on that tab. */
@@ -133,9 +133,9 @@ export const scenes: Scene[] = [
     ready: `document.body.innerText.includes('pick up the parcel') && document.querySelector('.talk-picker-name')?.textContent === 'helperbot'
       && !!document.querySelector('.is-thread') && !!document.querySelector('.talk-head')`,
   }),
-  // Live talk started with the header's Call button: the buddy big, the conversation as captions under it.
-  ...pair('talk-live', 'Live talk: the buddy big, the conversation as captions under it', 'bots', {
-    ...still, path: '/talk?bot=helperbot', clock: 'paused',
+  // Live talk started with the header's Call button: the call screen, listening.
+  ...pair('talk-live', 'Live talk: the call screen, listening', 'bots', {
+    ...still, path: '/talk?bot=helperbot', clock: 'paused', init: MIC_STANDIN,
     ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .psdk-mini:not([disabled])')`,
     // The call timer in the header reads the page's clock (paused, so it stands still between steps): Live goes on at +15 s and the picture is taken at a fixed page time, so it shows the same time every run.
     // Started at the same page time every run, so the buddy is at the same point of its listening
@@ -144,9 +144,9 @@ export const scenes: Scene[] = [
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + 15_000)
       await tapCall(page)
     },
-    then: `!!document.querySelector('.is-expanded .talk-card') && !!document.querySelector('.talk-captions .psdk-line') && !!document.querySelector('.psdk-sign')`,
+    then: `!!document.querySelector('.call-screen .call-row .psdk-mute')`,
     // The buddy is driven by the live microphone, in real time: two renders differ by up to ~20,000 px. Live talk ends by itself after 60 s of quiet (page time): shoot well before that.
-    maxChanged: 25_000, shootAt: 40_000, final: `!!document.querySelector('.psdk-sign.listening')`,
+    maxChanged: 25_000, shootAt: 40_000, final: `document.querySelector('.call-screen')?.textContent.includes('Listening')`,
   }),
   // The same page over plain http: no microphone, so its buttons are off, with one line on why.
   ...pair('talk-no-mic', 'Talk over plain http: no microphone, one line on why', 'bots', {

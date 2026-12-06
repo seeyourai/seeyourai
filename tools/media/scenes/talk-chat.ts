@@ -19,18 +19,18 @@ const START = 15_000
 const HOLD_SHOOT_AT = START + 2_000
 
 /** In a headless browser there is no voice: this speechSynthesis never finishes a line, so the reply stays "being spoken". Then the page's own SDK is asked to say a line. */
-const speak = async (page: Page) => {
-  await page.evaluate(() => {
+export const speak = async (page: Page, line = 'The parcel is on the porch, by the blue door. I will keep an eye on it.') => {
+  await page.evaluate(line => {
     Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { speak() { /* never ends */ }, cancel() { /* */ }, getVoices: () => [], speaking: false, pending: false, paused: false } })
     const face = document.querySelector('.talk-head-face') as Element
     const key = Object.keys(face).find(k => k.startsWith('__reactFiber$'))!
     type Fiber = { memoizedProps?: { sdk?: { speak(t: string): Promise<unknown> } }; return: Fiber | null }
     for (let f = (face as unknown as Record<string, Fiber>)[key] ?? null; f; f = f.return) {
       const sdk = f.memoizedProps?.sdk
-      if (sdk?.speak) { void sdk.speak('The parcel is on the porch, by the blue door. I will keep an eye on it.'); return }
+      if (sdk?.speak) { void sdk.speak(line); return }
     }
     throw new Error('the page has no SDK to speak with')
-  })
+  }, line)
 }
 
 export const scenes: Scene[] = [

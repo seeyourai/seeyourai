@@ -76,6 +76,8 @@ export interface View {
   storage?: Record<string, string>
   /** prefers-reduced-motion. Default no-preference. */
   motion?: 'reduce'
+  /** A script run in the page before its own, after the stage's (a stand-in for what a native app around the page would offer). */
+  init?: string
 }
 
 /** No transitions, no blinking caret, the same "random" numbers every time. */
@@ -98,6 +100,7 @@ export async function openPage(browser: Browser, v: View & { stillCss?: boolean 
     reducedMotion: v.motion ?? 'no-preference',
   })
   await ctx.addInitScript(INIT(v.storage ?? {}, v.stillCss ?? true))
+  if (v.init) await ctx.addInitScript(v.init)
   const page = await ctx.newPage()
   if (v.pausedTime !== undefined) {
     // install() alone lets the fake clock follow real time; pauseAt() is what stops it. Without it the

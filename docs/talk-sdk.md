@@ -378,14 +378,14 @@ function Talk({ sdk }) {
 instance; `Answer` and `Conversation` (`lines`, e.g. from `followThread`) take plain props.
 
 **Mute button** (unreleased; opt in, nothing changes without it). `MuteButton` (`sdk`, `state`,
-`small`) is a real button with `aria-pressed`, named "Mute microphone" / "Unmute microphone", at
+`small`, `round`) is a real button with `aria-pressed`, named "Mute microphone" / "Unmute microphone", at
 least 44 px, and says the change to a screen reader; it draws nothing while live talk is off.
 `MutedBanner` is the unmistakable "Muted", `LiveSign` shows "Mic is muted" (and drops the level
 bars) once `state.live.micMuted`, and `useMuteKey(sdk)` makes `M` toggle it while live talk is on
 (never while typing, never with Ctrl, Cmd or Alt). Words: `MUTE_WORDS`, `LiveWords.micMuted`.
 
 **Speaker button** (unreleased; opt in). `SpeakerButton` (`state`, `speaker`, `onToggle`,
-`small`, `words`, `className`, `disabled`) switches a phone call's sound between the speaker and
+`small`, `round`, `words`, `className`, `disabled`) switches a phone call's sound between the speaker and
 the earpiece or headset, next to `MuteButton` and in its look. `speaker` is
 `{ on, available, pending? } | null`, from whatever runs the call (the dashboard's comes from the
 Android app, capability `call` 4, see [live-talk.md](live-talk.md)); `onToggle(on)` asks for the
@@ -393,8 +393,15 @@ change. It is a real button with `aria-pressed`, named "Speaker", says the chang
 reader, and draws nothing unless live talk is on and `speaker.available`, so in a browser it never
 shows. Words: `SPEAKER_WORDS`.
 
-![Live talk with its mute button](media/talk-live-mute-button.webp)
-![Live talk muted](media/talk-live-muted.webp)
+**Round buttons** (unreleased; opt in). `round` on `MuteButton` or `SpeakerButton` draws the
+picture in a circle with its word under it, as on a phone's call screen: one button, `aria-pressed`
+and the names exactly as without it, pressed fills the circle (Mute amber, Speaker the speaking
+colour). The circle is `--psdk-round` across (default 64px). Any button of your own can wear the
+same face: class `psdk-round`, with a `psdk-round-face` (the picture) and a `psdk-round-word`
+inside. Without `round` nothing changes. The dashboard's call screen is a row of these.
+
+![The call screen, muted](media/talk-live-muted.webp)
+![The call screen with the app's Speaker button](media/talk-call-speaker.webp)
 
 **Recording bar** (unreleased; opt in). Hold to talk with the Telegram-style bar: pass
 `useHoldToTalk(sdk, { gesture: true })`, which returns `gesture` as well as `onPointerDown`, and
