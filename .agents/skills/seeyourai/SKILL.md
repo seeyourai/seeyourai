@@ -64,6 +64,9 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   `status: Draft`). It shows under Ideas on their Board; they Accept the ones they want, which moves
   it into the queue under a new task id, last. Do not queue your own ideas.
 - **Keep In Progress to what you are actually working on**, one or two things; the rest waits in the queue.
+- **A chat message that begins `[about <id> "<title>"]`** (a first line, then a blank line) is the person
+  talking about that card, sent from its page: answer in chat. Write a note on the card only if they ask
+  or it is a decision worth keeping; the message itself was not saved on the card.
 - **Their board edits arrive as mail** from `dashboard` (a short line: a card moved, a note
   added, a task edited). Read the task file for the detail; notes are in its `## Comments`.
 - If the `backlog` CLI is installed you may use it too. Whatever you use, keep the layout and keys as above so

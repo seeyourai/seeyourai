@@ -10,9 +10,10 @@
 // a short one on researchbot's, and demo-m1's codebot answering with its own (Home's work queue); and
 // their logs of card changes (the Timeline), homebot's empty.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
+import { aboutMessage } from '../../../src/lib/channels/task-about.ts'
 import { newTaskFile, patchTaskFile } from '../../../src/lib/bot/board.ts'
 import { toEvent, type FeedBy, type FeedKind } from '../../../src/lib/bot/board-feed.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
@@ -285,6 +286,17 @@ function exampleResearchBoard(root: string, now: number): void {
   })
 }
 
+/** researchbot's chat holds a message the person sent from a card's page (the marker line of lib/channels/task-about.ts), and its answer. */
+function exampleCardChat(root: string, now: number): void {
+  const dir = join(root, '.seeyourai', 'channels', 'researchbot', 'web', 'threads')
+  mkdirSync(dir, { recursive: true })
+  const rows: [string, string, number][] = [
+    ['in', aboutMessage('task-4', 'Choose which tariff to switch to', 'Which of the two is cheaper over two years?')!, 20 * MIN],
+    ['out', 'The fixed one, by about 90 pounds, if prices stay where they are. I put both side by side in the card description.', 19 * MIN],
+  ]
+  appendFileSync(join(dir, 'voice.jsonl'), rows.map(([direction, text, ago], i) => JSON.stringify({ id: `card-${i}`, direction, text, ts: new Date(now - ago).toISOString() })).join('\n') + '\n')
+}
+
 /** researchbot with a long queue: fourteen more To Do cards after its first two, to show the page stays usable when the queue is long. */
 function exampleLongQueue(root: string, now: number): void {
   const dir = join(root, 'bots', 'researchbot', 'backlog', 'tasks')
@@ -344,7 +356,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const bots = empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
   if (ctx.arg === 'long-queue') { exampleResearchBoard(ctx.root, ctx.now); exampleLongQueue(ctx.root, ctx.now) }
-  if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now) }
+  if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now); exampleCardChat(ctx.root, ctx.now) }
   const port = ctx.port
   // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.

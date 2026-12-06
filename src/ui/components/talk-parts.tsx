@@ -6,6 +6,7 @@ import type { ChatLine, VoiceAvailability } from '../api.ts'
 import { BotName } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
 import { stripMarkers } from '../../lib/channels/chat-markers.ts'
+import { parseAbout } from '../../lib/channels/task-about.ts'
 import { stripSuffix } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { FEATURED_VOICES, isKokoro, HIGH_PITCH, prettyVoice, speechEngineSentence } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
@@ -286,7 +287,7 @@ function VoiceControls({ sdk, state }: { sdk: PageSDK<SdkBot>; state: SdkState }
  *  them unfolds it again (`onOpen`). */
 export function Captions({ lines, bot, onOpen }: { lines: ChatLine[]; bot: string | null; onOpen: () => void }) {
   const recent = lines.slice(-2).map(l => ({
-    id: l.id, from: l.direction === 'in' ? 'me' as const : 'bot' as const, text: stripMarkers(stripSuffix(l.text)) || '🖼',
+    id: l.id, from: l.direction === 'in' ? 'me' as const : 'bot' as const, text: stripMarkers(stripSuffix(parseAbout(l.text)?.rest ?? l.text)) || '🖼',
   }))
   return (
     <div className="talk-captions" aria-live="polite">
