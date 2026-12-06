@@ -80,7 +80,7 @@ export function TaskPage({ bot, id }: { bot: string; id: string }) {
 
 function Crumb({ bot, id }: { bot: string; id: string }) {
   return (
-    <nav className="page-crumb tk-crumb" aria-label="Breadcrumb">
+    <nav className="page-crumb mb-1.5" aria-label="Breadcrumb">
       <Link to={botTabHref(bot, 'board')}>{bot}'s board</Link>
       <span aria-hidden>›</span>
       <span aria-current="page" className="mono-sm">{id}</span>
@@ -110,7 +110,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
   return (
     <div className="tk" data-testid="task-page">
       <Crumb bot={bot} id={task.id} />
-      <header className="tk-head">
+      <header className="mb-3">
         <div className="tk-idline">
           <span className="mono-sm faint">{task.id}</span>
           <span className={`tk-status ${tone}`}>{laneName(task.status, statuses)}</span>
@@ -141,7 +141,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
             ))}
             <OtherBot onGive={name => pick({ action: 'edit', id: task.id, assignee: [name] })} />
           </Prop>
-          <Prop label="Labels" value={task.labels.length ? <span className="tk-labels">{task.labels.map(l => <span key={l} className="bd-label">{l}</span>)}</span> : <span className="muted">None</span>} open={open === 'labels'} onToggle={() => toggle('labels')}>
+          <Prop label="Labels" value={task.labels.length ? <span className="inline-flex gap-1 flex-wrap">{task.labels.map(l => <span key={l} className="bd-label">{l}</span>)}</span> : <span className="muted">None</span>} open={open === 'labels'} onToggle={() => toggle('labels')}>
             <LabelsEditor task={task} onSave={labels => pick({ action: 'edit', id: task.id, labels })} />
           </Prop>
           {task.dependencies.length > 0 && <Row label="Depends on" value={<span className="mono-sm">{task.dependencies.join(', ')}</span>} />}
@@ -167,9 +167,9 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
             <details className="tk-all-notes">
               <summary>Every note on this card ({task.comments.length})</summary>
               {task.comments.map((c, i) => (
-                <div key={i} className="bd-comment">
+                <div key={i} className="mt-1.5 bg-raised rounded-[8px] px-2.5 py-2 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">
                   <div className="tiny faint">{c.author ? (assigneeKind(c.author, bot) === 'human' ? 'you' : c.author.replace(/^@/, '')) : 'someone'}{c.created ? ` · ${c.created}` : ''}</div>
-                  <div className="tk-comment-text">{c.body}</div>
+                  <div className="whitespace-pre-wrap">{c.body}</div>
                 </div>
               ))}
             </details>
@@ -187,7 +187,7 @@ function Menu({ bot, task, statuses, onDone, onSendBack }: { bot: string; task: 
   const finished = isDone(task.status, statuses)
   return (
     <div className="tk-menu">
-      <button type="button" className="tk-icon" aria-label="More actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>⋯</button>
+      <button type="button" className="w-11 h-11 border border-line rounded-full bg-surface text-fg text-[20px] leading-none cursor-pointer" aria-label="More actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>⋯</button>
       {open && (
         <ul className="tk-menu-list" role="menu">
           {!finished && <li role="none"><button type="button" role="menuitem" onClick={() => { setOpen(false); onDone() }}>✓ Mark done</button></li>}
@@ -230,21 +230,21 @@ function Prop({ label, value, open, onToggle, children }: { label: string; value
   return (
     <div className={`tk-prop${open ? ' open' : ''}`} data-prop={label.toLowerCase()}>
       <button type="button" className="tk-row" aria-expanded={open} onClick={onToggle}>
-        <span className="tk-k">{label}</span>
-        <span className="tk-v">{value}</span>
+        <span className="flex-[0_0_96px] text-[12.5px] text-dim">{label}</span>
+        <span className="flex-auto min-w-0 flex items-center gap-1.5 flex-wrap [overflow-wrap:anywhere]">{value}</span>
         <span className="tk-caret" aria-hidden>▾</span>
       </button>
-      {open && <div className="tk-choices" role="listbox" aria-label={label}>{children}</div>}
+      {open && <div className="flex flex-col pt-1 px-2 pb-2 bg-raised border-t border-line-soft" role="listbox" aria-label={label}>{children}</div>}
     </div>
   )
 }
 
 function Row({ label, value }: { label: string; value: ReactNode }) {
-  return <div className="tk-prop"><div className="tk-row static"><span className="tk-k">{label}</span><span className="tk-v">{value}</span></div></div>
+  return <div className="tk-prop"><div className="tk-row static"><span className="flex-[0_0_96px] text-[12.5px] text-dim">{label}</span><span className="flex-auto min-w-0 flex items-center gap-1.5 flex-wrap [overflow-wrap:anywhere]">{value}</span></div></div>
 }
 
 function Option({ on, onPick, children }: { on: boolean; onPick: () => void; children: ReactNode }) {
-  return <button type="button" role="option" aria-selected={on} className={`tk-opt${on ? ' on' : ''}`} onClick={onPick}><span className="tk-tick" aria-hidden>{on ? '✓' : ''}</span>{children}</button>
+  return <button type="button" role="option" aria-selected={on} className={`tk-opt${on ? ' on' : ''}`} onClick={onPick}><span className="flex-none w-4 text-accent" aria-hidden>{on ? '✓' : ''}</span>{children}</button>
 }
 
 function OtherBot({ onGive }: { onGive: (name: string) => void }) {
@@ -278,7 +278,7 @@ function QueueRow({ task, queue, act }: { task: BoardTask; queue: BoardTask[]; a
   }
   return (
     <div className="tk-prop" data-testid="queue-steps">
-      <div className="tk-row static"><span className="tk-k">In the queue</span><span className="tk-v"><b>{at + 1} of {queue.length}</b></span></div>
+      <div className="tk-row static"><span className="flex-[0_0_96px] text-[12.5px] text-dim">In the queue</span><span className="flex-auto min-w-0 flex items-center gap-1.5 flex-wrap [overflow-wrap:anywhere]"><b>{at + 1} of {queue.length}</b></span></div>
       <div className="tk-steps">
         <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'top') === null} onClick={() => go('top')}>To top</button>
         <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'up') === null} onClick={() => go('up')} aria-label="Move up one place">↑ Up</button>
@@ -301,7 +301,7 @@ function Description({ task, act }: { task: BoardTask; act: (a: BoardAction) => 
       </div>
       {editing ? (
         <>
-          <textarea className="field bd-text tk-desc-edit" autoFocus rows={8} value={text} onChange={e => setText(e.target.value)} aria-label="Description" />
+          <textarea className="field resize-y font-[inherit] tk-desc-edit" autoFocus rows={8} value={text} onChange={e => setText(e.target.value)} aria-label="Description" />
           <div className="bd-row">
             <button className="btn slim" disabled={text.trim() === task.description} onClick={() => { setEditing(false); void act({ action: 'edit', id: task.id, description: text }) }}>Save</button>
             <button className="btn slim ghost" onClick={() => setEditing(false)}>Cancel</button>
@@ -344,7 +344,7 @@ function NoteBox({ task, act }: { task: BoardTask; act: (a: BoardAction) => Prom
   }
   return (
     <form className="tk-note" onSubmit={e => { e.preventDefault(); void send() }}>
-      <textarea className="field bd-text" rows={2} value={text} placeholder="Add a note…" aria-label="Add a note" onChange={e => setText(e.target.value)} />
+      <textarea className="field resize-y font-[inherit]" rows={2} value={text} placeholder="Add a note…" aria-label="Add a note" onChange={e => setText(e.target.value)} />
       <button className="btn slim" type="submit" disabled={!text.trim() || busy}>Add note</button>
     </form>
   )

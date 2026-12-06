@@ -42,27 +42,27 @@ export function RecurringCard({ r }: { r: Recurring }) {
   return (
     <div className="card">
       <Link to={scheduleHref(r.bot, r.schedule)} className="row between row-link">
-        <span className="row" style={{ gap: 8, minWidth: 0 }}>
+        <span className="row gap-2 min-w-0">
           <BotDot bot={r.bot} />
           <b className="run-name">{r.schedule}</b>
         </span>
-        <span className="row" style={{ gap: 6 }}>
+        <span className="row gap-1.5">
           {r.next && <span className="tiny faint mono-sm">{relative(r.next)}</span>}
           <Chevron />
         </span>
       </Link>
-      <div className="small muted" style={{ marginTop: 6 }}>{cadence(r)}</div>
-      <div className="tiny faint mono-sm" style={{ marginTop: 6 }}>{r.cron}</div>
+      <div className="small muted mt-1.5">{cadence(r)}</div>
+      <div className="tiny faint mono-sm mt-1.5">{r.cron}</div>
 
       {r.times.length > 0 && (
         <>
-          <div className="tiny linkish" style={{ marginTop: 8 }} onClick={() => setOpen(o => !o)}>
+          <div className="tiny linkish mt-2" onClick={() => setOpen(o => !o)}>
             {open ? 'hide' : 'show'} {r.times.length} trigger time{r.times.length === 1 ? '' : 's'}
             {/* The server caps this list; say so rather than implying it is exhaustive. */}
             {r.perDay > r.times.length && ` (first ${r.times.length} of ${r.perDay})`}
           </div>
           {open && (
-            <div className="chips" style={{ marginTop: 8 }}>
+            <div className="chips mt-2">
               {r.times.map((t, i) => <span key={i} className="tag">{t}</span>)}
             </div>
           )}
@@ -77,8 +77,8 @@ export function Day({ day, alwaysOn }: { day: CalDay; alwaysOn: Recurring[] }) {
   // whose active-days list actually includes this day.
   const firingHere = alwaysOn.filter(r => r.daysActive.includes(day.key))
   return (
-    <div style={{ marginTop: 18 }}>
-      <div className="row" style={{ gap: 10, alignItems: 'baseline' }}>
+    <div className="mt-[18px]">
+      <div className="row gap-2.5 items-baseline">
         <b>{day.label}</b>
         <span className="small faint">{day.weekday} {day.month} {day.day}</span>
       </div>
@@ -91,13 +91,13 @@ export function Day({ day, alwaysOn }: { day: CalDay; alwaysOn: Recurring[] }) {
           )}
         </div>
       ) : (
-        <div className="card list" style={{ marginTop: 8 }}>
+        <div className="card list mt-2">
           {day.events.map((e, i) => (
             <Link to={scheduleHref(e.bot, e.schedule)} className="item row-link" key={`${e.iso}-${e.schedule}-${i}`}>
               <span className="when">{clock(e.iso)}</span>
               <BotDot bot={e.bot} />
               <span>{e.schedule}</span>
-              <span className="small faint" style={{ marginLeft: 'auto' }}>{e.bot}</span>
+              <span className="small faint ml-auto">{e.bot}</span>
               <Chevron />
             </Link>
           ))}
@@ -120,7 +120,7 @@ export function NotDone({ items }: { items: NonNullable<Calendar['unfinished']> 
             <span>
               {r.schedule} <span className="small muted">{r.text}</span>
             </span>
-            <span className="small faint" style={{ marginLeft: 'auto' }}>{r.bot}</span>
+            <span className="small faint ml-auto">{r.bot}</span>
             <Chevron />
           </Link>
         ))}
@@ -152,7 +152,7 @@ export function Filters({ rows, bot, prefs, query, onPrefs, onQuery }: {
           {chips.map(c => (
             <button type="button" key={c.bot} className={`chip ${chosen === c.bot ? 'on' : ''}`} aria-pressed={chosen === c.bot} onClick={() => onPrefs({ ...prefs, bot: c.bot })}>
               <BotDot bot={c.bot} /> {c.bot} <span className="faint">{c.count}</span>
-              {c.problems > 0 && <span className="sched-bad" title={`${c.problems} to look at`}>{c.problems}</span>}
+              {c.problems > 0 && <span className="min-w-4 px-[5px] rounded-full bg-[rgba(239,68,68,.18)] text-err text-[10.5px] font-bold text-center leading-4" title={`${c.problems} to look at`}>{c.problems}</span>}
             </button>
           ))}
         </div>
@@ -160,7 +160,7 @@ export function Filters({ rows, bot, prefs, query, onPrefs, onQuery }: {
       <div className="chips">
         <button type="button" className={`chip ${prefs.problemsFirst ? 'on act-problems-on' : ''}`} role="switch" aria-checked={prefs.problemsFirst}
           data-testid="problems-first" onClick={() => onPrefs({ ...prefs, problemsFirst: !prefs.problemsFirst })}>
-          <span className="dot" style={{ background: problems ? 'var(--err)' : 'var(--border)' }} />
+          <span className={`dot ${problems ? 'bg-err' : 'bg-line'}`} />
           Problems first <span className="faint">{problems}</span>
         </button>
         <input className="field sched-search" type="search" value={query} placeholder="Filter by name" aria-label="Filter schedules by name"
@@ -177,19 +177,19 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
     <>
       <div className="h2">Did they run? · last {data.days} days</div>
       <div className="card">
-        <div className="row between" style={{ flexWrap: 'wrap' }}>
+        <div className="row between flex-wrap">
           <b className="runs-summary">{lastDayLine(t)}</b>
-          {problems.length > 0 && <span className="small" style={{ color: 'var(--warn)' }}>{problems.join(' · ')}</span>}
+          {problems.length > 0 && <span className="small text-warn">{problems.join(' · ')}</span>}
         </div>
-        {rows.length === 0 && <div className="faint small" style={{ marginTop: 8 }}>No schedule matches.</div>}
-        <div className="list" style={{ marginTop: 6 }}>
+        {rows.length === 0 && <div className="faint small mt-2">No schedule matches.</div>}
+        <div className="list mt-1.5">
           {rows.map(({ bot, name, last }) => {
             const d = last && describeRunView(last)
             return (
               <Link to={scheduleHref(bot, name)} className="item run-row row-link" key={`${bot}-${name}`}>
                 <BotDot bot={bot} />
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="row between" style={{ gap: 8 }}>
+                <div className="min-w-0 flex-1">
+                  <div className="row between gap-2">
                     <b className="run-name">{name}</b>
                     <span className="small faint">{bot}</span>
                   </div>
@@ -202,7 +202,7 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
             )
           })}
         </div>
-        <div className="tiny faint" style={{ marginTop: 8 }}>
+        <div className="tiny faint mt-2">
           Missed: it was due but never reached the bot, so the bot or its computer was probably off.
           No reply: it reached the bot, which never answered.
         </div>

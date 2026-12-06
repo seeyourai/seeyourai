@@ -37,6 +37,8 @@ export interface EmbeddedAssets {
 
 /** The dashboard's JavaScript, built at release time. Only a binary has it; a checkout builds it on first request. */
 export const UI_BUNDLE = 'ui-bundle/next.js'
+/** The dashboard's Tailwind utility classes (src/ui/tailwind.css), built the same way: the classes src/ui/** uses, and no others. */
+export const UI_CSS = 'ui-bundle/next.css'
 /** The talk page's 3D renderer (the buddy SDK's three.js entry, three inside), built the same way: loaded only where an avatar is shown. */
 export const BUDDY_BUNDLE = 'ui-bundle/buddy.js'
 /** The default avatar, Eye-bot (examples/buddies/eyebot/make.ts), built the same way. */

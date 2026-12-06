@@ -4,7 +4,7 @@
 // bot, that bot's Activity tab (with its Telegram traffic folded in). What a row says, and what a
 // filter keeps, is decided in ../activity-rows.ts.
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import {
@@ -47,7 +47,7 @@ export function ActivityChart({ events, now, hour, onHour }: {
         <span className="tiny faint">Messages and events per hour, last 24 hours</span>
         <span className="act-legend">
           {STACKS.map(s => (
-            <span key={s.key} className="act-legend-i"><span className="act-swatch" style={{ background: s.tone }} />{s.label}</span>
+            <span key={s.key} className="act-legend-i"><span className="act-swatch bg-(--c)" style={{ '--c': s.tone } as CSSProperties} />{s.label}</span>
           ))}
           <span className="tiny faint mono-sm">busiest {max}/h</span>
         </span>
@@ -81,7 +81,7 @@ export function ActivityChart({ events, now, hour, onHour }: {
       <div className="act-axis" aria-hidden>
         {buckets.map((_, i) => {
           const t = hourTick(buckets, i)
-          return t ? <span key={i} style={{ left: `${pct(i)}%` }}>{t}</span> : null
+          return t ? <span key={i} className="left-(--l)" style={{ '--l': `${pct(i)}%` } as CSSProperties}>{t}</span> : null
         })}
       </div>
     </div>
@@ -114,7 +114,7 @@ export function ActivityFilters({ events, filter, onChange, scoped }: {
       )}
       <span className={`chip ${filter.problemsOnly ? 'on act-problems-on' : ''}`} role="switch" aria-checked={filter.problemsOnly}
         data-testid="problems-only" onClick={() => onChange({ ...filter, problemsOnly: !filter.problemsOnly })}>
-        <span className="dot" style={{ background: n.problems ? 'var(--err)' : 'var(--border)' }} />
+        <span className={`dot ${n.problems ? 'bg-err' : 'bg-line'}`} />
         Problems only <span className="faint">{n.problems}</span>
       </span>
       <span className={`chip ${filter.kind === null ? 'on' : ''}`} onClick={() => onChange({ ...filter, kind: null })}>
@@ -122,7 +122,7 @@ export function ActivityFilters({ events, filter, onChange, scoped }: {
       </span>
       {n.kinds.map(([k, c]) => (
         <span key={k} className={`chip ${filter.kind === k ? 'on' : ''}`} onClick={() => onChange({ ...filter, kind: k })}>
-          <span className="dot" style={{ background: kindLook(k).tone }} />
+          <span className="dot bg-(--c)" style={{ '--c': kindLook(k).tone } as CSSProperties} />
           {kindLook(k).label} <span className="faint">{c}</span>
         </span>
       ))}
@@ -169,7 +169,7 @@ export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null
               {r.to && <><span className="faint">→</span><BotName bot={r.to} host={hostOf(r.to)} /></>}
             </span>
             <span className="act-tags">
-              <span className="tag" style={{ color: r.kind.tone }}>{r.kind.label}</span>
+              <span className="tag text-(--c)" style={{ '--c': r.kind.tone } as CSSProperties}>{r.kind.label}</span>
               {r.state && !r.problem && <span className="tag warn">{r.state}</span>}
               {r.problem && <span className="tag err">{r.problem}</span>}
             </span>

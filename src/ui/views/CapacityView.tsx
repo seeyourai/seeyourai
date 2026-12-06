@@ -6,7 +6,7 @@
 // A cheap model spawning a dear one (fable → opus) is normal, and is shown as a hand-off, not
 // as a warning.
 
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { api, ApiError, compact, shortModel, type Capacity, type CapacityAgentNode, type CapacitySession, type CapacityTokens, type CapacityWindow, type PlanMeter } from '../api.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { Panel, Stat } from '../components/basics.tsx'
@@ -32,10 +32,10 @@ function span(ms: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`
 }
 
-const label = (k: string) => <div className="tiny faint" style={{ textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 10 }}>{k}</div>
+const label = (k: string) => <div className="tiny faint uppercase tracking-[.08em] mb-2.5">{k}</div>
 
 function ModelDot({ model }: { model: string | null }) {
-  return <span className="dot" style={{ background: model ? modelColor(model) : '#555' }} />
+  return <span className="dot bg-(--c)" style={{ '--c': model ? modelColor(model) : '#555' } as CSSProperties} />
 }
 
 // The meter as cached (bot sessions keep it warm). Refresh reads it live once, on the daemon,
@@ -61,13 +61,13 @@ function PlanCard({ plan: polled }: { plan: PlanMeter }) {
     }
   }
   const button = <button className="btn ghost slim" disabled={busy} onClick={() => void refresh()}>{busy ? 'Reading…' : 'Refresh'}</button>
-  const foot = note && <div className="tiny faint" style={{ marginTop: 8 }}>{note}</div>
+  const foot = note && <div className="tiny faint mt-2">{note}</div>
   if (!plan.ok) {
     return (
       <div className="card">
         <div className="row between">
           {label('Plan meter')}
-          <span style={{ marginBottom: 10 }}>{button}</span>
+          <span className="mb-2.5">{button}</span>
         </div>
         <div className="small muted">Not read yet. It fills in when a bot session starts, after <code>seeyourai plan</code> runs on this machine, or on Refresh.</div>
         {foot}
@@ -82,21 +82,21 @@ function PlanCard({ plan: polled }: { plan: PlanMeter }) {
   const age = plan.ageSeconds < 90 ? 'just now' : `${span(plan.ageSeconds * 1000)} ago`
   return (
     <div className="card">
-      <div className="row between" style={{ gap: 8 }}>
+      <div className="row between gap-2">
         {label(`Plan meter${plan.plan ? ` · ${plan.plan}` : ''}`)}
-        <span className="row" style={{ gap: 8, marginBottom: 10 }}>
+        <span className="row gap-2 mb-2.5">
           <span className="tiny faint">read {age}</span>
           {button}
         </span>
       </div>
       <div className="list">
         {rows.map(r => (
-          <div key={r.k} style={{ padding: '5px 0' }}>
-            <div className="row between" style={{ marginBottom: 4 }}>
+          <div key={r.k} className="py-[5px]">
+            <div className="row between mb-1">
               <span className="small">{r.k}</span>
-              <span className="mono-sm" style={{ color: r.pct >= 90 ? 'var(--err)' : r.pct >= 70 ? 'var(--warn)' : undefined }}>{Math.round(r.pct)}%</span>
+              <span className={`mono-sm ${r.pct >= 90 ? 'text-err' : r.pct >= 70 ? 'text-warn' : ''}`}>{Math.round(r.pct)}%</span>
             </div>
-            <div className="bar"><i style={{ width: `${Math.max(1.5, Math.min(100, r.pct))}%` }} /></div>
+            <div className="bar"><i className="w-(--w)" style={{ '--w': `${Math.max(1.5, Math.min(100, r.pct))}%` } as CSSProperties} /></div>
           </div>
         ))}
       </div>
@@ -107,25 +107,25 @@ function PlanCard({ plan: polled }: { plan: PlanMeter }) {
 
 function TokenSplit({ t }: { t: CapacityTokens }) {
   const parts = [
-    { k: 'cache read', v: t.cacheRead, c: '#38bdf8' },
-    { k: 'cache write', v: t.cacheWrite, c: '#a78bfa' },
-    { k: 'output', v: t.output, c: 'var(--accent-to)' },
-    { k: 'input', v: t.input, c: 'var(--accent-from)' },
+    { k: 'cache read', v: t.cacheRead, c: 'bg-[#38bdf8]' },
+    { k: 'cache write', v: t.cacheWrite, c: 'bg-[#a78bfa]' },
+    { k: 'output', v: t.output, c: 'bg-accent-to' },
+    { k: 'input', v: t.input, c: 'bg-accent-from' },
   ]
   const sum = total(t) || 1
   return (
     <div className="card">
       <div className="row between">
         {label('Sub-agent tokens')}
-        <span className="mono-sm" style={{ marginBottom: 10 }}>{compact(total(t))}</span>
+        <span className="mono-sm mb-2.5">{compact(total(t))}</span>
       </div>
-      <div style={{ display: 'flex', height: 10, borderRadius: 999, overflow: 'hidden', background: 'var(--raised)' }}>
-        {parts.filter(p => p.v > 0).map(p => <div key={p.k} style={{ width: `${(p.v / sum) * 100}%`, background: p.c }} />)}
+      <div className="flex h-2.5 rounded-full overflow-hidden bg-raised">
+        {parts.filter(p => p.v > 0).map(p => <div key={p.k} className={`w-(--w) ${p.c}`} style={{ '--w': `${(p.v / sum) * 100}%` } as CSSProperties} />)}
       </div>
-      <div className="grid cols4 pairs" style={{ marginTop: 10, gap: 8 }}>
+      <div className="grid cols4 pairs mt-2.5 gap-2">
         {parts.map(p => (
-          <span key={p.k} className="tiny muted row" style={{ gap: 6 }}>
-            <span className="dot" style={{ background: p.c }} />
+          <span key={p.k} className="tiny muted row gap-1.5">
+            <span className={`dot ${p.c}`} />
             {p.k} <span className="faint mono-sm">{compact(p.v)}</span>
           </span>
         ))}
@@ -142,12 +142,12 @@ function Ranked({ title, rows }: { title: string; rows: Array<{ key: string; nam
       {rows.length === 0 && <div className="small faint">None in this window.</div>}
       <div className="list">
         {rows.map(r => (
-          <div key={r.key} style={{ padding: '6px 0' }}>
-            <div className="row between" style={{ marginBottom: 5 }}>
-              <span className="small row" style={{ gap: 7, minWidth: 0 }}>{r.name}</span>
-              <span className="small mono-sm faint" style={{ flex: 'none', marginLeft: 10 }}>{r.sub} · {compact(r.tokens)}</span>
+          <div key={r.key} className="py-1.5">
+            <div className="row between mb-[5px]">
+              <span className="small row gap-[7px] min-w-0">{r.name}</span>
+              <span className="small mono-sm faint flex-none ml-2.5">{r.sub} · {compact(r.tokens)}</span>
             </div>
-            <div className="bar"><i style={{ width: `${Math.max(1.5, (r.tokens / max) * 100)}%` }} /></div>
+            <div className="bar"><i className="w-(--w)" style={{ '--w': `${Math.max(1.5, (r.tokens / max) * 100)}%` } as CSSProperties} /></div>
           </div>
         ))}
       </div>
@@ -155,36 +155,39 @@ function Ranked({ title, rows }: { title: string; rows: Array<{ key: string; nam
   )
 }
 
+// The nested list under an agent: a rule down the left, a little narrower on a phone.
+const KIDS = 'border-l border-l-line ml-[3px] pl-3 max-[600px]:pl-[9px]'
+
 function AgentRow({ n }: { n: CapacityAgentNode }) {
   return (
-    <div className="cap-node">
-      <div className="cap-row">
+    <div>
+      <div className="flex items-center gap-2 py-[5px] min-w-0 max-[600px]:flex-wrap max-[600px]:gap-y-0.5">
         <span className={`dot ${n.running ? 'ok' : 'off'}`} title={n.running ? 'running' : 'finished'} />
-        <span className="cap-model mono-sm">
+        <span className="flex-none mono-sm">
           {n.parentModel && n.model && n.parentModel !== n.model && <span className="faint">{shortModel(n.parentModel)} → </span>}
-          <span style={{ color: n.model ? modelColor(n.model) : undefined }}>{shortModel(n.model ?? 'unknown')}</span>
+          <span className={n.model ? 'text-(--c)' : ''} style={n.model ? ({ '--c': modelColor(n.model) } as CSSProperties) : undefined}>{shortModel(n.model ?? 'unknown')}</span>
         </span>
         {n.agentType && <span className="tag">{n.agentType}</span>}
-        {n.description && <span className="cap-desc small muted">{n.description}</span>}
-        <span className="cap-meta mono-sm faint">d{n.depth} · {span(n.runMs)} · {compact(total(n.tokens))}</span>
+        {n.description && <span className="small muted flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap max-[600px]:basis-full max-[600px]:order-5 max-[600px]:whitespace-normal max-[600px]:pl-[15px]">{n.description}</span>}
+        <span className="flex-none ml-auto mono-sm faint">d{n.depth} · {span(n.runMs)} · {compact(total(n.tokens))}</span>
       </div>
-      {n.children.length > 0 && <div className="cap-kids">{n.children.map(c => <AgentRow key={c.id} n={c} />)}</div>}
+      {n.children.length > 0 && <div className={KIDS}>{n.children.map(c => <AgentRow key={c.id} n={c} />)}</div>}
     </div>
   )
 }
 
 function SessionTree({ s }: { s: CapacitySession }) {
   return (
-    <div className="card" style={{ padding: '12px 14px' }}>
-      <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+    <div className="card py-3 px-3.5">
+      <div className="row flex-wrap gap-2">
         <span className={`dot ${s.live ? 'ok' : 'off'}`} title={s.live ? 'live session' : 'not the live session'} />
         <b className="small">{s.bot}</b>
         <span className="mono-sm faint">{s.session}</span>
         <span className="pill"><ModelDot model={s.model} /> lead {shortModel(s.model ?? 'unknown')}</span>
-        <span className="spacer" style={{ flex: 1 }} />
+        <span className="flex-1" />
         <span className="tiny faint">{s.agents} sub-agent{s.agents === 1 ? '' : 's'}{s.running ? ` · ${s.running} running` : ''} · {compact(total(s.tokens))}</span>
       </div>
-      {s.tree.length > 0 && <div className="cap-kids" style={{ marginTop: 8 }}>{s.tree.map(n => <AgentRow key={n.id} n={n} />)}</div>}
+      {s.tree.length > 0 && <div className={`${KIDS} mt-2`}>{s.tree.map(n => <AgentRow key={n.id} n={n} />)}</div>}
     </div>
   )
 }
@@ -194,24 +197,24 @@ function Body({ c }: { c: Capacity }) {
   return (
     <>
       {c.takeaways.length > 0 && (
-        <div className="card cap-takeaways">
+        <div className="card flex flex-col gap-1.5 border-l-[3px] border-l-accent-from">
           {c.takeaways.map(t => <div key={t} className="small">{t}</div>)}
         </div>
       )}
 
-      <div className="grid cols4 pairs" style={{ marginTop: 12 }}>
+      <div className="grid cols4 pairs mt-3">
         <Stat n={c.live.agents} k="sub-agents running" tone={c.live.agents ? 'ok' : undefined} />
         <Stat n={c.live.sessions} k="live bot sessions" />
         <Stat n={now ? c.live.agents : c.totals.agents} k={now ? 'in view' : 'unique sub-agents'} />
         <Stat n={now ? c.live.agents : c.totals.peak.agents} k="most at once" />
       </div>
 
-      <div className="grid cols2" style={{ marginTop: 12 }}>
+      <div className="grid cols2 mt-3">
         <PlanCard plan={c.plan} />
         <TokenSplit t={c.totals.tokens} />
       </div>
 
-      <div className="grid cols2" style={{ marginTop: 12 }}>
+      <div className="grid cols2 mt-3">
         <Ranked
           title="By model"
           rows={c.byModel.map(m => ({ key: m.model, name: <><ModelDot model={m.model} /> {shortModel(m.model)}</>, tokens: total(m.tokens), sub: `${m.agents} · ${span(m.agentMs)}` }))}
@@ -223,7 +226,7 @@ function Body({ c }: { c: Capacity }) {
       </div>
 
       {(c.handoffs.length > 0 || c.byType.length > 0) && (
-        <div className="card" style={{ marginTop: 12 }}>
+        <div className="card mt-3">
           {label('Who spawned what')}
           <div className="chips">
             {c.handoffs.map(h => (
@@ -231,14 +234,14 @@ function Body({ c }: { c: Capacity }) {
             ))}
             {c.byType.map(t => <span key={t.type} className="pill">{t.type} <b>×{t.agents}</b></span>)}
           </div>
-          <div className="tiny faint" style={{ marginTop: 8 }}>Any model can start a sub-agent on any other. The tokens count against the sub-agent's model.</div>
+          <div className="tiny faint mt-2">Any model can start a sub-agent on any other. The tokens count against the sub-agent's model.</div>
         </div>
       )}
 
       <div className="h2">Sessions</div>
       {c.sessions.length === 0
         ? <div className="empty">No bot sessions or sub-agents in this window.</div>
-        : <div className="grid" style={{ gap: 10 }}>{c.sessions.map(s => <SessionTree key={`${s.bot}/${s.session}`} s={s} />)}</div>}
+        : <div className="grid gap-2.5">{c.sessions.map(s => <SessionTree key={`${s.bot}/${s.session}`} s={s} />)}</div>}
     </>
   )
 }
@@ -250,7 +253,7 @@ export function CapacityView() {
   const state = usePoll(() => api.capacity(win), win === 'now' ? 10_000 : 30_000, [win])
   return (
     <>
-      <div className="chips" style={{ marginBottom: 14 }}>
+      <div className="chips mb-3.5">
         {WINDOWS.map(w => (
           <span key={w.id} className={`chip ${w.id === win ? 'on' : ''}`} onClick={() => navigate(`/capacity?window=${w.id}`)}>{w.label}</span>
         ))}

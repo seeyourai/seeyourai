@@ -4,7 +4,7 @@
 // is on. Shown until the person closes it: the programs are in place a while before a
 // trial says they work.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { api, type SpeechStatus } from '../api.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { relative } from '../format.ts'
@@ -174,7 +174,7 @@ function Working({ s, busy, onStop }: { s: SpeechStatus; busy: boolean; onStop: 
       <h3>Setting up speech</h3>
       <p className="small wrap muted" aria-live="polite">{p?.text ?? 'Starting'}{part !== null && p ? `: ${mb(p.done ?? 0)} of ${mb(p.total!)} MB` : ''}</p>
       <div className={`bar${part === null ? ' busy' : ''}`} role="progressbar" aria-label="Setting up speech" aria-valuemin={0} aria-valuemax={100} aria-valuenow={part === null ? undefined : Math.round(part * 100)}>
-        <i style={{ width: part === null ? '30%' : `${Math.round(part * 100)}%` }} />
+        <i className="w-(--w)" style={{ '--w': part === null ? '30%' : `${Math.round(part * 100)}%` } as CSSProperties} />
       </div>
       <p className="tiny faint">{s.stopping ? 'This can take a while.' : s.elsewhere ? 'It was started from another page or a terminal.' : 'It goes on if you leave this page.'}</p>
       {!s.elsewhere && !s.stopping && p?.step !== 'check' && <div className="row speech-do"><button type="button" className="btn ghost" disabled={busy} onClick={onStop}>Stop</button></div>}

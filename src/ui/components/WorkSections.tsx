@@ -23,8 +23,8 @@ function Head({ b, peers }: { b: BotWork; peers?: readonly PeerAddr[] }) {
   const name = <b>{b.bot}</b>
   return (
     <div className="wq-head">
-      {to ? <Link className="wq-bot" to={to}>{name}{b.host && <span className="wq-host">on {b.host}</span>}</Link>
-        : <span className="wq-bot">{name}{b.host && <span className="wq-host">on {b.host}</span>}</span>}
+      {to ? <Link className="wq-bot" to={to}>{name}{b.host && <span className="text-[11.5px] text-faint">on {b.host}</span>}</Link>
+        : <span className="wq-bot">{name}{b.host && <span className="text-[11.5px] text-faint">on {b.host}</span>}</span>}
       <span className="sp" />
       <ReachButtons bot={b.bot} host={b.host} peers={peers} />
     </div>
@@ -47,11 +47,11 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
   return (
     <div className="wq" data-testid="work-summary">
       <section data-testid="work-now">
-        <div className="hosthead"><b>Working on now</b><span className="sp" />{timeline && <Link className="tl-homelink" to={activityHref('work')}>Timeline ›</Link>}</div>
-        {nowBots.length === 0 ? <p className="wq-empty">Nothing in progress.</p> : (
+        <div className="hosthead"><b>Working on now</b><span className="sp" />{timeline && <Link className="inline-flex items-center min-h-11 px-1 text-[13px] text-dim hover:text-fg" to={activityHref('work')}>Timeline ›</Link>}</div>
+        {nowBots.length === 0 ? <p className="my-0 mx-0.5 text-[13px] text-faint">Nothing in progress.</p> : (
           <div className="botlist">
             {nowBots.map(b => (
-              <div className="wq-group" key={`${b.host ?? ''}/${b.bot}`}>
+              <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={`${b.host ?? ''}/${b.bot}`}>
                 {named && <Head b={b} peers={peers} />}
                 <ul className="wq-list">{b.now.map(t => <li key={t.id + t.title}><Line b={b} id={t.id} title={t.title} peers={peers} /></li>)}{more(b.now.length, b.counts.now)}</ul>
               </div>
@@ -61,10 +61,10 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
       </section>
       <section data-testid="work-queue">
         <div className="hosthead"><b>Queue</b></div>
-        {queueBots.length === 0 ? <p className="wq-empty">Nothing queued.</p> : (
+        {queueBots.length === 0 ? <p className="my-0 mx-0.5 text-[13px] text-faint">Nothing queued.</p> : (
           <div className="botlist">
             {queueBots.map(b => (
-              <div className="wq-group" key={`${b.host ?? ''}/${b.bot}`}>
+              <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={`${b.host ?? ''}/${b.bot}`}>
                 {named && <Head b={b} peers={peers} />}
                 <ol className="wq-list wq-numbered">{b.queue.map((t, i) => <li key={t.id + t.title} value={t.position ?? i + 1}><Line b={b} id={t.id} title={t.title} peers={peers} /></li>)}{more(b.queue.length, b.counts.queue)}</ol>
               </div>

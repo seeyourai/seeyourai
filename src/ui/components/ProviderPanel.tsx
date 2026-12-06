@@ -57,7 +57,7 @@ export function doubts(model: string, context: string, list: ModelList | null): 
 }
 
 export const Warn = ({ children }: { children: React.ReactNode }) => (
-  <div className="small" style={{ color: 'var(--warn)', marginTop: 8, overflowWrap: 'anywhere' }}>{children}</div>
+  <div className="small text-warn mt-2 wrap-anywhere">{children}</div>
 )
 
 export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: number; onSaved: () => void }) {
@@ -96,7 +96,7 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
     setContext(c => contextOnPick(m, c))
   }
 
-  if (loadErr) return <div style={{ marginBottom: 12 }}><ErrorBox error={loadErr} /></div>
+  if (loadErr) return <div className="mb-3"><ErrorBox error={loadErr} /></div>
   if (!state) return <Loading what="what it runs on" />
 
   const was = state.provider
@@ -120,11 +120,11 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
   const models = list?.ok ? list.models : []
   const known = models.find(m => same(m.name, model))
   return (
-    <div data-testid="provider-panel" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
-      <div className="mono-sm" style={{ marginBottom: 10 }}>Runs on</div>
-      <div className="row" style={{ gap: 16, flexWrap: 'wrap' }} role="radiogroup" aria-label="Runs on">
+    <div data-testid="provider-panel" className="border border-line rounded-[8px] p-3 mb-3">
+      <div className="mono-sm mb-2.5">Runs on</div>
+      <div className="row gap-4 flex-wrap" role="radiogroup" aria-label="Runs on">
         {(['claude', 'ollama'] as const).map(v => (
-          <label key={v} className="small row" style={{ gap: 6, cursor: 'pointer', minHeight: 32 }}>
+          <label key={v} className="small row gap-1.5 cursor-pointer min-h-8">
             <input type="radio" name={`provider-${bot}`} value={v} checked={on === v} disabled={busy}
               onChange={() => { setOn(v); setApplyCmd(false); setErr(null); setDone(null) }} />
             {v === 'claude' ? 'Claude' : 'Ollama'}
@@ -135,66 +135,66 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
       {state.refused && <Warn>As saved, this bot will not launch: {state.refused}</Warn>}
 
       {on === 'ollama' && (
-        <div style={{ marginTop: 10 }}>
-          <label className="small muted" style={{ display: 'block', marginBottom: 4 }} htmlFor="provider-model">Model</label>
-          <div className="row" style={{ gap: 8 }}>
+        <div className="mt-2.5">
+          <label className="small muted block mb-1" htmlFor="provider-model">Model</label>
+          <div className="row gap-2">
             {list?.ok && models.length > 0 ? (
-              <select id="provider-model" className="field" style={{ minWidth: 0, width: '100%' }}
+              <select id="provider-model" className="field min-w-0 w-full"
                 value={known?.name ?? model} onChange={e => pickModel(e.target.value)}>
                 {!model && <option value="">Pick a model…</option>}
                 {model && !known && <option value={model}>{model} (not installed)</option>}
                 {models.map(m => <option key={m.name} value={m.name}>{modelLabel(m)}</option>)}
               </select>
             ) : (
-              <input id="provider-model" className="field" style={{ width: '100%' }} value={model} placeholder="model name"
+              <input id="provider-model" className="field w-full" value={model} placeholder="model name"
                 onChange={e => { setModel(e.target.value); setDone(null) }} />
             )}
             <button className="btn ghost" onClick={loadModels} disabled={!list} title="Ask Ollama again" aria-label="Ask Ollama again">↻</button>
           </div>
-          {!list && <div className="tiny faint" style={{ marginTop: 6 }}>Asking Ollama…</div>}
-          {list?.ok && <div className="tiny faint" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>{models.length ? `${models.length} installed at ${list.url}` : `Ollama runs at ${list.url}, but has no models. Get one that can use tools (ollama.com/search?c=tools): ollama pull <model>`}</div>}
+          {!list && <div className="tiny faint mt-1.5">Asking Ollama…</div>}
+          {list?.ok && <div className="tiny faint mt-1.5 wrap-anywhere">{models.length ? `${models.length} installed at ${list.url}` : `Ollama runs at ${list.url}, but has no models. Get one that can use tools (ollama.com/search?c=tools): ollama pull <model>`}</div>}
           {list && !list.ok && <Warn>{list.reason}. Start it and press ↻ to choose from a list.</Warn>}
 
-          <label className="small muted" style={{ display: 'block', margin: '10px 0 4px' }} htmlFor="provider-context">
+          <label className="small muted block mt-2.5 mb-1 mx-0" htmlFor="provider-context">
             Context <span className="tiny faint">tokens, the model’s num_ctx</span>
           </label>
-          <input id="provider-context" className="field" style={{ width: 140, flex: 'none' }} inputMode="numeric" value={context}
+          <input id="provider-context" className="field w-[140px] flex-none" inputMode="numeric" value={context}
             placeholder={String(MIN_CONTEXT)} onChange={e => { setContext(e.target.value); setDone(null) }} />
           {model && doubts(model, context, list).map(d => <Warn key={d}>{d}</Warn>)}
 
-          <div className="small muted" style={{ marginTop: 12 }} id={`replies-${bot}`}>How it answers</div>
+          <div className="small muted mt-3" id={`replies-${bot}`}>How it answers</div>
           <div role="radiogroup" aria-labelledby={`replies-${bot}`}>
             {REPLIES.map(([v, title, what]) => (
-              <label key={v} className="small row" style={{ gap: 8, marginTop: 6, cursor: 'pointer', alignItems: 'flex-start' }}>
+              <label key={v} className="small row gap-2 mt-1.5 cursor-pointer items-start">
                 <input type="radio" name={`replies-${bot}`} value={v} checked={replies === v} disabled={busy} onChange={() => { setReplies(v); setApplyCmd(false); setDone(null); setErr(null) }} />
-                <span>{title}<span className="tiny faint" style={{ display: 'block' }}>{what}</span></span>
+                <span>{title}<span className="tiny faint block">{what}</span></span>
               </label>
             ))}
           </div>
           {replies && replies !== 'tool' && <Warn>What it wrote last, also about files or tool output, then reaches everyone who can open the chat.</Warn>}
           {replies === 'text' && cmd && <Warn>Needs the BOT_CMD change below.</Warn>}
 
-          <div className="small muted" style={{ marginTop: 12 }}>An Ollama bot gives up</div>
-          <ul className="small" style={{ margin: '4px 0 0', paddingLeft: 18 }}>{GIVES_UP.map(g => <li key={g}>{g}</li>)}</ul>
+          <div className="small muted mt-3">An Ollama bot gives up</div>
+          <ul className="small mt-1 mb-0 mx-0 pl-[18px]">{GIVES_UP.map(g => <li key={g}>{g}</li>)}</ul>
 
           {(state.blocker || state.notes.length > 0 || cmd) && (
-            <div style={{ borderTop: '1px solid var(--border)', marginTop: 12, paddingTop: 10 }}>
+            <div className="border-t border-line mt-3 pt-2.5">
               <div className="small muted">Also needed for this bot</div>
               {state.blocker && <Warn><b>Launch would refuse it:</b> {state.blocker}</Warn>}
-              {state.notes.length > 0 && <ul className="small" style={{ margin: '6px 0 0', paddingLeft: 18, overflowWrap: 'anywhere' }}>{state.notes.map(n => <li key={n}>{n}</li>)}</ul>}
+              {state.notes.length > 0 && <ul className="small mt-1.5 mb-0 mx-0 pl-[18px] wrap-anywhere">{state.notes.map(n => <li key={n}>{n}</li>)}</ul>}
               {cmd && (
-                <label className="small row" style={{ gap: 8, marginTop: 10, cursor: 'pointer', alignItems: 'flex-start' }}>
+                <label className="small row gap-2 mt-2.5 cursor-pointer items-start">
                   <input type="checkbox" checked={applyCmd} onChange={e => { setApplyCmd(e.target.checked); setDone(null) }} />
-                  <span style={{ minWidth: 0 }}>
+                  <span className="min-w-0">
                     Also change BOT_CMD to
-                    <span className="mono-sm" style={{ display: 'block', overflowWrap: 'anywhere', marginTop: 4 }}>{cmd}</span>
+                    <span className="mono-sm block wrap-anywhere mt-1">{cmd}</span>
                   </span>
                 </label>
               )}
               {state.mcpSnippet && (
                 <>
-                  <div className="small" style={{ marginTop: 10 }}>For the bot’s .mcp.json (add it by hand, next to what is there):</div>
-                  <pre className="mono-sm" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: '4px 0 0' }}>{state.mcpSnippet}</pre>
+                  <div className="small mt-2.5">For the bot’s .mcp.json (add it by hand, next to what is there):</div>
+                  <pre className="mono-sm whitespace-pre-wrap wrap-anywhere mt-1 mb-0 mx-0">{state.mcpSnippet}</pre>
                 </>
               )}
             </div>
@@ -203,9 +203,9 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
       )}
 
       {on === 'claude' && was === 'ollama' && (
-        <div className="small" style={{ marginTop: 10 }}>
+        <div className="small mt-2.5">
           Back to Claude: it runs on your login again, and the provider keys leave the .env.
-          <ul style={{ margin: '4px 0 0', paddingLeft: 18, overflowWrap: 'anywhere' }}>
+          <ul className="mt-1 mb-0 mx-0 pl-[18px] wrap-anywhere">
             <li>BOT_CMD stays as it is. Channels or flags taken out for Ollama do not come back: set them below.</li>
             <li>Its Ollama conversations stay in {state.configDir}; the Claude session will not see them.</li>
           </ul>
@@ -213,11 +213,11 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
             <div data-testid="provider-mute">
               <Warn><b>It will not be able to answer in web chat:</b> BOT_CMD takes its reply tool away (--disallowedTools), and on Claude nothing posts its text instead.{state.mute.cmd ? '' : ' Take mcp__web__reply and mcp__web__react out of that list below.'}</Warn>
               {state.mute.cmd && (
-                <label className="small row" style={{ gap: 8, marginTop: 10, cursor: 'pointer', alignItems: 'flex-start' }}>
+                <label className="small row gap-2 mt-2.5 cursor-pointer items-start">
                   <input type="checkbox" checked={applyCmd} onChange={e => { setApplyCmd(e.target.checked); setDone(null) }} />
-                  <span style={{ minWidth: 0 }}>
+                  <span className="min-w-0">
                     Also change BOT_CMD to
-                    <span className="mono-sm" style={{ display: 'block', overflowWrap: 'anywhere', marginTop: 4 }}>{state.mute.cmd}</span>
+                    <span className="mono-sm block wrap-anywhere mt-1">{state.mute.cmd}</span>
                   </span>
                 </label>
               )}
@@ -226,8 +226,8 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
         </div>
       )}
 
-      {err && <div style={{ marginTop: 10 }}><ErrorBox error={`Not saved: ${err}`} /></div>}
-      <div className="row" style={{ gap: 12, marginTop: 12, flexWrap: 'wrap' }}>
+      {err && <div className="mt-2.5"><ErrorBox error={`Not saved: ${err}`} /></div>}
+      <div className="row gap-3 mt-3 flex-wrap">
         <button className="btn" disabled={busy || !changed || (on === 'ollama' && (!model.trim() || !replies))} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
         <span className="tiny faint">{done ?? 'Takes effect when it is restarted from here or with seeyourai bot restart. Until then, also after a crash or a restart by the bot itself, it stays on what it runs on now.'}</span>
       </div>
