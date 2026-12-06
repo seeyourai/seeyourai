@@ -82,10 +82,47 @@ fun updateToPage(build: LatestBuild?, installed: Long): Map<String, Any?> =
         mapOf("available" to false)
     }
 
+/** What `app.install` (the page's Update) came to. */
+sealed interface InstallStart {
+    /** The same flow as the app's own Update button is under way for [build]; its dialog shows the rest. */
+    data class Started(val build: LatestBuild) : InstallStart
+    /** No newer build is on offer (none found yet, or it is installed already). */
+    data object NoUpdate : InstallStart
+    /** An update is already downloading. */
+    data object Busy : InstallStart
+    /** This app cannot install from the page. */
+    data object Unsupported : InstallStart
+}
+
+/**
+ * May the page start installing now? [offered]: the build the last check found (null: none);
+ * [installed]: this app's versionCode; [busy]: an update is downloading. Busy wins (whatever is on
+ * offer, one install at a time), then only a strictly newer build starts.
+ */
+fun installDecision(offered: LatestBuild?, installed: Long, busy: Boolean): InstallStart = when {
+    busy -> InstallStart.Busy
+    offered == null || !isUpdate(offered.versionCode, installed) -> InstallStart.NoUpdate
+    else -> InstallStart.Started(offered)
+}
+
+/** `app.install`'s answer: ok when started, else an error code and words for a person. */
+fun installReply(start: InstallStart): BridgeReply = when (start) {
+    is InstallStart.Started -> BridgeReply.Ok(mapOf("started" to true, "versionName" to start.build.versionName, "versionCode" to start.build.versionCode))
+    InstallStart.NoUpdate -> BridgeReply.Err("no-update", "no newer build is on offer")
+    InstallStart.Busy -> BridgeReply.Err("busy", "an update is already under way")
+    InstallStart.Unsupported -> BridgeReply.Err("unsupported", "this app cannot install from the page")
+}
+
 /** The platform's updater, as the bridge sees it. */
 interface AppUpdates {
     /** Ask the dashboard; [done] gets the `app.update` map (also when the check failed: available false). */
     fun check(done: (Map<String, Any?>) -> Unit)
+
+    /**
+     * The page's Update (`app.install`, capability `update` 2): start the same flow as the app's own
+     * Update button for the build on offer (download, verify, PackageInstaller). Main thread.
+     */
+    fun installOffered(): InstallStart = InstallStart.Unsupported
 }
 
 /** After a failed check (no answer, a sign-in page's 403), the next page load may retry this soon. */

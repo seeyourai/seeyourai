@@ -2,7 +2,7 @@
 // header's quiet line, the ⋮ menu, when "Stop speaking" shows, and the message box's height.
 
 import { describe, expect, test } from 'bun:test'
-import { autoCallStep, callButton, composerButton, fieldHeight, headerStatus, MAX_FIELD_LINES, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
+import { autoCallFailed, autoCallStep, callButton, composerButton, fieldHeight, headerStatus, MAX_FIELD_LINES, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
 
 describe('composerButton: the microphone or Send', () => {
   test('empty and nothing attached: the microphone', () => {
@@ -120,6 +120,14 @@ describe('callButton: the header\'s one-tap Live', () => {
   test('a page that may not start Live has no button', () => {
     expect(callButton({ ...base, canLive: false })).toBeNull()
     expect(callButton({ liveOn: true, canLive: false })).toBeNull()
+  })
+})
+
+describe('autoCallFailed: a refused start from Home is said, never silent', () => {
+  test('says why when there is a reason, and how to try again', () => {
+    expect(autoCallFailed(new Error('busy with the last question'))).toBe('The call did not start: busy with the last question. Tap Call to try again.')
+    expect(autoCallFailed('nope')).toBe('The call did not start. Tap Call to try again.')
+    expect(autoCallFailed(new Error(''))).toBe('The call did not start. Tap Call to try again.')
   })
 })
 

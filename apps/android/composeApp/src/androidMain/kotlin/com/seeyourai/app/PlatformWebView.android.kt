@@ -53,6 +53,15 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
     var canGoBack by remember { mutableStateOf(false) }
     val currentOnLoadError by rememberUpdatedState(onLoadError)
 
+    // Mic: ONE question for everyone who needs RECORD_AUDIO (PermissionGate). On a fresh install the
+    // page's getUserMedia and its call.start both need it within milliseconds; both wait for the
+    // person's answer, so a grant starts the call with no second tap.
+    val micGate = remember { PermissionGate(held = { micHeld(context) }) }
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        micGate.answered(granted)
+    }
+    micGate.ask = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+
     // Notifications (Android 13+): asked for when a call starts; the call starts either way.
     var afterNotifications by remember { mutableStateOf<(() -> Unit)?>(null) }
     val notifyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -71,8 +80,8 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         // A real Telecom call where the phone has Telecom; else 0.2.0's foreground-service call.
         CallController(
             FallbackCallPlatform(
-                TelecomCallPlatform(context.applicationContext, askNotifications),
-                AndroidCallPlatform(context.applicationContext, askNotifications),
+                TelecomCallPlatform(context.applicationContext, micGate::request, askNotifications),
+                AndroidCallPlatform(context.applicationContext, micGate::request, askNotifications),
             ),
         )
     }
@@ -85,14 +94,8 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
     /** The way back to the page's current document (from its hello). */
     var pageProxy by remember { mutableStateOf<JavaScriptReplyProxy?>(null) }
 
-    // Mic: a page getUserMedia() request waits here until RECORD_AUDIO is decided.
-    var pendingPermission by remember { mutableStateOf<PermissionRequest?>(null) }
-    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        pendingPermission?.let { req ->
-            if (granted) req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else req.deny()
-        }
-        pendingPermission = null
-    }
+    // A page getUserMedia() request the web view withdrew (the page went away) while it waited.
+    val withdrawn = remember { mutableSetOf<PermissionRequest>() }
 
     // File chooser for <input type=file> (image upload).
     var fileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -147,15 +150,16 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                     if (!request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
                         request.deny(); return
                     }
-                    val held = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                        PackageManager.PERMISSION_GRANTED
-                    if (held) {
-                        request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
-                    } else {
-                        pendingPermission?.deny()
-                        pendingPermission = request
-                        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    // Held: granted at once. Not yet: the request waits for the person's answer
+                    // (never denied while the question is up), together with a call.start that
+                    // needs it too.
+                    micGate.request { granted ->
+                        if (withdrawn.remove(request)) return@request
+                        if (granted) request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else request.deny()
                     }
+                }
+                override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                    if (micGate.asking) withdrawn += request
                 }
                 override fun onShowFileChooser(
                     view: WebView,
@@ -210,6 +214,13 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             toPage("app.update", updateToPage(build, updater.installedVersion()))
         }
         AppUpdater.onFailure = { why -> updateStep = AppUpdater.Step.Failed(why) }
+        // The page's Update (app.install): the same prompt and flow as its Update button, shown
+        // again if Later had closed it.
+        updater.onInstall = { build ->
+            offer = build
+            updateStep = null
+            updater.install(build) { updateStep = it }
+        }
         // Foreground and background: a confirmation Android could not show while away, and the
         // 6-hourly re-check.
         val lifecycle = (context as? LifecycleOwner)?.lifecycle
@@ -224,6 +235,7 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         onDispose {
             lifecycle?.removeObserver(watch)
             updater.onOffer = null
+            updater.onInstall = null
             AppUpdater.onFailure = null
             if (CallHub.onNativeEnd != null) CallHub.onNativeEnd = null
             if (CallHub.controller === call) CallHub.controller = null

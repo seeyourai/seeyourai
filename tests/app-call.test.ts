@@ -2,7 +2,7 @@
 // SDK and no clock: every step is settled by flushing promises.
 
 import { describe, expect, test } from 'bun:test'
-import { APP_LIVE, appBridge, CALL_MUTE_CAPABILITY, CALL_SPEAKER_CAPABILITY, createAppCall, readCallAudio, SPEAKER_PENDING_MS, type AppBridge, type AppCallTimers } from '../src/ui/app-call.ts'
+import { APP_LIVE, appBridge, CALL_MUTE_CAPABILITY, MIC_NOTICE, CALL_SPEAKER_CAPABILITY, createAppCall, readCallAudio, SPEAKER_PENDING_MS, type AppBridge, type AppCallTimers } from '../src/ui/app-call.ts'
 import type { LiveOptions } from '../packages/talk-sdk/src/browser/live.ts'
 
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
@@ -29,7 +29,7 @@ function fakes(o: { refuse?: string; call?: number; speaker?: (args: unknown) =>
       return () => { if (event === 'call.ended') ended = null; if (event === 'call.mute') muteEvent = null; if (event === 'call.audio') audioEvent = null }
     },
   }
-  const st = { bot: 'helperbot' as string | null, live: { on: false, phase: 'off', micMuted: false } }
+  const st: { bot: string | null; live: { on: boolean; phase: string; micMuted: boolean; startedAt?: number | null; end?: string | null } } = { bot: 'helperbot', live: { on: false, phase: 'off', micMuted: false } }
   const subs = new Set<() => void>()
   const poke = () => { for (const f of [...subs]) f() }
   const sdk = {
@@ -40,7 +40,7 @@ function fakes(o: { refuse?: string; call?: number; speaker?: (args: unknown) =>
       mute: async (on?: boolean) => { log.push(`live.mute ${on}`); st.live = { ...st.live, micMuted: on ?? !st.live.micMuted }; poke(); return st.live.micMuted },
     },
   }
-  const set = (live: { on: boolean; phase: string; micMuted?: boolean; startedAt?: number | null }, bot?: string) => { st.live = { micMuted: false, ...live }; if (bot) st.bot = bot; poke() }
+  const set = (live: { on: boolean; phase: string; micMuted?: boolean; startedAt?: number | null; end?: string | null }, bot?: string) => { st.live = { micMuted: false, ...live }; if (bot) st.bot = bot; poke() }
   const opts: Array<LiveOptions | null> = []
   const surfaces: Array<'app-call' | null> = []
   const host = { setLive: (p: LiveOptions | null) => { opts.push(p) }, setSurface: (x: 'app-call' | null) => { surfaces.push(x) } }
@@ -100,14 +100,15 @@ describe('createAppCall', () => {
     expect(Object.keys(APP_LIVE).sort()).toEqual(['idleOffMs', 'keepWhenHidden', 'mutedMaxMs'])
   })
 
-  test('start without a ring, answered once Live listens, end when Live ends', async () => {
+  test('start without a ring once the microphone is open, answered as Live listens, end when Live ends', async () => {
     const f = fakes()
     f.make()
     f.set({ on: true, phase: 'opening' })
     await settle()
-    expect(f.log).toEqual(['call.start {"bot":"helperbot"}'])
+    expect(f.log).toEqual([])
     f.set({ on: true, phase: 'listening' })
     await settle()
+    expect(f.log).toEqual(['call.start {"bot":"helperbot"}', 'call.answered {}'])
     f.set({ on: true, phase: 'hearing' })
     f.set({ on: true, phase: 'listening' })
     await settle()
@@ -120,9 +121,9 @@ describe('createAppCall', () => {
   test('call.start carries when Live went on (epoch ms), and an app that gets none is sent just the bot', async () => {
     const f = fakes()
     f.make()
-    f.set({ on: true, phase: 'opening', startedAt: 1_765_000_000_000 })
+    f.set({ on: true, phase: 'listening', startedAt: 1_765_000_000_000 })
     await settle()
-    expect(f.log).toEqual(['call.start {"bot":"helperbot","startedAt":1765000000000}'])
+    expect(f.log[0]).toBe('call.start {"bot":"helperbot","startedAt":1765000000000}')
   })
 
   test('already listening when the call is placed: answered right after start', async () => {
@@ -147,7 +148,7 @@ describe('createAppCall', () => {
   test('the app refuses (another call): a notice, Live stopped, no call', async () => {
     const f = fakes({ refuse: 'another call is on' })
     f.make()
-    f.set({ on: true, phase: 'opening' })
+    f.set({ on: true, phase: 'listening' })
     await settle()
     expect(f.log).toEqual(['call.start {"bot":"helperbot"}', 'live.stop'])
     expect(f.notes).toHaveLength(1)
@@ -172,7 +173,7 @@ describe('createAppCall', () => {
     const orig = f.bridge.call
     f.bridge.call = async (n, a) => { const r = await orig(n, a); if (n === 'call.start') await slow; return r }
     f.make()
-    f.set({ on: true, phase: 'opening' })
+    f.set({ on: true, phase: 'listening' })
     await settle()
     f.set({ on: false, phase: 'off' })
     release()
@@ -202,7 +203,53 @@ describe('createAppCall', () => {
     expect(f.log).toEqual(['call.end {}'])
     f.set({ on: true, phase: 'opening' })
     await settle()
-    expect(f.log).toEqual(['call.end {}', 'call.start {"bot":"otherbot"}'])
+    expect(f.log).toEqual(['call.end {}'])
+    f.set({ on: true, phase: 'listening' })
+    await settle()
+    expect(f.log).toEqual(['call.end {}', 'call.start {"bot":"otherbot"}', 'call.answered {}'])
+  })
+
+  // A fresh install: getUserMedia has Android's microphone question up while Live is 'opening'.
+  // A call.start then reached an app without the permission, which refused it; the page stopped
+  // Live and the grant went to nobody (Call had to be tapped twice).
+  test('first run: no call while the microphone question is up; the grant (Live listening) places it', async () => {
+    const f = fakes()
+    f.make()
+    f.set({ on: true, phase: 'opening' })
+    await settle()
+    f.set({ on: true, phase: 'opening' }) // (other changes while it waits: still no call)
+    await settle()
+    expect(f.log).toEqual([])
+    expect(f.notes).toEqual([])
+    f.set({ on: true, phase: 'listening' })
+    await settle()
+    expect(f.log).toEqual(['call.start {"bot":"helperbot"}', 'call.answered {}'])
+    expect(f.notes).toEqual([null])
+  })
+
+  test('the microphone refused while opening: no call, and a notice says what is needed', async () => {
+    const f = fakes()
+    f.make()
+    f.set({ on: true, phase: 'opening' })
+    await settle()
+    f.set({ on: false, phase: 'off', end: 'mic-blocked' })
+    await settle()
+    expect(f.log).toEqual([])
+    expect(f.notes).toEqual([MIC_NOTICE])
+    expect(MIC_NOTICE).toContain('microphone')
+    expect(MIC_NOTICE).toContain('tap Call again')
+  })
+
+  test('no microphone notice for Live stopped while opening, or for an old end seen again', async () => {
+    const f = fakes()
+    f.make()
+    f.set({ on: true, phase: 'opening' })
+    f.set({ on: false, phase: 'off', end: 'stopped' })
+    await settle()
+    f.set({ on: false, phase: 'off', end: 'mic-blocked' }) // (not opening any more: nothing new)
+    await settle()
+    expect(f.notes).toEqual([])
+    expect(f.log).toEqual([])
   })
 
   test('dispose: hangs up a call that is on, puts the options back, stops listening', async () => {
@@ -368,7 +415,7 @@ describe('the speaker in a call (capability 4)', () => {
   test('a report that comes before call.start resolves counts once the call is up', async () => {
     const f = fakes({ call: 4 })
     const c = f.make()
-    f.set({ on: true, phase: 'opening' })
+    f.set({ on: true, phase: 'listening' })
     f.appAudio({ speaker: false, speakerAvailable: true })
     expect(c.speaker()).toBeNull() // still being placed
     await settle()

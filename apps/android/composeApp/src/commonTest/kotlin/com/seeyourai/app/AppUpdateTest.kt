@@ -82,6 +82,76 @@ class AppUpdateTest {
     }
 }
 
+class AppInstallFromPageTest {
+    private val build = LatestBuild(26121899, "2026.12.18", "0123456789abcdef".repeat(4), 4096)
+    private val noCalls = object : CallPlatform {
+        override fun start(bot: String, ring: Boolean, done: (String?) -> Unit) {}
+        override fun stop(reason: String?) {}
+    }
+
+    @Test fun startsOnlyANewerBuildOnOfferAndNotWhileOneRuns() {
+        assertEquals(InstallStart.Started(build), installDecision(build, installed = 7, busy = false))
+        assertEquals(InstallStart.NoUpdate, installDecision(null, installed = 7, busy = false))
+        assertEquals(InstallStart.NoUpdate, installDecision(build, installed = build.versionCode, busy = false))
+        assertEquals(InstallStart.NoUpdate, installDecision(build, installed = build.versionCode + 1, busy = false))
+        assertEquals(InstallStart.Busy, installDecision(build, installed = 7, busy = true))
+        assertEquals(InstallStart.Busy, installDecision(null, installed = 7, busy = true))
+    }
+
+    @Test fun theRepliesSayWhatHappened() {
+        assertEquals(
+            BridgeReply.Ok(mapOf("started" to true, "versionName" to "2026.12.18", "versionCode" to 26121899L)),
+            installReply(InstallStart.Started(build)),
+        )
+        assertEquals("no-update", (installReply(InstallStart.NoUpdate) as BridgeReply.Err).code)
+        assertEquals("busy", (installReply(InstallStart.Busy) as BridgeReply.Err).code)
+        assertEquals("unsupported", (installReply(InstallStart.Unsupported) as BridgeReply.Err).code)
+    }
+
+    /** An updater that runs the decision against its own state, as AppUpdater does. */
+    private class FakeUpdates(var offered: LatestBuild?, var busy: Boolean = false) : AppUpdates {
+        val started = mutableListOf<LatestBuild>()
+        override fun check(done: (Map<String, Any?>) -> Unit) = done(mapOf("available" to (offered != null)))
+        override fun installOffered(): InstallStart {
+            val d = installDecision(offered, 7, busy)
+            if (d is InstallStart.Started) { started += d.build; busy = true }
+            return d
+        }
+    }
+
+    @Test fun theBridgeStartsOnceThenSaysBusy() {
+        val u = FakeUpdates(build)
+        val d = BridgeDispatcher(CallController(noCalls), u)
+        var reply: BridgeReply? = null
+        d.handle("app.install", emptyMap()) { reply = it }
+        assertTrue(reply is BridgeReply.Ok)
+        d.handle("app.install", emptyMap()) { reply = it }
+        assertEquals("busy", (reply as BridgeReply.Err).code)
+        assertEquals(listOf(build), u.started)
+    }
+
+    @Test fun theBridgeSaysNoUpdateWithNothingOnOffer() {
+        val d = BridgeDispatcher(CallController(noCalls), FakeUpdates(null))
+        var reply: BridgeReply? = null
+        d.handle("app.install", emptyMap()) { reply = it }
+        assertEquals("no-update", (reply as BridgeReply.Err).code)
+    }
+
+    @Test fun anUpdaterThatCannotInstallAndNoUpdaterAreUnsupported() {
+        val checkOnly = object : AppUpdates { override fun check(done: (Map<String, Any?>) -> Unit) = done(emptyMap()) }
+        var reply: BridgeReply? = null
+        BridgeDispatcher(CallController(noCalls), checkOnly).handle("app.install", emptyMap()) { reply = it }
+        assertEquals("unsupported", (reply as BridgeReply.Err).code)
+        BridgeDispatcher(CallController(noCalls)).handle("app.install", emptyMap()) { reply = it }
+        assertEquals("unsupported", (reply as BridgeReply.Err).code)
+    }
+
+    @Test fun theShellAdvertisesInstallFromThePage() {
+        assertEquals(2, SHELL_CAPABILITIES["update"])
+        assertTrue(bridgeScript().contains("\"update\":2"))
+    }
+}
+
 class UpdateScheduleTest {
     private var t = 1_000_000L
     private val s = UpdateSchedule { t }

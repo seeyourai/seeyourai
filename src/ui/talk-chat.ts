@@ -102,6 +102,12 @@ export function autoCallStep(i: AutoCallInput): 'none' | 'wait' | 'start' | 'dro
   return b && !b.disabled ? 'start' : 'drop'
 }
 
+/** The notice when the call marker's Live start was refused (the header's own Call still works). */
+export function autoCallFailed(err: unknown): string {
+  const why = err instanceof Error && err.message ? `: ${err.message}` : ''
+  return `The call did not start${why}. Tap Call to try again.`
+}
+
 // ---------------------------------------------------------------- the ⋮ menu
 
 export interface MenuLink { label: string; href: string }

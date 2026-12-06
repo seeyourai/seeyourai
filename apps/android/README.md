@@ -83,6 +83,13 @@ as an update.
   - Later updates usually install without a question (Android 12+); Android still asks when it
     decides to. The app closes when it is replaced; open it again.
   - Android installs an update only over a build signed with the same key (see Signing).
+  - **The page can start it too.** The bridge's `capabilities.update` is 2: the page may send
+    `app.install {}`, which runs exactly what the prompt's **Update** does for the build on offer
+    (download, checks, Android's installer) and shows the same dialog, even after **Later**. It
+    answers `{started: true, versionName, versionCode}` once started, or fails with `no-update`
+    (nothing newer on offer), `busy` (an update is already downloading) or `unsupported`. A page
+    seeing `update` 1 (an older app) has only `app.checkUpdate` and the `app.update` event; it must
+    not send `app.install`. The messages are listed at the top of `composeApp/.../Bridge.kt`.
 
 ## Not there yet
 

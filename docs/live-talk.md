@@ -215,12 +215,22 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
   contain mis-hearings". `PageSdkOptions.spokenSuffix` still replaces the note (`''`: none).
 - In the See Your AI Android app, Live is a phone call (`src/ui/app-call.ts`). The app offers the
   page `window.seeyourai` with capability `call` 2 or more; only then does the Talk page call
-  `call.start {bot, startedAt}` (no ring; `startedAt` is when Live went on, epoch ms by the page's clock, for a chronometer in the call notification: an app that does not know it ignores it) as Live starts, `call.answered` once it listens, and `call.end` when
+  `call.start {bot, startedAt}` (no ring; `startedAt` is when Live went on, epoch ms by the page's clock, for a chronometer in the call notification: an app that does not know it ignores it) once Live has the microphone open (past `opening`), `call.answered` once it listens, and `call.end` when
   it ends, and end Live when the app reports `call.ended` (hung up from the notification, a headset,
   another phone call). While the call is on, Live keeps going with the page hidden or the screen
   locked and does not end after 60 s of silence; every other limit stays. If the app refuses the
   call (another call is on), Live is stopped again with a notice. Another bot in the picker ends
   Live, and with it the call. In a browser, or an app without the capability, none of this exists.
+- **First run: the permissions come first.** On a fresh install the page's `getUserMedia` puts up
+  Android's microphone question while Live is `opening`. The page sends `call.start` only after the
+  microphone is open, so the call never races that question (an app from before this change refused a
+  `call.start` that came before the grant, and Call had to be tapped twice). The app, too, asks the
+  question once for both: a web permission request and a `call.start` that need the microphone wait
+  for the same answer (`PermissionGate`), so an older page that sends `call.start` early is also
+  started by the grant. Then the app asks for notifications (the call starts either way). If the
+  microphone is refused, Live ends `mic-blocked` and the page says the app needs it (`MIC_NOTICE` in
+  `src/ui/app-call.ts`); no call is placed. Call from Home starts Live this same way, and a start it
+  could not make is said in a notice (`autoCallFailed`), never dropped.
 - **Muting the microphone in a call.** In the app, muting is the call's too. The page tells the
   app, and the app can tell the page, only when `capabilities.call` is 3 or more (an app at 2
   gets none of these messages and keeps working as before):
