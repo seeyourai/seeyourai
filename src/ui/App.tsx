@@ -29,6 +29,7 @@ import { botTabHref, botTabOf, type BotTab } from './bot-tabs.ts'
 import { movedTo } from './links.ts'
 import { DESTS, pageAt, pageOf, showsTabbar, type Dest, type PageId } from './nav.ts'
 import { api } from './api.ts'
+import { isEmbed } from './embed.ts'
 
 interface Route {
   /** `moved`: an old address, sent on to `to`. */
@@ -162,6 +163,8 @@ function SignOut({ onSignOut }: { onSignOut: () => void }) {
 export function App() {
   const pathname = usePathname()
   const route = useMemo(() => parseRoute(pathname), [pathname])
+  // The canvas's frame (embed.ts): the page, with none of the dashboard's own chrome around it.
+  const embed = isEmbed(pathname.split('?')[1] ?? '')
 
   // An old address: replace it (so Back skips it) before anything is drawn.
   useLayoutEffect(() => { if (route.kind === 'moved' && route.to) navigate(route.to, { replace: true }) }, [route])
@@ -186,7 +189,7 @@ export function App() {
   const tabbar = showsTabbar(route)
 
   return (
-    <div className={tabbar ? 'shell' : 'shell no-tabbar'}>
+    <div className={['shell', embed ? 'embed' : '', tabbar ? '' : 'no-tabbar'].filter(Boolean).join(' ')}>
       <aside className="side">
         <Wordmark />
         <nav className="side-nav" aria-label="Primary">

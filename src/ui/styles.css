@@ -924,6 +924,13 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 .chat-event-body { margin: 2px 4px 6px 12px; padding-left: 10px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 4px; color: var(--text-dim); }
 .chat-event-body .chat-text { color: var(--text); }
 .chat-other-subject { font-weight: 600; }
+/* A tap on the bot's canvas: the person's, but slim like the other things that are not words. */
+.chat-tap { opacity: .85; }
+.chat-tap .chat-event-line { cursor: default; justify-content: flex-end; font-size: 13px; }
+.chat-tap .chat-event-line:hover { background: none; }
+.chat-tap .chat-event-text { flex: 0 1 auto; color: var(--text-dim); }
+.chat-tap .chat-event-time { margin-left: 0; }
+.chat-note-slot { display: contents; }
 .chat-fold-sign { flex: none; width: 10px; }
 .chat-fold > .chat-event { margin-left: 8px; }
 .chat-channels { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -1119,3 +1126,168 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
   .cap-desc { flex-basis: 100%; order: 5; white-space: normal; padding-left: 15px; }
   .cap-kids { padding-left: 9px; }
 }
+
+/* ---------- the agent canvas (ui/canvas/): a pane the bot fills, beside the conversation ---------- */
+
+/* Embed mode (ui/embed.ts): a page in the canvas's frame, with none of the dashboard's chrome. */
+.shell.embed .side, .shell.embed .topbar, .shell.embed .tabbar, .shell.embed footer, .shell.embed .page-crumb, .shell.embed .view-switch { display: none; }
+.shell.embed { --tabbar-h: 0px; min-height: 0; }
+/* A bot's own page, framed: the tab is the content; its name, status and tab strip are the canvas's pane header's business. */
+.shell.embed .bot-head, .shell.embed .bot-banner, .shell.embed .bot-tabs { display: none; }
+.shell.embed .app { padding-top: 10px; padding-bottom: 10px; }
+
+/* The wrapper is invisible until there is a canvas: the page is laid out exactly as without one. */
+.talk-split { display: contents; }
+.talk-split:has(> .canvas-pane) { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.talk-full > .talk-split:has(> .canvas-pane) { flex: 1 1 auto; min-height: 0; width: 100%; max-width: 1400px; margin: 0 auto; }
+.talk-split:has(> .canvas-pane) > .talk-main { flex: 1 1 auto; min-width: 0; min-height: 0; }
+.bot-chat:has(> .canvas-pane) { display: flex; flex-direction: column; gap: 10px; }
+
+.canvas-pane {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
+}
+.canvas-head { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--border-soft); flex: none; }
+.canvas-pane.is-collapsed .canvas-head { border-bottom: 0; }
+.canvas-titles { display: flex; flex-direction: column; min-width: 0; flex: 1 1 auto; }
+.canvas-title { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-meta { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.canvas-btn {
+  flex: none; width: 36px; height: 36px; border-radius: 999px; border: 1px solid transparent; background: transparent;
+  color: var(--text-dim); font: inherit; font-size: 15px; cursor: pointer;
+}
+.canvas-btn:hover { background: var(--raised); color: var(--text); }
+.canvas-body { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.canvas-frame { display: block; width: 100%; height: 100%; min-height: 240px; border: 0; background: var(--bg); }
+.canvas-a2ui { padding: 14px; }
+.canvas-a2ui[hidden] { display: none; }
+.canvas-problem { padding: 18px 14px; color: var(--text-dim); }
+.canvas-sent { min-height: 1.4em; padding: 0 14px 8px; font-size: 12px; color: var(--ok); }
+
+/* The phone-only parts are off on a wide screen. */
+.canvas-chat-btn, .canvas-strip, .canvas-chip { display: none; }
+.canvas-chat-btn {
+  flex: none; min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--border); background: var(--raised);
+  color: var(--text); font: inherit; font-weight: 600; cursor: pointer;
+}
+
+/* A PHONE: one thing at a time. The canvas fills the screen above the tab bar (a thin header, the
+ * content scrolling, the conversation's last message as one line, and the page's own composer, mic
+ * included, under it), or the conversation is up with a chip that goes back to the canvas. Which is
+ * up is ui/canvas/phone.ts; here is only how each looks. The bottom is var(--tabbar-h) so a page
+ * without the tab bar (it sets 0) fills to the edge; env() keeps clear of the home bar then. */
+@media (max-width: 899px) {
+  .canvas-chat-btn, .canvas-chip { display: inline-flex; align-items: center; }
+  .canvas-pane.layer-chat { display: none; }
+  .canvas-chip {
+    width: 100%; min-height: 44px; padding: 0 14px; gap: 8px; justify-content: space-between; border: 1px solid var(--border); border-radius: var(--radius);
+    background: var(--raised); color: var(--text); font: inherit; font-size: 15px; cursor: pointer; text-align: left;
+  }
+  .canvas-chip-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .canvas-pane.layer-canvas ~ .canvas-chip { display: none; }
+
+  .talk-split:has(> .canvas-pane.layer-canvas), .bot-chat:has(> .canvas-pane.layer-canvas) {
+    position: fixed; left: 0; right: 0; top: 0; bottom: var(--tabbar-h); z-index: 19; background: var(--bg);
+    display: flex; flex-direction: column; gap: 0; padding: 0;
+  }
+  .shell.no-tabbar .talk-split:has(> .canvas-pane.layer-canvas), .shell.no-tabbar .bot-chat:has(> .canvas-pane.layer-canvas) { padding-bottom: env(safe-area-inset-bottom); }
+  /* Inside the full-screen Talk the page is already the whole screen. */
+  .talk-full > .talk-split:has(> .canvas-pane.layer-canvas) { position: static; flex: 1 1 auto; min-height: 0; z-index: auto; }
+  .canvas-pane.layer-canvas { flex: 1 1 auto; min-height: 0; max-height: none; border: 0; border-radius: 0; }
+  .canvas-pane.layer-canvas .canvas-head { padding: calc(6px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px max(14px, env(safe-area-inset-left)); min-height: 52px; }
+  .canvas-pane.layer-canvas .canvas-btn { width: 44px; height: 44px; }
+  .canvas-pane.layer-canvas .canvas-strip {
+    flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 14px; border: 0; border-top: 1px solid var(--border);
+    background: var(--raised); color: var(--text-dim); font: inherit; font-size: 15px; text-align: left; cursor: pointer;
+  }
+  .canvas-strip-who { flex: none; color: var(--text); }
+  .canvas-strip-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* What the page keeps of the conversation under the canvas: the composer (the mic is in it) and its status line. */
+  .talk-split:has(> .canvas-pane.layer-canvas) > .talk-main { display: contents; }
+  .talk-split:has(> .canvas-pane.layer-canvas) > .talk-main > :not(.chat-thread) { display: none; }
+  .talk-split:has(> .canvas-pane.layer-canvas) .chat-thread, .bot-chat:has(> .canvas-pane.layer-canvas) .chat-thread { display: contents; }
+  .canvas-pane.layer-canvas ~ .talk-main .chat-thread > :not(.chat-composer):not(.chat-note-slot),
+  .canvas-pane.layer-canvas ~ .chat-thread > :not(.chat-composer):not(.chat-note-slot) { display: none; }
+  .canvas-pane.layer-canvas ~ :not(.chat-thread):not(.talk-main) { display: none; }
+  .canvas-pane.layer-canvas ~ .talk-main .chat-thread .chat-composer, .canvas-pane.layer-canvas ~ .chat-thread .chat-composer {
+    position: static; flex: none; padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); background: var(--bg);
+  }
+  .canvas-pane.layer-canvas ~ .talk-main .chat-note-slot, .canvas-pane.layer-canvas ~ .chat-thread .chat-note-slot { display: block; flex: none; padding: 6px 14px 0; background: var(--bg); }
+
+  /* Talk with the buddy big (the mic on, or opened by hand): the buddy and its mic are the page, so
+   * the canvas stays a short pane above them instead of covering them. */
+  .is-expanded > .talk-split:has(> .canvas-pane.layer-canvas) { position: static; z-index: auto; display: flex; flex-direction: column; gap: 14px; }
+  .is-expanded > .talk-split > .canvas-pane.layer-canvas { flex: none; max-height: 40dvh; border: 1px solid var(--border); border-radius: var(--radius); }
+  .is-expanded > .talk-split > .canvas-pane.layer-canvas .canvas-strip { display: none; }
+  .is-expanded > .talk-split > .canvas-pane.layer-canvas .canvas-head { padding-top: 6px; }
+  .is-expanded > .talk-split:has(> .canvas-pane.layer-canvas) > .talk-main { display: flex; }
+  .is-expanded > .talk-split:has(> .canvas-pane.layer-canvas) > .talk-main > :not(.chat-thread) { display: revert; }
+
+  /* The content: text no smaller than the chat's, numbers large, buttons full-width rows at least 44 px high. */
+  .a2ui-theme { --a2ui-font-size-xs: 14px; --a2ui-font-size-s: 15px; --a2ui-font-size-m: 17px; }
+  .canvas-a2ui { padding: 14px max(14px, env(safe-area-inset-right)) 18px max(14px, env(safe-area-inset-left)); }
+  .canvas-metric-label { font-size: 15px; }
+  .canvas-metric-value { font-size: 44px; }
+  .canvas-metric-note { font-size: 14px; }
+  .canvas-sent { font-size: 14px; }
+  .a2ui-theme button { min-height: 48px; }
+  .canvas-frame { min-height: 200px; }
+}
+/* A tablet or desktop: beside it, as wide as the conversation. The fold button is for the phone. */
+@media (min-width: 900px) {
+  .talk-split:has(> .canvas-pane) { flex-direction: row; align-items: flex-start; }
+  .talk-split:has(> .canvas-pane) > .canvas-pane { order: 2; flex: 1 1 46%; position: sticky; top: 12px; height: min(74dvh, 760px); }
+  .talk-split:has(> .canvas-pane) > .talk-main { flex: 1 1 54%; }
+  .talk-full > .talk-split:has(> .canvas-pane) { align-items: stretch; }
+  .talk-full > .talk-split:has(> .canvas-pane) > .canvas-pane { position: static; height: auto; }
+  .bot-chat:has(> .canvas-pane) { display: grid; grid-template-columns: minmax(0, 54fr) minmax(0, 46fr); column-gap: 14px; align-items: start; }
+  .bot-chat:has(> .canvas-pane) > .canvas-pane { grid-column: 2; grid-row: 1 / span 12; position: sticky; top: 12px; height: min(74dvh, 760px); }
+  .bot-chat:has(> .canvas-pane) > :not(.canvas-pane) { grid-column: 1; }
+}
+
+/* A2UI's variables, from the dashboard's: the pane follows the dashboard's palette, so a light
+ * palette (should the dashboard get one) is followed without this changing. */
+.a2ui-theme {
+  --a2ui-color-primary: var(--accent);
+  --a2ui-color-primary-light: var(--raised);
+  --a2ui-color-primary-hover: var(--accent-to);
+  --a2ui-color-primary-dark: var(--accent);
+  --a2ui-color-on-primary: #fff;
+  --a2ui-color-secondary: var(--raised);
+  --a2ui-color-on-secondary: var(--text);
+  --a2ui-color-background: var(--surface);
+  --a2ui-color-on-background: var(--text);
+  --a2ui-color-surface: var(--raised);
+  --a2ui-color-on-surface: var(--text);
+  --a2ui-color-border: var(--border);
+  --a2ui-color-input: var(--bg);
+  --a2ui-color-on-input: var(--text);
+  --a2ui-text-color: var(--text);
+  --a2ui-text-color-text: var(--text);
+  --a2ui-text-caption-color: var(--text-dim);
+  --a2ui-border-radius: var(--radius);
+  --a2ui-font-family: var(--font);
+  --a2ui-font-family-title: var(--font);
+  --a2ui-spacing-xs: 4px;
+  --a2ui-spacing-s: 8px;
+  --a2ui-spacing-m: 12px;
+  --a2ui-spacing-l: 18px;
+  --a2ui-spacing-xl: 28px;
+  --a2ui-font-size-xs: 12px;
+  --a2ui-font-size-s: 14px;
+  --a2ui-font-size-m: 17px;
+  --a2ui-font-size-l: 22px;
+  --a2ui-font-size-xl: 30px;
+  --a2ui-font-size-2xl: 40px;
+  font-family: var(--font); color: var(--text);
+}
+/* A Button's text is the thing to tap: a big, easy target. */
+.a2ui-theme button { min-height: 44px; font: inherit; cursor: pointer; }
+.a2ui-theme a2ui-basic-button > button { margin: 0; }
+/* In a column a Button is a full-width row, the way a list of choices reads. */
+.a2ui-theme a2ui-basic-column > a2ui-basic-button > button { width: 100%; text-align: left; }
+
+.canvas-metric { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--raised); min-width: 0; }
+.canvas-metric-label { font-size: 13px; color: var(--text-dim); }
+.canvas-metric-value { font-size: 40px; line-height: 1.1; font-weight: 700; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.canvas-metric-note { font-size: 13px; color: var(--text-faint); }

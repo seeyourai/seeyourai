@@ -682,15 +682,15 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
   return (
     <>
-      <AllBotsLink />
+      <div className="bot-head"><AllBotsLink /></div>
 
       <Panel state={state} what={`Inspecting ${bot}`}>
         {inv => (
           <>
-            <h1 style={{ margin: '0 0 4px', fontSize: 26, letterSpacing: '-0.02em' }}>
+            <h1 className="bot-head" style={{ margin: '0 0 4px', fontSize: 26, letterSpacing: '-0.02em' }}>
               {inv.bot}<span className="botname-host" style={{ fontSize: 18 }}>@{host ?? '…'}</span>
             </h1>
-            <div className="mono-sm faint" style={{ marginBottom: 18 }}>{inv.dir}</div>
+            <div className="mono-sm faint bot-head" style={{ marginBottom: 18 }}>{inv.dir}</div>
             <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
             <BotTabBar bot={bot} tab={tab} />
             {tab === 'chat' && <BotChatTab bot={bot} />}

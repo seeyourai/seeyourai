@@ -1,10 +1,10 @@
 // What the dashboard serves that is BUILT, not copied: its JavaScript, the talk page's 3D
-// renderer, and the default avatar. A compiled binary carries each one built at release time
+// renderer, the canvas's A2UI renderer, and the default avatar. A compiled binary carries each one built at release time
 // (scripts/build.ts runs every builder below); a checkout builds one on first request. Either
 // way it is kept in memory once read, so each is built or read at most once per process.
 
 import { join } from 'node:path'
-import { assets, BUDDY_BUNDLE, EYEBOT_VRM, SOURCE_ROOT, UI_BUNDLE } from '../lib/core/assets.ts'
+import { assets, BUDDY_BUNDLE, CANVAS_BUNDLE, EYEBOT_VRM, SOURCE_ROOT, UI_BUNDLE } from '../lib/core/assets.ts'
 
 const js = async (entry: string): Promise<Uint8Array | null> => {
   const res = await Bun.build({
@@ -44,6 +44,7 @@ async function eyebotVrm(): Promise<Uint8Array> {
 export const BUILT: Readonly<Record<string, () => Promise<Uint8Array | null>>> = {
   [UI_BUNDLE]: () => js('src/ui/main.tsx'),
   [BUDDY_BUNDLE]: () => js('packages/buddy-sdk/src/three.ts'),
+  [CANVAS_BUNDLE]: () => js('src/ui/canvas/a2ui-entry.tsx'),
   [EYEBOT_VRM]: eyebotVrm,
 }
 

@@ -3,7 +3,7 @@
 // itself for any path that is not an API.
 
 import { hostname } from 'node:os'
-import { assets, BUDDY_BUNDLE, UI_BUNDLE } from '../lib/core/assets.ts'
+import { assets, BUDDY_BUNDLE, CANVAS_BUNDLE, UI_BUNDLE } from '../lib/core/assets.ts'
 import { built } from './ui-built.ts'
 import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { knownBots, NO_STORE, type RouteCtx } from './route-kit.ts'
@@ -104,9 +104,9 @@ async function nextShell(): Promise<string> {
 }
 
 export async function staticRoutes(_req: Request, url: URL, ctx: RouteCtx, o: StaticOpts): Promise<Response | null> {
-  // The page's bundle, and the 3D renderer it imports where an avatar is shown (three.js
-  // inside, so it is not in every page's bundle).
-  const bundle = url.pathname === '/next.js' ? UI_BUNDLE : url.pathname === '/buddy.js' ? BUDDY_BUNDLE : null
+  // The page's bundle, the 3D renderer it imports where an avatar is shown (three.js
+  // inside, so it is not in every page's bundle), and the canvas's A2UI renderer (where a canvas holds A2UI).
+  const bundle = url.pathname === '/next.js' ? UI_BUNDLE : url.pathname === '/buddy.js' ? BUDDY_BUNDLE : url.pathname === '/canvas.js' ? CANVAS_BUNDLE : null
   if (bundle) {
     const js = await built(bundle)
     return new Response(js ?? '/* see-your-ai bundle unavailable */', {

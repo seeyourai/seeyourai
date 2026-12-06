@@ -10,6 +10,7 @@ import { Link } from './bot-parts.tsx'
 import { ChatThread } from './ChatThread.tsx'
 import { ChatFilterChips, useChatChannels } from './ChatChannels.tsx'
 import { ActivityFeed } from './ActivityFeed.tsx'
+import { CanvasPane } from '../canvas/CanvasPane.tsx'
 
 /** The tabs, as links: each is an address (cmd-click, Back). Scrolls sideways on a phone. */
 export function BotTabBar({ bot, tab }: { bot: string; tab: BotTab }) {
@@ -34,6 +35,7 @@ export function BotChatTab({ bot }: { bot: string }) {
   const channels = useChatChannels(bot)
   return (
     <div className="bot-chat">
+      <CanvasPane bot={bot} thread={THREAD} lines={lines} formatText={l => stripSuffix(l.text)} />
       <div className="bot-chat-bar">
         <ChatFilterChips channels={channels} />
         <span className="spacer" />

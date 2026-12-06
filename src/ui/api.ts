@@ -8,6 +8,7 @@
 export * from './format.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
+import type { CanvasState } from '../lib/channels/canvas.ts'
 import { registerBots, registerEmojis } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
 export type { ChannelItem }
@@ -899,6 +900,10 @@ export const api = {
   inboxConversation: (bot: string) => getJSON<InboxConversation>(`/api/inbox?bot=${encodeURIComponent(bot)}`),
   // Mark a peer's inbound mail read. Explicit POST, not a side effect of the GET.
   inboxMarkRead: (bot: string) => postJSON<{ ok: true; moved: number }>('/api/inbox', { bot }),
+  // The agent canvas (lib/channels/canvas.ts): what the bot has put up, and a tap on it.
+  canvas: (bot: string) => getJSON<{ bot: string; canvas: CanvasState }>(`/api/bot/${encodeURIComponent(bot)}/canvas`),
+  canvasTap: (bot: string, tap: { name: string; surfaceId: string; sourceComponentId: string; context?: Record<string, unknown>; epoch: number; thread: string }) =>
+    postJSON<{ ok: true; dropped: boolean }>(`/api/bot/${encodeURIComponent(bot)}/canvas/action`, tap),
   // Web chat threads; the bot's answer is an "out" line written by its reply tool.
   chatEnsureThread: (bot: string, id: string) =>
     postJSON<{ id: string }>(`/api/chat/${encodeURIComponent(bot)}/threads`, { id }),

@@ -47,6 +47,7 @@ dashboard is as powerful as a shell. Read [Security](SECURITY.md) first.
 - [Buddy SDK](buddy-sdk.md): a 3D buddy that listens, thinks and talks along, live in the page
 - [Live talk primitives](live-talk.md): the hands-free loop under the talk SDK
 - [Talk journal](talk-journal.md): short notes of finished web chats, for bots that clear their context
+- [Canvas](CANVAS.md): a pane beside the chat that the bot fills, and whose taps come back to it
 
 ## Security & privacy
 
