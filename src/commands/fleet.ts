@@ -29,6 +29,7 @@ import { readDeliveryRecord } from './delivery.ts'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
 import { gatherUsage } from './usage.ts'
 import { lastChat, type LastChat } from './chat.ts'
+import { formatPicture, parsePicture } from '../lib/bot/picture.ts'
 import { createLastActivityCache, newestActivity, readNewestChannelItem, type LastActivity } from '../lib/claude/last-activity.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 
@@ -70,6 +71,8 @@ export interface BotBrief {
   /** Optional display glyph from BOT_EMOJI in the .env — '' when unset. The UI
    *  shows it in place of the computed colour dot (opt-in per bot). */
   emoji: string
+  /** BOT_PICTURE from the .env: how the dashboard draws this bot (lib/bot/picture.ts). '' when none is chosen or the value is not valid. */
+  picture: string
   /** It started before the last update, so it runs the old code until it restarts. */
   updateReady?: boolean
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
@@ -178,6 +181,7 @@ async function readBrief(
   let botCmd = ''
   let session = s.bot
   let emoji = ''
+  let picture = ''
   let providerModel: string | undefined
   let projects: string | undefined = claudeProjectsDir
   let provider: BotBrief['provider']
@@ -187,6 +191,8 @@ async function readBrief(
     botCmd = raw.BOT_CMD ?? ''
     session = sessionOf(s.bot, raw)
     emoji = raw.BOT_EMOJI ?? ''
+    const chosen = parsePicture(raw.BOT_PICTURE)
+    picture = chosen ? formatPicture(chosen) : ''
     if (raw.BOT_PROVIDER) providerModel = raw.BOT_PROVIDER_MODEL
     const p = resolveProvider({ raw, ambient: process.env, seeyouraiHome: home, botName: s.bot, botCmd: raw.BOT_CMD || 'claude' })
     if (p) provider = { name: p.name || 'invalid', ...(p.error ? { error: p.error } : {}) }
@@ -224,6 +230,7 @@ async function readBrief(
       channelStates: status?.channels ?? [],
       ...(provider ? { provider } : {}),
       emoji,
+      picture,
       ...(updateReady ? { updateReady } : {}),
       ...(queued ? { restartWhenIdle: queued } : {}),
       ...(working ? { working: true as const } : {}),

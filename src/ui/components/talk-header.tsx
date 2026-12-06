@@ -3,6 +3,7 @@
 // the way out to the bot's own pages and the page's switches (talk-chat.ts talkMenu). The chat view
 // and the avatar stage share it.
 
+import { BotPicture } from './BotPicture.tsx'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { api, type BotBrief } from '../api.ts'
 import { friendlyModel, modelEffortLine } from '../../lib/claude/model-name.ts'
@@ -46,7 +47,7 @@ function BotPicker({ bots, error, bot, ask, onPick, sub }: {
         aria-label={`Talking to ${bot ?? 'no bot'} — change bot`} onClick={() => setOpen(o => !o)}>
         <span className="talk-picker-text">
           <span className="talk-picker-line">
-            <span className={`dot ${dot}`} />
+            <BotPicture bot={bot ?? ''} size="xs" status={dot === 'ok' ? 'online' : dot === 'off' ? 'off' : undefined} />
             <span className="talk-picker-name">{bot ? <PickerName name={bot} /> : 'Pick a bot'}</span>
             <span aria-hidden="true" className="talk-picker-caret">▾</span>
           </span>
@@ -63,7 +64,7 @@ function BotPicker({ bots, error, bot, ask, onPick, sub }: {
             <li key={b.bot} role="option" aria-selected={b.bot === bot}>
               <button type="button" className={b.bot === bot ? 'on' : ''} title={b.running ? 'running' : 'not running'}
                 onClick={() => { setOpen(false); if (b.bot !== bot) onPick(b.bot) }}>
-                <span className={`dot ${b.running ? 'ok' : 'off'}`} /><span className="talk-picker-name"><PickerName name={b.bot} /></span>
+                <BotPicture bot={b.bot} size="xs" status={b.running ? 'online' : 'off'} /><span className="talk-picker-name"><PickerName name={b.bot} /></span>
                 {!b.running && <span className="tiny faint"> · not running</span>}
               </button>
             </li>

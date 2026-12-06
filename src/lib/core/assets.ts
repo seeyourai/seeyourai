@@ -45,6 +45,8 @@ export const BUDDY_BUNDLE = 'ui-bundle/buddy.js'
 export const CANVAS_BUNDLE = 'ui-bundle/canvas.js'
 /** The default avatar, Eye-bot (examples/buddies/eyebot/make.ts), built the same way. */
 export const EYEBOT_VRM = 'ui-bundle/eyebot.vrm'
+/** Eye-bot as a still in 24 colours side by side, the small picture of a bot (src/ui/bot-picture.ts). Made by tools/media/bot-stills.ts and committed. */
+export const EYEBOT_STILLS = 'src/ui/assets/eyebot-stills.webp'
 
 /**
  * What a binary carries, besides UI_BUNDLE: files, and folders taken whole. Something read at
@@ -59,6 +61,7 @@ export const EMBEDDED_PATHS: readonly string[] = [
   'src/ui/styles.css',
   'src/ui/sw.js',
   'src/ui/icon.svg',
+  'src/ui/assets/eyebot-stills.webp', // the small pictures of a bot's avatar (EYEBOT_STILLS)
   'packages/talk-sdk/src/react/ui.css',
   'channels/telegram/UPSTREAM.md', // doctor compares Claude Code's copy of the plugin with our base
 ]

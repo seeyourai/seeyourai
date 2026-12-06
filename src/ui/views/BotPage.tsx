@@ -14,6 +14,10 @@ import { ChannelChips, LinksSection, useHostMap } from '../components/bot-badges
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES, parseBotCmd } from '../botcmd.ts'
 import { BotAdmin, BotBanner, Removed } from '../components/BotAdmin.tsx'
 import { ProviderPanel } from '../components/ProviderPanel.tsx'
+import { BotPicture, PICTURE_STATUS } from '../components/BotPicture.tsx'
+import { PictureNudge, PicturePicker } from '../components/PicturePicker.tsx'
+import { showPictureNudge } from '../bot-picture.ts'
+import { statusOfState } from '../bot-status.ts'
 import { AvatarPanel } from '../components/AvatarPanel.tsx'
 import { TelegramPanel } from '../components/TelegramPanel.tsx'
 import { Link, useBotState } from '../components/bot-parts.tsx'
@@ -680,6 +684,9 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
   // Started or stopped: what is connected has to be asked again.
   const life = live.state?.state ?? ''
   const embed = typeof location !== 'undefined' && isEmbed(location.search)
+  // The list registers each bot's picture; the nudge waits for it, so a bot that has one is never asked.
+  const list = usePoll(() => api.bots(), 60_000, [bot])
+  const picture = list.data?.bots.find(b => b.bot === bot)?.picture
   const [removed, setRemoved] = useState<{ bot: string; did: string[] } | null>(null)
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
   return (
@@ -690,13 +697,15 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
             {/* In the agent canvas's frame (embed.ts) the tab is the content: the pane's own header says whose it is. */}
             {!embed && (
               <>
-                <div data-testid="bot-title" className="flex items-start gap-2.5 mb-3.5">
-                  <h1 className="m-0 mb-1 text-[26px] tracking-[-0.02em] min-w-0 wrap-anywhere">
-                    {inv.bot}<span className="botname-host text-[18px]">@{host ?? '…'}</span>
+                <div data-testid="bot-title" className="flex items-center gap-3 mb-3.5">
+                  <BotPicture bot={bot} size="lg" status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined} />
+                  <h1 className="m-0 mb-1 text-[26px] tracking-[-0.02em] min-w-0">
+                    {inv.bot}<span className="botname-host text-[18px] max-sm:block max-sm:text-[15px]">@{host ?? '…'}</span>
                   </h1>
                   <span className="flex-auto" />
                   <ReachButtons bot={bot} />
                 </div>
+                {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
                 <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 <BotWorkSummary bot={bot} />
                 <BotTabBar bot={bot} tab={tab} />
@@ -714,6 +723,7 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
             )}
             {tab === 'settings' && (
               <>
+                <PicturePicker key={bot} bot={bot} />
                 <BotAdmin key={bot} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
                 <TerminalLink bot={bot} />
                 <BotLinksPanel bot={bot} />

@@ -160,13 +160,13 @@ export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null
     <div className="card act-list">
       {events.map((e, i) => {
         const r = activityRow(e, i, { now, scopedTo })
-        const who = <BotName bot={r.bot} host={hostOf(r.bot)} />
+        const who = <BotName bot={r.bot} host={hostOf(r.bot)} picture />
         return (
           <div className={`act-row${r.problem ? ' is-problem' : ''}`} key={r.key} data-kind={e.kind}>
             <span className="act-when" title={r.full}>{r.time}</span>
             <span className="act-who">
               {r.href ? <Link to={r.href}>{who}</Link> : who}
-              {r.to && <><span className="faint">→</span><BotName bot={r.to} host={hostOf(r.to)} /></>}
+              {r.to && <><span className="faint">→</span><BotName bot={r.to} host={hostOf(r.to)} picture /></>}
             </span>
             <span className="act-tags">
               <span className="tag text-(--c)" style={{ '--c': r.kind.tone } as CSSProperties}>{r.kind.label}</span>

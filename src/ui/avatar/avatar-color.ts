@@ -12,7 +12,7 @@ import { hexToRgb, toOklch, turnHueHex } from '../../../packages/buddy-sdk/src/c
 export const EYEBOT_ACCENTS = ['#f97316', '#ec4899'] as const
 
 /** Eye-bot's own hue (OKLCH degrees): a bot of this hue looks just like the model. */
-const EYEBOT_HUE = toOklch(hexToRgb(EYEBOT_ACCENTS[0])).h
+export const EYEBOT_HUE = toOklch(hexToRgb(EYEBOT_ACCENTS[0])).h
 
 /** FNV-1a, then murmur3's finalizer, so every bit of the name moves every bit of the hash. */
 function hash32(s: string): number {

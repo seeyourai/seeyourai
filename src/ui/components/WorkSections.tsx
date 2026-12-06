@@ -11,8 +11,7 @@ import { activityHref } from '../activity-view.ts'
 import { usePoll } from '../hooks.ts'
 import { botUrl, cardUrl, type PeerAddr } from '../work-links.ts'
 import { Link } from './bot-parts.tsx'
-import { qualify } from '../bot-identity.ts'
-import { BotMark } from './BotMark.tsx'
+import { BotPicture } from './BotPicture.tsx'
 import { Disclosure } from './Disclosure.tsx'
 import { ReachButtons } from './ReachButtons.tsx'
 
@@ -47,7 +46,7 @@ function writeExpanded(open: ReadonlySet<WorkSection>): void {
 
 export function Head({ b, peers }: { b: Pick<BotWork, 'bot' | 'host'>; peers?: readonly PeerAddr[] }) {
   const to = botUrl(b, peers)
-  const name = <><BotMark bot={qualify(b.bot, b.host)} size="sm" /><b>{b.bot}</b></>
+  const name = <><BotPicture bot={b.bot} host={b.host} size="sm" /><b>{b.bot}</b></>
   return (
     <div className="wq-head">
       {to ? <Link className="wq-bot" to={to}>{name}{b.host && <span className="text-[11.5px] text-faint">on {b.host}</span>}</Link>

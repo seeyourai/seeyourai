@@ -24,7 +24,7 @@ import { Disclosure } from '../components/Disclosure.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { PeerUpdate, SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { newestKnown } from '../update-home.ts'
-import { BotMark } from '../components/BotMark.tsx'
+import { BotPicture, type PictureStatus } from '../components/BotPicture.tsx'
 import { cardUrl, type PeerAddr } from '../work-links.ts'
 import { botChat } from '../bot-chat.ts'
 import { botTabHref } from '../bot-tabs.ts'
@@ -48,8 +48,10 @@ export function lastLine(b: Pick<BotBrief, 'lastChat' | 'lastActivity' | 'remote
   return 'No messages yet. Say hello.'
 }
 
+const TONE_STATUS: Record<string, PictureStatus> = { ok: 'online', err: 'needs', warn: 'starting', off: 'off' }
+
 function Avatar({ b, tone, working }: { b: BotBrief; tone: string; working: boolean }) {
-  return <BotMark bot={b.bot} emoji={b.emoji}><span className={`st ${tone}${working ? ' working' : ''}`} /></BotMark>
+  return <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" status={working ? 'working' : TONE_STATUS[tone] ?? 'off'} />
 }
 
 export function BotRow({ b, state, seenTs, now }: { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }) {

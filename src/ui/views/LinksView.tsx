@@ -28,7 +28,7 @@ export function LinksView() {
       {bots.length === 0 && <Empty>No bot has declared a link yet. A bot lists what it serves in links.json in its own folder.</Empty>}
       {bots.map(b => (
         <div key={`${b.host ?? ''}/${b.bot}`} className="mb-4.5">
-          <div className="h2"><BotName bot={b.bot} host={b.host} dot /></div>
+          <div className="h2"><BotName bot={b.bot} host={b.host} picture /></div>
           <div className="grid cols2">{b.links.map(l => <LinkCard key={l.url} link={l} />)}</div>
         </div>
       ))}

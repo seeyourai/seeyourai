@@ -6,7 +6,8 @@ import { api, dur, type TelemetryEvent, type ToolStat, type McpStat } from '../a
 import { botColor, qualify } from '../bot-identity.ts'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading, Stat } from '../components/basics.tsx'
-import { BotDot, BotName, useHostMap } from '../components/bot-badges.tsx'
+import { BotName, useHostMap } from '../components/bot-badges.tsx'
+import { BotPicture } from '../components/BotPicture.tsx'
 
 const WINDOWS = [
   { h: 6, label: '6h' },
@@ -96,7 +97,7 @@ function ToolCallDetail({ ev }: { ev: TelemetryEvent }) {
     <div className={`card ${ev.kind === 'mcp' ? 'border-[rgba(249,115,22,.4)]' : ''}`}>
       <div className="row between">
         <span className="row gap-2">
-          <BotDot bot={ev.bot} />
+          <BotPicture bot={ev.bot} size="xs" />
           <b className="mono-sm">{ev.kind === 'mcp' ? `${ev.mcpServer} / ${ev.tool}` : ev.tool}</b>
           {ev.kind === 'mcp' && <span className="tag text-brand border-[rgba(249,115,22,.4)]">MCP</span>}
           {ev.isSidechain && <span className="tag">subagent</span>}
@@ -181,7 +182,7 @@ export function InsightsView() {
           <span className={`chip ${bot === null ? 'on' : ''}`} onClick={() => setBot(null)}>all bots</span>
           {t.bots.map(b => (
             <span key={b} className={`chip ${bot === b ? 'on' : ''}`} onClick={() => setBot(b)}>
-              <BotName bot={b} host={hostOf(b)} dot />
+              <BotName bot={b} host={hostOf(b)} picture />
             </span>
           ))}
         </div>

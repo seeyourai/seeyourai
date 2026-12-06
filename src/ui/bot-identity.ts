@@ -31,16 +31,34 @@ export function registerBots(names: Iterable<string>): void {
 export const botColor = (name: string): string =>
   `hsl(${botHues.get(name) ?? hashInt(name) % 360} 62% 58%)`
 
-// Optional per-bot glyph from BOT_EMOJI, shown instead of the colour dot. Registered like hues.
-const botEmojis = new Map<string, string>()
-export const botEmoji = (name: string): string | null => botEmojis.get(name) ?? null
+// Each bot's BOT_PICTURE (and the BOT_EMOJI it replaces), as the fleet reports them, registered like
+// the hues; BotPicture reads them here so a row needs no setting passed down. A change tells
+// whoever draws a picture (a picker that saved), through the subscription.
+const botPictures = new Map<string, { picture: string; emoji: string }>()
+const pictureListeners = new Set<() => void>()
+let pictureVersion = 0
 
-/** Each bot's BOT_EMOJI as the fleet reports it; a bot with none loses an old one. */
-export function registerEmojis(bots: Iterable<{ bot: string; emoji?: string | null }>): void {
+export const botPictureOf = (name: string): { picture: string; emoji: string } | null => botPictures.get(name) ?? null
+export const subscribePictures = (fn: () => void): (() => void) => {
+  pictureListeners.add(fn)
+  return () => { pictureListeners.delete(fn) }
+}
+export const picturesVersion = (): number => pictureVersion
+
+/** What the fleet reports for each bot; a bot that reports neither loses an old one. */
+export function registerPictures(bots: Iterable<{ bot: string; picture?: string | null; emoji?: string | null }>): void {
+  let changed = false
   for (const b of bots) {
-    if (b.emoji) botEmojis.set(b.bot, b.emoji)
-    else botEmojis.delete(b.bot)
+    const next = { picture: b.picture ?? '', emoji: b.emoji ?? '' }
+    const old = botPictures.get(b.bot)
+    if (old && old.picture === next.picture && old.emoji === next.emoji) continue
+    if (next.picture || next.emoji) botPictures.set(b.bot, next)
+    else if (!botPictures.delete(b.bot)) continue
+    changed = true
   }
+  if (!changed) return
+  pictureVersion++
+  for (const fn of pictureListeners) fn()
 }
 
 // Qualified mail identity <bot>@<host>; the host is resolved at render time. Bare bot if unknown.

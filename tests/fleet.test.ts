@@ -161,7 +161,7 @@ describe('gatherFleet', () => {
       await mkdir(d, { recursive: true })
       await writeFile(join(d, 'CLAUDE.md'), '# x\n')
       if (name === 'amy') await writeFile(join(d, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'x' } } }))
-      await writeFile(join(home, 'bots', `${name}.env`), `BOT_DIR=${d}\nBOT_EMOJI=${name === 'zed' ? '🦓' : ''}\nBOT_CMD='${cmd}'\n`)
+      await writeFile(join(home, 'bots', `${name}.env`), `BOT_DIR=${d}\nBOT_EMOJI=${name === 'zed' ? '🦓' : ''}\nBOT_PICTURE=${name === 'zed' ? 'emoji:🦓:teal' : name === 'bob' ? 'emoji:not-one:teal' : ''}\nBOT_CMD='${cmd}'\n`)
     }
     const opts = { claudeProjectsDir: join(home, 'projects'), seeyouraiHome: home, hasSession: async () => false }
     const [briefs, fleet] = await Promise.all([gatherBriefs(opts), gatherFleet(opts)])
@@ -174,7 +174,9 @@ describe('gatherFleet', () => {
       const { effortSetting: _e, observedModel: _m, observedModelAt: _a, ...brief } = b
       expect(brief).toEqual(rest)
     }
-    expect(briefs.bots.find(b => b.bot === 'zed')).toMatchObject({ emoji: '🦓', model: 'claude-opus-4-8', effort: 'low' })
+    expect(briefs.bots.find(b => b.bot === 'zed')).toMatchObject({ emoji: '🦓', picture: 'emoji:🦓:teal', model: 'claude-opus-4-8', effort: 'low' })
+    // A value that does not check out (a hand-edited .env) is no picture, not a broken one.
+    expect(briefs.bots.find(b => b.bot === 'bob')!.picture).toBe('')
     expect(briefs.bots.find(b => b.bot === 'amy')).toMatchObject({ webServer: true, channels: ['web'] })
   })
 })

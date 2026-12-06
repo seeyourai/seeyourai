@@ -32,7 +32,7 @@ export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEve
     <li className={`tl-row${s.strong ? ' is-status' : ''}`} data-kind={e.kind} data-tone={s.tone}>
       <div className="tl-meta">
         <time dateTime={e.ts} title={stamp(e.ts)}>{clockOf(e.ts)}</time>
-        {showBot && <span className="tl-bot"><BotName bot={e.bot} /></span>}
+        {showBot && <span className="tl-bot"><BotName bot={e.bot} picture /></span>}
         {by && <span className="tl-by" title={by.title}>{by.word}</span>}
       </div>
       <div className="tl-line">
