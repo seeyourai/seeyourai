@@ -18,7 +18,7 @@ import { fakeClock, fakeMic, fakeSpeech, fakeTransport } from './talk-sdk-fakes.
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../packages/talk-sdk/src/react/${f}`)
 type Piece = (p: Record<string, unknown>) => ReactElement | null
-const { Answer, Conversation, HoldButton, LiveButton, LiveNews, LiveSign, LockHint, MutedBanner, MuteButton, Orb, OrbWord, RecordingBar, TalkStage } = (await ui('index.ts')) as { [k in 'Answer' | 'Conversation' | 'HoldButton' | 'LiveButton' | 'LiveNews' | 'LiveSign' | 'LockHint' | 'MutedBanner' | 'MuteButton' | 'Orb' | 'OrbWord' | 'RecordingBar' | 'TalkStage']: Piece }
+const { Answer, Conversation, HoldButton, LiveButton, LiveNews, LiveSign, LockHint, MutedBanner, MuteButton, Orb, OrbWord, RecordingBar, TalkStage, CallTimer } = (await ui('index.ts')) as { [k in 'CallTimer' | 'Answer' | 'Conversation' | 'HoldButton' | 'LiveButton' | 'LiveNews' | 'LiveSign' | 'LockHint' | 'MutedBanner' | 'MuteButton' | 'Orb' | 'OrbWord' | 'RecordingBar' | 'TalkStage']: Piece }
 const { useHoldToTalk } = (await ui('hooks.ts')) as { useHoldToTalk(sdk: unknown, o?: { gesture?: boolean }): { gesture: unknown } }
 const { JUST_OFF_MS, justOff, watchOff } = (await ui('just-off.ts')) as {
   JUST_OFF_MS: number
@@ -137,6 +137,28 @@ describe('pieces', () => {
       expect(s).not.toContain('not listening')
       expect(s.includes('psdk-bars')).toBe(phase === 'listening' || phase === 'hearing')
     }
+  })
+  test('call timer: nothing while off; m:ss from live.startedAt, a labelled timer and not a live region, tabular class', () => {
+    const at = (startedAt: number | null, on = true, now = 252_000) => {
+      const m = make({ live: { on, phase: 'listening', startedAt } })
+      return html(h(CallTimer, { state: m.state, clock: { now: () => now, setTimeout: () => 0, clearTimeout: () => {} } }))
+    }
+    expect(at(null, false)).toBe('')
+    expect(at(0, false)).toBe('')
+    expect(at(null)).toBe('')
+    const s = at(0)
+    expect(s).toContain('>4:12<')
+    expect(s).toContain('class="psdk-call-time"')
+    expect(s).toContain('role="timer"')
+    expect(s).toContain('aria-label="Call time 4 minutes 12 seconds"')
+    expect(s).not.toContain('aria-live')
+    expect(at(0, true, 3_729_000)).toContain('>1:02:09<')
+    // muted does not change it
+    const muted = html(h(CallTimer, { state: make({ live: { on: true, phase: 'listening', micMuted: true, startedAt: 0 } }).state, clock: { now: () => 252_000, setTimeout: () => 0, clearTimeout: () => {} } }))
+    expect(muted).toContain('>4:12<')
+  })
+  test('the kit styles the call timer with tabular digits', () => {
+    expect(readFileSync(join(import.meta.dir, '../packages/talk-sdk/src/react/ui.css'), 'utf8')).toMatch(/\.psdk-call-time \{[^}]*font-variant-numeric: tabular-nums/)
   })
   test('mute: a real button with its state, only while live talk is on, and the sign says so', () => {
     expect(html(h(MuteButton, make()))).toBe('')

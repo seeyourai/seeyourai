@@ -136,6 +136,7 @@ export const scenes: Scene[] = [
   ...pair('talk-live', 'Live talk: the buddy big, the conversation as captions under it', 'bots', {
     ...still, path: '/talk?bot=helperbot', clock: 'paused',
     ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .psdk-mini:not([disabled])')`,
+    // The call timer in the header reads the page's clock (paused, so it stands still between steps): Live goes on at +15 s and the picture is taken at a fixed page time, so it shows the same time every run.
     // Started at the same page time every run, so the buddy is at the same point of its listening
     // motion when the picture is taken.
     act: async page => {

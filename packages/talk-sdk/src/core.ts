@@ -29,6 +29,7 @@ export { domAwake } from './browser/dom-awake.ts'
 export { clipEnvelope, loudness } from './browser/dom-envelope.ts'
 
 // The primitives under all of it
+export { callClock, callClockWords, startCallTicker, type CallTickerDeps } from './browser/call-clock.ts'
 export { createLevelTracker, rmsDb, type Level, type LevelTracker, type MeterFrame } from './browser/level.ts'
 export { createTurnDetector, type TurnEvent, type TurnOptions } from './browser/turns.ts'
 export {

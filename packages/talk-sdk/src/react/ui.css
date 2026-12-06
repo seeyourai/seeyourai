@@ -178,6 +178,7 @@
 /* (Room on the right for the lock that rises above the button there.) */
 .psdk-recbar.lockable { padding-inline-end: 60px; }
 .psdk-recbar-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--psdk-live); animation: psdk-blink 1.2s ease-in-out infinite; }
+.psdk-call-time { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--psdk-live); }
 .psdk-recbar-time { flex: none; min-width: 2.7em; font-weight: 600; font-variant-numeric: tabular-nums; }
 .psdk-recbar-hint {
   flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; overflow: hidden; text-overflow: ellipsis;

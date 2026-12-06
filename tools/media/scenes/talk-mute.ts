@@ -21,6 +21,7 @@ const HOLD_NOISE = 2_500
 const LIVE_NOISE = 25_000
 /** Page time the live scenes start at (talk-live starts the same way, so the buddy is at the same point of its motion). */
 const START = 15_000
+// (The header's call timer counts page time from START and shootAt is fixed, so it reads the same in every run.)
 
 const startLive = async (page: Page) => {
   await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)

@@ -37,7 +37,7 @@ function fakes(o: { refuse?: string; call?: number } = {}) {
       mute: async (on?: boolean) => { log.push(`live.mute ${on}`); st.live = { ...st.live, micMuted: on ?? !st.live.micMuted }; poke(); return st.live.micMuted },
     },
   }
-  const set = (live: { on: boolean; phase: string; micMuted?: boolean }, bot?: string) => { st.live = { micMuted: false, ...live }; if (bot) st.bot = bot; poke() }
+  const set = (live: { on: boolean; phase: string; micMuted?: boolean; startedAt?: number | null }, bot?: string) => { st.live = { micMuted: false, ...live }; if (bot) st.bot = bot; poke() }
   const opts: Array<LiveOptions | null> = []
   const surfaces: Array<'app-call' | null> = []
   const host = { setLive: (p: LiveOptions | null) => { opts.push(p) }, setSurface: (x: 'app-call' | null) => { surfaces.push(x) } }
@@ -101,6 +101,14 @@ describe('createAppCall', () => {
     f.set({ on: false, phase: 'off' })
     await settle()
     expect(f.log).toEqual(['call.start {"bot":"helperbot"}', 'call.answered {}', 'call.end {}'])
+  })
+
+  test('call.start carries when Live went on (epoch ms), and an app that gets none is sent just the bot', async () => {
+    const f = fakes()
+    f.make()
+    f.set({ on: true, phase: 'opening', startedAt: 1_765_000_000_000 })
+    await settle()
+    expect(f.log).toEqual(['call.start {"bot":"helperbot","startedAt":1765000000000}'])
   })
 
   test('already listening when the call is placed: answered right after start', async () => {

@@ -55,10 +55,16 @@ export interface LiveState {
   detail: string
   /** The microphone is muted (live.mute): Live is on, but nothing it hears counts. Always false while it is off. */
   micMuted: boolean
+  /**
+   * When the call began (ms, the SDK's clock): the moment Live went on. Null while it is off. One
+   * call is one stretch of `on`: a pause, a mute or a bot talking over you does not restart it, and
+   * only Live going off (or a switch of bot, which stops it) ends it.
+   */
+  startedAt: number | null
 }
 /** What this page lacks for live talk: https, a browser that records, a recorder with a `meter`. */
 export type LiveMissing = 'secure' | 'mic' | 'meter'
-const LIVE_OFF: LiveState = { on: false, phase: 'off', end: null, note: null, detail: '', micMuted: false }
+const LIVE_OFF: LiveState = { on: false, phase: 'off', end: null, note: null, detail: '', micMuted: false, startedAt: null }
 
 export interface SdkState {
   bot: string | null
@@ -520,7 +526,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         // A question already asked is still being answered; that phase ends itself.
         const waiting = state.phase === 'waiting' && state.waitStart !== null && end !== 'timeout'
         if (!waiting) { clearGiveUp(); commit({ waitStart: null }); setPhase('idle', '') }
-        setLive({ on: false, phase: 'off', micMuted: false, end: end ?? 'stopped', note: unsent ? 'not-sent' : null, detail: detail ?? '' })
+        setLive({ on: false, phase: 'off', micMuted: false, startedAt: null, end: end ?? 'stopped', note: unsent ? 'not-sent' : null, detail: detail ?? '' })
         news.end(end ?? 'stopped', detail)
         return
       }
@@ -529,7 +535,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       else if (p === 'listening' || p === 'hearing') setPhase('recording', '')
       else if (p === 'speaking') setPhase('speaking', '')
       else if (p === 'paused') setPhase('idle', '')
-      setLive({ on: true, phase: p, ...(p === 'hearing' ? { note: null, detail: '' } : {}) })
+      setLive({ on: true, phase: p, startedAt: state.live.on ? state.live.startedAt : now(), ...(p === 'hearing' ? { note: null, detail: '' } : {}) })
       if (p === 'listening') {
         if (was === 'opening') news.open()
         else { news.step('listening', lastTurn); lastTurn = undefined }
