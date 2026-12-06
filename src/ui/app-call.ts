@@ -21,6 +21,20 @@
 //                                                   toggle); the page mutes Live's microphone and
 //                                                   answers with call.muted, whatever came of it
 //
+// The speaker (call capability 4, and only then):
+//
+//   call.start also carries controls: ['mute']   →  the page answers call.mute, so the app may put
+//                                                   Mute in its call notification
+//   the app reports where the call's sound is     →  event call.audio {speaker: boolean,
+//                                                   speakerAvailable: boolean, route?: string},
+//                                                   when the call is on and on every change
+//   the page's Speaker button                     →  call.speaker {on: boolean}; resolves with the
+//                                                   state at that moment (the change itself is told
+//                                                   by call.audio), rejects when it cannot switch
+//
+// The button shows what the app reports. A tap shows the wish at once (pending) until the app's
+// report agrees, the request is refused, or SPEAKER_PENDING_MS pass; then the report is the truth.
+//
 // A call starts unmuted and the app is told only of a change from that. The call itself stays up
 // while muted: only what the microphone hears stops counting.
 //
@@ -40,6 +54,7 @@ export interface AppBridge {
   /**
    * `call.ended` {reason}: hangup, another-call, aborted, stopped, app-closed, page-reloaded.
    * `call.mute` {muted?: boolean} (capability 3): the app's Mute button; omitted = toggle.
+   * `call.audio` {speaker, speakerAvailable, route?} (capability 4): where the call's sound is.
    */
   on(event: string, handler: (data: unknown) => void): () => void
 }
@@ -48,6 +63,24 @@ export interface AppBridge {
 export const CALL_CAPABILITY = 2
 /** The least `capabilities.call` that has `call.muted` (page to app) and the `call.mute` event (app to page). */
 export const CALL_MUTE_CAPABILITY = 3
+/** The least `capabilities.call` that has `call.speaker` (page to app), the `call.audio` event, and `controls` on `call.start`. */
+export const CALL_SPEAKER_CAPABILITY = 4
+/** How long a tapped Speaker shows the wish before the app's report is believed again. */
+export const SPEAKER_PENDING_MS = 3000
+
+/** Where the call's sound goes, as the app reports it. `on` may be a wish not yet confirmed (`pending`). */
+export interface CallSpeaker {
+  on: boolean
+  available: boolean
+  pending: boolean
+}
+
+/** A `call.audio` (or `call.speaker` result) that is well formed, else null. */
+export function readCallAudio(data: unknown): { speaker: boolean; speakerAvailable: boolean } | null {
+  const d = data as { speaker?: unknown; speakerAvailable?: unknown } | null | undefined
+  if (!d || typeof d !== 'object' || typeof d.speaker !== 'boolean' || typeof d.speakerAvailable !== 'boolean') return null
+  return { speaker: d.speaker, speakerAvailable: d.speakerAvailable }
+}
 
 /** Live talk's limits while an app call holds the microphone: it goes on hidden, and until hung up. */
 export const APP_LIVE: LiveOptions = { keepWhenHidden: true, idleOffMs: Infinity, mutedMaxMs: Infinity }
@@ -77,7 +110,21 @@ export interface AppCallHost {
 export interface AppCall {
   /** A call is on, or being placed, for the bot in Live now. */
   active(): boolean
+  /**
+   * The speaker, while a call is on in an app that can switch it (capability 4) and has said where
+   * the sound is; null otherwise (no button then: a browser owns its own audio output).
+   */
+  speaker(): CallSpeaker | null
+  /** Ask the app for the speaker on or off. False: there is nothing to switch now. */
+  setSpeaker(on: boolean): boolean
+  /** Told whenever speaker() may have changed. */
+  subscribe(fn: () => void): () => void
   dispose(): void
+}
+
+export interface AppCallTimers {
+  setTimeout(fn: () => void, ms: number): unknown
+  clearTimeout(t: unknown): void
 }
 
 export function createAppCall(o: {
@@ -86,11 +133,16 @@ export function createAppCall(o: {
   host: AppCallHost
   /** A line for the page to show (null: take it down). */
   notice(text: string | null): void
+  /** Tests: the clock for SPEAKER_PENDING_MS. */
+  timers?: AppCallTimers
 }): AppCall | null {
   const { bridge, sdk, host, notice } = o
+  const timers: AppCallTimers = o.timers ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: t => clearTimeout(t as ReturnType<typeof setTimeout>) }
   if (!bridge) return null
   /** This app knows the mute messages; an older one is told nothing of it. */
   const muteMessages = (bridge.capabilities?.call ?? 0) >= CALL_MUTE_CAPABILITY
+  /** This app can switch the speaker and says where the sound is. */
+  const speakerMessages = (bridge.capabilities?.call ?? 0) >= CALL_SPEAKER_CAPABILITY
 
   /** The bot a call was asked for and not ended yet (placing it counts). */
   let held: string | null = null
@@ -104,6 +156,29 @@ export function createAppCall(o: {
   let queue: Promise<void> = Promise.resolve()
   const later = (fn: () => Promise<void>) => { queue = queue.then(fn).catch(() => {}) }
   const say = (name: string, args: unknown) => bridge.call(name, args).catch(() => null)
+
+  // ---- the speaker: what the app last reported, and a tapped wish not yet confirmed
+  const listeners = new Set<() => void>()
+  const changed = () => { for (const fn of [...listeners]) fn() }
+  let reported: { speaker: boolean; speakerAvailable: boolean } | null = null
+  let wish: boolean | null = null
+  let wishTimer: unknown = null
+  const dropWish = () => {
+    if (wishTimer !== null) { timers.clearTimeout(wishTimer); wishTimer = null }
+    wish = null
+  }
+  /** A report from the app: the truth; a wish it agrees with is done. */
+  const report = (a: { speaker: boolean; speakerAvailable: boolean }) => {
+    reported = a
+    if (wish !== null && (a.speaker === wish || !a.speakerAvailable)) dropWish()
+    changed()
+  }
+  const forgetSpeaker = () => {
+    if (reported === null && wish === null) return
+    reported = null
+    dropWish()
+    changed()
+  }
 
   host.setLive(APP_LIVE)
   host.setSurface?.('app-call') // in the app, Live is a call
@@ -129,7 +204,10 @@ export function createAppCall(o: {
     try {
       // startedAt only where the SDK knows it (else just the bot, exactly as before).
       const startedAt = sdk.getState().live.startedAt
-      await bridge.call('call.start', typeof startedAt === 'number' ? { bot, startedAt } : { bot })
+      const args: Record<string, unknown> = typeof startedAt === 'number' ? { bot, startedAt } : { bot }
+      // (An app at 4 learns the page answers call.mute, so its notification may offer Mute.)
+      if (speakerMessages) args.controls = ['mute']
+      await bridge.call('call.start', args)
     } catch (err) {
       if (held !== bot) return // already over (the person stopped it, or the app said so)
       held = null
@@ -141,6 +219,7 @@ export function createAppCall(o: {
     if (held !== bot) { await say('call.end', {}); return } // over while it was being placed
     on = true
     notice(null)
+    if (reported) changed() // (the app said where the sound is before its answer came)
     answer(bot)
     tellMute() // (muted while the call was being placed)
   }
@@ -152,6 +231,7 @@ export function createAppCall(o: {
     if (want === held) { if (held) { answer(held); tellMute() } return }
     const old = held
     held = want
+    if (old) forgetSpeaker()
     later(async () => {
       if (old && on) { on = false; await say('call.end', {}) }
       if (want && held === want) await place(want)
@@ -163,8 +243,15 @@ export function createAppCall(o: {
     // The call is over in the app already: nothing to hang up, and Live goes with it.
     held = null
     on = false
+    forgetSpeaker()
     void sdk.live.stop()
   })
+  // Where the app says the call's sound is. Only for a call on now (a late one is dropped).
+  const offAudio = speakerMessages ? bridge.on('call.audio', data => {
+    if (disposed || !held) return
+    const a = readCallAudio(data)
+    if (a) report(a)
+  }) : () => {}
   // The app's Mute button. Only while Live is on for a call; the answer says what became of it.
   const offMute = muteMessages ? bridge.on('call.mute', data => {
     if (disposed || !held || !sdk.live.mute) return
@@ -180,12 +267,41 @@ export function createAppCall(o: {
 
   return {
     active: () => held !== null,
+    speaker() {
+      if (!speakerMessages || !held || !on || !reported) return null
+      return { on: wish ?? reported.speaker, available: reported.speakerAvailable, pending: wish !== null }
+    },
+    setSpeaker(want: boolean) {
+      if (disposed || !speakerMessages || !held || !on || !reported?.speakerAvailable) return false
+      const bot = held
+      dropWish()
+      wish = want
+      wishTimer = timers.setTimeout(() => { wishTimer = null; if (wish !== null) { wish = null; changed() } }, SPEAKER_PENDING_MS)
+      changed()
+      later(async () => {
+        if (held !== bot) return
+        try {
+          const a = readCallAudio(await bridge.call('call.speaker', { on: want }))
+          if (held !== bot) return
+          // (Already so: the answer is the truth. Not yet: call.audio will say when it is.)
+          if (a && a.speaker === want) report(a)
+        } catch {
+          // Refused (no call, or no speaker now): back to what the app reported.
+          if (held === bot && wish === want) { dropWish(); changed() }
+        }
+      })
+      return true
+    },
+    subscribe(fn) { listeners.add(fn); return () => { listeners.delete(fn) } },
     dispose() {
       if (disposed) return
       disposed = true
       unsub()
       offEnded()
       offMute()
+      offAudio()
+      dropWish()
+      listeners.clear()
       host.setLive(null)
       host.setSurface?.(null)
       if (held) { held = null; later(async () => { if (on) { on = false; await say('call.end', {}) } }) }

@@ -384,6 +384,15 @@ least 44 px, and says the change to a screen reader; it draws nothing while live
 bars) once `state.live.micMuted`, and `useMuteKey(sdk)` makes `M` toggle it while live talk is on
 (never while typing, never with Ctrl, Cmd or Alt). Words: `MUTE_WORDS`, `LiveWords.micMuted`.
 
+**Speaker button** (unreleased; opt in). `SpeakerButton` (`state`, `speaker`, `onToggle`,
+`small`, `words`, `className`, `disabled`) switches a phone call's sound between the speaker and
+the earpiece or headset, next to `MuteButton` and in its look. `speaker` is
+`{ on, available, pending? } | null`, from whatever runs the call (the dashboard's comes from the
+Android app, capability `call` 4, see [live-talk.md](live-talk.md)); `onToggle(on)` asks for the
+change. It is a real button with `aria-pressed`, named "Speaker", says the change to a screen
+reader, and draws nothing unless live talk is on and `speaker.available`, so in a browser it never
+shows. Words: `SPEAKER_WORDS`.
+
 ![Live talk with its mute button](media/talk-live-mute-button.webp)
 ![Live talk muted](media/talk-live-muted.webp)
 

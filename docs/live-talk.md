@@ -235,6 +235,23 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     ends is over, and the next one starts unmuted.
   In a call the page sets `mutedMaxMs: Infinity` (with `idleOffMs: Infinity`): a muted call is
   not ended for being quiet, only hung up.
+- **The speaker in a call.** Only when `capabilities.call` is 4 or more (an app at 2 or 3 gets
+  none of these messages, and the page shows no Speaker button):
+  - `call.start` also carries `controls: ['mute']`: this page answers `call.mute`, so the app may
+    put a Mute action in its call notification (an older page sends no `controls`, and gets none).
+  - app to page: the event `call.audio` with `{ speaker: boolean, speakerAvailable: boolean,
+    route }` (`route`: `earpiece`, `speaker`, `bluetooth`, `wired` or `other`), sent as the call
+    starts and every time Android moves the sound (the Speaker button, the notification's Speaker
+    action, a headset plugged in or connected). Anything else in it is ignored, and so is one with
+    no call on.
+  - page to app: `call('call.speaker', { on: boolean })`. The app answers with the same
+    `{speaker, speakerAvailable, route}`, or fails (`failed`) when there is no call or nothing to
+    switch to. Switching off goes back to where the sound was before (a Bluetooth headset, not the
+    earpiece).
+  - The Speaker button (`SpeakerButton` in the kit, label "Speaker", `aria-pressed`) sits next to
+    Mute and is shown only while a call is on and the app says the speaker can be switched. A tap
+    shows the new state at once; the app's next report decides, and with no report within 3 s the
+    button goes back to the last one.
 - Early transcription: only with `VoiceHost.early`. `PageSdkOptions.live` sets the
   pauses and limits; `stayAwake` keeps the screen on.
 

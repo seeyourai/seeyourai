@@ -32,6 +32,11 @@ internal object CallHub {
     /** The Telecom side of the call on now; null for a call without Telecom (or none). */
     var connection: BotConnection? = null
 
+    /** The web view's controller, for the notification's Mute and Speaker, and Telecom's route reports. */
+    var controller: CallController? = null
+
+    fun routeChanged(info: RouteInfo) { controller?.routeChanged(info) }
+
     fun started(error: String?) {
         val p = pendingStart
         pendingStart = null
@@ -72,6 +77,10 @@ class CallService : Service() {
                 telecom = intent.getBooleanExtra(EXTRA_TELECOM, false),
                 dialing = intent.getBooleanExtra(EXTRA_DIALING, false),
             )
+            // (Nothing happens without a controller: no page, no call to mute.)
+            // A stale notification's button with no call on (this service was started just for it): stop again.
+            ACTION_MUTE -> if (running === this && shown != null) CallHub.controller?.muteTapped() else stopSelf()
+            ACTION_SPEAKER -> if (running === this && shown != null) CallHub.controller?.speakerTapped() else stopSelf()
             ACTION_HANG_UP -> {
                 CallHub.hangUp(EndReason.HANGUP)
                 CallHub.connection?.end(EndReason.HANGUP) // also when no web view is there to hear it
@@ -86,7 +95,10 @@ class CallService : Service() {
     private fun begin(bot: String, telecom: Boolean, dialing: Boolean) {
         try {
             ensureChannel(this)
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this, bot, dialing), serviceType(telecom))
+            val call = Shown(bot, dialing, System.currentTimeMillis(), CallAudio())
+            shown = call
+            running = this
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(this, call), serviceType(telecom))
             acquireLocks()
             CallHub.started(null)
         } catch (e: Exception) {
@@ -111,6 +123,15 @@ class CallService : Service() {
         }
     }
 
+    /** On the speaker the phone is held away: the screen must not blank when a hand is near the sensor. */
+    private fun earLock(speaker: Boolean) {
+        if (partial == null) return // not started
+        if (speaker) {
+            proximity?.let { if (it.isHeld) it.release() }
+            proximity = null
+        } else acquireLocks()
+    }
+
     private fun releaseLocks() {
         partial?.let { if (it.isHeld) it.release() }
         proximity?.let { if (it.isHeld) it.release() }
@@ -126,6 +147,7 @@ class CallService : Service() {
     }
 
     override fun onDestroy() {
+        if (running === this) { running = null; shown = null }
         releaseLocks()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         CallHub.serviceGone()
@@ -135,6 +157,8 @@ class CallService : Service() {
     companion object {
         const val ACTION_START = "com.seeyourai.app.CALL_START"
         const val ACTION_HANG_UP = "com.seeyourai.app.CALL_HANG_UP"
+        const val ACTION_MUTE = "com.seeyourai.app.CALL_MUTE"
+        const val ACTION_SPEAKER = "com.seeyourai.app.CALL_SPEAKER"
         const val EXTRA_BOT = "bot"
         /** The call is a Telecom call (TelecomCall.kt). */
         const val EXTRA_TELECOM = "telecom"
@@ -158,20 +182,44 @@ class CallService : Service() {
             else -> 0
         }
 
-        /** The bot picked up: the notification stops saying "Calling…" and starts its clock. */
-        fun showAnswered(context: Context, bot: String) {
-            runCatching {
-                context.getSystemService(NotificationManager::class.java)
-                    .notify(NOTIFICATION_ID, notification(context, bot, dialing = false))
-            }
+        /** What the call notification shows; null while no call service runs (nothing to update then). */
+        private data class Shown(val bot: String, val dialing: Boolean, val since: Long, val audio: CallAudio)
+        private var shown: Shown? = null
+        private var running: CallService? = null
+
+        private fun show(context: Context, call: Shown) {
+            shown = call
+            runCatching { context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(context, call)) }
         }
 
-        private fun notification(context: Context, bot: String, dialing: Boolean): Notification {
-            val hangUp = PendingIntent.getService(
-                context, 1,
-                Intent(context, CallService::class.java).setAction(ACTION_HANG_UP),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
+        /** The bot picked up: the notification stops saying "Calling…" and starts its clock. */
+        fun showAnswered(context: Context, bot: String) {
+            val call = shown ?: return
+            show(context, call.copy(bot = bot, dialing = false, since = System.currentTimeMillis()))
+        }
+
+        /** Mute or the route changed: the buttons say so (and the screen stops blanking at the ear on the speaker). */
+        fun showAudio(context: Context, audio: CallAudio) {
+            val call = shown ?: return
+            running?.earLock(audio.speaker)
+            if (call.audio != audio) show(context, call.copy(audio = audio))
+        }
+
+        private fun action(context: Context, code: Int, act: String): PendingIntent = PendingIntent.getService(
+            context, code,
+            Intent(context, CallService::class.java).setAction(act),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        /**
+         * A call-style notification: Hang up, then up to two more buttons, which is exactly what
+         * CallStyle shows (three buttons in all for an ongoing call; any more are dropped). Mute only
+         * for a page that answers call.mute, Speaker only where the sound can be switched. Their
+         * words say what a tap does, from the state the page and Telecom last reported.
+         */
+        private fun notification(context: Context, call: Shown): Notification {
+            val (bot, dialing, since, audio) = call
+            val hangUp = action(context, 1, ACTION_HANG_UP)
             val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
                 PendingIntent.getActivity(context, 2, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             }
@@ -186,8 +234,24 @@ class CallService : Service() {
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setOnlyAlertOnce(true)
                 .setUsesChronometer(!dialing)
-                .setWhen(System.currentTimeMillis())
+                .setWhen(since)
                 .setShowWhen(!dialing)
+                .apply {
+                    if (audio.pageMutes) addAction(
+                        NotificationCompat.Action.Builder(
+                            android.R.drawable.stat_notify_call_mute,
+                            if (audio.muted) "Unmute" else "Mute",
+                            action(context, 3, ACTION_MUTE),
+                        ).build(),
+                    )
+                    if (audio.speakerAvailable) addAction(
+                        NotificationCompat.Action.Builder(
+                            android.R.drawable.stat_sys_speakerphone,
+                            if (audio.speaker) "Speaker off" else "Speaker",
+                            action(context, 4, ACTION_SPEAKER),
+                        ).build(),
+                    )
+                }
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .apply { if (open != null) setContentIntent(open) }
                 .build()
@@ -251,6 +315,10 @@ class AndroidCallPlatform(
         val bot = currentBot ?: return
         CallService.showAnswered(context, bot)
     }
+
+    // No requestRoute: without Telecom nothing reports or moves the sound (no Speaker button).
+    // Mute is the page's, so the notification can still offer it.
+    override fun showAudio(audio: CallAudio) { CallService.showAudio(context, audio) }
 
     override fun stop(reason: String?) {
         currentBot = null

@@ -53,6 +53,15 @@ interface CallPlatform {
 
     /** End, filed as [reason] (an [EndReason], or null = hung up here). Safe to call when nothing runs. */
     fun stop(reason: String?)
+
+    /**
+     * Move the call's sound to [route]. False = it cannot (no call, or this platform does not route
+     * sound). The outcome, whatever it is, comes back as [CallController.routeChanged].
+     */
+    fun requestRoute(route: AudioRoute): Boolean = false
+
+    /** The call's mute or route changed: show it (Android: the notification's buttons). */
+    fun showAudio(audio: CallAudio) {}
 }
 
 /**
@@ -77,11 +86,22 @@ class CallController(private val platform: CallPlatform) {
     /** Every state change (the web view keeps running with the screen off while not Idle). */
     var onStateChange: ((CallState) -> Unit)? = null
 
+    /** An event for the page: `call.audio` (where the sound is) and `call.mute` (the notification's Mute). */
+    var onPageEvent: ((event: String, data: Map<String, Any?>) -> Unit)? = null
+
+    /** The call's mute and sound route; back to the default when no call is on. */
+    var audio: CallAudio = CallAudio()
+        private set
+
+    /** The last route that was not the speaker: where "speaker off" goes back to. */
+    private var beforeSpeaker: AudioRoute? = null
+
     /** Bumped by every start and every end: a late answer from an older start is ignored. */
     private var gen = 0
     private var startDone: ((String?) -> Unit)? = null
 
-    fun start(bot: String, ring: Boolean = false, done: (error: String?) -> Unit) {
+    /** [pageMutes]: the page answers `call.mute` (it said so in `call.start {controls: ["mute"]}`). */
+    fun start(bot: String, ring: Boolean = false, pageMutes: Boolean = false, done: (error: String?) -> Unit) {
         when (state) {
             CallState.Active -> { done(if (bot == this.bot) null else "a call with ${this.bot} is on"); return }
             CallState.Starting -> { done("a call is already starting"); return }
@@ -89,6 +109,8 @@ class CallController(private val platform: CallPlatform) {
             CallState.Idle -> Unit
         }
         this.bot = bot
+        audio = CallAudio(pageMutes = pageMutes)
+        beforeSpeaker = null
         val my = ++gen
         startDone = done
         set(CallState.Starting)
@@ -99,7 +121,11 @@ class CallController(private val platform: CallPlatform) {
             if (err == null) {
                 ringing = ring
                 set(CallState.Active)
+                // The notification gets its buttons, and the page hears where the sound is (if known yet).
+                platform.showAudio(audio)
+                if (audio.route != null) onPageEvent?.invoke(EVENT_AUDIO, audio.toPage())
             } else {
+                audio = CallAudio()
                 this.bot = null
                 platform.stop(EndReason.FAILED)
                 set(CallState.Idle)
@@ -131,17 +157,78 @@ class CallController(private val platform: CallPlatform) {
         finish(reason, tellPage = true)
     }
 
+    /**
+     * The platform says where the sound is now (Telecom: at the start, and after every change, also
+     * one made elsewhere: a headset plugged in, a car, the system's own switch). Kept while the call
+     * is being placed and told once it is on.
+     */
+    fun routeChanged(info: RouteInfo) {
+        if (state == CallState.Idle || state == CallState.Ending) return
+        if (info.route != AudioRoute.Speaker) beforeSpeaker = info.route
+        update(audio.copy(route = info.route, available = info.available))
+    }
+
+    /** The page's microphone was muted or unmuted (`call.muted`). False = there is no call. */
+    fun pageMuted(muted: Boolean): Boolean {
+        if (state != CallState.Active) return false
+        update(audio.copy(muted = muted))
+        return true
+    }
+
+    /**
+     * Mute in the notification: ask the page (it owns the microphone) for the opposite of what it
+     * last said; its `call.muted` answer is what the notification then shows. False = no call, or a
+     * page that does not answer `call.mute`.
+     */
+    fun muteTapped(): Boolean {
+        if (state != CallState.Active || !audio.pageMutes) return false
+        onPageEvent?.invoke(EVENT_MUTE, mapOf("muted" to !audio.muted))
+        return true
+    }
+
+    /**
+     * The speaker on or off: on goes to the speaker, off goes back to the route it came from (a
+     * Bluetooth headset, say) if that is still there, else the earpiece or a wired headset. False =
+     * nothing to switch or the platform refused; true = asked (already so counts), and the result
+     * arrives as [routeChanged].
+     */
+    fun speaker(on: Boolean): Boolean {
+        if (state != CallState.Active || !audio.speakerAvailable) return false
+        if (on == audio.speaker) return true
+        val target = if (on) AudioRoute.Speaker else routeBack(beforeSpeaker, audio.available) ?: return false
+        return platform.requestRoute(target)
+    }
+
+    /** Speaker in the notification. */
+    fun speakerTapped(): Boolean = speaker(!audio.speaker)
+
+    private fun update(next: CallAudio) {
+        val before = audio
+        if (next == before) return
+        audio = next
+        if (state != CallState.Active) return // (shown and told when it is on)
+        platform.showAudio(next)
+        if (next.toPage() != before.toPage() && next.route != null) onPageEvent?.invoke(EVENT_AUDIO, next.toPage())
+    }
+
     private fun finish(reason: String?, tellPage: Boolean) {
         gen++
         val pending = startDone
         startDone = null
         ringing = false
+        audio = CallAudio()
+        beforeSpeaker = null
         set(CallState.Ending)
         platform.stop(reason)
         bot = null
         set(CallState.Idle)
         pending?.invoke("the call was ended")
         if (tellPage && reason != null) onEndedNatively?.invoke(reason)
+    }
+
+    companion object {
+        const val EVENT_AUDIO = "call.audio"
+        const val EVENT_MUTE = "call.mute"
     }
 
     private fun set(s: CallState) {
@@ -185,6 +272,10 @@ class FallbackCallPlatform(private val primary: CallPlatform, private val fallba
     }
 
     override fun answered() { current?.answered() }
+
+    override fun requestRoute(route: AudioRoute): Boolean = current?.requestRoute(route) ?: false
+
+    override fun showAudio(audio: CallAudio) { current?.showAudio(audio) }
 
     override fun stop(reason: String?) {
         gen++

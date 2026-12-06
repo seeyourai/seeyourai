@@ -28,6 +28,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -70,7 +76,12 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             ),
         )
     }
-    val dispatcher = remember { BridgeDispatcher(call) }
+    // Updates from this dashboard (AppUpdater): asked once the first page has loaded (its session
+    // cookie is then there), and whenever the page asks (app.checkUpdate).
+    val updater = remember { AppUpdater(context.applicationContext, url) }
+    var offer by remember { mutableStateOf<LatestBuild?>(null) }
+    var updateStep by remember { mutableStateOf<AppUpdater.Step?>(null) }
+    val dispatcher = remember { BridgeDispatcher(call, updater) }
     /** The way back to the page's current document (from its hello). */
     var pageProxy by remember { mutableStateOf<JavaScriptReplyProxy?>(null) }
 
@@ -118,6 +129,7 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                 override fun onPageFinished(view: WebView, url: String?) {
                     canGoBack = view.canGoBack()
                     CookieManager.getInstance().flush()
+                    updater.pageLoaded() // until the dashboard answers once (not a sign-in page's 403)
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) currentOnLoadError(error.description?.toString() ?: "error ${error.errorCode}")
@@ -181,8 +193,35 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         // While a call is on, the page runs as if on screen (see CallAwareWebView).
         call.onStateChange = { s -> webView.keepVisible = s != CallState.Idle }
         CallHub.onNativeEnd = { reason -> call.endedNatively(reason) }
+        // call.audio (where the sound is) and call.mute (the notification's Mute) to the page.
+        call.onPageEvent = { event, data ->
+            pageProxy?.let { p -> runCatching { p.postMessage(eventJson(event, data)) } }
+        }
+        CallHub.controller = call
+        // A newer build: the app's own prompt, and the page hears it too (app.update).
+        updater.onOffer = { build ->
+            if (build != null && build != offer) updateStep = null
+            offer = build
+            pageProxy?.let { p -> runCatching { p.postMessage(eventJson("app.update", updateToPage(build, updater.installedVersion()))) } }
+        }
+        AppUpdater.onFailure = { why -> updateStep = AppUpdater.Step.Failed(why) }
+        // Foreground and background: a confirmation Android could not show while away, and the
+        // 6-hourly re-check.
+        val lifecycle = (context as? LifecycleOwner)?.lifecycle
+        val watch = LifecycleEventObserver { _, e ->
+            when (e) {
+                Lifecycle.Event.ON_RESUME -> { AppUpdater.resumed(context); updater.foreground() }
+                Lifecycle.Event.ON_PAUSE -> AppUpdater.foreground = false
+                else -> Unit
+            }
+        }
+        lifecycle?.addObserver(watch)
         onDispose {
+            lifecycle?.removeObserver(watch)
+            updater.onOffer = null
+            AppUpdater.onFailure = null
             if (CallHub.onNativeEnd != null) CallHub.onNativeEnd = null
+            if (CallHub.controller === call) CallHub.controller = null
             call.end()
             CookieManager.getInstance().flush()
             webView.destroy()
@@ -196,6 +235,36 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
     Box(modifier) {
         AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
     }
+
+    offer?.let { build -> UpdatePrompt(build, updateStep, onUpdate = { updater.install(build) { updateStep = it } }, onLater = { offer = null; updateStep = null }) }
+}
+
+/** "Update available: <version>", with Update and Later; then what the update is doing. */
+@Composable
+private fun UpdatePrompt(build: LatestBuild, step: AppUpdater.Step?, onUpdate: () -> Unit, onLater: () -> Unit) {
+    // Only the download holds the dialog: once handed to Android, no answer may ever come (its
+    // confirmation left with Home), so Close is always there.
+    val working = step == AppUpdater.Step.Downloading
+    AlertDialog(
+        onDismissRequest = { if (!working) onLater() },
+        title = { Text("Update available: ${build.versionName}") },
+        text = {
+            Text(
+                when (step) {
+                    null -> "Your dashboard has a newer version of this app. Updating closes the app; open it again afterwards."
+                    AppUpdater.Step.Downloading -> "Downloading…"
+                    AppUpdater.Step.NeedsPermission -> "Android needs your permission for this app to install updates. Turn on \"Allow from this source\", come back, and tap Update again."
+                    AppUpdater.Step.Installing -> "Installing… Android may ask you to confirm. The app closes when it is done. If nothing happens, close this; the app offers the update again later."
+                    is AppUpdater.Step.Failed -> "The update did not install: ${step.why}"
+                },
+            )
+        },
+        confirmButton = {
+            if (step == AppUpdater.Step.Installing) TextButton(onClick = onLater) { Text("Close") }
+            else if (!working) TextButton(onClick = onUpdate) { Text(if (step is AppUpdater.Step.Failed) "Try again" else "Update") }
+        },
+        dismissButton = { if (!working && step != AppUpdater.Step.Installing) TextButton(onClick = onLater) { Text("Later") } },
+    )
 }
 
 /**

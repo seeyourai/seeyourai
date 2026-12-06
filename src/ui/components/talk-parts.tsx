@@ -10,7 +10,7 @@ import { stripSuffix } from '../../../packages/talk-sdk/src/browser/conversation
 import { FEATURED_VOICES, isKokoro, HIGH_PITCH, prettyVoice, speechEngineSentence } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
 import type { HoldGesture } from '../../../packages/talk-sdk/src/browser/hold-gesture.ts'
-import { Conversation, HoldButton, LiveButton, LiveNews, LockHint, MUTE_WORDS, MuteButton, MutedBanner, Orb, ORB_WORDS, OrbWord, RecordingBar, StopIcon, useHoldGesture } from '../../../packages/talk-sdk/src/ui.ts'
+import { Conversation, HoldButton, LiveButton, LiveNews, LockHint, MUTE_WORDS, MuteButton, MutedBanner, Orb, ORB_WORDS, OrbWord, RecordingBar, SpeakerButton, StopIcon, useHoldGesture, type SpeakerState } from '../../../packages/talk-sdk/src/ui.ts'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 import { showStopSpeaking } from '../talk-chat.ts'
 
@@ -69,7 +69,7 @@ export function micBlocked(state: SdkState, avail: VoiceAvailability | null): 'i
 
 /** The stage, or setting up speech in its place. With no microphone the card stays, its buttons
  *  off and the line under it saying why (MicNote). */
-export function OwnerStage({ sdk, state, avail, onPointerDown, gesture, now, setup, onMinimize, details }: {
+export function OwnerStage({ sdk, state, avail, onPointerDown, gesture, now, setup, onMinimize, details, speaker = null, onSpeaker }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   avail: VoiceAvailability | null
@@ -83,11 +83,14 @@ export function OwnerStage({ sdk, state, avail, onPointerDown, gesture, now, set
   onMinimize?: () => void
   /** The bot's page (on Settings): its name on the card leads there. */
   details?: string | null
+  /** The call's speaker, when Live is a call in the app that can switch it (app-call.ts); else null. */
+  speaker?: SpeakerState | null
+  onSpeaker?: (on: boolean) => void
 }) {
   const noMic = micBlocked(state, avail) === 'insecure'
   if (setup && !noMic) return setup
   return <CardStage sdk={sdk} state={state} now={now} onPointerDown={onPointerDown} gesture={gesture} disabled={noMic || !avail?.transcribe.ok || !state.bot}
-    note={noMic ? <MicNote /> : undefined} onMinimize={onMinimize} details={details} />
+    note={noMic ? <MicNote /> : undefined} onMinimize={onMinimize} details={details} speaker={speaker} onSpeaker={onSpeaker} />
 }
 
 /** The card's tag: what it is doing, in words for a face rather than a button. */
@@ -104,7 +107,7 @@ const TOUCHED_KEY = 'sya:talk-avatar-touched'
  * rounded card in the bot's colour, its name and state on a tag over the card's foot, one line
  * of what to do, then a wide hold-to-talk bar where the thumb is and Live as a pill under it.
  */
-function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, onMinimize, details }: {
+function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, onMinimize, details, speaker, onSpeaker }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   now: number
@@ -115,6 +118,8 @@ function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, on
   note?: ReactNode
   onMinimize?: () => void
   details?: string | null
+  speaker: SpeakerState | null
+  onSpeaker?: (on: boolean) => void
 }) {
   // "tap me · drag me" until the first touch, on this device.
   const [touched, setTouched] = useState(() => { try { return localStorage.getItem(TOUCHED_KEY) === '1' } catch { return true } })
@@ -170,6 +175,7 @@ function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, on
         )}
         {!micOff && !on && <LockHint gesture={gesture} />}
         {/* Beside Stop, not under it: the page is no taller for it (the sticky Live strip covers what is below the fold). */}
+        {on && onSpeaker && <SpeakerButton state={state} speaker={speaker} onToggle={onSpeaker} className="flex-none h-16 min-w-24 px-4" />}
         {on && <MuteButton sdk={sdk} state={state} className="talk-card-mute" />}
       </div>
       {micOff && <div id={helpId} className="talk-card-help" hidden={!help}>{note ?? <MicNote />}</div>}

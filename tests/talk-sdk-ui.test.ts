@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { createPageSDK, type LiveState, type SdkState, type TalkPhase } from '../packages/talk-sdk/src/browser/sdk.ts'
 import type { LiveChatEnd, LiveNote } from '../packages/talk-sdk/src/browser/live-chat.ts'
-import { FACE, HINTS, LIVE_WORDS, MUTE_WORDS, ORB_WORDS, RECORDING_WORDS } from '../packages/talk-sdk/src/react/words.ts'
+import { FACE, HINTS, LIVE_WORDS, MUTE_WORDS, ORB_WORDS, RECORDING_WORDS, SPEAKER_WORDS } from '../packages/talk-sdk/src/react/words.ts'
 import { createHoldGesture, type HoldGesture } from '../packages/talk-sdk/src/browser/hold-gesture.ts'
 import { orbLook, type OrbLook } from '../packages/talk-sdk/src/react/orb-look.ts'
 import type { TurnStep } from '../packages/talk-sdk/src/browser/turn-news.ts'
@@ -18,7 +18,7 @@ import { fakeClock, fakeMic, fakeSpeech, fakeTransport } from './talk-sdk-fakes.
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../packages/talk-sdk/src/react/${f}`)
 type Piece = (p: Record<string, unknown>) => ReactElement | null
-const { Answer, Conversation, HoldButton, LiveButton, LiveNews, LiveSign, LockHint, MutedBanner, MuteButton, Orb, OrbWord, RecordingBar, TalkStage, CallTimer } = (await ui('index.ts')) as { [k in 'CallTimer' | 'Answer' | 'Conversation' | 'HoldButton' | 'LiveButton' | 'LiveNews' | 'LiveSign' | 'LockHint' | 'MutedBanner' | 'MuteButton' | 'Orb' | 'OrbWord' | 'RecordingBar' | 'TalkStage']: Piece }
+const { Answer, Conversation, HoldButton, LiveButton, LiveNews, LiveSign, LockHint, MutedBanner, MuteButton, Orb, OrbWord, RecordingBar, SpeakerButton, TalkStage, CallTimer } = (await ui('index.ts')) as { [k in 'SpeakerButton' | 'CallTimer' | 'Answer' | 'Conversation' | 'HoldButton' | 'LiveButton' | 'LiveNews' | 'LiveSign' | 'LockHint' | 'MutedBanner' | 'MuteButton' | 'Orb' | 'OrbWord' | 'RecordingBar' | 'TalkStage']: Piece }
 const { useHoldToTalk } = (await ui('hooks.ts')) as { useHoldToTalk(sdk: unknown, o?: { gesture?: boolean }): { gesture: unknown } }
 const { JUST_OFF_MS, justOff, watchOff } = (await ui('just-off.ts')) as {
   JUST_OFF_MS: number
@@ -159,6 +159,26 @@ describe('pieces', () => {
   })
   test('the kit styles the call timer with tabular digits', () => {
     expect(readFileSync(join(import.meta.dir, '../packages/talk-sdk/src/react/ui.css'), 'utf8')).toMatch(/\.psdk-call-time \{[^}]*font-variant-numeric: tabular-nums/)
+  })
+  test('speaker: only with a call in an app that can switch it, its state from the app', () => {
+    const live = make({ live: { on: true, phase: 'listening' } })
+    const noop = () => {}
+    // A plain browser (no app, so no speaker state), an app that cannot switch now, Live off: nothing.
+    expect(html(h(SpeakerButton, { state: live.state, speaker: null, onToggle: noop }))).toBe('')
+    expect(html(h(SpeakerButton, { state: live.state, speaker: { on: false, available: false }, onToggle: noop }))).toBe('')
+    expect(html(h(SpeakerButton, { state: make().state, speaker: { on: true, available: true }, onToggle: noop }))).toBe('')
+    const off = html(h(SpeakerButton, { state: live.state, speaker: { on: false, available: true }, onToggle: noop }))
+    expect(off).toContain('<button type="button"')
+    expect(off).toContain('aria-pressed="false"')
+    expect(off).toContain(`aria-label="${SPEAKER_WORDS.speaker}"`)
+    expect(off).toContain(`>${SPEAKER_WORDS.speaker}<`)
+    expect(off).toContain('psdk-svg')
+    const on = html(h(SpeakerButton, { state: live.state, speaker: { on: true, available: true, pending: true }, onToggle: noop }))
+    expect(on).toContain('aria-pressed="true"')
+    expect(on).toContain('psdk-speaker on')
+    const small = html(h(SpeakerButton, { state: live.state, speaker: { on: false, available: true }, onToggle: noop, small: true }))
+    expect(small).toContain('psdk-speaker small')
+    expect(small).not.toContain(`>${SPEAKER_WORDS.speaker}<`)
   })
   test('mute: a real button with its state, only while live talk is on, and the sign says so', () => {
     expect(html(h(MuteButton, make()))).toBe('')

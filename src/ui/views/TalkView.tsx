@@ -20,11 +20,11 @@ import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { detailsHref, wantsCall, withoutCall } from '../links.ts'
 import { autoCallStep } from '../talk-chat.ts'
 import {
-  HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, RecordingBar,
+  HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, RecordingBar, SpeakerButton,
   useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
 import { usePageSDK } from '../usePageSDK.ts'
-import { appBridge, createAppCall } from '../app-call.ts'
+import { appBridge, createAppCall, type AppCall, type CallSpeaker } from '../app-call.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
 import { Captions, micBlocked, micOffWords, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
@@ -140,10 +140,21 @@ export function TalkView() {
   const { sdk, host, state, lines, live, threadError, avail, reloadAvail } = usePageSDK<TalkBot>({ profile: 'owner', bot, bots, onSelectBot: pickBot })
   // In the Android app, Live is a phone call (app-call.ts); in a browser this does nothing.
   const [callNote, setCallNote] = useState<string | null>(null)
+  const [appCall, setAppCall] = useState<AppCall | null>(null)
   useEffect(() => {
     const call = createAppCall({ bridge: appBridge(window), sdk, host, notice: setCallNote })
-    return () => call?.dispose()
+    setAppCall(call)
+    return () => { call?.dispose(); setAppCall(null) }
   }, [sdk, host])
+  // The call's speaker, as the app reports it (null: a browser, an older app, or no call on).
+  const [speaker, setSpeaker] = useState<CallSpeaker | null>(null)
+  useEffect(() => {
+    if (!appCall) { setSpeaker(null); return }
+    const read = () => setSpeaker(appCall.speaker())
+    read()
+    return appCall.subscribe(read)
+  }, [appCall])
+  const onSpeaker = useCallback((on: boolean) => { appCall?.setSpeaker(on) }, [appCall])
   // Hold to talk with the recording bar (slide to cancel, slide up to lock), and M mutes the mic in Live.
   const { onPointerDown, gesture } = useHoldToTalk(sdk, { gesture: true })
   const held = useHoldGesture(gesture)
@@ -199,11 +210,13 @@ export function TalkView() {
   // Whatever is being set up, that the microphone is on is to be seen.
   const micOn = liveOn || phase === 'recording'
   const stageEl = <OwnerStage sdk={sdk} state={state} avail={avail} onPointerDown={onPointerDown} gesture={gesture} now={now}
-    setup={!micOn && (settingUp || why === 'no-whisper') ? setupEl : undefined} onMinimize={() => setExpanded(false)} details={details} />
+    setup={!micOn && (settingUp || why === 'no-whisper') ? setupEl : undefined} onMinimize={() => setExpanded(false)} details={details}
+    speaker={speaker} onSpeaker={onSpeaker} />
   // The composer's round button while nothing is typed: the same hold-to-talk as the big button
-  // (the Send arrow takes its place once there is text, ChatComposer). During Live it is the mic's mute.
+  // (the Send arrow takes its place once there is text, ChatComposer). During Live it is the mic's mute,
+  // with the call's speaker beside it when the app can switch it.
   const miniWhy = why === 'insecure' ? micOffWords() : null
-  const miniMic = liveOn ? <MuteButton small sdk={sdk} state={state} /> : why === 'no-whisper' ? (
+  const miniMic = liveOn ? <><SpeakerButton small state={state} speaker={speaker} onToggle={onSpeaker} /><MuteButton small sdk={sdk} state={state} /></> : why === 'no-whisper' ? (
     <button type="button" className="psdk-mini idle" aria-label="Set up speech" title="Set up speech" aria-expanded={settingUp} onClick={() => setSettingUp(o => !o)}>
       <MicIcon />
     </button>

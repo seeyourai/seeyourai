@@ -11,6 +11,10 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.OutcomeReceiver
+import android.telecom.CallAudioState
+import android.telecom.CallEndpoint
+import android.telecom.CallEndpointException
 import android.telecom.Connection
 import android.telecom.ConnectionRequest
 import android.telecom.ConnectionService
@@ -19,6 +23,8 @@ import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.util.Log
+import androidx.annotation.RequiresApi
+import java.util.concurrent.Executor
 
 // A REAL CALL: a self-managed Telecom call (PhoneAccount.CAPABILITY_SELF_MANAGED, permission
 // MANAGE_OWN_CALLS). Android then knows a call is on: other audio steps aside, the audio goes
@@ -33,6 +39,12 @@ import android.util.Log
 //     -> ACTIVE at once, or after call.answered when the page asked to ring.
 //
 // The audio itself is still the web view's (getUserMedia; answers in an <audio> element).
+//
+// SPEAKER: Telecom decides where a self-managed call's sound goes, and the connection asks it to
+// move. Android 14+ (API 34): onCallEndpointChanged / onAvailableCallEndpointsChanged report it and
+// requestCallEndpointChange moves it. Before that: onCallAudioStateChanged and setAudioRoute. The
+// start route is Telecom's own (earpiece, or a connected headset), as before. Every report goes to
+// CallHub.routeChanged -> CallController.routeChanged -> the page (call.audio) and the notification.
 
 private const val TAG = "seeyourai"
 
@@ -50,9 +62,105 @@ internal fun disconnectCause(reason: String?): DisconnectCause = DisconnectCause
 internal fun phoneAccountHandle(context: Context): PhoneAccountHandle =
     PhoneAccountHandle(ComponentName(context, CallConnectionService::class.java), "seeyourai")
 
+/** Telecom's audio route (CallAudioState.ROUTE_*) as ours. */
+internal fun routeOfAudioState(route: Int): AudioRoute = when (route) {
+    CallAudioState.ROUTE_EARPIECE -> AudioRoute.Earpiece
+    CallAudioState.ROUTE_SPEAKER -> AudioRoute.Speaker
+    CallAudioState.ROUTE_BLUETOOTH -> AudioRoute.Bluetooth
+    CallAudioState.ROUTE_WIRED_HEADSET -> AudioRoute.Wired
+    else -> AudioRoute.Other
+}
+
+/** The routes in a CallAudioState's supported-route mask. */
+internal fun routesOfMask(mask: Int): Set<AudioRoute> = buildSet {
+    for (r in listOf(CallAudioState.ROUTE_EARPIECE, CallAudioState.ROUTE_SPEAKER, CallAudioState.ROUTE_BLUETOOTH, CallAudioState.ROUTE_WIRED_HEADSET, CallAudioState.ROUTE_STREAMING)) {
+        if (mask and r != 0) add(routeOfAudioState(r))
+    }
+}
+
+/** Ours as Telecom's (setAudioRoute); null for a route it cannot be asked for. */
+internal fun audioStateRoute(route: AudioRoute): Int? = when (route) {
+    AudioRoute.Speaker -> CallAudioState.ROUTE_SPEAKER
+    AudioRoute.Bluetooth -> CallAudioState.ROUTE_BLUETOOTH
+    // Telecom's own "earpiece, or the wired headset if one is in" (it picks the one that is there).
+    AudioRoute.Earpiece, AudioRoute.Wired -> CallAudioState.ROUTE_WIRED_OR_EARPIECE
+    AudioRoute.Other -> null
+}
+
+@RequiresApi(34)
+internal fun routeOfEndpoint(e: CallEndpoint): AudioRoute = when (e.endpointType) {
+    CallEndpoint.TYPE_EARPIECE -> AudioRoute.Earpiece
+    CallEndpoint.TYPE_SPEAKER -> AudioRoute.Speaker
+    CallEndpoint.TYPE_BLUETOOTH -> AudioRoute.Bluetooth
+    CallEndpoint.TYPE_WIRED_HEADSET -> AudioRoute.Wired
+    else -> AudioRoute.Other
+}
+
 /** One call with a bot, as Telecom sees it. */
 class BotConnection(val bot: String) : Connection() {
     private var ended = false
+    private val main = Handler(Looper.getMainLooper())
+    private val onMain = Executor { main.post(it) }
+
+    // Android 14+: the endpoints as Telecom last gave them (Any: CallEndpoint is API 34).
+    private var current: Any? = null
+    private var endpoints: List<Any> = emptyList()
+    /** The last Bluetooth endpoint the call was on: "speaker off" goes back to that very device. */
+    private var lastBluetooth: Any? = null
+
+    /** Telecom's route report (before Android 14; from 14 on the endpoint callbacks below say it). */
+    @Deprecated("Telecom's pre-34 route callback; still the one called before Android 14")
+    override fun onCallAudioStateChanged(state: CallAudioState?) {
+        if (Build.VERSION.SDK_INT >= 34 || state == null) return
+        CallHub.routeChanged(RouteInfo(routeOfAudioState(state.route), routesOfMask(state.supportedRouteMask)))
+    }
+
+    @RequiresApi(34)
+    override fun onCallEndpointChanged(endpoint: CallEndpoint) {
+        current = endpoint
+        if (endpoint.endpointType == CallEndpoint.TYPE_BLUETOOTH) lastBluetooth = endpoint
+        reportEndpoints()
+    }
+
+    @RequiresApi(34)
+    override fun onAvailableCallEndpointsChanged(available: List<CallEndpoint>) {
+        endpoints = available
+        reportEndpoints()
+    }
+
+    @RequiresApi(34)
+    private fun reportEndpoints() {
+        val now = current as? CallEndpoint ?: return
+        val all = endpoints.filterIsInstance<CallEndpoint>().map(::routeOfEndpoint).toSet() + routeOfEndpoint(now)
+        CallHub.routeChanged(RouteInfo(routeOfEndpoint(now), all))
+    }
+
+    /** Ask Telecom for [route]; false = it cannot be asked for (not there now). */
+    fun requestRoute(route: AudioRoute): Boolean {
+        if (ended) return false
+        return if (Build.VERSION.SDK_INT >= 34) requestEndpoint(route) else {
+            val r = audioStateRoute(route) ?: return false
+            @Suppress("DEPRECATION") setAudioRoute(r)
+            true
+        }
+    }
+
+    @RequiresApi(34)
+    private fun requestEndpoint(route: AudioRoute): Boolean {
+        val list = endpoints.filterIsInstance<CallEndpoint>()
+        val target = (lastBluetooth as? CallEndpoint)?.takeIf { route == AudioRoute.Bluetooth && it in list }
+            ?: list.firstOrNull { routeOfEndpoint(it) == route }
+            ?: return false
+        requestCallEndpointChange(target, onMain, object : OutcomeReceiver<Void, CallEndpointException> {
+            override fun onResult(result: Void?) {}
+            override fun onError(error: CallEndpointException) {
+                Log.w(TAG, "could not move the call's sound to $route: ${error.message}")
+                // Say again where it is, so the page and the notification stop showing the wish.
+                reportEndpoints()
+            }
+        })
+        return true
+    }
 
     init {
         setConnectionProperties(PROPERTY_SELF_MANAGED)
@@ -209,6 +317,10 @@ class TelecomCallPlatform(
         CallHub.connection?.setActive()
         currentBot?.let { CallService.showAnswered(context, it) }
     }
+
+    override fun requestRoute(route: AudioRoute): Boolean = CallHub.connection?.requestRoute(route) ?: false
+
+    override fun showAudio(audio: CallAudio) { CallService.showAudio(context, audio) }
 
     override fun stop(reason: String?) {
         timeout?.let { main.removeCallbacks(it) }

@@ -18,6 +18,7 @@ import type { SpeechDeps, SpeechSetup } from '../lib/voice/speech-setup.ts'
 import { createThrottle, type Throttle } from '../lib/access/throttle.ts'
 import { createVoiceService, type VoiceService } from '../lib/voice/voice.ts'
 import { authRoutes, parseCookies, SESSION_COOKIE } from './auth-routes.ts'
+import { androidRoutes } from './android-routes.ts'
 import { avatarRoutes } from './avatar-routes.ts'
 import { boardRoutes } from './board-routes.ts'
 import { botAdminRoutes, type BotAdminDeps } from './bot-admin-routes.ts'
@@ -188,6 +189,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
         seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: opts.botAdmin,
       })) ??
       (await avatarRoutes(req, url, ctx, opts)) ??
+      (await androidRoutes(req, url, ctx, opts)) ??
       (await setupRoutes(req, url, ctx, { seeyouraiHome: homeOf(opts), port: opts.port, hasSession: opts.hasSession, deps: opts.setup })) ??
       (await updateRoutes(req, url, ctx, {
         harnessDir, seeyouraiHome: homeOf(opts), port: opts.port, runner: shortcutTarget(homeOf(opts), harnessDir).runner, deps: opts.harnessUpdate,

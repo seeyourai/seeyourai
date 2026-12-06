@@ -1,0 +1,129 @@
+package com.seeyourai.app
+
+// Updating the app from the dashboard it is connected to. The dashboard offers its newest build
+// at GET /api/android/latest ({versionCode, versionName, sha256, size, file}) and the APK at
+// GET /api/android/apk (seeyourai: src/commands/android-routes.ts). The pure rules live here,
+// shared and tested on the host; the download and the install are platform code (Android:
+// AppUpdater, PackageInstaller).
+//
+// The rules:
+//  - Only from the origin the person connected to (https, or the plain-http localhost a debug build
+//    allows), and never through a redirect: a 3xx is a refusal, not a hop.
+//  - Only a build whose versionCode is higher than the installed one.
+//  - At most MAX_UPDATE_BYTES, and exactly the size latest.json says, with exactly its SHA-256.
+//  - Android itself installs it only over a build signed with the same key.
+
+/** The paths on the dashboard. */
+const val LATEST_PATH = "/api/android/latest"
+const val APK_PATH = "/api/android/apk"
+
+/** No build of this app is anywhere near this; a bigger one is refused before it is downloaded. */
+const val MAX_UPDATE_BYTES: Long = 200L * 1024 * 1024
+
+/** What the dashboard offers. */
+data class LatestBuild(val versionCode: Long, val versionName: String, val sha256: String, val size: Long)
+
+private val NAME_RE = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+private val SHA_RE = Regex("^[0-9a-f]{64}$")
+
+/** A whole number from decoded JSON (org.json gives Int, Long or Double), else null. */
+private fun whole(v: Any?): Long? = when (v) {
+    is Int -> v.toLong()
+    is Long -> v
+    is Double -> if (v == kotlin.math.floor(v) && v >= 0 && v < 9.0e15) v.toLong() else null
+    else -> null
+}
+
+/** latest.json, decoded into a map by the platform, checked field by field; null if anything is off. */
+fun parseLatest(json: Map<String, Any?>): LatestBuild? {
+    val code = whole(json["versionCode"]) ?: return null
+    val name = json["versionName"] as? String ?: return null
+    val sha = json["sha256"] as? String ?: return null
+    val size = whole(json["size"]) ?: return null
+    if (code < 1 || !NAME_RE.matches(name) || !SHA_RE.matches(sha) || size < 1 || size > MAX_UPDATE_BYTES) return null
+    return LatestBuild(code, name, sha, size)
+}
+
+/** Is [offered] an update for an app at [installed]? Only strictly higher: never a downgrade or a reinstall. */
+fun isUpdate(offered: Long, installed: Long): Boolean = offered > installed
+
+/**
+ * May the app fetch [url] for an update while connected to [server]? Only the same origin, and
+ * only https unless the person connected over plain http (a debug build's localhost; a release
+ * build allows no cleartext at all).
+ */
+fun updateUrlAllowed(server: String, url: String): Boolean {
+    val s = originOf(server) ?: return false
+    val u = originOf(url) ?: return false
+    return s == u
+}
+
+/** The update URLs on [server]; null when it is not a usable address. */
+fun updateUrls(server: String): Pair<String, String>? {
+    val o = originOf(server) ?: return null
+    return (o + LATEST_PATH) to (o + APK_PATH)
+}
+
+/** A download's bytes against what latest.json promised: null = fine, else why not. */
+fun checkDownload(build: LatestBuild, size: Long, sha256: String): String? = when {
+    size != build.size -> "the download is $size bytes, the dashboard said ${build.size}"
+    !sha256.equals(build.sha256, ignoreCase = true) -> "the download's SHA-256 is not the one the dashboard gave"
+    else -> null
+}
+
+/** Bytes as lowercase hex (for a digest). */
+fun hexOf(bytes: ByteArray): String = bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+/** What the page hears in `app.update` and as the answer to `app.checkUpdate`. */
+fun updateToPage(build: LatestBuild?, installed: Long): Map<String, Any?> =
+    if (build != null && isUpdate(build.versionCode, installed)) {
+        mapOf("available" to true, "versionName" to build.versionName, "versionCode" to build.versionCode)
+    } else {
+        mapOf("available" to false)
+    }
+
+/** The platform's updater, as the bridge sees it. */
+interface AppUpdates {
+    /** Ask the dashboard; [done] gets the `app.update` map (also when the check failed: available false). */
+    fun check(done: (Map<String, Any?>) -> Unit)
+}
+
+/** After a failed check (no answer, a sign-in page's 403), the next page load may retry this soon. */
+const val UPDATE_RETRY_MS: Long = 60_000
+/** Coming back to the app re-checks once the last answered check is this old. */
+const val UPDATE_RECHECK_MS: Long = 6L * 60 * 60 * 1000
+
+/**
+ * When the app asks the dashboard for an update. A check counts as done only when the dashboard
+ * answered it (200: a build, or 404: none); a failed one is retried on a later page load, at most
+ * once per [UPDATE_RETRY_MS]. Coming back to the foreground re-checks when the last answered check
+ * is older than [UPDATE_RECHECK_MS]. One check at a time. [now] is the clock (epoch ms); not thread
+ * safe: call it from one thread.
+ */
+class UpdateSchedule(private val now: () -> Long) {
+    private var lastAnswered: Long? = null
+    private var lastTried: Long? = null
+    private var inFlight = false
+
+    private fun retryDue(t: Long) = lastTried.let { it == null || t - it >= UPDATE_RETRY_MS }
+
+    /** A page finished loading: check now? */
+    fun onPageLoaded(): Boolean = !inFlight && lastAnswered == null && retryDue(now())
+
+    /** The app came back to the foreground: check now? */
+    fun onForeground(): Boolean {
+        if (inFlight) return false
+        val t = now()
+        val answered = lastAnswered ?: return retryDue(t)
+        return t - answered >= UPDATE_RECHECK_MS
+    }
+
+    /** A check is starting (also one the page asked for). */
+    fun started() { inFlight = true; lastTried = now() }
+
+    /** It ended; [answered]: the dashboard said 200 or 404. */
+    fun finished(answered: Boolean) {
+        inFlight = false
+        if (answered) lastAnswered = now()
+    }
+}
