@@ -76,7 +76,8 @@ export function usePageSDK<B extends SdkBot = SdkBot>(o: UsePageSdkOptions<B>): 
 
   // Hidden or closing: end any recording and hand the mic back at once (Android gives it to one app at a time).
   useEffect(() => {
-    const onHide = () => { if (document.hidden) host.hidden() }
+    // (Live talk begun with keepWhenHidden — an app call holds the mic — goes on in the background.)
+    const onHide = () => { if (document.hidden && !host.keepsWhenHidden()) host.hidden() }
     const onPageHide = () => host.hidden()
     document.addEventListener('visibilitychange', onHide)
     addEventListener('pagehide', onPageHide)

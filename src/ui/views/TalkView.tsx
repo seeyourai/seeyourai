@@ -25,6 +25,7 @@ import {
   FACE, HOLD_LEVEL_WORDS, HoldButton, LiveButton, LiveNews, LiveSign, MicIcon, MicLevel, OrbWord, Ring, useHoldToTalk, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
 import { usePageSDK } from '../usePageSDK.ts'
+import { appBridge, createAppCall } from '../app-call.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
 import { BuddyBar, Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, VoicePanel } from '../components/talk-parts.tsx'
@@ -251,7 +252,13 @@ export function TalkView() {
     }
   }, [full, exitFull])
   // ---- the engine
-  const { sdk, state, lines, live, threadError, avail, reloadAvail } = usePageSDK<TalkBot>({ profile: 'owner', bot, bots, onSelectBot: pickBot })
+  const { sdk, host, state, lines, live, threadError, avail, reloadAvail } = usePageSDK<TalkBot>({ profile: 'owner', bot, bots, onSelectBot: pickBot })
+  // In the Android app, Live is a phone call (app-call.ts); in a browser this does nothing.
+  const [callNote, setCallNote] = useState<string | null>(null)
+  useEffect(() => {
+    const call = createAppCall({ bridge: appBridge(window), sdk, host, notice: setCallNote })
+    return () => call?.dispose()
+  }, [sdk, host])
   const { onPointerDown } = useHoldToTalk(sdk)
   const now = useWaitClock(state.waitStart)
   // Setting up speech: asked for (chat's mic), or under way, or just over.
@@ -334,6 +341,7 @@ export function TalkView() {
   ) : null
   const notesEl = (
     <>
+      {callNote && <div className="talk-note warn">{callNote}</div>}
       {!listed && list.error && <div className="talk-note warn">Couldn't list the bots: {list.error}</div>}
       {botInfo && !botInfo.running && (
         <div className="talk-note warn">{botInfo.bot} isn't running. Your message will wait in its "voice" thread until it's back.</div>
