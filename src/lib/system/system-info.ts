@@ -4,7 +4,8 @@ import { execCapture, commandExists } from './proc.ts'
 import { headSha } from './git.ts'
 import { parseEnvFile } from '../bot/env-file.ts'
 import { botEnvPath, botsDirOf } from '../bot/bot-roster.ts'
-import { cmdArgs, flagValue, modelOf } from '../bot/bot-cmd.ts'
+import { modelOf } from '../bot/bot-cmd.ts'
+import { channelsOf } from '../bot/channel-flags.ts'
 
 export interface SystemInfo {
   osName: string
@@ -150,7 +151,7 @@ export interface BotHeadModelChannels {
   channels: string
 }
 
-// --model and --channels from the bot's BOT_CMD, and BOT_DIR's HEAD.
+// --model and every channel (plugin: and server:, from --channels or the development flag) from the bot's BOT_CMD, and BOT_DIR's HEAD.
 export async function bhBotHeadModelChannels(
   botDir: string,
   botName: string,
@@ -167,7 +168,7 @@ export async function bhBotHeadModelChannels(
 
   // The editor quotes a value like 'opus[1m]' (quoteArg in ui/views/BotPage.tsx): cmdArgs takes the quotes off.
   const model = claudeModelEnv || modelOf(botCmd) || 'system-default'
-  const channels = flagValue(cmdArgs(botCmd), '--channels') || '(none)'
+  const channels = channelsOf(botCmd).join(', ') || '(none)'
 
   return { headSha: head || '?', model, channels }
 }

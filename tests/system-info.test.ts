@@ -2,7 +2,10 @@
 // through — iproute2 (`ip`), net-tools/BSD (`ifconfig`), and `hostname -I`.
 
 import { describe, expect, test } from 'bun:test'
-import { parseInetAddrs } from '../src/lib/system/system-info.ts'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { bhBotHeadModelChannels, parseInetAddrs } from '../src/lib/system/system-info.ts'
 
 describe('parseInetAddrs', () => {
   test('parses `ip -o -4 addr show`, stripping the CIDR and ignoring broadcast', () => {
@@ -39,5 +42,29 @@ describe('parseInetAddrs', () => {
   test('returns [] for empty/garbage output', () => {
     expect(parseInetAddrs('')).toEqual([])
     expect(parseInetAddrs('no addresses here')).toEqual([])
+  })
+})
+
+describe('bhBotHeadModelChannels: the Channels line', () => {
+  const channelsFor = async (botCmd: string) => {
+    const home = await mkdtemp(join(tmpdir(), 'syai-info-'))
+    try {
+      await mkdir(join(home, 'bots'), { recursive: true })
+      await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_CMD="${botCmd}"\n`)
+      return (await bhBotHeadModelChannels(join(home, 'nowhere'), 'helperbot', home)).channels
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  }
+
+  test('lists server: channels as well as plugin: ones', async () => {
+    expect(await channelsFor('claude --dangerously-load-development-channels server:mail server:web server:telegram'))
+      .toBe('server:mail, server:web, server:telegram')
+    expect(await channelsFor('claude --channels plugin:telegram@claude-plugins-official --dangerously-load-development-channels server:mail'))
+      .toBe('plugin:telegram@claude-plugins-official, server:mail')
+  })
+
+  test('says (none) only when there really is none', async () => {
+    expect(await channelsFor('claude --model opus')).toBe('(none)')
   })
 })

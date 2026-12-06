@@ -39,7 +39,7 @@ import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
 import { notify, launchFastExitsPath } from './notify.ts'
 import { sleep } from '../lib/system/proc.ts'
 import { watchdogSyncRepo } from './sync.ts'
-import { provisionAgentFolder, provisionTelegramEnv, provisionTelegramServer } from './bot-folder.ts'
+import { provisionAgentFolder, provisionTelegramEnv, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
 import { checkLaunchDelivery, planLaunchDelivery, undeliveredSnapshot, type DeliveryDeps } from './delivery.ts'
 
 
@@ -143,6 +143,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   await provisionAgentFolder(ctx, log)
   await provisionTelegramEnv(ctx)
   await provisionTelegramServer(ctx, log)
+  await provisionTelegramPluginOff(ctx, log)
 
   // So the back-online ping can tell a deliberate restart (0) from a crash-loop relaunch
   // (>0) and throttle only the loop. See notify.ts readLaunchFastExits.

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startTelegramChannel, chunk, CONFLICT_ALERT_AFTER, type TelegramChannel } from '../channels/telegram/telegram.ts'
-import { tokenLockPath, tryTokenLock, releaseTokenLock, isTelegramServerCommand, type ProcessProbe } from '../channels/telegram/poller-lock.ts'
+import { tokenLockPath, tryTokenLock, releaseTokenLock, isTelegramServerCommand, isTelegramPluginCommand, type ProcessProbe } from '../channels/telegram/poller-lock.ts'
 import { formatPermissionPrompt, permissionChats } from '../channels/telegram/permissions.ts'
 import type { Update } from '../channels/telegram/bot-api.ts'
 
@@ -610,6 +610,67 @@ describe('one poller per token', () => {
     expect(existsSync(lock)).toBe(false)
     expect(isTelegramServerCommand('/usr/local/bin/seeyourai internal channel telegram')).toBe(true)
     expect(isTelegramServerCommand('/usr/local/bin/seeyourai internal channel mail')).toBe(false)
+  })
+
+  const PLUGIN_CMD = 'bun server.ts' // upstream's plugin: `bun server.ts` in its plugin folder
+
+  test('the upstream plugin running for this bot: told once, named with the fix, and never stopped', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'syai-tg-plug-'))
+    dirs.push(dir)
+    mkdirSync(join(dir, 'state'), { recursive: true })
+    writeFileSync(join(dir, 'state', 'bot.pid'), '555')
+    const killed: number[] = []
+    const probe: ProcessProbe = { alive: p => p === 555, command: p => (p === 555 ? PLUGIN_CMD : ''), kill: p => void killed.push(p) }
+    const api = fakeBotApi()
+    for (let i = 0; i < 6; i++) api.scripted.push({ error_code: 409, description: 'Conflict: terminated by other getUpdates request' })
+    const { clock, logs } = await start({ access: allowed, probe, dir, api, env: { BOT_DIR: '/srv/bots/helperbot' } })
+    for (let i = 0; i < 6; i++) { await clock.nextSleep(); clock.advance() }
+    await api.waitFor(() => api.named('getUpdates').length > 6)
+    expect(killed).toEqual([])
+    expect(logs.some(l => l.includes('replacing stale poller'))).toBe(false)
+    const alerts = api.named('sendMessage').filter(c => c.params.chat_id === ADMIN).map(c => c.params.text as string)
+    expect(alerts.filter(a => a.includes('Telegram plugin (pid 555)'))).toHaveLength(1)
+    expect(alerts.some(a => a.includes('409 Conflict'))).toBe(false) // the plugin message says it, once
+    expect(alerts[0]).toContain('/srv/bots/helperbot/.claude/settings.local.json')
+    expect(alerts[0]).toContain('"telegram@claude-plugins-official": false')
+  })
+
+  test('the plugin taking bot.pid after we started is found at the next 409', async () => {
+    const api = fakeBotApi()
+    api.scripted.push({ error_code: 409, description: 'Conflict: terminated by other getUpdates request' })
+    const dir = mkdtempSync(join(tmpdir(), 'syai-tg-plug2-'))
+    dirs.push(dir)
+    let pluginUp = false
+    const probe: ProcessProbe = { alive: p => pluginUp && p === 555, command: () => PLUGIN_CMD, kill: () => {} }
+    const { clock, stateDir } = await start({ access: allowed, probe, dir, api })
+    expect(api.named('sendMessage')).toEqual([])
+    writeFileSync(join(stateDir, 'bot.pid'), '555')
+    pluginUp = true
+    await clock.nextSleep(); clock.advance()
+    await api.waitFor(c => c.method === 'sendMessage' && c.params.text.includes('Telegram plugin (pid 555)'))
+  })
+
+  test('no plugin alert for our own pid, a dead pid, or a process that is not the plugin', async () => {
+    for (const [pid, probe] of [
+      [4242, { alive: () => true, command: () => PLUGIN_CMD, kill: () => {} }], // our own pid
+      [555, { alive: () => false, command: () => PLUGIN_CMD, kill: () => {} }], // dead
+      [555, { alive: () => true, command: () => '/usr/bin/vim notes.txt', kill: () => {} }], // recycled pid
+      [555, { alive: () => true, command: () => 'seeyourai internal channel telegram', kill: () => {} }], // our own server
+    ] as const) {
+      const dir = mkdtempSync(join(tmpdir(), 'syai-tg-noplug-'))
+      dirs.push(dir)
+      mkdirSync(join(dir, 'state'), { recursive: true })
+      writeFileSync(join(dir, 'state', 'bot.pid'), String(pid))
+      const api = fakeBotApi()
+      for (let i = 0; i < CONFLICT_ALERT_AFTER; i++) api.scripted.push({ error_code: 409, description: 'Conflict' })
+      const { clock } = await start({ access: allowed, probe, dir, api, pid: 4242 })
+      for (let i = 0; i < CONFLICT_ALERT_AFTER; i++) { await clock.nextSleep(); clock.advance() }
+      const told = api.named('sendMessage').map(c => c.params.text as string)
+      expect(told.some(t => t.includes('Telegram plugin'))).toBe(false)
+    }
+    expect(isTelegramPluginCommand('bun server.ts')).toBe(true)
+    expect(isTelegramPluginCommand('bun /h/channels/telegram/server.ts')).toBe(false)
+    expect(isTelegramPluginCommand('seeyourai internal channel telegram')).toBe(false)
   })
 
   test('a stale poller of the same bot (bot.pid) is stopped before polling, as upstream does', async () => {

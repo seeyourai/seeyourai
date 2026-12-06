@@ -74,11 +74,21 @@ wave.
    claude --dangerously-load-development-channels server:mail server:web server:telegram
    ```
 2. Restart that bot: `seeyourai bot restart <bot>`. At launch the harness adds the `telegram`
-   server to the bot's `.mcp.json`.
-3. Check it: DM the bot, and look for `polling as @<username>` in its MCP log.
+   server to the bot's `.mcp.json`, and turns the plugin off for that bot by setting
+   `"enabledPlugins": {"telegram@claude-plugins-official": false}` in the bot's
+   `.claude/settings.local.json` (your other keys stay). That matters when the plugin is enabled
+   globally in `~/.claude/settings.json`: Claude Code would still start it as a plain server that is
+   not in `--channels`, it would win the Telegram poller, and its messages would be dropped.
+3. Check it: DM the bot, and look for `polling as @<username>` in its MCP log. The bot's
+   `Channels:` line in `seeyourai info` lists the `server:` channels too.
+
+If the plugin does run for a `server:telegram` bot anyway (the bot's `bot.pid` names it, or
+Telegram keeps answering 409), the channel logs it, tells the operator on Telegram once, and names
+the `settings.local.json` fix. It never stops the plugin's process itself.
 
 **Rollback:** swap the two back and restart. The harness takes its `telegram` server out of
-`.mcp.json` again, so it can't poll beside the plugin.
+`.mcp.json` again, so it can't poll beside the plugin, and removes the `false` it wrote from
+`settings.local.json`. A plugin setting you made yourself is left as it is.
 
 Who gets permission prompts: `"permissionChats": ["<chat id>"]` in `access.json`; without it,
 the bot's `TELEGRAM_CHAT_ID`, if that chat is paired. A `permission-chats` file in the state dir
