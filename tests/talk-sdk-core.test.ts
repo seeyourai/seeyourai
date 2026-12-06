@@ -3,7 +3,7 @@
 // anchor-by-position reply rule.
 
 import { describe, expect, test } from 'bun:test'
-import { freshReplies, SPOKEN_SUFFIX, stripSuffix, toSdkLine, type ChatLine } from '../packages/talk-sdk/src/browser/conversation.ts'
+import { freshReplies, SPOKEN_SUFFIX, spokenNote, stripSuffix, toSdkLine, type ChatLine } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { memoryKV, NO_VOICE_HOST, readStoredVoice, resolveVoice, sampleName, speechEngineSentence, VOICE_KEYS, writeVoicePatch, type VoiceHost } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { hasCapability, PROFILES, refusal, SDK_METHODS } from '../packages/talk-sdk/src/browser/profiles.ts'
 import { createRecorder, MIN_HOLD_MS, pickMime, RELEASE_MIC_AFTER_MS, TAIL_MS, type RecPhase } from '../packages/talk-sdk/src/browser/recorder.ts'
@@ -290,5 +290,43 @@ describe('conversation: anchor by POSITION', () => {
   test('the spoken suffix is stripped for display and for pages', () => {
     expect(stripSuffix('hi' + SPOKEN_SUFFIX)).toBe('hi')
     expect(toSdkLine('sparkbot', L('x', 'in', 'hello' + SPOKEN_SUFFIX))).toMatchObject({ from: 'me', text: 'hello', images: [] })
+  })
+})
+
+describe('spokenNote', () => {
+  const modes = ['call', 'live', 'clip'] as const
+  test('every mode, aloud or not: one parenthesised line that keeps the recognisable phrases', () => {
+    for (const mode of modes) for (const spokenReply of [true, false]) {
+      const n = spokenNote({ mode, spokenReply })
+      expect(n.startsWith('\n\n(spoken on ')).toBe(true)
+      expect(n.endsWith(')')).toBe(true)
+      expect(n.slice(2)).not.toContain('\n')
+      expect(n).toContain('transcribed locally')
+      expect(n).toContain('may contain mis-hearings')
+      expect(stripSuffix('hi' + n)).toBe('hi')
+    }
+  })
+  test('call and live: noisy-turn advice and the speakable rule, whatever spokenReply says', () => {
+    for (const mode of ['call', 'live'] as const) for (const spokenReply of [true, false]) {
+      const n = spokenNote({ mode, spokenReply })
+      expect(n).toContain('check a key word that looks off before acting')
+      expect(n).toContain('read aloud')
+      expect(n).toContain('no markdown, lists, code or URLs')
+    }
+    expect(spokenNote({ mode: 'call', spokenReply: true })).toContain('live call in the See Your AI app')
+    expect(spokenNote({ mode: 'live', spokenReply: true })).toContain('hands-free Live talk')
+  })
+  test('clip: the speakable rule only when the reply is read aloud, else it is shown as text', () => {
+    const aloud = spokenNote({ mode: 'clip', spokenReply: true })
+    const text = spokenNote({ mode: 'clip', spokenReply: false })
+    expect(aloud).toContain('voice message')
+    expect(aloud).toContain('no markdown, lists, code or URLs')
+    expect(text).toContain('shown as text')
+    expect(text).not.toContain('no markdown')
+  })
+  test('the notes differ by mode, and an older note is still stripped', () => {
+    expect(new Set(modes.map(mode => spokenNote({ mode, spokenReply: true }))).size).toBe(3)
+    const old = '\n\n(spoken on the See Your AI talk page, transcribed locally — may contain mis-hearings. Your reply is read aloud: keep it short and speakable — no markdown, lists, code or URLs.)'
+    expect(stripSuffix('hello' + old)).toBe('hello')
   })
 })

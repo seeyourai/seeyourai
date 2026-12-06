@@ -18,7 +18,7 @@ export {
 } from './browser/sdk.ts'
 export { appTransport, followThread, fromAppLine, type AppCalls, type AppLine, type FollowOptions } from './browser/app-thread.ts'
 export { PROFILES, SdkRefused, type Capability, type ProfileName, type SdkMethod } from './browser/profiles.ts'
-export { SPOKEN_SUFFIX, stripSuffix, toSdkLine, type ChatLine, type SdkLine } from './browser/conversation.ts'
+export { SPOKEN_SUFFIX, spokenNote, stripSuffix, toSdkLine, type ChatLine, type SdkLine, type SpokenMode } from './browser/conversation.ts'
 export { memoryKV, NO_VOICE_HOST, safeKV, type KV, type VoiceHost, type VoicePatch, type VoicePrefs, type VoiceState } from './browser/prefs.ts'
 export type { LiveChatEnd, LiveNote, Transcript, TranscribeOptions } from './browser/live-chat.ts'
 

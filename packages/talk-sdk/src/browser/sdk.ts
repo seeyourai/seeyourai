@@ -7,7 +7,7 @@
 // and chat.send() prime speech before their first await, which lets Android speak the answer.
 
 import { isMessageId, isReactionEmoji, type ReactionSummary } from '../../../../src/lib/channels/chat-reactions.ts'
-import { elapsed, freshReplies, SPOKEN_SUFFIX, THREAD, toSdkLine, type ChatLine, type SdkLine } from './conversation.ts'
+import { elapsed, freshReplies, spokenNote, THREAD, toSdkLine, type ChatLine, type SdkLine, type SpokenMode } from './conversation.ts'
 import {
   NO_VOICE_HOST, readStoredVoice, resolveVoice, sampleName, writeVoicePatch,
   type KV, type StoredVoice, type VoiceHost, type VoicePatch, type VoicePrefs, type VoiceState,
@@ -215,8 +215,8 @@ export interface PageSdkOptions {
   clearTimeout?: (t: unknown) => void
   callbacks?: SdkCallbacks
   /**
-   * Appended to a SPOKEN question (default SPOKEN_SUFFIX, the dashboard's). An app whose server
-   * frames every line itself passes ''.
+   * Appended to every SPOKEN question, whatever the mode. Left out: the dashboard's note, which
+   * says how it was spoken (spokenNote). An app whose server frames every line itself passes ''.
    */
   spokenSuffix?: string
 }
@@ -229,6 +229,8 @@ export interface SdkHost<B extends SdkBot> {
   setVoiceHost(h: VoiceHost): void
   setBots(bots: readonly B[]): void
   setCallbacks(c: SdkCallbacks): void
+  /** Where Live runs: 'app-call' = a call inside the See Your AI app (the note says so); null = the browser. */
+  setSurface(s: 'app-call' | null): void
   /** The page was hidden or is closing: drop a hold, send a finished question now, hand the mic back. */
   hidden(): void
   /**
@@ -249,7 +251,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
   const setT = o.setTimeout ?? ((fn, ms) => setTimeout(fn, ms))
   const clearT = o.clearTimeout ?? (t => clearTimeout(t as ReturnType<typeof setTimeout>))
   let cb: SdkCallbacks = { ...(o.callbacks ?? {}) }
-  const spokenSuffix = o.spokenSuffix ?? SPOKEN_SUFFIX
+  let surface: 'app-call' | null = null
 
   // ---- state
   let bot = o.bot
@@ -362,6 +364,9 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     } catch (e) { questions.drop(q); throw e }
   }
 
+  /** The note after a spoken question: fixed when the app gave one, else by how it was spoken. */
+  const note = (mode: SpokenMode) => o.spokenSuffix ?? spokenNote({ mode, spokenReply: state.autoSpeak && !state.voice.muted })
+
   const sendAudio = async (blob: Blob) => {
     const b = bot
     const myConv = conv
@@ -380,7 +385,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       }
       commit({ heard: t.text, heardTyped: false })
       setPhase('sending')
-      const rec = await post(false, () => o.transport.chatSend(b, THREAD, t.text + spokenSuffix))
+      const rec = await post(false, () => o.transport.chatSend(b, THREAD, t.text + note('clip')))
       if (myConv !== conv) return
       ask(rec.id, t.text, false)
     } catch (e) {
@@ -485,7 +490,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       anchor = null // a line that comes meanwhile belongs to what was asked before
       quietAfter = false
       clearGiveUp()
-      const rec = await o.transport.chatSend(b, THREAD, text + spokenSuffix)
+      const rec = await o.transport.chatSend(b, THREAD, text + note(surface ? 'call' : 'live'))
       mine.set(rec.id, q)
       questions.sent(q, rec.id)
       if (myConv !== conv || seq !== askSeq || disposed) return
@@ -821,6 +826,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     setVoiceHost(h) { voiceHost = h; revoice() },
     setBots(list) { bots = [...list] },
     setCallbacks(c) { cb = { ...cb, ...c } },
+    setSurface(s) { surface = s },
     setLive(patch) { liveOver = patch ? { ...patch } : {} },
     keepsWhenHidden: () => liveChat.on && liveKeeps,
     hidden() {

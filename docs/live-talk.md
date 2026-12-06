@@ -207,6 +207,12 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
 - `host.setLive(patch)` sets limits for the NEXT live talk over `PageSdkOptions.live` (`null`: back
   to those); `host.keepsWhenHidden()` says whether the one that is on began with `keepWhenHidden`
   (a page then need not call `host.hidden()` for a tab that is merely hidden).
+- The note added after a SPOKEN question (typed ones carry none) says how it was spoken, so the bot
+  knows a transcript may be wrong and whether its reply is heard: `spokenNote({ mode, spokenReply })`
+  with `mode` `'call'` (Live inside the app's call: `host.setSurface('app-call')`, which
+  `createAppCall` sets), `'live'` (Live in a browser) or `'clip'` (one hold-to-talk message).
+  `spokenReply` is the SDK's speak-replies state. All three keep "transcribed locally" and "may
+  contain mis-hearings". `PageSdkOptions.spokenSuffix` still replaces the note (`''`: none).
 - In the See Your AI Android app, Live is a phone call (`src/ui/app-call.ts`). The app offers the
   page `window.seeyourai` with capability `call` 2 or more; only then does the Talk page call
   `call.start {bot}` (no ring) as Live starts, `call.answered` once it listens, and `call.end` when
