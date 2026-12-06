@@ -66,20 +66,30 @@ test('made, started, reachable; stopped for good; removed, folder kept', async (
   // Each round of it is a signal: waiting for "it has looked again, twice" needs no clock.
   const rounds = new Changes()
   let round = 0
-  const watch = setInterval(async () => {
+  // One round at a time, as a real service manager does: a round that looks while the last one
+  // is still starting the session would see no session either, start a second, and (the second
+  // new-session failing, as it must) still be counted. Only a session that started counts.
+  let busy: Promise<void> | null = null
+  const round1 = async (): Promise<void> => {
     try {
-      if (!loaded || (await hasSession('scout')) || !loaded) return
-      await newSession('scout', { cwd: root, command: ['sleep', '60'] })
-      revived++ // counted once its session is there
+      if (!loaded || (await hasSession('scout'))) return
+      if (await newSession('scout', { cwd: root, command: ['sleep', '60'] })) revived++ // counted once its session is there
     } finally {
       round++
       rounds.ping()
     }
+  }
+  const watch = setInterval(() => {
+    if (busy) return
+    busy = round1().finally(() => { busy = null })
   }, 100)
   /** Resolves when `n` whole rounds have run that started after now. */
   const roundsFromNow = async (n: number): Promise<void> => { const t = round + n + 1; await rounds.until(() => round >= t, `${n} rounds of the service`) }
   const supervised = (): LifecycleDeps => ({ ...life(), platform: 'darwin', uid: 501, exec: async cmd => {
-    if (cmd[1] === 'bootout') loaded = false
+    if (cmd[1] === 'bootout') {
+      loaded = false
+      await busy // unloading waits for a start already under way, so nothing starts after it
+    }
     if (cmd[1] === 'bootstrap') loaded = true
     return { code: cmd[1] === 'print' && !loaded ? 113 : 0, stdout: '', stderr: '' }
   } })

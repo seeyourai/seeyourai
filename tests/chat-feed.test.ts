@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createChatFeed, FEED_RING, FEED_TEXT_CHARS, feedItemOf, parseCursor, type ChatFeed } from '../src/commands/chat-feed.ts'
+import { createChatFeed, FEED_HELD_SCAN_MS, FEED_RING, FEED_TEXT_CHARS, feedItemOf, parseCursor, type ChatFeed } from '../src/commands/chat-feed.ts'
 import { NOTIFY_FEED_PATH, notifyRoutes } from '../src/commands/notify-routes.ts'
 import { threadPath } from '../src/commands/chat.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
@@ -116,6 +116,18 @@ describe('the feed', () => {
     await new Promise(r => setImmediate(r))
     fire(45_000)
     expect(await idle).toEqual({ cursor: r.cursor, items: [] })
+    expect(feed.stats().waiting).toBe(0)
+  })
+
+  test('a held read finds a message whose file event never came, at its next look', async () => {
+    write('helperbot', 'voice', '')
+    const { feed, fire } = track(harness())
+    const { cursor } = await feed.read({})
+    const held = feed.read({ cursor, waitMs: 60_000 })
+    await new Promise(r => setImmediate(r))
+    write('helperbot', 'voice', line('out', 'no event for this one')) // the watch said nothing
+    fire(FEED_HELD_SCAN_MS)
+    expect((await held).items.map(i => i.text)).toEqual(['no event for this one'])
     expect(feed.stats().waiting).toBe(0)
   })
 

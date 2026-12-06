@@ -64,6 +64,10 @@ export const FEED_BACKFILL_ITEMS = 20
 /** Longest a read is held. The app asks for a little less, and its own timeout is a little more. */
 export const FEED_MAX_WAIT_MS = 240_000
 export const FEED_SWEEP_MS = 30_000
+/** While a read is held, how often the files are looked at anyway: an event the system never
+ *  delivered (one for a write just after the watcher was set up is) must not cost the reader the
+ *  whole slow sweep. Sizes only; the first look is cheap. */
+export const FEED_HELD_SCAN_MS = 2_000
 export const FEED_RESCAN_MS = 60_000
 export const FEED_IDLE_STOP_MS = 10 * 60_000
 /** Threads whose "out" lines are not for this dashboard's person. */
@@ -82,6 +86,7 @@ export interface ChatFeedDeps {
   clearTimer?: (h: unknown) => void
   epoch?: string
   sweepMs?: number
+  heldScanMs?: number
   rescanMs?: number
   idleStopMs?: number
   log?: (line: string) => void
@@ -319,14 +324,23 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
         if (!items.length && waitMs > 0 && running && !q.signal?.aborted) {
           await new Promise<void>(resolve => {
             let timer: unknown
+            let looking: unknown
             const done = () => {
               waiters.delete(done)
               if (timer !== undefined) clearTimer(timer)
+              if (looking !== undefined) clearTimer(looking)
+              looking = undefined
               q.signal?.removeEventListener('abort', done)
               resolve()
             }
             waiters.add(done)
             timer = setTimer(done, waitMs)
+            const look = () => {
+              if (!waiters.has(done)) return
+              void scan() // wakes this read (and the others) when it finds a message
+              if (waiters.has(done)) looking = setTimer(look, d.heldScanMs ?? FEED_HELD_SCAN_MS)
+            }
+            looking = setTimer(look, d.heldScanMs ?? FEED_HELD_SCAN_MS)
             q.signal?.addEventListener('abort', done)
           })
           items = after()
