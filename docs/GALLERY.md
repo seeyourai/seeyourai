@@ -78,6 +78,14 @@ The same dashboard, on a small screen.
 
 <img src="media/home-phone.webp" width="300" alt="Your bots on a phone"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
 
+## Board
+
+A bot's to-do list: To Do is the queue in the order the work is done, with its priority and dates on each card.
+
+<img src="media/board-phone.webp" width="300" alt="A bot's Board as a queue on a phone"> <img src="media/board-priority-phone.webp" width="300" alt="The same Board sorted by priority">
+
+![A bot's Board on a computer](media/board-desktop.webp)
+
 ## Terminal
 
 Watch a bot's session and type into it.

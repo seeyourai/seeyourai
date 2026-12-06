@@ -1,13 +1,18 @@
 // A bot's Board tab: what it is doing and what it needs to do, as lanes of cards side by side
 // (a lane per status, each scrolling on its own; on a phone the lanes swipe). The files are
 // Backlog.md's, in the bot's backlog/ folder (lib/bot/board.ts); this is a rendering of them.
-// Drag a card to another lane or to another place in its lane; tap it for its details and to
-// leave a note. What the person changes here is mailed to the bot (the daemon does that).
+// Each lane is ordered by the Sort control at the top (queue, priority, newest, oldest or title;
+// board-sort.ts), remembered on this device. The Queue is the order the work is done in: its first
+// lane numbers its cards, and a card is put in another place there by drag or from its sheet.
+// Drag a card to another lane, or, in the Queue, to another place in its lane; tap it for its details and to leave a note. What the person changes
+// here is mailed to the bot (the daemon does that).
 
 import { useEffect, useState } from 'react'
 import { api, type BotBoard } from '../api.ts'
-import { assigneeKind, HUMAN, PRIORITIES, priorityOf, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
-import { cardOpen, chipLabel, dropIndex, laneOf, parseLabels } from '../board-view.ts'
+import { assigneeKind, HUMAN, isDone, PRIORITIES, priorityOf, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
+import { cutLane, dateParts, DEFAULT_SORT, DONE_SHOWN, followedDate, fullDates, queueIndex, readSort, reorderable, SORT_INFO, SORT_MODES, writeSort, type QueueStep, type SortMode } from '../board-sort.ts'
+import { cardOpen, chipLabel, dropIndex, laneCards, moveFor, parseLabels, showsPosition } from '../board-view.ts'
+import { deviceKV } from '../chat-seen.ts'
 import { botTabHref, boardTaskOf } from '../bot-tabs.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { ErrorBox } from './basics.tsx'
@@ -21,6 +26,9 @@ export function BoardTab({ bot }: { bot: string }) {
   useEffect(() => setMine(null), [poll.data])
   const board = mine ?? poll.data
   const [error, setError] = useState<string | null>(null)
+  // One choice for every board on this device.
+  const [sort, setSort] = useState<SortMode>(() => readSort(deviceKV))
+  const onSort = (m: SortMode) => { setSort(m); writeSort(deviceKV, m) }
 
   const act: Act = async a => {
     setError(null)
@@ -48,31 +56,53 @@ export function BoardTab({ bot }: { bot: string }) {
     <>
       {error && <ErrorBox error={error} />}
       {poll.error && !error && <ErrorBox error={`${poll.error}. Showing the last good board.`} />}
-      <BoardView bot={bot} board={board} act={act} open={open} onOpen={onOpen} />
+      <BoardView bot={bot} board={board} act={act} open={open} onOpen={onOpen} sort={sort} onSort={onSort} />
     </>
   )
 }
 
 /** The lanes and their cards, for a board already read. */
-export function BoardView({ bot, board, act, open = null, onOpen = () => {} }: {
+export function BoardView({ bot, board, act, open = null, onOpen = () => {}, sort = DEFAULT_SORT, onSort = () => {}, now = Date.now() }: {
   bot: string; board: Board; act: Act
   /** The id of the card whose details are open, and how to open one (null: close; `replace`: no new history entry). */
   open?: string | null; onOpen?: (id: string | null, replace?: boolean) => void
+  /** How the lanes are ordered, and what changes it. */
+  sort?: SortMode; onSort?: (m: SortMode) => void
+  /** The time the cards' ages are told from (a test fixes it). */
+  now?: number
 }) {
   const [adding, setAdding] = useState<string | null>(null)
+  // The Done lanes opened to every card; per visit, not remembered.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [drag, setDrag] = useState<string | null>(null)
   const [over, setOver] = useState<{ lane: string; index: number } | null>(null)
   const { task, stale } = cardOpen(board, open)
   useEffect(() => { if (stale) onOpen(null, true) }, [stale]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const dragFrom = drag ? board.tasks.find(t => t.id === drag)?.status : undefined
+  // Another place in the same lane means something only in the Queue's lanes; elsewhere it is not a drop at all.
+  const droppable = (lane: string) => !!drag && moveFor(sort, drag, dragFrom, lane, 0, isDone(lane, board.statuses)) !== null
+
   const drop = (lane: string) => {
-    if (drag && over?.lane === lane) void act({ action: 'move', id: drag, status: lane, index: over.index })
+    const move = drag && over?.lane === lane ? moveFor(sort, drag, dragFrom, lane, over.index, isDone(lane, board.statuses)) : null
+    if (move) void act(move)
     setDrag(null)
     setOver(null)
   }
 
   return (
     <div className="bd" data-testid="board">
+      <div className="bd-bar">
+        <label className="bd-sort" data-testid="board-sort">
+          <span className="bd-sort-k">Sort:</span>
+          <b>{SORT_INFO[sort].label}</b>
+          <span className="bd-sort-v" aria-hidden="true">▾</span>
+          <select value={sort} onChange={e => onSort(e.target.value as SortMode)} aria-label="Sort cards">
+            {SORT_MODES.map(m => <option key={m} value={m}>{SORT_INFO[m].label}</option>)}
+          </select>
+        </label>
+        <span className="bd-sort-hint">{SORT_INFO[sort].hint}</span>
+      </div>
       {!board.tasks.length && (
         <div className="bd-empty" data-testid="board-empty">
           <b>Nothing on {bot}'s board yet.</b>
@@ -83,16 +113,22 @@ export function BoardView({ bot, board, act, open = null, onOpen = () => {} }: {
       )}
       <div className="bd-lanes" data-testid="board-lanes">
         {board.statuses.map(status => {
-          const cards = laneOf(board, status)
+          const finished = isDone(status, board.statuses)
+          const cards = laneCards(board, status, sort)
+          const { shown, hidden } = cutLane(cards, finished, expanded.has(status))
           const others = cards.filter(c => c.id !== drag)
-          const line = drag && over?.lane === status ? over.index : -1
+          const shownOthers = shown.filter(c => c.id !== drag)
+          const hot = over?.lane === status && droppable(status)
+          const line = hot && reorderable(sort, finished) ? over!.index : -1
+          const numbered = showsPosition(sort, status, board.statuses)
+          const follow = followedDate(sort, finished)
           return (
             <section
               key={status}
-              className={`bd-lane${line >= 0 ? ' over' : ''}`}
+              className={`bd-lane${hot ? ' over' : ''}`}
               data-lane={status}
               onDragOver={e => {
-                if (!drag) return
+                if (!drag || !droppable(status)) return
                 e.preventDefault()
                 if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains('bd-cards')) setOver({ lane: status, index: others.length })
               }}
@@ -111,12 +147,15 @@ export function BoardView({ bot, board, act, open = null, onOpen = () => {} }: {
                 />
               )}
               <div className="bd-cards">
-                {cards.map(c => (
+                {shown.map((c, i) => (
                   <div key={c.id} style={{ display: 'contents' }}>
                     {line >= 0 && others[line]?.id === c.id && <div className="bd-drop" />}
                     <Card
                       task={c}
                       bot={bot}
+                      now={now}
+                      follow={follow}
+                      position={numbered ? i + 1 : undefined}
                       dragging={drag === c.id}
                       onOpen={() => onOpen(c.id)}
                       onDragStart={() => setDrag(c.id)}
@@ -125,14 +164,23 @@ export function BoardView({ bot, board, act, open = null, onOpen = () => {} }: {
                     />
                   </div>
                 ))}
-                {line >= others.length && <div className="bd-drop" />}
+                {line >= shownOthers.length && <div className="bd-drop" />}
+                {hidden > 0 && <button className="bd-more" onClick={() => setExpanded(new Set([...expanded, status]))}>Show all {cards.length}</button>}
+                {finished && expanded.has(status) && cards.length > DONE_SHOWN && (
+                  <button className="bd-more" onClick={() => setExpanded(new Set([...expanded].filter(s => s !== status)))}>Show fewer</button>
+                )}
                 {!cards.length && !adding && <div className="bd-none">Nothing here</div>}
               </div>
             </section>
           )
         })}
       </div>
-      {task && <Sheet key={task.id} task={task} bot={bot} statuses={board.statuses} act={act} onClose={() => onOpen(null)} />}
+      {task && (
+        <Sheet
+          key={task.id} task={task} bot={bot} statuses={board.statuses} act={act} onClose={() => onOpen(null)}
+          queue={showsPosition(sort, task.status, board.statuses) ? laneCards(board, task.status, sort) : undefined}
+        />
+      )}
     </div>
   )
 }
@@ -148,13 +196,17 @@ export function PriorityChip({ priority }: { priority: string | undefined }) {
   return p === 'none' ? null : <span className={`bd-pri ${p}`} title={`${p} priority`}>{p}</span>
 }
 
-function Card({ task, bot, dragging, onOpen, onDragStart, onDragEnd, onOver }: {
-  task: BoardTask; bot: string; dragging: boolean
+function Card({ task, bot, now, follow, position, dragging, onOpen, onDragStart, onDragEnd, onOver }: {
+  task: BoardTask; bot: string; now: number; follow: 'updated' | 'created' | null; dragging: boolean
+  /** Its place in the queue (1 = next), in the first lane of the Queue; none elsewhere. */
+  position?: number
   onOpen: () => void; onDragStart: () => void; onDragEnd: () => void; onOver: (after: boolean) => void
 }) {
+  const p = priorityOf(task.priority)
+  const dates = dateParts(task, now)
   return (
     <article
-      className={`bd-card${dragging ? ' dragging' : ''}`}
+      className={`bd-card${p === 'none' ? '' : ` pri-${p}`}${dragging ? ' dragging' : ''}`}
       draggable
       data-task={task.id}
       onClick={onOpen}
@@ -169,13 +221,20 @@ function Card({ task, bot, dragging, onOpen, onDragStart, onDragEnd, onOver }: {
         onOver(e.clientY > r.top + r.height / 2)
       }}
     >
-      <div className="bd-title">{task.title}</div>
+      <div className="bd-title">{position !== undefined && <span className="bd-pos" title={`${position === 1 ? 'Next up' : `Number ${position} in the queue`}`} data-testid="card-position">{position}</span>}{task.title}</div>
       <div className="bd-meta">
         <PriorityChip priority={task.priority} />
         {task.assignee.map(a => <Who key={a} assignee={a} bot={bot} />)}
         {task.labels.map(l => <span key={l} className="bd-label">{l}</span>)}
         {task.comments.length > 0 && <span className="bd-n" title={`${task.comments.length} note${task.comments.length === 1 ? '' : 's'}`}>💬 {task.comments.length}</span>}
       </div>
+      {dates.length > 0 && (
+        <div className="bd-dates" data-testid="card-dates">
+          {dates.map((d, i) => (
+            <span key={d.kind}>{i > 0 && ' · '}<span className={d.kind === follow || dates.length === 1 ? 'by' : undefined}>{d.text}</span></span>
+          ))}
+        </div>
+      )}
     </article>
   )
 }
@@ -190,8 +249,31 @@ function AddCard({ onAdd, onCancel }: { onAdd: (title: string) => Promise<void>;
   )
 }
 
+/** Where a card stands in the queue, and the three ways to move it: up one, down one, to the top. */
+function QueueSteps({ task, queue, act }: { task: BoardTask; queue: BoardTask[]; act: Act }) {
+  const at = queue.findIndex(t => t.id === task.id)
+  if (at < 0) return null
+  const go = (step: QueueStep) => {
+    const index = queueIndex(queue, task.id, step)
+    if (index !== null) void act({ action: 'move', id: task.id, status: task.status, index })
+  }
+  return (
+    <div className="bd-row" data-testid="queue-steps">
+      <span className="small muted">In the queue</span>
+      <b className="bd-where">{at + 1} of {queue.length}</b>
+      <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'top') === null} onClick={() => go('top')}>To top</button>
+      <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'up') === null} onClick={() => go('up')} aria-label="Move up one place">↑ Up</button>
+      <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'down') === null} onClick={() => go('down')} aria-label="Move down one place">↓ Down</button>
+    </div>
+  )
+}
+
 /** A task's details, over the board: change it, move it, hand it over, leave a note. */
-function Sheet({ task, bot, statuses, act, onClose }: { task: BoardTask; bot: string; statuses: string[]; act: Act; onClose: () => void }) {
+function Sheet({ task, bot, statuses, act, onClose, queue }: {
+  task: BoardTask; bot: string; statuses: string[]; act: Act; onClose: () => void
+  /** The cards of the queue (first lane, in the Queue), when this card is in it: it can be moved up and down from here, for a screen you cannot drag on. */
+  queue?: BoardTask[]
+}) {
   const [title, setTitle] = useState(task.title)
   const [description, setDescription] = useState(task.description)
   const [labels, setLabels] = useState(task.labels.join(', '))
@@ -215,6 +297,11 @@ function Sheet({ task, bot, statuses, act, onClose }: { task: BoardTask; bot: st
           <span className="sp" />
           <button className="btn slim ghost" onClick={onClose}>Close</button>
         </div>
+        {fullDates(task).length > 0 && (
+          <div className="bd-when tiny faint" data-testid="board-when">
+            {fullDates(task).map(t => <span key={t}>{t}</span>)}
+          </div>
+        )}
         {mine && task.description.trim() && (
           <div className="bd-ask" data-testid="board-ask">
             <div className="small muted">What {bot} asks of you</div>
@@ -229,6 +316,8 @@ function Sheet({ task, bot, statuses, act, onClose }: { task: BoardTask; bot: st
             {statuses.map(s => <option key={s}>{s}</option>)}
           </select>
         </div>
+
+        {queue && <QueueSteps task={task} queue={queue} act={act} />}
 
         <div className="bd-row">
           <label className="small muted" htmlFor="bd-priority">Priority</label>

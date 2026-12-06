@@ -11,7 +11,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
-import { newTaskFile } from '../../../src/lib/bot/board.ts'
+import { newTaskFile, patchTaskFile } from '../../../src/lib/bot/board.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
 import { fence, HOUR, hostStandIns, loopbackFetch, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
@@ -198,17 +198,39 @@ function readyMachine(root: string) {
   }
 }
 
-/** helperbot's backlog/ (Backlog.md's files): two tasks for the person, one for the bot, one done. */
+/**
+ * helperbot's backlog/ (Backlog.md's files): a to-do list with two things for the person, mixed
+ * priorities and ages, a task in progress, and a Done lane of 13 (more than the 10 it shows).
+ * The To Do positions are the queue, and are not the Priority order (the plumber, for you, is second
+ * behind a smoke alarm check), so the Queue and the other sorts look different.
+ */
 function exampleBoard(root: string, now: number): void {
   const dir = join(root, 'bots', 'helperbot', 'backlog')
   mkdirSync(join(dir, 'tasks'), { recursive: true })
   writeFileSync(join(dir, 'config.yml'), 'statuses:\n  - To Do\n  - In Progress\n  - Done\ndefault_status: To Do\ntask_prefix: task\n')
-  const task = (n: number, title: string, status: string, assignee: string[], description: string, ordinal: number) =>
-    writeFileSync(join(dir, 'tasks', `task-${n} - ${title}.md`), newTaskFile({ id: `task-${n}`, title, status, assignee, labels: [], ordinal, description }, new Date(now - n * HOUR)))
+  /** `made` and `touched`: how long before `now` it was created and last changed (touched = made: never changed since). */
+  const task = (n: number, title: string, status: string, assignee: string[], description: string, ordinal: number, o: { priority?: string; made?: number; touched?: number } = {}) => {
+    const made = new Date(now - (o.made ?? n * HOUR))
+    let raw = newTaskFile({ id: `task-${n}`, title, status, assignee, labels: [], ordinal, description }, made)
+    if (o.priority || o.touched !== undefined) raw = patchTaskFile(raw, { title, ...(o.priority ? { priority: o.priority } : {}) }, new Date(now - (o.touched ?? o.made ?? n * HOUR)))
+    writeFileSync(join(dir, 'tasks', `task-${n} - ${title}.md`), raw)
+  }
+  const DAY = 24 * HOUR
   task(1, 'Water the tomatoes', 'Done', ['@helperbot'], 'Watered at 15:00.', 1000)
-  task(2, 'Order new soil sensor batteries', 'In Progress', ['@helperbot'], 'Two AA, from the usual shop.', 1000)
-  task(3, 'Pick the plumber', 'To Do', ['@human'], 'Two quotes came in for the kitchen tap.\n\nThe first is 90 for the visit and 40 an hour; the second is 150 flat, with a week of warranty on the work.\n\nWhich one should I book? Reply on this card and I will make the call.', 1000)
-  task(4, 'Confirm the dentist on Friday', 'To Do', ['@human'], 'The dentist asked for a yes or a no by Thursday.', 2000)
+  task(2, 'Order new soil sensor batteries', 'In Progress', ['@helperbot'], 'Two AA, from the usual shop.', 1000, { priority: 'medium', made: 2 * DAY, touched: 2 * HOUR })
+  task(3, 'Pick the plumber', 'To Do', ['@human'], 'Two quotes came in for the kitchen tap.\n\nThe first is 90 for the visit and 40 an hour; the second is 150 flat, with a week of warranty on the work.\n\nWhich one should I book? Reply on this card and I will make the call.', 2000, { priority: 'high', made: 3 * HOUR })
+  task(4, 'Confirm the dentist on Friday', 'To Do', ['@human'], 'The dentist asked for a yes or a no by Thursday.', 3000, { priority: 'medium', made: 4 * HOUR + 20 * 60_000, touched: 90 * 60_000 })
+  task(5, 'Renew the library books', 'To Do', ['@helperbot'], 'Three are due on Monday.', 7000, { priority: 'low', made: 3 * DAY, touched: 2 * DAY })
+  task(6, 'Order a new watering can', 'To Do', ['@helperbot'], 'The green one cracked.', 4000, { priority: 'medium', made: 2 * DAY, touched: 5 * HOUR })
+  task(7, 'Check the smoke alarms', 'To Do', ['@helperbot'], 'Test each one and note which need a battery.', 1000, { priority: 'high', made: 6 * DAY, touched: DAY + 2 * HOUR })
+  task(8, 'Sort the seed packets', 'To Do', ['@helperbot'], 'By month to sow.', 9000, { priority: 'low', made: 9 * DAY })
+  task(9, 'Plan the weekend trip', 'To Do', ['@helperbot'], 'Three places in mind.', 6000, { made: 5 * DAY, touched: 4 * DAY })
+  task(10, 'Back up the photos', 'To Do', ['@helperbot'], 'Last backup was in November.', 5000, { priority: 'medium', made: 12 * DAY, touched: 10 * DAY })
+  task(11, 'Book the car service', 'To Do', ['@helperbot'], 'Before the end of the month.', 8000, { priority: 'low', made: 14 * DAY, touched: 13 * DAY })
+  task(12, 'Repot the basil', 'In Progress', ['@helperbot'], 'Waiting for the bigger pot.', 2000, { made: DAY, touched: 6 * HOUR })
+  const finished = ['Return the drill', 'Pay the water bill', 'Update the router', 'Label the freezer', 'Mend the gate latch', 'Clean the gutters',
+    'Write the packing list', 'Book the vet', 'Reset the thermostat', 'Order the compost', 'Fix the squeaky door', 'Renew the parking permit']
+  finished.forEach((title, i) => task(13 + i, title, 'Done', ['@helperbot'], '', 2000 + i * 1000, { priority: i % 3 === 0 ? 'high' : i % 3 === 1 ? 'low' : undefined, made: (3 + i) * DAY, touched: (2 + i) * DAY }))
 }
 
 export async function serve(ctx: StageCtx): Promise<void> {
