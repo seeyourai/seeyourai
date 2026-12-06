@@ -5,7 +5,9 @@
 // when the person switches apps or locks the screen, and shows a call notification they can
 // hang up from. So, in the app and only there:
 //
-//   Live starts for bot X   →  call.start {bot: X}, then call.answered once it listens
+//   Live starts for bot X   →  call.start {bot: X, startedAt}, then call.answered once it listens
+//                              (startedAt: epoch ms when Live went on, the page's own clock, for a
+//                              chronometer in the call notification; an app that does not know it ignores it)
 //   Live ends               →  call.end
 //   the app ends the call   →  Live ends (hung up from the notification, a headset, a phone call)
 //   the app refuses a call  →  Live is stopped again and a notice says why
@@ -62,7 +64,7 @@ export function appBridge(w: object): AppBridge | null {
 
 /** What of the SDK it follows and drives. */
 export interface AppCallSdk {
-  getState(): { bot: string | null; live: { on: boolean; phase: string; micMuted?: boolean } }
+  getState(): { bot: string | null; live: { on: boolean; phase: string; micMuted?: boolean; startedAt?: number | null } }
   subscribe(fn: () => void): () => void
   live: { stop(): Promise<void> | void; mute?(on?: boolean): Promise<boolean> | boolean }
 }
@@ -125,7 +127,9 @@ export function createAppCall(o: {
   const place = async (bot: string) => {
     on = answered = told = false
     try {
-      await bridge.call('call.start', { bot })
+      // startedAt only where the SDK knows it (else just the bot, exactly as before).
+      const startedAt = sdk.getState().live.startedAt
+      await bridge.call('call.start', typeof startedAt === 'number' ? { bot, startedAt } : { bot })
     } catch (err) {
       if (held !== bot) return // already over (the person stopped it, or the app said so)
       held = null

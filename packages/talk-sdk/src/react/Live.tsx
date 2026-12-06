@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { PageSDK, SdkBot, SdkState } from '../browser/sdk.ts'
+import { callClock, callClockWords, type CallTickerDeps } from '../browser/call-clock.ts'
+import { useCallElapsed } from './hooks.ts'
 import { justOff, watchOff } from './just-off.ts'
 import { MicIcon, MicOffIcon, Ring, StopIcon, WavesIcon } from './icons.tsx'
 import { MicLevel } from './MicLevel.tsx'
@@ -57,6 +59,27 @@ export function LiveSign({ sdk, state, words = LIVE_WORDS, orbWords = ORB_WORDS,
       {stop && <LiveButton sdk={sdk} state={state} words={words} stop={words.stopShort} />}
     </div>
   )
+}
+
+/**
+ * How long the call has been going: `4:12`, `1:02:09` from an hour on, moving every second, from the
+ * moment Live went on (`live.startedAt`). Nothing while Live is off. Muting does not stop it.
+ *
+ * Reading: the text changes every second, so it is NOT a live region (a screen reader would talk all
+ * the time). It is a `role="timer"` (implicitly polite-off) whose `aria-label` says it in words
+ * ("Call time 4 minutes 12 seconds"), read when someone goes to it. Digits are tabular so it does not jitter.
+ */
+export function CallTimer({ state, words = LIVE_WORDS, className = '', clock }: {
+  state: SdkState
+  words?: LiveWords
+  className?: string
+  /** Tests: the clock to read and tick by. */
+  clock?: CallTickerDeps
+}) {
+  const startedAt = state.live.on ? state.live.startedAt ?? null : null
+  const ms = useCallElapsed(startedAt, clock)
+  if (ms === null) return null
+  return <span className={`psdk-call-time${className && ` ${className}`}`} role="timer" aria-label={`${words.callTime ?? LIVE_WORDS.callTime} ${callClockWords(ms)}`}>{callClock(ms)}</span>
 }
 
 /** What came of the last thing said, or why live went off, in a sentence; nothing otherwise. */

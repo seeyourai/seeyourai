@@ -215,7 +215,7 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
   contain mis-hearings". `PageSdkOptions.spokenSuffix` still replaces the note (`''`: none).
 - In the See Your AI Android app, Live is a phone call (`src/ui/app-call.ts`). The app offers the
   page `window.seeyourai` with capability `call` 2 or more; only then does the Talk page call
-  `call.start {bot}` (no ring) as Live starts, `call.answered` once it listens, and `call.end` when
+  `call.start {bot, startedAt}` (no ring; `startedAt` is when Live went on, epoch ms by the page's clock, for a chronometer in the call notification: an app that does not know it ignores it) as Live starts, `call.answered` once it listens, and `call.end` when
   it ends, and end Live when the app reports `call.ended` (hung up from the notification, a headset,
   another phone call). While the call is on, Live keeps going with the page hidden or the screen
   locked and does not end after 60 s of silence; every other limit stays. If the app refuses the

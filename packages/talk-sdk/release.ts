@@ -26,7 +26,7 @@ import { join } from 'node:path'
  */
 export const SDK_SOURCES = [
   'packages/talk-sdk', 'docs/talk-sdk.md',
-  'src/lib/voice/speech-text.ts', 'src/lib/channels/chat-markers.ts', 'src/lib/channels/chat-reactions.ts', 'src/lib/bot/bot-name.ts', 'src/lib/core/release-version.ts',
+  'src/lib/voice/speech-text.ts', 'src/lib/channels/chat-markers.ts', 'src/lib/channels/chat-reactions.ts', 'src/lib/bot/bot-name.ts', 'src/lib/core/release-version.ts', 'src/lib/core/semver-order.ts',
 ]
 
 /** The source files git tracks, relative to `root`, sorted. Not the file system: a stray file is no source. */

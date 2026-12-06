@@ -128,6 +128,8 @@ export interface LiveWords {
   micOn: string
   /** The sign's words while the microphone is muted (live.mute). Optional: without it the default is used. */
   micMuted?: string
+  /** The call timer's name for a screen reader: "Call time 4 minutes 12 seconds". Optional: without it the default is used. */
+  callTime?: string
   notes: Record<LiveNote, (bot: string, detail: string) => string>
   ends: Record<LiveChatEnd, (detail: string) => string>
 }
@@ -142,6 +144,7 @@ export const LIVE_WORDS: LiveWords = {
   stopShort: 'Stop',
   micOn: 'Mic is on',
   micMuted: 'Mic is muted',
+  callTime: 'Call time',
   notes: {
     queued: (bot, said) => `${bot || 'The bot'} still owes an earlier answer. Sent right after it: “${said}”`,
     'not-heard': () => "I didn't catch any words. Say it again.",

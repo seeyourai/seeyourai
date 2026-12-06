@@ -2,6 +2,7 @@
 // turns.ts, live.ts). Manual clock, scripted loudness, fake recorder.
 
 import { describe, expect, test } from 'bun:test'
+import { callClock, callClockWords, startCallTicker } from '../packages/talk-sdk/src/browser/call-clock.ts'
 import { createLevelTracker, FLOOR_MIN_DB, LEVEL_EVERY_MS, rmsDb, type Level } from '../packages/talk-sdk/src/browser/level.ts'
 import { createTurnDetector, type TurnEvent, type TurnOptions } from '../packages/talk-sdk/src/browser/turns.ts'
 import { BUSY_MAX_MS, createLive, MAX_BARGE_INS, MAX_CAPS, MUTED_MAX_MS, OVERLAP_MS, ROLL_MS, ROLL_OVER_MS, type LiveEnd, type LivePhase, type LiveTurn } from '../packages/talk-sdk/src/browser/live.ts'
@@ -1216,5 +1217,71 @@ describe('push-to-talk level', () => {
     await sdk.talk.start(); await flush()
     expect(meters).toBe(1)
     host.dispose()
+  })
+})
+
+describe('call clock', () => {
+  test('callClock: m:ss, h:mm:ss from an hour, whole seconds rounded down, bad input is 0:00', () => {
+    expect([0, 999, 1000, 59_999, 60_000, 252_000, 599_000, 3_599_999, 3_600_000, 3_729_000, 36_000_000].map(callClock))
+      .toEqual(['0:00', '0:00', '0:01', '0:59', '1:00', '4:12', '9:59', '59:59', '1:00:00', '1:02:09', '10:00:00'])
+    expect([-5, NaN, Infinity, -Infinity].map(callClock)).toEqual(['0:00', '0:00', '0:00', '0:00'])
+  })
+  test('callClockWords: units agree with their count and a zero unit is left out', () => {
+    expect([0, 1000, 2000, 60_000, 61_000, 252_000, 3_600_000, 3_729_000, 7_200_000].map(callClockWords)).toEqual([
+      '0 seconds', '1 second', '2 seconds', '1 minute', '1 minute 1 second', '4 minutes 12 seconds',
+      '1 hour', '1 hour 2 minutes 9 seconds', '2 hours',
+    ])
+  })
+  test('the ticker says the time at once, then on each whole second of the call, and stops', () => {
+    const clock = fakeClock(10_000)
+    const got: number[] = []
+    const stop = startCallTicker(10_000 - 400, ms => got.push(ms), clock) // (already 0.4 s in)
+    expect(got).toEqual([400])
+    clock.advance(599); expect(got).toEqual([400])
+    clock.advance(1); expect(got).toEqual([400, 1000])
+    clock.advance(3000); expect(got).toEqual([400, 1000, 2000, 3000, 4000])
+    stop()
+    clock.advance(5000)
+    expect(got.length).toBe(5)
+    expect(clock.pending()).toBe(0)
+  })
+  test('a start time in the future never reads below zero', () => {
+    const clock = fakeClock(1000)
+    const got: number[] = []
+    startCallTicker(5000, ms => got.push(ms), clock)
+    expect(got).toEqual([0])
+  })
+
+  const rig = () => {
+    const clock = fakeClock()
+    const mic = fakeMic(clock)
+    let feed: ((db: number) => void) | null = null
+    const { sdk, host } = createPageSDK({
+      profile: 'owner', bot: 'demo', kv: memoryKV(), transport: fakeTransport().t, speech: fakeSpeech().out,
+      recorder: { ...mic.deps, meter: (_s, fn) => { feed = fn; return () => { feed = null } } },
+      mic: true, secure: true, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    })
+    const sound = async (db: number, ms: number) => { for (let t = 0; t < ms; t += LEVEL_EVERY_MS) { clock.advance(LEVEL_EVERY_MS); feed?.(db); await flush(3) } }
+    return { sdk, host, clock, sound }
+  }
+  test('live.startedAt: null while off, set when Live goes on, kept through a mute and phase changes, cleared when it ends', async () => {
+    const r = rig()
+    expect(r.sdk.getState().live.startedAt).toBeNull()
+    const began = r.clock.now()
+    await r.sdk.live.start(); await flush()
+    expect(r.sdk.getState().live.startedAt).toBe(began)
+    await r.sound(ROOM, 2000)
+    await r.sdk.live.mute(true)
+    await r.sound(VOICE, 1500); await r.sound(ROOM, 1500)
+    await r.sdk.live.mute(false)
+    expect(r.sdk.getState().live).toMatchObject({ on: true, startedAt: began })
+    await r.sdk.live.stop(); await flush()
+    expect(r.sdk.getState().live).toMatchObject({ on: false, startedAt: null })
+    // a new Live is a new call
+    r.clock.advance(7000)
+    const second = r.clock.now()
+    await r.sdk.live.start(); await flush()
+    expect(r.sdk.getState().live.startedAt).toBe(second)
+    r.host.dispose()
   })
 })

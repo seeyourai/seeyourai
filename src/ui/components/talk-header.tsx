@@ -10,7 +10,7 @@ import { usePoll, useDismiss } from '../hooks.ts'
 import { callButton, headerStatus, talkMenu, type TalkMenuEntry } from '../talk-chat.ts'
 import { Link } from './bot-parts.tsx'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
-import { Orb } from '../../../packages/talk-sdk/src/ui.ts'
+import { CallTimer, Orb } from '../../../packages/talk-sdk/src/ui.ts'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
 
 /** What the page needs to know about a bot: the quick list (GET /api/bots), never the fleet. */
@@ -211,6 +211,8 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
       <BotPicker bots={bots} error={error} bot={bot} ask={ask} onPick={onPick} sub={sub} />
       <span className="spacer" />
       {full && <button type="button" className="talk-full-exit" onClick={onToggleFull} aria-label="Exit full screen">✕</button>}
+      {/* Beside the End-call button, in the header both views share: it is on screen for the whole call. */}
+      {liveOn && <CallTimer state={state} className="text-sm mr-1" />}
       {call && (
         <button type="button" className={`talk-call-btn${call.on ? ' on' : ''}`} disabled={call.disabled} onClick={toggleCall}
           aria-label={call.label} title={call.label} aria-pressed={call.on}>

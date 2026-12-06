@@ -221,6 +221,18 @@ const stop = followThread((after, signal) => myServer.lines(after, signal), host
 `followThread` long-polls (`GET …/messages?after=<id>&waitMs=25000` on the app talk API), hands
 the whole thread to `host.setLines` on every change, and resyncs by itself after a failure.
 
+### How long the call has been going (unreleased)
+
+`SdkState.live.startedAt` is when Live went on (ms, the SDK's `now`), `null` while it is off. One
+call is one stretch of Live being on: a pause, a mute or a bot talking does not restart it, and
+only Live going off ends it (changing bot stops Live, so the next one is a new call). Additive:
+nothing existing changes. The core exports `callClock(ms)` (`4:12`, `1:02:09`),
+`callClockWords(ms)` (`4 minutes 12 seconds`) and `startCallTicker(startedAt, onTick, clock)`
+(once at once, then on each whole second, over an injected clock); `@seeyourai/talk-sdk/ui` has
+`<CallTimer state={state} />` (`.psdk-call-time`, tabular digits). It is a `role="timer"` with an
+`aria-label` ("Call time 4 minutes 12 seconds"), not a live region, so a screen reader is not
+told every second. (`createConverse`'s small loop has no start time.)
+
 ### Mute the microphone during live talk (unreleased)
 
 `talk.live.mute(on?)` / `sdk.live.mute(on?)` (omitted: toggle) resolves to whether the mic is

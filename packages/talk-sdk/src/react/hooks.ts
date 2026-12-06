@@ -1,6 +1,7 @@
 // The React hooks of the pieces: only React and the SDK.
 
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as RPointerEvent } from 'react'
+import { startCallTicker, type CallTickerDeps } from '../browser/call-clock.ts'
 import { createHoldGesture, type GestureView, type HoldGesture } from '../browser/hold-gesture.ts'
 import type { PageSDK, SdkBot, SdkState } from '../browser/sdk.ts'
 import { justOff, watchOff } from './just-off.ts'
@@ -18,6 +19,18 @@ export function useWaitClock(waitStart: number | null): number {
     return () => clearInterval(t)
   }, [waitStart])
   return now
+}
+
+const REAL_CLOCK: CallTickerDeps = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: t => clearTimeout(t as ReturnType<typeof setTimeout>) }
+
+/** How long the call has been going (ms), moving every second; null while there is no call (`startedAt` null). `clock` is for tests. */
+export function useCallElapsed(startedAt: number | null, clock: CallTickerDeps = REAL_CLOCK): number | null {
+  const [ms, setMs] = useState<number | null>(() => (startedAt === null ? null : Math.max(0, clock.now() - startedAt)))
+  useEffect(() => {
+    if (startedAt === null) { setMs(null); return }
+    return startCallTicker(startedAt, setMs, clock)
+  }, [startedAt, clock])
+  return startedAt === null ? null : ms ?? Math.max(0, clock.now() - startedAt)
 }
 
 /**
