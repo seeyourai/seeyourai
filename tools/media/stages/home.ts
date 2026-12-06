@@ -285,6 +285,18 @@ function exampleResearchBoard(root: string, now: number): void {
   })
 }
 
+/** researchbot with a long queue: fourteen more To Do cards after its first two, to show the page stays usable when the queue is long. */
+function exampleLongQueue(root: string, now: number): void {
+  const dir = join(root, 'bots', 'researchbot', 'backlog', 'tasks')
+  const titles = ['Read the insulation guide', 'List the loft hatch sizes', 'Price a smart thermostat', 'Check the grant rules', 'Compare window quotes', 'Find the meter reading',
+    'Summarise the solar report', 'Look up the bin days', 'Collect the warranty cards', 'Draft the survey questions', 'Check the boiler service date', 'Map the radiator sizes',
+    'Note the water supplier terms', 'Tidy the research folder']
+  titles.forEach((title, i) => {
+    const n = 20 + i
+    writeFileSync(join(dir, `task-${n} - ${title}.md`), newTaskFile({ id: `task-${n}`, title, status: 'To Do', assignee: ['@researchbot'], labels: [], ordinal: 10_000 + i * 1000, description: '' }, new Date(now - (n + 1) * HOUR)))
+  })
+}
+
 /**
  * The log of card changes (the Board's Timeline, Activity's Work view) for helperbot and researchbot:
  * a mix of kinds over three days, some with a reason and some without, made by the bots and from the
@@ -331,6 +343,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const empty = ctx.arg === 'empty'
   const bots = empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
+  if (ctx.arg === 'long-queue') { exampleResearchBoard(ctx.root, ctx.now); exampleLongQueue(ctx.root, ctx.now) }
   if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now) }
   const port = ctx.port
   // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
