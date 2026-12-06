@@ -48,6 +48,10 @@ describe('the board routes', () => {
         ['helperbot', 'The board changed: the human added TASK-1 "Pick a paint colour" to To Do, assigned to @human. The board is in backlog/.'],
         ['helperbot', 'The board changed: the human moved "Pick a paint colour" (TASK-1) from To Do to In Progress. The board is in backlog/.'],
       ])
+      // a note is sent whole, as a message from the person
+      await call('POST', '/api/bot/helperbot/board', { action: 'note', id: 'TASK-1', text: 'Go with the green one.' })
+      expect(told[2]![1]).toStartWith('The person wrote to you on the task "Pick a paint colour" (TASK-1):\n\nGo with the green one.')
+      told.pop()
       // a reorder says nothing
       await call('POST', '/api/bot/helperbot/board', { action: 'move', id: 'TASK-1', status: 'In Progress', index: 0 })
       expect(told).toHaveLength(2)

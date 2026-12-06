@@ -208,11 +208,20 @@ describe('changing the board', () => {
       expect(d.board.tasks[0]!.status).toBe('Done')
     })
   })
+  test('a long note reaches the bot whole, while the one-line summary stays short', async () => {
+    await using(true, async dir => {
+      const long = 'word '.repeat(400).trim()
+      const big = await changeBoard(dir, { action: 'note', id: 'BACK-741', text: long }, NOW)
+      expect(big.message).toContain(long)
+      expect(big.summary.length).toBeLessThan(300)
+    })
+  })
   test('a note is a comment, in the format the CLI reads, and the rest of the file is unchanged', async () => {
     await using(true, async dir => {
       const before = await text(dir, T741)
       const n = await changeBoard(dir, { action: 'note', id: 'BACK-741', text: 'Use the staging box.\n---\nnot a delimiter' }, NOW)
       expect(n.summary).toStartWith('added a note to "Rename doc update to doc edit" (BACK-741): Use the staging box.')
+      expect(n.message).toContain('The person wrote to you on the task "Rename doc update to doc edit" (BACK-741):\n\nUse the staging box.')
       const after = await text(dir, T741)
       expect(after).toContain('author: @human\ncreated: 2026-12-05 10:30\n---\nUse the staging box.\n—\nnot a delimiter\n---\n<!-- COMMENTS:END -->')
       expect(getComments(after).map(c => c.author)).toEqual(['@alex-agent', '@human'])

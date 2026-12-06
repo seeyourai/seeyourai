@@ -496,6 +496,8 @@ function linksOf(existing: BoardLink[], more: unknown): BoardLink[] {
 export interface BoardChange {
   /** One line for the bot's mail; empty when nothing the bot should hear about changed (a reorder). */
   summary: string
+  /** For a note written by the person: the whole note, worded as a message to the bot. */
+  message?: string
   board: Board
 }
 
@@ -607,6 +609,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
   }
   const label = (t: BoardTask) => `"${t.title}" (${t.id})`
   let summary = ''
+  let message: string | undefined
   // A reason given with an add, a move or a done: written on the card in the same write, carried by that change's feed line.
   const why = act.action === 'add' || act.action === 'move' || act.action === 'done' ? whyOf(act.why) : ''
   const whyNote = { author: who, created: stamp(now), body: `Why: ${why}` }
@@ -703,6 +706,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       if (!text) throw new BoardError('a note needs some text')
       await write(l.file, patchTaskFile(l.raw, { comment: { author: who, created: stamp(now), body: text } }, now))
       summary = `added a note to ${label(l.task)}: ${cap(text.replace(/\s+/g, ' '), 200)}`
+      message = `The person wrote to you on the task ${label(l.task)}:\n\n${text}\n\nThis is from them, about that task: answer it, and do what it asks. Reply with a note on the card (seeyourai board note ${l.task.id} "...") so the answer stays with the task. The board is in backlog/.`
       break
     }
     case 'link': {
@@ -784,5 +788,5 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
   }
   const after = await loadBoard(botDir)
   if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, by, feed: o.feed, why: why || undefined }))
-  return { summary, board: after }
+  return { summary, ...(message ? { message } : {}), board: after }
 }

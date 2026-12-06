@@ -98,8 +98,8 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     const done = await changeBoard(ref.dir, body as unknown as BoardAction, (o.now ?? (() => new Date()))(), undefined, { bot: ref.name, by: 'person' })
     let mailed = false
     if (done.summary) {
-      const text = `The board changed: the human ${done.summary}. The board is in backlog/.`
-      const tell = o.tell ?? (async (bot: string, t: string) => { await messageBot(homeOf(o), botsDirOf(homeOf(o)), bot, t, { from: 'dashboard', subject: 'Board update' }) })
+      const text = done.message ?? `The board changed: the human ${done.summary}. The board is in backlog/.`
+      const tell = o.tell ?? (async (bot: string, t: string) => { await messageBot(homeOf(o), botsDirOf(homeOf(o)), bot, t, { from: 'dashboard', subject: done.message ? 'A note for you on a task' : 'Board update' }) })
       mailed = await tell(ref.name, text).then(() => true, () => false) // the change is made either way
     }
     return Response.json({ ok: true, bot: ref.name, ...done.board, mailed }, nostore)
