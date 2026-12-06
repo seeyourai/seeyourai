@@ -1,0 +1,88 @@
+# Dashboard UI: moving to shadcn/ui
+
+The dashboard (`src/ui/`) started as a proof of concept: hand-written CSS in `src/ui/styles.css`
+(about 1,250 lines) and home-made components. It is moving onto
+[shadcn/ui](https://ui.shadcn.com), so pages are put together from one set of established,
+accessible components instead of each page setting its own spacing. The first page done is a
+card's page (`components/TaskPage.tsx`).
+
+## What is in place
+
+- `components.json`: shadcn's config, style `radix-nova` (Radix primitives), Tailwind v4, aliases
+  `@/components/ui` = `src/ui/components/ui/` (the `@/*` path in `tsconfig.json` points at `src/ui/`).
+- `src/ui/components/ui/`: the components, made by the CLI and then owned here. Add one with
+  `bunx shadcn@4.24.1 add <name>` (pin the version; `--overwrite` only when a file is unchanged).
+  The CLI writes the file and adds its packages; pin those to exact versions in `package.json`.
+  Edits made to a generated file (the brand's Button variants, Badge tones, Card corners) are noted
+  at its top, so a re-generated file is checked against them.
+- `src/ui/tailwind.css`: shadcn's colour tokens and radius scale, mapped onto the custom properties in
+  `styles.css`'s `:root` (the one place colours are defined), `tw-animate-css`, shadcn's custom
+  variants (`src/ui/vendor/shadcn-tailwind.css`), `dark:` always on, and a reset for elements with
+  a `data-slot` only (shadcn's components, and ours), so pages not yet moved are untouched.
+- Ours, built on them: `components/Section.tsx` (`Section`: title row with an optional note and
+  action, the standard gap to its content; `SectionStack`: the standard space between sections) and
+  `components/PropertyList.tsx` (label/value rows in a card; a row that can change opens its choices).
+
+## Old → new
+
+| Old (styles.css / home-made) | New |
+| --- | --- |
+| `.btn` | `<Button>` (default: the orange → pink gradient) |
+| `.btn.ghost` | `<Button variant="outline">` |
+| `.btn.quiet` | `<Button variant="quiet">` |
+| `.btn.slim` / `.btn.big` | `size="sm"` / `size="lg"` |
+| `.btn.danger`, `.btn.danger-fill` | `<Button variant="destructive">` |
+| a bare `<button>` styled by hand | `<Button variant="ghost">` (or `size="icon"`) |
+| `.card` | `<Card>` (+ `CardHeader`/`CardContent` where it has a title) |
+| `.field`, `textarea.field` | `<Input>`, `<Textarea>`; `<Label>` for a visible label |
+| `.pill`, `.tag`, `.bd-who`, `.bd-label`, `.bd-pri`, status chips | `<Badge>` with a variant (`outline`, `brand`, `ok`, `info`, `warn`, `attention`, `dashed`) |
+| `.h2` + `.row.between` heading rows, `basics.tsx` `Section` | `Section` (`components/Section.tsx`) |
+| label/value rows (the old `.tk-row`) | `PropertyList` + `Property` |
+| list rows in a bordered box | `<Card>` + `ItemGroup` / `Item` |
+| hand-made menus (`.menu-panel`, `.tk-menu-list`) | `DropdownMenu` |
+| hand-made overlays, the phone Menu | `Sheet` (side panel) or `Dialog` |
+| segmented tabs (`.bot-tab`, `.tl-seg`) | `Tabs` |
+| checkbox toggles that mean on/off | `Switch` |
+| `<select className="chip">` | `Select` |
+| `Disclosure.tsx` | stays for now; shadcn's `Collapsible` when it moves |
+
+Tailwind names: `accent` is now shadcn's (a hover surface, `bg-accent`); the brand orange is
+`brand` (`text-brand`, `bg-brand`, CSS `var(--brand)`). `accent-from` / `accent-to` are unchanged.
+
+## Order for the rest, with a rough size
+
+Each step is one PR: move the page, delete the CSS that has no user left, regenerate its pictures
+(`bun run media <scene>`), and `bun run media --check-churn` shows nothing outside that page.
+
+1. **Board** (`BoardTab.tsx`, the `.bd-*` rules; it shares `PriorityChip` and the chips with the card's
+   page): small, ~300 lines of TSX, ~45 rules.
+2. **More** (`MoreView.tsx`) and the small pages it lists (Links, Machines, Access, Capacity,
+   Usage, Insights): small each; mostly `Card`, `Section`, `PropertyList`, `Badge`.
+3. **Schedules** (`ScheduleDetailView.tsx`, `AgendaView.tsx`, `GridView.tsx`): medium, ~40 classes and
+   their rules; `Tabs` for the day/week switch.
+4. **Home** (`HomeView.tsx`, `WorkSections.tsx`, `HomeUpdate.tsx`, `Disclosure.tsx`): medium, ~60 classes;
+   the most seen page, so after the patterns are settled on the smaller ones.
+5. **A bot's page** (`BotPage.tsx`, `BotTabs.tsx`, `BotAdmin.tsx`, the settings panels): large, ~130
+   classes, 700+ lines; split by tab (Settings, Memory, Schedules, Activity).
+6. **Setup and New bot** (`SetupView.tsx`, `NewBotView.tsx`, `SpeechSetup.tsx`, `ProviderPanel.tsx`): large,
+   ~110 classes, forms: `Input`, `Label`, `Select`, `Switch`.
+7. **Chat** (`ChatThread.tsx`, `chat-media-parts.tsx`, `MediaViewer.tsx`): large, ~740 lines and the
+   most hand-tuned CSS (bubbles, the composer, the viewer); last, and only the controls (buttons,
+   menus, the composer's fields), not the bubbles.
+8. **The app shell** (`AppLayout.tsx`, `NavMenu.tsx`): the phone Menu becomes a `Sheet`; after the pages,
+   since every picture shows it.
+
+## What does not move
+
+- **The talk/call kit** (`packages/talk-sdk`, classes `psdk-`): other apps install it, so it stays
+  plain CSS with no Tailwind (a test checks).
+- **The terminal renderer** (`TerminalRenderer.tsx`, `.term-*`): a screen of a terminal, not a page.
+- **Markdown** (`Markdown.tsx`, `.md-*`): typography for rendered text, not components.
+- **The timeline's rows** (`Timeline.tsx`, `.tl-*`) stay until Home and Activity move, since three
+  pages show them.
+
+## The rule from here
+
+Pages are put together from `components/ui` and `Section` / `PropertyList`. A page does not set
+its own spacing between parts (no margins on headings, no gaps tuned for one page): if the standard
+looks wrong, fix the component. New CSS in `styles.css` needs a reason a component cannot give.

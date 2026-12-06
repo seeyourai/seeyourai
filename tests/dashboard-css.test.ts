@@ -20,7 +20,7 @@ test('the page carries the hand-written CSS in the legacy layer and Tailwind uti
   const res = await staticRoutes(new Request(url.href), url, {}, { hasSession: async () => false })
   const html = await res!.text()
   // The order of the layers is what lets a utility beat `.card` or `.row` on the same element.
-  expect(html).toContain('@layer properties, theme, legacy, utilities;')
+  expect(html).toContain('@layer properties, theme, base, legacy, utilities;')
   expect(html).toContain('@layer legacy {')
   // A utility BotPage uses, and a token mapped to a styles.css custom property.
   expect(html).toMatch(/\.mb-2\\\.5\{/)

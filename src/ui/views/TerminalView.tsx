@@ -58,7 +58,7 @@ function SessionList({ sessions, active, onPick, onSpawned, onKill }: {
   const row = (name: string, running: boolean, adhoc: boolean) => (
     <div
       key={name}
-      className={`frow justify-between border-l-2 ${active === name ? 'bg-raised border-l-accent' : 'border-l-transparent'}`}
+      className={`frow justify-between border-l-2 ${active === name ? 'bg-raised border-l-brand' : 'border-l-transparent'}`}
       onClick={() => onPick(name)}
     >
       <span className="row gap-2 min-w-0">

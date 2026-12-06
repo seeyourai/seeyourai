@@ -47,19 +47,19 @@ export const scenes: Scene[] = [
   // Links on a card: a pull request (named by its number, with its repository under it) and a plain page by its name, each opening in a new tab.
   shot('task-links-phone', "A card's page with two links: the Links box right under the description, a pull request and a page (phone)", 'board', {
     path: '/bot/helperbot/task/task-2', size: [390, 844], motion: 'reduce',
-    ready: `${drawn} && !!document.querySelector('[data-testid="task-page"]') && !!document.querySelector('[data-testid="task-links-main"] .tk-link')`,
-    final: `document.querySelectorAll('[data-testid="task-links-main"] a.tk-link[rel="noopener noreferrer"]').length === 2 && ${text('Pull request #92')}`,
+    ready: `${drawn} && !!document.querySelector('[data-testid="task-page"]') && !!document.querySelector('[data-testid="task-links-main"] [data-testid="task-link"]')`,
+    final: `document.querySelectorAll('[data-testid="task-links-main"] a[data-testid="task-link"][rel="noopener noreferrer"]').length === 2 && ${text('Pull request #92')}`,
   }),
   shot('task-links-desktop', "A card's page with two links: the Links box under the properties on the right (desktop)", 'board', {
     path: '/bot/helperbot/task/task-2', size: [1280, 800], motion: 'reduce',
-    ready: `${drawn} && !!document.querySelector('[data-testid="task-page"]') && !!document.querySelector('[data-testid="task-links-side"] .tk-link')`,
-    final: `document.querySelectorAll('[data-testid="task-links-side"] a.tk-link').length === 2 && ${text('example-org/example-repo')}`,
+    ready: `${drawn} && !!document.querySelector('[data-testid="task-page"]') && !!document.querySelector('[data-testid="task-links-side"] [data-testid="task-link"]')`,
+    final: `document.querySelectorAll('[data-testid="task-links-side"] a[data-testid="task-link"]').length === 2 && ${text('example-org/example-repo')}`,
   }),
   // The status picker open: each choice is a row, the card's own marked.
   shot('task-page-status-phone', "A card's page with the Status picker open: the lanes as rows, this card's marked (phone)", 'board', {
     path: '/bot/helperbot/task/task-3', size: [390, 844], motion: 'reduce',
     ready: `${drawn} && !!document.querySelector('[data-testid="task-page"] [data-prop="status"]')`,
-    act: `document.querySelector('[data-prop="status"] .tk-row').click()`,
+    act: `document.querySelector('[data-prop="status"] button[aria-expanded]').click()`,
     then: `!!document.querySelector('[role="listbox"]')`,
     final: `document.querySelectorAll('[role="listbox"] [role="option"]').length === 3`,
   }),

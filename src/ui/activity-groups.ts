@@ -161,7 +161,7 @@ export function groupActivity(events: readonly ActivityEvent[]): ActivityEvent[]
 /** A stack in the chart. A problem is counted as a problem, whatever its kind. */
 export type Stack = 'chat' | 'mail' | 'system' | 'problem'
 export const STACKS: { key: Stack; label: string; tone: string }[] = [
-  { key: 'chat', label: 'chat', tone: 'var(--accent)' },
+  { key: 'chat', label: 'chat', tone: 'var(--brand)' },
   { key: 'mail', label: 'mail', tone: 'var(--info)' },
   { key: 'system', label: 'system', tone: 'var(--text-faint)' },
   { key: 'problem', label: 'problems', tone: 'var(--err)' },

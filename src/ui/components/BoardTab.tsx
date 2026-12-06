@@ -159,7 +159,7 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
               <div className="bd-cards">
                 {shown.map((c, i) => (
                   <div key={c.id} className="contents">
-                    {line >= 0 && others[line]?.id === c.id && <div className="h-[3px] rounded-[2px] bg-accent flex-none -my-[3px]" />}
+                    {line >= 0 && others[line]?.id === c.id && <div className="h-[3px] rounded-[2px] bg-brand flex-none -my-[3px]" />}
                     <Card
                       task={c}
                       bot={bot}
@@ -174,7 +174,7 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
                     />
                   </div>
                 ))}
-                {line >= shownOthers.length && <div className="h-[3px] rounded-[2px] bg-accent flex-none -my-[3px]" />}
+                {line >= shownOthers.length && <div className="h-[3px] rounded-[2px] bg-brand flex-none -my-[3px]" />}
                 {hidden > 0 && <button className="bd-more" onClick={() => setExpanded(new Set([...expanded, status]))}>Show all {cards.length}</button>}
                 {finished && expanded.has(status) && cards.length > DONE_SHOWN && (
                   <button className="bd-more" onClick={() => setExpanded(new Set([...expanded].filter(s => s !== status)))}>Show fewer</button>

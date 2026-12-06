@@ -17,7 +17,7 @@ const WINDOWS = [
 
 // MCP calls are the headline — give them the accent; plain tools stay neutral so
 // the eye goes to "what external thing did it reach".
-const toolTone = (kind: 'tool' | 'mcp'): string => (kind === 'mcp' ? 'bg-accent' : 'bg-dim')
+const toolTone = (kind: 'tool' | 'mcp'): string => (kind === 'mcp' ? 'bg-brand' : 'bg-dim')
 
 function RankedTools({ tools }: { tools: ToolStat[] }) {
   const max = Math.max(1, ...tools.map(t => t.total))
@@ -69,7 +69,7 @@ function McpUsage({ mcp }: { mcp: McpStat[] }) {
         <div key={server} className="mb-3">
           <div className="row between mb-1">
             <span className="row gap-[7px]">
-              <span className="dot bg-accent" />
+              <span className="dot bg-brand" />
               <b className="small">{server.replace(/^plugin_/, '')}</b>
             </span>
             <span className="tiny faint mono-sm">{g.total}</span>
@@ -98,7 +98,7 @@ function ToolCallDetail({ ev }: { ev: TelemetryEvent }) {
         <span className="row gap-2">
           <BotDot bot={ev.bot} />
           <b className="mono-sm">{ev.kind === 'mcp' ? `${ev.mcpServer} / ${ev.tool}` : ev.tool}</b>
-          {ev.kind === 'mcp' && <span className="tag text-accent border-[rgba(249,115,22,.4)]">MCP</span>}
+          {ev.kind === 'mcp' && <span className="tag text-brand border-[rgba(249,115,22,.4)]">MCP</span>}
           {ev.isSidechain && <span className="tag">subagent</span>}
         </span>
         <span className={`tiny mono-sm ${okColor}`}>
@@ -133,7 +133,7 @@ function TraceTimeline({ events, onPick, picked }: {
       {rows.map(e => {
         const start = ((new Date(e.ts).getTime() - min) / span) * 100
         const width = Math.max(0.6, ((e.durationMs ?? 0) / span) * 100)
-        const barColor = e.ok === false ? 'bg-err' : e.kind === 'mcp' ? 'bg-accent' : 'bg-(--c)'
+        const barColor = e.ok === false ? 'bg-err' : e.kind === 'mcp' ? 'bg-brand' : 'bg-(--c)'
         const laneVars = { '--l': `${start}%`, '--w': `${width}%`, '--c': botColor(e.bot) } as CSSProperties
         return (
           <div

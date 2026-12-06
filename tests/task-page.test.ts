@@ -99,7 +99,7 @@ describe('the page', () => {
   test('read first: title, id, status, priority, properties, description rendered, no raw form', () => {
     const h = draw(task({ description: '## Plan\n\nPick **one** of the [samples](https://x.test/s).', acceptance: [{ n: 1, text: 'Painted', checked: true }, { n: 2, text: 'Cleaned up', checked: false }] }))
     expect(h).toContain('data-testid="task-page"')
-    expect(h).toContain('<h1 class="tk-title">')
+    expect(h).toMatch(/<h1 class="[^"]*" data-testid="task-title">/)
     expect(h).toContain('Choose the paint')
     expect(h).toContain('TASK-7')
     expect(h).toContain('>Queue</span>') // the board's word for To Do
@@ -108,19 +108,19 @@ describe('the page', () => {
     expect(h).toContain('<strong>one</strong>')
     expect(h).toContain('href="https://x.test/s"')
     // not an always-open form: no textarea for the description, no title box until tapped
-    expect(h).not.toContain('tk-desc-edit')
-    expect(h).not.toContain('tk-title-edit')
+    expect(h).not.toMatch(/<textarea[^>]*aria-label="Description"/)
+    expect(h).not.toMatch(/<textarea[^>]*aria-label="Title"/)
     expect(h).toContain('>Edit</button>')
   })
   test('the properties come before the description in the page, so on a phone they sit under the title', () => {
     const h = draw(task())
     expect(h.indexOf('data-testid="task-props"')).toBeLessThan(h.indexOf('data-testid="task-description"'))
-    expect(h.indexOf('class="tk-title"')).toBeLessThan(h.indexOf('data-testid="task-props"'))
+    expect(h.indexOf('data-testid="task-title"')).toBeLessThan(h.indexOf('data-testid="task-props"'))
   })
   test('every property is a button that opens its choices; closed, none are drawn', () => {
     const h = draw(task())
     for (const p of ['status', 'priority', 'assignee', 'labels']) expect(h).toContain(`data-prop="${p}"`)
-    expect(h.match(/<button type="button" class="tk-row" aria-expanded="false"/g)).toHaveLength(4)
+    expect(h.match(/<button type="button" data-slot="property-toggle" class="[^"]*" aria-expanded="false"/g)).toHaveLength(4)
     expect(h).not.toContain('role="listbox"')
   })
   test('created and updated dates are there', () => {
@@ -130,7 +130,7 @@ describe('the page', () => {
   })
   test('waiting on you is said at the top', () => {
     expect(draw(task({ assignee: ['@human'] }))).toContain('Waiting on you')
-    expect(draw(task())).not.toContain('class="tk-waiting"')
+    expect(draw(task())).not.toContain('data-testid="task-waiting"')
   })
   test('acceptance criteria are checkboxes, ticked as they are; a card with none has no such block', () => {
     const h = draw(task({ acceptance: [{ n: 1, text: 'Painted', checked: true }, { n: 2, text: 'Cleaned up', checked: false }] }))

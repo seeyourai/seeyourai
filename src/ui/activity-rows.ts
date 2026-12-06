@@ -30,7 +30,7 @@ export interface ActivityEvent {
 /** How a kind looks. A new source adds its kind here; an unknown kind shows under its own name. */
 export interface KindLook { label: string; tone: string }
 export const KINDS: Record<string, KindLook> = {
-  chat: { label: 'chat', tone: 'var(--accent)' },
+  chat: { label: 'chat', tone: 'var(--brand)' },
   telegram: { label: 'telegram', tone: 'var(--info)' },
   mail: { label: 'mail', tone: 'var(--info)' },
   system: { label: 'system', tone: 'var(--text-faint)' },

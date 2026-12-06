@@ -22,7 +22,7 @@ export const TALK_SDK_CSS = 'packages/talk-sdk/src/react/ui.css'
 async function getNextCss(): Promise<string> {
   if (nextCssCache) return nextCssCache
   try {
-    // Layer order (src/ui/tailwind.css): properties < theme < legacy < utilities. The hand-written CSS is wrapped
+    // Layer order (src/ui/tailwind.css): properties < theme < base < legacy < utilities. The hand-written CSS is wrapped
     // in `legacy` as it is, so a Tailwind utility on an element beats it. The order is declared
     // here too, so a page without the Tailwind file still has the hand-written CSS in its layer.
     const tw = await built(UI_CSS)
@@ -31,7 +31,7 @@ async function getNextCss(): Promise<string> {
       await assets().read(TALK_SDK_CSS).catch(() => ''), // the talk page's pieces
       await assets().read('src/ui/styles.css'),
     ].join('\n')
-    const css = `@layer properties, theme, legacy, utilities;\n${utilities}\n@layer legacy {\n${legacy}\n}`
+    const css = `@layer properties, theme, base, legacy, utilities;\n${utilities}\n@layer legacy {\n${legacy}\n}`
     // Nearly every page needs the utilities: when Tailwind could not be built, do not keep the
     // result, so the next page load tries again.
     if (!tw) return css
