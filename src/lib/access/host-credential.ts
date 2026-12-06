@@ -135,12 +135,15 @@ const CHAT: [methods: string[], re: RegExp][] = [
   [['GET'], new RegExp(`^/api/chat/${SEG}/threads/${SEG}$`)],
   [['POST'], new RegExp(`^/api/chat/${SEG}/threads/${SEG}/(send|attach|react)$`)],
   [['GET'], new RegExp(`^/api/chat/${SEG}/attachments/${SEG}$`)],
+  // What the bot did on Telegram, mail and schedules (read-only), for the other host's Chat tab.
+  [['GET'], new RegExp(`^/api/bot/${SEG}/activity$`)],
 ]
 
 /**
  * The machine routes: exactly what another host's daemon calls (commands/mail,
  * discover, lib/channels/remote-bots). A bot name with an `@` is not one of them, so a
- * listed host cannot use this one to reach a third.
+ * listed host cannot use this one to reach a third. 'chat' routes need a host listed
+ * with `--chat` (gate.ts): its web chats, and its bots' activity on their other channels.
  */
 export function hostRoute(method: string, url: URL): 'mail' | 'describe' | 'chat' | null {
   const p = url.pathname

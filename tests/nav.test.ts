@@ -129,6 +129,7 @@ describe('no bottom tab bar', () => {
   const ROUTES = [
     '/', '/new', '/new?made=helperbot', '/setup', '/setup?on=ollama', '/nowhere', '/agenda', '/schedules/alpha/plant-check',
     '/bot/helperbot', '/bot/helperbot/chat', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory?path=notes', '/bot/helperbot/settings',
+    '/bot/helperbot%40demo-m1', '/bot/helperbot%40demo-m1/board',
     '/talk', '/talk?bot=helperbot&mode=chat',
     ...PAGES.map(p => p.path),
   ]

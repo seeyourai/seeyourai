@@ -91,8 +91,10 @@ describe('talkMenu: what the ⋮ holds', () => {
     if (d?.kind !== 'group') throw new Error('no group')
     expect(d.items.map(i => i.label)).toEqual(['Activity', 'Usage', 'Schedules', 'Memory'])
   })
-  test('a bot on another computer has none of the bot rows', () => {
-    expect(ids(talkMenu({ ...base, bot: 'helperbot@other' }))).toEqual(['speak', 'full'])
+  test('a bot on another computer: only its page (Settings, Details and Terminal are that computer\'s)', () => {
+    const m = talkMenu({ ...base, bot: 'helperbot@demo-m1' })
+    expect(ids(m)).toEqual(['page', 'speak', 'full'])
+    expect(m[0]).toMatchObject({ kind: 'link', label: 'Bot page', href: '/bot/helperbot%40demo-m1', section: 'bot' })
     expect(ids(talkMenu({ ...base, bot: null }))).toEqual(['speak', 'full'])
   })
   test('Speak replies shows its state', () => {

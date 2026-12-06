@@ -1,6 +1,8 @@
 // The PROXY half of remote bots (remote-bots.ts): `/api/chat/<bot>@<host>/…` forwarded to that
 // peer's `/api/chat/<bot>/…`. Routes are a whitelist, path segments are charset-checked, bodies
 // are capped, calls time out, and only the few headers a route needs are forwarded.
+// Beside it, one read-only route for the Chat tab's other channels:
+// `GET /api/bot/<bot>@<host>/activity?limit=` → the peer's `/api/bot/<bot>/activity` (activity()).
 
 import { MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
 import { parseSurface, type Surface } from './surface.ts'
@@ -9,6 +11,7 @@ import { HOST_CALL } from '../access/host-credential.ts'
 import { sleep as realSleep } from '../system/proc.ts'
 import { readBodyUpTo } from '../core/read-body.ts'
 import { type Fetch, peerBase, type RemotePeer } from './remote-bots.ts'
+import type { ChannelItem } from '../claude/channel-activity.ts'
 
 /** A thread id we forward: the charset chat.ts sanitizeId() keeps. */
 const THREAD_RE = /^[A-Za-z0-9_-]{1,64}$/
@@ -25,6 +28,10 @@ export const PROXY_LIMITS = {
   attachBytes: 26 * 1024 * 1024,
   /** GET …/attachments/<id>: what we will relay back. */
   downloadBytes: 50 * 1024 * 1024,
+  /** GET /api/bot/<bot>@<host>/activity: the peer's answer (at most 300 items of at most 2000 characters). */
+  activityBytes: 4 * 1024 * 1024,
+  /** …/activity?limit=: the most items asked for (the peer's own route caps at the same). */
+  activityItems: 300,
 } as const
 
 export interface ProxyOpts {
@@ -100,10 +107,11 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     return peer
   }
 
-  const call = async (peer: RemotePeer, bot: string, segs: string[], init: RequestInit & { query?: URLSearchParams; timeout?: number } = {}): Promise<Response> => {
+  /** `api`: the peer's chat API (default), or its per-bot API (only for …/activity). */
+  const call = async (peer: RemotePeer, bot: string, segs: string[], init: RequestInit & { query?: URLSearchParams; timeout?: number; api?: 'chat' | 'bot' } = {}): Promise<Response> => {
     const path = [encodeURIComponent(bot), ...segs.map(s => encodeURIComponent(s))].join('/')
     const qs = init.query && [...init.query.keys()].length ? `?${init.query.toString()}` : ''
-    const url = `${peerBase(peer)}/api/chat/${path}${qs}`
+    const url = `${peerBase(peer)}/api/${init.api === 'bot' ? 'bot' : 'chat'}/${path}${qs}`
     const where = `remote host '${peer.name}'`
     try {
       return await doFetch(url, { method: init.method ?? 'GET', headers: { ...(init.headers as Record<string, string> | undefined), ...HOST_CALL }, body: init.body, signal: AbortSignal.timeout(init.timeout ?? timeoutMs), redirect: 'manual' })
@@ -278,8 +286,39 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
   }
 
+  /**
+   * GET /api/bot/<bot>@<host>/activity?limit=: what the bot did on Telegram, mail and schedules,
+   * read by its own host (`GET /api/bot/<bot>/activity` there). Read-only. `limit` is a whole
+   * number, 1 to PROXY_LIMITS.activityItems (absent: the peer's default). The answer is size-capped,
+   * and only the fields the Chat timeline draws are passed on (remoteActivityItems).
+   */
+  async function activity(req: Request, url: URL, addr: { bot: string; host: string; address: string }): Promise<Response> {
+    try {
+      if (req.method.toUpperCase() !== 'GET') throw new ProxyError(405, 'GET only')
+      const raw = url.searchParams.get('limit')
+      let limit: number | undefined
+      if (raw !== null) {
+        if (!/^\d{1,6}$/.test(raw) || Number(raw) < 1) throw new ProxyError(400, 'limit must be a whole number from 1')
+        limit = Math.min(PROXY_LIMITS.activityItems, Number(raw))
+      }
+      const peer = await target(addr.host)
+      const where = `remote host '${peer.name}'`
+      const res = await call(peer, addr.bot, ['activity'], { api: 'bot', ...(limit ? { query: new URLSearchParams({ limit: String(limit) }) } : {}) })
+      if (res.status >= 300 && res.status < 400) throw new ProxyError(502, `${where} answered with a redirect, which is not followed`)
+      if (!res.ok) throw await mapRemoteFailure(res, where)
+      const bytes = await readBodyUpTo(res, PROXY_LIMITS.activityBytes, () => new ProxyError(502, `${where} sent more activity than this host relays (${PROXY_LIMITS.activityBytes} bytes)`))
+      let body: { items?: unknown }
+      try { body = JSON.parse(new TextDecoder().decode(bytes)) as { items?: unknown } } catch { throw new ProxyError(502, `${where} sent a response that is not JSON`) }
+      return Response.json({ bot: addr.address, host: peer.name, items: remoteActivityItems(body?.items, limit ?? PROXY_LIMITS.activityItems) }, { headers: nostore })
+    } catch (err) {
+      if (err instanceof ProxyError) return jsonError(err.status, err.message, { remote: addr.address, ...err.extra })
+      return jsonError(500, err instanceof Error ? err.message : String(err), { remote: addr.address })
+    }
+  }
+
   return {
     handle,
+    activity,
     /** For the remote chat socket: resolve + read, throwing a plain Error on failure. */
     async read(addr: { bot: string; host: string }, tid: string): Promise<ChatMessage[]> {
       if (!THREAD_RE.test(tid)) throw new Error('bad thread id')
@@ -293,6 +332,39 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
 }
 
 export type RemoteChatProxy = ReturnType<typeof createRemoteChatProxy>
+
+const SOURCES = new Set(['telegram', 'mail', 'schedule'])
+const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
+
+/**
+ * A peer's activity items, checked: each one the shape channel-activity.ts makes, cut to its
+ * sizes, with only the fields the Chat timeline draws (no chat numbers, nothing else). Anything
+ * else is dropped. At most `max`, the newest kept (the list is oldest first).
+ */
+export function remoteActivityItems(raw: unknown, max: number): ChannelItem[] {
+  if (!Array.isArray(raw)) return []
+  const out: ChannelItem[] = []
+  for (const v of raw.slice(-max)) {
+    const o = v as Record<string, unknown> | null
+    if (!o || typeof o !== 'object') continue
+    const key = str(o.key, 200)
+    const ts = str(o.ts, 40)
+    const text = str(o.text, 4000)
+    if (!key || !ts || text === undefined || !SOURCES.has(o.source as string) || (o.direction !== 'in' && o.direction !== 'out')) continue
+    const item: ChannelItem = { key, ts, source: o.source as ChannelItem['source'], direction: o.direction, text }
+    for (const k of ['from', 'to', 'subject'] as const) {
+      const s = str(o[k], 300)
+      if (s) item[k] = s
+    }
+    if (Array.isArray(o.files)) {
+      const files = o.files.filter((f): f is string => typeof f === 'string').slice(0, 20).map(f => f.slice(0, 200))
+      if (files.length) item.files = files
+    }
+    if (o.operator === true) item.operator = true
+    out.push(item)
+  }
+  return out
+}
 
 /** A remote's content type, reduced to one we are willing to serve from this origin. */
 function safeContentType(raw: string | null): string {

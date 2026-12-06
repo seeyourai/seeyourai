@@ -145,7 +145,8 @@ describe('on', () => {
     const g = await rig(ON)
     g.verdicts[TAILNET] = { kind: 'listed', name: 'linuxbox', aliases: ['linuxbox', TAILNET], chat: true }
     const yes: [string, string][] = [['POST', '/api/mail'], ['GET', '/api/identity'], ['GET', '/api/fleet?local=1'], ['GET', '/api/chat/alphabot/threads'], ['POST', '/api/chat/alphabot/threads'],
-      ['GET', '/api/chat/alphabot/threads/voice'], ['POST', '/api/chat/alphabot/threads/voice/send'], ['POST', '/api/chat/alphabot/threads/voice/attach'], ['POST', '/api/chat/alphabot/threads/voice/react'], ['GET', '/api/chat/alphabot/attachments/a.png']]
+      ['GET', '/api/chat/alphabot/threads/voice'], ['POST', '/api/chat/alphabot/threads/voice/send'], ['POST', '/api/chat/alphabot/threads/voice/attach'], ['POST', '/api/chat/alphabot/threads/voice/react'], ['GET', '/api/chat/alphabot/attachments/a.png'],
+      ['GET', '/api/bot/alphabot/activity']]
     for (const [method, p] of yes) {
       const r = await g.call(TAILNET, p, { method, headers: HOST_CALL })
       expect([method, p, r.in]).toEqual([method, p, 'host/host'])
@@ -166,7 +167,8 @@ describe('on', () => {
     }
     const no: [string, string][] = [['GET', '/api/mail'], ['POST', '/api/identity'], ['GET', '/api/fleet'], ['GET', '/api/fleet?local=0'], ['DELETE', '/api/chat/alphabot/threads/voice'], ['POST', '/api/chat/alphabot/threads/voice'],
       ['GET', '/api/chat/alphabot@third/threads'], ['GET', '/api/chat/alphabot%40third/threads'], ['GET', '/api/chat/alphabot/threads/../../x'], ['POST', '/api/chat/alphabot/threads/voice/send/x'], ['GET', '/api/chat/alphabot/attachments/a%2fb'],
-      ['POST', '/api/terminal/alphabot/send'], ['POST', '/api/new-bot'], ['POST', '/api/bot/alphabot/config'], ['GET', '/api/devices'], ['POST', '/api/harness/update'], ['GET', '/api/harness/update'], ['POST', '/mcp'], ['GET', '/ws/chat/alphabot/voice'], ['POST', '/api/mailgraph/send'], ['GET', '/'], ['POST', '/api/devices/approve']]
+      ['POST', '/api/terminal/alphabot/send'], ['POST', '/api/new-bot'], ['POST', '/api/bot/alphabot/config'], ['GET', '/api/devices'], ['POST', '/api/harness/update'], ['GET', '/api/harness/update'], ['POST', '/mcp'], ['GET', '/ws/chat/alphabot/voice'], ['POST', '/api/mailgraph/send'], ['GET', '/'], ['POST', '/api/devices/approve'],
+      ['POST', '/api/bot/alphabot/activity'], ['GET', '/api/bot/alphabot%40third/activity'], ['GET', '/api/bot/alphabot@third/activity'], ['GET', '/api/bot/alphabot/model']]
     for (const [method, p] of no) expect([method, p, (await g.call(TAILNET, p, { method, headers: HOST_CALL })).in]).toEqual([method, p, null])
   })
 
@@ -174,7 +176,7 @@ describe('on', () => {
     const g = await rig(ON)
     g.verdicts[TAILNET] = { kind: 'listed', name: 'linuxbox', aliases: ['linuxbox'], chat: false }
     for (const [method, p] of [['POST', '/api/mail'], ['GET', '/api/identity'], ['GET', '/api/fleet?local=1']] as const) expect((await g.call(TAILNET, p, { method, headers: HOST_CALL })).in).toBe('host/host')
-    for (const [method, p] of [['GET', '/api/chat/alphabot/threads'], ['POST', '/api/chat/alphabot/threads/voice/send'], ['POST', '/api/chat/alphabot/threads/voice/attach'], ['GET', '/api/chat/alphabot/attachments/a.png']] as const) {
+    for (const [method, p] of [['GET', '/api/chat/alphabot/threads'], ['POST', '/api/chat/alphabot/threads/voice/send'], ['POST', '/api/chat/alphabot/threads/voice/attach'], ['GET', '/api/chat/alphabot/attachments/a.png'], ['GET', '/api/bot/alphabot/activity']] as const) {
       const r = await g.call(TAILNET, p, { method, headers: HOST_CALL })
       expect([p, r.status]).toEqual([p, 401])
       expect(r.body!.error).toContain('auth hosts add linuxbox --chat')

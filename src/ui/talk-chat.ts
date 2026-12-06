@@ -318,12 +318,16 @@ export interface TalkMenuInput {
 }
 
 /**
- * What the menu holds, top to bottom. A bot on another computer (`bot@host`) has its pages on that
- * computer, so it gets none of the bot rows. Settings is first: it is where Restart lives.
+ * What the menu holds, top to bottom. Settings is first: it is where Restart lives. A bot on
+ * another computer (`bot@host`) gets only Bot page (its chat with Telegram, mail and schedules,
+ * fetched through this computer: views/RemoteBotPage.tsx); its Settings, Details and Terminal are
+ * that computer's.
  */
 export function talkMenu(i: TalkMenuInput): TalkMenuEntry[] {
   const out: TalkMenuEntry[] = []
-  if (i.bot && !i.bot.includes('@')) {
+  if (i.bot && i.bot.includes('@')) {
+    out.push({ kind: 'link', id: 'page', label: 'Bot page', href: botTabHref(i.bot, 'chat'), section: 'bot' })
+  } else if (i.bot) {
     // Settings has a row of its own; the rest of the bot's tabs fold under Details.
     const rest = detailsMenu(i.bot).filter(m => m.label !== 'Settings')
     out.push({ kind: 'link', id: 'settings', label: 'Settings', href: botTabHref(i.bot, 'settings'), section: 'bot' })
