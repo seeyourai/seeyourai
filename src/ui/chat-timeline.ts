@@ -155,3 +155,42 @@ export function previewOf(item: ChannelItem, max = 120): string {
   const s = norm(item.subject || (item.source === 'schedule' ? afterTickHeader(item.text) : item.text))
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
+
+/** A bot on another host: `<bot>@<host>`. */
+export const isRemoteBot = (bot: string): boolean => bot.includes('@')
+
+/** A read of the other channels that failed, kept as data so its HTTP status survives (ChatChannels.tsx). */
+export interface FailedRead { bot: string; failed: number; error: string }
+
+/**
+ * What the Chat tab makes of its last read of the other channels (GET /api/bot/<bot>/activity).
+ * A bot on this host always has them: the chips show, and a failed read is said. A bot on another
+ * host has them only once its host has answered: an older host (no such route) or one that does
+ * not let this one read them leaves the chat as just the web thread, with no chips, no error, and
+ * one plain line (`note`) saying why. `data` for another bot (the page moved on) counts as nothing
+ * read yet.
+ */
+export function channelsView<I>(
+  bot: string | null, data: { bot: string; items: readonly I[] } | FailedRead | null | undefined, error: string | null,
+): { can: boolean; others: readonly I[] | undefined; error: string | null; note: string | null } {
+  if (!bot) return { can: false, others: undefined, error: null, note: null }
+  const mine = data && data.bot === bot ? data : null
+  const ours = mine && 'items' in mine ? mine.items : undefined
+  if (!isRemoteBot(bot)) return { can: true, others: ours, error: error ?? (mine && 'failed' in mine ? mine.error : null), note: null }
+  if (ours) return { can: true, others: ours, error, note: null }
+  return { can: false, others: undefined, error: null, note: mine && 'failed' in mine ? remoteFailureNote(bot, mine) : null }
+}
+
+/** Why a bot on another computer shows only its web chat, in one plain line; null when there is nothing to say. */
+export function remoteFailureNote(address: string, f: { failed: number; error: string }): string | null {
+  const at = address.indexOf('@')
+  const bot = address.slice(0, at)
+  const host = address.slice(at + 1)
+  const what = `${bot}'s Telegram, mail and schedules`
+  if (f.failed === 404 && !/no reachable seeyourai host/.test(f.error)) return `${host} needs an update to show ${what} here.`
+  if (f.failed === 404 || f.failed === 504) return `${host} is not answering.`
+  if (f.failed === 502 && /refused this host/.test(f.error)) return `${host} needs an update, or has to let this computer read its chats, to show ${what} here.`
+  if (f.failed === 502 && /not JSON/.test(f.error)) return `${host} needs an update to show ${what} here.`
+  if (f.failed === 502) return `${host} is not answering.`
+  return null
+}

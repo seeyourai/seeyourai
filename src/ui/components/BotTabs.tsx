@@ -13,10 +13,10 @@ import { ActivityFeed } from './ActivityFeed.tsx'
 import { CanvasSplit } from '../canvas/CanvasPane.tsx'
 
 /** The tabs, as links: each is an address (cmd-click, Back). Scrolls sideways on a phone. */
-export function BotTabBar({ bot, tab }: { bot: string; tab: BotTab }) {
+export function BotTabBar({ bot, tab, tabs = BOT_TABS }: { bot: string; tab: BotTab; tabs?: readonly (typeof BOT_TABS)[number][] }) {
   return (
     <nav className="bot-tabs" aria-label={`${bot}'s page`}>
-      {BOT_TABS.map(t => (
+      {tabs.map(t => (
         <Link key={t.id} className={`bot-tab${t.id === tab ? ' on' : ''}`} to={botTabHref(bot, t.id)}>{t.label}</Link>
       ))}
     </nav>
@@ -42,6 +42,7 @@ export function BotChatTab({ bot }: { bot: string }) {
       </div>
       {error && <ErrorBox error={`voice thread: ${error}`} />}
       {channels.error && <div className="note tiny faint" aria-live="polite">Couldn't read Telegram, mail and schedules: {channels.error}</div>}
+      {channels.note && <div className="note tiny faint" data-testid="channels-note">{channels.note}</div>}
       <ChatThread
         bot={bot}
         thread={THREAD}

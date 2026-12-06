@@ -47,3 +47,39 @@ export function boardTaskOf(address: string): string {
   const q = address.split('?')[1] ?? ''
   return new URLSearchParams(q.split('#')[0]).get(TASK_PARAM) ?? ''
 }
+
+// ---------------------------------------------------------------- a bot on another computer
+
+/**
+ * The tabs a bot on another computer (`bot@host`) has on THIS dashboard: the ones whose data
+ * this computer can fetch from that one for the browser. Turned on one at a time, as each gets a
+ * route through this computer (the browser never calls the other computer itself). The rest are
+ * left out of the tab bar; an address that names one gets remoteTabNote's line.
+ * Activity is not on yet: its restarts and problems are read from this computer's own logs.
+ */
+export const REMOTE_TABS: readonly BotTab[] = ['chat']
+
+/** The tab bar of a bot on another computer. */
+export const remoteTabs = (): (typeof BOT_TABS)[number][] => BOT_TABS.filter(t => REMOTE_TABS.includes(t.id))
+
+/** The line a tab that cannot be shown for a bot on another computer gets instead; null when it can. */
+export function remoteTabNote(bot: string, host: string, tab: BotTab): string | null {
+  return REMOTE_TABS.includes(tab) ? null : `This part of ${bot} lives on ${host}. Showing it here is coming.`
+}
+
+/** `bot@host` as its two halves; null for a bot on this computer. */
+export function remoteParts(address: string): { bot: string; host: string } | null {
+  const at = address.indexOf('@')
+  if (at <= 0 || at === address.length - 1) return null
+  return { bot: address.slice(0, at), host: address.slice(at + 1) }
+}
+
+/**
+ * Whether a bot on another computer can be shown at all, from this computer's bot list: `null`
+ * while the list is being read or when it can, else the plain line to show instead.
+ */
+export function remoteReachNote(host: string, listed: boolean, entry: { remote?: { reachable: boolean } } | undefined): string | null {
+  if (!listed) return null
+  if (!entry) return `This computer does not know ${host}.`
+  return entry.remote && entry.remote.reachable === false ? `${host} is not answering.` : null
+}

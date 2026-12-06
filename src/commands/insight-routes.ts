@@ -11,6 +11,7 @@ import { browseBotDir, fileBrowserPolicy, readBotAsset, readBotFile } from '../l
 import { gatherLinks, LINKS_FILE } from '../lib/bot/bot-links.ts'
 import { inventoryBot } from '../lib/bot/inspect.ts'
 import { mergeRemoteFleet } from '../lib/channels/remote-fleet.ts'
+import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.ts'
 import { gatherTelemetry } from '../lib/claude/telemetry.ts'
 import { ACTIVITY_LIMIT, readChannelActivity } from '../lib/claude/channel-activity.ts'
 import { declaredProjectsRoot } from '../lib/bot/provider.ts'
@@ -36,6 +37,8 @@ export interface InsightOpts {
 
 const MODEL_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/model$/
 const ACTIVITY_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/activity$/
+/** The same for a bot on another host: `<bot>@<host>` (the `@` arrives as %40). */
+const REMOTE_ACTIVITY_RE = /^\/api\/bot\/([^/]+)\/activity$/
 
 export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
   const bots = knownBots(o)
@@ -255,8 +258,13 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   }
   // GET /api/bot/<name>/activity?limit=: what the bot did on Telegram, mail and schedules, read
   // from the tails of its transcripts (lib/claude/channel-activity.ts) for the Chat timeline.
-  // The text is the people's own, so a full-access device only. A Telegram item is named by person
-  // (never by chat number) and carries `operator: true` when it is the operator's own direct chat.
+  // The text is the people's own, so a full-access device only, or another seeyourai host listed
+  // here to read this computer's chats (`auth hosts add <name> --chat`: lib/access/host-credential
+  // hostRoute), which already reads the web chats and each bot's newest line on any channel
+  // (lastActivity in /api/fleet). A Telegram item is named by person (never by chat number) and
+  // carries `operator: true` when it is the operator's own direct chat.
+  // For `<bot>@<host>` the same list is read from that host (remote-chat-proxy.ts activity()): this
+  // device needs full access, so a host calling in can never relay through here to a third.
   // GET /api/bot/<name>/model: the model it last ran on (read off its transcript), the model its
   // launch command names if any, and the configured effort with where that comes from. A model
   // id and a level are no one's words, so no full access is needed. Cheap: one tail read.
@@ -279,8 +287,22 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     }
   }
   const activity = ACTIVITY_RE.exec(url.pathname)
-  if (activity) {
+  const remoteActivity = activity ? null : REMOTE_ACTIVITY_RE.exec(url.pathname)
+  if (remoteActivity) {
     const denied = requireFull(ctx.access)
+    if (denied) return denied
+    let addr: ReturnType<typeof parseRemoteBot>
+    try {
+      addr = parseRemoteBot(decodeURIComponent(remoteActivity[1]!))
+    } catch (err) {
+      return no(err instanceof RemoteAddressError ? err.message : 'bad bot name', 400)
+    }
+    if (!addr) return no('not a bot name', 400)
+    return o.remote.proxy.activity(req, url, addr)
+  }
+  if (activity) {
+    const chatHost = ctx.access === 'host' && ctx.host?.chat === true
+    const denied = chatHost ? null : requireFull(ctx.access)
     if (denied) return denied
     if (req.method !== 'GET') return no('GET only', 405)
     try {

@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BOT_TABS, boardTaskOf, botTabHref, botTabOf, taskHref, type BotTab } from '../src/ui/bot-tabs.ts'
+import { BOT_TABS, boardTaskOf, botTabHref, botTabOf, REMOTE_TABS, remoteParts, remoteReachNote, remoteTabNote, remoteTabs, taskHref, type BotTab } from '../src/ui/bot-tabs.ts'
 import { calendarFor } from '../src/ui/bot-calendar.ts'
 
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
@@ -14,6 +14,8 @@ type Route = { kind: string; tab: string; bot?: string; botTab?: string; path?: 
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Route }
 const { BotTabBar } = (await ui('components/BotTabs.tsx')) as { BotTabBar: (p: { bot: string; tab: BotTab }) => ReactElement }
 const { TerminalLink } = (await ui('views/BotPage.tsx')) as { TerminalLink: (p: { bot: string }) => ReactElement }
+type Entry = { bot: string; running: boolean; remote?: { host: string; bot: string; reachable: boolean; source: 'fleet'; seenAt: string }; picture?: string; emoji?: string }
+const { RemoteBotView } = (await ui('views/RemoteBotPage.tsx')) as { RemoteBotView: (p: { bot: string; tab: BotTab; listed: boolean; entry?: Entry }) => ReactElement }
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(m => m[1]!.replaceAll('&amp;', '&'))
 
@@ -92,6 +94,67 @@ describe('the tab bar', () => {
     const html = renderToStaticMarkup(createElement(TerminalLink, { bot: 'helperbot' }))
     expect(hrefs(html)).toEqual(['/terminal?bot=helperbot'])
     expect(html).toContain('Terminal')
+  })
+})
+
+describe('a bot on another computer', () => {
+  const entry = (reachable: boolean): Entry => ({ bot: 'helperbot@demo-m1', running: true, remote: { host: 'demo-m1', bot: 'helperbot', reachable, source: 'fleet', seenAt: '2026-12-05T08:00:00Z' } })
+  const page = (tab: BotTab, o: { listed?: boolean; entry?: Entry } = {}) =>
+    renderToStaticMarkup(createElement(RemoteBotView, { bot: 'helperbot@demo-m1', tab, listed: o.listed ?? true, entry: 'entry' in o ? o.entry : entry(true) }))
+
+  test('which tabs it has: Chat today; the rest say where they live', () => {
+    expect(REMOTE_TABS).toEqual(['chat'])
+    expect(remoteTabs().map(t => t.id)).toEqual(['chat'])
+    expect(remoteTabNote('helperbot', 'demo-m1', 'chat')).toBeNull()
+    for (const t of ['board', 'activity', 'schedules', 'memory', 'settings'] as const) {
+      expect(remoteTabNote('helperbot', 'demo-m1', t)).toBe('This part of helperbot lives on demo-m1. Showing it here is coming.')
+    }
+  })
+  test('its address, and whether it can be shown at all', () => {
+    expect(remoteParts('helperbot@demo-m1')).toEqual({ bot: 'helperbot', host: 'demo-m1' })
+    for (const local of ['helperbot', '@demo-m1', 'helperbot@']) expect(remoteParts(local)).toBeNull()
+    expect(remoteReachNote('demo-m1', false, undefined)).toBeNull() // the list is still being read
+    expect(remoteReachNote('demo-m1', true, entry(true))).toBeNull()
+    expect(remoteReachNote('demo-m1', true, entry(false))).toBe('demo-m1 is not answering.')
+    expect(remoteReachNote('demo-m1', true, undefined)).toBe('This computer does not know demo-m1.')
+  })
+  test('the page: picture, name@host, Call and Text, a Chat tab only, and the chat itself', () => {
+    const html = page('chat')
+    expect(html).toContain('data-testid="bot-title"')
+    expect(html).toContain('data-testid="bot-picture"')
+    expect(html).toContain('helperbot<span class="botname-host')
+    expect(html).toContain('>@demo-m1</span>')
+    expect(html).toContain('data-testid="reach"')
+    expect(html).toContain('Call helperbot on demo-m1')
+    const tabs = [...html.matchAll(/class="bot-tab[^"]*" href="([^"]*)"/g)].map(m => m[1])
+    expect(tabs).toEqual(['/bot/helperbot%40demo-m1'])
+    expect(html).toContain('class="bot-tab on"')
+    expect(html).not.toContain('remote-note')
+    // Nothing that belongs to the other computer: no Settings, no terminal, no files.
+    for (const no of ['/settings', '/terminal', '/memory', 'Inspecting']) expect(html).not.toContain(no)
+  })
+  test('a tab that cannot be shown yet says so in one line, with the Chat tab still there', () => {
+    const html = page('board')
+    expect(html).toContain('This part of helperbot lives on demo-m1. Showing it here is coming.')
+    expect([...html.matchAll(/class="bot-tab[^"]*" href="([^"]*)"/g)].map(m => m[1])).toEqual(['/bot/helperbot%40demo-m1'])
+    expect(html).not.toContain('class="bot-tab on"')
+  })
+  test('a computer that is not answering: the header and one plain line, no tabs, no buttons, no spinner', () => {
+    const html = page('chat', { entry: entry(false) })
+    expect(html).toContain('demo-m1 is not answering.')
+    expect(html).not.toContain('bot-tabs')
+    expect(html).not.toContain('data-testid="reach"')
+    expect(html).not.toMatch(/Loading|Reading|Inspecting/)
+  })
+  test('while the list is read: header and chat, nothing said yet about the computer', () => {
+    const html = page('chat', { listed: false, entry: undefined })
+    expect(html).toContain('>@demo-m1</span>')
+    expect(html).not.toContain('remote-note')
+    expect(html).not.toContain('bot-picture-status')
+  })
+  test('the address opens it on Chat', () => {
+    expect(parseRoute('/bot/helperbot%40demo-m1')).toMatchObject({ kind: 'bot', bot: 'helperbot@demo-m1', botTab: 'chat' })
+    expect(parseRoute('/bot/helperbot@demo-m1/chat')).toMatchObject({ kind: 'bot', bot: 'helperbot@demo-m1', botTab: 'chat' })
   })
 })
 

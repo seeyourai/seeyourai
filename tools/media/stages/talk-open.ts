@@ -3,6 +3,8 @@
 // in-process. helperbot has a voice thread and a transcript holding the operator's own Telegram
 // chat (Alex, whose id is the home's admin id), another person's Telegram, mail and schedule
 // traffic around it. (The scenes that picture the bot list still coming hold it in the browser.)
+// demo-m1 answers for buildbot too: its web chat and what it did on Telegram, mail and schedules,
+// read through this dashboard (the remote bot page, /bot/buildbot@demo-m1).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -96,9 +98,31 @@ export async function serve(ctx: StageCtx): Promise<void> {
     // Each pane shows Claude Code at its input box.
     capture: () => ['> What is on the list for this afternoon?', '', '⏺ Three things: water the tomatoes, reply to the plumber, and pick up the parcel.', '', '────────────────────────────────────────────', '❯ ', '────────────────────────────────────────────'].join('\n'),
     remotePeers: async () => [peer],
-    // demo-m1's own fleet (only ever asked here, in-process).
-    remoteFetch: async (u: string) => new URL(u).pathname === '/api/fleet'
-      ? Response.json({ bots: [{ bot: 'buildbot', running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }] }] })
-      : new Response('not here', { status: 404 }),
+    // demo-m1's own answers (only ever asked here, in-process).
+    remoteFetch: async (u: string, init?: RequestInit) => peerAnswer(new URL(u).pathname, init?.method ?? 'GET', ctx.now),
   })
+}
+
+/** demo-m1: its fleet, and buildbot's voice thread and other channels. */
+function peerAnswer(path: string, method: string, now: number): Response {
+  const at = (min: number) => new Date(now - 40 * MIN + min * 60_000).toISOString()
+  if (path === '/api/fleet') return Response.json({ bots: [{ bot: 'buildbot', running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }] }] })
+  if (path === '/api/chat/buildbot/threads') {
+    return method === 'POST' ? Response.json({ id: 'voice', title: 'voice', lastTs: at(6), count: 2 }) : Response.json({ bot: 'buildbot', threads: [{ id: 'voice', title: 'voice', lastTs: at(6), count: 2 }] })
+  }
+  if (path === '/api/chat/buildbot/threads/voice') {
+    return Response.json({ bot: 'buildbot', thread: 'voice', messages: [
+      { id: 'b1', direction: 'in', text: 'Did the nightly build pass?', ts: at(0) },
+      { id: 'b2', direction: 'out', text: 'Yes, all 412 tests passed. The app bundle is 3% smaller than yesterday.', ts: at(1) },
+    ] })
+  }
+  if (path === '/api/bot/buildbot/activity') {
+    return Response.json({ bot: 'buildbot', items: [
+      { key: 'x1', ts: at(-6), source: 'schedule', direction: 'in', from: 'nightly-build', text: 'Run the nightly build and report.' },
+      { key: 'x4', ts: at(2), source: 'mail', direction: 'in', from: 'helperbot@demo-host', subject: 'Beta notes', text: 'Please add the parcel reminder fix to the beta notes.' },
+      { key: 'x2', ts: at(3), source: 'telegram', direction: 'in', from: 'Alex', operator: true, text: 'Can you ship the beta to the test phones?' },
+      { key: 'x3', ts: at(4), source: 'telegram', direction: 'out', to: 'Alex', operator: true, text: 'Sent. Two test phones have it, the third is offline.' },
+    ] })
+  }
+  return new Response('not here', { status: 404 })
 }

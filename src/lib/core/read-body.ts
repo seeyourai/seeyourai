@@ -1,11 +1,11 @@
 // A request body read into memory, refusing one over a cap WITHOUT buffering it first: by its
 // Content-Length, and a chunked body at the cap. Each caller says what the refusal is, with its
-// own error type and words.
+// own error type and words. A peer's Response is read the same way (remote-chat-proxy.ts).
 
 /** `declared` is the Content-Length when that alone was over the cap; null when the body was. */
 export type TooBig = (declared: number | null) => Error
 
-export async function readBodyUpTo(req: Request, max: number, tooBig: TooBig): Promise<Uint8Array> {
+export async function readBodyUpTo(req: Pick<Request, 'headers' | 'body'>, max: number, tooBig: TooBig): Promise<Uint8Array> {
   const declared = Number(req.headers.get('content-length'))
   if (Number.isFinite(declared) && declared > max) throw tooBig(declared)
   if (!req.body) return new Uint8Array(0)

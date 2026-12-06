@@ -176,6 +176,13 @@ that is switched off or has dropped off the tailnet is shown as **Offline · las
 with its last-known bots greyed on Home, never left out. Machines counts **computers online
 2 / 3**, and `seeyourai discover` lists the offline ones too.
 
+A bot on another computer has its own page here too (`/bot/<bot>@<computer>`, or **Bot page** in
+Talk's ⋮ menu): its picture, Call and Text, and its Chat tab, with its web chat beside what it did
+on Telegram, mail and schedules and the same chips, all read through this computer. Its other tabs
+are not shown yet. That computer must let this one read its chats (`seeyourai auth hosts add <this
+one> --chat` there, when it requires sign-in). If it doesn't, or its seeyourai is older, the Chat tab
+shows the web chat only, with one line saying why; a computer that is not answering says so instead.
+
 On the Machines page, each other computer has two buttons:
 
 - **Forget this computer** (offline ones): for a computer retired for good. It is taken off

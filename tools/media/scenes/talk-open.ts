@@ -51,6 +51,13 @@ export const scenes: Scene[] = [
     },
     then: `!!document.querySelector('.chat-fold .chat-event-body')`,
   }),
+  // A bot on another computer, opened through this dashboard: the same Chat, its web chat with its
+  // Telegram, mail and schedules read from demo-m1, and only the tabs that can come from there.
+  shot('chat-remote-bot-phone', "A bot on another computer: its Chat with Telegram, mail and schedules, read through this dashboard (phone)", 'talk-open', {
+    motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: '/bot/buildbot%40demo-m1', size: [390, 844],
+    ready: `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && document.body.innerText.includes('412 tests passed')
+      && document.body.innerText.includes('ship the beta') && !!document.querySelector('.chat-channels') && document.querySelectorAll('.chat-event').length >= 2`,
+  }),
   // The Just us chip: the same chat with everything in the background taken away.
   shot('chat-timeline-just-us', 'The Just us chip: only the operator and the bot', 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 844], ready: chatDrawn,

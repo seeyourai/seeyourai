@@ -27,6 +27,7 @@ import { BoardTab } from '../components/BoardTab.tsx'
 import { BotWorkSummary } from '../components/WorkSections.tsx'
 import { ReachButtons } from '../components/ReachButtons.tsx'
 import { AgendaView } from './AgendaView.tsx'
+import { RemoteBotPage } from './RemoteBotPage.tsx'
 
 function InventoryBlocks({ inv }: { inv: Inventory }) {
   return (
@@ -675,7 +676,12 @@ export function TerminalLink({ bot }: { bot: string }) {
   )
 }
 
+/** A bot's page. A bot on another computer (`bot@host`) has what this computer can fetch for it (RemoteBotPage). */
 export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; initialPath: string }) {
+  return bot.includes('@') ? <RemoteBotPage bot={bot} tab={tab} /> : <LocalBotPage bot={bot} tab={tab} initialPath={initialPath} />
+}
+
+function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; initialPath: string }) {
   const state = usePoll(() => api.inventory(bot), 0, [bot])
   const { hostOf } = useHostMap()
   const host = hostOf(bot)
