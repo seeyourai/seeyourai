@@ -18,6 +18,7 @@ import { Link } from '../components/bot-parts.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
 import { PriorityChip } from '../components/BoardTab.tsx'
+import { Disclosure } from '../components/Disclosure.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { PeerUpdate, SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { newestKnown } from '../update-home.ts'
@@ -150,12 +151,12 @@ function WaitingOnYou({ peers }: { peers?: readonly Peer[] }) {
   return <WaitingList items={w.data?.waiting ?? []} peers={peers} />
 }
 
-/** The list itself: one block per bot, shaped like "Working on now"; each line opens that task's page. */
-export function WaitingList({ items, peers }: { items: (BoardWaiting & { host?: string })[]; peers?: readonly PeerAddr[] }) {
+/** The list itself, folded to one line ("Waiting on you" and a count) until opened: one block per bot, shaped like "Working on now"; each line opens that task's page. */
+export function WaitingList({ items, peers, open }: { items: (BoardWaiting & { host?: string })[]; peers?: readonly PeerAddr[]; open?: boolean }) {
   if (!items.length) return null
   return (
     <section data-testid="waiting-on-you">
-      <div className="hosthead"><b>Waiting on you</b><span>{items.length} task{items.length === 1 ? '' : 's'} on your bots' boards</span></div>
+      <Disclosure id="home-waiting" title="Waiting on you" count={items.length} alert defaultOpen={open}>
       <div className="botlist">
         {groupWaiting(items).map(g => (
           <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={`${g.host ?? ''}/${g.bot}`} data-testid="waiting-bot">
@@ -187,6 +188,7 @@ export function WaitingList({ items, peers }: { items: (BoardWaiting & { host?: 
           </div>
         ))}
       </div>
+      </Disclosure>
     </section>
   )
 }
