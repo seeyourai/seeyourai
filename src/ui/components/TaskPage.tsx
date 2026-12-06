@@ -28,7 +28,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
-import { PriorityChip } from './BoardTab.tsx'
+import { PriorityChip, WHO_BADGE } from './board-chips.tsx'
 import { LinkedText } from './LinkedText.tsx'
 import { Markdown } from './Markdown.tsx'
 import { Property, PropertyChoices, PropertyList, PropertyOption } from './PropertyList.tsx'
@@ -216,7 +216,6 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
 /** A status as a badge: the queue and the rest outlined, the lane being worked on in the brand colour, done in green. */
 const STATUS_BADGE = { todo: 'outline', doing: 'brand', done: 'ok' } as const
 /** Who a card is with: you (warning colour), the bot itself, or someone else. */
-const WHO_BADGE = { human: 'warn', self: 'info', other: 'outline' } as const
 
 function Menu({ bot, task, statuses, onDone, onSendBack }: { bot: string; task: BoardTask; statuses: string[]; onDone: () => void; onSendBack: () => void }) {
   const finished = isDone(task.status, statuses)

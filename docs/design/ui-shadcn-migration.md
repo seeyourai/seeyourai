@@ -54,9 +54,9 @@ Tailwind names: `accent` is now shadcn's (a hover surface, `bg-accent`); the bra
 Each step is one PR: move the page, delete the CSS that has no user left, regenerate its pictures
 (`bun run media <scene>`), and `bun run media --check-churn` shows nothing outside that page.
 
-1. **Board** (`BoardTab.tsx`, the `.bd-*` rules; it shares `PriorityChip` and the chips with the card's
+1. ✅ **Board** (done: `BoardTab.tsx`, the `.bd-*` rules; it shares `PriorityChip` and the chips with the card's
    page): small, ~300 lines of TSX, ~45 rules.
-2. **More** (`MoreView.tsx`) and the small pages it lists (Links, Machines, Access, Capacity,
+2. ✅ **More** (done: `MoreView.tsx`, and the app row in `AppNotice.tsx`; of its small pages only Access, for its buttons and fields; Links, Computers, Capacity, Usage and Insights are still to do) and the small pages it lists (Links, Machines, Access, Capacity,
    Usage, Insights): small each; mostly `Card`, `Section`, `PropertyList`, `Badge`.
 3. **Schedules** (`ScheduleDetailView.tsx`, `AgendaView.tsx`, `GridView.tsx`): medium, ~40 classes and
    their rules; `Tabs` for the day/week switch.
@@ -71,6 +71,21 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    menus, the composer's fields), not the bubbles.
 8. **The app shell** (`AppLayout.tsx`, `NavMenu.tsx`): the phone Menu becomes a `Sheet`; after the pages,
    since every picture shows it.
+
+## Learned on the Board and More
+
+- A `Card` is `overflow-hidden`, so inside a flex column it shrinks instead of overflowing: give cards in a
+  scrolling list `shrink-0`. A `Card` also has no side padding of its own; a card with text in it sets `px-3`.
+- `Tabs` activates on mouse down, not on a script's `.click()`: a media scene clicks with the page's
+  locator (`getByRole('tab')`), not `element.click()`.
+- `Select` (Radix) shows its choice only through its trigger; the sort pill puts its label in the trigger's
+  children. Its trigger is 32px tall, so the page passes `h-10 max-desk:h-11`.
+- `Item` puts its media at the top when there is a description (`self-start`); `self-center!` on a
+  row of icons that should sit in the middle.
+- The chips of a card (priority, who) are one definition, `components/board-chips.tsx`, shared by the Board and the card's page.
+  High priority is the `warn` badge; the orange left edge on a high card is gone (it said the same thing).
+- The bundle grew about 31 KB of JavaScript (Radix Select and Tabs); the CSS grew 2 KB (more Tailwind utilities, less hand CSS).
+- `.bd-meta` and `.bd-blocks` stay in `styles.css` for Home's "waiting on you" rows, until Home moves.
 
 ## What does not move
 

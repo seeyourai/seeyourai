@@ -12,7 +12,11 @@
 import { useState } from 'react'
 import { api, type DeviceRequestInfo, type DevicesState, type SessionInfo, type ShortSignInInfo, type SignInInfo } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { ErrorBox, Loading, Section } from '../components/basics.tsx'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { ErrorBox, Loading } from '../components/basics.tsx'
+import { Section } from '../components/Section.tsx'
 
 const IPV4_RE = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/
 const isIPv4 = (s: string) => IPV4_RE.test(s) && s.split('.').every(p => Number(p) <= 255)
@@ -58,7 +62,7 @@ function DevicesPanel() {
     <>
       {d?.signIn && <SignInPanel info={d.signIn} />}
       <Section title="Device requests">
-        <div className="card">
+        <Card className="gap-2 px-4">
           {!d && (st.error ? <ErrorBox error={st.error} /> : <Loading what="Loading requests" />)}
           {d && pending.length === 0 && <p className="muted small">No browser is waiting. A device that reaches the sign-in page can press "Ask … for access".</p>}
           {pending.map(r => (
@@ -69,8 +73,8 @@ function DevicesPanel() {
                 {r.shortSignIn ? <span className="access-err"> · ⚠️ short sign-in (2 hours){r.shortSignIn.label ? `: ${String(r.shortSignIn.label)}` : ''}</span> : null}
               </span>
               <span className="spacer flex-1" />
-              <button className="btn" disabled={busy === r.id} onClick={() => void act(r.id, 'approve', String(r.code ?? ''))}>Approve</button>
-              <button className="btn ghost" disabled={busy === r.id} onClick={() => void act(r.id, 'deny', String(r.code ?? ''))}>Deny</button>
+              <Button size="sm" disabled={busy === r.id} onClick={() => void act(r.id, 'approve', String(r.code ?? ''))}>Approve</Button>
+              <Button variant="outline" size="sm" disabled={busy === r.id} onClick={() => void act(r.id, 'deny', String(r.code ?? ''))}>Deny</Button>
             </div>
           ))}
           {note && <p className={`small ${note.ok ? 'access-ok' : 'access-err'}`}>{note.text}</p>}
@@ -78,15 +82,15 @@ function DevicesPanel() {
             Approving lets that one browser in (not its address) for 90 days — 2 hours on a short sign-in device.
             Check the code matches what the person sees. Notifications: {String(d?.notifier?.describe ?? '…')}.
           </p>
-        </div>
+        </Card>
       </Section>
       <Section title="Approved devices">
-        <div className="card">
+        <Card className="gap-2 px-4">
           {d && devices.length === 0 && <p className="muted small">None yet.</p>}
           {devices.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this device'))} />)}
           {logins.length > 0 && <p className="tiny faint mt-3">PIN / password / passkey sign-ins</p>}
           {logins.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this session'))} />)}
-        </div>
+        </Card>
       </Section>
       {d?.shortSignIn && <ShortSignInPanel list={d.shortSignIn} reload={st.reload} />}
     </>
@@ -104,7 +108,7 @@ function SessionRow({ s, mine, busy, onRevoke }: { s: SessionInfo; mine: boolean
           {where ? `${where} · ` : ''}since {safeDate(s.createdAt)} · {s.lastSeenAt ? `seen ${ago(s.lastSeenAt)} · ` : ''}expires {safeDate(s.expiresAt)}
         </span>
       </span>
-      <button className="btn ghost" disabled={busy} onClick={onRevoke}>Revoke</button>
+      <Button variant="outline" size="sm" disabled={busy} onClick={onRevoke}>Revoke</Button>
     </div>
   )
 }
@@ -119,7 +123,7 @@ function SignInPanel({ info }: { info: SignInInfo }) {
   const hosts = Array.isArray(info.hosts) ? info.hosts.map(h => `${String(h?.name)} (${h?.chat ? 'mail and chat' : 'mail'})`) : []
   return (
     <Section title="Sign-in">
-      <div className="card">
+      <Card className="gap-2 px-4">
         {info.damaged && <p className="small access-err">The sign-in file on this host is damaged, so nobody is signed in. Run seeyourai auth status on the machine.</p>}
         <p className="small"><strong>{MODES[info.mode] ?? String(info.mode)}</strong></p>
         <p className="small muted">
@@ -128,7 +132,7 @@ function SignInPanel({ info }: { info: SignInInfo }) {
         <p className="tiny faint">
           Changed on the machine, in a terminal: <code>seeyourai auth pin</code>, <code>seeyourai auth require watch</code> / <code>on</code> / <code>off</code>, <code>seeyourai auth hosts</code>.
         </p>
-      </div>
+      </Card>
     </Section>
   )
 }
@@ -151,34 +155,34 @@ export function ShortSignInPanel({ list, reload }: { list: ShortSignInInfo; relo
   }
   return (
     <Section title="Short sign-in devices">
-      <div className="card">
+      <Card className="gap-2 px-4">
         {list.state !== 'ok' && (
           <p className="small access-err">
             The list is {list.state === 'missing' ? 'missing' : 'damaged'}, so every sign-in on this host lasts 2 hours.
-            {list.state === 'missing' && <> <button className="btn ghost" disabled={busy} onClick={() => void run(api.shortSignInInit(), 'Started an empty list')}>Start an empty list</button></>}
+            {list.state === 'missing' && <> <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(api.shortSignInInit(), 'Started an empty list')}>Start an empty list</Button></>}
           </p>
         )}
         {list.state === 'ok' && rows.length === 0 && <p className="muted small">None.</p>}
         {rows.map(d => (
           <div className="access-row" key={d.ip}>
             <span className="small flex-[1_1_240px]"><strong>{d.ip}</strong>{d.label ? ` · ${String(d.label)}` : ''}</span>
-            <button className="btn ghost" disabled={busy} onClick={() => {
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => {
               if (confirm(`Remove ${d.ip}? New sign-ins there can last 90 days.`)) void run(api.shortSignInRemove(d.ip), `Removed ${d.ip}`)
-            }}>Remove</button>
+            }}>Remove</Button>
           </div>
         ))}
         {list.state === 'ok' && (
           <div className="access-row">
-            <input className="field access-ip" value={ip} onChange={e => setIp(e.target.value)} placeholder="IPv4 address" aria-label="IPv4 address" />
-            <input className="field access-label" value={label} onChange={e => setLabel(e.target.value)} placeholder="Name (optional)" aria-label="Name" />
-            <button className="btn" disabled={busy || !isIPv4(ip.trim())} onClick={() => void add()}>Add</button>
+            <Input className="max-w-40 flex-none" value={ip} onChange={e => setIp(e.target.value)} placeholder="IPv4 address" aria-label="IPv4 address" />
+            <Input className="max-w-56" value={label} onChange={e => setLabel(e.target.value)} placeholder="Name (optional)" aria-label="Name" />
+            <Button size="sm" disabled={busy || !isIPv4(ip.trim())} onClick={() => void add()}>Add</Button>
           </div>
         )}
         {note && <p className={`small ${note.ok ? 'access-ok' : 'access-err'}`}>{note.text}</p>}
         <p className="tiny faint">
           Shared devices: a sign-in from one of these addresses lasts 2 hours instead of 90 days, however it was made.
         </p>
-      </div>
+      </Card>
     </Section>
   )
 }

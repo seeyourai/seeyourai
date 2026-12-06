@@ -102,10 +102,10 @@ describe('the tab', () => {
       task('TASK-3', 'In Progress', { title: 'Ask the other bot', assignee: ['@researchbot'] }),
     ]))
     expect(html).not.toContain('board-empty')
-    expect(html).toContain('<span class="bd-who human" title="Assigned to you: it waits for your input">needs input</span>')
-    expect(html).toContain('<span class="bd-who self" title="Assigned to helperbot">helperbot</span>')
-    expect(html).toContain('<span class="bd-who other" title="Assigned to @researchbot">researchbot</span>')
-    expect(html).toContain('<span class="bd-label">home</span>')
+    expect(html).toMatch(/data-who="human" title="Assigned to you: it waits for your input">needs input<\/span>/)
+    expect(html).toMatch(/data-who="self" title="Assigned to helperbot">helperbot<\/span>/)
+    expect(html).toMatch(/data-who="other" title="Assigned to @researchbot">researchbot<\/span>/)
+    expect(html).toMatch(/data-variant="dashed"[^>]*>home<\/span>/)
     expect(html).toContain('💬 1')
     const lane = (s: string) => html.split('<section').find(p => p.includes(`data-lane="${s}"`))!
     expect(lane('To Do')).toContain('Pick a colour')
@@ -119,8 +119,8 @@ describe('the tab', () => {
 describe('priority on the page', () => {
   test('a card shows its priority chip, high marked; none shows nothing', () => {
     const html = draw(board([task('1', 'To Do', { priority: 'High' }), task('2', 'To Do', { priority: 'low' }), task('3', 'To Do')]))
-    expect(html).toContain('class="bd-pri high"')
-    expect(html).toContain('class="bd-pri low"')
-    expect((html.match(/bd-pri /g) ?? []).length).toBe(2)
+    expect(html).toMatch(/data-variant="warn"[^>]*data-priority="high"/)
+    expect(html).toMatch(/data-variant="outline"[^>]*data-priority="low"/)
+    expect((html.match(/data-priority=/g) ?? []).length).toBe(2)
   })
 })

@@ -9,16 +9,28 @@
 // Ideas (Backlog.md's drafts) sit above the lanes: noted, not accepted. Accept puts one last in the queue;
 // a queued task's page can send it back. The default statuses are shown as Queue, Now and Done (laneName).
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
-import { assigneeKind, isDone, laneName, priorityOf, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
+import { isDone, laneName, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
 import { cutLane, dateParts, DEFAULT_SORT, DONE_SHOWN, followedDate, readSort, reorderable, SORT_INFO, SORT_MODES, writeSort, type SortMode } from '../board-sort.ts'
-import { chipLabel, dropIndex, laneCards, moveFor, showsPosition } from '../board-view.ts'
+import { dropIndex, laneCards, moveFor, showsPosition } from '../board-view.ts'
 import { deviceKV } from '../chat-seen.ts'
 import { taskHref } from '../bot-tabs.ts'
 import { navigate, usePoll } from '../hooks.ts'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card as UiCard } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle, ItemActions } from '@/components/ui/item'
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { cn } from '@/lib/utils'
 import { ErrorBox } from './basics.tsx'
+import { PriorityChip, WhoChip } from './board-chips.tsx'
+import { Section } from './Section.tsx'
 import { TimelineView } from './Timeline.tsx'
+
+export { PriorityChip } from './board-chips.tsx'
 
 type Act = (a: BoardAction) => Promise<boolean>
 
@@ -55,13 +67,12 @@ export function BoardTab({ bot }: { bot: string }) {
   if (!board) return poll.error ? <ErrorBox error={poll.error} /> : <div className="spin">Loading the board…</div>
   return (
     <>
-      <div className="tl-switch" role="group" aria-label="Show the">
-        {(['board', 'timeline'] as const).map(v => (
-          <button key={v} type="button" className={`tl-seg${(v === 'timeline') === onTimeline ? ' on' : ''}`} aria-pressed={(v === 'timeline') === onTimeline} onClick={() => setView(v)}>
-            {v === 'board' ? 'Board' : 'Timeline'}
-          </button>
-        ))}
-      </div>
+      <Tabs value={view} onValueChange={v => setView(v as 'board' | 'timeline')} className="mb-3">
+        <TabsList aria-label="Show the" className="h-10 max-desk:h-11 pointer-coarse:h-11">
+          <TabsTrigger value="board" className="px-4">Board</TabsTrigger>
+          <TabsTrigger value="timeline" className="px-4">Timeline</TabsTrigger>
+        </TabsList>
+      </Tabs>
       {error && <ErrorBox error={error} />}
       {poll.error && !error && <ErrorBox error={`${poll.error}. Showing the last good board.`} />}
       {onTimeline
@@ -100,28 +111,31 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
   }
 
   return (
-    <div className="bd" data-testid="board">
-      <div className="bd-bar">
-        <label className="bd-sort" data-testid="board-sort">
-          <span className="bd-sort-k">Sort:</span>
-          <b>{SORT_INFO[sort].label}</b>
-          <span className="bd-sort-v" aria-hidden="true">▾</span>
-          <select value={sort} onChange={e => onSort(e.target.value as SortMode)} aria-label="Sort cards">
-            {SORT_MODES.map(m => <option key={m} value={m}>{SORT_INFO[m].label}</option>)}
-          </select>
-        </label>
+    <div data-testid="board">
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div data-testid="board-sort">
+          <Select value={sort} onValueChange={v => onSort(v as SortMode)}>
+            <SelectTrigger aria-label="Sort cards" className="gap-1.5 rounded-full bg-card px-3 text-[13px] data-[size=default]:h-10 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
+              <span className="text-muted-foreground">Sort:</span>
+              <b>{SORT_INFO[sort].label}</b>
+            </SelectTrigger>
+            <SelectContent position="popper" align="start" sideOffset={4}>
+              {SORT_MODES.map(m => <SelectItem key={m} value={m} className="max-desk:min-h-11 pointer-coarse:min-h-11">{SORT_INFO[m].label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
         <span className="text-xs text-faint min-w-0">{SORT_INFO[sort].hint}</span>
       </div>
       {!board.tasks.length && (
-        <div className="bg-surface border border-dashed border-line rounded-card px-3.5 py-3 mb-3 leading-[1.45]" data-testid="board-empty">
+        <UiCard className="mb-3 border border-dashed border-border px-3.5 py-3 leading-[1.45] ring-0" data-testid="board-empty">
           <b>Nothing on {bot}'s board yet.</b>
           <span className="muted">
             {' '}As {bot} works it keeps its to-do list here, and anything it needs from you shows up assigned to you. You can add a task too.
           </span>
-        </div>
+        </UiCard>
       )}
       <Ideas ideas={ideas} act={act} />
-      <div className="bd-lanes" data-testid="board-lanes">
+      <div className="mb-2 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-2 [-webkit-overflow-scrolling:touch] max-desk:overscroll-x-contain" data-testid="board-lanes">
         {board.statuses.map(status => {
           const finished = isDone(status, board.statuses)
           const cards = laneCards(board, status, sort)
@@ -135,32 +149,28 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
           return (
             <section
               key={status}
-              className={`bd-lane${hot ? ' over' : ''}`}
+              className="min-w-0 flex-[0_0_min(84vw,320px)] snap-start desk:min-w-60 desk:flex-1 desk:snap-align-none"
               data-lane={status}
               onDragOver={e => {
                 if (!drag || !droppable(status)) return
                 e.preventDefault()
-                if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains('bd-cards')) setOver({ lane: status, index: others.length })
+                if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.testid === 'lane-cards' || (e.target as HTMLElement).dataset.slot === 'card') setOver({ lane: status, index: others.length })
               }}
               onDrop={e => { e.preventDefault(); drop(status) }}
             >
-              <header className="bd-lane-head">
-                <b>{laneName(status, board.statuses)}</b>
-                <span className="text-[11.5px] text-faint font-mono">{cards.length}</span>
-                <span className="sp" />
-                <button className="bd-plus" title={`Add a task to ${laneName(status, board.statuses)}`} aria-label={`Add a task to ${laneName(status, board.statuses)}`} onClick={() => setAdding(adding === status ? null : status)}>＋</button>
-              </header>
+              <UiCard className={cn('gap-0 py-0', hot && 'ring-2 ring-brand')}>
+              <LaneHead title={laneName(status, board.statuses)} count={cards.length} addLabel={`Add a task to ${laneName(status, board.statuses)}`} onAdd={() => setAdding(adding === status ? null : status)} />
               {adding === status && (
                 <AddCard
                   onAdd={async title => { if (await act({ action: 'add', title, status, assignee: [`@${bot}`] })) setAdding(null) }}
                   onCancel={() => setAdding(null)}
                 />
               )}
-              <div className="bd-cards">
+              <div className="flex max-h-[min(68dvh,640px)] min-h-[90px] flex-col gap-2 overflow-y-auto p-2.5" data-testid="lane-cards">
                 {shown.map((c, i) => (
                   <div key={c.id} className="contents">
                     {line >= 0 && others[line]?.id === c.id && <div className="h-[3px] rounded-[2px] bg-brand flex-none -my-[3px]" />}
-                    <Card
+                    <BoardCard
                       task={c}
                       bot={bot}
                       now={now}
@@ -175,12 +185,13 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
                   </div>
                 ))}
                 {line >= shownOthers.length && <div className="h-[3px] rounded-[2px] bg-brand flex-none -my-[3px]" />}
-                {hidden > 0 && <button className="bd-more" onClick={() => setExpanded(new Set([...expanded, status]))}>Show all {cards.length}</button>}
+                {hidden > 0 && <MoreButton onClick={() => setExpanded(new Set([...expanded, status]))}>Show all {cards.length}</MoreButton>}
                 {finished && expanded.has(status) && cards.length > DONE_SHOWN && (
-                  <button className="bd-more" onClick={() => setExpanded(new Set([...expanded].filter(s => s !== status)))}>Show fewer</button>
+                  <MoreButton onClick={() => setExpanded(new Set([...expanded].filter(s => s !== status)))}>Show fewer</MoreButton>
                 )}
                 {!cards.length && !adding && <div className="text-faint text-[12.5px] text-center py-[18px]">Nothing here</div>}
               </div>
+              </UiCard>
             </section>
           )
         })}
@@ -198,62 +209,75 @@ function Ideas({ ideas, act }: { ideas: BoardTask[]; act: Act }) {
   const [busy, setBusy] = useState<string | null>(null)
   const shown = all ? ideas : ideas.slice(0, IDEAS_SHOWN)
   return (
-    <section className="bg-surface border border-line rounded-card mb-3 flex flex-col min-w-0" data-testid="board-ideas" aria-label="Ideas">
-      <header className="bd-lane-head">
-        <b>Ideas</b>
-        <span className="text-[11.5px] text-faint font-mono">{ideas.length}</span>
-        <span className="small muted whitespace-nowrap overflow-hidden text-ellipsis min-w-0">noted, not accepted yet</span>
-        <span className="sp" />
-        <button className="bd-plus" title="Note an idea" aria-label="Note an idea" onClick={() => setAdding(!adding)}>＋</button>
-      </header>
-      {adding && (
-        <AddCard
-          placeholder="An idea, not asked for yet"
-          onAdd={async title => { if (await act({ action: 'idea', title })) setAdding(false) }}
-          onCancel={() => setAdding(false)}
-        />
-      )}
-      {shown.length > 0 && (
-        <div className="flex flex-col gap-2 p-2.5">
-          {shown.map(i => (
-            <article key={i.id} className="bd-idea" data-idea={i.id}>
-              <div className="flex-auto min-w-0">
-                <div className="text-[13.5px] leading-[1.35] [overflow-wrap:anywhere]">{i.title}</div>
-                {i.description && <div className="small muted line-clamp-2 mt-0.5">{i.description}</div>}
-              </div>
-              <button className="btn slim" disabled={busy === i.id} onClick={() => { setBusy(i.id); void act({ action: 'accept', id: i.id }).then(() => setBusy(null)) }} aria-label={`Accept ${i.title}`}>Accept</button>
-            </article>
-          ))}
-          {!all && ideas.length > IDEAS_SHOWN && <button className="bd-more" onClick={() => setAll(true)}>Show all {ideas.length}</button>}
-        </div>
-      )}
-      {!ideas.length && !adding && <div className="text-faint text-[12.5px] text-center py-2.5">Nothing noted yet</div>}
-    </section>
+    <Section
+      title="Ideas"
+      note={<>{ideas.length} · noted, not accepted yet</>}
+      action={<PlusButton label="Note an idea" onClick={() => setAdding(!adding)} />}
+      testid="board-ideas"
+      className="mb-3"
+    >
+      <UiCard className="gap-0 py-0">
+        {adding && (
+          <AddCard
+            placeholder="An idea, not asked for yet"
+            onAdd={async title => { if (await act({ action: 'idea', title })) setAdding(false) }}
+            onCancel={() => setAdding(false)}
+          />
+        )}
+        {shown.length > 0 && (
+          <ItemGroup className="gap-2 p-2.5">
+            {shown.map(i => (
+              <Item key={i.id} variant="outline" size="sm" className="flex-nowrap border-dashed bg-muted/40" data-idea={i.id}>
+                <ItemContent className="min-w-0">
+                  <ItemTitle className="line-clamp-none text-[13.5px] [overflow-wrap:anywhere]">{i.title}</ItemTitle>
+                  {i.description && <ItemDescription className="text-[12.5px]">{i.description}</ItemDescription>}
+                </ItemContent>
+                <ItemActions>
+                  <Button size="sm" disabled={busy === i.id} onClick={() => { setBusy(i.id); void act({ action: 'accept', id: i.id }).then(() => setBusy(null)) }} aria-label={`Accept ${i.title}`}>Accept</Button>
+                </ItemActions>
+              </Item>
+            ))}
+            {!all && ideas.length > IDEAS_SHOWN && <MoreButton onClick={() => setAll(true)}>Show all {ideas.length}</MoreButton>}
+          </ItemGroup>
+        )}
+        {!ideas.length && !adding && <div className="py-2.5 text-center text-[12.5px] text-faint">Nothing noted yet</div>}
+      </UiCard>
+    </Section>
   )
 }
 
-function Who({ assignee, bot }: { assignee: string; bot: string }) {
-  const kind = assigneeKind(assignee, bot)
-  return <span className={`bd-who ${kind}`} title={kind === 'human' ? 'Assigned to you: it waits for your input' : kind === 'self' ? `Assigned to ${bot}` : `Assigned to ${assignee}`}>{chipLabel(assignee, bot)}</span>
+/** The lane's title row: its name, how many cards, and the + that opens its add form. */
+function LaneHead({ title, count, addLabel, onAdd }: { title: string; count: number; addLabel: string; onAdd: () => void }) {
+  return (
+    <header className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-[13px]">
+      <b>{title}</b>
+      <span className="font-mono text-[11.5px] text-faint">{count}</span>
+      <span className="ml-auto"><PlusButton label={addLabel} onClick={onAdd} /></span>
+    </header>
+  )
 }
 
-/** The priority as a small chip; nothing for none. */
-export function PriorityChip({ priority }: { priority: string | undefined }) {
-  const p = priorityOf(priority)
-  return p === 'none' ? null : <span className={`bd-pri ${p}`} title={`${p} priority`}>{p}</span>
+function PlusButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return <Button variant="outline" size="icon-sm" title={label} aria-label={label} onClick={onClick}>＋</Button>
 }
 
-function Card({ task, bot, now, follow, position, dragging, onOpen, onDragStart, onDragEnd, onOver }: {
+/** "Show all 13" / "Show fewer" at the foot of a list. */
+function MoreButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return <Button variant="outline" size="sm" className="w-full border-dashed text-[12.5px]" onClick={onClick}>{children}</Button>
+}
+
+function BoardCard({ task, bot, now, follow, position, dragging, onOpen, onDragStart, onDragEnd, onOver }: {
   task: BoardTask; bot: string; now: number; follow: 'updated' | 'created' | null; dragging: boolean
   /** Its place in the queue (1 = next), in the first lane of the Queue; none elsewhere. */
   position?: number
   onOpen: () => void; onDragStart: () => void; onDragEnd: () => void; onOver: (after: boolean) => void
 }) {
-  const p = priorityOf(task.priority)
   const dates = dateParts(task, now)
   return (
-    <article
-      className={`bd-card${p === 'none' ? '' : ` pri-${p}`}${dragging ? ' dragging' : ''}`}
+    <UiCard
+      role="article"
+      size="sm"
+      className={cn('shrink-0 cursor-grab gap-0 bg-raised px-3 py-2.5 text-left outline-none ring-border hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-info', dragging && 'opacity-40')}
       draggable
       data-task={task.id}
       onClick={onOpen}
@@ -269,29 +293,29 @@ function Card({ task, bot, now, follow, position, dragging, onOpen, onDragStart,
       }}
     >
       <div className="text-[13.5px] leading-[1.35] [overflow-wrap:anywhere]">{position !== undefined && <span className="inline-block min-w-5 mr-[7px] px-[5px] border border-line rounded-full bg-surface text-dim font-mono font-semibold text-[11px] leading-[18px] text-center align-[1px]" title={`${position === 1 ? 'Next up' : `Number ${position} in the queue`}`} data-testid="card-position">{position}</span>}{task.title}</div>
-      <div className="bd-meta">
+      <div className="mt-[7px] flex flex-wrap items-center gap-[5px] empty:hidden">
         <PriorityChip priority={task.priority} />
-        {task.assignee.map(a => <Who key={a} assignee={a} bot={bot} />)}
-        {task.labels.map(l => <span key={l} className="bd-label">{l}</span>)}
+        {task.assignee.map(a => <WhoChip key={a} assignee={a} bot={bot} />)}
+        {task.labels.map(l => <Badge key={l} variant="dashed">{l}</Badge>)}
         {task.comments.length > 0 && <span className="text-[11px] text-faint" title={`${task.comments.length} note${task.comments.length === 1 ? '' : 's'}`}>💬 {task.comments.length}</span>}
       </div>
       {dates.length > 0 && (
-        <div className="bd-dates" data-testid="card-dates">
+        <div className="mt-1.5 text-[11.5px] text-faint" data-testid="card-dates">
           {dates.map((d, i) => (
-            <span key={d.kind}>{i > 0 && ' · '}<span className={d.kind === follow || dates.length === 1 ? 'by' : undefined}>{d.text}</span></span>
+            <span key={d.kind}>{i > 0 && ' · '}<span className={d.kind === follow || dates.length === 1 ? 'text-dim' : undefined}>{d.text}</span></span>
           ))}
         </div>
       )}
-    </article>
+    </UiCard>
   )
 }
 
 function AddCard({ onAdd, onCancel, placeholder = 'What needs doing?' }: { onAdd: (title: string) => Promise<void>; onCancel: () => void; placeholder?: string }) {
   const [title, setTitle] = useState('')
   return (
-    <form className="bd-add" onSubmit={e => { e.preventDefault(); if (title.trim()) void onAdd(title.trim()) }}>
-      <input className="field" autoFocus value={title} placeholder={placeholder} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') onCancel() }} maxLength={200} />
-      <button className="btn slim" type="submit" disabled={!title.trim()}>Add</button>
+    <form className="flex gap-1.5 px-2.5 pt-2.5" onSubmit={e => { e.preventDefault(); if (title.trim()) void onAdd(title.trim()) }}>
+      <Input autoFocus value={title} placeholder={placeholder} aria-label={placeholder} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') onCancel() }} maxLength={200} />
+      <Button size="sm" className="max-desk:h-11" type="submit" disabled={!title.trim()}>Add</Button>
     </form>
   )
 }

@@ -97,7 +97,7 @@ export const scenes: Scene[] = [
   // The pages that are not one of the four places, each with a line on what it is for.
   ...pair('nav-more', 'More: every page that is not one of the four places', 'bots', {
     ...still, path: '/more',
-    ready: `${drawn} && document.querySelectorAll('[data-testid="more"] .more-row').length > 0
+    ready: `${drawn} && document.querySelectorAll('[data-testid="more"] [data-more-row]').length > 0
       && [...document.querySelectorAll('.nav-i.on, .menu-i.on')].every(e => e.textContent?.includes('More'))`,
   }),
   // Every bot, one list: chat, mail between the bots, and homebot's failed Telegram marked as a
