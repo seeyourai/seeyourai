@@ -59,6 +59,8 @@ import { parseSurface } from '../../src/lib/channels/surface.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
 import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writeWebStore } from '../../src/lib/bot/history.ts'
+import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from './permissions.ts'
+import { PERMISSIONS_FILE } from '../../src/lib/channels/permission-log.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
@@ -79,6 +81,10 @@ const FILE_LIMIT = describePolicy(FILE_POLICY)
 // the cross-process contract; purely so a restart doesn't redeliver "in" lines.
 const STATE_FILE = join(CHAT_DIR, '.server-state.json')
 mkdirSync(THREADS_DIR, { recursive: true })
+mkdirSync(CHAT_DIR, { recursive: true })
+// Tool permission prompts, answered from the dashboard's chat (./permissions.ts). Kept beside the
+// threads, never in one, and never in the bot's repo.
+const PERMISSIONS = permissionsEnabled(process.env)
 
 // Migrate the pre-threads single-file layout into a "main" thread.
 const LEGACY = join(CHAT_DIR, 'conversation.jsonl')
@@ -114,7 +120,8 @@ const TEXT_REPLIES = process.env.BOT_WEB_REPLIES === 'text'
 const mcp = new StdioMcpServer(
   { name: 'web', version: '0.2.0' },
   {
-    capabilities: { tools: {}, experimental: { 'claude/channel': {} } },
+    // The permission relay is declared only where the dashboard can be the one to answer (./permissions.ts).
+    capabilities: { tools: {}, experimental: { 'claude/channel': {}, ...(PERMISSIONS ? { [PERMISSION_CAPABILITY]: {} } : {}) } },
     instructions: (TEXT_REPLIES ? [
       `You are the bot "${SELF}", chatting with a human over the See Your AI dashboard's web "Talk" tab.`,
       '',
@@ -185,6 +192,17 @@ const TOOLS = [
 ]
 
 mcp.onRequest('tools/list', async () => ({ tools: TEXT_REPLIES ? [] : TOOLS }))
+
+const permissions = PERMISSIONS ? createPermissionRelay({ mcp, file: join(CHAT_DIR, PERMISSIONS_FILE) }) : null
+if (permissions) {
+  try {
+    permissions.start()
+  } catch (e) {
+    process.stderr.write(`web channel: could not close earlier permission prompts: ${e}\n`)
+  }
+  mcp.onNotification('notifications/claude/channel/permission_request', params => permissions.onRequest(params))
+  followDir(CHAT_DIR, () => permissions.drain(), s => process.stderr.write(`web channel: permissions: ${s}\n`))
+}
 
 // processed[threadId] = number of lines already scanned in that thread's file.
 interface ServerState {
@@ -494,4 +512,4 @@ process.stdin.on('end', () => process.exit(0))
 exitWhenOrphaned(s => process.stderr.write(`web channel: ${s}\n`))
 // What queued while the bot was down is delivered from whenClientReady, above.
 
-process.stderr.write(`web channel: up as "${SELF}" (threads ${THREADS_DIR}, fs.watch + ${SWEEP_MS / 1000}s fallback${INJECT ? '; delivery: typed into the session' : ''}; files: ${FILE_POLICY.kind === 'inside' ? `only inside ${FILE_POLICY.root}` : FILE_POLICY.kind})\n`)
+process.stderr.write(`web channel: up as "${SELF}" (threads ${THREADS_DIR}, fs.watch + ${SWEEP_MS / 1000}s fallback${INJECT ? '; delivery: typed into the session' : ''}; files: ${FILE_POLICY.kind === 'inside' ? `only inside ${FILE_POLICY.root}` : FILE_POLICY.kind}; permission prompts: ${PERMISSIONS ? 'to the dashboard' : 'off'})\n`)

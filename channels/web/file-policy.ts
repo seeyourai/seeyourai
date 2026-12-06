@@ -60,6 +60,17 @@ function declaration(env: NodeJS.ProcessEnv): boolean | null {
   }
 }
 
+/**
+ * Is this bot launched locked down (restricted or provisioned)? The same two sources as the file
+ * policy, and the same rule: restricted if either says so, unrestricted only if one positively
+ * says so, neither readable = restricted. A model provider does not count here.
+ */
+export function botRestricted(env: NodeJS.ProcessEnv): boolean {
+  const declared = declaration(env)
+  if (env.BOT_RESTRICTED === '1' || declared === true) return true
+  return !(env.BOT_RESTRICTED === '0' || declared === false)
+}
+
 export function resolveFilePolicy(env: NodeJS.ProcessEnv): FilePolicy {
   const declared = declaration(env)
   const prompted = !!env.BOT_PROVIDER && env.BOT_PROVIDER_ALLOW_BYPASS !== '1'
