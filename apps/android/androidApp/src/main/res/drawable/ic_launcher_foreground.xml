@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- src/ui/icon.svg's eye (512 viewBox), scaled 0.16 and centred in the 108dp
+     adaptive canvas: 54dp wide, inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.16"
+        android:scaleY="0.16"
+        android:translateX="13.04"
+        android:translateY="13.04">
+        <path
+            android:pathData="M104,256s60,-116 152,-116 152,116 152,116 -60,116 -152,116S104,256 104,256Z"
+            android:strokeWidth="34"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M204,256a52,52 0 1,0 104,0a52,52 0 1,0 -104,0Z"
+            android:fillColor="#FFFFFFFF" />
+    </group>
+</vector>

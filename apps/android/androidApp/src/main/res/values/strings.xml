@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">See Your AI</string>
+    <string name="shortcut_reload">Reload</string>
+    <string name="shortcut_change_server">Change server</string>
+</resources>

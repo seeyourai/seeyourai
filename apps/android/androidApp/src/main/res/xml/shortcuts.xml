@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="reload"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_reload">
+        <intent
+            android:action="com.seeyourai.app.RELOAD"
+            android:targetPackage="com.seeyourai.app"
+            android:targetClass="com.seeyourai.app.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="change_server"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_change_server">
+        <intent
+            android:action="com.seeyourai.app.CHANGE_SERVER"
+            android:targetPackage="com.seeyourai.app"
+            android:targetClass="com.seeyourai.app.MainActivity" />
+    </shortcut>
+</shortcuts>

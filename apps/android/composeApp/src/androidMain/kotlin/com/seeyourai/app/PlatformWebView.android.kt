@@ -1,0 +1,250 @@
+package com.seeyourai.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Build
+import android.util.Log
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+import org.json.JSONObject
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError: (String) -> Unit, modifier: Modifier) {
+    val context = LocalContext.current
+    var canGoBack by remember { mutableStateOf(false) }
+    val currentOnLoadError by rememberUpdatedState(onLoadError)
+
+    // Notifications (Android 13+): asked for when a call starts; the call starts either way.
+    var afterNotifications by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val notifyLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        afterNotifications?.invoke()
+        afterNotifications = null
+    }
+    val call = remember {
+        val askNotifications: (() -> Unit) -> Unit = { then ->
+            val needs = Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            if (!needs) then() else {
+                afterNotifications = then
+                try { notifyLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) } catch (e: Exception) { afterNotifications = null; then() }
+            }
+        }
+        // A real Telecom call where the phone has Telecom; else 0.2.0's foreground-service call.
+        CallController(
+            FallbackCallPlatform(
+                TelecomCallPlatform(context.applicationContext, askNotifications),
+                AndroidCallPlatform(context.applicationContext, askNotifications),
+            ),
+        )
+    }
+    val dispatcher = remember { BridgeDispatcher(call) }
+    /** The way back to the page's current document (from its hello). */
+    var pageProxy by remember { mutableStateOf<JavaScriptReplyProxy?>(null) }
+
+    // Mic: a page getUserMedia() request waits here until RECORD_AUDIO is decided.
+    var pendingPermission by remember { mutableStateOf<PermissionRequest?>(null) }
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        pendingPermission?.let { req ->
+            if (granted) req.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else req.deny()
+        }
+        pendingPermission = null
+    }
+
+    // File chooser for <input type=file> (image upload).
+    var fileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        fileCallback?.onReceiveValue(uris.toTypedArray())
+        fileCallback = null
+    }
+
+    val webView = remember {
+        // Debug builds: let chrome://inspect attach (adb), to look at the page.
+        if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+        CallAwareWebView(context).apply webView@{
+            // MATCH_PARENT, not AndroidView's default WRAP_CONTENT: a WebView whose
+            // height is wrap_content lays the page out at height 0 (it expects to
+            // grow to fit), so every vh/dvh unit is 0 and the Talk orb vanished.
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.allowFileAccess = false
+            settings.allowContentAccess = true
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(this@webView, false)
+            }
+            installBridge(this, url, dispatcher, onHello = { proxy ->
+                // A new document while a call is on: the page that owned the call is gone.
+                if (call.state != CallState.Idle) call.endedNatively(EndReason.PAGE_RELOADED)
+                pageProxy = proxy
+            })
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String?) {
+                    canGoBack = view.canGoBack()
+                    CookieManager.getInstance().flush()
+                }
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame) currentOnLoadError(error.description?.toString() ?: "error ${error.errorCode}")
+                }
+                override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                    handler.cancel() // never proceed past a bad certificate
+                    if (originOf(error.url ?: "") == originOf(url)) currentOnLoadError("its certificate is not trusted")
+                }
+                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                    canGoBack = view.canGoBack()
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    if (!request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                        request.deny(); return
+                    }
+                    val held = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
+                    if (held) {
+                        request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+                    } else {
+                        pendingPermission?.deny()
+                        pendingPermission = request
+                        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+                override fun onShowFileChooser(
+                    view: WebView,
+                    callback: ValueCallback<Array<Uri>>,
+                    params: FileChooserParams,
+                ): Boolean {
+                    fileCallback?.onReceiveValue(null)
+                    fileCallback = callback
+                    val type = params.acceptTypes.firstOrNull { it.isNotBlank() } ?: "image/*"
+                    return try {
+                        fileLauncher.launch(type); true
+                    } catch (e: Exception) {
+                        fileCallback = null; false
+                    }
+                }
+            }
+            // Load only once the view has a real size. Loaded while still 0x0
+            // (created in remember, before layout), the page's viewport height
+            // stays 0 and anything sized in vh/dvh (the Talk orb) collapses.
+            var loaded = false
+            addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+                if (!loaded && r - l > 0 && b - t > 0) {
+                    loaded = true
+                    v.post { loadUrl(url) }
+                }
+            }
+        }
+    }
+
+    DisposableEffect(webView) {
+        // Ended by the OS (Hang up in the notification, the service gone): tell the page.
+        call.onEndedNatively = { reason ->
+            pageProxy?.let { p -> runCatching { p.postMessage(eventJson("call.ended", mapOf("reason" to reason))) } }
+        }
+        // While a call is on, the page runs as if on screen (see CallAwareWebView).
+        call.onStateChange = { s -> webView.keepVisible = s != CallState.Idle }
+        CallHub.onNativeEnd = { reason -> call.endedNatively(reason) }
+        onDispose {
+            if (CallHub.onNativeEnd != null) CallHub.onNativeEnd = null
+            call.end()
+            CookieManager.getInstance().flush()
+            webView.destroy()
+        }
+    }
+
+    BackHandler(enabled = canGoBack) { webView.goBack() }
+
+    // No overlay of our own: it covered the page's buttons. Reload and Change
+    // server are launcher shortcuts (long-press the app icon); see MainActivity.
+    Box(modifier) {
+        AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
+    }
+}
+
+/**
+ * `window.seeyourai` for [url]'s origin only (plan §3.5): a document-start script and a web
+ * message listener, both limited to that origin, so no other page loaded in the view (a link
+ * followed elsewhere) sees the bridge. Without the androidx.webkit features there is no
+ * bridge, and the page treats the app as a plain browser.
+ */
+private fun installBridge(
+    webView: WebView,
+    url: String,
+    dispatcher: BridgeDispatcher,
+    onHello: (JavaScriptReplyProxy) -> Unit,
+) {
+    val origin = originOf(url) ?: return
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+        !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+    ) {
+        Log.w(TAG, "no bridge: this WebView lacks document-start scripts or message listeners")
+        return
+    }
+    val rules = setOf(origin)
+    try {
+        WebViewCompat.addWebMessageListener(webView, BRIDGE_NATIVE_NAME, rules) { _, message, _, isMainFrame, proxy ->
+            if (!isMainFrame) return@addWebMessageListener
+            val m = runCatching { JSONObject(message.data ?: "") }.getOrNull() ?: return@addWebMessageListener
+            if (m.has("hello")) { onHello(proxy); return@addWebMessageListener }
+            val id = m.opt("id") as? Number ?: return@addWebMessageListener
+            val name = m.optString("name", "")
+            val args = (m.opt("args") as? JSONObject)?.let(::toMap) ?: emptyMap()
+            dispatcher.handle(name, args) { reply -> runCatching { proxy.postMessage(replyJson(id, reply)) } }
+        }
+        val shellVersion = runCatching {
+            webView.context.packageManager.getPackageInfo(webView.context.packageName, 0).versionName
+        }.getOrNull() ?: SHELL_VERSION
+        WebViewCompat.addDocumentStartJavaScript(webView, bridgeScript(shellVersion = shellVersion), rules)
+    } catch (e: Exception) {
+        Log.w(TAG, "no bridge: ${e.message}")
+    }
+}
+
+private fun toMap(o: JSONObject): Map<String, Any?> =
+    o.keys().asSequence().associateWith { k -> plain(o.opt(k)) }
+
+private fun plain(v: Any?): Any? = when (v) {
+    null, JSONObject.NULL -> null
+    is JSONObject -> toMap(v)
+    is JSONArray -> (0 until v.length()).map { plain(v.opt(it)) }
+    else -> v
+}
+
+private const val TAG = "seeyourai"
