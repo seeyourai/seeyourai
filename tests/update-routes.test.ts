@@ -14,6 +14,7 @@ import { readUpdateState, updateFiles, writeUpdateState, type UpdateState } from
 import { cleanUpUpdateJob, jobEnv, launchedHow, startUpdateJob, systemdRunArgs, updateJobLabel, updateJobPlist, updateJobPlistPath } from '../src/commands/update-job.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { tlsTestPort } from './fixtures/tls-port.ts'
 
 let root: string
 let home: string
@@ -259,9 +260,7 @@ describe('through the daemon', () => {
 
   test('another web page cannot start it', async () => {
     const env = process.env.SEEYOURAI_TLS_PORT
-    const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
-    process.env.SEEYOURAI_TLS_PORT = String(probe.port)
-    probe.stop(true)
+    process.env.SEEYOURAI_TLS_PORT = String(tlsTestPort())
     try {
       server = await startDaemon({
         port: 0, hostname: '127.0.0.1', botsDir: join(home, 'bots'), seeyouraiHome: home, harnessDir: harness, hasSession: async () => false, version: 'test',
@@ -290,9 +289,7 @@ describe('through the daemon', () => {
 describe('/healthz for the update', () => {
   test('which process, on which commit and version: only beside this home\'s proof', async () => {
     const env = process.env.SEEYOURAI_TLS_PORT
-    const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
-    process.env.SEEYOURAI_TLS_PORT = String(probe.port)
-    probe.stop(true)
+    process.env.SEEYOURAI_TLS_PORT = String(tlsTestPort())
     const voice = { config: {}, availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, missing: [], voices: [] } }), transcribe: async () => ({ text: '', empty: true }), speak: async () => new Uint8Array(), pending: 0 } as unknown as VoiceService
     try {
       server = await startDaemon({

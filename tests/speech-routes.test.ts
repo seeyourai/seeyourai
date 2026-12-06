@@ -12,6 +12,7 @@ import { webRoute } from '../src/commands/web-routes.ts'
 import { speechRoutes } from '../src/commands/speech-routes.ts'
 import { createSpeechSetup, type SpeechDeps } from '../src/lib/voice/speech-setup.ts'
 import { createVoiceService, voiceConfigFromEnv } from '../src/lib/voice/voice.ts'
+import { tlsTestPort } from './fixtures/tls-port.ts'
 
 const BODY = new Uint8Array(5000).fill(7)
 BODY.set(Buffer.from('lmgg'))
@@ -60,9 +61,7 @@ const liveConfig = () => {
 }
 
 async function up(over: Partial<DaemonOpts> = {}): Promise<string> {
-  const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
-  process.env.SEEYOURAI_TLS_PORT = String(probe.port)
-  probe.stop(true)
+  process.env.SEEYOURAI_TLS_PORT = String(tlsTestPort())
   const bh = join(root, '.seeyourai')
   mkdirSync(join(bh, 'bots'), { recursive: true })
   server = await startDaemon({

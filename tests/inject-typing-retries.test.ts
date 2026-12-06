@@ -59,6 +59,9 @@ describe('typing into a session', () => {
     expect((await injectText('pip', SHORT, dir())).ok).toBe(false)
     await sendEnter('pip')
     await until(() => submitted().length === 1, 'their Enter')
+    // The stand-in writes what it took before it redraws (up to a frame later): until the screen
+    // has been emptied, the box still shows the words and reads as a draft someone is typing.
+    await until(async () => !(await screen()).includes('wait'), 'the emptied box')
     expect(await injectText('pip', SHORT, dir())).toEqual({ ok: true })
     expect([submitted(), toldOf()]).toEqual([[`${SHORT} wait`], ['m1']])
   }, 30000)

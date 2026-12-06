@@ -267,9 +267,11 @@ describe('what it writes', () => {
   })
   test('an entry dated later than now does not move the position', async () => {
     await ready()
-    await logged(entry('ff', '2099-01-01 00:00'))
+    await logged(entry('ff', '2099-01-01 00:00', { bullets: ['Talked about the far future'] }))
     await worker()
-    expect(asked[0]!.user).not.toContain('2099')
+    // Not a bare '2099': the prompt carries a random hex marker that can contain it by chance.
+    expect(asked[0]!.user).not.toContain('Talked about the far future')
+    expect(asked[0]!.user).not.toContain('2099-01-01 00:00')
     expect((await state()).topics!.through!.when).toBe('2026-01-10 10:00')
   })
 })

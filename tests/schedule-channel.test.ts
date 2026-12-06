@@ -1712,9 +1712,13 @@ describe('channels/scheduler/server.ts', () => {
   const D = () => join(home, 'scheduler', 'pip')
   const mail = (name: string, rec: object, mode = 0o600) => {
     mkdirSync(join(D(), 'inbox'), { recursive: true })
-    writeFileSync(join(D(), 'inbox', `.${name}`), JSON.stringify(rec))
-    chmodSync(join(D(), 'inbox', `.${name}`), mode)
-    renameSync(join(D(), 'inbox', `.${name}`), join(D(), 'inbox', name))
+    // Hidden and ending in .tmp, as the harness writes it (atomic-write.ts): a server that is
+    // running reads every *.json in the inbox, so a temp name ending in .json was claimed in the
+    // moment between the write and the chmod (ENOENT here, seen once on macOS CI).
+    const tmp = join(D(), 'inbox', `.${name}.tmp`)
+    writeFileSync(tmp, JSON.stringify(rec))
+    chmodSync(tmp, mode)
+    renameSync(tmp, join(D(), 'inbox', name))
   }
   const rec = (id: string, over: object = {}) => ({ id, schedule: 'brief', attempt: 1, ts: iso(T0), expires: Date.now() + 60_000, content: 'do it', ...over })
 
