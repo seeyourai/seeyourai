@@ -4,7 +4,10 @@
 // already asks where the harness is (src/cli/context.ts).
 
 import { useEmbeddedAssets, type EmbeddedAssets } from './lib/core/assets.ts'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { botPath } from './lib/bot/config.ts'
+import { selfBinDirs } from './lib/system/tool-dirs.ts'
 
 export async function startBinary(embedded: EmbeddedAssets): Promise<void> {
   useEmbeddedAssets(embedded)
@@ -18,5 +21,5 @@ export async function startBinary(embedded: EmbeddedAssets): Promise<void> {
  *  for `doctor`. */
 export function withToolPath(env: Record<string, string | undefined>): void {
   env.SEEYOURAI_SHELL_PATH = env.PATH ?? ''
-  env.PATH = botPath(env.PATH)
+  env.PATH = botPath(env.PATH, undefined, selfBinDirs(env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')))
 }

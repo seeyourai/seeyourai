@@ -14,7 +14,7 @@ import { sessionOf } from './bot-roster.ts'
 import { resolveOperator } from '../channels/operator.ts'
 import { isRestrictedBot } from './restricted.ts'
 import { showSuperprojectWorkingTree } from '../system/git.ts'
-import { toolDirs } from '../system/tool-dirs.ts'
+import { selfBinDirs, toolDirs } from '../system/tool-dirs.ts'
 import { applyProviderEnv, dropLeakedProviderEnv, providerBotCmd, resolveProvider, type BotProvider } from './provider.ts'
 
 export const NOTIFY_CMD_INTERNAL_TELEGRAM = 'internal:telegram'
@@ -223,7 +223,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   if (notifyCmd) childEnv.NOTIFY_CMD = notifyCmd
   childEnv.BOT_MAIL_DIR = botMailDir
   childEnv.BOT_NAME = botName
-  childEnv.PATH = botPath(ambient.PATH, extraPath)
+  childEnv.PATH = botPath(ambient.PATH, extraPath, selfBinDirs(seeyouraiHome))
   childEnv.BOT_DIR = botDir
   childEnv.SEEYOURAI_HOME = seeyouraiHome
   // Always set, both ways: the channel servers inherit this env, and an inherited
@@ -261,11 +261,12 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   }
 }
 
-/** The PATH a bot's claude runs with: the usual places of claude, bun, Homebrew's and
- *  Linuxbrew's tools first (toolDirs). Each directory once, so that a PATH made from one of
+/** The PATH a bot's claude runs with: the folders `seeyourai` itself is in (`ownDirs`, see
+ *  selfBinDirs) so a bot can run `seeyourai ...` whatever its shell profile does, then the
+ *  usual places of claude, bun, Homebrew's and Linuxbrew's tools (toolDirs). Each directory once, so that a PATH made from one of
  *  these again does not grow. */
-export function botPath(ambientPath: string | undefined, extraPath?: string): string {
-  const dirs = [...(extraPath ? [extraPath] : []), ...toolDirs(), ambientPath || ''].join(':').split(':')
+export function botPath(ambientPath: string | undefined, extraPath?: string, ownDirs: readonly string[] = []): string {
+  const dirs = [...(extraPath ? [extraPath] : []), ...ownDirs, ...toolDirs(), ambientPath || ''].join(':').split(':')
   return dirs.filter((d, i) => d && dirs.indexOf(d) === i).join(':')
 }
 

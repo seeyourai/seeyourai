@@ -221,21 +221,25 @@ ensure_on_path() {   # $1 = bindir — wire it into the shell rc (idempotent).
     echo "note: $bindir is not on your PATH — add:  export PATH=\"$bindir:\$PATH\""
     return 0
   fi
-  local rc=""
+  # Which files a shell reads differs: an interactive bash that is not a login shell (a tmux
+  # pane, a terminal window on Linux) reads .bashrc only; a login bash reads .bash_profile or
+  # .profile, and only some of those source .bashrc. So bash gets .bashrc AND the login file.
+  local rcs=""
   case "${SHELL:-}" in
-    *zsh)  rc="$HOME/.zshrc" ;;
-    *bash) [ -f "$HOME/.bash_profile" ] && rc="$HOME/.bash_profile" || rc="$HOME/.bashrc" ;;
-    *)     [ -f "$HOME/.zshrc" ] && rc="$HOME/.zshrc" || rc="$HOME/.profile" ;;
+    *zsh)  rcs="$HOME/.zshrc" ;;
+    *bash) if [ -f "$HOME/.bash_profile" ]; then rcs="$HOME/.bashrc $HOME/.bash_profile"; else rcs="$HOME/.bashrc $HOME/.profile"; fi ;;
+    *)     if [ -f "$HOME/.zshrc" ]; then rcs="$HOME/.zshrc"; else rcs="$HOME/.profile"; fi ;;
   esac
-  if [ -f "$rc" ] && grep -qF "$bindir" "$rc" 2>/dev/null; then
-    echo "PATH: $bindir already in $rc  (new shell, or: source $rc)"
-    return 0
-  fi
-  if printf '\n# added by seeyourai install — CLI + per-bot join aliases\nexport PATH="%s:$PATH"\n' "$bindir" >> "$rc" 2>/dev/null; then
-    echo "PATH: added $bindir to $rc  (new shell, or: source $rc)"
-  else
-    echo "note: couldn't write $rc — add manually:  export PATH=\"$bindir:\$PATH\""
-  fi
+  local rc
+  for rc in $rcs; do
+    if [ -f "$rc" ] && grep -qF "$bindir" "$rc" 2>/dev/null; then
+      echo "PATH: $bindir already in $rc  (new shell, or: source $rc)"
+    elif printf '\n# added by seeyourai install — CLI + per-bot join aliases\nexport PATH="%s:$PATH"\n' "$bindir" >> "$rc" 2>/dev/null; then
+      echo "PATH: added $bindir to $rc  (new shell, or: source $rc)"
+    else
+      echo "note: couldn't write $rc — add manually:  export PATH=\"$bindir:\$PATH\""
+    fi
+  done
 }
 
 # The launcher an existing service file runs, as it is spelled there.
