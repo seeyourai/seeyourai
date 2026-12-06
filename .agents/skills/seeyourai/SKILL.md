@@ -36,6 +36,11 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   on their Board, and they move cards in it from their phone. Give a new task an `ordinal` past the
   last one's (or leave it off to go to the back) and do not renumber the lane. Done shows the newest
   first, and they can sort the board by priority, date or title instead without changing the files.
+- **Ideas go in drafts.** Something you have noted but nobody has asked for is a draft, not a task:
+  a file in `backlog/drafts/` (`backlog task create --draft`, or `draft-3 - Some title.md` with
+  `status: Draft`). It shows under Ideas on their Board; they Accept the ones they want, which moves
+  it into the queue under a new task id, last. Do not queue your own ideas.
+- **Keep In Progress to what you are actually working on**, one or two things; the rest waits in the queue.
 - **Their board edits arrive as mail** from `dashboard` (a short line: a card moved, a note
   added, a task edited). Read the task file for the detail; notes are in its `## Comments`.
 - If the `backlog` CLI is installed you may use it (`backlog task create`, `backlog task edit`).

@@ -200,7 +200,7 @@ function readyMachine(root: string) {
 }
 
 /**
- * helperbot's backlog/ (Backlog.md's files): a to-do list with two things for the person, mixed
+ * helperbot's backlog/ (Backlog.md's files): a to-do list with two things for the person, two ideas (drafts), mixed
  * priorities and ages, a task in progress, and a Done lane of 13 (more than the 10 it shows).
  * The To Do positions are the queue, and are not the Priority order (the plumber, for you, is second
  * behind a smoke alarm check), so the Queue and the other sorts look different.
@@ -229,6 +229,12 @@ function exampleBoard(root: string, now: number): void {
   task(10, 'Back up the photos', 'To Do', ['@helperbot'], 'Last backup was in November.', 5000, { priority: 'medium', made: 12 * DAY, touched: 10 * DAY })
   task(11, 'Book the car service', 'To Do', ['@helperbot'], 'Before the end of the month.', 8000, { priority: 'low', made: 14 * DAY, touched: 13 * DAY })
   task(12, 'Repot the basil', 'In Progress', ['@helperbot'], 'Waiting for the bigger pot.', 2000, { made: DAY, touched: 6 * HOUR })
+  // Two ideas: drafts, noted but not accepted into the queue yet (backlog/drafts/).
+  mkdirSync(join(dir, 'drafts'), { recursive: true })
+  const idea = (n: number, title: string, description: string, made: number) =>
+    writeFileSync(join(dir, 'drafts', `draft-${n} - ${title}.md`), newTaskFile({ id: `DRAFT-${n}`, title, status: 'Draft', assignee: [], labels: [], description }, new Date(now - made)))
+  idea(1, 'Put a rain sensor on the greenhouse', 'It would let me close the vents before the storm, not after.', 20 * HOUR)
+  idea(2, 'Keep a seed catalogue', 'One page per packet: when to sow, and how many are left.', 30 * HOUR)
   const finished = ['Return the drill', 'Pay the water bill', 'Update the router', 'Label the freezer', 'Mend the gate latch', 'Clean the gutters',
     'Write the packing list', 'Book the vet', 'Reset the thermostat', 'Order the compost', 'Fix the squeaky door', 'Renew the parking permit']
   finished.forEach((title, i) => task(13 + i, title, 'Done', ['@helperbot'], '', 2000 + i * 1000, { priority: i % 3 === 0 ? 'high' : i % 3 === 1 ? 'low' : undefined, made: (3 + i) * DAY, touched: (2 + i) * DAY }))

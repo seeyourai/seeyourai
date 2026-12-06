@@ -16,6 +16,11 @@ export const scenes: Scene[] = [
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', ready: onBoard,
     final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Queue' && !!document.querySelector('[data-testid="card-position"]')`,
   }),
+  // Ideas: noted by the bot, not accepted yet; each has an Accept button, and accepted it goes last in the queue.
+  shot('board-ideas-phone', "The Board's Ideas: two noted ideas, each with an Accept button, above the Queue (phone)", 'board', {
+    path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', ready: `${onBoard} && document.body.innerText.includes('Put a rain sensor')`,
+    final: `document.querySelectorAll('[data-testid="board-ideas"] button.btn').length === 2`,
+  }),
   shot('board-desktop', "A bot's Board as the Queue, and a Done lane that shows its newest 10 (desktop)", 'board', {
     path: '/bot/helperbot/board', size: [1280, 800], motion: 'reduce', fullPage: true, ready: `${onBoard} && document.body.innerText.includes('Show all 13')`,
     act: `document.querySelector('[data-lane="Done"] .bd-cards').scrollTop = 1e6`,
