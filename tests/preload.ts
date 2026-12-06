@@ -10,9 +10,9 @@
 // the inherited env so each test's own temp home is what takes effect, and arms
 // a run-time backstop (see resolveMailDir) that refuses to touch a real mailbox.
 
-import { mkdtempSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { mkdtempSync, realpathSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve, sep } from 'node:path'
 
 // Remember any inherited live mail dir and home so the backstop can forbid them explicitly,
 // THEN strip every ambient bot-identity var so tests fall back to their temp home.
@@ -44,6 +44,13 @@ process.env.SEEYOURAI_APP_PORT = 'off'
 process.env.SEEYOURAI_TEST_SANDBOX = '1'
 // Where "no home given" goes (lib/core/harness-home), here and in any child that inherits this env.
 process.env.SEEYOURAI_TEST_HOME = mkdtempSync('/tmp/bhh-')
+// Refuse to run at all if that is not a throwaway folder outside the operator's home.
+{
+  const here = realpathSync(process.env.SEEYOURAI_TEST_HOME)
+  const temps = [tmpdir(), '/tmp'].map(t => realpathSync(t) + sep)
+  if (!temps.some(t => here.startsWith(t)))
+    throw new Error(`test preload: the test home ${here} is not under the OS temp dir`)
+}
 const forbidden = new Set<string>([resolve(join(homedir(), '.seeyourai', 'mail'))])
 for (const d of inheritedMailDirs) forbidden.add(resolve(d))
 for (const h of inheritedHomes) forbidden.add(resolve(h, 'mail'))
