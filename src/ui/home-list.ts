@@ -239,3 +239,34 @@ export function networkStats(peers: readonly Pick<HomePeer, 'reachable'>[] | nul
     bots: bots ? { up: bots.filter(b => b.running && (!b.remote || b.remote.reachable)).length, of: bots.length } : null,
   }
 }
+
+// ---------------------------------------------------------------- waiting on you
+
+/** What is read of a card waiting on the person (api.ts BoardWaiting); `host` names a bot's computer when it is not this one. */
+export interface WaitingCard { bot: string; host?: string; priority: string }
+/** One bot's waiting cards. */
+export interface WaitingGroup<T extends WaitingCard = WaitingCard> { bot: string; host?: string; items: T[] }
+
+const RANK: Record<string, number> = { high: 3, medium: 2, low: 1 }
+const rankOf = (p: string): number => RANK[p] ?? 0
+
+/**
+ * The waiting cards, one group per bot. Inside a group: high, medium, low, none, and within the
+ * same priority the order the cards came in (the server's: most blocked, then oldest). Groups:
+ * the bot with the most urgent card first, then the one with more cards waiting, then the bot
+ * whose first card came first. A bot on another computer is a group of its own, never merged
+ * with a bot of the same name here.
+ */
+export function groupWaiting<T extends WaitingCard>(items: readonly T[]): WaitingGroup<T>[] {
+  const groups = new Map<string, WaitingGroup<T>>()
+  for (const i of items) {
+    const key = `${i.host ?? ''}\0${i.bot}`
+    const g = groups.get(key) ?? { bot: i.bot, ...(i.host ? { host: i.host } : {}), items: [] }
+    g.items.push(i)
+    groups.set(key, g)
+  }
+  const top = (g: WaitingGroup<T>) => Math.max(...g.items.map(i => rankOf(i.priority)))
+  for (const g of groups.values()) g.items = g.items.map((x, n) => ({ x, n })).sort((a, b) => rankOf(b.x.priority) - rankOf(a.x.priority) || a.n - b.n).map(e => e.x)
+  const first = new Map([...groups.values()].map((g, n) => [g, n]))
+  return [...groups.values()].sort((a, b) => top(b) - top(a) || b.items.length - a.items.length || first.get(a)! - first.get(b)!)
+}

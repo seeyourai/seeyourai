@@ -18,7 +18,7 @@ function Line({ b, id, title, peers }: { b: BotWork; id: string; title: string; 
   return to ? <Link className="wq-card" to={to}>{title}</Link> : <>{title}</>
 }
 
-function Head({ b, peers }: { b: BotWork; peers?: readonly PeerAddr[] }) {
+export function Head({ b, peers }: { b: Pick<BotWork, 'bot' | 'host'>; peers?: readonly PeerAddr[] }) {
   const to = botUrl(b, peers)
   const name = <b>{b.bot}</b>
   return (

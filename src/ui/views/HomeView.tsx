@@ -18,14 +18,15 @@ import { Link } from '../components/bot-parts.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
 import { PriorityChip } from '../components/BoardTab.tsx'
-import { FleetWork } from '../components/WorkSections.tsx'
+import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { botColor } from '../bot-identity.ts'
+import { cardUrl, type PeerAddr } from '../work-links.ts'
 import { botChat } from '../bot-chat.ts'
-import { botTabHref, taskHref } from '../bot-tabs.ts'
+import { botTabHref } from '../bot-tabs.ts'
 import { talkHref } from '../links.ts'
 import { BOT_STATUS, needsYouItems, statusOf, type NeedsYouItem } from '../bot-status.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { chatWhen, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeGroup } from '../home-list.ts'
+import { chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeGroup } from '../home-list.ts'
 
 /** Where a row goes: Talk with that bot. A bot elsewhere is talked to through this dashboard as
  *  `bot@host`; a computer not answering, nowhere (`why`). */
@@ -142,35 +143,46 @@ function NeedsYou({ items, iconOf }: { items: NeedsYouItem[]; iconOf: (key: stri
 }
 
 /** Tasks on the bots' boards that are assigned to you, so a bot that is stuck on you is not waiting unseen. */
-function WaitingOnYou({ emojiOf }: { emojiOf: Map<string, string | undefined> }) {
+function WaitingOnYou({ peers }: { peers?: readonly Peer[] }) {
   const w = usePoll(api.boardWaiting, 30_000)
-  return <WaitingList items={w.data?.waiting ?? []} emojiOf={emojiOf} />
+  return <WaitingList items={w.data?.waiting ?? []} peers={peers} />
 }
 
-/** The list itself: each row opens that task's page. */
-export function WaitingList({ items, emojiOf }: { items: BoardWaiting[]; emojiOf: Map<string, string | undefined> }) {
+/** The list itself: one block per bot, shaped like "Working on now"; each line opens that task's page. */
+export function WaitingList({ items, peers }: { items: (BoardWaiting & { host?: string })[]; peers?: readonly PeerAddr[] }) {
   if (!items.length) return null
   return (
     <section data-testid="waiting-on-you">
       <div className="hosthead"><b>Waiting on you</b><span>{items.length} task{items.length === 1 ? '' : 's'} on your bots' boards</span></div>
       <div className="botlist">
-        {items.map(i => (
-          <Link key={`${i.bot}/${i.id}`} className="botrow" to={taskHref(i.bot, i.id)}>
-            <span className={emojiOf.get(i.bot) ? 'av' : 'av bg-(--bg-c) text-[#111]'} style={emojiOf.get(i.bot) ? undefined : { '--bg-c': botColor(i.bot) } as CSSProperties} aria-hidden>
-              {emojiOf.get(i.bot) || i.bot.charAt(0).toUpperCase()}
-            </span>
-            <span className="t">
-              <span className="n"><span className="botrow-name">{i.title}</span></span>
-              <span className="last">{i.bot} · {i.status}</span>
-              {(i.priority !== 'none' || i.blocks > 0) && (
-                <span className="bd-meta" data-testid="waiting-meta">
-                  <PriorityChip priority={i.priority} />
-                  {i.blocks > 0 && <span className="bd-blocks" title={`${i.blocks} other task${i.blocks === 1 ? '' : 's'} wait for this one`}>blocks {i.blocks}</span>}
-                </span>
-              )}
-            </span>
-            <span className="when">{i.updated ? i.updated.slice(5, 16).replace('-', '/') : ''}</span>
-          </Link>
+        {groupWaiting(items).map(g => (
+          <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={`${g.host ?? ''}/${g.bot}`} data-testid="waiting-bot">
+            <Head b={g} peers={peers} />
+            <ul className="list-none m-0 mt-1.5 p-0">
+              {g.items.map(i => {
+                const to = cardUrl(i, i.id, peers)
+                const body = (
+                  <>
+                    <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">
+                      <span className="block text-[14px] leading-[1.35] text-fg">{i.title}</span>
+                      <span className="flex flex-wrap items-center gap-1.5 mt-1 text-[11.5px] text-faint">
+                        <span>{i.status}</span>
+                        {(i.priority !== 'none' || i.blocks > 0) && (
+                          <span className="bd-meta mt-0" data-testid="waiting-meta">
+                            <PriorityChip priority={i.priority} />
+                            {i.blocks > 0 && <span className="bd-blocks" title={`${i.blocks} other task${i.blocks === 1 ? '' : 's'} wait for this one`}>blocks {i.blocks}</span>}
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                    <span className="flex-none mt-0.5 font-mono text-[11.5px] text-faint">{i.updated ? i.updated.slice(5, 16).replace('-', '/') : ''}</span>
+                  </>
+                )
+                const cls = 'flex items-start gap-2.5 py-1.5 min-h-11 text-inherit'
+                return <li key={i.id}>{to ? <Link className={cls} to={to}>{body}</Link> : <div className={cls}>{body}</div>}</li>
+              })}
+            </ul>
+          </div>
         ))}
       </div>
     </section>
@@ -216,7 +228,7 @@ export function HomeView() {
       {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : emojiOf.get(k.slice(4)) || '⚠️')} />
-      <WaitingOnYou emojiOf={emojiOf} />
+      <WaitingOnYou peers={peers.data?.peers} />
       <FleetWork peers={peers.data?.peers} />
       {groups.map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
