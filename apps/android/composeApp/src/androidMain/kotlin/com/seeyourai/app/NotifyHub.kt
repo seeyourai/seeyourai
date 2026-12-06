@@ -1,0 +1,180 @@
+package com.seeyourai.app
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.webkit.CookieManager
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+
+/**
+ * What the app keeps for message notifications: off by default; the dashboard's session cookie
+ * (copied from the web view when a page loads, so the service never needs a web view); the feed's
+ * cursor; and the time of the newest message notified (`since`, for after a restart).
+ * App-private (MODE_PRIVATE, and the app allows no backup).
+ */
+internal class NotifyPrefs(context: Context) {
+    private val p = context.applicationContext.getSharedPreferences("seeyourai_notify", Context.MODE_PRIVATE)
+    var enabled: Boolean
+        get() = p.getBoolean("enabled", false)
+        set(v) { p.edit().putBoolean("enabled", v).apply() }
+    var cookie: String?
+        get() = p.getString("cookie", null)
+        set(v) { p.edit().putString("cookie", v).apply() }
+    var cursor: String?
+        get() = p.getString("cursor", null)
+        set(v) { p.edit().putString("cursor", v).apply() }
+    var since: String?
+        get() = p.getString("since", null)
+        set(v) { p.edit().putString("since", v).apply() }
+    var state: FeedState
+        get() = FeedState.of(p.getString("state", null))
+        set(v) { p.edit().putString("state", v.wire).apply() }
+
+    fun forget() { p.edit().clear().apply() }
+}
+
+/** The dashboard the app is connected to (AndroidServerStore's key). */
+internal fun serverOf(context: Context): String? =
+    context.applicationContext.getSharedPreferences("seeyourai", Context.MODE_PRIVATE).getString("server_url", null)
+
+/** UTC now as the feed writes times ("2026-01-01T12:00:00.000Z"). */
+internal fun isoNow(): String {
+    val f = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+    f.timeZone = java.util.TimeZone.getTimeZone("UTC")
+    return f.format(java.util.Date())
+}
+
+/**
+ * Process-wide glue for message notifications: the [Inbox] (what is showing), the connection's
+ * state, the screen (which chat is open, whether the app is on screen), and opening a chat from a
+ * notification. Main thread only; the service and the receivers post here.
+ */
+object NotifyHub {
+    internal val inbox = Inbox()
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /** Tells the page's status line that something changed (set while a web view is up). */
+    internal var onChange: (() -> Unit)? = null
+
+    /** Opens a bot's chat in the web view on screen; null while there is none. */
+    internal var openInView: ((String) -> Unit)? = null
+    private var pendingChat: String? = null
+
+    internal var state: FeedState = FeedState.Off
+        private set
+
+    internal fun post(f: () -> Unit) { if (Looper.myLooper() == Looper.getMainLooper()) f() else main.post(f) }
+
+    internal fun setState(context: Context, s: FeedState) = post {
+        if (state == s) return@post
+        state = s
+        NotifyPrefs(context).state = s
+        onChange?.invoke()
+    }
+
+    /** New messages from the feed: their notifications. */
+    internal fun deliver(context: Context, items: List<FeedItem>) = post {
+        if (!NotifyPrefs(context).enabled) return@post
+        for (c in inbox.add(items)) MessageNotifier.show(context, c, alert = true)
+    }
+
+    /** The page's notify.viewing, and the activity's resume/pause. */
+    internal fun viewing(context: Context, bot: String?, foreground: Boolean) = post {
+        inbox.viewing(bot, foreground)?.let { MessageNotifier.cancel(context, it) }
+    }
+
+    internal fun foreground(context: Context, on: Boolean) = viewing(context, inbox.viewingBot, on)
+
+    /** Read, swiped away, or its chat opened: the bot's notification goes. */
+    internal fun clear(context: Context, bot: String) = post {
+        inbox.clear(bot)
+        MessageNotifier.cancel(context, bot)
+    }
+
+    /** From a notification's tap (MainActivity): show that bot's chat. */
+    fun openChat(context: Context, bot: String) {
+        if (!BridgeDispatcher.validBot(bot)) return
+        clear(context, bot)
+        val view = openInView
+        if (view != null) view(bot) else pendingChat = bot
+    }
+
+    /** The chat to open when the web view first loads (a tap that started the app). */
+    internal fun takePendingChat(): String? = pendingChat.also { pendingChat = null }
+
+    internal fun permissionHeld(context: Context): Boolean =
+        (Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    internal fun batteryLimited(context: Context): Boolean =
+        !(context.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(context.packageName)
+
+    internal fun status(context: Context): Map<String, Any?> {
+        val prefs = NotifyPrefs(context)
+        return mapOf(
+            "enabled" to prefs.enabled,
+            "permission" to if (permissionHeld(context)) "granted" else "off",
+            "state" to (if (prefs.enabled) state else FeedState.Off).wire,
+            "computer" to (serverOf(context)?.let(::computerName) ?: ""),
+            "batteryLimited" to batteryLimited(context),
+        )
+    }
+
+    /** The session cookie of the page just loaded, for the service; and a signed-out feed starts again. */
+    internal fun pageLoaded(context: Context, url: String) {
+        val origin = originOf(url) ?: return
+        if (origin != serverOf(context)?.let(::originOf)) return
+        val prefs = NotifyPrefs(context)
+        val cookie = runCatching { CookieManager.getInstance().getCookie(origin) }.getOrNull()
+        val changed = cookie != prefs.cookie
+        if (changed) prefs.cookie = cookie
+        if (prefs.enabled && (changed || state == FeedState.SignedOut || state == FeedState.Off)) {
+            MessageNotifier.clearSignedOut(context)
+            MessageService.start(context)
+        }
+    }
+
+    /** Turn on (the permission is already there): from now on, not the history before. */
+    internal fun enable(context: Context, pageUrl: String?) {
+        val prefs = NotifyPrefs(context)
+        if (prefs.since == null) prefs.since = isoNow()
+        prefs.enabled = true
+        if (pageUrl != null) originOf(pageUrl)?.let { o -> runCatching { CookieManager.getInstance().getCookie(o) }.getOrNull()?.let { prefs.cookie = it } }
+        MessageService.start(context)
+    }
+
+    /** Turn off: the connection stops, what is showing goes, and nothing is kept but "off". */
+    fun disable(context: Context) {
+        NotifyPrefs(context).forget()
+        MessageService.stop(context)
+        post {
+            inbox.clearAll()
+            MessageNotifier.cancelAll(context)
+            state = FeedState.Off
+            onChange?.invoke()
+        }
+    }
+
+    /** Android's battery settings for the app, where it may be let run unrestricted. */
+    internal fun openBatterySettings(context: Context): Boolean {
+        val tries = listOf(
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+        )
+        for (i in tries) {
+            try {
+                context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true
+            } catch (_: Exception) { /* next */ }
+        }
+        return false
+    }
+}

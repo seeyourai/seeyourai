@@ -32,11 +32,14 @@ class MainActivity : ComponentActivity() {
         when (intent?.action) {
             ACTION_CHANGE_SERVER -> { store.clear(); generation.intValue++ }
             ACTION_RELOAD -> generation.intValue++
+            // A message notification's tap: that bot's chat.
+            ACTION_OPEN_CHAT -> intent.getStringExtra("bot")?.let { NotifyHub.openChat(this, it) }
         }
     }
 
     companion object {
         const val ACTION_CHANGE_SERVER = "com.seeyourai.app.CHANGE_SERVER"
         const val ACTION_RELOAD = "com.seeyourai.app.RELOAD"
+        const val ACTION_OPEN_CHAT = "com.seeyourai.app.OPEN_CHAT"
     }
 }

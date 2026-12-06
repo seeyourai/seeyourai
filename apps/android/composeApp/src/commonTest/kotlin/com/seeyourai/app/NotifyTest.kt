@@ -1,0 +1,182 @@
+package com.seeyourai.app
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class NotifyTest {
+    private fun item(id: String, bot: String = "helperbot", text: String = "hi", attachment: String? = null) =
+        FeedItem(seq = 1, bot = bot, botLabel = bot, thread = "voice", id = id, ts = "2026-01-01T12:00:00.000Z", text = text, attachment = attachment)
+
+    // --- the feed's answers
+
+    @Test fun parsesAFeedPage() {
+        val p = parseFeedPage(
+            """{"cursor":"e1.4","items":[{"seq":4,"bot":"helperbot","botLabel":"helperbot","thread":"voice","id":"m9","ts":"2026-01-01T12:00:00.000Z","text":"Done ✓\nsee below","attachment":"image"}],"gap":true}""",
+        )!!
+        assertEquals("e1.4", p.cursor)
+        assertEquals(true, p.gap)
+        assertEquals(false, p.reset)
+        assertEquals(item("m9", text = "Done ✓\nsee below", attachment = "image").copy(seq = 4), p.items.single())
+    }
+
+    @Test fun dropsBrokenItemsAndRejectsWhatIsNotAFeed() {
+        val p = parseFeedPage("""{"cursor":"e1.0","items":[{"bot":"","id":"x"},{"bot":"ok"},{"bot":"ok","id":"a"}],"reset":true}""")!!
+        assertEquals(listOf("a"), p.items.map { it.id })
+        assertEquals("voice", p.items[0].thread)
+        assertEquals("ok", p.items[0].botLabel)
+        for (bad in listOf("", "[]", "{}", """{"cursor":1,"items":[]}""", "<html>sign in</html>", """{"cursor":"c"}""")) assertNull(parseFeedPage(bad), bad)
+    }
+
+    @Test fun jsonReader() {
+        assertEquals(mapOf("a" to listOf(1L, 2.5, true, null, "x\"y")), parseJson(""" { "a" : [1, 2.5, true, null, "x\"y"] } """))
+        assertEquals("é😀", parseJson("\"\\u00e9\\ud83d\\ude00\""))
+        for (bad in listOf("{", "[1,]", "{\"a\" 1}", "tru", "1 2", "\"open")) assertFailsWith<IllegalArgumentException>(bad) { parseJson(bad) }
+    }
+
+    @Test fun feedAddress() {
+        assertEquals("https://demo-host:4301/api/notify/feed", feedUrl("https://demo-host:4301", null, null))
+        assertEquals("https://demo-host:4301/api/notify/feed?since=2026-01-01T12%3A00%3A00.000Z", feedUrl("https://demo-host:4301", null, "2026-01-01T12:00:00.000Z"))
+        assertEquals("https://demo-host:4301/api/notify/feed?cursor=e1.4&waitMs=210000", feedUrl("https://demo-host:4301", "e1.4", null))
+        assertTrue(FEED_READ_TIMEOUT_MS > FEED_WAIT_MS)
+        assertTrue(FEED_WAIT_MS < 240_000) // the dashboard holds at most 240 s
+    }
+
+    // --- what a notification says
+
+    @Test fun pictureAndFileMessages() {
+        assertEquals("Sent a picture", messageText(item("1", text = "", attachment = "image")))
+        assertEquals("Sent a picture: the chart", messageText(item("2", text = "the chart", attachment = "image")))
+        assertEquals("Sent a file", messageText(item("3", text = " ", attachment = "file")))
+        assertEquals("Sent a voice message", messageText(item("4", text = "", attachment = "audio")))
+        assertEquals("plain words", messageText(item("5", text = "plain words")))
+        assertEquals("New message", messageText(item("6", text = "")))
+    }
+
+    @Test fun initialsColourAndNames() {
+        assertEquals("H", initials("helperbot"))
+        assertEquals("NB", initials("notes-bot"))
+        assertEquals("?", initials("--"))
+        assertEquals(botColor("helperbot"), botColor("helperbot"))
+        assertTrue(botColor("helperbot") != botColor("notesbot"))
+        assertEquals(0xFF, botColor("helperbot") ushr 24)
+        assertEquals(0xFFFF0000.toInt(), hslToArgb(0, 1.0, 0.5))
+        assertEquals("demo-host", computerName("https://demo-host.example.com:4301/talk"))
+        assertEquals("/talk?bot=notes%20bot", chatPath("notes bot"))
+        assertEquals("Connected to demo-host", connectionText(FeedState.Connected, "demo-host"))
+        assertEquals("Can't reach demo-host. Trying again in 4s", connectionText(FeedState.Retrying, "demo-host", 3_200))
+        assertEquals("Can't reach demo-host. Trying again in 5 min", connectionText(FeedState.Retrying, "demo-host", 300_000))
+    }
+
+    // --- grouping and suppression
+
+    @Test fun oneConversationPerBotNewestLast() {
+        val inbox = Inbox(keepPerBot = 3)
+        val changed = inbox.add(listOf(item("1"), item("2", bot = "notesbot"), item("3"), item("4"), item("5")))
+        assertEquals(listOf("notesbot", "helperbot"), changed.map { it.bot })
+        assertEquals(listOf("3", "4", "5"), inbox.conversation("helperbot")!!.messages.map { it.id })
+        assertEquals(3, inbox.conversation("helperbot")!!.unread)
+        assertEquals(listOf("notesbot", "helperbot"), inbox.active().map { it.bot })
+    }
+
+    @Test fun aMessageAlreadyShownIsNotShownAgain() {
+        val inbox = Inbox()
+        assertEquals(1, inbox.add(listOf(item("1"))).size)
+        assertEquals(0, inbox.add(listOf(item("1"))).size)
+        inbox.clear("helperbot")
+        assertEquals(0, inbox.add(listOf(item("1"))).size) // e.g. a backfill after a restart
+    }
+
+    @Test fun noNotificationWhileThatChatIsOnScreen() {
+        val inbox = Inbox()
+        inbox.add(listOf(item("1")))
+        // Its chat comes on screen: its notification goes.
+        assertEquals("helperbot", inbox.viewing("helperbot", foreground = true))
+        assertNull(inbox.conversation("helperbot"))
+        assertTrue(inbox.add(listOf(item("2"))).isEmpty())
+        // Another bot still notifies.
+        assertEquals(1, inbox.add(listOf(item("3", bot = "notesbot"))).size)
+        // The app in the background: the open chat notifies again.
+        assertNull(inbox.viewing("helperbot", foreground = false))
+        assertEquals(1, inbox.add(listOf(item("4"))).size)
+        // Chat closed, app on screen: notifies.
+        inbox.viewing(null, foreground = true)
+        assertEquals(1, inbox.add(listOf(item("5"))).size)
+    }
+
+    @Test fun aReplyJoinsTheConversationAndResetsUnread() {
+        val inbox = Inbox()
+        inbox.add(listOf(item("1"), item("2")))
+        val c = inbox.replied("helperbot", "helperbot", "voice", "thanks", "2026-01-01T12:01:00.000Z")
+        assertEquals(listOf(false, false, true), c.messages.map { it.fromMe })
+        assertEquals(0, c.unread)
+    }
+
+    // --- backoff
+
+    @Test fun backoffDoublesToFiveMinutesAndStartsOver() {
+        val b = Backoff(random = { 0.5 }) // no jitter
+        assertEquals(listOf(2_000L, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000, 300_000, 300_000), List(10) { b.next() })
+        b.reset()
+        assertEquals(2_000L, b.next())
+    }
+
+    @Test fun backoffJitterStaysInBounds() {
+        val low = Backoff(random = { 0.0 })
+        val high = Backoff(random = { 1.0 })
+        assertEquals(1_600L, low.next())
+        assertEquals(2_400L, high.next())
+        repeat(20) { high.next() }
+        assertEquals(300_000L, high.next()) // never past the cap
+    }
+
+    // --- the bridge
+
+    private class FakeNotifications : AppNotifications {
+        var enabled = false
+        var viewing: String? = "unset"
+        var permit = true
+        override fun status() = mapOf("enabled" to enabled, "permission" to "granted", "state" to if (enabled) "connected" else "off", "computer" to "demo-host", "batteryLimited" to false)
+        override fun enable(reply: (BridgeReply) -> Unit) {
+            if (!permit) { reply(BridgeReply.Err("denied", "no")); return }
+            enabled = true; reply(BridgeReply.Ok(status()))
+        }
+        override fun disable(): Map<String, Any?> { enabled = false; return status() }
+        override fun viewing(bot: String?) { viewing = bot }
+        override fun battery() = true
+    }
+
+    private val noCalls = object : CallPlatform {
+        override fun start(bot: String, ring: Boolean, done: (String?) -> Unit) = done("no")
+        override fun stop(reason: String?) {}
+    }
+
+    private fun call(d: BridgeDispatcher, name: String, args: Map<String, Any?> = emptyMap()): BridgeReply {
+        var r: BridgeReply? = null
+        d.handle(name, args) { r = it }
+        return r!!
+    }
+
+    @Test fun bridgeMessages() {
+        val n = FakeNotifications()
+        val d = BridgeDispatcher(CallController(noCalls), null, n)
+        assertEquals(false, (call(d, "notify.status") as BridgeReply.Ok).result["enabled"])
+        assertEquals("connected", (call(d, "notify.enable") as BridgeReply.Ok).result["state"])
+        assertEquals(true, n.enabled)
+        call(d, "notify.viewing", mapOf("bot" to "helperbot"))
+        assertEquals("helperbot", n.viewing)
+        call(d, "notify.viewing", mapOf("bot" to null))
+        assertNull(n.viewing)
+        assertEquals("bad-args", (call(d, "notify.viewing", mapOf("bot" to 3)) as BridgeReply.Err).code)
+        assertEquals(true, (call(d, "notify.battery") as BridgeReply.Ok).result["opened"])
+        assertEquals(false, (call(d, "notify.disable") as BridgeReply.Ok).result["enabled"])
+        n.permit = false
+        assertEquals("denied", (call(d, "notify.enable") as BridgeReply.Err).code)
+        assertEquals("unsupported", (call(d, "notify.other") as BridgeReply.Err).code)
+        // A platform without notifications.
+        assertEquals("unsupported", (call(BridgeDispatcher(CallController(noCalls)), "notify.status") as BridgeReply.Err).code)
+        assertEquals(1, SHELL_CAPABILITIES["notify"])
+    }
+}

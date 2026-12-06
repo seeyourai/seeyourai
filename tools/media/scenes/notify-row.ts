@@ -1,0 +1,35 @@
+// "Get notified when a bot writes": the Android app's message notifications, offered on Home and
+// shown on More once on. The scene fakes what the app gives the page (window.seeyourai with the
+// `notify` capability, answering notify.status) before the page loads, on a reload. The Android
+// notification itself is drawn by Android, not the page, so it is not pictured here.
+
+import type { Page } from 'playwright-core'
+import { shot, type Scene } from '../scene-kit.ts'
+
+const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
+
+/** A page in the app (0.5.0) whose notifications are `status`. */
+const inApp = (status: object) => async (page: Page) => {
+  await page.addInitScript(s => {
+    (window as unknown as { seeyourai: unknown }).seeyourai = {
+      shellVersion: '0.5.0', bridgeVersion: 1, platform: 'android', capabilities: { call: 4, update: 2, notify: 1 },
+      call: async (name: string) => (name.startsWith('notify.') ? s : { available: false }), on: () => () => {},
+    }
+  }, status)
+  await page.reload()
+}
+
+const base = { motion: 'reduce', size: [390, 844] as [number, number] } as const
+const off = { enabled: false, permission: 'off', state: 'off', computer: 'demo-host', batteryLimited: true }
+const on = { enabled: true, permission: 'granted', state: 'connected', computer: 'demo-host', batteryLimited: true }
+
+export const scenes: Scene[] = [
+  shot('notify-offer-phone', 'Home in the Android app: a slim "Get notified when a bot writes" row below the bots, with Turn on', 'home-channels', {
+    ...base, path: '/', ready: drawn, act: inApp(off),
+    then: `${drawn} && !!document.querySelector('[data-testid=notify-row][data-kind=offer]')`,
+  }),
+  shot('notify-on-phone', 'More in the Android app: "Message notifications · On, connected to demo-host" with Turn off, and the battery line', 'home-channels', {
+    ...base, path: '/more', fullPage: true, ready: `!!document.querySelector('[data-testid=more]')`, act: inApp(on),
+    then: `!!document.querySelector('[data-testid=notify-row][data-kind=on]')`,
+  }),
+]

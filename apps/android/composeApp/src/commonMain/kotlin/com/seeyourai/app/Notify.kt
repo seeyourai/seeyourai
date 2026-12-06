@@ -1,0 +1,404 @@
+package com.seeyourai.app
+
+/**
+ * Notifications when a bot writes (capability `notify`): the parts with no Android in them, so the
+ * host tests cover them. The service that holds the connection and the notifications themselves
+ * are androidMain (MessageService.kt, MessageNotifier.kt).
+ *
+ * The app keeps one quiet connection to the dashboard it is connected to: a long poll of
+ * GET /api/notify/feed (the server: src/commands/chat-feed.ts) with the web view's session cookie.
+ * Nothing goes through anyone else's push service. [FeedPage] is what one answer says; [Inbox] is
+ * what the notifications show; [Backoff] is how long to wait after a failure.
+ */
+
+/** One bot→human message, as the feed gives it. */
+data class FeedItem(
+    val seq: Long,
+    val bot: String,
+    val botLabel: String,
+    val thread: String,
+    val id: String,
+    val ts: String,
+    val text: String,
+    /** "image", "file", "audio", "video", or null. */
+    val attachment: String?,
+)
+
+/** One answer of the feed. */
+data class FeedPage(val cursor: String, val items: List<FeedItem>, val reset: Boolean, val gap: Boolean)
+
+/** Longest the app asks the dashboard to hold a read (the dashboard allows 240 s). */
+const val FEED_WAIT_MS = 210_000L
+
+/** The app's own timeout for a held read: the hold and some, for a slow network. */
+const val FEED_READ_TIMEOUT_MS = (FEED_WAIT_MS + 30_000L).toInt()
+
+/** The feed's address for a read after [cursor] (null: the first read) and [since] (the newest message notified). */
+fun feedUrl(origin: String, cursor: String?, since: String?, waitMs: Long = FEED_WAIT_MS): String {
+    val q = buildList {
+        if (cursor != null) add("cursor=${urlEncode(cursor)}")
+        if (since != null) add("since=${urlEncode(since)}")
+        if (cursor != null) add("waitMs=$waitMs") // the first read is answered at once anyway
+    }
+    return "$origin/api/notify/feed" + if (q.isEmpty()) "" else "?" + q.joinToString("&")
+}
+
+/** A feed answer, or null when it is not one (the app then waits and asks again). */
+fun parseFeedPage(text: String): FeedPage? {
+    val o = runCatching { parseJson(text) }.getOrNull() as? Map<*, *> ?: return null
+    val cursor = o["cursor"] as? String ?: return null
+    val items = (o["items"] as? List<*> ?: return null).mapNotNull { raw ->
+        val i = raw as? Map<*, *> ?: return@mapNotNull null
+        val bot = i["bot"] as? String ?: return@mapNotNull null
+        val id = i["id"] as? String ?: return@mapNotNull null
+        if (!BridgeDispatcher.validBot(bot) || id.isBlank()) return@mapNotNull null
+        FeedItem(
+            seq = (i["seq"] as? Number)?.toLong() ?: 0L,
+            bot = bot,
+            botLabel = (i["botLabel"] as? String)?.takeIf { it.isNotBlank() } ?: bot,
+            thread = (i["thread"] as? String)?.takeIf { it.isNotBlank() } ?: "voice",
+            id = id,
+            ts = i["ts"] as? String ?: "",
+            text = i["text"] as? String ?: "",
+            attachment = i["attachment"] as? String,
+        )
+    }
+    return FeedPage(cursor, items, o["reset"] == true, o["gap"] == true)
+}
+
+/** What a message says in its notification: its words, and what it carries ("Sent a picture"). */
+fun messageText(item: FeedItem): String {
+    val sent = when (item.attachment) {
+        "image" -> "Sent a picture"
+        "video" -> "Sent a video"
+        "audio" -> "Sent a voice message"
+        "file" -> "Sent a file"
+        else -> null
+    }
+    val words = item.text.trim()
+    return when {
+        sent == null -> words.ifEmpty { "New message" }
+        words.isEmpty() -> sent
+        else -> "$sent: $words"
+    }
+}
+
+/** The page that shows a bot's chat (the dashboard's /talk?bot=<name>). */
+fun chatPath(bot: String): String = "/talk?bot=${urlEncode(bot)}"
+
+/** A bot's initials for its picture in a notification, when it has none: "helperbot" -> "H", "notes-bot" -> "NB". */
+fun initials(name: String): String {
+    val parts = name.split('-', '_', ' ', '.').filter { it.isNotBlank() }
+    val letters = parts.take(2).mapNotNull { p -> p.firstOrNull { it.isLetterOrDigit() } }
+    return letters.joinToString("").uppercase().ifEmpty { "?" }
+}
+
+/** A bot's colour, the same hue rule as the dashboard's (bot-identity.ts, FNV-1a of the name), as 0xAARRGGBB. */
+fun botColor(name: String): Int {
+    var h = 2166136261u
+    for (c in name) {
+        h = h xor c.code.toUInt()
+        h *= 16777619u
+    }
+    return hslToArgb((h % 360u).toInt(), 0.62, 0.48)
+}
+
+/** HSL to 0xAARRGGBB (opaque). */
+fun hslToArgb(hue: Int, s: Double, l: Double): Int {
+    val c = (1 - kotlin.math.abs(2 * l - 1)) * s
+    val hp = (((hue % 360) + 360) % 360) / 60.0
+    val x = c * (1 - kotlin.math.abs(hp % 2 - 1))
+    val (r1, g1, b1) = when {
+        hp < 1 -> Triple(c, x, 0.0)
+        hp < 2 -> Triple(x, c, 0.0)
+        hp < 3 -> Triple(0.0, c, x)
+        hp < 4 -> Triple(0.0, x, c)
+        hp < 5 -> Triple(x, 0.0, c)
+        else -> Triple(c, 0.0, x)
+    }
+    val m = l - c / 2
+    fun ch(v: Double) = ((v + m) * 255).toInt().coerceIn(0, 255)
+    return (0xFF shl 24) or (ch(r1) shl 16) or (ch(g1) shl 8) or ch(b1)
+}
+
+/**
+ * What the message notifications show: one conversation per bot, its last few messages, and the
+ * rules for when nothing is shown. Main thread only (the service, the reply action and the screen
+ * all use the one in NotifyHub).
+ *
+ *  - A bot whose chat is open and on screen gets no notification: the page shows the message.
+ *  - Opening a bot's chat clears its notification ([viewing]); so do Mark as read and swiping it away.
+ *  - A message already shown (the same id, as after a reconnect) is not shown again.
+ */
+class Inbox(private val keepPerBot: Int = 6, private val rememberIds: Int = 300) {
+    data class Message(val id: String, val text: String, val ts: String, val fromMe: Boolean)
+
+    data class Conversation(val bot: String, val label: String, val thread: String, val messages: List<Message>) {
+        /** The bot's messages since the person last wrote here. */
+        val unread: Int get() = messages.takeLastWhile { !it.fromMe }.size
+    }
+
+    private val conversations = LinkedHashMap<String, Conversation>()
+    private val seenIds = ArrayDeque<String>()
+    private val seenSet = HashSet<String>()
+
+    /** The bot whose chat is open in the app (null: none), and whether the app is on screen. */
+    var viewingBot: String? = null
+        private set
+    var foreground: Boolean = false
+        private set
+
+    private fun onScreen(bot: String) = foreground && viewingBot == bot
+
+    /** New messages: the bots whose notification to post again (in the order they last wrote). */
+    fun add(items: List<FeedItem>): List<Conversation> {
+        val changed = LinkedHashSet<String>()
+        for (item in items) {
+            if (!remember(item.id)) continue
+            if (onScreen(item.bot)) continue
+            val prev = conversations.remove(item.bot)
+            val msg = Message(item.id, messageText(item), item.ts, fromMe = false)
+            conversations[item.bot] = Conversation(item.bot, item.botLabel, item.thread, ((prev?.messages ?: emptyList()) + msg).takeLast(keepPerBot))
+            changed.remove(item.bot)
+            changed += item.bot
+        }
+        return changed.mapNotNull { conversations[it] }
+    }
+
+    /** The person replied from the notification: their line joins the conversation. */
+    fun replied(bot: String, label: String, thread: String, text: String, ts: String): Conversation {
+        val prev = conversations.remove(bot)
+        val c = Conversation(bot, prev?.label ?: label, prev?.thread ?: thread, ((prev?.messages ?: emptyList()) + Message("me-$ts", text, ts, fromMe = true)).takeLast(keepPerBot))
+        conversations[bot] = c
+        return c
+    }
+
+    /** Forget a bot's conversation (read, opened, or swiped away). True if there was one to clear. */
+    fun clear(bot: String): Boolean = conversations.remove(bot) != null
+
+    fun clearAll() { conversations.clear() }
+
+    fun conversation(bot: String): Conversation? = conversations[bot]
+
+    /** Every conversation with a notification up, the most recent last. */
+    fun active(): List<Conversation> = conversations.values.toList()
+
+    /**
+     * The page says which chat is open ([bot], or null), and the activity whether it is on screen.
+     * Returns the bot whose notification must go now (its chat just came on screen), if any.
+     */
+    fun viewing(bot: String?, foreground: Boolean): String? {
+        viewingBot = bot
+        this.foreground = foreground
+        return if (bot != null && foreground && clear(bot)) bot else null
+    }
+
+    private fun remember(id: String): Boolean {
+        if (!seenSet.add(id)) return false
+        seenIds.addLast(id)
+        while (seenIds.size > rememberIds) seenSet.remove(seenIds.removeFirst())
+        return true
+    }
+}
+
+/**
+ * How long to wait before asking again after a failure: 2 s, doubling, at most 5 minutes, each
+ * spread by up to a fifth either way so that phones do not all come back at once. A success
+ * starts it over.
+ */
+class Backoff(
+    private val firstMs: Long = 2_000,
+    private val maxMs: Long = 300_000,
+    private val random: () -> Double = { kotlin.random.Random.nextDouble() },
+) {
+    private var failures = 0
+
+    fun next(): Long {
+        val base = (firstMs shl failures.coerceAtMost(20)).coerceAtMost(maxMs)
+        if (base < maxMs) failures++
+        val spread = (base * 0.2 * (random() * 2 - 1)).toLong()
+        return (base + spread).coerceIn(firstMs / 2, maxMs)
+    }
+
+    fun reset() { failures = 0 }
+}
+
+/** What the connection is doing, for the ongoing notification and `notify.status`. */
+enum class FeedState(val wire: String) {
+    Off("off"), Connecting("connecting"), Connected("connected"), Retrying("retrying"),
+    /** The dashboard refused the session: sign in again in the app (it starts again by itself then). */
+    SignedOut("signed-out"),
+    /** The dashboard has no feed (an older seeyourai). */
+    Unsupported("unsupported");
+
+    companion object { fun of(wire: String?): FeedState = entries.firstOrNull { it.wire == wire } ?: Off }
+}
+
+/** The line in the quiet "connected" notification. */
+fun connectionText(state: FeedState, computer: String, retryInMs: Long? = null): String = when (state) {
+    FeedState.Connected -> "Connected to $computer"
+    FeedState.Retrying -> {
+        val s = ((retryInMs ?: 0L) + 999) / 1000
+        if (s >= 60) "Can't reach $computer. Trying again in ${(s + 59) / 60} min" else "Can't reach $computer. Trying again in ${s}s"
+    }
+    else -> "Connecting to $computer…"
+}
+
+/** "https://demo-host:4301/x" -> "demo-host": what the notifications call the computer. */
+fun computerName(server: String): String =
+    server.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore(':').substringBefore('.').ifEmpty { "your computer" }
+
+/** The page's side of notifications (capability `notify`), answered by the platform. Main thread. */
+interface AppNotifications {
+    /** {enabled, permission: "granted"|"off", state, computer, batteryLimited}. */
+    fun status(): Map<String, Any?>
+    /** Ask for the permission (Android 13+) if needed, then start. Replies with the status, or "denied". */
+    fun enable(reply: (BridgeReply) -> Unit)
+    fun disable(): Map<String, Any?>
+    /** The chat open on the page (null: none). */
+    fun viewing(bot: String?)
+    /** Open Android's battery settings for the app; false when it could not. */
+    fun battery(): Boolean
+}
+
+/** The `notify.*` messages (BridgeDispatcher sends them here). */
+fun handleNotify(n: AppNotifications?, name: String, args: Map<String, Any?>, reply: (BridgeReply) -> Unit) {
+    if (n == null) { reply(BridgeReply.Err("unsupported", "this app cannot notify")); return }
+    when (name) {
+        "notify.status" -> reply(BridgeReply.Ok(n.status()))
+        "notify.enable" -> n.enable(reply)
+        "notify.disable" -> reply(BridgeReply.Ok(n.disable()))
+        "notify.viewing" -> {
+            val bot = args["bot"]
+            if (bot != null && (bot !is String || !BridgeDispatcher.validBot(bot))) {
+                reply(BridgeReply.Err("bad-args", "notify.viewing needs {bot: <name> | null}")); return
+            }
+            n.viewing(bot as String?)
+            reply(BridgeReply.Ok(emptyMap()))
+        }
+        "notify.battery" -> reply(BridgeReply.Ok(mapOf("opened" to n.battery())))
+        else -> reply(BridgeReply.Err("unsupported", "the app does not know $name"))
+    }
+}
+
+/** Percent-encoding for a query value or path piece: everything but A-Z a-z 0-9 - . _ ~ (UTF-8). */
+fun urlEncode(s: String): String {
+    val out = StringBuilder()
+    for (b in s.encodeToByteArray()) {
+        val c = b.toInt() and 0xFF
+        val ch = c.toChar()
+        if (ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '-' || ch == '.' || ch == '_' || ch == '~') out.append(ch)
+        else out.append('%').append("0123456789ABCDEF"[c shr 4]).append("0123456789ABCDEF"[c and 15])
+    }
+    return out.toString()
+}
+
+/**
+ * A small JSON reader for the feed's answers (the app has no JSON library in shared code):
+ * objects -> Map, arrays -> List, numbers -> Long or Double, strings, booleans, null.
+ * Throws IllegalArgumentException on anything that is not JSON.
+ */
+fun parseJson(text: String): Any? {
+    val p = JsonReader(text)
+    val v = p.value()
+    p.ws()
+    require(p.i == text.length) { "trailing characters at ${p.i}" }
+    return v
+}
+
+private class JsonReader(val s: String) {
+    var i = 0
+    fun ws() { while (i < s.length && s[i].isWhitespace()) i++ }
+    fun value(): Any? {
+        ws()
+        require(i < s.length) { "unexpected end" }
+        return when (val c = s[i]) {
+            '{' -> obj()
+            '[' -> arr()
+            '"' -> str()
+            't' -> word("true", true)
+            'f' -> word("false", false)
+            'n' -> word("null", null)
+            else -> if (c == '-' || c.isDigit()) num() else throw IllegalArgumentException("unexpected '$c' at $i")
+        }
+    }
+    private fun word(w: String, v: Any?): Any? {
+        require(s.startsWith(w, i)) { "bad literal at $i" }
+        i += w.length
+        return v
+    }
+    private fun obj(): Map<String, Any?> {
+        i++
+        val m = LinkedHashMap<String, Any?>()
+        ws()
+        if (i < s.length && s[i] == '}') { i++; return m }
+        while (true) {
+            ws()
+            require(i < s.length && s[i] == '"') { "expected a key at $i" }
+            val k = str()
+            ws()
+            require(i < s.length && s[i] == ':') { "expected : at $i" }
+            i++
+            m[k] = value()
+            ws()
+            require(i < s.length) { "unexpected end" }
+            when (s[i++]) {
+                ',' -> continue
+                '}' -> return m
+                else -> throw IllegalArgumentException("expected , or } at ${i - 1}")
+            }
+        }
+    }
+    private fun arr(): List<Any?> {
+        i++
+        val l = ArrayList<Any?>()
+        ws()
+        if (i < s.length && s[i] == ']') { i++; return l }
+        while (true) {
+            l += value()
+            ws()
+            require(i < s.length) { "unexpected end" }
+            when (s[i++]) {
+                ',' -> continue
+                ']' -> return l
+                else -> throw IllegalArgumentException("expected , or ] at ${i - 1}")
+            }
+        }
+    }
+    private fun str(): String {
+        i++
+        val b = StringBuilder()
+        while (true) {
+            require(i < s.length) { "unterminated string" }
+            val c = s[i++]
+            when {
+                c == '"' -> return b.toString()
+                c == '\\' -> {
+                    require(i < s.length) { "unterminated escape" }
+                    when (val e = s[i++]) {
+                        '"', '\\', '/' -> b.append(e)
+                        'b' -> b.append('\b')
+                        'f' -> b.append('\u000C')
+                        'n' -> b.append('\n')
+                        'r' -> b.append('\r')
+                        't' -> b.append('\t')
+                        'u' -> {
+                            require(i + 4 <= s.length) { "short \\u escape" }
+                            b.append(s.substring(i, i + 4).toInt(16).toChar())
+                            i += 4
+                        }
+                        else -> throw IllegalArgumentException("bad escape \\$e")
+                    }
+                }
+                else -> b.append(c)
+            }
+        }
+    }
+    private fun num(): Any {
+        val start = i
+        if (s[i] == '-') i++
+        while (i < s.length && (s[i].isDigit() || s[i] in ".eE+-")) i++
+        val t = s.substring(start, i)
+        return t.toLongOrNull() ?: t.toDoubleOrNull() ?: throw IllegalArgumentException("bad number $t")
+    }
+}

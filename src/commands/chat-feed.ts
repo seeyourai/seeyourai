@@ -1,0 +1,348 @@
+// The phone's message feed: every new bot→human web-chat message of every bot on this computer,
+// for the Android app's notifications (GET /api/notify/feed, commands/notify-routes.ts).
+//
+// The "out" lines are written by each bot's own channel server (channels/web/server.ts), a
+// separate process, so there is no append call in the daemon to hook. One shared watcher does it
+// instead, however many phones listen: an fs.watch on each bot's threads folder, and for each
+// thread file the byte offset read up to. A change reads only the bytes appended since (at most
+// FEED_READ_MAX), never a whole thread. What it keeps: those offsets, and the last FEED_RING items
+// (each one trimmed to FEED_TEXT_CHARS). A slow sweep (sizes only) catches an event fs.watch lost.
+// It starts with the first reader and stops FEED_IDLE_STOP_MS after the last one.
+//
+// A cursor is `<epoch>.<seq>`: the epoch is new each time this process starts, so a cursor from
+// before a restart is recognised as stale. Such a reader (or one with no cursor) may pass `since`,
+// the time of the newest message it already has; it gets what is newer from the end of each
+// thread changed since then (FEED_BACKFILL_BYTES of each, at most FEED_BACKFILL_ITEMS), so a
+// daemon restart or update loses nothing. With neither, it gets no history, only a cursor.
+//
+// Not a message for the phone: anything not "out" (the person's own lines, reactions), an empty
+// line, one marked `undelivered`, and the threads that are not a person's (FEED_SKIP_THREADS:
+// `app`, the app talk API's thread, whose users are an application's, not this dashboard's).
+//
+// Everything outside the process is a parameter (the bot list, fs.watch, the timers, the clock),
+// so a test drives it without sleeping.
+
+import { watch as fsWatch, closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { readTail } from '../lib/claude/transcript.ts'
+import { splitMarkers, stripMarkers } from '../lib/channels/chat-markers.ts'
+import { APP_THREAD } from './app-api.ts'
+import { threadsDir } from './chat.ts'
+
+/** What a phone shows for one message. */
+export interface FeedItem {
+  seq: number
+  bot: string
+  /** The name to show; today the bot's name (a bot has no other display name). */
+  botLabel: string
+  thread: string
+  id: string
+  ts: string
+  /** The words, attachment lines taken out, cut to FEED_TEXT_CHARS. May be '' (a picture alone). */
+  text: string
+  /** The first attachment's kind, when the message carries one. */
+  attachment?: 'image' | 'file' | 'audio' | 'video'
+}
+
+export interface FeedPage {
+  /** Pass back as `cursor` for what comes next. */
+  cursor: string
+  items: FeedItem[]
+  /** Some items between the cursor and these were dropped (the reader was away too long). */
+  gap?: boolean
+  /** The cursor was stale or absent: `items` are a backfill from `since` (maybe none). */
+  reset?: boolean
+}
+
+export const FEED_RING = 200
+export const FEED_TEXT_CHARS = 300
+/** The most a change reads of one file; more than this at once and only its end is read. */
+export const FEED_READ_MAX = 256 * 1024
+export const FEED_BACKFILL_BYTES = 16 * 1024
+export const FEED_BACKFILL_ITEMS = 20
+/** Longest a read is held. The app asks for a little less, and its own timeout is a little more. */
+export const FEED_MAX_WAIT_MS = 240_000
+export const FEED_SWEEP_MS = 30_000
+export const FEED_RESCAN_MS = 60_000
+export const FEED_IDLE_STOP_MS = 10 * 60_000
+/** Threads whose "out" lines are not for this dashboard's person. */
+export const FEED_SKIP_THREADS: ReadonlySet<string> = new Set([APP_THREAD])
+
+export interface WatchHandle { close(): void }
+
+export interface ChatFeedDeps {
+  /** This computer's bots (names). */
+  bots: () => Promise<string[]>
+  /** Where a bot's thread files are (commands/chat.ts threadsDir). */
+  dirOf: (bot: string) => string
+  /** Watch a folder; `onChange` gets the file's name, or null when the system does not say. null = cannot. */
+  watch?: (dir: string, onChange: (name: string | null) => void) => WatchHandle | null
+  setTimer?: (fn: () => void, ms: number) => unknown
+  clearTimer?: (h: unknown) => void
+  epoch?: string
+  sweepMs?: number
+  rescanMs?: number
+  idleStopMs?: number
+  log?: (line: string) => void
+}
+
+export interface ChatFeed {
+  /** What is new after `cursor`; held up to `waitMs` when there is nothing yet. */
+  read(q: { cursor?: string | null; since?: string | null; waitMs?: number; signal?: AbortSignal }): Promise<FeedPage>
+  /** Look at every bot's threads now (what the watcher and the sweep do). */
+  scan(): Promise<void>
+  /** How much it holds: for the memory test and a curious operator. */
+  stats(): { running: boolean; bots: number; files: number; items: number; waiting: number }
+  stop(): void
+}
+
+const realWatch: NonNullable<ChatFeedDeps['watch']> = (dir, onChange) => {
+  try {
+    const w = fsWatch(dir, { persistent: false }, (_e, name) => onChange(name == null ? null : String(name)))
+    w.on('error', () => { try { w.close() } catch { /* closed */ } })
+    return { close: () => { try { w.close() } catch { /* closed */ } } }
+  } catch {
+    return null
+  }
+}
+
+const unref = (t: unknown) => (t as { unref?: () => void } | null)?.unref?.()
+
+/** One "out" line as a feed item (without its seq), or null when it is not a message for the phone. */
+export function feedItemOf(bot: string, thread: string, rec: unknown): Omit<FeedItem, 'seq'> | null {
+  if (FEED_SKIP_THREADS.has(thread)) return null
+  const r = rec as { direction?: unknown; kind?: unknown; text?: unknown; id?: unknown; ts?: unknown; undelivered?: unknown } | null
+  if (!r || typeof r !== 'object' || r.kind !== undefined || r.direction !== 'out') return null
+  if (typeof r.text !== 'string' || !r.text.trim() || typeof r.id !== 'string' || !r.id || r.undelivered) return null
+  const first = splitMarkers(bot, r.text).find(p => p.kind !== 'text')
+  let words = stripMarkers(r.text).replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  if (words.length > FEED_TEXT_CHARS) words = `${words.slice(0, FEED_TEXT_CHARS - 1)}…`
+  return {
+    bot, botLabel: bot, thread, id: r.id, ts: typeof r.ts === 'string' ? r.ts : '', text: words,
+    ...(first ? { attachment: first.kind as FeedItem['attachment'] } : {}),
+  }
+}
+
+/** `<epoch>.<seq>` → its parts, or null. */
+export function parseCursor(c: string | null | undefined): { epoch: string; seq: number } | null {
+  const m = /^([A-Za-z0-9]{1,32})\.(\d{1,15})$/.exec(String(c ?? ''))
+  return m ? { epoch: m[1]!, seq: Number(m[2]) } : null
+}
+
+/** The lines of a JSONL chunk that are whole, parsed (a broken line is skipped). */
+function parseLines(text: string): unknown[] {
+  const out: unknown[] = []
+  for (const l of text.split('\n')) {
+    if (!l.trim()) continue
+    try { out.push(JSON.parse(l)) } catch { /* partial or corrupt */ }
+  }
+  return out
+}
+
+const threadOf = (file: string) => file.slice(0, -'.jsonl'.length)
+
+export function createChatFeed(d: ChatFeedDeps): ChatFeed {
+  const watch = d.watch ?? realWatch
+  const setTimer = d.setTimer ?? ((fn, ms) => { const t = setTimeout(fn, ms); unref(t); return t })
+  const clearTimer = d.clearTimer ?? (h => clearTimeout(h as ReturnType<typeof setTimeout>))
+  const epoch = d.epoch ?? randomBytes(6).toString('hex')
+  const log = d.log ?? (() => {})
+
+  interface Bot { name: string; dir: string; handle: WatchHandle | null; offsets: Map<string, number> }
+  const bots = new Map<string, Bot>()
+  const ring: FeedItem[] = []
+  let seq = 0
+  let running = false
+  let starting: Promise<void> | null = null
+  let sweepTimer: unknown
+  let rescanTimer: unknown
+  let idleTimer: unknown
+  let readers = 0
+  const waiters = new Set<() => void>()
+
+  const listFiles = (dir: string): string[] => {
+    try { return readdirSync(dir).filter(f => f.endsWith('.jsonl') && !f.startsWith('.')) } catch { return [] }
+  }
+  const sizeOf = (p: string): number | null => { try { return statSync(p).size } catch { return null } }
+
+  function push(item: Omit<FeedItem, 'seq'>): void {
+    ring.push({ ...item, seq: ++seq })
+    if (ring.length > FEED_RING) ring.splice(0, ring.length - FEED_RING)
+  }
+
+  /** Read what was appended to one thread file since its offset. */
+  function readFile(b: Bot, file: string): boolean {
+    const path = join(b.dir, file)
+    const size = sizeOf(path)
+    if (size === null) { b.offsets.delete(file); return false }
+    const from = b.offsets.get(file) ?? 0 // a file new since the baseline is read from its start
+    if (size < from) { b.offsets.set(file, size); return false } // shrank or replaced: start again at its end
+    if (size === from) return false
+    let start = from
+    let skipFirst = false
+    if (size - from > FEED_READ_MAX) { start = size - FEED_READ_MAX; skipFirst = true }
+    const buf = Buffer.allocUnsafe(size - start)
+    let fd: number
+    try { fd = openSync(path, 'r') } catch { return false }
+    try { readSync(fd, buf, 0, buf.length, start) } catch { return false } finally { closeSync(fd) }
+    // Only whole lines: a line still being written is read next time, from its start.
+    const lastNl = buf.lastIndexOf(0x0a)
+    if (lastNl < 0) { if (skipFirst) b.offsets.set(file, size); return false }
+    let text = buf.subarray(0, lastNl + 1).toString('utf8')
+    if (skipFirst) text = text.slice(text.indexOf('\n') + 1)
+    b.offsets.set(file, start + lastNl + 1)
+    let added = false
+    for (const rec of parseLines(text)) {
+      const item = feedItemOf(b.name, threadOf(file), rec)
+      if (item) { push(item); added = true }
+    }
+    return added
+  }
+
+  function wake(): void {
+    const w = [...waiters]
+    waiters.clear()
+    for (const f of w) f()
+  }
+
+  function scanBot(b: Bot, only?: string | null): void {
+    let added = false
+    const files = only && only.endsWith('.jsonl') ? [only] : listFiles(b.dir)
+    for (const f of files) if (readFile(b, f)) added = true
+    if (added) wake()
+  }
+
+  /** The bot list again: new bots are watched with their files' present ends as the baseline. */
+  async function rescan(): Promise<void> {
+    const names = await d.bots().catch(e => { log(`chat feed: bot list: ${e instanceof Error ? e.message : String(e)}`); return null })
+    if (!names || !running) return
+    const want = new Set(names)
+    for (const [name, b] of bots) if (!want.has(name)) { b.handle?.close(); bots.delete(name) }
+    for (const name of names) {
+      const dir = d.dirOf(name)
+      const known = bots.get(name)
+      if (known && known.dir === dir) {
+        if (!known.handle) known.handle = watch(dir, n => onEvent(known, n))
+        continue
+      }
+      known?.handle?.close()
+      const b: Bot = { name, dir, handle: null, offsets: new Map() }
+      for (const f of listFiles(dir)) b.offsets.set(f, sizeOf(join(dir, f)) ?? 0)
+      b.handle = watch(dir, n => onEvent(b, n))
+      bots.set(name, b)
+    }
+  }
+
+  function onEvent(b: Bot, name: string | null): void {
+    if (!running || bots.get(b.name) !== b) return
+    try { scanBot(b, name) } catch (e) { log(`chat feed: ${b.name}: ${e instanceof Error ? e.message : String(e)}`) }
+  }
+
+  async function scan(): Promise<void> {
+    for (const b of bots.values()) {
+      // A folder that did not exist at the last look (a bot's first chat) is watched once it does.
+      if (!b.handle) b.handle = watch(b.dir, n => onEvent(b, n))
+      scanBot(b)
+    }
+  }
+
+  function ensureStarted(): Promise<void> {
+    if (running) return starting ?? Promise.resolve()
+    running = true
+    const armSweep = () => { if (running) sweepTimer = setTimer(() => { void scan().finally(armSweep) }, d.sweepMs ?? FEED_SWEEP_MS) }
+    const armRescan = () => { if (running) rescanTimer = setTimer(() => { void rescan().finally(armRescan) }, d.rescanMs ?? FEED_RESCAN_MS) }
+    starting = rescan().finally(() => { starting = null; armSweep(); armRescan() })
+    return starting
+  }
+
+  function stop(): void {
+    running = false
+    for (const b of bots.values()) b.handle?.close()
+    bots.clear()
+    for (const t of [sweepTimer, rescanTimer, idleTimer]) if (t !== undefined) clearTimer(t)
+    sweepTimer = rescanTimer = idleTimer = undefined
+    wake()
+  }
+
+  function readerIn(): void {
+    readers++
+    if (idleTimer !== undefined) { clearTimer(idleTimer); idleTimer = undefined }
+  }
+  function readerOut(): void {
+    readers--
+    if (readers > 0 || !running) return
+    idleTimer = setTimer(() => { idleTimer = undefined; if (readers === 0) stop() }, d.idleStopMs ?? FEED_IDLE_STOP_MS)
+  }
+
+  const cursorNow = () => `${epoch}.${seq}`
+
+  /** Messages newer than `since` from the end of every thread changed since then. */
+  function backfill(since: string): FeedItem[] {
+    const sinceMs = Date.parse(since)
+    if (!Number.isFinite(sinceMs)) return []
+    const found: Omit<FeedItem, 'seq'>[] = []
+    for (const b of bots.values()) {
+      for (const f of listFiles(b.dir)) {
+        if (FEED_SKIP_THREADS.has(threadOf(f))) continue
+        let mtime = 0
+        try { mtime = statSync(join(b.dir, f)).mtimeMs } catch { continue }
+        if (mtime < sinceMs) continue
+        const t = readTail(join(b.dir, f), FEED_BACKFILL_BYTES)
+        if (!t) continue
+        const lines = t.text.split('\n')
+        if (t.truncated) lines.shift()
+        for (const rec of parseLines(lines.join('\n'))) {
+          const item = feedItemOf(b.name, threadOf(f), rec)
+          if (item && Date.parse(item.ts) > sinceMs) found.push(item)
+        }
+      }
+    }
+    found.sort((a, z) => a.ts.localeCompare(z.ts))
+    // seq 0: not in the ring; the reader's next cursor is the ring's present end.
+    return found.slice(-FEED_BACKFILL_ITEMS).map(x => ({ ...x, seq: 0 }))
+  }
+
+  return {
+    async read(q) {
+      readerIn()
+      try {
+        await ensureStarted()
+        const c = parseCursor(q.cursor)
+        if (!c || c.epoch !== epoch || c.seq > seq) {
+          return { cursor: cursorNow(), items: q.since ? backfill(q.since) : [], reset: true }
+        }
+        const after = () => ring.filter(i => i.seq > c.seq)
+        const gap = () => c.seq < seq && (ring[0]?.seq ?? seq + 1) > c.seq + 1
+        let items = after()
+        const waitMs = Math.min(FEED_MAX_WAIT_MS, Math.max(0, Math.floor(q.waitMs ?? 0)))
+        if (!items.length && waitMs > 0 && running && !q.signal?.aborted) {
+          await new Promise<void>(resolve => {
+            let timer: unknown
+            const done = () => {
+              waiters.delete(done)
+              if (timer !== undefined) clearTimer(timer)
+              q.signal?.removeEventListener('abort', done)
+              resolve()
+            }
+            waiters.add(done)
+            timer = setTimer(done, waitMs)
+            q.signal?.addEventListener('abort', done)
+          })
+          items = after()
+        }
+        return { cursor: cursorNow(), items, ...(gap() ? { gap: true } : {}) }
+      } finally {
+        readerOut()
+      }
+    },
+    scan: async () => { await ensureStarted(); await scan() },
+    stats: () => ({ running, bots: bots.size, files: [...bots.values()].reduce((n, b) => n + b.offsets.size, 0), items: ring.length, waiting: waiters.size }),
+    stop,
+  }
+}
+
+/** The daemon's feed: this computer's bots, their thread folders as commands/chat.ts places them. */
+export function chatFeedFor(o: { home: string; bots: () => Promise<string[]> }, extra: Partial<ChatFeedDeps> = {}): ChatFeed {
+  return createChatFeed({ bots: o.bots, dirOf: bot => threadsDir(o.home, bot), ...extra })
+}

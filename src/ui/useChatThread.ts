@@ -10,7 +10,8 @@
 // well-formed MESSAGES are kept, so a raw reaction line never becomes a bubble.
 //
 // Lines of the shared thread (THREAD) that arrive while the page is showing count as seen on
-// this device (chat-seen.ts): the Home list's unread count.
+// this device (chat-seen.ts): the Home list's unread count. In the Android app, the bot whose
+// shared thread is open gets no message notification while the app is on screen (notify-row.ts).
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, chatSocketUrl, type ChatLine } from './api.ts'
@@ -18,6 +19,7 @@ import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import { isMessageLine, withReactions } from '../lib/channels/chat-reactions.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { deviceKV, markSeen } from './chat-seen.ts'
+import { tellAppViewing } from './notify-row.ts'
 
 /** A line we will draw: a message with an id and text. */
 const isLine = (m: unknown): m is ChatLine =>
@@ -122,6 +124,12 @@ export function useChatThread(
       if (ws) { ws.onclose = null; ws.close() }
     }
   }, [bot, thread, ensure])
+
+  useEffect(() => {
+    if (!bot || thread !== THREAD) return
+    tellAppViewing(bot)
+    return () => tellAppViewing(null)
+  }, [bot, thread])
 
   const refresh = useCallback(() => refreshRef.current(), [])
   const setReactions = useCallback((id: string, reactions: ReactionSummary[]) => reactRef.current(id, reactions), [])
