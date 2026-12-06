@@ -21,7 +21,8 @@ async function bot(withFixture = false): Promise<string> {
   return dir
 }
 const text = (dir: string, f: string) => readFile(join(dir, 'backlog', 'tasks', f), 'utf8')
-const files = (dir: string) => readdir(join(dir, 'backlog', 'tasks'))
+// Sorted: readdir order is the filesystem's (sorted on macOS, not on Linux).
+const files = async (dir: string) => (await readdir(join(dir, 'backlog', 'tasks'))).sort()
 async function using<T>(withFixture: boolean, fn: (dir: string) => Promise<T>): Promise<T> {
   const dir = await bot(withFixture)
   try { return await fn(dir) } finally { await rm(dir, { recursive: true, force: true }) }
