@@ -55,6 +55,7 @@ import { copyOutboundFiles, withMarkers } from './outbound.ts'
 import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { CANVAS_TOOL, runCanvas } from './canvas.ts'
 import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
+import { parseSurface } from '../../src/lib/channels/surface.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
 import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writeWebStore } from '../../src/lib/bot/history.ts'
@@ -129,6 +130,7 @@ const mcp = new StdioMcpServer(
       '',
       'Messages arrive as <channel source="web" thread="..." id="..." ts="...">text</channel>.',
       'Conversations are split into THREADS (the `thread` attribute).',
+      'A message may also carry `surface="android-app"`, `"phone-browser"` or `"computer"`: where the person typed it, a hint from their page, same channel and threads. In the phone app they are likely on the move; absent means unknown.',
       '',
       'To reply, call the `reply` tool with { text, thread } — pass back the SAME `thread` you received, so your reply lands in that conversation. Your transcript text never reaches the human; only the reply tool does.',
       '',
@@ -311,7 +313,8 @@ function newInbound(f: string, seen: number): { total: number; items: Inbound[];
     }
     if (rec?.direction !== 'in') continue // "out" lines are our own replies; reaction lines have no direction
     const host = fromHost(rec)
-    items.push({ index: i, content: hostNote(host) + String(rec.text ?? ''), meta: { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}) } })
+    const surface = parseSurface(rec.surface)
+    items.push({ index: i, content: hostNote(host) + String(rec.text ?? ''), meta: { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}), ...(surface ? { surface } : {}) } })
   }
   return { total: lines.length, items, lines }
 }
