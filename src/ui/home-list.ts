@@ -270,8 +270,3 @@ export function groupWaiting<T extends WaitingCard>(items: readonly T[]): Waitin
   const first = new Map([...groups.values()].map((g, n) => [g, n]))
   return [...groups.values()].sort((a, b) => top(b) - top(a) || b.items.length - a.items.length || first.get(a)! - first.get(b)!)
 }
-
-/** Everything queued across the bots shown: each bot's own total, which can be more than the lines it lists. */
-export function queuedTotal(bots: readonly { counts: { queue: number } }[]): number {
-  return bots.reduce((n, b) => n + b.counts.queue, 0)
-}

@@ -15,7 +15,7 @@ import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { SPOKEN_SUFFIX, THREAD } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_STATUS, needsYouHeadline, needsYouItems, statusOf, type Verdict } from '../src/ui/bot-status.ts'
 import { markSeen, NEVER_SEEN, readSeen, seedSeen, SEEN_KEY, unreadCount } from '../src/ui/chat-seen.ts'
-import { byConversation, chatWhen, groupWaiting, homeGroups, queuedTotal, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
+import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
 import { readOpen, writeOpen } from '../src/ui/open-state.ts'
 import { botTabHref } from '../src/ui/bot-tabs.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
@@ -478,11 +478,11 @@ describe('"Waiting on you"', () => {
     expect(hrefsOf(html)).toContain('/bot/beta/task/TASK%207')
     expect(html).toContain('Choose the paint')
   })
-  test('one block per bot: the name once as a heading, Call and Text, no avatar, the count in the header', () => {
+  test('one block per bot: the name once as a heading with its mark, Call and Text, the count in the header', () => {
     const html = renderToStaticMarkup(createElement(WaitingList, { open: true, items: [item('alpha', 'a1', 'One'), item('alpha', 'a2', 'Two'), item('beta', 'b1', 'Three')] }))
     expect(html.match(/data-testid="waiting-bot"/g)).toHaveLength(2)
     expect(html).not.toContain('To Do · ')
-    expect(html).not.toContain('class="av')
+    expect(html.match(/data-testid="bot-mark"/g)).toHaveLength(2)
     expect(html).toContain('Call alpha')
     expect(html).toContain('>3<')
   })
@@ -629,10 +629,6 @@ describe('"Working on now" and "Queue"', () => {
 })
 
 describe('folded sections: counts and remembered state', () => {
-  test('queuedTotal adds each bot\'s own total, which may exceed the lines listed', () => {
-    expect(queuedTotal([])).toBe(0)
-    expect(queuedTotal([{ counts: { queue: 3 } }, { counts: { queue: 0 } }, { counts: { queue: 25 } }])).toBe(28)
-  })
   const store = () => { const m = new Map<string, string>(); return { m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) } }
   test('a fresh session reads closed; what was chosen is read back, per section', () => {
     const s = store()
@@ -650,19 +646,69 @@ describe('folded sections: counts and remembered state', () => {
     expect(() => writeOpen(bad, 'a', true)).not.toThrow()
     expect(() => writeOpen(null, 'a', true)).not.toThrow()
   })
-  test('Home\'s Queue: one closed "Queued" line with the total across bots; open shows every bot\'s numbered block; Now stays open', () => {
+  test('Home: each bot\'s block ends with its own closed "Queued N" line; open shows only that bot\'s numbered cards; Now stays open', () => {
     const mk = (name: string, q: string[]) => ({ bot: name, now: [{ id: 'N', title: 'Doing it' }], queue: q.map((title, i) => ({ id: `Q${i}`, title, position: i + 1 })), counts: { now: 1, queue: q.length } })
     const bots = [mk('alpha', ['One', 'Two']), mk('beta', ['Three'])]
     const closed = renderToStaticMarkup(createElement(WorkSections, { bots, fold: true }))
     expect(closed).toContain('Doing it')
-    expect(closed).toContain('Queued')
-    expect(closed).toMatch(/aria-expanded="false"/)
-    expect(closed).toMatch(/data-testid="disclosure-count">3</)
+    expect(closed.match(/data-testid="queued-fold"/g)).toHaveLength(2)
+    expect(closed.match(/aria-expanded="false"/g)).toHaveLength(2)
+    expect(closed.match(/data-testid="disclosure-count">(\d)</g)).toEqual(['data-testid="disclosure-count">2<', 'data-testid="disclosure-count">1<'])
+    expect(closed).not.toContain('data-testid="work-queue"')
     expect(closed).not.toContain('One')
     expect(closed).not.toContain('wq-numbered')
+    // the Queued line is the last thing in the block, after its in-progress cards
+    const alpha = closed.split('data-testid="work-bot"')[1]!
+    expect(alpha.indexOf('Doing it')).toBeLessThan(alpha.indexOf('Queued'))
+    expect(alpha).not.toContain('Three')
     const open = renderToStaticMarkup(createElement(WorkSections, { bots, fold: true, queueOpen: true }))
-    expect(open).toContain('aria-expanded="true"')
+    expect(open.match(/aria-expanded="true"/g)).toHaveLength(2)
     expect(open.match(/wq-numbered/g)).toHaveLength(2)
+    expect(open.split('data-testid="work-bot"')[1]).toContain('Two')
+    expect(open.split('data-testid="work-bot"')[1]).not.toContain('Three')
     expect(open).toContain('Three')
+  })
+  test('Home: a bot with only queued work still has its block; a bot with none has no Queued line; a bot with neither is not shown', () => {
+    const q = (name: string, n: number, now: number) => ({ bot: name, now: Array.from({ length: now }, (_, i) => ({ id: `N${i}`, title: `Doing ${i}` })), queue: Array.from({ length: n }, (_, i) => ({ id: `Q${i}`, title: `Later ${i}`, position: i + 1 })), counts: { now, queue: n } })
+    const h = renderToStaticMarkup(createElement(WorkSections, { bots: [q('busybot', 0, 1), q('waitbot', 2, 0), q('idlebot', 0, 0)], fold: true }))
+    const blocks = h.split('data-testid="work-bot"').slice(1)
+    expect(blocks).toHaveLength(2)
+    expect(blocks[0]).toContain('busybot')
+    expect(blocks[0]).not.toContain('Queued')
+    expect(blocks[1]).toContain('waitbot')
+    expect(blocks[1]).toContain('Call waitbot')
+    expect(blocks[1]).toContain('Nothing in progress.')
+    expect(blocks[1]).toContain('Queued')
+    expect(h).not.toContain('idlebot')
+  })
+  test('Home: the Queued line is remembered per bot and computer', () => {
+    const b = (host?: string) => ({ bot: 'alpha', ...(host ? { host } : {}), now: [], queue: [{ id: 'Q', title: 'Later', position: 1 }], counts: { now: 0, queue: 1 } })
+    const h = renderToStaticMarkup(createElement(WorkSections, { bots: [b(), b('far')], fold: true }))
+    expect(h).toContain('aria-controls="disc-home-queued-here-alpha"')
+    expect(h).toContain('aria-controls="disc-home-queued-far-alpha"')
+  })
+})
+
+// The one tile for a bot: its emoji, else its letter on its colour. The letter lives only here.
+const { BotMark, markOf } = (await ui('components/BotMark.tsx')) as {
+  BotMark: (p: { bot: string; emoji?: string | null; size?: 'md' | 'sm' }) => ReactElement
+  markOf: (bot: string, emoji?: string | null) => { emoji: string | null; letter: string }
+}
+describe('a bot\'s mark', () => {
+  test('its emoji when it has one; otherwise its first letter, capital, on a colour', () => {
+    expect(markOf('helperbot', '🦊')).toEqual({ emoji: '🦊', letter: 'H' })
+    expect(markOf('helperbot', '')).toEqual({ emoji: null, letter: 'H' })
+    const emoji = renderToStaticMarkup(createElement(BotMark, { bot: 'helperbot', emoji: '🦊' }))
+    expect(emoji).toContain('data-mark="emoji"')
+    expect(emoji).toContain('🦊')
+    expect(emoji).not.toContain('--bg-c')
+    const letter = renderToStaticMarkup(createElement(BotMark, { bot: 'helperbot' }))
+    expect(letter).toContain('data-mark="letter"')
+    expect(letter).toMatch(/>H</)
+    expect(letter).toContain('--bg-c')
+  })
+  test("a bot on another computer: the letter is the bot's, never the host's, and the colour is its own", () => {
+    expect(markOf('farbot@demo-m1').letter).toBe('F')
+    expect(renderToStaticMarkup(createElement(BotMark, { bot: 'farbot@demo-m1', size: 'sm' }))).toContain('w-7')
   })
 })
