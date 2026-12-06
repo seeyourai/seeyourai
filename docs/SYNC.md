@@ -58,10 +58,13 @@ copied, `file` (its path under `history/`). The same bytes sent twice are one fi
 never downloaded is not copied either (its Telegram metadata is on the line).
 
 Every text field of every line goes through a secret scan before it is written, with no off
-switch: the values of the bot's own `.env` keys named like `*TOKEN*`, `*SECRET*`, `*PASSWORD*`
-or `*KEY*`, common token formats, `NAME=value` secrets, passwords in URLs and private-key blocks
-are masked, and the line is marked `"redacted": true`. Because the web store is these files, a
-secret pasted into the Chat view reaches the bot masked too: give a bot its secrets in its
+switch: the values of every `.env` key named like `*TOKEN*`, `*SECRET*`, `*PASSWORD*` or `*KEY*`,
+in this bot's `.env`, in every other bot's and in the host `config` (so a bot cannot be handed
+another bot's key), become `[secret: OPENAI_API_KEY]`, naming the variable so the bot knows
+which one to use from its environment; common token formats become `[redacted: GitHub token]`
+and the like, `NAME=value` secrets keep `NAME=[redacted]`, and passwords in URLs and
+private-key blocks are masked too. A line that changed is marked `"redacted": true`. Because
+the web store is these files, a secret pasted into the Chat view reaches the bot masked too: give a bot its secrets in its
 `.env`, not in chat.
 
 **Pictures and files cannot be scanned.** A screenshot of a password, a photo of a card or a

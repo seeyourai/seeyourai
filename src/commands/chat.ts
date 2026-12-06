@@ -52,7 +52,7 @@ export function threadsDir(home: string, bot: string): string {
 /** The history writer when this bot's threads live in its repo; null when they do not. */
 export function threadHistory(home: string, bot: string): History | null {
   const botDir = readWebStore(chatDir(home, bot))
-  return botDir ? new History({ botDir, known: secretsFor(home, bot) }) : null
+  return botDir ? new History({ botDir, known: () => secretsFor(home, bot) }) : null
 }
 
 /**

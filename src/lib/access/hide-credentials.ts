@@ -1,7 +1,7 @@
 // What may be shown of a URL that can have a password or token in it.
 
 /** A secret typed into a URL may itself have / or @ in it, so when in doubt more is hidden. */
-export function hideCredentials(text: string): string {
+export function hideCredentials(text: string, mask = '***'): string {
   return text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)([^\s'"]+)/gi, (all, scheme: string, rest: string) => {
     const last = rest.lastIndexOf('@')
     if (last < 0) return all
@@ -12,6 +12,6 @@ export function hideCredentials(text: string): string {
     if (!authority.includes('@') && isHost(host) && !isHost(rest.slice(last + 1).split('/')[0]!)) return all
     // ssh://git@host: a user name.
     if (/^ssh:/i.test(scheme) && /^[\w.-]+@/.test(rest) && rest.indexOf('@') === last) return all
-    return `${scheme}***@${rest.slice(last + 1)}`
+    return `${scheme}${mask}@${rest.slice(last + 1)}`
   })
 }

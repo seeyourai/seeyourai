@@ -63,40 +63,84 @@ const NOT_A_SECRET_RE = /^(on|off|true|false|yes|no|none|auto|default|\d+|[/~].*
 
 export type KnownSecret = { key: string; value: string }
 
-/** The secrets among a set of variables, longest first (so one that contains another is masked whole). */
-export function knownSecrets(raw: Record<string, string | undefined>): KnownSecret[] {
+/** The secrets among a list of variables, in the order given. A value that appears twice keeps its FIRST name. */
+function pickSecrets(entries: Iterable<[string, string | undefined]>): KnownSecret[] {
   const seen = new Set<string>()
-  return Object.entries(raw)
-    .filter(([k, v]) => SECRET_KEY_RE.test(k) && typeof v === 'string')
-    .map(([key, v]) => ({ key, value: (v as string).trim() }))
-    .filter(({ value }) => value.length >= MIN_KNOWN_SECRET && !NOT_A_SECRET_RE.test(value) && !seen.has(value) && !!seen.add(value))
-    .sort((a, b) => b.value.length - a.value.length)
+  const out: KnownSecret[] = []
+  for (const [key, v] of entries) {
+    if (!SECRET_KEY_RE.test(key) || typeof v !== 'string') continue
+    const value = v.trim()
+    if (value.length < MIN_KNOWN_SECRET || NOT_A_SECRET_RE.test(value) || seen.has(value)) continue
+    seen.add(value)
+    out.push({ key, value })
+  }
+  return out
 }
 
-/** A bot's own secrets: its .env (`<home>/bots/<bot>.env`) plus any secret in `env`. */
-export function secretsFor(home: string, bot: string, env: Record<string, string | undefined> = {}): KnownSecret[] {
-  let raw: EnvRecord = {}
-  try {
-    raw = parseEnvFile(readFileSync(join(home, 'bots', `${bot}.env`), 'utf8'))
-  } catch {
-    /* no .env: only the patterns below */
-  }
-  return knownSecrets({ ...env, ...raw })
+/** The secrets among a set of variables, longest first (so one that contains another is masked whole). */
+export function knownSecrets(raw: Record<string, string | undefined>): KnownSecret[] {
+  return pickSecrets(Object.entries(raw)).sort((a, b) => b.value.length - a.value.length)
 }
+
+// An .env is read again only when its file changed (mtime, size or inode), so asking for the
+// secrets before every message costs a stat per file. Values are never logged anywhere here.
+const envCache = new Map<string, { sig: string; raw: EnvRecord }>()
+
+function readEnvCached(path: string): EnvRecord | null {
+  let sig: string
+  try {
+    const st = statSync(path)
+    sig = `${st.mtimeMs}:${st.size}:${st.ino}`
+  } catch {
+    envCache.delete(path)
+    return null
+  }
+  const hit = envCache.get(path)
+  if (hit?.sig === sig) return hit.raw
+  try {
+    const raw = parseEnvFile(readFileSync(path, 'utf8'))
+    envCache.set(path, { sig, raw })
+    return raw
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Every secret on this computer: the bot's own .env (`<home>/bots/<bot>.env`) plus any secret in
+ * `env`, then every other bot's .env (alphabetical), then the host config (`<home>/config`).
+ * The bot can never be shown a secret that another bot or the host holds. When two keys share
+ * a value, the first in that order names it. Longest value first.
+ */
+export function secretsFor(home: string, bot: string, env: Record<string, string | undefined> = {}): KnownSecret[] {
+  const dir = join(home, 'bots')
+  let names: string[] = []
+  try {
+    names = readdirSync(dir).filter(f => f.endsWith('.env') && f.length > 4).map(f => f.slice(0, -4)).sort()
+  } catch {
+    /* no bots yet */
+  }
+  const entries: [string, string | undefined][] = Object.entries({ ...env, ...(bot ? readEnvCached(join(dir, `${bot}.env`)) : null) })
+  for (const name of names) if (name !== bot) entries.push(...Object.entries(readEnvCached(join(dir, `${name}.env`)) ?? {}))
+  entries.push(...Object.entries(readEnvCached(join(home, 'config')) ?? {}))
+  return pickSecrets(entries).sort((a, b) => b.value.length - a.value.length)
+}
+
+const redacted = (kind: string) => `[redacted: ${kind}]`
 
 /** What mask-secrets.ts does not have. */
 const EXTRA_PATTERNS: { re: RegExp; label: string }[] = [
-  { re: /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, label: '[private key]' },
-  { re: /\bgh[ousr]_[A-Za-z0-9]{16,}/g, label: 'gh_•••' },
-  { re: /\bglpat-[A-Za-z0-9_-]{16,}/g, label: 'glpat-•••' },
-  { re: /\bAIza[0-9A-Za-z_-]{30,}/g, label: 'AIza•••' },
-  { re: /\bhooks\.slack\.com\/services\/[A-Za-z0-9/]{20,}/g, label: 'hooks.slack.com/services/•••' },
-  { re: /\b(Bearer\s+)[A-Za-z0-9_\-.=+/]{16,}/g, label: '$1•••' },
-  { re: /\b([sr]k_(?:live|test)_)[A-Za-z0-9]{10,}/g, label: '$1•••' }, // Stripe secret / restricted keys
-  { re: /\bwhsec_[A-Za-z0-9]{16,}/g, label: 'whsec_•••' },
-  { re: /\bkey-[0-9a-zA-Z]{32}\b/g, label: 'key-•••' }, // Mailgun
-  { re: /\bhf_[A-Za-z0-9]{30,}/g, label: 'hf_•••' },
-  { re: /\bnpm_[A-Za-z0-9]{30,}/g, label: 'npm_•••' },
+  { re: /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, label: redacted('private key') },
+  { re: /\bgh[ousr]_[A-Za-z0-9]{16,}/g, label: redacted('GitHub token') },
+  { re: /\bglpat-[A-Za-z0-9_-]{16,}/g, label: redacted('GitLab token') },
+  { re: /\bAIza[0-9A-Za-z_-]{30,}/g, label: redacted('Google API key') },
+  { re: /\bhooks\.slack\.com\/services\/[A-Za-z0-9/]{20,}/g, label: redacted('Slack webhook') },
+  { re: /\b(Bearer\s+)[A-Za-z0-9_\-.=+/]{16,}/g, label: `$1${redacted('bearer token')}` },
+  { re: /\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}/g, label: redacted('Stripe key') }, // secret / restricted keys
+  { re: /\bwhsec_[A-Za-z0-9]{16,}/g, label: redacted('Stripe webhook secret') },
+  { re: /\bkey-[0-9a-zA-Z]{32}\b/g, label: redacted('Mailgun key') },
+  { re: /\bhf_[A-Za-z0-9]{30,}/g, label: redacted('Hugging Face token') },
+  { re: /\bnpm_[A-Za-z0-9]{30,}/g, label: redacted('npm token') },
 ]
 
 // A secret pasted as `NAME=value` / `name: "value"` / `"name": "value"`, whatever the name, as
@@ -105,18 +149,29 @@ const EXTRA_PATTERNS: { re: RegExp; label: string }[] = [
 const ci = (s: string) => s.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)
 const SECRET_WORD = `(?:${['apikey', 'keys', 'key', 'tokens', 'token', 'secrets', 'secret', 'password', 'passwd', 'pass', 'pwd', 'authorization', 'auth', 'credentials', 'credential', 'private'].map(ci).join('|')})`
 const SECRET_ASSIGNMENT = new RegExp(
-  `(?<![A-Za-z0-9])((?:[A-Za-z0-9]+[_.-]|[a-z0-9]+(?=[A-Z]))*${SECRET_WORD}(?:[_.-][A-Za-z0-9]+|[A-Z][a-z0-9]+)*["']?\\s*[=:]\\s*)(?:(["'])([^"'\\n]{8,})\\2|([^\\s"'<>,;]{8,}))`,
+  `(?<![A-Za-z0-9])((?:[A-Za-z0-9]+[_.-]|[a-z0-9]+(?=[A-Z]))*${SECRET_WORD}(?:[_.-][A-Za-z0-9]+|[A-Z][a-z0-9]+)*["']?\\s*[=:]\\s*)(?!["']?(?:\\[redacted\\b|\\uE000))(?:(["'])([^"'\\n]{8,})\\2|([^\\s"'<>,;]{8,}))`,
   'g',
 )
+
+const OPEN = '\uE000' // private-use characters: never part of a pattern
+const CLOSE = '\uE001'
 
 /** Mask anything shaped like a credential. `redacted` says whether anything was. */
 export function scanSecrets(text: string, known: KnownSecret[] = []): { text: string; redacted: boolean } {
   let out = text
-  for (const { key, value } of known) out = out.split(value).join(`[redacted:${key}]`)
+  const names: string[] = []
+  if (known.length) {
+    // One pass over all of them, so a mask is never itself masked. A placeholder holds the place
+    // until the patterns below have run (`[secret: X]` would look like `secret: value` to them).
+    const byValue = new Map(known.map(k => [k.value, names.push(k.key) - 1]))
+    const re = new RegExp([...byValue.keys()].sort((a, b) => b.length - a.length).map(v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'g')
+    out = out.replace(/[\uE000\uE001]/g, '\uFFFD').replace(re, v => `${OPEN}${byValue.get(v)}${CLOSE}`)
+  }
   for (const { re, label } of EXTRA_PATTERNS) out = out.replace(re, label)
-  out = out.replace(SECRET_ASSIGNMENT, (_all, name: string, q?: string) => (q ? `${name}${q}•••${q}` : `${name}•••`))
+  out = out.replace(SECRET_ASSIGNMENT, (_all, name: string, q?: string) => (q ? `${name}${q}[redacted]${q}` : `${name}[redacted]`))
   out = maskSecrets(out)
-  out = hideCredentials(out)
+  out = hideCredentials(out, redacted('password in URL'))
+  if (names.length) out = out.replace(/\uE000(\d+)\uE001/g, (_m, i: string) => `[secret: ${names[Number(i)]}]`)
   return { text: out, redacted: out !== text }
 }
 
@@ -254,7 +309,8 @@ export type Lock = <T>(fn: () => Promise<T>) => Promise<T>
 
 export interface HistoryOpts {
   botDir: string
-  known?: KnownSecret[]
+  /** The secrets to mask by name; a function is asked before every line, so a changed .env is seen. */
+  known?: KnownSecret[] | (() => KnownSecret[])
   /** Default: the bot repo's autosync lock (lib/system/repo-lock.ts). */
   lock?: Lock
   maxAttachmentBytes?: number
@@ -268,7 +324,7 @@ export interface HistoryOpts {
  */
 export class History {
   readonly botDir: string
-  private known: KnownSecret[]
+  private known: KnownSecret[] | (() => KnownSecret[])
   private lock: Lock
   private queue: Promise<unknown> = Promise.resolve()
   constructor(private o: HistoryOpts) {
@@ -279,7 +335,7 @@ export class History {
 
   /** The line as it will be written: scanned. */
   scan<T extends object>(rec: T): T {
-    return scanRecord(rec, this.known)
+    return scanRecord(rec, typeof this.known === 'function' ? this.known() : this.known)
   }
 
   /**

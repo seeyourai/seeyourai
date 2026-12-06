@@ -274,7 +274,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   // the way of a message: a failure is logged.
   const HISTORY_BOT_DIR = historyBotDir(env)
   const history = HISTORY_BOT_DIR
-    ? new History({ botDir: HISTORY_BOT_DIR, known: secretsFor(env.SEEYOURAI_HOME ?? join(homedir(), '.seeyourai'), BOT_NAME ?? '', env) })
+    ? new History({ botDir: HISTORY_BOT_DIR, known: () => secretsFor(env.SEEYOURAI_HOME ?? join(homedir(), '.seeyourai'), BOT_NAME ?? '', env) })
     : null
   const keep = (m: Record<string, any>, files: string[] = []): void => {
     if (!history || m?.chat?.id == null) return
