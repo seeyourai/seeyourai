@@ -241,6 +241,22 @@ code, pre, .mono { font-family: var(--mono); }
 .hosthead { display: flex; align-items: center; gap: 8px; margin: 18px 2px 8px; font-size: 12px; color: var(--text-dim); flex-wrap: wrap; }
 .hosthead b { color: var(--text); font-family: var(--mono); font-weight: 600; }
 
+/* Home: Working on now / Queue. One block per bot; the bot's name, then its titles. */
+.wq-group { padding: 11px 14px; border-top: 1px solid var(--border-soft); }
+.wq-group:first-child { border-top: 0; }
+.wq-bot { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--text); }
+.wq-bot b { font-family: var(--mono); font-weight: 600; }
+a.wq-bot:hover b { text-decoration: underline; }
+.wq-host { font-size: 11.5px; color: var(--text-faint); }
+.wq-list { list-style: none; margin: 6px 0 0; padding: 0; font-size: 14px; line-height: 1.35; }
+.wq-list li { padding: 3px 0; overflow-wrap: anywhere; }
+.wq-numbered { counter-reset: none; }
+.wq-numbered li { display: flex; gap: 8px; }
+.wq-numbered li::before { content: attr(value) "."; flex: none; min-width: 1.6em; text-align: right; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.wq-list .wq-more { color: var(--text-faint); font-size: 12.5px; }
+.wq-numbered .wq-more::before { content: none; }
+.wq-empty { margin: 0 2px; font-size: 13px; color: var(--text-faint); }
+
 .botlist { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .botrow { display: flex; gap: 12px; align-items: center; padding: 12px 14px; border-top: 1px solid var(--border-soft); width: 100%; }
 .botrow:first-child { border-top: 0; }
