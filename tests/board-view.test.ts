@@ -3,16 +3,18 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { cardOpen, chipLabel, dropIndex, laneOf, parseLabels } from '../src/ui/board-view.ts'
+import { cardOpen, chipLabel, dropIndex, laneCards, laneOf, moveFor, parseLabels } from '../src/ui/board-view.ts'
+import type { SortMode } from '../src/ui/board-sort.ts'
 import type { Board, BoardTask } from '../src/lib/bot/board-model.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
-const { BoardView } = (await ui('components/BoardTab.tsx')) as { BoardView: (p: { bot: string; board: Board; act: () => Promise<boolean>; open?: string | null; onOpen?: (id: string | null, replace?: boolean) => void }) => ReactElement }
+const { BoardView } = (await ui('components/BoardTab.tsx')) as { BoardView: (p: { bot: string; board: Board; act: () => Promise<boolean>; open?: string | null; onOpen?: (id: string | null, replace?: boolean) => void; sort?: SortMode; now?: number }) => ReactElement }
 
 const task = (id: string, status: string, over: Partial<BoardTask> = {}): BoardTask =>
   ({ id, title: `Task ${id}`, status, assignee: [], labels: [], dependencies: [], created: '', updated: '', description: '', notes: '', comments: [], ...over })
 const board = (tasks: BoardTask[], exists = true): Board => ({ exists, statuses: ['To Do', 'In Progress', 'Done'], defaultStatus: 'To Do', doneStatus: 'Done', tasks })
-const draw = (b: Board) => renderToStaticMarkup(createElement(BoardView, { bot: 'helperbot', board: b, act: async () => true }))
+const NOW = new Date(2026, 11, 5, 22, 0).getTime()
+const draw = (b: Board, sort?: SortMode) => renderToStaticMarkup(createElement(BoardView, { bot: 'helperbot', board: b, act: async () => true, sort, now: NOW }))
 
 describe('where a dragged card lands', () => {
   const lane = [{ id: 'A' }, { id: 'B' }, { id: 'C' }]
@@ -121,5 +123,155 @@ describe('a card opened from the address', () => {
     expect(drawOpen('back-100.3')).not.toContain('board-ask')
     const bare = [task('t-1', 'To Do', { assignee: ['@human'], description: '  ' })]
     expect(renderToStaticMarkup(createElement(BoardView, { bot: 'helperbot', board: board(bare), act: async () => true, open: 't-1' }))).not.toContain('board-ask')
+  })
+})
+
+describe('the order of a lane on the page', () => {
+  // The low card has the smallest ordinal: Manual shows it first, every other sort does not.
+  const tasks = [
+    task('task-1', 'To Do', { title: 'Tidy the shelf', priority: 'low', ordinal: 1000, updated: '2026-12-04 10:00' }),
+    task('task-2', 'To Do', { title: 'Book the boiler check', priority: 'high', ordinal: 2000, updated: '2026-12-01 10:00' }),
+    task('task-3', 'To Do', { title: 'Choose the paint', priority: 'low', assignee: ['@human'], ordinal: 3000, updated: '2026-11-20 10:00' }),
+    task('task-4', 'To Do', { title: 'Another medium job', priority: 'medium', ordinal: 4000, updated: '2026-12-05 09:00' }),
+  ]
+  const order = (html: string) => [...html.matchAll(/data-task="(task-\d)"/g)].map(m => m[1])
+
+  test('Priority puts the card for you and the high one above a low one with a smaller position', () => {
+    expect(order(draw(board(tasks), 'priority'))).toEqual(['task-3', 'task-2', 'task-4', 'task-1'])
+  })
+  test('by default it is the Queue: the positions, as the work will be done', () => {
+    expect(order(draw(board(tasks)))).toEqual(['task-1', 'task-2', 'task-3', 'task-4'])
+    expect(order(draw(board(tasks), 'queue'))).toEqual(['task-1', 'task-2', 'task-3', 'task-4'])
+  })
+  test('the Queue does not lean on the order the cards were sent in; the same position goes by priority', () => {
+    expect(order(draw(board([...tasks].reverse())))).toEqual(['task-1', 'task-2', 'task-3', 'task-4'])
+    const tied = [task('task-1', 'To Do', { ordinal: 1000 }), task('task-2', 'To Do', { ordinal: 1000, priority: 'high' }), task('task-3', 'To Do')]
+    expect(order(draw(board(tied)))).toEqual(['task-2', 'task-1', 'task-3'])
+  })
+  test('Newest, Oldest and Title', () => {
+    expect(order(draw(board(tasks), 'newest'))).toEqual(['task-4', 'task-1', 'task-2', 'task-3'])
+    expect(order(draw(board(tasks), 'title'))).toEqual(['task-4', 'task-2', 'task-3', 'task-1'])
+    expect(laneCards(board(tasks), 'To Do', 'oldest').map(t => t.id)).toEqual(['task-3', 'task-2', 'task-1', 'task-4'])
+  })
+  test('each lane is ordered on its own', () => {
+    const html = draw(board([task('task-5', 'In Progress', { priority: 'low' }), task('task-6', 'In Progress', { priority: 'high' }), ...tasks]))
+    const lane = html.split('<section').find(p => p.includes('data-lane="In Progress"'))!
+    expect(order(lane)).toEqual(['task-6', 'task-5'])
+  })
+
+  test('the sort control says what it is and what is chosen, and lists the five', () => {
+    const html = draw(board(tasks))
+    expect(html).toContain('data-testid="board-sort"')
+    expect(html).toContain('<span class="bd-sort-k">Sort:</span><b>Queue</b>')
+    expect(html).toContain('aria-label="Sort cards"')
+    for (const label of ['Queue', 'Priority', 'Newest', 'Oldest first', 'Title (A to Z)']) expect(html).toContain(`>${label}</option>`)
+    expect(html).not.toContain('Manual')
+    expect(html).toContain('<option value="queue" selected="">Queue</option>')
+    expect(draw(board(tasks), 'priority')).toContain('<span class="bd-sort-k">Sort:</span><b>Priority</b>')
+  })
+})
+
+describe('where a drop lands, by sort', () => {
+  test('Queue: anywhere, with its place in the lane', () => {
+    expect(moveFor('queue', 't', 'To Do', 'To Do', 2)).toEqual({ action: 'move', id: 't', status: 'To Do', index: 2 })
+    expect(moveFor('queue', 't', 'To Do', 'In Progress', 0)).toEqual({ action: 'move', id: 't', status: 'In Progress', index: 0 })
+  })
+  test('Queue, into the Done lane (which is by date): to its end, and nothing inside it', () => {
+    expect(moveFor('queue', 't', 'To Do', 'Done', 0, true)).toEqual({ action: 'move', id: 't', status: 'Done' })
+    expect(moveFor('queue', 't', 'Done', 'Done', 3, true)).toBeNull()
+  })
+  test('any other sort: to another lane still works, with no place in it', () => {
+    for (const mode of ['priority', 'newest', 'oldest', 'title'] as SortMode[]) expect(moveFor(mode, 't', 'To Do', 'Done', 3)).toEqual({ action: 'move', id: 't', status: 'Done' })
+  })
+  test('any other sort: a drop inside the same lane is nothing', () => {
+    for (const mode of ['priority', 'newest', 'oldest', 'title'] as SortMode[]) expect(moveFor(mode, 't', 'To Do', 'To Do', 1)).toBeNull()
+  })
+})
+
+describe('dates on a card and its sheet', () => {
+  const dated = [task('task-1', 'To Do', { title: 'Dated', created: '2026-12-03 09:00', updated: '2026-12-05 20:00' }), task('task-2', 'To Do', { title: 'Undated' })]
+  test('a card has its one quiet line; one with no dates has none', () => {
+    const html = draw(board(dated))
+    expect(html).toContain('updated 2h ago')
+    expect(html).toContain('created Dec 3')
+    expect(html.match(/data-testid="card-dates"/g)).toHaveLength(1)
+  })
+  test('the date the order follows is marked', () => {
+    expect(draw(board(dated), 'newest')).toContain('<span class="by">updated 2h ago</span>')
+    expect(draw(board(dated), 'oldest')).toContain('<span class="by">created Dec 3</span>')
+    expect(draw(board(dated), 'oldest')).not.toContain('<span class="by">updated')
+  })
+  test('the sheet has both in full, and none when there is none', () => {
+    const open = (id: string) => renderToStaticMarkup(createElement(BoardView, { bot: 'helperbot', board: board(dated), act: async () => true, open: id, now: NOW }))
+    expect(open('task-1')).toContain('<span>Created Dec 3, 2026, 09:00</span><span>Last updated Dec 5, 2026, 20:00</span>')
+    expect(open('task-2')).not.toContain('board-when')
+  })
+})
+
+describe('a long Done lane', () => {
+  const done = Array.from({ length: 14 }, (_, i) => task(`task-${i + 1}`, 'Done', { updated: `2026-12-${String(i + 1).padStart(2, '0')} 10:00` }))
+  const lane = (html: string) => html.split('<section').find(p => p.includes('data-lane="Done"'))!
+  test('shows the newest 10, a "Show all 14" row, and the whole count', () => {
+    const l = lane(draw(board(done)))
+    expect((l.match(/data-task=/g) ?? []).length).toBe(10)
+    expect(l).toContain('<span class="bd-count">14</span>')
+    expect(l).toContain('Show all 14')
+    expect(l).toContain('data-task="task-14"')
+    expect(l).not.toContain('data-task="task-4"')
+  })
+  test('a short Done lane has no such row, and another lane is never cut', () => {
+    expect(lane(draw(board(done.slice(0, 10))))).not.toContain('Show all')
+    const many = Array.from({ length: 14 }, (_, i) => task(`todo-${i}`, 'To Do'))
+    const html = draw(board(many))
+    expect((html.match(/data-task=/g) ?? []).length).toBe(14)
+    expect(html).not.toContain('Show all')
+  })
+})
+
+describe('priority edge', () => {
+  test('high, medium and low have one; none has none', () => {
+    const html = draw(board([task('1', 'To Do', { priority: 'high' }), task('2', 'To Do', { priority: 'medium' }), task('3', 'To Do', { priority: 'low' }), task('4', 'To Do')]))
+    expect(html).toContain('class="bd-card pri-high"')
+    expect(html).toContain('class="bd-card pri-medium"')
+    expect(html).toContain('class="bd-card pri-low"')
+    expect(html.match(/class="bd-card"/g)).toHaveLength(1)
+  })
+})
+
+describe('the queue on the page', () => {
+  const queue = [
+    task('task-1', 'To Do', { title: 'First job', ordinal: 1000 }),
+    task('task-2', 'To Do', { title: 'Second job', ordinal: 2000 }),
+    task('task-3', 'To Do', { title: 'Third job', ordinal: 3000 }),
+    task('task-4', 'In Progress', { title: 'Under way', ordinal: 1000 }),
+    task('task-5', 'Done', { title: 'Finished', ordinal: 1000 }),
+  ]
+  const lane = (html: string, s: string) => html.split('<section').find(p => p.includes(`data-lane="${s}"`))!
+  test("the first lane's cards are numbered from 1, in order; no other lane's are", () => {
+    const html = draw(board(queue))
+    const nums = [...lane(html, 'To Do').matchAll(/data-testid="card-position">(\d+)<\/span>([^<]+)</g)].map(m => [m[1], m[2]])
+    expect(nums).toEqual([['1', 'First job'], ['2', 'Second job'], ['3', 'Third job']])
+    expect(lane(html, 'In Progress')).not.toContain('card-position')
+    expect(lane(html, 'Done')).not.toContain('card-position')
+  })
+  test('in any other sort there are no numbers', () => {
+    for (const m of ['priority', 'newest', 'oldest', 'title'] as SortMode[]) expect(draw(board(queue), m)).not.toContain('card-position')
+  })
+  const drawOpen = (id: string, sort?: SortMode) => renderToStaticMarkup(createElement(BoardView, { bot: 'helperbot', board: board(queue), act: async () => true, open: id, sort, now: NOW }))
+  test("a card of the queue has its place and the three ways to move it in its sheet; the top one cannot go up", () => {
+    const html = drawOpen('task-2')
+    expect(html).toContain('data-testid="queue-steps"')
+    expect(html).toContain('2 of 3')
+    expect(html).not.toMatch(/<button[^>]*disabled[^>]*>(To top|↑ Up|↓ Down)/)
+    const top = drawOpen('task-1')
+    expect(top).toMatch(/<button[^>]*disabled=""[^>]*>To top<\/button>/)
+    expect(top).toMatch(/<button[^>]*disabled=""[^>]*>↑ Up<\/button>/)
+    expect(top).not.toMatch(/<button[^>]*disabled=""[^>]*>↓ Down<\/button>/)
+    expect(drawOpen('task-3')).toMatch(/<button[^>]*disabled=""[^>]*>↓ Down<\/button>/)
+  })
+  test('no such actions for a card in another lane, or in another sort', () => {
+    expect(drawOpen('task-4')).not.toContain('queue-steps')
+    expect(drawOpen('task-5')).not.toContain('queue-steps')
+    expect(drawOpen('task-2', 'priority')).not.toContain('queue-steps')
   })
 })

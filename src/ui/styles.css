@@ -329,8 +329,9 @@ a.botrow:hover { background: #141414; }
 .bd-who.other { color: var(--text); }
 .bd-label { color: var(--text-faint); border-style: dashed; }
 .bd-pri, .bd-blocks { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); white-space: nowrap; }
-.bd-pri.high { color: var(--err); border-color: rgba(239,68,68,.5); background: rgba(239,68,68,.1); font-weight: 600; }
-.bd-pri.medium { color: var(--warn); border-color: rgba(245,165,36,.35); }
+/* Priority is a fact, not an alarm: red stays for what is broken. */
+.bd-pri.high { color: var(--warn); border-color: rgba(245,165,36,.35); }
+.bd-pri.medium { color: var(--text-dim); }
 .bd-blocks { color: var(--info); border-color: rgba(56,189,248,.35); }
 .bd-n { font-size: 11px; color: var(--text-faint); }
 .bd-drop { height: 3px; border-radius: 2px; background: var(--accent); flex: none; margin: -3px 0; }
@@ -338,6 +339,7 @@ a.botrow:hover { background: #141414; }
 .bd-add .field { flex: 1 1 auto; min-width: 0; }
 .bd-modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 60; display: grid; place-items: center; padding: 14px; }
 .bd-sheet { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); width: min(560px, 100%); max-height: 100%; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.bd .bd-sheet > * { flex: none; } /* the sheet scrolls; a field is never squeezed to a line to fit it (.field is flex: 1) */
 .bd-sheet-head { display: flex; align-items: center; gap: 8px; }
 .bd-sheet-head .sp { flex: 1 1 auto; }
 .bd-sheet-title { font-size: 16px; font-weight: 600; }
@@ -350,6 +352,30 @@ a.botrow:hover { background: #141414; }
 .bd-comment { background: var(--raised); border-radius: 8px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bd-note { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .bd-note .field { width: 100%; }
+.bd-bar { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; margin-bottom: 12px; }
+/* "Sort: Priority ▾": the native picker sits invisibly over the whole pill, so a tap anywhere on it opens the list. */
+.bd-sort { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; font-size: 13px; cursor: pointer; }
+.bd-sort-k, .bd-sort-v { color: var(--text-dim); }
+.bd-sort:focus-within { border-color: var(--accent); }
+.bd-sort select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.bd-sort-hint { font-size: 12px; color: var(--text-faint); min-width: 0; }
+/* A thin soft edge on high priority only. */
+.bd-card.pri-high { box-shadow: inset 2px 0 0 rgba(245,165,36,.55); }
+.bd-dates { margin-top: 6px; font-size: 11.5px; color: var(--text-faint); }
+.bd-dates .by { color: var(--text-dim); }
+.bd-when { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.bd-pos { display: inline-block; min-width: 20px; margin-right: 7px; padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-dim); font: 600 11px/18px var(--mono); text-align: center; vertical-align: 1px; }
+.bd-where { font-size: 13px; }
+.bd-more { background: none; border: 1px dashed var(--border); color: var(--text-dim); border-radius: 8px; padding: 9px 11px; min-height: 40px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.bd-more:hover { color: var(--text); }
+/* On a phone: targets a thumb can hit, no zoom when a field is focused, no page swipe-back from the lanes. */
+@media (max-width: 859px), (pointer: coarse) {
+  .bd-lanes { overscroll-behavior-x: contain; }
+  .bd-plus { width: 40px; height: 40px; font-size: 18px; }
+  .bd-sheet .chip, .bd-sheet .btn.slim, .bd-add .btn.slim { min-height: 40px; }
+  .bd-sheet .field, .bd-add .field { font-size: 16px; }
+  .bd-sheet-head .btn { padding-left: 16px; padding-right: 16px; }
+}
 
 .row { display: flex; align-items: center; gap: 10px; }
 .between { justify-content: space-between; }

@@ -63,6 +63,31 @@ export function isDone(status: string, statuses: string[]): boolean {
   return statuses.length > 1 && status === statuses[statuses.length - 1]
 }
 
+// ---------------------------------------------------------------- the order of a lane
+
+export const idParts = (id: string): number[] => (/(\d+(?:\.\d+)*)$/.exec(id)?.[1] ?? '').split('.').map(Number).filter(n => !Number.isNaN(n))
+
+/** Lowest number first; 2 before 10, 3 before 3.1. */
+export function compareIds(a: string, b: string): number {
+  const [x, y] = [idParts(a), idParts(b)]
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? -1) - (y[i] ?? -1)
+    if (d) return d
+  }
+  return a.localeCompare(b)
+}
+
+/**
+ * The order of a lane, as Backlog.md's own `task list` has it: by ordinal, those without one
+ * after those with, then priority (high first), then id. The page's Queue is this order, and the
+ * daemon's `move` counts places in it, so the two must be the one function.
+ */
+export function byPosition(a: BoardTask, b: BoardTask): number {
+  const [x, y] = [a.ordinal ?? Number.POSITIVE_INFINITY, b.ordinal ?? Number.POSITIVE_INFINITY]
+  if (x !== y) return x < y ? -1 : 1
+  return PRIORITIES.indexOf(priorityOf(b.priority)) - PRIORITIES.indexOf(priorityOf(a.priority)) || compareIds(a.id, b.id)
+}
+
 // ---------------------------------------------------------------- what to do first
 
 export const PRIORITIES = ['none', 'low', 'medium', 'high'] as const

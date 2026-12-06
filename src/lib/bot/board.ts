@@ -24,7 +24,7 @@ const MAX_FILE_BYTES = 256 * 1024
 const ORDINAL_STEP = 1000
 
 export * from './board-model.ts'
-import { HUMAN, PRIORITIES, compareWaiting, countBlocked, isHuman, isDone, priorityOf, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardTask } from './board-model.ts'
+import { HUMAN, PRIORITIES, byPosition, compareWaiting, idParts, countBlocked, isHuman, isDone, priorityOf, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardTask } from './board-model.ts'
 
 // ---------------------------------------------------------------- frontmatter
 
@@ -292,24 +292,6 @@ function readConfig(text: string | null): BoardConfig {
   const list = statuses.length ? statuses : DEFAULT_STATUSES
   const def = d ? readScalar(get(d, 'default_status')) : ''
   return { statuses: list, defaultStatus: list.includes(def) ? def : list[0]!, prefix }
-}
-
-const idParts = (id: string): number[] => (/(\d+(?:\.\d+)*)$/.exec(id)?.[1] ?? '').split('.').map(Number).filter(n => !Number.isNaN(n))
-
-/** Lowest number first; 2 before 10, 3 before 3.1. */
-export function compareIds(a: string, b: string): number {
-  const [x, y] = [idParts(a), idParts(b)]
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    const d = (x[i] ?? -1) - (y[i] ?? -1)
-    if (d) return d
-  }
-  return a.localeCompare(b)
-}
-
-/** The order of a lane: by ordinal, those without one last, ties by id. */
-export function byPosition(a: BoardTask, b: BoardTask): number {
-  const [x, y] = [a.ordinal ?? Number.POSITIVE_INFINITY, b.ordinal ?? Number.POSITIVE_INFINITY]
-  return x === y ? compareIds(a.id, b.id) : x < y ? -1 : 1
 }
 
 // ---------------------------------------------------------------- the folder

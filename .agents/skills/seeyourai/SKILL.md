@@ -31,6 +31,11 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   task for them, and add its id to the `dependencies:` of each of your tasks that is stuck until
   they act (Backlog.md's dependencies point from the blocked task to the one it waits for). Their
   list is ordered by priority, then by how many tasks it unblocks, then by age.
+- **To Do is a queue: the order is yours to keep.** It shows in `ordinal:` order (lower is sooner;
+  a task with no `ordinal` comes after those with one, then `priority`, then id), numbered 1, 2, 3
+  on their Board, and they move cards in it from their phone. Give a new task an `ordinal` past the
+  last one's (or leave it off to go to the back) and do not renumber the lane. Done shows the newest
+  first, and they can sort the board by priority, date or title instead without changing the files.
 - **Their board edits arrive as mail** from `dashboard` (a short line: a card moved, a note
   added, a task edited). Read the task file for the detail; notes are in its `## Comments`.
 - If the `backlog` CLI is installed you may use it (`backlog task create`, `backlog task edit`).

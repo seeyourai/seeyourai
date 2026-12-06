@@ -6,9 +6,10 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assigneeKind, changeBoard, compareWaiting, countBlocked, getComments, isDone, loadBoard, parseDoc, parseTask, patchTaskFile, stamp,
+  assigneeKind, byPosition, changeBoard, compareWaiting, countBlocked, getComments, isDone, loadBoard, parseDoc, parseTask, patchTaskFile, stamp,
   priorityOf, taskKey, waitingOnHuman, writeDoc, yamlScalar, type BoardTask,
 } from '../src/lib/bot/board.ts'
+import { queueIndex, type QueueStep } from '../src/ui/board-sort.ts'
 
 const FIX = join(import.meta.dir, 'fixtures', 'backlog-md')
 const T741 = 'back-741 - Rename-doc-update-to-doc-edit.md'
@@ -161,6 +162,35 @@ describe('changing the board', () => {
       const ords = c.tasks.map(t => t.ordinal!)
       expect(ords).toEqual([...ords].sort((x, y) => x - y))
       expect(new Set(ords).size).toBe(3)
+    })
+  })
+  test('the queue: up one, down one and to the top, from the card sheet, write positions and read back in that order', async () => {
+    await using(false, async dir => {
+      for (const t of ['A', 'B', 'C', 'D']) await changeBoard(dir, { action: 'add', title: t }, NOW)
+      const step = async (id: string, how: QueueStep) => {
+        const queue = (await loadBoard(dir)).tasks.filter(t => t.status === 'To Do')
+        const index = queueIndex(queue, id, how)
+        expect(index).not.toBeNull()
+        return lane((await changeBoard(dir, { action: 'move', id, status: 'To Do', index: index! }, NOW)).board, 'To Do')
+      }
+      expect(await step('TASK-3', 'up')).toEqual(['A', 'C', 'B', 'D'])
+      expect(await step('TASK-3', 'up')).toEqual(['C', 'A', 'B', 'D'])
+      expect(await step('TASK-1', 'down')).toEqual(['C', 'B', 'A', 'D'])
+      expect(await step('TASK-4', 'top')).toEqual(['D', 'C', 'B', 'A'])
+      expect(await step('TASK-2', 'top')).toEqual(['B', 'D', 'C', 'A'])
+      // the order is in the files' own positions: four different numbers, rising down the lane
+      const ords = (await loadBoard(dir)).tasks.map(t => t.ordinal!)
+      expect(ords).toEqual([...ords].sort((x, y) => x - y))
+      expect(new Set(ords).size).toBe(4)
+    })
+  })
+  test('the same position goes by priority, the way Backlog.md lists it', async () => {
+    await using(false, async dir => {
+      for (const t of ['A', 'B', 'C']) await changeBoard(dir, { action: 'add', title: t }, NOW)
+      const loaded = await loadBoard(dir)
+      const one = loaded.tasks.map(t => ({ ...t, ordinal: 1000 }))
+      const sorted = [...one.map((t, i) => (i === 2 ? { ...t, priority: 'high' } : t))].sort(byPosition)
+      expect(sorted.map(t => t.title)).toEqual(['C', 'A', 'B'])
     })
   })
   test('a lane of cards with no position yet is numbered when one is placed in it', async () => {

@@ -329,6 +329,15 @@ The mic in the Bot Mail compose box uses the same local transcription (hold it a
 the words are added to the box and never sent by themselves. No page uses the browser's own
 speech recognition, which would upload the audio.
 
+## The Board tab
+
+Each bot's Board tab shows its `backlog/` folder ([Backlog.md](https://github.com/MrLesk/Backlog.md)'s
+files) as lanes of cards. **To Do** is the queue of accepted work in the order it will be done
+(Backlog.md's own: position, then priority, then id), numbered 1, 2, 3; drag a card, or use **To top**,
+**Up** and **Down** in its sheet on a phone, to change it. **Sort** at the top (kept on this device)
+swaps the queue for Priority (yours first), Newest, Oldest first or Title, without touching the
+files; each card says when it was updated and created, and **Done** shows its newest 10 with **Show all**.
+
 ## Signing in
 
 Off by default. `seeyourai auth pin`, then `auth require watch` and `auth require on`,
