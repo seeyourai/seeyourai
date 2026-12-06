@@ -1,6 +1,5 @@
 // The board timeline's rules, with no React and no clock of its own: what one line of the board
-// feed says in plain words (a change to a card, from lib/bot/board-feed.ts), which lines a filter
-// keeps, how lines are grouped by day, where a line's card link goes, and how pages of the feed
+// feed says in plain words (a change to a card, from lib/bot/board-feed.ts), which lines are listed, how lines are grouped by day, where a line's card link goes, and how pages of the feed
 // are put together. components/Timeline.tsx draws it. The tests import this file directly.
 
 import { assigneeKind, isDone, isHuman, laneName } from '../lib/bot/board-model.ts'
@@ -93,26 +92,26 @@ export function byLabel(by: FeedBy | undefined): { word: string; title: string }
 
 // ---------------------------------------------------------------- filter
 
-export type TimelineFilter = 'all' | 'status'
-/** What the timeline shows until a choice is made: where things stand; the rest opens from each line. */
-export const DEFAULT_FILTER: TimelineFilter = 'status'
-export const FILTERS: readonly { id: TimelineFilter; label: string }[] = [
-  { id: 'status', label: 'Status changes' },
-  { id: 'all', label: 'All' },
-]
+/** The lines the timeline lists: the status changes, where things stand; the rest opens from each line (`detailsOf`). */
+export const statusEvents = (events: readonly FeedEvent[]): FeedEvent[] => events.filter(e => e.kind === 'status')
 
-/** The lines a filter keeps, in their order. */
-export const filterEvents = (events: readonly FeedEvent[], filter: TimelineFilter): FeedEvent[] =>
-  filter === 'status' ? events.filter(e => e.kind === 'status') : [...events]
-
-/** The line a status row opens to: the other lines of the same card (same bot and id) since its status last changed. */
+/**
+ * The line a status row opens to: the other lines of the same card (same bot and id) since its status last
+ * changed. On the card's newest loaded status row, also the lines after it (notes and edits since), so none
+ * is left under no row. Oldest first; a line is under one row only.
+ */
 export function detailsOf(events: readonly FeedEvent[], row: FeedEvent): FeedEvent[] {
   const mine = events.filter(e => e.bot === row.bot && e.id === row.id)
-  // The card's previous status change: the latest one before this row.
+  // The card's previous status change: the latest one before this row; and whether a later one exists.
   let since = ''
-  for (const e of mine) if (e.kind === 'status' && e.ts < row.ts && e.ts > since) since = e.ts
+  let newest = true
+  for (const e of mine) {
+    if (e.kind !== 'status') continue
+    if (e.ts < row.ts && e.ts > since) since = e.ts
+    if (e.ts > row.ts) newest = false
+  }
   return mine
-    .filter(e => e.kind !== 'status' && e.ts <= row.ts && (!since || e.ts > since))
+    .filter(e => e.kind !== 'status' && (!since || e.ts > since) && (e.ts <= row.ts || newest))
     .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
 }
 

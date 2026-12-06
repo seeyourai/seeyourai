@@ -1161,8 +1161,8 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
 
 /* ---------- board timeline (components/Timeline.tsx) ---------- */
 
-/* A segmented switch: the Board's Board / Timeline, Activity's two views, and the timeline's All / Status changes. Touch-sized. */
-.tl-switch, .tl-filter { display: flex; gap: 2px; padding: 2px; margin: 0 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); width: fit-content; max-width: 100%; }
+/* A segmented switch: the Board's Board / Timeline, and Activity's two views. Touch-sized. */
+.tl-switch { display: flex; gap: 2px; padding: 2px; margin: 0 0 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); width: fit-content; max-width: 100%; }
 .tl-seg { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: none; font: inherit; font-size: 13px; color: var(--text-dim); cursor: pointer; white-space: nowrap; }
 .tl-seg:hover { color: var(--text); }
 .tl-seg.on { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }

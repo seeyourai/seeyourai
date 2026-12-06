@@ -6,8 +6,7 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { FEED_KINDS, type FeedEvent, type FeedKind } from '../src/lib/bot/board-feed-event.ts'
 import { activityHref, activityViewOf } from '../src/ui/activity-view.ts'
-import { byLabel, cardHref, dayLabel, DEFAULT_FILTER, detailsOf, FILTERS, feedUrl, filterEvents, groupByDay, joinPages, olderCursor, sentenceOf } from '../src/ui/board-timeline.ts'
-import type { TimelineFilter } from '../src/ui/board-timeline.ts'
+import { byLabel, cardHref, dayLabel, detailsOf, feedUrl, groupByDay, joinPages, olderCursor, sentenceOf, statusEvents } from '../src/ui/board-timeline.ts'
 
 const ev = (kind: FeedKind, o: Partial<FeedEvent> = {}): FeedEvent =>
   ({ ts: '2026-12-06T15:00:00.000Z', bot: 'alphabot', id: 'task-3', title: 'Water the ferns', kind, by: 'bot', ...o })
@@ -101,17 +100,12 @@ describe('who made it', () => {
   })
 })
 
-describe('the filter', () => {
-  test('Status changes is first and the default; All is second', () => {
-    expect(DEFAULT_FILTER).toBe('status')
-    expect(FILTERS.map(f => f.id)).toEqual(['status', 'all'])
-  })
+describe('the lines listed', () => {
   const events = [ev('note'), ev('status', { to: 'Done' }), ev('priority'), ev('status', { to: 'In Progress' })]
-  test('All keeps everything, in order', () => expect(filterEvents(events, 'all')).toEqual(events))
-  test('Status changes keeps only status lines', () => expect(filterEvents(events, 'status').map(e => e.kind)).toEqual(['status', 'status']))
+  test('only status lines, in order', () => expect(statusEvents(events).map(e => e.kind)).toEqual(['status', 'status']))
   test('it never changes the list it is given', () => {
     const before = events.length
-    filterEvents(events, 'status')
+    statusEvents(events)
     expect(events.length).toBe(before)
   })
 })
@@ -149,6 +143,37 @@ describe('the details a status line opens to', () => {
     const before = feed.map(e => e.ts)
     detailsOf(feed, feed[0]!)
     expect(feed.map(e => e.ts)).toEqual(before)
+  })
+})
+
+describe('lines after a card\'s newest status line', () => {
+  const at = (h: number, kind: FeedKind, o: Partial<FeedEvent> = {}) => ev(kind, { ts: new Date(Date.UTC(2026, 11, 6, h)).toISOString(), ...o })
+  test('a note after the newest status line is under that line, in time order', () => {
+    const feed = [at(14, 'note', { text: 'after 2' }), at(13, 'note', { text: 'after 1' }), at(12, 'status', { to: 'In Progress' })]
+    expect(detailsOf(feed, feed[2]!).map(e => e.text)).toEqual(['after 1', 'after 2'])
+  })
+  test('one status row with lines on both sides gets both', () => {
+    const feed = [at(14, 'note', { text: 'after' }), at(12, 'status', { to: 'In Progress' }), at(11, 'note', { text: 'before' })]
+    expect(detailsOf(feed, feed[1]!).map(e => e.text)).toEqual(['before', 'after'])
+  })
+  test('an older status row does not take the lines after the newer one', () => {
+    const feed = [at(16, 'note', { text: 'last' }), at(15, 'status', { to: 'Done' }), at(13, 'note', { text: 'middle' }), at(12, 'status', { to: 'In Progress' }), at(11, 'note', { text: 'first' })]
+    expect(detailsOf(feed, feed[1]!).map(e => e.text)).toEqual(['middle', 'last'])
+    expect(detailsOf(feed, feed[3]!).map(e => e.text)).toEqual(['first'])
+  })
+  test('two cards interleaved keep their own lines', () => {
+    const feed = [
+      at(15, 'note', { id: 'task-9', text: 'b after' }), at(14, 'note', { text: 'a after' }),
+      at(13, 'status', { id: 'task-9', to: 'In Progress' }), at(12, 'status', { to: 'In Progress' }),
+    ]
+    expect(detailsOf(feed, feed[3]!).map(e => e.text)).toEqual(['a after'])
+    expect(detailsOf(feed, feed[2]!).map(e => e.text)).toEqual(['b after'])
+  })
+  test('no line is under two rows', () => {
+    const feed = [at(16, 'note', { text: 'n4' }), at(15, 'status', { to: 'Done' }), at(14, 'note', { text: 'n3' }), at(13, 'status', { to: 'In Progress' }), at(12, 'note', { text: 'n2' }), at(11, 'description', { text: 'n1' })]
+    const seen = feed.filter(e => e.kind === 'status').flatMap(r => detailsOf(feed, r))
+    expect(seen.length).toBe(4)
+    expect(new Set(seen).size).toBe(4)
   })
 })
 
@@ -258,7 +283,7 @@ describe('Activity\'s views', () => {
 // ---------------------------------------------------------------- the list
 
 const ui = (f: string) => import(`../src/ui/${f}`)
-type Props = { events: FeedEvent[]; now: Date; showBot: boolean; statuses?: string[]; filter: TimelineFilter; onFilter: (f: TimelineFilter) => void; cursor?: string; onMore: () => void; busy?: boolean; error?: string | null }
+type Props = { events: FeedEvent[]; now: Date; showBot: boolean; statuses?: string[]; everyLine?: boolean; cursor?: string; onMore: () => void; busy?: boolean; error?: string | null }
 const { Timeline, EMPTY_TEXT } = (await ui('components/Timeline.tsx')) as { Timeline: (p: Props) => ReactElement; EMPTY_TEXT: string }
 
 const NOW = new Date(2026, 11, 6, 21, 30)
@@ -268,11 +293,11 @@ const SAMPLE: FeedEvent[] = [
   ev('note', { ts: local(6, 19), bot: 'betabot', id: 'task-8', title: 'Order <b>soil</b>', text: 'Out of stock until Friday.', by: 'unknown' }),
   ev('status', { ts: local(5, 10), bot: 'betabot', id: 'task-8', title: 'Order <b>soil</b>', to: 'In Progress', by: 'person' }),
 ]
-const draw = (o: Partial<Props> = {}) => renderToStaticMarkup(createElement(Timeline, { events: SAMPLE, now: NOW, showBot: true, filter: 'all', onFilter: () => {}, onMore: () => {}, ...o }))
+const draw = (o: Partial<Props> = {}) => renderToStaticMarkup(createElement(Timeline, { events: SAMPLE, now: NOW, showBot: true, onMore: () => {}, ...o }))
 
 describe('what the list draws', () => {
   test('a real list, with the days as headings and the times as <time> with a full stamp', () => {
-    const html = draw()
+    const html = draw({ everyLine: true })
     expect(html).toContain('<ol class="tl-list">')
     expect(html.match(/<li /g)?.length).toBe(3)
     expect(html).toContain('<h3 class="tl-day-h">Today</h3>')
@@ -280,7 +305,7 @@ describe('what the list draws', () => {
     expect(html).toMatch(/<time datetime="[^"]+" title="[^"]*2026[^"]*">/i)
   })
   test('each title is a link to its card on its bot\'s board; a title is text, never markup', () => {
-    const html = draw()
+    const html = draw({ everyLine: true })
     expect(html).toContain('href="/bot/alphabot/task/task-3"')
     expect(html).toContain('href="/bot/betabot/task/task-8"')
     expect(html).toContain('Order &lt;b&gt;soil&lt;/b&gt;')
@@ -297,35 +322,46 @@ describe('what the list draws', () => {
   })
   test('in Status changes a row with lines to open has a closed button; one with none has no button', () => {
     const extra = ev('note', { ts: local(6, 18), bot: 'alphabot', id: 'task-3', title: 'Water the ferns', text: 'Bought the fertiliser.' })
-    const html = draw({ filter: 'status', events: [...SAMPLE, extra] })
-    expect(html.match(/<button[^>]*class="tl-expand"/g)?.length).toBe(1) // the finished line; the started one has nothing before it
+    const html = draw({ events: [...SAMPLE, extra] })
+    expect(html.match(/<button[^>]*class="tl-expand"/g)?.length).toBe(2) // the finished line (note before it) and the started one (note after it)
     expect(html).toContain('aria-expanded="false"')
-    expect(html).toContain('Details (1)')
+    expect(html.match(/Details \(1\)/g)?.length).toBe(2)
     expect(html).not.toContain('Bought the fertiliser') // closed until tapped
-    expect(draw({ filter: 'status' })).not.toContain('tl-expand')
+    expect(draw().match(/tl-expand/g)?.length).toBe(1) // the betabot note is after its started line
   })
-  test('under All there are no buttons', () => expect(draw({ filter: 'all' })).not.toContain('tl-expand'))
-  test('a note shows its text', () => expect(draw()).toContain('Out of stock until Friday.'))
-  test('who made it: the bot and you are marked; unknown is not printed', () => {
+  test('on one card\'s page every line is listed and there are no buttons', () => {
+    const extra = ev('note', { ts: local(6, 18), bot: 'alphabot', id: 'task-3', title: 'Water the ferns', text: 'Bought the fertiliser.' })
+    const html = draw({ everyLine: true, events: [...SAMPLE, extra] })
+    expect(html.match(/<li /g)?.length).toBe(4)
+    expect(html).toContain('Bought the fertiliser')
+    expect(html).not.toContain('tl-expand')
+  })
+  test('there is no switch between Status changes and All', () => {
     const html = draw()
+    expect(html).not.toContain('tl-filter')
+    expect(html).not.toContain('tl-seg')
+    expect(html).not.toContain('Status changes')
+  })
+  test('a note shows its text', () => expect(draw({ everyLine: true })).toContain('Out of stock until Friday.'))
+  test('who made it: the bot and you are marked; unknown is not printed', () => {
+    const html = draw({ everyLine: true })
     expect(html).toContain('tl-by" title="Changed by the bot">bot<')
     expect(html).toContain('tl-by" title="Changed from the dashboard">you<')
     expect(html).not.toContain('unknown')
     expect(html.match(/class="tl-by"/g)?.length).toBe(2)
   })
   test('a status change is marked as the strong kind', () => {
-    const html = draw()
+    const html = draw({ everyLine: true })
     expect(html.match(/tl-row is-status/g)?.length).toBe(2)
     expect(html.match(/<li class="tl-row"/g)?.length).toBe(1)
   })
-  test('"Status changes" leaves only those', () => {
-    const html = draw({ filter: 'status' })
+  test('only the status changes are listed', () => {
+    const html = draw()
     expect(html.match(/<li /g)?.length).toBe(2)
     expect(html).not.toContain('Out of stock')
-    expect(html).toContain('aria-pressed="true">Status changes<')
   })
-  test('a filter that keeps nothing says so, and offers older ones if there are some', () => {
-    const html = draw({ events: [SAMPLE[1]!], filter: 'status', cursor: 'T' })
+  test('with no status change loaded it says so, and offers older ones if there are some', () => {
+    const html = draw({ events: [SAMPLE[1]!], cursor: 'T' })
     expect(html).toContain('No status changes in what is loaded yet.')
     expect(html).toContain('Load older')
   })
@@ -339,7 +375,7 @@ describe('what the list draws', () => {
   test('a failed page is told, above the button that tries again', () => {
     expect(draw({ cursor: 'T', error: 'Could not reach the dashboard' })).toContain('Could not reach the dashboard')
   })
-  test('with nothing yet: one sentence, and no filter to choose', () => {
+  test('with nothing yet: one sentence', () => {
     const html = draw({ events: [] })
     expect(html).toContain(EMPTY_TEXT)
     expect(html).not.toContain('<li')

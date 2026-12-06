@@ -1,8 +1,8 @@
 // The board timeline: what changed on the bots' boards, newest first, grouped by day. Each line is
 // the time, the bot (when several are shown), what happened in plain words, and the card's title as
 // a link that opens that card's page; under it, why, when the one who did it said. A
-// status change is drawn stronger than a note or a field edit. It opens on "Status changes" (All is
-// the other choice), and each status line opens to the card's other lines since its last status change.
+// status change is drawn stronger than a note or a field edit. Only the status changes are listed, and each
+// opens to the card's other lines since its last status change (one card's page lists every line).
 // The words are board-timeline.ts's. It is a bot's Board tab ("Timeline", `bot` given) and the Work
 // view on Activity (every bot on this computer). The feed is lib/bot/board-feed.ts.
 
@@ -10,7 +10,7 @@ import { useEffect, useId, useState } from 'react'
 import { api, type BoardFeedPage } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import type { FeedEvent } from '../../lib/bot/board-feed-event.ts'
-import { byLabel, cardHref, DEFAULT_FILTER, detailsOf, FILTERS, filterEvents, groupByDay, joinPages, olderCursor, sentenceOf, type TimelineFilter } from '../board-timeline.ts'
+import { byLabel, cardHref, detailsOf, groupByDay, joinPages, olderCursor, sentenceOf, statusEvents } from '../board-timeline.ts'
 import { Empty, ErrorBox, Loading } from './basics.tsx'
 import { BotName } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
@@ -55,51 +55,42 @@ export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEve
   )
 }
 
-/** The words under the filter when nothing is shown. */
+/** The words when there is nothing to show. */
 export const EMPTY_TEXT = 'Changes to cards will show here: when a bot adds a card, starts it, finishes it or moves it, and what it says about why.'
 
 /**
  * The list for lines already read. `cursor` is what "Load older" asks for (absent: there is no more),
  * `now` the time that "Today" is counted from (a test fixes it).
  */
-export function Timeline({ events, now, showBot, statuses, filter, onFilter, cursor, onMore, busy = false, error = null, noFilter = false }: {
+export function Timeline({ events, now, showBot, statuses, cursor, onMore, busy = false, error = null, everyLine = false }: {
   events: readonly FeedEvent[]
   now: Date
   /** Name the bot on each line: when the lines are from several bots. */
   showBot: boolean
   /** The board's own statuses, when it is one board's (so a lane is named as the board names it). */
   statuses?: readonly string[]
-  filter: TimelineFilter
-  onFilter: (f: TimelineFilter) => void
   cursor?: string
   onMore: () => void
   busy?: boolean
   error?: string | null
-  /** No Status changes / All choice: every line is shown (one card's page). */
-  noFilter?: boolean
+  /** Every line is listed, none opened from another (one card's page); else the status changes, with Details. */
+  everyLine?: boolean
 }) {
-  const shown = filterEvents(events, filter)
+  const shown = everyLine ? [...events] : statusEvents(events)
   const groups = groupByDay(shown, now)
   return (
     <div className="tl" data-testid="timeline">
-      {events.length > 0 && !noFilter && (
-        <div className="tl-filter" role="group" aria-label="Show">
-          {FILTERS.map(f => (
-            <button key={f.id} type="button" className={`tl-seg${filter === f.id ? ' on' : ''}`} aria-pressed={filter === f.id} onClick={() => onFilter(f.id)}>{f.label}</button>
-          ))}
-        </div>
-      )}
       {events.length === 0 ? (
         <Empty><span data-testid="timeline-empty">{EMPTY_TEXT}</span></Empty>
       ) : groups.length === 0 ? (
-        <Empty>{filter === 'status' ? 'No status changes in what is loaded yet.' : 'Nothing to show.'}</Empty>
+        <Empty>No status changes in what is loaded yet.</Empty>
       ) : (
         groups.map(g => (
           <section key={g.key} className="tl-day" aria-label={g.label}>
             <h3 className="tl-day-h">{g.label}</h3>
             <ol className="tl-list">
               {g.events.map((e, i) => <TimelineRow key={`${e.ts}/${e.bot}/${e.id}/${e.kind}/${i}`} e={e} showBot={showBot} statuses={statuses}
-                details={filter === 'status' ? detailsOf(events, e) : undefined} />)}
+                details={everyLine ? undefined : detailsOf(events, e)} />)}
             </ol>
           </section>
         ))
@@ -111,16 +102,14 @@ export function Timeline({ events, now, showBot, statuses, filter, onFilter, cur
 }
 
 /**
- * The timeline of one bot (`bot`), of one card of it (`id`: every line, no filter), or of every bot on this computer: the newest page is read again as
- * the dashboard's other lists are (usePoll), older ones when asked for; the choice of lines (Status changes
- * to begin with) is kept while it is open, not remembered.
+ * The timeline of one bot (`bot`), of one card of it (`id`: every line), or of every bot on this computer: the newest page is read again as
+ * the dashboard's other lists are (usePoll), older ones when asked for.
  */
 export function TimelineView({ bot, statuses, id, version = 0 }: { bot?: string; statuses?: readonly string[]; id?: string; version?: number }) {
   const newest = usePoll(() => api.boardFeed(bot, { limit: PAGE, id }), 15_000, [bot, id, version])
   const [older, setOlder] = useState<BoardFeedPage | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [filter, setFilter] = useState<TimelineFilter>(id ? 'all' : DEFAULT_FILTER)
   useEffect(() => { setOlder(null); setError(null) }, [bot, id, version])
 
   if (!newest.data) return newest.error ? <ErrorBox error={newest.error} /> : <Loading what="Reading the timeline" />
@@ -141,7 +130,7 @@ export function TimelineView({ bot, statuses, id, version = 0 }: { bot?: string;
     <>
       {newest.error && <ErrorBox error={`${newest.error}. Showing the last good timeline.`} />}
       <Timeline events={joinPages(newest.data.events, older?.events ?? [])} now={new Date()} showBot={!bot} statuses={statuses}
-        filter={filter} onFilter={setFilter} cursor={cursor} onMore={more} busy={busy} error={error} noFilter={!!id} />
+        cursor={cursor} onMore={more} busy={busy} error={error} everyLine={!!id} />
       {!bot && <p className="hint">The bots on this computer.</p>}
     </>
   )
