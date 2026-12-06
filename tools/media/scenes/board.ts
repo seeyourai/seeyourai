@@ -1,8 +1,8 @@
 // The Board tab (stages.ts `board`): a bot's lanes as the Queue (the order the work is done in, its
 // first lane numbered), with the sort control and each card's dates; the same in Priority order; and
 // a card opened from its link (what is asked, above its form, and where it stands in the queue); and the
-// Timeline: every bot's changes on Activity's Work view, one bot's on its Board tab, the "Status changes"
-// filter, and a bot with nothing yet.
+// Timeline: Activity's Work view (the page's default) on its Status changes, a status row opened to its
+// details, "All" chosen, one bot's on its Board tab, and a bot with nothing yet.
 
 import { click, shot, text, type Scene } from '../scene-kit.ts'
 
@@ -46,26 +46,34 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('[data-testid="board-sheet"] [data-testid="board-ask"]') && document.body.innerText.includes('Which one should I book?')`,
     final: `new URLSearchParams(location.search).get('task') === 'task-3'`,
   }),
-  // The timeline of every bot on this computer (Activity's Work view): newest first, by day, status changes strong,
-  // the card's title a link, a reason under the line it was given for and "no reason given" where it was not.
-  shot('board-timeline-phone', "Activity's Work view: every bot's card changes, newest first, a reason under the line it was given for (phone)", 'board', {
-    path: '/activity?view=work', size: [390, 844], motion: 'reduce',
+  // Activity opens on the Work view and its Status changes: the lines that tell where things stand, newest first,
+  // by day, the card's title a link, the reason under the line it was given for. A row that has more to show has a Details button.
+  shot('board-timeline-phone', "Activity opens on Work, showing Status changes: every bot's card moves, newest first, a reason under the line it was given for (phone)", 'board', {
+    path: '/activity', size: [390, 844], motion: 'reduce',
     ready: `${drawn} && !!document.querySelector('[data-testid="timeline"] .tl-row') && ${text('The soil sensors reported low batteries tonight.')}`,
-    final: `document.querySelectorAll('.tl-row.is-status').length >= 3 && !!document.querySelector('.tl-noreason') && !!document.querySelector('.tl-row time[datetime][title]')`,
+    final: `document.querySelector('.tl-filter .tl-seg.on')?.textContent === 'Status changes' && [...document.querySelectorAll('.tl-row')].every(r => r.dataset.kind === 'status') && document.querySelectorAll('.tl-row.is-status').length >= 4 && !!document.querySelector('.tl-expand[aria-expanded="false"]') && !!document.querySelector('.tl-row time[datetime][title]')`,
+  }),
+  // Tapping Details on a status row shows the card's other lines since its last status change, in time order.
+  shot('board-timeline-expanded-phone', 'A status row opened with Details: the note made on that card before it was started, in the smaller line (phone)', 'board', {
+    path: '/activity', size: [390, 844], motion: 'reduce',
+    ready: `${drawn} && !!document.querySelector('[data-testid="timeline"] .tl-expand') && ${text('The soil sensors reported low batteries tonight.')}`,
+    act: `document.querySelector('.tl-expand').click()`,
+    then: `!!document.querySelector('.tl-details .tl-row') && ${text('An 8 pack is cheaper than two singles.')}`,
+    final: `document.querySelector('.tl-expand')?.getAttribute('aria-expanded') === 'true' && document.querySelectorAll('.tl-details .tl-row').length >= 1`,
+  }),
+  shot('board-timeline-all-phone', 'The Timeline with "All" chosen: notes, edits and queue moves between the status changes (phone)', 'board', {
+    path: '/activity', size: [390, 844], motion: 'reduce',
+    ready: `${drawn} && !!document.querySelector('[data-testid="timeline"] .tl-row') && ${text('All')}`,
+    act: click('.tl-filter .tl-seg', 'All'),
+    then: `[...document.querySelectorAll('.tl-row')].some(r => r.dataset.kind !== 'status')`,
+    final: `document.querySelector('.tl-filter .tl-seg.on')?.textContent === 'All' && !document.querySelector('.tl-expand')`,
   }),
   shot('board-timeline-bot-phone', "A bot's Board tab, switched to its Timeline: only that bot's changes, so no bot name on each line (phone)", 'board', {
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce',
     ready: onBoard,
     act: click('.tl-switch .tl-seg', 'Timeline'),
-    then: `!!document.querySelector('[data-testid="timeline"] .tl-row') && ${text('Check the smoke alarms')}`,
-    final: `document.querySelector('.tl-switch .tl-seg.on')?.textContent === 'Timeline' && !document.querySelector('.tl-bot')`,
-  }),
-  shot('board-timeline-status-phone', 'The Timeline with "Status changes" chosen: only the lines that tell where things stand (phone)', 'board', {
-    path: '/activity?view=work', size: [390, 844], motion: 'reduce',
-    ready: `${drawn} && !!document.querySelector('[data-testid="timeline"] .tl-row') && ${text('Status changes')}`,
-    act: click('.tl-filter .tl-seg', 'Status changes'),
-    then: `[...document.querySelectorAll('.tl-row')].every(r => r.dataset.kind === 'status') && document.querySelectorAll('.tl-row').length >= 4`,
-    final: `document.querySelector('.tl-filter .tl-seg.on')?.textContent === 'Status changes'`,
+    then: `!!document.querySelector('[data-testid="timeline"] .tl-row') && ${text('Water the tomatoes')}`,
+    final: `document.querySelector('.tl-switch .tl-seg.on')?.textContent === 'Timeline' && document.querySelector('.tl-filter .tl-seg.on')?.textContent === 'Status changes' && !document.querySelector('.tl-bot')`,
   }),
   shot('board-timeline-empty-phone', "A bot with no card changes yet: its Timeline says in one sentence what will show there (phone)", 'board', {
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce',
@@ -77,8 +85,8 @@ export const scenes: Scene[] = [
     final: `!document.querySelector('.tl-row') && !document.querySelector('.tl-filter')`,
   }),
   shot('board-timeline-desktop', "Activity's Work view on a computer: the same list at a comfortable width (desktop)", 'board', {
-    path: '/activity?view=work', size: [1280, 800], motion: 'reduce',
+    path: '/activity', size: [1280, 800], motion: 'reduce',
     ready: `${drawn} && !!document.querySelector('[data-testid="timeline"] .tl-row') && ${text('The soil sensors reported low batteries tonight.')}`,
-    final: `document.querySelectorAll('.tl-row').length >= 8`,
+    final: `document.querySelectorAll('.tl-row').length >= 5`,
   }),
 ]

@@ -86,9 +86,9 @@ A bot's to-do list: To Do is the queue in the order the work is done, with its p
 
 ![A bot's Board on a computer](media/board-desktop.webp)
 
-The Timeline: what the bots did to their cards, and why. Activity's Work view has every bot; a bot's Board tab has its own.
+The Timeline: what the bots did to their cards, and why. It opens on the status changes; tap **Details** on a row for the card's notes and edits, or choose **All**. Activity opens on its Work view, which has every bot; a bot's Board tab has its own.
 
-<img src="media/board-timeline-phone.webp" width="300" alt="The timeline of every bot's card changes on a phone"> <img src="media/board-timeline-bot-phone.webp" width="300" alt="One bot's timeline on its Board tab"> <img src="media/board-timeline-status-phone.webp" width="300" alt="The timeline with Status changes chosen"> <img src="media/board-timeline-empty-phone.webp" width="300" alt="A timeline with no changes yet">
+<img src="media/board-timeline-phone.webp" width="300" alt="The timeline of every bot's status changes on a phone"> <img src="media/board-timeline-bot-phone.webp" width="300" alt="One bot's timeline on its Board tab"> <img src="media/board-timeline-expanded-phone.webp" width="300" alt="A status change opened to its details"> <img src="media/board-timeline-all-phone.webp" width="300" alt="The timeline with All chosen"> <img src="media/board-timeline-empty-phone.webp" width="300" alt="A timeline with no changes yet">
 
 ![The timeline on a computer](media/board-timeline-desktop.webp)
 
