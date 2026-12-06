@@ -18,6 +18,7 @@ import { Link } from '../components/bot-parts.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
 import { PriorityChip } from '../components/BoardTab.tsx'
+import { HomeAppNotice } from '../components/AppNotice.tsx'
 import { Disclosure } from '../components/Disclosure.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { PeerUpdate, SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
@@ -242,6 +243,7 @@ export function HomeView() {
           </div>
         </section>
       ))}
+      <HomeAppNotice />
       <p className="hint">Tap a bot to chat with it. Its status dot: green online, red needs you, amber starting, grey stopped or offline.</p>
     </div>
   )
