@@ -11,11 +11,11 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
-import { assigneeKind, isDone, laneName, PRIORITIES, priorityOf, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
+import { assigneeKind, findCard, isDone, laneName, PRIORITIES, priorityOf, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
 import { linkWords, MAX_LABEL, MAX_URL, normalizeLinkUrl } from '../../lib/bot/board-links.ts'
 import { fullDates, queueIndex, type QueueStep } from '../board-sort.ts'
 import { laneCards, parseLabels, showsPosition } from '../board-view.ts'
-import { botTabHref } from '../bot-tabs.ts'
+import { botTabHref, taskHref } from '../bot-tabs.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { assigneeChoices, assigneeWords, criteriaProgress, labelsText, saveChange, statusTone, waitingOnYou } from '../task-page.ts'
 import { Badge } from '@/components/ui/badge'
@@ -46,7 +46,9 @@ export function TaskPage({ bot, id }: { bot: string; id: string }) {
   const [error, setError] = useState<string | null>(null)
   useEffect(() => setShown(null), [poll.data, id])
   const board = poll.data
-  const task = shown ?? board?.tasks.find(t => t.id === id) ?? null
+  const task = shown ?? (board ? findCard(board.tasks, id, board.prefix, board.prefixAliases) : undefined) ?? null
+  // An address with an earlier prefix of the board (task-88 after a rename to SYA) opens the card at its address now.
+  useEffect(() => { if (task && task.id !== id) navigate(taskHref(bot, task.id), { replace: true }) }, [bot, id, task?.id])
 
   if (!board) return poll.error ? <ErrorBox error={poll.error} /> : <Loading what="Reading the card" />
   if (!task) {
@@ -71,7 +73,7 @@ export function TaskPage({ bot, id }: { bot: string; id: string }) {
       send: async a => {
         const next = await api.boardChange(bot, a)
         setFeedVersion(v => v + 1)
-        return next.tasks.find(t => t.id === id) ?? null
+        return findCard(next.tasks, id, next.prefix, next.prefixAliases) ?? null
       },
     }).then(why => { if (why) setError(why); return why === null })
   }

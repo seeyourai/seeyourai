@@ -41,7 +41,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     if (denied) return denied
     if (req.method !== 'GET') return no('GET only', 405)
     try {
-      const boards = await Promise.all((await botRefs(bots)).map(async r => ({ bot: r.name, board: await loadBoard(r.dir) })))
+      const boards = await Promise.all((await botRefs(bots)).map(async r => ({ bot: r.name, board: await loadBoard(r.dir, r.name) })))
       const waiting = waitingOnHuman(boards).map(({ bot, task, blocks }) => ({ bot, id: task.id, title: task.title, status: task.status, priority: priorityOf(task.priority), blocks, updated: task.updated || task.created }))
       return Response.json({ waiting }, nostore)
     } catch (err) {
@@ -55,7 +55,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     if (denied) return denied
     if (req.method !== 'GET') return no('GET only', 405)
     try {
-      const mine = await Promise.all((await botRefs(bots)).map(async r => workOf(r.name, await loadBoard(r.dir))))
+      const mine = await Promise.all((await botRefs(bots)).map(async r => workOf(r.name, await loadBoard(r.dir, r.name))))
       // Only the person's own page asks the other computers, and never when a peer is asking.
       const peer = url.searchParams.get('local') === '1' || !o.remote ? null : await o.remote.work.get()
       return Response.json({ bots: mine, ...(peer ? { remote: peer.bots, hosts: peer.hosts } : {}) }, nostore)
@@ -91,7 +91,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
   try {
     const ref = await resolveBotRef(m[1]!, bots)
     if (!ref) return no(`unknown bot: ${m[1]}`, 404)
-    if (req.method === 'GET') return Response.json({ bot: ref.name, ...(await loadBoard(ref.dir)) }, nostore)
+    if (req.method === 'GET') return Response.json({ bot: ref.name, ...(await loadBoard(ref.dir, ref.name)) }, nostore)
 
     const body = (await req.json().catch(() => null)) as (Record<string, unknown> & { action?: string }) | null
     if (!body || typeof body.action !== 'string' || !ACTIONS.has(body.action)) return no('action must be add, edit, move, done, note, check, link, idea, accept or sendback', 400)

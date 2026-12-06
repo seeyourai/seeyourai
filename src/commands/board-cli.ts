@@ -17,6 +17,7 @@
 //   accept <id>                          accept an idea into the queue (it gets a task id)
 //   link <id> <url> [--label L] [--remove]   attach a web link (a pull request, a doc) to the card, or take it off
 //   add and done may take --link <url> (repeat for more)
+//   prefix [NEW] [--dry-run]             show the board's id prefix, or rename it (task-12 becomes sya-12; the old ids keep working)
 //   edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]
 //
 // Which bot: `--bot <name>`, else the BOT_NAME / BOT_DIR a bot's session has, else the bot whose
@@ -26,8 +27,9 @@
 import { realpath } from 'node:fs/promises'
 import { sep } from 'node:path'
 import { botRefs, resolveBotRef, type BotRef } from '../lib/bot/bot-roster.ts'
-import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, isDone, loadBoard, taskKey, type Board, type BoardAction, type BoardTask } from '../lib/bot/board.ts'
+import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, defaultPrefix, findCard, isDone, loadBoard, taskKey, type Board, type BoardAction, type BoardTask } from '../lib/bot/board.ts'
 import type { FeedLimits } from '../lib/bot/board-feed.ts'
+import { renameBoardPrefix, type PrefixResult } from '../lib/bot/board-prefix.ts'
 
 export interface BoardCliDeps {
   /** The harness home: where bots are declared. */
@@ -43,7 +45,7 @@ export interface BoardCliResult { text: string; code: number }
 
 class CliError extends Error {}
 
-const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept', 'link']
+const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept', 'link', 'prefix']
 
 // ---------------------------------------------------------------- arguments
 
@@ -113,8 +115,8 @@ export async function boardBot(flag: string | undefined, d: Pick<BoardCliDeps, '
 
 function cardIn(board: Board, input: string | undefined): BoardTask {
   if (!input) throw new CliError('which card? give its id (seeyourai board list)')
-  const want = input.trim().toLowerCase()
-  const hit = board.tasks.find(t => t.id.toLowerCase() === want)
+  // The id as it is now (an id under an earlier prefix of this board is the same card), then any card with that number if only one has it.
+  const hit = findCard(board.tasks, input, board.prefix, board.prefixAliases)
     ?? (() => {
       const byKey = board.tasks.filter(t => taskKey(t.id) === taskKey(input))
       return byKey.length === 1 ? byKey[0] : undefined
@@ -191,9 +193,9 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   const rest = args.slice(1)
   const edits = verb === 'edit'
   const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
-    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
+    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
   const bot = await boardBot(one(p, 'bot'), d)
-  const board = await loadBoard(bot.dir)
+  const board = await loadBoard(bot.dir, bot.name)
   const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed }))
   const said = (one(p, 'why') ?? one(p, 'reason'))?.trim()
   const why = said ? { why: said } : {}
@@ -304,6 +306,18 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
       const r = await act({ action: 'link', id: t.id, url: p.pos[1], ...(one(p, 'label') !== undefined ? { label: one(p, 'label')! } : {}), ...(remove ? { remove: true } : {}) })
       return r.summary ? capital(r.summary) : `${t.id} already has that link.`
     }
+    case 'prefix': {
+      extra(1)
+      if (p.pos[0] === undefined) {
+        if (p.flags.has('dry-run')) throw new CliError('--dry-run is for a rename: seeyourai board prefix <NEW> --dry-run')
+        const now = board.prefix ?? 'TASK'
+        const suggest = defaultPrefix(bot.name)
+        return [`The prefix of ${bot.name}'s board is ${now} (cards are ${now}-1, ${now}-2 ...).`,
+          ...(board.prefixAliases?.length ? [`Earlier prefixes that still find their cards: ${board.prefixAliases.join(', ')}.`] : []),
+          suggest === now ? 'That is the prefix its name suggests.' : `Its name suggests ${suggest}. To rename the whole board: seeyourai board prefix ${suggest}   (add --dry-run to see what would change first)`].join('\n')
+      }
+      return prefixText(await renameBoardPrefix(bot.dir, p.pos[0]!, { dryRun: p.flags.has('dry-run') }))
+    }
     case 'accept': {
       extra(1)
       const i = ideaIn(board, p.pos[0])
@@ -328,6 +342,20 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
     }
   }
   throw new CliError('unknown verb')
+}
+
+function prefixText(r: PrefixResult): string {
+  if (!r.changed) return `The prefix is already ${r.to}; nothing to rename.`
+  const names = r.renamed.map(m => m.newFile === m.file ? `  ${m.folder}/${m.file}  (ids inside)` : `  ${m.folder}/${m.file} -> ${m.newFile}`)
+  const where = Object.entries(r.perFolder).map(([f, n]) => `${n} in ${f}`).join(', ')
+  const olds = r.aliases.map(a => a.toUpperCase()).join(', ')
+  const lines = r.dryRun
+    ? [`Would rename ${r.renamed.length} cards ${r.from} -> ${r.to}${where ? ` (${where})` : ''}; nothing was changed.`, ...names.slice(0, 20), ...(names.length > 20 ? [`  ... and ${names.length - 20} more`] : [])]
+    : [`Renamed ${r.renamed.length} cards ${r.from} -> ${r.to}${where ? ` (${where})` : ''}.`]
+  lines.push(`${r.dryRun ? 'Would also update' : 'Also updated'} ids named in ${r.edited} other cards or ideas (dependencies, references).`,
+    `Card numbers are the same (${r.from}-12 is ${r.to}-12). ${olds ? `${olds} ids keep working: ${r.dryRun ? 'they would be' : 'they are'} kept as aliases in backlog/config.yml.` : ''}`,
+    `Text inside descriptions, notes and comments that says ${r.from}-12 was not rewritten: it is history. The feed keeps its old lines and finds a card's under both prefixes.`)
+  return lines.join('\n')
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

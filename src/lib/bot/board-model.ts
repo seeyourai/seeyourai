@@ -41,6 +41,10 @@ export interface Board {
   tasks: BoardTask[]
   /** Backlog.md's drafts (backlog/drafts/): noted, not accepted into the queue yet. Absent from an older daemon. */
   ideas?: BoardTask[]
+  /** The prefix new card ids get (`SYA` in SYA-12), upper case. Absent from an older daemon. */
+  prefix?: string
+  /** Earlier prefixes of this board (upper case): an id that starts with one still finds its card. Absent from an older daemon. */
+  prefixAliases?: string[]
 }
 
 /** One change a person makes on the board: what the page sends, what the daemon applies. */
@@ -83,6 +87,84 @@ export const isHuman = (assignee: string): boolean => HUMAN_NAMES.includes(bare(
 export function isDone(status: string, statuses: string[]): boolean {
   if (status.trim().toLowerCase() === 'done') return true
   return statuses.length > 1 && status === statuses[statuses.length - 1]
+}
+
+// ---------------------------------------------------------------- the prefix of a board's ids
+
+/** What the prefix of a board is allowed to be: a letter first, then 2 to 8 letters and digits in all. */
+export const PREFIX_RE = /^[A-Za-z][A-Za-z0-9]{1,7}$/
+/** Prefixes that already mean something else: ideas are DRAFT-n. */
+const RESERVED_PREFIXES = ['draft']
+/** The reason `prefix` cannot be a board's prefix, or null when it can. */
+export function prefixProblem(prefix: string): string | null {
+  if (!PREFIX_RE.test(prefix)) return 'a prefix is a letter first, then letters and digits, 2 to 8 characters in all (SYA, HELP, M1)'
+  if (RESERVED_PREFIXES.includes(prefix.toLowerCase())) return `${prefix.toUpperCase()} is used for ideas; pick another prefix`
+  return null
+}
+
+const CARD_ID = /^([A-Za-z][A-Za-z0-9_]*)-(\d+(?:\.\d+)*)$/
+/** An id split into its prefix and number (`SYA-12.1` is `SYA` and `12.1`), or null when it is not of that shape. */
+export function splitId(id: string): { prefix: string; num: string } | null {
+  const m = CARD_ID.exec(id.trim())
+  return m ? { prefix: m[1]!, num: m[2]! } : null
+}
+
+/**
+ * An id as the board writes it now: an id whose prefix is the board's prefix or one of its
+ * earlier ones (`task-88` on a board renamed to SYA) is the same number under the current
+ * prefix, upper case. Anything else (a bare number, another prefix, DRAFT-3) comes back trimmed and otherwise as it was.
+ */
+export function canonicalId(id: string, prefix: string | undefined, aliases: string[] = []): string {
+  const s = splitId(id)
+  if (!s || !prefix) return id.trim()
+  const p = s.prefix.toLowerCase()
+  return p === prefix.toLowerCase() || aliases.some(a => a.toLowerCase() === p) ? `${prefix.toUpperCase()}-${s.num}` : id.trim()
+}
+
+/** The card an id names: whatever its case, and under an earlier prefix of the board as well as the current one. */
+export function findCard<T extends { id: string }>(cards: T[], id: string, prefix?: string, aliases: string[] = []): T | undefined {
+  const want = canonicalId(id, prefix, aliases).toLowerCase()
+  return cards.find(c => c.id.toLowerCase() === want)
+}
+
+/** Every spelling of a card's id a feed line may carry: its number under the current prefix and each earlier one. */
+export function idVariants(id: string, prefix: string | undefined, aliases: string[] = []): string[] {
+  const s = splitId(canonicalId(id, prefix, aliases))
+  if (!s || !prefix || s.prefix.toLowerCase() !== prefix.toLowerCase()) return [id.trim()]
+  return [...new Set([prefix, ...aliases].map(p => `${p.toUpperCase()}-${s.num}`))]
+}
+
+const VOWELS = 'aeiou'
+/**
+ * The prefix a new board gets from its bot's name: 2 to 5 upper-case letters and digits, a letter first,
+ * never TASK or DRAFT. Deterministic, so the same name gives the same prefix on every computer.
+ *  - A trailing "bot" goes ("helperbot" is "helper", "demo-bot" is "demo"), and the name is read as words
+ *    split at anything that is not a letter or a digit.
+ *  - One word of up to 6 letters keeps its first 4 (helper: HELP, demo: DEMO, m1: M1).
+ *  - A longer word is boiled down to its first letter and its consonants, 5 at most (research: RSRCH).
+ *  - Two words: up to 3 of the first and the rest of the 5 from the second (kid-1a2b3c4d: KID1A).
+ *  - Three or more words: their initials (weather-report-helper: WRH).
+ *  - Too short (one character) is padded with BOT (a: ABOT); a digit first gets a B in front.
+ */
+export function defaultPrefix(botName: string): string {
+  const lower = botName.toLowerCase()
+  let words = lower.split(/[^a-z0-9]+/).filter(Boolean)
+  const last = words.length - 1
+  if (last >= 0) {
+    if (words[last] === 'bot' && last > 0) words = words.slice(0, last)
+    else if (words[last]!.endsWith('bot') && words[last] !== 'robot' && words[last]!.length > 3 && words[last]!.length - 3 >= 2) words[last] = words[last]!.slice(0, -3)
+  }
+  const skeleton = (w: string) => w[0] + [...w.slice(1)].filter(c => !VOWELS.includes(c)).join('')
+  let out: string
+  if (!words.length) out = 'bot'
+  else if (words.length === 1) out = words[0]!.length <= 6 ? words[0]!.slice(0, 4) : skeleton(words[0]!).slice(0, 5)
+  else if (words.length === 2) out = words[0]!.slice(0, 3) + words[1]!.slice(0, 5 - Math.min(3, words[0]!.length))
+  else out = words.map(w => w[0]).join('').slice(0, 5)
+  if (!/^[a-z]/.test(out)) out = `b${out}`
+  if (out.length < 2) out = `${out}bot`
+  out = out.slice(0, 5)
+  if (RESERVED_PREFIXES.includes(out) || out === 'task') out = skeleton(out)
+  return out.toUpperCase()
 }
 
 // ---------------------------------------------------------------- the order of a lane

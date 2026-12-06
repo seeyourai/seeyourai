@@ -20,6 +20,7 @@ const board: Command = {
     '  seeyourai board queue <id> --top | --after <otherId> | --position <n>   change its place among the cards with its status',
     '  seeyourai board idea "<title>" [--description D]   note an idea: not in the queue until you accept it',
     '  seeyourai board accept <id>                 accept an idea into the queue (it gets a task id)',
+    '  seeyourai board prefix [NEW] [--dry-run]    show the prefix of the card ids (SYA in SYA-12), or rename it: every card, dependency and the config; old ids keep working',
     '  seeyourai board edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]',
     '     replace those fields; a list takes commas or repeats, and none clears it (--assignee human is the person)',
     '     add, start, done and move may take --why "<reason>" (--reason is the same); for add, who asked, in their words. Kept on the card and in the feed.',

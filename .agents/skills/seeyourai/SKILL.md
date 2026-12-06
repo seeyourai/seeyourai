@@ -30,6 +30,11 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   and `accept <id>` to take an idea into the queue (`seeyourai board --help`). It
   keeps the files valid. Every change, however it is made, shows in the board's feed; editing a
   file by hand works too.
+- **Your card ids have a prefix of your own** (`SYA-12`, from your name; the file is `backlog/tasks/sya-12 - Title.md`),
+  so your ids do not clash with another bot's. `seeyourai board prefix` shows it. The person may rename it
+  (`seeyourai board prefix NEW [--dry-run]`): every card, dependency and the config move together and the card numbers stay.
+  An id under an earlier prefix (`TASK-12`) keeps working in every command (they are kept as `prefix_aliases` in
+  `config.yml`), but write the current one. Text inside cards that mentions an old id is not rewritten.
 - **Keep it current as you work.** Every piece of work has a card before you start it. A card is
   `In Progress` only while you are actually working on it, one at a time per worker (`start` assigns
   it to you; `start <id> --as <worker>` names a helper instead); when you stop or
