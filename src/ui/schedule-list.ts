@@ -11,12 +11,13 @@ export interface ListRow {
   bot: string
   name: string
   last: RunView | null
+  paused?: boolean
 }
 
 /** The part of GET /api/schedules/runs read here (api.ts ScheduleRuns has it). */
 interface RunsShape {
   lastDay: RunTally
-  bots: { bot: string; schedules: { name: string; last: RunView | null; lastDay: RunTally }[] }[]
+  bots: { bot: string; schedules: { name: string; last: RunView | null; lastDay: RunTally; paused?: boolean }[] }[]
 }
 
 /** What went wrong in the newest run or slot: missed, an error, or no reply. Still running is not. */
@@ -24,7 +25,7 @@ export const isProblem = (r: Pick<RunView, 'outcome'> | null): boolean => r?.out
 
 /** Every schedule of every bot, bots in the order given and each bot's schedules in theirs. */
 export function listRows(data: RunsShape): ListRow[] {
-  return data.bots.flatMap(b => b.schedules.map(s => ({ bot: b.bot, name: s.name, last: s.last })))
+  return data.bots.flatMap(b => b.schedules.map(s => ({ bot: b.bot, name: s.name, last: s.last, ...(s.paused ? { paused: true } : {}) })))
 }
 
 export interface ListFilter {

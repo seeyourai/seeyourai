@@ -11,7 +11,7 @@ import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
 import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { cronMatches } from '../lib/bot/cron.ts'
-import { parseCronFrontmatter } from '../lib/bot/schedule-file.ts'
+import { isPaused, parseCronFrontmatter } from '../lib/bot/schedule-file.ts'
 import { reconcileCheck } from './reconcile-check.ts'
 import { runSchedule, runWaitingSchedules } from './run-schedule.ts'
 import { advanceRuns, alertsSent, runInFlight } from './schedule-channel.ts'
@@ -94,7 +94,7 @@ export async function tickOne(
   for (const f of files) {
     const text = await Bun.file(join(ctx.schedulesDir, f)).text()
     const cron = parseCronFrontmatter(text)
-    if (!cron) continue
+    if (!cron || isPaused(text)) continue
     if (cronMatches(cron, now)) {
       const name = basename(f, '.md')
       await log(`firing: ${name} (${cron})`)

@@ -11,11 +11,14 @@
 import { useMemo, useState } from 'react'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { api, clock, describeRunView, lastDayLine, relative, type CalDay, type Calendar, type Recurring, type ScheduleRuns } from '../api.ts'
-import { usePoll } from '../hooks.ts'
+import { navigate, usePoll } from '../hooks.ts'
 import { Panel } from '../components/basics.tsx'
 import { BotDot } from '../components/bot-badges.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { calendarWhere } from '../bot-calendar.ts'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { ScheduleFormModal, startForm, type FormTarget } from '../components/ScheduleForm.tsx'
 import { scheduleHref } from '../links.ts'
 import { botChips, botStillThere, isProblem, listRows, nameMatches, readPrefs, runsOfBot, visibleRows, writePrefs, type ListFilter, type ListPrefs, type ListRow } from '../schedule-list.ts'
 
@@ -183,18 +186,22 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
         </div>
         {rows.length === 0 && <div className="faint small mt-2">No schedule matches.</div>}
         <div className="list mt-1.5">
-          {rows.map(({ bot, name, last }) => {
+          {rows.map(({ bot, name, last, paused }) => {
             const d = last && describeRunView(last)
             return (
               <Link to={scheduleHref(bot, name)} className="item run-row row-link" key={`${bot}-${name}`}>
                 <BotDot bot={bot} />
                 <div className="min-w-0 flex-1">
                   <div className="row between gap-2">
-                    <b className="run-name">{name}</b>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <b className="run-name">{name}</b>
+                      {paused && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
+                    </span>
                     <span className="small faint">{bot}</span>
                   </div>
-                  <div className={`small run-last ${d ? (d.tone ? `run-${d.tone}` : '') : 'faint'}`}>
-                    {d ? <><span className="run-mark">{d.mark}</span> {d.text}</> : `no runs in the last ${data.days} days`}
+                  <div className={`small run-last ${paused ? 'faint' : d ? (d.tone ? `run-${d.tone}` : '') : 'faint'}`}>
+                    {paused ? 'paused: it does not run by itself' : null}
+                    {paused ? null : d ? <><span className="run-mark">{d.mark}</span> {d.text}</> : `no runs in the last ${data.days} days`}
                   </div>
                 </div>
                 <Chevron />
@@ -229,8 +236,17 @@ export function AgendaView({ bot }: { bot?: string } = {}) {
   const mine = bot ? all.filter(r => r.bot === bot) : all
   const keep = (x: { bot: string; schedule?: string }) => (!only || x.bot === only) && nameMatches(x.schedule ?? '', query)
 
+  // The schedule form: on a bot's own tab for that bot, on the all-bots page for any of them.
+  const [form, setForm] = useState<FormTarget | null>(null)
+  const botNames = runs.data ? runs.data.bots.map(b => b.bot) : []
+  const openNew = () => setForm({ mode: 'create', bots: botNames, initial: startForm(botNames, bot ?? only ?? undefined) })
+
   return (
     <>
+      <div className="mb-3 flex items-center justify-end">
+        <Button size="sm" onClick={openNew} disabled={!botNames.length} data-testid="new-schedule">New schedule</Button>
+      </div>
+      <ScheduleFormModal target={form} onClose={() => setForm(null)} onSaved={done => { setForm(null); navigate(scheduleHref(done.bot, done.name)) }} />
       {mine.length > 0 && <Filters rows={mine} bot={bot} prefs={prefs} query={query} onPrefs={setPrefs} onQuery={setQuery} />}
       <Panel state={cal} what="Reading schedules">
         {c0 => {

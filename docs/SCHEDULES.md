@@ -6,6 +6,7 @@ Recurring tasks are markdown files in `schedules/`, each with YAML frontmatter:
 ---
 name: morning-brief
 cron: "0 7 * * *"
+enabled: false   # optional: paused. Leave the line out for on.
 ---
 The prompt body — what the agent should do when this fires.
 ```
@@ -38,7 +39,7 @@ channel). If the bot's session isn't running, that fire is skipped and logged.
 
 Keep bodies short and link to files in the brain for detail.
 
-`seeyourai schedules` lists what is declared; `seeyourai schedule <bot> <name>`
+`seeyourai schedules` lists what is declared (a paused one says so); `seeyourai schedule <bot> <name>`
 runs one now.
 
 ## Did they run?
@@ -77,12 +78,37 @@ options in its file, the whole prompt with a Copy button, its recent runs
 (newest 50 of the last 7 days) and where the file is. The prompt has a first line
 shown as a lead; the file format has no description of its own. Anything that
 looks like a secret in the prompt is masked, and a prompt over 64 KB is cut, with
-a note. The page changes nothing: to change a schedule, edit its file.
+a note. Its actions are described in [Changing schedules from the dashboard](#changing-schedules-from-the-dashboard).
 
 `GET /api/schedules/detail?bot=<name>&name=<schedule>` answers the same as JSON.
 The name must be one of the files in the bot's `schedules/` folder.
 
 ![A schedule's page](media/schedule-detail-desktop.webp)
+
+## Changing schedules from the dashboard
+
+You can still edit the files by hand; the page does the same thing for you, signed in, for the bots on
+the computer the dashboard runs on (a bot on another computer shows no actions).
+
+- **New schedule** (a button on the Schedules page): pick the bot, give a title (it makes the file
+  name: `Morning brief` is `schedules/morning-brief.md`, and an existing file is never overwritten),
+  pick when from simple choices (every few minutes, every hour, every day, every weekday, chosen
+  days), and write the prompt. It says the time in words with the next three run times, on the
+  computer's clock. **Advanced** shows the raw cron line instead. The prompt stays under 15 KB (it warns from 12 KB).
+- On a schedule's page: **Edit**, **Run now** (the bot must be running), a **Pause / Resume** switch,
+  and **Delete** in the ⋯ menu. Delete moves the file to `schedules/.trash/` in the bot's folder; it is not erased.
+- **Paused** is `enabled: false` in the file's frontmatter. The tick skips it, it has no next run, and the list marks it
+  `paused`. Take the line out (or Resume) to turn it on again. Run now still works on a paused one.
+- Every other line in the file, and the prompt when you do not change it, are kept as they were.
+- The bot is mailed one short line from the dashboard for each change (added, changed, paused,
+  resumed, removed, run now), so it knows its schedules moved.
+
+![New schedule](media/schedule-new-desktop.webp)
+
+![A paused schedule's page, on a phone](media/schedule-actions-phone.webp)
+
+`POST /api/schedules/change` (`action`: create, update, pause, resume, delete, run), `GET /api/schedules/source`
+and `GET /api/schedules/preview?cron=` do this; all need a signed-in device.
 
 ## Why one static tick
 

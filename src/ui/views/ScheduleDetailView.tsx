@@ -1,7 +1,6 @@
 // One schedule's page (/schedules/<bot>/<name>): what it is, when it runs, its prompt, and how its
-// recent runs went (GET /api/schedules/detail). Read-only. Anything that changes a schedule
-// (pause, edit, run now) would be an "actions" block under the title, after the facts; there is
-// none yet, and no dead button stands in for one.
+// recent runs went (GET /api/schedules/detail). Under the title are its actions (components/ScheduleActions:
+// edit, run now, pause, delete); `Detail` draws them only when it is given them, so the facts read the same without.
 
 import { useState } from 'react'
 import { api, type ScheduleDetail } from '../api.ts'
@@ -12,6 +11,8 @@ import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { BotDot } from '../components/bot-badges.tsx'
 import { Link } from '../components/bot-parts.tsx'
+import { Badge } from '@/components/ui/badge'
+import { ScheduleActions } from '../components/ScheduleActions.tsx'
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
@@ -81,7 +82,7 @@ function Runs({ d, now }: { d: ScheduleDetail; now: number }) {
   )
 }
 
-export function Detail({ d }: { d: ScheduleDetail }) {
+export function Detail({ d, actions }: { d: ScheduleDetail; actions?: React.ReactNode }) {
   const now = Date.parse(d.generatedAt)
   const used = d.settings.filter(s => s.used)
   const unused = d.settings.filter(s => !s.used)
@@ -91,6 +92,7 @@ export function Detail({ d }: { d: ScheduleDetail }) {
         <div className="row gap-2 flex-wrap">
           <BotDot bot={d.bot} />
           <h1 className="text-[21px] m-0 font-[weight:650] tracking-[-.01em] [overflow-wrap:anywhere]">{d.name}</h1>
+          {d.paused && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
         </div>
         <div className="small muted sd-on">
           on <Link to={botTabHref(d.bot, 'schedules')}>{d.bot}</Link>
@@ -98,18 +100,18 @@ export function Detail({ d }: { d: ScheduleDetail }) {
           {!d.running && <span className="faint"> · a stopped bot cannot be sent its schedules</span>}
         </div>
         {d.lead && <div className="mt-2.5 text-dim text-[14px] [overflow-wrap:anywhere]">{d.lead}</div>}
-        {/* Actions (pause, edit, run now) would go here. */}
+        {actions}
       </div>
 
       <div className="h2">When it runs</div>
       <div className="card">
         <Facts rows={[
-          ['Runs', <b key="h">{d.human}</b>],
+          ['Runs', <b key="h">{d.paused ? `${d.human} (paused)` : d.human}</b>],
           ...(d.cron ? [['Cron', <code key="c" className="mono-sm">{d.cron}</code>] as [string, React.ReactNode]] : []),
           ['Time', 'The clock of the computer this bot runs on'],
           ['Next', d.next.length
             ? <ul key="n" className="m-0 p-0 list-none flex flex-col gap-[3px]">{d.next.map(t => <li key={t}>{when(t)} <span className="faint">· {relative(t, now)}</span></li>)}</ul>
-            : d.cron ? 'No run in the next year' : 'Never by itself'],
+            : d.paused ? 'None while it is paused' : d.cron ? 'No run in the next year' : 'Never by itself'],
           ['Delivery', DELIVERY_WORDS[d.delivery]],
           ...(d.lastRun ? [['Last sent', `${d.lastRun.text} · ${relative(d.lastRun.at, now)}`] as [string, React.ReactNode]] : []),
         ]} />
@@ -136,7 +138,7 @@ export function Detail({ d }: { d: ScheduleDetail }) {
 
       <div className="h2">Where it is</div>
       <div className="card">
-        <div className="small muted">To change it, edit this file in {d.bot}'s folder:</div>
+        <div className="small muted">The file in {d.bot}'s folder (you can also edit it by hand):</div>
         <code className="mono-sm block mt-1.5 [overflow-wrap:anywhere] text-fg" data-testid="file">{d.file}</code>
         <div className="small mt-2"><Link to={botTabHref(d.bot, 'memory', 'schedules')}>Open the schedules folder</Link></div>
       </div>
@@ -146,15 +148,25 @@ export function Detail({ d }: { d: ScheduleDetail }) {
 
 export function ScheduleDetailView({ bot, name }: { bot: string; name: string }) {
   const state = usePoll(() => api.scheduleDetail(bot, name), 60_000, [bot, name])
+  // Set once it is deleted: where the file was kept.
+  const [removed, setRemoved] = useState<string | null>(null)
   if (!state.data) {
     // The server says which: no such bot, or no such schedule (renamed, removed).
     if (state.error) return <><ErrorBox error={state.error} /><div className="small mt-2.5"><Link to="/schedules">Back to Schedules</Link></div></>
     return <Loading what="Reading the schedule" />
   }
+  if (removed) {
+    return (
+      <div className="card" data-testid="schedule-removed">
+        <b>Removed.</b> <span className="muted">Kept in {removed}, in {bot}'s folder.</span>
+        <div className="small mt-2.5"><Link to="/schedules">Back to Schedules</Link></div>
+      </div>
+    )
+  }
   return (
     <>
       {state.error && <div className="mb-2.5"><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
-      <Detail d={state.data} />
+      <Detail d={state.data} actions={<ScheduleActions d={state.data} onChanged={state.reload} onRemoved={setRemoved} />} />
     </>
   )
 }

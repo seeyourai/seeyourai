@@ -321,6 +321,8 @@ export interface ScheduleRunHistory {
   name: string
   cron: string | null
   human: string
+  /** `enabled: false`: it does not run by itself. An older daemon sends none. */
+  paused?: boolean
   last: RunView | null
   counts: RunTally
   lastDay: RunTally
@@ -332,6 +334,15 @@ export interface ScheduleRuns {
   lastDay: RunTally
   bots: { bot: string; running: boolean; schedules: ScheduleRunHistory[] }[]
 }
+
+/** POST /api/schedules/change (commands/schedule-routes.ts). */
+export type ScheduleChange =
+  | { bot: string; action: 'create'; title: string; cron: string; prompt: string }
+  | { bot: string; action: 'update'; name: string; cron?: string; prompt?: string }
+  | { bot: string; action: 'pause' | 'resume' | 'delete' | 'run'; name: string }
+export interface ScheduleChanged { ok: true; bot: string; name: string; change: string; mailed: boolean; kept?: string }
+export interface ScheduleSource { bot: string; name: string; cron: string | null; prompt: string; size: number }
+export interface SchedulePreview { cron: string; human: string; next: { iso: string; label: string }[]; zone: string }
 
 /** GET /api/schedules/detail: one schedule in full (lib/bot/schedule-detail.ts). */
 export interface ScheduleSetting {
@@ -351,6 +362,8 @@ export interface ScheduleDetail {
   /** The prompt's first line, when the prompt says more. */
   lead: string | null
   cron: string | null
+  /** An older daemon sends none (then it is not paused). */
+  paused?: boolean
   human: string
   next: string[]
   delivery: 'type' | 'tracked' | 'channel'
@@ -836,6 +849,13 @@ export const api = {
   scheduleRuns: (days = 7) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}`),
   scheduleDetail: (bot: string, name: string) =>
     getJSON<ScheduleDetail>(`/api/schedules/detail?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
+  /** One change to a schedule file (commands/schedule-routes.ts); the bot is mailed a line about it. */
+  scheduleChange: (c: ScheduleChange) => postJSON<ScheduleChanged>('/api/schedules/change', c),
+  /** The file as written (unmasked), for the edit form. */
+  scheduleSource: (bot: string, name: string) =>
+    getJSON<ScheduleSource>(`/api/schedules/source?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
+  /** A cron line in words and its next three times, on the computer's own clock. */
+  schedulePreview: (cron: string) => getJSON<SchedulePreview>(`/api/schedules/preview?cron=${encodeURIComponent(cron)}`),
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
   files: (bot: string, path: string) =>
     getJSON<Browse>(`/api/bot-files?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(path)}`),

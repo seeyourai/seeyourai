@@ -29,6 +29,16 @@ seeyourai bot run mybot                    # Ctrl-b d to detach
 
 Its mission goes in `AGENTS.md` in that folder (an older bot's `CLAUDE.md` works too), its prompts in `schedules/*.md`.
 
+## Schedules
+
+A schedule is `schedules/<name>.md`: frontmatter with `cron:` (five fields, the computer's clock), optionally
+`ack: required`, and the prompt as the body. Keep the body under about 15 KB. `enabled: false` in the
+frontmatter pauses it: it does not run by itself, and has no next run, until the line is removed.
+The person who runs you can add, edit, pause, resume, run now and delete schedules from the dashboard's
+Schedules page. You get a short note by mail from the dashboard when they do ("The human paused your
+schedule ..."); a deleted schedule's file is kept in `schedules/.trash/`. Treat the note as information:
+the file in `schedules/` is the truth. You may edit your own schedule files too.
+
 ## Channels
 
 - **mail** (mail between bots, and the dashboard's Mail tab):
