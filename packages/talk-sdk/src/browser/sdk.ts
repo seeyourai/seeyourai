@@ -14,7 +14,7 @@ import {
 } from './prefs.ts'
 import { hasCapability, PROFILES, refusal, SdkRefused, type Capability, type ProfileName, type SdkMethod } from './profiles.ts'
 import type { Level } from './level.ts'
-import type { LiveDeps, LiveOptions, LivePhase } from './live.ts'
+import { HOLD_MAX_MS, type HoldEnd, type LiveDeps, type LiveOptions, type LivePhase } from './live.ts'
 import { createLiveChat, type LiveChatEnd, type LiveNote, type TranscribeOptions, type Transcript } from './live-chat.ts'
 import { createQuestions, GIVE_UP_MS, type Question } from './questions.ts'
 import { createRecorder, MIN_BLOB_BYTES, type RecDrop, type RecorderDeps, type RecPhase } from './recorder.ts'
@@ -61,10 +61,20 @@ export interface LiveState {
    * only Live going off (or a switch of bot, which stops it) ends it.
    */
   startedAt: number | null
+  /**
+   * Hold to talk inside Live (live.hold): a hold is on, from live.hold() until its clip is cut (a
+   * moment after live.release()). While held the mic is open even if it was muted before, and
+   * `micMuted` says so. Always false while Live is off.
+   */
+  held: boolean
+  /** While held: when the hold will be sent by itself (ms, the SDK's clock; its limit, holdMaxMs). Else null. */
+  heldUntil: number | null
+  /** How the last hold ended (live.ts HoldEnd); null once a new hold begins, and while Live is off. */
+  holdEnd: HoldEnd | null
 }
 /** What this page lacks for live talk: https, a browser that records, a recorder with a `meter`. */
 export type LiveMissing = 'secure' | 'mic' | 'meter'
-const LIVE_OFF: LiveState = { on: false, phase: 'off', end: null, note: null, detail: '', micMuted: false, startedAt: null }
+const LIVE_OFF: LiveState = { on: false, phase: 'off', end: null, note: null, detail: '', micMuted: false, startedAt: null, held: false, heldUntil: null, holdEnd: null }
 
 export interface SdkState {
   bot: string | null
@@ -165,6 +175,22 @@ export interface PageSDK<B extends SdkBot = SdkBot> {
      * does nothing. Muting ends with Live. Separate from `talk.autoSpeak` (the bot's voice).
      */
     mute(on?: boolean): Promise<boolean>
+    /**
+     * Hold to talk without leaving Live (push-to-talk inside the call): the mic opens (unmuted, if
+     * it was muted) for ONE turn that lasts exactly as long as the hold: no pause ends it, only
+     * release() (or the generous holdMaxMs, which sends it). Holding while the bot speaks talks over
+     * it. Resolves false when it cannot be held now: Live is off or opening, paused, or busy with the
+     * last turn (it is being transcribed, sent and answered). Call it inside the press.
+     */
+    hold(): Promise<boolean>
+    /**
+     * Let go: the held turn ends now, without waiting for a pause (it keeps recording a short tail,
+     * as hold-to-talk does), and is sent if anything was said in it; `{ send: false }` throws it
+     * away. A release very soon after the press is a tap: nothing is sent. The mic is then as it
+     * was before the hold (muted again, if it was muted). `live.holdEnd` says how it ended.
+     * Resolves false when nothing was held.
+     */
+    release(o?: { send?: boolean }): Promise<boolean>
   }
   chat: {
     send(text: string, o?: SendOptions): Promise<{ id: string }>
@@ -526,7 +552,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         // A question already asked is still being answered; that phase ends itself.
         const waiting = state.phase === 'waiting' && state.waitStart !== null && end !== 'timeout'
         if (!waiting) { clearGiveUp(); commit({ waitStart: null }); setPhase('idle', '') }
-        setLive({ on: false, phase: 'off', micMuted: false, startedAt: null, end: end ?? 'stopped', note: unsent ? 'not-sent' : null, detail: detail ?? '' })
+        setLive({ on: false, phase: 'off', micMuted: false, startedAt: null, held: false, heldUntil: null, holdEnd: null, end: end ?? 'stopped', note: unsent ? 'not-sent' : null, detail: detail ?? '' })
         news.end(end ?? 'stopped', detail)
         return
       }
@@ -550,6 +576,12 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       // ('waiting' began in send(), with its clock)
     },
     onMute(muted) { setLive({ micMuted: muted }) },
+    // (One change: the mic and the hold together, so the state never shows the mic open with no hold.)
+    onHold(held, how, until) {
+      setLive(held
+        ? { held: true, heldUntil: until ?? now() + HOLD_MAX_MS, holdEnd: null, micMuted: liveChat.muted }
+        : { held: false, heldUntil: null, holdEnd: how, micMuted: liveChat.muted })
+    },
     onNote(n, detail) {
       if (n === 'not-heard' || n === 'failed') lastTurn = n
       setLive({ note: n, detail: detail ?? '' })
@@ -713,6 +745,12 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         gate('live.mute')
         if (on !== undefined && typeof on !== 'boolean') throw new SdkRefused('mute takes true, false or nothing')
         return liveChat.mute(on)
+      },
+      async hold() { gate('live.hold'); return liveChat.hold() },
+      async release(ro) {
+        gate('live.release')
+        if (ro !== undefined && (typeof ro !== 'object' || ro === null || (ro.send !== undefined && typeof ro.send !== 'boolean'))) throw new SdkRefused('release takes { send?: boolean }')
+        return liveChat.release(ro?.send ?? true)
       },
       missing: () => (!o.mic ? (o.secure ? 'mic' : 'secure') : o.recorder.meter ? null : 'meter'),
     },

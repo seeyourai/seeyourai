@@ -1,4 +1,5 @@
-// The call screen of Live talk (muted, the bot speaking, and in the Android app with its Speaker),
+// The call screen of Live talk (muted, the bot speaking, in the Android app with its Speaker, and
+// its microphone switch: Open mic, and Hold to talk at rest and held),
 // and the recording bar of a hold to talk (Telegram style): slide to cancel, slide up to lock. All
 // on a phone, on the example machine's Talk page.
 //
@@ -33,6 +34,10 @@ const startLive = async (page: Page) => {
   await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
   await tapCall(page)
 }
+
+/** Hold to talk chosen on this browser before the page loads (the call screen's switch, remembered). */
+const HOLD_MODE = `localStorage.setItem('sya:talk-call-mic', 'hold')`
+const holdReady = `!!document.querySelector('.call-screen .call-hold') && document.querySelector('.call-screen')?.textContent.includes('Hold to talk')`
 
 /** The big hold button of the card, open the buddy first. The clock stays put while waiting. */
 const holdStart = async (page: Page) => {
@@ -115,5 +120,38 @@ export const scenes: Scene[] = [
     },
     then: `!!document.querySelector('.psdk-recbar.locked .psdk-recbar-btn.send')`,
     maxChanged: HOLD_NOISE, shootAt: HOLD_SHOOT_AT, final: `document.querySelector('.psdk-recbar-time')?.textContent === '0:03'`,
+  }),
+  // The call screen's microphone switch, Open mic chosen: the round Mute as before.
+  shot('talk-call-open-mic', 'The call screen, Open mic: the microphone switch above Mute, Chat and End call', 'bots', {
+    ...base, ready: chatReady, init: MIC_STANDIN,
+    act: async page => {
+      await startLive(page)
+      await until(page, `document.querySelector('.call-screen')?.textContent.includes('Listening')`, true, 'the call listening')
+    },
+    then: `!!document.querySelector('.call-mic [aria-checked="true"]') && !!document.querySelector('.call-row .psdk-mute')`,
+    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `document.querySelector('.call-mic [aria-checked="true"]')?.textContent === 'Open mic'`,
+  }),
+  // Hold to talk at rest: the mic muted by design (no Muted look), the big Hold to talk button over End call, no Mute.
+  shot('talk-call-hold', 'The call screen, Hold to talk: one big button to hold while you speak, still on the call', 'bots', {
+    ...base, ready: chatReady, init: `${MIC_STANDIN};${HOLD_MODE}`,
+    act: async page => {
+      await startLive(page)
+      await until(page, holdReady, true, 'the hold button')
+    },
+    then: `${holdReady} && !document.querySelector('.call-row .psdk-mute') && !document.querySelector('.call-screen.is-muted')`,
+    maxChanged: LIVE_NOISE, shootAt: 40_000, final: holdReady,
+  }),
+  // Held: a real mouse holding the button down: "Listening… let go to send", the button green, the avatar ringed.
+  shot('talk-call-held', 'Hold to talk, held: listening for as long as you hold, sent the moment you let go', 'bots', {
+    ...base, ready: chatReady, init: `${MIC_STANDIN};${HOLD_MODE}`,
+    act: async page => {
+      await startLive(page)
+      await until(page, holdReady, true, 'the hold button')
+      const box = (await page.locator('.call-screen .call-hold').boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+    },
+    then: `!!document.querySelector('.call-hold[aria-pressed="true"]')`,
+    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `document.querySelector('.call-screen')?.textContent.includes('Listening… let go to send')`,
   }),
 ]

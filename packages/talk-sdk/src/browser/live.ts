@@ -25,6 +25,21 @@
 // not hold the mic open for ever: after `mutedMaxMs` (MUTED_MAX_MS) Live ends ('idle'). Muting
 // ends with Live; the next one starts unmuted.
 //
+// HOLD TO TALK INSIDE LIVE (hold() / release()): push-to-talk without leaving the call. hold()
+// opens the microphone (unmutes it, if it was muted) for ONE turn that lasts exactly as long as
+// the hold: no pause ends it, and maxTurnMs does not cut it; only release() does, or `holdMaxMs`
+// (HOLD_MAX_MS, generous) as a last resort, which sends what was heard ('cap'). Holding while the
+// bot speaks talks over it (always: an explicit press is not counted against maxBargeIns); while it
+// is busy (the last turn is being transcribed, sent, answered) hold() is refused: BUSY IS DEAF.
+// release() ends the turn at once, without waiting for a pause: the clip keeps recording for
+// TAIL_MS (ptt-timing.ts: people let go while finishing the last word), then it is handed over
+// if anything was said in it, and thrown away if not ('empty'). A release within MIN_HOLD_MS of
+// the press is a tap ('tap'): nothing is sent. A press during the tail carries on the same turn.
+// `release(false)` throws the turn away. Afterwards the microphone is as it was before hold():
+// muted again if it was muted. mute(true), a pause or the end drop a hold ('dropped'). onHold
+// says when a hold begins and how it ended; `held` is true from hold() until its clip is cut
+// (the tail included), so a muted mic is unmuted exactly while held.
+//
 // CLAP CLAP (`clap` option, off by default; clap.ts hears it in the meter's own samples):
 //
 //   listening · hearing · busy · speaking  ⇄ (two claps) ⇄  paused
@@ -54,6 +69,7 @@
 import { createClapDetector, pendingMaxMs, type ClapOptions } from './clap.ts'
 import { createTurnDetector, TURN_DEFAULTS, type TurnOptions } from './turns.ts'
 import type { Level, MeterFrame } from './level.ts'
+import { MIN_HOLD_MS, TAIL_MS } from './ptt-timing.ts'
 import type { RecorderDeps, RecorderLike, StreamLike } from './recorder.ts'
 
 export const ROLL_MS = 4000
@@ -94,8 +110,17 @@ export const CLAP_HOLD_MS = 2000
 export const CLAP_HOLD_MAX_MS = 5000
 /** The hold also covers how far apart the meter's readings come (the hold is looked at in them). */
 const HOLD_SLACK_MS = 150
+/** A held turn (hold()) is sent when it has been held this long: the only limit on it, and a generous one. */
+export const HOLD_MAX_MS = 300_000
 
 export type LivePhase = 'off' | 'opening' | 'listening' | 'hearing' | 'busy' | 'speaking' | 'paused'
+/**
+ * How a hold (hold()) ended. `sent`: let go, and what was said was handed over. `cap`: held for
+ * holdMaxMs, and what was said was handed over. `tap`: let go within MIN_HOLD_MS, nothing sent.
+ * `empty`: nothing was said in it, nothing sent. `dropped`: release(false), mute(true) or a pause
+ * threw it away.
+ */
+export type HoldEnd = 'sent' | 'cap' | 'tap' | 'empty' | 'dropped'
 /** `discard`: a pause that threw away a turn under way. */
 export type ClapCue = 'pause' | 'resume' | 'discard'
 /**
@@ -155,6 +180,8 @@ export interface LiveOptions extends Partial<TurnOptions> {
    * with its hang-up, as it is not ended by silence either).
    */
   mutedMaxMs?: number
+  /** A held turn (hold()) is sent after this long held (HOLD_MAX_MS). */
+  holdMaxMs?: number
   idleOffMs?: number
   busyMaxMs?: number
   speakMaxMs?: number
@@ -194,6 +221,12 @@ export interface LiveHooks {
    * for a clap) was thrown away, unsent. Not called when live talk ends muted: onPhase('off') says that.
    */
   onMute?(muted: boolean, discarded: boolean): void
+  /**
+   * A hold began (true), or ended (false, with how). Told before the mute that goes with it
+   * (a hold unmutes a muted mic, and its end mutes it again), so a page reading both never sees
+   * the mic open with no hold. Not called when live talk ends: onPhase('off') says that.
+   */
+  onHold?(held: boolean, how?: HoldEnd): void
 }
 
 interface Slot { rec: RecorderLike; chunks: Blob[]; at: number; keep: ((b: Blob) => void) | null; /** The data asked for (requestData) and not delivered yet. */ asked: Prep | null }
@@ -209,7 +242,7 @@ const words = (err: unknown): string => {
 export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOptions = {}) {
   const {
     idleOffMs = IDLE_OFF_MS, busyMaxMs = BUSY_MAX_MS, speakMaxMs = SPEAK_MAX_MS, maxBargeIns = MAX_BARGE_INS,
-    keepWhenHidden = false, clap: clapOption, pausedMaxMs = PAUSED_MAX_MS, mutedMaxMs = MUTED_MAX_MS, ...turnOptions
+    keepWhenHidden = false, clap: clapOption, pausedMaxMs = PAUSED_MAX_MS, mutedMaxMs = MUTED_MAX_MS, holdMaxMs = HOLD_MAX_MS, ...turnOptions
   } = options
   const clapO: LiveClapOptions | null = clapOption === true ? {} : clapOption || null
   /** The longest a turn may be, from its first sound. */
@@ -240,6 +273,15 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
   /** The microphone is muted (mute()): nothing it hears counts. */
   let muted = false
   let mutedAt = 0
+  /** A hold is on (see HOLD TO TALK): from hold() until its clip is cut, the tail included. */
+  let holding = false
+  let holdFrom = 0
+  /** Somebody was heard in the hold (a turn started in it): only then is it sent. */
+  let holdVoiced = false
+  /** The mic was muted before hold(): it is muted again after. */
+  let holdWasMuted = false
+  /** Let go: the tail is recording, and this timer cuts it. */
+  let holdTail: unknown = null
   /** Bumped by a pause: a clip still on its way from before it is not a turn. */
   let epoch = 0
   let phase: LivePhase = 'off'
@@ -314,6 +356,23 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
   }
 
   const dropBoth = () => { drop(cur); drop(next); cur = next = null }
+  const stopTail = () => { if (holdTail !== null) { deps.clearTimeout(holdTail); holdTail = null } }
+  /** The stream's tracks follow the mute: a disabled track gives silence, so not even the meter or a recorder hears the room. */
+  const setTracks = () => { for (const t of stream?.getTracks() ?? []) call(() => { t.enabled = !muted }) }
+  /**
+   * A hold is over without its clip going anywhere (a mute, a pause): the page is told, and (`remute`)
+   * a mic that was muted before the hold is muted again. The caller drops the clip.
+   */
+  const forgetHold = (remute: boolean) => {
+    if (!holding) return
+    const g = gen
+    stopTail()
+    holding = holdVoiced = false
+    const back = remute && holdWasMuted && !muted
+    if (back) { muted = true; mutedAt = deps.now(); setTracks() }
+    call(() => hooks.onHold?.(false, 'dropped'))
+    if (back && g === gen) call(() => hooks.onMute?.(true, false))
+  }
   /** A held clip is not sent (its stop, if still on its way, sees `gen` or `epoch` moved on). */
   const dropHeld = () => { const h = heldClip; heldClip = null; if (h) { h.go = false; h.blob = null; h.p?.ac.abort() } }
 
@@ -325,6 +384,8 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     phase = 'off'
     if (watch !== null) deps.clearTimeout(watch)
     watch = null
+    stopTail()
+    holding = holdVoiced = false
     unprepare()
     dropBoth()
     dropHeld()
@@ -431,6 +492,8 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
       : (by === 'clap' ? hearingAtClap || heldEnd : was === 'hearing') ? 'unsent' : null
     const discarded = discardedTurn !== null
     const g = gen
+    forgetHold(true)
+    if (g !== gen) return true
     epoch++
     heldEnd = hearingAtClap = userTurn = unheard = false
     unprepare()
@@ -463,8 +526,6 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     return true
   }
 
-  /** The stream's tracks follow the mute: a disabled track gives silence, so not even the meter or a recorder hears the room. */
-  const setTracks = () => { for (const t of stream?.getTracks() ?? []) call(() => { t.enabled = !muted }) }
   /**
    * Mute or unmute (see MUTE). A sentence under way (said, or finished and held for a clap) is
    * dropped, never sent. What was already handed over is answered as before.
@@ -473,6 +534,8 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     if (phase === 'off' || on === muted) return muted
     const g = gen
     const inTurn = phase === 'hearing' || heldEnd || (phase === 'busy' && heldClip !== null)
+    // (Only a mute can meet a hold here: a hold's mic is never muted.) The turn it held is dropped below.
+    if (on) { forgetHold(false); if (g !== gen) return muted }
     muted = on
     mutedAt = deps.now()
     setTracks()
@@ -497,6 +560,75 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     return muted
   }
 
+  /** Hold (see HOLD TO TALK): false = not now (off, opening, paused, busy). */
+  const holdNow = (): boolean => {
+    if (phase === 'off' || phase === 'opening' || phase === 'paused' || phase === 'busy') return false
+    if (holding) { stopTail(); return true } // pressed again in the tail: the same turn goes on
+    const g = gen
+    holding = true
+    holdFrom = deps.now()
+    holdWasMuted = muted
+    holdVoiced = phase === 'hearing' // (already talking, unmuted: the turn under way is the held one)
+    unprepare()
+    dropHeld()
+    heldEnd = hearingAtClap = unheard = false
+    claps?.clear()
+    if (phase === 'speaking') {
+      // Talking over the answer, as a voice does (not counted: this one was meant).
+      const ac = abort
+      abort = null
+      ac?.abort()
+      call(() => hooks.stopSpeech())
+      if (g !== gen) return false
+    }
+    muted = false
+    setTracks()
+    call(() => hooks.onHold?.(true))
+    if (g !== gen || !holding) return holding
+    if (holdWasMuted) call(() => hooks.onMute?.(false, false))
+    if (g !== gen || !holding) return holding
+    if (!holdVoiced) {
+      // A clip of its own, from the press: not the rolling one, not one that caught the answer.
+      dropBoth()
+      orEnd(() => listen())
+    }
+    return g === gen && holding
+  }
+  /** The held clip is cut now: handed over if somebody spoke in it, else thrown away; the mic as it was before. */
+  const cutHold = (how: 'sent' | 'cap' | 'empty' | 'tap' | 'dropped') => {
+    if (!holding) return
+    const g = gen
+    stopTail()
+    const send = (how === 'sent' || how === 'cap') && holdVoiced && phase === 'hearing' && cur !== null
+    const ended: HoldEnd = send ? how : how === 'sent' || how === 'cap' ? 'empty' : how
+    holding = holdVoiced = false
+    if (send) {
+      if (recorderDied()) { end('mic-lost'); return }
+      det.clear()
+      caps = 0
+      orEnd(finish)
+    } else {
+      unprepare()
+      dropBoth()
+      det.clear()
+      if (phase === 'hearing') orEnd(() => listen(false))
+    }
+    if (g !== gen) return
+    const back = holdWasMuted && !muted
+    if (back) { muted = true; mutedAt = deps.now(); setTracks(); dropBoth(); noLevel() }
+    call(() => hooks.onHold?.(false, ended))
+    if (back && g === gen) call(() => hooks.onMute?.(true, false))
+  }
+  /** Let go (see HOLD TO TALK). False = no hold, or already let go. */
+  const releaseNow = (sendIt: boolean): boolean => {
+    if (!holding || holdTail !== null) return false
+    if (!sendIt) { cutHold('dropped'); return true }
+    if (deps.now() - holdFrom < MIN_HOLD_MS) { cutHold('tap'); return true }
+    const g = gen
+    holdTail = deps.setTimeout(() => { holdTail = null; if (g === gen) cutHold('sent') }, TAIL_MS)
+    return true
+  }
+
   /** Keep the recorder young while nobody is talking (see THE FIRST WORD). */
   const roll = (t: number) => {
     if (!cur) return
@@ -519,7 +651,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
       call(() => { hidden = deps.hidden?.() === true })
       const cut = claps.cut
       if (t < cueUntil) claps.clear()
-      else if (!frame || hidden || muted) claps.gap() // (muted: the mic hears nothing that counts)
+      else if (!frame || hidden || muted || holding) claps.gap() // (muted: the mic hears nothing that counts; held: claps do nothing)
       else {
         const s = claps.push(frame.samples, frame.sampleRate, t, frame.missed)
         if (s?.kind === 'clap' && s.n === 1) hearingAtClap = phase === 'hearing'
@@ -544,6 +676,16 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     levelOn = true
     call(() => hooks.onLevel?.(det.level))
     if (g !== gen || phase !== was) return
+    if (holding) {
+      // A held turn: only the release ends it (or holdMaxMs). The detector only says whether
+      // somebody spoke in it; its pauses, caps and noises end nothing.
+      if (ev === 'start') {
+        holdVoiced = true
+        if (phase !== 'hearing') { prepares = 0; turnFrom = det.startedAt ?? t; set('hearing') }
+      }
+      if (g === gen && holding && t - holdFrom >= holdMaxMs) cutHold('cap')
+      return
+    }
     // A turn taken up again after a held end is the same turn: its cap counts from its first sound.
     if (claps && !heldEnd && phase === 'hearing' && (ev === null || ev === 'pause' || ev === 'resume') && t - turnFrom >= turnLimit) {
       det.clear()
@@ -633,7 +775,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
      * like onUtterance, without the clip. False = not now: only while it listens.
      */
     say(work: (turn: LiveTurn) => Promise<void>): boolean {
-      if (phase !== 'listening') return false
+      if (phase !== 'listening' || holding) return false
       const g = gen
       det.clear()
       dropBoth()
@@ -658,6 +800,22 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
      * under way is dropped, never sent; the bot may go on speaking.
      */
     mute(on?: boolean): boolean { return muteNow(on ?? !muted) },
+    /** A hold is on (see HOLD TO TALK): from hold() until its clip is cut, the short tail after release() included. */
+    get held() { return holding },
+    /** While held: when it will be sent by itself (deps.now() time: the press + holdMaxMs); else null. */
+    get heldUntil(): number | null { return holding ? holdFrom + holdMaxMs : null },
+    /**
+     * Hold to talk inside Live (see HOLD TO TALK): the mic opens (unmuted) for one turn that lasts
+     * until release(), whatever pauses are in it. Talks over an answer being spoken. False = not now:
+     * off, opening, paused, or busy with the last turn. Call it inside a press.
+     */
+    hold(): boolean { return holdNow() },
+    /**
+     * Let go: the held turn ends at once (no pause waited for), after a TAIL_MS tail, and is sent if
+     * anything was said in it; `send` false throws it away. A release within MIN_HOLD_MS is a tap:
+     * nothing is sent. onHold says how it ended. False = nothing was held (or it was let go already).
+     */
+    release(send = true): boolean { return releaseNow(send) },
     /** Send what has been said so far without waiting for the pause. */
     flush(): void {
       if (phase !== 'hearing') return

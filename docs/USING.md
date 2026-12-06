@@ -311,16 +311,31 @@ scrolls. From the top:
 - Its avatar, as big as the room allows (on a short screen it is what gets smaller).
 - The last thing said, in one or two lines (yours start with "You:"), and any notice: why a
   call could not start, the muted banner, what came of the last thing said.
+- A quiet switch: **Open mic** / **Hold to talk** (below).
 - One row of round buttons: **Mute**, **Speaker** (only in the Android app, when the phone can
   switch the sound), and **Chat**.
+- In Hold to talk, a big **Hold to talk** button.
 - **End call**, wide and red, at the bottom.
 
 **Chat** shows the whole conversation without ending the call (type, read, look at pictures);
 a green **Return to call** bar, with the call's time, sits on top and leads back. **End call**
 ends Live, and Talk is exactly as it was before the call. `M` mutes and unmutes as before.
 
+**Open mic or Hold to talk.** Open mic is the call as it always was: it listens all the time
+and sends when you pause. **Hold to talk** keeps the same call going but the microphone only
+listens while you hold the big button (Mute is not needed, so it goes): hold, talk for as long
+as you like (no pause cuts you off), let go, and it is sent at once. Holding while the bot speaks
+interrupts it. A quick tap only says "Hold while you speak". Space or Enter held on the button
+works too, and a screen reader gets a press-to-start, press-to-send button. One hold can last 5
+minutes; near the end it says when it will be sent. The choice is remembered on this browser,
+and switching never ends the call. In the Android app, the notification's **Unmute** switches
+back to Open mic.
+
 ![The call screen, listening](media/talk-live-phone.webp)
 ![The call screen while the bot speaks](media/talk-call-speaking.webp)
+![The call screen, Open mic, with the switch](media/talk-call-open-mic.webp)
+![The call screen in Hold to talk](media/talk-call-hold.webp)
+![Hold to talk, held: listening until you let go](media/talk-call-held.webp)
 
 ### Each bot's avatar
 

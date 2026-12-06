@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import {
-  CANCEL_DRAG_PX, CANCELLED_FLASH_MS, classifyDrag, createHoldGesture, DRAG_HYSTERESIS_PX, gestureStep, IDLE, LOCK_DRAG_PX, timerText,
+  CANCEL_DRAG_PX, CANCELLED_FLASH_MS, classifyDrag, createHoldGesture, DRAG_HYSTERESIS_PX, gestureStep, IDLE, liveHoldRelease, LOCK_DRAG_PX, timerText,
   type GestureAction, type GestureEvent, type GestureState,
 } from '../packages/talk-sdk/src/browser/hold-gesture.ts'
 import { fakeClock } from './talk-sdk-fakes.ts'
@@ -241,5 +241,15 @@ describe('createHoldGesture', () => {
     expect(r.clock.pending()).toBe(0)
     r.g.up()
     expect(r.acts).toEqual(['start'])
+  })
+})
+
+describe('liveHoldRelease: how a hold inside Live is let go', () => {
+  test('let go, a lost pointer, a hidden page, lost focus: sent (the kit sends only if somebody spoke); Escape throws it away', () => {
+    expect(liveHoldRelease('up')).toEqual({ send: true })
+    expect(liveHoldRelease('abort')).toEqual({ send: true })
+    expect(liveHoldRelease('hidden')).toEqual({ send: true })
+    expect(liveHoldRelease('blur')).toEqual({ send: true })
+    expect(liveHoldRelease('escape')).toEqual({ send: false })
   })
 })

@@ -158,6 +158,7 @@ button.onpointerdown = () => talk.press(); window.onpointerup = () => talk.relea
 talk.send('typed question')
 await talk.live.start()                                 // hands-free, until talk.live.stop()
 await talk.live.mute()                                  // deaf to the mic, Live stays on; mute(true|false); getState().micMuted
+talk.live.hold(); talk.live.release()                   // push to talk inside Live (below); live.held
 ```
 
 **Sentence by sentence** (the first sound one sentence away, not one whole answer): give the io
@@ -243,6 +244,31 @@ unmute; a forgotten mute ends Live as `idle` after `mutedMaxMs`, 30 min). It end
 the next one starts unmuted. Additive: a profile that has no `live` refuses it (`live.mute` is
 in `SDK_METHODS`), and nothing existing changes. Details and the Android call messages:
 [live-talk.md](live-talk.md#mute-the-microphone).
+
+### Hold to talk inside live talk (unreleased)
+
+Push to talk without leaving the call. `sdk.live.hold()` opens the mic for one turn, muted or not,
+and `sdk.live.release({ send? })` ends that turn **at once**: what was said is sent (after the
+usual 350 ms tail that catches the last word), and the mic goes back to how it was (muted, if it
+was muted). While held there is no pause detection, no silence limit and no turn cap: the turn
+lasts exactly as long as the hold, up to `holdMaxMs` (`HOLD_MAX_MS`, 5 minutes; a `LiveOptions`
+option), where it is sent by itself. Both resolve to whether they did anything: `hold()` is
+refused while Live is off, opening, paused, or still answering the last turn (`busy`); a hold
+while the bot speaks interrupts it. `release({ send: false })` throws the hold away.
+
+State, in `SdkState.live`: `held` (a hold is on, through the tail), `heldUntil` (epoch ms the hold
+is sent by itself; null when not held, for a warning before it), `holdEnd` (how the last one
+ended, `HoldEnd`): `sent`, `cap` (sent at the limit), `tap` (shorter than `MIN_HOLD_MS`, nothing
+sent), `empty` (held, nobody spoke, nothing sent), `dropped` (thrown away, muted, paused or
+stopped). `micMuted` is false only while held, so a page in a "hold to talk" mode reports muted
+everywhere else. `createConverse` has the same `talk.live.hold()` / `release(send?)` / `held`.
+
+`useHoldToTalk(sdk, { live: true, onRefused? })` is the same press for a button: pointer capture,
+letting go anywhere, a lost pointer, a hidden page or the window losing focus all let go
+(`liveHoldRelease`: sent if somebody spoke), Escape throws it away, and its `keys`
+(`onKeyDown`/`onKeyUp`) make Space or Enter held on the button hold. Additive: `live.hold` and
+`live.release` are in `SDK_METHODS` and need `live`; nothing existing changes. Details:
+[live-talk.md](live-talk.md#hold-to-talk-inside-live).
 
 ### Clap clap: pause and resume live talk by clapping (unreleased)
 

@@ -111,6 +111,18 @@ export function gestureStep(s: GestureState, e: GestureEvent): { state: GestureS
   }
 }
 
+/**
+ * HOLD TO TALK INSIDE LIVE (live.hold / live.release, live.ts HOLD TO TALK): the same press, with
+ * no recording bar. Every way a hold can end lets go of it and SENDS (release(), whose turn is
+ * sent only if somebody spoke in it, and is a tap if it was let go too soon): the finger lifting
+ * anywhere (`up`), the browser taking the pointer (`abort`), the page hidden (`hidden`) or the
+ * window losing focus (`blur`), as nobody can be holding through those. Only Escape throws it away.
+ */
+export type LiveHoldEnd = 'up' | 'abort' | 'hidden' | 'blur' | 'escape'
+export function liveHoldRelease(e: LiveHoldEnd): { send: boolean } {
+  return { send: e !== 'escape' }
+}
+
 /** 0:03, 1:05, 12:00 (whole seconds, never negative). */
 export function timerText(ms: number): string {
   const total = Math.floor(Math.max(0, Number.isFinite(ms) ? ms : 0) / 1000)

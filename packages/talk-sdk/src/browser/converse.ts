@@ -557,6 +557,12 @@ export function createConverse<R extends ConverseReply = ConverseReply>(io: Conv
       resume(): boolean { return lv?.resume() ?? false },
       /** Mute (true), unmute (false) or toggle (omitted) the MICROPHONE: live talk stays on, nothing it hears counts, the bot may still speak. Returns whether it is muted now (false when live talk is off). */
       mute(on?: boolean): boolean { return lv?.mute(on) ?? false },
+      /** Hold to talk inside live talk (live.ts HOLD TO TALK): one turn as long as the hold, no pause ends it. False = not now. */
+      hold(): boolean { return lv?.hold() ?? false },
+      /** Let go of a hold: sent at once if anything was said (`send` false: thrown away). False = nothing held. */
+      release(send = true): boolean { return lv?.release(send) ?? false },
+      /** A hold is on. */
+      get held(): boolean { return lv?.held ?? false },
       /** Why it can never start here: no level meter. null = it can. */
       missing(): 'meter' | null { return deps.meter ? null : 'meter' },
     },

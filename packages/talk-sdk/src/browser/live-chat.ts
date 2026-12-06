@@ -9,7 +9,7 @@
 //   no answer                           it ends: whatever came later could be the answer to anything
 
 import type { ChatLine } from './conversation.ts'
-import { createLive, type Live, type LiveDeps, type LiveEnd, type LiveOptions, type LivePhase, type LiveTurn } from './live.ts'
+import { createLive, type HoldEnd, type Live, type LiveDeps, type LiveEnd, type LiveOptions, type LivePhase, type LiveTurn } from './live.ts'
 import { GIVE_UP_MS, type Question, type Questions } from './questions.ts'
 import { MIN_BLOB_BYTES } from './recorder.ts'
 
@@ -46,6 +46,8 @@ export interface LiveChatHost {
   onPhase(p: LivePhase, end?: LiveChatEnd, detail?: string, unsent?: boolean): void
   /** The microphone was muted or unmuted (`discarded`: a sentence under way was dropped). Optional: a host that does not show it need not hear it. */
   onMute?(muted: boolean, discarded: boolean): void
+  /** A hold began, or ended and how (live.ts onHold). `until`: while held, when it is sent by itself. Optional, as onMute. */
+  onHold?(held: boolean, how: HoldEnd | null, until: number | null): void
   onStep(s: LiveStep): void
   onNote(n: LiveNote, detail?: string): void
   /** These words are being sent now. */
@@ -146,6 +148,11 @@ export function createLiveChat(h: LiveChatHost) {
           if (discarded) unsent = false // (a clip held for a clap went with the mute)
           h.onMute?.(muted, discarded)
         },
+        onHold(held, how) {
+          if (live !== me) return
+          if (!held && how !== 'sent' && how !== 'cap') unsent = false // (nothing of it is on its way)
+          h.onHold?.(held, how ?? null, me.heldUntil)
+        },
         onUtterance: turnOf,
         ...(h.early() ? { prepare: (audio: Blob, signal: AbortSignal) => h.transcribe(audio, { early: true, signal }) } : {}),
         stopSpeech: () => h.hush(),
@@ -162,6 +169,11 @@ export function createLiveChat(h: LiveChatHost) {
     /** Mute, unmute or toggle the microphone (Live stays on); false = not on, or unmuted. */
     mute(on?: boolean): boolean { return live?.mute(on) ?? false },
     get muted(): boolean { return live?.muted ?? false },
+    /** Hold to talk inside Live (live.ts HOLD TO TALK); false = not on, or not now. */
+    hold(): boolean { return live?.hold() ?? false },
+    /** Let go of a hold (send it, or `send` false: throw it away); false = nothing held. */
+    release(send = true): boolean { return live?.release(send) ?? false },
+    get held(): boolean { return live?.held ?? false },
     /** Say something nobody asked for just now; false = not while they talk or it is busy. */
     say(work: (turn: LiveTurn) => Promise<void>): boolean { return live?.say(work) ?? false },
     /** Quiet: what is being read stops, and the rest of it is not read. */

@@ -29,9 +29,10 @@ function make(live: Partial<LiveState> = { on: true, phase: 'listening' }) {
   return { sdk, state, log }
 }
 
-function props(o: { live?: Partial<LiveState>; speaker?: { on: boolean; available: boolean } | null; caption?: CallCaption | null } = {}) {
+function props(o: { live?: Partial<LiveState>; speaker?: { on: boolean; available: boolean } | null; caption?: CallCaption | null; mic?: 'open' | 'hold' } = {}) {
   const m = make(o.live)
   const p: Props = {
+    ...(o.mic ? { mic: o.mic, onMic: (v: string) => m.log.push(`mic ${v}`) } : {}),
     sdk: m.sdk, state: m.state, bot: 'helperbot', avatar: h('i', { className: 'face-here' }),
     caption: o.caption === undefined ? { from: 'bot', text: 'Done. I will ping you at 4:00.' } : o.caption,
     speaker: o.speaker ?? null, onSpeaker: (on: boolean) => m.log.push(`speaker ${on}`), onChat: () => m.log.push('chat'),
@@ -124,5 +125,53 @@ describe('the call screen', () => {
     ;(chat.props.onClick as () => void)()
     await Promise.resolve()
     expect(log).toEqual(['chat'])
+  })
+
+  test('the microphone switch: Open mic and Hold to talk, quiet, the current one checked', () => {
+    const html = draw(props({ mic: 'open' }).p)
+    expect(html).toContain('role="radiogroup"')
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Open mic</)
+    expect(html).toMatch(/role="radio" aria-checked="false"[^>]*>Hold to talk</)
+    expect(html).toContain('psdk-mute') // Open mic keeps its Mute
+    expect(html).not.toContain('call-hold')
+  })
+
+  test('Hold mode: the big hold button over End call, no Mute, "Hold to talk", and no Muted look though the mic is muted', () => {
+    const html = draw(props({ mic: 'hold', live: { on: true, phase: 'listening', micMuted: true } }).p)
+    expect(html).not.toContain('psdk-mute')
+    expect(html).toContain('call-hold')
+    expect(html).not.toContain('is-muted')
+    expect(html).not.toContain('psdk-muted-banner')
+    expect(words(html)).toContain('Hold to talk')
+    expect(html.indexOf('call-row')).toBeLessThan(html.indexOf('call-hold'))
+    expect(html.indexOf('call-hold')).toBeLessThan(html.indexOf('call-end'))
+    expect(html).toMatch(/data-testid="call-hold" aria-pressed="false"/)
+    // The screen reader's toggle is there too.
+    expect(words(html)).toContain('Start talking')
+  })
+
+  test('held: "Listening… let go to send", the button pressed and saying "Let go to send"', () => {
+    const html = draw(props({ mic: 'hold', live: { on: true, phase: 'hearing', held: true, heldUntil: Date.now() + 120_000 } }).p)
+    expect(words(html)).toContain('Listening… let go to send')
+    expect(html).toMatch(/data-testid="call-hold" aria-pressed="true" aria-label="Let go to send"/)
+    expect(words(html)).toContain('Send what I said')
+    expect(html).not.toContain('hold-hint')
+  })
+
+  test('held near its limit: the warning; a tap: the hint', () => {
+    const near = draw(props({ mic: 'hold', live: { on: true, phase: 'hearing', held: true, heldUntil: Date.now() + 10_000 } }).p)
+    expect(words(near)).toMatch(/Sending in (10|9) s/)
+    const tap = draw(props({ mic: 'hold', live: { on: true, phase: 'listening', micMuted: true, holdEnd: 'tap' } }).p)
+    expect(words(tap)).toContain('Hold while you speak')
+  })
+
+  test('the switch tells the page; switching does not stop the call', async () => {
+    const { p, log } = props({ mic: 'open' })
+    const t = tree(p)
+    const group = find(t, 'call-mic')!
+    const radios = (group.props.children as ReactElement<Props>[])
+    ;(radios[1]!.props.onClick as () => void)()
+    await Promise.resolve()
+    expect(log).toEqual(['mic hold'])
   })
 })

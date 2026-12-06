@@ -5,9 +5,9 @@ import { describe, expect, test } from 'bun:test'
 import { callClock, callClockWords, startCallTicker } from '../packages/talk-sdk/src/browser/call-clock.ts'
 import { createLevelTracker, FLOOR_MIN_DB, LEVEL_EVERY_MS, rmsDb, type Level } from '../packages/talk-sdk/src/browser/level.ts'
 import { createTurnDetector, type TurnEvent, type TurnOptions } from '../packages/talk-sdk/src/browser/turns.ts'
-import { BUSY_MAX_MS, createLive, MAX_BARGE_INS, MAX_CAPS, MUTED_MAX_MS, OVERLAP_MS, ROLL_MS, ROLL_OVER_MS, type LiveEnd, type LivePhase, type LiveTurn } from '../packages/talk-sdk/src/browser/live.ts'
+import { BUSY_MAX_MS, createLive, HOLD_MAX_MS, MAX_BARGE_INS, MAX_CAPS, MUTED_MAX_MS, OVERLAP_MS, ROLL_MS, ROLL_OVER_MS, type HoldEnd, type LiveEnd, type LivePhase, type LiveTurn } from '../packages/talk-sdk/src/browser/live.ts'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
-import { RELEASE_MIC_AFTER_MS } from '../packages/talk-sdk/src/browser/ptt-timing.ts'
+import { MIN_HOLD_MS, RELEASE_MIC_AFTER_MS, TAIL_MS } from '../packages/talk-sdk/src/browser/ptt-timing.ts'
 import { createRecorder } from '../packages/talk-sdk/src/browser/recorder.ts'
 import { createPageSDK } from '../packages/talk-sdk/src/browser/sdk.ts'
 import { fakeClock, fakeMic, fakeSpeech, fakeTransport, flush } from './talk-sdk-fakes.ts'
@@ -251,6 +251,7 @@ function rig(o: {
     onLevel: l => { levels.push(l); o.hooks?.onLevel?.(l) },
     stopSpeech: () => { stops++; o.hooks?.stopSpeech?.() },
     onMute: (m, d) => o.hooks?.onMute?.(m, d),
+    onHold: (h, how) => o.hooks?.onHold?.(h, how),
     onUtterance: o.turn ?? ((b, turn) => { said.push(b); return new Promise<void>(done => turns.push({ turn, done })) }),
   }, o.options)
   /** `ms` of sound at `db`. */
@@ -1052,6 +1053,167 @@ describe('live: mute the microphone', () => {
   })
 })
 
+describe('live: hold to talk inside Live (hold / release)', () => {
+  const holdRig = (o: Parameters<typeof rig>[0] = {}) => {
+    const log: string[] = []
+    const r = rig({
+      ...o,
+      hooks: {
+        ...o.hooks,
+        onMute: (m: boolean, d: boolean) => { log.push(`mute ${m}${d ? ' discarded' : ''}`) },
+        onHold: (h: boolean, how?: HoldEnd) => { log.push(h ? 'hold' : `let go ${how}`) },
+      },
+    })
+    /** Live on, muted, the room quiet: the call screen in Hold mode. */
+    const ready = async () => { await r.live.start(); await r.sound(ROOM, 300); r.live.mute(true); log.length = 0 }
+    return Object.assign(r, { log, ready })
+  }
+  test('a held turn lasts exactly as long as the hold: long pauses and past maxTurnMs, one clip, sent at the release', async () => {
+    const r = holdRig()
+    await r.ready()
+    expect(r.live.hold()).toBe(true)
+    expect(r.live.muted).toBe(false)
+    expect(r.live.held).toBe(true)
+    expect(r.log).toEqual(['hold', 'mute false']) // the hold first: never the mic open with no hold
+    expect(alive(r)).toBe(1)
+    const made = r.mic.recorders.length
+    // A ramble: speech, 3 s thinking (far past the 900 ms pause), speech again, past the 30 s turn cap.
+    for (let i = 0; i < 9; i++) { await r.steps(speech(VOICE, 1500)); await r.sound(ROOM, 3000) }
+    expect(r.said.length).toBe(0)
+    expect(r.live.phase).toBe('hearing')
+    expect(r.mic.recorders.length).toBe(made) // one clip from the press, never cut or rolled
+    expect(r.mic.recorders[made - 1]!.stops).toBe(0)
+    expect(r.live.release()).toBe(true)
+    expect(r.said.length).toBe(0) // the tail first (the last word)
+    await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.said.length).toBe(1)
+    expect(r.live.phase).toBe('busy')
+    expect(r.live.muted).toBe(true)
+    expect(r.live.held).toBe(false)
+    expect(r.mic.tracks[0]!.enabled).toBe(false)
+    expect(r.log).toEqual(['hold', 'mute false', 'let go sent', 'mute true'])
+    // The answer is spoken while muted, and nothing records.
+    r.lastTurn.turn.speaking()
+    expect(r.live.phase).toBe('speaking')
+    expect(alive(r)).toBe(0)
+    r.lastTurn.done(); await flush()
+    expect(r.live.phase).toBe('listening')
+    expect(alive(r)).toBe(0)
+  })
+  test('let go with nothing said: nothing is sent, muted again', async () => {
+    const r = holdRig()
+    await r.ready()
+    r.live.hold()
+    await r.sound(ROOM, 2000)
+    r.live.release()
+    await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.said.length).toBe(0)
+    expect(r.live.phase).toBe('listening')
+    expect(r.live.muted).toBe(true)
+    expect(alive(r)).toBe(0)
+    expect(r.log).toEqual(['hold', 'mute false', 'let go empty', 'mute true'])
+  })
+  test('a tap (let go within MIN_HOLD_MS) sends nothing, at once', async () => {
+    const r = holdRig()
+    await r.ready()
+    r.live.hold()
+    await r.steps(speech(VOICE, MIN_HOLD_MS - 100))
+    r.live.release()
+    expect(r.live.held).toBe(false)
+    expect(r.live.muted).toBe(true)
+    await r.sound(ROOM, 1500)
+    expect(r.said.length).toBe(0)
+    expect(r.log).toEqual(['hold', 'mute false', 'let go tap', 'mute true'])
+  })
+  test('release(false) throws it away; mute(true) while held drops it too', async () => {
+    const r = holdRig()
+    await r.ready()
+    r.live.hold()
+    await r.steps(speech(VOICE, 1500))
+    r.live.release(false)
+    await r.sound(ROOM, 1500)
+    expect(r.said.length).toBe(0)
+    expect(r.live.muted).toBe(true)
+    expect(r.log.slice(-2)).toEqual(['let go dropped', 'mute true'])
+    r.log.length = 0
+    r.live.hold()
+    await r.steps(speech(VOICE, 1500))
+    r.live.mute(true)
+    await r.sound(ROOM, 1500)
+    expect(r.said.length).toBe(0)
+    expect(r.live.held).toBe(false)
+    expect(r.log).toEqual(['hold', 'mute false', 'let go dropped', 'mute true discarded'])
+  })
+  test('pressed again during the tail: the same turn goes on, one clip', async () => {
+    const r = holdRig()
+    await r.ready()
+    r.live.hold()
+    await r.steps(speech(VOICE, 1500))
+    r.live.release()
+    await r.sound(ROOM, TAIL_MS - 150)
+    expect(r.live.hold()).toBe(true)
+    await r.steps(speech(VOICE, 1500))
+    r.live.release()
+    await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.said.length).toBe(1)
+    expect(r.log).toEqual(['hold', 'mute false', 'let go sent', 'mute true'])
+  })
+  test('holding while the bot speaks talks over it (not counted against maxBargeIns); refused while busy', async () => {
+    const r = holdRig({ options: { maxBargeIns: 0 } })
+    await r.ready()
+    r.live.hold(); await r.steps(speech(VOICE, 1500)); r.live.release(); await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.live.phase).toBe('busy')
+    expect(r.live.hold()).toBe(false) // BUSY IS DEAF
+    expect(r.live.muted).toBe(true)
+    const first = r.lastTurn
+    first.turn.speaking()
+    const stops = r.stops
+    expect(r.live.hold()).toBe(true)
+    expect(first.turn.signal.aborted).toBe(true)
+    expect(r.stops).toBe(stops + 1)
+    expect(r.live.phase).toBe('listening')
+    await r.steps(speech(VOICE, 1500)); r.live.release(); await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.said.length).toBe(2)
+  })
+  test('held for holdMaxMs: what was said is sent ("cap"), and it is muted again', async () => {
+    const r = holdRig({ options: { holdMaxMs: 10_000 } })
+    await r.ready()
+    r.live.hold()
+    await r.steps(speech(VOICE, 3000)); await r.sound(ROOM, 7200)
+    expect(r.said.length).toBe(1)
+    expect(r.live.muted).toBe(true)
+    expect(r.log).toEqual(['hold', 'mute false', 'let go cap', 'mute true'])
+    expect(r.live.release()).toBe(false) // the finger lifting later: nothing held
+    expect(HOLD_MAX_MS).toBeGreaterThanOrEqual(120_000)
+  })
+  test('in Open mic (not muted) a hold works the same and leaves the mic open after', async () => {
+    const r = holdRig()
+    await r.live.start(); await r.sound(ROOM, 300)
+    r.live.hold()
+    await r.steps(speech(VOICE, 1000)); await r.sound(ROOM, 2500) // a pause that would end an open-mic turn
+    expect(r.said.length).toBe(0)
+    r.live.release(); await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.said.length).toBe(1)
+    expect(r.live.muted).toBe(false)
+    expect(r.log).toEqual(['hold', 'let go sent'])
+  })
+  test('refused while off or paused; stop() while held ends it cleanly', async () => {
+    const r = holdRig()
+    expect(r.live.hold()).toBe(false)
+    await r.ready()
+    r.live.pause()
+    expect(r.live.hold()).toBe(false)
+    r.live.resume()
+    r.live.hold()
+    await r.steps(speech(VOICE, 1000))
+    r.live.stop()
+    await flush()
+    closed(r)
+    expect(r.live.held).toBe(false)
+    expect(r.said.length).toBe(0)
+  })
+})
+
 describe('live: mute through the talk SDK', () => {
   const sdkRig = (profile: 'owner' | 'app' = 'owner') => {
     const clock = fakeClock()
@@ -1086,6 +1248,28 @@ describe('live: mute through the talk SDK', () => {
     expect(events.at(-1)).toBe(false)
     await r.sdk.live.start(); await flush()
     expect(r.sdk.getState().live.micMuted).toBe(false)
+    r.host.dispose()
+  })
+  test('live.hold() / release(): held, heldUntil and holdEnd in the state, and the mic never reads open without a hold', async () => {
+    const r = sdkRig()
+    expect(await r.sdk.live.hold()).toBe(false) // off
+    await r.sdk.live.start(); await flush()
+    await r.sound(ROOM, 300)
+    await r.sdk.live.mute(true)
+    const seen: string[] = []
+    r.sdk.on('live', l => seen.push(`${l.held ? 'held' : '-'} ${l.micMuted ? 'muted' : 'open'}`))
+    const t0 = r.mic.deps.now()
+    expect(await r.sdk.live.hold()).toBe(true)
+    expect(r.sdk.getState().live).toMatchObject({ held: true, micMuted: false, holdEnd: null, heldUntil: t0 + HOLD_MAX_MS })
+    await r.sound(VOICE, 1500); await r.sound(ROOM, 2000)
+    expect(await r.sdk.live.release()).toBe(true)
+    await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.sdk.getState().live).toMatchObject({ held: false, heldUntil: null, holdEnd: 'sent', micMuted: true })
+    expect(seen).not.toContain('- open')
+    expect(await r.sdk.live.release()).toBe(false)
+    await expect(r.sdk.live.release({ send: 'no' } as unknown as { send: boolean })).rejects.toThrow('release takes')
+    await r.sdk.live.stop()
+    expect(r.sdk.getState().live).toMatchObject({ held: false, heldUntil: null, holdEnd: null })
     r.host.dispose()
   })
   test('live.mute() takes a boolean or nothing', async () => {

@@ -2,7 +2,7 @@
 // header's quiet line, the ⋮ menu, when "Stop speaking" shows, and the message box's height.
 
 import { describe, expect, test } from 'bun:test'
-import { autoCallFailed, autoCallStep, callButton, CALLING, callCaption, callTop, talkScreen, composerButton, fieldHeight, headerStatus, MAX_FIELD_LINES, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
+import { autoCallFailed, autoCallStep, callButton, CALL_MIC_WORDS, CALLING, callCaption, callControls, callStatus, callTop, talkScreen, composerButton, fieldHeight, headerStatus, HOLD_WARN_MS, HOLD_WORDS, holdButtonWord, holdHint, holdMicStep, MAX_FIELD_LINES, readCallMic, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
 
 describe('composerButton: the microphone or Send', () => {
   test('empty and nothing attached: the microphone', () => {
@@ -171,5 +171,69 @@ describe('the call screen: when, its top line, its caption', () => {
     expect(callCaption([{ direction: 'out', text: 'Hi' }, { direction: 'in', text: 'remind me' }], id)).toEqual({ from: 'me', text: 'remind me' })
     // A line that cleans to nothing is skipped.
     expect(callCaption([{ direction: 'out', text: 'Hi' }, { direction: 'in', text: '[attached image: x.png]' }], t => t.replace(/\[attached[^\]]*\]/, '').trim())).toEqual({ from: 'bot', text: 'Hi' })
+  })
+})
+
+describe('the call screen\'s microphone: Open mic / Hold to talk', () => {
+  test('remembered as a string; anything but "hold" is Open mic, the default', () => {
+    expect(readCallMic('hold')).toBe('hold')
+    expect(readCallMic('open')).toBe('open')
+    expect(readCallMic(null)).toBe('open')
+    expect(readCallMic('HOLD')).toBe('open')
+    expect(CALL_MIC_WORDS).toEqual({ open: 'Open mic', hold: 'Hold to talk' })
+  })
+  test('controls: Mute in Open mic; the big hold button replaces it in Hold mode', () => {
+    expect(callControls('open')).toEqual({ mute: true, hold: false })
+    expect(callControls('hold')).toEqual({ mute: false, hold: true })
+  })
+  test('the line under the name', () => {
+    const base = { calling: false, muted: false, held: false, mutedWord: 'Muted' }
+    const at = (look: string) => ({ look, word: `<${look}>` })
+    // Open mic: the kit's words, "Muted" where it would listen.
+    expect(callStatus({ ...base, mode: 'open', ...at('listening') })).toBe('<listening>')
+    expect(callStatus({ ...base, mode: 'open', muted: true, ...at('hearing') })).toBe('Muted')
+    expect(callStatus({ ...base, mode: 'open', muted: true, ...at('speaking') })).toBe('<speaking>')
+    // Hold: "Hold to talk" at rest (muted by design), "Listening… let go to send" while held, then the usual.
+    expect(callStatus({ ...base, mode: 'hold', muted: true, ...at('listening') })).toBe('Hold to talk')
+    expect(callStatus({ ...base, mode: 'hold', held: true, ...at('listening') })).toBe('Listening… let go to send')
+    expect(callStatus({ ...base, mode: 'hold', held: true, ...at('hearing') })).toBe(HOLD_WORDS.held)
+    expect(callStatus({ ...base, mode: 'hold', ...at('thinking') })).toBe('<thinking>')
+    expect(callStatus({ ...base, mode: 'hold', ...at('speaking') })).toBe('<speaking>')
+    // Still calling: nothing, either way.
+    expect(callStatus({ ...base, calling: true, mode: 'hold', ...at('opening') })).toBe('')
+  })
+  test('the hold button says what holding does now', () => {
+    expect(holdButtonWord({ held: false, livePhase: 'listening' })).toBe('Hold to talk')
+    expect(holdButtonWord({ held: true, livePhase: 'hearing' })).toBe('Let go to send')
+    expect(holdButtonWord({ held: false, livePhase: 'speaking' })).toBe('Hold to interrupt')
+  })
+  test('hints: a tap, nothing heard, the limit, a refused press, and the warning near the limit', () => {
+    const base = { held: false, holdEnd: null, refused: false, livePhase: 'listening', leftMs: null, maxMs: 300_000 }
+    expect(holdHint(base)).toBeNull()
+    expect(holdHint({ ...base, holdEnd: 'tap' })).toBe('Hold while you speak')
+    expect(holdHint({ ...base, holdEnd: 'empty' })).toBe(HOLD_WORDS.empty)
+    expect(holdHint({ ...base, holdEnd: 'cap', livePhase: 'busy' })).toBe(HOLD_WORDS.cap)
+    expect(holdHint({ ...base, holdEnd: 'sent', livePhase: 'busy' })).toBeNull()
+    expect(holdHint({ ...base, holdEnd: 'tap', livePhase: 'speaking' })).toBeNull() // the answer has the floor
+    expect(holdHint({ ...base, refused: true, livePhase: 'busy' })).toBe(HOLD_WORDS.refused)
+    // Held: quiet until HOLD_WARN_MS before the limit, then the seconds left.
+    expect(holdHint({ ...base, held: true, leftMs: 60_000 })).toBeNull()
+    expect(holdHint({ ...base, held: true, leftMs: HOLD_WARN_MS })).toBe('Sending in 15 s: one turn holds 5 minutes at most')
+    expect(holdHint({ ...base, held: true, leftMs: 2_100 })).toBe('Sending in 3 s: one turn holds 5 minutes at most')
+    expect(holdHint({ ...base, held: true, leftMs: -50 })).toContain('Sending in 0 s')
+  })
+  test('the mic in Hold mode: muted as the call starts, armed once it reads muted, and an unmute with no hold is Open mic', () => {
+    const base = { mode: 'hold' as const, liveOn: true, micMuted: false, held: false, armed: false }
+    expect(holdMicStep(base)).toBe('mute')
+    expect(holdMicStep({ ...base, micMuted: true })).toBe('arm')
+    expect(holdMicStep({ ...base, micMuted: true, armed: true })).toBeNull()
+    // Held: the mic is open on purpose; nothing to do (and never a mute that would drop the hold).
+    expect(holdMicStep({ ...base, held: true, armed: true })).toBeNull()
+    expect(holdMicStep({ ...base, held: true })).toBeNull()
+    // Armed, open, no hold: the notification's Unmute (or M): back to Open mic.
+    expect(holdMicStep({ ...base, armed: true })).toBe('to-open')
+    // Open mic, or no call: nothing.
+    expect(holdMicStep({ ...base, mode: 'open' })).toBeNull()
+    expect(holdMicStep({ ...base, liveOn: false })).toBeNull()
   })
 })
