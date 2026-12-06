@@ -372,7 +372,7 @@ opens them, with every page **More** lists under it (Computers, Usage, Links, Bo
 and **Back**, **Forward** and **Reload** last (an app around the dashboard has no browser buttons of
 its own). When this computer offers an Android build (`<seeyourai home>/android/`: a binary install
 fetches each release's app there when it updates; see
-[apps/android/README.md](../apps/android/README.md)), **More** ends with **Get the Android app** and its version; the app, once installed, updates itself from the same place. On an Android phone's browser the same offer shows as one slim row at the bottom of **Home** (× hides it until a newer build); in the app, Home shows a row only when an update is waiting ("App update available · version": the app itself offers to install it), and **More** says "Android app <version> · up to date" otherwise. The page you are on is marked. Tap a row, tap outside it, or press Escape, and it closes. The header
+[apps/android/README.md](../apps/android/README.md)), **More** ends with **Get the Android app** and its version; the app, once installed, updates itself from the same place. On an Android phone's browser the same offer shows as one slim row at the bottom of **Home** (× hides it until a newer build); in the app, Home shows a row only when an update is waiting ("App update available · version" with an **Update** button that starts the install; an older app has no button and offers the install itself), and **More** says "Android app <version> · up to date" otherwise. The page you are on is marked. Tap a row, tap outside it, or press Escape, and it closes. The header
 stays at the top as the page scrolls, so the Menu is always there. The **See Your AI** name in the
 header also leads back to Bots.
 

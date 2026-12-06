@@ -11,13 +11,13 @@ const answer = { '**/api/android/latest': LATEST }
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 
 /** A page that is in the app: `window.seeyourai` as the app gives it, answering app.checkUpdate with `update`. */
-const inApp = (update: object) => async (page: Page) => {
-  await page.addInitScript(u => {
+const inApp = (update: object, updateCap = 1) => async (page: Page) => {
+  await page.addInitScript(([u, c]) => {
     (window as unknown as { seeyourai: unknown }).seeyourai = {
-      shellVersion: '2026.12.16', bridgeVersion: 1, platform: 'android', capabilities: { call: 4, update: 1 },
+      shellVersion: '2026.12.16', bridgeVersion: 1, platform: 'android', capabilities: { call: 4, update: c },
       call: async () => u, on: () => () => {},
     }
-  }, update)
+  }, [update, updateCap] as [object, number])
   await page.reload()
 }
 const androidBrowser = async (page: Page) => {
@@ -28,8 +28,8 @@ const androidBrowser = async (page: Page) => {
 const base = { motion: 'reduce', size: [390, 844] as [number, number], answer } as const
 
 export const scenes: Scene[] = [
-  shot('app-notice-update-phone', 'Home in the Android app: a slim "App update available" row below the bots', 'home-channels', {
-    ...base, path: '/', ready: drawn, act: inApp({ available: true, versionName: '2026.12.17', versionCode: 26121799 }),
+  shot('app-notice-update-phone', 'Home in the Android app: a slim "App update available" row below the bots, with its Update button', 'home-channels', {
+    ...base, path: '/', ready: drawn, act: inApp({ available: true, versionName: '2026.12.17', versionCode: 26121799 }, 2),
     then: `${drawn} && !!document.querySelector('[data-testid=app-notice][data-kind=update]')`,
   }),
   shot('app-notice-get-phone', 'Home in an Android browser: a slim "Get the Android app" row below the bots', 'home-channels', {
