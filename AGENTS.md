@@ -72,6 +72,8 @@ green (see the testing convention below — real behavior, not syntax-only).
   tmux, isolate with a private `TMUX_TMPDIR` (short path — the socket has a
   ~104-byte limit) so tests never hit this machine's real sessions. Don't ship
   engine changes on typecheck alone.
+  Run tests from the repository root (`tests/bunfig.toml` backs this up for `tests/`). The
+  error "tests must not use the real home" means the preload did not load: go to the root.
 - **Every picture in `docs/media` can be made again.** `bun run media` makes them
   from made-up data ([tools/media](tools/media/README.md)), one scene per file; it
   is the only way they are made. A PR that adds or changes one adds or changes its

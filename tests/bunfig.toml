@@ -1,0 +1,4 @@
+# Bun reads bunfig.toml from the directory it is started in only. Someone running
+# `bun test` from inside tests/ would otherwise get no preload. Keep in step with ../bunfig.toml.
+[test]
+preload = ["./preload.ts"]

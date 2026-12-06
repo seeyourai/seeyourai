@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'
-import { defaultHarnessHome } from '../src/lib/core/harness-home.ts'
+import { defaultClaudeProjects, defaultHarnessHome, underTestRunner } from '../src/lib/core/harness-home.ts'
 
 const real = join(homedir(), '.seeyourai')
 const saved = { ...process.env }
@@ -23,7 +23,22 @@ describe('defaultHarnessHome', () => {
   })
   test('outside the suite it is ~/.seeyourai, whatever SEEYOURAI_TEST_HOME says', () => {
     delete process.env.SEEYOURAI_TEST_SANDBOX
-    expect(defaultHarnessHome()).toBe(real)
+    expect(defaultHarnessHome(false)).toBe(real)
+  })
+  test('under the test runner without the sandbox (preload did not load) it refuses the real home', () => {
+    delete process.env.SEEYOURAI_TEST_SANDBOX
+    expect(() => defaultHarnessHome()).toThrow('run `bun test` from the repository root')
+    expect(() => defaultHarnessHome(true)).toThrow('tests must not use the real home')
+    expect(() => defaultClaudeProjects()).toThrow('tests must not use the real home')
+  })
+  test('with the sandbox on, the temp home is returned and nothing throws', () => {
+    expect(defaultHarnessHome(true)).toBe(process.env.SEEYOURAI_TEST_HOME!)
+  })
+  test('underTestRunner: a test file is the runner, a binary entry is not', () => {
+    expect(underTestRunner('/x/tests/a.test.ts')).toBe(true)
+    expect(underTestRunner('/x/src/cli.ts')).toBe(false)
+    expect(underTestRunner('/$bunfs/root/seeyourai')).toBe(false)
+    expect(underTestRunner()).toBe(true)
   })
 })
 
