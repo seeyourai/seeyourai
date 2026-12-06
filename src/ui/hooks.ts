@@ -1,7 +1,7 @@
 // Small shared hooks. Deliberately hand-rolled: a data-fetching library would
 // be a heavier dependency than the whole UI it serves.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { startPolling } from './poll.ts'
 
 export interface Async<T> {
@@ -132,4 +132,19 @@ export function useRunDrop(): 0 | 1 | 2 {
     return () => qs.forEach(q => q.removeEventListener('change', on))
   }, [])
   return drop
+}
+
+/** A popup that is open closes on a press outside `box`, and on Escape. The bot picker and the
+ *  Talk page's ⋮ menu share it. */
+export function useDismiss(open: boolean, box: RefObject<HTMLElement | null>, close: () => void): void {
+  const closeRef = useRef(close)
+  closeRef.current = close
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => { if (box.current && !box.current.contains(e.target as Node)) closeRef.current() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeRef.current() }
+    addEventListener('pointerdown', onDown)
+    addEventListener('keydown', onKey)
+    return () => { removeEventListener('pointerdown', onDown); removeEventListener('keydown', onKey) }
+  }, [open, box])
 }

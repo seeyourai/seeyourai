@@ -9,9 +9,9 @@ import { BOT_STATUS, statusOfState } from '../bot-status.ts'
 const elsewhere = (to: string) => /^https?:\/\//i.test(to)
 
 /** `current`: this link is the page shown (`true`), or the page shown is under it (`'location'`). */
-export function Link({ to, className, current, children }: { to: string; className?: string; current?: boolean | 'location'; children: ReactNode }) {
+export function Link({ to, className, current, role, children }: { to: string; className?: string; current?: boolean | 'location'; role?: string; children: ReactNode }) {
   return (
-    <a className={className ?? 'linkish'} href={to} aria-current={current === 'location' ? 'location' : current ? 'page' : undefined}
+    <a className={className ?? 'linkish'} href={to} role={role} aria-current={current === 'location' ? 'location' : current ? 'page' : undefined}
       onClick={e => { if (elsewhere(to) || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(to) }}>
       {children}
     </a>

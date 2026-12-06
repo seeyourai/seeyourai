@@ -110,6 +110,11 @@ export const text = (s: string) => `document.body.innerText.includes(${JSON.stri
 export const click = (sel: string, label: string) =>
   `[...document.querySelectorAll(${JSON.stringify(sel)})].find(e => e.textContent.includes(${JSON.stringify(label)})).click()`
 
+/** Tap the Talk header's Call button: Live talk starts. */
+export async function tapCall(page: Page): Promise<void> {
+  await page.locator('.talk-call-btn').click()
+}
+
 /** Until `expr` is truthy on the page. On a paused clock, the page's time runs in steps meanwhile. */
 export async function until(page: Page, expr: string, paused: boolean, what: string): Promise<void> {
   const end = Date.now() + READY_MS

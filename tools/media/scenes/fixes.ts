@@ -5,7 +5,7 @@
 import { click, COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
 
 const talk = { motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE } as const
-const orb = `!!document.querySelector('.talk-mini canvas, .talk-mini .psdk-orb')`
+const orb = `!!document.querySelector('.talk-head-face canvas, .talk-head-face .psdk-orb')`
 
 export const scenes: Scene[] = [
   shot('mail-pick-bot', "Bot Mail, after a bot is picked: that bot's letters", 'fixes', {

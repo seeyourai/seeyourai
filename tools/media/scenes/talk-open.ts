@@ -16,7 +16,7 @@ export const scenes: Scene[] = [
   // once; the picker's dot is hollow until the list comes.
   shot('talk-open', 'Talk opened on a bot while the bot list is still coming', 'talk-open', {
     ...base, size: [390, 760], hold: HOLD,
-    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-picker-btn .dot.unknown') && !!document.querySelector('.talk-mini canvas, .talk-mini .psdk-orb')`,
+    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-picker-btn .dot.unknown') && !!document.querySelector('.talk-head-face canvas, .talk-head-face .psdk-orb')`,
   }),
   // The same, with the picker opened: it says the list is loading.
   shot('talk-open-loading', 'The same, the picker opened: the list is loading', 'talk-open', {
