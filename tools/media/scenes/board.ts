@@ -1,6 +1,6 @@
 // The Board tab (stages.ts `board`): a bot's lanes as the Queue (the order the work is done in, its
 // first lane numbered), with the sort control and each card's dates; the same in Priority order; and
-// a card opened from its link (what is asked, above its form, and where it stands in the queue); and the
+// a card's own page (the description rendered, criteria, the card's feed, the Status picker); and the
 // Timeline: Activity's Work view (the page's default) on its Status changes, a status row opened to its
 // details, "All" chosen, one bot's on its Board tab, and a bot with nothing yet.
 
@@ -35,16 +35,32 @@ export const scenes: Scene[] = [
     ready: onBoard,
     final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Priority' && !document.querySelector('[data-testid="card-position"]')`,
   }),
-  // Home: what each bot is working on now and what is queued, across the bots, the other computer's too.
-  shot('home-work-queue-phone', "Home's \"Working on now\" and \"Queue\": each bot's titles, the queue numbered, another computer's bot named with its computer (phone)", 'board', {
-    path: '/', size: [390, 844], motion: 'reduce', fullPage: true,
-    ready: `${drawn} && !!document.querySelector('[data-testid="work-queue"] ol') && document.body.innerText.includes('Write the release notes')`,
-    final: `document.querySelectorAll('[data-testid="work-queue"] ol li').length >= 6`,
+  // A card's own page: read first, the properties right under the title, the description rendered,
+  // criteria to tick, the card's feed newest first, and a field to leave a note.
+  shot('task-page-phone', "A card's page: title, the properties under it, the description rendered, acceptance criteria and the card's feed (phone)", 'board', {
+    path: '/bot/helperbot/task/task-3', size: [390, 1560], motion: 'reduce',
+    ready: `${drawn} && !!document.querySelector('[data-testid="task-page"]') && !!document.querySelector('[data-testid="task-feed"] .tl-row') && ${text('The second quote includes the new washer.')}`,
+    final: `document.querySelectorAll('[data-testid="task-criteria"] input[type=checkbox]').length === 3 && !!document.querySelector('[data-testid="task-description"] strong')`,
   }),
-  shot('board-card-phone', "A task for you, opened from Home's \"Waiting on you\": what is asked, above its form (phone)", 'board', {
-    path: '/bot/helperbot/board?task=task-3', size: [390, 844], motion: 'reduce',
-    ready: `${drawn} && !!document.querySelector('[data-testid="board-sheet"] [data-testid="board-ask"]') && document.body.innerText.includes('Which one should I book?')`,
-    final: `new URLSearchParams(location.search).get('task') === 'task-3'`,
+  // The status picker open: each choice is a row, the card's own marked.
+  shot('task-page-status-phone', "A card's page with the Status picker open: the lanes as rows, this card's marked (phone)", 'board', {
+    path: '/bot/helperbot/task/task-3', size: [390, 844], motion: 'reduce',
+    ready: `${drawn} && !!document.querySelector('[data-testid="task-page"] [data-prop="status"]')`,
+    act: `document.querySelector('[data-prop="status"] .tk-row').click()`,
+    then: `!!document.querySelector('[role="listbox"]')`,
+    final: `document.querySelectorAll('[role="listbox"] [role="option"]').length === 3`,
+  }),
+  // Home with each line a link to its card, and Call and Text beside each bot's name.
+  shot('home-links-phone', 'Home: work in progress and queued, each line a link to its card, the bot name a link to its page, Call and Text beside it (phone)', 'board', {
+    path: '/', size: [390, 1300], motion: 'reduce',
+    ready: `${drawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && !!document.querySelector('[data-testid="reach"]')`,
+    final: `document.querySelectorAll('[data-testid="work-summary"] a.wq-card').length >= 6`,
+  }),
+  // A bot's own page: its Now and Queue at the top.
+  shot('bot-work-summary-phone', "A bot's page with its work in progress and queued on top, the lines linking to the cards (phone)", 'board', {
+    path: '/bot/researchbot', size: [390, 844], motion: 'reduce',
+    ready: `${drawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && ${text('Summarise the energy tariffs')}`,
+    final: `!!document.querySelector('.bot-title [data-testid="reach"]')`,
   }),
   // Activity opens on the Work view and its Status changes: the lines that tell where things stand, newest first,
   // by day, the card's title a link, the reason under the line it was given for. A row that has more to show has a Details button.

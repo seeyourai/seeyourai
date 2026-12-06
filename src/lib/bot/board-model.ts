@@ -3,6 +3,9 @@
 
 export interface BoardComment { author: string; created: string; body: string }
 
+/** One acceptance criterion, as Backlog.md writes it: `- [ ] #1 text`. `n` is its number. */
+export interface Criterion { n: number; text: string; checked: boolean }
+
 export interface BoardTask {
   id: string
   title: string
@@ -18,6 +21,8 @@ export interface BoardTask {
   description: string
   notes: string
   comments: BoardComment[]
+  /** The acceptance criteria, when the card has some. */
+  acceptance?: Criterion[]
 }
 
 export interface Board {
@@ -40,6 +45,8 @@ export type BoardAction =
   | { action: 'move'; id: string; status: string; index?: number; why?: string }
   | { action: 'done'; id: string; why?: string }
   | { action: 'note'; id: string; text: string }
+  /** Tick (or untick) one acceptance criterion, by its number. */
+  | { action: 'check'; id: string; n: number; checked: boolean }
   /** Note something down as a draft: not asked for, not in the queue. */
   | { action: 'idea'; title: string; description?: string }
   /** Accept an idea (Backlog.md's draft promote): it becomes a task, last in the queue. */

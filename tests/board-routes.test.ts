@@ -201,3 +201,48 @@ describe('the board routes', () => {
     })
   })
 })
+
+describe('one card on the feed, and a ticked criterion', () => {
+  const card = (n: number, checked: string) => `---\nid: TASK-${n}\ntitle: Card ${n}\nstatus: To Do\nassignee: []\ncreated_date: '2026-12-05 10:00'\nlabels: []\ndependencies: []\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nDo it.\n<!-- SECTION:DESCRIPTION:END -->\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [${checked}] #1 First thing\n- [ ] #2 Second thing\n<!-- AC:END -->\n`
+
+  test('?id= keeps one card\'s lines and pages the same way', async () => {
+    await machine(async ({ call }) => {
+      const post = (body: unknown) => call('POST', '/api/bot/helperbot/board', body)
+      await post({ action: 'add', title: 'First' })
+      await post({ action: 'add', title: 'Second' })
+      for (const t of ['one', 'two', 'three']) await post({ action: 'note', id: 'TASK-1', text: t })
+      await post({ action: 'note', id: 'TASK-2', text: 'other card' })
+      const feed = async (q: string) => (await (await call('GET', `/api/bot/helperbot/board/feed${q}`)).json()) as { events: { id: string; kind: string; ts: string }[]; next?: string }
+      const all = await feed('')
+      expect(all.events.some(e => e.id === 'TASK-2')).toBe(true)
+      const one = await feed('?id=TASK-1')
+      expect(one.events.length).toBe(4) // added + 3 notes
+      expect(one.events.every(e => e.id === 'TASK-1')).toBe(true)
+      // The limit counts only that card's lines, and the cursor goes on from there.
+      const page1 = await feed('?id=TASK-1&limit=3')
+      expect(page1.events).toHaveLength(3)
+      expect(page1.next).toBe(page1.events[2]!.ts)
+      const page2 = await feed(`?id=TASK-1&limit=3&before=${encodeURIComponent(page1.next!)}`)
+      expect(page2.events.every(e => e.id === 'TASK-1')).toBe(true)
+      // (this machine's clock stands still, so every line has one time: the cursor is by time, and a page after it is empty)
+      expect(page2.events).toEqual([])
+      expect((await feed('?id=TASK-99')).events).toEqual([])
+    })
+  })
+
+  test('check ticks a criterion by its number, answers the board with it, and refuses one that is not there', async () => {
+    await machine(async ({ call, dir }) => {
+      await mkdir(join(dir('helperbot'), 'backlog', 'tasks'), { recursive: true })
+      await writeFile(join(dir('helperbot'), 'backlog', 'tasks', 'task-1 - Card-1.md'), card(1, ' '))
+      const board = async () => ((await (await call('GET', '/api/bot/helperbot/board')).json()) as { tasks: { acceptance?: { n: number; text: string; checked: boolean }[] }[] }).tasks[0]!.acceptance
+      expect(await board()).toEqual([{ n: 1, text: 'First thing', checked: false }, { n: 2, text: 'Second thing', checked: false }])
+      const r = await call('POST', '/api/bot/helperbot/board', { action: 'check', id: 'TASK-1', n: 2, checked: true })
+      expect(r.status).toBe(200)
+      expect((await board())!.map(c => c.checked)).toEqual([false, true])
+      await call('POST', '/api/bot/helperbot/board', { action: 'check', id: 'TASK-1', n: 2, checked: false })
+      expect((await board())!.map(c => c.checked)).toEqual([false, false])
+      expect((await call('POST', '/api/bot/helperbot/board', { action: 'check', id: 'TASK-1', n: 9, checked: true })).status).toBe(404)
+      expect((await call('POST', '/api/bot/helperbot/board', { action: 'check', id: 'TASK-7', n: 1, checked: true })).status).toBe(404)
+    })
+  })
+})

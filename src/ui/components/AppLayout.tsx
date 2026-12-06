@@ -1,5 +1,5 @@
 // The one layout every dashboard page is drawn inside: on a desktop the sidebar, on a phone a header
-// (the brand, where you are, the Menu button), then what sits above the page (the way back, More's
+// (the brand, where you are, the Menu button), then what sits above the page (More's
 // crumb, Schedules' List/Week), the page itself and the footer. App.tsx picks the page and hands it
 // in as `children`; no page draws navigation of its own. Where things are is nav.ts.
 //
@@ -9,7 +9,7 @@
 import type { ReactNode } from 'react'
 import type { Route } from '../App.tsx'
 import { botTabHref } from '../bot-tabs.ts'
-import { backLink, DESTS, pageOf, type Dest } from '../nav.ts'
+import { DESTS, pageOf, type Dest } from '../nav.ts'
 import { Link } from './bot-parts.tsx'
 import { NavMenu } from './NavMenu.tsx'
 
@@ -36,6 +36,7 @@ function Wordmark() {
 function currentLabel(route: Route): string {
   if (route.kind === 'new') return 'New bot'
   if (route.kind === 'bot') return route.bot ?? 'Bot'
+  if (route.kind === 'task') return route.task ?? 'Card'
   if (route.kind === 'schedule') return route.schedule ?? 'Schedule'
   return pageOf(route.tab).label
 }
@@ -56,11 +57,9 @@ function SideLinks({ route }: { route: Route }) {
   )
 }
 
-/** Above a page: the way back to Bots from a bot's page, Talk and New bot; More's pages say where they sit;
- *  Schedules has List and Week; a schedule says which bot it is on. */
+/** Above a page: More's pages say where they sit; Schedules has List and Week; a schedule says which
+ *  bot it is on. (The way back to Bots is the Menu and the wordmark; there is no "all bots" link.) */
 function PageHead({ route }: { route: Route }) {
-  const back = backLink(route)
-  if (back) return <div className="small all-bots-link"><Link to={back.to}>{back.label}</Link></div>
   if (route.kind === 'schedule' && route.bot) {
     return (
       <nav className="page-crumb" aria-label="Breadcrumb">
@@ -72,7 +71,7 @@ function PageHead({ route }: { route: Route }) {
       </nav>
     )
   }
-  if (route.kind === 'bot' || route.kind === 'new' || route.kind === 'moved') return null
+  if (route.kind === 'bot' || route.kind === 'task' || route.kind === 'new' || route.kind === 'moved') return null
   const page = pageOf(route.tab)
   if (page.dest === 'more' && page.id !== 'more') {
     return (

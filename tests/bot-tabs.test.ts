@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BOT_TABS, boardTaskOf, botTabHref, botTabOf, type BotTab } from '../src/ui/bot-tabs.ts'
+import { BOT_TABS, boardTaskOf, botTabHref, botTabOf, taskHref, type BotTab } from '../src/ui/bot-tabs.ts'
 import { calendarFor } from '../src/ui/bot-calendar.ts'
 
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
@@ -48,30 +48,34 @@ describe('the tab in the address', () => {
   })
 })
 
-describe('a card on the Board, in the address', () => {
-  test('the task rides along as ?task=, and reads back, for an id with a dot', () => {
-    const href = botTabHref('helperbot', 'board', 'back-100.2')
-    expect(href).toBe('/bot/helperbot/board?task=back-100.2')
-    expect(boardTaskOf(href)).toBe('back-100.2')
-    expect(parseRoute(href)).toMatchObject({ kind: 'bot', bot: 'helperbot', botTab: 'board', path: '' })
+describe("a card's page, in the address", () => {
+  test('it is /bot/<name>/task/<id>, and reads back, for an id with a dot', () => {
+    const href = taskHref('helperbot', 'back-100.2')
+    expect(href).toBe('/bot/helperbot/task/back-100.2')
+    expect(parseRoute(href)).toMatchObject({ kind: 'task', bot: 'helperbot', task: 'back-100.2' })
   })
-  test('an id is encoded: spaces, slashes, & and + come back as they went', () => {
+  test('an id and a bot name are encoded: spaces, slashes, & and + come back as they went', () => {
     for (const id of ['TASK 7', 'a/b', 'x&y=z', 'c++', 'ünï-1']) {
-      const href = botTabHref('my bot', 'board', id)
-      expect(href).toBe(`/bot/my%20bot/board?task=${encodeURIComponent(id)}`)
-      expect(boardTaskOf(href)).toBe(id)
-      expect(parseRoute(href)).toMatchObject({ bot: 'my bot', botTab: 'board' })
+      const href = taskHref('my bot', id)
+      expect(href).toBe(`/bot/my%20bot/task/${encodeURIComponent(id)}`)
+      expect(parseRoute(href)).toMatchObject({ kind: 'task', bot: 'my bot', task: id })
     }
   })
-  test('no task: the plain tab; the address names no card', () => {
+  test('an old Board address with ?task= is sent on to the card\'s page', () => {
+    expect(parseRoute('/bot/helperbot/board?task=back-100.2')).toMatchObject({ kind: 'moved', to: '/bot/helperbot/task/back-100.2' })
+    expect(parseRoute('/bot/my%20bot/board?task=TASK%207')).toMatchObject({ kind: 'moved', to: '/bot/my%20bot/task/TASK%207' })
+    expect(boardTaskOf('/bot/helperbot/board?task=back-100.2')).toBe('back-100.2')
+  })
+  test('the plain Board tab names no card', () => {
     expect(botTabHref('helperbot', 'board')).toBe('/bot/helperbot/board')
     expect(boardTaskOf('/bot/helperbot/board')).toBe('')
-    expect(boardTaskOf('/bot/helperbot/board?other=1')).toBe('')
     expect(boardTaskOf('/bot/helperbot/board?task=')).toBe('')
+    expect(parseRoute('/bot/helperbot/board')).toMatchObject({ kind: 'bot', botTab: 'board' })
+    expect(parseRoute('/bot/helperbot/board?task=')).toMatchObject({ kind: 'bot', botTab: 'board' })
   })
-  test('only the Board takes a task; the folder only Memory', () => {
+  test('only Memory takes something to open: the folder', () => {
     expect(botTabHref('helperbot', 'chat', 'TASK-1')).toBe('/bot/helperbot')
-    expect(botTabHref('helperbot', 'board', 'memory/notes')).toBe('/bot/helperbot/board?task=memory%2Fnotes')
+    expect(botTabHref('helperbot', 'board', 'TASK-1')).toBe('/bot/helperbot/board')
     expect(botTabHref('helperbot', 'memory', 'TASK-1')).toBe('/bot/helperbot/memory?path=TASK-1')
   })
 })

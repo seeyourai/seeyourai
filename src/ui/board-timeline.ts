@@ -5,7 +5,7 @@
 
 import { assigneeKind, isDone, isHuman, laneName } from '../lib/bot/board-model.ts'
 import type { FeedBy, FeedEvent } from '../lib/bot/board-feed-event.ts'
-import { botTabHref } from './bot-tabs.ts'
+import { botTabHref, taskHref } from './bot-tabs.ts'
 
 /** The statuses a board starts with; used to name a lane when the board's own are not known (the all-bots timeline). */
 const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done']
@@ -147,19 +147,19 @@ export function groupByDay(events: readonly FeedEvent[], now: Date): DayGroup[] 
 
 // ---------------------------------------------------------------- links
 
-/** Where a line's title goes: that card on its bot's Board. A card that is gone, or was only an idea, has no card to open, so the title goes to the board. */
+/** Where a line's title goes: that card's page. A card that is gone, or was only an idea, has no page, so the title goes to the board. */
 export function cardHref(e: Pick<FeedEvent, 'bot' | 'id' | 'kind'>): string {
-  const open = e.kind === 'removed' || e.kind === 'idea' || e.kind === 'sent-back' ? '' : e.id
-  return botTabHref(e.bot, 'board', open)
+  return e.kind === 'removed' || e.kind === 'idea' || e.kind === 'sent-back' ? botTabHref(e.bot, 'board') : taskHref(e.bot, e.id)
 }
 
 // ---------------------------------------------------------------- pages
 
-/** The address of a feed page: one bot's, or every bot's on this computer; `before` is the `next` of the page before it. */
-export function feedUrl(bot: string | undefined, o: { limit?: number; before?: string } = {}): string {
+/** The address of a feed page: one bot's, or every bot's on this computer; `before` is the `next` of the page before it; `id` keeps one card's lines. */
+export function feedUrl(bot: string | undefined, o: { limit?: number; before?: string; id?: string } = {}): string {
   const q = new URLSearchParams()
   if (o.limit) q.set('limit', String(o.limit))
   if (o.before) q.set('before', o.before)
+  if (o.id && bot) q.set('id', o.id) // one card's lines: only on a bot's own feed
   const qs = q.toString()
   return `${bot ? `/api/bot/${encodeURIComponent(bot)}` : '/api'}/board/feed${qs ? `?${qs}` : ''}`
 }

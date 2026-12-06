@@ -85,8 +85,6 @@ code, pre, .mono { font-family: var(--mono); }
   font-size: 15px; font-weight: 600; color: var(--text); min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* "← all bots", above a bot's page, Talk and New bot. */
-.all-bots-link { margin-bottom: 14px; }
 
 /* The Menu: a button in the header, and under it the places and every page More lists. */
 .menu { flex: none; }
@@ -254,7 +252,9 @@ button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; 
 /* Home: Working on now / Queue. One block per bot; the bot's name, then its titles. */
 .wq-group { padding: 11px 14px; border-top: 1px solid var(--border-soft); }
 .wq-group:first-child { border-top: 0; }
-.wq-bot { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--text); }
+.wq-head { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: -6px 0 0; }
+.wq-head .sp { flex: 1 1 auto; }
+.wq-bot { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-height: 44px; align-content: center; min-width: 0; font-size: 13px; color: var(--text); }
 .wq-bot b { font-family: var(--mono); font-weight: 600; }
 a.wq-bot:hover b { text-decoration: underline; }
 .wq-host { font-size: 11.5px; color: var(--text-faint); }
@@ -265,6 +265,8 @@ a.wq-bot:hover b { text-decoration: underline; }
 .wq-numbered li::before { content: attr(value) "."; flex: none; min-width: 1.6em; text-align: right; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .wq-list .wq-more { color: var(--text-faint); font-size: 12.5px; }
 .wq-numbered .wq-more::before { content: none; }
+.wq-card { color: inherit; display: inline-block; min-height: 28px; }
+.wq-card:hover { text-decoration: underline; }
 .wq-empty { margin: 0 2px; font-size: 13px; color: var(--text-faint); }
 
 .botlist { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
@@ -363,21 +365,10 @@ a.botrow:hover { background: #141414; }
 .bd-drop { height: 3px; border-radius: 2px; background: var(--accent); flex: none; margin: -3px 0; }
 .bd-add { display: flex; gap: 6px; padding: 10px 10px 0; }
 .bd-add .field { flex: 1 1 auto; min-width: 0; }
-.bd-modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 60; display: grid; place-items: center; padding: 14px; }
-.bd-sheet { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); width: min(560px, 100%); max-height: 100%; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
-.bd .bd-sheet > * { flex: none; } /* the sheet scrolls; a field is never squeezed to a line to fit it (.field is flex: 1) */
-.bd-sheet-head { display: flex; align-items: center; gap: 8px; }
-.bd-sheet-head .sp { flex: 1 1 auto; }
-.bd-sheet-title { font-size: 16px; font-weight: 600; }
 .bd-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .bd-inline { flex: 1 1 120px; min-width: 100px; }
 .bd-text { resize: vertical; font-family: inherit; }
-.bd-notes { white-space: pre-wrap; font-size: 13px; color: var(--text-dim); background: var(--raised); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
-.bd-ask { display: flex; flex-direction: column; gap: 4px; }
-.bd-ask-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.45; background: var(--raised); border-radius: 8px; padding: 10px 12px; }
-.bd-comment { background: var(--raised); border-radius: 8px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.bd-note { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.bd-note .field { width: 100%; }
+.bd-comment { margin-top: 6px; background: var(--raised); border-radius: 8px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bd-ideas { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 12px; display: flex; flex-direction: column; min-width: 0; }
 .bd-ideas-hint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .bd-ideas-none { padding: 10px 0; }
@@ -397,18 +388,15 @@ a.botrow:hover { background: #141414; }
 .bd-card.pri-high { box-shadow: inset 2px 0 0 rgba(245,165,36,.55); }
 .bd-dates { margin-top: 6px; font-size: 11.5px; color: var(--text-faint); }
 .bd-dates .by { color: var(--text-dim); }
-.bd-when { display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .bd-pos { display: inline-block; min-width: 20px; margin-right: 7px; padding: 0 5px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-dim); font: 600 11px/18px var(--mono); text-align: center; vertical-align: 1px; }
-.bd-where { font-size: 13px; }
 .bd-more { background: none; border: 1px dashed var(--border); color: var(--text-dim); border-radius: 8px; padding: 9px 11px; min-height: 40px; font: inherit; font-size: 12.5px; cursor: pointer; }
 .bd-more:hover { color: var(--text); }
 /* On a phone: targets a thumb can hit, no zoom when a field is focused, no page swipe-back from the lanes. */
 @media (max-width: 859px), (pointer: coarse) {
   .bd-lanes { overscroll-behavior-x: contain; }
   .bd-plus { width: 40px; height: 40px; font-size: 18px; }
-  .bd-sheet .chip, .bd-sheet .btn.slim, .bd-add .btn.slim { min-height: 40px; }
-  .bd-sheet .field, .bd-add .field { font-size: 16px; }
-  .bd-sheet-head .btn { padding-left: 16px; padding-right: 16px; }
+  .bd-add .btn.slim { min-height: 40px; }
+  .bd-add .field { font-size: 16px; }
 }
 
 .row { display: flex; align-items: center; gap: 10px; }
@@ -1249,3 +1237,97 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
 .tl-homelink { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; font-size: 13px; color: var(--text-dim); }
 .tl-homelink:hover { color: var(--text); }
 @media (min-width: 860px) { .tl { max-width: 760px; } }
+
+/* ---------- Call / Text beside a bot's name ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.reach { display: inline-flex; gap: 6px; flex: none; }
+.reach-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-dim); }
+.reach-btn:hover { color: var(--text); border-color: #3a3a3a; }
+.bot-title { display: flex; align-items: flex-start; gap: 10px; }
+.bot-title .sp { flex: 1 1 auto; }
+.bot-title h1 { min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------- a card's page ---------- */
+.tk { max-width: 1040px; }
+.tk-crumb { margin-bottom: 6px; }
+.tk-head { margin-bottom: 12px; }
+.tk-idline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 44px; }
+.tk-idline .sp { flex: 1 1 auto; }
+.tk-title { margin: 2px 0 0; font-size: 24px; line-height: 1.25; letter-spacing: -0.02em; font-weight: 650; }
+.tk-title-btn { all: unset; display: block; box-sizing: border-box; width: 100%; min-height: 44px; cursor: text; overflow-wrap: anywhere; border-radius: 6px; }
+.tk-title-btn:hover, .tk-title-btn:focus-visible { background: var(--raised); }
+.tk-title-edit { width: 100%; font: inherit; font-size: 20px; font-weight: 600; resize: vertical; }
+.tk-status { display: inline-flex; align-items: center; min-height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--raised); color: var(--text-dim); }
+.tk-status.doing { color: var(--accent); border-color: rgba(249,115,22,.45); }
+.tk-status.done { color: var(--ok); border-color: rgba(34,197,94,.45); }
+.tk-waiting { display: inline-flex; align-items: center; min-height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #111; background: var(--warn); }
+.tk-menu { position: relative; }
+.tk-icon { width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-size: 20px; line-height: 1; cursor: pointer; }
+.tk-menu-list { position: absolute; right: 0; top: 48px; z-index: 20; min-width: 210px; margin: 0; padding: 6px; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.tk-menu-list button, .tk-menu-link { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 12px; background: none; border: 0; border-radius: 6px; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.tk-menu-list button:hover, .tk-menu-link:hover { background: var(--raised); }
+.tk-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.tk-props { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; align-self: start; }
+.tk-prop { border-top: 1px solid var(--border-soft); }
+.tk-prop:first-child { border-top: 0; }
+.tk-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 14px; background: none; border: 0; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.tk-row.static { cursor: default; }
+button.tk-row:hover { background: var(--raised); }
+.tk-k { flex: 0 0 96px; font-size: 12.5px; color: var(--text-dim); }
+.tk-v { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.tk-caret { flex: none; color: var(--text-faint); transition: transform .12s; }
+.tk-prop.open .tk-caret { transform: rotate(180deg); }
+.tk-labels { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.tk-choices { display: flex; flex-direction: column; padding: 4px 8px 8px; background: var(--raised); border-top: 1px solid var(--border-soft); }
+.tk-opt { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; background: none; border: 0; border-radius: 6px; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.tk-opt:hover { background: var(--surface); }
+.tk-opt.on { font-weight: 600; }
+.tk-tick { flex: none; width: 16px; color: var(--accent); }
+.tk-other { display: flex; gap: 6px; padding: 6px 4px 0; }
+.tk-other .field { flex: 1 1 auto; min-width: 0; font-size: 16px; min-height: 44px; }
+.tk-other .btn { min-height: 44px; }
+.tk-steps { display: flex; gap: 6px; padding: 0 14px 10px; flex-wrap: wrap; }
+.tk-steps .btn { min-height: 44px; }
+.tk-main { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+.tk-sec { min-width: 0; }
+.tk-sec-head { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.tk-sec-head .btn { margin-left: auto; min-height: 44px; }
+.tk-h { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--text-faint); font-weight: 600; }
+.tk-sec > .tk-h { margin-bottom: 8px; }
+.tk-desc-edit { width: 100%; font-size: 16px; margin-bottom: 8px; }
+.tk-checks { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.tk-checks li { border-top: 1px solid var(--border-soft); }
+.tk-checks li:first-child { border-top: 0; }
+.tk-checks label { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 11px 14px; font-size: 14.5px; line-height: 1.4; cursor: pointer; }
+.tk-checks input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); }
+.tk-checks label.done span { color: var(--text-faint); text-decoration: line-through; }
+.tk-note { display: flex; flex-direction: column; gap: 8px; align-items: stretch; margin-top: 14px; }
+.tk-note .field { width: 100%; font-size: 16px; }
+.tk-note .btn { align-self: flex-end; min-height: 44px; }
+.tk-all-notes summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-size: 13px; color: var(--text-dim); }
+.tk-comment-text { white-space: pre-wrap; }
+.tk .bd-row { gap: 8px; }
+.tk .bd-row .btn { min-height: 44px; }
+@media (min-width: 900px) {
+  .tk-grid { grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; }
+  .tk-props { grid-column: 2; grid-row: 1; }
+  .tk-main { grid-column: 1; grid-row: 1; }
+  .tk-title { font-size: 28px; }
+}
+
+/* ---------- Markdown (a card's description and notes) ---------- */
+.md { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md-p { margin: 0 0 10px; white-space: pre-line; }
+.md-h { margin: 16px 0 6px; font-size: 15px; font-weight: 650; color: var(--text); }
+h3.md-h { font-size: 17px; }
+.md-list { margin: 0 0 10px; padding-left: 22px; }
+.md-list li { padding: 2px 0; }
+.md-list .md-task { list-style: none; margin-left: -22px; }
+.md-box { margin-right: 6px; color: var(--text-dim); }
+.md-code { font-family: var(--mono); font-size: .88em; background: var(--raised); border-radius: 4px; padding: 1px 5px; }
+.md-pre { margin: 0 0 10px; padding: 10px 12px; background: #0d0d0d; border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; font-size: 12.5px; line-height: 1.45; }
+.md-pre code { font-family: var(--mono); }
+.md-quote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--border); color: var(--text-dim); white-space: pre-line; }
+.md-hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }

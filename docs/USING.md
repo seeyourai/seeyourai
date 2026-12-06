@@ -334,19 +334,36 @@ speech recognition, which would upload the audio.
 Each bot's Board tab shows its `backlog/` folder ([Backlog.md](https://github.com/MrLesk/Backlog.md)'s
 files) as lanes of cards. **To Do** is the queue of accepted work in the order it will be done
 (Backlog.md's own: position, then priority, then id), numbered 1, 2, 3; drag a card, or use **To top**,
-**Up** and **Down** in its sheet on a phone, to change it. **Sort** at the top (kept on this device)
+**Up** and **Down** on its page on a phone, to change it. Tapping a card opens its page (below). **Sort** at the top (kept on this device)
 swaps the queue for Priority (yours first), Newest, Oldest first or Title, without touching the
 files; each card says when it was updated and created, and **Done** shows its newest 10 with **Show all**.
 
 **Timeline**, the switch above the lanes, is what changed on the board, newest first and grouped by day:
 a card added, started, finished or moved, a note, a change of priority or place in the queue, an idea
-accepted. Each line says in plain words what happened and has the card's title as a link that opens the
-card; under it is why, when whoever made the change said, and `bot` or `you` says who made it. It opens
+accepted. Each line says in plain words what happened and has the card's title as a link to the
+card's page; under it is why, when whoever made the change said, and `bot` or `you` says who made it. It opens
 on **Status changes**, the lines that tell where things stand; tap **Details** on one to see the other
 lines for that card since it last changed status (notes, edits, the reasons), and choose **All** to see
 every line. **Load older** goes further back. The same list for every bot on this computer is what
 **Activity** opens on (its **Work** view; **Messages & system** is next to it), and Home's
 **Working on now** has a **Timeline** link to it.
+
+**A card's page** (`/bot/<name>/task/<id>`) is read first: the title, then a block of properties
+(**Status**, **Priority**, **Assignee**, including **You** for "waiting on you", **Labels**, the dates),
+each of which you tap to choose from; a choice is saved at once and put back, with the reason, if the
+daemon refuses it. Tap the title to rename it. The description is shown as Markdown (headings, lists,
+bold, italic, code, links; never HTML) and **Edit** turns it into a text box with **Save** and
+**Cancel**. **Acceptance criteria** (Backlog.md's `- [ ] #1 …` lines) are checkboxes you can tick. Under
+them is that card's own feed, newest first, with **Add a note…** at its end; the **⋯** menu has Mark done and
+Send back to ideas. On a wide screen the description and feed sit left and the properties right.
+An old `?task=` address still works and goes to the card's page.
+
+**Home** lists what each bot is **working on now** and what is **queued**, every line a link to its
+card, and the **same two lists sit at the top of that bot's own page**. The bot's name opens its page,
+and beside it are **Call** (opens Talk; the microphone is not started for you) and **Text** (its chat),
+shown only for a bot that can be reached. A bot on another computer links to that computer's own
+dashboard at the same path, using the address `Computers` already knows; when there is none, the line
+stays text.
 
 ## Getting around the dashboard
 
@@ -355,8 +372,8 @@ phone there is no bar along the bottom, on any page: the **Menu** button at the 
 opens them, with every page **More** lists under it (Computers, Usage, Links, Bot Mail and the rest),
 and **Back**, **Forward** and **Reload** last (an app around the dashboard has no browser buttons of
 its own). The page you are on is marked. Tap a row, tap outside it, or press Escape, and it closes. The header
-stays at the top as the page scrolls, so the Menu is always there. A bot's page, Talk and New bot have
-**← all bots** above them.
+stays at the top as the page scrolls, so the Menu is always there. The **See Your AI** name in the
+header also leads back to Bots.
 
 ## Signing in
 

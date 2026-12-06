@@ -11,7 +11,7 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { detailsHref, talkHref } from '../src/ui/links.ts'
-import { backLink, badgeText, DESTS, MORE_ITEMS, PAGES, menuBadge, menuItems, pageAt, pageOf, type PageId } from '../src/ui/nav.ts'
+import { badgeText, DESTS, MORE_ITEMS, PAGES, menuBadge, menuItems, pageAt, pageOf, type PageId } from '../src/ui/nav.ts'
 
 interface Route { kind: string; tab: string; to?: string; bot?: string; botTab?: string; unknown?: true }
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
@@ -164,21 +164,14 @@ describe('no bottom tab bar', () => {
     expect(home).toContain('aria-label="Menu"')
   })
 
-  test('the way back to Bots is the layout\'s: on a bot\'s page, Talk and New bot, once, not on the other pages', () => {
-    for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/talk', '/talk?bot=helperbot', '/new', '/new?made=helperbot']) {
-      expect(layout(href).split('← all bots').length - 1).toBe(1)
+  test('no page carries an "all bots" link: the Menu and the wordmark lead back to Bots', () => {
+    for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/bot/helperbot/task/TASK-1', '/talk', '/talk?bot=helperbot', '/new', '/', '/more']) {
+      const html = layout(href)
+      expect(html).not.toContain('all bots')
+      expect(html).toContain('class="wordmark" href="/"')
+      expect(html).toContain('aria-label="Menu"')
     }
-    for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/new']) expect(draw(href).split('← all bots').length - 1).toBe(1)
-    for (const href of ['/', '/activity', '/schedules', '/more', '/usage', '/setup', '/schedules/alpha/plant-check']) expect(layout(href)).not.toContain('← all bots')
-  })
-
-  test('backLink is decided by the route alone', () => {
-    expect(backLink({ kind: 'bot', tab: 'home' })).toEqual({ label: '← all bots', to: '/' })
-    expect(backLink({ kind: 'new', tab: 'home' })).toEqual({ label: '← all bots', to: '/' })
-    expect(backLink({ kind: 'tab', tab: 'talk' })).toEqual({ label: '← all bots', to: '/' })
-    expect(backLink({ kind: 'tab', tab: 'home' })).toBeNull()
-    expect(backLink({ kind: 'schedule', tab: 'schedules' })).toBeNull()
-    expect(backLink({ kind: 'setup', tab: 'setup' })).toBeNull()
+    for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/new']) expect(draw(href)).not.toContain('all bots')
   })
 })
 

@@ -1,11 +1,11 @@
 // A bot's board (lib/bot/board.ts): GET /api/bot/<name>/board reads the bot's backlog/ folder,
-// POST changes it (add, edit, move, done, note, idea, accept, sendback) and mails the bot one short line about the
+// POST changes it (add, edit, move, done, note, check, idea, accept, sendback) and mails the bot one short line about the
 // change, from the dashboard, so it notices. GET /api/board/waiting is the tasks assigned to
 // the person, across this computer's bots, for Home, in the order to do them (priority, then
 // what they unblock, then age). GET /api/board/work is each bot's Now (In Progress) and numbered
 // Queue (To Do): this computer's bots and, unless ?local=1, the other computers' too.
 // GET /api/bot/<name>/board/feed and GET /api/board/feed (every bot on this computer, merged) are the
-// log of card changes, newest first (lib/bot/board-feed.ts); `limit` and `before` (an event's ts) page back through it.
+// log of card changes, newest first (lib/bot/board-feed.ts); `limit` and `before` (an event's ts) page back through it, and `id` keeps one card's lines.
 //
 // Task text is the bot's and the person's own words: full access only, like the activity route.
 // Only the bot's own folder is read, from its declared BOT_DIR, and only backlog/.
@@ -32,7 +32,7 @@ export interface BoardOpts {
 
 const BOARD_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/board$/
 const FEED_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/board\/feed$/
-const ACTIONS = new Set(['add', 'edit', 'move', 'done', 'note', 'idea', 'accept', 'sendback'])
+const ACTIONS = new Set(['add', 'edit', 'move', 'done', 'note', 'idea', 'accept', 'sendback', 'check'])
 
 export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: BoardOpts): Promise<Response | null> {
   const bots = knownBots(o)
@@ -70,11 +70,13 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     if (req.method !== 'GET') return no('GET only', 405)
     const limit = Math.max(1, Math.min(200, Math.floor(Number(url.searchParams.get('limit'))) || 50))
     const before = url.searchParams.get('before') || undefined
+    // One card's lines only (`id`): filtered where the file is read, paged the same way.
+    const id = url.searchParams.get('id') || undefined
     const now = (o.now ?? (() => new Date()))()
     try {
       const refs = fm ? [await resolveBotRef(fm[1]!, bots)] : await botRefs(bots)
       if (fm && !refs[0]) return no(`unknown bot: ${fm[1]}`, 404)
-      const feeds: FeedEvent[][] = await Promise.all(refs.map(r => loadFeed(r!.dir, r!.name, now, { limit, before })))
+      const feeds: FeedEvent[][] = await Promise.all(refs.map(r => loadFeed(r!.dir, r!.name, now, { limit, before, id })))
       const events = mergeFeeds(feeds, limit)
       return Response.json({ ...(fm ? { bot: refs[0]!.name } : {}), events, ...(events.length === limit ? { next: events[events.length - 1]!.ts } : {}) }, nostore)
     } catch (err) {
@@ -92,7 +94,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     if (req.method === 'GET') return Response.json({ bot: ref.name, ...(await loadBoard(ref.dir)) }, nostore)
 
     const body = (await req.json().catch(() => null)) as (Record<string, unknown> & { action?: string }) | null
-    if (!body || typeof body.action !== 'string' || !ACTIONS.has(body.action)) return no('action must be add, edit, move, done, note, idea, accept or sendback', 400)
+    if (!body || typeof body.action !== 'string' || !ACTIONS.has(body.action)) return no('action must be add, edit, move, done, note, check, idea, accept or sendback', 400)
     const done = await changeBoard(ref.dir, body as unknown as BoardAction, (o.now ?? (() => new Date()))(), undefined, { bot: ref.name, by: 'person' })
     let mailed = false
     if (done.summary) {

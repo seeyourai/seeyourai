@@ -4,19 +4,19 @@
 // Each lane is ordered by the Sort control at the top (queue, priority, newest, oldest or title;
 // board-sort.ts), remembered on this device. The Queue is the order the work is done in: its first
 // lane numbers its cards, and a card is put in another place there by drag or from its sheet.
-// Drag a card to another lane, or, in the Queue, to another place in its lane; tap it for its details and to leave a note. What the person changes
-// here is mailed to the bot (the daemon does that).
+// Drag a card to another lane, or, in the Queue, to another place in its lane; tap it to open its page
+// (components/TaskPage.tsx), where it is read and changed. What the person changes is mailed to the bot (the daemon does that).
 // Ideas (Backlog.md's drafts) sit above the lanes: noted, not accepted. Accept puts one last in the queue;
-// a queued task's sheet can send it back. The default statuses are shown as Queue, Now and Done (laneName).
+// a queued task's page can send it back. The default statuses are shown as Queue, Now and Done (laneName).
 
 import { useEffect, useState } from 'react'
 import { api, type BotBoard } from '../api.ts'
-import { assigneeKind, HUMAN, isDone, laneName, PRIORITIES, priorityOf, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
-import { cutLane, dateParts, DEFAULT_SORT, DONE_SHOWN, followedDate, fullDates, queueIndex, readSort, reorderable, SORT_INFO, SORT_MODES, writeSort, type QueueStep, type SortMode } from '../board-sort.ts'
-import { cardOpen, chipLabel, dropIndex, laneCards, moveFor, parseLabels, showsPosition } from '../board-view.ts'
+import { assigneeKind, isDone, laneName, priorityOf, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
+import { cutLane, dateParts, DEFAULT_SORT, DONE_SHOWN, followedDate, readSort, reorderable, SORT_INFO, SORT_MODES, writeSort, type SortMode } from '../board-sort.ts'
+import { chipLabel, dropIndex, laneCards, moveFor, showsPosition } from '../board-view.ts'
 import { deviceKV } from '../chat-seen.ts'
-import { botTabHref, boardTaskOf } from '../bot-tabs.ts'
-import { navigate, usePathname, usePoll } from '../hooks.ts'
+import { taskHref } from '../bot-tabs.ts'
+import { navigate, usePoll } from '../hooks.ts'
 import { ErrorBox } from './basics.tsx'
 import { TimelineView } from './Timeline.tsx'
 
@@ -44,27 +44,20 @@ export function BoardTab({ bot }: { bot: string }) {
     }
   }
 
-  // The open card is in the address (?task=), so it can be linked, reloaded and gone back from.
-  const open = boardTaskOf(usePathname()) || null
-  const onOpen = (id: string | null, replace = false) => {
-    const url = botTabHref(bot, 'board', id ?? '')
-    if (id && !replace) navigate(url, { state: { sheet: id } })
-    // Closing a sheet this page opened is Back, so the history is not left with a doubled board.
-    else if (!id && !replace && history.state?.sheet) history.back()
-    else navigate(url, { replace: true })
-  }
+  // A card opens on its own page.
+  const onOpen = (id: string) => navigate(taskHref(bot, id))
 
-  // The Board is the default; the Timeline is what changed on it. A card opened (from the timeline too) is on the Board.
+  // The Board is the default; the Timeline is what changed on it.
   const [view, setView] = useState<'board' | 'timeline'>('board')
   useEffect(() => setView('board'), [bot])
-  const onTimeline = view === 'timeline' && !open
+  const onTimeline = view === 'timeline'
 
   if (!board) return poll.error ? <ErrorBox error={poll.error} /> : <div className="spin">Loading the board…</div>
   return (
     <>
       <div className="tl-switch" role="group" aria-label="Show the">
         {(['board', 'timeline'] as const).map(v => (
-          <button key={v} type="button" className={`tl-seg${(v === 'timeline') === onTimeline ? ' on' : ''}`} aria-pressed={(v === 'timeline') === onTimeline} onClick={() => { setView(v); if (open && v === 'timeline') onOpen(null, true) }}>
+          <button key={v} type="button" className={`tl-seg${(v === 'timeline') === onTimeline ? ' on' : ''}`} aria-pressed={(v === 'timeline') === onTimeline} onClick={() => setView(v)}>
             {v === 'board' ? 'Board' : 'Timeline'}
           </button>
         ))}
@@ -73,16 +66,16 @@ export function BoardTab({ bot }: { bot: string }) {
       {poll.error && !error && <ErrorBox error={`${poll.error}. Showing the last good board.`} />}
       {onTimeline
         ? <TimelineView bot={bot} statuses={board.statuses} />
-        : <BoardView bot={bot} board={board} act={act} open={open} onOpen={onOpen} sort={sort} onSort={onSort} />}
+        : <BoardView bot={bot} board={board} act={act} onOpen={onOpen} sort={sort} onSort={onSort} />}
     </>
   )
 }
 
 /** The lanes and their cards, for a board already read. */
-export function BoardView({ bot, board, act, open = null, onOpen = () => {}, sort = DEFAULT_SORT, onSort = () => {}, now = Date.now() }: {
+export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_SORT, onSort = () => {}, now = Date.now() }: {
   bot: string; board: Board; act: Act
-  /** The id of the card whose details are open, and how to open one (null: close; `replace`: no new history entry). */
-  open?: string | null; onOpen?: (id: string | null, replace?: boolean) => void
+  /** What a tap on a card does: open its page. */
+  onOpen?: (id: string) => void
   /** How the lanes are ordered, and what changes it. */
   sort?: SortMode; onSort?: (m: SortMode) => void
   /** The time the cards' ages are told from (a test fixes it). */
@@ -94,8 +87,6 @@ export function BoardView({ bot, board, act, open = null, onOpen = () => {}, sor
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [drag, setDrag] = useState<string | null>(null)
   const [over, setOver] = useState<{ lane: string; index: number } | null>(null)
-  const { task, stale } = cardOpen(board, open)
-  useEffect(() => { if (stale) onOpen(null, true) }, [stale]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const dragFrom = drag ? board.tasks.find(t => t.id === drag)?.status : undefined
   // Another place in the same lane means something only in the Queue's lanes; elsewhere it is not a drop at all.
@@ -194,12 +185,6 @@ export function BoardView({ bot, board, act, open = null, onOpen = () => {}, sor
           )
         })}
       </div>
-      {task && (
-        <Sheet
-          key={task.id} task={task} bot={bot} statuses={board.statuses} act={act} onClose={() => onOpen(null)}
-          queue={showsPosition(sort, task.status, board.statuses) ? laneCards(board, task.status, sort) : undefined}
-        />
-      )}
     </div>
   )
 }
@@ -308,125 +293,5 @@ function AddCard({ onAdd, onCancel, placeholder = 'What needs doing?' }: { onAdd
       <input className="field" autoFocus value={title} placeholder={placeholder} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') onCancel() }} maxLength={200} />
       <button className="btn slim" type="submit" disabled={!title.trim()}>Add</button>
     </form>
-  )
-}
-
-/** Where a card stands in the queue, and the three ways to move it: up one, down one, to the top. */
-function QueueSteps({ task, queue, act }: { task: BoardTask; queue: BoardTask[]; act: Act }) {
-  const at = queue.findIndex(t => t.id === task.id)
-  if (at < 0) return null
-  const go = (step: QueueStep) => {
-    const index = queueIndex(queue, task.id, step)
-    if (index !== null) void act({ action: 'move', id: task.id, status: task.status, index })
-  }
-  return (
-    <div className="bd-row" data-testid="queue-steps">
-      <span className="small muted">In the queue</span>
-      <b className="bd-where">{at + 1} of {queue.length}</b>
-      <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'top') === null} onClick={() => go('top')}>To top</button>
-      <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'up') === null} onClick={() => go('up')} aria-label="Move up one place">↑ Up</button>
-      <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'down') === null} onClick={() => go('down')} aria-label="Move down one place">↓ Down</button>
-    </div>
-  )
-}
-
-/** A task's details, over the board: change it, move it, hand it over, leave a note. */
-function Sheet({ task, bot, statuses, act, onClose, queue }: {
-  task: BoardTask; bot: string; statuses: string[]; act: Act; onClose: () => void
-  /** The cards of the queue (first lane, in the Queue), when this card is in it: it can be moved up and down from here, for a screen you cannot drag on. */
-  queue?: BoardTask[]
-}) {
-  const [title, setTitle] = useState(task.title)
-  const [description, setDescription] = useState(task.description)
-  const [labels, setLabels] = useState(task.labels.join(', '))
-  const [note, setNote] = useState('')
-  const [other, setOther] = useState('')
-  const dirty = title.trim() !== task.title || description.trim() !== task.description || parseLabels(labels).join('|') !== task.labels.join('|')
-  const give = (who: string[]) => act({ action: 'edit', id: task.id, assignee: who })
-  const mine = task.assignee.some(a => assigneeKind(a, bot) === 'human')
-  const self = task.assignee.some(a => assigneeKind(a, bot) === 'self')
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', esc)
-    return () => window.removeEventListener('keydown', esc)
-  }, [onClose])
-
-  return (
-    <div className="bd-modal" role="dialog" aria-modal="true" aria-label={task.title} onClick={e => { if (e.target === e.currentTarget) onClose() }} data-testid="board-sheet">
-      <div className="bd-sheet">
-        <div className="bd-sheet-head">
-          <span className="mono-sm faint">{task.id}</span>
-          <span className="sp" />
-          <button className="btn slim ghost" onClick={onClose}>Close</button>
-        </div>
-        {fullDates(task).length > 0 && (
-          <div className="bd-when tiny faint" data-testid="board-when">
-            {fullDates(task).map(t => <span key={t}>{t}</span>)}
-          </div>
-        )}
-        {mine && task.description.trim() && (
-          <div className="bd-ask" data-testid="board-ask">
-            <div className="small muted">What {bot} asks of you</div>
-            <div className="bd-ask-text">{task.description}</div>
-          </div>
-        )}
-        <input className="field bd-sheet-title" value={title} onChange={e => setTitle(e.target.value)} maxLength={200} aria-label="Title" />
-
-        <div className="bd-row">
-          <label className="small muted" htmlFor="bd-status">Status</label>
-          <select id="bd-status" className="chip" value={task.status} onChange={e => void act({ action: 'move', id: task.id, status: e.target.value })}>
-            {statuses.map(s => <option key={s} value={s}>{laneName(s, statuses)}</option>)}
-          </select>
-        </div>
-
-        {queue && <QueueSteps task={task} queue={queue} act={act} />}
-
-        <div className="bd-row">
-          <label className="small muted" htmlFor="bd-priority">Priority</label>
-          <select id="bd-priority" className="chip" value={priorityOf(task.priority)} onChange={e => void act({ action: 'edit', id: task.id, priority: e.target.value })}>
-            {PRIORITIES.map(p => <option key={p}>{p}</option>)}
-          </select>
-        </div>
-
-        <div className="bd-row">
-          <span className="small muted">Assigned to</span>
-          <button className={`chip${self ? ' on' : ''}`} onClick={() => void give([`@${bot}`])}>{bot}</button>
-          <button className={`chip${mine ? ' on' : ''}`} onClick={() => void give([HUMAN])}>You</button>
-          {task.assignee.filter(a => assigneeKind(a, bot) === 'other').map(a => <span key={a} className="chip on">{a}</span>)}
-          <form className="bd-inline" onSubmit={e => { e.preventDefault(); const n = other.trim().replace(/^@?/, '@'); if (n.length > 1) { void give([n]); setOther('') } }}>
-            <input className="field" value={other} onChange={e => setOther(e.target.value)} placeholder="another bot" aria-label="Another bot" maxLength={40} />
-          </form>
-        </div>
-
-        <label className="small muted" htmlFor="bd-labels">Labels (comma separated)</label>
-        <input id="bd-labels" className="field" value={labels} onChange={e => setLabels(e.target.value)} />
-        <label className="small muted" htmlFor="bd-desc">Description</label>
-        <textarea id="bd-desc" className="field bd-text" rows={5} value={description} onChange={e => setDescription(e.target.value)} />
-        <div className="bd-row">
-          <button className="btn slim" disabled={!dirty || !title.trim()} onClick={() => void act({ action: 'edit', id: task.id, title, description, labels: parseLabels(labels) })}>Save changes</button>
-          {task.status !== statuses[statuses.length - 1] && !/^done$/i.test(task.status) && (
-            <button className="btn slim ghost" onClick={() => void act({ action: 'done', id: task.id }).then(ok => ok && onClose())}>✓ Mark done</button>
-          )}
-          {task.status === statuses[0] && (
-            <button className="btn slim ghost" data-testid="send-back" onClick={() => void act({ action: 'sendback', id: task.id }).then(ok => ok && onClose())}>Send back to ideas</button>
-          )}
-        </div>
-
-        {task.notes && (<><div className="small muted">{bot}'s notes</div><div className="bd-notes">{task.notes}</div></>)}
-
-        <div className="small muted">Notes</div>
-        {task.comments.map((c, i) => (
-          <div key={i} className="bd-comment">
-            <div className="tiny faint">{c.author ? (assigneeKind(c.author, bot) === 'human' ? 'you' : c.author.replace(/^@/, '')) : 'someone'}{c.created ? ` · ${c.created}` : ''}</div>
-            <div>{c.body}</div>
-          </div>
-        ))}
-        {!task.comments.length && <div className="tiny faint">No notes yet.</div>}
-        <form className="bd-note" onSubmit={e => { e.preventDefault(); if (note.trim()) void act({ action: 'note', id: task.id, text: note }).then(ok => ok && setNote('')) }}>
-          <textarea className="field bd-text" rows={2} value={note} placeholder={`Leave ${bot} a note`} onChange={e => setNote(e.target.value)} aria-label="Note" />
-          <button className="btn slim" type="submit" disabled={!note.trim()}>Add note</button>
-        </form>
-      </div>
-    </div>
   )
 }

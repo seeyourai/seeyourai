@@ -26,7 +26,7 @@ const MAX_FILE_BYTES = 256 * 1024
 const ORDINAL_STEP = 1000
 
 export * from './board-model.ts'
-import { HUMAN, PRIORITIES, byPosition, compareWaiting, idParts, countBlocked, isHuman, isDone, priorityOf, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardTask } from './board-model.ts'
+import { HUMAN, PRIORITIES, byPosition, compareWaiting, idParts, countBlocked, isHuman, isDone, priorityOf, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardTask, type Criterion } from './board-model.ts'
 
 // ---------------------------------------------------------------- frontmatter
 
@@ -157,6 +157,37 @@ export function setSection(body: string, title: string, marker: string, text: st
   return `${body.replace(/\n*$/, '\n')}\n${section}`
 }
 
+// Acceptance criteria: Backlog.md keeps them between AC markers, one `- [ ] #1 text` line each.
+const AC_BEGIN = '<!-- AC:BEGIN -->'
+const AC_END = '<!-- AC:END -->'
+const AC_LINE = /^(\s*-\s*\[)([ xX])(\]\s*#)(\d+)(\s+)(.*)$/
+
+export function getCriteria(body: string): Criterion[] {
+  const m = new RegExp(`${esc(AC_BEGIN)}\\n?([\\s\\S]*?)${esc(AC_END)}`).exec(body)
+  if (!m) return []
+  const out: Criterion[] = []
+  for (const line of m[1]!.split('\n')) {
+    const l = AC_LINE.exec(line)
+    if (l && l[6]!.trim()) out.push({ n: Number(l[4]), text: l[6]!.trim(), checked: l[2] !== ' ' })
+  }
+  return out
+}
+
+/** The body with criterion `n` ticked or unticked; null when there is no such criterion. */
+export function setCriterion(body: string, n: number, checked: boolean): string | null {
+  const re = new RegExp(`(${esc(AC_BEGIN)}\\n?)([\\s\\S]*?)(${esc(AC_END)})`)
+  const m = re.exec(body)
+  if (!m) return null
+  let hit = false
+  const lines = m[2]!.split('\n').map(line => {
+    const l = AC_LINE.exec(line)
+    if (!l || Number(l[4]) !== n) return line
+    hit = true
+    return `${l[1]}${checked ? 'x' : ' '}${l[3]}${l[4]}${l[5]}${l[6]}`
+  })
+  return hit ? body.replace(re, () => `${m[1]}${lines.join('\n')}${m[3]}`) : null
+}
+
 const C_BEGIN = '<!-- COMMENTS:BEGIN -->'
 const C_END = '<!-- COMMENTS:END -->'
 
@@ -236,6 +267,7 @@ export function parseTask(raw: string): BoardTask | null {
     description: getSection(d.body, 'Description', 'DESCRIPTION'),
     notes: getSection(d.body, 'Implementation Notes', 'NOTES'),
     comments: getComments(d.body),
+    ...(getCriteria(d.body).length ? { acceptance: getCriteria(d.body) } : {}),
   }
 }
 
@@ -268,6 +300,8 @@ export interface TaskPatch {
   priority?: string
   ordinal?: number
   comment?: BoardComment
+  /** Tick or untick one acceptance criterion. */
+  criterion?: { n: number; checked: boolean }
 }
 
 /** The file with the patch applied and updated_date set; everything else as it was. */
@@ -284,6 +318,11 @@ export function patchTaskFile(raw: string, p: TaskPatch, now: Date): string {
   if (p.ordinal !== undefined) setScalar(d, 'ordinal', p.ordinal)
   if (p.description !== undefined) d.body = setSection(d.body, 'Description', 'DESCRIPTION', p.description)
   if (p.comment) d.body = addComment(d.body, p.comment)
+  if (p.criterion) {
+    const body = setCriterion(d.body, p.criterion.n, p.criterion.checked)
+    if (body === null) throw new Error(`no criterion #${p.criterion.n}`)
+    d.body = body
+  }
   if (Object.keys(p).some(k => k !== 'ordinal')) setScalar(d, 'updated_date', stamp(now))
   return writeDoc(d)
 }
@@ -503,7 +542,7 @@ export function reconcileBoard(botDir: string, bot: string, o: ReconcileOpts): P
 }
 
 /** A bot's feed, newest first: the cards on disk are compared with the index first, so a change made by hand is in it, then the tail is read. */
-export function loadFeed(botDir: string, bot: string, now: Date, o: { limit?: number; before?: string; feed?: FeedLimits } = {}): Promise<FeedEvent[]> {
+export function loadFeed(botDir: string, bot: string, now: Date, o: { limit?: number; before?: string; id?: string; feed?: FeedLimits } = {}): Promise<FeedEvent[]> {
   return serial(botDir, async () => {
     if (await stat(join(botDir, BOARD_DIR)).catch(() => null)) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed }))
     return readFeed(botDir, o)
@@ -626,6 +665,16 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       if (!text) throw new BoardError('a note needs some text')
       await write(l.file, patchTaskFile(l.raw, { comment: { author: who, created: stamp(now), body: text } }, now))
       summary = `added a note to ${label(l.task)}: ${cap(text.replace(/\s+/g, ' '), 200)}`
+      break
+    }
+    case 'check': {
+      const l = find(act.id)
+      const n = Math.floor(Number(act.n))
+      const c = l.task.acceptance?.find(x => x.n === n)
+      if (!c) throw new BoardError(`no criterion #${n} on ${l.task.id}`, 404)
+      if (c.checked === !!act.checked) break
+      await write(l.file, patchTaskFile(l.raw, { criterion: { n, checked: !!act.checked } }, now))
+      summary = `${act.checked ? 'ticked' : 'unticked'} criterion #${n} "${cap(c.text, 100)}" on ${label(l.task)}`
       break
     }
     case 'idea': {

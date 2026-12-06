@@ -197,12 +197,12 @@ describe('days', () => {
 })
 
 describe('the card link', () => {
-  test('opens that card on that bot\'s board', () => {
-    expect(cardHref(ev('status', { bot: 'betabot', id: 'task-7' }))).toBe('/bot/betabot/board?task=task-7')
-    expect(cardHref(ev('note', { id: 'task-10.2' }))).toBe('/bot/alphabot/board?task=task-10.2')
+  test('opens that card\'s page', () => {
+    expect(cardHref(ev('status', { bot: 'betabot', id: 'task-7' }))).toBe('/bot/betabot/task/task-7')
+    expect(cardHref(ev('note', { id: 'task-10.2' }))).toBe('/bot/alphabot/task/task-10.2')
   })
   test('an accepted card opens as the task it became', () => {
-    expect(cardHref(ev('accepted', { id: 'task-9', from: 'draft-1', to: 'task-9' }))).toBe('/bot/alphabot/board?task=task-9')
+    expect(cardHref(ev('accepted', { id: 'task-9', from: 'draft-1', to: 'task-9' }))).toBe('/bot/alphabot/task/task-9')
   })
   test('a card that is gone, or was only an idea, goes to the board', () => {
     expect(cardHref(ev('removed', { id: 'task-3' }))).toBe('/bot/alphabot/board')
@@ -210,7 +210,7 @@ describe('the card link', () => {
     expect(cardHref(ev('sent-back', { id: 'draft-1' }))).toBe('/bot/alphabot/board')
   })
   test('a bot name that needs encoding is encoded', () => {
-    expect(cardHref(ev('status', { bot: 'a b', id: 'task-1' }))).toBe('/bot/a%20b/board?task=task-1')
+    expect(cardHref(ev('status', { bot: 'a b', id: 'task-1' }))).toBe('/bot/a%20b/task/task-1')
   })
 })
 
@@ -219,6 +219,11 @@ describe('pages', () => {
     expect(feedUrl('alphabot')).toBe('/api/bot/alphabot/board/feed')
     expect(feedUrl(undefined, { limit: 50 })).toBe('/api/board/feed?limit=50')
     expect(feedUrl('alphabot', { limit: 50, before: '2026-12-06T10:00:00.000Z' })).toBe('/api/bot/alphabot/board/feed?limit=50&before=2026-12-06T10%3A00%3A00.000Z')
+  })
+  test('one card\'s lines: `id`, on a bot\'s feed only', () => {
+    expect(feedUrl('alphabot', { limit: 50, id: 'task-7' })).toBe('/api/bot/alphabot/board/feed?limit=50&id=task-7')
+    expect(feedUrl('alphabot', { id: 'TASK 7/1' })).toBe('/api/bot/alphabot/board/feed?id=TASK+7%2F1')
+    expect(feedUrl(undefined, { limit: 50, id: 'task-7' })).toBe('/api/board/feed?limit=50')
   })
   const at = (h: number, id: string) => ev('note', { ts: `2026-12-06T${String(h).padStart(2, '0')}:00:00.000Z`, id })
   test('older lines go under the newest, newest first', () => {
@@ -276,8 +281,8 @@ describe('what the list draws', () => {
   })
   test('each title is a link to its card on its bot\'s board; a title is text, never markup', () => {
     const html = draw()
-    expect(html).toContain('href="/bot/alphabot/board?task=task-3"')
-    expect(html).toContain('href="/bot/betabot/board?task=task-8"')
+    expect(html).toContain('href="/bot/alphabot/task/task-3"')
+    expect(html).toContain('href="/bot/betabot/task/task-8"')
     expect(html).toContain('Order &lt;b&gt;soil&lt;/b&gt;')
     expect(html).not.toContain('<b>soil</b>')
   })

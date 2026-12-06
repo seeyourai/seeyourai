@@ -21,22 +21,25 @@ import { SetupView } from './views/SetupView.tsx'
 import { NewBotView } from './views/NewBotView.tsx'
 import { MoreView } from './views/MoreView.tsx'
 import { BotPage } from './views/BotPage.tsx'
+import { TaskPage } from './components/TaskPage.tsx'
 import { AccessView } from './views/AccessView.tsx'
 import { AppLayout } from './components/AppLayout.tsx'
-import { botTabOf, type BotTab } from './bot-tabs.ts'
+import { botTabOf, TASK_PARAM, taskHref, type BotTab } from './bot-tabs.ts'
 import { movedTo } from './links.ts'
 import { pageAt, pageOf, type Dest, type PageId } from './nav.ts'
 import { api } from './api.ts'
 
 export interface Route {
   /** `moved`: an old address, sent on to `to`. */
-  kind: 'tab' | 'bot' | 'new' | 'setup' | 'moved' | 'schedule'
+  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule'
   /** The page (nav.ts PAGES). A bot's page and New bot are under Home. */
   tab: PageId
   to?: string
   /** No page has this address: Home is shown instead. */
   unknown?: true
   bot?: string
+  /** A card's page: the card's id (its bot is `bot`). */
+  task?: string
   /** A schedule's page: the schedule's name (its bot is `bot`). */
   schedule?: string
   /** A bot's page: which of its tabs (bot-tabs.ts). */
@@ -52,8 +55,14 @@ export function parseRoute(pathname: string): Route {
   const p = rawPath || '/'
   const query = new URLSearchParams(rawQuery ?? '')
 
+  // /bot/<name>/task/<id>: one card (bot-tabs.ts taskHref).
+  const card = /^\/bot\/([^/]+)\/task\/([^/]+)\/?$/.exec(p)
+  if (card) return { kind: 'task', tab: 'home', bot: decodeURIComponent(card[1]!), task: decodeURIComponent(card[2]!) }
   const bot = /^\/bot\/([^/]+)(?:\/([^/]+))?\/?$/.exec(p)
   if (bot?.[1]) {
+    // A card opened on the Board by an old link (`/board?task=<id>`) has a page of its own now.
+    const old = bot[2] === 'board' ? query.get(TASK_PARAM) : null
+    if (old) return { kind: 'moved', tab: 'home', to: taskHref(decodeURIComponent(bot[1]), old) }
     const path = query.get('path') ?? ''
     return { kind: 'bot', tab: 'home', bot: decodeURIComponent(bot[1]), botTab: botTabOf(bot[2], path), path }
   }
@@ -104,6 +113,7 @@ export function App() {
     <AppLayout route={route} signOut={signOut}>
       {route.kind === 'bot' && route.bot
         ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} />
+        : route.kind === 'task' && route.bot && route.task ? <TaskPage key={`${route.bot}/${route.task}`} bot={route.bot} id={route.task} />
         : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
         : route.kind === 'new' ? <NewBotView made={route.bot} />
         : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
