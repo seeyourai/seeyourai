@@ -106,23 +106,6 @@ export const scenes: Scene[] = [
     then: `document.querySelectorAll('[data-testid="waiting-bot"]').length === 2`,
     final: `document.querySelectorAll('[data-testid="waiting-bot"]').length === 2 && !document.querySelector('.wq-numbered')`,
   }),
-  // A bot's own page: its Now and Queue at the top.
-  shot('bot-work-summary-phone', "A bot's page with its work in progress and queued on top, the lines linking to the cards (phone)", 'board', {
-    path: '/bot/researchbot', size: [390, 844], motion: 'reduce',
-    ready: `${drawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && ${text('Summarise the energy tariffs')}`,
-    final: `!!document.querySelector('[data-testid="bot-title"] [data-testid="reach"]')`,
-  }),
-  // A long queue: the page shows three rows and "Show all 18"; the chat below still has most of the screen.
-  shot('bot-long-queue-phone', "A bot's page with a long queue: three rows and Show all 18, the chat below it still has the room (phone)", 'long-queue', {
-    path: '/bot/researchbot', size: [390, 844], motion: 'reduce',
-    ready: `${drawn} && !!document.querySelector('[data-testid="wq-toggle-queue"]') && !!document.querySelector('.chat-scroll')`,
-    final: `document.querySelectorAll('[data-testid="work-queue"] a.wq-card').length === 3 && document.querySelector('.chat-scroll').getBoundingClientRect().height >= 844 * 0.6 - 1`,
-  }),
-  shot('bot-long-queue-desktop', "A bot's page with a long queue: three rows and Show all 18, the chat below it still has the room (desktop)", 'long-queue', {
-    path: '/bot/researchbot', size: [1440, 900], motion: 'reduce',
-    ready: `${drawn} && !!document.querySelector('[data-testid="wq-toggle-queue"]') && !!document.querySelector('.chat-scroll')`,
-    final: `document.querySelectorAll('[data-testid="work-queue"] a.wq-card').length === 3 && document.querySelector('.chat-scroll').getBoundingClientRect().height >= 900 * 0.6 - 1`,
-  }),
   // Activity opens on the Work view and its Status changes: the lines that tell where things stand, newest first,
   // by day, the card's title a link, the reason under the line it was given for. A row that has more to show has a Details button.
   shot('board-timeline-phone', "Activity opens on Work, showing Status changes: every bot's card moves, newest first, a reason under the line it was given for (phone)", 'board', {

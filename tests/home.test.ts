@@ -628,43 +628,14 @@ describe('"Working on now" and "Queue"', () => {
   })
 })
 
-const { capRows, readExpanded, EXPANDED_KEY } = (await ui('components/WorkSections.tsx')) as { capRows: <T>(r: readonly T[], e: boolean, c?: number) => T[]; readExpanded: (s?: { getItem(k: string): string | null } | null) => Set<string>; EXPANDED_KEY: string }
-
-describe('a bot\'s page caps a long queue', () => {
+describe('Home keeps its lists whole', () => {
   const rows = (n: number, p: string) => Array.from({ length: n }, (_, i) => ({ id: `${p}${i}`, title: `${p} card ${i}`, position: i + 1 }))
-  const long = (nq: number, total = nq, nn = 1): WorkBot => ({ bot: 'helperbot', now: rows(nn, 'N'), queue: rows(nq, 'Q'), counts: { now: nn, queue: total } })
-  const page = (b: WorkBot) => renderToStaticMarkup(createElement(WorkSections, { bots: [b], named: false, quiet: true, timeline: false, cap: true } as never))
-
-  test('capRows: the first three until opened; short lists and opened lists whole', () => {
-    expect(capRows([1, 2, 3, 4, 5], false)).toEqual([1, 2, 3])
-    expect(capRows([1, 2, 3, 4, 5], true)).toEqual([1, 2, 3, 4, 5])
-    expect(capRows([1, 2, 3], false)).toEqual([1, 2, 3])
-  })
-  test('readExpanded: one key; junk and a missing store mean closed', () => {
-    expect([...readExpanded({ getItem: k => (k === EXPANDED_KEY ? 'queue,bogus' : null) })]).toEqual(['queue'])
-    expect([...readExpanded({ getItem: () => { throw new Error('no') } })]).toEqual([])
-    expect([...readExpanded(null)]).toEqual([])
-  })
-  test('47 queued: three rows, then "Show all 47" as a real button, closed', () => {
-    const h = page(long(20, 47))
-    expect(h.match(/class="wq-card"/g)?.length).toBe(1 + 3)
-    expect(h).toContain('Q card 2')
-    expect(h).not.toContain('Q card 3')
-    expect(h).toMatch(/<button type="button"[^>]*aria-expanded="false"[^>]*data-testid="wq-toggle-queue"[^>]*>Show all 47<\/button>/)
-    expect(h).not.toContain('more</li>')
-  })
-  test('three or fewer: no button; Working on now caps the same way', () => {
-    expect(page(long(3))).not.toContain('wq-toggle')
-    const h = page(long(2, 2, 6))
-    expect(h).toContain('data-testid="wq-toggle-now"')
-    expect(h).toContain('Show all 6')
-    expect(h).not.toContain('N card 3')
-  })
-  test('Home keeps its lists whole: no cap, no button', () => {
-    const h = renderToStaticMarkup(createElement(WorkSections, { bots: [long(20, 47)] }))
+  test('no cap, no button: every title sent, then "+N more" for the rest of the true count', () => {
+    const b: WorkBot = { bot: 'helperbot', now: rows(1, 'N'), queue: rows(20, 'Q'), counts: { now: 1, queue: 47 } }
+    const h = renderToStaticMarkup(createElement(WorkSections, { bots: [b] }))
     expect(h).toContain('Q card 19')
     expect(h).toContain('+27 more')
-    expect(h).not.toContain('wq-toggle')
+    expect(h).not.toContain('<button')
   })
 })
 
