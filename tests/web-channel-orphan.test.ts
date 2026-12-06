@@ -49,7 +49,10 @@ test.each([
 })
 
 test('plain mode: it exits when its stdin closes', async () => {
-  const s = await session('pipe')
+  // The parent check is set to an hour: both ways out are real, and with the 20ms default the
+  // check can win the race against the end of stdin (seen on Linux CI), which would pass or fail
+  // this test by luck. Here only the end of its input can end it.
+  const s = await session('pipe', { CHANNEL_ORPHAN_CHECK_MS: '3600000' })
   s.proc.kill('SIGKILL') // its end of the pipe goes with it
   await s.ended()
   expect(s.stderr()).not.toContain('is gone') // the end of its input told it, not the check
