@@ -1,0 +1,242 @@
+// The bot list: the column down the left of a wide screen (components/BotSidebar.tsx) and Home's rows
+// say the same thing about a bot, in the same order (bot-list.ts), from one set of polls (shared-poll.ts).
+
+import { describe, expect, test } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import {
+  isOpenBot, lastLine, listOrder, listSections, needYouCount, needYouText, rowFacts, rowLine, rowMark, rowWord,
+  sidebarOpenFrom, switchHref, type ListBot, type RowFacts,
+} from '../src/ui/bot-list.ts'
+import { homeGroups } from '../src/ui/home-list.ts'
+import type { Verdict } from '../src/ui/bot-status.ts'
+
+// Browser files, imported by a computed name (outside the test tsconfig's libs).
+const ui = (f: string) => import(`../src/ui/${f}`)
+type Store = {
+  subscribe(key: string, fn: () => Promise<unknown>, everyMs: number, l: () => void): () => void
+  get(key: string): { data: unknown; error: string | null }
+  reload(key: string): void
+  prime(key: string, data: unknown): void
+  running(): number
+}
+const { createPollStore, pollStore } = (await ui('shared-poll.ts')) as { createPollStore(page?: () => unknown, timers?: unknown): Store; pollStore: Store }
+const { AppLayout } = (await ui('components/AppLayout.tsx')) as { AppLayout: (p: { route: Record<string, unknown>; signOut: null; children?: unknown }) => null }
+const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Record<string, unknown> }
+
+const T0 = Date.parse('2026-12-02T14:53:00Z')
+const iso = (minAgo: number) => new Date(T0 - minAgo * 60_000).toISOString()
+const bot = (name: string, o: Partial<ListBot> = {}): ListBot => ({ bot: name, running: true, ...o })
+const verdict = (name: string, state: Verdict['state']): Verdict => ({ bot: name, state, detail: '', channels: [] })
+const facts = (o: Partial<RowFacts> = {}): RowFacts => ({ kind: 'online', working: false, needsYou: false, waiting: 0, nowTitle: null, ...o })
+
+describe('what a row knows', () => {
+  test('a stuck verdict, or a card waiting on you, is "needs you"; an offline bot never is', () => {
+    expect(rowFacts(bot('a'), verdict('a', 'stuck'), null, null)).toMatchObject({ kind: 'needs', needsYou: true, waiting: 0 })
+    expect(rowFacts(bot('a'), verdict('a', 'ready'), null, [{ bot: 'a', title: 'Pick a date' }, { bot: 'b', title: 'x' }])).toMatchObject({ kind: 'online', needsYou: true, waiting: 1 })
+    expect(rowFacts(bot('a'), verdict('a', 'ready'), null, [])).toMatchObject({ needsYou: false })
+    const away = bot('codebot@demo-m1', { remote: { host: 'demo-m1', bot: 'codebot', reachable: false, seenAt: iso(60) } })
+    expect(rowFacts(away, null, null, [{ bot: 'codebot', host: 'demo-m1', title: 'x' }])).toMatchObject({ kind: 'offline', needsYou: false, waiting: 1 })
+  })
+
+  test('the card it is on comes from its own board, a bot elsewhere matched by its computer too', () => {
+    const work = [
+      { bot: 'helperbot', now: [{ title: 'Order new soil sensor batteries' }, { title: 'second' }] },
+      { bot: 'helperbot', host: 'demo-m1', now: [{ title: 'Not this one' }] },
+      { bot: 'codebot', host: 'demo-m1', now: [{ title: 'Fix the gate reminder time' }] },
+      { bot: 'researchbot', now: [] },
+    ]
+    expect(rowFacts(bot('helperbot'), null, work, null).nowTitle).toBe('Order new soil sensor batteries')
+    expect(rowFacts(bot('researchbot'), null, work, null).nowTitle).toBeNull()
+    const remote = bot('codebot@demo-m1', { remote: { host: 'demo-m1', bot: 'codebot', reachable: true, seenAt: iso(1) } })
+    expect(rowFacts(remote, null, work, null).nowTitle).toBe('Fix the gate reminder time')
+  })
+
+  test('working only when its host said so and it runs', () => {
+    expect(rowFacts(bot('a', { working: true }), null, null, null).working).toBe(true)
+    expect(rowFacts(bot('a', { working: true, running: false }), null, null, null).working).toBe(false)
+    expect(rowFacts(bot('a'), null, null, null).working).toBe(false)
+  })
+})
+
+describe('the one line, the word and the mark', () => {
+  test('the card it is on, else its newest message, else a plain line', () => {
+    const chatted = bot('a', { lastChat: { direction: 'in', text: 'Remind me at four', ts: iso(3) } })
+    expect(rowLine(chatted, facts({ nowTitle: 'Plan weekend errands' }))).toBe('Plan weekend errands')
+    expect(rowLine(chatted, facts())).toBe('You: Remind me at four')
+    expect(rowLine(bot('a'), facts())).toBe(lastLine(bot('a')))
+    expect(lastLine(bot('a'))).toBe('No messages yet. Say hello.')
+  })
+
+  test('the status word: nothing when online or when the needs-you badge says it', () => {
+    expect(rowWord(facts())).toBe('')
+    expect(rowWord(facts({ kind: 'needs', needsYou: true }))).toBe('')
+    expect(rowWord(facts({ kind: 'stopped' }))).toBe('Stopped')
+    expect(rowWord(facts({ kind: 'offline' }))).toBe('Offline')
+  })
+
+  test('the picture mark: working, then needs you, then the status', () => {
+    expect(rowMark(facts({ working: true, needsYou: true }))).toBe('working')
+    expect(rowMark(facts({ needsYou: true }))).toBe('needs')
+    expect(rowMark(facts())).toBe('online')
+    expect(rowMark(facts({ kind: 'starting' }))).toBe('starting')
+    expect(rowMark(facts({ kind: 'stopped' }))).toBe('off')
+  })
+
+  test('"N need you"', () => {
+    expect(needYouCount([facts({ needsYou: true }), facts(), facts({ needsYou: true })])).toBe(2)
+    expect(needYouText(0)).toBe('')
+    expect(needYouText(1)).toBe('1 needs you')
+    expect(needYouText(2)).toBe('2 need you')
+  })
+})
+
+describe('the order', () => {
+  test('needs you first, then working, then the rest as given; stable inside each', () => {
+    const f: Record<string, RowFacts> = {
+      a: facts(), b: facts({ working: true }), c: facts({ needsYou: true }), d: facts(), e: facts({ working: true }), g: facts({ needsYou: true, working: true }),
+    }
+    expect(listOrder(['a', 'b', 'c', 'd', 'e', 'g'], k => f[k]!)).toEqual(['c', 'g', 'b', 'e', 'a', 'd'])
+  })
+
+  test('sections: one, unnamed, for one computer; one per computer with bots when there are more', () => {
+    const here = [bot('helperbot'), bot('researchbot')]
+    const one = homeGroups({ bots: here }, [{ name: 'demo-host', self: true }])
+    expect(listSections(one)).toEqual([{ host: null, bots: one[0]!.bots }])
+    const away = bot('codebot@demo-m1', { remote: { host: 'demo-m1', bot: 'codebot', reachable: true, seenAt: iso(1) } })
+    const two = homeGroups({ bots: [...here, away] }, [{ name: 'demo-host', self: true }])
+    expect(listSections(two).map(s => [s.host, s.bots.length])).toEqual([['demo-host', 2], ['demo-m1', 1]])
+    // A computer with no bots is not a section of its own.
+    expect(listSections(homeGroups({ bots: [away] }, [{ name: 'demo-host', self: true }])).map(s => s.host)).toEqual([null])
+  })
+})
+
+describe('where a row goes', () => {
+  test("the bot's page, on the tab open now when a bot page is open, else its Chat; a bot elsewhere as Home's row", () => {
+    expect(switchHref(bot('researchbot'), { kind: 'bot', bot: 'helperbot', botTab: 'board' })).toBe('/bot/researchbot/board')
+    expect(switchHref(bot('researchbot'), { kind: 'tab' })).toBe('/bot/researchbot')
+    expect(switchHref(bot('researchbot'), { kind: 'task', bot: 'helperbot' })).toBe('/bot/researchbot')
+    expect(switchHref(bot('codebot@demo-m1', { remote: { host: 'demo-m1', bot: 'codebot', reachable: true, seenAt: iso(1) } }), { kind: 'tab' })).toBe('/talk?bot=codebot%40demo-m1')
+    expect(switchHref(bot('codebot@demo-m1', { remote: { host: 'demo-m1', bot: 'codebot', reachable: false, seenAt: iso(1) } }), { kind: 'tab' })).toBeUndefined()
+  })
+
+  test('the open bot is the one whose page or card is shown', () => {
+    expect(isOpenBot(bot('helperbot'), { kind: 'bot', bot: 'helperbot' })).toBe(true)
+    expect(isOpenBot(bot('helperbot'), { kind: 'task', bot: 'helperbot' })).toBe(true)
+    expect(isOpenBot(bot('helperbot'), { kind: 'bot', bot: 'researchbot' })).toBe(false)
+    expect(isOpenBot(bot('helperbot'), { kind: 'tab' })).toBe(false)
+  })
+
+  test('folded is remembered in shadcn\'s cookie; open unless it says false', () => {
+    expect(sidebarOpenFrom('')).toBe(true)
+    expect(sidebarOpenFrom('a=1; sidebar_state=false')).toBe(false)
+    expect(sidebarOpenFrom('sidebar_state=true; a=1')).toBe(true)
+    expect(sidebarOpenFrom('not_sidebar_state=false')).toBe(true)
+  })
+})
+
+describe('one poll per endpoint', () => {
+  // A page that is always visible, and timers that run only when told.
+  const fake = () => {
+    const ticks: (() => void)[] = []
+    return { ticks, timers: { setInterval: (fn: () => void) => { ticks.push(fn); return ticks.length - 1 }, clearInterval: (h: unknown) => { ticks[h as number] = () => {} } } }
+  }
+  const flush = () => new Promise<void>(r => queueMicrotask(() => queueMicrotask(r)))
+
+  test('two readers of one key share one poll; the last one gone stops it, and the value stays', async () => {
+    const { ticks, timers } = fake()
+    const store = createPollStore(undefined, timers)
+    let calls = 0
+    const fn = async () => ++calls
+    const seen: number[] = []
+    const stopA = store.subscribe('bots', fn, 15_000, () => seen.push(1))
+    const stopB = store.subscribe('bots', fn, 15_000, () => seen.push(2))
+    expect(calls).toBe(1)
+    expect(store.running()).toBe(1)
+    await flush()
+    expect(store.get('bots').data).toBe(1)
+    expect(seen.sort()).toEqual([1, 2])
+    ticks[0]!()
+    await flush()
+    expect(calls).toBe(2)
+    stopA()
+    expect(store.running()).toBe(1)
+    stopB()
+    expect(store.running()).toBe(0)
+    expect(store.get('bots').data).toBe(2)
+  })
+
+  test('a slow answer is not asked for again behind itself; a failure keeps the last value and says why', async () => {
+    const { ticks, timers } = fake()
+    const store = createPollStore(undefined, timers)
+    let calls = 0
+    let release: (v: number) => void = () => {}
+    const stop = store.subscribe('x', () => { calls++; return new Promise<number>(r => { release = r }) }, 1000, () => {})
+    ticks[0]!()
+    expect(calls).toBe(1)
+    release(7)
+    await flush()
+    expect(store.get('x').data).toBe(7)
+    stop()
+    const stop2 = store.subscribe('y', async () => { throw new Error('offline') }, 1000, () => {})
+    await flush()
+    expect(store.get('y')).toEqual({ data: null, error: 'offline' })
+    stop2()
+  })
+})
+
+describe('the column, drawn', () => {
+  const bots = [
+    { bot: 'helperbot', running: true, channels: [], emoji: '🧭', working: true, lastChat: { direction: 'out', text: 'On it.', ts: iso(2), replies: 1 } },
+    { bot: 'researchbot', running: true, channels: [], emoji: '🔎', lastChat: { direction: 'out', text: 'Here are three kits.', ts: iso(1), replies: 1 } },
+    { bot: 'gardenbot', running: true, channels: [], emoji: '🌱', lastChat: { direction: 'in', text: 'Water at six', ts: iso(30), replies: 0 } },
+  ]
+  const prime = () => {
+    pollStore.prime('bots', { bots })
+    pollStore.prime('peers', { peers: [{ name: 'demo-host', self: true, reachable: true, ip: '', port: 0, bots: [] }] })
+    pollStore.prime('states:helperbot,researchbot,gardenbot', bots.map(b => verdict(b.bot, 'ready')))
+    pollStore.prime('board-work', { bots: [{ bot: 'helperbot', now: [{ id: 'TASK-2', title: 'Order new soil sensor batteries' }], queue: [], counts: { now: 1, queue: 0 } }] })
+    pollStore.prime('board-waiting', { waiting: [{ bot: 'gardenbot', id: 'TASK-9', title: 'Pick a watering time', status: 'To Do', priority: 'high', blocks: 0, updated: '' }] })
+  }
+  // Drawn with the browser's address set to `href` (no effects run when rendering to a string, so nothing is fetched).
+  const at = (href: string, fn: () => string) => {
+    const [pathname, search = ''] = href.split('?')
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'location')
+    Object.defineProperty(globalThis, 'location', { value: { pathname, search: search ? `?${search}` : '' }, configurable: true, writable: true })
+    try { return fn() } finally {
+      if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location
+    }
+  }
+  const draw = (href: string, embed = false) => at(href, () => renderToStaticMarkup(createElement(AppLayout as never, { route: parseRoute(href), signOut: null, embed })))
+
+  test('Everything with its count, then the bots: needs you, working, the rest; the open one marked', () => {
+    prime()
+    const html = draw('/bot/researchbot/board')
+    expect(html).toContain('data-slot="sidebar"')
+    expect(html).toMatch(/data-testid="sidebar-everything"/)
+    expect(html).toContain('>1 needs you<')
+    const order = [...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1])
+    expect(order).toEqual(['gardenbot', 'helperbot', 'researchbot'])
+    // One line each: the card helperbot is on; the others' newest message.
+    expect(html).toContain('>Order new soil sensor batteries<')
+    expect(html).toContain('>Here are three kits.<')
+    expect(html).toContain('>needs you<')
+    // The open bot is the current row, and switching keeps the tab (Board).
+    expect(html).toMatch(/href="\/bot\/researchbot\/board"[^>]*aria-current="page"|aria-current="page"[^>]*href="\/bot\/researchbot\/board"/)
+    expect(html).toContain('href="/bot/helperbot/board"')
+    expect(html.split('aria-current="page"').length - 1).toBe(1)
+    // One computer: no computer's name over the bots.
+    expect(html).not.toContain('Bots · demo-host')
+    // The places at its foot, so nothing in the old navigation is out of reach; and the fold button is named.
+    for (const href of ['/activity', '/schedules', '/more']) expect(html).toContain(`href="${href}"`)
+    expect(html).toContain('aria-label="Show pictures only"')
+  })
+
+  test('on Home, Everything is the current row; Setup and the canvas frame have no column', () => {
+    prime()
+    const home = draw('/')
+    expect(home).toMatch(/aria-current="page"[^>]*data-testid="sidebar-everything"|data-testid="sidebar-everything"[^>]*aria-current="page"/)
+    expect(draw('/setup')).not.toContain('data-slot="sidebar"')
+    expect(draw('/bot/helperbot', true)).not.toContain('data-slot="sidebar"')
+  })
+})

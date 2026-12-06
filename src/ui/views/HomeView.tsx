@@ -1,12 +1,15 @@
 // Home (`/`): your bots, as a list of conversations, like a chat app. Each row is a bot (its
-// emoji, its status dot, its name, the last line of its chat and when) and opens Talk with that
-// bot; Talk's ⓘ menu leads on to the bot's page and its tabs. Bots are grouped by the computer they run on. Above the list, "Needs
-// you": one plain line per problem, each with the button that fixes it. With no bot anywhere,
-// a welcome takes the list's place.
+// picture with its status mark, its name, ONE line: the card it is on, else its last message, and when)
+// and opens Talk with that bot; Talk's ⓘ menu leads on to the bot's page and its tabs. Bots are grouped
+// by the computer they run on, and inside a computer a bot that needs you comes first, then one that is
+// working, then the rest, newest conversation first: the same rows, line and order as the bot list down
+// the left of a wide screen (bot-list.ts). Above the list, "Needs you": one plain line per problem, each
+// with the button that fixes it. With no bot anywhere, a welcome takes the list's place.
 //
 // What is read: GET /api/bots (fast, with each bot's last chat line), GET /api/peers (this
-// computer's name and address), and each local bot's own verdict, GET /api/bot/<name>/state,
-// the same one its page shows. Nothing here has an endpoint of its own.
+// computer's name and address), each local bot's own verdict, GET /api/bot/<name>/state (the same
+// one its page shows), the work on the boards and the cards waiting on you. They are read once for
+// the page (useBotList.ts), so the list down the left shares them. Nothing here has an endpoint of its own.
 
 import { useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
@@ -24,61 +27,46 @@ import { Disclosure } from '../components/Disclosure.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { PeerUpdate, SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { newestKnown } from '../update-home.ts'
-import { BotPicture, type PictureStatus } from '../components/BotPicture.tsx'
+import { BotPicture } from '../components/BotPicture.tsx'
+import { Badge } from '../components/ui/badge.tsx'
 import { cardUrl, type PeerAddr } from '../work-links.ts'
-import { botChat } from '../bot-chat.ts'
 import { botTabHref } from '../bot-tabs.ts'
-import { talkHref } from '../links.ts'
-import { BOT_STATUS, needsYouItems, statusOf, type NeedsYouItem } from '../bot-status.ts'
+import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
+import { rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, isWorking, offlineItems, phoneUrl, workingText, welcomeSteps, withRemembered, type HomeGroup } from '../home-list.ts'
+import { chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, phoneUrl, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
+import { useBoardWaiting, useBotList } from '../useBotList.ts'
 
-/** Where a row goes: Talk with that bot. A bot elsewhere is talked to through this dashboard as
- *  `bot@host`; a computer not answering, nowhere (`why`). */
-export function rowHref(b: Pick<BotBrief, 'bot' | 'remote'>): { href?: string; why?: string } {
-  if (!b.remote) return { href: talkHref(b.bot) }
-  return botChat({ bot: b.remote.bot, host: b.remote.host, local: false, reachable: b.remote.reachable })
-}
+// Where a row goes and its last line are bot-list.ts's (the list down the left uses them too).
+export { lastLine, rowHref } from '../bot-list.ts'
 
-/** The line under a bot's name. */
-export function lastLine(b: Pick<BotBrief, 'lastChat' | 'lastActivity' | 'remote'>): string {
-  const last = lastOf(b)
-  if (last) return last.line
-  if (b.remote) return b.remote.reachable ? `On ${b.remote.host}. Tap to chat.` : `On ${b.remote.host}, which is not answering.`
-  return 'No messages yet. Say hello.'
-}
-
-const TONE_STATUS: Record<string, PictureStatus> = { ok: 'online', err: 'needs', warn: 'starting', off: 'off' }
-
-function Avatar({ b, tone, working }: { b: BotBrief; tone: string; working: boolean }) {
-  return <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" status={working ? 'working' : TONE_STATUS[tone] ?? 'off'} />
-}
-
-export function BotRow({ b, state, seenTs, now }: { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }) {
-  const kind = statusOf(b, state)
-  const { word, tone } = BOT_STATUS[kind]
+/** A bot's row. `facts`: what the page knows of it (useBotList.ts); without them, what its verdict says. */
+export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date; facts?: RowFacts }) {
+  const f = facts ?? rowFacts(b, state, null, null)
+  const { tone } = BOT_STATUS[f.kind]
+  const word = rowWord(f)
   const name = b.remote?.bot ?? b.bot
   const unread = unreadCount(b.lastChat, seenTs)
   const go = rowHref(b)
   const drop = useRunDrop()
-  const working = isWorking(b)
   const parts = runParts(b)
   const runs = parts ? runLabel(parts, drop) : ''
   const runsTitle = parts ? `${runLabel(parts)}${parts.effort ? ' (effort is the configured setting)' : ''}` : ''
   const inner = (
     <>
-      <Avatar b={b} tone={tone} working={working} />
+      <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" status={rowMark(f)} />
       <span className="t">
         <span className="n">
           <span className="botrow-name">{name}</span>
           {unread > 0 && <span className="unread" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{unread}</span>}
-          {kind !== 'online' && <span className={`botrow-status ${tone}`}>{word}</span>}
-          {working && <span className="botrow-working" data-testid="working">Working</span>}
+          {f.needsYou && <Badge variant="attention" data-testid="needs-you-badge">Needs you</Badge>}
+          {word && <span className={`botrow-status ${tone}`}>{word}</span>}
+          {f.working && <span className="botrow-working" data-testid="working">Working</span>}
           {runs && <span className="botrow-runs" title={runsTitle}>{runs}</span>}
           <UpdateReadyTag bot={b} />
           {b.provider?.error && <span className="tag err" title={b.provider.error}>broken</span>}
         </span>
-        <span className="last">{lastLine(b)}</span>
+        <span className="last">{rowLine(b, f)}</span>
       </span>
       <span className="when">{lastTs(b) ? chatWhen(lastTs(b)!, now) : ''}</span>
     </>
@@ -148,7 +136,7 @@ function NeedsYou({ items, iconOf }: { items: NeedsYouItem[]; iconOf: (key: stri
 
 /** Tasks on the bots' boards that are assigned to you, so a bot that is stuck on you is not waiting unseen. */
 function WaitingOnYou({ peers }: { peers?: readonly Peer[] }) {
-  const w = usePoll(api.boardWaiting, 30_000)
+  const w = useBoardWaiting()
   return <WaitingList items={w.data?.waiting ?? []} peers={peers} />
 }
 
@@ -197,12 +185,8 @@ export function WaitingList({ items, peers, open }: { items: (BoardWaiting & { h
 const NewBot = () => <Link className="btn slim ghost" to="/new">＋ New bot</Link>
 
 export function HomeView() {
-  const list = usePoll(api.bots, 15_000)
-  const peers = usePoll(api.peers, 30_000)
-  const local = (list.data?.bots ?? []).filter(b => !b.remote).map(b => b.bot)
-  // Each bot's own verdict, the one its page shows: what the strip and the dots say.
+  const { list, peers, stateOf, groups, factsOf } = useBotList()
   const selfUpdate = useSelfUpdate()
-  const states = usePoll(() => Promise.all(local.map(n => api.botState(n).catch(() => null))), 15_000, [local.join(',')])
 
   if (!list.data) {
     return (
@@ -215,11 +199,6 @@ export function HomeView() {
   if (isFirstRun(list.data)) return <Welcome peers={peers.data?.peers ?? null} />
 
   const now = new Date()
-  const stateOf = new Map((states.data ?? []).filter((s): s is BotState => !!s).map(s => [s.bot, s]))
-  // A computer seen before and not answering stays listed, offline, with its last-known bots.
-  const listed = withRemembered(list.data, peers.data?.peers, (host, bot, seenAt): BotBrief =>
-    ({ bot: `${bot}@${host}`, running: false, channels: [], remote: { host, bot, reachable: false, source: 'last-known', seenAt } }))
-  const groups = homeGroups(listed, peers.data?.peers)
   const newest = newestKnown(peers.data?.peers, selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const peerOf = new Map((peers.data?.peers ?? []).map(p => [p.name, p]))
   const items = [
@@ -244,14 +223,14 @@ export function HomeView() {
           {/* A computer not answering: its last-known bots, greyed. */}
           <div className={g.reachable ? 'botlist' : 'botlist opacity-55'}>
             {g.bots.length
-              ? g.bots.map(b => <BotRow key={b.bot} b={b} state={stateOf.get(b.bot)} seenTs={seen[b.bot]} now={now} />)
+              ? g.bots.map(b => <BotRow key={b.bot} b={b} state={stateOf.get(b.bot)} facts={factsOf(b)} seenTs={seen[b.bot]} now={now} />)
               : <div className="botrow empty-row"><span className="muted small">No bots on this computer yet.</span><span className="sp" /><NewBot /></div>}
           </div>
         </section>
       ))}
       <HomeNotifyRow />
       <HomeAppNotice />
-      <p className="hint">Tap a bot to chat with it. Its status dot: green online, red needs you, amber starting, grey stopped or offline; a pulsing ring and “Working” while it is on a task.</p>
+      <p className="hint">Tap a bot to chat with it. A bot that needs you is at the top, then those working. Its status dot: green online, red needs you, amber starting, grey stopped or offline; a pulsing ring and “Working” while it is on a task.</p>
     </div>
   )
 }

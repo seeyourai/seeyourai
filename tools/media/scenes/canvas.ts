@@ -11,7 +11,7 @@ const base = { motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE } a
 const deep = `(document.querySelector('.canvas-a2ui')?.innerText ?? '')`
 /** The A2UI surface has drawn: both numbers and the three things to tap. */
 const a2uiDrawn = `${drawn} && !!document.querySelector('.canvas-pane') && ['Still to do', 'Done today', 'Pick the plumber', 'Confirm the dentist', 'Collect the parcel'].every(t => ${deep}.includes(t))`
-const inFrame = `(() => { const d = document.querySelector('.canvas-pane iframe')?.contentDocument; return !!d && d.body.innerText.includes('Pick the plumber') && !!d.querySelector('.shell.embed') && [...d.querySelectorAll('.side, .topbar, .tabbar')].every(e => getComputedStyle(e).display === 'none') })()`
+const inFrame = `(() => { const d = document.querySelector('.canvas-pane iframe')?.contentDocument; return !!d && d.body.innerText.includes('Pick the plumber') && !!d.querySelector('.shell.embed') && [...d.querySelectorAll('.topbar, .tabbar')].every(e => getComputedStyle(e).display === 'none') && !d.querySelector('[data-slot="sidebar"]') })()`
 const workDrawn = `${drawn} && ['In progress', 'Order new soil sensor batteries', 'Summarise the energy tariffs', 'Waiting on you: Pick the plumber'].every(t => ${deep}.includes(t))`
 const throughputDrawn = `${drawn} && ['Finished', 'Queued', 'Thu', 'At this pace the queue takes'].every(t => ${deep}.includes(t))`
 

@@ -1,0 +1,170 @@
+// The bot list, always there: down the left of a wide screen (1024px and up) on every page, and the same
+// list in a sheet when the phone's Menu button is pressed. Built on shadcn's Sidebar (ui/sidebar.tsx).
+//
+// Top to bottom: Everything (Home, with "N need you"), one row per bot (its picture with its status mark,
+// its name, ONE line, an unread count or a filled "needs you"), grouped by computer only when there is
+// more than one, then the places the navigation has always had (Activity, Schedules, More; on a phone
+// also every page More lists, and Back, Forward and Reload for an app with no browser buttons). On a
+// wide screen it folds to pictures only, remembered on this device (shadcn's own cookie).
+//
+// What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
+
+import { useEffect, type ReactNode } from 'react'
+import { LayoutGridIcon, PlusIcon } from 'lucide-react'
+import type { BotBrief } from '../api.ts'
+import { usePathname } from '../hooks.ts'
+import { isOpenBot, listSections, sidebarOpenFrom, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
+import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
+import { badgeText, DESTS, menuItems, type PageId } from '../nav.ts'
+import { useBotList } from '../useBotList.ts'
+
+export { sidebarOpenFrom }
+import { Link } from './bot-parts.tsx'
+import { BotPicture } from './BotPicture.tsx'
+import { MenuPanel, pageActions } from './NavMenu.tsx'
+import { Wordmark } from './Wordmark.tsx'
+import { Badge } from './ui/badge.tsx'
+import {
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, SidebarTrigger, useSidebar,
+} from './ui/sidebar.tsx'
+
+/** The page shown, as the list needs it (App.tsx Route). */
+export interface SidebarRoute extends ListRoute { tab: PageId }
+
+const ROW = 'h-auto min-h-14 gap-3 py-2 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:min-h-0 group-data-[collapsible=icon]:p-0.5! group-data-[collapsible=icon]:justify-center'
+
+/** One bot's row. */
+function BotItem({ b, f, route, seenTs, onPick }: { b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void }) {
+  const name = b.remote?.bot ?? b.bot
+  const line = rowLine(b, f)
+  const word = rowWord(f)
+  const unread = unreadCount(b.lastChat, seenTs)
+  const href = switchHref(b, route)
+  const current = isOpenBot(b, route)
+  const label = `${name}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
+  const body = (
+    <>
+      <span className="relative flex-none">
+        <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" status={rowMark(f)} />
+        {/* Folded to pictures, the count or the needs-you is a dot on the picture. */}
+        {(f.needsYou || unread > 0) && <span aria-hidden className={`absolute -top-0.5 -right-0.5 hidden size-2.5 rounded-full ring-2 ring-sidebar group-data-[collapsible=icon]:block ${f.needsYou ? 'bg-warn' : 'bg-brand'}`} />}
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5 group-data-[collapsible=icon]:hidden">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[14px] font-semibold text-fg">{name}</span>
+          {/* Working is said by the picture's mark too; beside a needs-you it would squeeze the name, so it gives way. */}
+          {f.working && !f.needsYou && <span className="flex-none text-[12px] text-ok">Working</span>}
+          {word && <span className="flex-none text-[12px] text-faint">{word}</span>}
+          <span className="ml-auto flex flex-none items-center gap-1 pl-1">
+            {unread > 0 && <span className="min-w-5 rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-[#111]" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{badgeText(unread)}</span>}
+            {f.needsYou && <Badge variant="attention">needs you</Badge>}
+          </span>
+        </span>
+        <span className="truncate text-[12.5px] leading-[1.35] text-dim" data-testid="sidebar-line">{line}</span>
+      </span>
+    </>
+  )
+  return (
+    <SidebarMenuItem data-testid="sidebar-bot" data-bot={b.bot}>
+      <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={ROW}>
+        {href
+          ? <Link to={href} current={current} aria-label={label} onClick={onPick}>{body}</Link>
+          : <span aria-label={label} aria-disabled title={`${name} cannot be reached now`}>{body}</span>}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  )
+}
+
+/** The places at the bottom: on a wide screen Activity, Schedules and More (Bots is Everything, above). */
+function Places({ route }: { route: SidebarRoute }) {
+  const items = menuItems(route).filter(i => i.level === 0 && i.id !== 'bots')
+  const icon = Object.fromEntries(DESTS.map(d => [d.id, d.icon]))
+  return (
+    <SidebarMenu aria-label="Pages">
+      {items.map(i => (
+        <SidebarMenuItem key={i.id}>
+          <SidebarMenuButton asChild isActive={!!i.current} tooltip={i.label} className="h-10 gap-3 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:justify-center">
+            <Link to={i.href} current={i.current === 'location' ? 'location' : i.current === 'page'}>
+              <span aria-hidden className="w-10 flex-none text-center text-[16px] group-data-[collapsible=icon]:w-auto">{icon[i.id]}</span>
+              <span className="text-[14px] text-dim group-data-[collapsible=icon]:hidden">{i.label}</span>
+            </Link>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ))}
+    </SidebarMenu>
+  )
+}
+
+/** `signOut`: the Sign out button, on a shared device (at the foot of the column). */
+export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: ReactNode }) {
+  const { groups, factsOf, needCount, list } = useBotList()
+  const { isMobile, setOpenMobile, open } = useSidebar()
+  // A change of page (a pick, Back, a link in the page) closes the phone's sheet.
+  const path = usePathname()
+  useEffect(() => { setOpenMobile(false) }, [path, setOpenMobile])
+  const close = () => setOpenMobile(false)
+  const seen = list.data ? seedSeen(deviceKV, list.data.bots) : {}
+  const home = route.kind === 'tab' && route.tab === 'home'
+  const need = needYouText(needCount)
+
+  return (
+    <Sidebar collapsible="icon" aria-label="Bots">
+      <SidebarHeader className="flex-row items-center gap-2 px-3 pt-3 pb-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-2">
+        <Wordmark className="sidebar-wordmark min-w-0 flex-1" />
+        {!isMobile && (
+          <SidebarTrigger className="flex-none text-dim hover:text-fg" aria-label={open ? 'Show pictures only' : 'Show names'} aria-expanded={open} />
+        )}
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup className="pb-0">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild size="lg" isActive={home} tooltip={need ? `Everything: ${need}` : 'Everything'} className={ROW}>
+                <Link to="/" current={home} onClick={close} aria-label={need ? `Everything, ${need}` : 'Everything'} data-testid="sidebar-everything">
+                  <span className="relative flex size-10 flex-none items-center justify-center text-dim">
+                    <LayoutGridIcon className="size-5!" aria-hidden />
+                    {needCount > 0 && <span aria-hidden className="absolute -top-0.5 -right-0.5 hidden size-2.5 rounded-full bg-warn ring-2 ring-sidebar group-data-[collapsible=icon]:block" />}
+                  </span>
+                  <span className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:hidden">
+                    <span className="text-[14px] font-semibold text-fg">Everything</span>
+                    {need && <Badge variant="attention" className="ml-auto" data-testid="sidebar-need-count">{need}</Badge>}
+                  </span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroup>
+        {listSections(groups).map(sec => (
+          <SidebarGroup key={sec.host ?? 'all'} data-testid="sidebar-section">
+            <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">{sec.host ? `Bots · ${sec.host}` : 'Bots'}</SidebarGroupLabel>
+            {sec.host === null || sec.host === groups[0]?.host
+              ? (
+                <SidebarGroupAction asChild title="New bot">
+                  <Link to="/new" aria-label="New bot" onClick={close} className="top-3.5 right-3 text-dim hover:text-fg"><PlusIcon aria-hidden /></Link>
+                </SidebarGroupAction>
+              )
+              : null}
+            <SidebarMenu>
+              {sec.bots.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} />)}
+            </SidebarMenu>
+          </SidebarGroup>
+        ))}
+        {/* A phone: every page the Menu has always listed, and Back, Forward and Reload (Bots is Everything,
+            above), scrolling with the bots so a long list never squeezes them. */}
+        {isMobile && (
+          <SidebarGroup className="border-t border-sidebar-border">
+            <MenuPanel items={menuItems(route).filter(i => i.id !== 'bots')} id="sidebar-menu" onPick={close} actions={pageActions} />
+          </SidebarGroup>
+        )}
+      </SidebarContent>
+      {!isMobile && (
+        <SidebarFooter className="border-t border-sidebar-border">
+          <Places route={route} />
+          {signOut}
+        </SidebarFooter>
+      )}
+      <SidebarRail />
+    </Sidebar>
+  )
+}

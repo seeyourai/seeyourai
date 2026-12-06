@@ -1,5 +1,6 @@
 // Home, a bot's tabs, More and Activity, each on a desktop and on a phone (stages/home.ts): the
-// sidebar on a desktop, the header with its Menu on a phone (and the Menu open, once).
+// bot list down the left on a desktop, the header with its Menu on a phone (and the Menu open, once:
+// the same bot list, as a sheet).
 
 import type { Page } from 'playwright-core'
 import { COMPOSER_NOISE, MIC_STANDIN, pair, shot, tapCall, until, type Scene } from '../scene-kit.ts'
@@ -19,36 +20,39 @@ export const scenes: Scene[] = [
       && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')
       && document.querySelectorAll('[data-testid="working"]').length === 2 && document.querySelectorAll('[data-testid="host-working"]').length === 2`,
   }),
-  // The phone's Menu open on Home (the picture of Home as it is shut is home-phone): the places, then
-  // More and its pages; Bots is the current one. The scene also tries what a finger and a keyboard do,
+  // The phone's Menu open on Home (the picture of Home as it is shut is home-phone): the bot list as a
+  // sheet (Everything, the bots, homebot that needs you first, researchbot working next), then the places,
+  // More and its pages, then Back, Forward and Reload. The scene also tries what a finger and a keyboard do,
   // in a real browser: Escape, a tap outside and a pick each close it, and Escape puts focus back on the button.
-  shot('menu-open-phone', 'The phone\'s Menu open on Home: the places, then More and every page it lists, then Back, Forward and Reload', 'bots', {
+  shot('menu-open-phone', "The phone's Menu open on Home: the bot list as a sheet (needs you first, then working), then the places, More and every page it lists, then Back, Forward and Reload", 'bots', {
     ...still, path: '/', size: [390, 844],
     ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && !!document.querySelector('.menu-btn')`,
     act: async page => {
+      const sheet = `document.querySelector('[data-slot="sidebar"][data-mobile="true"]')`
       const open = async () => {
         await page.locator('.menu-btn').click()
-        await until(page, `document.querySelector('.menu-btn').getAttribute('aria-expanded') === 'true' && !!document.querySelector('.menu-panel')
-          && document.activeElement?.closest('.menu-panel') !== null`, false, 'the menu open')
+        await until(page, `document.querySelector('.menu-btn').getAttribute('aria-expanded') === 'true' && !!${sheet}?.querySelector('.menu-panel')
+          && !!document.activeElement?.closest('[data-slot="sidebar"]')
+          && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the menu open')
       }
-      const shut = (what: string) => until(page, `document.querySelector('.menu-btn').getAttribute('aria-expanded') === 'false' && !document.querySelector('.menu-panel')`, false, what)
+      const shut = (what: string) => until(page, `document.querySelector('.menu-btn').getAttribute('aria-expanded') === 'false' && !${sheet}`, false, what)
       await open()
       await page.keyboard.press('Escape')
       await shut('Escape to close it')
       await until(page, `document.activeElement === document.querySelector('.menu-btn')`, false, 'focus back on the button')
       await open()
-      await page.mouse.click(380, 800)
+      await page.touchscreen.tap(380, 800)
       await shut('a tap outside to close it')
       await open()
       await page.locator('.menu-panel a', { hasText: 'Activity' }).click()
-      await until(page, `location.pathname === '/activity' && !document.querySelector('.menu-panel')`, false, 'a pick to go there and close it')
+      await until(page, `location.pathname === '/activity' && !${sheet}`, false, 'a pick to go there and close it')
       // Back and Forward step through where the window has been, and close the menu.
       await open()
       await page.locator('.menu-panel button', { hasText: 'Back' }).click()
-      await until(page, `location.pathname === '/' && !!document.querySelector('[data-testid="needs-you"]') && !document.querySelector('.menu-panel')`, false, 'Back to Home')
+      await until(page, `location.pathname === '/' && !!document.querySelector('[data-testid="needs-you"]') && !${sheet}`, false, 'Back to Home')
       await open()
       await page.locator('.menu-panel button', { hasText: 'Forward' }).click()
-      await until(page, `location.pathname === '/activity' && !document.querySelector('.menu-panel')`, false, 'Forward to Activity')
+      await until(page, `location.pathname === '/activity' && !${sheet}`, false, 'Forward to Activity')
       await open()
       await page.locator('.menu-panel button', { hasText: 'Back' }).click()
       await until(page, `location.pathname === '/' && !!document.querySelector('[data-testid="needs-you"]')`, false, 'back on Home')
@@ -56,11 +60,14 @@ export const scenes: Scene[] = [
       await open()
       await page.evaluate(() => { (window as unknown as { __old?: number }).__old = 1 })
       await page.locator('.menu-panel button', { hasText: 'Reload' }).click()
-      await until(page, `window.__old === undefined && !!document.querySelector('[data-testid="needs-you"]') && !document.querySelector('.menu-panel')`, false, 'Reload to load the page again')
+      await until(page, `window.__old === undefined && !!document.querySelector('[data-testid="needs-you"]') && !${sheet}`, false, 'Reload to load the page again')
       await open()
+      // Out of the way of the picture: the focus ring on the first row is the keyboard's, not what the menu looks like.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
-    then: `document.querySelector('.menu-i.on')?.textContent === '💬Bots' && document.querySelectorAll('.menu-panel a').length === 13
-      && document.querySelector('.menu-panel a[aria-current="page"]')?.getAttribute('href') === '/'
+    then: `document.querySelectorAll('.menu-panel a').length === 12
+      && document.querySelector('[data-slot="sidebar"] a[aria-current="page"]')?.getAttribute('href') === '/'
+      && document.querySelectorAll('[data-testid="sidebar-bot"]').length >= 3
       && [...document.querySelectorAll('.menu-panel button')].map(b => b.textContent).join() === '←Back,→Forward,↻Reload'`,
   }),
   // A computer with no bot yet: the welcome, its steps from the machine checks, and the phone card.
@@ -117,7 +124,7 @@ export const scenes: Scene[] = [
   ...pair('nav-more', 'More: every page that is not one of the four places', 'bots', {
     ...still, path: '/more',
     ready: `${drawn} && document.querySelectorAll('[data-testid="more"] [data-more-row]').length > 0
-      && [...document.querySelectorAll('.nav-i.on, .menu-i.on')].every(e => e.textContent?.includes('More'))`,
+      && [...document.querySelectorAll('[data-slot="sidebar-footer"] a[aria-current], .menu-i.on')].every(e => e.textContent?.includes('More'))`,
   }),
   // Every bot, one list: chat, mail between the bots, and homebot's failed Telegram marked as a
   // problem; the restarts that came up fine are folded and hidden behind "Show routine".

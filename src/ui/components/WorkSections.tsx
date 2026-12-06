@@ -9,6 +9,7 @@ import { useState } from 'react'
 import { api, type BotWork, type Peer } from '../api.ts'
 import { activityHref } from '../activity-view.ts'
 import { usePoll } from '../hooks.ts'
+import { useBoardWork } from '../useBotList.ts'
 import { botUrl, cardUrl, type PeerAddr } from '../work-links.ts'
 import { Link } from './bot-parts.tsx'
 import { BotPicture } from './BotPicture.tsx'
@@ -140,7 +141,8 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
 
 /** The summary for the whole fleet, read as it is (Home). */
 export function FleetWork({ peers }: { peers?: readonly Peer[] }) {
-  const w = usePoll(api.boardWork, 30_000)
+  // The same read as the bot list down the left (useBotList.ts): asked for once for both.
+  const w = useBoardWork()
   return <WorkSections bots={[...(w.data?.bots ?? []), ...(w.data?.remote ?? [])]} loaded={!!w.data} peers={peers} fold />
 }
 

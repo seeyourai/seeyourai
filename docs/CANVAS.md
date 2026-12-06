@@ -24,7 +24,7 @@ anything the dashboard already has.
 ## Two kinds of content
 
 **`view`**: a page of this same dashboard, as a path, such as `/bot/<name>/board` or
-`/schedules`. It is shown in a frame of the dashboard with its own chrome (sidebar, top bar,
+`/schedules`. It is shown in a frame of the dashboard with its own chrome (bot list, top bar,
 tab bar) taken away. Only real pages are accepted: a view can never be a URL, a host, a
 `..` path or a script. `/talk` (a canvas inside a canvas), `/terminal`, `/setup` and
 `/access` are not allowed.
