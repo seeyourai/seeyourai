@@ -40,6 +40,15 @@
 // says when a hold begins and how it ended; `held` is true from hold() until its clip is cut
 // (the tail included), so a muted mic is unmuted exactly while held.
 //
+// LATCHED (release({ latch: true }) / latch()): the same hold, made a toggle, for one big button
+// that is both a mute/unmute and push-to-talk. The mic opens at the press as always (no waiting to
+// see whether it is a tap); at the release, a press shorter than MIN_HOLD_MS with `latch` is not a
+// 'tap' that sends nothing: the hold stays on with no finger on it (`latched`, onLatch). It is a
+// held turn in every way: no pause ends it, holdMaxMs still sends it ('cap'), mute(true), a pause
+// or the end drop it. The next release() ends it, however short that press was (it is never a
+// tap): a tail, then sent if anything was said. latch() opens a latched turn without a press (a
+// screen reader's toggle, a call notification's Unmute), or latches the hold that is on.
+//
 // CLAP CLAP (`clap` option, off by default; clap.ts hears it in the meter's own samples):
 //
 //   listening · hearing · busy · speaking  ⇄ (two claps) ⇄  paused
@@ -227,6 +236,11 @@ export interface LiveHooks {
    * the mic open with no hold. Not called when live talk ends: onPhase('off') says that.
    */
   onHold?(held: boolean, how?: HoldEnd): void
+  /**
+   * The hold that is on was latched (see LATCHED): it stays on until the next release(). Its end
+   * is told by onHold(false, how), as any hold's.
+   */
+  onLatch?(): void
 }
 
 interface Slot { rec: RecorderLike; chunks: Blob[]; at: number; keep: ((b: Blob) => void) | null; /** The data asked for (requestData) and not delivered yet. */ asked: Prep | null }
@@ -282,6 +296,8 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
   let holdWasMuted = false
   /** Let go: the tail is recording, and this timer cuts it. */
   let holdTail: unknown = null
+  /** The hold is latched (see LATCHED): on with no finger on it, until the next release(). */
+  let latched = false
   /** Bumped by a pause: a clip still on its way from before it is not a turn. */
   let epoch = 0
   let phase: LivePhase = 'off'
@@ -367,7 +383,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     if (!holding) return
     const g = gen
     stopTail()
-    holding = holdVoiced = false
+    holding = holdVoiced = latched = false
     const back = remute && holdWasMuted && !muted
     if (back) { muted = true; mutedAt = deps.now(); setTracks() }
     call(() => hooks.onHold?.(false, 'dropped'))
@@ -385,7 +401,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     if (watch !== null) deps.clearTimeout(watch)
     watch = null
     stopTail()
-    holding = holdVoiced = false
+    holding = holdVoiced = latched = false
     unprepare()
     dropBoth()
     dropHeld()
@@ -566,6 +582,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     if (holding) { stopTail(); return true } // pressed again in the tail: the same turn goes on
     const g = gen
     holding = true
+    latched = false
     holdFrom = deps.now()
     holdWasMuted = muted
     holdVoiced = phase === 'hearing' // (already talking, unmuted: the turn under way is the held one)
@@ -601,7 +618,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     stopTail()
     const send = (how === 'sent' || how === 'cap') && holdVoiced && phase === 'hearing' && cur !== null
     const ended: HoldEnd = send ? how : how === 'sent' || how === 'cap' ? 'empty' : how
-    holding = holdVoiced = false
+    holding = holdVoiced = latched = false
     if (send) {
       if (recorderDied()) { end('mic-lost'); return }
       det.clear()
@@ -619,11 +636,21 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     call(() => hooks.onHold?.(false, ended))
     if (back && g === gen) call(() => hooks.onMute?.(true, false))
   }
-  /** Let go (see HOLD TO TALK). False = no hold, or already let go. */
-  const releaseNow = (sendIt: boolean): boolean => {
+  /** The hold that is on is latched now (see LATCHED). */
+  const latchIt = () => {
+    if (latched) return
+    latched = true
+    call(() => hooks.onLatch?.())
+  }
+  /** Let go (see HOLD TO TALK; `latch`: a tap latches, see LATCHED). False = no hold, or already let go. */
+  const releaseNow = (sendIt: boolean, latch = false): boolean => {
     if (!holding || holdTail !== null) return false
     if (!sendIt) { cutHold('dropped'); return true }
-    if (deps.now() - holdFrom < MIN_HOLD_MS) { cutHold('tap'); return true }
+    if (!latched && deps.now() - holdFrom < MIN_HOLD_MS) {
+      if (latch) latchIt()
+      else cutHold('tap')
+      return true
+    }
     const g = gen
     holdTail = deps.setTimeout(() => { holdTail = null; if (g === gen) cutHold('sent') }, TAIL_MS)
     return true
@@ -810,12 +837,26 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
      * off, opening, paused, or busy with the last turn. Call it inside a press.
      */
     hold(): boolean { return holdNow() },
+    /** The hold is latched (see LATCHED): on with no finger on it, until the next release(). */
+    get latched() { return holding && latched },
+    /**
+     * A latched turn (see LATCHED) without a press: the mic opens now as hold() opens it, and stays
+     * open until release(). A hold already on is latched (pressed during its tail: the same turn goes
+     * on). False = not now, as hold(): off, opening, paused, or busy with the last turn.
+     */
+    latch(): boolean {
+      if (holding) { stopTail(); latchIt(); return true }
+      if (!holdNow()) return false
+      if (holding) latchIt()
+      return holding
+    },
     /**
      * Let go: the held turn ends at once (no pause waited for), after a TAIL_MS tail, and is sent if
      * anything was said in it; `send` false throws it away. A release within MIN_HOLD_MS is a tap:
-     * nothing is sent. onHold says how it ended. False = nothing was held (or it was let go already).
+     * nothing is sent; with `latch` true it latches instead (see LATCHED). A latched hold's release is
+     * never a tap. onHold says how it ended. False = nothing was held (or it was let go already).
      */
-    release(send = true): boolean { return releaseNow(send) },
+    release(send = true, latch = false): boolean { return releaseNow(send, latch) },
     /** Send what has been said so far without waiting for the pause. */
     flush(): void {
       if (phase !== 'hearing') return

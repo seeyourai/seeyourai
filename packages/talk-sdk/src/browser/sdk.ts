@@ -71,10 +71,15 @@ export interface LiveState {
   heldUntil: number | null
   /** How the last hold ended (live.ts HoldEnd); null once a new hold begins, and while Live is off. */
   holdEnd: HoldEnd | null
+  /**
+   * The hold that is on is latched (live.ts LATCHED: a tap released with `latch`, or live.latch()):
+   * on with no finger on it until the next live.release(). Only while `held`; always false while off.
+   */
+  latched: boolean
 }
 /** What this page lacks for live talk: https, a browser that records, a recorder with a `meter`. */
 export type LiveMissing = 'secure' | 'mic' | 'meter'
-const LIVE_OFF: LiveState = { on: false, phase: 'off', end: null, note: null, detail: '', micMuted: false, startedAt: null, held: false, heldUntil: null, holdEnd: null }
+const LIVE_OFF: LiveState = { on: false, phase: 'off', end: null, note: null, detail: '', micMuted: false, startedAt: null, held: false, heldUntil: null, holdEnd: null, latched: false }
 
 export interface SdkState {
   bot: string | null
@@ -188,9 +193,18 @@ export interface PageSDK<B extends SdkBot = SdkBot> {
      * as hold-to-talk does), and is sent if anything was said in it; `{ send: false }` throws it
      * away. A release very soon after the press is a tap: nothing is sent. The mic is then as it
      * was before the hold (muted again, if it was muted). `live.holdEnd` says how it ended.
-     * Resolves false when nothing was held.
+     * Resolves false when nothing was held. `{ latch: true }`: a tap (released very soon after the
+     * press) does not send nothing: it LATCHES the hold, which stays on with no finger on it, and
+     * `live.latched` says so, until the next release() (never a tap: it sends). See live.ts LATCHED.
      */
-    release(o?: { send?: boolean }): Promise<boolean>
+    release(o?: { send?: boolean; latch?: boolean }): Promise<boolean>
+    /**
+     * A latched turn without a press (live.ts LATCHED): the mic opens as live.hold() opens it and
+     * stays open, with no pause ending it, until live.release() sends it. A hold already on is
+     * latched. For a toggle with no press to time (a screen reader, a call notification's Unmute).
+     * Resolves false when it cannot be held now (as live.hold()).
+     */
+    latch(): Promise<boolean>
   }
   chat: {
     send(text: string, o?: SendOptions): Promise<{ id: string }>
@@ -552,7 +566,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         // A question already asked is still being answered; that phase ends itself.
         const waiting = state.phase === 'waiting' && state.waitStart !== null && end !== 'timeout'
         if (!waiting) { clearGiveUp(); commit({ waitStart: null }); setPhase('idle', '') }
-        setLive({ on: false, phase: 'off', micMuted: false, startedAt: null, held: false, heldUntil: null, holdEnd: null, end: end ?? 'stopped', note: unsent ? 'not-sent' : null, detail: detail ?? '' })
+        setLive({ on: false, phase: 'off', micMuted: false, startedAt: null, held: false, heldUntil: null, holdEnd: null, latched: false, end: end ?? 'stopped', note: unsent ? 'not-sent' : null, detail: detail ?? '' })
         news.end(end ?? 'stopped', detail)
         return
       }
@@ -579,9 +593,10 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     // (One change: the mic and the hold together, so the state never shows the mic open with no hold.)
     onHold(held, how, until) {
       setLive(held
-        ? { held: true, heldUntil: until ?? now() + HOLD_MAX_MS, holdEnd: null, micMuted: liveChat.muted }
-        : { held: false, heldUntil: null, holdEnd: how, micMuted: liveChat.muted })
+        ? { held: true, heldUntil: until ?? now() + HOLD_MAX_MS, holdEnd: null, latched: false, micMuted: liveChat.muted }
+        : { held: false, heldUntil: null, holdEnd: how, latched: false, micMuted: liveChat.muted })
     },
+    onLatch() { setLive({ latched: true }) },
     onNote(n, detail) {
       if (n === 'not-heard' || n === 'failed') lastTurn = n
       setLive({ note: n, detail: detail ?? '' })
@@ -749,9 +764,10 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       async hold() { gate('live.hold'); return liveChat.hold() },
       async release(ro) {
         gate('live.release')
-        if (ro !== undefined && (typeof ro !== 'object' || ro === null || (ro.send !== undefined && typeof ro.send !== 'boolean'))) throw new SdkRefused('release takes { send?: boolean }')
-        return liveChat.release(ro?.send ?? true)
+        if (ro !== undefined && (typeof ro !== 'object' || ro === null || (ro.send !== undefined && typeof ro.send !== 'boolean') || (ro.latch !== undefined && typeof ro.latch !== 'boolean'))) throw new SdkRefused('release takes { send?: boolean, latch?: boolean }')
+        return liveChat.release(ro?.send ?? true, ro?.latch ?? false)
       },
+      async latch() { gate('live.latch'); return liveChat.latch() },
       missing: () => (!o.mic ? (o.secure ? 'mic' : 'secure') : o.recorder.meter ? null : 'meter'),
     },
 

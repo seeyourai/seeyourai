@@ -148,6 +148,13 @@ export function createAppCall(o: {
   notice(text: string | null): void
   /** Tests: the clock for SPEAKER_PENDING_MS. */
   timers?: AppCallTimers
+  /**
+   * How the app's Mute button (call.mute) is carried out: true = mute, false = unmute, undefined =
+   * toggle. Default sdk.live.mute. The call screen's On the go passes its own (TalkView: an Unmute
+   * turns the big mic on, a Mute sends what was said). Either way the app is answered with what the
+   * microphone then reads.
+   */
+  mute?: (on?: boolean) => Promise<boolean> | boolean
 }): AppCall | null {
   const { bridge, sdk, host, notice } = o
   const timers: AppCallTimers = o.timers ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: t => clearTimeout(t as ReturnType<typeof setTimeout>) }
@@ -283,13 +290,14 @@ export function createAppCall(o: {
   }) : () => {}
   // The app's Mute button. Only while Live is on for a call; the answer says what became of it.
   const offMute = muteMessages ? bridge.on('call.mute', data => {
-    if (disposed || !held || !sdk.live.mute) return
+    const mute = o.mute ?? (sdk.live.mute ? (on?: boolean) => sdk.live.mute!(on) : null)
+    if (disposed || !held || !mute) return
     const m = (data as { muted?: unknown } | null | undefined)?.muted
     if (m !== undefined && typeof m !== 'boolean') return
     const bot = held, before = told
     // (A change is told as it happens; only an answer that changed nothing needs saying again.)
     const reply = () => { if (held === bot && told === before) tellMute(true) }
-    void Promise.resolve(sdk.live.mute(m)).then(reply, reply)
+    void Promise.resolve(mute(m)).then(reply, reply)
   }) : () => {}
   const unsub = sdk.subscribe(sync)
   sync()

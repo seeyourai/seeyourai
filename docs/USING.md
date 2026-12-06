@@ -311,31 +311,44 @@ scrolls. From the top:
 - Its avatar, as big as the room allows (on a short screen it is what gets smaller).
 - The last thing said, in one or two lines (yours start with "You:"), and any notice: why a
   call could not start, the muted banner, what came of the last thing said.
-- A quiet switch: **Open mic** / **Hold to talk** (below).
-- One row of round buttons: **Mute**, **Speaker** (only in the Android app, when the phone can
-  switch the sound), and **Chat**.
-- In Hold to talk, a big **Hold to talk** button.
-- **End call**, wide and red, at the bottom.
+- A quiet switch: **Open mic** / **On the go** (below).
+- In Open mic: one row of round buttons, **Mute**, **Speaker** (only in the Android app, when the
+  phone can switch the sound), and **Chat**; then **End call**, wide and red, at the bottom.
+- In On the go: one very big mic button, then one row of **Speaker** (in the app), a smaller red
+  **End call**, and **Chat**.
 
 **Chat** shows the whole conversation without ending the call (type, read, look at pictures);
 a green **Return to call** bar, with the call's time, sits on top and leads back. **End call**
 ends Live, and Talk is exactly as it was before the call. `M` mutes and unmutes as before.
 
-**Open mic or Hold to talk.** Open mic is the call as it always was: it listens all the time
-and sends when you pause. **Hold to talk** keeps the same call going but the microphone only
-listens while you hold the big button (Mute is not needed, so it goes): hold, talk for as long
-as you like (no pause cuts you off), let go, and it is sent at once. Holding while the bot speaks
-interrupts it. A quick tap only says "Hold while you speak". Space or Enter held on the button
-works too, and a screen reader gets a press-to-start, press-to-send button. One hold can last 5
-minutes; near the end it says when it will be sent. The choice is remembered on this browser,
-and switching never ends the call. In the Android app, the notification's **Unmute** switches
-back to Open mic.
+**Open mic or On the go.** Open mic is the call as it always was: it listens all the time and
+sends when you pause. **On the go** (after Google Meet's screen of that name: few, very large
+controls) keeps the same call going, but the microphone is off until you turn it on with the
+one very big mic button, which is both a mute button and push to talk:
+
+- **Tap** it: the mic is on (the button goes green, "Mic on · tap to send"; under the name,
+  "Listening… tap to send"). Talk for as long as you like: no pause cuts you off. **Tap again**:
+  the mic goes off and what you said is sent at once.
+- **Hold** it: it listens only while you hold ("Let go to send"); let go and it is sent at once.
+- Off, it is calm and says "Mic off · tap to talk" ("Tap or hold to talk" under the name). Tapping
+  while the bot speaks interrupts it; while it is still thinking, a tap is refused ("Still
+  thinking. Tap again when it answers").
+
+Space or Enter on the button work the same way (a quick press turns it on or sends, held is
+hold), and a screen reader gets it as a toggle button that says whether the mic is on. One turn
+can last 5 minutes, tapped or held; near the end it says when it will be sent. The choice is
+remembered on this browser (whoever chose the earlier Hold to talk is in On the go), and
+switching never ends the call. In the Android app, the notification's **Mute** and **Unmute**
+(and `M`) do what a tap does: Unmute turns the mic on, Mute sends what you said and turns it off
+(never throws it away).
 
 ![The call screen, listening](media/talk-live-phone.webp)
 ![The call screen while the bot speaks](media/talk-call-speaking.webp)
 ![The call screen, Open mic, with the switch](media/talk-call-open-mic.webp)
-![The call screen in Hold to talk](media/talk-call-hold.webp)
-![Hold to talk, held: listening until you let go](media/talk-call-held.webp)
+![The call screen, On the go: the mic off](media/talk-call-go.webp)
+![On the go, tapped: the mic on until the next tap sends](media/talk-call-go-latched.webp)
+![On the go, held: listening until you let go](media/talk-call-go-held.webp)
+![On the go on a small phone, in the app](media/talk-call-go-small.webp)
 
 ### Each bot's avatar
 

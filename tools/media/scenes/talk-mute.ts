@@ -1,5 +1,5 @@
 // The call screen of Live talk (muted, the bot speaking, in the Android app with its Speaker, and
-// its microphone switch: Open mic, and Hold to talk at rest and held),
+// its microphone switch: Open mic, and On the go off, latched by a tap, held, and on a short phone),
 // and the recording bar of a hold to talk (Telegram style): slide to cancel, slide up to lock. All
 // on a phone, on the example machine's Talk page.
 //
@@ -35,9 +35,16 @@ const startLive = async (page: Page) => {
   await tapCall(page)
 }
 
-/** Hold to talk chosen on this browser before the page loads (the call screen's switch, remembered). */
-const HOLD_MODE = `localStorage.setItem('sya:talk-call-mic', 'hold')`
-const holdReady = `!!document.querySelector('.call-screen .call-hold') && document.querySelector('.call-screen')?.textContent.includes('Hold to talk')`
+/** On the go chosen on this browser before the page loads (the call screen's switch, remembered). */
+const GO_MODE = `localStorage.setItem('sya:talk-call-mic', 'go')`
+const goReady = `!!document.querySelector('.call-screen .call-go-mic[aria-pressed="false"]') && document.querySelector('.call-screen')?.textContent.includes('Tap or hold to talk')`
+/** The big mic, pressed with a real mouse: `up` lets go at once (the page's clock is paused, so it is a tap: latched). */
+const pressMic = async (page: Page, up: boolean) => {
+  const box = (await page.locator('.call-screen .call-go-mic').boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  if (up) await page.mouse.up()
+}
 
 /** The big hold button of the card, open the buddy first. The clock stays put while waiting. */
 const holdStart = async (page: Page) => {
@@ -131,27 +138,50 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('.call-mic [aria-checked="true"]') && !!document.querySelector('.call-row .psdk-mute')`,
     maxChanged: LIVE_NOISE, shootAt: 40_000, final: `document.querySelector('.call-mic [aria-checked="true"]')?.textContent === 'Open mic'`,
   }),
-  // Hold to talk at rest: the mic muted by design (no Muted look), the big Hold to talk button over End call, no Mute.
-  shot('talk-call-hold', 'The call screen, Hold to talk: one big button to hold while you speak, still on the call', 'bots', {
-    ...base, ready: chatReady, init: `${MIC_STANDIN};${HOLD_MODE}`,
+  // On the go, mic off: no Mute, the very big mic calm and saying "Mic off · tap to talk", Speaker-less row of End call and Chat.
+  shot('talk-call-go', 'The call screen, On the go: one very big mic button, tap or hold to talk, still on the call', 'bots', {
+    ...base, ready: chatReady, init: `${MIC_STANDIN};${GO_MODE}`,
     act: async page => {
       await startLive(page)
-      await until(page, holdReady, true, 'the hold button')
+      await until(page, goReady, true, 'the big mic')
     },
-    then: `${holdReady} && !document.querySelector('.call-row .psdk-mute') && !document.querySelector('.call-screen.is-muted')`,
-    maxChanged: LIVE_NOISE, shootAt: 40_000, final: holdReady,
+    then: `${goReady} && !document.querySelector('.call-row .psdk-mute') && !document.querySelector('.call-screen.is-muted')`,
+    maxChanged: LIVE_NOISE, shootAt: 40_000, final: goReady,
   }),
-  // Held: a real mouse holding the button down: "Listening… let go to send", the button green, the avatar ringed.
-  shot('talk-call-held', 'Hold to talk, held: listening for as long as you hold, sent the moment you let go', 'bots', {
-    ...base, ready: chatReady, init: `${MIC_STANDIN};${HOLD_MODE}`,
+  // A tap: a real mouse pressed and let go at once. The mic stays on: green, "Mic on · tap to send", "Listening… tap to send".
+  shot('talk-call-go-latched', 'On the go, tapped: the mic stays on, green, until the next tap sends what you said', 'bots', {
+    ...base, ready: chatReady, init: `${MIC_STANDIN};${GO_MODE}`,
     act: async page => {
       await startLive(page)
-      await until(page, holdReady, true, 'the hold button')
-      const box = (await page.locator('.call-screen .call-hold').boundingBox())!
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-      await page.mouse.down()
+      await until(page, goReady, true, 'the big mic')
+      await pressMic(page, true)
     },
-    then: `!!document.querySelector('.call-hold[aria-pressed="true"]')`,
+    then: `!!document.querySelector('.call-go-mic[aria-pressed="true"]') && document.querySelector('.call-screen')?.textContent.includes('tap to send')`,
+    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `document.querySelector('.call-screen')?.textContent.includes('Listening… tap to send')`,
+  }),
+  // Held: a real mouse holding the big mic down: "Listening… let go to send", "Mic on · Let go to send".
+  shot('talk-call-go-held', 'On the go, held: listening for as long as you hold, sent the moment you let go', 'bots', {
+    ...base, ready: chatReady, init: `${MIC_STANDIN};${GO_MODE}`,
+    act: async page => {
+      await startLive(page)
+      await until(page, goReady, true, 'the big mic')
+      await pressMic(page, false)
+    },
+    then: `!!document.querySelector('.call-go-mic[aria-pressed="true"]')`,
     maxChanged: LIVE_NOISE, shootAt: 40_000, final: `document.querySelector('.call-screen')?.textContent.includes('Listening… let go to send')`,
+  }),
+  // A small phone (360 by 600), in the Android app (Speaker in the row), tapped on: everything fits, the avatar gives way first.
+  shot('talk-call-go-small', 'On the go on a small phone, in the app: the big mic, Speaker, End call and Chat all fit without scrolling', 'bots', {
+    ...base, size: [360, 600], ready: chatReady, init: `${MIC_STANDIN};${APP_BRIDGE};${GO_MODE}`,
+    act: async page => {
+      await startLive(page)
+      await until(page, goReady, true, 'the big mic')
+      await until(page, `!!document.querySelector('.call-row .psdk-speaker')`, true, 'the speaker button')
+      await pressMic(page, true)
+    },
+    then: `!!document.querySelector('.call-go-mic[aria-pressed="true"]') && !!document.querySelector('.call-row .psdk-speaker')`,
+    maxChanged: LIVE_NOISE, shootAt: 40_000,
+    // Nothing below the screen's bottom edge, and nothing scrolls.
+    final: `(() => { const s = document.querySelector('.call-screen'); const r = document.querySelector('.call-row')?.getBoundingClientRect(); return !!s && !!r && r.bottom <= innerHeight && s.scrollHeight <= s.clientHeight })()`,
   }),
 ]

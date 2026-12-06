@@ -53,7 +53,7 @@ function fakes(o: { refuse?: string; call?: number; speaker?: (args: unknown) =>
     clearTimeout: id => { const i = due.findIndex(d => d.id === id); if (i >= 0) due.splice(i, 1) },
   }
   const tick = (ms: number) => { now += ms; for (const d of due.filter(d => d.at <= now)) { due.splice(due.indexOf(d), 1); d.fn() } }
-  const make = () => createAppCall({ bridge, sdk, host, notice: t => notes.push(t), timers })!
+  const make = (mute?: (on?: boolean) => Promise<boolean>) => createAppCall({ bridge, sdk, host, notice: t => notes.push(t), timers, ...(mute ? { mute } : {}) })!
   return {
     log, bridge, sdk, set, host, opts, surfaces, notes, make, listens, tick,
     appEnds: (reason: string) => ended?.({ reason }), appMutes: (d?: unknown) => muteEvent?.(d), appAudio: (d: unknown) => audioEvent?.(d),
@@ -327,6 +327,28 @@ describe('muting the microphone in a call (capability 3)', () => {
     f.appMutes({ muted: false }) // already unmuted: the app still hears where it is
     await settle()
     expect(f.log).toEqual(['live.mute false', 'call.muted {"muted":false}'])
+  })
+
+  test('the page\'s own mute (On the go): used instead of live.mute, and the app is told what the mic then reads', async () => {
+    const f = fakes()
+    const asked: Array<boolean | undefined> = []
+    // As the call screen's On the go does it: an Unmute latches the big mic (mic open), a Mute sends (mic muted after).
+    f.make(async on => { asked.push(on); f.set({ on: true, phase: 'listening', micMuted: on !== false }); return on !== false })
+    f.set({ on: true, phase: 'opening' })
+    await settle()
+    f.set({ on: true, phase: 'listening', micMuted: true }) // muted for On the go
+    await settle()
+    f.log.length = 0
+    f.appMutes({ muted: false })
+    await settle()
+    expect(asked).toEqual([false])
+    expect(f.log).toEqual(['call.muted {"muted":false}']) // the mic is on: unmuted while latched
+    f.log.length = 0
+    f.appMutes({})
+    await settle()
+    expect(asked).toEqual([false, undefined])
+    expect(f.log).toEqual(['call.muted {"muted":true}'])
+    expect(f.log.some(l => l.startsWith('live.mute'))).toBe(false)
   })
 
   test('nonsense from the app is ignored; so is a mute with no call', async () => {

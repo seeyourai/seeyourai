@@ -252,6 +252,7 @@ function rig(o: {
     stopSpeech: () => { stops++; o.hooks?.stopSpeech?.() },
     onMute: (m, d) => o.hooks?.onMute?.(m, d),
     onHold: (h, how) => o.hooks?.onHold?.(h, how),
+    onLatch: () => o.hooks?.onLatch?.(),
     onUtterance: o.turn ?? ((b, turn) => { said.push(b); return new Promise<void>(done => turns.push({ turn, done })) }),
   }, o.options)
   /** `ms` of sound at `db`. */
@@ -1064,7 +1065,7 @@ describe('live: hold to talk inside Live (hold / release)', () => {
         onHold: (h: boolean, how?: HoldEnd) => { log.push(h ? 'hold' : `let go ${how}`) },
       },
     })
-    /** Live on, muted, the room quiet: the call screen in Hold mode. */
+    /** Live on, muted, the room quiet: the call screen in On the go. */
     const ready = async () => { await r.live.start(); await r.sound(ROOM, 300); r.live.mute(true); log.length = 0 }
     return Object.assign(r, { log, ready })
   }
@@ -1214,6 +1215,137 @@ describe('live: hold to talk inside Live (hold / release)', () => {
   })
 })
 
+describe('live: latched (release({ latch }) / latch()): one button, both a mute/unmute and push-to-talk', () => {
+  const latchRig = (o: Parameters<typeof rig>[0] = {}) => {
+    const log: string[] = []
+    const r = rig({
+      ...o,
+      hooks: {
+        ...o.hooks,
+        onMute: (m: boolean, d: boolean) => { log.push(`mute ${m}${d ? ' discarded' : ''}`) },
+        onHold: (h: boolean, how?: HoldEnd) => { log.push(h ? 'hold' : `let go ${how}`) },
+        onLatch: () => { log.push('latched') },
+      },
+    })
+    /** Live on, muted, the room quiet: the call screen in On the go. */
+    const ready = async () => { await r.live.start(); await r.sound(ROOM, 300); r.live.mute(true); log.length = 0 }
+    return Object.assign(r, { log, ready })
+  }
+  test('a tap with latch: the mic opened at the press stays open, no pause ends the turn, the next tap sends it at once (after the tail)', async () => {
+    const r = latchRig()
+    await r.ready()
+    expect(r.live.hold()).toBe(true) // the press: open at once, no waiting to see if it is a tap
+    expect(r.live.muted).toBe(false)
+    await r.sound(ROOM, MIN_HOLD_MS - 100)
+    expect(r.live.release(true, true)).toBe(true)
+    expect(r.live.held).toBe(true)
+    expect(r.live.latched).toBe(true)
+    expect(r.live.muted).toBe(false)
+    expect(r.log).toEqual(['hold', 'mute false', 'latched'])
+    // A ramble with long pauses, past maxTurnMs: nothing ends it.
+    for (let i = 0; i < 9; i++) { await r.steps(speech(VOICE, 1500)); await r.sound(ROOM, 3000) }
+    expect(r.said.length).toBe(0)
+    expect(r.live.phase).toBe('hearing')
+    // The next tap: pressed and let go at once. Never a tap that sends nothing: it sends.
+    expect(r.live.hold()).toBe(true)
+    expect(r.live.release(true, true)).toBe(true)
+    await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.said.length).toBe(1)
+    expect(r.live.held).toBe(false)
+    expect(r.live.latched).toBe(false)
+    expect(r.live.muted).toBe(true)
+    expect(r.log).toEqual(['hold', 'mute false', 'latched', 'let go sent', 'mute true'])
+  })
+  test('a press longer than MIN_HOLD_MS is a hold, latch or not: let go sends', async () => {
+    const r = latchRig()
+    await r.ready()
+    r.live.hold()
+    await r.steps(speech(VOICE, 1500))
+    r.live.release(true, true)
+    expect(r.live.latched).toBe(false)
+    await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.said.length).toBe(1)
+    expect(r.log).toEqual(['hold', 'mute false', 'let go sent', 'mute true'])
+  })
+  test('latched with nothing said, then tapped off: nothing sent ("empty"), muted again', async () => {
+    const r = latchRig()
+    await r.ready()
+    r.live.hold(); r.live.release(true, true)
+    await r.sound(ROOM, 4000)
+    r.live.hold(); r.live.release(true, true)
+    await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.said.length).toBe(0)
+    expect(r.live.muted).toBe(true)
+    expect(r.log).toEqual(['hold', 'mute false', 'latched', 'let go empty', 'mute true'])
+  })
+  test('latch() opens a latched turn with no press; on a hold already on it latches that one; release(false) drops it', async () => {
+    const r = latchRig()
+    await r.ready()
+    expect(r.live.latch()).toBe(true)
+    expect(r.live.latched).toBe(true)
+    expect(r.live.muted).toBe(false)
+    expect(r.log).toEqual(['hold', 'mute false', 'latched'])
+    expect(r.live.latch()).toBe(true) // already latched: nothing new
+    expect(r.log.length).toBe(3)
+    await r.steps(speech(VOICE, 1500))
+    r.live.release(false)
+    await r.sound(ROOM, 1500)
+    expect(r.said.length).toBe(0)
+    expect(r.live.latched).toBe(false)
+    expect(r.log.slice(-2)).toEqual(['let go dropped', 'mute true'])
+    r.log.length = 0
+    r.live.hold(); await r.steps(speech(VOICE, 1500))
+    expect(r.live.latch()).toBe(true) // a finger on it: the same turn, latched
+    expect(r.log).toEqual(['hold', 'mute false', 'latched'])
+    r.live.release(); await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.said.length).toBe(1)
+  })
+  test('latched: the hard cap still sends it ("cap"); mute(true) drops it (the page sends instead, see the call screen)', async () => {
+    const r = latchRig({ options: { holdMaxMs: 10_000 } })
+    await r.ready()
+    r.live.latch()
+    await r.steps(speech(VOICE, 3000)); await r.sound(ROOM, 7200)
+    expect(r.said.length).toBe(1)
+    expect(r.live.latched).toBe(false)
+    expect(r.log).toEqual(['hold', 'mute false', 'latched', 'let go cap', 'mute true'])
+    r.lastTurn.done(); await flush()
+    r.log.length = 0
+    r.live.latch()
+    await r.steps(speech(VOICE, 1500))
+    r.live.mute(true)
+    expect(r.live.latched).toBe(false)
+    expect(r.log).toEqual(['hold', 'mute false', 'latched', 'let go dropped', 'mute true discarded'])
+  })
+  test('a tap while the bot speaks talks over it and latches; refused while busy (BUSY IS DEAF), latch() too', async () => {
+    const r = latchRig()
+    await r.ready()
+    r.live.latch(); await r.steps(speech(VOICE, 1500)); r.live.release(); await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.live.phase).toBe('busy')
+    expect(r.live.hold()).toBe(false)
+    expect(r.live.latch()).toBe(false)
+    expect(r.live.latched).toBe(false)
+    const first = r.lastTurn
+    first.turn.speaking()
+    expect(r.live.hold()).toBe(true)
+    expect(first.turn.signal.aborted).toBe(true)
+    r.live.release(true, true)
+    expect(r.live.latched).toBe(true)
+    expect(r.live.phase).toBe('listening')
+    await r.steps(speech(VOICE, 1500)); await r.sound(ROOM, 2500)
+    r.live.hold(); r.live.release(true, true); await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.said.length).toBe(2)
+  })
+  test('stop() while latched ends it cleanly', async () => {
+    const r = latchRig()
+    await r.ready()
+    r.live.latch()
+    r.live.stop(); await flush()
+    closed(r)
+    expect(r.live.latched).toBe(false)
+    expect(r.live.held).toBe(false)
+  })
+})
+
 describe('live: mute through the talk SDK', () => {
   const sdkRig = (profile: 'owner' | 'app' = 'owner') => {
     const clock = fakeClock()
@@ -1270,6 +1402,25 @@ describe('live: mute through the talk SDK', () => {
     await expect(r.sdk.live.release({ send: 'no' } as unknown as { send: boolean })).rejects.toThrow('release takes')
     await r.sdk.live.stop()
     expect(r.sdk.getState().live).toMatchObject({ held: false, heldUntil: null, holdEnd: null })
+    r.host.dispose()
+  })
+  test('live.release({ latch }) and live.latch(): `latched` in the state, the mic open exactly while held', async () => {
+    const r = sdkRig()
+    expect(await r.sdk.live.latch()).toBe(false) // off
+    await r.sdk.live.start(); await flush()
+    await r.sound(ROOM, 300)
+    await r.sdk.live.mute(true)
+    expect(await r.sdk.live.hold()).toBe(true)
+    expect(r.sdk.getState().live).toMatchObject({ held: true, latched: false })
+    expect(await r.sdk.live.release({ latch: true })).toBe(true)
+    expect(r.sdk.getState().live).toMatchObject({ held: true, latched: true, micMuted: false })
+    await r.sound(VOICE, 1500); await r.sound(ROOM, 2500)
+    expect(await r.sdk.live.release({ latch: true })).toBe(true) // never a tap once latched
+    await r.sound(ROOM, TAIL_MS + 50)
+    expect(r.sdk.getState().live).toMatchObject({ held: false, latched: false, holdEnd: 'sent', micMuted: true })
+    await expect(r.sdk.live.release({ latch: 'yes' } as unknown as { latch: boolean })).rejects.toThrow('release takes')
+    await r.sdk.live.stop()
+    expect(r.sdk.getState().live).toMatchObject({ held: false, latched: false })
     r.host.dispose()
   })
   test('live.mute() takes a boolean or nothing', async () => {
