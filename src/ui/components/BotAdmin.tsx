@@ -41,7 +41,7 @@ export function BotBanner({ live, settings }: {
       {s ? <BotStatus s={s} /> : !live.gone && <div className="small muted">Looking…</div>}
       {/* Stopped or stuck with nothing more to say: the buttons are in Settings. */}
       {settings && down && (
-        <div className="small" style={{ marginTop: 8 }}><Link to={settings}>Start, stop and restart are in Settings →</Link></div>
+        <div className="small mt-2"><Link to={settings}>Start, stop and restart are in Settings →</Link></div>
       )}
     </div>
   )
@@ -112,19 +112,19 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
   const back = stoppedAt > 0 && running
   const watching = stoppedAt > 0 && !back
   return (
-    <div className="card" style={{ marginBottom: 18 }} data-testid="bot-admin">
-      {back && <div style={{ marginBottom: 10 }}><ErrorBox error={`Something started ${bot} again${s?.service ? ` (its ${s.service.manager} service is ${s.service.id})` : ''}.`} /></div>}
+    <div className="card mb-[18px]" data-testid="bot-admin">
+      {back && <div className="mb-2.5"><ErrorBox error={`Something started ${bot} again${s?.service ? ` (its ${s.service.manager} service is ${s.service.id})` : ''}.`} /></div>}
 
-      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <div className="row gap-2 flex-wrap">
         {s && !running && <button className="btn" disabled={!!busy} onClick={() => act('start')}>{busy === 'start' ? 'Starting…' : 'Start'}</button>}
         {s && running && !s.managed && <button className="btn ghost" disabled={!!busy} onClick={() => open('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</button>}
         {running && <button className="btn ghost" disabled={!!busy} onClick={() => open('restart')}>{busy === 'restart' ? 'Restarting…' : 'Restart'}</button>}
         {s && !s.managed && <button className="btn ghost danger" disabled={!!busy} onClick={() => open('remove')}>{busy === 'remove' ? 'Removing…' : 'Remove'}</button>}
       </div>
-      {s?.managed && <div className="small muted wrap" style={{ marginTop: 10 }}>{s.managed}</div>}
+      {s?.managed && <div className="small muted wrap mt-2.5">{s.managed}</div>}
 
       {running && mine && (mine.updateReady || mine.restartWhenIdle) && (
-        <div className="row" style={{ gap: 10, marginTop: 12, flexWrap: 'wrap', alignItems: 'center' }} data-testid="update-ready-card">
+        <div className="row gap-2.5 mt-3 flex-wrap items-center" data-testid="update-ready-card">
           <UpdateReadyTag bot={mine} />
           <span className="small muted">{OLD_VERSION_TEXT}</span>
           {mine.restartWhenIdle === 'waiting'
@@ -149,13 +149,13 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
             {s.service && <>Its service file stays too: {s.service.file}</>}
           </p>
           <label className="small" htmlFor="ba-name">Type <b>{bot}</b> to remove it</label>
-          <input id="ba-name" className="field wide" style={{ marginTop: 5 }} value={typed} autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" onChange={e => setTyped(e.target.value)} />
+          <input id="ba-name" className="field wide mt-[5px]" value={typed} autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" onChange={e => setTyped(e.target.value)} />
         </Ask>
       )}
 
-      {err && <div style={{ marginTop: 12 }}><ErrorBox error={err} /></div>}
-      {did.length > 0 && <ul className="small muted wrap" style={{ margin: '12px 0 0', paddingLeft: 18 }}>{did.map(d => <li key={d}>{d}</li>)}</ul>}
-      {watching && <div className="small muted" style={{ marginTop: 6 }}>{now - stoppedAt < WATCH_MS ? 'Watching that it stays stopped…' : 'Still stopped.'}</div>}
+      {err && <div className="mt-3"><ErrorBox error={err} /></div>}
+      {did.length > 0 && <ul className="small muted wrap mt-3 mb-0 mx-0 pl-[18px]">{did.map(d => <li key={d}>{d}</li>)}</ul>}
+      {watching && <div className="small muted mt-1.5">{now - stoppedAt < WATCH_MS ? 'Watching that it stays stopped…' : 'Still stopped.'}</div>}
     </div>
   )
 }
@@ -167,7 +167,7 @@ function Ask({ text, action, children, onYes, onNo, busy, disabled, danger }: {
     <div className="inset" role="group" aria-label={text} data-testid="ask">
       <div className="wrap"><b>{text}</b></div>
       {children}
-      <div className="row" style={{ gap: 8, marginTop: 12 }}>
+      <div className="row gap-2 mt-3">
         <button className={danger ? 'btn danger-fill' : 'btn'} disabled={busy || disabled} onClick={onYes}>{busy ? '…' : action}</button>
         <button className="btn ghost" disabled={busy} onClick={onNo}>Cancel</button>
       </div>
@@ -180,7 +180,7 @@ export function Removed({ bot, did }: { bot: string; did: string[] }) {
   return (
     <div className="card" data-testid="removed">
       <b>{bot} is removed</b>
-      <ul className="small muted wrap" style={{ margin: '8px 0 14px', paddingLeft: 18 }}>{did.map(d => <li key={d}>{d}</li>)}</ul>
+      <ul className="small muted wrap mt-2 mb-3.5 mx-0 pl-[18px]">{did.map(d => <li key={d}>{d}</li>)}</ul>
       <Link className="btn" to="/">All bots</Link>
     </div>
   )

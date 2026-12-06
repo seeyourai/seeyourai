@@ -106,11 +106,10 @@ export function CommandInput({ text, onChange, onSubmit, commands, disabled, pla
   }
 
   return (
-    <div style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+    <div className="relative flex-1 min-w-0">
       <input
         ref={inputRef}
-        className={className ?? 'mono-sm'}
-        style={{ width: '100%' }}
+        className={`${className ?? 'mono-sm'} w-full`}
         placeholder={placeholder}
         value={text}
         disabled={disabled}
@@ -123,24 +122,17 @@ export function CommandInput({ text, onChange, onSubmit, commands, disabled, pla
       />
       {open && completing && shown.length > 0 && (
         <div
-          className="card"
-          style={{
-            position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 20,
-            marginTop: 4, padding: 4, maxHeight: 260, overflowY: 'auto',
-          }}
+          className="card absolute top-full left-0 right-0 z-20 mt-1 p-1 max-h-65 overflow-y-auto"
         >
           {shown.map((c, i) => (
             <div
               key={c.value}
               onMouseDown={e => { e.preventDefault(); take(c.value) }}
               onMouseEnter={() => setSel(i)}
-              style={{
-                padding: '5px 8px', borderRadius: 5, cursor: 'pointer',
-                background: i === active ? '#ffffff14' : 'transparent',
-              }}
+              className={`py-[5px] px-2 rounded-[5px] cursor-pointer ${i === active ? 'bg-[#ffffff14]' : 'bg-transparent'}`}
             >
               <span className="mono-sm">{kind === 'command' ? `/${c.value}` : c.value}</span>
-              {c.hint && <span className="tiny faint" style={{ marginLeft: 8 }}>{c.hint}</span>}
+              {c.hint && <span className="tiny faint ml-2">{c.hint}</span>}
             </div>
           ))}
         </div>

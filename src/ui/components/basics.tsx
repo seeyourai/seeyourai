@@ -5,10 +5,10 @@
 import type { ReactNode } from 'react'
 
 export function Stat({ n, k, tone }: { n: ReactNode; k: string; tone?: 'ok' | 'warn' | 'err' }) {
-  const color = tone === 'ok' ? 'var(--ok)' : tone === 'warn' ? 'var(--warn)' : tone === 'err' ? 'var(--err)' : undefined
+  const color = tone === 'ok' ? 'text-ok' : tone === 'warn' ? 'text-warn' : tone === 'err' ? 'text-err' : ''
   return (
     <div className="stat">
-      <div className="n" style={color ? { color } : undefined}>{n}</div>
+      <div className={color ? `n ${color}` : 'n'}>{n}</div>
       <div className="k">{k}</div>
     </div>
   )
@@ -51,7 +51,7 @@ export function Panel<T>({ state, children, what }: {
   }
   return (
     <>
-      {state.error && <div style={{ marginBottom: 10 }}><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
+      {state.error && <div className="mb-2.5"><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
       {children(state.data)}
     </>
   )

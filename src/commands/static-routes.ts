@@ -3,7 +3,7 @@
 // itself for any path that is not an API.
 
 import { hostname } from 'node:os'
-import { assets, BUDDY_BUNDLE, UI_BUNDLE } from '../lib/core/assets.ts'
+import { assets, BUDDY_BUNDLE, UI_BUNDLE, UI_CSS } from '../lib/core/assets.ts'
 import { built } from './ui-built.ts'
 import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { knownBots, NO_STORE, type RouteCtx } from './route-kit.ts'
@@ -22,10 +22,15 @@ export const TALK_SDK_CSS = 'packages/talk-sdk/src/react/ui.css'
 async function getNextCss(): Promise<string> {
   if (nextCssCache) return nextCssCache
   try {
-    nextCssCache = [
+    // Layer order (src/ui/tailwind.css): theme < legacy < utilities. The hand-written CSS is wrapped
+    // in `legacy` as it is, so a Tailwind utility on an element beats it. The order is declared
+    // here too, so a page without the Tailwind file still has the hand-written CSS in its layer.
+    const utilities = new TextDecoder().decode((await built(UI_CSS)) ?? new Uint8Array())
+    const legacy = [
       await assets().read(TALK_SDK_CSS).catch(() => ''), // the talk page's pieces
       await assets().read('src/ui/styles.css'),
     ].join('\n')
+    nextCssCache = `@layer theme, legacy, utilities;\n${utilities}\n@layer legacy {\n${legacy}\n}`
   } catch {
     nextCssCache = ''
   }

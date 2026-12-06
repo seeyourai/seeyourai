@@ -52,7 +52,7 @@ export function BotHelp({ s, trouble: t, reload }: { s: BotState; trouble: BotTr
         {ON_SCREEN.has(t.kind) && <Link className="btn ghost" to={`/terminal?bot=${encodeURIComponent(s.bot)}`}>Open its terminal</Link>}
       </div>
       {said && <p className="small muted bot-help-line">{said}</p>}
-      {err && <div style={{ marginTop: 10 }}><ErrorBox error={err} /></div>}
+      {err && <div className="mt-2.5"><ErrorBox error={err} /></div>}
     </div>
   )
 }

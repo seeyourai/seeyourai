@@ -91,7 +91,7 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
     <div data-testid="harness-update">
       <div className="row between">
         <div className="h2">This harness</div>
-        {!waiting && <button className="btn ghost slim" style={{ marginTop: 14 }} onClick={onCheck}>Check now</button>}
+        {!waiting && <button className="btn ghost slim mt-3.5" onClick={onCheck}>Check now</button>}
       </div>
       <div className="card">
         {error && <ErrorBox error={error} />}
@@ -104,22 +104,22 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
           </div>
         )}
         {waiting && (
-          <p className="small" style={{ marginTop: 10 }} data-testid="harness-updating">
+          <p className="small mt-2.5" data-testid="harness-updating">
             Updating… {down ? 'the dashboard is restarting; waiting for it to come back.' : 'this takes a minute.'}
           </p>
         )}
-        {!waiting && info?.blocked && <p className="small muted" style={{ marginTop: 10 }}>Cannot update from here: {info.blocked}</p>}
-        {!waiting && info && !info.blocked && info.available === false && <p className="small muted" style={{ marginTop: 10 }}>Up to date with {info.target}.</p>}
+        {!waiting && info?.blocked && <p className="small muted mt-2.5">Cannot update from here: {info.blocked}</p>}
+        {!waiting && info && !info.blocked && info.available === false && <p className="small muted mt-2.5">Up to date with {info.target}.</p>}
         {!waiting && info?.binary && info.available && (
-          <div style={{ marginTop: 10 }} data-testid="harness-release">
+          <div className="mt-2.5" data-testid="harness-release">
             <b className="small">{info.downgrade ? `Older release: ${info.target} (installing it is a downgrade)` : `New release: ${info.target}`}</b>
-            <div style={{ marginTop: 8 }}><button className="btn" disabled={starting} onClick={onUpdate}>{info.downgrade ? 'Downgrade' : 'Update'}</button></div>
+            <div className="mt-2"><button className="btn" disabled={starting} onClick={onUpdate}>{info.downgrade ? 'Downgrade' : 'Update'}</button></div>
           </div>
         )}
         {!waiting && !info?.binary && info?.available && (
-          <div style={{ marginTop: 10 }}>
+          <div className="mt-2.5">
             <b className="small">Update available: {info.ahead} commit{info.ahead === 1 ? '' : 's'}</b>
-            <ul className="small" style={{ margin: '6px 0 10px', paddingLeft: 18 }}>
+            <ul className="small mt-1.5 mb-2.5 mx-0 pl-[18px]">
               {(info.commits ?? []).map(c => <li key={c.sha}><code>{c.sha}</code> {c.subject}</li>)}
               {(info.ahead ?? 0) > (info.commits?.length ?? 0) && <li className="muted">… and {(info.ahead ?? 0) - (info.commits?.length ?? 0)} more</li>}
             </ul>
@@ -127,29 +127,29 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
           </div>
         )}
         {!waiting && run && run.state === 'done' && o && (
-          <div style={{ marginTop: 12 }} data-testid="harness-last-run">
+          <div className="mt-3" data-testid="harness-last-run">
             <span className={`tag ${o.tone}`}>{o.text}</span>
             <span className="tiny faint"> {finished ? '' : 'last run '}{when(run.finishedAt)}{run.oldVersion ? ` · ${run.oldVersion}${run.newVersion ? ` → ${run.newVersion}` : ''}` : run.oldSha ? ` · ${run.oldSha.slice(0, 7)}${run.newSha ? ` → ${run.newSha.slice(0, 7)}` : ''}` : ''}</span>
             {run.outcome === 'rollback-unhealthy' && run.restored !== undefined && (
-              <div className="small" style={{ marginTop: 4 }} data-testid="harness-restored"><b>{run.oldVersion ? (run.restored ? `The binary was put back to ${run.oldVersion}.` : 'The binary was NOT put back.') : run.restored ? `The checkout was restored to ${run.oldSha?.slice(0, 7) ?? 'the old commit'}.` : 'The checkout was NOT restored.'}</b></div>
+              <div className="small mt-1" data-testid="harness-restored"><b>{run.oldVersion ? (run.restored ? `The binary was put back to ${run.oldVersion}.` : 'The binary was NOT put back.') : run.restored ? `The checkout was restored to ${run.oldSha?.slice(0, 7) ?? 'the old commit'}.` : 'The checkout was NOT restored.'}</b></div>
             )}
-            {run.reason && <div className="small" style={{ marginTop: 4 }}>{run.reason}</div>}
-            {run.todo && <div className="small" style={{ marginTop: 4 }}>{run.todo}</div>}
-            {finished && run.outcome === 'updated' && <button className="btn slim" style={{ marginTop: 8 }} onClick={() => location.reload()}>Reload the page</button>}
+            {run.reason && <div className="small mt-1">{run.reason}</div>}
+            {run.todo && <div className="small mt-1">{run.todo}</div>}
+            {finished && run.outcome === 'updated' && <button className="btn slim mt-2" onClick={() => location.reload()}>Reload the page</button>}
             {run.log.length > 0 && (
-              <details style={{ marginTop: 6 }}>
+              <details className="mt-1.5">
                 <summary className="tiny faint">Output</summary>
-                <pre className="tiny" style={{ whiteSpace: 'pre-wrap' }}>{run.log.join('\n')}</pre>
+                <pre className="tiny whitespace-pre-wrap">{run.log.join('\n')}</pre>
               </details>
             )}
           </div>
         )}
         {!waiting && run?.interrupted && (
-          <div style={{ marginTop: 12 }}>
+          <div className="mt-3">
             <span className="tag err">Interrupted</span>
-            <div className="small" style={{ marginTop: 4 }}>The update's process ended part way. Run <code>seeyourai update</code> on the machine to see where it is.</div>
-            {run.restore && <div className="small" style={{ marginTop: 4 }} data-testid="harness-restore">If the dashboard misbehaves, put the old code back with <code>{run.restore}</code>, then <code>seeyourai daemon restart</code>.</div>}
-            {(run.childLog?.length ?? 0) > 0 && <pre className="tiny" style={{ whiteSpace: 'pre-wrap' }}>{run.childLog!.join('\n')}</pre>}
+            <div className="small mt-1">The update's process ended part way. Run <code>seeyourai update</code> on the machine to see where it is.</div>
+            {run.restore && <div className="small mt-1" data-testid="harness-restore">If the dashboard misbehaves, put the old code back with <code>{run.restore}</code>, then <code>seeyourai daemon restart</code>.</div>}
+            {(run.childLog?.length ?? 0) > 0 && <pre className="tiny whitespace-pre-wrap">{run.childLog!.join('\n')}</pre>}
           </div>
         )}
       </div>

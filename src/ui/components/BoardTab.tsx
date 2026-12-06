@@ -110,10 +110,10 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
             {SORT_MODES.map(m => <option key={m} value={m}>{SORT_INFO[m].label}</option>)}
           </select>
         </label>
-        <span className="bd-sort-hint">{SORT_INFO[sort].hint}</span>
+        <span className="text-xs text-faint min-w-0">{SORT_INFO[sort].hint}</span>
       </div>
       {!board.tasks.length && (
-        <div className="bd-empty" data-testid="board-empty">
+        <div className="bg-surface border border-dashed border-line rounded-card px-3.5 py-3 mb-3 leading-[1.45]" data-testid="board-empty">
           <b>Nothing on {bot}'s board yet.</b>
           <span className="muted">
             {' '}As {bot} works it keeps its to-do list here, and anything it needs from you shows up assigned to you. You can add a task too.
@@ -146,7 +146,7 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
             >
               <header className="bd-lane-head">
                 <b>{laneName(status, board.statuses)}</b>
-                <span className="bd-count">{cards.length}</span>
+                <span className="text-[11.5px] text-faint font-mono">{cards.length}</span>
                 <span className="sp" />
                 <button className="bd-plus" title={`Add a task to ${laneName(status, board.statuses)}`} aria-label={`Add a task to ${laneName(status, board.statuses)}`} onClick={() => setAdding(adding === status ? null : status)}>＋</button>
               </header>
@@ -158,8 +158,8 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
               )}
               <div className="bd-cards">
                 {shown.map((c, i) => (
-                  <div key={c.id} style={{ display: 'contents' }}>
-                    {line >= 0 && others[line]?.id === c.id && <div className="bd-drop" />}
+                  <div key={c.id} className="contents">
+                    {line >= 0 && others[line]?.id === c.id && <div className="h-[3px] rounded-[2px] bg-accent flex-none -my-[3px]" />}
                     <Card
                       task={c}
                       bot={bot}
@@ -174,12 +174,12 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
                     />
                   </div>
                 ))}
-                {line >= shownOthers.length && <div className="bd-drop" />}
+                {line >= shownOthers.length && <div className="h-[3px] rounded-[2px] bg-accent flex-none -my-[3px]" />}
                 {hidden > 0 && <button className="bd-more" onClick={() => setExpanded(new Set([...expanded, status]))}>Show all {cards.length}</button>}
                 {finished && expanded.has(status) && cards.length > DONE_SHOWN && (
                   <button className="bd-more" onClick={() => setExpanded(new Set([...expanded].filter(s => s !== status)))}>Show fewer</button>
                 )}
-                {!cards.length && !adding && <div className="bd-none">Nothing here</div>}
+                {!cards.length && !adding && <div className="text-faint text-[12.5px] text-center py-[18px]">Nothing here</div>}
               </div>
             </section>
           )
@@ -198,11 +198,11 @@ function Ideas({ ideas, act }: { ideas: BoardTask[]; act: Act }) {
   const [busy, setBusy] = useState<string | null>(null)
   const shown = all ? ideas : ideas.slice(0, IDEAS_SHOWN)
   return (
-    <section className="bd-ideas" data-testid="board-ideas" aria-label="Ideas">
+    <section className="bg-surface border border-line rounded-card mb-3 flex flex-col min-w-0" data-testid="board-ideas" aria-label="Ideas">
       <header className="bd-lane-head">
         <b>Ideas</b>
-        <span className="bd-count">{ideas.length}</span>
-        <span className="small muted bd-ideas-hint">noted, not accepted yet</span>
+        <span className="text-[11.5px] text-faint font-mono">{ideas.length}</span>
+        <span className="small muted whitespace-nowrap overflow-hidden text-ellipsis min-w-0">noted, not accepted yet</span>
         <span className="sp" />
         <button className="bd-plus" title="Note an idea" aria-label="Note an idea" onClick={() => setAdding(!adding)}>＋</button>
       </header>
@@ -214,12 +214,12 @@ function Ideas({ ideas, act }: { ideas: BoardTask[]; act: Act }) {
         />
       )}
       {shown.length > 0 && (
-        <div className="bd-idea-list">
+        <div className="flex flex-col gap-2 p-2.5">
           {shown.map(i => (
             <article key={i.id} className="bd-idea" data-idea={i.id}>
-              <div className="bd-idea-text">
-                <div className="bd-title">{i.title}</div>
-                {i.description && <div className="bd-idea-desc small muted">{i.description}</div>}
+              <div className="flex-auto min-w-0">
+                <div className="text-[13.5px] leading-[1.35] [overflow-wrap:anywhere]">{i.title}</div>
+                {i.description && <div className="small muted line-clamp-2 mt-0.5">{i.description}</div>}
               </div>
               <button className="btn slim" disabled={busy === i.id} onClick={() => { setBusy(i.id); void act({ action: 'accept', id: i.id }).then(() => setBusy(null)) }} aria-label={`Accept ${i.title}`}>Accept</button>
             </article>
@@ -227,7 +227,7 @@ function Ideas({ ideas, act }: { ideas: BoardTask[]; act: Act }) {
           {!all && ideas.length > IDEAS_SHOWN && <button className="bd-more" onClick={() => setAll(true)}>Show all {ideas.length}</button>}
         </div>
       )}
-      {!ideas.length && !adding && <div className="bd-none bd-ideas-none">Nothing noted yet</div>}
+      {!ideas.length && !adding && <div className="text-faint text-[12.5px] text-center py-2.5">Nothing noted yet</div>}
     </section>
   )
 }
@@ -268,12 +268,12 @@ function Card({ task, bot, now, follow, position, dragging, onOpen, onDragStart,
         onOver(e.clientY > r.top + r.height / 2)
       }}
     >
-      <div className="bd-title">{position !== undefined && <span className="bd-pos" title={`${position === 1 ? 'Next up' : `Number ${position} in the queue`}`} data-testid="card-position">{position}</span>}{task.title}</div>
+      <div className="text-[13.5px] leading-[1.35] [overflow-wrap:anywhere]">{position !== undefined && <span className="inline-block min-w-5 mr-[7px] px-[5px] border border-line rounded-full bg-surface text-dim font-mono font-semibold text-[11px] leading-[18px] text-center align-[1px]" title={`${position === 1 ? 'Next up' : `Number ${position} in the queue`}`} data-testid="card-position">{position}</span>}{task.title}</div>
       <div className="bd-meta">
         <PriorityChip priority={task.priority} />
         {task.assignee.map(a => <Who key={a} assignee={a} bot={bot} />)}
         {task.labels.map(l => <span key={l} className="bd-label">{l}</span>)}
-        {task.comments.length > 0 && <span className="bd-n" title={`${task.comments.length} note${task.comments.length === 1 ? '' : 's'}`}>💬 {task.comments.length}</span>}
+        {task.comments.length > 0 && <span className="text-[11px] text-faint" title={`${task.comments.length} note${task.comments.length === 1 ? '' : 's'}`}>💬 {task.comments.length}</span>}
       </div>
       {dates.length > 0 && (
         <div className="bd-dates" data-testid="card-dates">

@@ -17,13 +17,16 @@ import { LinkedText } from '../components/LinkedText.tsx'
 function stateLabel(m: InboxMessageView): { text: string; tone: string } {
   if (m.dir === 'out') {
     return m.state === 'processed'
-      ? { text: 'seen', tone: 'var(--ok)' }
-      : { text: 'delivered', tone: 'var(--text-faint)' }
+      ? { text: 'seen', tone: 'text-ok' }
+      : { text: 'delivered', tone: 'text-faint' }
   }
   return m.state === 'processed'
-    ? { text: 'read', tone: 'var(--text-faint)' }
-    : { text: 'new', tone: 'var(--accent)' }
+    ? { text: 'read', tone: 'text-faint' }
+    : { text: 'new', tone: 'text-accent' }
 }
+
+// The accent-gradient unread count.
+const UNREAD = 'text-white [background:linear-gradient(90deg,var(--accent-from),var(--accent-to))] border-transparent'
 
 // A star that pins/unpins a bot without triggering the row's select.
 function PinStar({ pinned, onToggle }: { pinned: boolean; onToggle: () => void }) {
@@ -52,32 +55,27 @@ function PeerList({ peers, active, onPick, isPinned, onPin }: {
 }) {
   return (
     <div className="card split-list">
-      <div className="tiny faint" style={{ textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8 }}>Bots</div>
+      <div className="tiny faint uppercase tracking-[.08em] mb-2">Bots</div>
       {peers.length === 0 && <Empty>No bots yet.</Empty>}
       {peers.map(p => (
         <div
           key={p.bot}
-          className="frow"
-          style={{
-            justifyContent: 'space-between',
-            background: active === p.bot ? 'var(--raised)' : undefined,
-            borderLeft: active === p.bot ? '2px solid var(--accent)' : '2px solid transparent',
-          }}
+          className={`frow justify-between border-l-2 ${active === p.bot ? 'bg-raised border-l-accent' : 'border-l-transparent'}`}
           onClick={() => onPick(p.bot)}
           title={p.running ? 'running' : 'not running'}
         >
-          <span className="row" style={{ gap: 8, minWidth: 0 }}>
+          <span className="row gap-2 min-w-0">
             <span className={`dot ${p.running ? 'ok' : 'off'}`} />
             {/* Two-line in the narrow list so the bot name never gets truncated
                 away by the @host — name on top, host beneath, both full. */}
-            <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.bot}</span>
-              {p.host && <span className="botname-host" style={{ fontSize: 11 }}>@{p.host}</span>}
+            <span className="min-w-0 flex flex-col leading-[1.2]">
+              <span className="overflow-hidden text-ellipsis whitespace-nowrap">{p.bot}</span>
+              {p.host && <span className="botname-host text-[11px]">@{p.host}</span>}
             </span>
           </span>
-          <span className="row" style={{ gap: 6, flex: 'none' }}>
+          <span className="row gap-1.5 flex-none">
             {p.unread > 0 && (
-              <span className="tag" style={{ color: '#fff', background: 'linear-gradient(90deg,var(--accent-from),var(--accent-to))', borderColor: 'transparent' }}>
+              <span className={`tag ${UNREAD}`}>
                 {p.unread}
               </span>
             )}
@@ -99,14 +97,14 @@ function PinnedRow({ pins, unreadOf, hostOf, active, onPick }: {
 }) {
   if (pins.length === 0) return null
   return (
-    <div className="chips" style={{ marginBottom: 12 }}>
-      <span className="tiny faint" style={{ alignSelf: 'center', marginRight: 2 }}>★</span>
+    <div className="chips mb-3">
+      <span className="tiny faint self-center mr-0.5">★</span>
       {pins.map(bot => {
         const u = unreadOf(bot)
         return (
           <span key={bot} className={`chip ${active === bot ? 'on' : ''}`} onClick={() => onPick(bot)}>
             <BotName bot={bot} host={hostOf(bot)} dot />
-            {u > 0 && <span className="tag" style={{ color: '#fff', background: 'linear-gradient(90deg,var(--accent-from),var(--accent-to))', borderColor: 'transparent', marginLeft: 4 }}>{u}</span>}
+            {u > 0 && <span className={`tag ${UNREAD} ml-1`}>{u}</span>}
           </span>
         )
       })}
@@ -162,25 +160,25 @@ function Conversation({ bot, host, onRead }: { bot: string; host: string | null;
   }
 
   return (
-    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-      <div className="row" style={{ marginBottom: 8 }}>
+    <div className="flex-1 min-w-0 flex flex-col">
+      <div className="row mb-2">
         <BotName bot={bot} host={host} dot />
       </div>
       {conv.error && !conv.data && <ErrorBox error={conv.error} />}
       {!conv.data && conv.loading && <Loading what={`Loading conversation with ${bot}`} />}
       {conv.data && (
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', maxHeight: '56vh', overflow: 'auto' }}>
+        <div className="card flex flex-col max-h-[56vh] overflow-auto">
           {messages.length === 0 && <Empty>No messages with {qualify(bot, host)} yet — say hello.</Empty>}
           {messages.map(m => {
             const st = stateLabel(m)
             return (
               <div key={m.id} className={`bubble-row ${m.dir}`}>
                 <div className={`bubble ${m.dir}`}>
-                  {m.subject && <div className="tiny" style={{ opacity: .8, marginBottom: 3 }}>{m.subject}</div>}
+                  {m.subject && <div className="tiny opacity-80 mb-[3px]">{m.subject}</div>}
                   <LinkedText text={m.text} links />
                 </div>
                 <span className="bubble-ts">
-                  {m.dir === 'out' ? 'you' : qualify(bot, host)} · {clock(m.ts)} · <span style={{ color: st.tone }}>{st.text}</span>
+                  {m.dir === 'out' ? 'you' : qualify(bot, host)} · {clock(m.ts)} · <span className={st.tone}>{st.text}</span>
                 </span>
               </div>
             )
@@ -189,7 +187,7 @@ function Conversation({ bot, host, onRead }: { bot: string; host: string | null;
         </div>
       )}
 
-      {sendErr && <div style={{ marginTop: 8 }}><ErrorBox error={sendErr} /></div>}
+      {sendErr && <div className="mt-2"><ErrorBox error={sendErr} /></div>}
       <MailComposer onSend={send} sending={sending} placeholder={`message ${qualify(bot, host)}…`} voiceBot={to} />
     </div>
   )
@@ -248,11 +246,11 @@ export function MailView() {
 
   return (
     <>
-      <div className="row between" style={{ marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+      <div className="row between mb-3 flex-wrap gap-2">
         <span className="small muted">
           Your inbox as <span className="mono-sm">claude_dispatch</span> — message any bot, no account needed.
         </span>
-        <span className="row" style={{ gap: 8 }}>
+        <span className="row gap-2">
           {totalUnread > 0 && <span className="pill"><b>{totalUnread}</b> unread</span>}
         </span>
       </div>

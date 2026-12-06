@@ -21,13 +21,13 @@ export function LinksView() {
     <div data-testid="links-view">
       <div className="ph"><h1>Links</h1></div>
       {silent.length > 0 && (
-        <div className="tiny faint" style={{ marginBottom: 10 }}>
+        <div className="tiny faint mb-2.5">
           Links not shown from {silent.map(h => `${h.host}: ${h.error ?? 'no answer'}`).join('; ')}
         </div>
       )}
       {bots.length === 0 && <Empty>No bot has declared a link yet. A bot lists what it serves in links.json in its own folder.</Empty>}
       {bots.map(b => (
-        <div key={`${b.host ?? ''}/${b.bot}`} style={{ marginBottom: 18 }}>
+        <div key={`${b.host ?? ''}/${b.bot}`} className="mb-4.5">
           <div className="h2"><BotName bot={b.bot} host={b.host} dot /></div>
           <div className="grid cols2">{b.links.map(l => <LinkCard key={l.url} link={l} />)}</div>
         </div>

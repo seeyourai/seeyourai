@@ -1,7 +1,7 @@
 // Cost over time: daily bars split by bot or by model, the same spend rolled up two ways, from
 // gatherUsage (UsageDay).
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import { money, shortModel, type Usage, type UsageDay } from '../api.ts'
 import { botColor } from '../bot-identity.ts'
 
@@ -90,11 +90,11 @@ export function CostTimeline({ usage }: { usage: Usage }) {
 
   return (
     <div className="card">
-      <div className="row between" style={{ marginBottom: 4 }}>
-        <span className="tiny faint" style={{ textTransform: 'uppercase', letterSpacing: '.08em' }}>
+      <div className="row between mb-1">
+        <span className="tiny faint uppercase tracking-[.08em]">
           Cost over time · last {seriesDays} days
         </span>
-        <span className="row" style={{ gap: 10 }}>
+        <span className="row gap-2.5">
           <span className="chips">
             <span className={`chip ${mode === 'bot' ? 'on' : ''}`} onClick={() => setMode('bot')}>by bot</span>
             <span className={`chip ${mode === 'model' ? 'on' : ''}`} onClick={() => setMode('model')}>by model</span>
@@ -104,17 +104,17 @@ export function CostTimeline({ usage }: { usage: Usage }) {
       </div>
 
       {/* Fixed-height readout so the chart never jumps under the pointer. */}
-      <div className="small" style={{ height: 20, marginBottom: 4 }}>
+      <div className="small h-5 mb-1">
         {active && activeRec ? (
-          <span className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <span className="row gap-2.5 flex-wrap">
             <span className="mono-sm">{active.day}</span>
             <b>{money(active.cost)}</b>
             {Object.entries(activeRec)
               .sort((a, b) => b[1] - a[1])
               .slice(0, 4)
               .map(([l, c]) => (
-                <span key={l} className="tiny faint row" style={{ gap: 5 }}>
-                  <span className="dot" style={{ background: stack.color(l) }} />
+                <span key={l} className="tiny faint row gap-[5px]">
+                  <span className="dot bg-(--c)" style={{ '--c': stack.color(l) } as CSSProperties} />
                   {stack.short(l)} {money(c)}
                 </span>
               ))}
@@ -127,7 +127,7 @@ export function CostTimeline({ usage }: { usage: Usage }) {
       <svg
         viewBox={`0 0 ${W} ${H}`}
         width="100%"
-        style={{ height: 'auto', display: 'block' }}
+        className="h-auto block"
         role="img"
         aria-label={`Daily cost by ${mode} for the last ${seriesDays} days`}
         onMouseLeave={() => setHover(null)}
@@ -204,16 +204,16 @@ export function CostTimeline({ usage }: { usage: Usage }) {
       </svg>
 
       {bands.length > 1 && (
-        <div className="row" style={{ gap: 14, marginTop: 8, flexWrap: 'wrap' }}>
+        <div className="row gap-3.5 mt-2 flex-wrap">
           {stack.labels.map(l => (
-            <span key={l} className="tiny muted row" style={{ gap: 5 }}>
-              <span className="dot" style={{ background: stack.color(l) }} />
+            <span key={l} className="tiny muted row gap-[5px]">
+              <span className="dot bg-(--c)" style={{ '--c': stack.color(l) } as CSSProperties} />
               {stack.short(l)}
             </span>
           ))}
           {stack.hasOther && (
-            <span className="tiny faint row" style={{ gap: 5 }}>
-              <span className="dot" style={{ background: OTHER }} />
+            <span className="tiny faint row gap-[5px]">
+              <span className="dot bg-[#3f3f46]" />
               other
             </span>
           )}
