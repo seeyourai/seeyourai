@@ -222,6 +222,14 @@ export interface SdkHost<B extends SdkBot> {
   setCallbacks(c: SdkCallbacks): void
   /** The page was hidden or is closing: drop a hold, send a finished question now, hand the mic back. */
   hidden(): void
+  /**
+   * Limits for the NEXT live talk, over PageSdkOptions.live (null: back to those); a live talk
+   * already on keeps the ones it began with. An app that holds the microphone for the page
+   * (a call) uses it for `keepWhenHidden` and a longer `idleOffMs`.
+   */
+  setLive(patch: LiveOptions | null): void
+  /** Live talk is on and was begun with `keepWhenHidden`: a page that is merely hidden need not call hidden(). */
+  keepsWhenHidden(): boolean
   releaseMic(): void
   dispose(): void
 }
@@ -427,6 +435,10 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
   let lastTurn: TurnReason | undefined
   /** live.start() is under way: a listener may not open the microphone as well. */
   let starting = false
+  /** host.setLive(): limits for the next live talk. */
+  let liveOver: LiveOptions = {}
+  /** Whether the live talk that is on began with keepWhenHidden. */
+  let liveKeeps = false
   const rec = o.recorder
   const liveChat = createLiveChat({
     // One by one: an app's recorder may be a class instance.
@@ -446,9 +458,13 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       ...(rec.hidden ? { hidden: () => rec.hidden!() } : {}),
       ...(rec.cue ? { cue: (c: Parameters<NonNullable<LiveDeps['cue']>>[0]) => rec.cue!(c) } : {}),
     },
-    options: {
-      ...(profile.maxRecordMs !== null && profile.maxRecordMs < 30_000 ? { maxTurnMs: profile.maxRecordMs } : {}),
-      ...o.live,
+    // Read when live talk starts (a getter), so setLive() reaches the next one.
+    get options(): LiveOptions {
+      return {
+        ...(profile.maxRecordMs !== null && profile.maxRecordMs < 30_000 ? { maxTurnMs: profile.maxRecordMs } : {}),
+        ...o.live,
+        ...liveOver,
+      }
     },
     questions,
     transcribe: (audio, so) => o.transport.transcribe(audio, needBot(), so),
@@ -666,6 +682,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
           commit({ waitStart: null, live: LIVE_OFF })
           news.begin('live')
           if (disposed) return
+          liveKeeps = (liveOver.keepWhenHidden ?? o.live?.keepWhenHidden) === true
           on = liveChat.start()
         } finally { starting = false }
         await on
@@ -789,6 +806,8 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     setVoiceHost(h) { voiceHost = h; revoice() },
     setBots(list) { bots = [...list] },
     setCallbacks(c) { cb = { ...cb, ...c } },
+    setLive(patch) { liveOver = patch ? { ...patch } : {} },
+    keepsWhenHidden: () => liveChat.on && liveKeeps,
     hidden() {
       liveChat.hide()
       recorder.hide()

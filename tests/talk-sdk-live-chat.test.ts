@@ -736,6 +736,28 @@ describe('live talk and the rest', () => {
     recorder.hide!()
     expect([sdk.getState().live.end, recorder.off > off, mic.tracks[0]!.stopped]).toEqual(['hidden', true, true])
   })
+  test('host.setLive: limits for the next live talk only; a host that never calls it is unchanged', async () => {
+    const plain = make()
+    await plain.start()
+    expect(plain.host.keepsWhenHidden()).toBe(false)
+    await plain.wait(61_000)
+    expect(plain.live).toMatchObject({ on: false, end: 'idle' })
+
+    const r = make()
+    r.host.setLive({ keepWhenHidden: true, idleOffMs: Infinity })
+    await r.start()
+    expect(r.host.keepsWhenHidden()).toBe(true)
+    await r.wait(300_000)
+    expect(r.live).toMatchObject({ on: true, phase: 'listening' })
+    r.host.setLive(null) // what is on keeps the limits it began with
+    expect(r.host.keepsWhenHidden()).toBe(true)
+    await r.sdk.live.stop()
+    expect(r.host.keepsWhenHidden()).toBe(false)
+    await r.start()
+    expect(r.host.keepsWhenHidden()).toBe(false)
+    await r.wait(61_000)
+    expect(r.live).toMatchObject({ on: false, end: 'idle' })
+  })
   test('the warm mic of a hold is handed back first', async () => {
     const r = make()
     await r.sdk.talk.start(); await flush(); r.clock.advance(1000)

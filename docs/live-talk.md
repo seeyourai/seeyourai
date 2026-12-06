@@ -180,6 +180,17 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
   the page is hidden or left, `host.dispose()` when it is gone (it closes the mic).
   `src/ui/usePageSDK.ts` does all of it for this dashboard, and is the example.
 - `recorder` may be a class instance: its methods are called on it.
+- `host.setLive(patch)` sets limits for the NEXT live talk over `PageSdkOptions.live` (`null`: back
+  to those); `host.keepsWhenHidden()` says whether the one that is on began with `keepWhenHidden`
+  (a page then need not call `host.hidden()` for a tab that is merely hidden).
+- In the See Your AI Android app, Live is a phone call (`src/ui/app-call.ts`). The app offers the
+  page `window.seeyourai` with capability `call` 2 or more; only then does the Talk page call
+  `call.start {bot}` (no ring) as Live starts, `call.answered` once it listens, and `call.end` when
+  it ends, and end Live when the app reports `call.ended` (hung up from the notification, a headset,
+  another phone call). While the call is on, Live keeps going with the page hidden or the screen
+  locked and does not end after 60 s of silence; every other limit stays. If the app refuses the
+  call (another call is on), Live is stopped again with a notice. Another bot in the picker ends
+  Live, and with it the call. In a browser, or an app without the capability, none of this exists.
 - Early transcription: only with `VoiceHost.early`. `PageSdkOptions.live` sets the
   pauses and limits; `stayAwake` keeps the screen on.
 
