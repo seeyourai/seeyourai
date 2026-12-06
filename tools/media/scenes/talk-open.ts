@@ -13,22 +13,22 @@ const chatDrawn = `!!document.querySelector('.app') && document.querySelector('.
 
 export const scenes: Scene[] = [
   // Opened with ?bot= while the bot list is still coming: the card and the thread are there at
-  // once; the picker's dot is hollow until the list comes.
+  // once; the picker's picture has no status mark until the list comes.
   shot('talk-open', 'Talk opened on a bot while the bot list is still coming', 'talk-open', {
     ...base, size: [390, 760], hold: HOLD,
-    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-picker-btn .dot.unknown') && !!document.querySelector('.talk-head-face canvas, .talk-head-face .psdk-orb')`,
+    ready: `document.body.innerText.includes('pick up the parcel') && (!!document.querySelector('.talk-picker-btn [data-testid=bot-picture]') && !document.querySelector('.talk-picker-btn [data-testid=bot-picture-status]')) && !!document.querySelector('.talk-head-face canvas, .talk-head-face .psdk-orb')`,
   }),
   // The same, with the picker opened: it says the list is loading.
   shot('talk-open-loading', 'The same, the picker opened: the list is loading', 'talk-open', {
     ...base, size: [390, 760], hold: HOLD,
-    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-picker-btn .dot.unknown')`,
+    ready: `document.body.innerText.includes('pick up the parcel') && (!!document.querySelector('.talk-picker-btn [data-testid=bot-picture]') && !document.querySelector('.talk-picker-btn [data-testid=bot-picture-status]'))`,
     act: `document.querySelector('.talk-picker-btn').click()`,
     then: `/Loading bots/.test(document.querySelector('.talk-picker-note')?.textContent ?? '')`,
   }),
   // Once the list has come: every bot, the one on the other computer too.
   shot('talk-open-picker', 'The picker once the list has come: every bot, on every computer', 'talk-open', {
     ...base, size: [390, 760],
-    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-picker-btn .dot.ok')`,
+    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-picker-btn [data-status=online]')`,
     act: `document.querySelector('.talk-picker-btn').click()`,
     then: `/buildbot/.test(document.querySelector('.talk-picker-list')?.textContent ?? '')`,
   }),

@@ -6,7 +6,9 @@
 // The holds are a real mouse on the real button (the stage's fake microphone is the mic), with the
 // page's clock paused: the timer is the page's clock, so it reads the same every run. The clock
 // does not run while the press is made, so the recording begins at one exact page time, and the
-// picture is taken a fixed time later (shootAt): it reads 0:03.
+// picture is taken a fixed time later (shootAt): it reads 0:03. The microphone is the page's own
+// silent stand-in (MIC_STANDIN): Chrome's fake capture device does not answer on some machines, and
+// then the recorder never starts and the timer stays 0:00.
 
 import type { Page } from 'playwright-core'
 import { APP_BRIDGE, MIC_STANDIN, shot, tapCall, until, type Scene } from '../scene-kit.ts'
@@ -100,13 +102,13 @@ export const scenes: Scene[] = [
   }),
   // Holding: the red dot, the running time, "Slide to cancel", and the lock above the button.
   shot('talk-hold-recording', 'Hold to talk: the recording bar with its timer, and the lock above the button', 'bots', {
-    ...base, ready: chatReady, act: async page => { await holdStart(page) },
+    ...base, ready: chatReady, init: MIC_STANDIN, act: async page => { await holdStart(page) },
     then: `!!document.querySelector('.psdk-recbar .psdk-recbar-time') && !!document.querySelector('.psdk-lock')`,
     maxChanged: HOLD_NOISE, shootAt: HOLD_SHOOT_AT, final: `document.querySelector('.psdk-recbar-time')?.textContent === '0:03'`,
   }),
   // The finger slid away sideways past the line: "Release to cancel".
   shot('talk-hold-cancel-armed', 'Hold to talk, slid away to cancel: Release to cancel', 'bots', {
-    ...base, ready: chatReady,
+    ...base, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       const at = await holdStart(page)
       await page.mouse.move(at.x - 60, at.y, { steps: 4 })
@@ -117,7 +119,7 @@ export const scenes: Scene[] = [
   }),
   // Slid up to the lock and let go: it goes on, with Cancel and Send.
   shot('talk-hold-locked', 'Hold to talk, locked: it records with the finger lifted, Cancel and Send', 'bots', {
-    ...base, ready: chatReady,
+    ...base, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       const at = await holdStart(page)
       await page.mouse.move(at.x, at.y - 50, { steps: 4 })
