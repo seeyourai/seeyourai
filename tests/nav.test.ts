@@ -184,6 +184,23 @@ describe('no bottom tab bar', () => {
     expect(home).toContain('aria-label="Menu"')
   })
 
+  test("a bot's page has the bot in the header (picture, name@host, Call and Text); no other page does", () => {
+    for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/bot/helperbot%40demo-m1']) {
+      const html = layout(href)
+      const header = html.slice(html.indexOf('<header class="topbar">'), html.indexOf('</header>'))
+      expect(header).toContain('data-testid="topbar-bot"')
+      expect(header).toContain('data-testid="bot-picture"')
+      expect(header).toMatch(/<h1 class="topbar-bot-name"[^>]*>helperbot<span class="botname-host">@/)
+      expect(header).not.toContain('nav-current')
+    }
+    expect(layout('/bot/helperbot%40demo-m1')).toContain('>helperbot<span class="botname-host">@demo-m1</span>')
+    for (const href of ['/', '/activity', '/talk?bot=helperbot', '/new']) {
+      const html = layout(href)
+      expect(html).not.toContain('topbar-bot')
+      expect(html).toContain('nav-current')
+    }
+  })
+
   test('no page carries an "all bots" link: the Menu and the wordmark lead back to Bots', () => {
     for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/bot/helperbot/task/TASK-1', '/talk', '/talk?bot=helperbot', '/new', '/', '/more']) {
       const html = layout(href)

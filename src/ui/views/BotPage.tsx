@@ -14,7 +14,7 @@ import { ChannelChips, LinksSection, useHostMap } from '../components/bot-badges
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES, parseBotCmd } from '../botcmd.ts'
 import { BotAdmin, BotBanner, Removed } from '../components/BotAdmin.tsx'
 import { ProviderPanel } from '../components/ProviderPanel.tsx'
-import { BotPicture, PICTURE_STATUS } from '../components/BotPicture.tsx'
+import { PICTURE_STATUS } from '../components/BotPicture.tsx'
 import { PictureNudge, PicturePicker } from '../components/PicturePicker.tsx'
 import { showPictureNudge } from '../bot-picture.ts'
 import { statusOfState } from '../bot-status.ts'
@@ -25,7 +25,8 @@ import { botTabHref, type BotTab } from '../bot-tabs.ts'
 import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
 import { BotWorkSummary } from '../components/WorkSections.tsx'
-import { ReachButtons } from '../components/ReachButtons.tsx'
+import { BotPageTitle } from '../components/BotPageTitle.tsx'
+import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
 import { AgendaView } from './AgendaView.tsx'
 import { RemoteBotPage } from './RemoteBotPage.tsx'
 
@@ -693,6 +694,8 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
   // The list registers each bot's picture; the nudge waits for it, so a bot that has one is never asked.
   const list = usePoll(() => api.bots(), 60_000, [bot])
   const picture = list.data?.bots.find(b => b.bot === bot)?.picture
+  // The Chat tab's filter lives in the tab row, so the page holds it; read only while Chat is open.
+  const channels = useChatChannels(tab === 'chat' ? bot : null)
   const [removed, setRemoved] = useState<{ bot: string; did: string[] } | null>(null)
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
   return (
@@ -703,21 +706,14 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
             {/* In the agent canvas's frame (embed.ts) the tab is the content: the pane's own header says whose it is. */}
             {!embed && (
               <>
-                <div data-testid="bot-title" className="flex items-center gap-3 mb-3.5">
-                  <BotPicture bot={bot} size="lg" status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined} />
-                  <h1 className="m-0 mb-1 text-[26px] tracking-[-0.02em] min-w-0">
-                    {inv.bot}<span className="botname-host text-[18px] max-sm:block max-sm:text-[15px]">@{host ?? '…'}</span>
-                  </h1>
-                  <span className="flex-auto" />
-                  <ReachButtons bot={bot} />
-                </div>
+                <BotPageTitle bot={bot} name={inv.bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined} />
                 {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
                 <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 <BotWorkSummary bot={bot} />
-                <BotTabBar bot={bot} tab={tab} />
+                <BotTabBar bot={bot} tab={tab} end={tab === 'chat' ? <ChatFilterMenu channels={channels} /> : undefined} />
               </>
             )}
-            {tab === 'chat' && <BotChatTab bot={bot} />}
+            {tab === 'chat' && <BotChatTab bot={bot} channels={channels} filterHere={embed} />}
             {tab === 'board' && <BoardTab bot={bot} />}
             {tab === 'activity' && <BotActivityTab bot={bot} />}
             {tab === 'schedules' && <AgendaView bot={bot} />}

@@ -2,46 +2,49 @@
 // page's list, components/ActivityFeed.tsx, under the bot's permission log). The other tabs hold the page's existing panels,
 // moved (views/BotPage.tsx).
 
+import type { ReactNode } from 'react'
 import { useChatThread } from '../useChatThread.ts'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_TABS, botTabHref, type BotTab } from '../bot-tabs.ts'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { ChatThread } from './ChatThread.tsx'
-import { ChatFilterChips, useChatChannels } from './ChatChannels.tsx'
+import { ChatFilterMenu, type ChatChannels } from './ChatChannels.tsx'
 import { ActivityFeed } from './ActivityFeed.tsx'
 import { CanvasSplit } from '../canvas/CanvasPane.tsx'
 import { PermissionLog, PermissionPrompts } from './PermissionPrompts.tsx'
 import { SectionStack } from './Section.tsx'
 
-/** The tabs, as links: each is an address (cmd-click, Back). Scrolls sideways on a phone. */
-export function BotTabBar({ bot, tab, tabs = BOT_TABS }: { bot: string; tab: BotTab; tabs?: readonly (typeof BOT_TABS)[number][] }) {
-  return (
+/**
+ * The tabs, as links: each is an address (cmd-click, Back). `end` sits at the right of the same row
+ * (the Chat tab's filter) and never moves: on a phone the tabs scroll sideways beside it.
+ */
+export function BotTabBar({ bot, tab, tabs = BOT_TABS, end }: { bot: string; tab: BotTab; tabs?: readonly (typeof BOT_TABS)[number][]; end?: ReactNode }) {
+  const nav = (
     <nav className="bot-tabs" aria-label={`${bot}'s page`}>
       {tabs.map(t => (
         <Link key={t.id} className={`bot-tab${t.id === tab ? ' on' : ''}`} to={botTabHref(bot, t.id)}>{t.label}</Link>
       ))}
     </nav>
   )
+  if (!end) return nav
+  return <div className="bot-tabs-row">{nav}<div className="bot-tabs-end">{end}</div></div>
 }
 
 /**
  * Chat with the bot: one timeline of everything it received and sent. The operator's messages, on
  * the web "voice" thread (the one the Talk page shows) and on their own Telegram chat, are chat
  * bubbles; mail between bots, schedules and other people's Telegram are slim background rows
- * (components/ChatThread.tsx). The chips choose what shows. Talking out loud is on the Talk page
- * (the link beside the chips); the composer sends on the web thread.
+ * (components/ChatThread.tsx). The filter chooses what shows; it sits in the page's tab row
+ * (BotTabBar `end`, from the page that owns `channels`), or above the chat when there is no tab
+ * row (`filterHere`: the agent canvas's frame). Calling the bot is the Call button by its name;
+ * the composer sends on the web thread.
  */
-export function BotChatTab({ bot }: { bot: string }) {
+export function BotChatTab({ bot, channels, filterHere = false }: { bot: string; channels: ChatChannels; filterHere?: boolean }) {
   const { lines, live, error, refresh } = useChatThread(bot, THREAD)
-  const channels = useChatChannels(bot)
   return (
     <CanvasSplit bot={bot} thread={THREAD}>
-      <div className="bot-chat-bar">
-        <ChatFilterChips channels={channels} />
-        <span className="spacer" />
-        <Link className="chip" to={`/talk?bot=${encodeURIComponent(bot)}&mode=talk`}>🎙 Talk</Link>
-      </div>
+      {filterHere && channels.can && <div className="bot-chat-bar"><ChatFilterMenu channels={channels} /></div>}
       {error && <ErrorBox error={`voice thread: ${error}`} />}
       {channels.error && <div className="note tiny faint" aria-live="polite">Couldn't read Telegram, mail and schedules: {channels.error}</div>}
       {channels.note && <div className="note tiny faint" data-testid="channels-note">{channels.note}</div>}

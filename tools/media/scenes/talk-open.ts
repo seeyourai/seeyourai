@@ -56,12 +56,21 @@ export const scenes: Scene[] = [
   shot('chat-remote-bot-phone', "A bot on another computer: its Chat with Telegram, mail and schedules, read through this dashboard (phone)", 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: '/bot/buildbot%40demo-m1', size: [390, 844],
     ready: `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && document.body.innerText.includes('412 tests passed')
-      && document.body.innerText.includes('ship the beta') && !!document.querySelector('.chat-channels') && document.querySelectorAll('.chat-event').length >= 2`,
+      && document.body.innerText.includes('ship the beta') && !!document.querySelector('[data-testid="chat-filter"]') && document.querySelectorAll('.chat-event').length >= 2`,
   }),
-  // The Just us chip: the same chat with everything in the background taken away.
-  shot('chat-timeline-just-us', 'The Just us chip: only the operator and the bot', 'talk-open', {
+  // Just us, chosen from the filter at the right of the tab row: the same chat with everything in the background taken away.
+  shot('chat-timeline-just-us', 'Just us, chosen in the filter: only the operator and the bot', 'talk-open', {
     motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 844], ready: chatDrawn,
-    act: `[...document.querySelectorAll('.chat-channels .chip')].find(c => c.textContent === 'Just us').click()`,
-    then: `!document.querySelector('.chat-event') && !!document.querySelector('.chat-channels .chip.on')`,
+    act: async page => {
+      await page.locator('[data-testid="chat-filter"]').click()
+      await page.getByRole('menuitemradio', { name: 'Just us' }).click()
+    },
+    then: `!document.querySelector('.chat-event') && document.querySelector('[data-testid="chat-filter"]')?.textContent === 'Just us' && !document.querySelector('[role="menu"]')`,
+  }),
+  // The filter opened on a phone: what the chat can show, the chosen one ticked.
+  shot('chat-filter-open', "The Chat tab's filter opened on a phone: All, Just us, Telegram, Mail, Schedules", 'talk-open', {
+    motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 844], ready: chatDrawn,
+    act: async page => { await page.locator('[data-testid="chat-filter"]').click() },
+    then: `document.querySelectorAll('[role="menuitemradio"]').length === 5 && document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent === 'All'`,
   }),
 ]

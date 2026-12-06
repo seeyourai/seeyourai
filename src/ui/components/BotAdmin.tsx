@@ -35,8 +35,10 @@ export function BotBanner({ live, settings }: {
     )
   }
   const down = !!s && (s.state === 'stopped' || s.state === 'stuck')
+  // Running and nothing wrong (or still looking): nothing to say on a phone, where the header's mark says it (styles.css).
+  const quiet = !live.error && (!s || s.state === 'ready')
   return (
-    <div className={`bot-banner${down ? ' card' : ''}`} data-testid="bot-banner">
+    <div className={`bot-banner${down ? ' card' : ''}${quiet ? ' quiet' : ''}`} data-testid="bot-banner">
       {live.error && <ErrorBox error={live.error} />}
       {s ? <BotStatus s={s} /> : !live.gone && <div className="small muted">Looking…</div>}
       {/* Stopped or stuck with nothing more to say: the buttons are in Settings. */}
