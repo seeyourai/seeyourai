@@ -22,7 +22,7 @@ import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { detailsHref, wantsCall, withoutCall } from '../links.ts'
-import { autoCallFailed, autoCallStep, callCaption, talkScreen } from '../talk-chat.ts'
+import { autoCallFailed, autoCallStep, CALL_MIC_KEY, callCaption, holdMicStep, readCallMic, talkScreen, type CallMic } from '../talk-chat.ts'
 import {
   CallTimer, HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, Orb, RecordingBar, SpeakerButton,
   useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
@@ -226,6 +226,29 @@ export function TalkView() {
     } else setExpanded(expandedBefore.current)
   }, [liveOn])
   const screen = talkScreen({ liveOn, chatInCall })
+  // The call screen's microphone: Open mic or Hold to talk (remembered on this browser). Switching
+  // never ends the call. In Hold mode the mic stays muted except while held (holdMicStep): muted
+  // as the call starts, and an unmute from elsewhere with no hold on (the app's call notification,
+  // the M key) switches back to Open mic, which is what an unmuted mic is.
+  const [callMic, setCallMicState] = useState<CallMic>(() => readCallMic(kv.get(CALL_MIC_KEY)))
+  const holdArmed = useRef(false)
+  const setCallMic = useCallback((m: CallMic) => {
+    setCallMicState(m)
+    kv.set(CALL_MIC_KEY, m)
+    holdArmed.current = false
+    if (m === 'open' && sdk.getState().live.on) {
+      // (A hold under way is let go first: it sends what was said.)
+      void sdk.live.release().catch(() => {}).finally(() => { void sdk.live.mute(false).catch(() => { /* off by now */ }) })
+    }
+  }, [sdk])
+  const { micMuted, held: liveHeld } = state.live
+  useEffect(() => {
+    if (!liveOn) { holdArmed.current = false; return }
+    const step = holdMicStep({ mode: callMic, liveOn, micMuted, held: liveHeld, armed: holdArmed.current })
+    if (step === 'mute') void sdk.live.mute(true).catch(() => { /* off by now */ })
+    else if (step === 'arm') holdArmed.current = true
+    else if (step === 'to-open') setCallMic('open')
+  }, [sdk, liveOn, callMic, micMuted, liveHeld, setCallMic])
   // The page behind the call screen does not scroll.
   useEffect(() => {
     if (screen !== 'call') return
@@ -351,7 +374,7 @@ export function TalkView() {
     <CallScreen sdk={sdk} state={state} bot={bot} name={<BotName bot={bot} />} colors={avatarStyle(bot)}
       avatar={<BotAvatar key={bot} bot={bot} talk={sdk} fallback={<div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>} />}
       caption={callCaption(lines, t => stripMarkers(stripSuffix(t)))}
-      speaker={speaker} onSpeaker={onSpeaker} onChat={() => setChatInCall(true)} notes={notesEl} />
+      speaker={speaker} onSpeaker={onSpeaker} onChat={() => setChatInCall(true)} notes={notesEl} mic={callMic} onMic={setCallMic} />
   ) : null
 
   return (

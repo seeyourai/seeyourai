@@ -76,6 +76,29 @@ still being said and not yet sent).
 
 ![The dashboard's call screen, muted, on a phone](media/talk-live-muted.webp)
 
+### Hold to talk inside Live
+
+`live.hold()` / `live.release(send = true)` (`live.held` reads it, the hook
+`onHold(held, how)` says when it changes, told before the matching `onMute`): push to talk
+inside the same Live session, for a page that keeps the mic muted and opens it only while a
+button is held (`packages/talk-sdk/src/browser/live.ts`, `holdNow` / `releaseNow` / `cutHold`).
+
+- `hold()` unmutes the tracks and gives the turn a fresh recorder from the press (a turn already
+  being heard is kept instead). It is refused while off, opening, paused or `busy` (busy is
+  deaf: the last turn is still being answered). While the bot speaks it interrupts it (not
+  counted against `maxBargeIns`: it was asked for).
+- While held, the turn detector's `end`, `false`, `cap` and `pause` are ignored: a pause never
+  ends a held turn, and the silence limit does not run. Only `holdMaxMs` (`HOLD_MAX_MS`, 5 min)
+  ends it, sent as `cap`.
+- `release()` waits `TAIL_MS` (350 ms, the push-to-talk convention, for the last word), then
+  sends what was heard as one clip (`sent`), or nothing if nobody spoke (`empty`). Shorter than
+  `MIN_HOLD_MS` (300 ms) is a tap and sends nothing (`tap`). `release(false)` throws it away
+  (`dropped`). Then the mic goes back to how it was before the hold: muted, if it was muted. A
+  press during the tail carries on the same hold.
+- `mute()`, pause or any end while held drops the hold (`dropped`). `say()` is refused while held.
+
+The dashboard's call screen uses it for **Hold to talk** (below).
+
 ### Why it went off
 
 | `why` | when |
@@ -271,8 +294,24 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     on; a Return to call bar goes back. Which screen shows, the top line and the caption are plain
     functions in `src/ui/talk-chat.ts` (`talkScreen`, `callTop`, `callCaption`). The protocol
     with the app is unchanged.
+  - **Open mic / Hold to talk.** A quiet switch above the buttons (remembered on this browser,
+    `sya:talk-call-mic`; switching never ends the call: same Live, same timer, same app call and
+    notification). Hold to talk mutes the mic with Live's own mute and replaces Mute with one big
+    **Hold to talk** button above End call: held, `sdk.live.hold()`; let go, `sdk.live.release()`
+    and the turn is sent at once (`useHoldToTalk(sdk, { live: true })`). The line under the name
+    says "Hold to talk", "Listening… let go to send" while held, then Thinking… / Speaking; 15 s
+    before a hold's 5-minute limit it says when it will be sent. A tap says "Hold while you speak".
+    A screen reader gets a toggle button: press once to start, again to send.
+  - **The app's Mute in Hold to talk.** The page reports `call.muted` true except while held (a
+    hold sends false, then true again). The notification's **Unmute** (or `M`) with no hold on
+    switches the call screen back to **Open mic**: an unmuted mic is what an open mic is, so
+    there is never an open mic hidden behind a hold button (`holdMicStep` in `talk-chat.ts`). The
+    notification's Mute during a hold drops that hold. In a browser (not the app) a hold-to-talk
+    call is a muted call, so it still ends after `mutedMaxMs` (30 min) with no hold at all.
 
 ![The call screen with the app's Speaker button](media/talk-call-speaker.webp)
+![The call screen in Hold to talk](media/talk-call-hold.webp)
+![Hold to talk, held](media/talk-call-held.webp)
 
 - Early transcription: only with `VoiceHost.early`. `PageSdkOptions.live` sets the
   pauses and limits; `stayAwake` keeps the screen on.

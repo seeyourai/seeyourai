@@ -33,8 +33,8 @@ export { callClock, callClockWords, startCallTicker, type CallTickerDeps } from 
 export { createLevelTracker, rmsDb, type Level, type LevelTracker, type MeterFrame } from './browser/level.ts'
 export { createTurnDetector, type TurnEvent, type TurnOptions } from './browser/turns.ts'
 export {
-  CLAP_HOLD_MAX_MS, CLAP_HOLD_MS, createLive, CUE_GUARD_MS, MUTED_MAX_MS, PAUSED_MAX_MS,
-  type ClapCue, type ClapNews, type Live, type LiveClapOptions, type LiveDeps, type LiveEnd, type LiveHooks, type LiveOptions, type LivePhase, type LiveTurn,
+  CLAP_HOLD_MAX_MS, CLAP_HOLD_MS, createLive, CUE_GUARD_MS, HOLD_MAX_MS, MUTED_MAX_MS, PAUSED_MAX_MS,
+  type ClapCue, type ClapNews, type HoldEnd, type Live, type LiveClapOptions, type LiveDeps, type LiveEnd, type LiveHooks, type LiveOptions, type LivePhase, type LiveTurn,
 } from './browser/live.ts'
 export { CLAP_DEFAULTS, createClapDetector, measureFrame, pendingMaxMs, type ClapDetector, type ClapJudgement, type ClapOptions, type ClapSignal } from './browser/clap.ts'
 export {
@@ -42,8 +42,8 @@ export {
   type RecDrop, type Recorder, type RecorderDeps, type RecorderHooks, type RecorderLike, type RecPhase, type StreamLike,
 } from './browser/recorder.ts'
 export {
-  CANCEL_DRAG_PX, CANCELLED_FLASH_MS, classifyDrag, createHoldGesture, DRAG_HYSTERESIS_PX, gestureStep, LOCK_DRAG_PX, timerText,
-  type GestureAction, type GestureEvent, type GesturePhase, type GestureState, type GestureView, type HoldGesture, type HoldGestureDeps, type Point,
+  CANCEL_DRAG_PX, CANCELLED_FLASH_MS, classifyDrag, createHoldGesture, DRAG_HYSTERESIS_PX, gestureStep, liveHoldRelease, LOCK_DRAG_PX, timerText,
+  type GestureAction, type GestureEvent, type GesturePhase, type GestureState, type GestureView, type HoldGesture, type HoldGestureDeps, type LiveHoldEnd, type Point,
 } from './browser/hold-gesture.ts'
 export { createSpeaker, type SpeechEnvelope, type SpeechOutputs } from './browser/speaker.ts'
 export { playPieces, type PieceOutputs, type RenderedPiece } from './browser/pieces.ts'

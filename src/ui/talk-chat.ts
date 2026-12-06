@@ -143,6 +143,98 @@ export function callCaption(lines: { direction: 'in' | 'out'; text: string }[], 
   return null
 }
 
+// ---------------------------------------------------------------- the call screen's microphone: Open mic / Hold to talk
+
+/**
+ * How the microphone works on the call screen. `open`: Live as it is, hands-free (Mute to stop it
+ * hearing). `hold`: push-to-talk inside the same call: the mic is muted except while the big Hold
+ * to talk button is held, and a held turn lasts exactly as long as the hold (sdk.live.hold /
+ * release). Switching never ends the call.
+ */
+export type CallMic = 'open' | 'hold'
+/** Where the choice is remembered, per browser (the page's other Talk prefs sit beside it). */
+export const CALL_MIC_KEY = 'sya:talk-call-mic'
+/** The stored value, read: anything but 'hold' is Open mic (the default, as before). */
+export const readCallMic = (v: string | null | undefined): CallMic => (v === 'hold' ? 'hold' : 'open')
+/** The switch's two words. */
+export const CALL_MIC_WORDS: Record<CallMic, string> = { open: 'Open mic', hold: 'Hold to talk' }
+
+/** Which controls the call screen shows: the round Mute (Open mic), or the big hold button (Hold to talk replaces Mute). */
+export function callControls(mode: CallMic): { mute: boolean; hold: boolean } {
+  return mode === 'hold' ? { mute: false, hold: true } : { mute: true, hold: false }
+}
+
+export const HOLD_WORDS = {
+  /** The line under the name, and the button, in Hold mode. */
+  idle: 'Hold to talk',
+  held: 'Listening… let go to send',
+  /** The button's words while held, and while the bot speaks. */
+  letGo: 'Let go to send',
+  interrupt: 'Hold to interrupt',
+  /** The hints under the caption. */
+  tap: 'Hold while you speak',
+  empty: "Didn't hear anything. Hold while you speak",
+  cap: 'Sent: that is as long as one turn can be',
+  refused: 'Still thinking. Hold again when it answers',
+  /** The screen reader's toggle (press once to start, again to send). */
+  toggleStart: 'Start talking',
+  toggleSend: 'Send what I said',
+}
+
+/**
+ * The quiet line under the name. `word` is the talk kit's word for what it is doing now (its
+ * ORB_WORDS of the look: "Listening", "I hear you", "Thinking…", "Speaking"). Nothing while it is
+ * still calling. Open mic: "Muted" where it would say it listens. Hold to talk: "Listening… let go
+ * to send" while held, "Hold to talk" where it would say it listens, else what it is doing.
+ */
+export function callStatus(i: { calling: boolean; mode: CallMic; look: string; word: string; muted: boolean; held: boolean; mutedWord: string }): string {
+  if (i.calling) return ''
+  const listens = i.look === 'listening' || i.look === 'hearing'
+  if (i.mode === 'hold') return i.held ? HOLD_WORDS.held : listens ? HOLD_WORDS.idle : i.word
+  return i.muted && listens ? i.mutedWord : i.word
+}
+
+/** The big hold button's words: what holding it does now. */
+export function holdButtonWord(i: { held: boolean; livePhase: string }): string {
+  if (i.held) return HOLD_WORDS.letGo
+  return i.livePhase === 'speaking' ? HOLD_WORDS.interrupt : HOLD_WORDS.idle
+}
+
+/** The warning starts this long before a hold is sent by itself (its limit, live.ts holdMaxMs). */
+export const HOLD_WARN_MS = 15_000
+
+/**
+ * The one hint under the caption in Hold mode, or null. Nearing the hold's limit: how long until
+ * it is sent. A press while the last turn is still being answered (`refused`): wait. After a hold:
+ * a tap, a hold nobody spoke in, or one sent at its limit say so, while it listens or thinks.
+ */
+export function holdHint(i: { held: boolean; holdEnd: string | null; refused: boolean; livePhase: string; leftMs: number | null; maxMs: number }): string | null {
+  if (i.held) {
+    if (i.leftMs === null || i.leftMs > HOLD_WARN_MS) return null
+    const s = Math.max(0, Math.ceil(i.leftMs / 1000))
+    return `Sending in ${s} s: one turn holds ${Math.round(i.maxMs / 60_000)} minutes at most`
+  }
+  if (i.refused) return HOLD_WORDS.refused
+  if (i.livePhase !== 'listening' && i.livePhase !== 'busy') return null
+  if (i.holdEnd === 'tap') return HOLD_WORDS.tap
+  if (i.holdEnd === 'empty') return HOLD_WORDS.empty
+  if (i.holdEnd === 'cap') return HOLD_WORDS.cap
+  return null
+}
+
+/**
+ * What the page does about the microphone, each time the state moves (`armed`: the page has seen
+ * the mic muted for Hold mode in this call). In Hold mode the mic is muted except while held, so:
+ * not armed yet → 'mute' it (Live starts unmuted), or 'arm' once it reads muted; armed, and the mic
+ * reads open with no hold → somebody unmuted it (the app's call notification, the M key): 'to-open',
+ * switch to Open mic, which is what an open mic is. Nothing while a hold is on, in Open mic, or off.
+ */
+export function holdMicStep(i: { mode: CallMic; liveOn: boolean; micMuted: boolean; held: boolean; armed: boolean }): 'mute' | 'arm' | 'to-open' | null {
+  if (!i.liveOn || i.mode !== 'hold' || i.held) return null
+  if (!i.armed) return i.micMuted ? 'arm' : 'mute'
+  return i.micMuted ? null : 'to-open'
+}
+
 // ---------------------------------------------------------------- the ⋮ menu
 
 export interface MenuLink { label: string; href: string }
