@@ -11,12 +11,13 @@ const still = { motion: 'reduce' } as const
 
 export const scenes: Scene[] = [
   // Every bot as a chat, by computer; "Needs you" above (homebot is deaf, demo-linux is offline).
-  // This device saw helperbot's chat before its last reply: one unread.
+  // This device saw helperbot's chat before its last reply: one unread. researchbot (here) and codebot (on demo-m1) are on a task: their dots ring, their rows say Working, and each computer's header counts one.
   ...pair('home', 'Home: every bot as a chat, by computer, and what needs you', 'bots', {
     ...still, path: '/',
     storage: { 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
     ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && document.body.innerText.includes("homebot can't hear Telegram")
-      && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')`,
+      && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')
+      && document.querySelectorAll('[data-testid="working"]').length === 2 && document.querySelectorAll('[data-testid="host-working"]').length === 2`,
   }),
   // The phone's Menu open on Home (the picture of Home as it is shut is home-phone): the places, then
   // More and its pages; Bots is the current one. The scene also tries what a finger and a keyboard do,

@@ -237,6 +237,12 @@ button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; 
 .st.warn { background: var(--warn); box-shadow: 0 0 0 3px rgba(245,165,36,.15); }
 .st.err { background: var(--err); box-shadow: 0 0 0 3px rgba(239,68,68,.18); }
 .st.off { background: #444; }
+/* Working right now (Home): a ring that breathes outward from the dot; it takes no room, so no row moves.
+   Reduced motion: no movement, the ring stays, steady. The word "Working" is the text for it. */
+.st.working { position: relative; }
+.st.working::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--ok); opacity: .55; animation: st-working 1.6s ease-out infinite; }
+@keyframes st-working { 0% { transform: scale(.6); opacity: .8; } 100% { transform: scale(1.35); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .st.working::after { animation: none; transform: none; opacity: .9; } }
 
 /* "Needs you": one line per problem. The words wrap; the button keeps its place. */
 .attn-list { margin-bottom: 6px; }
@@ -282,6 +288,7 @@ a.botrow:hover { background: #141414; }
 .botrow .when { font-size: 11.5px; color: var(--text-faint); font-family: var(--mono); flex: none; align-self: flex-start; margin-top: 3px; }
 .botrow-runs { font-size: 11.5px; font-weight: 400; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .botrow-status { font-size: 11px; font-weight: 500; color: var(--text-faint); }
+.botrow-working { font-size: 11px; font-weight: 500; color: var(--ok); white-space: nowrap; }
 .botrow-status.err { color: var(--err); }
 .botrow-status.warn { color: var(--warn); }
 .unread {

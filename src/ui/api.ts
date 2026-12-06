@@ -59,6 +59,8 @@ export interface FleetBot {
   updateReady?: boolean
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
+  /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
+  working?: true
   /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */
   activeAgents?: number
   /** Model from the newest assistant turn in the live transcript; `model` is only the declared `--model`. Absent if unreadable. */
@@ -151,7 +153,7 @@ export interface Fleet {
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'emoji' | 'lastChat' | 'lastActivity'> &
-  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle'>>
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working'>>
 export interface BotList {
   generatedAt: string
   bots: BotBrief[]
