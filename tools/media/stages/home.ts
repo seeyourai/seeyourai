@@ -7,12 +7,14 @@
 //
 // arg 'empty': a computer with no bot yet and every required machine check passing, for the welcome.
 // arg 'board': the same machine, with a to-do list on helperbot's Board, two things on it for you,
-// a short one on researchbot's, and demo-m1's codebot answering with its own (Home's work queue).
+// a short one on researchbot's, and demo-m1's codebot answering with its own (Home's work queue); and
+// their logs of card changes (the Timeline), homebot's empty.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 import { newTaskFile, patchTaskFile } from '../../../src/lib/bot/board.ts'
+import { toEvent, type FeedBy, type FeedKind } from '../../../src/lib/bot/board-feed.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
 import { fence, HOUR, hostStandIns, loopbackFetch, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
@@ -252,11 +254,50 @@ function exampleResearchBoard(root: string, now: number): void {
   })
 }
 
+/**
+ * The log of card changes (the Board's Timeline, Activity's Work view) for helperbot and researchbot:
+ * a mix of kinds over three days, some with a reason and some without, made by the bots and from the
+ * dashboard. Ids and titles are the example boards' own, so every
+ * link opens a card that is there; the ideas and the removed card are the ones that are not cards.
+ */
+function exampleFeed(root: string, now: number): void {
+  type Line = [ago: number, kind: FeedKind, id: string, title: string, o: { from?: string; to?: string; text?: string; why?: string; by?: FeedBy }]
+  const DAY = 24 * HOUR
+  const write = (bot: string, lines: Line[]) => {
+    const text = lines.map(([ago, kind, id, title, o]) => JSON.stringify(toEvent({ id, title, kind, from: o.from, to: o.to, text: o.text, why: o.why }, bot, o.by ?? 'bot', new Date(now - ago)))).reverse().join('\n')
+    writeFileSync(join(root, 'bots', bot, '.watchdog', 'board-feed.jsonl'), `${text}\n`)
+  }
+  write('helperbot', [
+    [12 * MIN, 'status', 'task-2', 'Order new soil sensor batteries', { from: 'To Do', to: 'In Progress', why: 'The soil sensors reported low batteries tonight.' }],
+    [35 * MIN, 'note', 'task-2', 'Order new soil sensor batteries', { text: 'An 8 pack is cheaper than two singles. Ordering that.' }],
+    [70 * MIN, 'assignee', 'task-3', 'Pick the plumber', { from: '@helperbot', to: '@human' }],
+    [2 * HOUR, 'status', 'task-1', 'Water the tomatoes', { from: 'In Progress', to: 'Done', why: 'Watered at noon, as planned.' }],
+    [3 * HOUR, 'reorder', 'task-7', 'Check the smoke alarms', { from: '3', to: '1', by: 'person' }],
+    [3 * HOUR + 20 * MIN, 'priority', 'task-7', 'Check the smoke alarms', { from: 'medium', to: 'high', by: 'person' }],
+    [5 * HOUR, 'added', 'task-12', 'Repot the basil', { to: 'To Do' }],
+    [22 * HOUR, 'status', 'task-12', 'Repot the basil', { from: 'To Do', to: 'In Progress' }],
+    [24 * HOUR, 'idea', 'draft-1', 'Put a rain sensor on the greenhouse', {}],
+    [26 * HOUR, 'accepted', 'task-6', 'Order a new watering can', { from: 'draft-3', to: 'task-6', by: 'person' }],
+    [28 * HOUR, 'status', 'task-13', 'Return the drill', { from: 'In Progress', to: 'Done', why: 'Dropped it back on the way to the shop.' }],
+    [30 * HOUR, 'removed', 'task-40', 'Buy a second hose', { from: 'To Do' }],
+    [DAY + 8 * HOUR, 'description', 'task-9', 'Plan the weekend trip', { text: 'description changed', by: 'unknown' }],
+    [2 * DAY + 3 * HOUR, 'title', 'task-5', 'Renew the library books', { from: 'Library books', to: 'Renew the library books' }],
+    [2 * DAY + 5 * HOUR, 'status', 'task-14', 'Pay the water bill', { from: 'To Do', to: 'Done' }],
+  ])
+  write('researchbot', [
+    [25 * MIN, 'status', 'task-1', 'Summarise the energy tariffs', { from: 'To Do', to: 'In Progress', why: 'You asked for it this morning.' }],
+    [4 * HOUR, 'added', 'task-2', 'Compare two heat pump quotes', { to: 'To Do', why: 'Both quotes arrived by mail.' }],
+    [6 * HOUR, 'assignee', 'task-3', 'Find the boiler manual', { from: 'nobody', to: '@researchbot' }],
+    [25 * HOUR, 'labels', 'task-3', 'Find the boiler manual', { from: 'none', to: 'house' }],
+    [DAY + 6 * HOUR, 'status', 'task-3', 'Find the boiler manual', { from: 'In Progress', to: 'To Do', why: 'Waiting for the model number from you.' }],
+  ])
+}
+
 export async function serve(ctx: StageCtx): Promise<void> {
   const empty = ctx.arg === 'empty'
   const bots = empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
-  if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now) }
+  if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now) }
   const port = ctx.port
   // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.

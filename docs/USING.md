@@ -338,6 +338,14 @@ files) as lanes of cards. **To Do** is the queue of accepted work in the order i
 swaps the queue for Priority (yours first), Newest, Oldest first or Title, without touching the
 files; each card says when it was updated and created, and **Done** shows its newest 10 with **Show all**.
 
+**Timeline**, the switch above the lanes, is what changed on the board, newest first and grouped by day:
+a card added, started, finished or moved, a note, a change of priority or place in the queue, an idea
+accepted. Each line says in plain words what happened and has the card's title as a link that opens the
+card; under it is why, when whoever made the change said, and `bot` or `you` says who made it. Status
+changes are drawn stronger, and **Status changes** shows only those. **Load older** goes further back.
+The same list for every bot on this computer is on **Activity**, under **Work**, and Home's
+**Working on now** has a **Timeline** link to it.
+
 ## Signing in
 
 Off by default. `seeyourai auth pin`, then `auth require watch` and `auth require on`,
