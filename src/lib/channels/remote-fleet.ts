@@ -38,6 +38,8 @@ export interface RemoteFleetBot {
   observedModel?: string
   observedModelAt?: string
   activeAgents?: number
+  /** On a turn right now, as its host saw it; absent from an older host (never a guess). */
+  working?: true
   /** Its newest message on any channel, when the host sends it (an older one does not). */
   lastActivity?: LastActivity
   costToday: number
@@ -92,6 +94,7 @@ function pickRemoteDetail(b: Record<string, unknown>): Partial<RemoteFleetBot> {
   }
   const last = parseLastActivity(b.lastActivity)
   if (last) out.lastActivity = last
+  if (b.working === true) out.working = true
   if (typeof b.activeAgents === 'number') out.activeAgents = b.activeAgents
   if (typeof b.costToday === 'number') out.costToday = b.costToday
   if (typeof b.costMonth === 'number') out.costMonth = b.costMonth

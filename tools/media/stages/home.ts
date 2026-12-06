@@ -1,9 +1,9 @@
 // Home, a bot's tabs, More and Activity. On demo-host: helperbot (Telegram, mail and web; two
 // schedules; a voice thread and a transcript with Telegram, mail and schedule traffic),
-// researchbot (mail and web; it crashed once, last night) and homebot (Telegram declared but not
+// researchbot (mail and web; it crashed once, last night; on a turn right now) and homebot (Telegram declared but not
 // running: it "needs you", and its watchdog log shows the relaunches that did not bring Telegram
 // back). They mail each other. Two other computers are discovered: demo-m1, which answers and has
-// codebot, and demo-linux, which answered once (buildbot) and then stopped.
+// codebot (on a task right now, as its host says), and demo-linux, which answered once (buildbot) and then stopped.
 //
 // arg 'empty': a computer with no bot yet and every required machine check passing, for the welcome.
 // arg 'board': the same machine, with a to-do list on helperbot's Board, two things on it for you,
@@ -30,6 +30,18 @@ const SCREEN = [
   '────────────────────────────────────────────',
   '❯ ',
   '────────────────────────────────────────────',
+]
+
+/** researchbot's screen mid-turn: Claude Code says so under its answer (the Home list's "Working"). */
+const WORKING_SCREEN = [
+  '> Summarise the three papers I sent',
+  '',
+  '✻ Reading… (14s · ↓ 2.1k tokens)',
+  '',
+  '────────────────────────────────────────────',
+  '❯ ',
+  '────────────────────────────────────────────',
+  '  esc to interrupt',
 ]
 
 const TELEGRAM = 'plugin:telegram@claude-plugins-official'
@@ -160,6 +172,7 @@ function exampleMachine(root: string, host: string, now: number, bots: BotSpec[]
   sh('tmux', `args="$*"
 case "$args" in
 ${bots.map(b => `  *=${b.name}:*pane_pid*) echo ${b.pane} ;;\n  *=${b.name}:*session_created*) echo ${started} ;;`).join('\n')}
+  *capture-pane*=researchbot:*) printf '%s\\n' ${WORKING_SCREEN.map(l => `'${l}'`).join(' ')} ;;
   *capture-pane*) printf '%s\\n' ${SCREEN.map(l => `'${l}'`).join(' ')} ;;
   *) exit 1 ;;
 esac`)
@@ -326,7 +339,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   // What another computer's dashboard answers (only ever asked here, in-process).
   const fromPeer = (host: string, path: string): Response => path === '/healthz' ? Response.json({ service: 'seeyourai', version: 'example' })
     : path === '/api/identity' ? Response.json({ service: 'seeyourai', version: 'example', os: host === 'demo-m1' ? 'darwin' : 'linux', hostname: host, port, bots: peerBots[host] })
-    : path === '/api/fleet' ? Response.json({ bots: peerBots[host]!.map(b => ({ bot: b.name, running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }] })) })
+    : path === '/api/fleet' ? Response.json({ bots: peerBots[host]!.map(b => ({ bot: b.name, running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }], ...(b.name === 'codebot' ? { working: true } : {}) })) })
     : path === '/api/board/work' && ctx.arg === 'board' && host === 'demo-m1' ? Response.json({ bots: [{ bot: 'codebot', now: [{ id: 'task-1', title: 'Fix the flaky login test' }], queue: [{ id: 'task-2', title: 'Update the build image' }, { id: 'task-3', title: 'Write the release notes' }], counts: { now: 1, queue: 2 } }] })
     : new Response('not here', { status: 404 })
   fence(url => (url.hostname === PEER_IP ? fromPeer('demo-m1', url.pathname) : undefined))
@@ -346,6 +359,8 @@ export async function serve(ctx: StageCtx): Promise<void> {
   if (linuxUp) {
     // demo-linux's one answer, then it goes quiet.
     await loopbackFetch('/api/fleet', port)
+    // That read also touched each bot's "working" look (a screen read in the background): let it finish, so the first draw has it.
+    await new Promise(r => setTimeout(r, 400))
     linuxUp = false
   }
 }

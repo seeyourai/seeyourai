@@ -20,7 +20,7 @@ export function useAppNotice() {
   useEffect(() => {
     let live = true
     fetch(ANDROID_LATEST_URL, { credentials: 'same-origin', cache: 'no-store' })
-      .then(r => (r.ok ? r.json() : null))
+      .then(r => (r.ok ? r.json() : r.text().then(() => null)))
       .then(j => { if (live) setLatest(androidLink(j)) }, () => {})
     const b = (window as unknown as { seeyourai?: { call(n: string, a?: unknown): Promise<unknown>; on(e: string, h: (d: unknown) => void): () => void } }).seeyourai
     let off = () => {}

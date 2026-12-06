@@ -30,7 +30,7 @@ import { botTabHref } from '../bot-tabs.ts'
 import { talkHref } from '../links.ts'
 import { BOT_STATUS, needsYouItems, statusOf, type NeedsYouItem } from '../bot-status.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeGroup } from '../home-list.ts'
+import { chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, isWorking, offlineItems, phoneUrl, workingText, welcomeSteps, withRemembered, type HomeGroup } from '../home-list.ts'
 
 /** Where a row goes: Talk with that bot. A bot elsewhere is talked to through this dashboard as
  *  `bot@host`; a computer not answering, nowhere (`why`). */
@@ -47,8 +47,8 @@ export function lastLine(b: Pick<BotBrief, 'lastChat' | 'lastActivity' | 'remote
   return 'No messages yet. Say hello.'
 }
 
-function Avatar({ b, tone }: { b: BotBrief; tone: string }) {
-  return <BotMark bot={b.bot} emoji={b.emoji}><span className={`st ${tone}`} /></BotMark>
+function Avatar({ b, tone, working }: { b: BotBrief; tone: string; working: boolean }) {
+  return <BotMark bot={b.bot} emoji={b.emoji}><span className={`st ${tone}${working ? ' working' : ''}`} /></BotMark>
 }
 
 export function BotRow({ b, state, seenTs, now }: { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }) {
@@ -58,17 +58,19 @@ export function BotRow({ b, state, seenTs, now }: { b: BotBrief; state?: BotStat
   const unread = unreadCount(b.lastChat, seenTs)
   const go = rowHref(b)
   const drop = useRunDrop()
+  const working = isWorking(b)
   const parts = runParts(b)
   const runs = parts ? runLabel(parts, drop) : ''
   const runsTitle = parts ? `${runLabel(parts)}${parts.effort ? ' (effort is the configured setting)' : ''}` : ''
   const inner = (
     <>
-      <Avatar b={b} tone={tone} />
+      <Avatar b={b} tone={tone} working={working} />
       <span className="t">
         <span className="n">
           <span className="botrow-name">{name}</span>
           {unread > 0 && <span className="unread" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{unread}</span>}
           {kind !== 'online' && <span className={`botrow-status ${tone}`}>{word}</span>}
+          {working && <span className="botrow-working" data-testid="working">Working</span>}
           {runs && <span className="botrow-runs" title={runsTitle}>{runs}</span>}
           <UpdateReadyTag bot={b} />
           {b.provider?.error && <span className="tag err" title={b.provider.error}>broken</span>}
@@ -91,6 +93,7 @@ function HostHead({ g, peer, now }: { g: HomeGroup; peer?: Peer; now: Date }) {
       <b>{g.host}</b>
       {note && <span>{note}</span>}
       <span className="sp" />
+      {workingText(g.bots) && <span className="botrow-working" data-testid="host-working">{workingText(g.bots)}</span>}
       <span className={g.reachable ? 'faint' : 'warn-t'}>
         {computerState({ reachable: g.reachable, lastSeen: peer?.lastSeen ?? g.seenAt ?? undefined }, now.getTime())}
       </span>
@@ -244,7 +247,7 @@ export function HomeView() {
         </section>
       ))}
       <HomeAppNotice />
-      <p className="hint">Tap a bot to chat with it. Its status dot: green online, red needs you, amber starting, grey stopped or offline.</p>
+      <p className="hint">Tap a bot to chat with it. Its status dot: green online, red needs you, amber starting, grey stopped or offline; a pulsing ring and “Working” while it is on a task.</p>
     </div>
   )
 }

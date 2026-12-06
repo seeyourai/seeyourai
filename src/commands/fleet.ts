@@ -18,7 +18,8 @@ import { statSync } from 'node:fs'
 import { activeTranscript } from '../lib/claude/transcript.ts'
 import { readProcTable, type ProcRow } from '../lib/system/proc.ts'
 import { botChannelStatus, type ChannelState } from '../lib/channels/channel-status.ts'
-import { sessionCreated } from '../lib/system/tmux.ts'
+import { capturePane, sessionCreated } from '../lib/system/tmux.ts'
+import { createWorkingCache } from '../lib/bot/working-cache.ts'
 import { sharedRestartQueue } from './restart-queue.ts'
 import { isStale } from './stale-bots.ts'
 import { countActiveSubagents } from '../lib/claude/subagents.ts'
@@ -73,6 +74,10 @@ export interface BotBrief {
   updateReady?: boolean
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
+  /** Its screen shows a turn under way right now (the busy test of the restart queue and idle-clear,
+   *  lib/bot/working-cache.ts). Only ever `true`: absent = idle, not looked at yet, or unreadable, and
+   *  an older host does not send it, so absent is never read as a verdict. */
+  working?: true
   /** The newest message of its web chat (the thread Chat and Talk share), from a 16 KB tail read.
    *  Absent when it has none. Words a person wrote: the routes drop it for a caller without full access. */
   lastChat?: LastChat
@@ -159,6 +164,9 @@ export const lastActivityCache = createLastActivityCache({
   defer: run => { setTimeout(run, 0) },
 })
 
+/** Which running bots are on a turn, looked at off the request path and at most every 10 s each. */
+export const workingCache = createWorkingCache({ now: Date.now, capture: s => capturePane(s).catch(() => null) })
+
 /** One bot's brief, and where its transcripts are (for the fleet's costlier reads). */
 async function readBrief(
   s: { bot: string; dir: string; running: boolean },
@@ -195,6 +203,9 @@ async function readBrief(
   const channels = channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram'))
   const updateReady = s.running && (await isStale(home, session))
   const queued = sharedRestartQueue()?.stateOf(s.bot)
+  const wkey = `${s.bot}\0${s.dir}`
+  if (s.running) workingCache.touch(wkey, session); else workingCache.drop(wkey)
+  const working = s.running && workingCache.peek(wkey) === true
   return {
     projects,
     brief: {
@@ -215,6 +226,7 @@ async function readBrief(
       emoji,
       ...(updateReady ? { updateReady } : {}),
       ...(queued ? { restartWhenIdle: queued } : {}),
+      ...(working ? { working: true as const } : {}),
       ...withLastChat(home, s.bot, s.dir, projects),
     },
   }

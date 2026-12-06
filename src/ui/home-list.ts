@@ -14,6 +14,8 @@ export interface HomeBot {
   remote?: { host: string; bot: string; reachable: boolean; seenAt: string }
   lastChat?: { ts: string }
   lastActivity?: { ts: string }
+  /** On a turn right now, as its host saw it. Absent: idle, or a host that does not say. */
+  working?: boolean
 }
 /** What is read of the list (api.ts BotList). */
 export interface HomeList<B extends HomeBot = HomeBot> { bots: B[]; remote?: { hosts: readonly { host: string; reachable: boolean; seenAt?: string | null }[] } }
@@ -21,6 +23,16 @@ export interface HomeList<B extends HomeBot = HomeBot> { bots: B[]; remote?: { h
 export interface HomePeer { name: string; self: boolean; reachable: boolean; ip: string; port: number }
 /** What is read of a machine check (api.ts MachineCheck). */
 export interface HomeCheck { id: string; label: string; required: boolean; state: string; detail: string }
+
+/** Is this bot on a turn right now? Only when its host said so and it is running and answering: absent is never read as a yes. */
+export const isWorking = (b: Pick<HomeBot, 'working' | 'running' | 'remote'>): boolean =>
+  b.working === true && b.running && (!b.remote || b.remote.reachable)
+
+/** "2 working" for a computer's header; '' when none is. */
+export function workingText(bots: readonly Pick<HomeBot, 'working' | 'running' | 'remote'>[]): string {
+  const n = bots.filter(isWorking).length
+  return n ? `${n} working` : ''
+}
 
 /** One computer's bots. */
 export interface HomeGroup<B extends HomeBot = HomeBot> {
