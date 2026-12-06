@@ -12,6 +12,7 @@ import { registerBots, registerEmojis } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
 export type { ChannelItem }
 import type { ActivityEvent } from './activity-rows.ts'
+import type { Board, BoardAction, Priority } from '../lib/bot/board-model.ts'
 export type { ActivityEvent }
 
 export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
@@ -551,6 +552,10 @@ const getJSON = <T>(path: string): Promise<T> => requestJSON<T>(path)
 const postJSON = <T>(path: string, body: unknown): Promise<T> => requestJSON<T>(path, { method: 'POST', json: body ?? {} })
 
 
+/** A bot's board (GET /api/bot/<name>/board), and the tasks waiting on the person (GET /api/board/waiting). */
+export type BotBoard = Board & { bot: string }
+export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
+
 export interface TermSession { name: string; running: boolean }
 export interface AdhocSession { name: string; running?: boolean }
 export interface TermSessions { bots: TermSession[]; adhoc: AdhocSession[] }
@@ -751,6 +756,10 @@ export const api = {
     registerEmojis(l.bots)
     return l
   }),
+  board: (bot: string) => getJSON<BotBoard>(`/api/bot/${encodeURIComponent(bot)}/board`),
+  /** One change on a bot's board; answers the whole board, and whether the bot was mailed about it. */
+  boardChange: (bot: string, act: BoardAction) => postJSON<BotBoard & { ok: true; mailed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/board`, act),
+  boardWaiting: () => getJSON<{ waiting: BoardWaiting[] }>('/api/board/waiting'),
   botModel: (bot: string) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model`),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))

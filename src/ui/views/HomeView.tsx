@@ -17,6 +17,7 @@ import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
+import { PriorityChip } from '../components/BoardTab.tsx'
 import { botColor } from '../bot-identity.ts'
 import { botChat } from '../bot-chat.ts'
 import { botTabHref } from '../bot-tabs.ts'
@@ -139,6 +140,38 @@ function NeedsYou({ items, iconOf }: { items: NeedsYouItem[]; iconOf: (key: stri
   )
 }
 
+/** Tasks on the bots' boards that are assigned to you, so a bot that is stuck on you is not waiting unseen. */
+function WaitingOnYou({ emojiOf }: { emojiOf: Map<string, string | undefined> }) {
+  const w = usePoll(api.boardWaiting, 30_000)
+  const items = w.data?.waiting ?? []
+  if (!items.length) return null
+  return (
+    <section data-testid="waiting-on-you">
+      <div className="hosthead"><b>Waiting on you</b><span>{items.length} task{items.length === 1 ? '' : 's'} on your bots' boards</span></div>
+      <div className="botlist">
+        {items.map(i => (
+          <Link key={`${i.bot}/${i.id}`} className="botrow" to={botTabHref(i.bot, 'board')}>
+            <span className="av" style={emojiOf.get(i.bot) ? undefined : { background: botColor(i.bot), color: '#111' }} aria-hidden>
+              {emojiOf.get(i.bot) || i.bot.charAt(0).toUpperCase()}
+            </span>
+            <span className="t">
+              <span className="n"><span className="botrow-name">{i.title}</span></span>
+              <span className="last">{i.bot} · {i.status}</span>
+              {(i.priority !== 'none' || i.blocks > 0) && (
+                <span className="bd-meta" data-testid="waiting-meta">
+                  <PriorityChip priority={i.priority} />
+                  {i.blocks > 0 && <span className="bd-blocks" title={`${i.blocks} other task${i.blocks === 1 ? '' : 's'} wait for this one`}>blocks {i.blocks}</span>}
+                </span>
+              )}
+            </span>
+            <span className="when">{i.updated ? i.updated.slice(5, 16).replace('-', '/') : ''}</span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  )
+}
+
 const NewBot = () => <Link className="btn slim ghost" to="/new">＋ New bot</Link>
 
 export function HomeView() {
@@ -178,6 +211,7 @@ export function HomeView() {
       {list.error && <div style={{ marginBottom: 10 }}><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : emojiOf.get(k.slice(4)) || '⚠️')} />
+      <WaitingOnYou emojiOf={emojiOf} />
       {groups.map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
           <HostHead g={g} peer={peerOf.get(g.host)} now={now} />

@@ -13,3 +13,24 @@ pushes its folder, and runs its schedules. Read the reference that fits the requ
   a new bot): `references/configure.md`
 - **Restart this session** (restart / reload / reboot, pick up new skills or
   config, free context): `references/restart.md`
+
+## Your board
+
+Every bot has a board on its dashboard page (the Board tab): what you are doing and what you
+need to do. It lives in `backlog/` in your folder, in [Backlog.md](https://github.com/MrLesk/Backlog.md)'s
+format: `backlog/config.yml` (the statuses, `To Do`, `In Progress`, `Done` by default) and one
+Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML frontmatter (`id`,
+`title`, `status`, `assignee`, `labels`, `ordinal` ...) and a body (`## Description`).
+
+- **Keep it current as you work.** Add a task when you take something on, set `status:` to
+  `In Progress` while you do it, and to `Done` when it is finished.
+- **Assign to the human when you need them**: `assignee: ['@human']`. It appears on their Home
+  under "Waiting on you". Say in the description what you need from them.
+- **Say how urgent it is and what it holds up.** Set `priority: high` (or `medium`, `low`) on the
+  task for them, and add its id to the `dependencies:` of each of your tasks that is stuck until
+  they act (Backlog.md's dependencies point from the blocked task to the one it waits for). Their
+  list is ordered by priority, then by how many tasks it unblocks, then by age.
+- **Their board edits arrive as mail** from `dashboard` (a short line: a card moved, a note
+  added, a task edited). Read the task file for the detail; notes are in its `## Comments`.
+- If the `backlog` CLI is installed you may use it (`backlog task create`, `backlog task edit`).
+  Writing the files directly is fine. Keep the layout and keys as above so both can read them.

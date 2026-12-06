@@ -96,7 +96,7 @@ const SURFACE = ['/login', '/auth/state', '/auth/password', '/icon.svg', '/api/d
 /** Every path the daemon's route code names, an example for each pattern it matches, and the client's pages. */
 async function everyRoute(): Promise<string[]> {
   const src = join(import.meta.dir, '..', 'src')
-  const files = ['commands/daemon.ts', 'commands/web-routes.ts', 'commands/insight-routes.ts', 'commands/mail-routes.ts', 'commands/terminal-routes.ts', 'commands/voice-routes.ts', 'commands/chat-routes.ts', 'commands/static-routes.ts', 'commands/bot-admin-routes.ts', 'commands/auth-routes.ts', 'commands/device-routes.ts', 'commands/chat-ws.ts', 'commands/app-api.ts', 'ui/App.tsx']
+  const files = ['commands/daemon.ts', 'commands/web-routes.ts', 'commands/insight-routes.ts', 'commands/mail-routes.ts', 'commands/terminal-routes.ts', 'commands/voice-routes.ts', 'commands/chat-routes.ts', 'commands/static-routes.ts', 'commands/bot-admin-routes.ts', 'commands/board-routes.ts', 'commands/auth-routes.ts', 'commands/device-routes.ts', 'commands/chat-ws.ts', 'commands/app-api.ts', 'ui/App.tsx']
   const paths = new Set<string>()
   let patterns = 0
   for (const f of files) {
@@ -113,7 +113,7 @@ async function everyRoute(): Promise<string[]> {
     '/api/chat/alphabot/attachments/a.png', '/api/chat/alphabot/attach', '/api/chat/alphabot%40otherhost/threads',
     '/api/devices/short-signin/add', '/api/devices/short-signin/remove', '/api/devices/short-signin/init',
     '/ws/chat/alphabot/voice', '/ws/chat/alphabot%40otherhost/voice',
-    '/api/bot/alphabot/restart', '/api/bot/alphabot/restart-when-idle', '/api/bot/alphabot/send-command', '/api/bot/alphabot/config', '/api/bot/alphabot/provider', '/api/bot/alphabot/provider/models', '/api/bot/alphabot/telegram', '/api/bot/alphabot/activity', '/api/bot/alphabot/model',
+    '/api/bot/alphabot/restart', '/api/bot/alphabot/restart-when-idle', '/api/bot/alphabot/send-command', '/api/bot/alphabot/config', '/api/bot/alphabot/provider', '/api/bot/alphabot/provider/models', '/api/bot/alphabot/telegram', '/api/bot/alphabot/activity', '/api/bot/alphabot/model', '/api/bot/alphabot/board', '/api/board/waiting',
     '/api/bot/alphabot/state', '/api/bot/alphabot/start', '/api/bot/alphabot/stop', '/api/bot/alphabot/remove', '/api/new-bot', '/api/new-bot/plan', '/api/new-bot/models', '/api/machine', '/new',
     '/bot/alphabot', '/talk', '/talk/alphabot', '/fleet', '/access', '/terminal', '/mail', '/anything-else',
     '/', '/index.html', '/favicon.ico', '/mcp/', '/mcp/x', '/healthz/x',
@@ -123,7 +123,7 @@ async function everyRoute(): Promise<string[]> {
   ]) paths.add(p)
   return [...paths].filter(p => !SURFACE.includes(p) && p !== '/healthz').sort()
 }
-const PATTERN_ROUTES = 11
+const PATTERN_ROUTES = 12
 
 /** Only a refusal: 403, the sign-in redirect, or (the app API's own rule, for every caller) its 404. */
 async function expectRefused(label: string, r: Response, navigation: boolean, canSignIn: boolean, path: string) {

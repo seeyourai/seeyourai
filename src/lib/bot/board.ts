@@ -1,0 +1,519 @@
+// A bot's board: what it is doing and what it needs to do, kept as Backlog.md files
+// (https://github.com/MrLesk/Backlog.md, MIT) in the bot's own folder:
+//
+//   backlog/config.yml                      statuses, default status, task prefix
+//   backlog/tasks/task-12 - Some title.md   one Markdown file per task: YAML frontmatter + body
+//
+// This is a small reader and writer for that format, not a copy of their package: it reads
+// every task file Backlog.md writes, and changes only what the board changes. A frontmatter
+// key it does not know (references, documentation, milestone ...) and every body section it
+// does not touch stay exactly as they were, so a task the Backlog.md CLI wrote still opens in
+// the CLI after a card is moved here. Every write is atomic (lib/core/atomic-write.ts).
+//
+// Reads only backlog/: no transcripts. Import-free of the DOM, so the dashboard page shares
+// the pure parts (assigneeKind, isDone).
+
+import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { writeFileAtomic } from '../core/atomic-write.ts'
+
+export const BOARD_DIR = 'backlog'
+export const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done']
+const MAX_TASKS = 500
+const MAX_FILE_BYTES = 256 * 1024
+const ORDINAL_STEP = 1000
+
+export * from './board-model.ts'
+import { HUMAN, PRIORITIES, compareWaiting, countBlocked, isHuman, isDone, priorityOf, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardTask } from './board-model.ts'
+
+// ---------------------------------------------------------------- frontmatter
+
+/** One top-level key of the frontmatter, as written: `lines[0]` is the `key:` line. */
+interface Entry { key: string; lines: string[] }
+interface Doc { entries: Entry[]; body: string; crlf: boolean }
+
+const KEY_LINE = /^([A-Za-z_][\w-]*):(.*)$/
+
+/** A file split into its frontmatter entries and the body after the closing ---, verbatim. */
+export function parseDoc(raw: string): Doc | null {
+  const crlf = raw.includes('\r\n')
+  const text = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+  if (!text.startsWith('---\n')) return null
+  const close = text.indexOf('\n---', 3)
+  if (close < 0) return null
+  const head = text.slice(4, close + 1) // the frontmatter lines, each ending in \n
+  const after = text.slice(close + 1) // starts at the closing ---
+  const nl = after.indexOf('\n')
+  const body = nl < 0 ? '' : after.slice(nl + 1)
+  const entries: Entry[] = []
+  for (const line of head.split('\n').slice(0, -1)) {
+    const m = KEY_LINE.exec(line)
+    if (m) entries.push({ key: m[1]!, lines: [line] })
+    else if (entries.length) entries[entries.length - 1]!.lines.push(line)
+    // a comment or blank line before the first key is dropped: nothing reads it
+  }
+  return { entries, body, crlf }
+}
+
+export function writeDoc(d: Doc): string {
+  const text = `---\n${d.entries.map(e => e.lines.join('\n')).join('\n')}\n---\n${d.body}`
+  return d.crlf ? text.replace(/\n/g, '\r\n') : text
+}
+
+function scalar(raw: string): string {
+  const s = raw.trim()
+  if (s.startsWith("'")) {
+    const end = s.lastIndexOf("'")
+    return (end > 0 ? s.slice(1, end) : s.slice(1)).replace(/''/g, "'")
+  }
+  if (s.startsWith('"')) {
+    const end = s.lastIndexOf('"')
+    const inner = end > 0 ? s.slice(1, end) : s.slice(1)
+    return inner.replace(/\\(["\\nt])/g, (_m, c: string) => (c === 'n' ? '\n' : c === 't' ? '\t' : c))
+  }
+  return s.replace(/\s+#.*$/, '')
+}
+
+/** A flow list `[a, 'b, c']`, split on the commas outside quotes. */
+function flowList(s: string): string[] {
+  const inner = s.trim().replace(/^\[/, '').replace(/\](\s+#.*)?$/, '')
+  const out: string[] = []
+  let cur = ''
+  let q = ''
+  for (const ch of inner) {
+    if (q) { cur += ch; if (ch === q) q = '' } else if (ch === "'" || ch === '"') { q = ch; cur += ch } else if (ch === ',') { out.push(cur); cur = '' } else cur += ch
+  }
+  out.push(cur)
+  return out.map(scalar).filter(x => x !== '')
+}
+
+function readList(e: Entry | undefined): string[] {
+  if (!e) return []
+  const first = e.lines[0]!.slice(e.key.length + 1).trim()
+  if (first.startsWith('[')) return flowList(first)
+  if (first && !first.startsWith('#')) return [scalar(first)] // `assignee: @x` written as a bare scalar
+  return e.lines.slice(1).map(l => /^\s*-\s+(.*)$/.exec(l)?.[1]).filter((x): x is string => x !== undefined).map(scalar)
+}
+
+const readScalar = (e: Entry | undefined): string => (e ? scalar(e.lines[0]!.slice(e.key.length + 1)) : '')
+
+/** Backlog.md's own order of keys: a new key goes before the first existing key that comes after it. */
+const KEY_ORDER = ['id', 'title', 'status', 'assignee', 'reporter', 'created_date', 'updated_date', 'due_date', 'labels', 'milestone',
+  'dependencies', 'references', 'documentation', 'modified_files', 'parent_task_id', 'subtasks', 'priority', 'type', 'project', 'ordinal', 'onStatusChange']
+
+/** A string as js-yaml (Backlog.md's writer) would: plain when that is safe, else 'single quoted'. */
+export function yamlScalar(s: string): string {
+  const plain = /^[A-Za-z_][A-Za-z0-9 _./()-]*$/.test(s) && !/\s$/.test(s) && !/^(true|false|null|yes|no|on|off|y|n)$/i.test(s)
+  return plain ? s : `'${s.replace(/'/g, "''")}'`
+}
+
+function setEntry(d: Doc, key: string, lines: string[] | null): void {
+  const at = d.entries.findIndex(e => e.key === key)
+  if (lines === null) {
+    if (at >= 0) d.entries.splice(at, 1)
+    return
+  }
+  if (at >= 0) { d.entries[at]!.lines = lines; return }
+  const rank = KEY_ORDER.indexOf(key)
+  const before = d.entries.findIndex(e => KEY_ORDER.indexOf(e.key) > rank && KEY_ORDER.indexOf(e.key) >= 0)
+  d.entries.splice(before < 0 ? d.entries.length : before, 0, { key, lines })
+}
+
+function setScalar(d: Doc, key: string, value: string | number | undefined): void {
+  setEntry(d, key, value === undefined || value === '' ? null : [`${key}: ${typeof value === 'number' ? value : yamlScalar(value)}`])
+}
+
+function setList(d: Doc, key: string, items: string[]): void {
+  setEntry(d, key, items.length ? [`${key}:`, ...items.map(i => `  - ${yamlScalar(i)}`)] : [`${key}: []`])
+}
+
+const get = (d: Doc, key: string) => d.entries.find(e => e.key === key)
+
+// ---------------------------------------------------------------- body
+
+const marks = (m: string) => [`<!-- SECTION:${m}:BEGIN -->`, `<!-- SECTION:${m}:END -->`] as const
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** A section's text: between its markers when it has them, else under its `## Title` heading. */
+export function getSection(body: string, title: string, marker: string): string {
+  const [b, e] = marks(marker)
+  const m = new RegExp(`${esc(b)}\\n?([\\s\\S]*?)\\n?${esc(e)}`).exec(body)
+  if (m) return m[1]!.trim()
+  return new RegExp(`^## ${esc(title)}[ \\t]*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'mi').exec(body)?.[1]?.trim() ?? ''
+}
+
+export function setSection(body: string, title: string, marker: string, text: string): string {
+  const [b, e] = marks(marker)
+  const block = `${b}\n${text.trim()}\n${e}`
+  const re = new RegExp(`${esc(b)}[\\s\\S]*?${esc(e)}`)
+  if (re.test(body)) return body.replace(re, () => block)
+  const heading = new RegExp(`^(## ${esc(title)}[ \\t]*\\n)([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'mi')
+  if (heading.test(body)) return body.replace(heading, (_m, h: string) => `${h}\n${block}\n\n`)
+  const section = `## ${title}\n\n${block}\n`
+  // Description leads, as Backlog.md writes it; the others follow what is there.
+  if (marker === 'DESCRIPTION') return `\n${section}${body.trim() ? `\n${body.replace(/^\n+/, '')}` : ''}`
+  return `${body.replace(/\n*$/, '\n')}\n${section}`
+}
+
+const C_BEGIN = '<!-- COMMENTS:BEGIN -->'
+const C_END = '<!-- COMMENTS:END -->'
+
+export function getComments(body: string): BoardComment[] {
+  const m = new RegExp(`${esc(C_BEGIN)}\\n?([\\s\\S]*?)${esc(C_END)}`).exec(body)
+  if (!m) return []
+  const out: BoardComment[] = []
+  const parse = (meta: string[], text: string) => {
+    const f = (k: string) => meta.map(l => new RegExp(`^${k}:\\s*(.*)$`, 'i').exec(l)?.[1]).find(x => x !== undefined)?.trim() ?? ''
+    if (text.trim()) out.push({ author: f('author'), created: f('created'), body: text.trim() })
+  }
+  if (m[1]!.includes('<!-- COMMENT:BEGIN -->')) {
+    for (const blk of m[1]!.matchAll(/<!-- COMMENT:BEGIN -->\n?([\s\S]*?)<!-- COMMENT:END -->/g)) {
+      const parts = blk[1]!.replace(/^\n+/, '').split(/\n\s*\n/)
+      parse(parts[0]!.split('\n'), parts.slice(1).join('\n\n') || parts[0]!)
+    }
+    return out
+  }
+  // metadata lines, ---, body, ---  (blank lines around the --- are optional)
+  const lines = m[1]!.split('\n')
+  let i = 0
+  const delim = (l: string | undefined) => l?.trim() === '---'
+  while (i < lines.length) {
+    const meta: string[] = []
+    while (i < lines.length && !delim(lines[i])) meta.push(lines[i++]!)
+    if (i >= lines.length) break
+    i++
+    const text: string[] = []
+    while (i < lines.length && !delim(lines[i])) text.push(lines[i++]!)
+    if (i >= lines.length) break
+    i++
+    parse(meta, text.join('\n'))
+  }
+  return out
+}
+
+/** The body with a comment added, in the format the section already uses. */
+export function addComment(body: string, c: BoardComment): string {
+  const text = c.body.replace(/^\s*---\s*$/gm, '—').replace(/<!--\s*COMMENTS?:/gi, '<!-- ').trim()
+  const author = c.author.replace(/\s+/g, ' ').trim()
+  const legacy = body.includes('<!-- COMMENT:BEGIN -->')
+  const block = legacy
+    ? `<!-- COMMENT:BEGIN -->\nauthor: ${author}\ncreated: ${c.created}\n\n${text}\n<!-- COMMENT:END -->`
+    : `author: ${author}\ncreated: ${c.created}\n---\n${text}\n---`
+  if (body.includes(C_END)) return body.replace(C_END, () => `${block}\n${C_END}`)
+  const section = `## Comments\n\n${C_BEGIN}\n${block}\n${C_END}\n`
+  const fin = body.search(/^## Final Summary/m)
+  return fin >= 0 ? `${body.slice(0, fin)}${section}\n${body.slice(fin)}` : `${body.replace(/\n*$/, '\n')}\n${section}`
+}
+
+// ---------------------------------------------------------------- one task file
+
+/** The date Backlog.md writes: yyyy-mm-dd hh:mm, local time. */
+export function stamp(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+export function parseTask(raw: string): BoardTask | null {
+  const d = parseDoc(raw)
+  if (!d) return null
+  const id = readScalar(get(d, 'id'))
+  if (!id) return null
+  const ord = readScalar(get(d, 'ordinal'))
+  const ordinal = ord !== '' && Number.isFinite(Number(ord)) ? Number(ord) : undefined
+  return {
+    id,
+    title: readScalar(get(d, 'title')),
+    status: readScalar(get(d, 'status')),
+    assignee: readList(get(d, 'assignee')),
+    labels: readList(get(d, 'labels')),
+    dependencies: readList(get(d, 'dependencies')),
+    created: readScalar(get(d, 'created_date')),
+    updated: readScalar(get(d, 'updated_date')),
+    ...(ordinal !== undefined ? { ordinal } : {}),
+    ...(readScalar(get(d, 'priority')) ? { priority: readScalar(get(d, 'priority')) } : {}),
+    description: getSection(d.body, 'Description', 'DESCRIPTION'),
+    notes: getSection(d.body, 'Implementation Notes', 'NOTES'),
+    comments: getComments(d.body),
+  }
+}
+
+/** The file for a new task: the same keys, in the same order, Backlog.md writes. */
+export function newTaskFile(t: { id: string; title: string; status: string; assignee: string[]; labels: string[]; ordinal: number; description: string }, now: Date): string {
+  const d: Doc = { entries: [], body: '', crlf: false }
+  setScalar(d, 'id', t.id)
+  setScalar(d, 'title', t.title)
+  setScalar(d, 'status', t.status)
+  setList(d, 'assignee', t.assignee)
+  setScalar(d, 'created_date', stamp(now))
+  setList(d, 'labels', t.labels)
+  setList(d, 'dependencies', [])
+  setScalar(d, 'ordinal', t.ordinal)
+  d.body = t.description.trim() ? setSection('', 'Description', 'DESCRIPTION', t.description) : ''
+  d.body = `\n${d.body.replace(/^\n+/, '')}`
+  return writeDoc(d)
+}
+
+export interface TaskPatch {
+  title?: string
+  status?: string
+  assignee?: string[]
+  labels?: string[]
+  description?: string
+  /** none removes the key. */
+  priority?: string
+  ordinal?: number
+  comment?: BoardComment
+}
+
+/** The file with the patch applied and updated_date set; everything else as it was. */
+export function patchTaskFile(raw: string, p: TaskPatch, now: Date): string {
+  const d = parseDoc(raw)
+  if (!d) throw new Error('not a task file')
+  if (p.title !== undefined) setScalar(d, 'title', p.title)
+  if (p.status !== undefined) setScalar(d, 'status', p.status)
+  if (p.assignee) setList(d, 'assignee', p.assignee)
+  if (p.labels) setList(d, 'labels', p.labels)
+  if (p.priority !== undefined) setScalar(d, 'priority', p.priority === 'none' ? '' : p.priority)
+  if (p.ordinal !== undefined) setScalar(d, 'ordinal', p.ordinal)
+  if (p.description !== undefined) d.body = setSection(d.body, 'Description', 'DESCRIPTION', p.description)
+  if (p.comment) d.body = addComment(d.body, p.comment)
+  if (Object.keys(p).some(k => k !== 'ordinal')) setScalar(d, 'updated_date', stamp(now))
+  return writeDoc(d)
+}
+
+// ---------------------------------------------------------------- config
+
+interface BoardConfig { statuses: string[]; defaultStatus: string; prefix: string }
+
+function readConfig(text: string | null): BoardConfig {
+  const d = text ? parseDoc(`---\n${text.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')}---\n`) : null
+  const statuses = readList(d ? get(d, 'statuses') : undefined)
+  const prefix = (d ? readScalar(get(d, 'task_prefix')) : '').replace(/[^A-Za-z0-9_-]/g, '') || 'task'
+  const list = statuses.length ? statuses : DEFAULT_STATUSES
+  const def = d ? readScalar(get(d, 'default_status')) : ''
+  return { statuses: list, defaultStatus: list.includes(def) ? def : list[0]!, prefix }
+}
+
+const idParts = (id: string): number[] => (/(\d+(?:\.\d+)*)$/.exec(id)?.[1] ?? '').split('.').map(Number).filter(n => !Number.isNaN(n))
+
+/** Lowest number first; 2 before 10, 3 before 3.1. */
+export function compareIds(a: string, b: string): number {
+  const [x, y] = [idParts(a), idParts(b)]
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? -1) - (y[i] ?? -1)
+    if (d) return d
+  }
+  return a.localeCompare(b)
+}
+
+/** The order of a lane: by ordinal, those without one last, ties by id. */
+export function byPosition(a: BoardTask, b: BoardTask): number {
+  const [x, y] = [a.ordinal ?? Number.POSITIVE_INFINITY, b.ordinal ?? Number.POSITIVE_INFINITY]
+  return x === y ? compareIds(a.id, b.id) : x < y ? -1 : 1
+}
+
+// ---------------------------------------------------------------- the folder
+
+const tasksDir = (botDir: string) => join(botDir, BOARD_DIR, 'tasks')
+const cap = (s: string, n: number) => s.slice(0, n)
+
+interface Loaded { file: string; raw: string; task: BoardTask }
+
+async function readTasks(botDir: string): Promise<Loaded[]> {
+  const dir = tasksDir(botDir)
+  const names = (await readdir(dir).catch(() => [] as string[])).filter(n => n.endsWith('.md') && !n.startsWith('.')).sort().slice(0, MAX_TASKS)
+  const out: Loaded[] = []
+  for (const file of names) {
+    const path = join(dir, file)
+    const st = await stat(path).catch(() => null)
+    if (!st?.isFile() || st.size > MAX_FILE_BYTES) continue
+    const raw = await readFile(path, 'utf8').catch(() => '')
+    const task = parseTask(raw)
+    if (task) out.push({ file, raw, task })
+  }
+  return out
+}
+
+async function readConfigFile(botDir: string): Promise<string | null> {
+  for (const n of ['config.yml', 'config.yaml']) {
+    const t = await readFile(join(botDir, BOARD_DIR, n), 'utf8').catch(() => null)
+    if (t !== null) return t
+  }
+  return null
+}
+
+function toBoard(exists: boolean, cfg: BoardConfig, tasks: BoardTask[]): Board {
+  // A status in use that the config does not list still gets its lane.
+  const statuses = [...cfg.statuses]
+  for (const t of tasks) if (t.status && !statuses.includes(t.status)) statuses.push(t.status)
+  const doneStatus = statuses.find(s => s.toLowerCase() === 'done') ?? statuses[statuses.length - 1]!
+  return { exists, statuses, defaultStatus: cfg.defaultStatus, doneStatus, tasks: [...tasks].sort(byPosition) }
+}
+
+/** The board of a bot: what is in backlog/, or the empty one when there is none. */
+export async function loadBoard(botDir: string): Promise<Board> {
+  const cfg = readConfig(await readConfigFile(botDir))
+  const loaded = await readTasks(botDir)
+  const exists = loaded.length > 0 || !!(await stat(join(botDir, BOARD_DIR)).catch(() => null))
+  return toBoard(exists, cfg, loaded.map(l => l.task))
+}
+
+/**
+ * Every unfinished task assigned to the person, with the bot it is on and how many other
+ * unfinished tasks on that bot's board wait for it, in the order to do them (compareWaiting).
+ */
+export function waitingOnHuman(boards: { bot: string; board: Board }[]): WaitingItem[] {
+  return boards.flatMap(({ bot, board }) =>
+    board.tasks.filter(t => t.assignee.some(isHuman) && !isDone(t.status, board.statuses))
+      .map(task => ({ bot, task, blocks: countBlocked(task, board.tasks, board.statuses) }))).sort(compareWaiting)
+}
+
+// One write at a time per folder: two taps must not both read the same files.
+const chains = new Map<string, Promise<unknown>>()
+function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const run = (chains.get(key) ?? Promise.resolve()).then(fn, fn)
+  chains.set(key, run.catch(() => {}))
+  return run
+}
+
+export class BoardError extends Error {
+  constructor(message: string, readonly status = 400) { super(message) }
+}
+
+const DEFAULT_CONFIG = (cfg: BoardConfig) => [
+  'project_name: "Board"',
+  `default_status: "${cfg.defaultStatus}"`,
+  `statuses: [${cfg.statuses.map(s => `"${s}"`).join(', ')}]`,
+  'labels: []',
+  'date_format: yyyy-mm-dd hh:mm',
+  `task_prefix: "${cfg.prefix}"`,
+  '',
+].join('\n')
+
+const fileName = (id: string, title: string) => {
+  const t = title.replace(/[<>:"/\\|?*]/g, '-').replace(/['(),!@#$%^&+=[\]{};]/g, '').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '')
+  return `${id.toLowerCase()} - ${t || 'untitled'}.md`
+}
+
+const clean = (xs: unknown, max: number, len: number): string[] =>
+  (Array.isArray(xs) ? xs : []).map(x => cap(String(x ?? '').replace(/\s+/g, ' ').trim(), len)).filter(Boolean).slice(0, max)
+
+export interface BoardChange {
+  /** One line for the bot's mail; empty when nothing the bot should hear about changed (a reorder). */
+  summary: string
+  board: Board
+}
+
+/** Apply one change a person made on the board, and say what it was. */
+export function changeBoard(botDir: string, act: BoardAction, now: Date, who = HUMAN): Promise<BoardChange> {
+  return serial(botDir, () => apply(botDir, act, now, who))
+}
+
+async function apply(botDir: string, act: BoardAction, now: Date, who: string): Promise<BoardChange> {
+  const cfg = readConfig(await readConfigFile(botDir))
+  const loaded = await readTasks(botDir)
+  const board = toBoard(true, cfg, loaded.map(l => l.task))
+  const dir = tasksDir(botDir)
+  const find = (id: unknown) => {
+    const l = loaded.find(x => x.task.id === String(id))
+    if (!l) throw new BoardError(`no task ${String(id).slice(0, 40)}`, 404)
+    return l
+  }
+  const write = (file: string, raw: string) => writeFileAtomic(join(dir, file), raw)
+  const known = (s: string) => {
+    if (!board.statuses.includes(s)) throw new BoardError(`no lane called ${s.slice(0, 40)}`)
+    return s
+  }
+  const label = (t: BoardTask) => `"${t.title}" (${t.id})`
+  let summary = ''
+
+  switch (act.action) {
+    case 'add': {
+      const title = cap(String(act.title ?? '').replace(/\s+/g, ' ').trim(), 200)
+      if (!title) throw new BoardError('a task needs a title')
+      const status = known(act.status || board.defaultStatus)
+      const next = Math.max(0, ...loaded.map(l => Math.floor(idParts(l.task.id)[0] ?? 0))) + 1
+      const id = `${cfg.prefix.toUpperCase()}-${next}`
+      const last = Math.max(0, ...board.tasks.filter(t => t.status === status).map(t => t.ordinal ?? 0))
+      const assignee = clean(act.assignee, 5, 40)
+      const raw = newTaskFile({ id, title, status, assignee, labels: clean(act.labels, 20, 40), ordinal: last + ORDINAL_STEP, description: cap(String(act.description ?? ''), 20_000) }, now)
+      await mkdir(dir, { recursive: true })
+      if (!(await readConfigFile(botDir))) await writeFileAtomic(join(botDir, BOARD_DIR, 'config.yml'), DEFAULT_CONFIG(cfg))
+      await write(fileName(id, title), raw)
+      summary = `added ${id} "${title}" to ${status}${assignee.length ? `, assigned to ${assignee.join(', ')}` : ''}`
+      break
+    }
+    case 'edit': {
+      const l = find(act.id)
+      const p: TaskPatch = {}
+      const changed: string[] = []
+      if (act.title !== undefined) {
+        const t = cap(String(act.title).replace(/\s+/g, ' ').trim(), 200)
+        if (!t) throw new BoardError('a task needs a title')
+        if (t !== l.task.title) { p.title = t; changed.push('title') }
+      }
+      if (act.description !== undefined && act.description.trim() !== l.task.description) { p.description = cap(String(act.description), 20_000); changed.push('description') }
+      if (act.assignee) {
+        const a = clean(act.assignee, 5, 40)
+        if (a.join('|') !== l.task.assignee.join('|')) { p.assignee = a; changed.push(`assignee (now ${a.join(', ') || 'nobody'})`) }
+      }
+      if (act.labels) {
+        const a = clean(act.labels, 20, 40)
+        if (a.join('|') !== l.task.labels.join('|')) { p.labels = a; changed.push('labels') }
+      }
+      if (act.priority !== undefined) {
+        const want = String(act.priority).trim().toLowerCase()
+        if (!(PRIORITIES as readonly string[]).includes(want)) throw new BoardError('priority must be none, low, medium or high')
+        if (want !== priorityOf(l.task.priority)) { p.priority = want; changed.push(`priority (now ${want})`) }
+      }
+      if (!changed.length) break
+      const raw = patchTaskFile(l.raw, p, now)
+      const name = p.title ? fileName(l.task.id, p.title) : l.file
+      await write(name, raw)
+      if (name !== l.file) await rm(join(dir, l.file), { force: true })
+      summary = `edited ${label({ ...l.task, title: p.title ?? l.task.title })}: ${changed.join(', ')}`
+      break
+    }
+    case 'done':
+    case 'move': {
+      const l = find(act.id)
+      const to = known(act.action === 'done' ? board.doneStatus : String(act.status))
+      const lane = board.tasks.filter(t => t.status === to && t.id !== l.task.id)
+      const want = act.action === 'move' && act.index !== undefined ? Math.floor(Number(act.index)) : lane.length
+      const index = Number.isFinite(want) ? Math.min(lane.length, Math.max(0, want)) : lane.length
+      const order = [...lane.slice(0, index), l.task, ...lane.slice(index)]
+      const prev = lane[index - 1]?.ordinal
+      const nxt = lane[index]?.ordinal
+      const fits = lane.every(t => t.ordinal !== undefined) && (prev === undefined || nxt === undefined || nxt - prev >= 2)
+      const mine = prev === undefined && nxt === undefined ? ORDINAL_STEP
+        : nxt === undefined ? (prev ?? 0) + ORDINAL_STEP
+        : prev === undefined ? Math.floor(nxt / 2)
+        : Math.floor((prev + nxt) / 2)
+      const flip = to !== l.task.status
+      if (fits && mine >= 1) {
+        await write(l.file, patchTaskFile(l.raw, { ...(flip ? { status: to } : {}), ordinal: mine }, now))
+      } else {
+        // No room between its neighbours, or a card with no position yet: number the lane again.
+        for (const [i, t] of order.entries()) {
+          const f = loaded.find(x => x.task.id === t.id)!
+          const ordinal = (i + 1) * ORDINAL_STEP
+          if (t.id === l.task.id) await write(f.file, patchTaskFile(f.raw, { ...(flip ? { status: to } : {}), ordinal }, now))
+          else if (t.ordinal !== ordinal) await write(f.file, patchTaskFile(f.raw, { ordinal }, now))
+        }
+      }
+      if (flip) summary = act.action === 'done' ? `marked ${label(l.task)} done` : `moved ${label(l.task)} from ${l.task.status} to ${to}`
+      break
+    }
+    case 'note': {
+      const l = find(act.id)
+      const text = cap(String(act.text ?? '').trim(), 5000)
+      if (!text) throw new BoardError('a note needs some text')
+      await write(l.file, patchTaskFile(l.raw, { comment: { author: who, created: stamp(now), body: text } }, now))
+      summary = `added a note to ${label(l.task)}: ${cap(text.replace(/\s+/g, ' '), 200)}`
+      break
+    }
+    default:
+      throw new BoardError('unknown action')
+  }
+  return { summary, board: await loadBoard(botDir) }
+}

@@ -294,6 +294,52 @@ a.botrow:hover { background: #141414; }
 .bot-chat-bar a.chip { text-decoration: none; }
 .bot-talk { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
+/* A bot's Board tab: a lane per status side by side, each scrolling on its own; on a phone the
+ * lanes swipe (components/BoardTab.tsx). */
+.bd-empty { background: var(--surface); border: 1px dashed var(--border); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; line-height: 1.45; }
+.bd-lanes { display: flex; gap: 12px; align-items: flex-start; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; -webkit-overflow-scrolling: touch; }
+.bd-lane { flex: 0 0 min(84vw, 320px); scroll-snap-align: start; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; min-width: 0; }
+.bd-lane.over { border-color: var(--accent); }
+@media (min-width: 860px) { .bd-lane { flex: 1 1 0; min-width: 240px; scroll-snap-align: none; } }
+.bd-lane-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border-soft); font-size: 13px; }
+.bd-lane-head .sp { flex: 1 1 auto; }
+.bd-count { font-size: 11.5px; color: var(--text-faint); font-family: var(--mono); }
+.bd-plus { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 6px; width: 26px; height: 26px; cursor: pointer; font-size: 14px; line-height: 1; }
+.bd-plus:hover { color: var(--text); }
+.bd-cards { display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow-y: auto; min-height: 90px; max-height: min(68dvh, 640px); }
+.bd-none { color: var(--text-faint); font-size: 12.5px; text-align: center; padding: 18px 0; }
+.bd-card { background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 10px 11px; cursor: grab; text-align: left; }
+.bd-card:hover, .bd-card:focus-visible { border-color: #3a3a3a; outline: none; }
+.bd-card.dragging { opacity: .4; }
+.bd-title { font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }
+.bd-meta { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 7px; }
+.bd-meta:empty { display: none; }
+.bd-who, .bd-label { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); white-space: nowrap; }
+.bd-who.human { color: var(--warn); border-color: rgba(245,165,36,.45); background: rgba(245,165,36,.08); }
+.bd-who.self { color: var(--info); border-color: rgba(56,189,248,.35); }
+.bd-who.other { color: var(--text); }
+.bd-label { color: var(--text-faint); border-style: dashed; }
+.bd-pri, .bd-blocks { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); white-space: nowrap; }
+.bd-pri.high { color: var(--err); border-color: rgba(239,68,68,.5); background: rgba(239,68,68,.1); font-weight: 600; }
+.bd-pri.medium { color: var(--warn); border-color: rgba(245,165,36,.35); }
+.bd-blocks { color: var(--info); border-color: rgba(56,189,248,.35); }
+.bd-n { font-size: 11px; color: var(--text-faint); }
+.bd-drop { height: 3px; border-radius: 2px; background: var(--accent); flex: none; margin: -3px 0; }
+.bd-add { display: flex; gap: 6px; padding: 10px 10px 0; }
+.bd-add .field { flex: 1 1 auto; min-width: 0; }
+.bd-modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 60; display: grid; place-items: center; padding: 14px; }
+.bd-sheet { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); width: min(560px, 100%); max-height: 100%; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.bd-sheet-head { display: flex; align-items: center; gap: 8px; }
+.bd-sheet-head .sp { flex: 1 1 auto; }
+.bd-sheet-title { font-size: 16px; font-weight: 600; }
+.bd-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bd-inline { flex: 1 1 120px; min-width: 100px; }
+.bd-text { resize: vertical; font-family: inherit; }
+.bd-notes { white-space: pre-wrap; font-size: 13px; color: var(--text-dim); background: var(--raised); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+.bd-comment { background: var(--raised); border-radius: 8px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bd-note { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.bd-note .field { width: 100%; }
+
 .row { display: flex; align-items: center; gap: 10px; }
 .between { justify-content: space-between; }
 

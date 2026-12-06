@@ -22,11 +22,11 @@ const opens = (url: string, headers: Record<string, string> = {}) => new Promise
 
 async function routes(): Promise<string[]> {
   const paths = new Set<string>()
-  for (const f of ['daemon.ts', 'web-routes.ts', 'insight-routes.ts', 'mail-routes.ts', 'terminal-routes.ts', 'voice-routes.ts', 'chat-routes.ts', 'static-routes.ts', 'bot-admin-routes.ts', 'device-routes.ts', 'auth-routes.ts']) {
+  for (const f of ['daemon.ts', 'web-routes.ts', 'insight-routes.ts', 'mail-routes.ts', 'terminal-routes.ts', 'voice-routes.ts', 'chat-routes.ts', 'static-routes.ts', 'bot-admin-routes.ts', 'board-routes.ts', 'device-routes.ts', 'auth-routes.ts']) {
     const text = await readFile(join(import.meta.dir, '..', 'src', 'commands', f), 'utf8')
     for (const m of text.matchAll(/(['"`])(\/[A-Za-z][^'"`\s<>{}$\\]*)\1/g)) paths.add(m[2]!)
   }
-  for (const p of ['/', '/bot/alphabot', '/fleet', '/api/terminal/alphabot', '/api/terminal/alphabot/send', '/api/chat/alphabot/threads', '/api/bot/alphabot/config', '/api/bot/alphabot/start', '/ws/chat/alphabot/voice', '/mcp', '/healthz/x', '/anything']) paths.add(p)
+  for (const p of ['/', '/bot/alphabot', '/fleet', '/api/terminal/alphabot', '/api/terminal/alphabot/send', '/api/chat/alphabot/threads', '/api/bot/alphabot/config', '/api/bot/alphabot/board', '/api/bot/alphabot/start', '/ws/chat/alphabot/voice', '/mcp', '/healthz/x', '/anything']) paths.add(p)
   const open = new Set(['/healthz', '/login', '/auth/state', '/auth/pin', '/auth/password', '/auth/logout', '/auth/login/begin', '/auth/login/finish', '/auth/register/begin', '/auth/register/finish', '/icon.svg', '/manifest.webmanifest', '/api/devices/request', '/api/devices/status'])
   return [...paths].filter(p => !open.has(p) && !p.startsWith('/api/app'))
 }
