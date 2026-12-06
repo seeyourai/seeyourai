@@ -14,6 +14,8 @@ export interface ScheduleInfo {
   next: string[]
   /** the schedule's instruction body (frontmatter stripped) — what the run does */
   body: string
+  /** The file says `enabled: false`: it does not run by itself until resumed. */
+  paused?: boolean
   /** Of a bot whose schedules are followed (docs/SCHEDULES.md): its newest run. */
   lastRun?: LastRun
 }
@@ -37,7 +39,7 @@ export function formatSchedulesText(data: BotSchedules[], now = new Date()): str
       for (const s of bot.schedules) {
         const cron = (s.cron ?? '—').padEnd(16)
         const next = s.next[0] ? `next ${relativeTime(new Date(s.next[0]), now)}` : ''
-        lines.push(`    ${s.name.padEnd(20)} ${cron} ${s.human}${next ? `  ·  ${next}` : ''}`)
+        lines.push(`    ${s.name.padEnd(20)} ${cron} ${s.human}${s.paused ? '  ·  paused' : next ? `  ·  ${next}` : ''}`)
         if (s.lastRun) lines.push(`        last run ${formatRun(s.lastRun)}`)
       }
     }
@@ -187,7 +189,7 @@ export function buildCalendar(bots: BotSchedules[], from: Date, days = 7): Calen
 
   for (const bot of bots) {
     for (const s of bot.schedules) {
-      if (!s.cron) continue
+      if (!s.cron || s.paused) continue
       const cron = s.cron
       const firstDayFires = runsBetween(cron, from, next24, FREQUENT_PER_DAY + 1)
       if (firstDayFires.length > FREQUENT_PER_DAY) {

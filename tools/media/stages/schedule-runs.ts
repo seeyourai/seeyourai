@@ -1,4 +1,4 @@
-// The Schedules page. helperbot has four schedules and one example transcript: yesterday every one
+// The Schedules page. helperbot has five schedules, one of them paused (`enabled: false`: photo-sort), and one example transcript: yesterday every one
 // ran; today one ran this morning, one was sent and never answered, one got an error answer
 // (logged out), and one never reached it. alpha has two: one ran, one never reached it. Its
 // tidy-notes has a prompt of some length and `ack: required`, for the schedule's own page.
@@ -88,8 +88,8 @@ function exampleMachine(root: string, host: string, now: number): void {
   mkdirSync(botsDir, { recursive: true })
   writeBot(root, botsDir, now, {
     name: 'helperbot',
-    crons: { 'morning-brief': daily(now, 4, 0), 'inbox-digest': daily(now, 2, 30), 'tidy-notes': daily(now, 1, 15), 'nightly-backup': daily(now, 7, 0) },
-    files: { 'tidy-notes': { head: 'ack: required\n', body: TIDY_PROMPT } },
+    crons: { 'morning-brief': daily(now, 4, 0), 'inbox-digest': daily(now, 2, 30), 'tidy-notes': daily(now, 1, 15), 'nightly-backup': daily(now, 7, 0), 'photo-sort': daily(now, 9, 15) },
+    files: { 'tidy-notes': { head: 'ack: required\n', body: TIDY_PROMPT }, 'photo-sort': { head: 'enabled: false\n', body: 'Sort the photos from the camera folder into one folder per month.\n' } },
     today: { ran: ['morning-brief'], noReply: ['inbox-digest'], error: ['tidy-notes'] },
   })
   writeBot(root, botsDir, now, {

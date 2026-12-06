@@ -425,6 +425,16 @@ shown only for a bot that can be reached. While a call (Live talk) is on, Talk i
 dashboard at the same path, using the address `Computers` already knows; when there is none, the line
 stays text.
 
+## The Schedules page
+
+A schedule is a file, `schedules/<name>.md` in a bot's folder: a `cron:` line, the prompt as the body, and
+`enabled: false` to pause it. The Schedules page (signed in, for the bots on this computer) manages them
+without editing files: **New schedule** (pick the bot, a title, the time from simple choices with the
+next three runs shown, or a raw cron line under **Advanced**, and the prompt), and on a schedule's page
+**Edit**, **Run now** (the bot must be running), a **Pause / Resume** switch and **Delete** (the file moves
+to `schedules/.trash/`, it is not erased). Each change mails the bot one short line, so it knows. Details:
+[SCHEDULES.md](SCHEDULES.md).
+
 ## Getting around the dashboard
 
 On a computer the four places, **Bots**, **Activity**, **Schedules** and **More**, are down the left. On a

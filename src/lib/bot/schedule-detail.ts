@@ -11,7 +11,7 @@
 import { describeCron, nextRuns } from './cron.ts'
 import { frontmatter } from './inspect.ts'
 import { maskSecrets } from '../core/mask-secrets.ts'
-import { parseCronFrontmatter, scheduleBody } from './schedule-file.ts'
+import { isPaused, parseCronFrontmatter, scheduleBody } from './schedule-file.ts'
 import type { ScheduleHistory, RunView, Tally } from './schedule-history.ts'
 import type { Delivery, LastRun } from './schedule-runs.ts'
 
@@ -60,8 +60,10 @@ export interface ScheduleDetail {
   /** The prompt's first line, when the prompt says more than that. */
   lead: string | null
   cron: string | null
+  /** `enabled: false` in the file: paused, it does not run by itself. */
+  paused: boolean
   human: string
-  /** The next few run times, ISO. */
+  /** The next few run times, ISO; none while paused. */
   next: string[]
   delivery: Delivery
   settings: ScheduleSetting[]
@@ -97,6 +99,10 @@ export function clipBytes(text: string, max: number): { text: string; clipped: b
 }
 
 const KNOWN: Record<string, (value: string) => { label: string; text: string }> = {
+  enabled: v => ({
+    label: 'Paused',
+    text: v.toLowerCase() === 'false' ? 'Yes: it does not run by itself until it is resumed' : `"${v}" does nothing: only "false" is read`,
+  }),
   ack: v => ({
     label: 'Says when it is done',
     text: v === 'required'
@@ -134,6 +140,7 @@ export interface DetailInput {
 /** The detail of one schedule. Nothing in it that came from the file is unmasked. */
 export function buildScheduleDetail(i: DetailInput): ScheduleDetail {
   const cron = parseCronFrontmatter(i.text)
+  const paused = isPaused(i.text)
   const masked = maskSecrets(i.text)
   const body = scheduleBody(masked)
   const prompt = clipBytes(body, MAX_PROMPT_BYTES)
@@ -146,8 +153,9 @@ export function buildScheduleDetail(i: DetailInput): ScheduleDetail {
     file: scheduleFileOf(i.name),
     lead: lead && lead !== body.trim() ? lead : null,
     cron,
+    paused,
     human: cron ? describeCron(cron) : '(no cron — manual only)',
-    next: cron ? nextRuns(cron, i.now, NEXT_COUNT).map(d => d.toISOString()) : [],
+    next: cron && !paused ? nextRuns(cron, i.now, NEXT_COUNT).map(d => d.toISOString()) : [],
     delivery: i.delivery,
     settings: settingsOf(frontmatter(masked)),
     prompt: prompt.text,

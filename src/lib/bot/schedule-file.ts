@@ -25,6 +25,19 @@ export function parseCronFrontmatter(text: string): string | null {
   return null
 }
 
+/** Does the frontmatter say `enabled: false`: a paused schedule. Absent, or anything else, is on. */
+export function isPaused(text: string): boolean {
+  let fenceCount = 0
+  for (const line of text.split(/\r?\n/)) {
+    if (line === '---') {
+      fenceCount++
+      continue
+    }
+    if (fenceCount === 1 && line.startsWith('enabled:')) return stripQuotes(line.slice('enabled:'.length).trim()).toLowerCase() === 'false'
+  }
+  return false
+}
+
 /** The instructions of a schedule: everything after the frontmatter. What a run injects and
  *  what the dashboard shows. */
 export function scheduleBody(text: string): string {

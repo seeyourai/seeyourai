@@ -33,6 +33,7 @@ import { homeOf, NO_STORE, nostore, type RouteCtx } from './route-kit.ts'
 import { setupRoutes, type SetupDeps } from './setup-routes.ts'
 import { speechRoutes } from './speech-routes.ts'
 import { staticRoutes } from './static-routes.ts'
+import { scheduleRoutes } from './schedule-routes.ts'
 import { terminalRoutes } from './terminal-routes.ts'
 import { updateRoutes, type UpdateRouteDeps } from './update-routes.ts'
 import { botNames, dashboardSpeech, voiceRoutes } from './voice-routes.ts'
@@ -182,6 +183,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
       (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
       (await boardRoutes(req, url, ctx, { ...opts, remote })) ??
+      (await scheduleRoutes(req, url, ctx, { ...opts, harnessDir })) ??
       (await terminalRoutes(req, url, ctx, opts)) ??
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster })) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote })) ??
