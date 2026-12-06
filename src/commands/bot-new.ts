@@ -319,7 +319,11 @@ Save durable facts to \`memory/\`, one fact per file, with one line each in
 
 Keep track of what you are doing and what is next on your board: one Markdown file per task in
 \`backlog/tasks/\`, in the Backlog.md format. It shows on your page in the dashboard (the Board
-tab), so use it instead of a task list of your own. The seeyourai skill has the details.
+tab), so use it instead of a task list of your own. Prefer \`seeyourai board\` for changing cards (\`list\`,
+\`add\`, \`start\`, \`note\`, \`done\`, \`move\`, \`edit\`): every change shows in the board's feed. Give
+every piece of work a card before you start it. A card is In Progress only while you are working on it.
+Add a short note as the work goes ("tests passing", "PR opened"). On your own, work from the queue.
+The seeyourai skill has the details.
 `
 }
 

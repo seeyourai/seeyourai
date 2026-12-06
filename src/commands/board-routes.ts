@@ -4,12 +4,15 @@
 // the person, across this computer's bots, for Home, in the order to do them (priority, then
 // what they unblock, then age). GET /api/board/work is each bot's Now (In Progress) and numbered
 // Queue (To Do): this computer's bots and, unless ?local=1, the other computers' too.
+// GET /api/bot/<name>/board/feed and GET /api/board/feed (every bot on this computer, merged) are the
+// log of card changes, newest first (lib/bot/board-feed.ts); `limit` and `before` (an event's ts) page back through it.
 //
 // Task text is the bot's and the person's own words: full access only, like the activity route.
 // Only the bot's own folder is read, from its declared BOT_DIR, and only backlog/.
 
 import { botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
-import { BoardError, changeBoard, loadBoard, priorityOf, waitingOnHuman, type BoardAction } from '../lib/bot/board.ts'
+import { BoardError, changeBoard, loadBoard, loadFeed, priorityOf, waitingOnHuman, type BoardAction } from '../lib/bot/board.ts'
+import { mergeFeeds, type FeedEvent } from '../lib/bot/board-feed.ts'
 import { workOf } from '../lib/bot/board-work.ts'
 import { messageBot } from './mail.ts'
 import type { RemoteServices } from './remote-services.ts'
@@ -28,6 +31,7 @@ export interface BoardOpts {
 }
 
 const BOARD_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/board$/
+const FEED_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/board\/feed$/
 const ACTIONS = new Set(['add', 'edit', 'move', 'done', 'note', 'idea', 'accept', 'sendback'])
 
 export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: BoardOpts): Promise<Response | null> {
@@ -59,6 +63,24 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
       return no(errorText(err), 500)
     }
   }
+  const fm = FEED_RE.exec(url.pathname)
+  if (fm || url.pathname === '/api/board/feed') {
+    const denied = requireFull(ctx.access)
+    if (denied) return denied
+    if (req.method !== 'GET') return no('GET only', 405)
+    const limit = Math.max(1, Math.min(200, Math.floor(Number(url.searchParams.get('limit'))) || 50))
+    const before = url.searchParams.get('before') || undefined
+    const now = (o.now ?? (() => new Date()))()
+    try {
+      const refs = fm ? [await resolveBotRef(fm[1]!, bots)] : await botRefs(bots)
+      if (fm && !refs[0]) return no(`unknown bot: ${fm[1]}`, 404)
+      const feeds: FeedEvent[][] = await Promise.all(refs.map(r => loadFeed(r!.dir, r!.name, now, { limit, before })))
+      const events = mergeFeeds(feeds, limit)
+      return Response.json({ ...(fm ? { bot: refs[0]!.name } : {}), events, ...(events.length === limit ? { next: events[events.length - 1]!.ts } : {}) }, nostore)
+    } catch (err) {
+      return no(errorText(err), 500)
+    }
+  }
   const m = BOARD_RE.exec(url.pathname)
   if (!m) return null
   const denied = requireFull(ctx.access)
@@ -71,7 +93,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
 
     const body = (await req.json().catch(() => null)) as (Record<string, unknown> & { action?: string }) | null
     if (!body || typeof body.action !== 'string' || !ACTIONS.has(body.action)) return no('action must be add, edit, move, done, note, idea, accept or sendback', 400)
-    const done = await changeBoard(ref.dir, body as unknown as BoardAction, (o.now ?? (() => new Date()))())
+    const done = await changeBoard(ref.dir, body as unknown as BoardAction, (o.now ?? (() => new Date()))(), undefined, { bot: ref.name, by: 'person' })
     let mailed = false
     if (done.summary) {
       const text = `The board changed: the human ${done.summary}. The board is in backlog/.`

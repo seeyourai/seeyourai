@@ -1,0 +1,34 @@
+// `seeyourai board`: a bot changes its own board, and every change is logged in its feed.
+// The verbs and the rules are in commands/board-cli.ts.
+
+import { runBoard } from '../commands/board-cli.ts'
+import { SEEYOURAI_HOME } from './context.ts'
+import type { Command } from './command.ts'
+
+const board: Command = {
+  name: 'board',
+  startsDaemon: false,
+  help: [
+    '  seeyourai board list [--all] [--bot NAME]   the cards by status, furthest along first (--all: with the done ones)',
+    '  seeyourai board show <id>                   one card in full',
+    '  seeyourai board add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L]   a new card',
+    '  seeyourai board start <id> [--as WORKER]    move a card to In Progress and assign it to you (or WORKER): only the one you are working on',
+    '  seeyourai board note <id> "<text>"          add a dated note to a card as the work goes',
+    '  seeyourai board done <id>                   move a card to Done',
+    '  seeyourai board move <id> "<status>"        move a card to another status',
+    '  seeyourai board queue <id> --top | --after <otherId> | --position <n>   change its place among the cards with its status',
+    '  seeyourai board idea "<title>" [--description D]   note an idea: not in the queue until you accept it',
+    '  seeyourai board accept <id>                 accept an idea into the queue (it gets a task id)',
+    '  seeyourai board edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]',
+    '     replace those fields; a list takes commas or repeats, and none clears it (--assignee human is the person)',
+    '     add, start, done and move may take --why "<reason>" (--reason is the same); for add, who asked, in their words. Kept on the card and in the feed.',
+    '     The bot is --bot NAME, else the one whose session this is, else the one whose folder you are in.',
+  ],
+  run: async args => {
+    const r = await runBoard(args, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), now: () => new Date() })
+    process.stdout.write(`${r.text}\n`)
+    if (r.code) process.exitCode = r.code
+  },
+}
+
+export const boardCommands: readonly Command[] = [board]

@@ -37,6 +37,7 @@ import { checkShortSignIn } from '../lib/access/short-signin.ts'
 import { createSeenTracker } from '../lib/access/device-requests.ts'
 import { notifierFromEnv } from '../lib/access/device-notifier.ts'
 import { ALARM_WHEN_DAYS_LEFT, ensureCert, renewalLogLine } from '../lib/access/tls-cert.ts'
+import { boardWatchFor, startBoardWatch, type BoardWatchDeps } from './board-watch.ts'
 import type { ServerWebSocket } from 'bun'
 
 
@@ -60,6 +61,8 @@ export interface DaemonOpts extends DashboardOpts {
   journalEveryMs?: number
   /** What the journal check keeps time by; a test passes a fake one. */
   journalClock?: IntervalClock
+  /** The board watcher (commands/board-watch.ts): false = none; an object replaces parts of it, for a test. */
+  boardWatch?: false | Partial<BoardWatchDeps>
   /** The commit this daemon started on, for `update`'s health check; default the checkout's HEAD now. */
   startedOn?: string | null
 }
@@ -391,6 +394,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   renewTimer.unref?.()
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
 
+  // Log every bot's card changes in its feed, whoever made them; one look at every bot first.
+  const boardWatch = opts.boardWatch === false ? null : startBoardWatch(boardWatchFor({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome }, opts.boardWatch ?? {}))
+
   // The app talk API: a separate socket, always on 127.0.0.1. With no tokens it
   // answers 401 to everything. SEEYOURAI_APP_PORT=off disables it.
   const appPort = opts.appApiPort !== undefined ? opts.appApiPort : beside && !process.env.SEEYOURAI_APP_PORT ? null : appApiPortFromEnv()
@@ -411,6 +417,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       clearInterval(renewTimer)
       clearInterval(sweepTimer)
       stopJournal?.()
+      boardWatch?.stop()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)
       tlsServer?.stop(true)

@@ -1,0 +1,315 @@
+// `seeyourai board <verb>`: how a bot changes its own board. A thin layer over lib/bot/board.ts,
+// the same code the dashboard's routes use, so a change is written as a valid Backlog.md card
+// and then logged in the bot's feed (lib/bot/board-feed.ts) as made by the bot. Editing a card
+// file by hand still works, and is logged too, by the compare that makes the feed.
+//
+//   list [--all]                         the cards, grouped by status, furthest along first
+//   show <id>                            one card in full
+//   add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L]
+//   (add, start, done and move may take --why "<reason>", for add: who asked, in their words; --reason is the same flag.
+//    The reason is kept on the card and on its feed line.)
+//   start <id> [--as WORKER]             move it to In Progress, and assign it to the bot (or WORKER)
+//   note <id> "<text>"                   add a dated note to the card
+//   done <id>                            move it to Done
+//   move <id> "<status>"                 move it to another status
+//   queue <id> --top | --after <otherId> | --position <n>   its place among the cards with its status
+//   idea "<title>" [--description D]     note an idea (a Backlog.md draft), not in the queue yet
+//   accept <id>                          accept an idea into the queue (it gets a task id)
+//   edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]
+//
+// Which bot: `--bot <name>`, else the BOT_NAME / BOT_DIR a bot's session has, else the bot whose
+// folder the current directory is in. This file takes the clock, the environment and the
+// directory as parameters and returns the text, so a test runs it without a process.
+
+import { realpath } from 'node:fs/promises'
+import { sep } from 'node:path'
+import { botRefs, resolveBotRef, type BotRef } from '../lib/bot/bot-roster.ts'
+import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, isDone, loadBoard, taskKey, type Board, type BoardAction, type BoardTask } from '../lib/bot/board.ts'
+import type { FeedLimits } from '../lib/bot/board-feed.ts'
+
+export interface BoardCliDeps {
+  /** The harness home: where bots are declared. */
+  home: string
+  env: Record<string, string | undefined>
+  cwd: string
+  now: () => Date
+  /** The feed file's limits; a test passes small ones. */
+  feed?: FeedLimits
+}
+
+export interface BoardCliResult { text: string; code: number }
+
+class CliError extends Error {}
+
+const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept']
+
+// ---------------------------------------------------------------- arguments
+
+interface Parsed { pos: string[]; vals: Record<string, string[]>; flags: Set<string> }
+
+/** `--name value` and `--name=value` (a name may repeat), `--all`-style flags; anything else is a positional. */
+function parseFlags(args: string[], values: string[], flags: string[]): Parsed {
+  const out: Parsed = { pos: [], vals: {}, flags: new Set() }
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (!a.startsWith('--') || a === '--') { out.pos.push(a); continue }
+    const eq = a.indexOf('=')
+    const name = a.slice(2, eq < 0 ? undefined : eq)
+    if (flags.includes(name)) { out.flags.add(name); continue }
+    if (!values.includes(name)) throw new CliError(`unknown flag --${name}`)
+    const v = eq >= 0 ? a.slice(eq + 1) : args[++i]
+    if (v === undefined) throw new CliError(`--${name} needs a value`)
+    ;(out.vals[name] ??= []).push(v)
+  }
+  return out
+}
+
+const one = (p: Parsed, name: string): string | undefined => {
+  const v = p.vals[name]
+  if (v && v.length > 1) throw new CliError(`--${name} given more than once`)
+  return v?.[0]
+}
+
+/** A list flag: repeated and/or comma-separated. `none` (or an empty value) on its own clears the list. undefined = not given. */
+function listOf(p: Parsed, name: string): string[] | undefined {
+  const raw = p.vals[name]
+  if (!raw) return undefined
+  const items = raw.flatMap(v => v.split(',')).map(x => x.trim()).filter(Boolean)
+  return items.length === 1 && items[0]!.toLowerCase() === 'none' ? [] : items
+}
+
+/** `human` and `@human` are the person; any other name gets its @. */
+const assignees = (xs: string[]): string[] => xs.map(x => {
+  const bare = x.replace(/^@/, '')
+  return HUMAN_NAMES.includes(bare.toLowerCase()) ? HUMAN : `@${bare}`
+})
+
+// ---------------------------------------------------------------- which bot
+
+async function real(p: string): Promise<string> {
+  return realpath(p).catch(() => p)
+}
+
+/** The bot a command is about: --bot, the session's own env, or the folder you are in. */
+export async function boardBot(flag: string | undefined, d: Pick<BoardCliDeps, 'home' | 'env' | 'cwd'>): Promise<BotRef> {
+  const roster = { seeyouraiHome: d.home, includeDeclared: true as const }
+  if (flag) {
+    return (await resolveBotRef(flag, roster)) ?? (() => { throw new CliError(`unknown bot '${flag}' (seeyourai bot list)`) })()
+  }
+  if (d.env.BOT_NAME && d.env.BOT_DIR) return { name: d.env.BOT_NAME, dir: d.env.BOT_DIR, session: d.env.BOT_NAME }
+  const here = await real(d.cwd)
+  let best: BotRef | undefined
+  let bestDir = ''
+  for (const r of await botRefs(roster)) {
+    const dir = await real(r.dir)
+    if ((here === dir || here.startsWith(dir + sep)) && dir.length > bestDir.length) { best = r; bestDir = dir }
+  }
+  return best ?? (() => { throw new CliError('which bot? Run this from the bot\'s folder, or pass --bot <name>') })()
+}
+
+// ---------------------------------------------------------------- finding things
+
+function cardIn(board: Board, input: string | undefined): BoardTask {
+  if (!input) throw new CliError('which card? give its id (seeyourai board list)')
+  const want = input.trim().toLowerCase()
+  const hit = board.tasks.find(t => t.id.toLowerCase() === want)
+    ?? (() => {
+      const byKey = board.tasks.filter(t => taskKey(t.id) === taskKey(input))
+      return byKey.length === 1 ? byKey[0] : undefined
+    })()
+  if (!hit) throw new CliError(`no card ${input.slice(0, 40)} (seeyourai board list)`)
+  return hit
+}
+
+/** An idea (a draft): by its id, or by its number when only one draft has it. */
+function ideaIn(board: Board, input: string | undefined): BoardTask {
+  if (!input) throw new CliError('which idea? give its id (seeyourai board list shows the ideas)')
+  const want = input.trim().toLowerCase()
+  const ideas = board.ideas ?? []
+  const hit = ideas.find(t => t.id.toLowerCase() === want) ?? (() => {
+    const byKey = ideas.filter(t => taskKey(t.id) === taskKey(input))
+    return byKey.length === 1 ? byKey[0] : undefined
+  })()
+  if (!hit) throw new CliError(`no idea ${input.slice(0, 40)} (seeyourai board list shows the ideas)`)
+  return hit
+}
+
+function statusIn(board: Board, input: string): string {
+  const hit = board.statuses.find(s => s.toLowerCase() === input.trim().toLowerCase())
+  if (!hit) throw new CliError(`no status ${JSON.stringify(input.slice(0, 40))}; this board has: ${board.statuses.join(', ')}`)
+  return hit
+}
+
+// ---------------------------------------------------------------- showing
+
+const tags = (t: BoardTask): string => [t.priority && t.priority.toLowerCase() !== 'none' ? `[${t.priority.toLowerCase()}]` : '', ...t.assignee].filter(Boolean).join(' ')
+
+function listText(board: Board, all: boolean): string {
+  // Furthest along first: what is being worked on, then what is next. Done cards only on request.
+  const lanes = [...board.statuses].reverse().filter(s => all || !isDone(s, board.statuses))
+  const out: string[] = []
+  for (const s of lanes) {
+    const cards = board.tasks.filter(t => t.status === s)
+    if (!cards.length) continue
+    out.push(`${s}:`, ...cards.map(t => `  ${t.id}  ${t.title}${tags(t) ? `  ${tags(t)}` : ''}`))
+  }
+  if (board.ideas?.length) out.push('Ideas:', ...board.ideas.map(t => `  ${t.id}  ${t.title}`))
+  return out.length ? out.join('\n') : 'No cards.'
+}
+
+function showText(t: BoardTask): string {
+  const out = [`${t.id}  ${t.title}`, `Status: ${t.status}`]
+  if (t.priority && t.priority.toLowerCase() !== 'none') out.push(`Priority: ${t.priority.toLowerCase()}`)
+  if (t.assignee.length) out.push(`Assignee: ${t.assignee.join(', ')}`)
+  if (t.labels.length) out.push(`Labels: ${t.labels.join(', ')}`)
+  if (t.dependencies.length) out.push(`Depends on: ${t.dependencies.join(', ')}`)
+  if (t.created) out.push(`Created: ${t.created}`)
+  if (t.updated) out.push(`Updated: ${t.updated}`)
+  if (t.description) out.push('', 'Description:', t.description)
+  if (t.notes) out.push('', 'Notes:', t.notes)
+  if (t.comments.length) out.push('', 'Comments:', ...t.comments.map(c => `  ${c.created}  ${c.author}: ${c.body.replace(/\s+/g, ' ')}`))
+  return out.join('\n')
+}
+
+// ---------------------------------------------------------------- the verbs
+
+export async function runBoard(args: string[], d: BoardCliDeps): Promise<BoardCliResult> {
+  try {
+    return { text: await dispatch(args, d), code: 0 }
+  } catch (e) {
+    if (e instanceof CliError || e instanceof BoardError) return { text: `seeyourai board: ${e.message}`, code: 1 }
+    throw e
+  }
+}
+
+async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
+  const verb = args[0]
+  if (!verb || !VERBS.includes(verb)) throw new CliError(`${verb ? `unknown verb '${verb}'. ` : ''}usage: seeyourai board ${VERBS.join('|')} (seeyourai board --help)`)
+  const rest = args.slice(1)
+  const edits = verb === 'edit'
+  const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels'] : []), ...(verb === 'add' ? ['status'] : []),
+    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all'] : verb === 'queue' ? ['top'] : [])
+  const bot = await boardBot(one(p, 'bot'), d)
+  const board = await loadBoard(bot.dir)
+  const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed }))
+  const said = (one(p, 'why') ?? one(p, 'reason'))?.trim()
+  const why = said ? { why: said } : {}
+  const extra = (n: number) => { if (p.pos.length > n) throw new CliError(`too many arguments for '${verb}'`) }
+
+  switch (verb) {
+    case 'list':
+      extra(0)
+      return listText(board, p.flags.has('all'))
+    case 'show':
+      extra(1)
+      return showText(cardIn(board, p.pos[0]))
+    case 'add': {
+      extra(1)
+      const title = p.pos[0]
+      if (!title?.trim()) throw new CliError('a card needs a title: seeyourai board add "<title>"')
+      const status = one(p, 'status')
+      const r = await act({
+        action: 'add', title,
+        ...(status !== undefined ? { status: statusIn(board, status) } : {}),
+        ...(one(p, 'priority') !== undefined ? { priority: one(p, 'priority')! } : {}),
+        ...(one(p, 'description') !== undefined ? { description: one(p, 'description')! } : {}),
+        ...(listOf(p, 'assignee') ? { assignee: assignees(listOf(p, 'assignee')!) } : {}),
+        ...(listOf(p, 'labels') ? { labels: listOf(p, 'labels')! } : {}),
+        ...why,
+      })
+      return capital(r.summary) + (said ? '' : '\nhint: add --why "<who asked, in their words>" so the card says why it exists.')
+    }
+    case 'start': {
+      extra(1)
+      const t = cardIn(board, p.pos[0])
+      const lane = board.statuses.find(s => /^in[ _-]?progress$/i.test(s))
+      if (!lane) throw new CliError(`this board has no In Progress status (it has: ${board.statuses.join(', ')}); use: seeyourai board move ${t.id} "<status>"`)
+      // Whoever starts it is on it: the bot, or the worker it names. Others already on the card stay.
+      const asked = one(p, 'as')
+      if (asked !== undefined && !asked.replace(/^@/, '').trim()) throw new CliError('--as needs a name')
+      const me = assignees([asked ?? bot.name])[0]!
+      const assignee = t.assignee.some(a => a.toLowerCase() === me.toLowerCase()) ? t.assignee : [...t.assignee, me]
+      if (t.status === lane && assignee === t.assignee) return `${t.id} is already ${lane}.`
+      const others = board.tasks.filter(x => x.status === lane && x.id !== t.id)
+      const named = assignee === t.assignee ? '' : `, assignee now ${assignee.join(', ')}`
+      if (assignee !== t.assignee) await act({ action: 'edit', id: t.id, assignee }) // first, so the status line says who
+      const r = t.status === lane ? undefined : await act({ action: 'move', id: t.id, status: lane, ...why })
+      if (!r && why.why) await act({ action: 'note', id: t.id, text: `Why: ${why.why}` })
+      return (r ? capital(r.summary) : `${t.id} is already ${lane}`) + named + (others.length ? `\nnote: already ${lane}: ${others.map(x => x.id).join(', ')}. Only the card you are working on should be.` : '')
+    }
+    case 'done': {
+      extra(1)
+      const t = cardIn(board, p.pos[0])
+      if (t.status === board.doneStatus) return `${t.id} is already ${board.doneStatus}.`
+      return capital((await act({ action: 'done', id: t.id, ...why })).summary)
+    }
+    case 'move': {
+      extra(2)
+      const t = cardIn(board, p.pos[0])
+      if (p.pos[1] === undefined) throw new CliError('move to which status? seeyourai board move <id> "<status>"')
+      const to = statusIn(board, p.pos[1])
+      if (t.status === to) return `${t.id} is already ${to}.`
+      return capital((await act({ action: 'move', id: t.id, status: to, ...why })).summary)
+    }
+    case 'note': {
+      const t = cardIn(board, p.pos[0])
+      const text = p.pos.slice(1).join(' ').trim()
+      if (!text) throw new CliError('a note needs some text: seeyourai board note <id> "<text>"')
+      return capital((await act({ action: 'note', id: t.id, text })).summary)
+    }
+    case 'queue': {
+      extra(1)
+      const t = cardIn(board, p.pos[0])
+      const how = [p.flags.has('top'), one(p, 'after') !== undefined, one(p, 'position') !== undefined].filter(Boolean).length
+      if (how !== 1) throw new CliError('queue <id> needs exactly one of --top, --after <otherId> or --position <n>')
+      const lane = board.tasks.filter(x => x.status === t.status && x.id !== t.id) // the board's own order, without this card
+      let index = 0
+      if (one(p, 'after') !== undefined) {
+        const other = cardIn(board, one(p, 'after'))
+        const at = lane.findIndex(x => x.id === other.id)
+        if (at < 0) throw new CliError(`${other.id} is not in ${t.status}, where ${t.id} is: queue puts a card among those with its status`)
+        index = at + 1
+      } else if (one(p, 'position') !== undefined) {
+        const n = Number(one(p, 'position'))
+        if (!Number.isInteger(n) || n < 1) throw new CliError('--position needs a number from 1 (1 is the top)')
+        index = Math.min(n, lane.length + 1) - 1
+      }
+      const r = await act({ action: 'move', id: t.id, status: t.status, index })
+      const now = r.board.tasks.filter(x => x.status === t.status)
+      const place = now.findIndex(x => x.id === t.id) + 1
+      const was = board.tasks.filter(x => x.status === t.status).findIndex(x => x.id === t.id) + 1
+      return place === was ? `${t.id} is already number ${place} of ${now.length} in ${t.status}.` : `Moved ${t.id} to number ${place} of ${now.length} in ${t.status} (was ${was})`
+    }
+    case 'idea': {
+      extra(1)
+      const title = p.pos[0]
+      if (!title?.trim()) throw new CliError('an idea needs a title: seeyourai board idea "<title>"')
+      return capital((await act({ action: 'idea', title, ...(one(p, 'description') !== undefined ? { description: one(p, 'description')! } : {}) })).summary)
+    }
+    case 'accept': {
+      extra(1)
+      const i = ideaIn(board, p.pos[0])
+      return capital((await act({ action: 'accept', id: i.id })).summary)
+    }
+    case 'edit': {
+      extra(1)
+      const t = cardIn(board, p.pos[0])
+      const deps = listOf(p, 'dependencies')?.map(x => cardIn(board, x).id)
+      const a: Extract<BoardAction, { action: 'edit' }> = {
+        action: 'edit', id: t.id,
+        ...(one(p, 'title') !== undefined ? { title: one(p, 'title')! } : {}),
+        ...(one(p, 'description') !== undefined ? { description: one(p, 'description')! } : {}),
+        ...(one(p, 'priority') !== undefined ? { priority: one(p, 'priority')! } : {}),
+        ...(listOf(p, 'assignee') ? { assignee: assignees(listOf(p, 'assignee')!) } : {}),
+        ...(listOf(p, 'labels') ? { labels: listOf(p, 'labels')! } : {}),
+        ...(deps ? { dependencies: deps } : {}),
+      }
+      if (Object.keys(a).length === 2) throw new CliError('nothing to change: give --title, --description, --priority, --assignee, --labels or --dependencies')
+      const r = await act(a)
+      return r.summary ? capital(r.summary) : `${t.id} is already like that.`
+    }
+  }
+  throw new CliError('unknown verb')
+}
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)

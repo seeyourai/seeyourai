@@ -14,6 +14,7 @@ import { botSessionCommands } from './cli/bot-session.ts'
 import { botConfigCommands } from './cli/bot-config.ts'
 import { talkCommands } from './cli/talk.ts'
 import { scheduleCommands } from './cli/schedules.ts'
+import { boardCommands } from './cli/board-cli.ts'
 import { dashboardCommands } from './cli/dashboard.ts'
 import { authCommands } from './cli/auth.ts'
 import { appCommands } from './cli/apps.ts'
@@ -36,6 +37,7 @@ export const COMMANDS: readonly Command[] = [
   ...botConfigCommands,
   ...talkCommands,
   ...scheduleCommands,
+  ...boardCommands,
   ...dashboardCommands,
   ...authCommands,
   ...appCommands,
@@ -56,6 +58,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Bots: seeyourai bot <verb>', ['list', 'new', 'add', 'remove', 'start', 'stop', 'restart', 'run', 'launch', 'attach', 'peek', 'answer', 'logs', 'status', 'info', 'config', 'provider', 'access', 'alias']],
   ['Talking to bots', ['chat', 'message']],
   ['Schedules and journal', ['schedule', 'schedules', 'journal']],
+  ['The board: seeyourai board <verb>', ['board']],
   ['Mail', ['mail', 'inbox', 'discover']],
   ['Dashboard and daemon', ['dashboard', 'daemon', 'tls']],
   ['Sign-in and operator', ['auth', 'admin']],
