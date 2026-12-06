@@ -7,6 +7,7 @@ import { runUpdate } from '../commands/update.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { releaseTag } from '../lib/core/binary-install.ts'
 import { runBinaryUpdate } from '../commands/update-binary.ts'
+import { describeAppOffer, offerReleaseApp, runAppFetch } from '../commands/update-app.ts'
 import { botsOnThisHarness, bunInstall, checkNewCode, updateVendored } from '../commands/update-apply.ts'
 import { RUN_ID_RE, SHA_RE } from '../commands/update-state.ts'
 import { launchedHow } from '../commands/update-job.ts'
@@ -51,6 +52,7 @@ const update: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai update [--check] [--yes] [--force] [--version vYYYY.M.N | --latest | <ref>]',
+    '  seeyourai update --app [--force]',
     '                                       update this install. The latest release is the default;',
     '                                       --version names one (v2026.12.1 or 2026.12.1; a beta such',
     '                                       as v2026.12.2-beta.1 only when named). Without a terminal,',
@@ -66,6 +68,11 @@ const update: Command = {
     '                                       A private repository needs GH_TOKEN, GITHUB_TOKEN or a',
     '                                       signed-in gh. SEEYOURAI_RELEASE_URL: a folder of one',
     "                                       release's files instead, as install.sh reads it.",
+    '                                       It also fetches that release\'s Android app (checked against',
+    '                                       the same SHA256SUMS) for the dashboard to offer the phone;',
+    '                                       a release without one, or a failure there, changes nothing',
+    '                                       else. --app: only that, for the release installed now',
+    '                                       (--force: even over a newer build on offer).',
     '                                       A CHECKOUT: moves it to what its remote has (or <ref>,',
     '                                       or the release tag --version names). Refuses uncommitted or',
     '                                       unpushed work, checks the new code in a temporary checkout',
@@ -85,14 +92,26 @@ const update: Command = {
 }
 
 async function cmdUpdate(args: string[]): Promise<void> {
-  const { positionals, values, bools } = parseArgs(args, { boolFlags: ['latest', 'check', 'yes', 'force'], valueFlags: ['run-id', 'expect', 'version'] })
+  const { positionals, values, bools } = parseArgs(args, { boolFlags: ['latest', 'check', 'yes', 'force', 'app'], valueFlags: ['run-id', 'expect', 'version'] })
   const usage = 'usage: seeyourai update [--check] [--yes] [--force] [--version vYYYY.M.N | --latest | <ref>]'
+  const out = (line: string) => void process.stdout.write(line + '\n')
+  // --app: the Android app of the release installed now, nothing else.
+  if (bools.app) {
+    if (positionals.length || bools.latest || bools.check || values.version !== undefined || values.expect !== undefined || values['run-id'] !== undefined) die('usage: seeyourai update --app [--force]')
+    const binary = compiledBinary()
+    if (!binary) {
+      out('app: this is a checkout, which offers no release app: build the app and offer it yourself (apps/android/README.md, publish-local.sh).')
+      process.exitCode = 1
+      return
+    }
+    process.exitCode = await runAppFetch({ home: SEEYOURAI_HOME, binary, current: harnessVersion(), force: bools.force }, { out })
+    return
+  }
   const tag = values.version === undefined ? undefined : releaseTag(values.version) ?? die(`update: --version takes a release, like v2026.12.1 or 2026.12.1 (not '${values.version}'); nothing was changed`)
   if (positionals.length > 1 || [bools.latest, positionals.length > 0, tag !== undefined].filter(Boolean).length > 1) die(usage)
   if (values['run-id'] !== undefined && !RUN_ID_RE.test(values['run-id'])) die('update: bad --run-id')
   const confirm = atTerminal() ? async (q: string) => /^y(es)?$/i.test((await askOnce(q)).trim()) : null
   const runningBots = () => botsOnThisHarness(BOTS_DIR, SELF_HARNESS, hasSession)
-  const out = (line: string) => void process.stdout.write(line + '\n')
   const dashboardRun = values['run-id'] !== undefined
   const frame = { home: SEEYOURAI_HOME, check: bools.check, yes: bools.yes, runId: values['run-id'], from: dashboardRun ? 'dashboard' as const : 'cli' as const, how: dashboardRun ? launchedHow(process.env) : undefined, confirm }
   // A binary install: no checkout to fetch or fast-forward; the file is replaced by a release's.
@@ -102,7 +121,10 @@ async function cmdUpdate(args: string[]): Promise<void> {
     if (values.expect !== undefined) die('update: --expect is for a checkout; a binary install takes --version')
     process.exitCode = await runBinaryUpdate(
       { ...frame, dir: binary, binary, current: harnessVersion(), tag, force: bools.force },
-      { daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS, binary }), runningBots, out },
+      {
+        daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS, binary }), runningBots, out,
+        app: async (rel, v, x) => describeAppOffer(await offerReleaseApp(rel, v, SEEYOURAI_HOME, x), v),
+      },
     )
     return
   }

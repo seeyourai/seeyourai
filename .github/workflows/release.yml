@@ -3,6 +3,8 @@
 #   curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash
 # Both binaries are cross-compiled on one Linux runner. Never a macOS runner (billed at 10x)
 # and never a self-hosted one: this repository's code must not run on anyone's own machine.
+# The Android app's debug build is attached too, as seeyourai-android.apk with its SHA256SUMS
+# line (job `android`, after the binaries); `seeyourai update` fetches it for the dashboard to offer.
 name: Release
 
 on:
@@ -52,3 +54,72 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "seeyourai $VERSION" --generate-notes $prerelease
           gh release upload "$GITHUB_REF_NAME" out/* --clobber
+
+  # The Android app: the standard debug build, signed with the checked-in public test key
+  # (apps/android/README.md "Signing"), versioned from the tag (src/lib/core/android-version.ts).
+  # Its own job, after the binaries and on the same kind of runner: a failed app build fails
+  # only this job, and the release it follows is already published with its binaries. Such a
+  # release simply has no app (`seeyourai update` says so in one line and keeps what it offers);
+  # "Re-run failed jobs" adds it later.
+  android:
+    needs: binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The SHA-256 of debug.keystore's certificate (apps/android/README.md "Signing"): no other key ships.
+      KNOWN_KEY: 7f38e7b72575f6243f86cd8f5e63d2adec95109950ab31615b8283ff2f86375f
+      APK: apps/android/androidApp/build/outputs/apk/debug/androidApp-debug.apk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: The app's version, from the tag
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          props="$(bun scripts/android-version.ts "$v")"
+          echo "$props"
+          { echo "APP_VERSION=$v"; echo "APP_CODE=${props##*=}"; echo "APP_PROPS=$props"; } >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          # Tags are not the default branch, which alone writes the cache otherwise.
+          cache-read-only: false
+      - name: The SDK platform compileSdk names
+        run: |
+          ls "$ANDROID_HOME/platforms"
+          [ -d "$ANDROID_HOME/platforms/android-37.2" ] ||
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-37.2' > /dev/null
+      - name: Test, then build the debug APK
+        working-directory: apps/android
+        run: ./gradlew $APP_PROPS :composeApp:testAndroidHostTest :androidApp:assembleDebug
+      - name: The APK is this release's, signed with the checked-in key and no other
+        run: |
+          bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          key="$(keytool -list -v -keystore apps/android/debug.keystore -storepass android -alias androiddebugkey | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f')"
+          certs="$("$bt/apksigner" verify --print-certs "$APK")"
+          signers="$(printf '%s\n' "$certs" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')"
+          echo "debug.keystore: $key"; echo "the APK's signers: $signers"
+          [ "$key" = "$KNOWN_KEY" ] || { echo "debug.keystore is not the known key ($KNOWN_KEY)" >&2; exit 1; }
+          [ "$signers" = "$key" ] || { echo "the APK is not signed with debug.keystore alone" >&2; exit 1; }
+          badge="$("$bt/aapt2" dump badging "$APK")" # whole, then its first line: a pipe into head could SIGPIPE it under pipefail
+          badge="${badge%%$'\n'*}"
+          echo "$badge"
+          case "$badge" in
+            *"name='com.seeyourai.app' versionCode='$APP_CODE' versionName='$APP_VERSION'"*) ;;
+            *) echo "the APK is not com.seeyourai.app $APP_VERSION (versionCode $APP_CODE)" >&2; exit 1 ;;
+          esac
+      - name: Attach to the release, with its SHA256SUMS line
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out && cp "$APK" out/seeyourai-android.apk && cd out
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir .
+          { grep -v ' seeyourai-android.apk$' SHA256SUMS || true; sha256sum seeyourai-android.apk; } > SHA256SUMS.new
+          mv SHA256SUMS.new SHA256SUMS && cat SHA256SUMS
+          # The APK first: until its line is in SHA256SUMS, `seeyourai update` treats the release as having no app.
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" seeyourai-android.apk --clobber
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" SHA256SUMS --clobber

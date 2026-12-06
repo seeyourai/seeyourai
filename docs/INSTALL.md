@@ -67,6 +67,12 @@ such as `v2026.12.2-beta.1` only when named). From then on, `seeyourai update` u
 [releases](https://github.com/seeyourai/seeyourai/releases) and run
 `shasum -a 256 -c SHA256SUMS --ignore-missing`.
 
+The release also carries the Android app, `seeyourai-android.apk`. The installer fetches it
+for the dashboard to offer (checked against the same `SHA256SUMS`), so the phone's first copy
+comes from the dashboard's **More**, **Get the Android app**, or straight from the release's
+page; from then on the app updates itself from the dashboard. A release without it changes
+nothing. See [apps/android/README.md](../apps/android/README.md).
+
 The binary carries the dashboard, the channel servers (a bot's `.mcp.json` runs
 `seeyourai internal channel mail`, not `bun …/server.ts`) and the files a bot is given,
 such as its skills. Those files are written out once per release, under
@@ -377,6 +383,16 @@ GitHub's API only, and never printed. A dashboard started as a service does not 
 your shell's `GH_TOKEN`, so there only a signed-in `gh` counts. `SEEYOURAI_RELEASE_URL`
 points `update` at a folder of one release's files instead, as it does the installer;
 such a folder says its version only through its binary, so `--check` downloads it to tell.
+
+Each run also fetches the Android app of the release it installed (or found already
+installed), `seeyourai-android.apk`, from the same place, checks it against the same
+`SHA256SUMS`, and puts it on offer in `~/.seeyourai/android/` (the APK and its
+`latest.json`, switched in one rename; the previous APK is removed after). It never
+replaces a build on offer with a higher versionCode (a newer release, or one you published
+yourself), except after a deliberate downgrade. A release without the app, or any trouble
+fetching it, is one `app:` line and changes nothing else: the update's result is the
+binary's. `seeyourai update --app` does only that, for the release installed now (`--force`:
+even over a newer build). A checkout fetches no app: build it yourself.
 
 Or press **Update** under This harness on the dashboard's Machines page: in a binary
 install it shows this version and the latest release (asked at most every 10 minutes, or
