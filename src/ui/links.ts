@@ -7,6 +7,25 @@ import { botTabHref } from './bot-tabs.ts'
  *  goes. (An old `?mode=talk|chat` on the address is ignored: there is one view.) */
 export const talkHref = (bot: string): string => `/talk?bot=${encodeURIComponent(bot)}`
 
+/** The marker on a Talk address that means "start the call now": Call on Home and on a bot's page
+ *  opens Talk on the bot and starts Live in one tap. Talk takes it off the address once it has acted. */
+export const CALL_PARAM = 'call'
+
+/** Talk with a bot, and start the call as the page opens. */
+export const callHref = (bot: string): string => `${talkHref(bot)}&${CALL_PARAM}=1`
+
+/** Whether an address's query carries the call marker. */
+export const wantsCall = (query: string): boolean => new URLSearchParams(query).get(CALL_PARAM) === '1'
+
+/** The address (path and query) without the call marker; the rest of it as it was. */
+export function withoutCall(pathAndQuery: string): string {
+  const [path, query = ''] = pathAndQuery.split('?')
+  const q = new URLSearchParams(query)
+  q.delete(CALL_PARAM)
+  const rest = q.toString()
+  return rest ? `${path}?${rest}` : path!
+}
+
 /** Where Talk's bot name leads: the bot's own page, on Settings. A bot on another computer
  *  (`bot@host`) has its page on that computer, not here: null. */
 export const detailsHref = (bot: string): string | null => (bot.includes('@') ? null : botTabHref(bot, 'settings'))

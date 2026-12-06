@@ -360,7 +360,7 @@ An old `?task=` address still works and goes to the card's page.
 
 **Home** lists what each bot is **working on now** and what is **queued**, every line a link to its
 card, and the **same two lists sit at the top of that bot's own page**. The bot's name opens its page,
-and beside it are **Call** (opens Talk; the microphone is not started for you) and **Text** (its chat),
+and beside it are **Call** (opens Talk and starts the call in the same tap; if Live cannot start there, for want of a microphone or a secure address, Talk just opens) and **Text** (its chat),
 shown only for a bot that can be reached. A bot on another computer links to that computer's own
 dashboard at the same path, using the address `Computers` already knows; when there is none, the line
 stays text.
