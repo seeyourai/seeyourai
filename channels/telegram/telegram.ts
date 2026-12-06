@@ -35,6 +35,8 @@ import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { Bot, GrammyError, InlineKeyboard, InputFile, type Context, type FetchLike, type ReactionTypeEmoji } from './bot-api.ts'
 import { realProbe, releaseTokenLock, tokenLockPath, tryTokenLock, isTelegramServerCommand, type ProcessProbe } from './poller-lock.ts'
 import { formatPermissionPrompt, permissionChats, type PermissionRequest } from './permissions.ts'
+// PATCH(seeyourai): HISTORY_TO_REPO, messages kept in the bot's repo (docs/SYNC.md).
+import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
 import { randomBytes } from 'crypto'
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, renameSync, realpathSync, chmodSync } from 'fs'
 import { homedir } from 'os'
@@ -152,6 +154,17 @@ const PHOTO_EXTS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp'])
 const PERMISSION_REPLY_RE = /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i
 
 /** PATCH(seeyourai): 409 backoff: 1 s, 2 s, 4 s … up to a minute, forever. */
+// PATCH(seeyourai): what history/telegram keeps of a message: the Bot API's own fields, with the
+// message it answers cut to its id. Files are listed by the writer, as `attachments`.
+const KEPT_FIELDS = ['message_id', 'date', 'edit_date', 'chat', 'from', 'text', 'caption', 'entities', 'caption_entities',
+  'photo', 'document', 'voice', 'audio', 'video', 'video_note', 'sticker'] as const
+export function historyLine(m: Record<string, any>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const k of KEPT_FIELDS) if (m[k] != null) out[k] = m[k]
+  if (m.reply_to_message?.message_id != null) out.reply_to_message = { message_id: m.reply_to_message.message_id }
+  return out
+}
+
 export const CONFLICT_BACKOFF_MAX_MS = 60_000
 /** PATCH(seeyourai): which consecutive 409 tells the operator (the first few are a restart overlapping). */
 export const CONFLICT_ALERT_AFTER = 3
@@ -255,6 +268,19 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
 
   const bot = new Bot(TOKEN, { client: { fetch: o.fetch, apiRoot: o.apiRoot } })
   let botUsername = ''
+
+  // PATCH(seeyourai): HISTORY_TO_REPO=on writes every message in and out to the bot's repo,
+  // history/telegram/<chat_id>.jsonl, in the Bot API's message shape (docs/SYNC.md). Never in
+  // the way of a message: a failure is logged.
+  const HISTORY_BOT_DIR = historyBotDir(env)
+  const history = HISTORY_BOT_DIR
+    ? new History({ botDir: HISTORY_BOT_DIR, known: secretsFor(env.SEEYOURAI_HOME ?? join(homedir(), '.seeyourai'), BOT_NAME ?? '', env) })
+    : null
+  const keep = (m: Record<string, any>, files: string[] = []): void => {
+    if (!history || m?.chat?.id == null) return
+    history.record('telegram', String(m.chat.id), historyLine(m), files.map(path => ({ path })))
+      .catch(e => err(`telegram channel: history: could not keep message ${m.message_id}: ${e}`))
+  }
 
   // reply's files param takes any path. .env is ~60 bytes and ships as a
   // document. Claude can already Read+paste file contents, so this isn't a new
@@ -665,6 +691,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
                 ...(parseMode ? { parse_mode: parseMode } : {}),
               })
               sentIds.push(sent.message_id)
+              keep(sentLine(sent, { text: chunks[i]!, reply_to: shouldReplyTo ? reply_to : undefined }))
             }
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e)
@@ -684,9 +711,11 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
             if (PHOTO_EXTS.has(ext)) {
               const sent = await bot.api.sendPhoto(chat_id, input, opts)
               sentIds.push(sent.message_id)
+              keep(sentLine(sent, { reply_to: opts ? reply_to : undefined }), [f])
             } else {
               const sent = await bot.api.sendDocument(chat_id, input, opts)
               sentIds.push(sent.message_id)
+              keep(sentLine(sent, { reply_to: opts ? reply_to : undefined }), [f])
             }
           }
 
@@ -731,6 +760,10 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
             ...(editParseMode ? [{ parse_mode: editParseMode }] : []),
           )
           const id = typeof edited === 'object' ? edited.message_id : args.message_id
+          keep({
+            ...sentLine(typeof edited === 'object' ? edited : { message_id: Number(args.message_id), chat: { id: Number(args.chat_id) } }, { text: args.text as string }),
+            edit_date: (typeof edited === 'object' && (edited as any).edit_date) || Math.floor(now() / 1000),
+          })
           return { content: [{ type: 'text', text: `edited (id: ${id})` }] }
         }
         default:
@@ -1095,6 +1128,17 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
     }).catch(e => {
       err(`telegram channel: failed to deliver inbound to Claude: ${e}`)
     })
+    if (ctx.message) keep(ctx.message, imagePath ? [imagePath] : [])
+  }
+
+  /** PATCH(seeyourai): one of our own messages as Telegram returned it, with what we know it said. */
+  function sentLine(m: Record<string, any>, o: { text?: string; reply_to?: number }): Record<string, any> {
+    return {
+      ...m,
+      ...(m.from ? {} : bot.botInfo ? { from: { id: bot.botInfo.id, is_bot: true, username: bot.botInfo.username } } : {}),
+      ...(m.text == null && o.text != null ? { text: o.text } : {}),
+      ...(m.reply_to_message == null && o.reply_to != null ? { reply_to_message: { message_id: o.reply_to } } : {}),
+    }
   }
 
   // Without this, any throw in a message handler stops polling permanently

@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { startDaemon } from '../src/commands/daemon.ts'
 import { createRequestGuard, isOwnOrigin, isStateChanging } from '../src/lib/access/request-guard.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { tlsTestPort } from './fixtures/tls-port.ts'
 
 const fakeVoice = {
   config: {}, availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, missing: [], voices: [] } }),
@@ -21,9 +22,7 @@ type H = { port: number; tlsPort: number; home: string }
 
 async function withDaemon(o: { hosts?: string }, fn: (h: H) => Promise<void>) {
   const home = await mkdtemp(join(tmpdir(), 'syai-guard-'))
-  const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
-  const tlsPort = probe.port!
-  probe.stop(true)
+  const tlsPort = tlsTestPort()
   await mkdir(join(home, 'tls'), { recursive: true })
   await mkdir(join(home, 'bots'), { recursive: true })
   await writeFile(join(home, 'bots', 'homebot.env'), 'BOT_DIR=/nonexistent\n')

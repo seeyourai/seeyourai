@@ -1,5 +1,7 @@
 // Shared core for the dashboard's web Talk tab and channels/web/server.ts.
-// Each thread is one append-only JSONL: $SEEYOURAI_HOME/channels/<bot>/web/threads/<threadId>.jsonl
+// Each thread is one append-only JSONL: $SEEYOURAI_HOME/channels/<bot>/web/threads/<threadId>.jsonl,
+// or <BOT_DIR>/history/web/<threadId>.jsonl for a bot that keeps its history in its repo
+// (HISTORY_TO_REPO=on, docs/SYNC.md). threadsDir() is the one place that decides which.
 // Lines are { direction: "in" | "out", text, ts, id } or reaction lines
 // ({ kind: "reaction", target, emoji, by, ts }) folded in on read (lib/channels/chat-reactions.ts).
 // channels/web/server.ts is a separate process that re-implements this layout; keep the two in sync.
@@ -15,6 +17,7 @@ import {
 import { sleep as realSleep } from '../lib/system/proc.ts'
 import { readTail } from '../lib/claude/transcript.ts'
 import { spokenText } from '../lib/talk/talk-journal.ts'
+import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
 
 export interface ChatMessage {
   direction: 'in' | 'out'
@@ -42,7 +45,40 @@ export function chatDir(home: string, bot: string): string {
   return join(home, 'channels', bot, 'web')
 }
 export function threadsDir(home: string, bot: string): string {
-  return join(chatDir(home, bot), 'threads')
+  const repo = readWebStore(chatDir(home, bot))
+  return repo ? join(historyRoot(repo), 'web') : join(chatDir(home, bot), 'threads')
+}
+
+/** The history writer when this bot's threads live in its repo; null when they do not. */
+export function threadHistory(home: string, bot: string): History | null {
+  const botDir = readWebStore(chatDir(home, bot))
+  return botDir ? new History({ botDir, known: secretsFor(home, bot) }) : null
+}
+
+/**
+ * Append one line to a thread. In the repo (history on) it is scanned for secrets, the files it
+ * names are kept in history/attachments, and it is written under the repo's autosync lock.
+ * Returns the line as written.
+ */
+export async function appendThreadLine<T extends object>(home: string, bot: string, threadId: string, rec: T): Promise<T> {
+  const h = threadHistory(home, bot)
+  const file = threadPath(home, bot, threadId)
+  if (!h) {
+    await mkdir(threadsDir(home, bot), { recursive: true })
+    await appendFile(file, `${JSON.stringify(rec)}\n`)
+    return rec
+  }
+  return h.locked(() => {
+    const line = h.webLine(rec)
+    appendWhole(file, `${JSON.stringify(line)}\n`)
+    return line
+  })
+}
+
+/** Runs `fn` (which may write to the threads) under the repo lock when they live in the repo. */
+export async function withThreadStore<T>(home: string, bot: string, fn: () => Promise<T>): Promise<T> {
+  const h = threadHistory(home, bot)
+  return h ? h.locked(fn) : fn()
 }
 // Thread ids are used as path segments — restrict to a safe charset.
 export function sanitizeId(id: string): string {
@@ -188,9 +224,11 @@ export async function listThreads(home: string, bot: string): Promise<ThreadInfo
 
 export async function createThread(home: string, bot: string, id?: string): Promise<ThreadInfo> {
   const tid = id ? sanitizeId(id) : newThreadId()
-  await mkdir(threadsDir(home, bot), { recursive: true })
   // Touch the file so an empty thread still appears in the list.
-  await appendFile(threadPath(home, bot, tid), '')
+  await withThreadStore(home, bot, async () => {
+    await mkdir(threadsDir(home, bot), { recursive: true })
+    await appendFile(threadPath(home, bot, tid), '')
+  })
   return { id: tid, title: '(empty)', lastTs: null, count: 0 }
 }
 
@@ -203,9 +241,7 @@ export async function appendMessage(
   fromHost?: string,
 ): Promise<ChatMessage> {
   const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}) }
-  await mkdir(threadsDir(home, bot), { recursive: true })
-  await appendFile(threadPath(home, bot, threadId), `${JSON.stringify(rec)}\n`)
-  return rec
+  return appendThreadLine(home, bot, threadId, rec)
 }
 
 
@@ -233,8 +269,7 @@ export async function appendReaction(
   const target = msgs.find(m => m.id === r.target)
   if (!target) throw new ReactionError(`no message '${r.target}' in thread '${sanitizeId(threadId)}'`, 404)
   const remove = r.remove ?? hasReaction(target, r.emoji, r.by)
-  await mkdir(threadsDir(home, bot), { recursive: true })
-  await appendFile(threadPath(home, bot, threadId), `${JSON.stringify({ ...reactionLine(r.target, r.emoji, r.by, remove), ...(r.fromHost ? { from_host: r.fromHost } : {}) })}\n`)
+  await appendThreadLine(home, bot, threadId, { ...reactionLine(r.target, r.emoji, r.by, remove), ...(r.fromHost ? { from_host: r.fromHost } : {}) })
   const after = (await readThread(home, bot, threadId, 0)).find(m => m.id === r.target)
   return { target: r.target, emoji: r.emoji, on: !remove, reactions: after?.reactions ?? [] }
 }

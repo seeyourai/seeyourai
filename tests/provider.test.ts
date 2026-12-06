@@ -71,7 +71,7 @@ describe('an ordinary bot', () => {
     const { PATH: _p, ...ambient } = AMBIENT
     expect(ctx.childEnv).toMatchObject(ambient)
     const added = Object.keys(ctx.childEnv).filter(k => !(k in AMBIENT)).sort()
-    expect(added).toEqual(['BOT_DIR', 'BOT_MAIL_DIR', 'BOT_NAME', 'BOT_RESTRICTED', 'SEEYOURAI_HOME', 'TELEGRAM_STATE_DIR'])
+    expect(added).toEqual(['BOT_DIR', 'BOT_MAIL_DIR', 'BOT_NAME', 'BOT_RESTRICTED', 'HISTORY_TO_REPO', 'SEEYOURAI_HOME', 'TELEGRAM_STATE_DIR'])
   })
 
   test("resolved inside a provider bot's session, it does not inherit the endpoint", async () => {

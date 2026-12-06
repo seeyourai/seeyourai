@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { authPin, authRequire, authSetPassword } from '../../src/commands/auth.ts'
 import { startDaemon, type DaemonOpts } from '../../src/commands/daemon.ts'
 import type { HostVerdict } from '../../src/lib/access/host-credential.ts'
+import { tlsTestPort } from './tls-port.ts'
 
 export const PIN = '482913'
 export const PW = 'correct horse battery'
@@ -20,9 +21,7 @@ export type O = Partial<DaemonOpts> & { pin?: boolean; password?: boolean; mode?
 export async function withDaemon(o: O, fn: (h: H) => Promise<void>) {
   const { pin = true, password = false, mode, ...daemon } = o
   const home = await mkdtemp(join(tmpdir(), 'bh-pin-'))
-  const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
-  const tlsPort = probe.port!
-  probe.stop(true)
+  const tlsPort = tlsTestPort()
   for (const d of ['tls', 'bots', 'bot/memory', 'mail/alphabot/inbox', 'mail/alphabot/seen', 'mail/betabot/inbox', 'mail/betabot/seen']) await mkdir(join(home, d), { recursive: true })
   await writeFile(join(home, 'bots', 'alphabot.env'), `BOT_DIR=${join(home, 'bot')}\nBOT_CMD=true\n`)
   await writeFile(join(home, 'bots', 'betabot.env'), `BOT_DIR=${join(home, 'bot')}\nBOT_CMD=true\n`)

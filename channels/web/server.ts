@@ -10,6 +10,10 @@
  * THREADS. Conversations are split into threads. Each thread is one append-only
  * JSONL at:
  *   $SEEYOURAI_HOME/channels/<bot>/web/threads/<threadId>.jsonl
+ * or, with HISTORY_TO_REPO=on, in the bot's own repo (docs/SYNC.md):
+ *   $BOT_DIR/history/web/<threadId>.jsonl
+ * This server decides which at start, moves the threads in the first time, and
+ * leaves a note (store.json) so the dashboard uses the same folder.
  * One JSON object per line: { direction: "in"|"out", text, ts, id }.
  *   - "in"  = human -> bot. Appended by the dashboard's send handler.
  *   - "out" = bot -> human. Appended by THIS server's `reply` tool.
@@ -48,11 +52,16 @@ import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
+import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writeWebStore } from '../../src/lib/bot/history.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
 const CHAT_DIR = join(HOME_DIR, 'channels', SELF, 'web')
-const THREADS_DIR = join(CHAT_DIR, 'threads')
+const OLD_THREADS_DIR = join(CHAT_DIR, 'threads')
+// HISTORY_TO_REPO=on: the threads are the bot's history in its repo, written under its autosync lock.
+const HISTORY_BOT_DIR = historyBotDir(process.env)
+const HISTORY = HISTORY_BOT_DIR ? new History({ botDir: HISTORY_BOT_DIR, known: secretsFor(HOME_DIR, SELF, process.env) }) : null
+const THREADS_DIR = HISTORY_BOT_DIR ? join(HISTORY_BOT_DIR, 'history', 'web') : OLD_THREADS_DIR
 // Mirrors attachmentsDir() in src/commands/chat.ts — the dashboard serves files
 // from here at /api/chat/<bot>/attachments/<name>.
 const ATTACHMENTS_DIR = join(CHAT_DIR, 'attachments')
@@ -67,9 +76,10 @@ mkdirSync(THREADS_DIR, { recursive: true })
 
 // Migrate the pre-threads single-file layout into a "main" thread.
 const LEGACY = join(CHAT_DIR, 'conversation.jsonl')
-const MAIN = join(THREADS_DIR, 'main.jsonl')
+const MAIN = join(OLD_THREADS_DIR, 'main.jsonl')
 if (existsSync(LEGACY) && !existsSync(MAIN)) {
   try {
+    mkdirSync(OLD_THREADS_DIR, { recursive: true })
     renameSync(LEGACY, MAIN)
   } catch (e) {
     process.stderr.write(`web channel: legacy migrate failed: ${e}\n`)
@@ -78,6 +88,15 @@ if (existsSync(LEGACY) && !existsSync(MAIN)) {
 
 const sanitizeId = (id: string) => String(id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'main'
 const threadFile = (tid: string) => join(THREADS_DIR, `${sanitizeId(tid)}.jsonl`)
+
+/** Append one line to a thread file: in the repo, scanned, its files kept, under the lock. */
+async function keepLine(file: string, rec: object): Promise<void> {
+  if (!HISTORY) {
+    appendFileSync(file, JSON.stringify(rec) + '\n')
+    return
+  }
+  await HISTORY.locked(() => appendWhole(file, JSON.stringify(HISTORY.webLine(rec)) + '\n'))
+}
 
 process.on('unhandledRejection', err => process.stderr.write(`web channel: unhandled rejection: ${err}\n`))
 process.on('uncaughtException', err => process.stderr.write(`web channel: uncaught exception: ${err}\n`))
@@ -194,7 +213,7 @@ function parseLines(text: string): unknown[] {
     })
 }
 
-function react(args: { thread?: unknown; message_id?: unknown; emoji?: unknown; remove?: unknown }) {
+async function react(args: { thread?: unknown; message_id?: unknown; emoji?: unknown; remove?: unknown }) {
   const thread = sanitizeId(String(args.thread ?? 'main'))
   const target = String(args.message_id ?? '')
   if (!isMessageId(target)) return err('react: `message_id` must be a message id from the thread')
@@ -207,7 +226,7 @@ function react(args: { thread?: unknown; message_id?: unknown; emoji?: unknown; 
     return err(`react: no thread '${thread}'`)
   }
   if (!hasMessage(parseLines(text), target)) return err(`react: no message '${target}' in thread '${thread}'`)
-  appendFileSync(threadFile(thread), JSON.stringify(botReactionLine(target, args.emoji, args.remove === true)) + '\n')
+  await keepLine(threadFile(thread), botReactionLine(target, args.emoji, args.remove === true))
   process.stderr.write(`web channel: ${SELF} ${args.remove ? 'removed' : 'added'} ${args.emoji} on ${target} in thread ${thread}\n`)
   return { content: [{ type: 'text', text: `${args.remove ? 'removed' : 'reacted'} ${args.emoji} (thread ${thread}, message ${target})` }] }
 }
@@ -231,7 +250,7 @@ mcp.onRequest('tools/call', async req => {
 
   const id = randomBytes(4).toString('hex')
   const rec = { direction: 'out', text, ts: new Date().toISOString(), id }
-  appendFileSync(threadFile(thread), JSON.stringify(rec) + '\n')
+  await keepLine(threadFile(thread), rec)
   process.stderr.write(`web channel: replied to ${SELF}'s human in thread ${thread} (id ${id})\n`)
   return { content: [{ type: 'text', text: `sent (thread ${thread}, id ${id})` }] }
 })
@@ -403,11 +422,7 @@ function noteStuck(file: string, what: string, id: string, reason: string, lines
     // The part after the colon quotes the bot's screen; that stays in the log.
     const text = `[See Your AI] ${SELF} has not received this message yet: ${reason.split(':')[0]}. Still trying.${wait ? ' If that one is stuck, a restart ends it.' : ''}`
     const rec = { direction: 'out', text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), undelivered: id }
-    try {
-      appendFileSync(join(THREADS_DIR, file), JSON.stringify(rec) + '\n')
-    } catch (e) {
-      process.stderr.write(`web channel: could not report the stuck message: ${e}\n`)
-    }
+    keepLine(join(THREADS_DIR, file), rec).catch(e => process.stderr.write(`web channel: could not report the stuck message: ${e}\n`))
   }
   retryTimer ??= setTimeout(() => {
     retryTimer = null
@@ -428,6 +443,30 @@ function drainAll(): void {
 // fs.watch on the dir (new threads AND appended lines both fire), debounced, plus a slow sweep
 // for missed events (../follow.ts). Started before anything can drain, so that nothing lands
 // between the first drain and the watch.
+// Which folder the dashboard reads is the one this server uses. Turned on: the threads are
+// moved in first (copied; the old folder stays as it was), then once more after the note, for a
+// line the dashboard wrote to the old folder in between. Running it again adds nothing.
+if (HISTORY) {
+  const merged = new Set<string>()
+  const take = async () => (await importWebThreads(OLD_THREADS_DIR, HISTORY)).merged.forEach(t => merged.add(t))
+  try {
+    await take()
+    writeWebStore(CHAT_DIR, HISTORY_BOT_DIR)
+    await take()
+  } catch (e) {
+    process.stderr.write(`web channel: moving the threads into ${THREADS_DIR} failed: ${e}\n`)
+    writeWebStore(CHAT_DIR, HISTORY_BOT_DIR)
+  }
+  // Lines added on top of a thread that was already there are old: not delivered again.
+  if (merged.size) {
+    const state = readState()
+    for (const tid of merged) state.processed[tid] = newInbound(`${tid}.jsonl`, 0)?.total ?? 0
+    writeState(state)
+  }
+} else {
+  writeWebStore(CHAT_DIR, null)
+}
+
 followDir(THREADS_DIR, drainAll, s => process.stderr.write(`web channel: ${s}\n`))
 whenClientReady(mcp, how => {
   clientReady = true
