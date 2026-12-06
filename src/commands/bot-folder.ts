@@ -11,6 +11,7 @@ import { launcherOf } from '../lib/core/assets.ts'
 import { ensureBotSkillsDir, harnessSkillsDir } from '../lib/bot/skills-dir.ts'
 import { hasChannelFlag, isChannelServerSpec, mergeMcpServer, removeMcpServer, telegramServerSpec } from '../lib/channels/channel-setup.ts'
 import { channelsOf } from '../lib/bot/channel-flags.ts'
+import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 
 async function ensureGitignoreLine(path: string, line: string): Promise<void> {
   let content = ''
@@ -137,6 +138,57 @@ export async function provisionTelegramServer(ctx: BotContext, log?: Logger): Pr
   if (!next.changed) return
   await writeFile(file, next.json)
   await log?.(wanted ? `server:telegram: added the telegram server to ${file}` : `server:telegram: BOT_CMD no longer loads it, so its server was taken out of ${file}`)
+}
+
+const TELEGRAM_PLUGIN = 'telegram@claude-plugins-official'
+
+// With server:telegram the upstream plugin must NOT run for this bot. A plugin enabled in the
+// user's global settings is still started by Claude Code, as a plain MCP server that is not in
+// --channels: it takes the getUpdates poller, and its messages are dropped. So while BOT_CMD loads
+// server:telegram, the bot's own .claude/settings.local.json turns the plugin off. A `.watchdog/`
+// marker records that WE wrote it; on rollback only a `false` with our marker is removed, so a
+// switch the user made themselves (or a plugin they turned on) is never touched. A settings file
+// that is not valid JSON is left as it is, like the .mcp.json case. A bot on a local model has
+// no channels, so is skipped like in provisionTelegramServer.
+export async function provisionTelegramPluginOff(ctx: BotContext, log?: Logger): Promise<void> {
+  const wanted = !ctx.provider && channelsOf(ctx.botCmd).includes('server:telegram')
+  const file = join(ctx.botDir, '.claude', 'settings.local.json')
+  const marker = join(ctx.stateDir, 'telegram-plugin-off')
+  const marked = await stat(marker).then(() => true, () => false)
+  const raw = await readFile(file, 'utf8').catch(() => null)
+  let settings: Record<string, unknown> = {}
+  if (raw !== null && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
+      settings = parsed as Record<string, unknown>
+    } catch {
+      if (wanted) await log?.(`server:telegram: ${file} is not valid JSON, so the Telegram plugin was not turned off for this bot; fix it`)
+      return
+    }
+  }
+  const ep = settings.enabledPlugins
+  const plugins: Record<string, unknown> = ep && typeof ep === 'object' && !Array.isArray(ep) ? { ...(ep as Record<string, unknown>) } : {}
+
+  if (wanted) {
+    if (plugins[TELEGRAM_PLUGIN] === false) return // ours already, or the user's own: either way as wanted
+    plugins[TELEGRAM_PLUGIN] = false
+    await mkdir(join(ctx.botDir, '.claude'), { recursive: true })
+    await writeFileAtomic(file, JSON.stringify({ ...settings, enabledPlugins: plugins }, null, 2) + '\n')
+    await mkdir(ctx.stateDir, { recursive: true })
+    await writeFile(marker, `${new Date().toISOString()}\n`)
+    await log?.(`server:telegram: turned the Telegram plugin off for this bot in ${file} (a globally enabled plugin would still start and take the poller)`)
+    return
+  }
+  if (!marked) return
+  await unlink(marker).catch(() => {})
+  if (plugins[TELEGRAM_PLUGIN] !== false) return // changed since: not ours to undo
+  delete plugins[TELEGRAM_PLUGIN]
+  const next: Record<string, unknown> = { ...settings }
+  if (Object.keys(plugins).length) next.enabledPlugins = plugins
+  else delete next.enabledPlugins
+  await writeFileAtomic(file, JSON.stringify(next, null, 2) + '\n')
+  await log?.(`server:telegram: BOT_CMD no longer loads it, so the Telegram plugin is no longer turned off in ${file}`)
 }
 
 interface HookEntry {

@@ -8,7 +8,7 @@ import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import type { BotProvider } from '../src/lib/bot/provider.ts'
 import { autosync, pushWithRebase, watchdogSyncRepo } from '../src/commands/sync.ts'
-import { provisionAgentFolder, provisionHooks, provisionSkills, provisionTelegramEnv, provisionTelegramServer } from '../src/commands/bot-folder.ts'
+import { provisionAgentFolder, provisionHooks, provisionSkills, provisionTelegramEnv, provisionTelegramPluginOff, provisionTelegramServer } from '../src/commands/bot-folder.ts'
 
 async function git(dir: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return execCapture(['git', '-C', dir, ...args])
@@ -854,6 +854,97 @@ describe('provisionTelegramServer (.mcp.json follows BOT_CMD for server:telegram
       const provider = { name: 'ollama' } as BotProvider
       await provisionTelegramServer(makeTestCtx('tg', { botDir: root, harnessDir: '/h', botCmd: ours, provider }))
       expect(await Bun.file(join(root, '.mcp.json')).exists()).toBe(false)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('provisionTelegramPluginOff (server:telegram turns the upstream plugin off for that bot)', () => {
+  const ours = 'claude --dangerously-load-development-channels server:mail server:telegram'
+  const plugin = 'claude --dangerously-load-development-channels plugin:telegram@claude-plugins-official server:mail'
+  const PLUGIN = 'telegram@claude-plugins-official'
+  const ctxAt = (root: string, botCmd: string, extra: Record<string, unknown> = {}) =>
+    makeTestCtx('tg', { botDir: join(root, 'bot'), stateDir: join(root, 'bot', '.watchdog'), botCmd, ...extra })
+  const settingsFile = (root: string) => join(root, 'bot', '.claude', 'settings.local.json')
+  const read = async (root: string) => JSON.parse(await readFile(settingsFile(root), 'utf8'))
+
+  test('creates the file and folder, logs one line, and rollback takes out only what it wrote', async () => {
+    const root = await tempDir()
+    try {
+      const lines: string[] = []
+      const log = async (l: string) => void lines.push(l)
+      await provisionTelegramPluginOff(ctxAt(root, ours), log)
+      expect(await read(root)).toEqual({ enabledPlugins: { [PLUGIN]: false } })
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain('turned the Telegram plugin off')
+
+      await provisionTelegramPluginOff(ctxAt(root, ours), log) // idempotent and quiet
+      expect(lines).toHaveLength(1)
+
+      await provisionTelegramPluginOff(ctxAt(root, plugin), log)
+      expect(await read(root)).toEqual({})
+      expect(lines).toHaveLength(2)
+      expect(lines[1]).toContain('no longer loads it')
+      await provisionTelegramPluginOff(ctxAt(root, plugin), log) // nothing left to undo
+      expect(lines).toHaveLength(2)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('merges into existing settings: every other key stays, before and after rollback', async () => {
+    const root = await tempDir()
+    try {
+      await mkdir(join(root, 'bot', '.claude'), { recursive: true })
+      const other = { hooks: { SessionStart: [] }, enabledPlugins: { 'other@market': true }, permissions: { allow: ['Bash(ls)'] } }
+      await writeFile(settingsFile(root), JSON.stringify(other))
+      await provisionTelegramPluginOff(ctxAt(root, ours))
+      expect(await read(root)).toEqual({ ...other, enabledPlugins: { 'other@market': true, [PLUGIN]: false } })
+      await provisionTelegramPluginOff(ctxAt(root, plugin))
+      expect(await read(root)).toEqual(other)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a false the user set is left alone on rollback; a true is switched off and then removed', async () => {
+    const root = await tempDir()
+    try {
+      await mkdir(join(root, 'bot', '.claude'), { recursive: true })
+      const own = JSON.stringify({ enabledPlugins: { [PLUGIN]: false } })
+      await writeFile(settingsFile(root), own)
+      await provisionTelegramPluginOff(ctxAt(root, ours))
+      await provisionTelegramPluginOff(ctxAt(root, plugin))
+      expect(await readFile(settingsFile(root), 'utf8')).toBe(own)
+
+      await writeFile(settingsFile(root), JSON.stringify({ enabledPlugins: { [PLUGIN]: true } }))
+      await provisionTelegramPluginOff(ctxAt(root, ours))
+      expect((await read(root)).enabledPlugins[PLUGIN]).toBe(false)
+      // the user turns it back on while on server:telegram: rollback does not undo that
+      await writeFile(settingsFile(root), JSON.stringify({ enabledPlugins: { [PLUGIN]: true } }))
+      await provisionTelegramPluginOff(ctxAt(root, plugin))
+      expect((await read(root)).enabledPlugins[PLUGIN]).toBe(true)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('invalid JSON, a bot on a local model, and a bot on the plugin are all left as they are', async () => {
+    const root = await tempDir()
+    try {
+      await mkdir(join(root, 'bot', '.claude'), { recursive: true })
+      await writeFile(settingsFile(root), '{ not json')
+      const lines: string[] = []
+      await provisionTelegramPluginOff(ctxAt(root, ours), async l => void lines.push(l))
+      expect(await readFile(settingsFile(root), 'utf8')).toBe('{ not json')
+      expect(lines).toHaveLength(1)
+      expect(lines[0]).toContain('not valid JSON')
+
+      await rm(settingsFile(root))
+      await provisionTelegramPluginOff(ctxAt(root, ours, { provider: { name: 'ollama' } as BotProvider }))
+      await provisionTelegramPluginOff(ctxAt(root, plugin))
+      expect(await Bun.file(settingsFile(root)).exists()).toBe(false)
     } finally {
       await rm(root, { recursive: true, force: true })
     }

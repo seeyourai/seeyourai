@@ -33,7 +33,7 @@
 import { StdioMcpServer } from '../stdio-mcp.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { Bot, GrammyError, InlineKeyboard, InputFile, type Context, type FetchLike, type ReactionTypeEmoji } from './bot-api.ts'
-import { realProbe, releaseTokenLock, tokenLockPath, tryTokenLock, isTelegramServerCommand, type ProcessProbe } from './poller-lock.ts'
+import { realProbe, releaseTokenLock, tokenLockPath, tryTokenLock, isTelegramServerCommand, isTelegramPluginCommand, type ProcessProbe } from './poller-lock.ts'
 import { formatPermissionPrompt, permissionChats, type PermissionRequest } from './permissions.ts'
 // PATCH(seeyourai): HISTORY_TO_REPO, messages kept in the bot's repo (docs/SYNC.md).
 import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
@@ -239,9 +239,15 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   // survive as an orphan and hold the slot forever, so every new session sees
   // 409 Conflict. Kill any stale holder before we start polling.
   mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 })
+  // PATCH(seeyourai): the pid of the upstream Telegram PLUGIN when it is running for this bot (a
+  // globally enabled plugin still starts, as a plain MCP server, and takes getUpdates while Claude
+  // Code drops its notifications). Never stopped from here: it is reported (`pluginHolder`).
+  let pluginPid = 0
   try {
     const stale = parseInt(readFileSync(PID_FILE, 'utf8'), 10)
-    if (stale > 1 && stale !== PID && probe.alive(stale)) {
+    if (stale > 1 && stale !== PID && probe.alive(stale) && isTelegramPluginCommand(probe.command(stale))) {
+      pluginPid = stale
+    } else if (stale > 1 && stale !== PID && probe.alive(stale)) {
       // PID files race with OS PID recycling — verify the holder is actually a
       // server.ts process before SIGTERM. Otherwise a recycled PID can point at
       // our own bun-run wrapper (kills our stdin → immediate self-shutdown) or
@@ -1160,6 +1166,27 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
     void bot.api.sendMessage(operatorChat, text).catch(e => err(`telegram channel: could not tell the operator: ${e}`))
   }
 
+  // PATCH(seeyourai): is the upstream plugin running for this bot? It names itself in bot.pid (or did
+  // when we started). A live process that is neither us nor ours is the plugin; ask once per look.
+  function pluginHolder(): number {
+    const candidates = [pluginPid]
+    try { candidates.push(parseInt(readFileSync(PID_FILE, 'utf8'), 10)) } catch {}
+    for (const p of candidates) {
+      if (p > 1 && p !== PID && probe.alive(p) && isTelegramPluginCommand(probe.command(p))) {
+        pluginPid = p
+        return p
+      }
+    }
+    return 0
+  }
+  let pluginTold = false
+  function reportPlugin(pid: number): void {
+    if (pluginTold) return
+    pluginTold = true
+    const fix = `${env.BOT_DIR ? `${env.BOT_DIR}/` : '<bot folder>/'}.claude/settings.local.json with "enabledPlugins": {"telegram@claude-plugins-official": false}`
+    tellOperator(`🔴 ${who}: the Telegram plugin (pid ${pid}) is running for this bot and holds the poller, so Telegram messages go to it and are dropped (Claude Code only delivers a plugin's messages when it is in --channels). It was not stopped. Turn it off in ${fix}, then restart the bot.`)
+  }
+
   // PATCH(seeyourai): hold the token lock before polling. While another live process holds it,
   // don't poll (two pollers steal each other's messages), say so loudly, and try again.
   async function holdTokenLock(): Promise<boolean> {
@@ -1198,6 +1225,8 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   async function pollLoop(): Promise<void> {
     await clientReady
     if (shuttingDown || !(await holdTokenLock())) return
+    const atStart = pluginHolder()
+    if (atStart) reportPlugin(atStart)
     let attempt = 0
     let conflictTold = false
     let conflicts = 0
@@ -1225,6 +1254,7 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
             attempt = 0
             conflicts = 0
             conflictTold = false
+            pluginTold = false
           },
           // ../delivery-gate.ts: don't take messages for a session that is going to sleep;
           // they stay with Telegram for the next launch.
@@ -1242,7 +1272,9 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
         if (is409) {
           conflicts++
           err(`telegram channel: 409 Conflict (${conflicts} in a row) — another process is polling this bot token (a second session, or a stray server). Inbound messages may go to it. Retrying in ${delay / 1000}s.`)
-          if (conflicts >= CONFLICT_ALERT_AFTER && !conflictTold) {
+          const plugin = pluginHolder()
+          if (plugin) reportPlugin(plugin)
+          if (conflicts >= CONFLICT_ALERT_AFTER && !conflictTold && !plugin) {
             conflictTold = true
             tellOperator(`🔴 ${who}: Telegram says another process is polling this bot's token (409 Conflict, ${conflicts} times in a row), so messages may not reach this session. Still retrying.`)
           }

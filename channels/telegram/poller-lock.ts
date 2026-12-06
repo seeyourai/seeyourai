@@ -58,6 +58,11 @@ export function isTelegramServerCommand(cmd: string): boolean {
   return /\/channels\/telegram\/server\.ts\b/.test(cmd) || /(^|\s)internal channel telegram(\s|$)/.test(cmd) || /\bserver\.ts\b/.test(cmd)
 }
 
+/** Upstream's plugin: a `server.ts` that is not ours (ours is run from `channels/telegram/` or as `internal channel telegram`). */
+export function isTelegramPluginCommand(cmd: string): boolean {
+  return /\bserver\.ts\b/.test(cmd) && !/\/channels\/telegram\/server\.ts\b/.test(cmd) && !/(^|\s)internal channel telegram(\s|$)/.test(cmd)
+}
+
 /** The lock file for a token. The name is a hash, so the token is never written anywhere new. */
 export function tokenLockPath(lockDir: string, token: string): string {
   return join(lockDir, `${createHash('sha256').update(token).digest('hex').slice(0, 16)}.lock`)
