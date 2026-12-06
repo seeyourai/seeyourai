@@ -99,7 +99,9 @@ function SignOut({ onSignOut }: { onSignOut: () => void }) {
 }
 
 /** `signOut` is given on a shared (short sign-in) device. */
-export function AppLayout({ route, signOut, children }: { route: Route; signOut: (() => void) | null; children: ReactNode }) {
+export function AppLayout({ route, signOut, embed = false, children }: { route: Route; signOut: (() => void) | null; embed?: boolean; children: ReactNode }) {
+  // In the agent canvas's frame (embed.ts): the page, with none of the dashboard's own navigation around it.
+  if (embed) return <div className="shell embed"><div className="app">{children}</div></div>
   return (
     <div className={route.tab === 'talk' ? 'shell talk-shell' : 'shell'}>
       <aside className="side">

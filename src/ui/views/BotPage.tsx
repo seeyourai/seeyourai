@@ -7,6 +7,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, bytes, modelMix, modelNotes, money, relative, shortModel, type ConfigEntry, type FileEntry, type Inventory } from '../api.ts'
 import { usePoll } from '../hooks.ts'
+import { isEmbed } from '../embed.ts'
 import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { Empty, ErrorBox, Loading, Panel, Stat } from '../components/basics.tsx'
 import { ChannelChips, LinksSection, useHostMap } from '../components/bot-badges.tsx'
@@ -678,6 +679,7 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
   const live = useBotState(bot, 4000)
   // Started or stopped: what is connected has to be asked again.
   const life = live.state?.state ?? ''
+  const embed = typeof location !== 'undefined' && isEmbed(location.search)
   const [removed, setRemoved] = useState<{ bot: string; did: string[] } | null>(null)
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
   return (
@@ -685,16 +687,21 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
       <Panel state={state} what={`Inspecting ${bot}`}>
         {inv => (
           <>
-            <div data-testid="bot-title" className="flex items-start gap-2.5 mb-3.5">
-              <h1 className="m-0 mb-1 text-[26px] tracking-[-0.02em] min-w-0 wrap-anywhere">
-                {inv.bot}<span className="botname-host text-[18px]">@{host ?? '…'}</span>
-              </h1>
-              <span className="flex-auto" />
-              <ReachButtons bot={bot} />
-            </div>
-            <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
-            <BotWorkSummary bot={bot} />
-            <BotTabBar bot={bot} tab={tab} />
+            {/* In the agent canvas's frame (embed.ts) the tab is the content: the pane's own header says whose it is. */}
+            {!embed && (
+              <>
+                <div data-testid="bot-title" className="flex items-start gap-2.5 mb-3.5">
+                  <h1 className="m-0 mb-1 text-[26px] tracking-[-0.02em] min-w-0 wrap-anywhere">
+                    {inv.bot}<span className="botname-host text-[18px]">@{host ?? '…'}</span>
+                  </h1>
+                  <span className="flex-auto" />
+                  <ReachButtons bot={bot} />
+                </div>
+                <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
+                <BotWorkSummary bot={bot} />
+                <BotTabBar bot={bot} tab={tab} />
+              </>
+            )}
             {tab === 'chat' && <BotChatTab bot={bot} />}
             {tab === 'board' && <BoardTab bot={bot} />}
             {tab === 'activity' && <BotActivityTab bot={bot} />}

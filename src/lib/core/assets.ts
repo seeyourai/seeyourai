@@ -41,6 +41,8 @@ export const UI_BUNDLE = 'ui-bundle/next.js'
 export const UI_CSS = 'ui-bundle/next.css'
 /** The talk page's 3D renderer (the buddy SDK's three.js entry, three inside), built the same way: loaded only where an avatar is shown. */
 export const BUDDY_BUNDLE = 'ui-bundle/buddy.js'
+/** The agent canvas's A2UI renderer (ui/canvas/a2ui-entry.tsx, React and @a2ui inside), built the same way: loaded only when a canvas holds A2UI. */
+export const CANVAS_BUNDLE = 'ui-bundle/canvas.js'
 /** The default avatar, Eye-bot (examples/buddies/eyebot/make.ts), built the same way. */
 export const EYEBOT_VRM = 'ui-bundle/eyebot.vrm'
 

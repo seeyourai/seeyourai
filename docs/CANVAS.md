@@ -1,0 +1,131 @@
+# The canvas: a pane the bot fills
+
+A pane beside the conversation (filling the screen on a phone) that **the bot** sets, changes and
+can read back. You look at it while you talk; the chat is not interrupted, and what you
+tap on it comes back to the bot as a message. It is on the Talk page and on a bot's Chat
+tab, and it is not there at all until the bot puts something up.
+
+![A bot's Chat with its canvas beside it: two numbers and three things to tap](media/canvas-a2ui-desktop.webp)
+
+## The tool
+
+Every bot on the web channel has one tool, `canvas`:
+
+| action | does |
+| --- | --- |
+| `show` | puts something up. Exactly one of `view` or `a2ui` (below), and an optional `title` |
+| `read` | what is showing (the view path or the A2UI messages, and when it was set), and your last 20 taps on it |
+| `clear` | empties the canvas and hides the pane |
+
+The tool's own description tells the bot how to use it well: say aloud what you put up,
+keep it glanceable (a heading and a few big items, not a page of text), prefer `view` for
+anything the dashboard already has.
+
+## Two kinds of content
+
+**`view`**: a page of this same dashboard, as a path, such as `/bot/<name>/board` or
+`/schedules`. It is shown in a frame of the dashboard with its own chrome (sidebar, top bar,
+tab bar) taken away. Only real pages are accepted: a view can never be a URL, a host, a
+`..` path or a script. `/talk` (a canvas inside a canvas), `/terminal`, `/setup` and
+`/access` are not allowed.
+
+![The canvas showing the bot's Board](media/canvas-view-desktop.webp)
+
+**`a2ui`**: a list of [A2UI 1.0](https://a2ui.org) messages (`createSurface`,
+`updateComponents`, `updateDataModel`), drawn by the dashboard's own components. There is no
+HTML and no script. The components are `Text`, `Image`, `Row`, `Column`, `List`, `Card`,
+`Tabs`, `Divider`, `Button` and three of our own: `Metric` (a label, a big value, an optional
+small note: a stat tile), `Bars` (`items` of `{label, value, note?}`, up to 40, drawn as bars as
+long as the value is of the largest, or of `max`; `unit` is written after each number; no charting
+library) and `Badge` (`text`, and a `tone`), plus `Item` (a `title`, a `description`, and a
+`badge` with its `tone`: a row for a thing and its state). Tones are `outline`, `brand`, `ok`,
+`info`, `warn`, `attention` and `dashed`. Ids are identifiers: letters, digits and `_`, no dashes. The messages may be up
+to 256 KB; the bot is told plainly when they are not valid, and nothing is stored.
+
+An `a2ui` show that has a `createSurface` starts the canvas over. One with only
+`updateComponents` or `updateDataModel` changes what is showing, in place.
+
+Images are `https:` addresses or paths of the dashboard; nothing else (no `data:`, no
+`http:`). There are no links in text, and no function calls.
+
+![The same canvas on a phone: a sheet that slides up over the conversation](media/canvas-a2ui-phone.webp)
+
+## What a tap sends
+
+A `Button` on the surface carries an action `{ event: { name, context } }`. Tapping it tells
+the bot, as a message from you in the same conversation:
+
+```
+[canvas tap: open on b2 — {"item":"dentist"}]
+```
+
+That is `[canvas tap: <name> on <component id> — <context as JSON>]`. The same tap twice
+within half a second is one message. A tap only counts for what is showing now: a button of
+a surface the bot has since replaced is refused. Pages shown as a `view` report no taps.
+
+![After a tap: the bot was told, and the conversation shows it as a slim line](media/canvas-tap-desktop.webp)
+
+In the conversation the message the bot reads is shown as a slim line, not a bubble:
+"Tapped: Confirm the dentist" (the Button's own words, when the canvas still has that Button,
+else the event's name, "Tapped: open"). Only the exact message above is shown that way; the
+text is stored and sent to the bot unchanged.
+
+## On a phone
+
+On a desktop the canvas is a card beside the conversation. On a phone it is a **sheet that slides
+up over the conversation** (or over a call), about three quarters of the screen, its content
+scrolling inside. It does not take the page: the message box and a call's buttons stay usable.
+Buttons are full-width rows at least 44 px high.
+
+![Put away: the sheet leaves a chip over the conversation](media/canvas-chat-chip-phone.webp)
+
+The chevron (or Escape) **puts it away**, and a chip, "Showing: *title*", brings it back. A new
+show from the bot (anything that changes the canvas) brings the sheet back up. The choice is kept
+only while the page is open. During a call the chip floats at the top of the call screen.
+
+![A tap on a phone: the conversation shows what was tapped as a slim line](media/canvas-tap-phone.webp)
+
+![A page of the dashboard as the canvas on a phone](media/canvas-view-phone.webp)
+
+## Two things worth asking a bot for
+
+Both are the exact input of the `canvas` tool; the data is invented. A bot builds them from its
+board (`seeyourai board list --all --bot <name>`, or the dashboard's `/api/board/work`).
+
+**What is everyone working on**: per bot, the card In Progress, the next three in its queue, and
+what waits on you.
+
+![What everyone is working on, on a phone](media/canvas-work-phone.webp)
+
+```json
+{"action":"show","title":"What everyone is working on","a2ui":[{"version":"1.0","createSurface":{"surfaceId":"work"}},{"version":"1.0","updateComponents":{"surfaceId":"work","components":[{"id":"root","component":"Column","children":["card0","card1"]},{"id":"card0","component":"Card","child":"col0"},{"id":"col0","component":"Column","children":["now0","nexth0","next0","wait0_0"]},{"id":"now0","component":"Item","title":"helperbot","description":"Order new soil sensor batteries","badge":"In progress","tone":"ok"},{"id":"nexth0","component":"Text","variant":"caption","text":"Next in its queue"},{"id":"next0","component":"Text","text":"1. Check the smoke alarms\n2. Order a new watering can\n3. Renew the library books"},{"id":"wait0_0","component":"Badge","tone":"attention","text":"Waiting on you: Pick the plumber"},{"id":"card1","component":"Card","child":"col1"},{"id":"col1","component":"Column","children":["now1","nexth1","next1","wait1_0","wait1_1"]},{"id":"now1","component":"Item","title":"researchbot","description":"Summarise the energy tariffs","badge":"In progress","tone":"ok"},{"id":"nexth1","component":"Text","variant":"caption","text":"Next in its queue"},{"id":"next1","component":"Text","text":"1. Compare two heat pump quotes\n2. Find the boiler manual"},{"id":"wait1_0","component":"Badge","tone":"attention","text":"Waiting on you: Choose which tariff to switch to"},{"id":"wait1_1","component":"Badge","tone":"attention","text":"Waiting on you: Approve the survey budget"}]}}]}
+```
+
+**Throughput**: cards finished a day for the last seven days, and a rough "at this pace the queue
+takes N days" (the queue divided by the average a day).
+
+![Throughput, on a phone](media/canvas-throughput-phone.webp)
+
+```json
+{"action":"show","title":"Throughput, last 7 days","a2ui":[{"version":"1.0","createSurface":{"surfaceId":"pace"}},{"version":"1.0","updateComponents":{"surfaceId":"pace","components":[{"id":"root","component":"Column","children":["tiles","bars","pace"]},{"id":"tiles","component":"Row","children":["finished","rate","queued"]},{"id":"finished","component":"Metric","label":"Finished","value":"23","note":"in 7 days","weight":1},{"id":"rate","component":"Metric","label":"A day","value":"3.3","weight":1},{"id":"queued","component":"Metric","label":"Queued","value":"11","weight":1},{"id":"bars","component":"Bars","unit":"done","items":[{"label":"Mon","value":2},{"label":"Tue","value":4},{"label":"Wed","value":3},{"label":"Thu","value":5},{"label":"Fri","value":4},{"label":"Sat","value":1},{"label":"Sun","value":4}]},{"id":"pace","component":"Text","text":"At this pace the queue takes about 3 days."}]}}]}
+```
+
+Desktop pictures: [work](media/canvas-work-desktop.webp), [throughput](media/canvas-throughput-desktop.webp).
+
+## Closing it
+
+The ✕ on the pane hides it on this device until the bot shows something new.
+
+## How it works
+
+The bot's `canvas` tool writes `canvas.json` in its `channels/<bot>/web/` folder. The
+dashboard sends the page what changed on the chat socket it already has. Taps go to
+`POST /api/bot/<name>/canvas/action`, and `GET /api/bot/<name>/canvas` is what the page reads
+when it opens. Both need the same access as the chat.
+
+## Not there yet
+
+Pages written by the bot as HTML; a live view of a browser; several, named or saved
+canvases; line or area charts (there are bars); taps inside a framed `view`; a light theme (the dashboard has only the
+dark one); a canvas for a bot on another computer; local-model bots (they have no tool for it
+yet).

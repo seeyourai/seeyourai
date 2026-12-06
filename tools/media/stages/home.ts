@@ -9,6 +9,8 @@
 // arg 'board': the same machine, with a to-do list on helperbot's Board, two things on it for you,
 // a short one on researchbot's, and demo-m1's codebot answering with its own (Home's work queue); and
 // their logs of card changes (the Timeline), homebot's empty.
+// arg 'canvas-work' / 'canvas-throughput': the two documented examples (lib/canvas-examples.ts).
+// arg 'canvas-a2ui' / 'canvas-view': the board example, with helperbot's canvas set: a small A2UI surface, or a page of this dashboard (its Board).
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -17,6 +19,8 @@ import { aboutMessage } from '../../../src/lib/channels/task-about.ts'
 import { newTaskFile, patchTaskFile } from '../../../src/lib/bot/board.ts'
 import { toEvent, type FeedBy, type FeedKind } from '../../../src/lib/bot/board-feed.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
+import { applyShow, emptyCanvas, CANVAS_FILE } from '../../../src/lib/channels/canvas.ts'
+import { throughputInput, workInput } from '../lib/canvas-examples.ts'
 import { fence, HOUR, hostStandIns, loopbackFetch, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const PEER_IP = '100.64.0.2'
@@ -351,12 +355,41 @@ function exampleFeed(root: string, now: number): void {
   ])
 }
 
+/** What helperbot put on its canvas four minutes before the pictures' moment (channels/web/canvas.ts writes the same file). */
+function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work' | 'throughput'): void {
+  const V = '1.0'
+  const item = (n: number, label: string, id: string) => [
+    { id: `b${n}`, component: 'Button', child: `t${n}`, action: { event: { name: 'open', context: { item: id } } } },
+    { id: `t${n}`, component: 'Text', text: label },
+  ]
+  const a2ui = [
+    { version: V, createSurface: { surfaceId: 'today' } },
+    { version: V, updateComponents: { surfaceId: 'today', components: [
+      { id: 'root', component: 'Column', children: ['numbers', 'b1', 'b2', 'b3'] },
+      { id: 'numbers', component: 'Row', children: ['open', 'done'] },
+      { id: 'open', component: 'Metric', label: 'Still to do', value: '3', note: 'two need you' },
+      { id: 'done', component: 'Metric', label: 'Done today', value: '5' },
+      ...item(1, 'Pick the plumber', 'plumber'), ...item(2, 'Confirm the dentist', 'dentist'), ...item(3, 'Collect the parcel before five', 'parcel'),
+    ] } },
+  ]
+  const input = kind === 'a2ui' ? { title: 'This afternoon', a2ui }
+    : kind === 'work' ? workInput() : kind === 'throughput' ? throughputInput()
+    : { title: "Today's board", view: '/bot/helperbot/board' }
+  const set = applyShow(emptyCanvas('helperbot'), input, new Date(now - 4 * MIN))
+  if (!set.ok) throw new Error(set.error)
+  const web = join(root, '.seeyourai', 'channels', 'helperbot', 'web')
+  mkdirSync(web, { recursive: true })
+  writeFileSync(join(web, CANVAS_FILE), JSON.stringify(set.state))
+}
+
 export async function serve(ctx: StageCtx): Promise<void> {
   const empty = ctx.arg === 'empty'
   const bots = empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
   if (ctx.arg === 'long-queue') { exampleResearchBoard(ctx.root, ctx.now); exampleLongQueue(ctx.root, ctx.now) }
   if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now); exampleCardChat(ctx.root, ctx.now) }
+  if (ctx.arg === 'canvas-view') exampleBoard(ctx.root, ctx.now)
+  if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view' || ctx.arg === 'canvas-work' || ctx.arg === 'canvas-throughput') exampleCanvas(ctx.root, ctx.now, ctx.arg.slice('canvas-'.length) as 'a2ui' | 'view' | 'work' | 'throughput')
   const port = ctx.port
   // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.

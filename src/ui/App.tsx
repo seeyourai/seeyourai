@@ -28,6 +28,7 @@ import { botTabOf, TASK_PARAM, taskHref, type BotTab } from './bot-tabs.ts'
 import { movedTo } from './links.ts'
 import { pageAt, pageOf, type Dest, type PageId } from './nav.ts'
 import { api } from './api.ts'
+import { isEmbed } from './embed.ts'
 
 export interface Route {
   /** `moved`: an old address, sent on to `to`. */
@@ -89,6 +90,8 @@ export const destOf = (route: Route): Dest => pageOf(route.tab).dest
 export function App() {
   const pathname = usePathname()
   const route = useMemo(() => parseRoute(pathname), [pathname])
+  // The canvas's frame (embed.ts): the page, with none of the dashboard's own chrome around it.
+  const embed = isEmbed(pathname.split('?')[1] ?? '')
 
   // An old address: replace it (so Back skips it) before anything is drawn.
   useLayoutEffect(() => { if (route.kind === 'moved' && route.to) navigate(route.to, { replace: true }) }, [route])
@@ -110,7 +113,7 @@ export function App() {
     : null
 
   return (
-    <AppLayout route={route} signOut={signOut}>
+    <AppLayout route={route} signOut={signOut} embed={embed}>
       {route.kind === 'bot' && route.bot
         ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} />
         : route.kind === 'task' && route.bot && route.task ? <TaskPage key={`${route.bot}/${route.task}`} bot={route.bot} id={route.task} />
