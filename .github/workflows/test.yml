@@ -1,14 +1,14 @@
 # Typecheck and the full test suite, on every push to main and every pull request.
 # Linux and macOS, because the harness supports both (launchd vs systemd, BSD vs GNU tools).
-# A change to docs or Markdown only runs nothing.
+# A change to docs, Markdown or the Android app (apps/android, a Gradle build) only runs nothing.
 name: Test
 
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '**.md']
+    paths-ignore: ['docs/**', '**.md', 'apps/android/**']
   pull_request:
-    paths-ignore: ['docs/**', '**.md']
+    paths-ignore: ['docs/**', '**.md', 'apps/android/**']
   workflow_dispatch:
 
 permissions:

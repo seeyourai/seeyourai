@@ -1,0 +1,24 @@
+# Gradle / Kotlin build output and caches
+build/
+.gradle/
+.kotlin/
+
+# machine-local: the Android SDK path
+local.properties
+
+# IDE
+.idea/
+*.iml
+captures/
+
+# built apps
+*.apk
+*.aab
+
+# signing keys and their passwords: never committed
+*.keystore
+*.jks
+*.p12
+keystore.properties
+google-services.json
+.env*

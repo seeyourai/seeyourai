@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DEBUG BUILDS ONLY: plain http to localhost, for testing against a throwaway daemon
+     reached through `adb reverse` (http://localhost is a secure context, so the mic works).
+     Release builds keep Android's default: no cleartext anywhere. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/network_security_config">
+        <!-- Spike trigger for the self-updater; debug builds only. -->
+        <receiver android:name=".DebugUpdateReceiver" android:exported="true" />
+    </application>
+</manifest>
