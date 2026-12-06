@@ -1,7 +1,8 @@
 // A bot's page has tabs, and the tab is in the address, so each can be linked, bookmarked and
 // gone back to: /bot/<name> is Chat, /bot/<name>/<tab> the others. What is open in a tab rides
-// along in the query: the file browser's folder as ?path= (Memory), a card's details as ?task=
-// (Board). Pure and import-free, so the tests compile it.
+// along in the query: the file browser's folder as ?path= (Memory). A card has a page of its own,
+// /bot/<name>/task/<id> (taskHref); an old `?task=` address on the Board is sent there (App.tsx).
+// Pure and import-free, so the tests compile it.
 
 export const BOT_TABS = [
   { id: 'chat', label: 'Chat' },
@@ -24,23 +25,24 @@ export function botTabOf(segment: string | undefined, path: string): BotTab {
   return !segment && path ? 'memory' : 'chat'
 }
 
-/** The query parameter that names the card open on a Board. */
+/** The query parameter that named the card open on a Board, before a card had a page of its own: only read, to send an old link on. */
 export const TASK_PARAM = 'task'
 
+/** The page of one card: where every link to a card goes. The id is encoded, so one with a dot or a slash survives. */
+export const taskHref = (bot: string, id: string): string => `/bot/${encodeURIComponent(bot)}/task/${encodeURIComponent(id)}`
+
 /**
- * The address of a bot's tab. `open` is what is open in it: the file browser's folder on Memory,
- * a task's id on Board (it is encoded, so an id with a dot or a slash survives); other tabs have
- * nothing to open and drop it.
+ * The address of a bot's tab. `open` is what is open in it: the file browser's folder on Memory;
+ * other tabs have nothing to open and drop it (a card is taskHref's).
  */
 export function botTabHref(bot: string, tab: BotTab, open = ''): string {
   const base = `/bot/${encodeURIComponent(bot)}${tab === 'chat' ? '' : `/${tab}`}`
   if (!open) return base
   if (tab === 'memory') return `${base}?path=${encodeURIComponent(open)}`
-  if (tab === 'board') return `${base}?${TASK_PARAM}=${encodeURIComponent(open)}`
   return base
 }
 
-/** The task a Board address names (`?task=`, decoded), or '' when it names none. */
+/** The task an old Board address names (`?task=`, decoded), or '' when it names none. */
 export function boardTaskOf(address: string): string {
   const q = address.split('?')[1] ?? ''
   return new URLSearchParams(q.split('#')[0]).get(TASK_PARAM) ?? ''

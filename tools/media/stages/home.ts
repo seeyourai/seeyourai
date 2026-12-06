@@ -10,7 +10,7 @@
 // a short one on researchbot's, and demo-m1's codebot answering with its own (Home's work queue); and
 // their logs of card changes (the Timeline), homebot's empty.
 
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 import { newTaskFile, patchTaskFile } from '../../../src/lib/bot/board.ts'
@@ -222,6 +222,15 @@ function exampleBoard(root: string, now: number): void {
   task(1, 'Water the tomatoes', 'Done', ['@helperbot'], 'Watered at 15:00.', 1000)
   task(2, 'Order new soil sensor batteries', 'In Progress', ['@helperbot'], 'Two AA, from the usual shop.', 1000, { priority: 'medium', made: 2 * DAY, touched: 2 * HOUR })
   task(3, 'Pick the plumber', 'To Do', ['@human'], 'Two quotes came in for the kitchen tap.\n\nThe first is 90 for the visit and 40 an hour; the second is 150 flat, with a week of warranty on the work.\n\nWhich one should I book? Reply on this card and I will make the call.', 2000, { priority: 'high', made: 3 * HOUR })
+  // Task 3 is the one the task page is pictured on: a Markdown description, acceptance criteria (one ticked), labels.
+  {
+    const file = join(dir, 'tasks', 'task-3 - Pick the plumber.md')
+    let raw = readFileSync(file, 'utf8')
+    raw = raw.replace('labels: []', 'labels:\n  - house\n  - quotes')
+    raw = raw.replace(/\n*$/, '\n') + '\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [x] #1 Both quotes are in writing\n- [ ] #2 One plumber is booked for the week of the 14th\n- [ ] #3 The other is told thank you\n<!-- AC:END -->\n'
+    raw = raw.replace('Two quotes came in for the kitchen tap.\n\nThe first is 90 for the visit and 40 an hour; the second is 150 flat, with a week of warranty on the work.', 'Two quotes came in for the **kitchen tap**.\n\n- The first is 90 for the visit and 40 an hour.\n- The second is 150 flat, with a week of *warranty* on the work.')
+    writeFileSync(file, raw)
+  }
   task(4, 'Confirm the dentist on Friday', 'To Do', ['@human'], 'The dentist asked for a yes or a no by Thursday.', 3000, { priority: 'medium', made: 4 * HOUR + 20 * 60_000, touched: 90 * 60_000 })
   task(5, 'Renew the library books', 'To Do', ['@helperbot'], 'Three are due on Monday.', 7000, { priority: 'low', made: 3 * DAY, touched: 2 * DAY })
   task(6, 'Order a new watering can', 'To Do', ['@helperbot'], 'The green one cracked.', 4000, { priority: 'medium', made: 2 * DAY, touched: 5 * HOUR })
@@ -270,7 +279,10 @@ function exampleFeed(root: string, now: number): void {
   write('helperbot', [
     [12 * MIN, 'status', 'task-2', 'Order new soil sensor batteries', { from: 'To Do', to: 'In Progress', why: 'The soil sensors reported low batteries tonight.' }],
     [35 * MIN, 'note', 'task-2', 'Order new soil sensor batteries', { text: 'An 8 pack is cheaper than two singles. Ordering that.' }],
-    [70 * MIN, 'assignee', 'task-3', 'Pick the plumber', { from: '@helperbot', to: '@human' }],
+    [40 * MIN, 'note', 'task-3', 'Pick the plumber', { text: 'The second quote includes the new washer. The first does not.' }],
+    [70 * MIN, 'assignee', 'task-3', 'Pick the plumber', { from: '@helperbot', to: '@human', why: 'I cannot choose between two prices for you.' }],
+    [100 * MIN, 'labels', 'task-3', 'Pick the plumber', { from: 'house', to: 'house, quotes' }],
+    [3 * HOUR + 40 * MIN, 'added', 'task-3', 'Pick the plumber', { to: 'To Do' }],
     [2 * HOUR, 'status', 'task-1', 'Water the tomatoes', { from: 'In Progress', to: 'Done', why: 'Watered at noon, as planned.' }],
     [3 * HOUR, 'reorder', 'task-7', 'Check the smoke alarms', { from: '3', to: '1', by: 'person' }],
     [3 * HOUR + 20 * MIN, 'priority', 'task-7', 'Check the smoke alarms', { from: 'medium', to: 'high', by: 'person' }],

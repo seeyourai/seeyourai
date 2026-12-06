@@ -56,14 +56,6 @@ export const MORE_ITEMS: readonly { page: PageId; icon: string; blurb: string }[
   { page: 'setup', icon: '🧰', blurb: 'Step by step: the checks, the Claude login, a first bot' },
 ]
 
-/** The way back from a page that sits under Home: a bot's page, Talk and New bot. The layout draws
- *  it above the page, so those pages do not each carry a copy. Null where there is none.
- *  Takes the route's `kind` and `tab` as App.tsx's parseRoute gives them. */
-export function backLink(route: { kind: string; tab: string }): { label: string; to: string } | null {
-  const under = route.kind === 'bot' || route.kind === 'new' || (route.kind === 'tab' && route.tab === 'talk')
-  return under ? { label: '← all bots', to: '/' } : null
-}
-
 /** One row of the phone's menu. */
 export interface MenuItem {
   /** A place's id (`bots`, `activity`, `schedules`, `more`) or, under More, a page's id. Badges are keyed by it. */

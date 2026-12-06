@@ -6,7 +6,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  assigneeKind, byPosition, changeBoard, compareWaiting, countBlocked, getComments, isDone, loadBoard, parseDoc, parseTask, patchTaskFile, stamp,
+  assigneeKind, byPosition, changeBoard, compareWaiting, countBlocked, getComments, getCriteria, setCriterion, isDone, loadBoard, parseDoc, parseTask, patchTaskFile, stamp,
   priorityOf, taskKey, waitingOnHuman, writeDoc, yamlScalar, type BoardTask,
 } from '../src/lib/bot/board.ts'
 import { queueIndex, type QueueStep } from '../src/ui/board-sort.ts'
@@ -382,5 +382,20 @@ describe('setting a priority', () => {
       await expect(changeBoard(dir, { action: 'edit', id: 'BACK-741', priority: 'urgent' }, NOW)).rejects.toThrow('priority must be')
       expect(await text(dir, T741)).toBe(before)
     })
+  })
+})
+
+describe('acceptance criteria', () => {
+  const body = '\n## Description\n\nDo it.\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 First thing\n- [x] #2 Second `thing`\n<!-- AC:END -->\n\n## Implementation Notes\n\nLater.\n'
+  test('read as Backlog.md writes them: number, text, ticked', () => {
+    expect(getCriteria(body)).toEqual([{ n: 1, text: 'First thing', checked: false }, { n: 2, text: 'Second `thing`', checked: true }])
+    expect(getCriteria('## Description\n\nNone here.')).toEqual([])
+  })
+  test('a criterion is ticked and unticked in place; nothing else changes', () => {
+    const ticked = setCriterion(body, 1, true)!
+    expect(ticked).toBe(body.replace('- [ ] #1', '- [x] #1'))
+    expect(setCriterion(ticked, 2, false)).toBe(ticked.replace('- [x] #2', '- [ ] #2'))
+    expect(setCriterion(body, 7, true)).toBeNull()
+    expect(setCriterion('no markers', 1, true)).toBeNull()
   })
 })

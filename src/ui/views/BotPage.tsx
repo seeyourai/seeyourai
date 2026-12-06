@@ -19,6 +19,8 @@ import { Link, useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../bot-tabs.ts'
 import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
+import { BotWorkSummary } from '../components/WorkSections.tsx'
+import { ReachButtons } from '../components/ReachButtons.tsx'
 import { AgendaView } from './AgendaView.tsx'
 
 function InventoryBlocks({ inv }: { inv: Inventory }) {
@@ -685,11 +687,15 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
       <Panel state={state} what={`Inspecting ${bot}`}>
         {inv => (
           <>
-            <h1 style={{ margin: '0 0 4px', fontSize: 26, letterSpacing: '-0.02em' }}>
-              {inv.bot}<span className="botname-host" style={{ fontSize: 18 }}>@{host ?? '…'}</span>
-            </h1>
-            <div className="mono-sm faint" style={{ marginBottom: 18 }}>{inv.dir}</div>
+            <div className="bot-title" style={{ marginBottom: 14 }}>
+              <h1 style={{ margin: '0 0 4px', fontSize: 26, letterSpacing: '-0.02em' }}>
+                {inv.bot}<span className="botname-host" style={{ fontSize: 18 }}>@{host ?? '…'}</span>
+              </h1>
+              <span className="sp" />
+              <ReachButtons bot={bot} />
+            </div>
             <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
+            <BotWorkSummary bot={bot} />
             <BotTabBar bot={bot} tab={tab} />
             {tab === 'chat' && <BotChatTab bot={bot} />}
             {tab === 'board' && <BoardTab bot={bot} />}
@@ -709,6 +715,9 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
                 <ModelEffortPanel bot={bot} />
                 <ChannelStatusPanel key={life} bot={bot} />
                 <BotConfigPanel bot={bot} />
+                <div className="small faint" style={{ marginTop: 18 }}>
+                  Folder <span className="mono-sm" style={{ wordBreak: 'break-all' }}>{inv.dir}</span>
+                </div>
               </>
             )}
           </>

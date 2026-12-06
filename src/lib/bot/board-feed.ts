@@ -324,18 +324,20 @@ async function tailLines(path: string, want: number): Promise<{ lines: string[];
 const newest = (a: { e: FeedEvent; i: number }, b: { e: FeedEvent; i: number }) => (a.e.ts < b.e.ts ? 1 : a.e.ts > b.e.ts ? -1 : b.i - a.i)
 
 /**
- * The newest `limit` events, newest first, older than `before` (an event's `ts`) when given.
+ * The newest `limit` events, newest first, older than `before` (an event's `ts`) when given, and
+ * only those of the card `id` when given (the filter is applied before the limit, so a page of one
+ * card's lines is full whenever the file holds that many).
  * Reads from the end of the file, as far back as it takes to find them. A change found late
  * carries its card file's time, which can be older than lines written before it, so the
  * result is ordered by `ts`, not by position.
  */
-export async function readFeed(botDir: string, o: { limit?: number; before?: string } = {}): Promise<FeedEvent[]> {
+export async function readFeed(botDir: string, o: { limit?: number; before?: string; id?: string } = {}): Promise<FeedEvent[]> {
   const limit = Math.max(1, Math.min(500, Math.floor(o.limit ?? 50) || 50))
   const path = feedPath(botDir)
   for (let want = limit * 2; ; want *= 4) {
     const { lines, whole } = await tailLines(path, want)
     const found = lines.map(parseLine).map((e, i) => ({ e, i })).filter((x): x is { e: FeedEvent; i: number } => x.e !== null)
-      .filter(x => !o.before || x.e.ts < o.before).sort(newest)
+      .filter(x => (!o.before || x.e.ts < o.before) && (!o.id || x.e.id === o.id)).sort(newest)
     if (found.length >= limit || whole || want > FEED_MAX_LINES * 4) return found.slice(0, limit).map(x => x.e)
   }
 }

@@ -11,17 +11,17 @@
 import { useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
-import { api, computerState, type BoardWaiting, type BotBrief, type BotWork, type BotState, type Peer } from '../api.ts'
+import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
 import { PriorityChip } from '../components/BoardTab.tsx'
+import { FleetWork } from '../components/WorkSections.tsx'
 import { botColor } from '../bot-identity.ts'
 import { botChat } from '../bot-chat.ts'
-import { botTabHref } from '../bot-tabs.ts'
-import { activityHref } from '../activity-view.ts'
+import { botTabHref, taskHref } from '../bot-tabs.ts'
 import { talkHref } from '../links.ts'
 import { BOT_STATUS, needsYouItems, statusOf, type NeedsYouItem } from '../bot-status.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
@@ -147,7 +147,7 @@ function WaitingOnYou({ emojiOf }: { emojiOf: Map<string, string | undefined> })
   return <WaitingList items={w.data?.waiting ?? []} emojiOf={emojiOf} />
 }
 
-/** The list itself: each row opens that task's card on its bot's Board. */
+/** The list itself: each row opens that task's page. */
 export function WaitingList({ items, emojiOf }: { items: BoardWaiting[]; emojiOf: Map<string, string | undefined> }) {
   if (!items.length) return null
   return (
@@ -155,7 +155,7 @@ export function WaitingList({ items, emojiOf }: { items: BoardWaiting[]; emojiOf
       <div className="hosthead"><b>Waiting on you</b><span>{items.length} task{items.length === 1 ? '' : 's'} on your bots' boards</span></div>
       <div className="botlist">
         {items.map(i => (
-          <Link key={`${i.bot}/${i.id}`} className="botrow" to={botTabHref(i.bot, 'board', i.id)}>
+          <Link key={`${i.bot}/${i.id}`} className="botrow" to={taskHref(i.bot, i.id)}>
             <span className="av" style={emojiOf.get(i.bot) ? undefined : { background: botColor(i.bot), color: '#111' }} aria-hidden>
               {emojiOf.get(i.bot) || i.bot.charAt(0).toUpperCase()}
             </span>
@@ -174,53 +174,6 @@ export function WaitingList({ items, emojiOf }: { items: BoardWaiting[]; emojiOf
         ))}
       </div>
     </section>
-  )
-}
-
-/** What the bots are working on now and what is queued: this computer's bots, then the other computers' (named). */
-function WorkQueue() {
-  const w = usePoll(api.boardWork, 30_000)
-  return <WorkSections bots={[...(w.data?.bots ?? []), ...(w.data?.remote ?? [])]} loaded={!!w.data} />
-}
-
-/** Both sections, grouped by bot. Titles are text, never markup. A bot's name opens its Board; another computer's bot is named with the computer. */
-export function WorkSections({ bots, loaded = true }: { bots: BotWork[]; loaded?: boolean }) {
-  if (!loaded) return null
-  const nowBots = bots.filter(b => b.counts.now > 0)
-  const queueBots = bots.filter(b => b.counts.queue > 0)
-  const head = (b: BotWork) => b.host
-    ? <span className="wq-bot"><b>{b.bot}</b><span className="wq-host">on {b.host}</span></span>
-    : <Link className="wq-bot" to={botTabHref(b.bot, 'board')}><b>{b.bot}</b></Link>
-  const more = (shown: number, total: number) => total > shown ? <li className="wq-more">+{total - shown} more</li> : null
-  return (
-    <>
-      <section data-testid="work-now">
-        <div className="hosthead"><b>Working on now</b><span className="sp" /><Link className="tl-homelink" to={activityHref('work')}>Timeline ›</Link></div>
-        {nowBots.length === 0 ? <p className="wq-empty">Nothing in progress.</p> : (
-          <div className="botlist">
-            {nowBots.map(b => (
-              <div className="wq-group" key={`${b.host ?? ''}/${b.bot}`}>
-                {head(b)}
-                <ul className="wq-list">{b.now.map(t => <li key={t.id + t.title}>{t.title}</li>)}{more(b.now.length, b.counts.now)}</ul>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-      <section data-testid="work-queue">
-        <div className="hosthead"><b>Queue</b></div>
-        {queueBots.length === 0 ? <p className="wq-empty">Nothing queued.</p> : (
-          <div className="botlist">
-            {queueBots.map(b => (
-              <div className="wq-group" key={`${b.host ?? ''}/${b.bot}`}>
-                {head(b)}
-                <ol className="wq-list wq-numbered">{b.queue.map((t, i) => <li key={t.id + t.title} value={t.position ?? i + 1}>{t.title}</li>)}{more(b.queue.length, b.counts.queue)}</ol>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-    </>
   )
 }
 
@@ -264,7 +217,7 @@ export function HomeView() {
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : emojiOf.get(k.slice(4)) || '⚠️')} />
       <WaitingOnYou emojiOf={emojiOf} />
-      <WorkQueue />
+      <FleetWork peers={peers.data?.peers} />
       {groups.map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
           <HostHead g={g} peer={peerOf.get(g.host)} now={now} />

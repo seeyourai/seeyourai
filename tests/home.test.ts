@@ -469,9 +469,9 @@ describe('"Waiting on you"', () => {
   const item = (bot: string, id: string, title: string) => ({ bot, id, title, status: 'To Do', priority: 'none', blocks: 0, updated: '2026-12-03 10:00' })
   const hrefsOf = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(m => m[1]!)
 
-  test("each row opens that task's card on its bot's Board, not the Board alone", () => {
+  test("each row opens that task's page, not the Board", () => {
     const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('alpha', 'back-100.2', 'Choose the paint'), item('beta', 'TASK 7', 'Sign the form')], emojiOf: new Map() }))
-    expect(hrefsOf(html)).toEqual(['/bot/alpha/board?task=back-100.2', '/bot/beta/board?task=TASK%207'])
+    expect(hrefsOf(html)).toEqual(['/bot/alpha/task/back-100.2', '/bot/beta/task/TASK%207'])
     expect(html).toContain('Choose the paint')
   })
   test('nothing waiting: nothing drawn', () => {
@@ -479,31 +479,71 @@ describe('"Waiting on you"', () => {
   })
 })
 
-const { WorkSections } = (await ui('views/HomeView.tsx')) as { WorkSections: (p: { bots: { bot: string; host?: string; now: { id: string; title: string }[]; queue: { id: string; title: string; position: number }[]; counts: { now: number; queue: number } }[]; loaded?: boolean }) => ReactElement }
+type WorkBot = { bot: string; host?: string; now: { id: string; title: string }[]; queue: { id: string; title: string; position: number }[]; counts: { now: number; queue: number } }
+const { WorkSections } = (await ui('components/WorkSections.tsx')) as {
+  WorkSections: (p: { bots: WorkBot[]; loaded?: boolean; peers?: { name: string; ip: string; port: number; self?: boolean; reachable?: boolean }[]; named?: boolean; quiet?: boolean; timeline?: boolean }) => ReactElement
+}
 
 describe('"Working on now" and "Queue"', () => {
-  const bot = (name: string, now: string[], queue: string[], o: { host?: string; total?: number } = {}) => ({
+  const bot = (name: string, now: string[], queue: string[], o: { host?: string; total?: number } = {}): WorkBot => ({
     bot: name, ...(o.host ? { host: o.host } : {}),
     now: now.map((title, i) => ({ id: `N${i}`, title })), queue: queue.map((title, i) => ({ id: `Q${i}`, title, position: i + 1 })),
     counts: { now: now.length, queue: o.total ?? queue.length },
   })
-  const html = (bots: Parameters<typeof WorkSections>[0]['bots']) => renderToStaticMarkup(createElement(WorkSections, { bots }))
+  const html = (bots: WorkBot[], more: object = {}) => renderToStaticMarkup(createElement(WorkSections, { bots, ...more }))
+  const hrefs = (h: string) => [...h.matchAll(/href="([^"]*)"/g)].map(m => m[1]!)
 
-  test('titles under their bot, the name opens its Board, queue items are numbered', () => {
+  test('titles under their bot, the name opens its page, queue items are numbered', () => {
     const h = html([bot('helperbot', ['Write docs'], ['Fix login', 'Add tests']), bot('notesbot', [], ['Tidy notes'])])
     expect(h).toContain('href="/bot/helperbot/board"')
     expect(h).toContain('href="/activity"') // the way into the timeline
     expect(h).toContain('Write docs')
-    expect(h).toMatch(/<li value="1">Fix login<\/li><li value="2">Add tests<\/li>/)
-    expect(h).toMatch(/notesbot[\s\S]*<li value="1">Tidy notes/)
+    expect(h).toMatch(/<li value="1"><a [^>]*>Fix login<\/a><\/li><li value="2"><a [^>]*>Add tests<\/a><\/li>/)
+    expect(h).toMatch(/notesbot[\s\S]*<li value="1">/)
     // notesbot has nothing in progress, so it is not in the Now section
     expect(h.split('data-testid="work-queue"')[0]).not.toContain('notesbot')
   })
-  test("another computer's bot is named with the computer and is not a link", () => {
-    const h = html([bot('farbot', ['Remote job'], [], { host: 'examplebox' })])
-    expect(h).toContain('on examplebox')
-    expect(h).not.toContain('/bot/farbot') // the only link is the one to the timeline
-    expect(h.match(/href="/g)?.length).toBe(1)
+  test('every line is a link to its card\'s page', () => {
+    const h = html([bot('helperbot', ['Write docs'], ['Fix login'])])
+    expect(hrefs(h)).toContain('/bot/helperbot/task/N0')
+    expect(hrefs(h)).toContain('/bot/helperbot/task/Q0')
+    expect(h).toMatch(/<a class="wq-card" href="\/bot\/helperbot\/task\/N0"[^>]*>Write docs<\/a>/)
+  })
+  test('a line with no id stays text', () => {
+    const b = bot('helperbot', ['No id here'], [])
+    b.now[0]!.id = ''
+    const h = html([b])
+    expect(h).toContain('No id here')
+    expect(hrefs(h).some(x => x.includes('/task/'))).toBe(false)
+  })
+  test('Call opens Talk, Text opens its chat: 44px buttons with names', () => {
+    const h = html([bot('helperbot', ['Write docs'], [])])
+    expect(hrefs(h)).toContain('/talk?bot=helperbot')
+    expect(hrefs(h)).toContain('/bot/helperbot')
+    expect(h).toContain('Call helperbot')
+    expect(h).toContain('Text helperbot')
+    expect(h).toContain('class="reach-btn"')
+  })
+  test("another computer's bot is named with the computer; with its address known, its lines go to that computer's dashboard", () => {
+    const peers = [{ name: 'demo-m1', ip: '10.0.0.7', port: 4300 }]
+    const h = html([bot('farbot', ['Remote job'], [], { host: 'demo-m1' })], { peers })
+    expect(h).toContain('on demo-m1')
+    expect(hrefs(h)).toContain('http://10.0.0.7:4300/bot/farbot/task/N0')
+    expect(hrefs(h)).toContain('http://10.0.0.7:4300/bot/farbot/board')
+    // Talk and chat for it go through THIS dashboard, as bot@host.
+    expect(hrefs(h)).toContain('/talk?bot=farbot%40demo-m1')
+  })
+  test("another computer's bot with no known address: text, never a made-up link", () => {
+    const h = html([bot('farbot', ['Remote job'], [], { host: 'demo-m1' })])
+    expect(h).toContain('on demo-m1')
+    expect(hrefs(h).some(x => x.startsWith('http'))).toBe(false)
+    expect(hrefs(h).some(x => x.includes('/task/'))).toBe(false)
+    expect(h).toContain('Remote job')
+  })
+  test('a computer that is not answering has no Call or Text', () => {
+    const peers = [{ name: 'demo-m1', ip: '10.0.0.7', port: 4300, reachable: false }]
+    const h = html([bot('farbot', ['Remote job'], [], { host: 'demo-m1' })], { peers })
+    expect(h).not.toContain('class="reach"')
   })
   test('more than shown says how many more; a title is text, not markup', () => {
     const h = html([bot('helperbot', [], ['<img src=x onerror=alert(1)>'], { total: 25 })])
@@ -516,5 +556,12 @@ describe('"Working on now" and "Queue"', () => {
     expect(h).toContain('Nothing in progress.')
     expect(h).toContain('Nothing queued.')
     expect(renderToStaticMarkup(createElement(WorkSections, { bots: [], loaded: false }))).toBe('')
+  })
+  test("on one bot's page: no name above, no timeline link, and nothing at all when it has neither", () => {
+    const one = html([bot('helperbot', ['Write docs'], ['Fix login'])], { named: false, quiet: true, timeline: false })
+    expect(one).toContain('Write docs')
+    expect(one).not.toContain('wq-head')
+    expect(one).not.toContain('/activity')
+    expect(html([], { named: false, quiet: true, timeline: false })).toBe('')
   })
 })

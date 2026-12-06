@@ -11,15 +11,6 @@ export const laneCards = (board: Board, status: string, mode: SortMode): BoardTa
   sortLane(laneOf(board, status), mode, isDone(status, board.statuses))
 
 /**
- * The card whose details the address names. `stale`: it names one the board does not have
- * (deleted, or an old link), so the board shows no sheet and the address should be cleaned up.
- */
-export function cardOpen(board: Board, id: string | null): { task: BoardTask | null; stale: boolean } {
-  const task = id ? board.tasks.find(t => t.id === id) ?? null : null
-  return { task, stale: !!id && !task }
-}
-
-/**
  * Where a dragged card lands: its index among the lane's OTHER cards (the number the daemon's
  * `move` takes). `over` is the card the pointer is on and `after` whether it is in that card's
  * lower half; no card (the lane's empty space) means the end.

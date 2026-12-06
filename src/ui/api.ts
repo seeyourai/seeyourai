@@ -801,8 +801,10 @@ export const api = {
   /** One change on a bot's board; answers the whole board, and whether the bot was mailed about it. */
   boardChange: (bot: string, act: BoardAction) => postJSON<BotBoard & { ok: true; mailed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/board`, act),
   boardWork: () => getJSON<BoardWork>('/api/board/work'),
+  /** This computer's bots only: no other computer is asked (a bot's own page needs no more). */
+  boardWorkHere: () => getJSON<BoardWork>('/api/board/work?local=1'),
   /** The log of card changes: one bot's, or (no bot) every bot on this computer. */
-  boardFeed: (bot: string | undefined, o: { limit?: number; before?: string } = {}) => getJSON<BoardFeedPage>(feedUrl(bot, o)),
+  boardFeed: (bot: string | undefined, o: { limit?: number; before?: string; id?: string } = {}) => getJSON<BoardFeedPage>(feedUrl(bot, o)),
   boardWaiting: () => getJSON<{ waiting: BoardWaiting[] }>('/api/board/waiting'),
   botModel: (bot: string) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model`),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
