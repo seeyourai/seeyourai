@@ -25,6 +25,10 @@ export function detailsMenu(bot: string): { label: string; href: string }[] {
   ]
 }
 
+/** A schedule's page: what its prompt says, when it runs and how its runs went. `/schedules/<bot>/<name>`
+ *  (one address wherever it is opened from, so Back closes it and a link opens it). */
+export const scheduleHref = (bot: string, name: string): string => `/schedules/${encodeURIComponent(bot)}/${encodeURIComponent(name)}`
+
 const MOVED: Record<string, string> = { '/fleet': '/', '/agenda': '/schedules', '/grid': '/schedules/week' }
 
 /** Where an address that is no longer a page goes now, or null. An installed home-screen shortcut

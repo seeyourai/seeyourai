@@ -165,6 +165,17 @@ export function describeRunView(r: RunView, now = Date.now()): { mark: string; t
   }
 }
 
+/** A run's time with its day: "Fri, 9:00 AM". The history covers a week, so the weekday is enough. */
+export const runWhen = (iso: string): string =>
+  new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+
+/** How a bot's schedules reach it (SCHEDULE_DELIVERY, docs/SCHEDULES.md), in words. */
+export const DELIVERY_WORDS: Record<'type' | 'tracked' | 'channel', string> = {
+  type: 'Typed into the bot\'s session at once. Nothing is known about it after that.',
+  tracked: 'Typed when the bot is idle, and followed to the end.',
+  channel: 'Sent as a channel message when the bot is idle, and followed to the end.',
+}
+
 /** "Last 24 h: 4 of 5 ran", not counting what is still running. */
 export function lastDayLine(t: RunTally): string {
   const done = t.ran + t.noReply + t.error + t.missed

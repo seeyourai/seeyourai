@@ -32,7 +32,7 @@ export const STAGES = {
   'talk-http': { host: 'demo-host', port: 4399, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'a Claude bot and a local-model bot, opened over plain http' },
   'new-bot-signed-in': { module: 'new-bot', arg: 'signed-in', host: 'demo-host', port: 4393, about: 'no bot yet, signed in to Claude' },
   'new-bot-signed-out': { module: 'new-bot', arg: 'signed-out', host: 'demo-host', port: 4393, about: 'no bot yet, not signed in to Claude' },
-  'schedule-runs': { host: 'demo-host', port: 4394, about: 'one bot with four schedules: ran, no reply, an error, never reached' },
+  'schedule-runs': { host: 'demo-host', port: 4394, about: 'two bots with six schedules: ran, no reply, an error, never reached; one has a prompt and options' },
   'talk-open': { host: 'demo-host', port: 4397, about: 'three bots, one on another computer, and a chat beside Telegram, mail and schedules' },
   'home-channels': { host: 'demo-host', port: 4397, about: 'three bots whose last word was on Telegram, mail and web chat, and another computer with two more' },
   capacity: {

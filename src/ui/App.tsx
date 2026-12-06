@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { navigate, usePathname } from './hooks.ts'
 import { HomeView } from './views/HomeView.tsx'
 import { AgendaView } from './views/AgendaView.tsx'
+import { ScheduleDetailView } from './views/ScheduleDetailView.tsx'
 import { ActivityView } from './views/ActivityView.tsx'
 import { UsageView } from './views/UsageView.tsx'
 import { CapacityView } from './views/CapacityView.tsx'
@@ -24,20 +25,22 @@ import { MoreView } from './views/MoreView.tsx'
 import { BotPage } from './views/BotPage.tsx'
 import { AccessView } from './views/AccessView.tsx'
 import { Link } from './components/bot-parts.tsx'
-import { botTabOf, type BotTab } from './bot-tabs.ts'
+import { botTabHref, botTabOf, type BotTab } from './bot-tabs.ts'
 import { movedTo } from './links.ts'
 import { DESTS, pageAt, pageOf, type Dest, type PageId } from './nav.ts'
 import { api } from './api.ts'
 
 interface Route {
   /** `moved`: an old address, sent on to `to`. */
-  kind: 'tab' | 'bot' | 'new' | 'setup' | 'moved'
+  kind: 'tab' | 'bot' | 'new' | 'setup' | 'moved' | 'schedule'
   /** The page (nav.ts PAGES). A bot's page and New bot are under Home. */
   tab: PageId
   to?: string
   /** No page has this address: Home is shown instead. */
   unknown?: true
   bot?: string
+  /** A schedule's page: the schedule's name (its bot is `bot`). */
+  schedule?: string
   /** A bot's page: which of its tabs (bot-tabs.ts). */
   botTab?: BotTab
   path?: string
@@ -56,6 +59,9 @@ export function parseRoute(pathname: string): Route {
     const path = query.get('path') ?? ''
     return { kind: 'bot', tab: 'home', bot: decodeURIComponent(bot[1]), botTab: botTabOf(bot[2], path), path }
   }
+  // /schedules/<bot>/<name>: one schedule (links.ts scheduleHref). /schedules/week has one segment, so it stays a page.
+  const sched = /^\/schedules\/([^/]+)\/([^/]+)\/?$/.exec(p)
+  if (sched) return { kind: 'schedule', tab: 'schedules', bot: decodeURIComponent(sched[1]!), schedule: decodeURIComponent(sched[2]!) }
   // `made` = a bot made here a moment ago, whose start is being watched.
   if (/^\/new\/?$/.test(p)) return { kind: 'new', tab: 'home', bot: query.get('made') ?? undefined }
   if (/^\/setup\/?$/.test(p)) return { kind: 'setup', tab: 'setup', on: query.get('on') ?? undefined, model: query.get('model') ?? undefined, bot: query.get('bot') ?? undefined }
@@ -93,6 +99,7 @@ function Wordmark() {
 function currentLabel(route: Route): string {
   if (route.kind === 'new') return 'New bot'
   if (route.kind === 'bot') return route.bot ?? 'Bot'
+  if (route.kind === 'schedule') return route.schedule ?? 'Schedule'
   return pageOf(route.tab).label
 }
 
@@ -112,8 +119,19 @@ function DestLinks({ route, variant }: { route: Route; variant: 'side' | 'tabbar
   )
 }
 
-/** Above a page, the way back to where it sits: More's pages say so; Schedules has List and Week. */
+/** Above a page, the way back to where it sits: More's pages say so; Schedules has List and Week; a schedule says which bot it is on. */
 function PageHead({ route }: { route: Route }) {
+  if (route.kind === 'schedule' && route.bot) {
+    return (
+      <nav className="page-crumb" aria-label="Breadcrumb">
+        <Link to={tabHref('schedules')}>Schedules</Link>
+        <span aria-hidden>›</span>
+        <Link to={botTabHref(route.bot, 'schedules')}>{route.bot}</Link>
+        <span aria-hidden>›</span>
+        <span aria-current="page">{route.schedule}</span>
+      </nav>
+    )
+  }
   if (route.kind === 'bot' || route.kind === 'new' || route.kind === 'moved') return null
   const page = pageOf(route.tab)
   if (page.dest === 'more' && page.id !== 'more') {
@@ -187,6 +205,7 @@ export function App() {
 
         {route.kind === 'bot' && route.bot
           ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} />
+          : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
           : route.kind === 'new' ? <NewBotView made={route.bot} />
           : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
           : route.kind === 'moved' ? null

@@ -1,6 +1,7 @@
-// The "Did they run?" card of the Schedules page. helperbot has four schedules and one example
-// transcript: yesterday every one ran; today one ran this morning, one was sent and never
-// answered, one got an error answer (logged out), and one never reached it.
+// The Schedules page. helperbot has four schedules and one example transcript: yesterday every one
+// ran; today one ran this morning, one was sent and never answered, one got an error answer
+// (logged out), and one never reached it. alpha has two: one ran, one never reached it. Its
+// tidy-notes has a prompt of some length and `ack: required`, for the schedule's own page.
 
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -17,52 +18,85 @@ const daily = (now: number, hoursAgo: number, minute = 0) => `${minute} ${new Da
 const lastSlot = (cron: string, now: number) => runsBetween(cron, new Date(now - DAY), new Date(now), 2000).at(-1)!.getTime()
 
 
-function exampleMachine(root: string, host: string, now: number): void {
-  const home = join(root, '.seeyourai')
-  const botsDir = join(home, 'bots')
-  mkdirSync(botsDir, { recursive: true })
-  const dir = join(root, 'bots', 'helperbot')
-  mkdirSync(join(dir, 'schedules'), { recursive: true })
-  writeFileSync(join(dir, 'AGENTS.md'), '# helperbot\n')
-  writeFileSync(join(botsDir, 'helperbot.env'), `BOT_DIR=${dir}\nBOT_CMD='claude'\n`)
+/** The prompt of helperbot's tidy-notes: made up, long enough to read as a real one. */
+const TIDY_PROMPT = `# Tidy the notes
 
-  const crons = {
-    'morning-brief': daily(now, 4, 0),
-    'inbox-digest': daily(now, 2, 30),
-    'tidy-notes': daily(now, 1, 15),
-    'nightly-backup': daily(now, 7, 0),
-  }
-  for (const [name, cron] of Object.entries(crons)) {
+Look through the notes folder and tidy it:
+
+1. Merge notes that cover the same thing into one.
+2. Move anything older than a month into archive/.
+3. Fix links that point at a note that was moved.
+
+Leave anything you are not sure about where it is, and list it at the end.
+When you are done, say how many notes you merged and moved.
+`
+
+interface Example {
+  name: string
+  crons: Record<string, string>
+  /** Schedules whose file has more than a cron. */
+  files?: Record<string, { head?: string; body: string }>
+  /** Today: which ran, which were sent and never answered, which got an error. Yesterday every one ran. */
+  today: { ran?: string[]; noReply?: string[]; error?: string[] }
+}
+
+function writeBot(root: string, botsDir: string, now: number, e: Example): void {
+  const dir = join(root, 'bots', e.name)
+  mkdirSync(join(dir, 'schedules'), { recursive: true })
+  writeFileSync(join(dir, 'AGENTS.md'), `# ${e.name}\n`)
+  writeFileSync(join(botsDir, `${e.name}.env`), `BOT_DIR=${dir}\nBOT_CMD='claude'\n`)
+
+  const bodyOf = (name: string) => e.files?.[name]?.body ?? `Do the ${name.replace('-', ' ')}.\n`
+  for (const [name, cron] of Object.entries(e.crons)) {
     const file = join(dir, 'schedules', `${name}.md`)
-    writeFileSync(file, `---\ncron: "${cron}"\n---\nDo the ${name.replace('-', ' ')}.\n`)
+    writeFileSync(file, `---\ncron: "${cron}"\n${e.files?.[name]?.head ?? ''}---\n${bodyOf(name)}`)
     // Made a while ago (macOS moves the birth time back with it), so yesterday's slots count too.
     const ago = new Date(now - 40 * 3600_000)
     utimesSync(file, ago, ago)
   }
 
   const iso = (t: number) => new Date(t).toISOString()
-  const header = (name: string, due: number) => `[scheduled-tick ${tickStamp(new Date(due))}] Time to run the "${name}" schedule — its full instructions follow (also saved in schedules/${name}.md). Execute them now.\n\nDo the ${name.replace('-', ' ')}.`
+  const header = (name: string, due: number) => `[scheduled-tick ${tickStamp(new Date(due))}] Time to run the "${name}" schedule — its full instructions follow (also saved in schedules/${name}.md). Execute them now.\n\n${bodyOf(name).trim()}`
   const typed = (name: string, due: number) => ({ type: 'user', origin: { kind: 'human' }, promptSource: 'typed', message: { role: 'user', content: `\n\n<pasted_content id="1c97">\n${header(name, due)}\n</pasted_content>` }, timestamp: iso(due + 2000) })
   const says = (t: number, stop = 'end_turn') => ({ type: 'assistant', message: { role: 'assistant', model: 'claude-opus-5', stop_reason: stop, content: [{ type: 'text', text: 'Done.' }] }, timestamp: iso(t) })
   const loggedOut = (t: number) => ({ type: 'assistant', error: 'authentication_failed', isApiErrorMessage: true, message: { role: 'assistant', model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'Login expired · Please run /login' }] }, timestamp: iso(t) })
 
   const records: object[] = []
-  // Yesterday every one ran; today: ran, no reply, error, and the backup never came.
-  for (const [name, cron] of Object.entries(crons)) {
+  // Yesterday every one ran; today as `e.today` says, and what is in none of its lists never came.
+  for (const [name, cron] of Object.entries(e.crons)) {
     const y = lastSlot(cron, now) - DAY
     records.push(typed(name, y), says(y + 60_000, 'tool_use'), says(y + 2000 + 98_000))
   }
-  const brief = lastSlot(crons['morning-brief'], now)
-  records.push(typed('morning-brief', brief), says(brief + 40_000, 'tool_use'), says(brief + 2000 + 134_000))
-  const digest = lastSlot(crons['inbox-digest'], now)
-  records.push(typed('inbox-digest', digest))
-  const tidy = lastSlot(crons['tidy-notes'], now)
-  records.push(typed('tidy-notes', tidy), loggedOut(tidy + 3000))
+  for (const name of e.today.ran ?? []) {
+    const t = lastSlot(e.crons[name]!, now)
+    records.push(typed(name, t), says(t + 40_000, 'tool_use'), says(t + 2000 + 134_000))
+  }
+  for (const name of e.today.noReply ?? []) records.push(typed(name, lastSlot(e.crons[name]!, now)))
+  for (const name of e.today.error ?? []) {
+    const t = lastSlot(e.crons[name]!, now)
+    records.push(typed(name, t), loggedOut(t + 3000))
+  }
   records.sort((a, b) => String((a as { timestamp: string }).timestamp).localeCompare((b as { timestamp: string }).timestamp))
 
   const projects = join(root, '.claude', 'projects', escapeCwd(dir))
   mkdirSync(projects, { recursive: true })
   writeFileSync(join(projects, 'example.jsonl'), records.map(r => JSON.stringify(r) + '\n').join(''))
+}
+
+function exampleMachine(root: string, host: string, now: number): void {
+  const botsDir = join(root, '.seeyourai', 'bots')
+  mkdirSync(botsDir, { recursive: true })
+  writeBot(root, botsDir, now, {
+    name: 'helperbot',
+    crons: { 'morning-brief': daily(now, 4, 0), 'inbox-digest': daily(now, 2, 30), 'tidy-notes': daily(now, 1, 15), 'nightly-backup': daily(now, 7, 0) },
+    files: { 'tidy-notes': { head: 'ack: required\n', body: TIDY_PROMPT } },
+    today: { ran: ['morning-brief'], noReply: ['inbox-digest'], error: ['tidy-notes'] },
+  })
+  writeBot(root, botsDir, now, {
+    name: 'alpha',
+    crons: { 'plant-check': daily(now, 5, 0), 'bin-day': daily(now, 3, 30) },
+    today: { ran: ['plant-check'] },
+  })
 
   const { sh } = standIns(root)
   sh('tmux', 'exit 1')
