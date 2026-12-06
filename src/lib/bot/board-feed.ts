@@ -30,6 +30,7 @@ import { appendFile, mkdir, open, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { PRIORITIES, compareIds } from './board-model.ts'
+import { FEED_KINDS, type FeedBy, type FeedEvent, type FeedKind } from './board-feed-event.ts'
 
 export const FEED_FILE = 'board-feed.jsonl'
 export const INDEX_FILE = 'board-index.json'
@@ -44,31 +45,7 @@ const WHY_CAP = 300
 /** A card file older than this when it is noticed keeps its own time in the feed; a newer one is stamped now. */
 const LATE_MS = 5000
 
-/** `added`, `removed`, `status`, `note`, `reorder`, or the name of the field that changed. */
-export type FeedKind = 'added' | 'removed' | 'status' | 'title' | 'priority' | 'assignee' | 'labels' | 'dependencies' | 'reorder' | 'note' | 'description' | 'idea' | 'accepted' | 'sent-back'
-export const FEED_KINDS: readonly FeedKind[] = ['added', 'removed', 'status', 'title', 'priority', 'assignee', 'labels', 'dependencies', 'reorder', 'note', 'description', 'idea', 'accepted', 'sent-back']
-
-/** Who made the change: the bot (its CLI), the person (the dashboard), or not known (found by a compare with no hint). */
-export type FeedBy = 'bot' | 'person' | 'unknown'
-
-export interface FeedEvent {
-  /** ISO time. */
-  ts: string
-  bot: string
-  /** The card's id, so a page can link to it. */
-  id: string
-  title: string
-  kind: FeedKind
-  from?: string
-  to?: string
-  /** What a note appended, or what text changed. */
-  text?: string
-  /** On a status line: who the card is assigned to (`@name`, comma separated). */
-  who?: string
-  /** Why it was added, started, finished or moved, when the one who did it said. */
-  why?: string
-  by: FeedBy
-}
+export { FEED_KINDS, type FeedBy, type FeedEvent, type FeedKind }
 
 /** A card as the compare sees it: plain values, the three texts whole. */
 export interface CardSnapshot {

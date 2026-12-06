@@ -18,6 +18,7 @@ import { deviceKV } from '../chat-seen.ts'
 import { botTabHref, boardTaskOf } from '../bot-tabs.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { ErrorBox } from './basics.tsx'
+import { TimelineView } from './Timeline.tsx'
 
 type Act = (a: BoardAction) => Promise<boolean>
 
@@ -53,12 +54,26 @@ export function BoardTab({ bot }: { bot: string }) {
     else navigate(url, { replace: true })
   }
 
+  // The Board is the default; the Timeline is what changed on it. A card opened (from the timeline too) is on the Board.
+  const [view, setView] = useState<'board' | 'timeline'>('board')
+  useEffect(() => setView('board'), [bot])
+  const onTimeline = view === 'timeline' && !open
+
   if (!board) return poll.error ? <ErrorBox error={poll.error} /> : <div className="spin">Loading the board…</div>
   return (
     <>
+      <div className="tl-switch" role="group" aria-label="Show the">
+        {(['board', 'timeline'] as const).map(v => (
+          <button key={v} type="button" className={`tl-seg${(v === 'timeline') === onTimeline ? ' on' : ''}`} aria-pressed={(v === 'timeline') === onTimeline} onClick={() => { setView(v); if (open && v === 'timeline') onOpen(null, true) }}>
+            {v === 'board' ? 'Board' : 'Timeline'}
+          </button>
+        ))}
+      </div>
       {error && <ErrorBox error={error} />}
       {poll.error && !error && <ErrorBox error={`${poll.error}. Showing the last good board.`} />}
-      <BoardView bot={bot} board={board} act={act} open={open} onOpen={onOpen} sort={sort} onSort={onSort} />
+      {onTimeline
+        ? <TimelineView bot={bot} statuses={board.statuses} />
+        : <BoardView bot={bot} board={board} act={act} open={open} onOpen={onOpen} sort={sort} onSort={onSort} />}
     </>
   )
 }

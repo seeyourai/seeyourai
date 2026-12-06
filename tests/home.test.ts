@@ -492,6 +492,7 @@ describe('"Working on now" and "Queue"', () => {
   test('titles under their bot, the name opens its Board, queue items are numbered', () => {
     const h = html([bot('helperbot', ['Write docs'], ['Fix login', 'Add tests']), bot('notesbot', [], ['Tidy notes'])])
     expect(h).toContain('href="/bot/helperbot/board"')
+    expect(h).toContain('href="/activity?view=work"') // the way into the timeline
     expect(h).toContain('Write docs')
     expect(h).toMatch(/<li value="1">Fix login<\/li><li value="2">Add tests<\/li>/)
     expect(h).toMatch(/notesbot[\s\S]*<li value="1">Tidy notes/)
@@ -501,7 +502,8 @@ describe('"Working on now" and "Queue"', () => {
   test("another computer's bot is named with the computer and is not a link", () => {
     const h = html([bot('farbot', ['Remote job'], [], { host: 'examplebox' })])
     expect(h).toContain('on examplebox')
-    expect(h).not.toContain('href=')
+    expect(h).not.toContain('/bot/farbot') // the only link is the one to the timeline
+    expect(h.match(/href="/g)?.length).toBe(1)
   })
   test('more than shown says how many more; a title is text, not markup', () => {
     const h = html([bot('helperbot', [], ['<img src=x onerror=alert(1)>'], { total: 25 })])

@@ -21,6 +21,7 @@ import { PriorityChip } from '../components/BoardTab.tsx'
 import { botColor } from '../bot-identity.ts'
 import { botChat } from '../bot-chat.ts'
 import { botTabHref } from '../bot-tabs.ts'
+import { activityHref } from '../activity-view.ts'
 import { talkHref } from '../links.ts'
 import { BOT_STATUS, needsYouItems, statusOf, type NeedsYouItem } from '../bot-status.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
@@ -194,7 +195,7 @@ export function WorkSections({ bots, loaded = true }: { bots: BotWork[]; loaded?
   return (
     <>
       <section data-testid="work-now">
-        <div className="hosthead"><b>Working on now</b></div>
+        <div className="hosthead"><b>Working on now</b><span className="sp" /><Link className="tl-homelink" to={activityHref('work')}>Timeline ›</Link></div>
         {nowBots.length === 0 ? <p className="wq-empty">Nothing in progress.</p> : (
           <div className="botlist">
             {nowBots.map(b => (

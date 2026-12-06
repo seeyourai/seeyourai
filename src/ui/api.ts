@@ -13,6 +13,8 @@ import type { ChannelItem } from './chat-activity.ts'
 export type { ChannelItem }
 import type { ActivityEvent } from './activity-rows.ts'
 import type { Board, BoardAction, Priority } from '../lib/bot/board-model.ts'
+import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
+import { feedUrl } from './board-timeline.ts'
 export type { ActivityEvent }
 
 export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
@@ -592,6 +594,9 @@ export interface BotWorkItem { id: string; title: string; position?: number }
 export interface BotWork { bot: string; host?: string; now: BotWorkItem[]; queue: BotWorkItem[]; counts: { now: number; queue: number } }
 export interface BoardWork { bots: BotWork[]; remote?: BotWork[]; hosts?: { host: string; reachable: boolean; error?: string }[] }
 
+/** A page of the board feed (GET /api/bot/<name>/board/feed, or /api/board/feed for every bot on this computer): newest first; `next` goes back for the older page (`before=`), and is absent on the last. */
+export interface BoardFeedPage { bot?: string; events: FeedEvent[]; next?: string }
+
 export interface TermSession { name: string; running: boolean }
 export interface AdhocSession { name: string; running?: boolean }
 export interface TermSessions { bots: TermSession[]; adhoc: AdhocSession[] }
@@ -796,6 +801,8 @@ export const api = {
   /** One change on a bot's board; answers the whole board, and whether the bot was mailed about it. */
   boardChange: (bot: string, act: BoardAction) => postJSON<BotBoard & { ok: true; mailed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/board`, act),
   boardWork: () => getJSON<BoardWork>('/api/board/work'),
+  /** The log of card changes: one bot's, or (no bot) every bot on this computer. */
+  boardFeed: (bot: string | undefined, o: { limit?: number; before?: string } = {}) => getJSON<BoardFeedPage>(feedUrl(bot, o)),
   boardWaiting: () => getJSON<{ waiting: BoardWaiting[] }>('/api/board/waiting'),
   botModel: (bot: string) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model`),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
