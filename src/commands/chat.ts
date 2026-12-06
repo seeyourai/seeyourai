@@ -17,6 +17,7 @@ import {
 import { sleep as realSleep } from '../lib/system/proc.ts'
 import { readTail } from '../lib/claude/transcript.ts'
 import { spokenText } from '../lib/talk/talk-journal.ts'
+import { parseSurface, type Surface } from '../lib/channels/surface.ts'
 import { markerLine } from '../lib/channels/chat-markers.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
 
@@ -27,6 +28,8 @@ export interface ChatMessage {
   id: string
   /** The other seeyourai host it came through, when the gate knows (sign-in on). Absent = this machine's own pages. */
   from_host?: string
+  /** Which surface of the web channel typed it (lib/channels/surface.ts); a hint. Absent = unknown. */
+  surface?: Surface
   /** Ids of the messages this "out" line answers because the bot never called `reply` (reply-fallback.ts). */
   fallback_for?: string[]
   /** Folded from the thread's reaction lines; absent when there are none. */
@@ -240,8 +243,9 @@ export async function appendMessage(
   direction: 'in' | 'out',
   text: string,
   fromHost?: string,
+  surface?: Surface,
 ): Promise<ChatMessage> {
-  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}) }
+  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}) }
   return appendThreadLine(home, bot, threadId, rec)
 }
 

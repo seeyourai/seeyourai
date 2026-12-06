@@ -7,6 +7,8 @@
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
+import type { Surface } from '../lib/channels/surface.ts'
+import { currentSurface } from './surface.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import { registerBots, registerEmojis } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
@@ -727,6 +729,8 @@ export interface ChatLine {
   reactions?: ReactionSummary[]
   /** The other host it was sent through. */
   from_host?: string
+  /** Which surface it was typed on (lib/channels/surface.ts). Absent = unknown. */
+  surface?: Surface
 }
 export interface VoiceAvailability {
   /** early: the host knows `?early=1`. Absent = it does not, and would queue such a clip like any other: do not send one. */
@@ -945,7 +949,7 @@ export const api = {
     getJSON<{ messages: ChatLine[] }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}`),
   chatSend: (bot: string, thread: string, text: string) =>
     postJSON<{ ok: true; id: string; thread: string }>(
-      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text }),
+      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text, surface: currentSurface() }),
   // 👍 a message, or remove=true to take it back. Answers with the message's reactions.
   chatReact: (bot: string, thread: string, target: string, emoji: string, remove?: boolean) =>
     postJSON<{ ok: true; target: string; emoji: string; on: boolean; reactions: ReactionSummary[] }>(
@@ -956,6 +960,8 @@ export const api = {
     const form = new FormData()
     for (const f of files) form.append('file', f, f.name)
     if (caption.trim()) form.append('text', caption)
+    const surface = currentSurface()
+    if (surface) form.append('surface', surface)
     return requestJSON<{ ok: true; id: string; thread: string }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/attach`, { method: 'POST', body: form })
   },

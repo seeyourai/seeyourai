@@ -43,6 +43,8 @@ import { partiesOf, whoOf } from '../chat-people.ts'
 import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, type Channel, type ChatFilter } from '../chat-timeline.ts'
 import { copyText } from '../copy-text.ts'
 import { parseAbout } from '../../lib/channels/task-about.ts'
+import { parseSurface, SURFACE_LABEL } from '../../lib/channels/surface.ts'
+import { Badge } from '@/components/ui/badge'
 import { TaskChip } from './TaskChip.tsx'
 
 /** A code block in a message: monospace, scrolls sideways, its own Copy (just this block). */
@@ -522,7 +524,7 @@ function MessageRow({
             {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} />}
             <div className="chat-meta tiny faint">
-              <ChannelTags tags={tags} />{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}
+              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}
             </div>
           </div>
           {canReact && (
@@ -536,6 +538,13 @@ function MessageRow({
       </div>
     </div>
   )
+}
+
+/** Which surface of the web channel the person typed it on: "phone app", quiet and dashed. Nothing when unknown. A hint, not a fact. */
+export function SurfaceBadge({ surface }: { surface?: unknown }) {
+  const s = parseSurface(surface)
+  if (!s) return null
+  return <Badge variant="dashed" className="mr-1 h-4 px-1.5 text-[10px]" data-surface={s}>{SURFACE_LABEL[s]}</Badge>
 }
 
 /** Where a message was, as small tags: "Web", "Telegram", or both. Nothing when the chat shows one channel. */
