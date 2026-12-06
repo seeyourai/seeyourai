@@ -19,6 +19,8 @@ const throughputDrawn = `${drawn} && ['Finished', 'Queued', 'Thu', 'At this pace
 const phoneSheet = `!!document.querySelector('[data-slot="sheet-content"].canvas-pane') && !!document.querySelector('.chat-scroll')`
 /** A phone with the sheet put away: the chip, and the conversation in full. */
 const phoneChat = `!!document.querySelector('.canvas-chip') && !document.querySelector('[data-slot="sheet-content"]') && !!document.querySelector('.chat-scroll')`
+/** The header says the canvas is old. */
+const stale = `(document.querySelector('.canvas-fresh')?.innerText ?? '').includes('may be out of date')`
 const PHONE: [number, number] = [390, 844]
 /** The tap: the same Button. */
 const tapDentist = async (page: import('playwright-core').Page) => { await page.locator('.canvas-a2ui').getByText('Confirm the dentist').click() }
@@ -51,6 +53,12 @@ export const scenes: Scene[] = [
   }),
   shot('canvas-throughput-phone', 'A bot answers "how fast are we going?": cards finished a day for a week, and how long the queue takes at that pace (phone)', 'canvas-throughput', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${throughputDrawn} && ${phoneSheet}`,
+  }),
+  shot('canvas-stale-phone', 'A canvas from two hours ago says so, calmly, and offers Refresh (phone)', 'canvas-stale-phone', {
+    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet} && ${stale}`,
+  }),
+  shot('canvas-stale-desktop', 'The same beside the conversation: "From 2 h ago · may be out of date", and Refresh (desktop)', 'canvas-stale-desktop', {
+    ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: `${a2uiDrawn} && ${stale}`,
   }),
   shot('canvas-a2ui-desktop', "A bot's Chat with its canvas beside it: two numbers and three things to tap (desktop)", 'canvas-a2ui', {
     ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
