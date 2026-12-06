@@ -6,6 +6,9 @@ export interface BoardComment { author: string; created: string; body: string }
 /** One acceptance criterion, as Backlog.md writes it: `- [ ] #1 text`. `n` is its number. */
 export interface Criterion { n: number; text: string; checked: boolean }
 
+/** One link on a card: an http(s) address, and the words the person gave it when they gave any. */
+export interface BoardLink { url: string; label?: string }
+
 export interface BoardTask {
   id: string
   title: string
@@ -23,6 +26,8 @@ export interface BoardTask {
   comments: BoardComment[]
   /** The acceptance criteria, when the card has some. */
   acceptance?: Criterion[]
+  /** Web links on the card (Backlog.md's `references`, the http(s) ones), in the order written. Absent when it has none. */
+  links?: BoardLink[]
 }
 
 export interface Board {
@@ -40,10 +45,12 @@ export interface Board {
 
 /** One change a person makes on the board: what the page sends, what the daemon applies. */
 export type BoardAction =
-  | { action: 'add'; title: string; description?: string; status?: string; assignee?: string[]; labels?: string[]; priority?: string; why?: string }
+  | { action: 'add'; title: string; description?: string; status?: string; assignee?: string[]; labels?: string[]; priority?: string; why?: string; links?: string[] }
   | { action: 'edit'; id: string; title?: string; description?: string; assignee?: string[]; labels?: string[]; dependencies?: string[]; priority?: string }
   | { action: 'move'; id: string; status: string; index?: number; why?: string }
-  | { action: 'done'; id: string; why?: string }
+  | { action: 'done'; id: string; why?: string; links?: string[] }
+  /** Add a web link to a card (with an optional label), or take it off (`remove`). */
+  | { action: 'link'; id: string; url: string; label?: string; remove?: boolean }
   | { action: 'note'; id: string; text: string }
   /** Tick (or untick) one acceptance criterion, by its number. */
   | { action: 'check'; id: string; n: number; checked: boolean }

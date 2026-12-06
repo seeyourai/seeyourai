@@ -14,6 +14,7 @@ import { byLabel, cardHref, detailsOf, groupByDay, joinPages, olderCursor, sente
 import { Empty, ErrorBox, Loading } from './basics.tsx'
 import { BotName } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
+import { LinkedText } from './LinkedText.tsx'
 
 /** Lines asked for at a time: the most the feed gives in one answer, so a night of work shows without "Load older". */
 const PAGE = 200
@@ -37,7 +38,7 @@ export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEve
       <div className="tl-line">
         {s.lead}<Link className="tl-card" to={cardHref(e)}>{e.title}</Link>{s.tail}
       </div>
-      {s.text && <blockquote className="tl-quote">{s.text}</blockquote>}
+      {s.text && <blockquote className="tl-quote"><LinkedText text={s.text} links /></blockquote>}
       {s.why && <blockquote className="tl-quote tl-why">{s.why}</blockquote>}
       {details.length > 0 && (
         <>

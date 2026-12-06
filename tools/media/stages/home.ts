@@ -244,6 +244,12 @@ function exampleBoard(root: string, now: number): void {
     raw = raw.replace('Two quotes came in for the kitchen tap.\n\nThe first is 90 for the visit and 40 an hour; the second is 150 flat, with a week of warranty on the work.', 'Two quotes came in for the **kitchen tap**.\n\n- The first is 90 for the visit and 40 an hour.\n- The second is 150 flat, with a week of *warranty* on the work.')
     writeFileSync(file, raw)
   }
+  // Task 2 carries two links, for the picture of the Links box: a pull request on an example repository and a plain page.
+  {
+    const file = join(dir, 'tasks', 'task-2 - Order new soil sensor batteries.md')
+    const raw = patchTaskFile(readFileSync(file, 'utf8'), { links: [{ url: 'https://github.com/example-org/example-repo/pull/92' }, { url: 'https://example.com/docs/battery-sizes', label: 'Battery sizes' }] }, new Date(now - 2 * HOUR))
+    writeFileSync(file, raw)
+  }
   task(4, 'Confirm the dentist on Friday', 'To Do', ['@human'], 'The dentist asked for a yes or a no by Thursday.', 3000, { priority: 'medium', made: 4 * HOUR + 20 * 60_000, touched: 90 * 60_000 })
   task(5, 'Renew the library books', 'To Do', ['@helperbot'], 'Three are due on Monday.', 7000, { priority: 'low', made: 3 * DAY, touched: 2 * DAY })
   task(6, 'Order a new watering can', 'To Do', ['@helperbot'], 'The green one cracked.', 4000, { priority: 'medium', made: 2 * DAY, touched: 5 * HOUR })

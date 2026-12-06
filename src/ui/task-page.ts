@@ -3,6 +3,7 @@
 // offers, and a few plain words. components/TaskPage.tsx draws it.
 
 import { assigneeKind, HUMAN, isDone, type BoardAction, type BoardTask } from '../lib/bot/board-model.ts'
+import { cleanLabel, normalizeLinkUrl } from '../lib/bot/board-links.ts'
 
 /** The card as it will be once `act` is applied: what is shown while the daemon is still answering. Changes that are not to this card, or are not a field, leave it as it was. */
 export function applyAction(task: BoardTask, act: BoardAction): BoardTask {
@@ -20,6 +21,15 @@ export function applyAction(task: BoardTask, act: BoardAction): BoardTask {
     }
     case 'check': return task.acceptance ? { ...task, acceptance: task.acceptance.map(c => (c.n === act.n ? { ...c, checked: act.checked } : c)) } : task
     case 'note': return { ...task, comments: [...task.comments, { author: HUMAN, created: '', body: act.text.trim() }] }
+    case 'link': {
+      const url = normalizeLinkUrl(act.url)
+      if (!url) return task
+      const have = task.links ?? []
+      if (act.remove) { const next = have.filter(l => l.url !== url); return { ...task, links: next.length ? next : undefined } }
+      const label = cleanLabel(act.label)
+      const one = { url, ...(label ? { label } : {}) }
+      return { ...task, links: have.some(l => l.url === url) ? have.map(l => (l.url === url ? one : l)) : [...have, one] }
+    }
     default: return task
   }
 }
