@@ -2,20 +2,25 @@
 // POST changes it (add, edit, move, done, note) and mails the bot one short line about the
 // change, from the dashboard, so it notices. GET /api/board/waiting is the tasks assigned to
 // the person, across this computer's bots, for Home, in the order to do them (priority, then
-// what they unblock, then age).
+// what they unblock, then age). GET /api/board/work is each bot's Now (In Progress) and numbered
+// Queue (To Do): this computer's bots and, unless ?local=1, the other computers' too.
 //
 // Task text is the bot's and the person's own words: full access only, like the activity route.
 // Only the bot's own folder is read, from its declared BOT_DIR, and only backlog/.
 
 import { botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { BoardError, changeBoard, loadBoard, priorityOf, waitingOnHuman, type BoardAction } from '../lib/bot/board.ts'
+import { workOf } from '../lib/bot/board-work.ts'
 import { messageBot } from './mail.ts'
+import type { RemoteServices } from './remote-services.ts'
 import { errorText, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 
 export interface BoardOpts {
   botsDir?: string
   seeyouraiHome?: string
   hasSession: RosterOpts['hasSession']
+  /** The other computers (their work queues); absent = this computer only. */
+  remote?: Pick<RemoteServices, 'work'>
   /** The clock; a test passes its own. */
   now?: () => Date
   /** Tell the bot. Default: mail from the dashboard. A test passes its own. */
@@ -35,6 +40,21 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
       const boards = await Promise.all((await botRefs(bots)).map(async r => ({ bot: r.name, board: await loadBoard(r.dir) })))
       const waiting = waitingOnHuman(boards).map(({ bot, task, blocks }) => ({ bot, id: task.id, title: task.title, status: task.status, priority: priorityOf(task.priority), blocks, updated: task.updated || task.created }))
       return Response.json({ waiting }, nostore)
+    } catch (err) {
+      return no(errorText(err), 500)
+    }
+  }
+  if (url.pathname === '/api/board/work') {
+    // Another computer may ask for this computer's own bots (`local=1`, access 'host'); a person needs full access.
+    const peerAsking = ctx.access === 'host' && url.searchParams.get('local') === '1'
+    const denied = peerAsking ? null : requireFull(ctx.access)
+    if (denied) return denied
+    if (req.method !== 'GET') return no('GET only', 405)
+    try {
+      const mine = await Promise.all((await botRefs(bots)).map(async r => workOf(r.name, await loadBoard(r.dir))))
+      // Only the person's own page asks the other computers, and never when a peer is asking.
+      const peer = url.searchParams.get('local') === '1' || !o.remote ? null : await o.remote.work.get()
+      return Response.json({ bots: mine, ...(peer ? { remote: peer.bots, hosts: peer.hosts } : {}) }, nostore)
     } catch (err) {
       return no(errorText(err), 500)
     }

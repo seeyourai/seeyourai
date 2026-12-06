@@ -178,7 +178,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     return (
       (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
       (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
-      (await boardRoutes(req, url, ctx, opts)) ??
+      (await boardRoutes(req, url, ctx, { ...opts, remote })) ??
       (await terminalRoutes(req, url, ctx, opts)) ??
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster })) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote })) ??

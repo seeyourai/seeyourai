@@ -478,3 +478,41 @@ describe('"Waiting on you"', () => {
     expect(renderToStaticMarkup(createElement(WaitingList, { items: [], emojiOf: new Map() }))).toBe('')
   })
 })
+
+const { WorkSections } = (await ui('views/HomeView.tsx')) as { WorkSections: (p: { bots: { bot: string; host?: string; now: { id: string; title: string }[]; queue: { id: string; title: string; position: number }[]; counts: { now: number; queue: number } }[]; loaded?: boolean }) => ReactElement }
+
+describe('"Working on now" and "Queue"', () => {
+  const bot = (name: string, now: string[], queue: string[], o: { host?: string; total?: number } = {}) => ({
+    bot: name, ...(o.host ? { host: o.host } : {}),
+    now: now.map((title, i) => ({ id: `N${i}`, title })), queue: queue.map((title, i) => ({ id: `Q${i}`, title, position: i + 1 })),
+    counts: { now: now.length, queue: o.total ?? queue.length },
+  })
+  const html = (bots: Parameters<typeof WorkSections>[0]['bots']) => renderToStaticMarkup(createElement(WorkSections, { bots }))
+
+  test('titles under their bot, the name opens its Board, queue items are numbered', () => {
+    const h = html([bot('helperbot', ['Write docs'], ['Fix login', 'Add tests']), bot('notesbot', [], ['Tidy notes'])])
+    expect(h).toContain('href="/bot/helperbot/board"')
+    expect(h).toContain('Write docs')
+    expect(h).toMatch(/<li value="1">Fix login<\/li><li value="2">Add tests<\/li>/)
+    expect(h).toMatch(/notesbot[\s\S]*<li value="1">Tidy notes/)
+    // notesbot has nothing in progress, so it is not in the Now section
+    expect(h.split('data-testid="work-queue"')[0]).not.toContain('notesbot')
+  })
+  test("another computer's bot is named with the computer and is not a link", () => {
+    const h = html([bot('farbot', ['Remote job'], [], { host: 'examplebox' })])
+    expect(h).toContain('on examplebox')
+    expect(h).not.toContain('href=')
+  })
+  test('more than shown says how many more; a title is text, not markup', () => {
+    const h = html([bot('helperbot', [], ['<img src=x onerror=alert(1)>'], { total: 25 })])
+    expect(h).toContain('+24 more')
+    expect(h).toContain('&lt;img src=x')
+    expect(h).not.toContain('<img')
+  })
+  test('nothing at all: one quiet line each; not loaded yet: nothing', () => {
+    const h = html([])
+    expect(h).toContain('Nothing in progress.')
+    expect(h).toContain('Nothing queued.')
+    expect(renderToStaticMarkup(createElement(WorkSections, { bots: [], loaded: false }))).toBe('')
+  })
+})

@@ -28,6 +28,12 @@ export const scenes: Scene[] = [
     ready: onBoard,
     final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Priority' && !document.querySelector('[data-testid="card-position"]')`,
   }),
+  // Home: what each bot is working on now and what is queued, across the bots, the other computer's too.
+  shot('home-work-queue-phone', "Home's \"Working on now\" and \"Queue\": each bot's titles, the queue numbered, another computer's bot named with its computer (phone)", 'board', {
+    path: '/', size: [390, 844], motion: 'reduce', fullPage: true,
+    ready: `${drawn} && !!document.querySelector('[data-testid="work-queue"] ol') && document.body.innerText.includes('Write the release notes')`,
+    final: `document.querySelectorAll('[data-testid="work-queue"] ol li').length >= 6`,
+  }),
   shot('board-card-phone', "A task for you, opened from Home's \"Waiting on you\": what is asked, above its form (phone)", 'board', {
     path: '/bot/helperbot/board?task=task-3', size: [390, 844], motion: 'reduce',
     ready: `${drawn} && !!document.querySelector('[data-testid="board-sheet"] [data-testid="board-ask"]') && document.body.innerText.includes('Which one should I book?')`,

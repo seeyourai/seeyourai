@@ -6,7 +6,8 @@
 // codebot, and demo-linux, which answered once (buildbot) and then stopped.
 //
 // arg 'empty': a computer with no bot yet and every required machine check passing, for the welcome.
-// arg 'board': the same machine, with a to-do list on helperbot's Board, two things on it for you.
+// arg 'board': the same machine, with a to-do list on helperbot's Board, two things on it for you,
+// a short one on researchbot's, and demo-m1's codebot answering with its own (Home's work queue).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -233,11 +234,23 @@ function exampleBoard(root: string, now: number): void {
   finished.forEach((title, i) => task(13 + i, title, 'Done', ['@helperbot'], '', 2000 + i * 1000, { priority: i % 3 === 0 ? 'high' : i % 3 === 1 ? 'low' : undefined, made: (3 + i) * DAY, touched: (2 + i) * DAY }))
 }
 
+/** researchbot's own, shorter board: one thing in hand and two queued, for Home's Working on now and Queue. */
+function exampleResearchBoard(root: string, now: number): void {
+  const dir = join(root, 'bots', 'researchbot', 'backlog')
+  mkdirSync(join(dir, 'tasks'), { recursive: true })
+  writeFileSync(join(dir, 'config.yml'), 'statuses:\n  - To Do\n  - In Progress\n  - Done\ndefault_status: To Do\ntask_prefix: task\n')
+  const rows: [string, string, number][] = [['Summarise the energy tariffs', 'In Progress', 1000], ['Compare two heat pump quotes', 'To Do', 1000], ['Find the boiler manual', 'To Do', 2000]]
+  rows.forEach(([title, status, ordinal], i) => {
+    const raw = newTaskFile({ id: `task-${i + 1}`, title, status, assignee: ['@researchbot'], labels: [], ordinal, description: '' }, new Date(now - (i + 1) * HOUR))
+    writeFileSync(join(dir, 'tasks', `task-${i + 1} - ${title}.md`), raw)
+  })
+}
+
 export async function serve(ctx: StageCtx): Promise<void> {
   const empty = ctx.arg === 'empty'
   const bots = empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
-  if (ctx.arg === 'board') exampleBoard(ctx.root, ctx.now)
+  if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now) }
   const port = ctx.port
   // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.
@@ -252,6 +265,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const fromPeer = (host: string, path: string): Response => path === '/healthz' ? Response.json({ service: 'seeyourai', version: 'example' })
     : path === '/api/identity' ? Response.json({ service: 'seeyourai', version: 'example', os: host === 'demo-m1' ? 'darwin' : 'linux', hostname: host, port, bots: peerBots[host] })
     : path === '/api/fleet' ? Response.json({ bots: peerBots[host]!.map(b => ({ bot: b.name, running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }] })) })
+    : path === '/api/board/work' && ctx.arg === 'board' && host === 'demo-m1' ? Response.json({ bots: [{ bot: 'codebot', now: [{ id: 'task-1', title: 'Fix the flaky login test' }], queue: [{ id: 'task-2', title: 'Update the build image' }, { id: 'task-3', title: 'Write the release notes' }], counts: { now: 1, queue: 2 } }] })
     : new Response('not here', { status: 404 })
   fence(url => (url.hostname === PEER_IP ? fromPeer('demo-m1', url.pathname) : undefined))
   await startExample({

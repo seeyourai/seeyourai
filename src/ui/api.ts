@@ -587,6 +587,11 @@ const postJSON = <T>(path: string, body: unknown): Promise<T> => requestJSON<T>(
 export type BotBoard = Board & { bot: string }
 export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
 
+/** What each bot is working on and has queued (GET /api/board/work?fleet): this computer's bots in `bots`, the others' in `remote`. */
+export interface BotWorkItem { id: string; title: string; position?: number }
+export interface BotWork { bot: string; host?: string; now: BotWorkItem[]; queue: BotWorkItem[]; counts: { now: number; queue: number } }
+export interface BoardWork { bots: BotWork[]; remote?: BotWork[]; hosts?: { host: string; reachable: boolean; error?: string }[] }
+
 export interface TermSession { name: string; running: boolean }
 export interface AdhocSession { name: string; running?: boolean }
 export interface TermSessions { bots: TermSession[]; adhoc: AdhocSession[] }
@@ -790,6 +795,7 @@ export const api = {
   board: (bot: string) => getJSON<BotBoard>(`/api/bot/${encodeURIComponent(bot)}/board`),
   /** One change on a bot's board; answers the whole board, and whether the bot was mailed about it. */
   boardChange: (bot: string, act: BoardAction) => postJSON<BotBoard & { ok: true; mailed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/board`, act),
+  boardWork: () => getJSON<BoardWork>('/api/board/work'),
   boardWaiting: () => getJSON<{ waiting: BoardWaiting[] }>('/api/board/waiting'),
   botModel: (bot: string) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model`),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {

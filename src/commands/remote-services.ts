@@ -13,6 +13,7 @@ import { findPeer, type RemotePeer } from '../lib/channels/remote-bots.ts'
 import { createRemoteChatProxy, type RemoteChatProxy } from '../lib/channels/remote-chat-proxy.ts'
 import { createRemoteFleet } from '../lib/channels/remote-fleet.ts'
 import { createPeerLinks } from '../lib/bot/peer-links.ts'
+import { createPeerWork } from '../lib/bot/board-work.ts'
 import { hostRoute, isHostCall } from '../lib/access/host-credential.ts'
 import { normalizeIp } from '../lib/access/peer-access.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
@@ -176,6 +177,8 @@ export interface RemoteServices {
   fleet: ReturnType<typeof createRemoteFleet>
   /** What the other computers' bots serve (/api/links?fleet=1). */
   links: ReturnType<typeof createPeerLinks>
+  /** What the other computers' bots are working on and have queued (/api/board/work). */
+  work: ReturnType<typeof createPeerWork>
   proxy: RemoteChatProxy
 }
 
@@ -202,6 +205,7 @@ export function createRemoteServices(opts: RemoteServicesOpts): RemoteServices {
     computers,
     fleet: createRemoteFleet({ peers, hidden: host => !!computers.hiddenAs({ name: host }), fetch: opts.remoteFetch }),
     links: createPeerLinks({ peers, fetch: opts.remoteFetch }),
+    work: createPeerWork({ peers, fetch: opts.remoteFetch }),
     proxy: createRemoteChatProxy({
       resolvePeer: async host => {
         const hidden = computers.hiddenAs({ name: host })
