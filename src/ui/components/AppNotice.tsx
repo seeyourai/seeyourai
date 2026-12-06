@@ -4,6 +4,9 @@
 // app that has `app.install` (update >= 2) the row has an Update button, else it says the app will offer it.
 
 import { useEffect, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ANDROID_LATEST_URL, androidLink, type AndroidLink } from '../android-app.ts'
 import { appNotice, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readUpdateInfo, type InstallPhase, type AppFacts, type AppNotice as Notice, type AppUpdateInfo } from '../app-notice.ts'
 
@@ -74,30 +77,32 @@ export function MoreAppNotice() {
   const { more, canInstall, phase, install } = useAppNotice()
   if (!more) return null
   const v = installView(canInstall, phase, more.kind === 'update' ? more.versionName : '')
-  if (more.kind === 'uptodate') return <p className="mt-3 px-0.5 text-[12px] text-faint" data-testid="app-notice" data-kind="uptodate">Android app {more.versionName} · up to date</p>
+  if (more.kind === 'uptodate') return <p className="px-0.5 text-[12px] text-faint" data-testid="app-notice" data-kind="uptodate">Android app {more.versionName} · up to date</p>
   return (
-    <div className="card more-list mt-3" data-testid="app-notice" data-kind={more.kind}>
+    <Card className="gap-0 py-0" data-testid="app-notice" data-kind={more.kind}>
       {more.kind === 'get'
         ? (
-          <a className="more-row" href={more.link.href} download={more.link.download} data-testid="android-app">
-            <span className="more-ic" aria-hidden>📱</span>
-            <span className="t">
-              <span className="n">{more.link.label}</span>
-              <span className="s">Version {more.link.versionName}: install it once, then it updates itself from here</span>
-            </span>
-            <span className="more-go" aria-hidden>↓</span>
-          </a>
+          <Item asChild className="rounded-none px-4 py-2.5">
+            <a href={more.link.href} download={more.link.download} data-testid="android-app">
+              <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>📱</ItemMedia>
+              <ItemContent className="min-w-0 gap-0.5">
+                <ItemTitle className="text-sm font-normal">{more.link.label}</ItemTitle>
+                <ItemDescription className="line-clamp-none text-[12.5px]">Version {more.link.versionName}: install it once, then it updates itself from here</ItemDescription>
+              </ItemContent>
+              <span className="text-lg text-faint" aria-hidden>↓</span>
+            </a>
+          </Item>
         )
         : (
-          <div className="more-row" data-testid="android-app">
-            <span className="more-ic" aria-hidden>📱</span>
-            <span className="t">
-              <span className="n">App update available</span>
-              <span className="s" role="status">{v.line.replace(/\.$/, '')}</span>
-            </span>
-            {v.button && <button type="button" className="btn quiet flex-none" disabled={v.disabled} onClick={install} data-testid="app-install">{v.button}</button>}
-          </div>
+          <Item className="rounded-none px-4 py-2.5" data-testid="android-app">
+            <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>📱</ItemMedia>
+            <ItemContent className="min-w-0 gap-0.5">
+              <ItemTitle className="text-sm font-normal">App update available</ItemTitle>
+              <ItemDescription className="line-clamp-none text-[12.5px]" role="status">{v.line.replace(/\.$/, '')}</ItemDescription>
+            </ItemContent>
+            {v.button && <Button variant="quiet" size="sm" disabled={v.disabled} onClick={install} data-testid="app-install">{v.button}</Button>}
+          </Item>
         )}
-    </div>
+    </Card>
   )
 }

@@ -1,0 +1,28 @@
+// The small chips a card carries, one definition each, shared by the Board and the card's page:
+// its priority (nothing for none), and who it is with (the person's reads "needs input").
+// They are Badges (components/ui/badge.tsx) in the dashboard's tones.
+
+import { assigneeKind, priorityOf } from '../../lib/bot/board-model.ts'
+import { chipLabel } from '../board-view.ts'
+import { Badge } from '@/components/ui/badge'
+
+/** The badge tone for who a card is with. */
+export const WHO_BADGE = { human: 'warn', self: 'info', other: 'outline' } as const
+
+const PRIORITY_BADGE = { high: 'warn', medium: 'outline', low: 'outline' } as const
+
+/** The priority as a small badge; nothing for none. High is in the warning tone. */
+export function PriorityChip({ priority }: { priority: string | undefined }) {
+  const p = priorityOf(priority)
+  return p === 'none' ? null : <Badge variant={PRIORITY_BADGE[p]} data-priority={p} title={`${p} priority`}>{p}</Badge>
+}
+
+/** One assignee as a badge. */
+export function WhoChip({ assignee, bot }: { assignee: string; bot: string }) {
+  const kind = assigneeKind(assignee, bot)
+  return (
+    <Badge variant={WHO_BADGE[kind]} data-who={kind} title={kind === 'human' ? 'Assigned to you: it waits for your input' : kind === 'self' ? `Assigned to ${bot}` : `Assigned to ${assignee}`}>
+      {chipLabel(assignee, bot)}
+    </Badge>
+  )
+}

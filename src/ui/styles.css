@@ -193,17 +193,6 @@ button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; 
 .view-switch a:hover { color: var(--text); }
 .view-switch a.on { background: var(--raised); color: var(--text); }
 
-/* More: one row per page, with what it is for. */
-.more { max-width: 640px; }
-.card.more-list { padding: 0; overflow: hidden; }
-.more-row { display: flex; align-items: center; gap: 12px; padding: 13px 16px; border-top: 1px solid var(--border-soft); }
-.more-row:first-child { border-top: 0; }
-.more-row:hover { background: var(--raised); }
-.more-ic { flex: none; width: 24px; text-align: center; font-size: 18px; }
-.more-row .t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
-.more-row .s { font-size: 12.5px; color: var(--text-dim); }
-.more-go { color: var(--text-faint); font-size: 18px; }
-
 /* The breakpoint. Below it the sidebar goes and the header (with its Menu) takes its place; there is no bar at the bottom. */
 @media (max-width: 859px) {
   .side { display: none; }
@@ -361,56 +350,10 @@ a.botrow:hover { background: #141414; }
 /* On a phone the five chips take the whole row, and the Talk link goes under them. */
 @media (max-width: 600px) { .bot-chat-bar { flex-wrap: wrap; } .bot-chat-bar .chat-channels { flex-basis: 100%; } .bot-chat-bar .spacer { display: none; } }
 
-/* A bot's Board tab: a lane per status side by side, each scrolling on its own; on a phone the
- * lanes swipe (components/BoardTab.tsx). */
-.bd-lanes { display: flex; gap: 12px; align-items: flex-start; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; -webkit-overflow-scrolling: touch; }
-.bd-lane { flex: 0 0 min(84vw, 320px); scroll-snap-align: start; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; min-width: 0; }
-.bd-lane.over { border-color: var(--brand); }
-@media (min-width: 860px) { .bd-lane { flex: 1 1 0; min-width: 240px; scroll-snap-align: none; } }
-.bd-lane-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border-soft); font-size: 13px; }
-.bd-lane-head .sp { flex: 1 1 auto; }
-.bd-plus { background: none; border: 1px solid var(--border); color: var(--text-dim); border-radius: 6px; width: 26px; height: 26px; cursor: pointer; font-size: 14px; line-height: 1; }
-.bd-plus:hover { color: var(--text); }
-.bd-cards { display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow-y: auto; min-height: 90px; max-height: min(68dvh, 640px); }
-.bd-card { background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 10px 11px; cursor: grab; text-align: left; }
-.bd-card:hover, .bd-card:focus-visible { border-color: #3a3a3a; outline: none; }
-.bd-card.dragging { opacity: .4; }
+/* Home's "waiting on you" rows still use these two (views/HomeView.tsx); they go when Home moves. */
 .bd-meta { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 7px; }
 .bd-meta:empty { display: none; }
-.bd-who, .bd-label { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); white-space: nowrap; }
-.bd-who.human { color: var(--warn); border-color: rgba(245,165,36,.45); background: rgba(245,165,36,.08); }
-.bd-who.self { color: var(--info); border-color: rgba(56,189,248,.35); }
-.bd-who.other { color: var(--text); }
-.bd-label { color: var(--text-faint); border-style: dashed; }
-.bd-pri, .bd-blocks { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); white-space: nowrap; }
-/* Priority is a fact, not an alarm: red stays for what is broken. */
-.bd-pri.high { color: var(--warn); border-color: rgba(245,165,36,.35); }
-.bd-pri.medium { color: var(--text-dim); }
-.bd-blocks { color: var(--info); border-color: rgba(56,189,248,.35); }
-.bd-add { display: flex; gap: 6px; padding: 10px 10px 0; }
-.bd-add .field { flex: 1 1 auto; min-width: 0; }
-.bd-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.bd-idea { display: flex; align-items: center; gap: 10px; background: var(--raised); border: 1px dashed var(--border); border-radius: 8px; padding: 9px 10px 9px 11px; min-width: 0; }
-.bd-idea .btn { flex: 0 0 auto; min-height: 40px; }
-.bd-bar { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; margin-bottom: 12px; }
-/* "Sort: Priority ▾": the native picker sits invisibly over the whole pill, so a tap anywhere on it opens the list. */
-.bd-sort { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; font-size: 13px; cursor: pointer; }
-.bd-sort-k, .bd-sort-v { color: var(--text-dim); }
-.bd-sort:focus-within { border-color: var(--brand); }
-.bd-sort select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
-/* A thin soft edge on high priority only. */
-.bd-card.pri-high { box-shadow: inset 2px 0 0 rgba(245,165,36,.55); }
-.bd-dates { margin-top: 6px; font-size: 11.5px; color: var(--text-faint); }
-.bd-dates .by { color: var(--text-dim); }
-.bd-more { background: none; border: 1px dashed var(--border); color: var(--text-dim); border-radius: 8px; padding: 9px 11px; min-height: 40px; font: inherit; font-size: 12.5px; cursor: pointer; }
-.bd-more:hover { color: var(--text); }
-/* On a phone: targets a thumb can hit, no zoom when a field is focused, no page swipe-back from the lanes. */
-@media (max-width: 859px), (pointer: coarse) {
-  .bd-lanes { overscroll-behavior-x: contain; }
-  .bd-plus { width: 40px; height: 40px; font-size: 18px; }
-  .bd-add .btn.slim { min-height: 40px; }
-  .bd-add .field { font-size: 16px; }
-}
+.bd-blocks { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid rgba(56,189,248,.35); color: var(--info); white-space: nowrap; }
 
 .row { display: flex; align-items: center; gap: 10px; }
 .between { justify-content: space-between; }
