@@ -1,18 +1,24 @@
 // A bot on another computer (`bot@host`), on THIS dashboard: its picture, name@host and the Call
-// and Text buttons, then the tabs this computer can fetch from that one (bot-tabs.ts REMOTE_TABS:
-// Chat today, with the full mixed list and chips). Everything goes through this computer, which
-// the person signed in to: the browser never calls the other computer. No inventory and no live
+// and Text buttons, then the tabs this computer can fetch from that one (bot-tabs.ts REMOTE_TABS):
+// Chat, with the full mixed list and chips, and Board, Activity and Schedules, read-only. Those
+// are the local tabs' own components with `readOnly`: no control that changes anything is drawn,
+// and a line says where it can be changed. Everything goes through this computer, which the
+// person signed in to: the browser never calls the other computer. No inventory and no live
 // state are asked for (they are that computer's), so nothing here waits on an answer that cannot
-// come. A computer that is not answering gets one plain line instead of the tabs.
+// come. A computer that is not answering gets one plain line instead of the tabs; one that is
+// too old for a tab, or will not let this one read it, gets that tab's own plain line.
 
 import type { BotBrief } from '../api.ts'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
+import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
+import { BoardTab } from '../components/BoardTab.tsx'
+import { AgendaView } from './AgendaView.tsx'
 import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { remoteParts, remoteReachNote, remoteTabNote, remoteTabs, type BotTab } from '../bot-tabs.ts'
 import { isEmbed } from '../embed.ts'
+import { ReadOnlyNote } from '../components/basics.tsx'
 
 export function RemoteBotPage({ bot, tab }: { bot: string; tab: BotTab }) {
   // The list this computer already keeps (other computers' bots come from its own calls to them).
@@ -39,7 +45,8 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
   const down = remoteReachNote(host, listed, entry)
   const elsewhere = remoteTabNote(name, host, tab)
   const status = !entry || down ? 'off' : entry.running ? 'online' : 'off'
-  const chat = !down && !elsewhere && tab === 'chat'
+  const shown = !down && !elsewhere
+  const chat = shown && tab === 'chat'
   return (
     <>
       {!embed && (
@@ -52,6 +59,17 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
       {down ? <div className="note small muted" data-testid="remote-note">{down}</div>
         : elsewhere ? <div className="note small muted" data-testid="remote-note">{elsewhere}</div>
         : chat ? <BotChatTab bot={bot} channels={channels} filterHere={embed} />
+        : shown ? (
+          // Board, Activity and Schedules, read from that computer: said once, above the tab, so it
+          // shows while it loads and when that computer cannot answer too.
+          <>
+            <div className="mb-3"><ReadOnlyNote host={host} /></div>
+            {tab === 'board' ? <BoardTab bot={bot} readOnly />
+              : tab === 'activity' ? <BotActivityTab bot={bot} readOnly />
+              : tab === 'schedules' ? <AgendaView bot={bot} readOnly />
+              : null}
+          </>
+        )
         : null}
     </>
   )

@@ -13,7 +13,8 @@ import {
 } from '../activity-rows.ts'
 import { groupActivity, hourBuckets, hourRange, hourTick, STACKS, type HourBucket } from '../activity-groups.ts'
 import { clock } from '../format.ts'
-import { Empty, ErrorBox, Loading } from './basics.tsx'
+import { Empty, Loading, ReadError } from './basics.tsx'
+import { isRemoteBot } from '../chat-timeline.ts'
 import { BotName, useHostMap } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
 
@@ -212,7 +213,9 @@ export function ActivityFeed({ bot }: { bot?: string }) {
     () => groupActivity(mergeActivity(state.data?.events ?? [], bot ? telegramEvents(channels.data?.items ?? [], bot) : newestTelegramEvents(briefs.data?.bots ?? []))),
     [state.data, channels.data, briefs.data, bot],
   )
-  if (!state.data) return state.error ? <ErrorBox error={state.error} /> : <Loading what="Reading activity" />
+  // A bot on another computer: its list is read from there, and a failure is that computer's plain line.
+  const remote = !!bot && isRemoteBot(bot)
+  if (!state.data) return state.error ? <ReadError error={state.error} remote={remote} /> : <Loading what="Reading activity" />
   const shown = filterActivity(events, filter)
   const now = Date.now()
   // The chart counts what the list can show: the bot and Show routine, not the kind or the hour.
@@ -220,7 +223,7 @@ export function ActivityFeed({ bot }: { bot?: string }) {
 
   return (
     <>
-      {state.error && <ErrorBox error={state.error} />}
+      {state.error && <ReadError error={state.error} remote={remote} />}
       {!bot && <ActivityChart events={charted} now={now} hour={filter.hour} onHour={h => setFilter({ ...filter, hour: h })} />}
       <ActivityFilters events={events} filter={filter} onChange={setFilter} scoped={!!bot} />
       {shown.length === 0 ? (

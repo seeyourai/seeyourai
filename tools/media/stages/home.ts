@@ -384,6 +384,56 @@ function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work'
   writeFileSync(join(web, CANVAS_FILE), JSON.stringify(set.state))
 }
 
+/**
+ * What demo-m1 answers for codebot's read-only tabs on this computer (arg 'remote-tabs'): its own
+ * board, the calendar and run history for codebot alone, as that computer's own routes would.
+ */
+const REMOTE_READS: Record<string, (now: number) => unknown> = {
+  '/api/bot/codebot/board': now => {
+    const at = (h: number) => new Date(now - h * 3600_000).toISOString().slice(0, 10)
+    const t = (id: string, title: string, status: string, o: Record<string, unknown> = {}) => ({ id, title, status, assignee: ['@codebot'], labels: [], dependencies: [], created: at(30), updated: at(2), description: '', notes: '', comments: [], ...o })
+    return {
+      bot: 'codebot', exists: true, statuses: ['To Do', 'In Progress', 'Done'], defaultStatus: 'To Do', doneStatus: 'Done',
+      tasks: [
+        t('task-1', 'Fix the flaky login test', 'In Progress', { priority: 'high', ordinal: 1 }),
+        t('task-2', 'Update the build image', 'To Do', { ordinal: 1, labels: ['build'] }),
+        t('task-3', 'Write the release notes', 'To Do', { ordinal: 2, assignee: ['@human'], priority: 'medium' }),
+        t('task-4', 'Check the nightly test report', 'To Do', { ordinal: 3 }),
+        t('task-5', 'Rename the demo project', 'Done', { ordinal: 1 }),
+      ],
+      ideas: [t('task-6', 'Cache the test fixtures between runs', 'To Do')],
+    }
+  },
+  '/api/bot/codebot/board/feed': () => ({ bot: 'codebot', events: [] }),
+  '/api/calendar': now => {
+    const day = new Date(now)
+    const iso = (h: number, m = 0) => { const d = new Date(day); d.setHours(h, m, 0, 0); return d.toISOString() }
+    const rec = (schedule: string, cron: string, human: string, perDay: number, intervalMin: number | null) =>
+      ({ bot: 'codebot', schedule, cron, human, next: iso(23), perDay, sampleDay: 'today', sampleIsToday: true, firstAt: '00:00', lastAt: '23:30', intervalMin, times: [], daysActive: [] })
+    return {
+      days: [{ key: 'today', label: 'Today', weekday: day.toLocaleDateString('en-US', { weekday: 'short' }), day: day.getDate(), month: day.toLocaleDateString('en-US', { month: 'short' }), events: [
+        { iso: iso(9), bot: 'codebot', schedule: 'nightly-tests', cron: '0 9 * * *', human: 'every day at 09:00', body: '' },
+        { iso: iso(17, 30), bot: 'codebot', schedule: 'release-check', cron: '30 17 * * 1-5', human: 'weekdays at 17:30', body: '' },
+      ] }],
+      recurring: [rec('ci-watch', '*/30 * * * *', 'every 30 minutes', 48, 30)],
+      unfinished: [],
+      generatedAt: new Date(now).toISOString(),
+    }
+  },
+  '/api/schedules/runs': now => {
+    const ago = (h: number) => new Date(now - h * 3600_000).toISOString()
+    const counts = (ran: number, noReply = 0) => ({ ran, running: 0, noReply, error: 0, missed: 0 })
+    return {
+      generatedAt: new Date(now).toISOString(), days: 7, lastDay: counts(49, 1),
+      bots: [{ bot: 'codebot', running: true, schedules: [
+        { name: 'ci-watch', cron: '*/30 * * * *', human: 'every 30 minutes', last: { outcome: 'ran', at: ago(0.3), durationMs: 41_000 }, counts: counts(330), lastDay: counts(47), recent: [] },
+        { name: 'nightly-tests', cron: '0 9 * * *', human: 'every day at 09:00', last: { outcome: 'ran', at: ago(5), durationMs: 380_000 }, counts: counts(7), lastDay: counts(1), recent: [] },
+        { name: 'release-check', cron: '30 17 * * 1-5', human: 'weekdays at 17:30', last: { outcome: 'no-reply', at: ago(20) }, counts: counts(4, 1), lastDay: counts(1, 1), recent: [] },
+      ] }],
+    }
+  },
+}
+
 export async function serve(ctx: StageCtx): Promise<void> {
   const empty = ctx.arg === 'empty'
   const bots = empty ? [] : BOTS
@@ -406,6 +456,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const fromPeer = (host: string, path: string): Response => path === '/healthz' ? Response.json({ service: 'seeyourai', version: 'example' })
     : path === '/api/identity' ? Response.json({ service: 'seeyourai', version: 'example', os: host === 'demo-m1' ? 'darwin' : 'linux', hostname: host, port, bots: peerBots[host] })
     : path === '/api/fleet' ? Response.json({ bots: peerBots[host]!.map(b => ({ bot: b.name, running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }], ...(b.name === 'codebot' ? { working: true } : {}) })) })
+    : ctx.arg === 'remote-tabs' && host === 'demo-m1' && REMOTE_READS[path] ? Response.json(REMOTE_READS[path]!(ctx.now))
     : path === '/api/board/work' && ctx.arg === 'board' && host === 'demo-m1' ? Response.json({ bots: [{ bot: 'codebot', now: [{ id: 'task-1', title: 'Fix the flaky login test' }], queue: [{ id: 'task-2', title: 'Update the build image' }, { id: 'task-3', title: 'Write the release notes' }], counts: { now: 1, queue: 2 } }] })
     : new Response('not here', { status: 404 })
   fence(url => (url.hostname === PEER_IP ? fromPeer('demo-m1', url.pathname) : undefined))

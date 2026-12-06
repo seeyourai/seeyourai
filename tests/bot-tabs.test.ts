@@ -127,11 +127,11 @@ describe('a bot on another computer', () => {
   const page = (tab: BotTab, o: { listed?: boolean; entry?: Entry } = {}) =>
     renderToStaticMarkup(createElement(RemoteBotView, { bot: 'helperbot@demo-m1', tab, listed: o.listed ?? true, entry: 'entry' in o ? o.entry : entry(true) }))
 
-  test('which tabs it has: Chat today; the rest say where they live', () => {
-    expect(REMOTE_TABS).toEqual(['chat'])
-    expect(remoteTabs().map(t => t.id)).toEqual(['chat'])
-    expect(remoteTabNote('helperbot', 'demo-m1', 'chat')).toBeNull()
-    for (const t of ['board', 'activity', 'schedules', 'memory', 'settings'] as const) {
+  test('which tabs it has: Chat, and Board, Activity and Schedules read-only; Memory and Settings say where they live', () => {
+    expect(REMOTE_TABS).toEqual(['chat', 'board', 'activity', 'schedules'])
+    expect(remoteTabs().map(t => t.id)).toEqual(['chat', 'board', 'activity', 'schedules'])
+    for (const t of ['chat', 'board', 'activity', 'schedules'] as const) expect(remoteTabNote('helperbot', 'demo-m1', t)).toBeNull()
+    for (const t of ['memory', 'settings'] as const) {
       expect(remoteTabNote('helperbot', 'demo-m1', t)).toBe('This part of helperbot lives on demo-m1. Showing it here is coming.')
     }
   })
@@ -143,7 +143,7 @@ describe('a bot on another computer', () => {
     expect(remoteReachNote('demo-m1', true, entry(false))).toBe('demo-m1 is not answering.')
     expect(remoteReachNote('demo-m1', true, undefined)).toBe('This computer does not know demo-m1.')
   })
-  test('the page: picture, name@host, Call and Text, a Chat tab only, and the chat itself', () => {
+  test('the page: picture, name@host, Call and Text, its four tabs, and the chat itself', () => {
     const html = page('chat')
     expect(html).toContain('data-testid="bot-title"')
     expect(html).toContain('data-testid="bot-picture"')
@@ -152,7 +152,7 @@ describe('a bot on another computer', () => {
     expect(html).toContain('data-testid="reach"')
     expect(html).toContain('Call helperbot on demo-m1')
     const tabs = [...html.matchAll(/class="bot-tab[^"]*" href="([^"]*)"/g)].map(m => m[1])
-    expect(tabs).toEqual(['/bot/helperbot%40demo-m1'])
+    expect(tabs).toEqual(['/bot/helperbot%40demo-m1', '/bot/helperbot%40demo-m1/board', '/bot/helperbot%40demo-m1/activity', '/bot/helperbot%40demo-m1/schedules'])
     expect(html).toContain('class="bot-tab on"')
     expect(html).not.toContain('remote-note')
     // No Talk pill (Call does that), and no filter until that computer has answered for its other channels.
@@ -162,11 +162,21 @@ describe('a bot on another computer', () => {
     // Nothing that belongs to the other computer: no Settings, no terminal, no files.
     for (const no of ['/settings', '/terminal', '/memory', 'Inspecting']) expect(html).not.toContain(no)
   })
-  test('a tab that cannot be shown yet says so in one line, with the Chat tab still there', () => {
-    const html = page('board')
+  test('a tab that cannot be shown says so in one line, with the other tabs still there', () => {
+    const html = page('memory')
     expect(html).toContain('This part of helperbot lives on demo-m1. Showing it here is coming.')
-    expect([...html.matchAll(/class="bot-tab[^"]*" href="([^"]*)"/g)].map(m => m[1])).toEqual(['/bot/helperbot%40demo-m1'])
+    expect([...html.matchAll(/class="bot-tab[^"]*" href="([^"]*)"/g)].map(m => m[1])).toHaveLength(4)
     expect(html).not.toContain('class="bot-tab on"')
+  })
+  test('Board, Activity and Schedules: the tab is on, it says it is read-only, and nothing that changes anything is drawn', () => {
+    for (const tab of ['board', 'activity', 'schedules'] as const) {
+      const html = page(tab)
+      expect([tab, html]).toEqual([tab, expect.stringContaining(`class="bot-tab on" href="/bot/helperbot%40demo-m1/${tab}"`)])
+      expect(html).toContain('data-testid="read-only-note"')
+      expect(html.replace(/<!-- -->/g, '').replace(/&#x27;/g, "'")).toContain("Read-only here. Open demo-m1's dashboard to change it.")
+      expect(html).not.toContain('This part of helperbot lives on')
+      for (const no of ['New schedule', 'Add a task', 'Note an idea', 'permission-log']) expect([tab, no, html.includes(no)]).toEqual([tab, no, false])
+    }
   })
   test('a computer that is not answering: the header and one plain line, no tabs, no buttons, no spinner', () => {
     const html = page('chat', { entry: entry(false) })
@@ -184,6 +194,10 @@ describe('a bot on another computer', () => {
   test('the address opens it on Chat', () => {
     expect(parseRoute('/bot/helperbot%40demo-m1')).toMatchObject({ kind: 'bot', bot: 'helperbot@demo-m1', botTab: 'chat' })
     expect(parseRoute('/bot/helperbot@demo-m1/chat')).toMatchObject({ kind: 'bot', bot: 'helperbot@demo-m1', botTab: 'chat' })
+  })
+  test('a card of its board opens on its own page here, read from there', () => {
+    expect(taskHref('helperbot@demo-m1', 'TASK-1')).toBe('/bot/helperbot%40demo-m1/task/TASK-1')
+    expect(parseRoute(taskHref('helperbot@demo-m1', 'TASK-1'))).toMatchObject({ kind: 'task', bot: 'helperbot@demo-m1', task: 'TASK-1' })
   })
 })
 

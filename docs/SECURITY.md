@@ -135,8 +135,11 @@ listeners: pages, API, chat sockets, `/mcp`. What still gets in without it:
   other's name. The local Tailscale says which machine is calling; it must be yours and
   on the list. It may deliver mail and ask which bots are here. With `--chat` it may also use
   their chats (read, send, attach, react) and read what each bot did on Telegram, mail and
-  schedules (the Chat tab's other channels; read-only). Never: terminal, new bots, settings,
-  sign-in, update.
+  schedules (the Chat tab's other channels; read-only). It may also read, one bot at a time and
+  never change: that bot's board (its tasks with their descriptions, notes, comments and links,
+  and its timeline), its schedules (names, timing, and whether they ran, but not their
+  instruction text) and its activity log, for the Board, Schedules and Activity tabs of that
+  host's dashboard. Never: terminal, new bots, settings, memory, sign-in, update.
   Any program of any user on that machine counts as it. **With `--chat`, so does everyone
   who can open that host's dashboard**, which is your whole tailnet unless it requires
   sign-in too; what they send reaches a bot as a person's words, marked only with the

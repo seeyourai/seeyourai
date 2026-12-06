@@ -55,9 +55,10 @@ export function boardTaskOf(address: string): string {
  * this computer can fetch from that one for the browser. Turned on one at a time, as each gets a
  * route through this computer (the browser never calls the other computer itself). The rest are
  * left out of the tab bar; an address that names one gets remoteTabNote's line.
- * Activity is not on yet: its restarts and problems are read from this computer's own logs.
+ * Board, Activity and Schedules are read-only here (remote-chat-proxy.ts reads): every change
+ * is made on that computer's own dashboard. Memory and Settings stay there.
  */
-export const REMOTE_TABS: readonly BotTab[] = ['chat']
+export const REMOTE_TABS: readonly BotTab[] = ['chat', 'board', 'activity', 'schedules']
 
 /** The tab bar of a bot on another computer. */
 export const remoteTabs = (): (typeof BOT_TABS)[number][] => BOT_TABS.filter(t => REMOTE_TABS.includes(t.id))

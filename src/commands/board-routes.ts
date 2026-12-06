@@ -7,7 +7,11 @@
 // GET /api/bot/<name>/board/feed and GET /api/board/feed (every bot on this computer, merged) are the
 // log of card changes, newest first (lib/bot/board-feed.ts); `limit` and `before` (an event's ts) page back through it, and `id` keeps one card's lines.
 //
-// Task text is the bot's and the person's own words: full access only, like the activity route.
+// Task text is the bot's and the person's own words: full access only, like the activity route,
+// except that another computer listed here with `--chat` may GET one bot's board and its feed
+// (lib/access/host-credential.ts), for its own dashboard's read-only Board tab. That computer
+// reads them for a bot here as GET /api/bot/<bot>@<host>/board and …/board/feed, which this
+// route forwards (lib/channels/remote-chat-proxy.ts); nothing is ever written to another computer's board.
 // Only the bot's own folder is read, from its declared BOT_DIR, and only backlog/.
 
 import { botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
@@ -16,14 +20,14 @@ import { mergeFeeds, type FeedEvent } from '../lib/bot/board-feed.ts'
 import { workOf } from '../lib/bot/board-work.ts'
 import { messageBot } from './mail.ts'
 import type { RemoteServices } from './remote-services.ts'
-import { errorText, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { errorText, homeOf, knownBots, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
 
 export interface BoardOpts {
   botsDir?: string
   seeyouraiHome?: string
   hasSession: RosterOpts['hasSession']
-  /** The other computers (their work queues); absent = this computer only. */
-  remote?: Pick<RemoteServices, 'work'>
+  /** The other computers (their work queues, and their bots' boards read through `proxy`); absent = this computer only. */
+  remote?: Pick<RemoteServices, 'work'> & Partial<Pick<RemoteServices, 'proxy'>>
   /** The clock; a test passes its own. */
   now?: () => Date
   /** Tell the bot. Default: mail from the dashboard. A test passes its own. */
@@ -32,6 +36,9 @@ export interface BoardOpts {
 
 const BOARD_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/board$/
 const FEED_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/board\/feed$/
+/** The same two for a bot on another computer: `<bot>@<host>` (the `@` arrives as %40). Read-only. */
+const REMOTE_BOARD_RE = /^\/api\/bot\/([^/]+)\/board$/
+const REMOTE_FEED_RE = /^\/api\/bot\/([^/]+)\/board\/feed$/
 const ACTIONS = new Set(['add', 'edit', 'move', 'done', 'note', 'idea', 'accept', 'sendback', 'check', 'link'])
 
 export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: BoardOpts): Promise<Response | null> {
@@ -63,9 +70,22 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
       return no(errorText(err), 500)
     }
   }
+  // A bot on another computer: its board or feed, read from that computer (GET only, full access only).
+  const remote = BOARD_RE.test(url.pathname) || FEED_RE.test(url.pathname) ? null : (REMOTE_BOARD_RE.exec(url.pathname) ?? REMOTE_FEED_RE.exec(url.pathname))
+  if (remote) {
+    const denied = requireFull(ctx.access)
+    if (denied) return denied
+    const addr = remoteBotIn(remote[1])
+    if (addr instanceof Response) return addr
+    if (!addr) return no('not a bot name', 400)
+    if (!o.remote?.proxy) return no('no other computers are known here', 404)
+    return REMOTE_FEED_RE.test(url.pathname) ? o.remote.proxy.boardFeed(req, url, addr) : o.remote.proxy.board(req, url, addr)
+  }
+  // Another computer listed with --chat may read one bot's board and its feed (not the merged feed, and never change it).
+  const chatHost = ctx.access === 'host' && ctx.host?.chat === true
   const fm = FEED_RE.exec(url.pathname)
   if (fm || url.pathname === '/api/board/feed') {
-    const denied = requireFull(ctx.access)
+    const denied = fm && chatHost ? null : requireFull(ctx.access)
     if (denied) return denied
     if (req.method !== 'GET') return no('GET only', 405)
     const limit = Math.max(1, Math.min(200, Math.floor(Number(url.searchParams.get('limit'))) || 50))
@@ -85,7 +105,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
   }
   const m = BOARD_RE.exec(url.pathname)
   if (!m) return null
-  const denied = requireFull(ctx.access)
+  const denied = chatHost && req.method === 'GET' ? null : requireFull(ctx.access)
   if (denied) return denied
   if (req.method !== 'GET' && req.method !== 'POST') return no('GET or POST only', 405)
   try {

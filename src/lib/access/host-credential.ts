@@ -137,13 +137,25 @@ const CHAT: [methods: string[], re: RegExp][] = [
   [['GET'], new RegExp(`^/api/chat/${SEG}/attachments/${SEG}$`)],
   // What the bot did on Telegram, mail and schedules (read-only), for the other host's Chat tab.
   [['GET'], new RegExp(`^/api/bot/${SEG}/activity$`)],
+  // The bot's board and its log of card changes (read-only), for the other host's Board tab.
+  [['GET'], new RegExp(`^/api/bot/${SEG}/board$`)],
+  [['GET'], new RegExp(`^/api/bot/${SEG}/board/feed$`)],
 ]
+
+/**
+ * Reads of the whole computer that another host may make for ONE bot (`?bot=<name>`, a plain
+ * name), for its read-only Schedules and Activity tabs: the days ahead, did they run, and the
+ * activity log. Without `?bot=` they stay the person's.
+ */
+const ONE_BOT_READS = new Set(['/api/calendar', '/api/schedules/runs', '/api/activity'])
+const BOT_PARAM = /^[A-Za-z0-9._-]{1,64}$/
 
 /**
  * The machine routes: exactly what another host's daemon calls (commands/mail,
  * discover, lib/channels/remote-bots). A bot name with an `@` is not one of them, so a
  * listed host cannot use this one to reach a third. 'chat' routes need a host listed
- * with `--chat` (gate.ts): its web chats, and its bots' activity on their other channels.
+ * with `--chat` (gate.ts): its web chats, its bots' activity on their other channels, and, read
+ * only, each bot's board, schedules and activity log.
  */
 export function hostRoute(method: string, url: URL): 'mail' | 'describe' | 'chat' | null {
   const p = url.pathname
@@ -152,6 +164,7 @@ export function hostRoute(method: string, url: URL): 'mail' | 'describe' | 'chat
   if (p === '/api/links') return method === 'GET' && url.searchParams.get('local') === '1' && !url.searchParams.has('bot') ? 'describe' : null
   if (p === '/api/board/work') return method === 'GET' && url.searchParams.get('local') === '1' ? 'describe' : null
   if (p === '/api/fleet') return method === 'GET' && url.searchParams.get('local') === '1' ? 'describe' : null
+  if (ONE_BOT_READS.has(p)) return method === 'GET' && BOT_PARAM.test(url.searchParams.get('bot') ?? '') ? 'chat' : null
   return CHAT.some(([methods, re]) => methods.includes(method) && re.test(p)) ? 'chat' : null
 }
 

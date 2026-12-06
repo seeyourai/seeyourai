@@ -5,6 +5,7 @@
 import type { Admitted } from '../lib/access/gate.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import type { RequestAccess } from '../lib/access/login-only.ts'
+import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.ts'
 
 /** What the daemon knows about a request beyond the request itself. */
 export interface RouteCtx {
@@ -97,6 +98,23 @@ const BOT_IN_PATH_RE = /^[A-Za-z0-9._-]+$/
 export function botFromPath(pathname: string, action: string): string | null {
   const name = decodeURIComponent(pathname.slice('/api/bot/'.length, -`/${action}`.length))
   return BOT_IN_PATH_RE.test(name) ? name : null
+}
+
+/**
+ * A bot on another computer named in a request (`<bot>@<host>`; in a path the `@` may come as
+ * %40, a query value is `decoded` already), for the routes that read it through this one: its
+ * parts; null for a bot on this computer (or none); or the 400 for a name that has an `@` but is
+ * not one we would ever route.
+ */
+export function remoteBotIn(raw: string | null | undefined, o: { decoded?: boolean } = {}): { bot: string; host: string; address: string } | Response | null {
+  if (!raw) return null
+  let name = raw
+  if (!o.decoded) try { name = decodeURIComponent(raw) } catch { return no('bad bot name encoding', 400) }
+  try {
+    return parseRemoteBot(name)
+  } catch (err) {
+    return no(err instanceof RemoteAddressError ? err.message : 'bad bot name', 400)
+  }
 }
 
 /** The harness home a route works in: the one it was given, or the default. */

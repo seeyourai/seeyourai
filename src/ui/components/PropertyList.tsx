@@ -52,7 +52,7 @@ export function Property({ label, value, open = false, onToggle, name, testid, c
       ) : (
         <div data-slot="property-row" className={ROW}>{inner}</div>
       )}
-      {onToggle ? (open && children) : children !== undefined && <div data-slot="property-extra" className="flex flex-wrap gap-1.5 px-3.5 pb-2.5">{children}</div>}
+      {onToggle ? (open && children) : children !== undefined && children !== null && children !== false && <div data-slot="property-extra" className="flex flex-wrap gap-1.5 px-3.5 pb-2.5">{children}</div>}
     </div>
   )
 }

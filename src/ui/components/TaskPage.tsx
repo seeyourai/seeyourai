@@ -8,6 +8,9 @@
 // second column. The card is read from the bot's board (api.board) and changed through the same
 // route the Board uses (api.boardChange), so a bot is mailed about a change as it always was.
 // Built from components/ui (shadcn) and our Section and PropertyList: no spacing of its own.
+// A card of a bot on another computer (`bot@host`) is read from there and shown read-only
+// (TaskView `readOnly`): every property is a plain row, there is no Edit, tick, ⋯ menu, note
+// or message box, and a line says the card is changed on that computer's own dashboard.
 
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
@@ -15,7 +18,8 @@ import { assigneeKind, findCard, isDone, laneName, PRIORITIES, priorityOf, type 
 import { linkWords, MAX_LABEL, MAX_URL, normalizeLinkUrl } from '../../lib/bot/board-links.ts'
 import { fullDates, queueIndex, type QueueStep } from '../board-sort.ts'
 import { laneCards, parseLabels, showsPosition } from '../board-view.ts'
-import { botTabHref, taskHref } from '../bot-tabs.ts'
+import { botTabHref, remoteParts, taskHref } from '../bot-tabs.ts'
+import { isRemoteBot } from '../chat-timeline.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { assigneeChoices, assigneeWords, criteriaProgress, labelsText, saveChange, statusTone, waitingOnYou } from '../task-page.ts'
 import { Badge } from '@/components/ui/badge'
@@ -26,7 +30,7 @@ import { Input } from '@/components/ui/input'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { ErrorBox, Loading } from './basics.tsx'
+import { ErrorBox, Loading, ReadError, ReadOnlyNote } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { PriorityChip, WHO_BADGE } from './board-chips.tsx'
 import { LinkedText } from './LinkedText.tsx'
@@ -42,7 +46,8 @@ import { TimelineView } from './Timeline.tsx'
 type Open = 'status' | 'priority' | 'assignee' | 'labels' | null
 
 export function TaskPage({ bot, id }: { bot: string; id: string }) {
-  const poll = usePoll(() => api.board(bot), 15_000, [bot])
+  const readOnly = isRemoteBot(bot)
+  const poll = usePoll(() => api.board(bot), readOnly ? 30_000 : 15_000, [bot])
   // What the card shows now: the daemon's word, or a change shown before it has answered.
   const [shown, setShown] = useState<BoardTask | null>(null)
   // The feed is read again when the card changes.
@@ -54,7 +59,12 @@ export function TaskPage({ bot, id }: { bot: string; id: string }) {
   // An address with an earlier prefix of the board (task-88 after a rename to SYA) opens the card at its address now.
   useEffect(() => { if (task && task.id !== id) navigate(taskHref(bot, task.id), { replace: true }) }, [bot, id, task?.id])
 
-  if (!board) return poll.error ? <ErrorBox error={poll.error} /> : <Loading what="Reading the card" />
+  if (!board) {
+    if (!poll.error) return <Loading what="Reading the card" />
+    return readOnly
+      ? <SectionStack className="max-w-[1040px]"><Crumb bot={bot} id={id} /><ReadError error={poll.error} remote /></SectionStack>
+      : <ErrorBox error={poll.error} />
+  }
   if (!task) {
     return (
       <SectionStack className="max-w-[1040px] items-start" data-testid="task-missing">
@@ -69,6 +79,7 @@ export function TaskPage({ bot, id }: { bot: string; id: string }) {
 
   // One change, saved on the spot (task-page.ts). A change that is not a field of this card (done, send back) is not shown ahead.
   const act = (action: BoardAction) => {
+    if (readOnly) return Promise.resolve(false) // nothing that changes the card is drawn; this is the backstop
     setError(null)
     return saveChange({
       task: current,
@@ -82,6 +93,7 @@ export function TaskPage({ bot, id }: { bot: string; id: string }) {
     }).then(why => { if (why) setError(why); return why === null })
   }
   const leave = async (action: BoardAction) => {
+    if (readOnly) return
     setError(null)
     try {
       await api.boardChange(bot, action)
@@ -92,7 +104,7 @@ export function TaskPage({ bot, id }: { bot: string; id: string }) {
   }
 
   return (
-    <TaskView bot={bot} board={mine} task={current} act={act} leave={leave} error={error} feedVersion={feedVersion} />
+    <TaskView bot={bot} board={mine} task={current} act={act} leave={leave} error={error} feedVersion={feedVersion} readOnly={readOnly} />
   )
 }
 
@@ -107,7 +119,7 @@ function Crumb({ bot, id }: { bot: string; id: string }) {
 }
 
 /** The page for a card already read. `act` saves one change in place and says whether it went through; `leave` is a change after which the card is no longer here. */
-export function TaskView({ bot, board, task, act, leave, error = null, feedVersion = 0 }: {
+export function TaskView({ bot, board, task, act, leave, error = null, feedVersion = 0, readOnly = false }: {
   bot: string
   board: BotBoard | { statuses: string[]; tasks: BoardTask[] }
   task: BoardTask
@@ -115,6 +127,8 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
   leave: (a: BoardAction) => Promise<void>
   error?: string | null
   feedVersion?: number
+  /** Look, do not touch: a card of a bot on another computer. */
+  readOnly?: boolean
 }) {
   const [open, setOpen] = useState<Open>(null)
   const toggle = (p: Exclude<Open, null>) => setOpen(open === p ? null : p)
@@ -124,6 +138,9 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
   const queue = showsPosition('queue', task.status, statuses) ? laneCards(board as BotBoard, task.status, 'queue') : undefined
   const dates = fullDates(task)
   const status = <Badge variant={STATUS_BADGE[statusTone(task.status, statuses)]} data-testid="task-status">{laneName(task.status, statuses)}</Badge>
+  // A property's row opens its choices; read-only, it is a plain row.
+  const toggler = (p: Exclude<Open, null>) => (readOnly ? undefined : () => toggle(p))
+  const host = readOnly ? remoteParts(bot)?.host ?? bot : null
 
   return (
     <SectionStack className="max-w-[1040px]" data-testid="task-page">
@@ -134,53 +151,62 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
           {status}
           {waiting && <Badge variant="attention" data-testid="task-waiting">Waiting on you</Badge>}
           <PriorityChip priority={task.priority} />
-          <Menu bot={bot} task={task} statuses={statuses} onDone={() => leave({ action: 'done', id: task.id })} onSendBack={() => leave({ action: 'sendback', id: task.id })} />
+          {!readOnly && <Menu bot={bot} task={task} statuses={statuses} onDone={() => leave({ action: 'done', id: task.id })} onSendBack={() => leave({ action: 'sendback', id: task.id })} />}
         </div>
-        <Title task={task} act={act} />
+        <Title task={task} act={act} readOnly={readOnly} />
       </header>
+      {host && <ReadOnlyNote host={host} />}
       {error && <ErrorBox error={error} />}
 
       <div className="grid grid-cols-1 gap-5 desk:grid-cols-[minmax(0,1fr)_300px] desk:gap-6">
         <SectionStack as="aside" aria-label="Properties" data-testid="task-props" className="self-start desk:col-start-2 desk:row-start-1">
           <PropertyList>
-            <Property label="Status" value={status} open={open === 'status'} onToggle={() => toggle('status')}>
-              <PropertyChoices label="Status">
-                {statuses.map(s => (
-                  <PropertyOption key={s} on={s === task.status} onPick={() => (s === task.status ? setOpen(null) : pick({ action: 'move', id: task.id, status: s }))}>{laneName(s, statuses)}</PropertyOption>
-                ))}
-              </PropertyChoices>
+            <Property label="Status" value={status} open={open === 'status'} onToggle={toggler('status')}>
+              {!readOnly && (
+                <PropertyChoices label="Status">
+                  {statuses.map(s => (
+                    <PropertyOption key={s} on={s === task.status} onPick={() => (s === task.status ? setOpen(null) : pick({ action: 'move', id: task.id, status: s }))}>{laneName(s, statuses)}</PropertyOption>
+                  ))}
+                </PropertyChoices>
+              )}
             </Property>
-            <Property label="Priority" value={priorityOf(task.priority) === 'none' ? <span className="text-muted-foreground">None</span> : <PriorityChip priority={task.priority} />} open={open === 'priority'} onToggle={() => toggle('priority')}>
-              <PropertyChoices label="Priority">
-                {PRIORITIES.map(p => (
-                  <PropertyOption key={p} on={p === priorityOf(task.priority)} onPick={() => (p === priorityOf(task.priority) ? setOpen(null) : pick({ action: 'edit', id: task.id, priority: p }))}>{p[0]!.toUpperCase() + p.slice(1)}</PropertyOption>
-                ))}
-              </PropertyChoices>
+            <Property label="Priority" value={priorityOf(task.priority) === 'none' ? <span className="text-muted-foreground">None</span> : <PriorityChip priority={task.priority} />} open={open === 'priority'} onToggle={toggler('priority')}>
+              {!readOnly && (
+                <PropertyChoices label="Priority">
+                  {PRIORITIES.map(p => (
+                    <PropertyOption key={p} on={p === priorityOf(task.priority)} onPick={() => (p === priorityOf(task.priority) ? setOpen(null) : pick({ action: 'edit', id: task.id, priority: p }))}>{p[0]!.toUpperCase() + p.slice(1)}</PropertyOption>
+                  ))}
+                </PropertyChoices>
+              )}
             </Property>
-            <Property label="Assignee" value={<Badge variant={WHO_BADGE[task.assignee.length ? assigneeKind(task.assignee[0]!, bot) : 'other']}>{assigneeWords(task, bot)}</Badge>} open={open === 'assignee'} onToggle={() => toggle('assignee')}>
-              <PropertyChoices label="Assignee">
-                {assigneeChoices(task, bot).map(c => (
-                  <PropertyOption key={c.label} on={c.on} onPick={() => (c.on ? setOpen(null) : pick({ action: 'edit', id: task.id, assignee: c.value }))}>{c.label}</PropertyOption>
-                ))}
-                <OtherBot onGive={name => pick({ action: 'edit', id: task.id, assignee: [name] })} />
-              </PropertyChoices>
+            <Property label="Assignee" value={<Badge variant={WHO_BADGE[task.assignee.length ? assigneeKind(task.assignee[0]!, bot) : 'other']}>{assigneeWords(task, bot)}</Badge>} open={open === 'assignee'} onToggle={toggler('assignee')}>
+              {!readOnly && (
+                <PropertyChoices label="Assignee">
+                  {assigneeChoices(task, bot).map(c => (
+                    <PropertyOption key={c.label} on={c.on} onPick={() => (c.on ? setOpen(null) : pick({ action: 'edit', id: task.id, assignee: c.value }))}>{c.label}</PropertyOption>
+                  ))}
+                  <OtherBot onGive={name => pick({ action: 'edit', id: task.id, assignee: [name] })} />
+                </PropertyChoices>
+              )}
             </Property>
-            <Property label="Labels" value={task.labels.length ? task.labels.map(l => <Badge key={l} variant="dashed">{l}</Badge>) : <span className="text-muted-foreground">None</span>} open={open === 'labels'} onToggle={() => toggle('labels')}>
-              <PropertyChoices label="Labels">
-                <LabelsEditor task={task} onSave={labels => pick({ action: 'edit', id: task.id, labels })} />
-              </PropertyChoices>
+            <Property label="Labels" value={task.labels.length ? task.labels.map(l => <Badge key={l} variant="dashed">{l}</Badge>) : <span className="text-muted-foreground">None</span>} open={open === 'labels'} onToggle={toggler('labels')}>
+              {!readOnly && (
+                <PropertyChoices label="Labels">
+                  <LabelsEditor task={task} onSave={labels => pick({ action: 'edit', id: task.id, labels })} />
+                </PropertyChoices>
+              )}
             </Property>
             {task.dependencies.length > 0 && <Property label="Depends on" value={<span className="mono-sm">{task.dependencies.join(', ')}</span>} />}
-            {queue && <QueueRow task={task} queue={queue} act={act} />}
+            {queue && <QueueRow task={task} queue={queue} act={act} readOnly={readOnly} />}
             {dates.map(d => <Property key={d} label={d.startsWith('Created') ? 'Created' : 'Updated'} value={<span className="text-xs">{d.replace(/^(Created|Last updated) /, '')}</span>} />)}
           </PropertyList>
-          <LinksBox task={task} act={act} where="side" />
+          <LinksBox task={task} act={act} where="side" readOnly={readOnly} />
         </SectionStack>
 
         <SectionStack as="main" className="desk:col-start-1 desk:row-start-1">
-          <Description task={task} act={act} />
-          <LinksBox task={task} act={act} where="main" />
-          {task.acceptance && <Criteria task={task} act={act} />}
+          <Description task={task} act={act} readOnly={readOnly} />
+          <LinksBox task={task} act={act} where="main" readOnly={readOnly} />
+          {task.acceptance && <Criteria task={task} act={act} readOnly={readOnly} />}
           {task.notes && (
             <Section title={`${bot}'s notes`} label="Notes">
               <Markdown text={task.notes} />
@@ -188,7 +214,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
           )}
           <Section title="Activity" testid="task-feed">
             <TimelineView bot={bot} statuses={statuses} id={task.id} version={feedVersion} />
-            <ReachBox bot={bot} task={task} act={act} />
+            {!readOnly && <ReachBox bot={bot} task={task} act={act} />}
           </Section>
           {task.comments.length > 0 && (
             <details>
@@ -235,7 +261,7 @@ function Menu({ bot, task, statuses, onDone, onSendBack }: { bot: string; task: 
 }
 
 /** The title, large; a tap makes it a box; Enter or leaving it saves, Escape puts it back. */
-function Title({ task, act }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean> }) {
+function Title({ task, act, readOnly = false }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean>; readOnly?: boolean }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(task.title)
   useEffect(() => { if (!editing) setText(task.title) }, [task.title, editing])
@@ -246,6 +272,7 @@ function Title({ task, act }: { task: BoardTask; act: (a: BoardAction) => Promis
     else setText(task.title)
   }
   const h1 = 'm-0 mt-0.5 text-2xl leading-tight font-[650] tracking-[-0.02em] desk:text-[28px]'
+  if (readOnly) return <h1 className={`${h1} [overflow-wrap:anywhere]`} data-testid="task-title">{task.title}</h1>
   if (!editing) {
     return (
       <h1 className={h1} data-testid="task-title">
@@ -292,13 +319,14 @@ function LabelsEditor({ task, onSave }: { task: BoardTask; onSave: (labels: stri
 }
 
 /** Where the card stands in the queue and the ways to move it: for a screen you cannot drag on. */
-function QueueRow({ task, queue, act }: { task: BoardTask; queue: BoardTask[]; act: (a: BoardAction) => Promise<boolean> }) {
+function QueueRow({ task, queue, act, readOnly = false }: { task: BoardTask; queue: BoardTask[]; act: (a: BoardAction) => Promise<boolean>; readOnly?: boolean }) {
   const at = queue.findIndex(t => t.id === task.id)
   if (at < 0) return null
   const go = (step: QueueStep) => {
     const index = queueIndex(queue, task.id, step)
     if (index !== null) void act({ action: 'move', id: task.id, status: task.status, index })
   }
+  if (readOnly) return <Property label="In the queue" name="queue" testid="queue-steps" value={<b>{at + 1} of {queue.length}</b>} />
   return (
     <Property label="In the queue" name="queue" testid="queue-steps" value={<b>{at + 1} of {queue.length}</b>}>
       <Button variant="outline" size="sm" disabled={queueIndex(queue, task.id, 'top') === null} onClick={() => go('top')}>To top</Button>
@@ -309,13 +337,13 @@ function QueueRow({ task, queue, act }: { task: BoardTask; queue: BoardTask[]; a
 }
 
 /** The description, drawn; Edit swaps it for a box with Save and Cancel. */
-function Description({ task, act }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean> }) {
+function Description({ task, act, readOnly = false }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean>; readOnly?: boolean }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(task.description)
   const start = () => { setText(task.description); setEditing(true) }
   return (
     <Section title="Description" testid="task-description"
-      action={!editing && <Button variant="outline" size="sm" onClick={start}>{task.description ? 'Edit' : 'Add'}</Button>}>
+      action={!editing && !readOnly && <Button variant="outline" size="sm" onClick={start}>{task.description ? 'Edit' : 'Add'}</Button>}>
       {editing ? (
         <>
           <Textarea className="resize-y" autoFocus rows={8} value={text} onChange={e => setText(e.target.value)} aria-label="Description" />
@@ -339,14 +367,14 @@ function ListCard({ children }: { children: ReactNode }) {
 }
 
 /** The acceptance criteria as a checklist; a tick is saved at once. */
-function Criteria({ task, act }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean> }) {
+function Criteria({ task, act, readOnly = false }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean>; readOnly?: boolean }) {
   return (
     <Section title="Acceptance criteria" note={criteriaProgress(task)} testid="task-criteria">
       <ListCard>
         {(task.acceptance ?? []).map(c => (
-          <Item key={c.n} role="listitem" asChild className="min-h-11 cursor-pointer flex-nowrap items-start gap-3 rounded-none px-3.5 text-[14.5px] leading-snug">
+          <Item key={c.n} role="listitem" asChild className={`min-h-11 ${readOnly ? '' : 'cursor-pointer '}flex-nowrap items-start gap-3 rounded-none px-3.5 text-[14.5px] leading-snug`}>
             <label>
-              <input type="checkbox" className="mt-px size-5 flex-none accent-brand" checked={c.checked} onChange={e => void act({ action: 'check', id: task.id, n: c.n, checked: e.target.checked })} />
+              <input type="checkbox" className="mt-px size-5 flex-none accent-brand" checked={c.checked} disabled={readOnly} onChange={e => void act({ action: 'check', id: task.id, n: c.n, checked: e.target.checked })} />
               <span className={c.checked ? 'text-faint line-through' : undefined}>{c.text}</span>
             </label>
           </Item>
@@ -470,7 +498,7 @@ const GLYPHS: Record<'pull' | 'issue' | 'commit' | 'web', string> = {
  * one of the two. An empty box is one quiet line; Edit (or Add link) opens the field to add one
  * and a remove on each.
  */
-function LinksBox({ task, act, where }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean>; where: 'main' | 'side' }) {
+function LinksBox({ task, act, where, readOnly = false }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean>; where: 'main' | 'side'; readOnly?: boolean }) {
   const links = task.links ?? []
   const [editing, setEditing] = useState(false)
   const [url, setUrl] = useState('')
@@ -486,7 +514,7 @@ function LinksBox({ task, act, where }: { task: BoardTask; act: (a: BoardAction)
   }
   return (
     <Section title="Links" testid={`task-links-${where}`} className={where === 'main' ? 'desk:hidden' : 'max-desk:hidden'}
-      action={<Button variant="outline" size="sm" onClick={() => setEditing(!editing)}>{editing ? 'Done' : links.length ? 'Edit' : 'Add link'}</Button>}>
+      action={readOnly ? undefined : <Button variant="outline" size="sm" onClick={() => setEditing(!editing)}>{editing ? 'Done' : links.length ? 'Edit' : 'Add link'}</Button>}>
       {links.length === 0 && !editing && <p className="m-0 text-xs text-muted-foreground">No links yet</p>}
       {links.length > 0 && (
         <ListCard>
