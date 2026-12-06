@@ -516,9 +516,9 @@ describe('"Working on now" and "Queue"', () => {
     expect(h).toContain('No id here')
     expect(hrefs(h).some(x => x.includes('/task/'))).toBe(false)
   })
-  test('Call opens Talk, Text opens its chat: 44px buttons with names', () => {
+  test('Call opens Talk and starts the call, Text opens its chat: 44px buttons with names', () => {
     const h = html([bot('helperbot', ['Write docs'], [])])
-    expect(hrefs(h)).toContain('/talk?bot=helperbot')
+    expect(hrefs(h)).toContain('/talk?bot=helperbot&amp;call=1')
     expect(hrefs(h)).toContain('/bot/helperbot')
     expect(h).toContain('Call helperbot')
     expect(h).toContain('Text helperbot')

@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { botChat } from '../src/ui/bot-chat.ts'
-import { talkHref } from '../src/ui/links.ts'
+import { callHref, talkHref, wantsCall, withoutCall } from '../src/ui/links.ts'
 import { chooseTalkBot } from '../src/ui/talk-bot.ts'
 
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
@@ -55,5 +55,22 @@ describe("where tapping a bot goes", () => {
     expect(off.href).toBeUndefined()
     expect(off.why).toContain('demo-linux is not answering')
     expect(botChat({ bot: 'buildbot', local: false }).why).toContain('not known')
+  })
+})
+
+describe('the call marker', () => {
+  test('callHref is the Talk address plus call=1, for a bot here or on another computer', () => {
+    expect(callHref('helperbot')).toBe('/talk?bot=helperbot&call=1')
+    expect(callHref('codebot@demo-m1')).toBe('/talk?bot=codebot%40demo-m1&call=1')
+    expect(opened(callHref('helperbot')).bot).toBe('helperbot')
+  })
+  test('wantsCall reads it; withoutCall takes only it off', () => {
+    expect(wantsCall('bot=a&call=1')).toBe(true)
+    expect(wantsCall('bot=a')).toBe(false)
+    expect(wantsCall('bot=a&call=0')).toBe(false)
+    expect(withoutCall(callHref('codebot@demo-m1'))).toBe(talkHref('codebot@demo-m1'))
+    expect(withoutCall('/talk?bot=a&call=1&x=2')).toBe('/talk?bot=a&x=2')
+    expect(withoutCall('/talk?call=1')).toBe('/talk')
+    expect(withoutCall('/talk?bot=a')).toBe('/talk?bot=a')
   })
 })

@@ -2,7 +2,7 @@
 // header's quiet line, the ⋮ menu, when "Stop speaking" shows, and the message box's height.
 
 import { describe, expect, test } from 'bun:test'
-import { callButton, composerButton, fieldHeight, headerStatus, MAX_FIELD_LINES, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
+import { autoCallStep, callButton, composerButton, fieldHeight, headerStatus, MAX_FIELD_LINES, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
 
 describe('composerButton: the microphone or Send', () => {
   test('empty and nothing attached: the microphone', () => {
@@ -120,5 +120,25 @@ describe('callButton: the header\'s one-tap Live', () => {
   test('a page that may not start Live has no button', () => {
     expect(callButton({ ...base, canLive: false })).toBeNull()
     expect(callButton({ liveOn: true, canLive: false })).toBeNull()
+  })
+})
+
+describe('autoCallStep: Call from Home starts Live once', () => {
+  const base = { marker: true, ready: true, canLive: true, liveOn: false, liveBlocked: false, alreadyDone: false }
+  test('with the marker and a Call that would be enabled, it starts', () => {
+    expect(autoCallStep(base)).toBe('start')
+  })
+  test('no marker: nothing; not ready: wait (the marker stays)', () => {
+    expect(autoCallStep({ ...base, marker: false })).toBe('none')
+    expect(autoCallStep({ ...base, ready: false })).toBe('wait')
+  })
+  test('where the header Call is off or absent, the marker is only dropped', () => {
+    expect(autoCallStep({ ...base, liveBlocked: true })).toBe('drop')
+    expect(autoCallStep({ ...base, canLive: false })).toBe('drop')
+  })
+  test('a call already on, or already handled for this bot, is never started again', () => {
+    expect(autoCallStep({ ...base, liveOn: true })).toBe('drop')
+    expect(autoCallStep({ ...base, alreadyDone: true })).toBe('drop')
+    expect(autoCallStep({ ...base, alreadyDone: true, ready: false })).toBe('drop')
   })
 })

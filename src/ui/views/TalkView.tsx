@@ -17,7 +17,8 @@ import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
-import { detailsHref } from '../links.ts'
+import { detailsHref, wantsCall, withoutCall } from '../links.ts'
+import { autoCallStep } from '../talk-chat.ts'
 import {
   HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, RecordingBar,
   useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
@@ -169,6 +170,25 @@ export function TalkView() {
 
   const setupEl = <SpeechSetup onHold={() => setSettingUp(true)} onReady={reloadAvail} onClose={() => setSettingUp(false)} />
   const liveOn = state.live.on
+  // Opened by Call on Home or a bot's page (`call=1` on the address): start Live once, as the
+  // header's Call button does, then take the marker off so a reload or Back never calls again.
+  const autoCalled = useRef<string | null>(null)
+  const marker = wantsCall(pathname.split('?')[1] ?? '')
+  useEffect(() => {
+    if (!marker) return
+    const mine = !!bot && bot === queryBot
+    const ready = mine && avail !== null
+    const step = listed !== null && !mine ? 'drop' : autoCallStep({
+      marker, ready, canLive: sdk.can('live'), liveOn,
+      liveBlocked: blocked || !!(liveOn ? null : sdk.live.missing()), alreadyDone: autoCalled.current === bot,
+    })
+    if (step === 'wait' || step === 'none') return
+    if (step === 'start') {
+      autoCalled.current = bot
+      void sdk.live.start().catch(() => { /* refused: a recording is on its way */ })
+    }
+    navigate(withoutCall(location.pathname + location.search), { replace: true, state: history.state ?? undefined })
+  }, [marker, bot, queryBot, avail, listed, sdk, liveOn, blocked])
   // Live expands the buddy, and its end folds it back (an edge, so a tap in between is kept).
   const wasLive = useRef(liveOn)
   useEffect(() => {
