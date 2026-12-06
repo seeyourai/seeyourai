@@ -7,6 +7,8 @@
 import { click, shot, text, type Scene } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
+/** Home has drawn its two folded sections. */
+const homeDrawn = `${drawn} && !!document.querySelector('[data-testid="waiting-on-you"] button') && !!document.querySelector('[data-testid="queued-fold"] button')`
 /** The board has drawn its lanes and the control that orders them. */
 const onBoard = `${drawn} && !!document.querySelector('[data-testid="board-sort"]') && document.body.innerText.includes('Pick the plumber')`
 
@@ -50,17 +52,27 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('[role="listbox"]')`,
     final: `document.querySelectorAll('[role="listbox"] [role="option"]').length === 3`,
   }),
-  // Home with each line a link to its card, and Call and Text beside each bot's name.
-  shot('home-links-phone', 'Home: work in progress and queued, each line a link to its card, the bot name a link to its page, Call and Text beside it (phone)', 'board', {
-    path: '/', size: [390, 1300], motion: 'reduce',
-    ready: `${drawn} && document.querySelectorAll('[data-testid="waiting-bot"]').length === 2 && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && !!document.querySelector('[data-testid="reach"]')`,
-    final: `document.querySelectorAll('[data-testid="work-summary"] a.wq-card').length >= 6`,
+  // Home folded: Waiting on you and Queued are one line each with their count; Working on now is open between them.
+  shot('home-folded-phone', 'Home with Waiting on you and Queued folded to one line each: the count beside the title, Working on now open and near the top (phone)', 'board', {
+    path: '/', size: [390, 844], motion: 'reduce',
+    ready: `${homeDrawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && !!document.querySelector('[data-testid="reach"]')`,
+    final: `document.querySelectorAll('[data-testid="waiting-on-you"] button[aria-expanded="false"], [data-testid="queued-fold"] button[aria-expanded="false"]').length === 2 && !document.querySelector('[data-testid="waiting-bot"]') && !document.querySelector('.wq-numbered')`,
   }),
-  // The same on a desktop: Waiting on you as one block per bot, above Working on now and Queue.
-  shot('home-waiting-desktop', 'Home: waiting on you as one block per bot, the most urgent first, above what each bot is working on and has queued (desktop)', 'board', {
+  // Home with each line a link to its card, and Call and Text beside each bot's name; Queued tapped open.
+  shot('home-links-phone', 'Home: work in progress, and the queue opened under it, each line a link to its card, the bot name a link to its page, Call and Text beside it (phone)', 'board', {
+    path: '/', size: [390, 1300], motion: 'reduce',
+    ready: `${homeDrawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && !!document.querySelector('[data-testid="reach"]')`,
+    act: `document.querySelector('[data-testid="queued-fold"] button').click()`,
+    then: `!!document.querySelector('.wq-numbered')`,
+    final: `document.querySelectorAll('[data-testid="work-summary"] a.wq-card').length >= 6 && document.querySelector('[data-testid="queued-fold"] button').getAttribute('aria-expanded') === 'true'`,
+  }),
+  // The same on a desktop: Waiting on you tapped open, as one block per bot, above Working on now; Queued stays folded.
+  shot('home-waiting-desktop', 'Home: waiting on you opened, one block per bot, the most urgent first, above what each bot is working on and the folded queue (desktop)', 'board', {
     path: '/', size: [1280, 800], motion: 'reduce', fullPage: true,
-    ready: `${drawn} && document.querySelectorAll('[data-testid="waiting-bot"]').length === 2 && !!document.querySelector('[data-testid="work-summary"] a.wq-card')`,
-    final: `document.querySelectorAll('[data-testid="waiting-bot"]').length === 2`,
+    ready: `${homeDrawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card')`,
+    act: `document.querySelector('[data-testid="waiting-on-you"] button').click()`,
+    then: `document.querySelectorAll('[data-testid="waiting-bot"]').length === 2`,
+    final: `document.querySelectorAll('[data-testid="waiting-bot"]').length === 2 && !document.querySelector('.wq-numbered')`,
   }),
   // A bot's own page: its Now and Queue at the top.
   shot('bot-work-summary-phone', "A bot's page with its work in progress and queued on top, the lines linking to the cards (phone)", 'board', {

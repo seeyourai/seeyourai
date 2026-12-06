@@ -15,7 +15,8 @@ import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { SPOKEN_SUFFIX, THREAD } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_STATUS, needsYouHeadline, needsYouItems, statusOf, type Verdict } from '../src/ui/bot-status.ts'
 import { markSeen, NEVER_SEEN, readSeen, seedSeen, SEEN_KEY, unreadCount } from '../src/ui/chat-seen.ts'
-import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
+import { byConversation, chatWhen, groupWaiting, homeGroups, queuedTotal, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
+import { readOpen, writeOpen } from '../src/ui/open-state.ts'
 import { botTabHref } from '../src/ui/bot-tabs.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 
@@ -31,7 +32,7 @@ type Peer = HomePeer & { os: string; online: boolean; version: string; rttMs: nu
 type Act = { source: 'web' | 'telegram' | 'mail' | 'schedule'; direction: 'in' | 'out'; text: string; ts: string; who?: string }
 type RowProps = { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }
 const { BotRow, rowHref, lastLine, WaitingList } = (await ui('views/HomeView.tsx')) as {
-  WaitingList: (p: { items: { bot: string; host?: string; id: string; title: string; status: string; priority: string; blocks: number; updated: string }[]; peers?: { name: string; ip: string; port: number }[] }) => ReactElement
+  WaitingList: (p: { items: { bot: string; host?: string; id: string; title: string; status: string; priority: string; blocks: number; updated: string }[]; peers?: { name: string; ip: string; port: number }[]; open?: boolean }) => ReactElement
   BotRow: (p: RowProps) => ReactElement
   rowHref: (b: Pick<BotBrief, 'bot' | 'remote'>) => { href?: string; why?: string }
   lastLine: (b: Pick<BotBrief, 'lastChat' | 'remote'> | (Pick<BotBrief, 'lastChat' | 'remote'> & { lastActivity?: Act })) => string
@@ -472,21 +473,21 @@ describe('"Waiting on you"', () => {
   const ids = (gs: { bot: string; host?: string; items: { id: string }[] }[]) => gs.map(g => `${g.host ? `${g.bot}@${g.host}` : g.bot}: ${g.items.map(i => i.id).join(',')}`)
 
   test("each row opens that task's page, not the Board", () => {
-    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('alpha', 'back-100.2', 'Choose the paint'), item('beta', 'TASK 7', 'Sign the form')] }))
+    const html = renderToStaticMarkup(createElement(WaitingList, { open: true, items: [item('alpha', 'back-100.2', 'Choose the paint'), item('beta', 'TASK 7', 'Sign the form')] }))
     expect(hrefsOf(html)).toContain('/bot/alpha/task/back-100.2')
     expect(hrefsOf(html)).toContain('/bot/beta/task/TASK%207')
     expect(html).toContain('Choose the paint')
   })
   test('one block per bot: the name once as a heading, Call and Text, no avatar, the count in the header', () => {
-    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('alpha', 'a1', 'One'), item('alpha', 'a2', 'Two'), item('beta', 'b1', 'Three')] }))
+    const html = renderToStaticMarkup(createElement(WaitingList, { open: true, items: [item('alpha', 'a1', 'One'), item('alpha', 'a2', 'Two'), item('beta', 'b1', 'Three')] }))
     expect(html.match(/data-testid="waiting-bot"/g)).toHaveLength(2)
     expect(html).not.toContain('To Do · ')
     expect(html).not.toContain('class="av')
     expect(html).toContain('Call alpha')
-    expect(html).toContain('3 tasks on your bots')
+    expect(html).toContain('>3<')
   })
   test('priority and blocks tags stay on the line', () => {
-    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('alpha', 'a1', 'One', { priority: 'high', blocks: 2 })] }))
+    const html = renderToStaticMarkup(createElement(WaitingList, { open: true, items: [item('alpha', 'a1', 'One', { priority: 'high', blocks: 2 })] }))
     expect(html).toContain('data-testid="waiting-meta"')
     expect(html).toContain('blocks 2')
   })
@@ -494,6 +495,20 @@ describe('"Waiting on you"', () => {
     expect(renderToStaticMarkup(createElement(WaitingList, { items: [] }))).toBe('')
   })
 
+  test('closed by default: one button with the count, aria-expanded false, no bot blocks drawn', () => {
+    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('alpha', 'a1', 'One'), item('beta', 'b1', 'Three')] }))
+    expect(html).toMatch(/<button[^>]*type="button"[^>]*aria-expanded="false"[^>]*aria-controls="disc-home-waiting"/)
+    expect(html).toContain('Waiting on you')
+    expect(html).toMatch(/data-testid="disclosure-count">2</)
+    expect(html).toContain('min-h-11')
+    expect(html).not.toContain('waiting-bot')
+    expect(html).not.toContain('One')
+  })
+  test('open: aria-expanded true and the same blocks as before', () => {
+    const html = renderToStaticMarkup(createElement(WaitingList, { open: true, items: [item('alpha', 'a1', 'One'), item('beta', 'b1', 'Three')] }))
+    expect(html).toContain('aria-expanded="true"')
+    expect(html.match(/data-testid="waiting-bot"/g)).toHaveLength(2)
+  })
   test('groupWaiting: empty in, empty out', () => {
     expect(groupWaiting([])).toEqual([])
   })
@@ -520,7 +535,7 @@ describe('"Waiting on you"', () => {
     expect(ids(g)).toEqual(['same@demo-m1: b', 'same: a,c'])
   })
   test('a bot elsewhere shows "on <computer>" and links to that computer', () => {
-    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('farbot', 'x1', 'Far job', { host: 'demo-m1' })], peers: [{ name: 'demo-m1', ip: '10.0.0.7', port: 4300 }] }))
+    const html = renderToStaticMarkup(createElement(WaitingList, { open: true, items: [item('farbot', 'x1', 'Far job', { host: 'demo-m1' })], peers: [{ name: 'demo-m1', ip: '10.0.0.7', port: 4300 }] }))
     expect(html).toContain('on demo-m1')
     expect(hrefsOf(html)).toContain('http://10.0.0.7:4300/bot/farbot/task/x1')
   })
@@ -528,7 +543,7 @@ describe('"Waiting on you"', () => {
 
 type WorkBot = { bot: string; host?: string; now: { id: string; title: string }[]; queue: { id: string; title: string; position: number }[]; counts: { now: number; queue: number } }
 const { WorkSections } = (await ui('components/WorkSections.tsx')) as {
-  WorkSections: (p: { bots: WorkBot[]; loaded?: boolean; peers?: { name: string; ip: string; port: number; self?: boolean; reachable?: boolean }[]; named?: boolean; quiet?: boolean; timeline?: boolean }) => ReactElement
+  WorkSections: (p: { bots: WorkBot[]; loaded?: boolean; peers?: { name: string; ip: string; port: number; self?: boolean; reachable?: boolean }[]; named?: boolean; quiet?: boolean; timeline?: boolean; fold?: boolean; queueOpen?: boolean }) => ReactElement
 }
 
 describe('"Working on now" and "Queue"', () => {
@@ -610,5 +625,44 @@ describe('"Working on now" and "Queue"', () => {
     expect(one).not.toContain('wq-head')
     expect(one).not.toContain('/activity')
     expect(html([], { named: false, quiet: true, timeline: false })).toBe('')
+  })
+})
+
+describe('folded sections: counts and remembered state', () => {
+  test('queuedTotal adds each bot\'s own total, which may exceed the lines listed', () => {
+    expect(queuedTotal([])).toBe(0)
+    expect(queuedTotal([{ counts: { queue: 3 } }, { counts: { queue: 0 } }, { counts: { queue: 25 } }])).toBe(28)
+  })
+  const store = () => { const m = new Map<string, string>(); return { m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) } }
+  test('a fresh session reads closed; what was chosen is read back, per section', () => {
+    const s = store()
+    expect(readOpen(s, 'a')).toBe(false)
+    writeOpen(s, 'a', true)
+    expect(readOpen(s, 'a')).toBe(true)
+    expect(readOpen(s, 'b')).toBe(false)
+    writeOpen(s, 'a', false)
+    expect(readOpen(s, 'a')).toBe(false)
+  })
+  test('no storage, or storage that throws: closed, and no error', () => {
+    const bad = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('full') } }
+    expect(readOpen(null, 'a')).toBe(false)
+    expect(readOpen(bad, 'a')).toBe(false)
+    expect(() => writeOpen(bad, 'a', true)).not.toThrow()
+    expect(() => writeOpen(null, 'a', true)).not.toThrow()
+  })
+  test('Home\'s Queue: one closed "Queued" line with the total across bots; open shows every bot\'s numbered block; Now stays open', () => {
+    const mk = (name: string, q: string[]) => ({ bot: name, now: [{ id: 'N', title: 'Doing it' }], queue: q.map((title, i) => ({ id: `Q${i}`, title, position: i + 1 })), counts: { now: 1, queue: q.length } })
+    const bots = [mk('alpha', ['One', 'Two']), mk('beta', ['Three'])]
+    const closed = renderToStaticMarkup(createElement(WorkSections, { bots, fold: true }))
+    expect(closed).toContain('Doing it')
+    expect(closed).toContain('Queued')
+    expect(closed).toMatch(/aria-expanded="false"/)
+    expect(closed).toMatch(/data-testid="disclosure-count">3</)
+    expect(closed).not.toContain('One')
+    expect(closed).not.toContain('wq-numbered')
+    const open = renderToStaticMarkup(createElement(WorkSections, { bots, fold: true, queueOpen: true }))
+    expect(open).toContain('aria-expanded="true"')
+    expect(open.match(/wq-numbered/g)).toHaveLength(2)
+    expect(open).toContain('Three')
   })
 })

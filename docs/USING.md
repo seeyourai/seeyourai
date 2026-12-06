@@ -357,8 +357,8 @@ them is that card's own feed, newest first, with **Add a note…** at its end; t
 Send back to ideas. On a wide screen the description and feed sit left and the properties right.
 An old `?task=` address still works and goes to the card's page.
 
-**Home** lists, first, what is **waiting on you**, one block per bot (the bot with the most urgent card first, and inside a block the high priority cards first), then what each bot is **working on now** and what is **queued**, every line a link to its
-card, and the **same two lists sit at the top of that bot's own page**. The bot's name opens its page,
+**Home** shows, first, **Waiting on you** as one line with a count (it is left out when nothing waits); tap it to open one block per bot (the bot with the most urgent card first, and inside a block the high priority cards first). Under it is what each bot is **working on now**, always open, and below that **Queued** with the total across your bots, another one-line section; tap it for each bot's numbered queue. Both start closed on every visit, and stay as you left them while you go to a card and come back. Every line is a link to its
+card, and the **same two lists sit at the top of that bot's own page** (there the queue is always open). The bot's name opens its page,
 and beside it are **Call** (opens Talk and starts the call in the same tap; if Live cannot start there, for want of a microphone or a secure address, Talk just opens) and **Text** (its chat),
 shown only for a bot that can be reached. While a call (Live talk) is on, Talk shows how long it has been going (`4:12`, `1:02:09` from an hour on) beside the End-call button, whether you are muted or not. A bot on another computer links to that computer's own
 dashboard at the same path, using the address `Computers` already knows; when there is none, the line
