@@ -53,7 +53,7 @@ package com.seeyourai.app
  *   shell -> page  {"event":"call.ended","data":{"reason":"hangup"}}
  */
 /** Fallback only: Android reports the installed versionName. */
-const val SHELL_VERSION = "0.4.0"
+const val SHELL_VERSION = "0.4.1"
 const val BRIDGE_VERSION = 1
 const val BRIDGE_PLATFORM = "android"
 

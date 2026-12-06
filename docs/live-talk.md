@@ -251,7 +251,9 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
   - The Speaker button (`SpeakerButton` in the kit, label "Speaker", `aria-pressed`) sits next to
     Mute and is shown only while a call is on and the app says the speaker can be switched. A tap
     shows the new state at once; the app's next report decides, and with no report within 3 s the
-    button goes back to the last one.
+    button goes back to the last one. The app answers `call.speaker` before it moves the sound and
+    reports only changes, so any report after that answer is newer than the tap and wins at once,
+    even one that disagrees (the notification's Speaker tapped meanwhile, or the move failed).
 - Early transcription: only with `VoiceHost.early`. `PageSdkOptions.live` sets the
   pauses and limits; `stayAwake` keeps the screen on.
 

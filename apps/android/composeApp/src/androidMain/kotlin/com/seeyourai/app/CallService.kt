@@ -11,12 +11,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.seeyourai.shared.R
 
 /**
  * Process-wide glue between [CallService] and the Telecom [BotConnection] (both started and
@@ -35,7 +38,18 @@ internal object CallHub {
     /** The web view's controller, for the notification's Mute and Speaker, and Telecom's route reports. */
     var controller: CallController? = null
 
-    fun routeChanged(info: RouteInfo) { controller?.routeChanged(info) }
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
+    /**
+     * Telecom's route report. ConnectionService delivers its Connection callbacks on the main
+     * thread today; should one ever come on another (a binder thread), it is moved to the main
+     * thread here, the one door Telecom's reports come in by, since the controller, the
+     * notification and the web view (call.audio) are main-thread only.
+     */
+    fun routeChanged(info: RouteInfo) {
+        if (Looper.myLooper() == Looper.getMainLooper()) controller?.routeChanged(info)
+        else main.post { controller?.routeChanged(info) }
+    }
 
     fun started(error: String?) {
         val p = pendingStart
@@ -214,11 +228,15 @@ class CallService : Service() {
         /**
          * A call-style notification: Hang up, then up to two more buttons, which is exactly what
          * CallStyle shows (three buttons in all for an ongoing call; any more are dropped). Mute only
-         * for a page that answers call.mute, Speaker only where the sound can be switched. Their
-         * words say what a tap does, from the state the page and Telecom last reported.
+         * for a page that answers call.mute, Speaker only where the sound can be switched. The
+         * buttons are a third of the width each, so their words stay short and fixed (callNotice);
+         * the state is in the text line ("On speaker · muted") and in their icons (a speaker with or
+         * without sound waves, a microphone crossed out or not), from what the page and Telecom last
+         * reported.
          */
         private fun notification(context: Context, call: Shown): Notification {
             val (bot, dialing, since, audio) = call
+            val words = callNotice(bot, dialing, audio)
             val hangUp = action(context, 1, ACTION_HANG_UP)
             val open = context.packageManager.getLaunchIntentForPackage(context.packageName)?.let {
                 PendingIntent.getActivity(context, 2, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -228,7 +246,7 @@ class CallService : Service() {
                 .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                 // Shown like a phone call: in the shade, on the lock screen, as the status bar chip.
                 .setStyle(NotificationCompat.CallStyle.forOngoingCall(who, hangUp))
-                .setContentText(if (dialing) "Calling $bot…" else "Talking hands-free")
+                .setContentText(words.text)
                 .setOngoing(true)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -239,15 +257,15 @@ class CallService : Service() {
                 .apply {
                     if (audio.pageMutes) addAction(
                         NotificationCompat.Action.Builder(
-                            android.R.drawable.stat_notify_call_mute,
-                            if (audio.muted) "Unmute" else "Mute",
+                            if (words.muted) R.drawable.ic_call_mic_off else R.drawable.ic_call_mic,
+                            words.muteLabel,
                             action(context, 3, ACTION_MUTE),
                         ).build(),
                     )
                     if (audio.speakerAvailable) addAction(
                         NotificationCompat.Action.Builder(
-                            android.R.drawable.stat_sys_speakerphone,
-                            if (audio.speaker) "Speaker off" else "Speaker",
+                            if (words.speakerOn) R.drawable.ic_call_speaker_on else R.drawable.ic_call_speaker_off,
+                            words.speakerLabel,
                             action(context, 4, ACTION_SPEAKER),
                         ).build(),
                     )

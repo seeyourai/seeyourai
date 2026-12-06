@@ -39,7 +39,7 @@ it, which is what the release build passes:
 ./gradlew :androidApp:assembleDebug $(bun ../../scripts/android-version.ts 2026.12.17)
 ```
 
-A build without them gets the Gradle file's defaults (versionCode 6, versionName 0.4.0), far
+A build without them gets the Gradle file's defaults (versionCode 7, versionName 0.4.1), far
 below every release, so a local build can never outrank one: the phone takes the next release
 as an update.
 
@@ -62,6 +62,11 @@ as an update.
   way round. Speaker off goes back to where the sound was (a Bluetooth headset stays the
   headset). Android 14 and up switch with `requestCallEndpointChange`, older versions with
   `setAudioRoute`. The sound starts where it always did (earpiece, or a connected headset).
+  The notification's buttons are a third of its width each, so their words stay short and
+  fixed (Mute or Unmute, Speaker); the state is in the line under the bot's name ("On speaker",
+  "Muted", "On speaker · muted", "On Bluetooth", else "In call") and in the icons (a speaker with
+  or without sound waves, a microphone crossed out or not). The words are `callNotice` in
+  `CallNotice.kt`, covered by host tests.
 - **Can't reach it?** It says so plainly, with Retry and Change server, instead of a web
   error page.
 - **Long-press the icon** for Reload and Change server.
@@ -140,11 +145,11 @@ By hand it is:
 
 ```bash
 mkdir -p ~/.seeyourai/android
-cp androidApp/build/outputs/apk/debug/androidApp-debug.apk ~/.seeyourai/android/seeyourai-0.4.0.apk
-shasum -a 256 ~/.seeyourai/android/seeyourai-0.4.0.apk     # the sha256
-wc -c < ~/.seeyourai/android/seeyourai-0.4.0.apk           # the size
+cp androidApp/build/outputs/apk/debug/androidApp-debug.apk ~/.seeyourai/android/seeyourai-0.4.1.apk
+shasum -a 256 ~/.seeyourai/android/seeyourai-0.4.1.apk     # the sha256
+wc -c < ~/.seeyourai/android/seeyourai-0.4.1.apk           # the size
 # ~/.seeyourai/android/latest.json:
-# {"versionCode":6,"versionName":"0.4.0","sha256":"<sha256>","size":<size>,"file":"seeyourai-0.4.0.apk"}
+# {"versionCode":7,"versionName":"0.4.1","sha256":"<sha256>","size":<size>,"file":"seeyourai-0.4.1.apk"}
 ```
 
 No restart is needed. `GET /api/android/latest` then answers with that JSON and
