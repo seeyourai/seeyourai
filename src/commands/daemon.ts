@@ -36,7 +36,8 @@ import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { checkShortSignIn } from '../lib/access/short-signin.ts'
 import { createSeenTracker } from '../lib/access/device-requests.ts'
 import { notifierFromEnv } from '../lib/access/device-notifier.ts'
-import { ALARM_WHEN_DAYS_LEFT, ensureCert, renewalLogLine } from '../lib/access/tls-cert.ts'
+import { peerDashboardUrl } from '../lib/access/peer-url.ts'
+import { ALARM_WHEN_DAYS_LEFT, ensureCert, publicDashboardUrl, renewalLogLine } from '../lib/access/tls-cert.ts'
 import { boardWatchFor, startBoardWatch, type BoardWatchDeps } from './board-watch.ts'
 import type { ServerWebSocket } from 'bun'
 
@@ -54,6 +55,8 @@ export interface DaemonOpts extends DashboardOpts {
   verifyHost?: HostVerifier
   /** Set false to skip automatic TLS certificate renewal (tests, air-gapped hosts). */
   tlsAutoRenew?: boolean
+  /** Works out this computer's https dashboard address; default asks Tailscale (only where a certificate exists). A test passes its own. */
+  lookupOwnUrl?: (ports: { local: number; tls: number }) => Promise<string | null>
   /** Loopback-only app talk API port (commands/app-api); null = off. Default SEEYOURAI_APP_PORT, else 4302. */
   appApiPort?: number | null
   /** The talk journal's once-a-minute check (commands/journal-timer). Unset = none. */
@@ -139,7 +142,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const daemonKey = opts.seeyouraiHome ? ensureDaemonKey(opts.seeyouraiHome) : null
   const startedOn = opts.startedOn !== undefined ? opts.startedOn : headAtStart(opts.harnessDir ?? assets().root())
   const speechSetup = dashboardSpeech(voice, opts.speech)
-  const web = webRoute({ ...opts, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen })
+  // This computer's https address, kept for /api/identity: worked out at start and again
+  // with the daily certificate check, never per request (it runs tailscale).
+  let ownUrl: string | null = null
+  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -365,7 +371,16 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   }
 
   await refreshCert('startup')
-  await startTls()
+  const tlsUp = await startTls()
+
+  // Only where this daemon really serves the certificate, and (unless a test supplies its
+  // own) only where renewal is on, which keeps `tailscale` out of tests. A failure keeps the last answer.
+  const lookupOwnUrl = opts.lookupOwnUrl ?? (autoRenew ? (p: { local: number; tls: number }) => publicDashboardUrl(p.local, p.tls) : null)
+  const refreshOwnUrl = async () => {
+    if (!lookupOwnUrl || !tlsServer) { ownUrl = null; return }
+    ownUrl = peerDashboardUrl(await lookupOwnUrl({ local: opts.port, tls: tlsPort }).catch(() => ownUrl))
+  }
+  if (tlsUp) await refreshOwnUrl()
 
   // Renewal opens 30 days before expiry, so a daily check gives ~30 chances to
   // recover from a transient failure. `tailscale cert` returns its cache until near expiry.
@@ -390,7 +405,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   }
   const sweepTimer = setInterval(() => void sweepSockets(), opts.socketSweepMs ?? 3000)
   sweepTimer.unref?.()
-  const renewTimer = setInterval(() => void refreshCert('daily'), 24 * 60 * 60 * 1000)
+  const renewTimer = setInterval(() => void refreshCert('daily').then(refreshOwnUrl), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
 

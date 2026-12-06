@@ -37,6 +37,8 @@ export interface MailOpts {
   hasSession: RosterOpts['hasSession']
   /** Harness version, surfaced on /api/identity so peers can compare builds. */
   version?: string
+  /** This computer's https dashboard address (a cached value, never worked out per request). */
+  ownUrl?: () => string | null
   /** The computers known here (remote-services.ts), for /api/peers. */
   remote: Pick<RemoteServices, 'computers'>
 }
@@ -149,6 +151,7 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
           lanIp: net.lanIp,
           tailscaleIp: net.tailscaleIp,
           port: o.port,
+          ...(o.ownUrl?.() ? { url: o.ownUrl() } : {}),
           bots: known.map(b => ({ name: b.name, status: b.running ? 'RUNNING' : 'stopped' })),
         },
         nostore,

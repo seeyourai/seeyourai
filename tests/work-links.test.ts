@@ -11,6 +11,25 @@ const peers: PeerAddr[] = [
   { name: 'asleep', ip: '10.0.0.8', port: 4300, reachable: false },
 ]
 
+describe('a computer that reports an https address', () => {
+  const withUrl: PeerAddr[] = [
+    { name: 'demo-m1', ip: '10.0.0.7', port: 4300, url: 'https://demo-m1.example.ts.net:4301' },
+    { name: 'bad', ip: '10.0.0.8', port: 4300, url: 'http://10.0.0.8:4300' },
+    { name: 'no-ip', ip: 'x', port: 0, url: 'https://no-ip.example.ts.net' },
+  ]
+  test('is linked there, not on its address', () => {
+    expect(dashboardUrl('demo-m1', '/bot/a/board', withUrl)).toBe('https://demo-m1.example.ts.net:4301/bot/a/board')
+    expect(cardUrl({ bot: 'a', host: 'demo-m1' }, 'TASK-1', withUrl)).toBe('https://demo-m1.example.ts.net:4301/bot/a/task/TASK-1')
+    expect(dashboardUrl('no-ip', '/x', withUrl)).toBe('https://no-ip.example.ts.net/x')
+  })
+  test('one that reports an unusable address is linked as before', () => {
+    expect(dashboardUrl('bad', '/x', withUrl)).toBe('http://10.0.0.8:4300/x')
+  })
+  test('one that reports none is linked as before', () => {
+    expect(dashboardUrl('demo-m1', '/x', peers)).toBe('http://10.0.0.7:4300/x')
+  })
+})
+
 describe('a bot on another computer', () => {
   test('is linked on that computer\'s own dashboard, at the same path, host name in any case', () => {
     expect(dashboardUrl('demo-m1', '/bot/homebot/task/TASK-1', peers)).toBe('http://10.0.0.7:4300/bot/homebot/task/TASK-1')

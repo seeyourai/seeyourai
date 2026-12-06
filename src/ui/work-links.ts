@@ -1,15 +1,20 @@
 // Where the lines of "Working on now" and "Queue" lead, and how a bot is reached from them. Pure,
 // so the tests compile it. A bot on this computer has its pages here; a bot on another computer
 // has them on THAT computer's dashboard, at the same path, at the address discovery found for it
-// (the peer's `ip` and `port`, as /api/peers lists them). With no such address, nothing is
+// (the peer's https `url` when it reports one, else its `ip` and `port`, as /api/peers lists them). With no such address, nothing is
 // linked: a link is never made up.
 
 import { botChat } from './bot-chat.ts'
 import { botTabHref, taskHref } from './bot-tabs.ts'
+import { peerDashboardUrl } from '../lib/access/peer-url.ts'
 import { talkHref } from './links.ts'
 
 /** The part of a peer (GET /api/peers) an address is made from. */
-export interface PeerAddr { name: string; ip: string; port: number; self?: boolean; reachable?: boolean }
+export interface PeerAddr {
+  name: string; ip: string; port: number; self?: boolean; reachable?: boolean
+  /** The https address that computer reports for its dashboard; absent on an older one. */
+  url?: string
+}
 
 const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/
 
@@ -17,7 +22,10 @@ const IPV4 = /^(?:\d{1,3}\.){3}\d{1,3}$/
 export function dashboardUrl(host: string | undefined, path: string, peers: readonly PeerAddr[] | undefined): string | undefined {
   if (!host) return path
   const p = peers?.find(x => !x.self && x.name.toLowerCase() === host.toLowerCase())
-  if (!p || !IPV4.test(p.ip) || !Number.isInteger(p.port) || p.port < 1 || p.port > 65535) return undefined
+  if (!p) return undefined
+  const https = peerDashboardUrl(p.url)
+  if (https) return `${https}${path}`
+  if (!IPV4.test(p.ip) || !Number.isInteger(p.port) || p.port < 1 || p.port > 65535) return undefined
   return `http://${p.ip}:${p.port}${path}`
 }
 
