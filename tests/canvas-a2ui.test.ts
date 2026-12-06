@@ -1,0 +1,247 @@
+// What a bot may draw on the canvas (lib/channels/canvas-a2ui.ts): the structural checker, and
+// that it AGREES with the renderer's own MessageProcessor over the same payloads — the checker
+// exists because a channel server cannot load that package, so these are what keep the two honest.
+
+import { describe, expect, test } from 'bun:test'
+import { MessageProcessor } from '@a2ui/web_core'
+import { canvasCatalog } from '../src/ui/canvas/a2ui-catalog.tsx'
+import {
+  CANVAS_CATALOG_ID, CANVAS_COMPONENTS, isIdentifier, MAX_A2UI_BYTES, MAX_COMPONENTS, safeImageUrl, surfaceIds, validateA2ui,
+} from '../src/lib/channels/canvas-a2ui.ts'
+
+const V = '1.0'
+const create = (s = 's1') => ({ version: V, createSurface: { surfaceId: s } })
+const comps = (cs: unknown[], s = 's1') => ({ version: V, updateComponents: { surfaceId: s, components: cs } })
+const data = (value: unknown, path = '/', s = 's1') => ({ version: V, updateDataModel: { surfaceId: s, path, value } })
+const T = (id: string, text: string) => ({ id, component: 'Text', text })
+
+/** A canvas like the one in the docs: a heading, two metrics, three things to tap. */
+const GOOD = [
+  create(),
+  comps([
+    { id: 'root', component: 'Column', children: ['m_row', 'items'] },
+    { id: 'm_row', component: 'Row', children: ['m1', 'm2'] },
+    { id: 'm1', component: 'Metric', label: 'Open', value: '3', note: 'two are new' },
+    { id: 'm2', component: 'Metric', label: 'Done today', value: '12' },
+    { id: 'items', component: 'Column', children: ['b1', 'b2', 'b3'] },
+    ...[1, 2, 3].flatMap(n => [
+      { id: `b${n}`, component: 'Button', child: `t${n}`, action: { event: { name: 'pick', context: { item: `item${n}` } } } },
+      T(`t${n}`, `Item ${n}`),
+    ]),
+  ]),
+]
+
+const bad = (input: unknown): string => {
+  const r = validateA2ui(input)
+  if (r.ok) throw new Error(`accepted ${JSON.stringify(input).slice(0, 200)}`)
+  return r.error
+}
+
+describe('validateA2ui', () => {
+  test('accepts a real surface, and says which components each surface has', () => {
+    const r = validateA2ui(GOOD)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(Object.keys(r.surfaces)).toEqual(['s1'])
+    expect(r.surfaces.s1).toEqual(['root', 'm_row', 'm1', 'm2', 'items', 'b1', 't1', 'b2', 't2', 'b3', 't3'])
+    expect(surfaceIds(r.messages)).toEqual(['s1'])
+  })
+  test('the catalog is ours: omitted or the standard one is accepted, and stored as ours', () => {
+    for (const catalogId of [undefined, 'https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json', CANVAS_CATALOG_ID]) {
+      const r = validateA2ui([{ version: V, createSurface: { surfaceId: 's1', ...(catalogId ? { catalogId } : {}) } }, comps([T('root', 'hi')])])
+      expect(r.ok && (r.messages[0]!.createSurface as { catalogId: string }).catalogId).toBe(CANVAS_CATALOG_ID)
+    }
+    expect(bad([{ version: V, createSurface: { surfaceId: 's1', catalogId: 'https://evil.example/catalog.json' } }])).toContain('catalogId')
+  })
+  test('does not change what it was given', () => {
+    const input = [{ version: V, createSurface: { surfaceId: 's1' } }, comps([T('root', 'hi')])]
+    const copy = JSON.stringify(input)
+    validateA2ui(input)
+    expect(JSON.stringify(input)).toBe(copy)
+  })
+
+  describe('ids are identifiers: a dash draws nothing', () => {
+    test('isIdentifier', () => {
+      for (const ok of ['root', 'a1', '_x', 'item_3', 'Élan']) expect(isIdentifier(ok)).toBe(true)
+      for (const no of ['a-b', '1a', '', 'a b', 'a.b', 'a/b', 'x'.repeat(65), 5, null]) expect(isIdentifier(no)).toBe(false)
+    })
+    test('a dash in a component id, a child id or a surface id is named in the error', () => {
+      expect(bad([create(), comps([{ id: 'a-b', component: 'Text', text: 'x' }])])).toContain('a-b')
+      expect(bad([create(), comps([{ id: 'root', component: 'Column', children: ['a-b'] }])])).toContain('letters, digits')
+      expect(bad([create('s-1')])).toContain('surfaceId')
+    })
+  })
+
+  describe('what the renderer would not tell us', () => {
+    test('no root, a child that is not there, a loop', () => {
+      expect(bad([create(), comps([T('x', 'hi')])])).toContain('"root"')
+      expect(bad([create(), comps([{ id: 'root', component: 'Column', children: ['nope'] }])])).toContain('"nope"')
+      expect(bad([create(), comps([{ id: 'root', component: 'Card', child: 'root' }])])).toContain('contains itself')
+      expect(bad([create(), comps([{ id: 'root', component: 'Card', child: 'a' }, { id: 'a', component: 'Card', child: 'root' }])])).toContain('loop')
+    })
+    test('a Metric value is text (a number would draw nothing)', () => {
+      expect(bad([create(), comps([{ id: 'root', component: 'Metric', label: 'Open', value: 3 }])])).toContain('value must be a string')
+    })
+    test('an unknown component, an unknown property, a missing one', () => {
+      expect(bad([create(), comps([{ id: 'root', component: 'Video', url: 'https://x.example/v.mp4' }])])).toContain('one of')
+      expect(bad([create(), comps([{ id: 'root', component: 'TextField', label: 'x' }])])).toContain('one of')
+      expect(bad([create(), comps([{ id: 'root', component: 'Text', text: 'x', onClick: 'x' }])])).toContain('not a property')
+      expect(bad([create(), comps([{ id: 'root', component: 'Text' }])])).toContain('needs "text"')
+    })
+    test('messages out of order, twice, or of a kind that is not supported', () => {
+      expect(bad([comps([T('root', 'x')])])).toContain('not been created')
+      expect(bad([create(), create()])).toContain('twice')
+      expect(bad([create(), { version: V, deleteSurface: { surfaceId: 's1' } }])).toContain('clear')
+      expect(bad([{ version: '0.9', createSurface: { surfaceId: 's1' } }])).toContain('"1.0"')
+      expect(bad([])).toContain('non-empty')
+      expect(bad('hello')).toContain('array')
+      expect(bad([{ version: V, createSurface: { surfaceId: 's1' }, updateComponents: { surfaceId: 's1', components: [] } }])).toContain('exactly one')
+    })
+  })
+
+  describe('nothing reaches off the page', () => {
+    const img = (url: unknown) => [create(), comps([{ id: 'root', component: 'Image', url }])]
+    test('image addresses: https and paths of this dashboard only', () => {
+      for (const ok of ['https://img.example/a.png', '/api/bot/helperbot/avatar', '/x.png?v=1']) expect(validateA2ui(img(ok)).ok).toBe(true)
+      for (const no of [
+        'http://img.example/a.png', 'javascript:alert(1)', 'data:image/png;base64,AAAA', 'file:///etc/passwd', '//img.example/a.png', '/\\img.example', 'ftp://x.example/',
+        'https://user:pw@img.example/a.png', 'https://', 'blob:https://x.example/1', 'img.png', '', ' https://img.example/a.png', 'https://img.example/a b.png', 'https://img.example\\@evil.example',
+      ]) {
+        expect(safeImageUrl(no)).toBe(false)
+        bad(img(no))
+      }
+      // not a literal: a data binding could be changed to anything by a later data update
+      expect(bad(img({ '@path': '/where' }))).toContain('literal')
+      expect(bad(img({ call: 'formatString', args: { value: 'x' } }))).toContain('literal')
+    })
+    test('no function call anywhere, which is also how openUrl would be reached', () => {
+      const withCall = (props: Record<string, unknown>) => [create(), comps([{ id: 'root', component: 'Text', text: 'x', ...props }])]
+      bad([create(), comps([{ id: 'root', component: 'Text', text: { call: 'formatString', args: { value: 'x' } } }])])
+      bad([create(), comps([{ id: 'root', component: 'Button', child: 't', action: { functionCall: { call: 'openUrl', args: { url: 'https://evil.example' } } } }, T('t', 'x')])])
+      bad([create(), comps([{ id: 'root', component: 'Button', child: 't', action: { event: { name: 'x', context: { u: { call: 'openUrl', args: { url: 'https://evil.example' } } } } } }, T('t', 'x')])])
+      bad(withCall({ '@accessibility': { label: { call: 'formatString', args: {} } } }))
+    })
+    test('a button can only send an event, with plain context', () => {
+      const btn = (action: unknown) => [create(), comps([{ id: 'root', component: 'Button', child: 't', action }, T('t', 'x')])]
+      expect(validateA2ui(btn({ event: { name: 'pick', context: { a: 1, b: ['x'], c: { d: true } } } })).ok).toBe(true)
+      for (const no of [undefined, {}, { event: {} }, { event: { name: '' } }, { event: { name: 'x', go: 1 } }, { event: { name: 'x' }, other: 1 }, 'click']) bad(btn(no))
+      expect(bad(btn({ event: { name: 'x', context: { '@evil': 1 } } }))).toContain('not allowed')
+    })
+    test('no raw markup: text is text, and there is no component that takes HTML', () => {
+      expect(CANVAS_COMPONENTS).toEqual(['Text', 'Image', 'Row', 'Column', 'List', 'Card', 'Tabs', 'Divider', 'Button', 'Metric', 'Bars', 'Badge', 'Item'])
+      expect(validateA2ui([create(), comps([T('root', '<img src=x onerror=alert(1)><script>alert(1)</script>')])]).ok).toBe(true) // allowed as TEXT; drawn escaped (canvas-pane.test.tsx)
+      bad([create(), comps([{ id: 'root', component: 'Html', html: '<b>x</b>' }])])
+      bad([create(), comps([{ id: 'root', component: 'Text', text: 'x', dangerouslySetInnerHTML: { __html: 'x' } }])])
+    })
+  })
+
+  describe('Bars, Badge and Item (ours)', () => {
+    const one = (c: object) => [create(), comps([{ id: 'root', ...c }])]
+    test('a bar list of 1-40 items, each a label and a number', () => {
+      expect(validateA2ui(one({ component: 'Bars', items: [{ label: 'Mon', value: 3 }, { label: 'Tue', value: 0, note: 'none' }], max: 5, unit: 'cards' })).ok).toBe(true)
+      expect(validateA2ui(one({ component: 'Bars', items: [{ label: 'Mon', value: { '@path': '/n' } }] })).ok).toBe(true)
+      expect(bad(one({ component: 'Bars' }))).toContain('needs "items"')
+      expect(bad(one({ component: 'Bars', items: [] }))).toContain('1-40')
+      expect(bad(one({ component: 'Bars', items: Array.from({ length: 41 }, (_, i) => ({ label: `d${i}`, value: i })) }))).toContain('1-40')
+      expect(bad(one({ component: 'Bars', items: [{ label: 'Mon', value: '3' }] }))).toContain('must be a number')
+      expect(bad(one({ component: 'Bars', items: [{ label: 'Mon', value: 3, colour: 'red' }] }))).toContain('{"label", "value", "note"?}')
+      expect(bad(one({ component: 'Bars', items: [{ value: 3 }] }))).toContain('label')
+    })
+    test('a badge is text and one of the dashboard\'s tones', () => {
+      expect(validateA2ui(one({ component: 'Badge', text: 'Needs you', tone: 'attention' })).ok).toBe(true)
+      expect(bad(one({ component: 'Badge', text: 'x', tone: 'purple' }))).toContain('must be one of')
+      expect(bad(one({ component: 'Badge' }))).toContain('needs "text"')
+    })
+    test('an item has a title, and a line and a badge if it likes', () => {
+      expect(validateA2ui(one({ component: 'Item', title: 'Answer the supplier', description: 'next: order soil', badge: 'Now', tone: 'ok' })).ok).toBe(true)
+      expect(bad(one({ component: 'Item', description: 'x' }))).toContain('needs "title"')
+      expect(bad(one({ component: 'Item', title: 'x', html: '<b>' }))).toContain('is not a property of Item')
+    })
+  })
+
+  describe('bounds', () => {
+    test('a payload over the size cap is refused with the size and the cap', () => {
+      const big = [create(), comps([T('root', 'x'.repeat(3000))].concat(Array.from({ length: 90 }, (_, i) => T(`t${i}`, 'y'.repeat(3000)))))]
+      const e = bad(big)
+      expect(e).toContain(`${MAX_A2UI_BYTES / 1024} KB`)
+      expect(e).toMatch(/is \d+ KB/)
+    })
+    test('too many components, too many surfaces, too long a text', () => {
+      const many = Array.from({ length: MAX_COMPONENTS + 1 }, (_, i) => T(i === 0 ? 'root' : `t${i}`, 'x'))
+      expect(bad([create(), comps(many.slice(0, 200)), comps(many.slice(200))])).toContain('components')
+      expect(bad(Array.from({ length: 7 }, (_, i) => create(`s${i}`)))).toContain('surfaces')
+      expect(bad([create(), comps([T('root', 'x'.repeat(4001))])])).toContain('longer than')
+    })
+  })
+})
+
+/** What the page's processor does with a payload: its error, or null. */
+function drawn(messages: unknown[]): string | null {
+  try {
+    new MessageProcessor<any>([canvasCatalog()], () => {}).processMessages(messages as any)
+    return null
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e)
+  }
+}
+
+describe('agrees with the renderer', () => {
+  test('everything accepted here is drawn by the real processor, including Metric and the action', () => {
+    // A message list with no catalogId is not drawable as it comes; stored, it names ours.
+    expect(drawn(GOOD)).toContain('catalogId')
+    const good = validateA2ui(GOOD)
+    expect(good.ok).toBe(true)
+    expect(drawn((good as { messages: unknown[] }).messages)).toBeNull()
+    const withData = [create(), comps([{ id: 'root', component: 'Text', text: { '@path': '/title' } }]), data({ title: 'Hello' })]
+    expect(validateA2ui(withData).ok).toBe(true)
+    expect(drawn((validateA2ui(withData) as { messages: unknown[] }).messages)).toBeNull()
+  })
+  test('every component, with its options, is accepted here and drawn by the renderer', () => {
+    const all = [
+      create(),
+      comps([
+        { id: 'root', component: 'Column', justify: 'start', align: 'stretch', children: ['row', 'list', 'card', 'tabs', 'div', 'img', 'btn', 'met', 'bars', 'badge', 'item', 'cap'] },
+        { id: 'row', component: 'Row', justify: 'spaceBetween', align: 'center', children: ['cap'], weight: 1 },
+        { id: 'list', component: 'List', direction: 'horizontal', align: 'start', children: ['cap'] },
+        { id: 'card', component: 'Card', child: 'cap' },
+        { id: 'tabs', component: 'Tabs', tabs: [{ title: 'One', child: 'cap' }, { title: { '@path': '/second' }, child: 'cap' }] },
+        { id: 'div', component: 'Divider', axis: 'horizontal' },
+        { id: 'img', component: 'Image', url: 'https://img.example/a.png', description: 'A picture', fit: 'cover', variant: 'mediumFeature' },
+        { id: 'btn', component: 'Button', variant: 'primary', child: 'cap', action: { event: { name: 'go', context: { id: 7, tags: ['a'], who: { '@path': '/who' } } } } },
+        { id: 'met', component: 'Metric', label: { '@path': '/label' }, value: { '@path': '/value' } },
+        { id: 'bars', component: 'Bars', unit: 'cards', max: 10, weight: 1, items: [{ label: 'Mon', value: 3, note: 'a quiet day' }, { label: { '@path': '/label' }, value: { '@path': '/n' } }] },
+        { id: 'badge', component: 'Badge', text: 'Needs you', tone: 'attention' },
+        { id: 'item', component: 'Item', title: 'Answer the supplier', description: 'next: order soil', badge: 'In progress', tone: 'brand' },
+        { id: 'cap', component: 'Text', variant: 'caption', text: 'hi', '@accessibility': { label: 'a caption', live: 'polite' } },
+      ]),
+      data({ second: 'Two', who: 'x', label: 'Open', value: '3', n: 4 }),
+    ]
+    const r = validateA2ui(all)
+    expect(r.ok).toBe(true)
+    expect(drawn((r as { messages: unknown[] }).messages)).toBeNull()
+  })
+  test('what the renderer refuses outright is refused here first', () => {
+    const cases: [string, unknown[]][] = [
+      ['a dash in an id', [create(), comps([{ id: 'a-b', component: 'Text', text: 'x' }])]],
+      ['no createSurface', [comps([T('root', 'x')])]],
+      ['a bad version', [{ version: '0.9', createSurface: { surfaceId: 's1' } }]],
+      ['a surface created twice', [create(), create()]],
+      ['an extra property', [create(), comps([{ id: 'root', component: 'Text', text: 'x', bogus: 1 }])]],
+      ['a wrong type', [create(), comps([{ id: 'root', component: 'Text', text: 5 }])]],
+    ]
+    for (const [name, msgs] of cases) {
+      // The renderer wants its catalog id; give it the one this checker would store.
+      const withId = msgs.map(m => {
+        const c = (m as { createSurface?: Record<string, unknown> }).createSurface
+        return c && (m as { version: string }).version === V ? { ...(m as object), createSurface: { ...c, catalogId: CANVAS_CATALOG_ID } } : m
+      })
+      expect(`${name}: ${drawn(withId) === null ? 'drawn' : 'refused'}`).toBe(`${name}: refused`)
+      expect(`${name}: ${validateA2ui(msgs).ok ? 'accepted' : 'refused'}`).toBe(`${name}: refused`)
+    }
+  })
+  test('the checker\'s component list is the catalog\'s', () => {
+    const names = [...(canvasCatalog().components.keys() as Iterable<string>)].sort()
+    expect(names).toEqual([...CANVAS_COMPONENTS].sort())
+    expect([...canvasCatalog().functions.keys()]).toEqual([])
+  })
+})

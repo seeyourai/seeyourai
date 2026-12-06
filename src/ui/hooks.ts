@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { startPolling } from './poll.ts'
+import { keepEmbed } from './embed.ts'
 
 export interface Async<T> {
   data: T | null
@@ -68,7 +69,8 @@ export function usePathname(): string {
 
 /** Go to a URL without a reload, then tell the app to re-read the route. `replace`: in place of
  *  the current history entry, so Back does not return to it. `state` is kept on the entry. */
-export function navigate(url: string, o: { replace?: boolean; state?: object } = {}): void {
+export function navigate(rawUrl: string, o: { replace?: boolean; state?: object } = {}): void {
+  const url = keepEmbed(rawUrl, location.search) // a page in the canvas's frame stays chrome-less
   if (o.replace) history.replaceState(o.state ?? {}, '', url)
   else history.pushState(o.state ?? {}, '', url)
   dispatchEvent(new PopStateEvent('popstate'))

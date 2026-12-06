@@ -31,6 +31,7 @@ import { usePageSDK } from '../usePageSDK.ts'
 import { appBridge, createAppCall, type AppCall, type CallSpeaker } from '../app-call.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
+import { CanvasCallSheet, CanvasSplit } from '../canvas/CanvasPane.tsx'
 import { Captions, micBlocked, micOffWords, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
 import { TalkHeader, useModelSub, type TalkBot } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
@@ -397,33 +398,36 @@ export function TalkView() {
         {full && returnEl}
         {full && headerEl}
         {full && notesEl}
-        <div className="talk-main">
-          {!expanded ? chatEl : (
-            <>
-              {stageEl}
-              <Captions lines={lines} bot={bot} onOpen={() => setExpanded(false)} />
-              <StopSpeaking sdk={sdk} state={state} />
-              {bot && (
-                <ChatComposer
-                  className="talk-type"
-                  bot={bot}
-                  thread={THREAD}
-                  composer
-                  singleLine
-                  placeholder={`Or type to ${bot}`}
-                  sender={askSender}
-                />
-              )}
-              <VoicePanel sdk={sdk} state={state} live={live} />
-              <PrivacyNote state={state} />
-            </>
-          )}
-        </div>
+        <CanvasSplit bot={bot} thread={THREAD} full={full} call={screen === 'call'}>
+          <div className="talk-main">
+            {!expanded ? chatEl : (
+              <>
+                {stageEl}
+                <Captions lines={lines} bot={bot} onOpen={() => setExpanded(false)} />
+                <StopSpeaking sdk={sdk} state={state} />
+                {bot && (
+                  <ChatComposer
+                    className="talk-type"
+                    bot={bot}
+                    thread={THREAD}
+                    composer
+                    singleLine
+                    placeholder={`Or type to ${bot}`}
+                    sender={askSender}
+                  />
+                )}
+                <VoicePanel sdk={sdk} state={state} live={live} />
+                <PrivacyNote state={state} />
+              </>
+            )}
+          </div>
+        </CanvasSplit>
         {/* Below the part that scrolls, so it is on screen for as long as the mic is on. (The conversation has it at its composer.) */}
         {expanded && <LiveSign sdk={sdk} state={state} className="talk-sign" />}
       </div>
     </div>
     {callEl}
+    {screen === 'call' && <CanvasCallSheet bot={bot} thread={THREAD} />}
     </>
   )
 }

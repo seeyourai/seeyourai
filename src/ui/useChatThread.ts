@@ -20,6 +20,8 @@ import { isMessageLine, withReactions } from '../lib/channels/chat-reactions.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { deviceKV, markSeen } from './chat-seen.ts'
 import { tellAppViewing } from './notify-row.ts'
+import { canvasStore } from './canvas/store.ts'
+import type { CanvasState } from '../lib/channels/canvas.ts'
 
 /** A line we will draw: a message with an id and text. */
 const isLine = (m: unknown): m is ChatLine =>
@@ -78,8 +80,9 @@ export function useChatThread(
       ws.onopen = () => { backoff = 1000; setLive(true); setError(null) }
       ws.onmessage = ev => {
         try {
-          const p = JSON.parse(String(ev.data)) as { type?: string; message?: ChatLine; id?: string; reactions?: ReactionSummary[] }
+          const p = JSON.parse(String(ev.data)) as { type?: string; message?: ChatLine; id?: string; reactions?: ReactionSummary[]; canvas?: CanvasState }
           if (p.type === 'message' && p.message) ingest([p.message])
+          else if (p.type === 'canvas' && p.canvas) canvasStore.publish(bot, p.canvas) // the agent canvas rides this socket
           else if (p.type === 'reactions' && typeof p.id === 'string') {
             const id = p.id
             const rs = Array.isArray(p.reactions) ? p.reactions : []

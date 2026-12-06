@@ -1,0 +1,72 @@
+// The canvas: what the bot sets, beside its conversation on a wide screen and filling a phone's screen
+// (stages.ts canvas-a2ui, canvas-view). Phone pictures first: that is where it is used.
+// A2UI content with a tap that reaches the conversation, and a page of the dashboard in a frame.
+
+import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+
+const BOT = 'helperbot'
+const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
+const base = { motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE } as const
+/** The text of the A2UI surface. */
+const deep = `(document.querySelector('.canvas-a2ui')?.innerText ?? '')`
+/** The A2UI surface has drawn: both numbers and the three things to tap. */
+const a2uiDrawn = `${drawn} && !!document.querySelector('.canvas-pane') && ['Still to do', 'Done today', 'Pick the plumber', 'Confirm the dentist', 'Collect the parcel'].every(t => ${deep}.includes(t))`
+const inFrame = `(() => { const d = document.querySelector('.canvas-pane iframe')?.contentDocument; return !!d && d.body.innerText.includes('Pick the plumber') && !!d.querySelector('.shell.embed') && [...d.querySelectorAll('.side, .topbar, .tabbar')].every(e => getComputedStyle(e).display === 'none') })()`
+const workDrawn = `${drawn} && ['In progress', 'Order new soil sensor batteries', 'Summarise the energy tariffs', 'Waiting on you: Pick the plumber'].every(t => ${deep}.includes(t))`
+const throughputDrawn = `${drawn} && ['Finished', 'Queued', 'Thu', 'At this pace the queue takes'].every(t => ${deep}.includes(t))`
+
+/** A phone: the canvas is a sheet over the conversation, and the composer is still there beneath it. */
+const phoneSheet = `!!document.querySelector('[data-slot="sheet-content"].canvas-pane') && !!document.querySelector('.chat-scroll')`
+/** A phone with the sheet put away: the chip, and the conversation in full. */
+const phoneChat = `!!document.querySelector('.canvas-chip') && !document.querySelector('[data-slot="sheet-content"]') && !!document.querySelector('.chat-scroll')`
+const PHONE: [number, number] = [390, 844]
+/** The tap: the same Button. */
+const tapDentist = async (page: import('playwright-core').Page) => { await page.locator('.canvas-a2ui').getByText('Confirm the dentist').click() }
+/** Put the sheet away. */
+const putAway = async (page: import('playwright-core').Page) => { await page.getByRole('button', { name: 'Put the canvas away' }).click() }
+
+export const scenes: Scene[] = [
+  shot('canvas-a2ui-phone', "On a phone the canvas is a sheet that slides up over the conversation: two numbers and three things to tap, with the message box still below", 'canvas-a2ui', {
+    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
+  }),
+  shot('canvas-chat-chip-phone', 'Put away, the sheet leaves a chip over the conversation that brings it back', 'canvas-a2ui', {
+    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
+    act: putAway,
+    then: phoneChat,
+  }),
+  shot('canvas-tap-phone', 'After a tap on a phone: the conversation shows what was tapped as a slim line', 'canvas-tap-phone', {
+    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
+    act: async page => {
+      await tapDentist(page)
+      await page.locator('.chat-tap', { hasText: 'Tapped: Confirm the dentist' }).waitFor({ state: 'attached' })
+      await putAway(page)
+    },
+    then: `${phoneChat} && document.querySelector('.chat-tap')?.innerText.includes('Tapped: Confirm the dentist') && !document.querySelector('.chat-scroll').innerText.includes('[canvas tap')`,
+  }),
+  shot('canvas-view-phone', "On a phone a page of the dashboard fills the sheet the same way: the bot's Board, in a frame without the dashboard's own chrome", 'canvas-view', {
+    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${drawn} && !!document.querySelector('.canvas-pane iframe') && ${inFrame} && ${phoneSheet}`,
+  }),
+  shot('canvas-work-phone', 'A bot answers "what is everyone working on?": a card per bot with the one in hand, the next three, and what waits on you (phone)', 'canvas-work', {
+    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${workDrawn} && ${phoneSheet}`,
+  }),
+  shot('canvas-throughput-phone', 'A bot answers "how fast are we going?": cards finished a day for a week, and how long the queue takes at that pace (phone)', 'canvas-throughput', {
+    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${throughputDrawn} && ${phoneSheet}`,
+  }),
+  shot('canvas-a2ui-desktop', "A bot's Chat with its canvas beside it: two numbers and three things to tap (desktop)", 'canvas-a2ui', {
+    ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
+  }),
+  shot('canvas-work-desktop', 'What everyone is working on, beside the conversation (desktop)', 'canvas-work', {
+    ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: workDrawn,
+  }),
+  shot('canvas-throughput-desktop', 'Throughput, beside the conversation (desktop)', 'canvas-throughput', {
+    ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: throughputDrawn,
+  }),
+  shot('canvas-view-desktop', "The canvas showing a page of the dashboard (the bot's Board), in a frame without the dashboard's own chrome (desktop)", 'canvas-view', {
+    ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: `${drawn} && !!document.querySelector('.canvas-pane iframe') && ${inFrame}`,
+  }),
+  shot('canvas-tap-desktop', 'After a tap on "Confirm the dentist": the bot was told, and the conversation shows it as a slim line', 'canvas-tap-desktop', {
+    ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
+    act: tapDentist,
+    then: `!!document.querySelector('.chat-tap') && document.querySelector('.chat-tap').innerText.includes('Tapped: Confirm the dentist') && !document.querySelector('.chat-scroll').innerText.includes('[canvas tap')`,
+  }),
+]

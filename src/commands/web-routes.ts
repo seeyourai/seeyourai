@@ -21,6 +21,7 @@ import { authRoutes, parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { androidRoutes } from './android-routes.ts'
 import { avatarRoutes } from './avatar-routes.ts'
 import { boardRoutes } from './board-routes.ts'
+import { canvasRoutes } from './canvas-routes.ts'
 import { botAdminRoutes, type BotAdminDeps } from './bot-admin-routes.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { chatRoutes } from './chat-routes.ts'
@@ -190,6 +191,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
       (await boardRoutes(req, url, ctx, { ...opts, remote })) ??
       (await scheduleRoutes(req, url, ctx, { ...opts, harnessDir })) ??
+      (await canvasRoutes(req, url, ctx, opts)) ??
       (await terminalRoutes(req, url, ctx, opts)) ??
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster })) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote })) ??

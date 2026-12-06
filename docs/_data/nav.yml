@@ -25,6 +25,7 @@
     - { title: Buddy SDK, url: /buddy-sdk.html }
     - { title: Live talk primitives, url: /live-talk.html }
     - { title: Talk journal, url: /talk-journal.html }
+    - { title: Canvas, url: /CANVAS.html }
 - title: Security & privacy
   pages:
     - { title: Security, url: /SECURITY.html }

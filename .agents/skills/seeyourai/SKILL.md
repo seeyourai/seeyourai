@@ -71,3 +71,33 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   added, a task edited). Read the task file for the detail; notes are in its `## Comments`.
 - If the `backlog` CLI is installed you may use it too. Whatever you use, keep the layout and keys as above so
   all of them can read the cards.
+
+## Your canvas
+
+On the web channel you have a `canvas` tool: a pane beside the human's conversation that you
+set, change and read back. Use it when something is easier to look at than to hear: a few
+numbers, a short list to pick from, a page of the dashboard.
+
+- `show` with `view` (a path of this dashboard, such as `/bot/<name>/board`; prefer it for
+  anything the dashboard already has) **or** `a2ui` (A2UI 1.0 messages). `read` returns what is
+  showing and their last taps; `clear` hides the pane.
+- **Say aloud what you put up**, and keep it glanceable: a heading, a few big items.
+- A2UI ids are identifiers (letters, digits, `_`; a dash draws nothing), the root component has
+  id `root`, and our own components are `Metric` (`label`, `value` as a string, `note`), `Bars` (`items` of
+  `{label, value, note?}`, `max`, `unit`), `Badge` (`text`, `tone`) and `Item` (`title`,
+  `description`, `badge`, `tone`); tones: outline, brand, ok, info, warn, attention, dashed.
+  Make the things to tap `Button`s and put the item's id in the action's `context`.
+- A tap arrives as a message from them: `[canvas tap: <name> on <component id> — <context>]`.
+- Two worth knowing, from `seeyourai board list --all --bot <name>` (or `/api/board/work`).
+  **What is everyone working on** (per bot: the card In Progress, the next 3, what waits on them):
+
+  ```json
+{"action":"show","title":"What everyone is working on","a2ui":[{"version":"1.0","createSurface":{"surfaceId":"work"}},{"version":"1.0","updateComponents":{"surfaceId":"work","components":[{"id":"root","component":"Column","children":["card0","card1"]},{"id":"card0","component":"Card","child":"col0"},{"id":"col0","component":"Column","children":["now0","nexth0","next0","wait0_0"]},{"id":"now0","component":"Item","title":"helperbot","description":"Order new soil sensor batteries","badge":"In progress","tone":"ok"},{"id":"nexth0","component":"Text","variant":"caption","text":"Next in its queue"},{"id":"next0","component":"Text","text":"1. Check the smoke alarms\n2. Order a new watering can\n3. Renew the library books"},{"id":"wait0_0","component":"Badge","tone":"attention","text":"Waiting on you: Pick the plumber"},{"id":"card1","component":"Card","child":"col1"},{"id":"col1","component":"Column","children":["now1","nexth1","next1","wait1_0","wait1_1"]},{"id":"now1","component":"Item","title":"researchbot","description":"Summarise the energy tariffs","badge":"In progress","tone":"ok"},{"id":"nexth1","component":"Text","variant":"caption","text":"Next in its queue"},{"id":"next1","component":"Text","text":"1. Compare two heat pump quotes\n2. Find the boiler manual"},{"id":"wait1_0","component":"Badge","tone":"attention","text":"Waiting on you: Choose which tariff to switch to"},{"id":"wait1_1","component":"Badge","tone":"attention","text":"Waiting on you: Approve the survey budget"}]}}]}
+  ```
+
+  **Throughput** (cards finished a day for 7 days; pace = the queue divided by the average a day):
+
+  ```json
+{"action":"show","title":"Throughput, last 7 days","a2ui":[{"version":"1.0","createSurface":{"surfaceId":"pace"}},{"version":"1.0","updateComponents":{"surfaceId":"pace","components":[{"id":"root","component":"Column","children":["tiles","bars","pace"]},{"id":"tiles","component":"Row","children":["finished","rate","queued"]},{"id":"finished","component":"Metric","label":"Finished","value":"23","note":"in 7 days","weight":1},{"id":"rate","component":"Metric","label":"A day","value":"3.3","weight":1},{"id":"queued","component":"Metric","label":"Queued","value":"11","weight":1},{"id":"bars","component":"Bars","unit":"done","items":[{"label":"Mon","value":2},{"label":"Tue","value":4},{"label":"Wed","value":3},{"label":"Thu","value":5},{"label":"Fri","value":4},{"label":"Sat","value":1},{"label":"Sun","value":4}]},{"id":"pace","component":"Text","text":"At this pace the queue takes about 3 days."}]}}]}
+  ```
+- Full reference: `docs/CANVAS.md` in the seeyourai repo.

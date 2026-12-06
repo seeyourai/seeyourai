@@ -5,11 +5,18 @@
 // A reaction (lib/channels/chat-reactions) is no message of its own: the socket sends
 //   { type: 'reactions', id, reactions }
 // for the message whose reactions changed.
+//
+// The agent canvas (lib/channels/canvas.ts) rides the same socket: when the bot changes it, the
+// socket sends { type: 'canvas', canvas } with the whole (small) state. Nothing is sent for a
+// canvas that was never used; the page also reads GET /api/bot/<name>/canvas when it opens.
 
 import { watch, type FSWatcher } from 'node:fs'
+import { dirname } from 'node:path'
 import type { ServerWebSocket } from 'bun'
 import { defaultHome, readThread, threadPath, type ChatMessage } from './chat.ts'
 import { reactionsSig } from '../lib/channels/chat-reactions.ts'
+import { CANVAS_FILE } from '../lib/channels/canvas.ts'
+import { canvasPath, loadCanvas } from './canvas.ts'
 
 export interface ChatSocketData {
   kind: 'chat' // discriminant so the daemon's one websocket handler can dispatch
@@ -19,7 +26,10 @@ export interface ChatSocketData {
   sent: number // messages already pushed to this client (dedupe offset)
   /** Per message id, the reactions this client was last sent (reactionsSig). */
   reacted?: Map<string, string>
+  /** The canvas's `rev` this client was last sent (0: nothing yet, which is also the empty canvas). */
+  canvasRev?: number
   watcher?: FSWatcher
+  canvasWatcher?: FSWatcher
   timer?: ReturnType<typeof setInterval>
 }
 
@@ -55,8 +65,21 @@ export function framesFor(msgs: readonly ChatMessage[], sent: number, reacted: M
 }
 
 export function chatWebSocketHandler() {
+  async function pushCanvas(ws: ServerWebSocket<ChatSocketData>): Promise<void> {
+    const d = ws.data
+    const canvas = await loadCanvas(d.home, d.bot)
+    if (canvas.rev === (d.canvasRev ?? 0)) return
+    d.canvasRev = canvas.rev
+    try {
+      ws.send(JSON.stringify({ type: 'canvas', canvas }))
+    } catch {
+      // socket closing — ignore
+    }
+  }
+
   async function push(ws: ServerWebSocket<ChatSocketData>): Promise<void> {
     const d = ws.data
+    await pushCanvas(ws)
     const msgs = await readThread(d.home, d.bot, d.thread, 0)
     d.reacted ??= new Map()
     const r = framesFor(msgs, d.sent, d.reacted)
@@ -80,6 +103,13 @@ export function chatWebSocketHandler() {
       } catch {
         // thread file may not exist yet (empty thread) — the poll below covers it
       }
+      // The canvas is replaced by a rename, so watch the folder, and look only when its file moved.
+      try {
+        const dir = dirname(canvasPath(ws.data.home, ws.data.bot))
+        ws.data.canvasWatcher = watch(dir, (_event, name) => { if (!name || name === CANVAS_FILE) void pushCanvas(ws) })
+      } catch {
+        // no folder yet — the poll below covers it
+      }
       // Fallback poll: fs.watch can miss events, and the watcher above is absent
       // until the file first exists.
       ws.data.timer = setInterval(() => void push(ws), 3000)
@@ -89,6 +119,7 @@ export function chatWebSocketHandler() {
     },
     close(ws: ServerWebSocket<ChatSocketData>) {
       ws.data.watcher?.close()
+      ws.data.canvasWatcher?.close()
       if (ws.data.timer) clearInterval(ws.data.timer)
     },
   }

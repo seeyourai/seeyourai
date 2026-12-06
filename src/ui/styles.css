@@ -910,6 +910,13 @@ textarea.field { resize: vertical; line-height: 1.5; }
 .chat-event-body { margin: 2px 4px 6px 12px; padding-left: 10px; border-left: 2px solid var(--border); display: flex; flex-direction: column; gap: 4px; color: var(--text-dim); }
 .chat-event-body .chat-text { color: var(--text); }
 .chat-other-subject { font-weight: 600; }
+/* A tap on the bot's canvas: the person's, but slim like the other things that are not words. */
+.chat-tap { opacity: .85; }
+.chat-tap .chat-event-line { cursor: default; justify-content: flex-end; font-size: 13px; }
+.chat-tap .chat-event-line:hover { background: none; }
+.chat-tap .chat-event-text { flex: 0 1 auto; color: var(--text-dim); }
+.chat-tap .chat-event-time { margin-left: 0; }
+.chat-note-slot { display: contents; }
 .chat-fold-sign { flex: none; width: 10px; }
 .chat-fold > .chat-event { margin-left: 8px; }
 .chat-channels { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -1203,3 +1210,21 @@ h3.md-h { font-size: 17px; }
 .md-pre code { font-family: var(--mono); }
 .md-quote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--border); color: var(--text-dim); white-space: pre-line; }
 .md-hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+.cap-takeaways { display: flex; flex-direction: column; gap: 6px; border-left: 3px solid var(--accent-from); }
+.cap-kids { border-left: 1px solid var(--border); margin-left: 3px; padding-left: 12px; }
+.cap-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; min-width: 0; }
+.cap-model { flex: none; }
+.cap-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap-meta { flex: none; margin-left: auto; }
+/* A phone has no room for one line: the description and numbers wrap under the model. */
+@media (max-width: 600px) {
+  .cap-row { flex-wrap: wrap; row-gap: 2px; }
+  .cap-desc { flex-basis: 100%; order: 5; white-space: normal; padding-left: 15px; }
+  .cap-kids { padding-left: 9px; }
+}
+
+/* ---------- the agent canvas (ui/canvas/): its pane and what it draws are the kit's (shadcn/ui, Tailwind), so there is only the frame's page here ---------- */
+
+/* Embed mode (ui/embed.ts): a page in the canvas's frame, drawn with none of the dashboard's navigation (AppLayout.tsx). */
+.shell.embed { min-height: 0; }
+.shell.embed .app { padding-top: 10px; padding-bottom: 10px; }
