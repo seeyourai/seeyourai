@@ -1,6 +1,6 @@
 // Live talk: the switch, and the sign that is there for as long as the mic is on.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PageSDK, SdkBot, SdkState } from '../browser/sdk.ts'
 import { callClock, callClockWords, type CallTickerDeps } from '../browser/call-clock.ts'
 import { useCallElapsed } from './hooks.ts'
@@ -89,16 +89,29 @@ export function LiveNews({ state, words = LIVE_WORDS }: { state: SdkState; words
 }
 
 /**
+ * The face of a button: one picture (`small`), the picture and its word side by side (default), or
+ * (`round`) the picture in a circle with its word under it, as on a phone's call screen. The word
+ * is inside the button either way, so the whole thing is one target.
+ */
+function face(icon: ReactNode, word: string, small?: boolean, round?: boolean): ReactNode {
+  if (round) return <><span className="psdk-round-face">{icon}</span><span className="psdk-round-word">{word}</span></>
+  return <>{icon}{!small && <span>{word}</span>}</>
+}
+const shape = (small?: boolean, round?: boolean) => (round ? ' psdk-round' : small ? ' small' : '')
+
+/**
  * Mute the microphone while Live is on (live.mute): Live stays on and the bot may go on speaking,
  * but nothing the mic hears counts. A real button: its name says what a tap does, `aria-pressed`
  * says it is muted, and a change is announced. Nothing while Live is off (a mute ends with it).
- * `small`: one picture, for a composer row.
+ * `small`: one picture, for a composer row. `round`: a circle with its word under it, for a call
+ * screen's row of buttons (pressed = the circle filled).
  */
-export function MuteButton({ sdk, state, small, words = MUTE_WORDS, className = '', disabled }: {
+export function MuteButton({ sdk, state, small, round, words = MUTE_WORDS, className = '', disabled }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   words?: MuteWords
   small?: boolean
+  round?: boolean
   className?: string
   disabled?: boolean
 }) {
@@ -114,9 +127,9 @@ export function MuteButton({ sdk, state, small, words = MUTE_WORDS, className = 
   const label = micMuted ? words.unmute : words.mute
   return (
     <>
-      <button type="button" className={`psdk-mute${small ? ' small' : ''}${micMuted ? ' on' : ''}${className && ` ${className}`}`} aria-pressed={micMuted} aria-label={label} title={label}
+      <button type="button" className={`psdk-mute${shape(small, round)}${micMuted ? ' on' : ''}${className && ` ${className}`}`} aria-pressed={micMuted} aria-label={label} title={label}
         disabled={disabled} onClick={() => void sdk.live.mute().catch(() => { /* off by now */ })}>
-        {micMuted ? <MicOffIcon /> : <MicIcon />}{!small && <span>{micMuted ? words.unmuteShort : words.muteShort}</span>}
+        {face(micMuted ? <MicOffIcon /> : <MicIcon />, micMuted ? words.unmuteShort : words.muteShort, small, round)}
       </button>
       <span className="psdk-sr" role="status">{said}</span>
     </>
@@ -138,14 +151,15 @@ export interface SpeakerState {
  * route its sound. `speaker` comes from the app: null (a plain browser, which owns its own audio
  * output, or an app that cannot switch) shows nothing, and so does Live being off. `aria-pressed`
  * says the speaker is on; its name stays "Speaker". `onToggle(on)` asks for the new state; the
- * button follows `speaker` as the app reports it.
+ * button follows `speaker` as the app reports it. `small` and `round` as MuteButton.
  */
-export function SpeakerButton({ state, speaker, onToggle, small, words = SPEAKER_WORDS, className = '', disabled }: {
+export function SpeakerButton({ state, speaker, onToggle, small, round, words = SPEAKER_WORDS, className = '', disabled }: {
   state: SdkState
   speaker: SpeakerState | null
   onToggle(on: boolean): void
   words?: SpeakerWords
   small?: boolean
+  round?: boolean
   className?: string
   disabled?: boolean
 }) {
@@ -161,9 +175,9 @@ export function SpeakerButton({ state, speaker, onToggle, small, words = SPEAKER
   if (!shown) return null
   return (
     <>
-      <button type="button" className={`psdk-speaker${small ? ' small' : ''}${isOn ? ' on' : ''}${className && ` ${className}`}`} aria-pressed={isOn}
+      <button type="button" className={`psdk-speaker${shape(small, round)}${isOn ? ' on' : ''}${className && ` ${className}`}`} aria-pressed={isOn}
         aria-label={words.speaker} title={words.speaker} disabled={disabled} onClick={() => onToggle(!isOn)}>
-        <SpeakerIcon />{!small && <span>{words.speaker}</span>}
+        {face(<SpeakerIcon />, words.speaker, small, round)}
       </button>
       <span className="psdk-sr" role="status">{said}</span>
     </>

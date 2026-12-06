@@ -180,6 +180,32 @@ describe('pieces', () => {
     expect(small).toContain('psdk-speaker small')
     expect(small).not.toContain(`>${SPEAKER_WORDS.speaker}<`)
   })
+  test('round (a call screen\'s row): the picture in a circle, its word under it, one button each', () => {
+    const live = make({ live: { on: true, phase: 'listening' } })
+    const mute = html(h(MuteButton, { ...live, round: true }))
+    expect(mute).toContain('class="psdk-mute psdk-round"')
+    expect(mute).toMatch(/<span class="psdk-round-face"><svg[^]*<\/span><span class="psdk-round-word">/)
+    expect(mute).toContain(`<span class="psdk-round-word">${MUTE_WORDS.muteShort}</span>`)
+    expect(mute).toContain(`aria-label="${MUTE_WORDS.mute}"`)
+    expect(mute.match(/<button/g)?.length).toBe(1)
+    const muted = html(h(MuteButton, { ...make({ live: { on: true, phase: 'listening', micMuted: true } }), round: true }))
+    expect(muted).toContain('class="psdk-mute psdk-round on"')
+    expect(muted).toContain(`<span class="psdk-round-word">${MUTE_WORDS.unmuteShort}</span>`)
+    expect(muted).toContain('aria-pressed="true"')
+    const noop = () => {}
+    const spk = html(h(SpeakerButton, { state: live.state, speaker: { on: true, available: true }, onToggle: noop, round: true }))
+    expect(spk).toContain('class="psdk-speaker psdk-round on"')
+    expect(spk).toContain(`<span class="psdk-round-word">${SPEAKER_WORDS.speaker}</span>`)
+    expect(spk).toContain('aria-pressed="true"')
+    // Still nothing where it would be nothing.
+    expect(html(h(MuteButton, { ...make(), round: true }))).toBe('')
+    expect(html(h(SpeakerButton, { state: live.state, speaker: null, onToggle: noop, round: true }))).toBe('')
+    // The kit draws it: the circle, its size as a variable, pressed filled.
+    const css = readFileSync(join(import.meta.dir, '../packages/talk-sdk/src/react/ui.css'), 'utf8')
+    expect(css).toMatch(/\.psdk-round-face \{[^}]*var\(--psdk-round, 64px\)/)
+    expect(css).toContain('.psdk-mute.psdk-round.on .psdk-round-face')
+    expect(css).toContain('.psdk-speaker.psdk-round.on .psdk-round-face')
+  })
   test('mute: a real button with its state, only while live talk is on, and the sign says so', () => {
     expect(html(h(MuteButton, make()))).toBe('')
     expect(html(h(MutedBanner, make()))).toBe('')

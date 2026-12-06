@@ -35,6 +35,8 @@ export interface PageOpts {
   hold?: string[]
   /** Requests (URL globs) answered with this JSON instead of the dashboard. */
   answer?: Record<string, unknown>
+  /** A script run in the page before its own: a stand-in for what the native app around the page offers (APP_BRIDGE). */
+  init?: string
 }
 
 export interface Scene {
@@ -70,6 +72,8 @@ export interface Shot {
   motion?: PageOpts['motion']
   hold?: string[]
   answer?: Record<string, unknown>
+  /** See PageOpts.init. */
+  init?: string
   /** A JS expression, truthy once the page shows what the picture is of. */
   ready: string
   /** Then this: a JS expression, or a step of its own. */
@@ -109,6 +113,52 @@ export const text = (s: string) => `document.body.innerText.includes(${JSON.stri
 /** A JS expression: click the first `sel` whose text includes `label`. */
 export const click = (sel: string, label: string) =>
   `[...document.querySelectorAll(${JSON.stringify(sel)})].find(e => e.textContent.includes(${JSON.stringify(label)})).click()`
+
+/**
+ * A stand-in for the Android app around the page (`window.seeyourai`, src/ui/app-call.ts) at call
+ * capability 4: it takes every call, and says the call's sound is on the earpiece with a speaker
+ * to switch to, so the call screen has its Speaker button. Answers come as microtasks, never
+ * timers: a paused page clock does not hold them back.
+ */
+export const APP_BRIDGE = `(() => {
+  const handlers = {}
+  const emit = (e, d) => { for (const h of handlers[e] || []) h(d) }
+  let speaker = false
+  const audio = () => ({ speaker, speakerAvailable: true, route: speaker ? 'speaker' : 'earpiece' })
+  window.seeyourai = {
+    capabilities: { call: 4 },
+    async call(name, args) {
+      if (name === 'call.start') queueMicrotask(() => emit('call.audio', audio()))
+      if (name === 'call.speaker') { speaker = !!(args && args.on); queueMicrotask(() => emit('call.audio', audio())); return audio() }
+      return {}
+    },
+    on(e, h) { (handlers[e] = handlers[e] || []).push(h); return () => { handlers[e] = handlers[e].filter(x => x !== h) } },
+  }
+})()`
+
+/**
+ * A silent microphone made in the page (Web Audio), in place of Chrome's fake capture device: on
+ * some machines that device never answers getUserMedia at all (seen on the Mac that makes these, 6
+ * December 2026: a bare page waited for good, with system Chrome and playwright's own), and Live
+ * then stays "Calling…". This one answers at once, on every machine. Silence, as the fake device's
+ * file is: Live listens and hears nobody.
+ */
+export const MIC_STANDIN = `(() => {
+  const md = navigator.mediaDevices
+  if (!md) return
+  md.getUserMedia = async () => {
+    const ac = new AudioContext()
+    const dest = ac.createMediaStreamDestination()
+    const quiet = ac.createGain()
+    quiet.gain.value = 0
+    const tone = ac.createOscillator()
+    tone.connect(quiet)
+    quiet.connect(dest)
+    tone.start()
+    void ac.resume()
+    return dest.stream
+  }
+})()`
 
 /** Tap the Talk header's Call button: Live talk starts. */
 export async function tapCall(page: Page): Promise<void> {
@@ -160,7 +210,7 @@ export async function takeShot(env: SceneEnv, s: Shot): Promise<Uint8Array> {
   const paused = clock === 'paused'
   const page = await env.page({
     url: (s.onHost ? env.hostUrl : env.url) + s.path, width, height, scale: s.scale ?? 2, phone: s.phone ?? width < 500,
-    storage: s.storage, clock, motion: s.motion, hold: s.hold, answer: s.answer,
+    storage: s.storage, clock, motion: s.motion, hold: s.hold, answer: s.answer, init: s.init,
   })
   await until(page, s.ready, paused, 'the page')
   // Whatever sized itself to the window (a chat that fills it) measures again, now that the page is

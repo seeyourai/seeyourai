@@ -299,11 +299,34 @@ name is used as it is: setup installs nothing in its place. Answers
 are spoken by Kokoro or Piper if installed, else by the browser. A browser only gives
 a page the microphone on `localhost` or over HTTPS (`seeyourai tls setup`).
 
+### A call: the call screen
+
+Start Live talk (the **Call** button in Talk's header, or **Call** on Home) and Talk becomes a
+call screen, on a phone and on a computer alike, as a phone's own call does. Nothing on it
+scrolls. From the top:
+
+- **Calling…** while the microphone opens, then how long the call has been going (`4:12`).
+- The bot's name, large, and what it is doing under it in a quiet line (Listening, I hear you,
+  Thinking…, Speaking; **Muted** while muted).
+- Its avatar, as big as the room allows (on a short screen it is what gets smaller).
+- The last thing said, in one or two lines (yours start with "You:"), and any notice: why a
+  call could not start, the muted banner, what came of the last thing said.
+- One row of round buttons: **Mute**, **Speaker** (only in the Android app, when the phone can
+  switch the sound), and **Chat**.
+- **End call**, wide and red, at the bottom.
+
+**Chat** shows the whole conversation without ending the call (type, read, look at pictures);
+a green **Return to call** bar, with the call's time, sits on top and leads back. **End call**
+ends Live, and Talk is exactly as it was before the call. `M` mutes and unmutes as before.
+
+![The call screen, listening](media/talk-live-phone.webp)
+![The call screen while the bot speaks](media/talk-call-speaking.webp)
+
 ### Each bot's avatar
 
-On the Talk page each bot's avatar sits small in the conversation's header. Tap it, or start
-Live, and it grows into a card, with the conversation folded to its last lines under it;
-ending Live, or its corner button, makes it small again. In the card, tap it for a hop and
+On the Talk page each bot's avatar sits small in the conversation's header. Tap it and it
+grows into a card, with the conversation folded to its last lines under it; its corner button
+makes it small again. (During a call it is on the call screen instead.) In the card, tap it for a hop and
 drag it sideways to turn it. It listens while you talk and moves its mouth with the answer. Until it is drawn, or
 where the browser has no WebGL, it is the orb.
 
@@ -362,7 +385,7 @@ An old `?task=` address still works and goes to the card's page.
 **Home** shows, first, **Waiting on you** as one line with a count (it is left out when nothing waits); tap it to open one block per bot (the bot with the most urgent card first, and inside a block the high priority cards first). Under it is what each bot is **working on now**, always open: one block per bot, headed by its mark (its emoji, or its first letter on its colour when it has none) and name, with Call and Text beside it, then its cards in progress, and last a **Queued** line with that bot's count. Tap it to open that bot's numbered queue right there (a bot with queued work but nothing in progress still has its block; one with nothing queued has no Queued line). Waiting on you and each Queued line start closed on every visit, and stay as you left them while you go to a card and come back. Every line is a link to its
 card, and the **same two lists sit at the top of that bot's own page** (there the queue is always open). The bot's name opens its page,
 and beside it are **Call** (opens Talk and starts the call in the same tap; if Live cannot start there, for want of a microphone or a secure address, Talk just opens) and **Text** (its chat),
-shown only for a bot that can be reached. While a call (Live talk) is on, Talk shows how long it has been going (`4:12`, `1:02:09` from an hour on) beside the End-call button, whether you are muted or not. In the Android app a **Speaker** button sits next to Mute during a call (when the phone can switch), and the call notification has **Mute** and **Speaker** beside Hang up. A bot on another computer links to that computer's own
+shown only for a bot that can be reached. While a call (Live talk) is on, Talk is the call screen ([A call](#a-call-the-call-screen)), which shows how long it has been going (`4:12`, `1:02:09` from an hour on), whether you are muted or not. In the Android app a **Speaker** button sits next to Mute on it (when the phone can switch), and the call notification has **Mute** and **Speaker** beside Hang up. A bot on another computer links to that computer's own
 dashboard at the same path, using the address `Computers` already knows; when there is none, the line
 stays text.
 

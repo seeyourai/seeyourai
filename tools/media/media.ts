@@ -125,7 +125,7 @@ try {
           settle,
           page: async (o: PageOpts) => {
             const p = await openPage(browser!, {
-              width: o.width, height: o.height, scale: o.scale, phone: o.phone, storage: o.storage, motion: o.motion,
+              width: o.width, height: o.height, scale: o.scale, phone: o.phone, storage: o.storage, motion: o.motion, init: o.init,
               ...(o.clock === 'paused' ? { pausedTime: NOW, stillCss: false } : { fixedTime: NOW }),
             })
             pages.push(p)

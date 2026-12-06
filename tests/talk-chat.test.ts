@@ -2,7 +2,7 @@
 // header's quiet line, the ⋮ menu, when "Stop speaking" shows, and the message box's height.
 
 import { describe, expect, test } from 'bun:test'
-import { autoCallFailed, autoCallStep, callButton, composerButton, fieldHeight, headerStatus, MAX_FIELD_LINES, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
+import { autoCallFailed, autoCallStep, callButton, CALLING, callCaption, callTop, talkScreen, composerButton, fieldHeight, headerStatus, MAX_FIELD_LINES, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
 
 describe('composerButton: the microphone or Send', () => {
   test('empty and nothing attached: the microphone', () => {
@@ -148,5 +148,28 @@ describe('autoCallStep: Call from Home starts Live once', () => {
     expect(autoCallStep({ ...base, liveOn: true })).toBe('drop')
     expect(autoCallStep({ ...base, alreadyDone: true })).toBe('drop')
     expect(autoCallStep({ ...base, alreadyDone: true, ready: false })).toBe('drop')
+  })
+})
+
+describe('the call screen: when, its top line, its caption', () => {
+  test('the call screen while Live is on, the page while it is off or Chat is open', () => {
+    expect(talkScreen({ liveOn: true, chatInCall: false })).toBe('call')
+    expect(talkScreen({ liveOn: true, chatInCall: true })).toBe('page')
+    expect(talkScreen({ liveOn: false, chatInCall: false })).toBe('page')
+    expect(talkScreen({ liveOn: false, chatInCall: true })).toBe('page')
+  })
+  test('"Calling…" while Live opens, then the running time', () => {
+    expect(callTop('opening')).toBe('calling')
+    for (const p of ['listening', 'hearing', 'busy', 'speaking', 'paused']) expect(callTop(p)).toBe('timer')
+    expect(CALLING).toBe('Calling…')
+  })
+  test('the caption: the last line with words in it, cleaned, and whose', () => {
+    const id = (t: string) => t.trim()
+    expect(callCaption([], id)).toBeNull()
+    // ('in' is to the bot, what I said; 'out' is the bot's.)
+    expect(callCaption([{ direction: 'in', text: 'hello' }, { direction: 'out', text: 'Hi there' }], id)).toEqual({ from: 'bot', text: 'Hi there' })
+    expect(callCaption([{ direction: 'out', text: 'Hi' }, { direction: 'in', text: 'remind me' }], id)).toEqual({ from: 'me', text: 'remind me' })
+    // A line that cleans to nothing is skipped.
+    expect(callCaption([{ direction: 'out', text: 'Hi' }, { direction: 'in', text: '[attached image: x.png]' }], t => t.replace(/\[attached[^\]]*\]/, '').trim())).toEqual({ from: 'bot', text: 'Hi' })
   })
 })

@@ -5,6 +5,10 @@
 // folds it back. Audio is transcribed on this host, the text goes to the bot over the web chat
 // channel (thread "voice"), and when expanded the answer is read aloud.
 //
+// While Live is on the page is a CALL SCREEN instead (components/call-screen.tsx), as a phone's: the
+// page under it stays as it was (inert), its Chat button shows the conversation without ending the
+// call (a "Return to call" bar on top leads back), and when Live ends the page is what it was.
+//
 // The engine is the talk SDK (packages/talk-sdk), profile 'owner'; this file is the owner's LAYOUT.
 //
 // PRIVACY: the browser only records. The Web Speech RECOGNITION API is not used on this page,
@@ -18,9 +22,9 @@ import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { detailsHref, wantsCall, withoutCall } from '../links.ts'
-import { autoCallFailed, autoCallStep } from '../talk-chat.ts'
+import { autoCallFailed, autoCallStep, callCaption, talkScreen } from '../talk-chat.ts'
 import {
-  HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, RecordingBar, SpeakerButton,
+  CallTimer, HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, Orb, RecordingBar, SpeakerButton,
   useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
 import { usePageSDK } from '../usePageSDK.ts'
@@ -29,11 +33,17 @@ import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
 import { Captions, micBlocked, micOffWords, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
 import { TalkHeader, useModelSub, type TalkBot } from '../components/talk-header.tsx'
+import { CallScreen } from '../components/call-screen.tsx'
+import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
+import { BotName } from '../components/bot-badges.tsx'
+import { stripMarkers } from '../../lib/channels/chat-markers.ts'
 
 /** Page-level prefs (the voice prefs live in the SDK — the SDK's prefs.ts has every key). */
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
 /** history.state marker of the full-screen entry (see TalkView). */
 const FULL_KEY = 'syaTalkFull'
+/** The call screen's own history entry (see BACK on the call screen below). */
+const CALL_KEY = 'syaTalkCall'
 
 const NO_BOTS: TalkBot[] = []
 /** The composer's mic keeps one picture through a spoken reply: holding it interrupts, so it is still a mic. */
@@ -113,7 +123,7 @@ export function TalkView() {
     if (meta && bg) meta.content = bg
     const onKey = (e: KeyboardEvent) => {
       // Escape closes the picture viewer / bot list first.
-      if (e.key === 'Escape' && !document.querySelector('.chat-viewer, .talk-picker-list, .talk-menu-list')) exitFull()
+      if (e.key === 'Escape' && !document.querySelector('.chat-viewer, .talk-picker-list, .talk-menu-list, .call-screen')) exitFull()
     }
     // Follow the visible viewport, so the composer rides above the Android
     // keyboard (which shrinks the visual viewport, not 100dvh, by default).
@@ -201,13 +211,53 @@ export function TalkView() {
     }
     navigate(withoutCall(location.pathname + location.search), { replace: true, state: history.state ?? undefined })
   }, [marker, bot, queryBot, avail, listed, sdk, liveOn, blocked])
-  // Live expands the buddy, and its end folds it back (an edge, so a tap in between is kept).
+  // Live is the call screen. Under it the page shows the conversation (what the call screen's Chat
+  // opens), and when Live ends it is put back as it was: the buddy big or small (an edge, so a tap
+  // in between is kept).
+  const [chatInCall, setChatInCall] = useState(false)
   const wasLive = useRef(liveOn)
+  const expandedBefore = useRef(expanded)
   useEffect(() => {
     if (liveOn === wasLive.current) return
     wasLive.current = liveOn
-    setExpanded(liveOn)
+    setChatInCall(false)
+    if (liveOn) {
+      setExpanded(e => { expandedBefore.current = e; return false })
+    } else setExpanded(expandedBefore.current)
   }, [liveOn])
+  const screen = talkScreen({ liveOn, chatInCall })
+  // The page behind the call screen does not scroll.
+  useEffect(() => {
+    if (screen !== 'call') return
+    const root = document.documentElement
+    root.classList.add('overflow-hidden')
+    return () => root.classList.remove('overflow-hidden')
+  }, [screen])
+  // BACK on the call screen (Android's gesture) never hangs up: as full screen does, the call
+  // screen holds ONE history entry (marked CALL_KEY), and Back takes it and only looks away, to
+  // the conversation (Chat), with Live going on. Leaving the call screen any other way pops its own.
+  // (Escape does nothing there: full screen's Escape skips it, and End call is the only way out.)
+  useEffect(() => {
+    const marked = !!(history.state as Record<string, unknown> | null)?.[CALL_KEY]
+    if (screen === 'call' && !marked) {
+      history.pushState({ ...(history.state as object | null ?? {}), [CALL_KEY]: true }, '', location.href)
+    } else if (screen !== 'call' && marked) {
+      history.back()
+    }
+  }, [screen])
+  const screenNow = useRef(screen)
+  screenNow.current = screen
+  useEffect(() => {
+    const onPop = () => {
+      const marked = !!(history.state as Record<string, unknown> | null)?.[CALL_KEY]
+      if (!marked && screenNow.current === 'call') setChatInCall(true)
+    }
+    addEventListener('popstate', onPop)
+    return () => removeEventListener('popstate', onPop)
+  }, [])
+  // Back from the call screen's Chat: the way back to the call has focus.
+  const returnRef = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => { if (liveOn && chatInCall) returnRef.current?.focus() }, [liveOn, chatInCall])
   // Whatever is being set up, that the microphone is on is to be seen.
   const micOn = liveOn || phase === 'recording'
   const stageEl = <OwnerStage sdk={sdk} state={state} avail={avail} onPointerDown={onPointerDown} gesture={gesture} now={now}
@@ -290,14 +340,31 @@ export function TalkView() {
       liveBlocked={blocked} expanded={expanded} onToggleExpanded={() => setExpanded(e => !e)} full={full} onToggleFull={full ? exitFull : enterFull} />
   )
 
+  // In a call, looking at the conversation: one bar on top leads back to the call screen (a phone's "return to call").
+  const returnEl = liveOn && chatInCall ? (
+    <button ref={returnRef} type="button" data-testid="return-to-call" onClick={() => setChatInCall(false)}
+      className="flex-none w-full min-h-11 px-4 rounded-[999px] border-0 bg-ok text-[#04210f] text-lg font-semibold flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2">
+      <span>Return to call</span><CallTimer state={state} className="text-[#04210f]" />
+    </button>
+  ) : null
+  const callEl = screen === 'call' && bot ? (
+    <CallScreen sdk={sdk} state={state} bot={bot} name={<BotName bot={bot} />} colors={avatarStyle(bot)}
+      avatar={<BotAvatar key={bot} bot={bot} talk={sdk} fallback={<div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>} />}
+      caption={callCaption(lines, t => stripMarkers(stripSuffix(t)))}
+      speaker={speaker} onSpeaker={onSpeaker} onChat={() => setChatInCall(true)} notes={notesEl} />
+  ) : null
+
   return (
-    <div className="talk">
+    <>
+    <div className="talk" inert={screen === 'call'}>
+      {!full && returnEl}
       {!full && headerEl}
       {!full && notesEl}
       {/* One wrapper either way, so the thread (a half-typed message, a staged
           picture, a recording) survives going in and out of full screen. */}
       <div ref={fullRef} className={`${full ? 'talk-full' : 'talk-body'} ${expanded ? 'is-expanded' : 'is-thread'}`} role={full ? 'dialog' : undefined}
         aria-label={full ? `Talk with ${bot ?? 'a bot'}` : undefined}>
+        {full && returnEl}
         {full && headerEl}
         {full && notesEl}
         <div className="talk-main">
@@ -326,5 +393,7 @@ export function TalkView() {
         {expanded && <LiveSign sdk={sdk} state={state} className="talk-sign" />}
       </div>
     </div>
+    {callEl}
+    </>
   )
 }

@@ -1,5 +1,6 @@
-// Live talk with the microphone muted, and the recording bar of a hold to talk (Telegram style):
-// slide to cancel, slide up to lock. All on a phone, on the example machine's Talk page.
+// The call screen of Live talk (muted, the bot speaking, and in the Android app with its Speaker),
+// and the recording bar of a hold to talk (Telegram style): slide to cancel, slide up to lock. All
+// on a phone, on the example machine's Talk page.
 //
 // The holds are a real mouse on the real button (the stage's fake microphone is the mic), with the
 // page's clock paused: the timer is the page's clock, so it reads the same every run. The clock
@@ -7,7 +8,8 @@
 // picture is taken a fixed time later (shootAt): it reads 0:03.
 
 import type { Page } from 'playwright-core'
-import { shot, tapCall, until, type Scene } from '../scene-kit.ts'
+import { APP_BRIDGE, MIC_STANDIN, shot, tapCall, until, type Scene } from '../scene-kit.ts'
+import { speak } from './talk-chat.ts'
 
 const BOT = 'helperbot'
 const base = { motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, size: [390, 844] as [number, number] } as const
@@ -21,7 +23,11 @@ const HOLD_NOISE = 2_500
 const LIVE_NOISE = 25_000
 /** Page time the live scenes start at (talk-live starts the same way, so the buddy is at the same point of its motion). */
 const START = 15_000
-// (The header's call timer counts page time from START and shootAt is fixed, so it reads the same in every run.)
+/** What the bot says in the speaking picture: its last line in the example thread, so the caption is what is heard. */
+const ANSWER = 'Done. I will ping you at 4:00.'
+/** Page time it is said at: Live has been listening a few seconds by then. */
+const SAY_AT = START + 5_000
+// (The call screen's timer counts page time from START and shootAt is fixed, so it reads the same in every run.)
 
 const startLive = async (page: Page) => {
   await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
@@ -45,22 +51,40 @@ const holdStart = async (page: Page) => {
 const HOLD_SHOOT_AT = START + 2_000
 
 export const scenes: Scene[] = [
-  // Live on: the mute button under the hold bar.
-  shot('talk-live-mute-button', 'Live talk on a phone: the mute microphone button', 'bots', {
-    ...base, ready: chatReady, act: startLive,
-    then: `!!document.querySelector('.is-expanded .talk-card') && !!document.querySelector('.talk-card-bar .psdk-mute[aria-pressed="false"]')`,
-    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `!!document.querySelector('.psdk-sign.listening')`,
-  }),
-  // Muted: the card ringed, "Muted" on it, the button says Unmute; the bot may still speak, Live stays on.
+  // Muted, on the call screen: the Mute circle filled and saying Unmute, "Muted" under the name and on the banner, the avatar ringed.
   shot('talk-live-muted', 'Live talk muted: nothing it hears counts, and it says so', 'bots', {
-    ...base, ready: chatReady,
+    ...base, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       await startLive(page)
-      await until(page, `!!document.querySelector('.talk-card-bar .psdk-mute')`, true, 'the mute button')
-      await page.evaluate(() => (document.querySelector('.talk-card-bar .psdk-mute') as HTMLElement).click())
+      await until(page, `!!document.querySelector('.call-row .psdk-mute')`, true, 'the mute button')
+      await page.evaluate(() => (document.querySelector('.call-row .psdk-mute') as HTMLElement).click())
     },
-    then: `!!document.querySelector('.talk-card-bar .psdk-mute[aria-pressed="true"]') && !!document.querySelector('.psdk-muted-banner')`,
-    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `!!document.querySelector('.psdk-sign.muted')`,
+    then: `!!document.querySelector('.call-row .psdk-mute[aria-pressed="true"]') && !!document.querySelector('.call-screen .psdk-muted-banner')`,
+    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `!!document.querySelector('.call-screen.is-muted')`,
+  }),
+  // The bot answering on the call screen: "Speaking" under the name, its answer as the caption.
+  shot('talk-call-speaking', 'The call screen while the bot speaks: its answer as one quiet caption', 'bots', {
+    ...base, ready: chatReady, init: MIC_STANDIN,
+    act: async page => {
+      await startLive(page)
+      await until(page, `document.querySelector('.call-screen')?.textContent.includes('Listening')`, true, 'the call listening')
+      // Said at a fixed page time; the browser voice gives a line about 7 s (dom-base.ts's guard), so it is shot well inside that.
+      await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + SAY_AT)
+      await speak(page, ANSWER)
+    },
+    then: `document.querySelector('.call-screen')?.textContent.includes('Speaking')`,
+    maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000, final: `document.querySelector('.call-screen')?.textContent.includes('Speaking')`,
+  }),
+  // In the Android app (a stand-in bridge at call capability 4): Speaker between Mute and Chat, switched on.
+  shot('talk-call-speaker', 'The call screen in the Android app: Mute, Speaker (on) and Chat', 'bots', {
+    ...base, ready: chatReady, init: `${MIC_STANDIN};${APP_BRIDGE}`,
+    act: async page => {
+      await startLive(page)
+      await until(page, `!!document.querySelector('.call-row .psdk-speaker')`, true, 'the speaker button')
+      await page.evaluate(() => (document.querySelector('.call-row .psdk-speaker') as HTMLElement).click())
+    },
+    then: `!!document.querySelector('.call-row .psdk-speaker[aria-pressed="true"]')`,
+    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `document.querySelectorAll('.call-row button').length === 3`,
   }),
   // Holding: the red dot, the running time, "Slide to cancel", and the lock above the button.
   shot('talk-hold-recording', 'Hold to talk: the recording bar with its timer, and the lock above the button', 'bots', {

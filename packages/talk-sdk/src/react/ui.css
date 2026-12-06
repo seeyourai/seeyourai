@@ -173,6 +173,26 @@
 .psdk-speaker.on { background: var(--psdk-speak-from); border-color: var(--psdk-speak-from); color: var(--psdk-on); }
 .psdk-speaker:focus-visible { outline: 3px solid var(--psdk-focus); outline-offset: 2px; }
 .psdk-speaker:disabled { opacity: .4; cursor: default; }
+/* `round` (MuteButton, SpeakerButton): a circle with its word under it, as on a phone's call screen.
+ * The circle is --psdk-round across; pressed fills it (Mute amber, Speaker the speak colour). Any
+ * button can wear it: a .psdk-round with a .psdk-round-face and a .psdk-round-word inside. */
+.psdk-round {
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px;
+  min-width: calc(var(--psdk-round, 64px) + 16px); min-height: 0; padding: 0; border: 0; border-radius: 0; background: none;
+  color: var(--psdk-text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.psdk-round-face {
+  display: grid; place-items: center; box-sizing: border-box; width: var(--psdk-round, 64px); height: var(--psdk-round, 64px); border-radius: 50%; font-size: 26px;
+  border: 1px solid var(--psdk-border); background: var(--psdk-raised); color: var(--psdk-text); transition: background var(--psdk-fade), color var(--psdk-fade);
+}
+.psdk-round-word { line-height: 1.2; white-space: nowrap; }
+.psdk-mute.psdk-round.on, .psdk-speaker.psdk-round.on { background: none; border-color: transparent; color: var(--psdk-text); }
+.psdk-mute.psdk-round.on .psdk-round-face { background: var(--psdk-warn); border-color: var(--psdk-warn); color: #1a1300; }
+.psdk-speaker.psdk-round.on .psdk-round-face { background: var(--psdk-speak-from); border-color: var(--psdk-speak-from); color: var(--psdk-on); }
+.psdk-round:focus-visible { outline: none; }
+.psdk-round:focus-visible .psdk-round-face { outline: 3px solid var(--psdk-focus); outline-offset: 2px; }
+.psdk-round:disabled { opacity: .4; cursor: default; }
 .psdk-muted-banner {
   display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: 999px;
   border: 2px solid var(--psdk-warn); background: var(--psdk-raised); color: var(--psdk-warn); font-size: 15px;

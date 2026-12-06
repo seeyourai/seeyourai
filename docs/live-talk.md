@@ -74,7 +74,7 @@ still being said and not yet sent).
 - The tracks of the mic stream are disabled, not stopped (`MediaStreamTrack.enabled`), and they
   are enabled again before the stream is handed back.
 
-![Live talk muted, on a phone](media/talk-live-muted.webp)
+![The dashboard's call screen, muted, on a phone](media/talk-live-muted.webp)
 
 ### Why it went off
 
@@ -264,6 +264,16 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     button goes back to the last one. The app answers `call.speaker` before it moves the sound and
     reports only changes, so any report after that answer is newer than the tap and wins at once,
     even one that disagrees (the notification's Speaker tapped meanwhile, or the move failed).
+  - The dashboard's Talk page shows a call as a **call screen** (`src/ui/components/call-screen.tsx`):
+    the time (or "Calling…" while Live opens), the bot's name and `ORB_WORDS` for what it is doing,
+    its avatar, the last line said, a row of the kit's buttons with `round` (Mute, Speaker, then
+    its own Chat), and End call (`sdk.live.stop()`). Chat looks at the conversation and Live goes
+    on; a Return to call bar goes back. Which screen shows, the top line and the caption are plain
+    functions in `src/ui/talk-chat.ts` (`talkScreen`, `callTop`, `callCaption`). The protocol
+    with the app is unchanged.
+
+![The call screen with the app's Speaker button](media/talk-call-speaker.webp)
+
 - Early transcription: only with `VoiceHost.early`. `PageSdkOptions.live` sets the
   pauses and limits; `stayAwake` keeps the screen on.
 
@@ -296,7 +306,8 @@ except `speaking` with an envelope.
 
 ## The pieces: `react/`
 
-`TalkStage`, `HoldButton`, `LiveButton`, `LiveSign`, `LiveNews`, `Orb`, `OrbWord`, `Ring`,
+`TalkStage`, `HoldButton`, `LiveButton`, `LiveSign`, `LiveNews`, `MuteButton` and `SpeakerButton`
+(with `small`, or `round` for a call screen's row), `Orb`, `OrbWord`, `Ring`,
 `MicLevel`, `Answer`, `Conversation`, with `useOrbLook`, `useHoldToTalk`, `useSdkState`,
 `useWaitClock`. They need React and the SDK. A press right after live went off is ignored
 (`just-off.ts`): it is the second tap of a double tap. The look is `ui.css` (class prefix
