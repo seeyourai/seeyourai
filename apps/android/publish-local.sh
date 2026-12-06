@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Offer an APK on your own dashboard, so the app updates itself from it and More shows a download link:
 #   ./publish-local.sh <apk> <seeyourai home>/android [versionCode versionName]
+# <apk> is usually the shrunk build a release ships, androidApp/build/outputs/apk/release/androidApp-release.apk
+# (./gradlew :androidApp:assembleRelease); a debug build works too (same key, so either updates the other).
 # versionCode and versionName are read from the APK with aapt2 (Android SDK build-tools) when it is
 # found; otherwise give them. Writes <dir>/seeyourai-<versionName>.apk and <dir>/latest.json.
 set -euo pipefail

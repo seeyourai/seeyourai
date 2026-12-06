@@ -21,7 +21,7 @@
 
 import { RELEASE_TAG } from './release-version.ts'
 
-/** The release asset that holds the app (the debug build, signed with apps/android/debug.keystore). */
+/** The release asset that holds the app (the R8-shrunk release build, signed with apps/android/debug.keystore). */
 export const ANDROID_APK_ASSET = 'seeyourai-android.apk'
 
 /** The versionCode of the app built for release `version` (no "v"); null = not a release, or one past the scheme's room. */
