@@ -29,7 +29,7 @@ import { createRequestGuard } from '../lib/access/request-guard.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { parseTrustedCidrs, peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
 import { loginOnlyFromEnv, type LoginOnlyOpts } from '../lib/access/login-only.ts'
-import { authDir, loadAuth, signInMode } from '../lib/access/auth-store.ts'
+import { authDir, loadAuth, markEnforced, signInMode } from '../lib/access/auth-store.ts'
 import { createGate } from '../lib/access/gate.ts'
 import { createHostVerifier, type HostVerifier } from '../lib/access/host-credential.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
@@ -43,6 +43,8 @@ import type { ServerWebSocket } from 'bun'
 
 export interface DaemonOpts extends DashboardOpts {
   version: string
+  /** How often open chat sockets are asked whether they would still be let in (ms). */
+  socketSweepMs?: number
   /** Network perimeter rules; defaults to the environment (see lib/access/peer-access). */
   peerAccess?: PeerAccessOpts
   /** Addresses held to the sign-in page; defaults to the environment (see lib/access/login-only). */
@@ -143,7 +145,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   })
 
   // Both WebSocket kinds share one handler; `kind` picks the dispatch.
-  type WsData = ChatSocketData | RemoteChatSocketData
+  // `admitted` asks again whether the request that opened the socket would still be let in.
+  type WsData = (ChatSocketData | RemoteChatSocketData) & { admitted: () => Promise<boolean> }
+  const sockets = new Set<ServerWebSocket<WsData>>()
   const chatWs = chatWebSocketHandler()
   const remoteChatWs = remoteChatWebSocketHandler((addr, thread) => remote.proxy.read(addr, thread))
   // Host and Origin, for every request on both listeners (lib/access/request-guard).
@@ -191,23 +195,26 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   {
     const auth = await loadAuth(authDir(opts.seeyouraiHome))
     const mode = signInMode(auth)
+    // An install from before the marker existed: a missing file must not read as "never set up".
+    if (auth.enforce && !auth.damaged) await markEnforced(authDir(opts.seeyouraiHome), true).catch(err => console.error(`daemon: could not write the sign-in marker: ${err instanceof Error ? err.message : String(err)}`))
     if (mode !== 'off') console.error(`daemon: sign-in is ${mode === 'on' ? 'REQUIRED' : 'being WATCHED (nobody is refused)'}; other hosts let in: ${auth.hosts.map(h => h.name).join(', ') || 'none'}`)
   }
 
   // Live chat WebSocket /ws/chat/<bot>/<thread>, for requests past `guard` and
   // `gate`. false = not a chat path; undefined = upgraded.
   type Upgrader = { upgrade(req: Request, o: { data: WsData }): boolean }
-  const chatUpgrade = (req: Request, url: URL, s: Upgrader): Response | undefined | false => {
+  const chatUpgrade = (req: Request, url: URL, s: Upgrader, admitted: () => Promise<boolean>): Response | undefined | false => {
     const chat = matchChatWs(url.pathname)
     if (!chat) return false
     // `<bot>@<host>`: a bot on another host, polled through the chat proxy.
     let addr: ReturnType<typeof parseRemoteBot> = null
     try { addr = parseRemoteBot(chat.bot) } catch { return new Response('bad bot address', { status: 400 }) }
-    const data = addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome)
+    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome)), admitted }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
   const websocket = {
     open(ws: ServerWebSocket<WsData>) {
+      sockets.add(ws)
       if (ws.data.kind === 'remote-chat') remoteChatWs.open(ws as ServerWebSocket<RemoteChatSocketData>)
       else void chatWs.open(ws as ServerWebSocket<ChatSocketData>)
     },
@@ -216,6 +223,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       else chatWs.message()
     },
     close(ws: ServerWebSocket<WsData>) {
+      sockets.delete(ws)
       if (ws.data.kind === 'remote-chat') remoteChatWs.close(ws as ServerWebSocket<RemoteChatSocketData>)
       else chatWs.close(ws as ServerWebSocket<ChatSocketData>)
     },
@@ -239,7 +247,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     }
     const g = await gate(req, url, peer)
     if ('response' in g) return g.response
-    const chat = chatUpgrade(req, url, s)
+    // A socket outlives the request that opened it, so it keeps the question (see the sweep
+    // below). The copy holds only the address and headers, no body.
+    const asked = new Request(req.url, { headers: req.headers })
+    const admitted = async () => {
+      return !('response' in (await gate(asked, url, peer)))
+    }
+    const chat = chatUpgrade(req, url, s, admitted)
     if (chat !== false) return chat
     const mine = own()
     if (mine) return mine
@@ -352,6 +366,27 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   // Renewal opens 30 days before expiry, so a daily check gives ~30 chances to
   // recover from a transient failure. `tailscale cert` returns its cache until near expiry.
+  // Signing a browser out must also end what it has open: a chat socket whose session was
+  // revoked, expired or logged out, or that sign-in (turned on since) would now refuse, is
+  // closed within a few seconds. The client reconnects and is judged like anyone else.
+  let sweeping = false
+  const sweepSockets = async () => {
+    if (sweeping) return
+    sweeping = true
+    try {
+      for (const ws of [...sockets]) {
+        if (await ws.data.admitted().catch(() => false)) continue
+        sockets.delete(ws)
+        try { ws.close(4401, 'signed out') } catch { /* already closed */ }
+        // A peer that never answers the close must not keep the line open.
+        setTimeout(() => { try { ws.terminate() } catch { /* gone */ } }, 1000).unref?.()
+      }
+    } finally {
+      sweeping = false
+    }
+  }
+  const sweepTimer = setInterval(() => void sweepSockets(), opts.socketSweepMs ?? 3000)
+  sweepTimer.unref?.()
   const renewTimer = setInterval(() => void refreshCert('daily'), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
@@ -374,6 +409,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     appApiPort: appApi?.port,
     stop: () => {
       clearInterval(renewTimer)
+      clearInterval(sweepTimer)
       stopJournal?.()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)

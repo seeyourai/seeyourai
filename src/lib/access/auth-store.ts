@@ -7,9 +7,9 @@
 // read the bot tokens. Nothing recoverable is stored: passwords are argon2id
 // hashes and session tokens are SHA-256 digests.
 
-import { mkdir, readFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { defaultHarnessHome } from '../core/harness-home.ts'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { withMachineLock } from '../system/machine-lock.ts'
 import { initShortSignInIfFresh } from './short-signin.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
@@ -108,6 +108,23 @@ function statePath(dir: string): string {
   return join(dir, 'auth.json')
 }
 
+/**
+ * Exists while sign-in is required, beside the auth directory and not in it, so that
+ * auth.json going MISSING (or its whole directory) is not mistaken for a host that
+ * never set sign-in up. Kept in step by saveAuth and by markEnforced at daemon start.
+ */
+export const enforceMarkerPath = (dir: string): string => `${dir.replace(/\/+$/, '')}.enforced`
+
+/** Bring the marker in line with a state known to be on disk (also: an install from before there was one). */
+export async function markEnforced(dir: string, on: boolean): Promise<void> {
+  const p = enforceMarkerPath(dir)
+  if (!on) return rm(p, { force: true })
+  await mkdir(dirname(p), { recursive: true })
+  await writeFile(p, 'Sign-in is required on this host. Removed by: seeyourai auth require off\n', { mode: 0o600, flag: 'wx' }).catch(err => {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+  })
+}
+
 type Shape = Record<string, (v: unknown) => boolean>
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const text = (v: unknown) => typeof v === 'string'
@@ -136,7 +153,11 @@ export async function loadAuth(dir: string): Promise<AuthState> {
     raw = await readFile(statePath(dir), 'utf8')
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
-    return code === 'ENOENT' || code === 'ENOTDIR' ? structuredClone(EMPTY) : damaged()
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') return damaged()
+    // No file. That means "never set up" only if sign-in was never required here: a
+    // marker that is there, or that cannot be looked at, says it may have been.
+    const marker = await lstat(enforceMarkerPath(dir)).then(() => 'there', er => (er as NodeJS.ErrnoException).code)
+    return marker === 'ENOENT' || marker === 'ENOTDIR' ? structuredClone(EMPTY) : damaged()
   }
   try {
     const v: unknown = JSON.parse(raw)
@@ -157,10 +178,14 @@ export async function saveAuth(dir: string, state: AuthState): Promise<void> {
   // Nor one that the next read would call damaged: that locks everybody out.
   if (!looksLikeState(state)) throw new Error('not saved: that is not a sign-in state')
   await mkdir(dir, { recursive: true })
+  // Before the file when locking, after it when unlocking: a crash in between leaves
+  // the marker up, which only matters if the file then goes missing.
+  if (state.enforce) await markEnforced(dir, true)
   // First state on this host: start an empty short sign-in list (a missing one
   // means every sign-in is short).
   await initShortSignInIfFresh(dir)
   await writeFileAtomic(statePath(dir), JSON.stringify(state, null, 2), { mode: 0o600 })
+  if (!state.enforce) await markEnforced(dir, false)
 }
 
 /**
