@@ -53,6 +53,7 @@ dashboard is as powerful as a shell. Read [Security](SECURITY.md) first.
 - [Security](SECURITY.md): what a bot and the dashboard can do, and how to tighten it
 - [Privacy](PRIVACY.md): keeping your brain private
 - [Device approval](device-approval.md): ask the owner for access instead of typing the password
+- [Registry check-in](registry-checkin.md): the optional, outbound-only summary sent to a registry (off by default)
 
 ## Reference
 
