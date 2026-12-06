@@ -7,6 +7,7 @@ import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { Empty, ErrorBox, Loading } from '../components/basics.tsx'
 import { BotName, LinkCard } from '../components/bot-badges.tsx'
+import { Section, SectionStack } from '../components/Section.tsx'
 
 export function LinksView() {
   const state = usePoll(() => api.allLinks(true, true), 30_000)
@@ -18,20 +19,19 @@ export function LinksView() {
   ]
   const silent = (data.hosts ?? []).filter(h => !h.reachable)
   return (
-    <div data-testid="links-view">
-      <div className="ph"><h1>Links</h1></div>
+    <SectionStack data-testid="links-view">
+      <div className="ph mb-0!"><h1>Links</h1></div>
       {silent.length > 0 && (
-        <div className="tiny faint mb-2.5">
+        <div className="tiny faint">
           Links not shown from {silent.map(h => `${h.host}: ${h.error ?? 'no answer'}`).join('; ')}
         </div>
       )}
       {bots.length === 0 && <Empty>No bot has declared a link yet. A bot lists what it serves in links.json in its own folder.</Empty>}
       {bots.map(b => (
-        <div key={`${b.host ?? ''}/${b.bot}`} className="mb-4.5">
-          <div className="h2"><BotName bot={b.bot} host={b.host} picture /></div>
+        <Section key={`${b.host ?? ''}/${b.bot}`} title={<span className="tracking-normal text-foreground normal-case"><BotName bot={b.bot} host={b.host} picture /></span>} label={b.bot}>
           <div className="grid cols2">{b.links.map(l => <LinkCard key={l.url} link={l} />)}</div>
-        </div>
+        </Section>
       ))}
-    </div>
+    </SectionStack>
   )
 }
