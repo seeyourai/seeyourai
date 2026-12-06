@@ -233,7 +233,7 @@ export function HomeView() {
       {groups.map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
           <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
-          {g.self ? <SelfUpdate u={selfUpdate} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} />}
+          {g.self ? <SelfUpdate u={selfUpdate} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} canUpdate={selfUpdate.allowed} reload={peers.reload} />}
           {/* A computer not answering: its last-known bots, greyed. */}
           <div className={g.reachable ? 'botlist' : 'botlist opacity-55'}>
             {g.bots.length

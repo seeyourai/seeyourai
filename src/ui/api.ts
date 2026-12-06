@@ -475,6 +475,9 @@ export interface HarnessUpdateRun {
   log: string[]
   childLog?: string[]
 }
+/** Another computer's answer to "please update" (POST /api/peers/update). */
+export interface PeerUpdateAnswer { accepted: boolean; peer: string; reason?: string; text: string; from?: string; to?: string }
+
 export interface HarnessUpdateInfo {
   dir: string
   version: string | null
@@ -879,6 +882,8 @@ export const api = {
   harnessUpdate: (refresh = false) => getJSON<HarnessUpdateInfo>(`/api/harness/update${refresh ? '?refresh=1' : ''}`),
   // A checkout: the commit the page showed. A binary install: the release tag it showed.
   startHarnessUpdate: (to: { expect: string } | { version: string }) => postJSON<{ ok: true; id: string }>('/api/harness/update', to),
+  /** Ask another computer to update itself to the latest release (commands/peer-update-routes.ts). Its refusal is an answer, not an error. */
+  updatePeer: (name: string) => postJSON<PeerUpdateAnswer>('/api/peers/update', { name }),
   setup: () => getJSON<SetupNow>('/api/setup'),
   setupOllama: () => getJSON<SetupOllama>('/api/setup/ollama'),
   setupLogin: (what: 'start' | 'cancel' | 'clear') => postJSON<{ login: SetupLogin }>(`/api/setup/login${what === 'start' ? '' : `/${what}`}`, {}),

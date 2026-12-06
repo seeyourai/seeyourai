@@ -2,16 +2,21 @@
 // update `seeyourai update` does, through GET and POST /api/harness/update (the Computers page's
 // panel, HarnessPanel, uses the same route). The button asks twice, in place: "Update" then
 // "Update now?". The update restarts this dashboard, so the page keeps asking until it answers
-// again with the run done; bots keep running. Another computer's line is a link to its own page.
+// again with the run done; bots keep running. Another computer on an older release gets the same
+// two taps (POST /api/peers/update): that computer is asked to update itself to the latest release,
+// the line says "Updating…" until its version changes in the peers poll ("Updated to X"), or after
+// a few minutes "Still on A: open its dashboard". The link to its own dashboard stays as the
+// fallback, and is the only way when it is too old to be asked.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type HarnessUpdateInfo } from '../api.ts'
-import { peerUpdateLine, selfUpdateLine, type UpdatePhase } from '../update-home.ts'
+import { peerUpdateLine, selfUpdateLine, type PeerUpdatePhase, type UpdatePhase } from '../update-home.ts'
 import type { PeerAddr } from '../work-links.ts'
 
 const TONE = { info: 'text-dim', ok: 'text-ok', err: 'text-err', warn: 'text-warn' } as const
 const CONFIRM_MS = 8000
 const RELOAD_MS = 2500
+const PEER_POLL_MS = 5000
 
 /** What this computer knows about its own update, and what to do about it. */
 export function useSelfUpdate() {
@@ -77,7 +82,8 @@ export function useSelfUpdate() {
       setPhase({ kind: 'error', text: e instanceof Error ? e.message : String(e) })
     }
   }
-  return { info: hidden ? null : info, phase, press }
+  // `allowed`: this device may update computers (full access); false once the route says no.
+  return { info: hidden ? null : info, phase, press, allowed: !hidden }
 }
 
 /** This computer's line, under its heading. */
@@ -93,14 +99,55 @@ export function SelfUpdate({ u }: { u: ReturnType<typeof useSelfUpdate> }) {
   )
 }
 
-/** Another computer's line: a link to ITS dashboard, where it is updated. */
-export function PeerUpdate({ peer, newest, peers }: { peer: { name: string; version?: string; self?: boolean; reachable?: boolean }; newest: string | null; peers?: readonly PeerAddr[] }) {
-  const line = peerUpdateLine(peer, newest, peers)
+type PeerFacts = { name: string; version?: string; self?: boolean; reachable?: boolean }
+
+/** Asking another computer to update: the two taps, the answer, and the wait for its version to change. */
+export function usePeerUpdate(peer: PeerFacts, reload?: () => void) {
+  const [phase, setPhase] = useState<PeerUpdatePhase>({ kind: 'idle' })
+  const [now, setNow] = useState(() => Date.now())
+  const phaseRef = useRef(phase)
+  phaseRef.current = phase
+
+  useEffect(() => {
+    if (phase.kind !== 'confirming') return
+    const t = setTimeout(() => { if (phaseRef.current.kind === 'confirming') setPhase({ kind: 'idle' }) }, CONFIRM_MS)
+    return () => clearTimeout(t)
+  }, [phase.kind])
+
+  // While it updates: ask for the computers' versions more often than Home does, and keep the
+  // clock moving so the wait can end.
+  useEffect(() => {
+    if (phase.kind !== 'waiting') return
+    const t = setInterval(() => { setNow(Date.now()); reload?.() }, PEER_POLL_MS)
+    return () => clearInterval(t)
+  }, [phase.kind, reload])
+
+  const press = async (kind: 'update' | 'confirm') => {
+    if (kind === 'update') { setPhase({ kind: 'confirming' }); return }
+    const from = peer.version
+    if (!from) return
+    setPhase({ kind: 'asking' })
+    try {
+      const r = await api.updatePeer(peer.name)
+      setNow(Date.now())
+      setPhase(r.accepted ? { kind: 'waiting', from, since: Date.now() } : { kind: 'refused', text: r.text, tooOld: r.reason === 'too-old' })
+    } catch (e) {
+      setPhase({ kind: 'refused', text: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  return { phase, now, press }
+}
+
+/** Another computer's line: an Update button that asks it to update itself, and a link to ITS dashboard. */
+export function PeerUpdate({ peer, newest, peers, canUpdate = false, reload }: { peer: PeerFacts; newest: string | null; peers?: readonly PeerAddr[]; canUpdate?: boolean; reload?: () => void }) {
+  const u = usePeerUpdate(peer, reload)
+  const line = peerUpdateLine(peer, newest, peers, { phase: u.phase, now: u.now, canUpdate })
   if (!line) return null
   return (
-    <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-[12.5px] text-dim" data-testid="peer-update">
-      <span>{line.text}</span>
-      {line.href ? <a className="btn slim ghost" href={line.href} target="_blank" rel="noopener noreferrer">Open its dashboard</a> : <span className="faint">update it on that computer</span>}
+    <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-[12.5px]" data-testid="peer-update">
+      <span className={TONE[line.tone]}>{line.text}</span>
+      {line.button && <button className="btn slim" onClick={() => void u.press(line.button!.kind)}>{line.button.label}</button>}
+      {line.href ? <a className="btn slim ghost" href={line.href} target="_blank" rel="noopener noreferrer">Open its dashboard</a> : !line.button && (u.phase.kind === 'idle' || u.phase.kind === 'refused') && <span className="faint">update it on that computer</span>}
     </div>
   )
 }

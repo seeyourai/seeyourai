@@ -2,7 +2,10 @@
 // other computers'. Pure, so the tests compile it. The facts come from GET /api/harness/update
 // (commands/update-routes.ts: it asks for the latest release at most every 10 minutes; a lookup
 // that fails is "no news", never an error here) and from the computers' versions (GET /api/peers).
-// One computer never orders another to update: another's line links to ITS dashboard.
+// Another computer on an older release gets an Update button too (POST /api/peers/update,
+// commands/peer-update-routes.ts): it asks THAT computer to update itself to the latest release,
+// which it looks up and installs on its own. Its line keeps the link to its own dashboard as the
+// fallback, and the only way when it is too old to be asked.
 
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { dashboardUrl, type PeerAddr } from './work-links.ts'
@@ -80,11 +83,61 @@ export function newestKnown(peers: readonly { version?: string }[] | undefined, 
   return best
 }
 
-/** Another computer's line: it runs an older release than the newest known. The link opens ITS dashboard; null = nothing to say. */
+/** Where the page is in asking another computer to update. */
+export type PeerUpdatePhase =
+  | { kind: 'idle' }
+  | { kind: 'confirming' }
+  | { kind: 'asking' }
+  /** It said yes: running `from` when it did, at `since` (the page's clock). */
+  | { kind: 'waiting'; from: string; since: number }
+  /** It said no (or could not be asked): its reason, and whether it is too old to be asked at all. */
+  | { kind: 'refused'; text: string; tooOld?: boolean }
+
+/** How long the page waits for another computer's version to change before it says it did not. */
+export const PEER_UPDATE_TIMEOUT_MS = 5 * 60_000
+
+export interface PeerLine {
+  text: string
+  tone: UpdateLine['tone']
+  button: UpdateLine['button']
+  /** Its own dashboard: the fallback, there whenever an update is not under way. */
+  href?: string
+}
+
+const shown = (v: string) => v.split('+')[0]
+
+/**
+ * Another computer's line: it runs an older release than the newest known, or an update this
+ * page asked of it is under way or answered. null = nothing to say. `canUpdate`: this device may
+ * ask (it has full access); without it the line is the link alone. `now` is the page's clock,
+ * compared with the phase's `since`.
+ */
 export function peerUpdateLine(
-  peer: { name: string; version?: string; self?: boolean; reachable?: boolean }, newest: string | null, peers: readonly PeerAddr[] | undefined,
-): { text: string; href?: string } | null {
-  if (peer.self || peer.reachable === false || !newest || !comparable(peer.version)) return null
+  peer: { name: string; version?: string; self?: boolean; reachable?: boolean },
+  newest: string | null,
+  peers: readonly PeerAddr[] | undefined,
+  s: { phase?: PeerUpdatePhase; now?: number; canUpdate?: boolean } = {},
+): PeerLine | null {
+  if (peer.self) return null
+  const phase = s.phase ?? { kind: 'idle' }
+  const href = dashboardUrl(peer.name, '/', peers)
+  if (phase.kind === 'asking') return { text: 'Asking it to update…', tone: 'info', button: null }
+  if (phase.kind === 'waiting') {
+    // Its version changed in the normal peers poll: done.
+    if (peer.version && peer.version !== phase.from && peer.reachable !== false) return { text: `Updated to ${shown(peer.version)}`, tone: 'ok', button: null }
+    if ((s.now ?? 0) - phase.since > PEER_UPDATE_TIMEOUT_MS) return { text: `Still on ${shown(phase.from)}: open its dashboard`, tone: 'warn', button: null, href }
+    return { text: peer.reachable === false ? 'Updating… its dashboard is restarting.' : 'Updating… this takes a minute.', tone: 'info', button: null }
+  }
+  if (phase.kind === 'refused') {
+    return phase.tooOld
+      ? { text: 'This computer is too old to be updated from here; open its dashboard.', tone: 'warn', button: null, href }
+      : { text: `Not updated: ${phase.text}`, tone: 'err', button: null, href }
+  }
+  if (peer.reachable === false || !newest || !comparable(peer.version)) return null
   if (semverOrder(peer.version, newest) >= 0) return null
-  return { text: `Update available: ${peer.version.split('+')[0]} → ${newest}`, href: dashboardUrl(peer.name, '/', peers) }
+  const what = `Update available: ${shown(peer.version)} → ${newest}`
+  if (!s.canUpdate) return { text: what, tone: 'info', button: null, href }
+  return phase.kind === 'confirming'
+    ? { text: `${what}. It updates itself to the latest release; its dashboard restarts, bots keep running.`, tone: 'info', button: { kind: 'confirm', label: 'Update now?' }, href }
+    : { text: what, tone: 'info', button: { kind: 'update', label: 'Update' }, href }
 }
