@@ -139,12 +139,17 @@ const CHAT: [methods: string[], re: RegExp][] = [
 
 /**
  * The machine routes: exactly what another host's daemon calls (commands/mail,
- * discover, lib/channels/remote-bots). A bot name with an `@` is not one of them, so a
- * listed host cannot use this one to reach a third.
+ * discover, lib/channels/remote-bots, commands/peer-update-routes). A bot name with an `@`
+ * is not one of them, so a listed host cannot use this one to reach a third.
+ *
+ * 'update' is the one that changes this machine: it asks it to update itself to the latest
+ * official release, which it looks up and installs on its own (commands/update-routes.ts
+ * peerUpdate). The call carries nothing that could choose a version, a file or a command.
  */
-export function hostRoute(method: string, url: URL): 'mail' | 'describe' | 'chat' | null {
+export function hostRoute(method: string, url: URL): 'mail' | 'describe' | 'chat' | 'update' | null {
   const p = url.pathname
   if (p === '/api/mail') return method === 'POST' ? 'mail' : null
+  if (p === '/api/peer/update-to-latest') return method === 'POST' ? 'update' : null
   if (p === '/api/identity') return method === 'GET' ? 'describe' : null
   if (p === '/api/links') return method === 'GET' && url.searchParams.get('local') === '1' && !url.searchParams.has('bot') ? 'describe' : null
   if (p === '/api/board/work') return method === 'GET' && url.searchParams.get('local') === '1' ? 'describe' : null

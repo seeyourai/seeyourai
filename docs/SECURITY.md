@@ -133,8 +133,10 @@ listeners: pages, API, chat sockets, `/mcp`. What still gets in without it:
   `tailscale serve --tcp`; it cannot see the others.
 - **Other hosts you list**: `seeyourai auth hosts add NAME`, on each host with the
   other's name. The local Tailscale says which machine is calling; it must be yours and
-  on the list. It may deliver mail and ask which bots are here. With `--chat` it may also use
-  their chats (read, send, attach, react). Never: terminal, new bots, settings, sign-in, update.
+  on the list. It may deliver mail, ask which bots are here, and ask this machine to update
+  itself to the latest release (below). With `--chat` it may also use their chats (read, send,
+  attach, react). Never: terminal, new bots, settings, sign-in, or an update to anything but the
+  latest release.
   Any program of any user on that machine counts as it. **With `--chat`, so does everyone
   who can open that host's dashboard**, which is your whole tailnet unless it requires
   sign-in too; what they send reaches a bot as a person's words, marked only with the
@@ -144,6 +146,24 @@ listeners: pages, API, chat sockets, `/mcp`. What still gets in without it:
   refused, with the command to run; both logs say so. Needs the same Tailscale owner
   on both machines; a tagged machine has none and cannot be listed.
 - `/healthz` and the sign-in page.
+
+**Another computer asking for an update.** Home's Update button for another computer sends it
+one request, `POST /api/peer/update-to-latest`, and that is everything one computer can make
+another do about its version: update itself to the **latest official release**, which it looks up
+itself and installs with its own update (the same checksums, lock and rollback as its own button).
+The request carries nothing that could choose a version, a file, a URL or a command, and its body
+is never read. It is taken only from another machine's seeyourai: a host call (the header no web
+page can add, an address as `Host`, no `Origin`, no `Sec-Fetch`, no cookie), never from this
+machine or a signed-in browser. With `auth require on` the caller must be a host you listed, as
+for mail. **Without it, the only check is the network perimeter**, the same trust that delivers
+mail: any device on your tailnet (or in `SEEYOURAI_TRUSTED_CIDRS`) can ask, though such a device
+already has full access to this dashboard anyway, its own Update button included. It is refused
+on a source checkout, while an update runs, within 5 minutes of the last one started (so a
+confused computer cannot loop it), when already on the latest, when the latest is older, and when
+the lookup fails; every request, taken or refused, is logged with the caller's address. A web page
+you visit cannot send it: it cannot add the header, and the asking side needs full access and this
+dashboard's own page. So the worst another computer of yours can do is restart this dashboard
+onto the newest release, at most every 5 minutes.
 
 Wrong PINs: five from one address lock it for 15 minutes; ten in a day from everyone
 together close PIN sign-in for everyone, 15 minutes at first and up to a day. Both

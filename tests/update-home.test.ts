@@ -1,12 +1,14 @@
 // Home's update line (ui/update-home.ts): what it says and which button it shows for this
-// computer in each state, and when another computer is "older" and links to its own dashboard.
+// computer in each state, and for another computer that is "older": its Update button (which
+// asks it to update itself), the wait for its version to change, and the link to its own
+// dashboard as the fallback.
 // Pure: no network, no clock, no update is ever run here (the route is tested in update-routes.test.ts).
 
 import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { compareVersions } from '../src/lib/core/release-version.ts'
-import { newestKnown, peerUpdateLine, selfUpdateLine, type UpdateFacts, type UpdatePhase } from '../src/ui/update-home.ts'
+import { newestKnown, PEER_UPDATE_TIMEOUT_MS, peerUpdateLine, selfUpdateLine, type PeerUpdatePhase, type UpdateFacts, type UpdatePhase } from '../src/ui/update-home.ts'
 
 // Imported by a computed name: browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
@@ -102,11 +104,64 @@ describe('other computers', () => {
     expect(noAddr.href).toBeUndefined()
   })
 
-  test('the page: a link that opens the other dashboard, never a button that updates it', async () => {
-    const { PeerUpdate } = (await ui('components/HomeUpdate.tsx')) as { PeerUpdate: (p: { peer: object; newest: string | null; peers: object[] }) => ReturnType<typeof createElement> }
-    const html = renderToStaticMarkup(createElement(PeerUpdate as never, { peer: { ...peers[1]!, reachable: true }, newest: '2026.12.15', peers }))
+  test('older, on a device that may update computers: Update, then "Update now?" in place, with the link kept beside it', () => {
+    const studio = { ...peers[1]!, reachable: true }
+    expect(peerUpdateLine(studio, '2026.12.15', peers, { canUpdate: true })).toEqual({
+      text: 'Update available: 2026.12.14 → 2026.12.15', tone: 'info', button: { kind: 'update', label: 'Update' }, href: 'http://100.64.0.3:4300/',
+    })
+    const c = peerUpdateLine(studio, '2026.12.15', peers, { canUpdate: true, phase: { kind: 'confirming' } })!
+    expect(c.button).toEqual({ kind: 'confirm', label: 'Update now?' })
+    expect(c.text).toContain('updates itself to the latest release')
+    expect(c.href).toBe('http://100.64.0.3:4300/')
+    // Without full access: the link alone.
+    expect(peerUpdateLine(studio, '2026.12.15', peers)!.button).toBeNull()
+    // Up to date: still nothing, button or not.
+    expect(peerUpdateLine(studio, '2026.12.14', peers, { canUpdate: true })).toBeNull()
+  })
+
+  test('after it said yes: Updating…, then Updated to X when its version changes in the peers poll', () => {
+    const t0 = 1_000_000
+    const waiting: PeerUpdatePhase = { kind: 'waiting', from: '2026.12.14', since: t0 }
+    const studio = { name: 'studio', version: '2026.12.14', reachable: true }
+    expect(peerUpdateLine({ ...studio, version: undefined }, '2026.12.15', peers, { phase: { kind: 'asking' } })).toMatchObject({ text: 'Asking it to update…', button: null })
+    expect(peerUpdateLine(studio, '2026.12.15', peers, { phase: waiting, now: t0 + 30_000 })).toMatchObject({ text: 'Updating… this takes a minute.', tone: 'info', button: null })
+    expect(peerUpdateLine(studio, '2026.12.15', peers, { phase: waiting, now: t0 + 30_000 })!.href).toBeUndefined()
+    // Its dashboard restarting: not answering is expected, and the line stays.
+    expect(peerUpdateLine({ ...studio, reachable: false }, '2026.12.15', peers, { phase: waiting, now: t0 + 40_000 })!.text).toContain('restarting')
+    // Back, on the new version (no longer "older", so only the phase keeps a line).
+    expect(peerUpdateLine({ ...studio, version: '2026.12.15+pr2' }, '2026.12.15', peers, { phase: waiting, now: t0 + 60_000 })).toEqual({ text: 'Updated to 2026.12.15', tone: 'ok', button: null })
+  })
+
+  test('no change in a few minutes: Still on A, with the link to its dashboard', () => {
+    const waiting: PeerUpdatePhase = { kind: 'waiting', from: '2026.12.14', since: 0 }
+    const studio = { name: 'studio', version: '2026.12.14', reachable: true }
+    expect(peerUpdateLine(studio, '2026.12.15', peers, { phase: waiting, now: PEER_UPDATE_TIMEOUT_MS })!.text).toStartWith('Updating…')
+    expect(peerUpdateLine(studio, '2026.12.15', peers, { phase: waiting, now: PEER_UPDATE_TIMEOUT_MS + 1 })).toEqual({
+      text: 'Still on 2026.12.14: open its dashboard', tone: 'warn', button: null, href: 'http://100.64.0.3:4300/',
+    })
+  })
+
+  test('it said no: its reason and the link; too old to be asked: say so, and the link is the way', () => {
+    const studio = { name: 'studio', version: '2026.12.14', reachable: true }
+    expect(peerUpdateLine(studio, '2026.12.15', peers, { phase: { kind: 'refused', text: 'an update is already running on this computer' } })).toEqual({
+      text: 'Not updated: an update is already running on this computer', tone: 'err', button: null, href: 'http://100.64.0.3:4300/',
+    })
+    expect(peerUpdateLine(studio, '2026.12.15', peers, { phase: { kind: 'refused', text: 'x', tooOld: true } })).toEqual({
+      text: 'This computer is too old to be updated from here; open its dashboard.', tone: 'warn', button: null, href: 'http://100.64.0.3:4300/',
+    })
+    // This computer never gets a peer line, whatever the phase.
+    expect(peerUpdateLine({ name: 'laptop', version: '2026.12.1', self: true }, '2026.12.15', peers, { phase: { kind: 'refused', text: 'x' } })).toBeNull()
+  })
+
+  test('the page: the Update button for a device that may, and always the link that opens the other dashboard', async () => {
+    const { PeerUpdate } = (await ui('components/HomeUpdate.tsx')) as { PeerUpdate: (p: { peer: object; newest: string | null; peers: object[]; canUpdate?: boolean }) => ReturnType<typeof createElement> }
+    const render = (canUpdate: boolean) => renderToStaticMarkup(createElement(PeerUpdate as never, { peer: { ...peers[1]!, reachable: true }, newest: '2026.12.15', peers, canUpdate }))
+    const html = render(true)
     expect(html).toContain('href="http://100.64.0.3:4300/"')
     expect(html).toContain('Update available: 2026.12.14 → 2026.12.15')
-    expect(html).not.toContain('<button')
+    expect(html).toMatch(/<button[^>]*>Update<\/button>/)
+    const plain = render(false)
+    expect(plain).toContain('href="http://100.64.0.3:4300/"')
+    expect(plain).not.toContain('<button')
   })
 })

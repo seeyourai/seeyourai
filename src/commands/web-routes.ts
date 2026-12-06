@@ -34,6 +34,7 @@ import { speechRoutes } from './speech-routes.ts'
 import { staticRoutes } from './static-routes.ts'
 import { terminalRoutes } from './terminal-routes.ts'
 import { updateRoutes, type UpdateRouteDeps } from './update-routes.ts'
+import { peerUpdateRoutes } from './peer-update-routes.ts'
 import { botNames, dashboardSpeech, voiceRoutes } from './voice-routes.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
 
@@ -192,6 +193,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await updateRoutes(req, url, ctx, {
         harnessDir, seeyouraiHome: homeOf(opts), port: opts.port, runner: shortcutTarget(homeOf(opts), harnessDir).runner, deps: opts.harnessUpdate,
       })) ??
+      (await peerUpdateRoutes(req, url, ctx, { remote, fetch: opts.remoteFetch })) ??
       (await speechRoutes(req, url, ctx, speech)) ??
       (await applogRoutes(req, url, ctx, opts)) ??
       (await staticRoutes(req, url, ctx, opts))

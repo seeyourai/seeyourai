@@ -409,8 +409,17 @@ as an Update button, and so does **Home**: when a newer release exists, this com
 heading gets a line, "Update available: 2026.12.14 → 2026.12.15", with an **Update** button
 (tap it, then tap **Update now?**; there is no pop-up). The page says "Updating…" while the
 dashboard restarts, waits for it to come back, says "Updated to …" and reloads the page by itself. A computer on an
-older release than another shows the same line with a link that opens *its own* dashboard: one
-computer never updates another. Bots are not restarted: each picks the new code up on its next
+older release than another shows the same line, with an **Update** button (the same two taps)
+and a link that opens *its own* dashboard. The button asks that computer to update itself to
+the latest release: it looks the release up and installs it on its own, exactly as its own
+button would, so nothing on this side chooses a version. It can say no, and the line says why:
+a source checkout (update it there), an update already running, one started in the last 5
+minutes, already on the latest, or the latest release could not be looked up. Otherwise the line
+says "Updating…" and then "Updated to …" when that computer's version changes; after five
+minutes with no change it says "Still on …: open its dashboard". A computer whose seeyourai is
+too old to be asked says so, and its link is the way to update it. Only a device with full
+access gets the button. What this lets one computer cause on another:
+[SECURITY](SECURITY.md#sign-in). Bots are not restarted: each picks the new code up on its next
 restart (`seeyourai bot restart <bot>`).
 
 Opt into automatic updates per bot with `SEEYOURAI_AUTO_UPDATE=notify|latest` in its

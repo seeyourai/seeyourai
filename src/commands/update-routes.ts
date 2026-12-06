@@ -17,10 +17,23 @@
 // Full access only, and only from our own pages (Origin), like the other routes that change
 // the machine (bot-admin-routes.ts, setup-routes.ts). GET too: the commit list and the
 // reasons it is blocked describe this machine.
+//
+//   POST /api/peer/update-to-latest   another computer's seeyourai asking this one to update
+//                              itself to the latest release (its Home "Update" button for
+//                              this computer, peer-update-routes.ts). For daemons only: the
+//                              call must be a host call (host-credential.ts isHostCall: no
+//                              Origin, no Sec-Fetch, an IP as Host, the header no web page can
+//                              add) from another machine the gate let in as a peer (listed
+//                              host with sign-in on; the network perimeter with it off, the
+//                              same trust that delivers mail). The body is never read: this
+//                              computer looks the latest release up itself and runs the same
+//                              update as POST above (same lock, same job, same rollback).
+//                              A release install only; one accepted request per 5 minutes.
 
 import { existsSync, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
+import { declaredHosts, isLoopback, isOwnOrigin } from '../lib/access/request-guard.ts'
+import { isHostCall } from '../lib/access/host-credential.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
 import { assets, compiledBinary } from '../lib/core/assets.ts'
 import { describeBinaryPlan, planBinaryUpdate, releaseTag } from '../lib/core/binary-install.ts'
@@ -41,6 +54,8 @@ export interface UpdateRouteDeps {
   cleanUp?: (home: string) => Promise<unknown>
   /** A binary install's: the latest release's version, or why it cannot be told. Default: latestRelease. */
   latest?: () => Promise<{ version: string | null; why?: string }>
+  /** Where a peer's request is logged, accepted or refused. Default: stderr (the daemon's log). */
+  log?: (line: string) => void
 }
 
 export interface UpdateRouteOpts {
@@ -55,6 +70,11 @@ export interface UpdateRouteOpts {
   /** This dashboard is a binary install (that path): it is updated to a release. Default: this process. */
   binary?: string | null
 }
+
+/** Where another computer asks this one to update itself to the latest release. */
+export const PEER_UPDATE_PATH = '/api/peer/update-to-latest'
+/** After an update starts, a peer's next request is refused for this long: a confused peer cannot loop it. */
+export const PEER_UPDATE_EVERY_MS = 5 * 60_000
 
 const FETCH_EVERY_MS = 10 * 60_000
 const REFRESH_EVERY_MS = 60_000
@@ -71,6 +91,7 @@ function tail(path: string, n = TAIL_LINES): string[] {
 }
 
 export async function updateRoutes(req: Request, url: URL, ctx: RouteCtx, o: UpdateRouteOpts): Promise<Response | null> {
+  if (url.pathname === PEER_UPDATE_PATH) return peerUpdate(req, ctx, o)
   if (url.pathname !== '/api/harness/update') return null
   const refused = requireFull(ctx.access)
   if (refused) return refused
@@ -194,18 +215,12 @@ async function binaryRoute(req: Request, url: URL, o: UpdateRouteOpts, binary: s
     return startRun(o, binary, ['--version', tag], { target: tag, newVersion: tag.slice(1) })
   }
   if (req.method !== 'GET') return no('GET or POST only', 405)
-  const current = assets().build()?.version ?? repoVersion(o.harnessDir).version
+  const current = binaryVersion(o)
   const { alive, run } = await lastRun(o, binary)
   const base = { dir: binary, binary: true, version: current, run }
   if (alive) return Response.json({ ...base, updating: true }, nostore)
 
-  const last = lastFetch.get(binary) ?? 0
-  const ask = !lastLatest.has(binary) || now() - last > FETCH_EVERY_MS || (url.searchParams.get('refresh') === '1' && now() - last > REFRESH_EVERY_MS)
-  if (ask) {
-    lastFetch.set(binary, now())
-    lastLatest.set(binary, await (d.latest ?? (() => latestRelease()))().catch(e => ({ version: null, why: errorText(e) })))
-  }
-  const latest = lastLatest.get(binary)!
+  const latest = await latestFor(o, binary, url.searchParams.get('refresh') === '1' ? REFRESH_EVERY_MS : FETCH_EVERY_MS)
   const checkedAt = new Date(lastFetch.get(binary) ?? now()).toISOString()
   if (!latest.version) return Response.json({ ...base, checkedAt, available: false, blocked: latest.why ?? 'the latest release could not be told' }, nostore)
   const plan = planBinaryUpdate(current, latest.version)
@@ -220,4 +235,96 @@ async function binaryRoute(req: Request, url: URL, o: UpdateRouteOpts, binary: s
     summary: describeBinaryPlan(plan),
     blocked: null,
   }, nostore)
+}
+
+/** The version a binary install runs. */
+function binaryVersion(o: UpdateRouteOpts): string {
+  return assets().build()?.version ?? repoVersion(o.harnessDir).version
+}
+
+/** The latest release, asked again when the last answer is older than `maxAgeMs` (one cache for the panel and a peer's request). */
+async function latestFor(o: UpdateRouteOpts, binary: string, maxAgeMs: number): Promise<{ version: string | null; why?: string }> {
+  const d = o.deps ?? {}
+  const now = d.now ?? Date.now
+  if (!lastLatest.has(binary) || now() - (lastFetch.get(binary) ?? 0) > maxAgeMs) {
+    lastFetch.set(binary, now())
+    lastLatest.set(binary, await (d.latest ?? (() => latestRelease()))().catch(e => ({ version: null, why: errorText(e) })))
+  }
+  return lastLatest.get(binary)!
+}
+
+/** Why this computer did not update when a peer asked. */
+export type PeerUpdateRefusal = 'not-a-peer' | 'not-a-daemon' | 'source-checkout' | 'updating' | 'too-soon' | 'lookup-failed' | 'up-to-date' | 'downgrade' | 'failed'
+
+/** A peer's request, being answered: one at a time per binary. */
+const peerAnswering = new Set<string>()
+/** When this daemon last accepted a peer's request, per binary. */
+const peerAccepted = new Map<string, number>()
+
+/**
+ * POST /api/peer/update-to-latest: another computer asking this one to update itself to the
+ * latest release. Everything is decided here; the request says nothing but "please".
+ */
+async function peerUpdate(req: Request, ctx: RouteCtx, o: UpdateRouteOpts): Promise<Response> {
+  const d = o.deps ?? {}
+  const now = d.now ?? Date.now
+  const log = d.log ?? ((l: string) => process.stderr.write(l + '\n'))
+  const who = `${ctx.peerIp ?? 'an unknown address'}${ctx.via === 'host' && ctx.host ? ` (${ctx.host.name})` : ''}`
+  const refuse = (reason: PeerUpdateRefusal, error: string, status: number) => {
+    log(`update: REFUSED another computer's request from ${who} to update to the latest release: ${error}`)
+    return Response.json({ ok: false, accepted: false, reason, error }, { status, ...nostore })
+  }
+  if (req.method !== 'POST') return no('POST only', 405)
+
+  // Who: another machine's seeyourai, as the gate let it in. With sign-in on, only a listed
+  // host (via 'host': the local Tailscale said which machine, and it is on the list); with it
+  // off, the network perimeter (via 'perimeter'), the trust that delivers mail. Not a signed-in
+  // browser, not this machine (its own update is POST /api/harness/update), not a request no
+  // gate looked at.
+  if ((ctx.via !== 'host' && ctx.via !== 'perimeter') || !ctx.peerIp || isLoopback(ctx.peerIp)) {
+    return refuse('not-a-peer', 'only another computer\'s seeyourai may ask this computer to update', 403)
+  }
+  // A daemon's call, which no web page can make: a page cannot add the call header to another
+  // site's request without CORS (never answered), and a browser adds Origin / Sec-Fetch. No
+  // cookie either: a daemon never carries one.
+  if (!isHostCall(req) || req.headers.has('cookie')) {
+    return refuse('not-a-daemon', 'this is for another computer\'s seeyourai, not for a web page', 403)
+  }
+
+  const binary = o.binary !== undefined ? o.binary : compiledBinary()
+  if (!binary) return refuse('source-checkout', 'this computer runs seeyourai from a source checkout, not a release install; update it on this computer', 409)
+  if (peerAnswering.has(binary) || updateHolder(o.seeyouraiHome, binary)) return refuse('updating', 'an update is already running on this computer', 409)
+
+  // A run started in the last few minutes, by anyone: this daemon's memory, and the home's
+  // record of the last run (which outlives a restart, so a failing update cannot be looped).
+  // A start in the future (a clock that moved back) counts as now.
+  const lastStart = Math.min(now(), Math.max(peerAccepted.get(binary) ?? 0, (() => {
+    const s = readUpdateState(o.seeyouraiHome)
+    const t = s?.dir && real(s.dir) === real(binary) ? Date.parse(s.startedAt) : NaN
+    return Number.isFinite(t) ? t : 0
+  })()))
+  const wait = lastStart + PEER_UPDATE_EVERY_MS - now()
+  if (lastStart && wait > 0) return refuse('too-soon', `an update started on this computer ${Math.max(1, Math.round((now() - lastStart) / 60_000))} min ago; ask again in ${Math.ceil(wait / 60_000)} min`, 429)
+
+  peerAnswering.add(binary)
+  try {
+    // Its own lookup of the latest official release: at most a minute old.
+    const latest = await latestFor(o, binary, REFRESH_EVERY_MS)
+    if (!latest.version) return refuse('lookup-failed', `could not tell the latest release: ${latest.why ?? 'no answer'}`, 503)
+    const current = binaryVersion(o)
+    const plan = planBinaryUpdate(current, latest.version)
+    if (plan.kind === 'current') return refuse('up-to-date', `already on the latest release (${current})`, 409)
+    if (plan.direction !== 'update') return refuse('downgrade', `the latest release (${latest.version}) is older than this computer's ${current}; it is not installed`, 409)
+    const tag = releaseTag(latest.version)
+    if (!tag) return refuse('lookup-failed', `the latest release's version is not a release tag: ${latest.version}`, 503)
+
+    const r = await startRun(o, binary, ['--version', tag], { target: tag, newVersion: tag.slice(1) })
+    const answer = (await r.json()) as { id?: string; error?: string }
+    if (r.status !== 202) return refuse(r.status === 409 ? 'updating' : 'failed', answer.error ?? `HTTP ${r.status}`, r.status)
+    peerAccepted.set(binary, now())
+    log(`update: ACCEPTED another computer's request from ${who}: updating ${current} → ${latest.version} (run ${answer.id})`)
+    return Response.json({ ok: true, accepted: true, from: current, to: latest.version, id: answer.id }, { status: 202, ...nostore })
+  } finally {
+    peerAnswering.delete(binary)
+  }
 }
