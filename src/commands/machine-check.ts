@@ -30,10 +30,12 @@ import { compiledBinary } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
 import { assets } from '../lib/core/assets.ts'
+import { loadGlobalConfig } from '../lib/channels/operator.ts'
+import { describeRegistry, readRecord, readRegistryConfig, readShare } from '../lib/system/registry-checkin.ts'
 import { parseTelegramBase, telegramUpstreamNote, type TelegramBase } from './telegram-upstream-check.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'cli'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'cli'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -347,6 +349,10 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   // Only when Claude Code has a newer official plugin than ours is based on: a note, not a fault.
   const upstream = wanted('telegram') ? await telegramNote(home, d.telegramBase).catch(() => null) : null
   if (upstream) add('telegram', 'Telegram', false, () => ({ state: 'warn', detail: upstream }))
+  add('registry', 'Registry check-in', false, async () => {
+    const cfg = loadGlobalConfig(d.seeyouraiHome)
+    return describeRegistry(readRegistryConfig(cfg), await readRecord(d.seeyouraiHome), now, readShare(cfg))
+  })
   add('ollama', 'Ollama', false, ollama)
   add('speech', 'Speech to text', false, speech)
   if (d.shell) {

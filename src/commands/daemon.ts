@@ -66,6 +66,10 @@ export interface DaemonOpts extends DashboardOpts {
   journalClock?: IntervalClock
   /** The board watcher (commands/board-watch.ts): false = none; an object replaces parts of it, for a test. */
   boardWatch?: false | Partial<BoardWatchDeps>
+  /** The registry check-in's once-a-minute pass (commands/registry-checkin). Unset = none. */
+  registryCheck?: () => Promise<unknown>
+  registryEveryMs?: number
+  registryClock?: IntervalClock
   /** The commit this daemon started on, for `update`'s health check; default the checkout's HEAD now. */
   startedOn?: string | null
 }
@@ -408,6 +412,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const renewTimer = setInterval(() => void refreshCert('daily').then(refreshOwnUrl), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
+  const stopRegistry = opts.registryCheck ? startPeriodic(opts.registryCheck, opts.registryEveryMs ?? 60_000, undefined, opts.registryClock) : null
 
   // Log every bot's card changes in its feed, whoever made them; one look at every bot first.
   const boardWatch = opts.boardWatch === false ? null : startBoardWatch(boardWatchFor({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome }, opts.boardWatch ?? {}))
@@ -433,6 +438,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       clearInterval(sweepTimer)
       stopJournal?.()
       boardWatch?.stop()
+      stopRegistry?.()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)
       tlsServer?.stop(true)
