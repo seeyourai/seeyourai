@@ -1,7 +1,7 @@
 // A bot as the page shows it: its dot or emoji, its `bot@host` name, the channels it can be
 // reached on and the links it serves.
 
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { api, viewerUrl, type BotLink, type BotLinks, type ChannelHealth, type ChannelState, type FleetBot } from '../api.ts'
 import { botColor, botEmoji, hostMap, qualify } from '../bot-identity.ts'
 import { usePoll } from '../hooks.ts'
@@ -12,7 +12,7 @@ import { Empty, Section } from './basics.tsx'
 export function BotDot({ bot }: { bot: string }) {
   const e = botEmoji(bot)
   if (e) return <span className="dot-emoji">{e}</span>
-  return <span className="dot" style={{ background: botColor(bot) }} />
+  return <span className="dot bg-(--c)" style={{ '--c': botColor(bot) } as CSSProperties} />
 }
 
 // Coloured by OBSERVED state: red means declared and NOT running, on a bot that is (red is for
@@ -48,7 +48,7 @@ export function ChannelChips({ states, declared, delivery, running = true }: {
   if (!states || states.length === 0) {
     if (declared.length === 0 && !delivery?.error && delivery?.mode !== 'typed') return null
     return (
-      <div className="chips" style={{ marginTop: 10 }}>
+      <div className="chips mt-2.5">
         <DeliveryChip delivery={delivery} />
         {declared.map(c => (
           <span key={c} className="tag" title="declared in BOT_CMD — connection state not reported by this host">
@@ -63,7 +63,7 @@ export function ChannelChips({ states, declared, delivery, running = true }: {
   const observed = new Set(states.map(c => c.name))
   const extras = declared.filter(d => !observed.has(d))
   return (
-    <div className="chips" style={{ marginTop: 10 }}>
+    <div className="chips mt-2.5">
       {states.map(c => running ? (
         <span key={c.spec} className={`tag ${HEALTH_CLASS[c.health]}`} title={`${c.name}: ${c.detail}`}>
           {HEALTH_MARK[c.health]} {c.name}
@@ -100,7 +100,7 @@ export function LinkCard({ link }: { link: BotLink }) {
   const [shotFailed, setShotFailed] = useState(false)
   return (
     <div className="card link-card">
-      <div className="row between" style={{ gap: 10 }}>
+      <div className="row between gap-2.5">
         <a className="linkish" href={href} target="_blank" rel="noreferrer noopener" title={tone.title}>
           {link.label} ↗
         </a>
@@ -109,7 +109,7 @@ export function LinkCard({ link }: { link: BotLink }) {
         </span>
       </div>
       <div className="mono-sm faint link-url" title={link.url}>{href}</div>
-      {link.note && <div className="small muted" style={{ marginTop: 6 }}>{link.note}</div>}
+      {link.note && <div className="small muted mt-1.5">{link.note}</div>}
       {link.image && !shotFailed && (
         <a href={href} target="_blank" rel="noreferrer noopener">
           {/* Referrer withheld: a bot's screenshot host has no business learning
@@ -137,9 +137,9 @@ export function LinkCard({ link }: { link: BotLink }) {
         // app makes to its own server is cross-origin and fails. It is only an escape when the
         // framed page is this dashboard.
         <iframe
-          className="link-embed"
+          className="link-embed h-(--h)"
           src={link.embed}
-          style={{ height: link.height ?? 320 }}
+          style={{ '--h': `${link.height ?? 320}px` } as CSSProperties}
           loading="lazy"
           title={link.label}
           sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
@@ -163,14 +163,14 @@ export function LinksSection({ data }: { data: BotLinks }) {
   return (
     <Section title="Links" right={<span className="tiny faint mono-sm">{data.path.split('/').slice(-2).join('/')}</span>}>
       {data.problems.map(p => (
-        <div key={p} className="err-box small" style={{ marginBottom: 10 }}>{p}</div>
+        <div key={p} className="err-box small mb-2.5">{p}</div>
       ))}
       {data.links.length === 0 && data.problems.length === 0 && (
         <Empty>This bot's links file declares nothing.</Empty>
       )}
       {[...groups].map(([name, links]) => (
         <div key={name}>
-          {name && <div className="tiny faint" style={{ margin: '12px 0 6px' }}>{name}</div>}
+          {name && <div className="tiny faint mt-3 mb-1.5">{name}</div>}
           <div className="grid cols2">{links.map(l => <LinkCard key={l.url} link={l} />)}</div>
         </div>
       ))}

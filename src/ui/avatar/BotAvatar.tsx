@@ -134,9 +134,9 @@ export function BotAvatar({ bot, fallback, talk, touch = false, onShown, classNa
 
   const drawn = shown === 'own' || shown === 'default'
   return (
-    <div className={`bot-avatar ${className}`} data-avatar={shown ?? 'loading'} style={touch ? { touchAction: 'pan-y', cursor: 'grab' } : undefined} {...touchProps}>
+    <div className={`bot-avatar ${className}${touch ? ' touch-pan-y cursor-grab' : ''}`} data-avatar={shown ?? 'loading'} {...touchProps}>
       {!drawn && <div className="bot-avatar-fallback">{fallback}</div>}
-      <canvas ref={canvas} aria-hidden="true" style={{ opacity: drawn ? 1 : 0 }} />
+      <canvas ref={canvas} aria-hidden="true" className={drawn ? 'opacity-100' : 'opacity-0'} />
     </div>
   )
 }

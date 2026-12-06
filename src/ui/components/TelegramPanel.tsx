@@ -16,7 +16,6 @@ const POLICIES: { value: DmPolicy; label: string }[] = [
 ]
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
-const row = { gap: 8, alignItems: 'center', flexWrap: 'wrap' } as const
 
 export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, onChanged }: {
   bot: string
@@ -78,32 +77,32 @@ export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, o
   const shared = test ? test.sharedWith : st.sharedWith
 
   return (
-    <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
+    <div className="border border-line rounded-[8px] p-3 mb-3">
       {err && <ErrorBox error={err} />}
 
-      <label className="small row" style={{ ...row, cursor: 'pointer' }}>
+      <label className="small row gap-2 items-center flex-wrap cursor-pointer">
         <input type="checkbox" checked={st.enabled} disabled={busy !== null || st.localModel}
           onChange={e => void toggle(e.target.checked)} />
         <b>Telegram {st.enabled ? 'on' : 'off'}</b>
         <span className="tiny faint">loads the Telegram channel in BOT_CMD — takes effect at the bot’s next restart</span>
       </label>
       {st.localModel && (
-        <div className="tiny" style={{ color: 'var(--warn)', marginTop: 4 }}>
+        <div className="tiny text-warn mt-1">
           Telegram is off for this bot: it runs on a local model, and Claude Code turns channel plugins off for those. Switch it to Claude to use Telegram. Web chat works.
         </div>
       )}
       {!st.localModel && !st.enabled && !st.hasToken && (
-        <div className="tiny faint" style={{ marginTop: 4 }}>Save a bot token below first (from @BotFather on Telegram).</div>
+        <div className="tiny faint mt-1">Save a bot token below first (from @BotFather on Telegram).</div>
       )}
       {st.enabled && !st.hasToken && (
-        <div className="tiny" style={{ color: 'var(--warn)', marginTop: 4 }}>⚠ On, but there is no bot token: the channel cannot start.</div>
+        <div className="tiny text-warn mt-1">⚠ On, but there is no bot token: the channel cannot start.</div>
       )}
 
-      <div className="small muted" style={{ marginTop: 12, marginBottom: 4 }}>
-        Bot token <span className="tag" style={{ marginLeft: 4 }}>secret</span>
+      <div className="small muted mt-3 mb-1">
+        Bot token <span className="tag ml-1">secret</span>
       </div>
-      <div className="row" style={row}>
-        <input className="field mono-sm" style={{ flex: '1 1 260px' }}
+      <div className="row gap-2 items-center flex-wrap">
+        <input className="field mono-sm flex-[1_1_260px]"
           type={token && !token.masked ? 'text' : 'password'} autoComplete="off" spellCheck={false}
           value={typed}
           placeholder={st.hasToken ? '••••• saved — type a new one to replace it' : '123456789:AAH… from @BotFather'}
@@ -116,44 +115,44 @@ export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, o
         {st.hasToken && <button className="btn ghost" disabled={busy !== null} onClick={removeToken} title="remove the token">✕</button>}
       </div>
       {test && (
-        <div className="small" style={{ marginTop: 6, color: test.ok ? 'var(--ok)' : 'var(--err)' }}>
+        <div className={`small mt-1.5 ${test.ok ? 'text-ok' : 'text-err'}`}>
           {test.ok ? `✓ Connected: this token is @${test.username}` : `✗ ${test.reason}`}
           {fresh && <span className="tiny faint"> (the typed token — not saved yet)</span>}
         </div>
       )}
       {shared.length > 0 && (
-        <div className="small" style={{ marginTop: 6, color: 'var(--warn)' }}>
+        <div className="small mt-1.5 text-warn">
           ⚠ Also used by {shared.join(', ')} — only one bot can listen on a token at a time.
         </div>
       )}
-      <div className="tiny faint" style={{ marginTop: 4 }}>The test asks Telegram who the token is (getMe). It never reads messages, so a running bot is not disturbed.</div>
+      <div className="tiny faint mt-1">The test asks Telegram who the token is (getMe). It never reads messages, so a running bot is not disturbed.</div>
 
-      <div className="small muted" style={{ marginTop: 14, marginBottom: 4 }}>Who can message it</div>
-      <select className="field" style={{ maxWidth: '100%' }} value={st.access.dmPolicy} disabled={busy !== null}
+      <div className="small muted mt-3.5 mb-1">Who can message it</div>
+      <select className="field max-w-full" value={st.access.dmPolicy} disabled={busy !== null}
         onChange={e => void access({ policy: e.target.value as DmPolicy })}>
         {POLICIES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
       </select>
-      <div className="row" style={{ ...row, marginTop: 8 }}>
+      <div className="row gap-2 items-center flex-wrap mt-2">
         {st.access.allowFrom.length === 0 && <span className="tiny faint">Nobody is on the allowlist.</span>}
         {st.access.allowFrom.map(id => (
-          <span key={id} className="tag mono-sm row" style={{ gap: 4, alignItems: 'center' }}>
+          <span key={id} className="tag mono-sm row gap-1 items-center">
             {id}
-            <button className="btn ghost" style={{ padding: '0 4px' }} disabled={busy !== null} title={`remove ${id}`}
+            <button className="btn ghost py-0 px-1" disabled={busy !== null} title={`remove ${id}`}
               onClick={() => { if (window.confirm(`Stop ${id} from messaging ${bot}?`)) void access({ disallow: id }) }}>✕</button>
           </span>
         ))}
       </div>
-      <div className="row" style={{ ...row, marginTop: 8 }}>
-        <input className="field mono-sm" style={{ width: 180 }} inputMode="numeric" placeholder="Telegram user id"
+      <div className="row gap-2 items-center flex-wrap mt-2">
+        <input className="field mono-sm w-[180px]" inputMode="numeric" placeholder="Telegram user id"
           value={newId} onChange={e => setNewId(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addId() }} />
         <button className="btn" disabled={!newId.trim() || busy !== null} onClick={addId}>Allow</button>
       </div>
       {st.access.pending > 0 && (
-        <div className="tiny" style={{ marginTop: 6 }}>
+        <div className="tiny mt-1.5">
           {st.access.pending} waiting to pair — approve with <code>seeyourai bot access {bot} pair &lt;code&gt;</code>.
         </div>
       )}
-      <div className="tiny faint" style={{ marginTop: 6 }}>
+      <div className="tiny faint mt-1.5">
         A numeric id, not a @username. Saved to <code>{st.access.file}</code>; the channel reads it as each message arrives, so no restart is needed.
       </div>
     </div>

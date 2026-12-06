@@ -1,10 +1,43 @@
 // The dashboard puts the talk SDK's styles in front of its own, and a missing file would only
 // leave the talk page unstyled, with no error. So the path it reads must be a real file.
 import { expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { assets } from '../src/lib/core/assets.ts'
-import { TALK_SDK_CSS } from '../src/commands/static-routes.ts'
+import { staticRoutes, TALK_SDK_CSS } from '../src/commands/static-routes.ts'
 
 test("the talk SDK's styles are where the dashboard reads them", () => {
   expect(readFileSync(assets().path(TALK_SDK_CSS), 'utf8')).toContain('.psdk-')
+})
+
+test("the talk SDK's styles stay plain CSS: no Tailwind in them", () => {
+  const css = readFileSync(assets().path(TALK_SDK_CSS), 'utf8')
+  expect(css).not.toMatch(/@import|@theme|@apply|@tailwind|@source|@utility/)
+})
+
+test('the page carries the hand-written CSS in the legacy layer and Tailwind utilities above it', async () => {
+  const url = new URL('http://x/')
+  const res = await staticRoutes(new Request(url.href), url, {}, { hasSession: async () => false })
+  const html = await res!.text()
+  // The order of the layers is what lets a utility beat `.card` or `.row` on the same element.
+  expect(html).toContain('@layer properties, theme, legacy, utilities;')
+  expect(html).toContain('@layer legacy {')
+  // A utility BotPage uses, and a token mapped to a styles.css custom property.
+  expect(html).toMatch(/\.mb-2\\\.5\{/)
+  expect(html).toContain('var(--warn)')
+  // No Tailwind reset: styles.css has the app's own, and a second would change unconverted pages.
+  expect(html).not.toContain('::backdrop{border:0 solid')
+  expect(html.indexOf('@layer utilities')).toBeLessThan(html.indexOf('@layer legacy {'))
+})
+
+test("no class uses Tailwind's own colour names: the palette is off, so they make no CSS", () => {
+  // `text-white` on a badge silently gave grey text. Colours are the theme's tokens or `[#hex]`.
+  const palette = /\b(?:text|bg|border|fill|stroke|ring|outline|from|to|via)-(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})\b/
+  const root = assets().path('src/ui')
+  const bad: string[] = []
+  for (const f of readdirSync(root, { recursive: true }) as string[]) {
+    if (!/\.tsx?$/.test(f)) continue
+    readFileSync(join(root, f), 'utf8').split('\n').forEach((line, i) => { if (palette.test(line)) bad.push(`${f}:${i + 1}`) })
+  }
+  expect(bad).toEqual([])
 })

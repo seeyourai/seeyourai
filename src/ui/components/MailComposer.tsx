@@ -147,11 +147,10 @@ export function MailComposer({ onSend, sending, placeholder, voiceBot }: {
   }
 
   return (
-    <div style={{ marginTop: 10 }}>
-      <div className="row" style={{ gap: 8, alignItems: 'flex-end' }}>
+    <div className="mt-2.5">
+      <div className="row gap-2 items-end">
         <textarea
-          className="field"
-          style={{ resize: 'none', minHeight: 40, fontFamily: 'var(--font)' }}
+          className="field resize-none min-h-10 font-(family-name:--font)"
           rows={1}
           placeholder={placeholder}
           value={draft}
@@ -166,9 +165,9 @@ export function MailComposer({ onSend, sending, placeholder, voiceBot }: {
           {sending ? 'sending…' : 'Send'}
         </button>
       </div>
-      {choice === 'mic' && micStatus && <div className="small muted" aria-live="polite" style={{ marginTop: 4 }}>{micStatus}</div>}
+      {choice === 'mic' && micStatus && <div className="small muted mt-1" aria-live="polite">{micStatus}</div>}
       {choice === 'setup' && settingUp && (
-        <div style={{ marginTop: 8 }}>
+        <div className="mt-2">
           <SpeechSetup onHold={() => setSettingUp(true)} onReady={avail.reload} onClose={() => setSettingUp(false)} />
         </div>
       )}

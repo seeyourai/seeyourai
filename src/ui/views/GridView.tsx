@@ -2,7 +2,7 @@
 // time and colored by bot. Drawn by hand, with no calendar library: /api/calendar already
 // carries ISO times, and the bundle stays free of it.
 
-import { useMemo } from 'react'
+import { useMemo, type CSSProperties } from 'react'
 import { api, clock, type CalDay, type CalEvent } from '../api.ts'
 import { botColor } from '../bot-identity.ts'
 import { usePoll } from '../hooks.ts'
@@ -51,25 +51,20 @@ function DayColumn({ day, startHour, endHour, recurringCount }: {
   const isToday = day.label === 'Today'
 
   return (
-    <div style={{ flex: 1, minWidth: 116 }}>
-      <div className="row between" style={{ marginBottom: 6, padding: '0 2px' }}>
-        <span className="small" style={{ fontWeight: isToday ? 700 : 400, color: isToday ? 'var(--text)' : 'var(--text-dim)' }}>
+    <div className="flex-1 min-w-[116px]">
+      <div className="row between mb-1.5 px-0.5">
+        <span className={isToday ? 'small font-bold text-fg' : 'small font-normal text-dim'}>
           {day.weekday} {day.day}
         </span>
         {recurringCount > 0 && <span className="tag" title="always-on routines firing this day">{recurringCount}∞</span>}
       </div>
       <div
-        style={{
-          position: 'relative',
-          height,
-          background: isToday ? 'rgba(249,115,22,.035)' : 'var(--surface)',
-          border: '1px solid var(--border)',
-          borderRadius: 'var(--radius-sm)',
-        }}
+        className={`relative h-(--h) border border-line rounded-ctl ${isToday ? 'bg-[rgba(249,115,22,.035)]' : 'bg-surface'}`}
+        style={{ '--h': `${height}px` } as CSSProperties}
       >
         {/* hour gridlines */}
         {Array.from({ length: endHour - startHour }, (_, i) => (
-          <div key={i} style={{ position: 'absolute', top: i * HOUR_PX, left: 0, right: 0, height: 1, background: 'var(--border-soft)' }} />
+          <div key={i} className="absolute top-(--t) left-0 right-0 h-px bg-line-soft" style={{ '--t': `${i * HOUR_PX}px` } as CSSProperties} />
         ))}
         {/* event blocks */}
         {placed.map((p, i) => {
@@ -78,24 +73,11 @@ function DayColumn({ day, startHour, endHour, recurringCount }: {
             <div
               key={`${p.ev.iso}-${p.ev.schedule}-${i}`}
               title={`${clock(p.ev.iso)} · ${p.ev.schedule} · ${p.ev.bot}`}
-              style={{
-                position: 'absolute',
-                top: Math.max(0, p.top),
-                left: `calc(${p.lane * w}% + 2px)`,
-                width: `calc(${w}% - 4px)`,
-                height: BLOCK_PX,
-                background: 'var(--raised)',
-                borderLeft: `3px solid ${botColor(p.ev.bot)}`,
-                borderRadius: 4,
-                padding: '2px 5px',
-                overflow: 'hidden',
-                fontSize: 10.5,
-                lineHeight: 1.15,
-                cursor: 'default',
-              }}
+              className="absolute top-(--t) left-(--l) w-(--w) h-[26px] bg-raised border-l-3 border-l-(color:--c) rounded-[4px] py-0.5 px-[5px] overflow-hidden text-[10.5px] leading-[1.15] cursor-default"
+              style={{ '--t': `${Math.max(0, p.top)}px`, '--l': `calc(${p.lane * w}% + 2px)`, '--w': `calc(${w}% - 4px)`, '--c': botColor(p.ev.bot) } as CSSProperties}
             >
-              <div className="mono-sm faint" style={{ fontSize: 9 }}>{clock(p.ev.iso)}</div>
-              <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.ev.schedule}</div>
+              <div className="mono-sm faint text-[9px]">{clock(p.ev.iso)}</div>
+              <div className="overflow-hidden text-ellipsis whitespace-nowrap">{p.ev.schedule}</div>
             </div>
           )
         })}
@@ -118,12 +100,12 @@ export function GridView() {
         return (
           <>
             <div className="h2">This week</div>
-            <div style={{ overflowX: 'auto' }}>
-              <div className="row" style={{ gap: 6, alignItems: 'flex-start', minWidth: 760 }}>
+            <div className="overflow-x-auto">
+              <div className="row gap-1.5 items-start min-w-[760px]">
                 {/* hour gutter */}
-                <div style={{ flex: 'none', width: 40, paddingTop: 26 }}>
+                <div className="flex-none w-10 pt-6.5">
                   {Array.from({ length: endHour - startHour }, (_, i) => (
-                    <div key={i} style={{ height: HOUR_PX, fontSize: 9, color: 'var(--text-faint)', fontFamily: 'var(--mono)', textAlign: 'right', paddingRight: 4, transform: 'translateY(-5px)' }}>
+                    <div key={i} className="h-[44px] text-[9px] text-faint font-mono text-right pr-1 -translate-y-[5px]">
                       {((startHour + i) % 12 === 0 ? 12 : (startHour + i) % 12) + (startHour + i < 12 ? 'a' : 'p')}
                     </div>
                   ))}
@@ -133,7 +115,7 @@ export function GridView() {
                 ))}
               </div>
             </div>
-            <div className="tiny faint" style={{ marginTop: 10 }}>
+            <div className="tiny faint mt-2.5">
               Discrete firings are placed at their time. The <b>N∞</b> chip counts always-on routines
               firing throughout that day — see Schedule for their cadence.
             </div>

@@ -1,7 +1,7 @@
 // Insights: which tools and MCP servers the fleet calls, and a trace of the calls, from
 // /api/telemetry. Content is already secret-masked there (maskSecrets).
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import { api, dur, type TelemetryEvent, type ToolStat, type McpStat } from '../api.ts'
 import { botColor, qualify } from '../bot-identity.ts'
 import { usePoll } from '../hooks.ts'
@@ -17,27 +17,27 @@ const WINDOWS = [
 
 // MCP calls are the headline — give them the accent; plain tools stay neutral so
 // the eye goes to "what external thing did it reach".
-const toolTone = (kind: 'tool' | 'mcp'): string => (kind === 'mcp' ? 'var(--accent)' : 'var(--text-dim)')
+const toolTone = (kind: 'tool' | 'mcp'): string => (kind === 'mcp' ? 'bg-accent' : 'bg-dim')
 
 function RankedTools({ tools }: { tools: ToolStat[] }) {
   const max = Math.max(1, ...tools.map(t => t.total))
   return (
     <div className="card">
-      <div className="tiny faint" style={{ textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 12 }}>
+      <div className="tiny faint uppercase tracking-[.08em] mb-3">
         Tools used
       </div>
       <div className="list">
         {tools.slice(0, 12).map(t => (
-          <div key={t.tool} style={{ padding: '7px 0' }}>
-            <div className="row between" style={{ marginBottom: 5 }}>
-              <span className="small mono-sm" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.tool}</span>
-              <span className="tiny faint mono-sm" style={{ flex: 'none', marginLeft: 10 }}>
-                {t.fail > 0 && <span style={{ color: 'var(--err)', marginRight: 8 }}>{t.fail} fail</span>}
-                {t.totalMs > 0 && <span style={{ marginRight: 8 }}>{dur(t.totalMs)}</span>}
+          <div key={t.tool} className="py-[7px]">
+            <div className="row between mb-[5px]">
+              <span className="small mono-sm overflow-hidden text-ellipsis whitespace-nowrap">{t.tool}</span>
+              <span className="tiny faint mono-sm flex-none ml-2.5">
+                {t.fail > 0 && <span className="text-err mr-2">{t.fail} fail</span>}
+                {t.totalMs > 0 && <span className="mr-2">{dur(t.totalMs)}</span>}
                 {t.total}
               </span>
             </div>
-            <div className="bar"><i style={{ width: `${Math.max(1.5, (t.total / max) * 100)}%` }} /></div>
+            <div className="bar"><i className="w-(--w)" style={{ '--w': `${Math.max(1.5, (t.total / max) * 100)}%` } as CSSProperties} /></div>
           </div>
         ))}
         {tools.length === 0 && <div className="empty">No tool calls in this window.</div>}
@@ -61,15 +61,15 @@ function McpUsage({ mcp }: { mcp: McpStat[] }) {
 
   return (
     <div className="card">
-      <div className="tiny faint" style={{ textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 12 }}>
+      <div className="tiny faint uppercase tracking-[.08em] mb-3">
         MCP servers &amp; tools
       </div>
       {byServer.length === 0 && <div className="empty">No MCP calls in this window.</div>}
       {byServer.map(([server, g]) => (
-        <div key={server} style={{ marginBottom: 12 }}>
-          <div className="row between" style={{ marginBottom: 4 }}>
-            <span className="row" style={{ gap: 7 }}>
-              <span className="dot" style={{ background: 'var(--accent)' }} />
+        <div key={server} className="mb-3">
+          <div className="row between mb-1">
+            <span className="row gap-[7px]">
+              <span className="dot bg-accent" />
               <b className="small">{server.replace(/^plugin_/, '')}</b>
             </span>
             <span className="tiny faint mono-sm">{g.total}</span>
@@ -78,7 +78,7 @@ function McpUsage({ mcp }: { mcp: McpStat[] }) {
             {g.tools.sort((a, b) => b.count - a.count).map(t => (
               <span key={t.tool} className="tag" title={`${t.count} calls${t.fail ? `, ${t.fail} failed` : ''}`}>
                 {t.tool} <span className="faint">{t.count}</span>
-                {t.fail > 0 && <span style={{ color: 'var(--err)', marginLeft: 4 }}>!{t.fail}</span>}
+                {t.fail > 0 && <span className="text-err ml-1">!{t.fail}</span>}
               </span>
             ))}
           </div>
@@ -91,22 +91,22 @@ function McpUsage({ mcp }: { mcp: McpStat[] }) {
 // The per-call detail panel.
 function ToolCallDetail({ ev }: { ev: TelemetryEvent }) {
   const { hostOf } = useHostMap()
-  const okColor = ev.ok === false ? 'var(--err)' : ev.ok === true ? 'var(--ok)' : 'var(--text-faint)'
+  const okColor = ev.ok === false ? 'text-err' : ev.ok === true ? 'text-ok' : 'text-faint'
   return (
-    <div className="card" style={{ borderColor: ev.kind === 'mcp' ? 'rgba(249,115,22,.4)' : undefined }}>
+    <div className={`card ${ev.kind === 'mcp' ? 'border-[rgba(249,115,22,.4)]' : ''}`}>
       <div className="row between">
-        <span className="row" style={{ gap: 8 }}>
+        <span className="row gap-2">
           <BotDot bot={ev.bot} />
           <b className="mono-sm">{ev.kind === 'mcp' ? `${ev.mcpServer} / ${ev.tool}` : ev.tool}</b>
-          {ev.kind === 'mcp' && <span className="tag" style={{ color: 'var(--accent)', borderColor: 'rgba(249,115,22,.4)' }}>MCP</span>}
+          {ev.kind === 'mcp' && <span className="tag text-accent border-[rgba(249,115,22,.4)]">MCP</span>}
           {ev.isSidechain && <span className="tag">subagent</span>}
         </span>
-        <span className="tiny mono-sm" style={{ color: okColor }}>
+        <span className={`tiny mono-sm ${okColor}`}>
           {ev.ok === false ? 'failed' : ev.ok === true ? 'ok' : 'pending'} · {dur(ev.durationMs)}
         </span>
       </div>
-      <div className="filebody" style={{ marginTop: 10, maxHeight: 180 }}>{ev.title}</div>
-      <div className="tiny faint mono-sm" style={{ marginTop: 8 }}>
+      <div className="filebody mt-2.5 max-h-[180px]">{ev.title}</div>
+      <div className="tiny faint mono-sm mt-2">
         {qualify(ev.bot, hostOf(ev.bot))} · session {ev.session} · {new Date(ev.ts).toLocaleString()} · {ev.model ?? 'model n/a'}
       </div>
     </div>
@@ -129,32 +129,32 @@ function TraceTimeline({ events, onPick, picked }: {
   const span = Math.max(1, max - min)
 
   return (
-    <div className="card list" style={{ maxHeight: '60vh', overflow: 'auto' }}>
+    <div className="card list max-h-[60vh] overflow-auto">
       {rows.map(e => {
         const start = ((new Date(e.ts).getTime() - min) / span) * 100
         const width = Math.max(0.6, ((e.durationMs ?? 0) / span) * 100)
-        const barColor = e.ok === false ? 'var(--err)' : e.kind === 'mcp' ? 'var(--accent)' : botColor(e.bot)
+        const barColor = e.ok === false ? 'bg-err' : e.kind === 'mcp' ? 'bg-accent' : 'bg-(--c)'
+        const laneVars = { '--l': `${start}%`, '--w': `${width}%`, '--c': botColor(e.bot) } as CSSProperties
         return (
           <div
             key={e.id}
-            className="frow"
-            style={{ background: picked === e.id ? 'var(--raised)' : undefined, display: 'block', padding: '7px 8px' }}
+            className={`frow block py-[7px] px-2 ${picked === e.id ? 'bg-raised' : ''}`}
             onClick={() => onPick(e.id)}
           >
-            <div className="row" style={{ gap: 8, marginBottom: 4 }}>
-              <span className="dot" style={{ background: toolTone(e.kind) }} />
-              <span className="mono-sm" style={{ fontSize: 11 }}>
+            <div className="row gap-2 mb-1">
+              <span className={`dot ${toolTone(e.kind)}`} />
+              <span className="mono-sm text-[11px]">
                 {e.kind === 'mcp' ? `${e.mcpServer}/${e.tool}` : e.tool}
               </span>
-              <span className="tiny faint" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>
+              <span className="tiny faint overflow-hidden text-ellipsis whitespace-nowrap flex-1 min-w-0">
                 {e.title}
               </span>
-              <span className="tiny faint mono-sm" style={{ flex: 'none' }}>{dur(e.durationMs)}</span>
-              {e.ok === false && <span className="tag err" style={{ flex: 'none' }}>fail</span>}
+              <span className="tiny faint mono-sm flex-none">{dur(e.durationMs)}</span>
+              {e.ok === false && <span className="tag err flex-none">fail</span>}
             </div>
             {/* the waterfall lane */}
-            <div style={{ position: 'relative', height: 4, background: 'var(--border-soft)', borderRadius: 2 }}>
-              <div style={{ position: 'absolute', left: `${start}%`, width: `${width}%`, height: '100%', background: barColor, borderRadius: 2 }} />
+            <div className="relative h-1 bg-line-soft rounded-[2px]">
+              <div className={`absolute left-(--l) w-(--w) h-full rounded-[2px] ${barColor}`} style={laneVars} />
             </div>
           </div>
         )
@@ -176,7 +176,7 @@ export function InsightsView() {
 
   return (
     <>
-      <div className="row between" style={{ flexWrap: 'wrap', gap: 10 }}>
+      <div className="row between flex-wrap gap-2.5">
         <div className="chips">
           <span className={`chip ${bot === null ? 'on' : ''}`} onClick={() => setBot(null)}>all bots</span>
           {t.bots.map(b => (
@@ -192,16 +192,16 @@ export function InsightsView() {
         </div>
       </div>
 
-      {state.error && <div style={{ marginTop: 10 }}><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
+      {state.error && <div className="mt-2.5"><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
 
-      <div className="grid cols4" style={{ marginTop: 14 }}>
+      <div className="grid cols4 mt-3.5">
         <Stat n={t.summary.totalCalls} k="tool calls" />
         <Stat n={t.summary.mcpCalls} k="mcp calls" tone={t.summary.mcpCalls > 0 ? undefined : undefined} />
         <Stat n={t.summary.failed} k="failed" tone={t.summary.failed > 0 ? 'err' : 'ok'} />
         <Stat n={t.summary.tools.length} k="distinct tools" />
       </div>
 
-      <div className="grid cols2" style={{ marginTop: 12 }}>
+      <div className="grid cols2 mt-3">
         <RankedTools tools={t.summary.tools} />
         <McpUsage mcp={t.summary.mcp} />
       </div>

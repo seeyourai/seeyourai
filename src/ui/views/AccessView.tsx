@@ -63,12 +63,12 @@ function DevicesPanel() {
           {d && pending.length === 0 && <p className="muted small">No browser is waiting. A device that reaches the sign-in page can press "Ask … for access".</p>}
           {pending.map(r => (
             <div className="access-row" key={r.id}>
-              <span className="access-name" style={{ fontFamily: 'ui-monospace, monospace', letterSpacing: '.12em' }}>{String(r.code ?? '')}</span>
+              <span className="access-name font-[ui-monospace,monospace] tracking-[.12em]">{String(r.code ?? '')}</span>
               <span className="small">
                 {r.name ? <>“{String(r.name)}” · </> : null}{String(r.device ?? '')} · {String(r.ip ?? '')}{r.hostname ? ` (${r.hostname})` : ''} · {ago(r.createdAt)}
                 {r.shortSignIn ? <span className="access-err"> · ⚠️ short sign-in (2 hours){r.shortSignIn.label ? `: ${String(r.shortSignIn.label)}` : ''}</span> : null}
               </span>
-              <span className="spacer" style={{ flex: 1 }} />
+              <span className="spacer flex-1" />
               <button className="btn" disabled={busy === r.id} onClick={() => void act(r.id, 'approve', String(r.code ?? ''))}>Approve</button>
               <button className="btn ghost" disabled={busy === r.id} onClick={() => void act(r.id, 'deny', String(r.code ?? ''))}>Deny</button>
             </div>
@@ -84,7 +84,7 @@ function DevicesPanel() {
         <div className="card">
           {d && devices.length === 0 && <p className="muted small">None yet.</p>}
           {devices.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this device'))} />)}
-          {logins.length > 0 && <p className="tiny faint" style={{ marginTop: 12 }}>PIN / password / passkey sign-ins</p>}
+          {logins.length > 0 && <p className="tiny faint mt-3">PIN / password / passkey sign-ins</p>}
           {logins.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this session'))} />)}
         </div>
       </Section>
@@ -97,7 +97,7 @@ function SessionRow({ s, mine, busy, onRevoke }: { s: SessionInfo; mine: boolean
   const where = [s.ip ? String(s.ip) : '', s.hostname ? `(${String(s.hostname)})` : ''].filter(Boolean).join(' ')
   return (
     <div className="access-row">
-      <span className="small" style={{ flex: '1 1 240px' }}>
+      <span className="small flex-[1_1_240px]">
         <strong>{String(s.label ?? '')}</strong>{mine ? ' · this browser' : ''}
         <br />
         <span className="muted">
@@ -161,7 +161,7 @@ export function ShortSignInPanel({ list, reload }: { list: ShortSignInInfo; relo
         {list.state === 'ok' && rows.length === 0 && <p className="muted small">None.</p>}
         {rows.map(d => (
           <div className="access-row" key={d.ip}>
-            <span className="small" style={{ flex: '1 1 240px' }}><strong>{d.ip}</strong>{d.label ? ` · ${String(d.label)}` : ''}</span>
+            <span className="small flex-[1_1_240px]"><strong>{d.ip}</strong>{d.label ? ` · ${String(d.label)}` : ''}</span>
             <button className="btn ghost" disabled={busy} onClick={() => {
               if (confirm(`Remove ${d.ip}? New sign-ins there can last 90 days.`)) void run(api.shortSignInRemove(d.ip), `Removed ${d.ip}`)
             }}>Remove</button>

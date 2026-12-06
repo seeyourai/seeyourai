@@ -36,23 +36,23 @@ export function AvatarPanel({ bot }: { bot: string }) {
   })
 
   return (
-    <div data-testid="avatar-panel" style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
-      <div className="mono-sm" style={{ marginBottom: 10 }}>Avatar</div>
-      <div className="row" style={{ gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+    <div data-testid="avatar-panel" className="border border-line rounded-[8px] p-3 mb-3">
+      <div className="mono-sm mb-2.5">Avatar</div>
+      <div className="row gap-4 items-center flex-wrap">
         <div className="avatar-preview" style={avatarStyle(bot)}>
           <BotAvatar key={version} bot={bot} touch onShown={setShown} fallback={<span className="tiny faint">{shown === 'none' ? 'No 3D here' : 'Loading…'}</span>} />
         </div>
-        <div style={{ flex: '1 1 220px', minWidth: 0 }}>
-          <div className="small" style={{ marginBottom: 8 }}>
+        <div className="flex-[1_1_220px] min-w-0">
+          <div className="small mb-2">
             {shown === 'own' ? <>Its own model: <code>avatar.vrm</code> in the bot's folder.</>
               : shown === 'default' ? <>The default: Eye-bot, in a colour worked out from the name <b>{bot}</b>.</>
                 : shown === 'none' ? <>This browser cannot draw it (no WebGL); the talk page shows the orb.</>
                   : <>Loading…</>}
           </div>
-          <div className="tiny faint" style={{ marginBottom: 10 }}>
+          <div className="tiny faint mb-2.5">
             The talk page shows it. A <code>.vrm</code> (VRM 1.0) of up to 30 MB; it is shown in its own colours, with the bot's name only if it has a <code>NameTag</code> mesh.
           </div>
-          <div className="row" style={{ gap: 8 }}>
+          <div className="row gap-2">
             <input ref={input} type="file" accept=".vrm,model/gltf-binary" hidden
               onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(f) }} />
             <button className="btn" disabled={busy} onClick={() => input.current?.click()}>{busy ? 'Working…' : 'Upload .vrm'}</button>
@@ -60,8 +60,8 @@ export function AvatarPanel({ bot }: { bot: string }) {
           </div>
         </div>
       </div>
-      {err && <div style={{ marginTop: 10 }}><ErrorBox error={err} /></div>}
-      {done && <div className="tiny" style={{ marginTop: 10, color: 'var(--ok, inherit)' }}>{done}</div>}
+      {err && <div className="mt-2.5"><ErrorBox error={err} /></div>}
+      {done && <div className="tiny mt-2.5 text-ok">{done}</div>}
     </div>
   )
 }

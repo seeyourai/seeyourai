@@ -15,7 +15,7 @@ export function MachinePanel() {
     <div data-testid="machine">
       <div className="row between">
         <div className="h2">This machine</div>
-        <button className="btn ghost slim" style={{ marginTop: 14 }} onClick={reload}>Check again</button>
+        <button className="btn ghost slim mt-3.5" onClick={reload}>Check again</button>
       </div>
       <div className="card">
         {error && <ErrorBox error={error} />}
@@ -28,7 +28,7 @@ export function MachinePanel() {
               {!c.required && <span className="tiny faint"> optional</span>}
               <div className="small muted">{c.detail}</div>
               {c.state !== 'ok' && c.fix && (
-                <div className="small" style={{ marginTop: 4 }}>{c.fix.text}{c.fix.command && <Command>{c.fix.command}</Command>}</div>
+                <div className="small mt-1">{c.fix.text}{c.fix.command && <Command>{c.fix.command}</Command>}</div>
               )}
             </div>
           </div>

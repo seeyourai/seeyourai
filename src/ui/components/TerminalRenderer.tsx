@@ -1,8 +1,8 @@
 // TerminalRenderer — a terminal-styled block: traffic-light chrome + a
 // monospace pre.
 //
-// Three window dots, a mono pre and a stdout/stderr split, styled with the See
-// Your AI CSS classes: this dashboard has no Tailwind and uses a dark ramp.
+// Three window dots, a mono pre and a stdout/stderr split. The body keeps the legacy
+// `term-body` class (the Setup view and the terminal's scroll-follow use it too).
 
 interface TerminalRendererProps {
   content: string | { stdout?: string; stderr?: string }
@@ -34,14 +34,14 @@ export function TerminalRenderer({ content, label = 'Terminal', emptyText = '(no
   }
 
   return (
-    <div className="term">
-      <div className="term-bar">
-        <span className="term-lights">
-          <i style={{ background: '#ef4444' }} />
-          <i style={{ background: '#f5a524' }} />
-          <i style={{ background: '#22c55e' }} />
+    <div className="border border-line rounded-card overflow-hidden bg-[#0d0d0d]">
+      <div className="flex items-center gap-2.5 py-2 px-3 border-b border-line bg-raised">
+        <span className="inline-flex gap-1.5">
+          <i className="size-2.5 rounded-full inline-block opacity-85 bg-[#ef4444]" />
+          <i className="size-2.5 rounded-full inline-block opacity-85 bg-[#f5a524]" />
+          <i className="size-2.5 rounded-full inline-block opacity-85 bg-[#22c55e]" />
         </span>
-        <span className="term-title">{label}</span>
+        <span className="text-[11px] text-faint font-mono">{label}</span>
       </div>
       <pre className={`term-body ${isError ? 'err' : ''}`}>{output || emptyText}</pre>
     </div>

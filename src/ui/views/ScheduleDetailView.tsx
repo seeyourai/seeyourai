@@ -34,10 +34,10 @@ function Prompt({ d }: { d: ScheduleDetail }) {
       </div>
       <div className="card">
         {d.prompt
-          ? <pre className="sd-prompt" data-testid="prompt">{d.prompt}</pre>
+          ? <pre className="m-0 text-[12.5px] leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] text-[#d4d4d4]" data-testid="prompt">{d.prompt}</pre>
           : <div className="faint small">This file has no prompt: there is nothing to run.</div>}
         {d.truncated && (
-          <div className="small sd-cut" data-testid="truncated">
+          <div className="small mt-2.5 pt-2 border-t border-line-soft text-warn" data-testid="truncated">
             Only the first {Math.round(d.prompt.length / 1024)} KB of this {Math.round(d.size / 1024)} KB file is shown.
           </div>
         )}
@@ -60,7 +60,7 @@ function Runs({ d, now }: { d: ScheduleDetail; now: number }) {
               {lastDayLine(d.lastDay)}
               {total > d.runs.length && ` · showing the newest ${d.runs.length} of ${total}`}
             </div>
-            <div className="list" style={{ marginTop: 6 }} data-testid="runs">
+            <div className="list mt-1.5" data-testid="runs">
               {d.runs.map(v => {
                 const w = describeRunView(v, now)
                 return (
@@ -88,16 +88,16 @@ export function Detail({ d }: { d: ScheduleDetail }) {
   return (
     <div className="sd">
       <div className="card">
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <div className="row gap-2 flex-wrap">
           <BotDot bot={d.bot} />
-          <h1 className="sd-title">{d.name}</h1>
+          <h1 className="text-[21px] m-0 font-[weight:650] tracking-[-.01em] [overflow-wrap:anywhere]">{d.name}</h1>
         </div>
         <div className="small muted sd-on">
           on <Link to={botTabHref(d.bot, 'schedules')}>{d.bot}</Link>
-          <span className="sd-state"><span className={`st ${d.running ? 'ok' : 'off'}`} /> {d.running ? 'running' : 'stopped'}</span>
+          <span className="inline-flex items-center gap-1.5"><span className={`st ${d.running ? 'ok' : 'off'}`} /> {d.running ? 'running' : 'stopped'}</span>
           {!d.running && <span className="faint"> · a stopped bot cannot be sent its schedules</span>}
         </div>
-        {d.lead && <div className="sd-lead">{d.lead}</div>}
+        {d.lead && <div className="mt-2.5 text-dim text-[14px] [overflow-wrap:anywhere]">{d.lead}</div>}
         {/* Actions (pause, edit, run now) would go here. */}
       </div>
 
@@ -108,7 +108,7 @@ export function Detail({ d }: { d: ScheduleDetail }) {
           ...(d.cron ? [['Cron', <code key="c" className="mono-sm">{d.cron}</code>] as [string, React.ReactNode]] : []),
           ['Time', 'The clock of the computer this bot runs on'],
           ['Next', d.next.length
-            ? <ul key="n" className="sd-next">{d.next.map(t => <li key={t}>{when(t)} <span className="faint">· {relative(t, now)}</span></li>)}</ul>
+            ? <ul key="n" className="m-0 p-0 list-none flex flex-col gap-[3px]">{d.next.map(t => <li key={t}>{when(t)} <span className="faint">· {relative(t, now)}</span></li>)}</ul>
             : d.cron ? 'No run in the next year' : 'Never by itself'],
           ['Delivery', DELIVERY_WORDS[d.delivery]],
           ...(d.lastRun ? [['Last sent', `${d.lastRun.text} · ${relative(d.lastRun.at, now)}`] as [string, React.ReactNode]] : []),
@@ -126,7 +126,7 @@ export function Detail({ d }: { d: ScheduleDetail }) {
           <div className="h2">Other lines in the file</div>
           <div className="card">
             <Facts rows={unused.map(s => [s.key, s.text])} />
-            <div className="tiny faint" style={{ marginTop: 8 }}>seeyourai does not read these.</div>
+            <div className="tiny faint mt-2">seeyourai does not read these.</div>
           </div>
         </>
       )}
@@ -137,8 +137,8 @@ export function Detail({ d }: { d: ScheduleDetail }) {
       <div className="h2">Where it is</div>
       <div className="card">
         <div className="small muted">To change it, edit this file in {d.bot}'s folder:</div>
-        <code className="mono-sm sd-file" data-testid="file">{d.file}</code>
-        <div className="small" style={{ marginTop: 8 }}><Link to={botTabHref(d.bot, 'memory', 'schedules')}>Open the schedules folder</Link></div>
+        <code className="mono-sm block mt-1.5 [overflow-wrap:anywhere] text-fg" data-testid="file">{d.file}</code>
+        <div className="small mt-2"><Link to={botTabHref(d.bot, 'memory', 'schedules')}>Open the schedules folder</Link></div>
       </div>
     </div>
   )
@@ -148,12 +148,12 @@ export function ScheduleDetailView({ bot, name }: { bot: string; name: string })
   const state = usePoll(() => api.scheduleDetail(bot, name), 60_000, [bot, name])
   if (!state.data) {
     // The server says which: no such bot, or no such schedule (renamed, removed).
-    if (state.error) return <><ErrorBox error={state.error} /><div className="small" style={{ marginTop: 10 }}><Link to="/schedules">Back to Schedules</Link></div></>
+    if (state.error) return <><ErrorBox error={state.error} /><div className="small mt-2.5"><Link to="/schedules">Back to Schedules</Link></div></>
     return <Loading what="Reading the schedule" />
   }
   return (
     <>
-      {state.error && <div style={{ marginBottom: 10 }}><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
+      {state.error && <div className="mb-2.5"><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
       <Detail d={state.data} />
     </>
   )
