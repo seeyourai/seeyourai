@@ -101,7 +101,9 @@ jobs:
           bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
           key="$(keytool -list -v -keystore apps/android/debug.keystore -storepass android -alias androiddebugkey | sed -n 's/^[[:space:]]*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f')"
           certs="$("$bt/apksigner" verify --print-certs "$APK")"
-          signers="$(printf '%s\n' "$certs" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')"
+          # (apksigner's label differs between build-tools: "Signer #1 certificate …" or "Signer (minSdkVersion=…) certificate …".)
+          signers="$(printf '%s\n' "$certs" | sed -n 's/^Signer .*certificate SHA-256 digest: //p' | sort -u)"
+          printf '%s\n' "$certs" | grep -i 'digest' || true
           echo "debug.keystore: $key"; echo "the APK's signers: $signers"
           [ "$key" = "$KNOWN_KEY" ] || { echo "debug.keystore is not the known key ($KNOWN_KEY)" >&2; exit 1; }
           [ "$signers" = "$key" ] || { echo "the APK is not signed with debug.keystore alone" >&2; exit 1; }
