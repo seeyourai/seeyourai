@@ -25,6 +25,7 @@ import {
   type ChatSocketData,
   type RemoteChatSocketData,
 } from './chat-ws.ts'
+import { extendHold } from '../lib/core/hold-timeout.ts'
 import { createRequestGuard } from '../lib/access/request-guard.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { parseTrustedCidrs, peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
@@ -47,6 +48,10 @@ export interface DaemonOpts extends DashboardOpts {
   version: string
   /** How often open chat sockets are asked whether they would still be let in (ms). */
   socketSweepMs?: number
+  /** Bun's idle limit in seconds (default 10). Tests lower it; per-request holds are in lib/core/hold-timeout. */
+  idleTimeoutS?: number
+  /** Told whenever a request is given a longer idle limit (tests; Bun's own timer needs ~5 s to show it). */
+  onHold?: (method: string, path: string, seconds: number) => void
   /** Network perimeter rules; defaults to the environment (see lib/access/peer-access). */
   peerAccess?: PeerAccessOpts
   /** Addresses held to the sign-in page; defaults to the environment (see lib/access/login-only). */
@@ -215,7 +220,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   // Live chat WebSocket /ws/chat/<bot>/<thread>, for requests past `guard` and
   // `gate`. false = not a chat path; undefined = upgraded.
-  type Upgrader = { upgrade(req: Request, o: { data: WsData }): boolean }
+  type Upgrader = { upgrade(req: Request, o: { data: WsData }): boolean; timeout?(req: Request, seconds: number): void }
   const chatUpgrade = (req: Request, url: URL, s: Upgrader, admitted: () => Promise<boolean>): Response | undefined | false => {
     const chat = matchChatWs(url.pathname)
     if (!chat) return false
@@ -260,6 +265,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     }
     const g = await gate(req, url, peer)
     if ('response' in g) return g.response
+    // Only a request that got past the gate may be held longer than Bun's 10 s default.
+    const held = extendHold(s, req, url)
+    if (held !== null) opts.onHold?.(req.method, url.pathname, held)
     // A socket outlives the request that opened it, so it keeps the question (see the sweep
     // below). The copy holds only the address and headers, no body.
     const asked = new Request(req.url, { headers: req.headers })
@@ -277,6 +285,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const server = Bun.serve<WsData>({
     port: opts.port,
     hostname: opts.hostname ?? '0.0.0.0',
+    ...(opts.idleTimeoutS !== undefined ? { idleTimeout: opts.idleTimeoutS } : {}),
     ...quietErrors,
     async fetch(req, server) {
       const url = URL.parse(req.url)
@@ -335,6 +344,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         port: tlsPort,
         hostname: opts.hostname ?? '0.0.0.0',
         tls: { cert: certPem, key: keyPem },
+        ...(opts.idleTimeoutS !== undefined ? { idleTimeout: opts.idleTimeoutS } : {}),
         ...quietErrors,
         fetch: tlsFetch,
         websocket,

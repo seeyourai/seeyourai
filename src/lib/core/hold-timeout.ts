@@ -1,0 +1,48 @@
+// Requests the daemon deliberately holds open without sending a byte.
+//
+// Bun closes a connection that has neither sent nor received data for `idleTimeout`
+// seconds (default 10, maximum 255, 0 = never), and a handler that is still waiting
+// counts as idle. So a long-poll that waits 60 s for a bot's answer is cut at 10 s
+// unless that one request asks for longer with `server.timeout(req, seconds)`. The
+// global default stays short: a slow or dead client should still be dropped.
+//
+// One table, one function: a route that holds a request adds a line here.
+
+import { MAX_WAIT_MS } from '../../commands/chat.ts'
+
+/** Bun's ceiling for a per-request timeout, in seconds. */
+export const BUN_MAX_IDLE_S = 255
+/** Beyond the hold itself: time to read the thread, answer, and (remote bots) the peer's own 10 s fetch. */
+export const HOLD_MARGIN_S = 15
+/** ffmpeg (20 s) + whisper (90 s) is the longest a transcription may run. */
+const SPEECH_HOLD_S = 130
+/** A write to a bot on another computer waits for that computer, up to 60 s. */
+const REMOTE_WRITE_HOLD_S = 70
+
+/** Seconds this request may sit without a byte moving, or null for the server default. */
+export function holdSeconds(method: string, url: URL): number | null {
+  const m = method.toUpperCase()
+  const p = url.pathname
+  const cap = (s: number) => Math.min(BUN_MAX_IDLE_S, Math.ceil(s))
+
+  // GET /api/chat/<bot>/threads/<tid>?after=<id>&waitMs=<n> waits for the bot's answer.
+  const chat = p.match(/^\/api\/chat\/([^/]+)(?:\/(.*))?$/)
+  if (chat) {
+    let bot = chat[1]!
+    try { bot = decodeURIComponent(bot) } catch { /* the route answers 400 */ }
+    const wait = Number(url.searchParams.get('waitMs')) || 0
+    if (m === 'GET' && url.searchParams.get('after') && wait > 0) return cap(Math.min(MAX_WAIT_MS, wait) / 1000 + HOLD_MARGIN_S)
+    if (m !== 'GET' && bot.includes('@')) return REMOTE_WRITE_HOLD_S
+    return null
+  }
+  // Local speech: whisper and the text-to-speech engines run for tens of seconds.
+  if (m === 'POST' && (p === '/api/voice/transcribe' || p === '/api/voice/speak')) return SPEECH_HOLD_S
+  return null
+}
+
+/** Apply `holdSeconds` to a request (`server` is the Bun server that received it); returns what it set. */
+export function extendHold(server: { timeout?(req: Request, seconds: number): void }, req: Request, url: URL): number | null {
+  const s = holdSeconds(req.method, url)
+  if (s !== null) server.timeout?.(req, s)
+  return s
+}
