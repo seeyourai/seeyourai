@@ -392,7 +392,13 @@ daemon refuses it. Tap the title to rename it. The description is shown as Markd
 bold, italic, code, links; never HTML) and **Edit** turns it into a text box with **Save** and
 **Cancel**. **Acceptance criteria** (Backlog.md's `- [ ] #1 …` lines) are checkboxes you can tick. Under
 them is that card's own feed, newest first, with **Add a note…** at its end; the **⋯** menu has Mark done and
-Send back to ideas. On a wide screen the description and feed sit left and the properties right.
+Send back to ideas. **Links** (under the description on a phone, under the properties on a wide screen) lists the pages
+attached to the card: a GitHub pull request shows as "Pull request #92" with its `owner/repo` under it, an issue or commit
+the same way, anything else by its name or its host; each opens in a new tab. **Add link** takes an address (http or https
+only) and an optional name; **Edit** adds a remove to each. A bot attaches its pull request with
+`seeyourai board link <id> <url> [--label "text"]` (`add` and `done` take `--link <url>` too). The links are the card's
+`references:` list in Backlog.md's own format, plain addresses, so other Backlog.md tools read them; a name is kept beside
+them in `link_labels:`. Web addresses in a note are links too. On a wide screen the description and feed sit left and the properties right.
 An old `?task=` address still works and goes to the card's page.
 
 **Home's status dot** is green for online, red for needs you, amber for starting, grey for stopped or offline. While a bot is on a task right now (its screen shows a turn under way, the same test that keeps a restart or a clean-up from interrupting it), its dot has a ring that pulses and its row says **Working**; the computer's header adds a count ("2 working"). With reduced motion on, the ring stands still. It follows Home's own refresh (every 15 seconds), and a bot on another computer shows it only when that computer's seeyourai is new enough to say so.

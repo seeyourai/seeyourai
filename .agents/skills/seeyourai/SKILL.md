@@ -24,7 +24,7 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
 `title`, `status`, `assignee`, `labels`, `ordinal` ...) and a body (`## Description`).
 
 - **Prefer `seeyourai board` for card changes:** `list`, `show <id>`, `add "<title>"`,
-  `start <id>`, `note <id> "<text>"`, `done <id>`, `move <id> "<status>"`, and `edit <id>` for the
+  `start <id>`, `note <id> "<text>"`, `link <id> <url>`, `done <id>`, `move <id> "<status>"`, and `edit <id>` for the
   title, description, priority, assignee, labels and dependencies; `queue <id> --top | --after <id> |
   --position <n>` for its place in the queue; `idea "<title>"` to note something not asked for yet
   and `accept <id>` to take an idea into the queue (`seeyourai board --help`). It
@@ -37,6 +37,12 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   "PR opened"). In a long stretch on your own, work from the queue: take the next card, do not invent work
   that has no card. `--why "..."` (or `--reason`) is recommended on `add`: who asked, in their words; give it on
   `done` and `move` too when you stop or block a card.
+- **Link the work to its card.** When you open a pull request (or write a doc, file an issue, find the
+  page that explains the card), attach it: `seeyourai board link <id> <url> [--label "text"]`, or give
+  `--link <url>` on `add` and `done`. They see it under Links on the card's page, a GitHub pull request,
+  issue or commit named by its number. `--remove` takes one off. http and https addresses only, at most 20
+  a card. In the card file this is Backlog.md's own `references:` list of plain URLs (a label, when you
+  give one, is kept beside it in `link_labels:`); other `references` are left as they are.
 - **Assign to the human when you need them**: `assignee: ['@human']`. It appears on their Home
   under "Waiting on you". Say in the description what you need from them.
 - **Say how urgent it is and what it holds up.** Set `priority: high` (or `medium`, `low`) on the

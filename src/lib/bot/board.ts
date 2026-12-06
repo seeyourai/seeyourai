@@ -17,6 +17,7 @@
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
+import { MAX_LINKS, cleanLabel, linksFrom, normalizeLinkUrl } from './board-links.ts'
 import { readFeed, reconcileFeed, type CardSnapshot, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedLimits } from './board-feed.ts'
 
 export const BOARD_DIR = 'backlog'
@@ -26,7 +27,7 @@ const MAX_FILE_BYTES = 256 * 1024
 const ORDINAL_STEP = 1000
 
 export * from './board-model.ts'
-import { HUMAN, PRIORITIES, byPosition, compareWaiting, idParts, countBlocked, isHuman, isDone, priorityOf, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardTask, type Criterion } from './board-model.ts'
+import { HUMAN, PRIORITIES, byPosition, compareWaiting, idParts, countBlocked, isHuman, isDone, priorityOf, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardLink, type BoardTask, type Criterion } from './board-model.ts'
 
 // ---------------------------------------------------------------- frontmatter
 
@@ -101,7 +102,7 @@ const readScalar = (e: Entry | undefined): string => (e ? scalar(e.lines[0]!.sli
 
 /** Backlog.md's own order of keys: a new key goes before the first existing key that comes after it. */
 const KEY_ORDER = ['id', 'title', 'status', 'assignee', 'reporter', 'created_date', 'updated_date', 'due_date', 'labels', 'milestone',
-  'dependencies', 'references', 'documentation', 'modified_files', 'parent_task_id', 'subtasks', 'priority', 'type', 'project', 'ordinal', 'onStatusChange']
+  'dependencies', 'references', 'link_labels', 'documentation', 'modified_files', 'parent_task_id', 'subtasks', 'priority', 'type', 'project', 'ordinal', 'onStatusChange']
 
 /** A string as js-yaml (Backlog.md's writer) would: plain when that is safe, else 'single quoted'. */
 export function yamlScalar(s: string): string {
@@ -253,6 +254,7 @@ export function parseTask(raw: string): BoardTask | null {
   if (!id) return null
   const ord = readScalar(get(d, 'ordinal'))
   const ordinal = ord !== '' && Number.isFinite(Number(ord)) ? Number(ord) : undefined
+  const links = linksFrom(readList(get(d, 'references')), readList(get(d, 'link_labels')))
   return {
     id,
     title: readScalar(get(d, 'title')),
@@ -268,11 +270,27 @@ export function parseTask(raw: string): BoardTask | null {
     notes: getSection(d.body, 'Implementation Notes', 'NOTES'),
     comments: getComments(d.body),
     ...(getCriteria(d.body).length ? { acceptance: getCriteria(d.body) } : {}),
+    ...(links.length ? { links } : {}),
   }
 }
 
+/** The `references` and `link_labels` of a card with its links set to `links`: other references (task ids, paths) stay where they are; a link already there keeps its place. */
+function setLinks(d: Doc, links: BoardLink[]): void {
+  const have = readList(get(d, 'references'))
+  const want = new Set(links.map(l => l.url))
+  const keep = have.filter(r => { const u = normalizeLinkUrl(r); return u === null || want.has(u) })
+  const present = new Set(keep.map(r => normalizeLinkUrl(r)))
+  const refs = [...keep, ...links.map(l => l.url).filter(u => !present.has(u))]
+  const hadRefs = get(d, 'references') !== undefined
+  if (refs.length) setList(d, 'references', refs)
+  else if (hadRefs) setEntry(d, 'references', null)
+  const labels = links.filter(l => l.label).map(l => `${l.url} ${l.label}`)
+  if (labels.length) setList(d, 'link_labels', labels)
+  else setEntry(d, 'link_labels', null)
+}
+
 /** The file for a new task: the same keys, in the same order, Backlog.md writes. */
-export function newTaskFile(t: { id: string; title: string; status: string; assignee: string[]; labels: string[]; ordinal?: number; description: string; priority?: string }, now: Date): string {
+export function newTaskFile(t: { id: string; title: string; status: string; assignee: string[]; labels: string[]; ordinal?: number; description: string; priority?: string; links?: BoardLink[] }, now: Date): string {
   const d: Doc = { entries: [], body: '', crlf: false }
   setScalar(d, 'id', t.id)
   setScalar(d, 'title', t.title)
@@ -281,6 +299,7 @@ export function newTaskFile(t: { id: string; title: string; status: string; assi
   setScalar(d, 'created_date', stamp(now))
   setList(d, 'labels', t.labels)
   setList(d, 'dependencies', [])
+  if (t.links?.length) setLinks(d, t.links)
   if (t.priority) setScalar(d, 'priority', t.priority)
   setScalar(d, 'ordinal', t.ordinal)
   d.body = t.description.trim() ? setSection('', 'Description', 'DESCRIPTION', t.description) : ''
@@ -300,6 +319,8 @@ export interface TaskPatch {
   priority?: string
   ordinal?: number
   comment?: BoardComment
+  /** The card's links, all of them: replaces the http(s) ones in `references`. */
+  links?: BoardLink[]
   /** Tick or untick one acceptance criterion. */
   criterion?: { n: number; checked: boolean }
 }
@@ -317,6 +338,7 @@ export function patchTaskFile(raw: string, p: TaskPatch, now: Date): string {
   if (p.priority !== undefined) setScalar(d, 'priority', p.priority === 'none' ? '' : p.priority)
   if (p.ordinal !== undefined) setScalar(d, 'ordinal', p.ordinal)
   if (p.description !== undefined) d.body = setSection(d.body, 'Description', 'DESCRIPTION', p.description)
+  if (p.links) setLinks(d, p.links)
   if (p.comment) d.body = addComment(d.body, p.comment)
   if (p.criterion) {
     const body = setCriterion(d.body, p.criterion.n, p.criterion.checked)
@@ -458,6 +480,19 @@ const fileName = (id: string, title: string) => {
 const clean = (xs: unknown, max: number, len: number): string[] =>
   (Array.isArray(xs) ? xs : []).map(x => cap(String(x ?? '').replace(/\s+/g, ' ').trim(), len)).filter(Boolean).slice(0, max)
 
+/** `existing` plus the valid addresses in `more` (a bad one is an error, not skipped), without repeats, at most MAX_LINKS. */
+function linksOf(existing: BoardLink[], more: unknown): BoardLink[] {
+  const out = [...existing]
+  for (const raw of Array.isArray(more) ? more : []) {
+    const url = normalizeLinkUrl(raw)
+    if (!url) throw new BoardError(`a link must be an http or https address: ${cap(String(raw), 60)}`)
+    if (out.some(x => x.url === url)) continue
+    if (out.length >= MAX_LINKS) throw new BoardError(`a card can have ${MAX_LINKS} links`)
+    out.push({ url })
+  }
+  return out
+}
+
 export interface BoardChange {
   /** One line for the bot's mail; empty when nothing the bot should hear about changed (a reorder). */
   summary: string
@@ -587,7 +622,8 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       const assignee = clean(act.assignee, 5, 40)
       const priority = act.priority === undefined ? '' : String(act.priority).trim().toLowerCase()
       if (priority && !(PRIORITIES as readonly string[]).includes(priority)) throw new BoardError('priority must be none, low, medium or high')
-      const raw = newTaskFile({ id, title, status, assignee, labels: clean(act.labels, 20, 40), ordinal: last + ORDINAL_STEP, description: cap(`${why ? `Why: ${why}\n\n` : ''}${String(act.description ?? '')}`.trim(), 20_000), priority: priority === 'none' ? '' : priority }, now)
+      const links = linksOf([], act.links)
+      const raw = newTaskFile({ id, title, status, assignee, labels: clean(act.labels, 20, 40), links, ordinal: last + ORDINAL_STEP, description: cap(`${why ? `Why: ${why}\n\n` : ''}${String(act.description ?? '')}`.trim(), 20_000), priority: priority === 'none' ? '' : priority }, now)
       await mkdir(dir, { recursive: true })
       if (!(await readConfigFile(botDir))) await writeFileAtomic(join(botDir, BOARD_DIR, 'config.yml'), DEFAULT_CONFIG(cfg))
       await write(fileName(id, title), raw)
@@ -632,6 +668,8 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
     case 'done':
     case 'move': {
       const l = find(act.id)
+      const withLinks = act.action === 'done' && act.links?.length ? linksOf(l.task.links ?? [], act.links) : undefined
+      if (withLinks) l.raw = patchTaskFile(l.raw, { links: withLinks }, now) // written with the move just below
       const to = known(act.action === 'done' ? board.doneStatus : String(act.status))
       const lane = board.tasks.filter(t => t.status === to && t.id !== l.task.id)
       const want = act.action === 'move' && act.index !== undefined ? Math.floor(Number(act.index)) : lane.length
@@ -665,6 +703,28 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       if (!text) throw new BoardError('a note needs some text')
       await write(l.file, patchTaskFile(l.raw, { comment: { author: who, created: stamp(now), body: text } }, now))
       summary = `added a note to ${label(l.task)}: ${cap(text.replace(/\s+/g, ' '), 200)}`
+      break
+    }
+    case 'link': {
+      const l = find(act.id)
+      const url = normalizeLinkUrl(act.url)
+      if (!url) throw new BoardError('a link must be an http or https address (no spaces, under 2000 characters)')
+      const have = l.task.links ?? []
+      const text = cleanLabel(act.label)
+      let next: BoardLink[]
+      if (act.remove) {
+        next = have.filter(x => x.url !== url)
+        if (next.length === have.length) throw new BoardError(`${l.task.id} has no such link`, 404)
+        await write(l.file, patchTaskFile(l.raw, { links: next, comment: { author: who, created: stamp(now), body: `Unlinked: ${url}` } }, now))
+        summary = `removed a link from ${label(l.task)}: ${cap(url, 200)}`
+      } else {
+        const same = have.find(x => x.url === url)
+        if (same && (same.label ?? '') === text) break
+        if (!same && have.length >= MAX_LINKS) throw new BoardError(`a card can have ${MAX_LINKS} links`)
+        next = same ? have.map(x => (x.url === url ? { url, ...(text ? { label: text } : {}) } : x)) : [...have, { url, ...(text ? { label: text } : {}) }]
+        await write(l.file, patchTaskFile(l.raw, { links: next, comment: { author: who, created: stamp(now), body: `Linked: ${text ? `${text} ` : ''}${url}` } }, now))
+        summary = `linked ${label(l.task)} to ${cap(url, 200)}${text ? ` (${text})` : ''}`
+      }
       break
     }
     case 'check': {

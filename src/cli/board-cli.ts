@@ -11,10 +11,11 @@ const board: Command = {
   help: [
     '  seeyourai board list [--all] [--bot NAME]   the cards by status, furthest along first (--all: with the done ones)',
     '  seeyourai board show <id>                   one card in full',
-    '  seeyourai board add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L]   a new card',
+    '  seeyourai board add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L] [--link URL]   a new card (--link repeats)',
     '  seeyourai board start <id> [--as WORKER]    move a card to In Progress and assign it to you (or WORKER): only the one you are working on',
     '  seeyourai board note <id> "<text>"          add a dated note to a card as the work goes',
-    '  seeyourai board done <id>                   move a card to Done',
+    '  seeyourai board done <id> [--link URL]      move a card to Done',
+    '  seeyourai board link <id> <url> [--label "text"] [--remove]   attach a web link (the pull request, a doc) to a card, or take it off; http(s) only',
     '  seeyourai board move <id> "<status>"        move a card to another status',
     '  seeyourai board queue <id> --top | --after <otherId> | --position <n>   change its place among the cards with its status',
     '  seeyourai board idea "<title>" [--description D]   note an idea: not in the queue until you accept it',

@@ -11,6 +11,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
 import { assigneeKind, isDone, laneName, PRIORITIES, priorityOf, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
+import { linkWords, MAX_LABEL, MAX_URL, normalizeLinkUrl } from '../../lib/bot/board-links.ts'
 import { fullDates, queueIndex, type QueueStep } from '../board-sort.ts'
 import { laneCards, parseLabels, showsPosition } from '../board-view.ts'
 import { botTabHref } from '../bot-tabs.ts'
@@ -19,6 +20,7 @@ import { assigneeChoices, assigneeWords, criteriaProgress, labelsText, saveChang
 import { ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { PriorityChip } from './BoardTab.tsx'
+import { LinkedText } from './LinkedText.tsx'
 import { Markdown } from './Markdown.tsx'
 import { TimelineView } from './Timeline.tsx'
 
@@ -147,10 +149,12 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
           {task.dependencies.length > 0 && <Row label="Depends on" value={<span className="mono-sm">{task.dependencies.join(', ')}</span>} />}
           {queue && <QueueRow task={task} queue={queue} act={act} />}
           {dates.map(d => <Row key={d} label={d.startsWith('Created') ? 'Created' : 'Updated'} value={<span className="small">{d.replace(/^(Created|Last updated) /, '')}</span>} />)}
+          <LinksBox task={task} act={act} where="side" />
         </aside>
 
         <main className="tk-main">
           <Description task={task} act={act} />
+          <LinksBox task={task} act={act} where="main" />
           {task.acceptance && <Criteria task={task} act={act} />}
           {task.notes && (
             <section className="tk-sec" aria-label="Notes">
@@ -169,7 +173,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
               {task.comments.map((c, i) => (
                 <div key={i} className="mt-1.5 bg-raised rounded-[8px] px-2.5 py-2 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">
                   <div className="tiny faint">{c.author ? (assigneeKind(c.author, bot) === 'human' ? 'you' : c.author.replace(/^@/, '')) : 'someone'}{c.created ? ` · ${c.created}` : ''}</div>
-                  <div className="whitespace-pre-wrap">{c.body}</div>
+                  <div className="whitespace-pre-wrap"><LinkedText text={c.body} links /></div>
                 </div>
               ))}
             </details>
@@ -347,5 +351,69 @@ function NoteBox({ task, act }: { task: BoardTask; act: (a: BoardAction) => Prom
       <textarea className="field resize-y font-[inherit]" rows={2} value={text} placeholder="Add a note…" aria-label="Add a note" onChange={e => setText(e.target.value)} />
       <button className="btn slim" type="submit" disabled={!text.trim() || busy}>Add note</button>
     </form>
+  )
+}
+
+// ---------------------------------------------------------------- links
+
+const GLYPHS: Record<'pull' | 'issue' | 'commit' | 'web', string> = {
+  pull: 'M5 3.5a1.5 1.5 0 1 1-2 1.4v6.2a1.5 1.5 0 1 1-1 0V4.9a1.5 1.5 0 0 1 1.5-1.4zM11 12.5a1.5 1.5 0 1 0 1 0V7.5C12 6 11 5 9.5 5H8.5V3.5L6 6l2.5 2.5V7h1c.8 0 1.5.7 1.5 1.5z',
+  issue: 'M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2zm0 1.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zM8 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',
+  commit: 'M8 5a3 3 0 0 1 2.9 2.25H15v1.5h-4.1A3 3 0 0 1 5.1 8.75H1v-1.5h4.1A3 3 0 0 1 8 5zm0 1.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z',
+  web: 'M6.6 9.4a2.6 2.6 0 0 1 0-3.7l2-2a2.6 2.6 0 0 1 3.7 3.7l-1 1-1-1 1-1a1.2 1.2 0 0 0-1.7-1.7l-2 2a1.2 1.2 0 0 0 0 1.7zM9.4 6.6a2.6 2.6 0 0 1 0 3.7l-2 2a2.6 2.6 0 0 1-3.7-3.7l1-1 1 1-1 1a1.2 1.2 0 0 0 1.7 1.7l2-2a1.2 1.2 0 0 0 0-1.7z',
+}
+
+/**
+ * The card's links: each one a small mark, what it is ("Pull request #92", the person's label, or
+ * the host), and the host or repo quietly under it. It opens in a new tab. On a phone the box sits
+ * under the description (`main`), on a wide screen under the properties (`side`); the page shows
+ * one of the two. An empty box is one quiet line; Edit (or Add link) opens the field to add one
+ * and a remove on each.
+ */
+function LinksBox({ task, act, where }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean>; where: 'main' | 'side' }) {
+  const links = task.links ?? []
+  const [editing, setEditing] = useState(false)
+  const [url, setUrl] = useState('')
+  const [label, setLabel] = useState('')
+  const [busy, setBusy] = useState(false)
+  const valid = normalizeLinkUrl(url) !== null
+  const add = async () => {
+    if (!valid || busy) return
+    setBusy(true)
+    const ok = await act({ action: 'link', id: task.id, url: url.trim(), ...(label.trim() ? { label: label.trim() } : {}) })
+    setBusy(false)
+    if (ok) { setUrl(''); setLabel('') }
+  }
+  return (
+    <section className={`tk-sec tk-links tk-links-${where}`} aria-label="Links" data-testid={`task-links-${where}`}>
+      <div className="tk-sec-head">
+        <h2 className="tk-h">Links</h2>
+        <button type="button" className="btn slim ghost" onClick={() => setEditing(!editing)}>{editing ? 'Done' : links.length ? 'Edit' : 'Add link'}</button>
+      </div>
+      {links.length === 0 && !editing && <p className="muted small tk-nolinks">No links yet</p>}
+      {links.length > 0 && (
+        <ul className="tk-linklist">
+          {links.map(l => {
+            const w = linkWords(l)
+            return (
+              <li key={l.url}>
+                <a className="tk-link" href={l.url} target="_blank" rel="noopener noreferrer" data-kind={w.kind}>
+                  <svg className="tk-link-ic" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d={GLYPHS[w.kind]} fill="currentColor" /></svg>
+                  <span className="tk-link-txt"><span className="tk-link-title">{w.title}</span><span className="tk-link-sub">{w.sub}</span></span>
+                </a>
+                {editing && <button type="button" className="tk-link-x" aria-label={`Remove link ${w.title}`} onClick={() => void act({ action: 'link', id: task.id, url: l.url, remove: true })}>✕</button>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+      {editing && (
+        <form className="tk-linkform" onSubmit={e => { e.preventDefault(); void add() }}>
+          <input className="field" type="url" inputMode="url" value={url} maxLength={MAX_URL} placeholder="https://…" aria-label="Link address" onChange={e => setUrl(e.target.value)} />
+          <input className="field" value={label} maxLength={MAX_LABEL} placeholder="Name (optional)" aria-label="Link name" onChange={e => setLabel(e.target.value)} />
+          <button className="btn slim" type="submit" disabled={!valid || busy}>Add link</button>
+        </form>
+      )}
+    </section>
   )
 }

@@ -15,6 +15,8 @@
 //   queue <id> --top | --after <otherId> | --position <n>   its place among the cards with its status
 //   idea "<title>" [--description D]     note an idea (a Backlog.md draft), not in the queue yet
 //   accept <id>                          accept an idea into the queue (it gets a task id)
+//   link <id> <url> [--label L] [--remove]   attach a web link (a pull request, a doc) to the card, or take it off
+//   add and done may take --link <url> (repeat for more)
 //   edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]
 //
 // Which bot: `--bot <name>`, else the BOT_NAME / BOT_DIR a bot's session has, else the bot whose
@@ -41,7 +43,7 @@ export interface BoardCliResult { text: string; code: number }
 
 class CliError extends Error {}
 
-const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept']
+const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept', 'link']
 
 // ---------------------------------------------------------------- arguments
 
@@ -166,6 +168,7 @@ function showText(t: BoardTask): string {
   if (t.created) out.push(`Created: ${t.created}`)
   if (t.updated) out.push(`Updated: ${t.updated}`)
   if (t.description) out.push('', 'Description:', t.description)
+  if (t.links?.length) out.push('', 'Links:', ...t.links.map(l => `  ${l.url}${l.label ? `  (${l.label})` : ''}`))
   if (t.notes) out.push('', 'Notes:', t.notes)
   if (t.comments.length) out.push('', 'Comments:', ...t.comments.map(c => `  ${c.created}  ${c.author}: ${c.body.replace(/\s+/g, ' ')}`))
   return out.join('\n')
@@ -187,8 +190,8 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   if (!verb || !VERBS.includes(verb)) throw new CliError(`${verb ? `unknown verb '${verb}'. ` : ''}usage: seeyourai board ${VERBS.join('|')} (seeyourai board --help)`)
   const rest = args.slice(1)
   const edits = verb === 'edit'
-  const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels'] : []), ...(verb === 'add' ? ['status'] : []),
-    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all'] : verb === 'queue' ? ['top'] : [])
+  const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
+    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
   const bot = await boardBot(one(p, 'bot'), d)
   const board = await loadBoard(bot.dir)
   const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed }))
@@ -215,6 +218,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
         ...(one(p, 'description') !== undefined ? { description: one(p, 'description')! } : {}),
         ...(listOf(p, 'assignee') ? { assignee: assignees(listOf(p, 'assignee')!) } : {}),
         ...(listOf(p, 'labels') ? { labels: listOf(p, 'labels')! } : {}),
+        ...(p.vals.link ? { links: p.vals.link } : {}),
         ...why,
       })
       return capital(r.summary) + (said ? '' : '\nhint: add --why "<who asked, in their words>" so the card says why it exists.')
@@ -240,8 +244,13 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
     case 'done': {
       extra(1)
       const t = cardIn(board, p.pos[0])
-      if (t.status === board.doneStatus) return `${t.id} is already ${board.doneStatus}.`
-      return capital((await act({ action: 'done', id: t.id, ...why })).summary)
+      if (t.status === board.doneStatus) {
+        // Already finished: a --link is still attached.
+        const lines = []
+        for (const url of p.vals.link ?? []) lines.push(capital((await act({ action: 'link', id: t.id, url })).summary || `${t.id} already has ${url}.`))
+        return lines.length ? lines.join('\n') : `${t.id} is already ${board.doneStatus}.`
+      }
+      return capital((await act({ action: 'done', id: t.id, ...why, ...(p.vals.link ? { links: p.vals.link } : {}) })).summary)
     }
     case 'move': {
       extra(2)
@@ -285,6 +294,15 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
       const title = p.pos[0]
       if (!title?.trim()) throw new CliError('an idea needs a title: seeyourai board idea "<title>"')
       return capital((await act({ action: 'idea', title, ...(one(p, 'description') !== undefined ? { description: one(p, 'description')! } : {}) })).summary)
+    }
+    case 'link': {
+      extra(2)
+      const t = cardIn(board, p.pos[0])
+      if (!p.pos[1]) throw new CliError('link what? seeyourai board link <id> <url> [--label "text"] [--remove]')
+      const remove = p.flags.has('remove')
+      if (remove && one(p, 'label') !== undefined) throw new CliError('--remove takes no --label')
+      const r = await act({ action: 'link', id: t.id, url: p.pos[1], ...(one(p, 'label') !== undefined ? { label: one(p, 'label')! } : {}), ...(remove ? { remove: true } : {}) })
+      return r.summary ? capital(r.summary) : `${t.id} already has that link.`
     }
     case 'accept': {
       extra(1)

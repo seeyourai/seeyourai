@@ -1273,7 +1273,28 @@ button.tk-row:hover { background: var(--raised); }
 .tk-all-notes summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-size: 13px; color: var(--text-dim); }
 .tk .bd-row { gap: 8px; }
 .tk .bd-row .btn { min-height: 44px; }
+/* Links: one box under the description on a phone, one under the properties on a wide screen. */
+.tk-links-side { display: none; }
+.tk-nolinks { margin: 0; }
+.tk-links .tk-sec-head { margin-bottom: 8px; }
+.tk-linklist { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.tk-linklist li { display: flex; align-items: stretch; border-top: 1px solid var(--border-soft); }
+.tk-linklist li:first-child { border-top: 0; }
+.tk-link { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 14px; color: var(--text); text-decoration: none; }
+.tk-link:hover { background: var(--raised); }
+.tk-link-ic { flex: none; color: var(--text-dim); }
+.tk-link-txt { min-width: 0; display: flex; flex-direction: column; }
+.tk-link-title { font-size: 14px; overflow-wrap: anywhere; }
+.tk-link-sub { font-size: 12px; color: var(--text-faint); overflow-wrap: anywhere; }
+.tk-link-x { flex: none; width: 44px; min-height: 44px; background: none; border: 0; border-left: 1px solid var(--border-soft); color: var(--text-dim); font: inherit; cursor: pointer; }
+.tk-link-x:hover { background: var(--raised); color: var(--text); }
+.tk-linkform { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.tk-linkform .field { width: 100%; font-size: 16px; min-height: 44px; }
+.tk-linkform .btn { align-self: flex-end; min-height: 44px; }
+.tk-props .tk-links { border-top: 1px solid var(--border-soft); padding: 6px 14px 14px; }
 @media (min-width: 900px) {
+  .tk-links-main { display: none; }
+  .tk-links-side { display: block; }
   .tk-grid { grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; }
   .tk-props { grid-column: 2; grid-row: 1; }
   .tk-main { grid-column: 1; grid-row: 1; }
