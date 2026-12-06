@@ -5,6 +5,7 @@
 // This file only lists scenes; it imports no browser and starts nothing, so a test can read it.
 
 import type { Scene } from './scene-kit.ts'
+import { scenes as board } from './scenes/board.ts'
 import { scenes as brokenBot } from './scenes/broken-bot.ts'
 import { scenes as buddy } from './scenes/buddy.ts'
 import { scenes as capacity } from './scenes/capacity.ts'
@@ -20,7 +21,7 @@ import { scenes as talkOpen } from './scenes/talk-open.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...talkOpen, ...capacity, ...settings, ...buddy]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...talkOpen, ...capacity, ...settings, ...buddy]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {

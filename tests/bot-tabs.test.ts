@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BOT_TABS, botTabHref, botTabOf, type BotTab } from '../src/ui/bot-tabs.ts'
+import { BOT_TABS, boardTaskOf, botTabHref, botTabOf, type BotTab } from '../src/ui/bot-tabs.ts'
 import { calendarFor } from '../src/ui/bot-calendar.ts'
 
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
@@ -45,6 +45,34 @@ describe('the tab in the address', () => {
   test("a bot's name is decoded, and encoded back", () => {
     expect(botTabHref('my bot', 'activity')).toBe('/bot/my%20bot/activity')
     expect(parseRoute('/bot/my%20bot/activity')).toMatchObject({ bot: 'my bot', botTab: 'activity' })
+  })
+})
+
+describe('a card on the Board, in the address', () => {
+  test('the task rides along as ?task=, and reads back, for an id with a dot', () => {
+    const href = botTabHref('helperbot', 'board', 'back-100.2')
+    expect(href).toBe('/bot/helperbot/board?task=back-100.2')
+    expect(boardTaskOf(href)).toBe('back-100.2')
+    expect(parseRoute(href)).toMatchObject({ kind: 'bot', bot: 'helperbot', botTab: 'board', path: '' })
+  })
+  test('an id is encoded: spaces, slashes, & and + come back as they went', () => {
+    for (const id of ['TASK 7', 'a/b', 'x&y=z', 'c++', 'ünï-1']) {
+      const href = botTabHref('my bot', 'board', id)
+      expect(href).toBe(`/bot/my%20bot/board?task=${encodeURIComponent(id)}`)
+      expect(boardTaskOf(href)).toBe(id)
+      expect(parseRoute(href)).toMatchObject({ bot: 'my bot', botTab: 'board' })
+    }
+  })
+  test('no task: the plain tab; the address names no card', () => {
+    expect(botTabHref('helperbot', 'board')).toBe('/bot/helperbot/board')
+    expect(boardTaskOf('/bot/helperbot/board')).toBe('')
+    expect(boardTaskOf('/bot/helperbot/board?other=1')).toBe('')
+    expect(boardTaskOf('/bot/helperbot/board?task=')).toBe('')
+  })
+  test('only the Board takes a task; the folder only Memory', () => {
+    expect(botTabHref('helperbot', 'chat', 'TASK-1')).toBe('/bot/helperbot')
+    expect(botTabHref('helperbot', 'board', 'memory/notes')).toBe('/bot/helperbot/board?task=memory%2Fnotes')
+    expect(botTabHref('helperbot', 'memory', 'TASK-1')).toBe('/bot/helperbot/memory?path=TASK-1')
   })
 })
 
