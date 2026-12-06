@@ -15,8 +15,8 @@ import { Empty, ErrorBox, Loading } from './basics.tsx'
 import { BotName } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
 
-/** Lines asked for at a time. */
-const PAGE = 50
+/** Lines asked for at a time: the most the feed gives in one answer, so a night of work shows without "Load older". */
+const PAGE = 200
 
 const stamp = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 const clockOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
