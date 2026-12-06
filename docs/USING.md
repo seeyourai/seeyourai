@@ -463,15 +463,26 @@ to `schedules/.trash/`, it is not erased). Each change mails the bot one short l
 
 ## Getting around the dashboard
 
-On a computer the four places, **Bots**, **Activity**, **Schedules** and **More**, are down the left. On a
-phone there is no bar along the bottom, on any page: the **Menu** button at the top left of the header
-opens them, with every page **More** lists under it (Computers, Usage, Links, Bot Mail and the rest),
-and **Back**, **Forward** and **Reload** last (an app around the dashboard has no browser buttons of
-its own). When this computer offers an Android build (`<seeyourai home>/android/`: a binary install
+On a wide screen (1024 px and up) your bots are always down the left, on every page. At the top,
+**Everything** leads to Home and says how many bots need you ("2 need you"). Then one row per bot,
+grouped by computer when you have more than one: its picture with a status mark, its name, one short
+line (the card it is working on, else its newest message), an unread count, and a filled **needs you**
+when it is stuck or a card on its board is waiting on you. Bots that need you come first, then those
+working, then the rest. The bot whose page is open is marked; picking another keeps the tab you are on
+(Board to Board). At the foot are **Activity**, **Schedules** and **More**. The button beside the name
+folds the column to pictures only (Ctrl or Cmd+B does too), and this device remembers it.
+
+On a narrower screen or a phone there is no column and no bar along the bottom, on any page: the
+**Menu** button at the top left of the header opens the same list of bots as a panel, with every page
+**More** lists under it (Computers, Usage, Links, Bot Mail and the rest), and **Back**, **Forward** and
+**Reload** last (an app around the dashboard has no browser buttons of its own). Home's rows say the
+same things in the same order. When this computer offers an Android build (`<seeyourai home>/android/`: a binary install
 fetches each release's app there when it updates; see
 [apps/android/README.md](../apps/android/README.md)), **More** ends with **Get the Android app** and its version; the app, once installed, updates itself from the same place. On an Android phone's browser the same offer shows as one slim row at the bottom of **Home** (× hides it until a newer build); in the app, Home shows a row only when an update is waiting ("App update available · version" with an **Update** button that starts the install; an older app has no button and offers the install itself), and **More** says "Android app <version> · up to date" otherwise. The page you are on is marked. Tap a row, tap outside it, or press Escape, and it closes. The header
 stays at the top as the page scrolls, so the Menu is always there. The **See Your AI** name in the
-header also leads back to Bots.
+header (and at the top of the column) also leads back to Home.
+
+![The bot list down the left of a wide screen](media/bot-list-desktop.webp)
 
 ### Notifications on your phone
 

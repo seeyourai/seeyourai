@@ -1,0 +1,47 @@
+// The bots, as the bot list and Home read them: one set of polls (shared-poll.ts), however many parts of
+// the page ask. GET /api/bots and each local bot's verdict every 15 s, the computers, the work on the
+// boards and the cards waiting on you every 30 s: exactly what Home read before the list existed.
+// What a row says and the order is bot-list.ts.
+
+import { api, type BotBrief, type BotState } from './api.ts'
+import { listOrder, needYouCount, rowFacts, type RowFacts } from './bot-list.ts'
+import { homeGroups, withRemembered, type HomeGroup } from './home-list.ts'
+import { useSharedPoll } from './shared-poll.ts'
+
+export const BOTS_MS = 15_000
+export const SLOW_MS = 30_000
+
+/** The shared reads, each under its one key. */
+export const useBots = () => useSharedPoll('bots', api.bots, BOTS_MS)
+export const usePeers = () => useSharedPoll('peers', api.peers, SLOW_MS)
+export const useBoardWork = () => useSharedPoll('board-work', api.boardWork, SLOW_MS)
+export const useBoardWaiting = () => useSharedPoll('board-waiting', api.boardWaiting, SLOW_MS)
+
+export function useBotList() {
+  const list = useBots()
+  const peers = usePeers()
+  const local = (list.data?.bots ?? []).filter(b => !b.remote).map(b => b.bot)
+  // Each bot's own verdict, the one its page shows: what the dots and "needs you" say.
+  const states = useSharedPoll(`states:${local.join(',')}`, () => Promise.all(local.map(n => api.botState(n).catch(() => null))), BOTS_MS)
+  const work = useBoardWork()
+  const waiting = useBoardWaiting()
+
+  const stateOf = new Map((states.data ?? []).filter((s): s is BotState => !!s).map(s => [s.bot, s]))
+  const workAll = work.data ? [...work.data.bots, ...(work.data.remote ?? [])] : null
+  const facts = new Map<string, RowFacts>()
+  const factsOf = (b: BotBrief): RowFacts => {
+    let f = facts.get(b.bot)
+    if (!f) { f = rowFacts(b, stateOf.get(b.bot), workAll, waiting.data?.waiting); facts.set(b.bot, f) }
+    return f
+  }
+  // A computer seen before and not answering stays listed, offline, with its last-known bots.
+  const listed = list.data
+    ? withRemembered(list.data, peers.data?.peers, (host, bot, seenAt): BotBrief =>
+      ({ bot: `${bot}@${host}`, running: false, channels: [], remote: { host, bot, reachable: false, source: 'last-known', seenAt } }))
+    : null
+  const groups: HomeGroup<BotBrief>[] = listed
+    ? homeGroups(listed, peers.data?.peers).map(g => ({ ...g, bots: listOrder(g.bots, factsOf) }))
+    : []
+  const needCount = needYouCount(groups.flatMap(g => g.bots.map(factsOf)))
+  return { list, peers, states, work, waiting, stateOf, groups, factsOf, needCount }
+}

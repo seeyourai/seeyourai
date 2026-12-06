@@ -50,6 +50,10 @@ Home is your bots as a list of chats, by computer: each one's last line, when, a
 
 ![Home: your bots, with "Needs you" above](media/home-desktop.webp)
 
+On a wide screen the bots are also always down the left, on every page: Everything with how many need you, then the bots that need you, then those working, each with one line. It folds to pictures only.
+
+![The bot list down the left, open on one bot](media/bot-list-desktop.webp)
+
 With no bot yet, a welcome: is this computer ready, are you logged in to Claude, then make one. The code opens the same page on your phone.
 
 ![The welcome on a computer with no bots](media/home-first-run-desktop.webp)
@@ -78,9 +82,9 @@ Hold the mic and speak, or tap **Call** in the header to start Live: the bot's a
 
 ## On a phone
 
-The same dashboard, on a small screen. Nothing sits along the bottom: the **Menu** button in the header, next to the name, opens Bots, Activity, Schedules, everything More lists, then Back, Forward and Reload.
+The same dashboard, on a small screen. Nothing sits along the bottom: the **Menu** button in the header, next to the name, opens your bots (the same list a wide screen keeps down the left: Everything, then the bots that need you, then those working), then Activity, Schedules, everything More lists, and Back, Forward and Reload.
 
-<img src="media/home-phone.webp" width="300" alt="Your bots on a phone"> <img src="media/menu-open-phone.webp" width="300" alt="The Menu open on a phone: Bots, Activity, Schedules, More and its pages"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
+<img src="media/home-phone.webp" width="300" alt="Your bots on a phone"> <img src="media/menu-open-phone.webp" width="300" alt="The Menu open on a phone: your bots, then Activity, Schedules, More and its pages"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
 
 ## Board
 

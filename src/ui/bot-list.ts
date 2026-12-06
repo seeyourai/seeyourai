@@ -1,0 +1,130 @@
+// The bot list, worked out without a DOM: what one row says and in what order the rows go. The column
+// of bots down the left of a wide screen (components/BotSidebar.tsx) and Home's rows (views/HomeView.tsx)
+// both draw from here, so a bot reads the same in both: needs you first, then working, then the rest in
+// Home's order (newest conversation first), and ONE line under the name.
+//
+// Nothing here is fetched: it reads what Home already reads (GET /api/bots, each bot's verdict, the work
+// on the boards, the cards waiting on you). Pure and DOM-free, so the tests compile it.
+
+import { botChat } from './bot-chat.ts'
+import { BOT_STATUS, statusOf, type BotStatusKind, type Verdict } from './bot-status.ts'
+import { botTabHref, type BotTab } from './bot-tabs.ts'
+import { lastOf, type HomeBot, type HomeGroup, type HomeLast } from './home-list.ts'
+
+/** What is read of a bot (api.ts BotBrief). */
+export interface ListBot extends HomeBot {
+  remote?: { host: string; bot: string; reachable: boolean; seenAt: string }
+  lastChat?: { direction: 'in' | 'out'; text: string; ts: string }
+  lastActivity?: HomeLast
+}
+/** What is read of one bot's work (api.ts BotWork): the cards it is on now. */
+export interface WorkRef { bot: string; host?: string; now: readonly { title: string }[] }
+/** What is read of a card waiting on you (api.ts BoardWaiting). */
+export interface WaitRef { bot: string; host?: string; title: string }
+
+/** A bot's one name across the lists: `name` here, `name@host` on another computer. */
+export const listKey = (bot: string, host?: string): string => (host ? `${bot}@${host}` : bot)
+const keyOf = (b: Pick<ListBot, 'bot' | 'remote'>): string => (b.remote ? listKey(b.remote.bot, b.remote.host) : b.bot)
+
+/** Is this bot on a turn right now? Only when its host said so and it is running and answering. */
+const working = (b: Pick<HomeBot, 'working' | 'running' | 'remote'>): boolean =>
+  b.working === true && b.running && (!b.remote || b.remote.reachable)
+
+/** What a row knows about its bot. */
+export interface RowFacts {
+  /** Its status word's kind (bot-status.ts): needs is a stuck verdict. */
+  kind: BotStatusKind
+  working: boolean
+  /** Stuck, or a card on its board is waiting on you. */
+  needsYou: boolean
+  /** Cards waiting on you. */
+  waiting: number
+  /** The card it is on now, when its board has one in progress. */
+  nowTitle: string | null
+}
+
+/** What is known of each bot, from the four reads. A read not back yet counts as nothing. */
+export function rowFacts(b: ListBot, state: Verdict | null | undefined, work: readonly WorkRef[] | null | undefined, waiting: readonly WaitRef[] | null | undefined): RowFacts {
+  const key = keyOf(b)
+  const kind = statusOf(b, state)
+  const mine = work?.find(w => listKey(w.bot, w.host) === key)
+  const cards = (waiting ?? []).filter(w => listKey(w.bot, w.host) === key).length
+  return {
+    kind,
+    working: working(b),
+    needsYou: kind === 'needs' || (cards > 0 && kind !== 'offline'),
+    waiting: cards,
+    nowTitle: mine?.now[0]?.title?.trim() || null,
+  }
+}
+
+/** The line under a bot's name when there is no card to name: its newest message on any channel. */
+export function lastLine(b: Pick<ListBot, 'lastChat' | 'lastActivity' | 'remote'>): string {
+  const last = lastOf(b)
+  if (last) return last.line
+  if (b.remote) return b.remote.reachable ? `On ${b.remote.host}. Tap to chat.` : `On ${b.remote.host}, which is not answering.`
+  return 'No messages yet. Say hello.'
+}
+
+/** The ONE line under the name: the card it is on, else its newest message. */
+export const rowLine = (b: ListBot, f: Pick<RowFacts, 'nowTitle'>): string => f.nowTitle ?? lastLine(b)
+
+/** The status word beside the name, or '' when there is nothing to say (online), or the needs-you badge says it. */
+export const rowWord = (f: Pick<RowFacts, 'kind' | 'needsYou'>): string => (f.kind === 'online' || f.needsYou ? '' : BOT_STATUS[f.kind].word)
+
+const rank = (f: RowFacts): number => (f.needsYou ? 0 : f.working ? 1 : 2)
+
+/** Needs you first, then working, then the rest in the order given (Home's: newest conversation first). Stable. */
+export function listOrder<B>(bots: readonly B[], factsOf: (b: B) => RowFacts): B[] {
+  return bots.map((b, n) => ({ b, n, r: rank(factsOf(b)) })).sort((x, y) => x.r - y.r || x.n - y.n).map(e => e.b)
+}
+
+/** How many bots need you (the "N need you" on Everything, and on the phone's Menu button). */
+export const needYouCount = (facts: readonly Pick<RowFacts, 'needsYou'>[]): number => facts.filter(f => f.needsYou).length
+
+/** "2 need you" ('' for none). */
+export const needYouText = (n: number): string => (n > 0 ? `${n} need${n === 1 ? 's' : ''} you` : '')
+
+/** The picture's corner mark: working, else needs you (a card waiting counts), else the status word's. */
+export function rowMark(f: Pick<RowFacts, 'kind' | 'working' | 'needsYou'>): 'online' | 'working' | 'needs' | 'starting' | 'off' {
+  if (f.working) return 'working'
+  if (f.needsYou) return 'needs'
+  return f.kind === 'online' ? 'online' : f.kind === 'starting' ? 'starting' : 'off'
+}
+
+/** Where Home's row goes: Talk with that bot. A bot elsewhere is talked to through this dashboard as
+ *  `bot@host`; a computer not answering, nowhere (`why`). */
+export function rowHref(b: Pick<ListBot, 'bot' | 'remote'>): { href?: string; why?: string } {
+  if (!b.remote) return botChat({ bot: b.bot, local: true })
+  return botChat({ bot: b.remote.bot, host: b.remote.host, local: false, reachable: b.remote.reachable })
+}
+
+/** What a page is, as the list needs it (App.tsx Route). */
+export interface ListRoute { kind: string; bot?: string; botTab?: BotTab }
+
+/** Where the column's row goes: the bot's page, on the tab open now when another bot's page is open
+ *  (Board to Board), else its Chat. A bot on another computer: as Home's row. */
+export function switchHref(b: Pick<ListBot, 'bot' | 'remote'>, route: ListRoute): string | undefined {
+  if (b.remote) return rowHref(b).href
+  return botTabHref(b.bot, route.kind === 'bot' ? route.botTab ?? 'chat' : 'chat')
+}
+
+/** This bot's page (or one of its cards) is the page shown. */
+export const isOpenBot = (b: Pick<ListBot, 'bot' | 'remote'>, route: ListRoute): boolean =>
+  !b.remote && (route.kind === 'bot' || route.kind === 'task') && route.bot === b.bot
+
+/** The column's sections: one per computer when there is more than one with bots, else one, unnamed. */
+export function listSections<B extends HomeBot>(groups: readonly HomeGroup<B>[]): { host: string | null; bots: B[] }[] {
+  const withBots = groups.filter(g => g.bots.length)
+  if (withBots.length <= 1) return [{ host: null, bots: withBots[0]?.bots ?? [] }]
+  return withBots.map(g => ({ host: g.host, bots: g.bots }))
+}
+
+/** The cookie shadcn's Sidebar keeps its open/folded state in (components/ui/sidebar.tsx). */
+export const SIDEBAR_COOKIE = 'sidebar_state'
+
+/** Whether the column was left open on this device, from `document.cookie`: open unless it was folded. */
+export function sidebarOpenFrom(cookie: string): boolean {
+  const m = new RegExp(`(?:^|;\\s*)${SIDEBAR_COOKIE}=([^;]*)`).exec(cookie)
+  return m?.[1] !== 'false'
+}

@@ -138,12 +138,13 @@ describe('no bottom tab bar', () => {
       const html = layout(href)
       expect(html).not.toContain('tabbar')
       expect(html).not.toContain('tab-i')
-      expect(html).toMatch(/class="shell( talk-shell)?"/)
+      // Setup's is bare: no bot list (the next test).
+      expect(html).toMatch(/class="shell( talk-shell| bare)?"/)
     }
     for (const href of ROUTES.filter(h => !h.startsWith('/talk'))) {
       const html = draw(href)
       expect(html).not.toContain('tabbar')
-      expect(html).toContain('class="shell"')
+      expect(html).toContain(href.startsWith('/setup') ? 'class="shell bare"' : 'class="shell"')
     }
   })
 
@@ -163,12 +164,18 @@ describe('no bottom tab bar', () => {
     for (const href of ROUTES) {
       const html = layout(href)
       expect(html.split('<header class="topbar">').length - 1).toBe(1)
-      expect(html.split('aria-label="Menu"').length - 1).toBe(1)
-      expect(html).toContain('aria-expanded="false"')
       expect(html).toContain('See Your AI')
-      // Closed: no rows yet. The desktop's sidebar is still drawn.
+      // Closed: no rows yet (the sheet is not drawn). The wide screen's bot list is.
       expect(html).not.toContain('class="menu-panel"')
-      expect(html).toContain('class="side"')
+      // Setup is one task: the brand only, no Menu and no bot list.
+      if (href.startsWith('/setup')) {
+        expect(html).not.toContain('aria-label="Menu"')
+        expect(html).not.toContain('data-slot="sidebar"')
+        continue
+      }
+      expect(html.split('aria-label="Menu"').length - 1).toBe(1)
+      expect(html).toMatch(/aria-label="Menu" aria-expanded="false"/)
+      expect(html).toContain('data-slot="sidebar"')
     }
     // The same on a page drawn whole.
     const home = draw('/')
