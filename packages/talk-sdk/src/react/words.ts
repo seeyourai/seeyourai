@@ -46,6 +46,63 @@ export function hintFor(s: SdkState, h: Hints = HINTS): string {
   return s.phase === 'recording' ? h.holding : s.phase === 'speaking' ? h.speaking : ''
 }
 
+/** The microphone's mute (live.mute): the button, and what the screen reader is told. */
+export interface MuteWords {
+  /** The button's name while the mic is on / muted. */
+  mute: string
+  unmute: string
+  /** The words on the big button: what a tap does. */
+  muteShort: string
+  unmuteShort: string
+  /** The stage's word and line while muted. */
+  muted: string
+  mutedLine: string
+  /** Announced to a screen reader when it changes. */
+  saidMuted: string
+  saidOn: string
+}
+export const MUTE_WORDS: MuteWords = {
+  mute: 'Mute microphone',
+  unmute: 'Unmute microphone',
+  muteShort: 'Mute',
+  unmuteShort: 'Unmute',
+  muted: 'Muted',
+  mutedLine: 'Muted: nothing you say is heard until you unmute.',
+  saidMuted: 'Microphone muted',
+  saidOn: 'Microphone on',
+}
+
+/** The recording bar of a hold (RecordingBar). */
+export interface RecordingWords {
+  /** Name of the bar, for a screen reader. */
+  recording: string
+  /** While holding: the way to cancel. */
+  slide: string
+  /** Dragged far enough: let go to cancel. */
+  release: string
+  /** While the space bar is held (nothing to slide). */
+  escape: string
+  cancel: string
+  send: string
+  /** Shown a moment after a cancel. */
+  cancelled: string
+  /** Over the mic: drag up to lock. */
+  lock: string
+  /** Announced when it locks. */
+  saidLocked: string
+}
+export const RECORDING_WORDS: RecordingWords = {
+  recording: 'Recording',
+  slide: 'Slide to cancel',
+  release: 'Release to cancel',
+  escape: 'Esc to cancel',
+  cancel: 'Cancel',
+  send: 'Send',
+  cancelled: 'Cancelled',
+  lock: 'Slide up to lock',
+  saidLocked: 'Recording locked. Cancel or send when you are done.',
+}
+
 export const SLOW_NOTICE_MS = 20_000
 /** A status sentence for a small place: while waiting it is a fact (elapsed time), never a guess. */
 export function statusLine(s: SdkState, now: number): string {
@@ -69,6 +126,8 @@ export interface LiveWords {
   /** The same on the sign, next to "mic is on". */
   stopShort: string
   micOn: string
+  /** The sign's words while the microphone is muted (live.mute). Optional: without it the default is used. */
+  micMuted?: string
   notes: Record<LiveNote, (bot: string, detail: string) => string>
   ends: Record<LiveChatEnd, (detail: string) => string>
 }
@@ -82,6 +141,7 @@ export const LIVE_WORDS: LiveWords = {
   stop: 'Stop live',
   stopShort: 'Stop',
   micOn: 'Mic is on',
+  micMuted: 'Mic is muted',
   notes: {
     queued: (bot, said) => `${bot || 'The bot'} still owes an earlier answer. Sent right after it: “${said}”`,
     'not-heard': () => "I didn't catch any words. Say it again.",

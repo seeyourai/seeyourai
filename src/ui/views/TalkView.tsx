@@ -22,7 +22,8 @@ import { detailsHref, detailsMenu } from '../links.ts'
 import { AllBotsLink, Link } from '../components/bot-parts.tsx'
 import { micOffWords } from '../components/talk-parts.tsx'
 import {
-  FACE, HOLD_LEVEL_WORDS, HoldButton, LiveButton, LiveNews, LiveSign, MicIcon, MicLevel, OrbWord, Ring, useHoldToTalk, useWaitClock,
+  FACE, HOLD_LEVEL_WORDS, HoldButton, LiveButton, LiveNews, LiveSign, LockHint, MicIcon, MicLevel, MuteButton, OrbWord, RecordingBar, Ring,
+  useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
 import { usePageSDK } from '../usePageSDK.ts'
 import { appBridge, createAppCall } from '../app-call.ts'
@@ -259,7 +260,10 @@ export function TalkView() {
     const call = createAppCall({ bridge: appBridge(window), sdk, host, notice: setCallNote })
     return () => call?.dispose()
   }, [sdk, host])
-  const { onPointerDown } = useHoldToTalk(sdk)
+  // Hold to talk with the recording bar (slide to cancel, slide up to lock), and M mutes the mic in Live.
+  const { onPointerDown, gesture } = useHoldToTalk(sdk, { gesture: true })
+  const held = useHoldGesture(gesture)
+  useMuteKey(sdk)
   const now = useWaitClock(state.waitStart)
   // Setting up speech: asked for (chat's mic), or under way, or just over.
   const [settingUp, setSettingUp] = useState(false)
@@ -291,7 +295,7 @@ export function TalkView() {
   }, [liveOn])
   // Whatever is being set up, that the microphone is on is to be seen.
   const micOn = liveOn || phase === 'recording'
-  const stageEl = <OwnerStage sdk={sdk} state={state} avail={avail} onPointerDown={onPointerDown} now={now}
+  const stageEl = <OwnerStage sdk={sdk} state={state} avail={avail} onPointerDown={onPointerDown} gesture={gesture} now={now}
     setup={!micOn && (settingUp || why === 'no-whisper') ? setupEl : undefined} onMinimize={() => setExpanded(false)} details={details} />
   // The composer's mic: the same hold-to-talk as the big button.
   const miniWhy = why === 'insecure' ? micOffWords() : null
@@ -301,12 +305,17 @@ export function TalkView() {
         <button type="button" className="psdk-mini idle" aria-label="Set up speech" title="Set up speech" aria-expanded={settingUp} onClick={() => setSettingUp(o => !o)}>
           <MicIcon />
         </button>
-      ) : !liveOn && <HoldButton small sdk={sdk} state={state} onPointerDown={onPointerDown} disabled={blocked} why={miniWhy} />}
+      ) : !liveOn && (
+        // (The lock rises out of the top of the button's own box.)
+        <span className="psdk-anchor"><HoldButton small sdk={sdk} state={state} onPointerDown={onPointerDown} disabled={blocked} why={miniWhy} /><LockHint gesture={gesture} /></span>
+      )}
+      <MuteButton small sdk={sdk} state={state} />
       <LiveButton small sdk={sdk} state={state} disabled={blocked} />
     </>
   )
   const miniBusy = phase === 'transcribing' || phase === 'sending' || phase === 'waiting'
   const miniStatus = liveOn ? <><LiveSign sdk={sdk} state={state} stop={false} /><LiveNews state={state} /></>
+    : held.active || held.cancelled ? <div className="talk-mini-bar"><RecordingBar gesture={gesture} /></div>
     : phase !== 'idle' || state.status ? (
       <div className={`psdk-mini-status ${phase}`} aria-live="polite">
         {phase === 'recording' ? <MicLevel sdk={sdk} words={HOLD_LEVEL_WORDS} />

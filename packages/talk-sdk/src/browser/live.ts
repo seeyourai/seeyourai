@@ -17,6 +17,14 @@
 // A HOOK MAY DO ANYTHING, stop() and start() included: state is put in order before a hook
 // runs, and `gen` is checked after it.
 //
+// MUTE (mute(), not pause): the person's microphone is switched off for the page and Live goes on.
+// Nothing they say counts: no turn is detected, no clip is recorded or sent, claps are not heard,
+// a sentence under way is dropped. The bot may still answer and speak (an answer under way, a late
+// line). The mic stream stays open, its tracks only disabled, so unmuting is instant. The idle
+// clock does not run while muted (a muted mic is not a silent person), but a forgotten mute does
+// not hold the mic open for ever: after `mutedMaxMs` (MUTED_MAX_MS) Live ends ('idle'). Muting
+// ends with Live; the next one starts unmuted.
+//
 // CLAP CLAP (`clap` option, off by default; clap.ts hears it in the meter's own samples):
 //
 //   listening · hearing · busy · speaking  ⇄ (two claps) ⇄  paused
@@ -71,6 +79,8 @@ export const MAX_PREPARES = 3
 export const BLIND_MS = 200
 /** Paused this long: the mic is handed back (an end, 'idle'). */
 export const PAUSED_MAX_MS = 300_000
+/** Muted this long: the mic is handed back (an end, 'idle'). A forgotten mute must not hold it open for ever. */
+export const MUTED_MAX_MS = 1_800_000
 /** A cue is not listened to for its length and this long after (its echo); a cue that does not say how long it is is taken to be CUE_MS. */
 export const CUE_GUARD_MS = 150
 export const CUE_MS = 300
@@ -139,6 +149,12 @@ export interface LiveOptions extends Partial<TurnOptions> {
   clap?: boolean | LiveClapOptions
   /** Paused this long (pause(), or claps) ends live talk ('idle'). */
   pausedMaxMs?: number
+  /**
+   * Muted this long (mute()) ends live talk ('idle'). The idle clock itself (`idleOffMs`) does not
+   * run while muted: a muted mic is not a quiet person. Infinity: never (a phone call is ended
+   * with its hang-up, as it is not ended by silence either).
+   */
+  mutedMaxMs?: number
   idleOffMs?: number
   busyMaxMs?: number
   speakMaxMs?: number
@@ -173,6 +189,11 @@ export interface LiveHooks {
   stopSpeech(): void
   /** Paused or resumed (after onPhase). */
   onClap?(n: ClapNews): void
+  /**
+   * The microphone was muted or unmuted (mute()). `discarded`: a sentence under way (or a clip held
+   * for a clap) was thrown away, unsent. Not called when live talk ends muted: onPhase('off') says that.
+   */
+  onMute?(muted: boolean, discarded: boolean): void
 }
 
 interface Slot { rec: RecorderLike; chunks: Blob[]; at: number; keep: ((b: Blob) => void) | null; /** The data asked for (requestData) and not delivered yet. */ asked: Prep | null }
@@ -188,7 +209,7 @@ const words = (err: unknown): string => {
 export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOptions = {}) {
   const {
     idleOffMs = IDLE_OFF_MS, busyMaxMs = BUSY_MAX_MS, speakMaxMs = SPEAK_MAX_MS, maxBargeIns = MAX_BARGE_INS,
-    keepWhenHidden = false, clap: clapOption, pausedMaxMs = PAUSED_MAX_MS, ...turnOptions
+    keepWhenHidden = false, clap: clapOption, pausedMaxMs = PAUSED_MAX_MS, mutedMaxMs = MUTED_MAX_MS, ...turnOptions
   } = options
   const clapO: LiveClapOptions | null = clapOption === true ? {} : clapOption || null
   /** The longest a turn may be, from its first sound. */
@@ -216,6 +237,9 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
   let hearingAtClap = false
   /** The busy turn is somebody's words (not say()). */
   let userTurn = false
+  /** The microphone is muted (mute()): nothing it hears counts. */
+  let muted = false
+  let mutedAt = 0
   /** Bumped by a pause: a clip still on its way from before it is not a turn. */
   let epoch = 0
   let phase: LivePhase = 'off'
@@ -306,7 +330,9 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     dropHeld()
     call(() => um?.())
     call(() => uh?.())
-    for (const t of s?.getTracks() ?? []) call(() => t.stop())
+    // (A stream an app hands out again must not stay switched off for whoever uses it next.)
+    for (const t of s?.getTracks() ?? []) { if (muted) call(() => { t.enabled = true }); call(() => t.stop()) }
+    muted = false
     call(() => deps.meterOff?.())
     det.reset()
     claps?.reset()
@@ -324,7 +350,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     if (phase === 'speaking') dropBoth() // it caught the answer, not a person
     det.setOver(false, deps.now())
     if (said) quietFrom = deps.now()
-    if (deps.now() >= cueUntil) cur ??= open() // (else at the first reading after the cue: not in the clip)
+    if (deps.now() >= cueUntil && !muted) cur ??= open() // (else at the first reading after the cue: not in the clip. Muted: nothing records)
     set('listening')
   }
 
@@ -340,7 +366,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
         if (!mine() || phase !== 'busy') return
         orEnd(() => {
           det.setOver(true, deps.now())
-          cur = open()
+          if (!muted) cur = open()
           set('speaking')
         })
       },
@@ -437,6 +463,40 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     return true
   }
 
+  /** The stream's tracks follow the mute: a disabled track gives silence, so not even the meter or a recorder hears the room. */
+  const setTracks = () => { for (const t of stream?.getTracks() ?? []) call(() => { t.enabled = !muted }) }
+  /**
+   * Mute or unmute (see MUTE). A sentence under way (said, or finished and held for a clap) is
+   * dropped, never sent. What was already handed over is answered as before.
+   */
+  const muteNow = (on: boolean): boolean => {
+    if (phase === 'off' || on === muted) return muted
+    const g = gen
+    const inTurn = phase === 'hearing' || heldEnd || (phase === 'busy' && heldClip !== null)
+    muted = on
+    mutedAt = deps.now()
+    setTracks()
+    unprepare()
+    det.clear()
+    claps?.clear()
+    if (on) {
+      epoch++ // a clip still on its way from before is not a turn
+      dropHeld()
+      heldEnd = hearingAtClap = unheard = false
+      if (inTurn) userTurn = false
+      // Nothing records while muted (a recorder under a turn that was handed over is not there: busy has none).
+      dropBoth()
+      noLevel()
+      if (g !== gen) return muted
+      if (inTurn && phase !== 'paused') orEnd(() => listen(false))
+    } else {
+      quietFrom = deps.now() // the idle clock starts again from here
+      if (deps.now() >= cueUntil && (phase === 'listening' || phase === 'speaking')) orEnd(() => { cur ??= open() })
+    }
+    if (g === gen) call(() => hooks.onMute?.(muted, on && inTurn))
+    return muted
+  }
+
   /** Keep the recorder young while nobody is talking (see THE FIRST WORD). */
   const roll = (t: number) => {
     if (!cur) return
@@ -459,7 +519,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
       call(() => { hidden = deps.hidden?.() === true })
       const cut = claps.cut
       if (t < cueUntil) claps.clear()
-      else if (!frame || hidden) claps.gap()
+      else if (!frame || hidden || muted) claps.gap() // (muted: the mic hears nothing that counts)
       else {
         const s = claps.push(frame.samples, frame.sampleRate, t, frame.missed)
         if (s?.kind === 'clap' && s.n === 1) hearingAtClap = phase === 'hearing'
@@ -474,6 +534,8 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     if (phase === 'busy' || phase === 'paused') return
     if (!stream.active || recorderDied()) { end('mic-lost'); return }
     if (t < cueUntil) return // the cue, not somebody
+    // Muted: the meter is still read (it is how a dead mic is noticed), but nothing it hears is a voice.
+    if (muted) return
     if (phase === 'listening' && !cur) cur = open()
     notBlind()
     readAt = t
@@ -535,6 +597,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     }
     else if ((phase === 'busy' && inPhase >= busyMaxMs) || (phase === 'speaking' && inPhase >= speakMaxMs)) end('timeout')
     else if (phase === 'paused' && inPhase >= pausedMaxMs) end('idle')
+    else if (muted && deps.now() - mutedAt >= mutedMaxMs) end('idle')
     else watch = deps.setTimeout(tick, WATCH_MS)
   }
 
@@ -555,6 +618,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
       stream = s
       det.reset()
       try {
+        if (muted) setTracks()
         claps?.reset()
         unmeter = deps.meter(s, (db, frame) => { if (g === gen) orEnd(() => reading(db, frame)) })
         watch = deps.setTimeout(tick, WATCH_MS)
@@ -586,6 +650,14 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     pause(): boolean { return pauseNow('call') },
     /** Listen again. False = not paused. */
     resume(): boolean { return resumeNow('call') },
+    /** The microphone is muted: Live is on, but nothing it hears counts (see MUTE). */
+    get muted() { return muted },
+    /**
+     * Mute (true), unmute (false), or toggle (omitted). Returns whether it is muted now; false
+     * when live talk is off (nothing is muted then, and the next one starts unmuted). A sentence
+     * under way is dropped, never sent; the bot may go on speaking.
+     */
+    mute(on?: boolean): boolean { return muteNow(on ?? !muted) },
     /** Send what has been said so far without waiting for the pause. */
     flush(): void {
       if (phase !== 'hearing') return

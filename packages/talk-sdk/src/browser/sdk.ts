@@ -53,10 +53,12 @@ export interface LiveState {
   note: LiveNote | null
   /** An error's own words, where there are any. */
   detail: string
+  /** The microphone is muted (live.mute): Live is on, but nothing it hears counts. Always false while it is off. */
+  micMuted: boolean
 }
 /** What this page lacks for live talk: https, a browser that records, a recorder with a `meter`. */
 export type LiveMissing = 'secure' | 'mic' | 'meter'
-const LIVE_OFF: LiveState = { on: false, phase: 'off', end: null, note: null, detail: '' }
+const LIVE_OFF: LiveState = { on: false, phase: 'off', end: null, note: null, detail: '', micMuted: false }
 
 export interface SdkState {
   bot: string | null
@@ -150,6 +152,13 @@ export interface PageSDK<B extends SdkBot = SdkBot> {
     stop(): Promise<void>
     /** Why it can never start on this page; null = it can. */
     missing(): LiveMissing | null
+    /**
+     * Mute (true), unmute (false) or toggle (omitted) the MICROPHONE while Live is on: nothing it
+     * hears counts (no turn, nothing sent, a sentence under way is dropped), the bot may still
+     * speak, and Live stays on. Resolves to whether it is muted now. Not on: resolves false and
+     * does nothing. Muting ends with Live. Separate from `talk.autoSpeak` (the bot's voice).
+     */
+    mute(on?: boolean): Promise<boolean>
   }
   chat: {
     send(text: string, o?: SendOptions): Promise<{ id: string }>
@@ -506,7 +515,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         // A question already asked is still being answered; that phase ends itself.
         const waiting = state.phase === 'waiting' && state.waitStart !== null && end !== 'timeout'
         if (!waiting) { clearGiveUp(); commit({ waitStart: null }); setPhase('idle', '') }
-        setLive({ on: false, phase: 'off', end: end ?? 'stopped', note: unsent ? 'not-sent' : null, detail: detail ?? '' })
+        setLive({ on: false, phase: 'off', micMuted: false, end: end ?? 'stopped', note: unsent ? 'not-sent' : null, detail: detail ?? '' })
         news.end(end ?? 'stopped', detail)
         return
       }
@@ -529,6 +538,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       else if (s === 'reading') setPhase('speaking')
       // ('waiting' began in send(), with its clock)
     },
+    onMute(muted) { setLive({ micMuted: muted }) },
     onNote(n, detail) {
       if (n === 'not-heard' || n === 'failed') lastTurn = n
       setLive({ note: n, detail: detail ?? '' })
@@ -688,6 +698,11 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         await on
       },
       async stop() { gate('live.stop'); liveChat.stop('stopped') },
+      async mute(on) {
+        gate('live.mute')
+        if (on !== undefined && typeof on !== 'boolean') throw new SdkRefused('mute takes true, false or nothing')
+        return liveChat.mute(on)
+      },
       missing: () => (!o.mic ? (o.secure ? 'mic' : 'secure') : o.recorder.meter ? null : 'meter'),
     },
 

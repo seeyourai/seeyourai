@@ -220,6 +220,9 @@ describe('profiles: who may call what', () => {
   })
   test('a profile without a capability refuses the method that needs it', () => {
     const none = { ...PROFILES.owner, never: ['talk.start'] as const, caps: { ...PROFILES.owner.caps, typing: false, attach: false, react: false, pickBot: false } }
+    const nolive = { ...PROFILES.owner, caps: { ...PROFILES.owner.caps, live: false } }
+    expect(['live.start', 'live.mute'].map(m => refusal(nolive, m))).toEqual(['live.start is not available on this page', 'live.mute is not available on this page'])
+    expect(refusal(nolive, 'live.stop')).toBeNull()
     for (const m of ['chat.send', 'chat.attach', 'chat.react', 'bots.select', 'talk.start']) expect(refusal(none, m)).toBe(`${m} is not available on this page`)
     expect(refusal(none, 'talk.stop')).toBeNull()
     expect(hasCapability(none, 'typing')).toBe(false)

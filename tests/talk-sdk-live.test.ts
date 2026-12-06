@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createLevelTracker, FLOOR_MIN_DB, LEVEL_EVERY_MS, rmsDb, type Level } from '../packages/talk-sdk/src/browser/level.ts'
 import { createTurnDetector, type TurnEvent, type TurnOptions } from '../packages/talk-sdk/src/browser/turns.ts'
-import { BUSY_MAX_MS, createLive, MAX_BARGE_INS, MAX_CAPS, OVERLAP_MS, ROLL_MS, ROLL_OVER_MS, type LiveEnd, type LivePhase, type LiveTurn } from '../packages/talk-sdk/src/browser/live.ts'
+import { BUSY_MAX_MS, createLive, MAX_BARGE_INS, MAX_CAPS, MUTED_MAX_MS, OVERLAP_MS, ROLL_MS, ROLL_OVER_MS, type LiveEnd, type LivePhase, type LiveTurn } from '../packages/talk-sdk/src/browser/live.ts'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { RELEASE_MIC_AFTER_MS } from '../packages/talk-sdk/src/browser/ptt-timing.ts'
 import { createRecorder } from '../packages/talk-sdk/src/browser/recorder.ts'
@@ -249,6 +249,7 @@ function rig(o: {
     onPhase: (p, w, d) => { phases.push(p); why = w; detail = d; o.hooks?.onPhase?.(p, w, d) },
     onLevel: l => { levels.push(l); o.hooks?.onLevel?.(l) },
     stopSpeech: () => { stops++; o.hooks?.stopSpeech?.() },
+    onMute: (m, d) => o.hooks?.onMute?.(m, d),
     onUtterance: o.turn ?? ((b, turn) => { said.push(b); return new Promise<void>(done => turns.push({ turn, done })) }),
   }, o.options)
   /** `ms` of sound at `db`. */
@@ -853,6 +854,243 @@ describe('live', () => {
     for (let i = 0; i < 4; i++) { await r.sound(ROOM, 2500); await r.sound(VOICE, 190) }
     await r.sound(ROOM, 2000)
     expect(r.why).toBe('idle')
+  })
+})
+
+describe('live: mute the microphone', () => {
+  const muteRig = (o: Parameters<typeof rig>[0] = {}) => {
+    const mutes: [boolean, boolean][] = []
+    const r = rig({ ...o, hooks: { ...o.hooks, onMute: (m: boolean, d: boolean) => { mutes.push([m, d]) } } })
+    return Object.assign(r, { mutes })
+  }
+  test('muted, nothing counts: no turn starts, nothing is sent, nothing records', async () => {
+    const r = muteRig()
+    await r.live.start()
+    await r.sound(ROOM, 300)
+    expect(r.live.mute(true)).toBe(true)
+    expect(r.live.muted).toBe(true)
+    expect(alive(r)).toBe(0)
+    await r.steps(speech(VOICE, 2000)); await r.sound(ROOM, 2000)
+    expect(r.said.length).toBe(0)
+    expect(r.live.phase).toBe('listening')
+    expect(r.phases).toEqual(['opening', 'listening'])
+    expect(alive(r)).toBe(0)
+    expect(r.mutes).toEqual([[true, false]])
+  })
+  test('the mic stream stays open and is only disabled, so unmuting is instant', async () => {
+    const r = muteRig()
+    await r.live.start()
+    r.live.mute(true)
+    expect(r.mic.tracks.map(t => [t.stopped, t.enabled])).toEqual([[false, false]])
+    expect(r.metering).toBe(true)
+    r.live.mute(false)
+    expect(r.mic.tracks.map(t => [t.stopped, t.enabled])).toEqual([[false, true]])
+    expect(r.mic.tracks.length).toBe(1) // no second getUserMedia
+  })
+  test('unmuting resumes cleanly: a new sentence is heard and the muted audio left nothing behind', async () => {
+    const r = muteRig()
+    await r.live.start()
+    r.live.mute(true)
+    await r.steps(speech(VOICE, 1500))
+    r.live.mute(false)
+    expect(alive(r)).toBe(1) // listening again, at once
+    expect(r.live.phase).toBe('listening')
+    await r.sound(ROOM, 300)
+    await r.steps(speech(VOICE, 900)); await r.sound(ROOM, 1200)
+    expect(r.said.length).toBe(1)
+    expect(r.mutes).toEqual([[true, false], [false, false]])
+  })
+  test('a sentence under way is dropped, never sent', async () => {
+    const r = muteRig()
+    await r.live.start()
+    await r.sound(ROOM, 300)
+    await r.steps(speech(VOICE, 900))
+    expect(r.live.phase).toBe('hearing')
+    r.live.mute(true)
+    expect(r.live.phase).toBe('listening')
+    expect(r.mutes).toEqual([[true, true]])
+    await r.steps(speech(VOICE, 900)); await r.sound(ROOM, 2500)
+    expect(r.said.length).toBe(0)
+    r.live.mute(false)
+    await r.sound(ROOM, 2500)
+    expect(r.said.length).toBe(0) // the dropped words do not come back
+  })
+  test('a sentence that has just ended, waiting for the pause to be sure, is dropped too', async () => {
+    const r = muteRig()
+    await r.live.start()
+    await r.steps(speech(VOICE, 900)); await r.sound(ROOM, 300)
+    r.live.mute(true)
+    await r.sound(ROOM, 3000)
+    expect(r.said.length).toBe(0)
+  })
+  test('what was already handed over is answered as before, and the bot speaks while muted', async () => {
+    const r = muteRig()
+    await r.live.start()
+    await r.ask()
+    expect(r.said.length).toBe(1)
+    r.live.mute(true)
+    expect(r.live.phase).toBe('busy')
+    expect(r.turns[0]!.turn.signal.aborted).toBe(false)
+    r.turns[0]!.turn.speaking()
+    expect(r.live.phase).toBe('speaking')
+    expect(alive(r)).toBe(0) // not even a barge-in recorder
+    await r.steps(speech(-18, 2000)) // somebody talking over it, muted: not heard
+    expect(r.stops).toBe(0)
+    expect(r.live.phase).toBe('speaking')
+    r.turns[0]!.done(); await flush()
+    expect(r.live.phase).toBe('listening')
+    expect(alive(r)).toBe(0) // still muted: nothing records
+    r.live.mute(false)
+    expect(alive(r)).toBe(1)
+  })
+  test('a bot line the page says on its own is spoken while muted', async () => {
+    const r = muteRig()
+    await r.live.start()
+    await r.sound(ROOM, 300)
+    r.live.mute(true)
+    let spoke = false
+    expect(r.live.say(async turn => { turn.speaking(); spoke = true })).toBe(true)
+    await flush()
+    expect(spoke).toBe(true)
+    expect(r.live.phase).toBe('listening')
+    expect(alive(r)).toBe(0)
+  })
+  test('unmuting while the bot is speaking lets them talk over it again', async () => {
+    const r = muteRig()
+    await r.live.start()
+    await r.ask()
+    r.live.mute(true)
+    r.turns[0]!.turn.speaking()
+    r.live.mute(false)
+    expect(alive(r)).toBe(1)
+    await r.sound(-45, 1500)
+    await r.steps(speech(-18, 900))
+    expect(r.stops).toBe(1)
+    expect(r.live.phase).toBe('hearing')
+  })
+  test('toggle: no argument flips it; the same value twice changes nothing and says nothing', async () => {
+    const r = muteRig()
+    await r.live.start()
+    expect(r.live.mute()).toBe(true)
+    expect(r.live.mute()).toBe(false)
+    expect(r.live.mute(false)).toBe(false)
+    expect(r.live.mute(true)).toBe(true)
+    expect(r.live.mute(true)).toBe(true)
+    expect(r.mutes).toEqual([[true, false], [false, false], [true, false]])
+  })
+  test('off: mute does nothing and says false', async () => {
+    const r = muteRig()
+    expect(r.live.mute(true)).toBe(false)
+    expect(r.live.muted).toBe(false)
+    expect(r.mutes).toEqual([])
+  })
+  test('muted time is not silence: Live does not end as idle while muted, and the idle clock starts again on unmute', async () => {
+    const r = muteRig({ options: { idleOffMs: 10_000 } })
+    await r.live.start()
+    await r.sound(ROOM, 5000)
+    r.live.mute(true)
+    await r.sound(ROOM, 30_000)
+    expect(r.live.phase).toBe('listening')
+    r.live.mute(false)
+    await r.sound(ROOM, 9000)
+    expect(r.live.phase).toBe('listening') // not 10 s since the unmute
+    await r.sound(ROOM, 1500)
+    expect(r.why).toBe('idle')
+    closed(r)
+  })
+  test('a forgotten mute does not hold the mic for ever: it ends as idle after mutedMaxMs', async () => {
+    const r = muteRig({ options: { idleOffMs: 10_000, mutedMaxMs: 60_000 } })
+    await r.live.start()
+    r.live.mute(true)
+    await r.sound(ROOM, 55_000)
+    expect(r.live.phase).toBe('listening')
+    await r.sound(ROOM, 8000)
+    expect(r.why).toBe('idle')
+    closed(r)
+    expect(MUTED_MAX_MS).toBeGreaterThan(300_000)
+  })
+  test('mutedMaxMs Infinity (a phone call): never ends by itself', async () => {
+    const r = muteRig({ options: { idleOffMs: 10_000, mutedMaxMs: Infinity } })
+    await r.live.start()
+    r.live.mute(true)
+    await r.sound(ROOM, 3_600_000)
+    expect(r.live.phase).toBe('listening')
+  })
+  test('stopping Live clears the mute, gives the stream back enabled, and the next Live starts unmuted', async () => {
+    const r = muteRig()
+    await r.live.start()
+    r.live.mute(true)
+    r.live.stop()
+    expect(r.live.muted).toBe(false)
+    expect(r.mic.tracks[0]!.enabled).toBe(true)
+    expect(r.mic.tracks[0]!.stopped).toBe(true)
+    await r.live.start()
+    expect(r.live.muted).toBe(false)
+    expect(r.mic.tracks[1]!.enabled).toBe(true)
+    await r.sound(ROOM, 300)
+    await r.ask()
+    expect(r.said.length).toBe(1)
+  })
+  test('a mute pressed while the mic is still opening applies as soon as it is open', async () => {
+    const r = muteRig()
+    const starting = r.live.start()
+    expect(r.live.mute(true)).toBe(true)
+    await starting
+    expect(r.mic.tracks[0]!.enabled).toBe(false)
+    expect(alive(r)).toBe(0)
+    await r.steps(speech(VOICE, 1500)); await r.sound(ROOM, 2000)
+    expect(r.said.length).toBe(0)
+  })
+  test('pause and mute are independent: muting does not pause, and Live stays on while muted', async () => {
+    const r = muteRig()
+    await r.live.start()
+    r.live.mute(true)
+    expect(r.live.phase).toBe('listening')
+    expect(r.stops).toBe(0)
+    expect(r.phases).not.toContain('paused')
+  })
+})
+
+describe('live: mute through the talk SDK', () => {
+  const sdkRig = (profile: 'owner' | 'app' = 'owner') => {
+    const clock = fakeClock()
+    const mic = fakeMic(clock, { asyncStop: true })
+    let feed: ((db: number) => void) | null = null
+    const { sdk, host } = createPageSDK({
+      profile, bot: 'demo', kv: memoryKV(), transport: fakeTransport().t, speech: fakeSpeech().out,
+      recorder: { ...mic.deps, meter: (_s, fn) => { feed = fn; return () => { feed = null } } },
+      mic: true, secure: true, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    })
+    const sound = async (db: number, ms: number) => { for (let t = 0; t < ms; t += LEVEL_EVERY_MS) { clock.advance(LEVEL_EVERY_MS); feed?.(db); await flush(3) } }
+    return { sdk, host, mic, sound }
+  }
+  test('live.mute(): the state and the live event say it; omitted toggles; off answers false; stop clears it', async () => {
+    const r = sdkRig()
+    const events: boolean[] = []
+    r.sdk.on('live', l => events.push(l.micMuted))
+    expect(await r.sdk.live.mute(true)).toBe(false)
+    expect(r.sdk.getState().live.micMuted).toBe(false)
+    await r.sdk.live.start(); await flush()
+    await r.sound(ROOM, 300)
+    expect(await r.sdk.live.mute(true)).toBe(true)
+    expect(r.sdk.getState().live).toMatchObject({ on: true, micMuted: true, phase: 'listening' })
+    await r.sound(VOICE, 1500); await r.sound(ROOM, 1500)
+    expect(r.sdk.getState().live).toMatchObject({ micMuted: true, phase: 'listening', note: null })
+    expect(await r.sdk.live.mute()).toBe(false)
+    expect(r.sdk.getState().live.micMuted).toBe(false)
+    expect(await r.sdk.live.mute()).toBe(true)
+    await r.sdk.live.stop()
+    expect(r.sdk.getState().live).toMatchObject({ on: false, micMuted: false })
+    expect(events).toContain(true)
+    expect(events.at(-1)).toBe(false)
+    await r.sdk.live.start(); await flush()
+    expect(r.sdk.getState().live.micMuted).toBe(false)
+    r.host.dispose()
+  })
+  test('live.mute() takes a boolean or nothing', async () => {
+    const r = sdkRig()
+    await expect(r.sdk.live.mute('yes' as unknown as boolean)).rejects.toThrow('mute takes true, false or nothing')
+    r.host.dispose()
   })
 })
 

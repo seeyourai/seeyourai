@@ -8,7 +8,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { createPageSDK, type LiveState, type SdkState, type TalkPhase } from '../packages/talk-sdk/src/browser/sdk.ts'
 import type { LiveChatEnd, LiveNote } from '../packages/talk-sdk/src/browser/live-chat.ts'
-import { FACE, HINTS, LIVE_WORDS, ORB_WORDS } from '../packages/talk-sdk/src/react/words.ts'
+import { FACE, HINTS, LIVE_WORDS, MUTE_WORDS, ORB_WORDS, RECORDING_WORDS } from '../packages/talk-sdk/src/react/words.ts'
+import { createHoldGesture, type HoldGesture } from '../packages/talk-sdk/src/browser/hold-gesture.ts'
 import { orbLook, type OrbLook } from '../packages/talk-sdk/src/react/orb-look.ts'
 import type { TurnStep } from '../packages/talk-sdk/src/browser/turn-news.ts'
 import type { Level } from '../packages/talk-sdk/src/browser/level.ts'
@@ -17,7 +18,8 @@ import { fakeClock, fakeMic, fakeSpeech, fakeTransport } from './talk-sdk-fakes.
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../packages/talk-sdk/src/react/${f}`)
 type Piece = (p: Record<string, unknown>) => ReactElement | null
-const { Answer, Conversation, HoldButton, LiveButton, LiveNews, LiveSign, Orb, OrbWord, TalkStage } = (await ui('index.ts')) as { [k in 'Answer' | 'Conversation' | 'HoldButton' | 'LiveButton' | 'LiveNews' | 'LiveSign' | 'Orb' | 'OrbWord' | 'TalkStage']: Piece }
+const { Answer, Conversation, HoldButton, LiveButton, LiveNews, LiveSign, LockHint, MutedBanner, MuteButton, Orb, OrbWord, RecordingBar, TalkStage } = (await ui('index.ts')) as { [k in 'Answer' | 'Conversation' | 'HoldButton' | 'LiveButton' | 'LiveNews' | 'LiveSign' | 'LockHint' | 'MutedBanner' | 'MuteButton' | 'Orb' | 'OrbWord' | 'RecordingBar' | 'TalkStage']: Piece }
+const { useHoldToTalk } = (await ui('hooks.ts')) as { useHoldToTalk(sdk: unknown, o?: { gesture?: boolean }): { gesture: unknown } }
 const { JUST_OFF_MS, justOff, watchOff } = (await ui('just-off.ts')) as {
   JUST_OFF_MS: number
   justOff(sdk: unknown, now?: () => number): boolean
@@ -135,6 +137,79 @@ describe('pieces', () => {
       expect(s).not.toContain('not listening')
       expect(s.includes('psdk-bars')).toBe(phase === 'listening' || phase === 'hearing')
     }
+  })
+  test('mute: a real button with its state, only while live talk is on, and the sign says so', () => {
+    expect(html(h(MuteButton, make()))).toBe('')
+    expect(html(h(MutedBanner, make()))).toBe('')
+    const on = html(h(MuteButton, make({ live: { on: true, phase: 'listening' } })))
+    expect(on).toContain('<button type="button"')
+    expect(on).toContain('aria-pressed="false"')
+    expect(on).toContain(`aria-label="${MUTE_WORDS.mute}"`)
+    expect(on).toContain(`>${MUTE_WORDS.muteShort}<`)
+    expect(on).toContain('role="status"')
+    const muted = html(h(MuteButton, make({ live: { on: true, phase: 'listening', micMuted: true } })))
+    expect(muted).toContain('aria-pressed="true"')
+    expect(muted).toContain(`aria-label="${MUTE_WORDS.unmute}"`)
+    expect(muted).toContain('psdk-mute on')
+    const small = html(h(MuteButton, { ...make({ live: { on: true, phase: 'listening' } }), small: true }))
+    expect(small).toContain('psdk-mute small')
+    expect(small).not.toContain(`>${MUTE_WORDS.muteShort}<`)
+    expect(html(h(MutedBanner, make({ live: { on: true, phase: 'listening', micMuted: true } })))).toContain(MUTE_WORDS.muted)
+    expect(html(h(MutedBanner, make({ live: { on: true, phase: 'listening' } })))).toBe('')
+    // The sign: "Mic is muted", no level bars, an amber class; unmuted it is as it was.
+    const sign = html(h(LiveSign, make({ live: { on: true, phase: 'listening', micMuted: true }, phase: 'waiting' })))
+    expect(sign).toContain(LIVE_WORDS.micMuted!)
+    expect(sign).toContain('psdk-sign listening muted')
+    expect(sign).not.toContain('psdk-bars')
+    expect(sign).not.toContain(LIVE_WORDS.micOn)
+    expect(html(h(LiveSign, make({ live: { on: true, phase: 'listening' }, phase: 'waiting' })))).toContain(LIVE_WORDS.micOn)
+  })
+  test('recording bar: nothing by default; the hook gives a gesture only when asked', () => {
+    const got: unknown[] = []
+    const Probe = ({ sdk, o }: { sdk: unknown; o?: { gesture?: boolean } }) => { got.push(useHoldToTalk(sdk, o).gesture); return null }
+    const { sdk } = make()
+    html(h(Probe, { sdk }))
+    html(h(Probe, { sdk, o: { gesture: true } }))
+    expect(got[0]).toBeNull()
+    expect(got[1]).not.toBeNull()
+  })
+  test('recording bar: the timer, the hint, armed, locked, cancelled', () => {
+    const clock = fakeClock()
+    const acts: string[] = []
+    const g: HoldGesture = createHoldGesture({ now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout }, a => { acts.push(a) })
+    const bar = () => html(h(RecordingBar, { gesture: g }))
+    const lock = () => html(h(LockHint, { gesture: g }))
+    expect([bar(), lock()]).toEqual(['', ''])
+    g.down({ x: 200, y: 700 })
+    g.recording()
+    clock.advance(3_000)
+    // (The view is read from the clock when it is drawn; the timer moves on its own second.)
+    expect(bar()).toContain('0:03')
+    expect(bar()).toContain(RECORDING_WORDS.slide)
+    expect(bar()).toContain('aria-label="Recording"')
+    expect(bar()).not.toContain('<button')
+    expect(lock()).toContain('psdk-lock')
+    expect(lock()).toContain('aria-hidden="true"')
+    g.move({ x: 100, y: 702 })
+    expect(bar()).toContain('psdk-recbar armed')
+    expect(bar()).toContain(RECORDING_WORDS.release)
+    g.move({ x: 190, y: 700 })
+    expect(bar()).not.toContain('armed')
+    g.move({ x: 200, y: 600 })
+    const locked = bar()
+    expect(locked).toContain('psdk-recbar locked')
+    expect(locked).toContain(`>${RECORDING_WORDS.cancel}<`)
+    expect(locked).toContain(`>${RECORDING_WORDS.send}<`)
+    expect(locked.match(/<button type="button"/g)?.length).toBe(2)
+    expect(lock()).toBe('')
+    g.up()
+    expect(acts).toEqual(['start'])
+    g.cancel()
+    expect(acts).toEqual(['start', 'cancel'])
+    expect(bar()).toContain('psdk-recbar cancelled')
+    expect(bar()).toContain(RECORDING_WORDS.cancelled)
+    clock.advance(1_300)
+    expect(bar()).toBe('')
   })
   test('a sentence for every end and every note, or the app’s own', () => {
     const ends: Record<LiveChatEnd, true> = {
