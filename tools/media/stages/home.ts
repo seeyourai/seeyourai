@@ -7,12 +7,15 @@
 //
 // arg 'empty': a computer with no bot yet and every required machine check passing, for the welcome.
 // arg 'board': the same machine, with a to-do list on helperbot's Board, two things on it for you.
+// arg 'canvas-a2ui' / 'canvas-view': the same, with helperbot's canvas set: a small A2UI surface (two
+// numbers and three things to tap), or a page of this dashboard (its Board).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 import { newTaskFile } from '../../../src/lib/bot/board.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
+import { applyShow, emptyCanvas, CANVAS_FILE } from '../../../src/lib/channels/canvas.ts'
 import { fence, HOUR, hostStandIns, loopbackFetch, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const PEER_IP = '100.64.0.2'
@@ -211,11 +214,37 @@ function exampleBoard(root: string, now: number): void {
   task(4, 'Confirm the dentist on Friday', 'To Do', ['@human'], 'The dentist asked for a yes or a no by Thursday.', 2000)
 }
 
+/** What helperbot put on its canvas four minutes before the pictures' moment (channels/web/canvas.ts writes the same file). */
+function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view'): void {
+  const V = '1.0'
+  const item = (n: number, label: string, id: string) => [
+    { id: `b${n}`, component: 'Button', child: `t${n}`, action: { event: { name: 'open', context: { item: id } } } },
+    { id: `t${n}`, component: 'Text', text: label },
+  ]
+  const a2ui = [
+    { version: V, createSurface: { surfaceId: 'today' } },
+    { version: V, updateComponents: { surfaceId: 'today', components: [
+      { id: 'root', component: 'Column', children: ['numbers', 'b1', 'b2', 'b3'] },
+      { id: 'numbers', component: 'Row', children: ['open', 'done'] },
+      { id: 'open', component: 'Metric', label: 'Still to do', value: '3', note: 'two need you' },
+      { id: 'done', component: 'Metric', label: 'Done today', value: '5' },
+      ...item(1, 'Pick the plumber', 'plumber'), ...item(2, 'Confirm the dentist', 'dentist'), ...item(3, 'Collect the parcel before five', 'parcel'),
+    ] } },
+  ]
+  const input = kind === 'a2ui' ? { title: 'This afternoon', a2ui } : { title: "Today's board", view: '/bot/helperbot/board' }
+  const set = applyShow(emptyCanvas('helperbot'), input, new Date(now - 4 * MIN))
+  if (!set.ok) throw new Error(set.error)
+  const web = join(root, '.seeyourai', 'channels', 'helperbot', 'web')
+  mkdirSync(web, { recursive: true })
+  writeFileSync(join(web, CANVAS_FILE), JSON.stringify(set.state))
+}
+
 export async function serve(ctx: StageCtx): Promise<void> {
   const empty = ctx.arg === 'empty'
   const bots = empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
-  if (ctx.arg === 'board') exampleBoard(ctx.root, ctx.now)
+  if (ctx.arg === 'board' || ctx.arg === 'canvas-view') exampleBoard(ctx.root, ctx.now)
+  if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view') exampleCanvas(ctx.root, ctx.now, ctx.arg === 'canvas-a2ui' ? 'a2ui' : 'view')
   const port = ctx.port
   // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.

@@ -27,6 +27,7 @@ import {
 import { usePageSDK } from '../usePageSDK.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
+import { CanvasPane } from '../canvas/CanvasPane.tsx'
 import { BuddyBar, Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, VoicePanel } from '../components/talk-parts.tsx'
 
 /** Page-level prefs (the voice prefs live in the SDK — the SDK's prefs.ts has every key). */
@@ -381,26 +382,29 @@ export function TalkView() {
           </div>
         )}
         {full && notesEl}
-        <div className="talk-main">
-          {!expanded ? <><BuddyBar sdk={sdk} state={state} now={now} onExpand={() => setExpanded(true)} details={details} />{chatEl}</> : (
-            <>
-              {stageEl}
-              <Captions lines={lines} bot={bot} onOpen={() => setExpanded(false)} />
-              {bot && (
-                <ChatComposer
-                  className="talk-type"
-                  bot={bot}
-                  thread={THREAD}
-                  composer
-                  singleLine
-                  placeholder={`Or type to ${bot}`}
-                  sender={askSender}
-                />
-              )}
-              <VoicePanel sdk={sdk} state={state} live={live} />
-              <PrivacyNote state={state} />
-            </>
-          )}
+        <div className="talk-split">
+          <CanvasPane bot={bot} thread={THREAD} lines={lines} formatText={l => stripSuffix(l.text)} />
+          <div className="talk-main">
+            {!expanded ? <><BuddyBar sdk={sdk} state={state} now={now} onExpand={() => setExpanded(true)} details={details} />{chatEl}</> : (
+              <>
+                {stageEl}
+                <Captions lines={lines} bot={bot} onOpen={() => setExpanded(false)} />
+                {bot && (
+                  <ChatComposer
+                    className="talk-type"
+                    bot={bot}
+                    thread={THREAD}
+                    composer
+                    singleLine
+                    placeholder={`Or type to ${bot}`}
+                    sender={askSender}
+                  />
+                )}
+                <VoicePanel sdk={sdk} state={state} live={live} />
+                <PrivacyNote state={state} />
+              </>
+            )}
+          </div>
         </div>
         {/* Below the part that scrolls, so it is on screen for as long as the mic is on. (The conversation has it at its composer.) */}
         {expanded && <LiveSign sdk={sdk} state={state} className="talk-sign" />}

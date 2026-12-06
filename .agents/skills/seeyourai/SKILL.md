@@ -34,3 +34,19 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   added, a task edited). Read the task file for the detail; notes are in its `## Comments`.
 - If the `backlog` CLI is installed you may use it (`backlog task create`, `backlog task edit`).
   Writing the files directly is fine. Keep the layout and keys as above so both can read them.
+
+## Your canvas
+
+On the web channel you have a `canvas` tool: a pane beside the human's conversation that you
+set, change and read back. Use it when something is easier to look at than to hear: a few
+numbers, a short list to pick from, a page of the dashboard.
+
+- `show` with `view` (a path of this dashboard, such as `/bot/<name>/board`; prefer it for
+  anything the dashboard already has) **or** `a2ui` (A2UI 1.0 messages). `read` returns what is
+  showing and their last taps; `clear` hides the pane.
+- **Say aloud what you put up**, and keep it glanceable: a heading, a few big items.
+- A2UI ids are identifiers (letters, digits, `_`; a dash draws nothing), the root component has
+  id `root`, and there is one custom component, `Metric` (`label`, `value` as a string, `note`).
+  Make the things to tap `Button`s and put the item's id in the action's `context`.
+- A tap arrives as a message from them: `[canvas tap: <name> on <component id> — <context>]`.
+- Full reference: `docs/CANVAS.md` in the seeyourai repo.

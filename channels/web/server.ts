@@ -33,6 +33,10 @@
  * bot's own. Reaction lines carry no `direction`, so the "in" filter below never
  * mistakes one for a message.
  *
+ * THE CANVAS (./canvas.ts). The `canvas` tool puts a page or an A2UI surface in a pane beside the
+ * human's conversation: it writes `canvas.json` next to the threads, and the dashboard's daemon
+ * shows it. A tap on it arrives like any message from the human.
+ *
  * INJECT MODE (./inject.ts, BOT_CHANNEL_DELIVERY=inject): the same envelope typed
  * into the bot's tmux session, for a Claude Code that ignores notifications.
  *
@@ -49,6 +53,7 @@ import { randomBytes } from 'crypto'
 import { channelEnvelope, inject } from './inject.ts'
 import { copyOutboundFiles, withMarkers } from './outbound.ts'
 import { describePolicy, resolveFilePolicy } from './file-policy.ts'
+import { CANVAS_TOOL, runCanvas } from './canvas.ts'
 import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
@@ -132,6 +137,8 @@ const mcp = new StdioMcpServer(
       `SENDING A PICTURE, VIDEO OR FILE BACK. Pass \`files: ["/abs/path.png", …]\` to \`reply\`: each file is copied into ${ATTACHMENTS_DIR} and shown in the chat: a picture inline, a video (mp4, webm, mov, m4v) as a player, anything else as a download with its own name. Several pictures in one reply show as an album. Only files in that directory are shown.${FILE_LIMIT ? ` ${FILE_LIMIT}` : ''}`,
       '',
       'REACTIONS. When the human taps an emoji on a message you get a short note like `[reaction 👍 on your message "…"]` — an acknowledgment, not a question; do not reply to it unless it answers something you asked. To react yourself (e.g. a quick 👍 instead of a "got it" reply), call `react` with { thread, message_id, emoji } — message_id is the `id` of the message you are reacting to.',
+      '',
+      'THE CANVAS. The `canvas` tool puts something beside their conversation for them to look at: a page of the dashboard, or a small A2UI surface. A message like `[canvas tap: pick on b1 — {"item":"one"}]` is the human tapping something you put there; it is the human talking, answer it as you would a spoken request.',
     ]).join('\n'),
   },
 )
@@ -172,6 +179,7 @@ const TOOLS = [
       required: ['thread', 'message_id', 'emoji'],
     },
   },
+  CANVAS_TOOL,
 ]
 
 mcp.onRequest('tools/list', async () => ({ tools: TEXT_REPLIES ? [] : TOOLS }))
@@ -233,6 +241,7 @@ async function react(args: { thread?: unknown; message_id?: unknown; emoji?: unk
 
 mcp.onRequest('tools/call', async req => {
   if (req.params.name === 'react') return react((req.params.arguments || {}) as Record<string, unknown>)
+  if (req.params.name === 'canvas') return runCanvas(req.params.arguments, { dir: CHAT_DIR, bot: SELF })
   if (req.params.name !== 'reply') throw new Error(`unknown tool: ${req.params.name}`)
   const args = (req.params.arguments || {}) as { text?: string; thread?: string; files?: unknown }
   let text = String(args.text ?? '')

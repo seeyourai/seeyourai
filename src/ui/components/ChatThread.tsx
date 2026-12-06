@@ -18,7 +18,7 @@
 // is plain (never markers, links or HTML) and attachments are names only.
 
 import {
-  useEffect, useLayoutEffect, useRef, useState,
+  useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type ClipboardEvent as ReactClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject,
 } from 'react'
 import { api, type ChannelItem, type ChatLine } from '../api.ts'
@@ -40,6 +40,8 @@ import { SOURCE_LABEL } from '../chat-activity.ts'
 import { partiesOf, whoOf } from '../chat-people.ts'
 import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, type Channel, type ChatFilter } from '../chat-timeline.ts'
 import { copyText } from '../copy-text.ts'
+import { canvasStore } from '../canvas/store.ts'
+import { parseTap, tapRowText } from '../canvas/phone.ts'
 
 /** A code block in a message: monospace, scrolls sideways, its own Copy (just this block). */
 function CodeBlock({ code, copy, lang }: { code: string; copy: string; lang?: string }) {
@@ -552,6 +554,19 @@ function EventRow({ bot, item, you }: { bot: string; item: ChannelItem; you: str
   )
 }
 
+/** A tap on the bot's canvas, as the person's slim row ("Tapped: Confirm the dentist"): the bot's own message stays as it was sent. */
+function TapRow({ text, ts }: { text: string; ts: string }) {
+  return (
+    <div className="chat-event chat-tap" role="note">
+      <div className="chat-event-line tiny">
+        <span className="chat-src">Canvas</span>
+        <span className="chat-event-text">{text}</span>
+        <span className="chat-event-time">{timeOf(ts)}</span>
+      </div>
+    </div>
+  )
+}
+
 /** A run of background events as one line, "+N background events"; tap to list them. */
 function FoldRow({ bot, items, you }: { bot: string; items: readonly ChannelItem[]; you: string }) {
   const [open, setOpen] = useState(false)
@@ -575,6 +590,9 @@ export function ChatThread({
   reactions: reactionsOn = false, reactor, links = false, others, filter,
 }: ChatThreadProps) {
   const rows = buildTimeline(lines, others ?? [], { filter })
+  // A tap row names the Button tapped, from the canvas as it is now: redrawn when the canvas changes.
+  useSyncExternalStore(canvasStore.subscribe, canvasStore.version, canvasStore.version)
+  const canvasMessages = canvasStore.get(bot)?.messages
   const lineText = (l: ChatLine) => (formatText ? formatText(l) : l.text)
   // The viewer's picture, by address; it pages through every picture and video of the loaded lines.
   const [viewing, setViewing] = useState<string | null>(null)
@@ -682,6 +700,8 @@ export function ChatThread({
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
           if (r.item) return <TelegramBubble key={r.key} item={r.item} youLabel={youLabel} botLabel={botLabel ?? bot} />
           const l = r.line!
+          const tap = l.direction === 'in' ? parseTap(lineText(l)) : null
+          if (tap) return <TapRow key={r.key} text={tapRowText(tap, canvasMessages)} ts={l.ts} />
           return (
             <MessageRow key={r.key} bot={bot} line={l} text={lineText(l)}
               reactions={shownReactions(l)} canReact={reactionsOn} picking={picker === l.id} links={links}
@@ -694,7 +714,7 @@ export function ChatThread({
       {live !== undefined && (
         <div className="chat-status tiny faint">{live ? '● live' : '○ reconnecting'}</div>
       )}
-      {!readOnly && composerNote}
+      {!readOnly && composerNote && <div className="chat-note-slot">{composerNote}</div>}
       <ChatComposer
         bot={bot}
         thread={thread}
