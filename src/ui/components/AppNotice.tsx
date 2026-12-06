@@ -1,11 +1,11 @@
 // The quiet app notice (ui/app-notice.ts decides): one slim row on Home, one line on More. No modal,
 // nothing animated. Home's row is dismissed with ×, remembered in this browser for that version, so
-// a newer build brings it back. In the Android app an update is installed by the app itself (its own
-// "Update available" prompt); the row says so and has no button.
+// a newer build brings it back. In the Android app an update is installed by the app itself: with an
+// app that has `app.install` (update >= 2) the row has an Update button, else it says the app will offer it.
 
 import { useEffect, useState } from 'react'
 import { ANDROID_LATEST_URL, androidLink, type AndroidLink } from '../android-app.ts'
-import { appNotice, isAndroidUa, noticeKey, readAppFacts, readUpdateInfo, type AppFacts, type AppNotice as Notice, type AppUpdateInfo } from '../app-notice.ts'
+import { appNotice, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readUpdateInfo, type InstallPhase, type AppFacts, type AppNotice as Notice, type AppUpdateInfo } from '../app-notice.ts'
 
 const DISMISS_KEY = 'sya:app-notice-dismissed'
 const read = (): string | null => { try { return localStorage.getItem(DISMISS_KEY) } catch { return null } }
@@ -30,25 +30,40 @@ export function useAppNotice() {
     }
     return () => { live = false; off() }
   }, [app.canCheck])
+  const [phase, setPhase] = useState<InstallPhase>('idle')
+  const install = () => {
+    const b = (window as unknown as { seeyourai?: { call(n: string, a?: unknown): Promise<unknown> } }).seeyourai
+    if (!b) return
+    setPhase('starting')
+    const done = (reply: unknown, error?: unknown) => {
+      const o = installOutcome(reply, error)
+      setPhase(o.phase)
+      if (o.hide) {
+        setUpdate({ available: false })
+        b.call('app.checkUpdate', {}).then(d => { const u = readUpdateInfo(d); if (u) setUpdate(u) }, () => {})
+      }
+    }
+    b.call('app.install', {}).then(r => done(r), e => done(undefined, e ?? {}))
+  }
   const n = appNotice({ app, update, latest, androidUa: isAndroidUa(typeof navigator === 'undefined' ? '' : navigator.userAgent), dismissed })
-  return { ...n, dismiss: (x: Notice) => { write(noticeKey(x)); setDismissed(noticeKey(x)) } }
+  return { ...n, canInstall: app.canInstall, phase, install, dismiss: (x: Notice) => { write(noticeKey(x)); setDismissed(noticeKey(x)) } }
 }
 
 /** Home: one slim row, with a × that hides it until a newer version. */
 export function HomeAppNotice() {
-  const { home, dismiss } = useAppNotice()
+  const { home, dismiss, canInstall, phase, install } = useAppNotice()
   if (!home) return null
   const get = home.kind === 'get'
+  const v = installView(canInstall, phase, home.kind === 'get' ? '' : home.versionName)
   return (
-    <div className="flex items-center gap-2 min-h-11 mt-3 pl-3 pr-0.5 rounded-card border border-line-soft bg-surface text-[13px]" data-testid="app-notice" data-kind={home.kind}>
+    <div className="flex items-center gap-2 min-h-11 mt-3 py-1.5 pl-3 pr-0.5 rounded-card border border-line-soft bg-surface text-[13px]" data-testid="app-notice" data-kind={home.kind}>
       <span aria-hidden>📱</span>
       <span className="flex-1 min-w-0 text-dim [overflow-wrap:anywhere]">
         {get
-          ? <a className="text-fg" href={home.link.href} download={home.link.download}>Get the Android app</a>
-          : <b className="font-semibold text-fg">App update available</b>}
-        <span> · {home.kind === 'get' ? home.link.versionName : home.versionName}</span>
-        {!get && <span className="block text-[11.5px] text-faint">The app will offer to install it.</span>}
+          ? (<><a className="text-fg" href={home.link.href} download={home.link.download}>Get the Android app</a><span> · {home.link.versionName}</span></>)
+          : (<><b className="font-semibold text-fg">App update available</b><span className="block text-[11.5px] text-faint" role="status">{v.line}</span></>)}
       </span>
+      {!get && v.button && <button type="button" className="btn quiet flex-none" disabled={v.disabled} onClick={install} data-testid="app-install">{v.button}</button>}
       <button type="button" className="flex-none w-11 min-h-11 border-0 bg-[transparent] cursor-pointer text-dim text-[16px]" aria-label="Hide this" title="Hide this" onClick={() => dismiss(home)}>×</button>
     </div>
   )
@@ -56,8 +71,9 @@ export function HomeAppNotice() {
 
 /** More: the link (a browser), the update (the app), or a quiet "up to date". Always there when it has something to say. */
 export function MoreAppNotice() {
-  const { more } = useAppNotice()
+  const { more, canInstall, phase, install } = useAppNotice()
   if (!more) return null
+  const v = installView(canInstall, phase, more.kind === 'update' ? more.versionName : '')
   if (more.kind === 'uptodate') return <p className="mt-3 px-0.5 text-[12px] text-faint" data-testid="app-notice" data-kind="uptodate">Android app {more.versionName} · up to date</p>
   return (
     <div className="card more-list mt-3" data-testid="app-notice" data-kind={more.kind}>
@@ -76,9 +92,10 @@ export function MoreAppNotice() {
           <div className="more-row" data-testid="android-app">
             <span className="more-ic" aria-hidden>📱</span>
             <span className="t">
-              <span className="n">App update available · {more.versionName}</span>
-              <span className="s">The app will offer to install it</span>
+              <span className="n">App update available</span>
+              <span className="s" role="status">{v.line.replace(/\.$/, '')}</span>
             </span>
+            {v.button && <button type="button" className="btn quiet flex-none" disabled={v.disabled} onClick={install} data-testid="app-install">{v.button}</button>}
           </div>
         )}
     </div>

@@ -2,11 +2,11 @@
 
 import { describe, expect, test } from 'bun:test'
 import { androidLink } from '../src/ui/android-app.ts'
-import { appNotice, isAndroidUa, noticeKey, readAppFacts, readUpdateInfo, type NoticeInput } from '../src/ui/app-notice.ts'
+import { appNotice, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readUpdateInfo, type NoticeInput } from '../src/ui/app-notice.ts'
 
 const latest = androidLink({ versionCode: 9, versionName: '2026.12.17' })
-const inApp = { inApp: true, canCheck: true, installed: '2026.12.16' }
-const browser = { inApp: false, canCheck: false, installed: null }
+const inApp = { inApp: true, canCheck: true, canInstall: false, installed: '2026.12.16' }
+const browser = { inApp: false, canCheck: false, canInstall: false, installed: null }
 const base: NoticeInput = { app: browser, update: null, latest, androidUa: false, dismissed: null }
 
 describe('appNotice', () => {
@@ -25,7 +25,7 @@ describe('appNotice', () => {
     expect(appNotice({ ...base, app: { ...inApp, installed: null }, update: { available: false } }).more).toBeNull()
   })
   test('in an older app (no update capability): nothing on Home, the plain link on More', () => {
-    const r = appNotice({ ...base, app: { inApp: true, canCheck: false, installed: null }, androidUa: true })
+    const r = appNotice({ ...base, app: { inApp: true, canCheck: false, canInstall: false, installed: null }, androidUa: true })
     expect(r.home).toBeNull()
     expect(r.more?.kind).toBe('get')
   })
@@ -61,12 +61,41 @@ describe('readers', () => {
     for (const x of [null, 'x', {}, { available: true }, { available: true, versionName: '"><x' }]) expect(readUpdateInfo(x)).toBeNull()
   })
   test('window.seeyourai: in the app or not, with its version and the update capability', () => {
-    expect(readAppFacts({})).toEqual({ inApp: false, canCheck: false, installed: null })
-    expect(readAppFacts({ seeyourai: { shellVersion: '1.0', capabilities: { call: 4, update: 1 }, call() {}, on() {} } })).toEqual({ inApp: true, canCheck: true, installed: '1.0' })
-    expect(readAppFacts({ seeyourai: { capabilities: { call: 4 }, call() {}, on() {} } })).toEqual({ inApp: true, canCheck: false, installed: null })
+    expect(readAppFacts({})).toEqual({ inApp: false, canCheck: false, canInstall: false, installed: null })
+    expect(readAppFacts({ seeyourai: { shellVersion: '1.0', capabilities: { call: 4, update: 1 }, call() {}, on() {} } })).toEqual({ inApp: true, canCheck: true, canInstall: false, installed: '1.0' })
+    expect(readAppFacts({ seeyourai: { shellVersion: '1.0', capabilities: { update: 2 }, call() {}, on() {} } })).toEqual({ inApp: true, canCheck: true, canInstall: true, installed: '1.0' })
+    expect(readAppFacts({ seeyourai: { capabilities: { call: 4 }, call() {}, on() {} } })).toEqual({ inApp: true, canCheck: false, canInstall: false, installed: null })
   })
   test('Android user agents', () => {
     expect(isAndroidUa('Mozilla/5.0 (Linux; Android 15; Pixel) Chrome/130 Mobile')).toBe(true)
     expect(isAndroidUa('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)')).toBe(false)
+  })
+})
+
+describe('the Update button', () => {
+  const V = '2026.12.17'
+  test('capability 1 keeps the sentence (as the second line) and has no button', () => {
+    for (const p of ['idle', 'starting', 'started', 'busy', 'failed'] as const) {
+      expect(installView(false, p, V)).toEqual({ button: null, disabled: false, line: `${V} · the app will offer to install it` })
+    }
+  })
+  test('capability 2: a button, then each phase', () => {
+    expect(installView(true, 'idle', V)).toEqual({ button: 'Update', disabled: false, line: V })
+    expect(installView(true, 'starting', V)).toEqual({ button: 'Starting…', disabled: true, line: V })
+    expect(installView(true, 'started', V)).toEqual({ button: null, disabled: true, line: 'Installing… follow the prompt' })
+    expect(installView(true, 'busy', V)).toEqual({ button: null, disabled: true, line: 'Already downloading' })
+    const f = installView(true, 'failed', V)
+    expect(f.button).toBe('Update')
+    expect(f.disabled).toBe(false)
+    expect(f.line).not.toBe(V)
+  })
+  test('each reply of app.install', () => {
+    expect(installOutcome({ started: true, versionName: '1', versionCode: 2 })).toEqual({ phase: 'started', hide: false })
+    expect(installOutcome({})).toEqual({ phase: 'failed', hide: false })
+    expect(installOutcome(undefined, { code: 'busy' })).toEqual({ phase: 'busy', hide: false })
+    expect(installOutcome(undefined, { code: 'no-update' })).toEqual({ phase: 'idle', hide: true })
+    expect(installOutcome(undefined, { code: 'unsupported' })).toEqual({ phase: 'failed', hide: false })
+    expect(installOutcome(undefined, new Error('x'))).toEqual({ phase: 'failed', hide: false })
+    expect(installOutcome(undefined, {})).toEqual({ phase: 'failed', hide: false })
   })
 })

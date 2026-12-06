@@ -7,15 +7,18 @@
 //   in an Android browser, a build on offer     ->  "Get the Android app" (Home: dismissible; More: always)
 //   anything else                               ->  nothing on Home; More keeps its link when a build exists
 //
-// The bridge (apps/android Bridge.kt, capability `update` 1) lets the page ASK whether an update
-// exists (`app.checkUpdate`, the `app.update` event) but has no message that starts the install: the
-// app shows its own "Update available" prompt. So the update row has no button; it says the app
-// will offer it. Only a dashboard's own answer (GET /api/android/latest) is a link to the APK.
+// The bridge (apps/android Bridge.kt, capability `update`) lets the page ASK whether an update exists
+// (`app.checkUpdate`, the `app.update` event). At `update` 1 it cannot start the install: the app shows
+// its own "Update available" prompt, so the row says the app will offer it. At `update` 2 the page may
+// send `app.install {}` and the row has an Update button (installView / installOutcome below).
+// Only a dashboard's own answer (GET /api/android/latest) is a link to the APK.
 
 import { type AndroidLink } from './android-app.ts'
 
 /** The least `capabilities.update` that has `app.checkUpdate` and the `app.update` event. */
 export const UPDATE_CAPABILITY = 1
+/** The least `capabilities.update` that has `app.install`. */
+export const INSTALL_CAPABILITY = 2
 
 /** What the app says about a newer build. */
 export interface AppUpdateInfo { available: boolean; versionName?: string }
@@ -26,6 +29,8 @@ export interface AppFacts {
   inApp: boolean
   /** The app has `app.checkUpdate` / `app.update`. */
   canCheck: boolean
+  /** The app has `app.install` (update >= 2): the row may carry an Update button. */
+  canInstall: boolean
   /** The installed versionName the app reports, if it does. */
   installed: string | null
 }
@@ -42,11 +47,12 @@ export function readUpdateInfo(data: unknown): AppUpdateInfo | null {
 /** What `window.seeyourai` says about the app; all false/null outside it. */
 export function readAppFacts(w: object): AppFacts {
   const b = (w as { seeyourai?: unknown }).seeyourai as { shellVersion?: unknown; capabilities?: Record<string, unknown>; call?: unknown; on?: unknown } | undefined
-  if (!b || typeof b !== 'object') return { inApp: false, canCheck: false, installed: null }
+  if (!b || typeof b !== 'object') return { inApp: false, canCheck: false, canInstall: false, installed: null }
   const cap = b.capabilities?.update
   const canCheck = typeof cap === 'number' && cap >= UPDATE_CAPABILITY && typeof b.call === 'function' && typeof b.on === 'function'
+  const canInstall = canCheck && (cap as number) >= INSTALL_CAPABILITY
   const v = b.shellVersion
-  return { inApp: true, canCheck, installed: typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(v) ? v : null }
+  return { inApp: true, canCheck, canInstall, installed: typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(v) ? v : null }
 }
 
 export type AppNotice =
@@ -85,4 +91,31 @@ export function appNotice(i: NoticeInput): { more: AppNotice | null; home: AppNo
   const homeKind = more && (more.kind === 'update' || (more.kind === 'get' && !i.app.inApp && i.androidUa)) ? more : null
   const home = homeKind && noticeKey(homeKind) !== i.dismissed ? homeKind : null
   return { more, home }
+}
+
+/** Where the Update button is: not tapped, waiting for the app, handed to the app's dialog, or told something. */
+export type InstallPhase = 'idle' | 'starting' | 'started' | 'busy' | 'failed'
+
+/** What a reply (or a rejection's `.code`) from `app.install` means for the row. `hide` = nothing to install any more (re-check with app.checkUpdate). */
+export function installOutcome(reply: unknown, error?: unknown): { phase: InstallPhase; hide: boolean } {
+  if (error === undefined) {
+    const started = !!reply && typeof reply === 'object' && (reply as { started?: unknown }).started === true
+    return started ? { phase: 'started', hide: false } : { phase: 'failed', hide: false }
+  }
+  const code = (error as { code?: unknown } | null)?.code
+  if (code === 'busy') return { phase: 'busy', hide: false }
+  if (code === 'no-update') return { phase: 'idle', hide: true }
+  return { phase: 'failed', hide: false }
+}
+
+/** What the update row shows: the button (and whether it can be tapped) or none, plus the muted second line under "App update available". */
+export function installView(canInstall: boolean, phase: InstallPhase, versionName: string): { button: string | null; disabled: boolean; line: string } {
+  if (!canInstall) return { button: null, disabled: false, line: `${versionName} · the app will offer to install it` }
+  switch (phase) {
+    case 'starting': return { button: 'Starting…', disabled: true, line: versionName }
+    case 'started': return { button: null, disabled: true, line: 'Installing… follow the prompt' }
+    case 'busy': return { button: null, disabled: true, line: 'Already downloading' }
+    case 'failed': return { button: 'Update', disabled: false, line: 'Could not start the update. Try again.' }
+    default: return { button: 'Update', disabled: false, line: versionName }
+  }
 }
