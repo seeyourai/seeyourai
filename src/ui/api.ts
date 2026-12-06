@@ -18,6 +18,7 @@ import type { ActivityEvent } from './activity-rows.ts'
 import type { Board, BoardAction, Priority } from '../lib/bot/board-model.ts'
 import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
 import { feedUrl } from './board-timeline.ts'
+import type { PromptView } from './permission-card.ts'
 export type { ActivityEvent }
 
 export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
@@ -607,6 +608,10 @@ const getJSON = <T>(path: string): Promise<T> => requestJSON<T>(path)
 const postJSON = <T>(path: string, body: unknown): Promise<T> => requestJSON<T>(path, { method: 'POST', json: body ?? {} })
 
 
+/** A bot's tool permission prompts (GET /api/bot/<name>/permissions): `available` false = sign-in is off here, so they cannot be answered from this page. */
+export interface BotPermissions { available: boolean; reason?: 'sign-in-off'; bot?: string; pending: PromptView[]; recent: PromptView[] }
+export type { PromptView }
+
 /** A bot's board (GET /api/bot/<name>/board), and the tasks waiting on the person (GET /api/board/waiting). */
 export type BotBoard = Board & { bot: string }
 export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
@@ -821,6 +826,10 @@ export const api = {
     registerPictures(l.bots)
     return l
   }),
+  permissions: (bot: string) => getJSON<BotPermissions>(`/api/bot/${encodeURIComponent(bot)}/permissions`),
+  /** Allow or Deny one prompt, by its pid. A 409 = answered (or closed) already. */
+  answerPermission: (bot: string, pid: string, behavior: 'allow' | 'deny') =>
+    postJSON<{ ok: true; pid: string; behavior: 'allow' | 'deny'; answeredBy: { surface: 'chat'; label?: string; at: string } }>(`/api/bot/${encodeURIComponent(bot)}/permissions/${encodeURIComponent(pid)}/answer`, { behavior }),
   board: (bot: string) => getJSON<BotBoard>(`/api/bot/${encodeURIComponent(bot)}/board`),
   /** One change on a bot's board; answers the whole board, and whether the bot was mailed about it. */
   boardChange: (bot: string, act: BoardAction) => postJSON<BotBoard & { ok: true; mailed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/board`, act),

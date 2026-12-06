@@ -211,3 +211,20 @@ deny rules in the bot's `.claude/settings.json` apply. A schedule is typed into 
 session and Enter pressed without looking first, so one that fires while a prompt is
 open can answer it: think twice about schedules on such a bot. (A bot on Ollama is
 checked first, and `add --provider ollama` leaves the flag out: [OLLAMA](OLLAMA.md).)
+
+Such a bot's web channel also sends its tool prompts to the dashboard, where they can be answered
+from the bot's Chat ([USING](USING.md#permission-prompts-in-the-chat)). Only a browser signed in with
+the PIN, with sign-in required (`auth require on`), may read or answer them: not `localhost`, not
+another host (even one added with `--chat`), not a browser let in by the network alone. An answer must
+come from the dashboard's own page (its `Origin`), as JSON, and is taken once. The bot sends Claude
+Code a verdict only for a prompt it asked in its current session, and never `allow` for one whose
+input Claude Code shortened (the middle of a long value left out): that one can only be allowed in
+the terminal. The prompt's description is the model's own words and its input can hold anything:
+both are shown as plain text.
+
+This keeps a web page, another computer and a plain request from this machine from answering. It
+does not keep out a program running as your user on this computer: one can append an answer to
+`permissions.jsonl`, sign itself in (this machine may approve a device request), or type into the
+bot's terminal. So on such a bot, a tool rule that lets the bot run commands unasked, or another bot
+on the same computer that runs with `--dangerously-skip-permissions`, can answer its prompts. Restricted and provisioned bots
+never offer it; `BOT_WEB_PERMISSIONS=off` turns it off for any bot.

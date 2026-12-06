@@ -758,6 +758,9 @@ export function ChatThread({
       {live !== undefined && (
         <div className="chat-status tiny faint">{live ? '● live' : '○ reconnecting'}</div>
       )}
+      {/* The note and the composer stay together: in `fit` this dock is what sticks to the screen's
+          bottom, so a note (a permission prompt, Stop speaking) is never under the composer. */}
+      <div className="chat-dock">
       {!readOnly && composerNote && <div className="chat-note-slot">{composerNote}</div>}
       <ChatComposer
         bot={bot}
@@ -772,6 +775,7 @@ export function ChatThread({
         dropRef={rootRef}
         onDragging={setDropping}
       />
+      </div>
       <MediaViewer items={media} index={viewIndex >= 0 ? viewIndex : null} onIndex={i => setViewing(media[i]?.url ?? null)}
         onClose={() => setViewing(null)} over={viewerOver} />
     </div>

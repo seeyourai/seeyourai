@@ -58,6 +58,30 @@ export function requireFull(access: RequestAccess | undefined): Response | null 
   return hasFullAccess(access) ? null : no('not allowed from this device', 403)
 }
 
+/** Why requireOwnerSession refused: `sign-in-off` is the one a page can do something about. */
+export type OwnerRefusal = 'sign-in-off' | 'no-session'
+
+/**
+ * Stricter than requireFull, for what must be the owner's own hand (answering a bot's tool
+ * permission prompt): a real signed-in session, on a computer where sign-in is required. NOT
+ * the network alone (`perimeter`: sign-in off or only watched), this machine itself
+ * (`loopback`: any local process, a bot included), another computer (`host`), the sign-in
+ * pages (`login`), or a request no gate looked at. Null = allowed.
+ */
+export function ownerSessionRefusal(ctx: RouteCtx): OwnerRefusal | null {
+  if (ctx.access === 'full' && ctx.via === 'session' && ctx.signIn === true) return null
+  return ctx.via === 'perimeter' || (ctx.via === 'session' && ctx.signIn === false) ? 'sign-in-off' : 'no-session'
+}
+
+/** The refusal for ownerSessionRefusal, or null when it is the owner's session. */
+export function requireOwnerSession(ctx: RouteCtx): Response | null {
+  const why = ownerSessionRefusal(ctx)
+  if (!why) return null
+  return why === 'sign-in-off'
+    ? no('sign-in is off on this computer: turn it on to answer this here', 403, { reason: why })
+    : no('only a signed-in session may do this', 403, { reason: why })
+}
+
 /**
  * What a bot's name may be in a dashboard path: the same characters the path patterns
  * (`/api/bot/([A-Za-z0-9._-]+)/…`) match. A new bot's name has its own, stricter rule

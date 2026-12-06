@@ -1,5 +1,5 @@
 // A bot's page: its tab bar, and the two tabs that are new here, Chat and Activity (the Activity
-// page's list, components/ActivityFeed.tsx). The other tabs hold the page's existing panels,
+// page's list, components/ActivityFeed.tsx, under the bot's permission log). The other tabs hold the page's existing panels,
 // moved (views/BotPage.tsx).
 
 import { useChatThread } from '../useChatThread.ts'
@@ -11,6 +11,8 @@ import { ChatThread } from './ChatThread.tsx'
 import { ChatFilterChips, useChatChannels } from './ChatChannels.tsx'
 import { ActivityFeed } from './ActivityFeed.tsx'
 import { CanvasSplit } from '../canvas/CanvasPane.tsx'
+import { PermissionLog, PermissionPrompts } from './PermissionPrompts.tsx'
+import { SectionStack } from './Section.tsx'
 
 /** The tabs, as links: each is an address (cmd-click, Back). Scrolls sideways on a phone. */
 export function BotTabBar({ bot, tab, tabs = BOT_TABS }: { bot: string; tab: BotTab; tabs?: readonly (typeof BOT_TABS)[number][] }) {
@@ -60,6 +62,8 @@ export function BotChatTab({ bot }: { bot: string }) {
         others={channels.others}
         filter={channels.filter}
         youLabel="you"
+        // A tool permission prompt waiting for an answer: from its own API only, never from a message.
+        composerNote={<PermissionPrompts bot={bot} />}
       />
     </CanvasSplit>
   )
@@ -67,5 +71,10 @@ export function BotChatTab({ bot }: { bot: string }) {
 
 /** What the bot did: its chat, Telegram, mail, restarts and problems. The Activity page's list, filtered to it. */
 export function BotActivityTab({ bot }: { bot: string }) {
-  return <ActivityFeed bot={bot} />
+  return (
+    <SectionStack>
+      <PermissionLog bot={bot} />
+      <ActivityFeed bot={bot} />
+    </SectionStack>
+  )
 }

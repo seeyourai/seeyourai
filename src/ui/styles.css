@@ -1116,12 +1116,17 @@ textarea.field { resize: vertical; line-height: 1.5; }
 .talk-name-go { color: var(--text-faint); font-weight: 600; }
 .talk-name-link:hover b { text-decoration: underline; }
 /* fit (owner /talk chat): the list is sized in JS so the composer ends at the
- * screen bottom; the composer is ALSO sticky, so it stays on screen if the page
- * is scrolled anyway (chrome taller than the screen, keyboard edge cases). */
+ * screen bottom; the dock (the composer and the note above it, ChatThread's composerNote) is
+ * ALSO sticky, so it stays on screen if the page is scrolled anyway (chrome taller than the
+ * screen, keyboard edge cases), and the composer never covers the note. Outside fit the dock is
+ * no box of its own. */
+.chat-dock { display: contents; }
+.chat-thread.fit .chat-dock { display: block; position: sticky; bottom: 0; z-index: 3; background: var(--bg); }
 .chat-thread.fit .chat-composer {
-  position: sticky; bottom: 0; z-index: 3; background: var(--bg);
+  background: var(--bg);
   padding: 6px 0 max(6px, env(safe-area-inset-bottom));
 }
+.talk-full .chat-dock { flex: none; }
 /* Full screen (owner /talk, talk AND chat): a fixed overlay — never the
  * Fullscreen API, so the phone's status bar stays — sized to the VISIBLE
  * viewport (JS sets height/top from visualViewport, so the composer rides above

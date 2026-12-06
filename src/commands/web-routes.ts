@@ -22,6 +22,7 @@ import { androidRoutes } from './android-routes.ts'
 import { avatarRoutes } from './avatar-routes.ts'
 import { boardRoutes } from './board-routes.ts'
 import { canvasRoutes } from './canvas-routes.ts'
+import { createPermissionRoutes } from './permission-routes.ts'
 import { botAdminRoutes, type BotAdminDeps } from './bot-admin-routes.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { chatRoutes } from './chat-routes.ts'
@@ -125,6 +126,8 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const roster = botNames(opts)
   const feed = opts.chatFeed ?? localChatFeed(opts)
   const harnessDir = opts.harnessDir ?? assets().root()
+  // One per server: it keeps the answer rate.
+  const permissionRoutes = createPermissionRoutes({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome })
   return async (req, ctx = {}) => {
     const url = new URL(req.url)
 
@@ -189,6 +192,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     return (
       (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
       (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
+      (await permissionRoutes(req, url, ctx)) ??
       (await boardRoutes(req, url, ctx, { ...opts, remote })) ??
       (await scheduleRoutes(req, url, ctx, { ...opts, harnessDir })) ??
       (await canvasRoutes(req, url, ctx, opts)) ??

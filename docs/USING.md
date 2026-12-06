@@ -468,6 +468,35 @@ next three runs shown, or a raw cron line under **Advanced**, and the prompt), a
 to `schedules/.trash/`, it is not erased). Each change mails the bot one short line, so it knows. Details:
 [SCHEDULES.md](SCHEDULES.md).
 
+## Permission prompts in the chat
+
+A bot that runs without `--dangerously-skip-permissions` (see [SECURITY](SECURITY.md#permission-prompts))
+stops when it wants to use a tool its rules do not allow yet. Its web channel passes that question
+to the dashboard ([Claude Code's permission relay](https://code.claude.com/docs/en/channels-reference#relay-permission-prompts)),
+and its **Chat** shows it as a card above the composer: "helperbot wants to use Bash", the command or
+file in a monospace block, **Says:** the bot's own words for why (written by the model, so not
+proof of anything), **See more** for the rest of what it sent, then **Deny** and **Allow**. When not all of
+what you would allow is on the card (a long command, a file's new content), **Allow** waits until you
+have opened **See more**. When Claude Code left part of the input out because it was long, it cannot
+be allowed from the chat at all: allow it in the terminal, or **Deny** it here. After you answer, the card says
+"Allowed by you, 15:42" (or Denied) for a moment and goes. Everything on it is plain text: no links,
+no formatting, and characters that hide or reverse text show as ⍰.
+
+The terminal, Telegram and any other channel that relays prompts keep working; the first answer
+from any of them wins. An answer given elsewhere is not seen by the dashboard yet: the card stays until
+the bot restarts, and answering it then does nothing. A card left over when the bot restarts says
+"Bot restarted". The **Activity** tab of a bot's page has a **Permission log** with the last 20
+prompts, what was answered, by which signed-in browser and when.
+
+Only a browser signed in with the PIN can see or answer prompts, so this needs
+[sign-in](#signing-in) on (`auth require on`); without it the log says so and no card is shown. A
+request from this machine's own `localhost`, another host, or a page on another site is refused.
+It is off for restricted and provisioned bots, and for any bot with `BOT_WEB_PERMISSIONS=off` in its
+declaration. Only bots on this computer, for now. The prompts are kept in
+`~/.seeyourai/channels/<bot>/web/permissions.jsonl` (readable by your user only), never in a chat.
+
+![A permission prompt above a bot's chat composer, on a phone](media/chat-permission-prompt-phone.webp)
+
 ## Getting around the dashboard
 
 On a wide screen (1024 px and up) your bots are always down the left, on every page. At the top,
