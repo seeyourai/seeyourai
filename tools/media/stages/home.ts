@@ -6,10 +6,12 @@
 // codebot, and demo-linux, which answered once (buildbot) and then stopped.
 //
 // arg 'empty': a computer with no bot yet and every required machine check passing, for the welcome.
+// arg 'board': the same machine, with a to-do list on helperbot's Board, two things on it for you.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
+import { newTaskFile } from '../../../src/lib/bot/board.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
 import { fence, HOUR, hostStandIns, loopbackFetch, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
@@ -194,10 +196,24 @@ function readyMachine(root: string) {
   }
 }
 
+/** helperbot's backlog/ (Backlog.md's files): two tasks for the person, one for the bot, one done. */
+function exampleBoard(root: string, now: number): void {
+  const dir = join(root, 'bots', 'helperbot', 'backlog')
+  mkdirSync(join(dir, 'tasks'), { recursive: true })
+  writeFileSync(join(dir, 'config.yml'), 'statuses:\n  - To Do\n  - In Progress\n  - Done\ndefault_status: To Do\ntask_prefix: task\n')
+  const task = (n: number, title: string, status: string, assignee: string[], description: string, ordinal: number) =>
+    writeFileSync(join(dir, 'tasks', `task-${n} - ${title}.md`), newTaskFile({ id: `task-${n}`, title, status, assignee, labels: [], ordinal, description }, new Date(now - n * HOUR)))
+  task(1, 'Water the tomatoes', 'Done', ['@helperbot'], 'Watered at 15:00.', 1000)
+  task(2, 'Order new soil sensor batteries', 'In Progress', ['@helperbot'], 'Two AA, from the usual shop.', 1000)
+  task(3, 'Pick the plumber', 'To Do', ['@human'], 'Two quotes came in for the kitchen tap.\n\nThe first is 90 for the visit and 40 an hour; the second is 150 flat, with a week of warranty on the work.\n\nWhich one should I book? Reply on this card and I will make the call.', 1000)
+  task(4, 'Confirm the dentist on Friday', 'To Do', ['@human'], 'The dentist asked for a yes or a no by Thursday.', 2000)
+}
+
 export async function serve(ctx: StageCtx): Promise<void> {
   const empty = ctx.arg === 'empty'
   const bots = empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
+  if (ctx.arg === 'board') exampleBoard(ctx.root, ctx.now)
   const port = ctx.port
   // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.

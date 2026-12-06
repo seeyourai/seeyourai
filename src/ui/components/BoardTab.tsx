@@ -7,8 +7,9 @@
 import { useEffect, useState } from 'react'
 import { api, type BotBoard } from '../api.ts'
 import { assigneeKind, HUMAN, PRIORITIES, priorityOf, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
-import { chipLabel, dropIndex, laneOf, parseLabels } from '../board-view.ts'
-import { usePoll } from '../hooks.ts'
+import { cardOpen, chipLabel, dropIndex, laneOf, parseLabels } from '../board-view.ts'
+import { botTabHref, boardTaskOf } from '../bot-tabs.ts'
+import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { ErrorBox } from './basics.tsx'
 
 type Act = (a: BoardAction) => Promise<boolean>
@@ -32,23 +33,37 @@ export function BoardTab({ bot }: { bot: string }) {
     }
   }
 
+  // The open card is in the address (?task=), so it can be linked, reloaded and gone back from.
+  const open = boardTaskOf(usePathname()) || null
+  const onOpen = (id: string | null, replace = false) => {
+    const url = botTabHref(bot, 'board', id ?? '')
+    if (id && !replace) navigate(url, { state: { sheet: id } })
+    // Closing a sheet this page opened is Back, so the history is not left with a doubled board.
+    else if (!id && !replace && history.state?.sheet) history.back()
+    else navigate(url, { replace: true })
+  }
+
   if (!board) return poll.error ? <ErrorBox error={poll.error} /> : <div className="spin">Loading the board…</div>
   return (
     <>
       {error && <ErrorBox error={error} />}
       {poll.error && !error && <ErrorBox error={`${poll.error}. Showing the last good board.`} />}
-      <BoardView bot={bot} board={board} act={act} />
+      <BoardView bot={bot} board={board} act={act} open={open} onOpen={onOpen} />
     </>
   )
 }
 
 /** The lanes and their cards, for a board already read. */
-export function BoardView({ bot, board, act }: { bot: string; board: Board; act: Act }) {
-  const [open, setOpen] = useState<string | null>(null)
+export function BoardView({ bot, board, act, open = null, onOpen = () => {} }: {
+  bot: string; board: Board; act: Act
+  /** The id of the card whose details are open, and how to open one (null: close; `replace`: no new history entry). */
+  open?: string | null; onOpen?: (id: string | null, replace?: boolean) => void
+}) {
   const [adding, setAdding] = useState<string | null>(null)
   const [drag, setDrag] = useState<string | null>(null)
   const [over, setOver] = useState<{ lane: string; index: number } | null>(null)
-  const task = board.tasks.find(t => t.id === open) ?? null
+  const { task, stale } = cardOpen(board, open)
+  useEffect(() => { if (stale) onOpen(null, true) }, [stale]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const drop = (lane: string) => {
     if (drag && over?.lane === lane) void act({ action: 'move', id: drag, status: lane, index: over.index })
@@ -103,7 +118,7 @@ export function BoardView({ bot, board, act }: { bot: string; board: Board; act:
                       task={c}
                       bot={bot}
                       dragging={drag === c.id}
-                      onOpen={() => setOpen(c.id)}
+                      onOpen={() => onOpen(c.id)}
                       onDragStart={() => setDrag(c.id)}
                       onDragEnd={() => { setDrag(null); setOver(null) }}
                       onOver={after => drag && setOver({ lane: status, index: dropIndex(cards, drag, c.id, after) })}
@@ -117,7 +132,7 @@ export function BoardView({ bot, board, act }: { bot: string; board: Board; act:
           )
         })}
       </div>
-      {task && <Sheet key={task.id} task={task} bot={bot} statuses={board.statuses} act={act} onClose={() => setOpen(null)} />}
+      {task && <Sheet key={task.id} task={task} bot={bot} statuses={board.statuses} act={act} onClose={() => onOpen(null)} />}
     </div>
   )
 }
@@ -200,6 +215,12 @@ function Sheet({ task, bot, statuses, act, onClose }: { task: BoardTask; bot: st
           <span className="sp" />
           <button className="btn slim ghost" onClick={onClose}>Close</button>
         </div>
+        {mine && task.description.trim() && (
+          <div className="bd-ask" data-testid="board-ask">
+            <div className="small muted">What {bot} asks of you</div>
+            <div className="bd-ask-text">{task.description}</div>
+          </div>
+        )}
         <input className="field bd-sheet-title" value={title} onChange={e => setTitle(e.target.value)} maxLength={200} aria-label="Title" />
 
         <div className="bd-row">

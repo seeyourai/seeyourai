@@ -30,7 +30,8 @@ type MachineCheck = HomeCheck & { state: 'ok' | 'warn' | 'fail' | 'unknown' }
 type Peer = HomePeer & { os: string; online: boolean; version: string; rttMs: number | null; hostname: string; bots: { name: string }[]; lastSeen?: string }
 type Act = { source: 'web' | 'telegram' | 'mail' | 'schedule'; direction: 'in' | 'out'; text: string; ts: string; who?: string }
 type RowProps = { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }
-const { BotRow, rowHref, lastLine } = (await ui('views/HomeView.tsx')) as {
+const { BotRow, rowHref, lastLine, WaitingList } = (await ui('views/HomeView.tsx')) as {
+  WaitingList: (p: { items: { bot: string; id: string; title: string; status: string; priority: string; blocks: number; updated: string }[]; emojiOf: Map<string, string | undefined> }) => ReactElement
   BotRow: (p: RowProps) => ReactElement
   rowHref: (b: Pick<BotBrief, 'bot' | 'remote'>) => { href?: string; why?: string }
   lastLine: (b: Pick<BotBrief, 'lastChat' | 'remote'> | (Pick<BotBrief, 'lastChat' | 'remote'> & { lastActivity?: Act })) => string
@@ -461,5 +462,19 @@ describe('a row\'s last line on any channel', () => {
     expect([quiet, onTelegram].sort(byConversation).map(b => b.bot)).toEqual(['b', 'a'])
     const html = renderToStaticMarkup(createElement(BotRow, { b: { bot: 'helperbot', running: true, channels: ['telegram'], lastChat: web, lastActivity: tg }, now: new Date(T0) }))
     expect(html).toContain('Telegram · alex: Are we out of milk?')
+  })
+})
+
+describe('"Waiting on you"', () => {
+  const item = (bot: string, id: string, title: string) => ({ bot, id, title, status: 'To Do', priority: 'none', blocks: 0, updated: '2026-12-03 10:00' })
+  const hrefsOf = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map(m => m[1]!)
+
+  test("each row opens that task's card on its bot's Board, not the Board alone", () => {
+    const html = renderToStaticMarkup(createElement(WaitingList, { items: [item('alpha', 'back-100.2', 'Choose the paint'), item('beta', 'TASK 7', 'Sign the form')], emojiOf: new Map() }))
+    expect(hrefsOf(html)).toEqual(['/bot/alpha/board?task=back-100.2', '/bot/beta/board?task=TASK%207'])
+    expect(html).toContain('Choose the paint')
+  })
+  test('nothing waiting: nothing drawn', () => {
+    expect(renderToStaticMarkup(createElement(WaitingList, { items: [], emojiOf: new Map() }))).toBe('')
   })
 })

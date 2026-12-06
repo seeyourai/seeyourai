@@ -3,11 +3,11 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { chipLabel, dropIndex, laneOf, parseLabels } from '../src/ui/board-view.ts'
+import { cardOpen, chipLabel, dropIndex, laneOf, parseLabels } from '../src/ui/board-view.ts'
 import type { Board, BoardTask } from '../src/lib/bot/board-model.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
-const { BoardView } = (await ui('components/BoardTab.tsx')) as { BoardView: (p: { bot: string; board: Board; act: () => Promise<boolean> }) => ReactElement }
+const { BoardView } = (await ui('components/BoardTab.tsx')) as { BoardView: (p: { bot: string; board: Board; act: () => Promise<boolean>; open?: string | null; onOpen?: (id: string | null, replace?: boolean) => void }) => ReactElement }
 
 const task = (id: string, status: string, over: Partial<BoardTask> = {}): BoardTask =>
   ({ id, title: `Task ${id}`, status, assignee: [], labels: [], dependencies: [], created: '', updated: '', description: '', notes: '', comments: [], ...over })
@@ -79,5 +79,47 @@ describe('priority on the page', () => {
     expect(html).toContain('class="bd-pri high"')
     expect(html).toContain('class="bd-pri low"')
     expect((html.match(/bd-pri /g) ?? []).length).toBe(2)
+  })
+})
+
+describe('a card opened from the address', () => {
+  const asked = 'Pick a paint colour for the hall.\nTwo samples are on the shelf.'
+  const tasks = [
+    task('back-100.2', 'To Do', { title: 'Choose the paint', assignee: ['@human'], description: asked }),
+    task('back-100.3', 'To Do', { title: 'Order the paint', assignee: ['@helperbot'], description: 'Buy it once the colour is picked.' }),
+  ]
+  const drawOpen = (open: string | null) => renderToStaticMarkup(createElement(BoardView, { bot: 'helperbot', board: board(tasks), act: async () => true, open }))
+
+  test('the address names a card: its sheet is open, over the board', () => {
+    const html = drawOpen('back-100.2')
+    expect(html).toContain('data-testid="board-sheet"')
+    expect(html).toContain('aria-label="Choose the paint"')
+    expect(html).toContain('data-testid="board"')
+  })
+  test('no card named: no sheet', () => expect(drawOpen(null)).not.toContain('board-sheet'))
+  test('a card the board does not have: the board, no sheet, no crash', () => {
+    const html = drawOpen('back-999')
+    expect(html).toContain('data-testid="board-lanes"')
+    expect(html).not.toContain('board-sheet')
+    expect(cardOpen(board(tasks), 'back-999')).toEqual({ task: null, stale: true })
+  })
+  test('what a card is, and whether the address is stale', () => {
+    expect(cardOpen(board(tasks), 'back-100.3')).toMatchObject({ task: { id: 'back-100.3' }, stale: false })
+    expect(cardOpen(board(tasks), null)).toEqual({ task: null, stale: false })
+    expect(cardOpen(board([]), 'back-100.2')).toEqual({ task: null, stale: true })
+  })
+  test('a task for you shows what is asked, as text, before the form fields', () => {
+    const html = drawOpen('back-100.2')
+    const ask = html.indexOf('data-testid="board-ask"')
+    expect(ask).toBeGreaterThan(-1)
+    expect(html.slice(ask, html.indexOf('</div></div>', ask))).toContain('Pick a paint colour for the hall.\nTwo samples are on the shelf.')
+    expect(ask).toBeLessThan(html.indexOf('aria-label="Title"'))
+    expect(ask).toBeLessThan(html.indexOf('id="bd-desc"'))
+    expect(html).toContain('id="bd-desc"') // still editable
+  })
+  test("a task for the bot, or one with no description, has no such block", () => {
+    expect(drawOpen('back-100.3')).not.toContain('board-ask')
+    const bare = [task('t-1', 'To Do', { assignee: ['@human'], description: '  ' })]
+    expect(renderToStaticMarkup(createElement(BoardView, { bot: 'helperbot', board: board(bare), act: async () => true, open: 't-1' }))).not.toContain('board-ask')
   })
 })

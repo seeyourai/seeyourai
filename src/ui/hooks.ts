@@ -67,10 +67,10 @@ export function usePathname(): string {
 }
 
 /** Go to a URL without a reload, then tell the app to re-read the route. `replace`: in place of
- *  the current history entry, so Back does not return to it. */
-export function navigate(url: string, o: { replace?: boolean } = {}): void {
-  if (o.replace) history.replaceState({}, '', url)
-  else history.pushState({}, '', url)
+ *  the current history entry, so Back does not return to it. `state` is kept on the entry. */
+export function navigate(url: string, o: { replace?: boolean; state?: object } = {}): void {
+  if (o.replace) history.replaceState(o.state ?? {}, '', url)
+  else history.pushState(o.state ?? {}, '', url)
   dispatchEvent(new PopStateEvent('popstate'))
 }
 

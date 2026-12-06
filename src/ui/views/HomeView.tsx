@@ -11,7 +11,7 @@
 import { useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
-import { api, computerState, type BotBrief, type BotState, type Peer } from '../api.ts'
+import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Link } from '../components/bot-parts.tsx'
@@ -143,14 +143,18 @@ function NeedsYou({ items, iconOf }: { items: NeedsYouItem[]; iconOf: (key: stri
 /** Tasks on the bots' boards that are assigned to you, so a bot that is stuck on you is not waiting unseen. */
 function WaitingOnYou({ emojiOf }: { emojiOf: Map<string, string | undefined> }) {
   const w = usePoll(api.boardWaiting, 30_000)
-  const items = w.data?.waiting ?? []
+  return <WaitingList items={w.data?.waiting ?? []} emojiOf={emojiOf} />
+}
+
+/** The list itself: each row opens that task's card on its bot's Board. */
+export function WaitingList({ items, emojiOf }: { items: BoardWaiting[]; emojiOf: Map<string, string | undefined> }) {
   if (!items.length) return null
   return (
     <section data-testid="waiting-on-you">
       <div className="hosthead"><b>Waiting on you</b><span>{items.length} task{items.length === 1 ? '' : 's'} on your bots' boards</span></div>
       <div className="botlist">
         {items.map(i => (
-          <Link key={`${i.bot}/${i.id}`} className="botrow" to={botTabHref(i.bot, 'board')}>
+          <Link key={`${i.bot}/${i.id}`} className="botrow" to={botTabHref(i.bot, 'board', i.id)}>
             <span className="av" style={emojiOf.get(i.bot) ? undefined : { background: botColor(i.bot), color: '#111' }} aria-hidden>
               {emojiOf.get(i.bot) || i.bot.charAt(0).toUpperCase()}
             </span>

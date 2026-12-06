@@ -336,6 +336,8 @@ a.botrow:hover { background: #141414; }
 .bd-inline { flex: 1 1 120px; min-width: 100px; }
 .bd-text { resize: vertical; font-family: inherit; }
 .bd-notes { white-space: pre-wrap; font-size: 13px; color: var(--text-dim); background: var(--raised); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+.bd-ask { display: flex; flex-direction: column; gap: 4px; }
+.bd-ask-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; line-height: 1.45; background: var(--raised); border-radius: 8px; padding: 10px 12px; }
 .bd-comment { background: var(--raised); border-radius: 8px; padding: 8px 10px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bd-note { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .bd-note .field { width: 100%; }
