@@ -44,6 +44,27 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('[data-testid="task-page"]') && !!document.querySelector('[data-testid="task-feed"] .tl-row') && ${text('The second quote includes the new washer.')}`,
     final: `document.querySelectorAll('[data-testid="task-criteria"] input[type=checkbox]').length === 3 && !!document.querySelector('[data-testid="task-description"] strong')`,
   }),
+  // The two ways to reach the bot from a card: Message (chat, not saved on the card) is the open one; after a message goes, the conversation about the card is under the box.
+  shot('task-message-phone', "A card's page: the choice between Message the bot and Add a note, a message just sent, and the conversation about this card under the box with the way to the whole chat (phone)", 'board', {
+    path: '/bot/researchbot/task/task-4', size: [390, 780], motion: 'reduce',
+    ready: `${drawn} && !!document.querySelector('[data-testid="task-reach"] textarea')`,
+    act: async page => {
+      await page.getByRole('textbox', { name: 'Message researchbot about this' }).fill('Go with the fixed one, and tell me when it is booked.')
+      await page.getByRole('button', { name: 'Send message' }).click()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid="task-conversation"] li').length >= 3)
+      // The tabs at the top of the picture, the whole conversation under them.
+      await page.evaluate(() => { document.querySelector('[data-testid="task-reach"]')!.scrollIntoView({ block: 'start' }); window.scrollBy(0, -12) })
+    },
+    then: `document.querySelectorAll('[data-testid="task-conversation"] li').length >= 3`,
+    final: `!!document.querySelector('[data-testid="task-conversation"] a') && ${text('Not saved on this task.')}`,
+  }),
+  // In the bot's Chat a message sent from a card's page is a chip (card id and title, linking to it) over the text.
+  shot('task-chip-chat-phone', "A bot's Chat: a message sent from a card's page shows a chip with the card's id and title over its text, and the bot's answer below (phone)", 'board', {
+    path: '/bot/researchbot/chat', size: [390, 1250], motion: 'reduce',
+    ready: `${drawn} && !!document.querySelector('[data-testid="task-chip"]')`,
+    act: `(() => { const s = document.querySelector('.chat-scroll'); s.scrollTop = s.scrollHeight; s.dispatchEvent(new Event('scroll')) })()`,
+    final: `document.querySelector('[data-testid="task-chip"]')?.getAttribute('href') === '/bot/researchbot/task/task-4' && !document.body.innerText.includes('[about')`,
+  }),
   // Links on a card: a pull request (named by its number, with its repository under it) and a plain page by its name, each opening in a new tab.
   shot('task-links-phone', "A card's page with two links: the Links box right under the description, a pull request and a page (phone)", 'board', {
     path: '/bot/helperbot/task/task-2', size: [390, 844], motion: 'reduce',

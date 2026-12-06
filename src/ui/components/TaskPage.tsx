@@ -9,7 +9,7 @@
 // route the Board uses (api.boardChange), so a bot is mailed about a change as it always was.
 // Built from components/ui (shadcn) and our Section and PropertyList: no spacing of its own.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
 import { assigneeKind, findCard, isDone, laneName, PRIORITIES, priorityOf, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
 import { linkWords, MAX_LABEL, MAX_URL, normalizeLinkUrl } from '../../lib/bot/board-links.ts'
@@ -24,6 +24,7 @@ import { Card } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
@@ -32,6 +33,9 @@ import { LinkedText } from './LinkedText.tsx'
 import { Markdown } from './Markdown.tsx'
 import { Property, PropertyChoices, PropertyList, PropertyOption } from './PropertyList.tsx'
 import { Section, SectionStack } from './Section.tsx'
+import { aboutMessage, conversationAbout, parseAbout } from '../../lib/channels/task-about.ts'
+import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
+import { useChatThread } from '../useChatThread.ts'
 import { TimelineView } from './Timeline.tsx'
 
 /** Which property's choices are open: one at a time. */
@@ -184,7 +188,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
           )}
           <Section title="Activity" testid="task-feed">
             <TimelineView bot={bot} statuses={statuses} id={task.id} version={feedVersion} />
-            <NoteBox task={task} act={act} />
+            <ReachBox bot={bot} task={task} act={act} />
           </Section>
           {task.comments.length > 0 && (
             <details>
@@ -353,8 +357,86 @@ function Criteria({ task, act }: { task: BoardTask; act: (a: BoardAction) => Pro
   )
 }
 
-/** One field at the end of the feed: what is typed becomes a note on the card. */
-function NoteBox({ task, act }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean> }) {
+/** What can be said at the end of the feed: a message to the bot about this card (chat; the card is not written to), or a note (saved on the card). */
+function ReachBox({ bot, task, act }: { bot: string; task: BoardTask; act: (a: BoardAction) => Promise<boolean> }) {
+  // Once a message is sent here the chat thread is read, to show the answer under the box.
+  const [sent, setSent] = useState(false)
+  return (
+    <Tabs defaultValue="message" data-testid="task-reach">
+      <TabsList className="w-full">
+        <TabsTrigger value="message" className="min-h-9">Message {bot}</TabsTrigger>
+        <TabsTrigger value="note" className="min-h-9">Add a note</TabsTrigger>
+      </TabsList>
+      <TabsContent value="message" className="flex flex-col gap-2">
+        <MessageBox bot={bot} task={task} sent={sent} onSent={() => setSent(true)} />
+      </TabsContent>
+      <TabsContent value="note" className="flex flex-col gap-2">
+        <NoteBox bot={bot} task={task} act={act} />
+      </TabsContent>
+    </Tabs>
+  )
+}
+
+/** Enter sends on a computer (Shift+Enter is a new line); a phone has the button. */
+const sendsOnEnter = (e: KeyboardEvent<HTMLTextAreaElement>) =>
+  e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches
+
+/** A chat message to the bot that carries which card it is about. Nothing is written to the card. */
+function MessageBox({ bot, task, sent, onSent }: { bot: string; task: BoardTask; sent: boolean; onSent: () => void }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const send = async () => {
+    const body = text.trim()
+    if (!body || busy) return
+    const message = aboutMessage(task.id, task.title, body)
+    if (message === null) return void setError(`${task.id} is not a card id this can name.`)
+    setBusy(true); setError(null)
+    try {
+      await api.chatSend(bot, THREAD, message)
+      setText(''); onSent()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally { setBusy(false) }
+  }
+  return (
+    <>
+      <form className="flex flex-col gap-2" onSubmit={e => { e.preventDefault(); void send() }}>
+        <Textarea className="resize-y" rows={2} value={text} placeholder={`Message ${bot} about this…`} aria-label={`Message ${bot} about this`}
+          onChange={e => setText(e.target.value)} onKeyDown={e => { if (sendsOnEnter(e)) { e.preventDefault(); void send() } }} />
+        <p className="m-0 text-xs text-muted-foreground">Sent to {bot} in chat. Not saved on this task.</p>
+        {error && <ErrorBox error={error} />}
+        <Button className="self-end" size="sm" type="submit" disabled={!text.trim() || busy}>{busy ? 'Sending…' : 'Send message'}</Button>
+      </form>
+      {sent && <AboutConversation bot={bot} id={task.id} />}
+    </>
+  )
+}
+
+/** Every message about this card, with the bot's answers, from the chat thread; and the way to the whole chat. */
+function AboutConversation({ bot, id }: { bot: string; id: string }) {
+  const { lines } = useChatThread(bot, THREAD)
+  const about = conversationAbout(lines, id)
+  return (
+    <Section title="Conversation about this task" testid="task-conversation" action={<Link className={buttonVariants({ variant: 'outline', size: 'sm' })} to={botTabHref(bot, 'chat')}>Open chat</Link>}>
+      {about.length === 0
+        ? <p className="m-0 text-sm text-muted-foreground">Sent. {bot}'s answer shows here when it comes.</p>
+        : (
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {about.map(l => (
+              <li key={l.id} className="flex flex-col gap-0.5 text-sm" data-direction={l.direction}>
+                <span className="text-xs text-muted-foreground">{l.direction === 'in' ? 'You' : bot}</span>
+                <span className="whitespace-pre-wrap break-words">{stripSuffix(parseAbout(l.text)?.rest ?? l.text)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+    </Section>
+  )
+}
+
+/** A note: what is typed becomes a comment on the card, and the bot is told. */
+function NoteBox({ bot, task, act }: { bot: string; task: BoardTask; act: (a: BoardAction) => Promise<boolean> }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const send = async () => {
@@ -367,6 +449,7 @@ function NoteBox({ task, act }: { task: BoardTask; act: (a: BoardAction) => Prom
   return (
     <form className="flex flex-col gap-2" onSubmit={e => { e.preventDefault(); void send() }}>
       <Textarea className="resize-y" rows={2} value={text} placeholder="Add a note…" aria-label="Add a note" onChange={e => setText(e.target.value)} />
+      <p className="m-0 text-xs text-muted-foreground">Saved on this task. {bot} is told.</p>
       <Button className="self-end" size="sm" type="submit" disabled={!text.trim() || busy}>Add note</Button>
     </form>
   )

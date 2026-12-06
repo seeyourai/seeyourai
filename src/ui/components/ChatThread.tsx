@@ -42,6 +42,8 @@ import { SOURCE_LABEL } from '../chat-activity.ts'
 import { partiesOf, whoOf } from '../chat-people.ts'
 import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, type Channel, type ChatFilter } from '../chat-timeline.ts'
 import { copyText } from '../copy-text.ts'
+import { parseAbout } from '../../lib/channels/task-about.ts'
+import { TaskChip } from './TaskChip.tsx'
 
 /** A code block in a message: monospace, scrolls sideways, its own Copy (just this block). */
 function CodeBlock({ code, copy, lang }: { code: string; copy: string; lang?: string }) {
@@ -505,6 +507,8 @@ function MessageRow({
   onReact: (emoji: string) => void; onPicker: (open: boolean) => void
 }) {
   const gestures = useReactGestures(canReact, () => onReact(DEFAULT_REACTION), () => onPicker(true))
+  // A message the person sent from a card's page starts with a line naming the card: a chip, not text.
+  const about = line.direction === 'in' ? parseAbout(text) : null
   return (
     <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}`}>
       <div className="chat-col">
@@ -515,7 +519,8 @@ function MessageRow({
         )}
         <div className="chat-bubble-wrap">
           <div className="chat-bubble" {...gestures}>
-            <MessageBody bot={bot} text={text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} />
+            {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
+            {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} />}
             <div className="chat-meta tiny faint">
               <ChannelTags tags={tags} />{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}
             </div>

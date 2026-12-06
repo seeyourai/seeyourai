@@ -140,10 +140,19 @@ describe('the page', () => {
     expect(h.match(/checked=""/g)).toHaveLength(1)
     expect(draw(task())).not.toContain('task-criteria')
   })
-  test('the card\'s feed is there, with a field at its end to leave a note', () => {
+  test('the card\'s feed is there, with a two-way choice at its end: message the bot (first) or add a note', () => {
     const h = draw(task())
     expect(h).toContain('data-testid="task-feed"')
-    expect(h.indexOf('data-testid="task-feed"')).toBeLessThan(h.indexOf('placeholder="Add a note…"'))
+    expect(h.indexOf('data-testid="task-feed"')).toBeLessThan(h.indexOf('data-testid="task-reach"'))
+    expect(h).toContain('>Message helperbot</button>')
+    expect(h).toContain('>Add a note</button>')
+    expect(h.indexOf('>Message helperbot<')).toBeLessThan(h.indexOf('>Add a note<'))
+    // The message box is the one open; its help line says nothing is saved on the task.
+    expect(h).toContain('placeholder="Message helperbot about this…"')
+    expect(h).toContain('Sent to helperbot in chat. Not saved on this task.')
+    expect(h).not.toContain('placeholder="Add a note…"')
+    // Nothing has been sent yet: no conversation.
+    expect(h).not.toContain('task-conversation')
   })
   test('the actions the old form had are kept: mark done, send back (only from the queue), the queue steps', () => {
     // The menu is closed in a static render; the queue steps are always in the properties.
