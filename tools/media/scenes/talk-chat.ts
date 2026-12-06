@@ -6,12 +6,12 @@
 // page's clock paused, as talk-mute.ts: the timer is the page's clock, so it reads the same every run.
 
 import type { Page } from 'playwright-core'
-import { COMPOSER_NOISE, shot, until, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, MIC_STANDIN, shot, until, type Scene } from '../scene-kit.ts'
 
 const BOT = 'helperbot'
 const base = { motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, size: [390, 844] as [number, number] } as const
 /** The thread is drawn, the header knows the bot, and the microphone is there to be held. */
-const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-head .talk-picker-btn .dot.ok')
+const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-head .talk-picker-btn [data-status=online]')
   && !!document.querySelector('.chat-composer .psdk-mini:not([disabled])')`
 /** A hold records in real time (the buddy's eye rings follow the microphone), as talk-mute.ts. */
 const HOLD_NOISE = 2_500
@@ -46,7 +46,7 @@ export const scenes: Scene[] = [
   }),
   // Held on the microphone: the recording bar with its timer, the lock above the button.
   shot('talk-chat-recording', 'Talk, holding the microphone: the recording bar and the lock', 'bots', {
-    ...base, maxChanged: HOLD_NOISE, ready: chatReady,
+    ...base, maxChanged: HOLD_NOISE, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
       const box = (await page.locator('.chat-composer .psdk-mini').boundingBox())!
