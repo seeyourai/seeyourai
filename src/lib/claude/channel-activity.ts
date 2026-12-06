@@ -1,5 +1,5 @@
 // What a bot is doing on its other channels: Telegram, mail and schedules, read back from its
-// Claude Code transcripts for the Chat view's "All channels" (read-only).
+// Claude Code transcripts for the Chat timeline (read-only).
 //
 // In: a prompt that is one `<channel source="…" …>body</channel>` envelope — Telegram (the
 // plugin names itself `plugin:telegram:telegram`), mail, or the scheduler — or a typed schedule
@@ -7,6 +7,9 @@
 // queue-operation, a queued_command attachment (mid-turn) and/or a user record (idle): it
 // counts once, by its opening tag.
 // Out: the assistant's call of the Telegram reply tool or mail's send_mail.
+//
+// Telegram items are named by person, never by chat number, and the operator's own direct chat is
+// marked (resolveTelegramPeople), so the page can tell "us" from everyone else.
 //
 // Web messages are left out: the thread already shows them. Attachments are named, never read.
 // Text is as the channel delivered it, and untrusted: the page shows it as plain text. A text
@@ -39,6 +42,13 @@ export interface ChannelItem {
   text: string
   /** Names of attached files; their contents are never read. */
   files?: string[]
+  /** Telegram, while parsing: the chat it was in. Never in what a reader gets (see resolveTelegramPeople). */
+  chat?: string
+  /**
+   * Telegram: this was the operator's own direct chat with the bot (their chat id, from the
+   * harness's config). The page shows these as messages; everything else is background.
+   */
+  operator?: true
 }
 
 export interface ChannelActivity {
@@ -138,7 +148,7 @@ function inbound(prompt: string): Inbound | null {
       const name = a.user || a.user_id || a.chat_id || ''
       return {
         key, ts,
-        item: { source, direction: 'in', ...(name ? { from: name } : {}), text: capped(body), ...(files.length ? { files } : {}) },
+        item: { source, direction: 'in', ...(name ? { from: name } : {}), ...(a.chat_id ? { chat: a.chat_id } : {}), text: capped(body), ...(files.length ? { files } : {}) },
         ...(a.chat_id && name ? { chat: { id: a.chat_id, name } } : {}),
       }
     }
@@ -241,7 +251,7 @@ export function parseChannelActivity(chunk: Buffer | string, cut = false): Chann
         seen.add(key)
         const chat = input.chat_id === undefined ? '' : String(input.chat_id)
         const files = fileNames(input.files)
-        const item: ChannelItem = { key, ts, source: 'telegram', direction: 'out', text: capped(String(input.text ?? '')), ...(files ? { files } : {}) }
+        const item: ChannelItem = { key, ts, source: 'telegram', direction: 'out', ...(chat ? { chat } : {}), text: capped(String(input.text ?? '')), ...(files ? { files } : {}) }
         out.push(item)
         replies.push({ item, chat })
       } else if (SEND_MAIL.test(b.name)) {
@@ -260,7 +270,35 @@ export function parseChannelActivity(chunk: Buffer | string, cut = false): Chann
   return out.sort(byTime)
 }
 
+const ONLY_DIGITS = /^-?\d+$/
+
+/**
+ * The Telegram items as a reader should see them: who each is between named by the person's name
+ * where any message in `items` gave one for that chat, never by the chat's number, and the
+ * operator's own direct chat marked. The chat id is dropped: it served only to join a reply to
+ * the message that named its person, and to match `operatorChatId`.
+ */
+export function resolveTelegramPeople(items: readonly ChannelItem[], operatorChatId?: string): ChannelItem[] {
+  const names = new Map<string, string>()
+  for (const i of items) {
+    if (i.source === 'telegram' && i.direction === 'in' && i.chat && i.from && !ONLY_DIGITS.test(i.from)) names.set(i.chat, i.from)
+  }
+  return items.map(i => {
+    if (i.source !== 'telegram') return i
+    const { chat, ...rest } = i
+    const name = chat ? names.get(chat) : undefined
+    const side = i.direction === 'in' ? 'from' : 'to'
+    const said = rest[side]
+    if (name) rest[side] = name
+    else if (said && ONLY_DIGITS.test(said)) delete rest[side]
+    if (operatorChatId && chat === operatorChatId) rest.operator = true
+    return rest
+  })
+}
+
 export interface ReadActivityOpts {
+  /** The operator's Telegram chat id (lib/channels/operator.ts): their direct chat is marked `operator`. */
+  operatorChatId?: string
   /** Claude Code's projects folder (a provider bot has its own). */
   root?: string
   limit?: number
@@ -303,6 +341,6 @@ export function readChannelActivity(botDir: string, o: ReadActivityOpts = {}): C
     res.files++
     for (const it of parseChannelActivity(tail.bytes, tail.truncated)) if (!found.has(it.key)) found.set(it.key, it)
   }
-  res.items = [...found.values()].sort(byTime).slice(-limit)
+  res.items = resolveTelegramPeople([...found.values()].sort(byTime), o.operatorChatId).slice(-limit)
   return res
 }

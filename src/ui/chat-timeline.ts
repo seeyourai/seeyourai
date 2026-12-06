@@ -1,0 +1,157 @@
+// The Chat view's timeline, as a list of things to draw. In: the web thread's lines and what the
+// bot did on its other channels (chat-activity.ts), and the chip chosen. Out, in time order:
+//
+//   bubble  a message between the operator and the bot, on the web or on the operator's own
+//           Telegram chat: a full chat bubble with a tag for each channel it was on
+//   event   anything else, as background: mail between bots, schedule ticks, Telegram from other
+//           people. One dimmed line, opened on tap
+//   fold    a run of two or more events in a row (on "All"), as one "+N background events" line
+//
+// The store is never changed. A bot turn that answered one message on two channels (the same
+// text, sent on the web and on Telegram, seconds apart) was recorded as two sends; here, and
+// only here, they are drawn as one bubble tagged with both channels.
+//
+// Pure and import-free, so the tests compile it.
+
+import { interleave, type ChannelItem } from './chat-activity.ts'
+
+export type ChatFilter = 'all' | 'us' | 'telegram' | 'mail' | 'schedule'
+export const FILTERS: readonly { id: ChatFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'us', label: 'Just us' },
+  { id: 'telegram', label: 'Telegram' },
+  { id: 'mail', label: 'Mail' },
+  { id: 'schedule', label: 'Schedules' },
+]
+export const DEFAULT_FILTER: ChatFilter = 'all'
+
+/** Where a bubble was sent or read. */
+export type Channel = 'web' | 'telegram'
+export const CHANNEL_TAG: Record<Channel, string> = { web: 'Web', telegram: 'Telegram' }
+
+/** A web thread line, as far as the timeline needs it. */
+export interface TimelineLine { id: string; ts: string; direction: 'in' | 'out'; text: string }
+
+export type TimelineEntry<L extends TimelineLine> =
+  | { kind: 'bubble'; key: string; ts: string; direction: 'in' | 'out'; channels: Channel[]; line?: L; item?: ChannelItem }
+  | { kind: 'event'; key: string; item: ChannelItem }
+  | { kind: 'fold'; key: string; items: ChannelItem[] }
+
+/** The chip's id from what was stored; anything else is the default. */
+export function parseFilter(v: string | null | undefined): ChatFilter {
+  return FILTERS.some(f => f.id === v) ? (v as ChatFilter) : DEFAULT_FILTER
+}
+
+/** Where the chip is kept: one per bot. */
+export const filterKey = (bot: string) => `sya:chat-filter:${bot}`
+
+/** Storage, as a chat needs it (talk-sdk's KV has the same shape). */
+export interface FilterStore { get(key: string): string | null; set(key: string, value: string): void }
+
+export const readFilter = (kv: FilterStore, bot: string): ChatFilter => parseFilter(kv.get(filterKey(bot)))
+export const saveFilter = (kv: FilterStore, bot: string, f: ChatFilter): void => kv.set(filterKey(bot), f)
+
+/** The operator's own Telegram chat with the bot: one of "us". Everything else on another channel is background. */
+export const isUs = (item: ChannelItem): boolean => item.source === 'telegram' && item.operator === true
+
+/** Does the chip show this item? The web thread's lines show on All and Just us only. */
+function wants(filter: ChatFilter, item: ChannelItem): boolean {
+  switch (filter) {
+    case 'all': return true
+    case 'us': return isUs(item)
+    case 'telegram': return item.source === 'telegram'
+    case 'mail': return item.source === 'mail'
+    case 'schedule': return item.source === 'schedule'
+  }
+}
+const showsLines = (filter: ChatFilter) => filter === 'all' || filter === 'us'
+
+/** Two sends of one reply are this far apart at most. */
+export const SAME_TURN_MS = 2 * 60_000
+
+const norm = (s: string) => s.replace(/\s+/g, ' ').trim()
+const msOf = (ts: string) => { const t = Date.parse(ts); return Number.isFinite(t) ? t : null }
+
+/**
+ * For each of the operator's Telegram replies that repeats a web reply (same words, within
+ * `windowMs`), the web line it repeats: the two are one answer to one turn. Each line is claimed once.
+ */
+function repeatedOnWeb(items: readonly ChannelItem[], lines: readonly TimelineLine[], windowMs: number): Map<string, string> {
+  const claimed = new Set<string>()
+  const out = new Map<string, string>() // item key -> line id
+  for (const it of items) {
+    if (!isUs(it) || it.direction !== 'out') continue
+    const t = msOf(it.ts)
+    const text = norm(it.text)
+    if (t === null || !text) continue
+    const line = lines.find(l => {
+      const lt = msOf(l.ts)
+      return l.direction === 'out' && !claimed.has(l.id) && lt !== null && Math.abs(lt - t) <= windowMs && norm(l.text) === text
+    })
+    if (line) { claimed.add(line.id); out.set(it.key, line.id) }
+  }
+  return out
+}
+
+export interface TimelineOpts {
+  filter?: ChatFilter
+  /** For the tests; see SAME_TURN_MS. */
+  sameTurnMs?: number
+}
+
+/** A run of background events as one entry, from this many. */
+const FOLD_FROM = 2
+
+export function buildTimeline<L extends TimelineLine>(lines: readonly L[], items: readonly ChannelItem[], o: TimelineOpts = {}): TimelineEntry<L>[] {
+  const filter = o.filter ?? DEFAULT_FILTER
+  const shownLines = showsLines(filter) ? lines : []
+  const shownItems = items.filter(i => wants(filter, i))
+  const repeats = repeatedOnWeb(shownItems, shownLines, o.sameTurnMs ?? SAME_TURN_MS)
+  const alsoOnTelegram = new Set(repeats.values())
+  const rest = shownItems.filter(i => !repeats.has(i.key))
+
+  const out: TimelineEntry<L>[] = []
+  for (const row of interleave(shownLines, rest)) {
+    if (row.kind === 'line') {
+      const l = row.line
+      out.push({ kind: 'bubble', key: `l:${l.id}`, ts: l.ts, direction: l.direction, channels: alsoOnTelegram.has(l.id) ? ['web', 'telegram'] : ['web'], line: l })
+    } else if (isUs(row.item)) {
+      out.push({ kind: 'bubble', key: `o:${row.item.key}`, ts: row.item.ts, direction: row.item.direction, channels: ['telegram'], item: row.item })
+    } else {
+      out.push({ kind: 'event', key: `o:${row.item.key}`, item: row.item })
+    }
+  }
+  return filter === 'all' ? foldRuns(out) : out
+}
+
+/** Runs of FOLD_FROM or more events in a row become one fold; a lone event stays a line. */
+function foldRuns<L extends TimelineLine>(entries: TimelineEntry<L>[]): TimelineEntry<L>[] {
+  const out: TimelineEntry<L>[] = []
+  let run: Extract<TimelineEntry<L>, { kind: 'event' }>[] = []
+  const flush = () => {
+    if (run.length >= FOLD_FROM) out.push({ kind: 'fold', key: `f:${run[0]!.item.key}`, items: run.map(e => e.item) })
+    else out.push(...run)
+    run = []
+  }
+  for (const e of entries) {
+    if (e.kind === 'event') run.push(e)
+    else { flush(); out.push(e) }
+  }
+  flush()
+  return out
+}
+
+/** "+3 background events". */
+export const foldLabel = (n: number) => `+${n} background ${n === 1 ? 'event' : 'events'}`
+
+/** A schedule's text opens with the scheduler's own sentence; the schedule's instructions follow it. */
+const afterTickHeader = (text: string) => {
+  const i = text.indexOf('\n\n')
+  return text.startsWith('[scheduled-tick') && i >= 0 && text.slice(i).trim() ? text.slice(i) : text
+}
+
+/** The one line a background row shows: a mail's subject, else the first words of the text (a schedule's instructions). */
+export function previewOf(item: ChannelItem, max = 120): string {
+  const s = norm(item.subject || (item.source === 'schedule' ? afterTickHeader(item.text) : item.text))
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s
+}

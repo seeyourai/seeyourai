@@ -8,8 +8,11 @@
 // `links`: http(s) addresses open in a new tab (not inside code blocks).
 // `reactions`: double-tap/double-click a bubble to 👍; the ☺ button or a right-click
 // opens a picker. A single tap and a long-press are left to the browser.
-// `others`: what the bot did on its other channels, set in by time, read-only: a chip names the
-// channel, the text is plain (never markers, links or HTML) and attachments are names only.
+// `others`: what the bot did on its other channels, set in among the lines by time (the timeline,
+// chat-timeline.ts), read-only. The operator's own Telegram chat shows as bubbles like the
+// thread's; everything else is a slim dimmed background row, opened on tap, and a run of them
+// folds into "+N background events". `filter` is the chip chosen. The text from another channel
+// is plain (never markers, links or HTML) and attachments are names only.
 
 import {
   useEffect, useLayoutEffect, useRef, useState,
@@ -24,7 +27,9 @@ import { splitMarkers } from '../../lib/channels/chat-markers.ts'
 import { splitCode } from '../chat-code.ts'
 import { LinkedText } from './LinkedText.tsx'
 import { addStaged, removeStaged, sendPlan, type Staged } from '../chat-staging.ts'
-import { interleave, otherWho, SOURCE_LABEL } from '../chat-activity.ts'
+import { SOURCE_LABEL } from '../chat-activity.ts'
+import { partiesOf, whoOf } from '../chat-people.ts'
+import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, type Channel, type ChatFilter } from '../chat-timeline.ts'
 
 /** A code block in a message: monospace, scrolls sideways, its own Copy (just this block). */
 function CodeBlock({ code, copy, lang }: { code: string; copy: string; lang?: string }) {
@@ -150,8 +155,10 @@ export interface ChatThreadProps {
   reactor?: Reactor
   /** http(s) addresses in messages are links (new tab). Off unless set: plain text. */
   links?: boolean
-  /** The bot's other channels (Telegram, mail, schedules), shown among the lines by time. */
+  /** The bot's other channels (Telegram, mail, schedules), shown among the lines by time. Omit for just the thread. */
   others?: readonly ChannelItem[]
+  /** Which of them show (default all). */
+  filter?: ChatFilter
 }
 
 /**
@@ -418,10 +425,13 @@ function useReactGestures(enabled: boolean, onDoubleTap: () => void, onMenu: () 
 
 /** One message row: the bubble, its reactions, and (when open) the picker. */
 function MessageRow({
-  bot, line, text, reactions, canReact, picking, links, youLabel, botLabel, onImage, onLoad, onReact, onPicker,
+  bot, line, text, reactions, canReact, picking, links, youLabel, botLabel, tags, onImage, onLoad, onReact, onPicker,
 }: {
   bot: string; line: ChatLine; text: string; reactions: readonly ReactionSummary[] | undefined; canReact: boolean; picking: boolean; links: boolean
-  youLabel: string; botLabel: string; onImage: (url: string) => void; onLoad: () => void
+  youLabel: string; botLabel: string
+  /** The channels it was on, when the chat shows more than one. */
+  tags?: readonly Channel[]
+  onImage: (url: string) => void; onLoad: () => void
   onReact: (emoji: string) => void; onPicker: (open: boolean) => void
 }) {
   const gestures = useReactGestures(canReact, () => onReact(DEFAULT_REACTION), () => onPicker(true))
@@ -437,7 +447,7 @@ function MessageRow({
           <div className="chat-bubble" {...gestures}>
             <MessageBody bot={bot} text={text} onImage={onImage} onLoad={onLoad} links={links} />
             <div className="chat-meta tiny faint">
-              {line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}
+              <ChannelTags tags={tags} />{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}
             </div>
           </div>
           {canReact && (
@@ -453,33 +463,63 @@ function MessageRow({
   )
 }
 
-/** Longer than this, an other channel's text is folded to a few lines until tapped. */
-const FOLD_CHARS = 280
+/** Where a message was, as small tags: "Web", "Telegram", or both. Nothing when the chat shows one channel. */
+function ChannelTags({ tags }: { tags?: readonly Channel[] }) {
+  if (!tags?.length) return null
+  return <>{tags.map(t => <span key={t} className={`chat-tag tag-${t}`}>{CHANNEL_TAG[t]}</span>)}</>
+}
 
-/** One thing from another channel: its chip, who, the plain text, file names. No reactions. */
-function OtherRow({ bot, item }: { bot: string; item: ChannelItem }) {
-  const long = item.text.length > FOLD_CHARS
-  const [open, setOpen] = useState(false)
-  const who = otherWho(item, bot)
+/** One of the operator's own Telegram messages, or the bot's answer to one: a bubble like the thread's, in plain text. */
+function TelegramBubble({ item, youLabel, botLabel }: { item: ChannelItem; youLabel: string; botLabel: string }) {
   return (
-    <div className={`chat-row ${item.direction} chat-other src-${item.source}`}>
+    <div className={`chat-row ${item.direction}`}>
       <div className="chat-col">
         <div className="chat-bubble">
-          <div className="chat-other-head tiny">
-            <span className="chat-src">{SOURCE_LABEL[item.source]}</span>
-            {who && <span className="chat-other-who">{who}</span>}
-          </div>
-          {item.subject && <div className="chat-other-subject small">{item.subject}</div>}
-          {item.text && <div className={`chat-text${long && !open ? ' folded' : ''}`}>{item.text}</div>}
-          {long && (
-            <button type="button" className="chat-other-more tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-              {open ? 'Show less' : 'Show all'}
-            </button>
-          )}
+          {item.text && <div className="chat-text">{item.text}</div>}
           {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
-          <div className="chat-meta tiny faint">{timeOf(item.ts)}</div>
+          <div className="chat-meta tiny faint">
+            <ChannelTags tags={['telegram']} />{item.direction === 'in' ? youLabel : botLabel}{timeOf(item.ts) ? ` · ${timeOf(item.ts)}` : ''}
+          </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+/** A background event: one dimmed line (channel, who, the first words, the time); tap for the whole text. */
+function EventRow({ bot, item, you }: { bot: string; item: ChannelItem; you: string }) {
+  const [open, setOpen] = useState(false)
+  const p = partiesOf(item, bot, you)
+  return (
+    <div className={`chat-event src-${item.source}${open ? ' open' : ''}`}>
+      <button type="button" className="chat-event-line tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span className="chat-src">{SOURCE_LABEL[item.source]}</span>
+        <span className="chat-event-who">{whoOf(item, bot, you)}</span>
+        {!open && <span className="chat-event-text">{previewOf(item)}</span>}
+        <span className="chat-event-time">{timeOf(item.ts)}</span>
+      </button>
+      {open && (
+        <div className="chat-event-body small">
+          <div className="chat-event-between tiny faint">{p.from} → {p.to}</div>
+          {item.subject && <div className="chat-other-subject">{item.subject}</div>}
+          {item.text && <div className="chat-text">{item.text}</div>}
+          {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** A run of background events as one line, "+N background events"; tap to list them. */
+function FoldRow({ bot, items, you }: { bot: string; items: readonly ChannelItem[]; you: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className={`chat-fold${open ? ' open' : ''}`}>
+      <button type="button" className="chat-event-line chat-fold-line tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span className="chat-fold-sign" aria-hidden="true">{open ? '▾' : '▸'}</span>
+        <span>{foldLabel(items.length)}</span>
+      </button>
+      {open && items.map(it => <EventRow key={it.key} bot={bot} item={it} you={you} />)}
     </div>
   )
 }
@@ -490,9 +530,10 @@ const FIT_MIN_PX = 160
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
   formatText, youLabel = 'you', botLabel, onSent, sender, composerExtra, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
-  reactions: reactionsOn = false, reactor, links = false, others,
+  reactions: reactionsOn = false, reactor, links = false, others, filter,
 }: ChatThreadProps) {
-  const rows = interleave(lines, others ?? [])
+  const rows = buildTimeline(lines, others ?? [], { filter })
+  const lineText = (l: ChatLine) => (formatText ? formatText(l) : l.text)
   const [viewing, setViewing] = useState<string | null>(null)
   // Optimistic reactions until the lines catch up; dropped once the line says the same.
   const [over, setOver] = useState<Record<string, ReactionSummary[]>>({})
@@ -585,12 +626,18 @@ export function ChatThread({
     <div ref={rootRef} className={`chat-thread${fit ? ' fit' : ''}${className ? ` ${className}` : ''}`}>
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
         {rows.length === 0 && <div className="chat-empty small muted">{emptyText}</div>}
-        {rows.map(r => r.kind === 'other' ? <OtherRow key={`o:${r.item.key}`} bot={bot} item={r.item} /> : (
-          <MessageRow key={r.line.id} bot={bot} line={r.line} text={formatText ? formatText(r.line) : r.line.text}
-            reactions={shownReactions(r.line)} canReact={reactionsOn} picking={picker === r.line.id} links={links}
-            youLabel={youLabel} botLabel={botLabel ?? bot} onImage={setViewing} onLoad={onImgLoad}
-            onReact={e => react(r.line, e)} onPicker={open => setPicker(open ? r.line.id : null)} />
-        ))}
+        {rows.map(r => {
+          if (r.kind === 'fold') return <FoldRow key={r.key} bot={bot} items={r.items} you={youLabel} />
+          if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
+          if (r.item) return <TelegramBubble key={r.key} item={r.item} youLabel={youLabel} botLabel={botLabel ?? bot} />
+          const l = r.line!
+          return (
+            <MessageRow key={r.key} bot={bot} line={l} text={lineText(l)}
+              reactions={shownReactions(l)} canReact={reactionsOn} picking={picker === l.id} links={links}
+              youLabel={youLabel} botLabel={botLabel ?? bot} tags={others ? r.channels : undefined} onImage={setViewing} onLoad={onImgLoad}
+              onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} />
+          )
+        })}
       </div>
       {reactErr && <div className="chat-err small" role="alert">{reactErr}</div>}
       {live !== undefined && (

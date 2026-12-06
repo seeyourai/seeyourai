@@ -68,6 +68,8 @@ function exampleMachine(root: string, host: string, now: number, bots: BotSpec[]
   sched('researchbot', 'weekly-digest', '0 9 * * 1', 'Write the weekly reading digest.')
   sched('homebot', 'plant-watering', '0 18 * * *', 'Remind about the plants.')
 
+  // The operator's own Telegram chat (alex, in helperbot's transcript) is chat in the Chat tab.
+  writeFileSync(join(home, 'config'), 'TELEGRAM_ADMIN_CHAT_ID=5550001\n')
   const thread = (bot: string, id: string, msgs: ['in' | 'out', string, number][]) => {
     const d = join(home, 'channels', bot, 'web', 'threads')
     mkdirSync(d, { recursive: true })

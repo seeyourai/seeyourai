@@ -24,15 +24,13 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('[data-testid="first-run"]') && !document.querySelector('[data-state="checking"]') && !!document.querySelector('.qr')`,
   }),
   // A bot's page, on each of its tabs: the status above them, then the tab.
-  ...pair('bot-tabs-chat', "A bot's Chat tab, with Telegram, mail and schedules among the chat", 'bots', {
+  ...pair('bot-tabs-chat', "A bot's Chat tab: the web and Telegram as chat, mail and schedules in the background", 'bots', {
     ...still, path: '/bot/helperbot', clock: 'paused', maxChanged: COMPOSER_NOISE,
-    storage: { 'sya:talk-all-channels': '1' },
-    ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-other')`,
+    ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-event')`,
   }),
   // A bot that needs you: what is wrong stays above the tabs, with the button that helps.
   ...pair('bot-tabs-needs-you', 'A bot that needs you: what is wrong, above its tabs', 'bots', {
     ...still, path: '/bot/homebot', clock: 'paused', maxChanged: COMPOSER_NOISE,
-    storage: { 'sya:talk-all-channels': '1' },
     ready: `${onTab('Chat')} && !!document.querySelector('[data-testid="bot-help"] button')`,
   }),
   ...pair('bot-tabs-activity', "A bot's Activity tab, its Telegram and mail folded in", 'bots', {

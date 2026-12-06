@@ -1,6 +1,7 @@
-// Talk opens at once, and Chat's "All channels". On demo-host: helperbot and gardenbot running,
+// Talk opens at once, and a bot's Chat timeline. On demo-host: helperbot and gardenbot running,
 // notesbot stopped; one other computer, demo-m1, with buildbot, "discovered" and answered
-// in-process. helperbot has a voice thread and a transcript holding Telegram, mail and schedule
+// in-process. helperbot has a voice thread and a transcript holding the operator's own Telegram
+// chat (Alex, whose id is the home's admin id), another person's Telegram, mail and schedule
 // traffic around it. (The scenes that picture the bot list still coming hold it in the browser.)
 
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -29,6 +30,8 @@ function exampleMachine(root: string, host: string, now: number): void {
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'seeyourai', args: ['internal', 'channel', 'web'] } } }))
     writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, "BOT_CMD='claude --dangerously-load-development-channels server:mail server:web'"].join('\n') + '\n')
   }
+  // The operator: the Telegram chat of this id is "us" in the chat, as the home's config says.
+  writeFileSync(join(home, 'config'), 'TELEGRAM_ADMIN_CHAT_ID=5550001\n')
   // helperbot's voice thread.
   const threads = join(home, 'channels', BOT, 'web', 'threads')
   mkdirSync(threads, { recursive: true })
@@ -39,9 +42,11 @@ function exampleMachine(root: string, host: string, now: number): void {
     line('m1', 'in', 'What is on the list for this afternoon?', 0),
     line('m2', 'out', 'Three things: water the tomatoes, reply to the plumber, and pick up the parcel before five.', 1),
     line('m3', 'in', 'Remind me about the parcel at four.', 2),
-    line('m4', 'out', 'Done. I will ping you at 4:00.', 2),
+    line('m4', 'out', 'Done. I will ping you at 4:00.', 2.5),
   ].join('\n') + '\n')
-  // helperbot's transcript: what it did on its other channels around that thread.
+  // helperbot's transcript: what it did on its other channels around that thread. Alex (5550001)
+  // is the operator, so his Telegram chat is drawn as chat; Jordan (5550002) writes in too, and a
+  // reply to a chat nobody has written in (5550003) is "Telegram user", never its number.
   const projects = join(root, '.claude', 'projects', escapeCwd(join(root, 'bots', BOT)))
   mkdirSync(projects, { recursive: true })
   const when = (min: number) => new Date(t0 + min * 60_000).toISOString()
@@ -49,14 +54,20 @@ function exampleMachine(root: string, host: string, now: number): void {
     JSON.stringify({ type: 'user', isMeta: true, origin: { kind: 'channel' }, message: { role: 'user', content }, timestamp: when(min) })
   const call = (id: string, name: string, input: object, min: number) =>
     JSON.stringify({ type: 'assistant', message: { role: 'assistant', model: 'example', content: [{ type: 'tool_use', id, name, input }] }, timestamp: when(min) })
+  const reply = (id: string, chat: string, text: string, min: number) => call(id, 'mcp__plugin_telegram_telegram__reply', { chat_id: chat, text }, min)
   writeFileSync(join(projects, 'example-session.jsonl'), [
     prompt(`<channel source="scheduler" schedule="plant-check" id="r1" attempt="1" ts="${when(-3)}">\n[scheduled-tick ${timestamp(new Date(t0 - 3 * MIN)).slice(0, 16)}, run r1] Time to run the "plant-check" schedule — its full instructions follow (also saved in schedules/plant-check.md). Execute them now.\n\nLook at the soil sensor and say if anything needs water.\n</channel>`, -3),
-    call('tu1', 'mcp__plugin_telegram_telegram__reply', { chat_id: '5550001', text: 'The tomatoes are dry: 18% soil moisture.' }, -2),
-    prompt(`<channel source="plugin:telegram:telegram" chat_id="5550001" message_id="41" user="alex" ts="${when(-1.5)}">\nThanks, I will water them after lunch.\n</channel>`, -1.5),
+    reply('tu1', '5550001', 'The tomatoes are dry: 18% soil moisture.', -2),
+    prompt(`<channel source="plugin:telegram:telegram" chat_id="5550001" message_id="41" user="Alex" ts="${when(-1.5)}">\nThanks, I will water them after lunch.\n</channel>`, -1.5),
     prompt(`<channel source="mail" from="gardenbot" to="${BOT}" subject="Parcel locker code" id="m1" ts="${when(1.5)}" hops="1" conversation_id="c1">\n✉️  Parcel locker code\n\nThe locker code for the parcel is on the delivery note photo.\n</channel>`, 1.5),
     call('tu2', 'mcp__mail__send_mail', { to: 'gardenbot', subject: 'Re: Parcel locker code', body: 'Got it, thanks. I will add it to the 4:00 reminder.' }, 1.6),
-    prompt(`<channel source="plugin:telegram:telegram" chat_id="5550001" message_id="42" user="alex" image_path="/tmp/example/inbox/delivery-note.jpg" ts="${when(3)}">\nHere is the delivery note.\n</channel>`, 3),
-    call('tu3', 'mcp__plugin_telegram_telegram__reply', { chat_id: '5550001', text: 'Saved. The locker code goes in your 4:00 reminder.' }, 3.2),
+    prompt(`<channel source="plugin:telegram:telegram" chat_id="5550002" message_id="7" user="Jordan" ts="${when(1.8)}">\nIs the van still free on Friday?\n</channel>`, 1.8),
+    reply('tu4', '5550003', 'Yes, the van is free all day Friday.', 1.9),
+    // One answer, sent on both channels: the web and Alex's Telegram.
+    reply('tu5', '5550001', 'Done. I will ping you at 4:00.', 2.6),
+    prompt(`<channel source="plugin:telegram:telegram" chat_id="5550001" message_id="42" user="Alex" image_path="/tmp/example/inbox/delivery-note.jpg" ts="${when(3)}">\nHere is the delivery note.\n</channel>`, 3),
+    reply('tu3', '5550001', 'Saved. The locker code goes in your 4:00 reminder.', 3.2),
+    prompt(`<channel source="scheduler" schedule="bin-day" id="r2" attempt="1" ts="${when(4)}">\n[scheduled-tick ${timestamp(new Date(t0 + 4 * MIN)).slice(0, 16)}, run r2] Time to run the "bin-day" schedule — its full instructions follow (also saved in schedules/bin-day.md). Execute them now.\n\nRemind the household which bins go out tonight.\n</channel>`, 4),
   ].join('\n') + '\n')
 
   const { sh } = standIns(root)
@@ -82,6 +93,8 @@ export async function serve(ctx: StageCtx): Promise<void> {
   await startExample({
     ctx,
     hasSession: s => running.has(s),
+    // Each pane shows Claude Code at its input box.
+    capture: () => ['> What is on the list for this afternoon?', '', '⏺ Three things: water the tomatoes, reply to the plumber, and pick up the parcel.', '', '────────────────────────────────────────────', '❯ ', '────────────────────────────────────────────'].join('\n'),
     remotePeers: async () => [peer],
     // demo-m1's own fleet (only ever asked here, in-process).
     remoteFetch: async (u: string) => new URL(u).pathname === '/api/fleet'

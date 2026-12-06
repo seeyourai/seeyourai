@@ -15,6 +15,7 @@ import { gatherTelemetry } from '../lib/claude/telemetry.ts'
 import { ACTIVITY_LIMIT, readChannelActivity } from '../lib/claude/channel-activity.ts'
 import { declaredProjectsRoot } from '../lib/bot/provider.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { resolveOperator } from '../lib/channels/operator.ts'
 import { gatherActivity } from './activity.ts'
 import { gatherBriefs, gatherFleet } from './fleet.ts'
 import type { RemoteServices } from './remote-services.ts'
@@ -238,8 +239,9 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     }
   }
   // GET /api/bot/<name>/activity?limit=: what the bot did on Telegram, mail and schedules, read
-  // from the tails of its transcripts (lib/claude/channel-activity.ts) for Talk's "All channels".
-  // The text is the people's own, so a full-access device only.
+  // from the tails of its transcripts (lib/claude/channel-activity.ts) for the Chat timeline.
+  // The text is the people's own, so a full-access device only. A Telegram item is named by person
+  // (never by chat number) and carries `operator: true` when it is the operator's own direct chat.
   // GET /api/bot/<name>/model: the model it last ran on (read off its transcript), the model its
   // launch command names if any, and the configured effort with where that comes from. A model
   // id and a level are no one's words, so no full access is needed. Cheap: one tail read.
@@ -271,10 +273,13 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       if (!ref) return no(`unknown bot: ${activity[1]}`, 404)
       const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || ACTIVITY_LIMIT))
       const home = homeOf(o)
+      const raw = await readFile(botEnvPath(o.botsDir ?? botsDirOf(home), ref.name), 'utf8')
+        .then(t => parseEnvFile(t), () => null) // a folder bot has no .env
       // A provider bot keeps its transcripts in its own config folder.
-      const root = await readFile(botEnvPath(o.botsDir ?? botsDirOf(home), ref.name), 'utf8')
-        .then(t => declaredProjectsRoot(parseEnvFile(t), home, ref.name), () => undefined) // a folder bot has no .env
-      const { items } = readChannelActivity(ref.dir, { limit, ...(root ? { root } : {}) })
+      const root = raw ? declaredProjectsRoot(raw, home, ref.name) : undefined
+      // Its Telegram messages with the operator are told apart from everyone else's (the chat id stays here).
+      const operatorChatId = resolveOperator(raw ?? {}, home).chatId
+      const { items } = readChannelActivity(ref.dir, { limit, ...(root ? { root } : {}), ...(operatorChatId ? { operatorChatId } : {}) })
       return Response.json({ bot: ref.name, items }, nostore)
     } catch (err) {
       return no(errorText(err), 500)
