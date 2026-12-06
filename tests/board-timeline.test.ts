@@ -6,7 +6,7 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { FEED_KINDS, type FeedEvent, type FeedKind } from '../src/lib/bot/board-feed-event.ts'
 import { activityHref, activityViewOf } from '../src/ui/activity-view.ts'
-import { byLabel, cardHref, dayLabel, feedUrl, filterEvents, groupByDay, joinPages, olderCursor, sentenceOf } from '../src/ui/board-timeline.ts'
+import { byLabel, cardHref, dayLabel, DEFAULT_FILTER, detailsOf, FILTERS, feedUrl, filterEvents, groupByDay, joinPages, olderCursor, sentenceOf } from '../src/ui/board-timeline.ts'
 import type { TimelineFilter } from '../src/ui/board-timeline.ts'
 
 const ev = (kind: FeedKind, o: Partial<FeedEvent> = {}): FeedEvent =>
@@ -84,21 +84,11 @@ describe('what is strong', () => {
   })
 })
 
-describe('"no reason given"', () => {
-  test('a status or added line without a reason says so', () => {
-    expect(sentenceOf(ev('status', { to: 'Done' })).noReason).toBe(true)
-    expect(sentenceOf(ev('added', { to: 'To Do' })).noReason).toBe(true)
-  })
-  test('with a reason it shows the reason, not the apology', () => {
-    const s = sentenceOf(ev('status', { to: 'Done', why: 'The plumber replied.' }))
-    expect(s.why).toBe('The plumber replied.')
-    expect(s.noReason).toBe(false)
-  })
-  test('a blank reason is no reason', () => {
-    expect(sentenceOf(ev('status', { to: 'Done', why: '   ' })).noReason).toBe(true)
-  })
-  test('no other kind apologises for a missing reason', () => {
-    for (const k of FEED_KINDS) if (k !== 'status' && k !== 'added') expect(sentenceOf(ev(k)).noReason).toBe(false)
+describe('the reason', () => {
+  test('a reason is shown; a blank one is not', () => {
+    expect(sentenceOf(ev('status', { to: 'Done', why: 'The plumber replied.' })).why).toBe('The plumber replied.')
+    expect(sentenceOf(ev('status', { to: 'Done', why: '   ' })).why).toBeUndefined()
+    expect(sentenceOf(ev('status', { to: 'Done' })).why).toBeUndefined()
   })
 })
 
@@ -112,6 +102,10 @@ describe('who made it', () => {
 })
 
 describe('the filter', () => {
+  test('Status changes is first and the default; All is second', () => {
+    expect(DEFAULT_FILTER).toBe('status')
+    expect(FILTERS.map(f => f.id)).toEqual(['status', 'all'])
+  })
   const events = [ev('note'), ev('status', { to: 'Done' }), ev('priority'), ev('status', { to: 'In Progress' })]
   test('All keeps everything, in order', () => expect(filterEvents(events, 'all')).toEqual(events))
   test('Status changes keeps only status lines', () => expect(filterEvents(events, 'status').map(e => e.kind)).toEqual(['status', 'status']))
@@ -119,6 +113,42 @@ describe('the filter', () => {
     const before = events.length
     filterEvents(events, 'status')
     expect(events.length).toBe(before)
+  })
+})
+
+describe('the details a status line opens to', () => {
+  const at = (h: number, kind: FeedKind, o: Partial<FeedEvent> = {}) => ev(kind, { ts: new Date(Date.UTC(2026, 11, 6, h)).toISOString(), ...o })
+  const feed = [ // newest first, as the feed comes
+    at(15, 'status', { to: 'Done' }),
+    at(14, 'note', { text: 'second note' }),
+    at(13, 'description', { text: 'plan changed' }),
+    at(12, 'status', { to: 'In Progress' }),
+    at(11, 'note', { text: 'before it started' }),
+    at(10, 'added', { to: 'To Do' }),
+    at(14, 'note', { id: 'task-9', text: 'another card' }),
+    at(14, 'note', { bot: 'betabot', text: 'another bot, same id' }),
+  ]
+  test('the same card\'s other lines since its previous status change, oldest first', () => {
+    expect(detailsOf(feed, feed[0]!).map(e => e.text)).toEqual(['plan changed', 'second note'])
+  })
+  test('the first status change gets everything before it', () => {
+    expect(detailsOf(feed, feed[3]!).map(e => e.kind)).toEqual(['added', 'note'])
+  })
+  test('other cards and other bots are left out, and so are status lines', () => {
+    const all = detailsOf(feed, feed[0]!)
+    expect(all.every(e => e.bot === 'alphabot' && e.id === 'task-3' && e.kind !== 'status')).toBe(true)
+  })
+  test('a status line with nothing in between has no details', () => {
+    expect(detailsOf([at(12, 'status'), at(9, 'status')], at(12, 'status'))).toEqual([])
+    expect(detailsOf([], at(12, 'status'))).toEqual([])
+  })
+  test('lines after the row are not its details', () => {
+    expect(detailsOf(feed, feed[3]!).some(e => e.text === 'second note')).toBe(false)
+  })
+  test('it never changes the list it is given', () => {
+    const before = feed.map(e => e.ts)
+    detailsOf(feed, feed[0]!)
+    expect(feed.map(e => e.ts)).toEqual(before)
   })
 })
 
@@ -211,11 +241,12 @@ describe('pages', () => {
 
 describe('Activity\'s views', () => {
   test('the address names the view', () => {
-    expect(activityViewOf('/activity')).toBe('messages')
-    expect(activityViewOf('/activity?view=work')).toBe('work')
-    expect(activityViewOf('/activity?view=other')).toBe('messages')
-    expect(activityHref('work')).toBe('/activity?view=work')
-    expect(activityHref('messages')).toBe('/activity')
+    expect(activityViewOf('/activity')).toBe('work')
+    expect(activityViewOf('/activity?view=work')).toBe('work') // an old link
+    expect(activityViewOf('/activity?view=messages')).toBe('messages')
+    expect(activityViewOf('/activity?view=messages#top')).toBe('messages')
+    expect(activityHref('work')).toBe('/activity')
+    expect(activityHref('messages')).toBe('/activity?view=messages')
   })
 })
 
@@ -254,11 +285,21 @@ describe('what the list draws', () => {
     expect(draw()).toContain('botname-name">betabot<')
     expect(draw({ showBot: false })).not.toContain('botname')
   })
-  test('a reason is shown under its line; a status line without one says so, quietly', () => {
+  test('a reason is shown under its line, and a line without one says nothing about it', () => {
     const html = draw()
     expect(html).toContain('All three are done.')
-    expect(html.match(/no reason given/g)?.length).toBe(1) // the started line; the finished one has its reason, the note never needs one
+    expect(html).not.toContain('no reason given')
   })
+  test('in Status changes a row with lines to open has a closed button; one with none has no button', () => {
+    const extra = ev('note', { ts: local(6, 18), bot: 'alphabot', id: 'task-3', title: 'Water the ferns', text: 'Bought the fertiliser.' })
+    const html = draw({ filter: 'status', events: [...SAMPLE, extra] })
+    expect(html.match(/<button[^>]*class="tl-expand"/g)?.length).toBe(1) // the finished line; the started one has nothing before it
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('Details (1)')
+    expect(html).not.toContain('Bought the fertiliser') // closed until tapped
+    expect(draw({ filter: 'status' })).not.toContain('tl-expand')
+  })
+  test('under All there are no buttons', () => expect(draw({ filter: 'all' })).not.toContain('tl-expand'))
   test('a note shows its text', () => expect(draw()).toContain('Out of stock until Friday.'))
   test('who made it: the bot and you are marked; unknown is not printed', () => {
     const html = draw()

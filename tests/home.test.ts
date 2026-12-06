@@ -492,7 +492,7 @@ describe('"Working on now" and "Queue"', () => {
   test('titles under their bot, the name opens its Board, queue items are numbered', () => {
     const h = html([bot('helperbot', ['Write docs'], ['Fix login', 'Add tests']), bot('notesbot', [], ['Tidy notes'])])
     expect(h).toContain('href="/bot/helperbot/board"')
-    expect(h).toContain('href="/activity?view=work"') // the way into the timeline
+    expect(h).toContain('href="/activity"') // the way into the timeline
     expect(h).toContain('Write docs')
     expect(h).toMatch(/<li value="1">Fix login<\/li><li value="2">Add tests<\/li>/)
     expect(h).toMatch(/notesbot[\s\S]*<li value="1">Tidy notes/)

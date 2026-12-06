@@ -1,15 +1,16 @@
 // The board timeline: what changed on the bots' boards, newest first, grouped by day. Each line is
 // the time, the bot (when several are shown), what happened in plain words, and the card's title as
 // a link that opens that card on its bot's Board; under it, why, when the one who did it said. A
-// status change is drawn stronger than a note or a field edit, and "Status changes" keeps only those.
+// status change is drawn stronger than a note or a field edit. It opens on "Status changes" (All is
+// the other choice), and each status line opens to the card's other lines since its last status change.
 // The words are board-timeline.ts's. It is a bot's Board tab ("Timeline", `bot` given) and the Work
 // view on Activity (every bot on this computer). The feed is lib/bot/board-feed.ts.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { api, type BoardFeedPage } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import type { FeedEvent } from '../../lib/bot/board-feed-event.ts'
-import { byLabel, cardHref, FILTERS, filterEvents, groupByDay, joinPages, olderCursor, sentenceOf, type TimelineFilter } from '../board-timeline.ts'
+import { byLabel, cardHref, DEFAULT_FILTER, detailsOf, FILTERS, filterEvents, groupByDay, joinPages, olderCursor, sentenceOf, type TimelineFilter } from '../board-timeline.ts'
 import { Empty, ErrorBox, Loading } from './basics.tsx'
 import { BotName } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
@@ -20,9 +21,11 @@ const PAGE = 50
 const stamp = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 const clockOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
-/** One line. */
-export function TimelineRow({ e, showBot, statuses }: { e: FeedEvent; showBot: boolean; statuses?: readonly string[] }) {
+/** One line; `details` are the lines it opens to (a button shows when there are some). */
+export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEvent; showBot: boolean; statuses?: readonly string[]; details?: readonly FeedEvent[] }) {
   const s = sentenceOf(e, statuses)
+  const [open, setOpen] = useState(false)
+  const listId = useId()
   const by = byLabel(e.by)
   return (
     <li className={`tl-row${s.strong ? ' is-status' : ''}`} data-kind={e.kind} data-tone={s.tone}>
@@ -36,7 +39,18 @@ export function TimelineRow({ e, showBot, statuses }: { e: FeedEvent; showBot: b
       </div>
       {s.text && <blockquote className="tl-quote">{s.text}</blockquote>}
       {s.why && <blockquote className="tl-quote tl-why">{s.why}</blockquote>}
-      {s.noReason && <div className="tl-noreason">no reason given</div>}
+      {details.length > 0 && (
+        <>
+          <button type="button" className="tl-expand" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>
+            {open ? 'Hide details' : `Details (${details.length})`}
+          </button>
+          {open && (
+            <ol className="tl-details" id={listId} aria-label="Details">
+              {details.map((d, i) => <TimelineRow key={`${d.ts}/${d.kind}/${i}`} e={d} showBot={false} statuses={statuses} />)}
+            </ol>
+          )}
+        </>
+      )}
     </li>
   )
 }
@@ -82,7 +96,8 @@ export function Timeline({ events, now, showBot, statuses, filter, onFilter, cur
           <section key={g.key} className="tl-day" aria-label={g.label}>
             <h3 className="tl-day-h">{g.label}</h3>
             <ol className="tl-list">
-              {g.events.map((e, i) => <TimelineRow key={`${e.ts}/${e.bot}/${e.id}/${e.kind}/${i}`} e={e} showBot={showBot} statuses={statuses} />)}
+              {g.events.map((e, i) => <TimelineRow key={`${e.ts}/${e.bot}/${e.id}/${e.kind}/${i}`} e={e} showBot={showBot} statuses={statuses}
+                details={filter === 'status' ? detailsOf(events, e) : undefined} />)}
             </ol>
           </section>
         ))
@@ -95,15 +110,15 @@ export function Timeline({ events, now, showBot, statuses, filter, onFilter, cur
 
 /**
  * The timeline of one bot (`bot`), or of every bot on this computer: the newest page is read again as
- * the dashboard's other lists are (usePoll), older ones when asked for; the choice of lines is kept
- * while it is open, not remembered.
+ * the dashboard's other lists are (usePoll), older ones when asked for; the choice of lines (Status changes
+ * to begin with) is kept while it is open, not remembered.
  */
 export function TimelineView({ bot, statuses }: { bot?: string; statuses?: readonly string[] }) {
   const newest = usePoll(() => api.boardFeed(bot, { limit: PAGE }), 15_000, [bot])
   const [older, setOlder] = useState<BoardFeedPage | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [filter, setFilter] = useState<TimelineFilter>('all')
+  const [filter, setFilter] = useState<TimelineFilter>(DEFAULT_FILTER)
   useEffect(() => { setOlder(null); setError(null) }, [bot])
 
   if (!newest.data) return newest.error ? <ErrorBox error={newest.error} /> : <Loading what="Reading the timeline" />

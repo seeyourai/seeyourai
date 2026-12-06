@@ -24,8 +24,6 @@ export interface Sentence {
   why?: string
   /** What a note says. */
   text?: string
-  /** A status or add line that came with no reason: told quietly, once. */
-  noReason: boolean
 }
 
 const STARTED = /\b(in progress|doing|started|active|working)\b/i
@@ -40,7 +38,7 @@ const assignees = (list: string | undefined) => (list ?? '').split(',').map(s =>
 export function sentenceOf(e: FeedEvent, statuses: readonly string[] = []): Sentence {
   const all = statuses.length ? [...statuses] : DEFAULT_STATUSES
   const lane = (s: string) => laneName(s, all)
-  const base = { tail: '', strong: false, noReason: false }
+  const base = { tail: '', strong: false }
   const to = e.to ?? ''
   const from = e.from ?? ''
   switch (e.kind) {
@@ -80,10 +78,10 @@ export function sentenceOf(e: FeedEvent, statuses: readonly string[] = []): Sent
   }
 }
 
-/** The reason, and whether its absence is worth saying (only on the lines that are about work starting, finishing or arriving). */
-function reason(e: FeedEvent): { why?: string; noReason: boolean } {
+/** The reason the one who did it gave, when they gave one. */
+function reason(e: FeedEvent): { why?: string } {
   const why = e.why?.trim()
-  return why ? { why, noReason: false } : { noReason: true }
+  return why ? { why } : {}
 }
 
 /** Who made the change, as a short word; nothing when it is not known. */
@@ -96,14 +94,27 @@ export function byLabel(by: FeedBy | undefined): { word: string; title: string }
 // ---------------------------------------------------------------- filter
 
 export type TimelineFilter = 'all' | 'status'
+/** What the timeline shows until a choice is made: where things stand; the rest opens from each line. */
+export const DEFAULT_FILTER: TimelineFilter = 'status'
 export const FILTERS: readonly { id: TimelineFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
   { id: 'status', label: 'Status changes' },
+  { id: 'all', label: 'All' },
 ]
 
 /** The lines a filter keeps, in their order. */
 export const filterEvents = (events: readonly FeedEvent[], filter: TimelineFilter): FeedEvent[] =>
   filter === 'status' ? events.filter(e => e.kind === 'status') : [...events]
+
+/** The line a status row opens to: the other lines of the same card (same bot and id) since its status last changed. */
+export function detailsOf(events: readonly FeedEvent[], row: FeedEvent): FeedEvent[] {
+  const mine = events.filter(e => e.bot === row.bot && e.id === row.id)
+  // The card's previous status change: the latest one before this row.
+  let since = ''
+  for (const e of mine) if (e.kind === 'status' && e.ts < row.ts && e.ts > since) since = e.ts
+  return mine
+    .filter(e => e.kind !== 'status' && e.ts <= row.ts && (!since || e.ts > since))
+    .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
+}
 
 // ---------------------------------------------------------------- days
 
