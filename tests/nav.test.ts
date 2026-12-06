@@ -11,13 +11,14 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { detailsHref, talkHref } from '../src/ui/links.ts'
-import { DESTS, MORE_ITEMS, PAGES, pageAt, pageOf } from '../src/ui/nav.ts'
+import { DESTS, MORE_ITEMS, PAGES, pageAt, pageOf, showsTabbar } from '../src/ui/nav.ts'
 
 interface Route { kind: string; tab: string; to?: string; bot?: string; botTab?: string; unknown?: true }
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { parseRoute, destOf } = (await ui('App.tsx')) as { parseRoute(p: string): Route; destOf(r: Route): string }
 const { MoreView } = (await ui('views/MoreView.tsx')) as { MoreView: () => null }
+const { App } = (await ui('App.tsx')) as { App: () => null }
 
 /** Every address the dashboard has had, and the page it opens (`tab`) or where it is sent (`to`). */
 const OLD: [string, { tab?: string; kind?: string; to?: string }][] = [
@@ -103,6 +104,62 @@ describe('the four places', () => {
     expect(lit('/new')).toBe('bots')
     expect(lit('/schedules/week')).toBe('schedules')
     for (const href of ['/machines', '/usage', '/capacity?window=week', '/access', '/links', '/mail', '/insights', '/terminal?bot=helperbot', '/setup']) expect(lit(href)).toBe('more')
+  })
+})
+
+describe('the bottom tab bar', () => {
+  const shows = (href: string) => showsTabbar(parseRoute(href))
+
+  test('is hidden on a bot page, every tab of it, and on Talk', () => {
+    for (const href of ['/bot/helperbot', '/bot/helperbot/chat', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory?path=notes', '/bot/helperbot/settings', '/talk', '/talk?bot=helperbot&mode=chat']) {
+      expect(shows(href)).toBe(false)
+    }
+  })
+
+  test('stays on Home, the four places, More and its pages, New bot, Setup and an unknown address', () => {
+    for (const href of ['/', '/new', '/new?made=helperbot', '/setup', '/setup?on=ollama', '/nowhere', ...PAGES.filter(p => p.id !== 'talk').map(p => p.path)]) {
+      expect(shows(href)).toBe(true)
+    }
+    // An old address is on its way somewhere else; the page it lands on decides.
+    expect(shows('/agenda')).toBe(true)
+  })
+
+  test('is decided by the route alone', () => {
+    expect(showsTabbar({ kind: 'bot', tab: 'home' })).toBe(false)
+    expect(showsTabbar({ kind: 'tab', tab: 'talk' })).toBe(false)
+    expect(showsTabbar({ kind: 'tab', tab: 'home' })).toBe(true)
+    expect(showsTabbar({ kind: 'new', tab: 'home' })).toBe(true)
+    expect(showsTabbar({ kind: 'moved', tab: 'home' })).toBe(true)
+  })
+
+  // The shell as drawn at an address (no effects run when rendering to a string, so nothing is fetched).
+  const draw = (href: string) => {
+    const [pathname, search = ''] = href.split('?')
+    const had = Object.getOwnPropertyDescriptor(globalThis, 'location')
+    Object.defineProperty(globalThis, 'location', { value: { pathname, search: search ? `?${search}` : '' }, configurable: true, writable: true })
+    try { return renderToStaticMarkup(createElement(App)) } finally {
+      if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location
+    }
+  }
+
+  test('is not drawn on a bot page, and is drawn on Home', () => {
+    const home = draw('/')
+    expect(home).toContain('class="tabbar"')
+    expect(home).toContain('class="shell"')
+    // (Talk reads browser-only stores, so it cannot be drawn to a string; showsTabbar above covers it.)
+    for (const href of ['/bot/helperbot', '/bot/helperbot/settings']) {
+      const html = draw(href)
+      expect(html).not.toContain('<nav class="tabbar"')
+      expect(html).toContain('class="shell no-tabbar"')
+      // The way out is on the page, and the desktop sidebar is still there.
+      expect(html).toContain('← all bots')
+      expect(html).toContain('class="side"')
+    }
+  })
+
+  test('Home has four places in the bar', () => {
+    const bar = /<nav class="tabbar"[^>]*>(.*?)<\/nav>/.exec(draw('/'))![1]!
+    for (const d of DESTS) expect(bar).toContain(`href="${d.href}"`)
   })
 })
 

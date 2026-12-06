@@ -6,7 +6,7 @@
 
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { api, bytes, modelMix, modelNotes, money, relative, shortModel, type ConfigEntry, type FileEntry, type Inventory } from '../api.ts'
-import { navigate, usePoll } from '../hooks.ts'
+import { usePoll } from '../hooks.ts'
 import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { Empty, ErrorBox, Loading, Panel, Stat } from '../components/basics.tsx'
 import { ChannelChips, LinksSection, useHostMap } from '../components/bot-badges.tsx'
@@ -15,7 +15,7 @@ import { BotAdmin, BotBanner, Removed } from '../components/BotAdmin.tsx'
 import { ProviderPanel } from '../components/ProviderPanel.tsx'
 import { AvatarPanel } from '../components/AvatarPanel.tsx'
 import { TelegramPanel } from '../components/TelegramPanel.tsx'
-import { Link, useBotState } from '../components/bot-parts.tsx'
+import { AllBotsLink, Link, useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../bot-tabs.ts'
 import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
@@ -682,15 +682,7 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
   return (
     <>
-      <div className="small" style={{ marginBottom: 14 }}>
-        <a
-          className="linkish"
-          href="/"
-          onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate('/') }}
-        >
-          ← all bots
-        </a>
-      </div>
+      <AllBotsLink />
 
       <Panel state={state} what={`Inspecting ${bot}`}>
         {inv => (
