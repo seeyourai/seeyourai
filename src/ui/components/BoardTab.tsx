@@ -234,7 +234,7 @@ function Ideas({ ideas, act }: { ideas: BoardTask[]; act: Act }) {
 
 function Who({ assignee, bot }: { assignee: string; bot: string }) {
   const kind = assigneeKind(assignee, bot)
-  return <span className={`bd-who ${kind}`} title={kind === 'human' ? 'Assigned to you' : kind === 'self' ? `Assigned to ${bot}` : `Assigned to ${assignee}`}>{chipLabel(assignee, bot)}</span>
+  return <span className={`bd-who ${kind}`} title={kind === 'human' ? 'Assigned to you: it waits for your input' : kind === 'self' ? `Assigned to ${bot}` : `Assigned to ${assignee}`}>{chipLabel(assignee, bot)}</span>
 }
 
 /** The priority as a small chip; nothing for none. */
