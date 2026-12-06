@@ -312,16 +312,18 @@ internal fun micHeld(context: Context): Boolean =
 /** [CallPlatform] without Telecom (0.2.0's call mode): starts and stops [CallService]. */
 class AndroidCallPlatform(
     private val context: Context,
+    /** Ask for RECORD_AUDIO if it is missing ([PermissionGate]); then the answer. */
+    askMic: (then: (granted: Boolean) -> Unit) -> Unit,
     /** Ask for POST_NOTIFICATIONS if it is needed and missing; then run the callback (granted or not). */
-    private val askNotifications: (then: () -> Unit) -> Unit,
+    askNotifications: (then: () -> Unit) -> Unit,
 ) : CallPlatform {
     /** The bot of the call on now, for the notification. */
     private var currentBot: String? = null
+    private val preflight = CallPreflight(askMic, askNotifications)
 
     override fun start(bot: String, ring: Boolean, done: (String?) -> Unit) {
-        if (!micHeld(context)) { done("the app may not use the microphone"); return }
         currentBot = bot
-        askNotifications {
+        preflight.run(denied = { done(MIC_REFUSED) }) {
             CallHub.pendingStart?.invoke("replaced by a newer call")
             CallHub.pendingStart = done
             CallService.launch(context, bot, telecom = false, dialing = ring)
@@ -339,6 +341,7 @@ class AndroidCallPlatform(
     override fun showAudio(audio: CallAudio) { CallService.showAudio(context, audio) }
 
     override fun stop(reason: String?) {
+        preflight.cancel()
         currentBot = null
         context.stopService(Intent(context, CallService::class.java))
     }

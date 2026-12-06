@@ -5,12 +5,20 @@
 // when the person switches apps or locks the screen, and shows a call notification they can
 // hang up from. So, in the app and only there:
 //
-//   Live starts for bot X   →  call.start {bot: X, startedAt}, then call.answered once it listens
+//   Live starts for bot X   →  once the microphone is open (Live is past 'opening'):
+//                              call.start {bot: X, startedAt}, then call.answered once it listens
 //                              (startedAt: epoch ms when Live went on, the page's own clock, for a
 //                              chronometer in the call notification; an app that does not know it ignores it)
 //   Live ends               →  call.end
 //   the app ends the call   →  Live ends (hung up from the notification, a headset, a phone call)
 //   the app refuses a call  →  Live is stopped again and a notice says why
+//   no microphone           →  no call; a notice says the app needs it (Live ended 'mic-blocked')
+//
+// WHY call.start waits for the microphone: on a fresh install the page's getUserMedia puts up
+// Android's microphone question. A call.start sent at the same moment (Live is "on" from
+// 'opening') reached an app that saw no microphone permission yet and refused the call; the page
+// then stopped Live, the grant that followed went to nobody, and Call had to be tapped twice. Once
+// the microphone is open the permission is there, whatever app version answers.
 //   another bot picked      →  the call for the old one ends, then one starts for the new one
 //
 // Muting the microphone (call capability 3, and only then; an older app is never sent these):
@@ -84,6 +92,9 @@ export function readCallAudio(data: unknown): { speaker: boolean; speakerAvailab
   return { speaker: d.speaker, speakerAvailable: d.speakerAvailable }
 }
 
+/** Shown when Live could not open the microphone in the app: the system question was refused (or Android no longer asks). */
+export const MIC_NOTICE = "Live talk needs the microphone. Allow it when the app asks, or turn it on in Android's Settings (Apps, See Your AI, Permissions, Microphone), then tap Call again."
+
 /** Live talk's limits while an app call holds the microphone: it goes on hidden, and until hung up. */
 export const APP_LIVE: LiveOptions = { keepWhenHidden: true, idleOffMs: Infinity, mutedMaxMs: Infinity }
 
@@ -99,7 +110,7 @@ export function appBridge(w: object): AppBridge | null {
 
 /** What of the SDK it follows and drives. */
 export interface AppCallSdk {
-  getState(): { bot: string | null; live: { on: boolean; phase: string; micMuted?: boolean; startedAt?: number | null } }
+  getState(): { bot: string | null; live: { on: boolean; phase: string; micMuted?: boolean; startedAt?: number | null; end?: string | null } }
   subscribe(fn: () => void): () => void
   live: { stop(): Promise<void> | void; mute?(on?: boolean): Promise<boolean> | boolean }
 }
@@ -236,10 +247,16 @@ export function createAppCall(o: {
     tellMute() // (muted while the call was being placed)
   }
 
+  /** Live was opening the microphone (for the notice when that fails). */
+  let opening = false
   const sync = () => {
     if (disposed) return
     const s = sdk.getState()
-    const want = s.live.on && s.bot ? s.bot : null
+    // Live opening the microphone ended without it: refused, or Android did not ask any more.
+    if (opening && !s.live.on && s.live.end === 'mic-blocked') notice(MIC_NOTICE)
+    opening = s.live.on && s.live.phase === 'opening'
+    // No call until the microphone is open (see WHY above).
+    const want = s.live.on && s.live.phase !== 'opening' && s.bot ? s.bot : null
     if (want === held) { if (held) { answer(held); tellMute() } return }
     const old = held
     held = want

@@ -225,10 +225,14 @@ class CallConnectionService : ConnectionService() {
  */
 class TelecomCallPlatform(
     context: Context,
+    /** Ask for RECORD_AUDIO if it is missing (one question shared with the page's getUserMedia, [PermissionGate]); then the answer. */
+    askMic: (then: (granted: Boolean) -> Unit) -> Unit,
     /** Ask for POST_NOTIFICATIONS if it is needed and missing; then run the callback (granted or not). */
-    private val askNotifications: (then: () -> Unit) -> Unit,
+    askNotifications: (then: () -> Unit) -> Unit,
 ) : CallPlatform {
     private val context = context.applicationContext
+    /** The microphone, then notifications; a start stopped while a question is up is never placed. */
+    private val preflight = CallPreflight(askMic, askNotifications)
     private val telecom: TelecomManager? = this.context.getSystemService(TelecomManager::class.java)
     private val handle = phoneAccountHandle(this.context)
     private val main = Handler(Looper.getMainLooper())
@@ -270,16 +274,17 @@ class TelecomCallPlatform(
 
     @SuppressLint("MissingPermission") // a self-managed account places calls with MANAGE_OWN_CALLS, not CALL_PHONE
     override fun start(bot: String, ring: Boolean, done: (String?) -> Unit) {
-        if (!micHeld(context)) { done("the app may not use the microphone"); return }
         val tm = telecom ?: run { give("no TelecomManager"); done("this phone cannot make calls from apps"); return }
-        askNotifications {
+        // On a fresh install the microphone question is on screen now (the page's getUserMedia
+        // asked first): wait for it instead of failing, so the grant starts the call.
+        preflight.run(denied = { done(MIC_REFUSED) }) {
             val permitted = try {
                 tm.isOutgoingCallPermitted(handle)
             } catch (e: SecurityException) {
                 give("account refused: ${e.message}")
-                done("this phone will not let the app make calls"); return@askNotifications
+                done("this phone will not let the app make calls"); return@run
             }
-            if (!permitted) { done("Android won't start a call now. Is another call on?"); return@askNotifications }
+            if (!permitted) { done("Android won't start a call now. Is another call on?"); return@run }
             CallHub.pendingStart?.invoke("replaced by a newer call")
             currentBot = bot
             // Telecom never came back: treat it as unusable, so the next try (FallbackCallPlatform) goes without it.
@@ -323,6 +328,7 @@ class TelecomCallPlatform(
     override fun showAudio(audio: CallAudio) { CallService.showAudio(context, audio) }
 
     override fun stop(reason: String?) {
+        preflight.cancel()
         timeout?.let { main.removeCallbacks(it) }
         timeout = null
         currentBot = null

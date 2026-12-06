@@ -12,7 +12,7 @@ package com.seeyourai.app
  *     shellVersion: "0.3.0",          // the app's versionName
  *     bridgeVersion: 1,               // bumped only when the envelope below changes
  *     platform: "android",
- *     capabilities: { call: 4 },      // name -> version; additive
+ *     capabilities: { call: 4, update: 2 }, // name -> version; additive
  *     call(name, args) -> Promise,    // rejects an Error with .code ("unsupported", "failed", "bad-args")
  *     on(event, handler) -> off()     // "call.ended" {reason}, "call.mute", "call.audio"
  *   }
@@ -21,6 +21,8 @@ package com.seeyourai.app
  *   call.start {bot, ring?}   v1. A real phone call where Android has Telecom (call-style
  *                             notification, lock screen, headset and car buttons, call log),
  *                             else a microphone foreground service. Resolves {state, bot, ringing}.
+ *                             Without the microphone permission it asks (one question shared with
+ *                             the page's getUserMedia, PermissionGate) and waits; refused = "failed".
  *                             v2: ring: true shows "Calling <bot>…" until call.answered.
  *   call.answered {}          v2. The bot picked up. Resolves {answered: false} when no call is on.
  *   call.end {reason?}        v1. Hang up. v2: reason "bot" (the bot hung up) or "no-answer"
@@ -35,9 +37,16 @@ package com.seeyourai.app
  *   call.speaker {on}         v4. Sound to the speaker, or back to where it was (earpiece, wired or
  *                             Bluetooth headset). Resolves {speaker, speakerAvailable, route} as it
  *                             is at that moment; rejects "failed" when it cannot switch now.
- * Updates (capability `update` 1, AppUpdate.kt):
+ * Updates (capability `update`, AppUpdate.kt; 1 = check only, 2 = the page may also install):
  *   app.checkUpdate {}        Ask the dashboard for a newer build now (the app also asks once a
  *                             page has loaded). Resolves {available, versionName?, versionCode?}.
+ *   app.install {}            update 2. Start installing the build on offer: the same flow as the
+ *                             app's own Update button (download, verify, PackageInstaller); the app's
+ *                             dialog shows its progress and outcome. Resolves {started: true,
+ *                             versionName, versionCode} once started; rejects "no-update" (nothing
+ *                             newer on offer), "busy" (an update is already downloading) or
+ *                             "unsupported". A page must check `capabilities.update >= 2` first; at 1
+ *                             it is unknown ("unsupported").
  *   event app.update {available, versionName?, versionCode?}
  *                             A newer build is on offer. The app shows its own "Update available"
  *                             prompt; the page need not show anything.
@@ -61,7 +70,7 @@ const val BRIDGE_PLATFORM = "android"
 const val BRIDGE_NATIVE_NAME = "seeyouraiNative"
 
 /** Capability name -> version. Add a name when a native feature lands; bump one when it changes. */
-val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 1)
+val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2)
 
 /** The document-start script that defines `window.seeyourai` over [BRIDGE_NATIVE_NAME]. */
 fun bridgeScript(
@@ -180,6 +189,10 @@ class BridgeDispatcher(private val call: CallController, private val updates: Ap
             "app.checkUpdate" -> {
                 val u = updates ?: run { reply(BridgeReply.Err("unsupported", "this app cannot update itself")); return }
                 u.check { reply(BridgeReply.Ok(it)) }
+            }
+            "app.install" -> {
+                val u = updates ?: run { reply(BridgeReply.Err("unsupported", "this app cannot update itself")); return }
+                reply(installReply(u.installOffered()))
             }
             else -> reply(BridgeReply.Err("unsupported", "the app does not know $name"))
         }

@@ -18,7 +18,7 @@ import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { detailsHref, wantsCall, withoutCall } from '../links.ts'
-import { autoCallStep } from '../talk-chat.ts'
+import { autoCallFailed, autoCallStep } from '../talk-chat.ts'
 import {
   HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, RecordingBar, SpeakerButton,
   useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
@@ -196,7 +196,8 @@ export function TalkView() {
     if (step === 'wait' || step === 'none') return
     if (step === 'start') {
       autoCalled.current = bot
-      void sdk.live.start().catch(() => { /* refused: a recording is on its way */ })
+      // Never a silent failure: what stopped it is said, and the header's Call is there to try again.
+      void sdk.live.start().catch((err: unknown) => setCallNote(autoCallFailed(err)))
     }
     navigate(withoutCall(location.pathname + location.search), { replace: true, state: history.state ?? undefined })
   }, [marker, bot, queryBot, avail, listed, sdk, liveOn, blocked])

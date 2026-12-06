@@ -45,6 +45,12 @@ class AppUpdater(context: Context, private val server: String) : AppUpdates {
 
     @Volatile private var busy = false
 
+    /** The newer build the last answered check found (null: none). Main thread. */
+    private var offered: LatestBuild? = null
+
+    /** The screen's way to run an install the page asked for (shows its prompt, then [install]). Main thread. */
+    var onInstall: ((LatestBuild) -> Unit)? = null
+
     /** When to ask (AppUpdate.kt UpdateSchedule). Main thread only. */
     private val schedule = UpdateSchedule { System.currentTimeMillis() }
 
@@ -67,10 +73,19 @@ class AppUpdater(context: Context, private val server: String) : AppUpdates {
             main.post {
                 schedule.finished(answered)
                 val installed = installedVersion()
-                onOffer?.invoke(build?.takeIf { isUpdate(it.versionCode, installed) })
+                val newer = build?.takeIf { isUpdate(it.versionCode, installed) }
+                if (answered) offered = newer
+                onOffer?.invoke(newer)
                 done(updateToPage(build, installed))
             }
         }.start()
+    }
+
+    /** The page's Update (`app.install`): the build on offer, through the screen's prompt. */
+    override fun installOffered(): InstallStart {
+        val d = installDecision(offered, installedVersion(), busy)
+        if (d is InstallStart.Started) onInstall?.invoke(d.build) ?: install(d.build) {}
+        return d
     }
 
     /** What install() is doing, for the prompt. */
