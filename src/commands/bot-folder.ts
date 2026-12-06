@@ -1,6 +1,7 @@
 // What the watchdog puts into a bot's folder before each launch: the harness's skills (as
-// gitignored symlinks), its session hooks, and the Telegram channel's .env. The relaunch loop
-// itself is watchdog.ts.
+// gitignored symlinks), its session hooks, the Telegram channel's .env, and the .mcp.json entry
+// of seeyourai's own Telegram channel when BOT_CMD loads it. The relaunch loop itself is
+// watchdog.ts.
 
 import { appendFile, lstat, mkdir, readFile, readdir, readlink, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,6 +9,8 @@ import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { ensureBotSkillsDir, harnessSkillsDir } from '../lib/bot/skills-dir.ts'
+import { hasChannelFlag, isChannelServerSpec, mergeMcpServer, removeMcpServer, telegramServerSpec } from '../lib/channels/channel-setup.ts'
+import { channelsOf } from '../lib/bot/channel-flags.ts'
 
 async function ensureGitignoreLine(path: string, line: string): Promise<void> {
   let content = ''
@@ -100,6 +103,40 @@ export async function provisionTelegramEnv(ctx: BotContext): Promise<void> {
   const lines = [`TELEGRAM_BOT_TOKEN=${ctx.telegramBotToken}`]
   if (ctx.telegramChatId) lines.push(`TELEGRAM_CHAT_ID=${ctx.telegramChatId}`)
   await writeFile(join(ctx.telegramStateDir, '.env'), `${lines.join('\n')}\n`, { mode: 0o600 })
+}
+
+// seeyourai's own Telegram channel (channels/telegram, `server:telegram`) is an MCP server in the
+// bot's .mcp.json, like mail and web. Switching a bot over is one BOT_CMD edit, so the entry is
+// kept in step with BOT_CMD on every launch:
+//  - BOT_CMD loads server:telegram: the entry is added, or re-pointed at this harness.
+//  - it does not: OUR entry is taken out. Left behind, Claude Code would still start it as a
+//    plain tool server, which polls the token and swallows the messages the plugin should get.
+// A bot on a local model never gets it. A `telegram` entry someone wrote by hand is never touched, and an unreadable .mcp.json is
+// left alone (mergeMcpServer).
+export async function provisionTelegramServer(ctx: BotContext, log?: Logger): Promise<void> {
+  // A bot on a local model gets no channels (Claude Code turns them off), and a tool server
+  // would only poll and swallow.
+  const wanted = !ctx.provider && channelsOf(ctx.botCmd).includes('server:telegram')
+  const file = join(ctx.botDir, '.mcp.json')
+  const before = await readFile(file, 'utf8').catch(() => null)
+  let own: unknown
+  try {
+    own = before ? JSON.parse(before)?.mcpServers?.telegram : undefined
+  } catch {
+    if (wanted) await log?.(`server:telegram: ${file} is not valid JSON, so the telegram server was not added; fix it`)
+    return
+  }
+  if (own !== undefined && !isChannelServerSpec(own, 'telegram')) {
+    if (wanted) await log?.(`server:telegram: ${file} already has a "telegram" server that is not seeyourai's; left as it is`)
+    return
+  }
+  if (wanted && !hasChannelFlag(ctx.botCmd, 'telegram')) {
+    await log?.('server:telegram is not behind --dangerously-load-development-channels; Claude Code loads server: channels only from that flag')
+  }
+  const next = wanted ? mergeMcpServer(before, 'telegram', telegramServerSpec(ctx.harnessDir)) : removeMcpServer(before, 'telegram')
+  if (!next.changed) return
+  await writeFile(file, next.json)
+  await log?.(wanted ? `server:telegram: added the telegram server to ${file}` : `server:telegram: BOT_CMD no longer loads it, so its server was taken out of ${file}`)
 }
 
 interface HookEntry {

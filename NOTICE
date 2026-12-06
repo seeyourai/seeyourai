@@ -1,3 +1,7 @@
 seeyourai
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+channels/telegram/ is adapted from the Telegram channel plugin for Claude Code
+(anthropics/claude-plugins-official, external_plugins/telegram), published by Anthropic
+under the Apache License, Version 2.0 (see channels/telegram/LICENSE).
