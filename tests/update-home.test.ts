@@ -1,0 +1,112 @@
+// Home's update line (ui/update-home.ts): what it says and which button it shows for this
+// computer in each state, and when another computer is "older" and links to its own dashboard.
+// Pure: no network, no clock, no update is ever run here (the route is tested in update-routes.test.ts).
+
+import { describe, expect, test } from 'bun:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { compareVersions } from '../src/lib/core/release-version.ts'
+import { newestKnown, peerUpdateLine, selfUpdateLine, type UpdateFacts, type UpdatePhase } from '../src/ui/update-home.ts'
+
+// Imported by a computed name: browser files, outside the test tsconfig's libs.
+const ui = (f: string) => import(`../src/ui/${f}`)
+
+const idle: UpdatePhase = { kind: 'idle' }
+const release: UpdateFacts = { version: '2026.12.14', binary: true, available: true, latest: '2026.12.15', target: 'v2026.12.15', blocked: null }
+const checkout: UpdateFacts = { version: '2026.12.14-dev+abc', available: true, ahead: 3, newSha: 'b'.repeat(40), blocked: null }
+
+describe('this computer', () => {
+  test('a newer release: the line and an Update button; the second tap asks "Update now?" in place', () => {
+    expect(selfUpdateLine(release, idle)).toEqual({ text: 'Update available: 2026.12.14 → 2026.12.15', tone: 'info', button: { kind: 'update', label: 'Update' } })
+    const c = selfUpdateLine(release, { kind: 'confirming' })!
+    expect(c.button).toEqual({ kind: 'confirm', label: 'Update now?' })
+    expect(c.text).toContain('bots keep running')
+  })
+
+  test('a checkout behind its remote: commits, with the button', () => {
+    expect(selfUpdateLine(checkout, idle)).toMatchObject({ text: 'Update available: 3 commits', button: { kind: 'update' } })
+    expect(selfUpdateLine({ ...checkout, ahead: 1 }, idle)!.text).toBe('Update available: 1 commit')
+  })
+
+  test('nothing to say: up to date, no answer, a downgrade, nothing loaded yet', () => {
+    expect(selfUpdateLine(null, idle)).toBeNull()
+    expect(selfUpdateLine({ ...release, available: false }, idle)).toBeNull()
+    // The release lookup failed: the route says blocked and not available. No error on the page.
+    expect(selfUpdateLine({ version: '2026.12.14', binary: true, available: false, blocked: 'could not reach GitHub' }, idle)).toBeNull()
+    expect(selfUpdateLine({ ...release, downgrade: true }, idle)).toBeNull()
+  })
+
+  test('cannot update: the reason in plain words, and no button', () => {
+    const l = selfUpdateLine({ ...release, blocked: 'this checkout has uncommitted changes' }, idle)!
+    expect(l.button).toBeNull()
+    expect(l.text).toContain('Cannot update from here: this checkout has uncommitted changes')
+    // Without the release's tag (or the commit) there is nothing the button could ask for.
+    expect(selfUpdateLine({ ...release, target: undefined }, idle)!.button).toBeNull()
+    expect(selfUpdateLine({ ...checkout, newSha: undefined }, idle)!.button).toBeNull()
+  })
+
+  test('while it runs: Updating…, no button; the dashboard being away is said', () => {
+    for (const phase of [{ kind: 'starting' }, { kind: 'waiting', down: false }] as UpdatePhase[]) {
+      const l = selfUpdateLine(release, phase)!
+      expect(l.text).toStartWith('Updating…')
+      expect(l.button).toBeNull()
+    }
+    expect(selfUpdateLine(release, { kind: 'waiting', down: true })!.text).toContain('restarting')
+    // Found going on arrival (another tab, the command line).
+    expect(selfUpdateLine({ ...release, updating: true }, idle)).toMatchObject({ text: 'Updating…', button: null })
+  })
+
+  test('when done: Updated to X, or why not', () => {
+    expect(selfUpdateLine(release, { kind: 'finished', run: { state: 'done', outcome: 'updated', newVersion: '2026.12.15' } })).toMatchObject({ text: 'Updated to 2026.12.15. Reloading…', tone: 'ok', button: null })
+    expect(selfUpdateLine(release, { kind: 'finished', run: { state: 'done', outcome: 'rolled-back', reason: 'the new one did not start' } })).toMatchObject({ text: 'Not updated: the new one did not start', tone: 'err' })
+    expect(selfUpdateLine(release, { kind: 'error', text: 'an update is already running' })).toMatchObject({ tone: 'err', text: 'an update is already running', button: null })
+  })
+})
+
+describe('other computers', () => {
+  const peers = [
+    { name: 'laptop', ip: '100.64.0.2', port: 4300, self: true, version: '2026.12.15' },
+    { name: 'studio', ip: '100.64.0.3', port: 4300, version: '2026.12.14' },
+  ]
+
+  test('the newest release known: this computer\'s latest, or the newest a peer runs; betas and dev builds never count', () => {
+    expect(newestKnown(peers)).toBe('2026.12.15')
+    expect(newestKnown([{ version: '2026.12.14' }], '2026.12.16')).toBe('2026.12.16')
+    expect(newestKnown([{ version: '2026.12.16-beta.1' }, { version: '2026.12.15-dev+abc' }, { version: 'x' }, {}], null)).toBeNull()
+    expect(newestKnown(undefined)).toBeNull()
+  })
+
+  test('older: Update available with a link to THAT computer\'s own dashboard; equal and newer: nothing', () => {
+    const l = peerUpdateLine({ ...peers[1]!, reachable: true }, '2026.12.15', peers)!
+    expect(l.text).toBe('Update available: 2026.12.14 → 2026.12.15')
+    expect(l.href).toBe('http://100.64.0.3:4300/')
+    expect(peerUpdateLine(peers[1]!, '2026.12.14', peers)).toBeNull()
+    expect(peerUpdateLine(peers[1]!, '2026.12.10', peers)).toBeNull()
+  })
+
+  test('a test build is equal to its release; numbers compare as numbers (12.9 < 12.10)', () => {
+    expect(compareVersions('2026.12.14+pr5', '2026.12.14')).toBe(0)
+    expect(peerUpdateLine({ name: 'studio', version: '2026.12.14+pr5' }, '2026.12.14', peers)).toBeNull()
+    expect(peerUpdateLine({ name: 'studio', version: '2026.12.9' }, '2026.12.10', peers)!.text).toBe('Update available: 2026.12.9 → 2026.12.10')
+    // The +build part is not shown.
+    expect(peerUpdateLine({ name: 'studio', version: '2026.12.9+pr5' }, '2026.12.10', peers)!.text).toBe('Update available: 2026.12.9 → 2026.12.10')
+  })
+
+  test('not this computer, not one that is not answering, not one on a dev build or with no version; no address = no link, never a made-up one', () => {
+    expect(peerUpdateLine({ name: 'laptop', version: '2026.12.1', self: true }, '2026.12.15', peers)).toBeNull()
+    expect(peerUpdateLine({ name: 'studio', version: '2026.12.1', reachable: false }, '2026.12.15', peers)).toBeNull()
+    expect(peerUpdateLine({ name: 'studio', version: '2026.12.1-dev+abc' }, '2026.12.15', peers)).toBeNull()
+    expect(peerUpdateLine({ name: 'studio' }, '2026.12.15', peers)).toBeNull()
+    expect(peerUpdateLine({ name: 'studio', version: '2026.12.1' }, null, peers)).toBeNull()
+    const noAddr = peerUpdateLine({ name: 'attic', version: '2026.12.1' }, '2026.12.15', peers)!
+    expect(noAddr.href).toBeUndefined()
+  })
+
+  test('the page: a link that opens the other dashboard, never a button that updates it', async () => {
+    const { PeerUpdate } = (await ui('components/HomeUpdate.tsx')) as { PeerUpdate: (p: { peer: object; newest: string | null; peers: object[] }) => ReturnType<typeof createElement> }
+    const html = renderToStaticMarkup(createElement(PeerUpdate as never, { peer: { ...peers[1]!, reachable: true }, newest: '2026.12.15', peers }))
+    expect(html).toContain('href="http://100.64.0.3:4300/"')
+    expect(html).toContain('Update available: 2026.12.14 → 2026.12.15')
+    expect(html).not.toContain('<button')
+  })
+})
