@@ -48,6 +48,8 @@ export interface LiveChatHost {
   onMute?(muted: boolean, discarded: boolean): void
   /** A hold began, or ended and how (live.ts onHold). `until`: while held, when it is sent by itself. Optional, as onMute. */
   onHold?(held: boolean, how: HoldEnd | null, until: number | null): void
+  /** The hold that is on was latched (live.ts LATCHED). Optional, as onHold. */
+  onLatch?(): void
   onStep(s: LiveStep): void
   onNote(n: LiveNote, detail?: string): void
   /** These words are being sent now. */
@@ -153,6 +155,10 @@ export function createLiveChat(h: LiveChatHost) {
           if (!held && how !== 'sent' && how !== 'cap') unsent = false // (nothing of it is on its way)
           h.onHold?.(held, how ?? null, me.heldUntil)
         },
+        onLatch() {
+          if (live !== me) return
+          h.onLatch?.()
+        },
         onUtterance: turnOf,
         ...(h.early() ? { prepare: (audio: Blob, signal: AbortSignal) => h.transcribe(audio, { early: true, signal }) } : {}),
         stopSpeech: () => h.hush(),
@@ -171,9 +177,12 @@ export function createLiveChat(h: LiveChatHost) {
     get muted(): boolean { return live?.muted ?? false },
     /** Hold to talk inside Live (live.ts HOLD TO TALK); false = not on, or not now. */
     hold(): boolean { return live?.hold() ?? false },
-    /** Let go of a hold (send it, or `send` false: throw it away); false = nothing held. */
-    release(send = true): boolean { return live?.release(send) ?? false },
+    /** Let go of a hold (send it, or `send` false: throw it away; `latch`: a tap latches it, live.ts LATCHED); false = nothing held. */
+    release(send = true, latch = false): boolean { return live?.release(send, latch) ?? false },
+    /** A latched turn without a press (live.ts LATCHED); false = not on, or not now. */
+    latch(): boolean { return live?.latch() ?? false },
     get held(): boolean { return live?.held ?? false },
+    get latched(): boolean { return live?.latched ?? false },
     /** Say something nobody asked for just now; false = not while they talk or it is busy. */
     say(work: (turn: LiveTurn) => Promise<void>): boolean { return live?.say(work) ?? false },
     /** Quiet: what is being read stops, and the rest of it is not read. */

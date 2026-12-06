@@ -252,4 +252,12 @@ describe('liveHoldRelease: how a hold inside Live is let go', () => {
     expect(liveHoldRelease('blur')).toEqual({ send: true })
     expect(liveHoldRelease('escape')).toEqual({ send: false })
   })
+  test('the one-button toggle (latch): only a finger or key let go asks to latch a tap; a lost pointer, a hidden page, lost focus never do', () => {
+    expect(liveHoldRelease('up', true)).toEqual({ send: true, latch: true })
+    expect(liveHoldRelease('abort', true)).toEqual({ send: true })
+    expect(liveHoldRelease('hidden', true)).toEqual({ send: true })
+    expect(liveHoldRelease('blur', true)).toEqual({ send: true })
+    expect(liveHoldRelease('escape', true)).toEqual({ send: false })
+    expect(liveHoldRelease('up', false)).toEqual({ send: true })
+  })
 })

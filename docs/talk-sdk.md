@@ -159,6 +159,7 @@ talk.send('typed question')
 await talk.live.start()                                 // hands-free, until talk.live.stop()
 await talk.live.mute()                                  // deaf to the mic, Live stays on; mute(true|false); getState().micMuted
 talk.live.hold(); talk.live.release()                   // push to talk inside Live (below); live.held
+talk.live.release(true, true); talk.live.latch()        // a tap that latches it on (below); live.latched
 ```
 
 **Sentence by sentence** (the first sound one sentence away, not one whole answer): give the io
@@ -261,13 +262,29 @@ is sent by itself; null when not held, for a warning before it), `holdEnd` (how 
 ended, `HoldEnd`): `sent`, `cap` (sent at the limit), `tap` (shorter than `MIN_HOLD_MS`, nothing
 sent), `empty` (held, nobody spoke, nothing sent), `dropped` (thrown away, muted, paused or
 stopped). `micMuted` is false only while held, so a page in a "hold to talk" mode reports muted
-everywhere else. `createConverse` has the same `talk.live.hold()` / `release(send?)` / `held`.
+everywhere else. `createConverse` has the same `talk.live.hold()` / `release(send?, latch?)` /
+`latch()` / `held` / `latched`.
+
+**Latched: one button for mute/unmute and push to talk** (unreleased). `sdk.live.release({ latch:
+true })`: a release very soon after the press (under `MIN_HOLD_MS`, 300 ms) is not a tap that
+sends nothing: the hold stays on with no finger on it (`SdkState.live.latched` true) until the next
+`release()`, which sends it however short that press was (never a `tap`). A longer press is a
+hold as before. The mic opens at the press either way, so nobody waits for the tap limit to start
+talking. A latched turn is a held turn: no pause ends it, `holdMaxMs` still sends it, `heldUntil`
+counts down, mute / pause / stop drop it. `sdk.live.latch()` opens a latched turn without a press
+(a screen reader's toggle, a call notification's Unmute) or latches the hold that is on; it is
+refused when `hold()` would be. Low level: `live.release(send, latch)`, `live.latch()`,
+`live.latched`, hook `onLatch()`.
 
 `useHoldToTalk(sdk, { live: true, onRefused? })` is the same press for a button: pointer capture,
 letting go anywhere, a lost pointer, a hidden page or the window losing focus all let go
 (`liveHoldRelease`: sent if somebody spoke), Escape throws it away, and its `keys`
-(`onKeyDown`/`onKeyUp`) make Space or Enter held on the button hold. Additive: `live.hold` and
-`live.release` are in `SDK_METHODS` and need `live`; nothing existing changes. Details:
+(`onKeyDown`/`onKeyUp`) make Space or Enter held on the button hold. `{ live: true, latch: true }`
+makes it the one-button toggle: a finger or key let go quickly latches (`liveHoldRelease('up',
+true)`), the next press sends; a lost pointer, a hidden page or lost focus never latch.
+`useMuteKey(sdk, { mute? })` takes the page's own toggle for `M` (such a page's mute is its big
+button). Additive: `live.hold`, `live.release` and `live.latch` are in `SDK_METHODS` and need
+`live`; nothing existing changes. Details:
 [live-talk.md](live-talk.md#hold-to-talk-inside-live).
 
 ### Clap clap: pause and resume live talk by clapping (unreleased)

@@ -51,12 +51,20 @@ export function useCallElapsed(startedAt: number | null, clock: CallTickerDeps =
  * away. No global space bar (on a call screen it would also press whatever button has focus):
  * `keys` goes on the button itself, so Space or Enter held on it holds. `onRefused`: the press
  * came while Live could not take it (busy with the last turn).
+ *
+ * `{ live: true, latch: true }` (opt in): ONE button that is both a mute/unmute and push-to-talk.
+ * The mic still opens at the press; a press let go (pointer up, Space or Enter up) within
+ * MIN_HOLD_MS is a TAP that latches the turn on (live.release({ latch: true }), live.ts LATCHED:
+ * `live.latched`), and the next press ends it and sends, however short. A longer press is a hold
+ * as without it. A lost pointer, a hidden page or a lost focus is never a tap that latches.
  */
 export function useHoldToTalk(sdk: PageSDK<SdkBot>): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: null }
 export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture: true }): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: HoldGesture }
-export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { live: true; onRefused?: () => void }): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: null; keys: LiveHoldKeys }
-export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live?: boolean; onRefused?: () => void } = {}): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: HoldGesture | null; keys?: LiveHoldKeys } {
+export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { live: true; latch?: boolean; onRefused?: () => void }): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: null; keys: LiveHoldKeys }
+export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live?: boolean; latch?: boolean; onRefused?: () => void } = {}): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: HoldGesture | null; keys?: LiveHoldKeys } {
   const live = o.live === true
+  const latchRef = useRef(o.latch === true)
+  latchRef.current = o.latch === true
   const refusedRef = useRef(o.onRefused)
   refusedRef.current = o.onRefused
   const holding = useRef(false)
@@ -80,7 +88,7 @@ export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live
     if (!holding.current) return
     holding.current = false
     pointer.current = null
-    void sdkRef.current.live.release(liveHoldRelease(how)).catch(() => { /* off by now */ })
+    void sdkRef.current.live.release(liveHoldRelease(how, latchRef.current)).catch(() => { /* off by now */ })
   }
   const down = (at: { x: number; y: number } | null = null) => {
     if (live) {
@@ -248,11 +256,14 @@ export const useHoldGesture = (g: HoldGesture): GestureView => useSyncExternalSt
 
 /**
  * `M` mutes and unmutes the microphone while live talk is on (live.mute), the way the space bar
- * holds to talk: never while typing in a field, never with Ctrl, Cmd or Alt held. Opt in.
+ * holds to talk: never while typing in a field, never with Ctrl, Cmd or Alt held. Opt in. `mute`:
+ * the page's own toggle instead of live.mute() (a page whose mic is one big toggle button).
  */
-export function useMuteKey(sdk: PageSDK<SdkBot>): void {
+export function useMuteKey(sdk: PageSDK<SdkBot>, o: { mute?: () => unknown } = {}): void {
   const sdkRef = useRef(sdk)
   sdkRef.current = sdk
+  const muteRef = useRef(o.mute)
+  muteRef.current = o.mute
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== 'KeyM' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.defaultPrevented) return
@@ -260,7 +271,8 @@ export function useMuteKey(sdk: PageSDK<SdkBot>): void {
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) return
       if (!sdkRef.current.getState().live.on) return
       e.preventDefault()
-      void sdkRef.current.live.mute().catch(() => { /* off by now */ })
+      const own = muteRef.current
+      void Promise.resolve(own ? own() : sdkRef.current.live.mute()).catch(() => { /* off by now */ })
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)

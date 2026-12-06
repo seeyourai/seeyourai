@@ -96,8 +96,18 @@ button is held (`packages/talk-sdk/src/browser/live.ts`, `holdNow` / `releaseNow
   (`dropped`). Then the mic goes back to how it was before the hold: muted, if it was muted. A
   press during the tail carries on the same hold.
 - `mute()`, pause or any end while held drops the hold (`dropped`). `say()` is refused while held.
+- **Latched** (`release(send, latch = true)`, `latch()`, `live.latched`, hook `onLatch()`): the same
+  hold made a toggle, for one button that is both mute/unmute and push to talk. The mic still
+  opens at the press (`hold()`: nothing waits to see whether it is a tap); at the release a press
+  shorter than `MIN_HOLD_MS` with `latch` does not end as `tap`: the hold stays on with no finger
+  on it (`latchIt` in `releaseNow`). It is a held turn in every way (no pause ends it,
+  `holdMaxMs` sends it as `cap`, `mute()` / pause / end drop it). The next `release()` ends it
+  however short that press was (never a `tap`): the tail, then `sent` or `empty`. `latch()` opens
+  a latched turn without a press (a screen reader's toggle, a call notification's Unmute), or
+  latches the hold that is on; refused when `hold()` would be. Pressing it while the bot speaks
+  interrupts and latches; while `busy` it is refused, as `hold()` is.
 
-The dashboard's call screen uses it for **Hold to talk** (below).
+The dashboard's call screen uses it for **On the go** (below).
 
 ### Why it went off
 
@@ -294,24 +304,40 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     on; a Return to call bar goes back. Which screen shows, the top line and the caption are plain
     functions in `src/ui/talk-chat.ts` (`talkScreen`, `callTop`, `callCaption`). The protocol
     with the app is unchanged.
-  - **Open mic / Hold to talk.** A quiet switch above the buttons (remembered on this browser,
-    `sya:talk-call-mic`; switching never ends the call: same Live, same timer, same app call and
-    notification). Hold to talk mutes the mic with Live's own mute and replaces Mute with one big
-    **Hold to talk** button above End call: held, `sdk.live.hold()`; let go, `sdk.live.release()`
-    and the turn is sent at once (`useHoldToTalk(sdk, { live: true })`). The line under the name
-    says "Hold to talk", "Listening… let go to send" while held, then Thinking… / Speaking; 15 s
-    before a hold's 5-minute limit it says when it will be sent. A tap says "Hold while you speak".
-    A screen reader gets a toggle button: press once to start, again to send.
-  - **The app's Mute in Hold to talk.** The page reports `call.muted` true except while held (a
-    hold sends false, then true again). The notification's **Unmute** (or `M`) with no hold on
-    switches the call screen back to **Open mic**: an unmuted mic is what an open mic is, so
-    there is never an open mic hidden behind a hold button (`holdMicStep` in `talk-chat.ts`). The
-    notification's Mute during a hold drops that hold. In a browser (not the app) a hold-to-talk
-    call is a muted call, so it still ends after `mutedMaxMs` (30 min) with no hold at all.
+  - **Open mic / On the go.** A quiet switch above the buttons (remembered on this browser,
+    `sya:talk-call-mic` = `open` | `go`; the earlier Hold to talk's `hold` reads as `go`, `readCallMic`;
+    switching never ends the call: same Live, same timer, same app call and notification). On the
+    go (after Google Meet's On-the-Go screen) mutes the mic with Live's own mute and replaces Mute
+    with one very big mic button (about a third of a phone's height, `clamp(120px, 32dvh, 300px)`),
+    with a row of Speaker (in the app), a smaller End call and Chat under it. The button is
+    `useHoldToTalk(sdk, { live: true, latch: true })`: the press is `sdk.live.hold()`; let go within
+    `MIN_HOLD_MS` it is `release({ latch: true })` and the mic stays on (latched) until the next
+    press, which sends; held longer, letting go sends. It is a toggle button (`aria-pressed` = the
+    mic is on); a click with no pointer behind it (`detail` 0, a screen reader) toggles with
+    `sdk.live.latch()` / `sdk.live.release()`. Words (`talk-chat.ts`: `goMic`, `goButtonWords`,
+    `callStatus`, `goHint`): off "Mic off · tap to talk" and "Tap or hold to talk" under the name
+    ("tap to interrupt" while the bot speaks); latched green "Mic on · tap to send" and "Listening…
+    tap to send"; held "Mic on · Let go to send" and "Listening… let go to send"; then Thinking… /
+    Speaking. 15 s before a turn's 5-minute limit (held or latched) it says when it will be sent; a
+    press while it is still thinking says "Still thinking. Tap again when it answers". On a short
+    screen (360×600) the avatar gives way first and everything fits without scrolling.
+  - **The app's Mute in On the go.** The page reports `call.muted` false exactly while the big
+    button has the mic on (held or latched) and true otherwise: that is what `micMuted` reads (a
+    turn's short tail after it is sent still reads open, then true). The notification's Mute,
+    Unmute and toggle, and `M`, are the big button's tap (`goMuteStep`, `routeCallMute`;
+    `createAppCall({ mute })`, `useMuteKey(sdk, { mute })`): **Unmute** with the mic off latches it
+    on (the call stays On the go); **Mute** with the mic on releases and SENDS what was said, and
+    the mic goes back to muted. It never drops speech: Live's own `mute(true)` would throw the turn
+    away, with nothing on the notification to say so. An unmute from anywhere else with nothing
+    held (the chat view's Mute) still switches back to **Open mic** (`holdMicStep`), so there is
+    never an open mic hidden behind the big button. In a browser (not the app) an On the go call
+    with the mic off is a muted call, so it still ends after `mutedMaxMs` (30 min) with no turn.
 
 ![The call screen with the app's Speaker button](media/talk-call-speaker.webp)
-![The call screen in Hold to talk](media/talk-call-hold.webp)
-![Hold to talk, held](media/talk-call-held.webp)
+![The call screen, On the go: the mic off](media/talk-call-go.webp)
+![On the go, tapped: the mic on until the next tap](media/talk-call-go-latched.webp)
+![On the go, held](media/talk-call-go-held.webp)
+![On the go on a small phone, in the app](media/talk-call-go-small.webp)
 
 - Early transcription: only with `VoiceHost.early`. `PageSdkOptions.live` sets the
   pauses and limits; `stayAwake` keeps the screen on.

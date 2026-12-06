@@ -5,21 +5,25 @@
 // Chat), and one wide red End call at the thumb. Nothing in it scrolls.
 //
 // Two ways to use the microphone, a quiet switch above the buttons (remembered per browser, never
-// ending the call): Open mic (Live hands-free, with Mute) and Hold to talk (push-to-talk inside the
-// same call: the mic muted except while the big Hold to talk button, over End call, is held; a held
-// turn lasts exactly as long as the hold, and letting go sends it at once).
+// ending the call): Open mic (Live hands-free, with Mute) and On the go (after Google Meet's screen
+// of that name: few, very large controls). On the go has one very big mic button, by far the
+// largest thing on the screen, that is both a mute/unmute and push-to-talk: a TAP turns the mic on
+// (green, "Mic on · tap to send") and the next tap sends what was said at once; a HOLD talks only
+// while held ("Let go to send"), and letting go sends. A turn the button has on is never ended by a
+// pause. Under it, one row: Speaker (when the app offers it), a smaller End call, Chat.
 //
 // The decisions are plain functions in talk-chat.ts (talkScreen, callTop, callCaption, callStatus,
-// callControls, holdHint, holdButtonWord); TalkView decides when this is on screen and keeps the
-// mic muted in Hold mode (holdMicStep). Live itself is the talk SDK's: Mute and Speaker are the
-// kit's buttons (their `round` face), the hold is the kit's useHoldToTalk({ live: true }) over
-// sdk.live.hold/release, End call is sdk.live.stop(), and Chat only looks away (Live goes on).
+// callControls, goMic, goButtonWords, goHint); TalkView decides when this is on screen and keeps
+// the mic muted in On the go (holdMicStep, goMuteStep). Live itself is the talk SDK's: Mute and
+// Speaker are the kit's buttons (their `round` face), the big mic is the kit's
+// useHoldToTalk({ live: true, latch: true }) over sdk.live.hold/release (a tap latches: live.ts
+// LATCHED), End call is sdk.live.stop(), and Chat only looks away (Live goes on).
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
 import { HOLD_MAX_MS } from '../../../packages/talk-sdk/src/browser/live.ts'
-import { CallTimer, LiveNews, MicIcon, MUTE_WORDS, MuteButton, MutedBanner, ORB_WORDS, SpeakerButton, useHoldToTalk, useOrbLook, useWaitClock, type SpeakerState } from '../../../packages/talk-sdk/src/ui.ts'
-import { CALL_MIC_WORDS, CALLING, callControls, callStatus, callTop, HOLD_WORDS, holdButtonWord, holdHint, type CallCaption, type CallMic } from '../talk-chat.ts'
+import { CallTimer, LiveNews, MicIcon, MicOffIcon, MUTE_WORDS, MuteButton, MutedBanner, ORB_WORDS, SpeakerButton, useHoldToTalk, useOrbLook, useWaitClock, type SpeakerState } from '../../../packages/talk-sdk/src/ui.ts'
+import { CALL_MIC_WORDS, CALLING, callControls, callStatus, callTop, goButtonWords, goHint, goMic, type CallCaption, type CallMic } from '../talk-chat.ts'
 
 /** Chat: a speech bubble. */
 const chatIcon = (
@@ -53,7 +57,7 @@ export interface CallScreenProps {
   notes?: ReactNode
   /** The bot's colours (avatarStyle), for the circle. */
   colors?: CSSProperties
-  /** Open mic or Hold to talk (talk-chat.ts CallMic), and the switch between them. */
+  /** Open mic or On the go (talk-chat.ts CallMic), and the switch between them. */
   mic?: CallMic
   onMic?: (m: CallMic) => void
 }
@@ -61,37 +65,44 @@ export interface CallScreenProps {
 export function CallScreen({ sdk, state, bot, name, avatar, caption, speaker, onSpeaker, onChat, notes, colors, mic = 'open', onMic }: CallScreenProps) {
   const look = useOrbLook(sdk, state)
   const live = state.live
-  const hold = mic === 'hold'
+  const go = mic === 'go'
   const controls = callControls(mic)
-  // In Hold mode the mic is muted by design: that is "not listening", not the Muted state (no banner, no amber ring).
-  const muted = !hold && live.on && live.micMuted === true
+  // In On the go the mic is muted by design: that is "Mic off", not the Muted state (no banner, no amber ring).
+  const muted = !go && live.on && live.micMuted === true
   const held = live.held === true
+  // Where the big button has the mic: off, latched (a tap: on until the next tap), held (while pressed).
+  const m = goMic({ held, latched: live.latched === true })
+  const on = m !== 'off'
   const top = callTop(live.phase)
   // The quiet line under the name: what it is doing, in the kit's own words ("Listening", "I hear
-  // you", "Thinking…", "Speaking"); "Muted" while muted; in Hold mode "Hold to talk", and
-  // "Listening… let go to send" while held. Nothing while it is still calling.
-  const doing = callStatus({ calling: top === 'calling', mode: mic, look, word: ORB_WORDS[look], muted, held, mutedWord: MUTE_WORDS.muted })
+  // you", "Thinking…", "Speaking"); "Muted" while muted; in On the go "Tap or hold to talk", and
+  // "Listening… tap to send" / "Listening… let go to send" while the mic is on. Nothing while calling.
+  const doing = callStatus({ calling: top === 'calling', mode: mic, look, word: ORB_WORDS[look], muted, mic: m, mutedWord: MUTE_WORDS.muted })
   const end = () => { void Promise.resolve(sdk.live.stop()).catch(() => { /* already off */ }) }
 
-  // Hold to talk: the kit's press (pointer captured, let go anywhere, a lost pointer / hidden page /
-  // lost focus sends what was heard, Space or Enter held on the button). A press while the last turn
-  // is still answered is refused: said until the phase moves on.
+  // The big mic: the kit's press (pointer captured, let go anywhere, a lost pointer / hidden page /
+  // lost focus sends what was heard, Space or Enter on the button), with `latch`: a press let go
+  // within the tap limit leaves the mic on, and the next press sends. A press while the last turn is
+  // still answered is refused: said until the phase moves on.
   const [refused, setRefused] = useState(false)
-  const { onPointerDown, keys } = useHoldToTalk(sdk, { live: true, onRefused: () => setRefused(true) })
+  const { onPointerDown, keys } = useHoldToTalk(sdk, { live: true, latch: true, onRefused: () => setRefused(true) })
   useEffect(() => { setRefused(false) }, [live.phase])
   const now = useWaitClock(held ? live.heldUntil : null)
-  const hint = hold ? holdHint({ held, holdEnd: live.holdEnd, refused, livePhase: live.phase, leftMs: held && live.heldUntil !== null ? live.heldUntil - now : null, maxMs: HOLD_MAX_MS }) : null
-  // The screen reader's way: press once to start, again to send (the same hold underneath).
-  const toggle = () => {
+  const hint = go ? goHint({ held, holdEnd: live.holdEnd, refused, livePhase: live.phase, leftMs: held && live.heldUntil !== null ? live.heldUntil - now : null, maxMs: HOLD_MAX_MS }) : null
+  const words = goButtonWords({ mic: m, livePhase: live.phase })
+  // A click with no pointer behind it (detail 0: a screen reader's activation) toggles, as a tap
+  // does. A finger's or mouse's click (detail >= 1) was already the press; Space and Enter never click.
+  const onClick = (e: { detail: number }) => {
+    if (e.detail !== 0) return
     if (held) void sdk.live.release().catch(() => { /* off by now */ })
-    else void sdk.live.hold().then(ok => { if (!ok) setRefused(true) }, () => { /* off by now */ })
+    else void sdk.live.latch().then(ok => { if (!ok) setRefused(true) }, () => { /* off by now */ })
   }
 
   // Focus: on the first control when the call screen appears, and back where it was when it goes.
   const box = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
-    ;(box.current?.querySelector<HTMLElement>('.call-hold') ?? box.current?.querySelector<HTMLElement>('.call-row button'))?.focus()
+    ;(box.current?.querySelector<HTMLElement>('.call-go-mic') ?? box.current?.querySelector<HTMLElement>('.call-row button'))?.focus()
     return () => {
       // (What had it may be gone: the Return to call bar is. Then the header's Call button.)
       const back = before?.isConnected && before !== document.body ? before : document.querySelector<HTMLElement>('.talk-call-btn')
@@ -99,9 +110,15 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speaker, on
     }
   }, [])
 
+  const chatBtn = (
+    <button type="button" className="psdk-round" onClick={onChat} aria-label="Chat: the whole conversation" title="Chat: the whole conversation">
+      <span className="psdk-round-face">{chatIcon}</span><span className="psdk-round-word">Chat</span>
+    </button>
+  )
+
   return (
     <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${bot}`} data-testid="call-screen"
-      className={`call-screen box-border fixed inset-0 z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden h-dvh px-5 pt-[max(20px,env(safe-area-inset-top))] pb-[max(20px,env(safe-area-inset-bottom))] ${muted ? 'is-muted' : ''}`}
+      className={`call-screen box-border fixed inset-0 z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden h-dvh px-5 pt-[max(20px,env(safe-area-inset-top))] pb-[max(20px,env(safe-area-inset-bottom))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
       style={colors}>
       <div className="w-full max-w-[440px] flex-1 min-h-0 flex flex-col items-center">
         {/* The top: how long (or "Calling…"), the name large, what it is doing. */}
@@ -110,65 +127,76 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speaker, on
             {top === 'calling' ? CALLING : <CallTimer state={state} />}
           </div>
           <h2 className="m-0 text-[34px] leading-[1.15] font-semibold max-w-full overflow-hidden text-ellipsis whitespace-nowrap">{name ?? bot}</h2>
-          <div className={`text-lg min-h-[24px] ${muted && doing === MUTE_WORDS.muted ? 'text-warn font-semibold' : held ? 'text-ok font-semibold' : 'text-dim'}`} aria-live={hold ? 'polite' : 'off'}>{doing}</div>
+          <div className={`text-lg min-h-[24px] ${muted && doing === MUTE_WORDS.muted ? 'text-warn font-semibold' : on ? 'text-ok font-semibold' : 'text-dim'}`} aria-live={go ? 'polite' : 'off'}>{doing}</div>
         </div>
 
         {/* The avatar: as big as the room left, never more than a hand's width; it is what gives way on a short screen. */}
-        <div className="flex-1 min-h-[72px] w-full flex items-center justify-center py-4 [@media(max-height:700px)]:py-2">
-          <div className={`call-face h-full max-h-[min(66vw,280px)] aspect-square rounded-[50%] overflow-hidden relative bg-[radial-gradient(circle_at_50%_30%,color-mix(in_srgb,var(--psdk-from)_14%,white),color-mix(in_srgb,var(--psdk-to)_26%,white)_85%)] ${muted ? 'shadow-[0_0_0_4px_var(--warn)] [&>*]:grayscale-[.6]' : held ? 'shadow-[0_0_0_4px_var(--ok)]' : 'shadow-[0_8px_30px_rgb(0_0_0/.35)]'}`}>
+        <div className={`flex-1 w-full flex items-center justify-center ${go ? 'min-h-[48px] py-3 [@media(max-height:700px)]:py-1' : 'min-h-[72px] py-4 [@media(max-height:700px)]:py-2'}`}>
+          <div className={`call-face h-full max-h-[min(66vw,280px)] aspect-square rounded-[50%] overflow-hidden relative bg-[radial-gradient(circle_at_50%_30%,color-mix(in_srgb,var(--psdk-from)_14%,white),color-mix(in_srgb,var(--psdk-to)_26%,white)_85%)] ${muted ? 'shadow-[0_0_0_4px_var(--warn)] [&>*]:grayscale-[.6]' : on ? 'shadow-[0_0_0_4px_var(--ok)]' : 'shadow-[0_8px_30px_rgb(0_0_0/.35)]'}`}>
             {avatar}
           </div>
         </div>
 
         {/* What was said last, one or two quiet lines; and whatever the page and Live have to say. */}
         <div className="flex-none w-full flex flex-col items-center gap-2 text-center">
-          {!hold && <MutedBanner state={state} />}
+          {!go && <MutedBanner state={state} />}
           <LiveNews state={state} />
           {hint && <p className={`m-0 text-[15px] font-semibold ${held ? 'text-warn' : 'text-fg'}`} role="status" data-testid="hold-hint">{hint}</p>}
           {notes}
           {caption && (
-            <p className="m-0 w-full text-[15px] leading-[1.4] text-dim line-clamp-2 [overflow-wrap:anywhere]">
+            <p className={`m-0 w-full text-[15px] leading-[1.4] text-dim [overflow-wrap:anywhere] ${go ? 'line-clamp-1' : 'line-clamp-2'}`}>
               {caption.from === 'me' ? <span className="text-faint">You: </span> : null}{caption.text}
             </p>
           )}
         </div>
       </div>
 
-      {/* The microphone's switch, quiet; one row of round buttons, centred however many there are;
-          in Hold mode the big Hold to talk; then End call at the thumb. */}
-      <div className={`flex-none w-full max-w-[440px] flex flex-col items-center pt-4 ${hold ? 'gap-4 [@media(max-height:700px)]:gap-3' : 'gap-6 [@media(max-height:700px)]:gap-4'}`}>
+      {/* The microphone's switch, quiet. Open mic: one row of round buttons, centred however many
+          there are, then End call at the thumb. On the go: the very big mic button, then one row of
+          Speaker (when offered), a smaller End call, and Chat. */}
+      <div className={`flex-none w-full max-w-[440px] flex flex-col items-center pt-4 ${go ? 'gap-4 [@media(max-height:700px)]:gap-3' : 'gap-6 [@media(max-height:700px)]:gap-4'}`}>
         {onMic && (
           <div role="radiogroup" aria-label="Microphone" data-testid="call-mic-switch"
             className="call-mic flex p-[3px] rounded-[999px] border border-solid border-line bg-surface">
-            {(['open', 'hold'] as const).map(m => (
-              <button key={m} type="button" role="radio" aria-checked={mic === m} onClick={() => onMic(m)}
-                className={`h-8 px-4 rounded-[999px] border-0 text-sm font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-info ${mic === m ? 'bg-raised text-fg' : 'bg-transparent text-dim'}`}>
-                {CALL_MIC_WORDS[m]}
+            {(['open', 'go'] as const).map(k => (
+              <button key={k} type="button" role="radio" aria-checked={mic === k} onClick={() => onMic(k)}
+                className={`h-8 px-4 rounded-[999px] border-0 text-sm font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-info ${mic === k ? 'bg-raised text-fg' : 'bg-transparent text-dim'}`}>
+                {CALL_MIC_WORDS[k]}
               </button>
             ))}
           </div>
         )}
-        <div className="call-row flex justify-center items-start gap-6 w-full">
-          {controls.mute && <MuteButton sdk={sdk} state={state} round />}
-          <SpeakerButton state={state} speaker={speaker} onToggle={onSpeaker} round />
-          <button type="button" className="psdk-round" onClick={onChat} aria-label="Chat: the whole conversation" title="Chat: the whole conversation">
-            <span className="psdk-round-face">{chatIcon}</span><span className="psdk-round-word">Chat</span>
-          </button>
-        </div>
-        {controls.hold && (
+        {controls.bigMic ? (
           <>
-            <button type="button" data-testid="call-hold" aria-pressed={held} aria-label={holdButtonWord({ held, livePhase: live.phase })}
-              onPointerDown={onPointerDown} onKeyDown={keys.onKeyDown} onKeyUp={keys.onKeyUp} onContextMenu={e => e.preventDefault()}
-              className={`call-hold w-full h-28 [@media(max-height:700px)]:h-24 rounded-[28px] border-0 text-xl font-bold flex items-center justify-center gap-3 cursor-pointer select-none touch-none [-webkit-touch-callout:none] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2 ${held ? 'bg-ok text-[#04210f] shadow-[0_0_0_6px_color-mix(in_srgb,var(--ok)_35%,transparent)]' : 'bg-[linear-gradient(135deg,var(--psdk-from),var(--psdk-to))] text-[var(--psdk-on)] shadow-[0_6px_18px_rgb(0_0_0/.35)]'}`}>
-              <span className="[&_svg]:w-7 [&_svg]:h-7 flex" aria-hidden="true"><MicIcon /></span><span>{holdButtonWord({ held, livePhase: live.phase })}</span>
+            <button type="button" data-testid="call-go-mic" aria-pressed={on} aria-label={words.label}
+              onPointerDown={onPointerDown} onKeyDown={keys.onKeyDown} onKeyUp={keys.onKeyUp} onClick={onClick} onContextMenu={e => e.preventDefault()}
+              className={`call-go-mic box-border w-full h-[clamp(120px,32dvh,300px)] rounded-[40px] flex flex-col items-center justify-center gap-2 [@media(max-height:700px)]:gap-1 cursor-pointer select-none touch-none [-webkit-touch-callout:none] transition-[background-color,box-shadow,color] duration-150 focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-4 ${on ? 'border-0 bg-ok text-[#04210f] shadow-[0_0_0_8px_color-mix(in_srgb,var(--ok)_30%,transparent)]' : 'border-2 border-solid border-line bg-raised text-fg shadow-[0_6px_18px_rgb(0_0_0/.35)]'}`}>
+              <span className="flex [&_svg]:w-16 [&_svg]:h-16 [@media(max-height:700px)]:[&_svg]:w-11 [@media(max-height:700px)]:[&_svg]:h-11" aria-hidden="true">{on ? <MicIcon /> : <MicOffIcon />}</span>
+              <span className="text-[30px] [@media(max-height:700px)]:text-2xl leading-[1.1] font-bold" aria-hidden="true">{words.main}</span>
+              <span className={`text-lg [@media(max-height:700px)]:text-base leading-[1.2] font-semibold ${on ? '' : 'text-dim'}`} aria-hidden="true">{words.sub}</span>
             </button>
-            <button type="button" className="psdk-sr" onClick={toggle}>{held ? HOLD_WORDS.toggleSend : HOLD_WORDS.toggleStart}</button>
+            <div className="call-row flex justify-between items-start gap-4 w-full mt-3 [@media(max-height:700px)]:mt-1">
+              {speaker?.available && live.on ? <SpeakerButton state={state} speaker={speaker} onToggle={onSpeaker} round /> : <span className="min-w-[80px]" aria-hidden="true" />}
+              <button type="button" className="call-end flex-1 max-w-[180px] h-14 mt-1 rounded-[999px] border-0 bg-err text-[#fff] text-lg font-bold flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2"
+                onClick={end}>
+                {hangUpIcon}<span>End call</span>
+              </button>
+              {chatBtn}
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="call-row flex justify-center items-start gap-6 w-full">
+              {controls.mute && <MuteButton sdk={sdk} state={state} round />}
+              <SpeakerButton state={state} speaker={speaker} onToggle={onSpeaker} round />
+              {chatBtn}
+            </div>
+            <button type="button" className="call-end w-full h-16 rounded-[999px] border-0 bg-err text-[#fff] text-xl font-bold flex items-center justify-center gap-3 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2"
+              onClick={end}>
+              {hangUpIcon}<span>End call</span>
+            </button>
           </>
         )}
-        <button type="button" className="call-end w-full h-16 rounded-[999px] border-0 bg-err text-[#fff] text-xl font-bold flex items-center justify-center gap-3 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2"
-          onClick={end}>
-          {hangUpIcon}<span>End call</span>
-        </button>
       </div>
     </div>
   )

@@ -22,7 +22,7 @@ import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { detailsHref, wantsCall, withoutCall } from '../links.ts'
-import { autoCallFailed, autoCallStep, CALL_MIC_KEY, callCaption, holdMicStep, readCallMic, talkScreen, type CallMic } from '../talk-chat.ts'
+import { autoCallFailed, autoCallStep, CALL_MIC_KEY, callCaption, holdMicStep, readCallMic, routeCallMute, talkScreen, type CallMic } from '../talk-chat.ts'
 import {
   CallTimer, HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, Orb, RecordingBar, SpeakerButton,
   useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
@@ -151,11 +151,16 @@ export function TalkView() {
   // In the Android app, Live is a phone call (app-call.ts); in a browser this does nothing.
   const [callNote, setCallNote] = useState<string | null>(null)
   const [appCall, setAppCall] = useState<AppCall | null>(null)
+  // A Mute or Unmute from outside the call screen's buttons (the call notification, the M key). In
+  // On the go it is the big mic's tap (goMuteStep): Unmute turns the mic on (latched), Mute SENDS
+  // what was said and turns it off, never drops it. In Open mic it is Live's own mute.
+  const callMicRef = useRef<CallMic>('open')
+  const routeMute = useCallback((on?: boolean) => routeCallMute(sdk, callMicRef.current, on), [sdk])
   useEffect(() => {
-    const call = createAppCall({ bridge: appBridge(window), sdk, host, notice: setCallNote })
+    const call = createAppCall({ bridge: appBridge(window), sdk, host, notice: setCallNote, mute: routeMute })
     setAppCall(call)
     return () => { call?.dispose(); setAppCall(null) }
-  }, [sdk, host])
+  }, [sdk, host, routeMute])
   // The call's speaker, as the app reports it (null: a browser, an older app, or no call on).
   const [speaker, setSpeaker] = useState<CallSpeaker | null>(null)
   useEffect(() => {
@@ -168,7 +173,7 @@ export function TalkView() {
   // Hold to talk with the recording bar (slide to cancel, slide up to lock), and M mutes the mic in Live.
   const { onPointerDown, gesture } = useHoldToTalk(sdk, { gesture: true })
   const held = useHoldGesture(gesture)
-  useMuteKey(sdk)
+  useMuteKey(sdk, { mute: routeMute })
   const now = useWaitClock(state.waitStart)
   // Setting up speech: asked for (chat's mic), or under way, or just over.
   const [settingUp, setSettingUp] = useState(false)
@@ -226,18 +231,20 @@ export function TalkView() {
     } else setExpanded(expandedBefore.current)
   }, [liveOn])
   const screen = talkScreen({ liveOn, chatInCall })
-  // The call screen's microphone: Open mic or Hold to talk (remembered on this browser). Switching
-  // never ends the call. In Hold mode the mic stays muted except while held (holdMicStep): muted
-  // as the call starts, and an unmute from elsewhere with no hold on (the app's call notification,
-  // the M key) switches back to Open mic, which is what an unmuted mic is.
+  // The call screen's microphone: Open mic or On the go (remembered on this browser; the earlier
+  // Hold to talk's stored value reads as On the go). Switching never ends the call. In On the go the
+  // mic stays muted except while the big mic has it on, held or latched (holdMicStep): muted as the
+  // call starts; the call notification and the M key go through routeMute above; and an unmute from
+  // anywhere else with nothing held (the chat view's Mute) switches back to Open mic.
   const [callMic, setCallMicState] = useState<CallMic>(() => readCallMic(kv.get(CALL_MIC_KEY)))
+  callMicRef.current = callMic
   const holdArmed = useRef(false)
   const setCallMic = useCallback((m: CallMic) => {
     setCallMicState(m)
     kv.set(CALL_MIC_KEY, m)
     holdArmed.current = false
     if (m === 'open' && sdk.getState().live.on) {
-      // (A hold under way is let go first: it sends what was said.)
+      // (A turn the big mic has on, held or latched, is let go first: it sends what was said.)
       void sdk.live.release().catch(() => {}).finally(() => { void sdk.live.mute(false).catch(() => { /* off by now */ }) })
     }
   }, [sdk])

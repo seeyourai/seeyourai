@@ -559,10 +559,14 @@ export function createConverse<R extends ConverseReply = ConverseReply>(io: Conv
       mute(on?: boolean): boolean { return lv?.mute(on) ?? false },
       /** Hold to talk inside live talk (live.ts HOLD TO TALK): one turn as long as the hold, no pause ends it. False = not now. */
       hold(): boolean { return lv?.hold() ?? false },
-      /** Let go of a hold: sent at once if anything was said (`send` false: thrown away). False = nothing held. */
-      release(send = true): boolean { return lv?.release(send) ?? false },
+      /** Let go of a hold: sent at once if anything was said (`send` false: thrown away; `latch`: a tap latches it, live.ts LATCHED). False = nothing held. */
+      release(send = true, latch = false): boolean { return lv?.release(send, latch) ?? false },
+      /** A latched turn without a press (live.ts LATCHED). False = not now. */
+      latch(): boolean { return lv?.latch() ?? false },
       /** A hold is on. */
       get held(): boolean { return lv?.held ?? false },
+      /** The hold that is on is latched (live.ts LATCHED). */
+      get latched(): boolean { return lv?.latched ?? false },
       /** Why it can never start here: no level meter. null = it can. */
       missing(): 'meter' | null { return deps.meter ? null : 'meter' },
     },

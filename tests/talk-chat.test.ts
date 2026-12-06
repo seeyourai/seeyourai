@@ -2,7 +2,7 @@
 // header's quiet line, the ⋮ menu, when "Stop speaking" shows, and the message box's height.
 
 import { describe, expect, test } from 'bun:test'
-import { autoCallFailed, autoCallStep, callButton, CALL_MIC_WORDS, CALLING, callCaption, callControls, callStatus, callTop, talkScreen, composerButton, fieldHeight, headerStatus, HOLD_WARN_MS, HOLD_WORDS, holdButtonWord, holdHint, holdMicStep, MAX_FIELD_LINES, readCallMic, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
+import { autoCallFailed, autoCallStep, callButton, CALL_MIC_WORDS, CALLING, callCaption, callControls, callStatus, callTop, talkScreen, composerButton, fieldHeight, GO_WORDS, goButtonWords, goHint, goMic, goMuteStep, headerStatus, HOLD_WARN_MS, holdMicStep, routeCallMute, MAX_FIELD_LINES, readCallMic, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
 
 describe('composerButton: the microphone or Send', () => {
   test('empty and nothing attached: the microphone', () => {
@@ -174,66 +174,121 @@ describe('the call screen: when, its top line, its caption', () => {
   })
 })
 
-describe('the call screen\'s microphone: Open mic / Hold to talk', () => {
-  test('remembered as a string; anything but "hold" is Open mic, the default', () => {
-    expect(readCallMic('hold')).toBe('hold')
+describe('the call screen\'s microphone: Open mic / On the go', () => {
+  test('remembered as a string: "go" is On the go, and so is the earlier Hold to talk\'s "hold"; anything else is Open mic', () => {
+    expect(readCallMic('go')).toBe('go')
+    expect(readCallMic('hold')).toBe('go') // chose Hold to talk before: lands in On the go
     expect(readCallMic('open')).toBe('open')
     expect(readCallMic(null)).toBe('open')
+    expect(readCallMic(undefined)).toBe('open')
     expect(readCallMic('HOLD')).toBe('open')
-    expect(CALL_MIC_WORDS).toEqual({ open: 'Open mic', hold: 'Hold to talk' })
+    expect(CALL_MIC_WORDS).toEqual({ open: 'Open mic', go: 'On the go' })
   })
-  test('controls: Mute in Open mic; the big hold button replaces it in Hold mode', () => {
-    expect(callControls('open')).toEqual({ mute: true, hold: false })
-    expect(callControls('hold')).toEqual({ mute: false, hold: true })
+  test('controls: Mute in Open mic; the very big mic replaces it in On the go', () => {
+    expect(callControls('open')).toEqual({ mute: true, bigMic: false })
+    expect(callControls('go')).toEqual({ mute: false, bigMic: true })
+  })
+  test('where the big mic has the microphone: off, latched (a tap), held', () => {
+    expect(goMic({ held: false, latched: false })).toBe('off')
+    expect(goMic({ held: false, latched: true })).toBe('off') // (latched means nothing without a hold)
+    expect(goMic({ held: true, latched: true })).toBe('latched')
+    expect(goMic({ held: true, latched: false })).toBe('held')
   })
   test('the line under the name', () => {
-    const base = { calling: false, muted: false, held: false, mutedWord: 'Muted' }
+    const base = { calling: false, muted: false, mic: 'off' as const, mutedWord: 'Muted' }
     const at = (look: string) => ({ look, word: `<${look}>` })
     // Open mic: the kit's words, "Muted" where it would listen.
     expect(callStatus({ ...base, mode: 'open', ...at('listening') })).toBe('<listening>')
     expect(callStatus({ ...base, mode: 'open', muted: true, ...at('hearing') })).toBe('Muted')
     expect(callStatus({ ...base, mode: 'open', muted: true, ...at('speaking') })).toBe('<speaking>')
-    // Hold: "Hold to talk" at rest (muted by design), "Listening… let go to send" while held, then the usual.
-    expect(callStatus({ ...base, mode: 'hold', muted: true, ...at('listening') })).toBe('Hold to talk')
-    expect(callStatus({ ...base, mode: 'hold', held: true, ...at('listening') })).toBe('Listening… let go to send')
-    expect(callStatus({ ...base, mode: 'hold', held: true, ...at('hearing') })).toBe(HOLD_WORDS.held)
-    expect(callStatus({ ...base, mode: 'hold', ...at('thinking') })).toBe('<thinking>')
-    expect(callStatus({ ...base, mode: 'hold', ...at('speaking') })).toBe('<speaking>')
+    // On the go: "Tap or hold to talk" at rest, the mic's own line while on, then Thinking… / Speaking as ever.
+    expect(callStatus({ ...base, mode: 'go', ...at('listening') })).toBe('Tap or hold to talk')
+    expect(callStatus({ ...base, mode: 'go', mic: 'latched', ...at('listening') })).toBe('Listening… tap to send')
+    expect(callStatus({ ...base, mode: 'go', mic: 'latched', ...at('hearing') })).toBe(GO_WORDS.latched)
+    expect(callStatus({ ...base, mode: 'go', mic: 'held', ...at('hearing') })).toBe('Listening… let go to send')
+    expect(callStatus({ ...base, mode: 'go', ...at('thinking') })).toBe('<thinking>')
+    expect(callStatus({ ...base, mode: 'go', ...at('speaking') })).toBe('<speaking>')
     // Still calling: nothing, either way.
-    expect(callStatus({ ...base, calling: true, mode: 'hold', ...at('opening') })).toBe('')
+    expect(callStatus({ ...base, calling: true, mode: 'go', ...at('opening') })).toBe('')
   })
-  test('the hold button says what holding does now', () => {
-    expect(holdButtonWord({ held: false, livePhase: 'listening' })).toBe('Hold to talk')
-    expect(holdButtonWord({ held: true, livePhase: 'hearing' })).toBe('Let go to send')
-    expect(holdButtonWord({ held: false, livePhase: 'speaking' })).toBe('Hold to interrupt')
+  test('the big mic says whether the mic is live, and what a press does now', () => {
+    expect(goButtonWords({ mic: 'off', livePhase: 'listening' })).toEqual({ main: 'Mic off', sub: 'tap to talk', label: 'Mic off, tap to talk' })
+    expect(goButtonWords({ mic: 'off', livePhase: 'speaking' })).toEqual({ main: 'Mic off', sub: 'tap to interrupt', label: 'Mic off, tap to interrupt' })
+    expect(goButtonWords({ mic: 'latched', livePhase: 'hearing' })).toEqual({ main: 'Mic on', sub: 'tap to send', label: 'Mic on, tap to send' })
+    expect(goButtonWords({ mic: 'held', livePhase: 'hearing' })).toEqual({ main: 'Mic on', sub: 'Let go to send', label: 'Mic on, let go to send' })
   })
-  test('hints: a tap, nothing heard, the limit, a refused press, and the warning near the limit', () => {
+  test('hints: nothing heard, the limit, a refused press, and the warning near the limit (held or latched alike)', () => {
     const base = { held: false, holdEnd: null, refused: false, livePhase: 'listening', leftMs: null, maxMs: 300_000 }
-    expect(holdHint(base)).toBeNull()
-    expect(holdHint({ ...base, holdEnd: 'tap' })).toBe('Hold while you speak')
-    expect(holdHint({ ...base, holdEnd: 'empty' })).toBe(HOLD_WORDS.empty)
-    expect(holdHint({ ...base, holdEnd: 'cap', livePhase: 'busy' })).toBe(HOLD_WORDS.cap)
-    expect(holdHint({ ...base, holdEnd: 'sent', livePhase: 'busy' })).toBeNull()
-    expect(holdHint({ ...base, holdEnd: 'tap', livePhase: 'speaking' })).toBeNull() // the answer has the floor
-    expect(holdHint({ ...base, refused: true, livePhase: 'busy' })).toBe(HOLD_WORDS.refused)
-    // Held: quiet until HOLD_WARN_MS before the limit, then the seconds left.
-    expect(holdHint({ ...base, held: true, leftMs: 60_000 })).toBeNull()
-    expect(holdHint({ ...base, held: true, leftMs: HOLD_WARN_MS })).toBe('Sending in 15 s: one turn holds 5 minutes at most')
-    expect(holdHint({ ...base, held: true, leftMs: 2_100 })).toBe('Sending in 3 s: one turn holds 5 minutes at most')
-    expect(holdHint({ ...base, held: true, leftMs: -50 })).toContain('Sending in 0 s')
+    expect(goHint(base)).toBeNull()
+    expect(goHint({ ...base, holdEnd: 'tap' })).toBeNull() // a quick tap turns the mic on: not a mistake
+    expect(goHint({ ...base, holdEnd: 'empty' })).toBe(GO_WORDS.empty)
+    expect(goHint({ ...base, holdEnd: 'cap', livePhase: 'busy' })).toBe(GO_WORDS.cap)
+    expect(goHint({ ...base, holdEnd: 'sent', livePhase: 'busy' })).toBeNull()
+    expect(goHint({ ...base, holdEnd: 'empty', livePhase: 'speaking' })).toBeNull() // the answer has the floor
+    expect(goHint({ ...base, refused: true, livePhase: 'busy' })).toBe('Still thinking. Tap again when it answers')
+    // On: quiet until HOLD_WARN_MS before the limit, then the seconds left.
+    expect(goHint({ ...base, held: true, leftMs: 60_000 })).toBeNull()
+    expect(goHint({ ...base, held: true, leftMs: HOLD_WARN_MS })).toBe('Sending in 15 s: one turn holds 5 minutes at most')
+    expect(goHint({ ...base, held: true, leftMs: 2_100 })).toBe('Sending in 3 s: one turn holds 5 minutes at most')
+    expect(goHint({ ...base, held: true, leftMs: -50 })).toContain('Sending in 0 s')
   })
-  test('the mic in Hold mode: muted as the call starts, armed once it reads muted, and an unmute with no hold is Open mic', () => {
-    const base = { mode: 'hold' as const, liveOn: true, micMuted: false, held: false, armed: false }
+  test('the mic in On the go: muted as the call starts, armed once it reads muted, and an unmute from elsewhere with nothing held is Open mic', () => {
+    const base = { mode: 'go' as const, liveOn: true, micMuted: false, held: false, armed: false }
     expect(holdMicStep(base)).toBe('mute')
     expect(holdMicStep({ ...base, micMuted: true })).toBe('arm')
     expect(holdMicStep({ ...base, micMuted: true, armed: true })).toBeNull()
-    // Held: the mic is open on purpose; nothing to do (and never a mute that would drop the hold).
+    // Held or latched (both are `held`): the mic is open on purpose; nothing to do (never a mute that would drop it).
     expect(holdMicStep({ ...base, held: true, armed: true })).toBeNull()
     expect(holdMicStep({ ...base, held: true })).toBeNull()
-    // Armed, open, no hold: the notification's Unmute (or M): back to Open mic.
+    // Armed, open, nothing held (the chat view's Mute): back to Open mic.
     expect(holdMicStep({ ...base, armed: true })).toBe('to-open')
     // Open mic, or no call: nothing.
     expect(holdMicStep({ ...base, mode: 'open' })).toBeNull()
     expect(holdMicStep({ ...base, liveOn: false })).toBeNull()
+  })
+  test('the notification\'s Mute / Unmute (and M) in On the go are the big mic\'s tap: Unmute latches, Mute sends, never drops', () => {
+    // Mic off (nothing held).
+    expect(goMuteStep({ want: false, held: false })).toBe('latch')
+    expect(goMuteStep({ want: undefined, held: false })).toBe('latch') // a toggle
+    expect(goMuteStep({ want: true, held: false })).toBe('none') // already muted
+    // Mic on (latched or held).
+    expect(goMuteStep({ want: true, held: true })).toBe('send')
+    expect(goMuteStep({ want: undefined, held: true })).toBe('send')
+    expect(goMuteStep({ want: false, held: true })).toBe('none') // already on
+  })
+  test('routeCallMute: On the go turns an Unmute into latch() and a Mute into release() (sent, not dropped); Open mic or no call is live.mute', async () => {
+    const fake = (live: { on: boolean; held: boolean; micMuted: boolean }) => {
+      const log: string[] = []
+      const st = { live: { ...live } }
+      return {
+        log,
+        sdk: {
+          getState: () => st,
+          live: {
+            mute: async (on?: boolean) => { log.push(`mute ${on}`); st.live.micMuted = on ?? !st.live.micMuted; return st.live.micMuted },
+            latch: async () => { log.push('latch'); st.live = { ...st.live, held: true, micMuted: false }; return true },
+            release: async () => { log.push('release'); return true }, // (the tail: still open for a moment)
+          },
+        },
+      }
+    }
+    const off = fake({ on: true, held: false, micMuted: true })
+    expect(await routeCallMute(off.sdk, 'go', false)).toBe(false)
+    expect(off.log).toEqual(['latch'])
+    const toggled = fake({ on: true, held: false, micMuted: true })
+    await routeCallMute(toggled.sdk, 'go')
+    expect(toggled.log).toEqual(['latch'])
+    const on = fake({ on: true, held: true, micMuted: false })
+    await routeCallMute(on.sdk, 'go', true)
+    expect(on.log).toEqual(['release']) // never mute(true): that would drop what was said
+    const already = fake({ on: true, held: false, micMuted: true })
+    expect(await routeCallMute(already.sdk, 'go', true)).toBe(true)
+    expect(already.log).toEqual([])
+    const open = fake({ on: true, held: false, micMuted: false })
+    await routeCallMute(open.sdk, 'open', true)
+    expect(open.log).toEqual(['mute true'])
+    const noCall = fake({ on: false, held: false, micMuted: false })
+    await routeCallMute(noCall.sdk, 'go', true)
+    expect(noCall.log).toEqual(['mute true'])
   })
 })

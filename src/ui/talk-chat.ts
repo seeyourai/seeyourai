@@ -143,96 +143,159 @@ export function callCaption(lines: { direction: 'in' | 'out'; text: string }[], 
   return null
 }
 
-// ---------------------------------------------------------------- the call screen's microphone: Open mic / Hold to talk
+// ---------------------------------------------------------------- the call screen's microphone: Open mic / On the go
 
 /**
  * How the microphone works on the call screen. `open`: Live as it is, hands-free (Mute to stop it
- * hearing). `hold`: push-to-talk inside the same call: the mic is muted except while the big Hold
- * to talk button is held, and a held turn lasts exactly as long as the hold (sdk.live.hold /
- * release). Switching never ends the call.
+ * hearing). `go` (On the go, after Google Meet's screen of that name): few, very large controls, one
+ * very big mic button that is both a mute/unmute and push-to-talk. The mic is off (muted) except
+ * while that button has it on: a TAP turns it on (latched, live.ts LATCHED) and the next tap sends
+ * what was said at once; a HOLD talks only while held, and letting go sends. A turn the button has
+ * on is never ended by a pause. Switching never ends the call.
  */
-export type CallMic = 'open' | 'hold'
+export type CallMic = 'open' | 'go'
 /** Where the choice is remembered, per browser (the page's other Talk prefs sit beside it). */
 export const CALL_MIC_KEY = 'sya:talk-call-mic'
-/** The stored value, read: anything but 'hold' is Open mic (the default, as before). */
-export const readCallMic = (v: string | null | undefined): CallMic => (v === 'hold' ? 'hold' : 'open')
+/**
+ * The stored value, read: 'go' is On the go, and so is 'hold' (what the earlier Hold to talk
+ * stored: whoever chose it lands in On the go, which holds the same way). Anything else is Open mic
+ * (the default, as before).
+ */
+export const readCallMic = (v: string | null | undefined): CallMic => (v === 'go' || v === 'hold' ? 'go' : 'open')
 /** The switch's two words. */
-export const CALL_MIC_WORDS: Record<CallMic, string> = { open: 'Open mic', hold: 'Hold to talk' }
+export const CALL_MIC_WORDS: Record<CallMic, string> = { open: 'Open mic', go: 'On the go' }
 
-/** Which controls the call screen shows: the round Mute (Open mic), or the big hold button (Hold to talk replaces Mute). */
-export function callControls(mode: CallMic): { mute: boolean; hold: boolean } {
-  return mode === 'hold' ? { mute: false, hold: true } : { mute: true, hold: false }
+/** Which controls the call screen shows: the round Mute (Open mic), or the very big mic button (On the go replaces Mute). */
+export function callControls(mode: CallMic): { mute: boolean; bigMic: boolean } {
+  return mode === 'go' ? { mute: false, bigMic: true } : { mute: true, bigMic: false }
 }
 
-export const HOLD_WORDS = {
-  /** The line under the name, and the button, in Hold mode. */
-  idle: 'Hold to talk',
+export const GO_WORDS = {
+  /** The line under the name in On the go: what the big button does now, or what is going on. */
+  idle: 'Tap or hold to talk',
+  latched: 'Listening… tap to send',
   held: 'Listening… let go to send',
-  /** The button's words while held, and while the bot speaks. */
+  /** The big button: whether the mic is live (large), and what a press does now (small). */
+  micOn: 'Mic on',
+  micOff: 'Mic off',
+  tapToSend: 'tap to send',
   letGo: 'Let go to send',
-  interrupt: 'Hold to interrupt',
+  tapToTalk: 'tap to talk',
+  tapToInterrupt: 'tap to interrupt',
   /** The hints under the caption. */
-  tap: 'Hold while you speak',
-  empty: "Didn't hear anything. Hold while you speak",
+  empty: "Didn't hear anything. Tap or hold, then speak",
   cap: 'Sent: that is as long as one turn can be',
-  refused: 'Still thinking. Hold again when it answers',
-  /** The screen reader's toggle (press once to start, again to send). */
-  toggleStart: 'Start talking',
-  toggleSend: 'Send what I said',
+  refused: 'Still thinking. Tap again when it answers',
 }
+
+/**
+ * Where the big button has the mic. `latched`: on with no finger on it (a tap), until the next tap
+ * sends. `held`: on while the finger (or Space / Enter) is down; letting go sends. `off`: muted.
+ * From the talk state: `held` is live.held, `latched` live.latched.
+ */
+export type GoMic = 'off' | 'latched' | 'held'
+export const goMic = (l: { held: boolean; latched: boolean }): GoMic => (!l.held ? 'off' : l.latched ? 'latched' : 'held')
 
 /**
  * The quiet line under the name. `word` is the talk kit's word for what it is doing now (its
  * ORB_WORDS of the look: "Listening", "I hear you", "Thinking…", "Speaking"). Nothing while it is
- * still calling. Open mic: "Muted" where it would say it listens. Hold to talk: "Listening… let go
- * to send" while held, "Hold to talk" where it would say it listens, else what it is doing.
+ * still calling. Open mic: "Muted" where it would say it listens. On the go: "Listening… tap to
+ * send" while latched, "Listening… let go to send" while held, "Tap or hold to talk" where it would
+ * say it listens, else what it is doing (Thinking…, Speaking).
  */
-export function callStatus(i: { calling: boolean; mode: CallMic; look: string; word: string; muted: boolean; held: boolean; mutedWord: string }): string {
+export function callStatus(i: { calling: boolean; mode: CallMic; look: string; word: string; muted: boolean; mic: GoMic; mutedWord: string }): string {
   if (i.calling) return ''
   const listens = i.look === 'listening' || i.look === 'hearing'
-  if (i.mode === 'hold') return i.held ? HOLD_WORDS.held : listens ? HOLD_WORDS.idle : i.word
+  if (i.mode === 'go') return i.mic === 'latched' ? GO_WORDS.latched : i.mic === 'held' ? GO_WORDS.held : listens ? GO_WORDS.idle : i.word
   return i.muted && listens ? i.mutedWord : i.word
 }
 
-/** The big hold button's words: what holding it does now. */
-export function holdButtonWord(i: { held: boolean; livePhase: string }): string {
-  if (i.held) return HOLD_WORDS.letGo
-  return i.livePhase === 'speaking' ? HOLD_WORDS.interrupt : HOLD_WORDS.idle
+/**
+ * The big button's words: whether the mic is live, large (`main`), and what a press does now, small
+ * (`sub`). Live and latched: "Mic on" · "tap to send". Held: "Mic on" · "Let go to send". Off: "Mic
+ * off" · "tap to talk", or "tap to interrupt" while the bot speaks. `label` is both, for a screen
+ * reader (the button is a toggle: aria-pressed says on or off).
+ */
+export function goButtonWords(i: { mic: GoMic; livePhase: string }): { main: string; sub: string; label: string } {
+  const main = i.mic === 'off' ? GO_WORDS.micOff : GO_WORDS.micOn
+  const sub = i.mic === 'latched' ? GO_WORDS.tapToSend : i.mic === 'held' ? GO_WORDS.letGo : i.livePhase === 'speaking' ? GO_WORDS.tapToInterrupt : GO_WORDS.tapToTalk
+  return { main, sub, label: `${main}, ${sub.charAt(0).toLowerCase()}${sub.slice(1)}` }
 }
 
-/** The warning starts this long before a hold is sent by itself (its limit, live.ts holdMaxMs). */
+/** The warning starts this long before a held or latched turn is sent by itself (its limit, live.ts holdMaxMs). */
 export const HOLD_WARN_MS = 15_000
 
 /**
- * The one hint under the caption in Hold mode, or null. Nearing the hold's limit: how long until
- * it is sent. A press while the last turn is still being answered (`refused`): wait. After a hold:
- * a tap, a hold nobody spoke in, or one sent at its limit say so, while it listens or thinks.
+ * The one hint under the caption in On the go, or null. Nearing the turn's limit (held or latched
+ * alike): how long until it is sent. A press while the last turn is still being answered
+ * (`refused`): wait. After a turn: one nobody spoke in, or one sent at its limit, say so, while it
+ * listens or thinks. (A quick tap is not a mistake here: it turns the mic on.)
  */
-export function holdHint(i: { held: boolean; holdEnd: string | null; refused: boolean; livePhase: string; leftMs: number | null; maxMs: number }): string | null {
+export function goHint(i: { held: boolean; holdEnd: string | null; refused: boolean; livePhase: string; leftMs: number | null; maxMs: number }): string | null {
   if (i.held) {
     if (i.leftMs === null || i.leftMs > HOLD_WARN_MS) return null
     const s = Math.max(0, Math.ceil(i.leftMs / 1000))
     return `Sending in ${s} s: one turn holds ${Math.round(i.maxMs / 60_000)} minutes at most`
   }
-  if (i.refused) return HOLD_WORDS.refused
+  if (i.refused) return GO_WORDS.refused
   if (i.livePhase !== 'listening' && i.livePhase !== 'busy') return null
-  if (i.holdEnd === 'tap') return HOLD_WORDS.tap
-  if (i.holdEnd === 'empty') return HOLD_WORDS.empty
-  if (i.holdEnd === 'cap') return HOLD_WORDS.cap
+  if (i.holdEnd === 'empty') return GO_WORDS.empty
+  if (i.holdEnd === 'cap') return GO_WORDS.cap
   return null
 }
 
 /**
  * What the page does about the microphone, each time the state moves (`armed`: the page has seen
- * the mic muted for Hold mode in this call). In Hold mode the mic is muted except while held, so:
- * not armed yet → 'mute' it (Live starts unmuted), or 'arm' once it reads muted; armed, and the mic
- * reads open with no hold → somebody unmuted it (the app's call notification, the M key): 'to-open',
- * switch to Open mic, which is what an open mic is. Nothing while a hold is on, in Open mic, or off.
+ * the mic muted for On the go in this call). In On the go the mic is muted except while the big
+ * button has it on (held or latched), so: not armed yet → 'mute' it (Live starts unmuted), or 'arm'
+ * once it reads muted; armed, and the mic reads open with nothing held → somebody unmuted it around
+ * the page (the composer's Mute in the chat view): 'to-open', switch to Open mic, which is what an
+ * open mic is. (The call notification's Mute/Unmute and the M key do not come here: goMuteStep.)
+ * Nothing while held, in Open mic, or off.
  */
 export function holdMicStep(i: { mode: CallMic; liveOn: boolean; micMuted: boolean; held: boolean; armed: boolean }): 'mute' | 'arm' | 'to-open' | null {
-  if (!i.liveOn || i.mode !== 'hold' || i.held) return null
+  if (!i.liveOn || i.mode !== 'go' || i.held) return null
   if (!i.armed) return i.micMuted ? 'arm' : 'mute'
   return i.micMuted ? null : 'to-open'
+}
+
+/**
+ * A Mute or Unmute from outside the big button in On the go (the app's call notification, the M
+ * key): it is that button's tap. `want` is what was asked: true = mute, false = unmute, undefined =
+ * toggle. The mic is "on" exactly while the button has it (held or latched).
+ *   Unmute with the mic off → 'latch' (live.latch(): on, as a tap turns it on; the call stays On
+ *     the go, nothing switches to Open mic).
+ *   Mute with the mic on → 'send' (live.release(): what was said is SENT and the mic goes back to
+ *     muted, as the next tap does. Never dropped: a mute that threw speech away would lose it
+ *     silently, with nothing on the phone's notification to say so).
+ *   Anything else is already so → 'none'.
+ */
+export function goMuteStep(i: { want: boolean | undefined; held: boolean }): 'latch' | 'send' | 'none' {
+  const wantOn = i.want === undefined ? !i.held : !i.want
+  if (wantOn && !i.held) return 'latch'
+  if (!wantOn && i.held) return 'send'
+  return 'none'
+}
+
+/** What of the talk SDK routeCallMute uses (sdk.getState / sdk.live). */
+export interface CallMuteSdk {
+  getState(): { live: { on: boolean; held: boolean; micMuted: boolean } }
+  live: { mute(on?: boolean): Promise<boolean>; latch(): Promise<boolean>; release(): Promise<boolean> }
+}
+
+/**
+ * Carry out a Mute / Unmute from outside the call screen's buttons (the app's call notification,
+ * the M key): Open mic, or no call, is Live's own mute; On the go is the big mic's tap
+ * (goMuteStep: latch, or send). Resolves to whether the mic reads muted afterwards (a sent turn's
+ * short tail still reads open: the change after it is told by itself).
+ */
+export async function routeCallMute(sdk: CallMuteSdk, mode: CallMic, on?: boolean): Promise<boolean> {
+  const l = sdk.getState().live
+  if (mode !== 'go' || !l.on) return sdk.live.mute(on)
+  const step = goMuteStep({ want: on, held: l.held })
+  if (step === 'latch') await sdk.live.latch()
+  else if (step === 'send') await sdk.live.release()
+  return sdk.getState().live.micMuted
 }
 
 // ---------------------------------------------------------------- the ⋮ menu

@@ -117,10 +117,13 @@ export function gestureStep(s: GestureState, e: GestureEvent): { state: GestureS
  * sent only if somebody spoke in it, and is a tap if it was let go too soon): the finger lifting
  * anywhere (`up`), the browser taking the pointer (`abort`), the page hidden (`hidden`) or the
  * window losing focus (`blur`), as nobody can be holding through those. Only Escape throws it away.
+ * `latch` (useHoldToTalk's one-button toggle): a finger or key let go (`up`) asks the kit to latch
+ * a tap (live.release({ latch: true }), live.ts LATCHED); nothing else ever latches.
  */
 export type LiveHoldEnd = 'up' | 'abort' | 'hidden' | 'blur' | 'escape'
-export function liveHoldRelease(e: LiveHoldEnd): { send: boolean } {
-  return { send: e !== 'escape' }
+export function liveHoldRelease(e: LiveHoldEnd, latch = false): { send: boolean; latch?: true } {
+  // (`latch`, the one-button toggle: only a finger or a key let go on purpose latches a tap.)
+  return latch && e === 'up' ? { send: true, latch: true } : { send: e !== 'escape' }
 }
 
 /** 0:03, 1:05, 12:00 (whole seconds, never negative). */
