@@ -22,7 +22,7 @@ function stateLabel(m: InboxMessageView): { text: string; tone: string } {
   }
   return m.state === 'processed'
     ? { text: 'read', tone: 'text-faint' }
-    : { text: 'new', tone: 'text-accent' }
+    : { text: 'new', tone: 'text-brand' }
 }
 
 // The accent-gradient unread count.
@@ -39,7 +39,7 @@ function PinStar({ pinned, onToggle }: { pinned: boolean; onToggle: () => void }
       title={pinned ? 'Unpin' : 'Pin for quick access'}
       onClick={e => { e.stopPropagation(); onToggle() }}
     >
-      <svg viewBox="0 0 24 24" width="14" height="14" fill={pinned ? 'var(--accent)' : 'none'} stroke={pinned ? 'var(--accent)' : 'currentColor'} strokeWidth="2" strokeLinejoin="round">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill={pinned ? 'var(--brand)' : 'none'} stroke={pinned ? 'var(--brand)' : 'currentColor'} strokeWidth="2" strokeLinejoin="round">
         <path d="M12 2.5l2.9 6.1 6.6.9-4.8 4.6 1.2 6.6L12 18.6 5.9 21.3l1.2-6.6L2.3 9.5l6.6-.9z"/>
       </svg>
     </button>
@@ -60,7 +60,7 @@ function PeerList({ peers, active, onPick, isPinned, onPin }: {
       {peers.map(p => (
         <div
           key={p.bot}
-          className={`frow justify-between border-l-2 ${active === p.bot ? 'bg-raised border-l-accent' : 'border-l-transparent'}`}
+          className={`frow justify-between border-l-2 ${active === p.bot ? 'bg-raised border-l-brand' : 'border-l-transparent'}`}
           onClick={() => onPick(p.bot)}
           title={p.running ? 'running' : 'not running'}
         >

@@ -28,7 +28,7 @@
 
   --accent-from: #f97316;
   --accent-to: #ec4899;
-  --accent: #f97316;
+  --brand: #f97316;
 
   --ok: #22c55e;
   --warn: #f5a524;
@@ -37,6 +37,29 @@
 
   --radius: 10px;
   --radius-sm: 6px;
+
+  /* shadcn/ui's semantic tokens (components/ui/, mapped to utilities in tailwind.css), in terms of the
+   * palette above, so the brand stays this one: dark surfaces, the orange -> pink primary (the default
+   * Button paints the gradient; --primary is its solid end, for rings and text). --border and --radius
+   * are already shadcn's names. --accent is shadcn's too: a hover surface, NOT the brand (--brand). */
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card: var(--surface);
+  --card-foreground: var(--text);
+  --popover: var(--surface);
+  --popover-foreground: var(--text);
+  --primary: var(--accent-from);
+  --primary-foreground: #fff;
+  --secondary: var(--raised);
+  --secondary-foreground: var(--text);
+  --muted: var(--raised);
+  --muted-foreground: var(--text-dim);
+  --accent: var(--raised);
+  --accent-foreground: var(--text);
+  --destructive: var(--err);
+  --destructive-foreground: #fff;
+  --input: var(--border);
+  --ring: var(--info);
 
   /* No CDN is allowed here, and no font binaries are vendored, so these are
    * preference lists: Inter / JetBrains Mono are used when the viewer has them
@@ -76,7 +99,7 @@ code, pre, .mono { font-family: var(--mono); }
 .side .wordmark .sub { display: none; }
 .nav-i { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; color: var(--text-dim); }
 .nav-i:hover { background: var(--raised); color: var(--text); }
-.nav-i.on { background: var(--raised); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.nav-i.on { background: var(--raised); color: var(--text); box-shadow: inset 2px 0 0 var(--brand); }
 .nav-i .ic { width: 18px; text-align: center; }
 
 /* The phone's: the Menu button, the wordmark and where you are, along the top. There is nothing at the bottom. */
@@ -107,7 +130,7 @@ code, pre, .mono { font-family: var(--mono); }
 /* Back, Forward and Reload are buttons, last, set apart from the pages. */
 button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
 .menu-i.ctl.first { margin-top: 6px; border-top: 1px solid var(--border-soft); border-radius: 0 0 8px 8px; }
-.menu-i.on { background: var(--raised); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.menu-i.on { background: var(--raised); color: var(--text); box-shadow: inset 2px 0 0 var(--brand); }
 .menu-i .ic { width: 22px; text-align: center; flex: none; }
 .menu-i .l { flex: 1 1 auto; min-width: 0; }
 /* The pages More lists sit under More, set in from the places above. */
@@ -115,7 +138,7 @@ button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; 
 .menu-i.more-head { margin-top: 6px; border-top: 1px solid var(--border-soft); border-radius: 0 0 8px 8px; }
 .menu-badge {
   flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center;
-  background: var(--accent); color: #111;
+  background: var(--brand); color: #111;
 }
 .menu-badge.on-btn { position: absolute; top: 4px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; }
 
@@ -329,7 +352,7 @@ a.botrow:hover { background: #141414; }
 .bot-tabs::-webkit-scrollbar { display: none; }
 .bot-tab { padding: 9px 13px; margin-bottom: -1px; color: var(--text-dim); border-bottom: 2px solid transparent; white-space: nowrap; font-size: 14px; text-decoration: none; }
 .bot-tab:hover { color: var(--text); }
-.bot-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+.bot-tab.on { color: var(--text); border-bottom-color: var(--brand); }
 @media (max-width: 859px) { .bot-tab { padding: 9px 10px; font-size: 13.5px; } }
 .bot-chat-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0; }
 .bot-chat-bar .chat-channels { margin-bottom: 0; flex: 0 1 auto; }
@@ -342,7 +365,7 @@ a.botrow:hover { background: #141414; }
  * lanes swipe (components/BoardTab.tsx). */
 .bd-lanes { display: flex; gap: 12px; align-items: flex-start; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; -webkit-overflow-scrolling: touch; }
 .bd-lane { flex: 0 0 min(84vw, 320px); scroll-snap-align: start; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; min-width: 0; }
-.bd-lane.over { border-color: var(--accent); }
+.bd-lane.over { border-color: var(--brand); }
 @media (min-width: 860px) { .bd-lane { flex: 1 1 0; min-width: 240px; scroll-snap-align: none; } }
 .bd-lane-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border-soft); font-size: 13px; }
 .bd-lane-head .sp { flex: 1 1 auto; }
@@ -373,7 +396,7 @@ a.botrow:hover { background: #141414; }
 /* "Sort: Priority ▾": the native picker sits invisibly over the whole pill, so a tap anywhere on it opens the list. */
 .bd-sort { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); background: var(--surface); border-radius: 999px; font-size: 13px; cursor: pointer; }
 .bd-sort-k, .bd-sort-v { color: var(--text-dim); }
-.bd-sort:focus-within { border-color: var(--accent); }
+.bd-sort:focus-within { border-color: var(--brand); }
 .bd-sort select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
 /* A thin soft edge on high priority only. */
 .bd-card.pri-high { box-shadow: inset 2px 0 0 rgba(245,165,36,.55); }
@@ -631,7 +654,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 textarea.field { resize: vertical; line-height: 1.5; }
 .field-err { color: #fca5a5; margin-top: 5px; overflow-wrap: anywhere; }
 .pick { display: flex; gap: 9px; align-items: flex-start; padding: 7px 0; cursor: pointer; font-size: 13px; min-height: 34px; }
-.pick input { margin: 3px 0 0; flex: none; accent-color: var(--accent); }
+.pick input { margin: 3px 0 0; flex: none; accent-color: var(--brand); }
 .inset { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--raised); padding: 12px 14px; margin-top: 16px; }
 .consent { margin-top: 16px; padding: 12px 14px; border: 1px solid rgba(245,165,36,.4); border-radius: var(--radius-sm); background: rgba(245,165,36,.05); }
 .cmd {
@@ -724,7 +747,7 @@ textarea.field { resize: vertical; line-height: 1.5; }
 .talk-voice-caret { flex: none; width: 6px; height: 6px; margin: -3px 2px 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .talk-voice-open[aria-expanded=true] .talk-voice-caret { margin-top: 3px; transform: rotate(225deg); }
 .talk-controls { flex-wrap: wrap; gap: 8px; padding-top: 10px; }
-.talk-pitch { display: inline-flex; align-items: center; gap: 6px; color: var(--muted, inherit); }
+.talk-pitch { display: inline-flex; align-items: center; gap: 6px; color: inherit; }
 .talk-pitch input[type=range] { width: 120px; accent-color: currentColor; }
 .talk-voice { background: var(--raised); color: var(--text); border: 1px solid #3a3a3a; border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 0.85em; max-width: 100%; }
 /* Expanded: the conversation's last two lines, as captions under the buddy (talk-parts Captions). */
@@ -739,7 +762,7 @@ textarea.field { resize: vertical; line-height: 1.5; }
 .talk-micnote { font-size: 13px; color: var(--text-dim); text-align: left; }
 .talk-micnote summary { cursor: pointer; list-style: none; text-align: center; }
 .talk-micnote summary::-webkit-details-marker { display: none; }
-.talk-micnote-how { color: var(--accent, inherit); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.talk-micnote-how { color: var(--brand, inherit); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
 .talk-micnote[open] .talk-micnote-how { display: none; }
 .talk-micnote-body { margin-top: 6px; }
 .talk-micnote-body p { margin: 0 0 6px; }
@@ -860,7 +883,7 @@ textarea.field { resize: vertical; line-height: 1.5; }
   max-width: min(82%, 520px); padding: 8px 12px; border-radius: 16px; display: flex; flex-direction: column; gap: 6px;
   border: 1px solid var(--border); background: var(--raised); color: var(--text); word-break: break-word;
 }
-.chat-row.in .chat-bubble { border-bottom-right-radius: 4px; border-color: var(--accent); }
+.chat-row.in .chat-bubble { border-bottom-right-radius: 4px; border-color: var(--brand); }
 .chat-row.out .chat-bubble { border-bottom-left-radius: 4px; }
 /* A row's column: picker (when open), bubble (+ the ☺ button), reaction chips. */
 .chat-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; max-width: min(82%, 520px); }
@@ -890,7 +913,7 @@ textarea.field { resize: vertical; line-height: 1.5; }
   display: inline-flex; align-items: center; gap: 3px; min-height: 24px; padding: 1px 8px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
 }
-.chat-chip.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); }
+.chat-chip.mine { border-color: var(--brand); background: color-mix(in srgb, var(--brand) 16%, var(--surface)); }
 .chat-chip-emoji { font-size: 15px; line-height: 1; }
 .chat-chip-n { font-size: 12px; color: var(--text-faint); }
 .chat-picker {
@@ -902,7 +925,7 @@ textarea.field { resize: vertical; line-height: 1.5; }
   color: var(--text); font: inherit; font-size: 20px; line-height: 1; cursor: pointer;
 }
 .chat-picker button:hover, .chat-picker button:focus-visible { background: var(--surface); }
-.chat-picker button.mine { background: color-mix(in srgb, var(--accent) 22%, var(--raised)); }
+.chat-picker button.mine { background: color-mix(in srgb, var(--brand) 22%, var(--raised)); }
 .chat-picker .chat-picker-copy { font-size: 13px; padding: 0 10px; color: var(--text-faint); }
 .chat-text { white-space: pre-wrap; line-height: 1.45; }
 /* A web address in a message: a long one breaks anywhere rather than widening the bubble on a phone. */
@@ -1220,86 +1243,6 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
 .reach { display: inline-flex; gap: 6px; flex: none; }
 .reach-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-dim); }
 .reach-btn:hover { color: var(--text); border-color: #3a3a3a; }
-
-/* ---------- a card's page ---------- */
-.tk { max-width: 1040px; }
-.tk-idline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 44px; }
-.tk-idline .sp { flex: 1 1 auto; }
-.tk-title { margin: 2px 0 0; font-size: 24px; line-height: 1.25; letter-spacing: -0.02em; font-weight: 650; }
-.tk-title-btn { all: unset; display: block; box-sizing: border-box; width: 100%; min-height: 44px; cursor: text; overflow-wrap: anywhere; border-radius: 6px; }
-.tk-title-btn:hover, .tk-title-btn:focus-visible { background: var(--raised); }
-.tk-title-edit { width: 100%; font: inherit; font-size: 20px; font-weight: 600; resize: vertical; }
-.tk-status { display: inline-flex; align-items: center; min-height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--raised); color: var(--text-dim); }
-.tk-status.doing { color: var(--accent); border-color: rgba(249,115,22,.45); }
-.tk-status.done { color: var(--ok); border-color: rgba(34,197,94,.45); }
-.tk-waiting { display: inline-flex; align-items: center; min-height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #111; background: var(--warn); }
-.tk-menu { position: relative; }
-.tk-menu-list { position: absolute; right: 0; top: 48px; z-index: 20; min-width: 210px; margin: 0; padding: 6px; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
-.tk-menu-list button, .tk-menu-link { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 12px; background: none; border: 0; border-radius: 6px; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
-.tk-menu-list button:hover, .tk-menu-link:hover { background: var(--raised); }
-.tk-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
-.tk-props { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; align-self: start; }
-.tk-prop { border-top: 1px solid var(--border-soft); }
-.tk-prop:first-child { border-top: 0; }
-.tk-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 14px; background: none; border: 0; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
-.tk-row.static { cursor: default; }
-button.tk-row:hover { background: var(--raised); }
-.tk-caret { flex: none; color: var(--text-faint); transition: transform .12s; }
-.tk-prop.open .tk-caret { transform: rotate(180deg); }
-.tk-opt { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; background: none; border: 0; border-radius: 6px; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
-.tk-opt:hover { background: var(--surface); }
-.tk-opt.on { font-weight: 600; }
-.tk-other { display: flex; gap: 6px; padding: 6px 4px 0; }
-.tk-other .field { flex: 1 1 auto; min-width: 0; font-size: 16px; min-height: 44px; }
-.tk-other .btn { min-height: 44px; }
-.tk-steps { display: flex; gap: 6px; padding: 0 14px 10px; flex-wrap: wrap; }
-.tk-steps .btn { min-height: 44px; }
-.tk-main { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
-.tk-sec { min-width: 0; }
-.tk-sec-head { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.tk-sec-head .btn { margin-left: auto; min-height: 44px; }
-.tk-h { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--text-faint); font-weight: 600; }
-.tk-sec > .tk-h { margin-bottom: 8px; }
-.tk-desc-edit { width: 100%; font-size: 16px; margin-bottom: 8px; }
-.tk-checks { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.tk-checks li { border-top: 1px solid var(--border-soft); }
-.tk-checks li:first-child { border-top: 0; }
-.tk-checks label { display: flex; gap: 12px; align-items: flex-start; min-height: 44px; padding: 11px 14px; font-size: 14.5px; line-height: 1.4; cursor: pointer; }
-.tk-checks input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--accent); }
-.tk-checks label.done span { color: var(--text-faint); text-decoration: line-through; }
-.tk-note { display: flex; flex-direction: column; gap: 8px; align-items: stretch; margin-top: 14px; }
-.tk-note .field { width: 100%; font-size: 16px; }
-.tk-note .btn { align-self: flex-end; min-height: 44px; }
-.tk-all-notes summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-size: 13px; color: var(--text-dim); }
-.tk .bd-row { gap: 8px; }
-.tk .bd-row .btn { min-height: 44px; }
-/* Links: one box under the description on a phone, one under the properties on a wide screen. */
-.tk-links-side { display: none; }
-.tk-nolinks { margin: 0; }
-.tk-links .tk-sec-head { margin-bottom: 8px; }
-.tk-linklist { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.tk-linklist li { display: flex; align-items: stretch; border-top: 1px solid var(--border-soft); }
-.tk-linklist li:first-child { border-top: 0; }
-.tk-link { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 14px; color: var(--text); text-decoration: none; }
-.tk-link:hover { background: var(--raised); }
-.tk-link-ic { flex: none; color: var(--text-dim); }
-.tk-link-txt { min-width: 0; display: flex; flex-direction: column; }
-.tk-link-title { font-size: 14px; overflow-wrap: anywhere; }
-.tk-link-sub { font-size: 12px; color: var(--text-faint); overflow-wrap: anywhere; }
-.tk-link-x { flex: none; width: 44px; min-height: 44px; background: none; border: 0; border-left: 1px solid var(--border-soft); color: var(--text-dim); font: inherit; cursor: pointer; }
-.tk-link-x:hover { background: var(--raised); color: var(--text); }
-.tk-linkform { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.tk-linkform .field { width: 100%; font-size: 16px; min-height: 44px; }
-.tk-linkform .btn { align-self: flex-end; min-height: 44px; }
-.tk-props .tk-links { border-top: 1px solid var(--border-soft); padding: 6px 14px 14px; }
-@media (min-width: 900px) {
-  .tk-links-main { display: none; }
-  .tk-links-side { display: block; }
-  .tk-grid { grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; }
-  .tk-props { grid-column: 2; grid-row: 1; }
-  .tk-main { grid-column: 1; grid-row: 1; }
-  .tk-title { font-size: 28px; }
-}
 
 /* ---------- Markdown (a card's description and notes) ---------- */
 .md { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }

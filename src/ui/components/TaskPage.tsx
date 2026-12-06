@@ -7,6 +7,7 @@
 // (mark done, send back to ideas) are in the ⋯ menu. On a wide screen the properties sit in a
 // second column. The card is read from the bot's board (api.board) and changed through the same
 // route the Board uses (api.boardChange), so a bot is mailed about a change as it always was.
+// Built from components/ui (shadcn) and our Section and PropertyList: no spacing of its own.
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
@@ -17,11 +18,20 @@ import { laneCards, parseLabels, showsPosition } from '../board-view.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { assigneeChoices, assigneeWords, criteriaProgress, labelsText, saveChange, statusTone, waitingOnYou } from '../task-page.ts'
+import { Badge } from '@/components/ui/badge'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
+import { Textarea } from '@/components/ui/textarea'
 import { ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { PriorityChip } from './BoardTab.tsx'
 import { LinkedText } from './LinkedText.tsx'
 import { Markdown } from './Markdown.tsx'
+import { Property, PropertyChoices, PropertyList, PropertyOption } from './PropertyList.tsx'
+import { Section, SectionStack } from './Section.tsx'
 import { TimelineView } from './Timeline.tsx'
 
 /** Which property's choices are open: one at a time. */
@@ -41,11 +51,11 @@ export function TaskPage({ bot, id }: { bot: string; id: string }) {
   if (!board) return poll.error ? <ErrorBox error={poll.error} /> : <Loading what="Reading the card" />
   if (!task) {
     return (
-      <div className="tk" data-testid="task-missing">
+      <SectionStack className="max-w-[1040px] items-start" data-testid="task-missing">
         <Crumb bot={bot} id={id} />
-        <p className="muted">There is no card <b>{id}</b> on {bot}'s board. It may have been finished and archived, or sent back to ideas.</p>
-        <Link className="btn slim ghost" to={botTabHref(bot, 'board')}>Open the board</Link>
-      </div>
+        <p className="m-0 text-muted-foreground">There is no card <b>{id}</b> on {bot}'s board. It may have been finished and archived, or sent back to ideas.</p>
+        <Link className={buttonVariants({ variant: 'outline', size: 'sm' })} to={botTabHref(bot, 'board')}>Open the board</Link>
+      </SectionStack>
     )
   }
   const mine = board
@@ -104,102 +114,118 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
   const toggle = (p: Exclude<Open, null>) => setOpen(open === p ? null : p)
   const pick = async (a: BoardAction) => { setOpen(null); await act(a) }
   const statuses = board.statuses
-  const tone = statusTone(task.status, statuses)
   const waiting = waitingOnYou(task, bot)
   const queue = showsPosition('queue', task.status, statuses) ? laneCards(board as BotBoard, task.status, 'queue') : undefined
   const dates = fullDates(task)
+  const status = <Badge variant={STATUS_BADGE[statusTone(task.status, statuses)]} data-testid="task-status">{laneName(task.status, statuses)}</Badge>
 
   return (
-    <div className="tk" data-testid="task-page">
-      <Crumb bot={bot} id={task.id} />
-      <header className="mb-3">
-        <div className="tk-idline">
+    <SectionStack className="max-w-[1040px]" data-testid="task-page">
+      <header>
+        <Crumb bot={bot} id={task.id} />
+        <div className="flex min-h-11 flex-wrap items-center gap-2">
           <span className="mono-sm faint">{task.id}</span>
-          <span className={`tk-status ${tone}`}>{laneName(task.status, statuses)}</span>
-          {waiting && <span className="tk-waiting">Waiting on you</span>}
+          {status}
+          {waiting && <Badge variant="attention" data-testid="task-waiting">Waiting on you</Badge>}
           <PriorityChip priority={task.priority} />
-          <span className="sp" />
           <Menu bot={bot} task={task} statuses={statuses} onDone={() => leave({ action: 'done', id: task.id })} onSendBack={() => leave({ action: 'sendback', id: task.id })} />
         </div>
         <Title task={task} act={act} />
       </header>
       {error && <ErrorBox error={error} />}
 
-      <div className="tk-grid">
-        <aside className="tk-props" aria-label="Properties" data-testid="task-props">
-          <Prop label="Status" value={<span className={`tk-status ${tone}`}>{laneName(task.status, statuses)}</span>} open={open === 'status'} onToggle={() => toggle('status')}>
-            {statuses.map(s => (
-              <Option key={s} on={s === task.status} onPick={() => (s === task.status ? setOpen(null) : pick({ action: 'move', id: task.id, status: s }))}>{laneName(s, statuses)}</Option>
-            ))}
-          </Prop>
-          <Prop label="Priority" value={priorityOf(task.priority) === 'none' ? <span className="muted">None</span> : <PriorityChip priority={task.priority} />} open={open === 'priority'} onToggle={() => toggle('priority')}>
-            {PRIORITIES.map(p => (
-              <Option key={p} on={p === priorityOf(task.priority)} onPick={() => (p === priorityOf(task.priority) ? setOpen(null) : pick({ action: 'edit', id: task.id, priority: p }))}>{p[0]!.toUpperCase() + p.slice(1)}</Option>
-            ))}
-          </Prop>
-          <Prop label="Assignee" value={<span className={`bd-who ${task.assignee.length ? assigneeKind(task.assignee[0]!, bot) : 'other'}`}>{assigneeWords(task, bot)}</span>} open={open === 'assignee'} onToggle={() => toggle('assignee')}>
-            {assigneeChoices(task, bot).map(c => (
-              <Option key={c.label} on={c.on} onPick={() => (c.on ? setOpen(null) : pick({ action: 'edit', id: task.id, assignee: c.value }))}>{c.label}</Option>
-            ))}
-            <OtherBot onGive={name => pick({ action: 'edit', id: task.id, assignee: [name] })} />
-          </Prop>
-          <Prop label="Labels" value={task.labels.length ? <span className="inline-flex gap-1 flex-wrap">{task.labels.map(l => <span key={l} className="bd-label">{l}</span>)}</span> : <span className="muted">None</span>} open={open === 'labels'} onToggle={() => toggle('labels')}>
-            <LabelsEditor task={task} onSave={labels => pick({ action: 'edit', id: task.id, labels })} />
-          </Prop>
-          {task.dependencies.length > 0 && <Row label="Depends on" value={<span className="mono-sm">{task.dependencies.join(', ')}</span>} />}
-          {queue && <QueueRow task={task} queue={queue} act={act} />}
-          {dates.map(d => <Row key={d} label={d.startsWith('Created') ? 'Created' : 'Updated'} value={<span className="small">{d.replace(/^(Created|Last updated) /, '')}</span>} />)}
+      <div className="grid grid-cols-1 gap-5 desk:grid-cols-[minmax(0,1fr)_300px] desk:gap-6">
+        <SectionStack as="aside" aria-label="Properties" data-testid="task-props" className="self-start desk:col-start-2 desk:row-start-1">
+          <PropertyList>
+            <Property label="Status" value={status} open={open === 'status'} onToggle={() => toggle('status')}>
+              <PropertyChoices label="Status">
+                {statuses.map(s => (
+                  <PropertyOption key={s} on={s === task.status} onPick={() => (s === task.status ? setOpen(null) : pick({ action: 'move', id: task.id, status: s }))}>{laneName(s, statuses)}</PropertyOption>
+                ))}
+              </PropertyChoices>
+            </Property>
+            <Property label="Priority" value={priorityOf(task.priority) === 'none' ? <span className="text-muted-foreground">None</span> : <PriorityChip priority={task.priority} />} open={open === 'priority'} onToggle={() => toggle('priority')}>
+              <PropertyChoices label="Priority">
+                {PRIORITIES.map(p => (
+                  <PropertyOption key={p} on={p === priorityOf(task.priority)} onPick={() => (p === priorityOf(task.priority) ? setOpen(null) : pick({ action: 'edit', id: task.id, priority: p }))}>{p[0]!.toUpperCase() + p.slice(1)}</PropertyOption>
+                ))}
+              </PropertyChoices>
+            </Property>
+            <Property label="Assignee" value={<Badge variant={WHO_BADGE[task.assignee.length ? assigneeKind(task.assignee[0]!, bot) : 'other']}>{assigneeWords(task, bot)}</Badge>} open={open === 'assignee'} onToggle={() => toggle('assignee')}>
+              <PropertyChoices label="Assignee">
+                {assigneeChoices(task, bot).map(c => (
+                  <PropertyOption key={c.label} on={c.on} onPick={() => (c.on ? setOpen(null) : pick({ action: 'edit', id: task.id, assignee: c.value }))}>{c.label}</PropertyOption>
+                ))}
+                <OtherBot onGive={name => pick({ action: 'edit', id: task.id, assignee: [name] })} />
+              </PropertyChoices>
+            </Property>
+            <Property label="Labels" value={task.labels.length ? task.labels.map(l => <Badge key={l} variant="dashed">{l}</Badge>) : <span className="text-muted-foreground">None</span>} open={open === 'labels'} onToggle={() => toggle('labels')}>
+              <PropertyChoices label="Labels">
+                <LabelsEditor task={task} onSave={labels => pick({ action: 'edit', id: task.id, labels })} />
+              </PropertyChoices>
+            </Property>
+            {task.dependencies.length > 0 && <Property label="Depends on" value={<span className="mono-sm">{task.dependencies.join(', ')}</span>} />}
+            {queue && <QueueRow task={task} queue={queue} act={act} />}
+            {dates.map(d => <Property key={d} label={d.startsWith('Created') ? 'Created' : 'Updated'} value={<span className="text-xs">{d.replace(/^(Created|Last updated) /, '')}</span>} />)}
+          </PropertyList>
           <LinksBox task={task} act={act} where="side" />
-        </aside>
+        </SectionStack>
 
-        <main className="tk-main">
+        <SectionStack as="main" className="desk:col-start-1 desk:row-start-1">
           <Description task={task} act={act} />
           <LinksBox task={task} act={act} where="main" />
           {task.acceptance && <Criteria task={task} act={act} />}
           {task.notes && (
-            <section className="tk-sec" aria-label="Notes">
-              <h2 className="tk-h">{bot}'s notes</h2>
+            <Section title={`${bot}'s notes`} label="Notes">
               <Markdown text={task.notes} />
-            </section>
+            </Section>
           )}
-          <section className="tk-sec" aria-label="Activity" data-testid="task-feed">
-            <h2 className="tk-h">Activity</h2>
+          <Section title="Activity" testid="task-feed">
             <TimelineView bot={bot} statuses={statuses} id={task.id} version={feedVersion} />
             <NoteBox task={task} act={act} />
-          </section>
+          </Section>
           {task.comments.length > 0 && (
-            <details className="tk-all-notes">
-              <summary>Every note on this card ({task.comments.length})</summary>
-              {task.comments.map((c, i) => (
-                <div key={i} className="mt-1.5 bg-raised rounded-[8px] px-2.5 py-2 text-[13px] whitespace-pre-wrap [overflow-wrap:anywhere]">
-                  <div className="tiny faint">{c.author ? (assigneeKind(c.author, bot) === 'human' ? 'you' : c.author.replace(/^@/, '')) : 'someone'}{c.created ? ` · ${c.created}` : ''}</div>
-                  <div className="whitespace-pre-wrap"><LinkedText text={c.body} links /></div>
-                </div>
-              ))}
+            <details>
+              <summary className="flex min-h-11 cursor-pointer items-center text-sm text-muted-foreground">Every note on this card ({task.comments.length})</summary>
+              <ItemGroup className="gap-1.5">
+                {task.comments.map((c, i) => (
+                  <Item key={i} role="listitem" variant="muted" size="sm">
+                    <ItemContent>
+                      <ItemDescription className="text-xs text-faint">{c.author ? (assigneeKind(c.author, bot) === 'human' ? 'you' : c.author.replace(/^@/, '')) : 'someone'}{c.created ? ` · ${c.created}` : ''}</ItemDescription>
+                      <div className="whitespace-pre-wrap [overflow-wrap:anywhere]"><LinkedText text={c.body} links /></div>
+                    </ItemContent>
+                  </Item>
+                ))}
+              </ItemGroup>
             </details>
           )}
-        </main>
+        </SectionStack>
       </div>
-    </div>
+    </SectionStack>
   )
 }
 
 // ---------------------------------------------------------------- pieces
 
+/** A status as a badge: the queue and the rest outlined, the lane being worked on in the brand colour, done in green. */
+const STATUS_BADGE = { todo: 'outline', doing: 'brand', done: 'ok' } as const
+/** Who a card is with: you (warning colour), the bot itself, or someone else. */
+const WHO_BADGE = { human: 'warn', self: 'info', other: 'outline' } as const
+
 function Menu({ bot, task, statuses, onDone, onSendBack }: { bot: string; task: BoardTask; statuses: string[]; onDone: () => void; onSendBack: () => void }) {
-  const [open, setOpen] = useState(false)
   const finished = isDone(task.status, statuses)
+  const item = 'min-h-11 px-3 text-base'
   return (
-    <div className="tk-menu">
-      <button type="button" className="w-11 h-11 border border-line rounded-full bg-surface text-fg text-[20px] leading-none cursor-pointer" aria-label="More actions" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>⋯</button>
-      {open && (
-        <ul className="tk-menu-list" role="menu">
-          {!finished && <li role="none"><button type="button" role="menuitem" onClick={() => { setOpen(false); onDone() }}>✓ Mark done</button></li>}
-          {task.status === statuses[0] && <li role="none"><button type="button" role="menuitem" data-testid="send-back" onClick={() => { setOpen(false); onSendBack() }}>Send back to ideas</button></li>}
-          <li role="none"><Link className="tk-menu-link" to={botTabHref(bot, 'board')}>Open {bot}'s board</Link></li>
-        </ul>
-      )}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="icon-lg" className="ml-auto rounded-full text-[20px] leading-none text-foreground" aria-label="More actions">⋯</Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-52">
+        {!finished && <DropdownMenuItem className={item} onSelect={onDone}>✓ Mark done</DropdownMenuItem>}
+        {task.status === statuses[0] && <DropdownMenuItem className={item} data-testid="send-back" onSelect={onSendBack}>Send back to ideas</DropdownMenuItem>}
+        <DropdownMenuItem className={item} asChild><Link className="" to={botTabHref(bot, 'board')}>Open {bot}'s board</Link></DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -214,12 +240,17 @@ function Title({ task, act }: { task: BoardTask; act: (a: BoardAction) => Promis
     if (t && t !== task.title) void act({ action: 'edit', id: task.id, title: t })
     else setText(task.title)
   }
+  const h1 = 'm-0 mt-0.5 text-2xl leading-tight font-[650] tracking-[-0.02em] desk:text-[28px]'
   if (!editing) {
-    return <h1 className="tk-title"><button type="button" className="tk-title-btn" onClick={() => setEditing(true)} aria-label={`${task.title}. Tap to rename`}>{task.title}</button></h1>
+    return (
+      <h1 className={h1} data-testid="task-title">
+        <Button variant="ghost" className="h-auto w-full cursor-text justify-start rounded-sm px-0 text-left text-[length:inherit] leading-[inherit] font-[inherit] tracking-[inherit] whitespace-normal text-foreground [overflow-wrap:anywhere] hover:bg-muted" onClick={() => setEditing(true)} aria-label={`${task.title}. Tap to rename`}>{task.title}</Button>
+      </h1>
+    )
   }
   return (
-    <h1 className="tk-title">
-      <textarea className="field tk-title-edit" autoFocus rows={2} value={text} maxLength={200} aria-label="Title"
+    <h1 className={h1} data-testid="task-title">
+      <Textarea className="resize-y text-xl font-semibold md:text-xl" autoFocus rows={2} value={text} maxLength={200} aria-label="Title"
         onChange={e => setText(e.target.value)} onBlur={save}
         onKeyDown={e => {
           if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur() }
@@ -229,35 +260,18 @@ function Title({ task, act }: { task: BoardTask; act: (a: BoardAction) => Promis
   )
 }
 
-/** A property: its name and value as one 44px row; a tap opens the choices under it. */
-function Prop({ label, value, open, onToggle, children }: { label: string; value: ReactNode; open: boolean; onToggle: () => void; children: ReactNode }) {
-  return (
-    <div className={`tk-prop${open ? ' open' : ''}`} data-prop={label.toLowerCase()}>
-      <button type="button" className="tk-row" aria-expanded={open} onClick={onToggle}>
-        <span className="flex-[0_0_96px] text-[12.5px] text-dim">{label}</span>
-        <span className="flex-auto min-w-0 flex items-center gap-1.5 flex-wrap [overflow-wrap:anywhere]">{value}</span>
-        <span className="tk-caret" aria-hidden>▾</span>
-      </button>
-      {open && <div className="flex flex-col pt-1 px-2 pb-2 bg-raised border-t border-line-soft" role="listbox" aria-label={label}>{children}</div>}
-    </div>
-  )
-}
-
-function Row({ label, value }: { label: string; value: ReactNode }) {
-  return <div className="tk-prop"><div className="tk-row static"><span className="flex-[0_0_96px] text-[12.5px] text-dim">{label}</span><span className="flex-auto min-w-0 flex items-center gap-1.5 flex-wrap [overflow-wrap:anywhere]">{value}</span></div></div>
-}
-
-function Option({ on, onPick, children }: { on: boolean; onPick: () => void; children: ReactNode }) {
-  return <button type="button" role="option" aria-selected={on} className={`tk-opt${on ? ' on' : ''}`} onClick={onPick}><span className="flex-none w-4 text-accent" aria-hidden>{on ? '✓' : ''}</span>{children}</button>
+/** A name and a button on one line, inside a property's choices. */
+function InlineForm({ onSubmit, children }: { onSubmit: () => void; children: ReactNode }) {
+  return <form className="flex gap-1.5 px-1 pt-1.5" onSubmit={e => { e.preventDefault(); onSubmit() }}>{children}</form>
 }
 
 function OtherBot({ onGive }: { onGive: (name: string) => void }) {
   const [name, setName] = useState('')
   return (
-    <form className="tk-other" onSubmit={e => { e.preventDefault(); const n = name.trim().replace(/^@?/, '@'); if (n.length > 1) { onGive(n); setName('') } }}>
-      <input className="field" value={name} onChange={e => setName(e.target.value)} placeholder="Another bot" aria-label="Another bot" maxLength={40} />
-      <button className="btn slim ghost" type="submit" disabled={!name.trim()}>Give</button>
-    </form>
+    <InlineForm onSubmit={() => { const n = name.trim().replace(/^@?/, '@'); if (n.length > 1) { onGive(n); setName('') } }}>
+      <Input value={name} onChange={e => setName(e.target.value)} placeholder="Another bot" aria-label="Another bot" maxLength={40} />
+      <Button variant="outline" type="submit" disabled={!name.trim()}>Give</Button>
+    </InlineForm>
   )
 }
 
@@ -265,10 +279,10 @@ function LabelsEditor({ task, onSave }: { task: BoardTask; onSave: (labels: stri
   const [text, setText] = useState(labelsText(task))
   const changed = parseLabels(text).join('|') !== task.labels.join('|')
   return (
-    <form className="tk-other" onSubmit={e => { e.preventDefault(); if (changed) onSave(parseLabels(text)) }}>
-      <input className="field" value={text} onChange={e => setText(e.target.value)} placeholder="comma, separated" aria-label="Labels (comma separated)" />
-      <button className="btn slim" type="submit" disabled={!changed}>Save</button>
-    </form>
+    <InlineForm onSubmit={() => { if (changed) onSave(parseLabels(text)) }}>
+      <Input value={text} onChange={e => setText(e.target.value)} placeholder="comma, separated" aria-label="Labels (comma separated)" />
+      <Button type="submit" disabled={!changed}>Save</Button>
+    </InlineForm>
   )
 }
 
@@ -281,14 +295,11 @@ function QueueRow({ task, queue, act }: { task: BoardTask; queue: BoardTask[]; a
     if (index !== null) void act({ action: 'move', id: task.id, status: task.status, index })
   }
   return (
-    <div className="tk-prop" data-testid="queue-steps">
-      <div className="tk-row static"><span className="flex-[0_0_96px] text-[12.5px] text-dim">In the queue</span><span className="flex-auto min-w-0 flex items-center gap-1.5 flex-wrap [overflow-wrap:anywhere]"><b>{at + 1} of {queue.length}</b></span></div>
-      <div className="tk-steps">
-        <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'top') === null} onClick={() => go('top')}>To top</button>
-        <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'up') === null} onClick={() => go('up')} aria-label="Move up one place">↑ Up</button>
-        <button className="btn slim ghost" disabled={queueIndex(queue, task.id, 'down') === null} onClick={() => go('down')} aria-label="Move down one place">↓ Down</button>
-      </div>
-    </div>
+    <Property label="In the queue" name="queue" testid="queue-steps" value={<b>{at + 1} of {queue.length}</b>}>
+      <Button variant="outline" size="sm" disabled={queueIndex(queue, task.id, 'top') === null} onClick={() => go('top')}>To top</Button>
+      <Button variant="outline" size="sm" disabled={queueIndex(queue, task.id, 'up') === null} onClick={() => go('up')} aria-label="Move up one place">↑ Up</Button>
+      <Button variant="outline" size="sm" disabled={queueIndex(queue, task.id, 'down') === null} onClick={() => go('down')} aria-label="Move down one place">↓ Down</Button>
+    </Property>
   )
 }
 
@@ -298,40 +309,45 @@ function Description({ task, act }: { task: BoardTask; act: (a: BoardAction) => 
   const [text, setText] = useState(task.description)
   const start = () => { setText(task.description); setEditing(true) }
   return (
-    <section className="tk-sec" aria-label="Description" data-testid="task-description">
-      <div className="tk-sec-head">
-        <h2 className="tk-h">Description</h2>
-        {!editing && <button type="button" className="btn slim ghost" onClick={start}>{task.description ? 'Edit' : 'Add'}</button>}
-      </div>
+    <Section title="Description" testid="task-description"
+      action={!editing && <Button variant="outline" size="sm" onClick={start}>{task.description ? 'Edit' : 'Add'}</Button>}>
       {editing ? (
         <>
-          <textarea className="field resize-y font-[inherit] tk-desc-edit" autoFocus rows={8} value={text} onChange={e => setText(e.target.value)} aria-label="Description" />
-          <div className="bd-row">
-            <button className="btn slim" disabled={text.trim() === task.description} onClick={() => { setEditing(false); void act({ action: 'edit', id: task.id, description: text }) }}>Save</button>
-            <button className="btn slim ghost" onClick={() => setEditing(false)}>Cancel</button>
+          <Textarea className="resize-y" autoFocus rows={8} value={text} onChange={e => setText(e.target.value)} aria-label="Description" />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={text.trim() === task.description} onClick={() => { setEditing(false); void act({ action: 'edit', id: task.id, description: text }) }}>Save</Button>
+            <Button variant="outline" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
           </div>
         </>
-      ) : task.description ? <Markdown text={task.description} /> : <p className="muted small">No description yet.</p>}
-    </section>
+      ) : task.description ? <Markdown text={task.description} /> : <p className="m-0 text-xs text-muted-foreground">No description yet.</p>}
+    </Section>
+  )
+}
+
+/** Rows in a card, one under the other with a line between: the criteria, the links. */
+function ListCard({ children }: { children: ReactNode }) {
+  return (
+    <Card className="gap-0 py-0">
+      <ItemGroup className="gap-0 [&>*+*]:border-t [&>*+*]:border-t-line-soft">{children}</ItemGroup>
+    </Card>
   )
 }
 
 /** The acceptance criteria as a checklist; a tick is saved at once. */
 function Criteria({ task, act }: { task: BoardTask; act: (a: BoardAction) => Promise<boolean> }) {
   return (
-    <section className="tk-sec" aria-label="Acceptance criteria" data-testid="task-criteria">
-      <div className="tk-sec-head"><h2 className="tk-h">Acceptance criteria</h2><span className="small muted">{criteriaProgress(task)}</span></div>
-      <ul className="tk-checks">
+    <Section title="Acceptance criteria" note={criteriaProgress(task)} testid="task-criteria">
+      <ListCard>
         {(task.acceptance ?? []).map(c => (
-          <li key={c.n}>
-            <label className={c.checked ? 'done' : undefined}>
-              <input type="checkbox" checked={c.checked} onChange={e => void act({ action: 'check', id: task.id, n: c.n, checked: e.target.checked })} />
-              <span>{c.text}</span>
+          <Item key={c.n} role="listitem" asChild className="min-h-11 cursor-pointer flex-nowrap items-start gap-3 rounded-none px-3.5 text-[14.5px] leading-snug">
+            <label>
+              <input type="checkbox" className="mt-px size-5 flex-none accent-brand" checked={c.checked} onChange={e => void act({ action: 'check', id: task.id, n: c.n, checked: e.target.checked })} />
+              <span className={c.checked ? 'text-faint line-through' : undefined}>{c.text}</span>
             </label>
-          </li>
+          </Item>
         ))}
-      </ul>
-    </section>
+      </ListCard>
+    </Section>
   )
 }
 
@@ -347,9 +363,9 @@ function NoteBox({ task, act }: { task: BoardTask; act: (a: BoardAction) => Prom
     if (ok) setText('')
   }
   return (
-    <form className="tk-note" onSubmit={e => { e.preventDefault(); void send() }}>
-      <textarea className="field resize-y font-[inherit]" rows={2} value={text} placeholder="Add a note…" aria-label="Add a note" onChange={e => setText(e.target.value)} />
-      <button className="btn slim" type="submit" disabled={!text.trim() || busy}>Add note</button>
+    <form className="flex flex-col gap-2" onSubmit={e => { e.preventDefault(); void send() }}>
+      <Textarea className="resize-y" rows={2} value={text} placeholder="Add a note…" aria-label="Add a note" onChange={e => setText(e.target.value)} />
+      <Button className="self-end" size="sm" type="submit" disabled={!text.trim() || busy}>Add note</Button>
     </form>
   )
 }
@@ -385,35 +401,39 @@ function LinksBox({ task, act, where }: { task: BoardTask; act: (a: BoardAction)
     if (ok) { setUrl(''); setLabel('') }
   }
   return (
-    <section className={`tk-sec tk-links tk-links-${where}`} aria-label="Links" data-testid={`task-links-${where}`}>
-      <div className="tk-sec-head">
-        <h2 className="tk-h">Links</h2>
-        <button type="button" className="btn slim ghost" onClick={() => setEditing(!editing)}>{editing ? 'Done' : links.length ? 'Edit' : 'Add link'}</button>
-      </div>
-      {links.length === 0 && !editing && <p className="muted small tk-nolinks">No links yet</p>}
+    <Section title="Links" testid={`task-links-${where}`} className={where === 'main' ? 'desk:hidden' : 'max-desk:hidden'}
+      action={<Button variant="outline" size="sm" onClick={() => setEditing(!editing)}>{editing ? 'Done' : links.length ? 'Edit' : 'Add link'}</Button>}>
+      {links.length === 0 && !editing && <p className="m-0 text-xs text-muted-foreground">No links yet</p>}
       {links.length > 0 && (
-        <ul className="tk-linklist">
+        <ListCard>
           {links.map(l => {
             const w = linkWords(l)
             return (
-              <li key={l.url}>
-                <a className="tk-link" href={l.url} target="_blank" rel="noopener noreferrer" data-kind={w.kind}>
-                  <svg className="tk-link-ic" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d={GLYPHS[w.kind]} fill="currentColor" /></svg>
-                  <span className="tk-link-txt"><span className="tk-link-title">{w.title}</span><span className="tk-link-sub">{w.sub}</span></span>
-                </a>
-                {editing && <button type="button" className="tk-link-x" aria-label={`Remove link ${w.title}`} onClick={() => void act({ action: 'link', id: task.id, url: l.url, remove: true })}>✕</button>}
-              </li>
+              <div key={l.url} role="listitem" className="flex items-stretch">
+                <Item asChild size="sm" className="min-h-11 min-w-0 flex-1 flex-nowrap rounded-none px-3.5 py-2">
+                  <a href={l.url} target="_blank" rel="noopener noreferrer" data-kind={w.kind} data-testid="task-link">
+                    <ItemMedia variant="icon" className="text-muted-foreground">
+                      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d={GLYPHS[w.kind]} fill="currentColor" /></svg>
+                    </ItemMedia>
+                    <ItemContent className="min-w-0 gap-0">
+                      <ItemTitle className="w-auto text-base font-normal [overflow-wrap:anywhere]">{w.title}</ItemTitle>
+                      <ItemDescription className="text-xs text-faint [overflow-wrap:anywhere]">{w.sub}</ItemDescription>
+                    </ItemContent>
+                  </a>
+                </Item>
+                {editing && <Button variant="ghost" size="icon-lg" className="h-auto rounded-none border-l border-line-soft" aria-label={`Remove link ${w.title}`} onClick={() => void act({ action: 'link', id: task.id, url: l.url, remove: true })}>✕</Button>}
+              </div>
             )
           })}
-        </ul>
+        </ListCard>
       )}
       {editing && (
-        <form className="tk-linkform" onSubmit={e => { e.preventDefault(); void add() }}>
-          <input className="field" type="url" inputMode="url" value={url} maxLength={MAX_URL} placeholder="https://…" aria-label="Link address" onChange={e => setUrl(e.target.value)} />
-          <input className="field" value={label} maxLength={MAX_LABEL} placeholder="Name (optional)" aria-label="Link name" onChange={e => setLabel(e.target.value)} />
-          <button className="btn slim" type="submit" disabled={!valid || busy}>Add link</button>
+        <form className="flex flex-col gap-2" onSubmit={e => { e.preventDefault(); void add() }}>
+          <Input type="url" inputMode="url" value={url} maxLength={MAX_URL} placeholder="https://…" aria-label="Link address" onChange={e => setUrl(e.target.value)} />
+          <Input value={label} maxLength={MAX_LABEL} placeholder="Name (optional)" aria-label="Link name" onChange={e => setLabel(e.target.value)} />
+          <Button className="self-end" size="sm" type="submit" disabled={!valid || busy}>Add link</Button>
         </form>
       )}
-    </section>
+    </Section>
   )
 }

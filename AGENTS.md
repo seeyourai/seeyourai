@@ -87,9 +87,11 @@ green (see the testing convention below — real behavior, not syntax-only).
   of `src/ui/styles.css` to tokens, and Tailwind's own palette, radii, fonts and breakpoints are
   switched off, so there is no `bg-red-500`. Tokens: colours `bg`, `surface`, `raised`, `line`
   (`--border`), `line-soft`, `fg` (`--text`), `dim` (`--text-dim`), `faint` (`--text-faint`),
-  `accent`, `accent-from`, `accent-to`, `ok`, `warn`, `err`, `info` (`bg-surface`,
+  `brand` (`--brand`, the orange), `accent-from`, `accent-to`, `ok`, `warn`, `err`, `info`, plus
+  shadcn/ui's (`primary`, `muted`, `muted-foreground`, `accent` = a hover surface, `border`, `input`,
+  `ring`, `destructive`…, defined in `styles.css`'s `:root`) (`bg-surface`,
   `border-line`, `text-dim`, `text-err`); radii `rounded-card` (`--radius`, 10px) and
-  `rounded-ctl` (`--radius-sm`, 6px); `font-sans` and `font-mono`; the phone/desktop split is
+  `rounded-ctl` (`--radius-sm`, 6px), and shadcn's scale (`rounded-sm` 6px … `rounded-lg` 10px); `font-sans` and `font-mono`; the phone/desktop split is
   `desk:` (860px and up), so `flex-col desk:flex-row` is a column on a phone. Spacing and the
   text sizes are in px (`p-3` is 12px, `text-sm` 13px), not rem: the page's root size is 14px.
   Utilities are built from the classes found in `src/ui/**` (`src/commands/ui-built.ts`, in a
@@ -99,6 +101,9 @@ green (see the testing convention below — real behavior, not syntax-only).
   the page that uses them is converted; delete a rule when its last user goes. The talk SDK
   (`packages/talk-sdk`, classes `psdk-`) stays plain CSS with no Tailwind in it: other apps
   install it.
+- **Dashboard pages are built from shadcn/ui** (`src/ui/components/ui/`, `components.json`) and our
+  `Section` / `PropertyList` on top of them: no hand-written spacing on a page, and new CSS in
+  `styles.css` needs a reason a component cannot give. Map and order: [docs/design/ui-shadcn-migration.md](docs/design/ui-shadcn-migration.md).
 - **Keep both consumption models working** (the shared install, and a submodule
   inside a bot's repo) — they share `config.ts`'s `resolveBotContext` `BOT_DIR`/`SEEYOURAI_DIR`
   resolution.

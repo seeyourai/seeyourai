@@ -1,6 +1,6 @@
 // Pieces the New bot page and a bot's own page share.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type AnchorHTMLAttributes, type ReactNode, type Ref } from 'react'
 import { api, ApiError, type BotState } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { BOT_STATUS, statusOfState } from '../bot-status.ts'
@@ -8,11 +8,14 @@ import { BOT_STATUS, statusOfState } from '../bot-status.ts'
 /** An address on another computer (`http://…`): the browser follows it, the app's own router does not. */
 const elsewhere = (to: string) => /^https?:\/\//i.test(to)
 
-/** `current`: this link is the page shown (`true`), or the page shown is under it (`'location'`). */
-export function Link({ to, className, current, role, children }: { to: string; className?: string; current?: boolean | 'location'; role?: string; children: ReactNode }) {
+/**
+ * `current`: this link is the page shown (`true`), or the page shown is under it (`'location'`).
+ * Other anchor props are passed on, so a Radix part can render it (`<DropdownMenuItem asChild><Link …/>`).
+ */
+export function Link({ to, className, current, role, children, onClick, ...rest }: { to: string; className?: string; current?: boolean | 'location'; role?: string; children: ReactNode } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'className' | 'role' | 'children'> & { ref?: Ref<HTMLAnchorElement> }) {
   return (
-    <a className={className ?? 'linkish'} href={to} role={role} aria-current={current === 'location' ? 'location' : current ? 'page' : undefined}
-      onClick={e => { if (elsewhere(to) || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(to) }}>
+    <a {...rest} className={className ?? 'linkish'} href={to} role={role} aria-current={current === 'location' ? 'location' : current ? 'page' : undefined}
+      onClick={e => { onClick?.(e); if (elsewhere(to) || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(to) }}>
       {children}
     </a>
   )

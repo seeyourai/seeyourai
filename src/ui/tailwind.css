@@ -5,22 +5,37 @@
  * done once per release build (a binary) or on first request (a checkout), in a child process,
  * never inside the daemon. The output is not committed, like the JavaScript bundle.
  *
- * Layers, lowest to highest:  properties, theme, legacy, utilities.
+ * Layers, lowest to highest:  properties, theme, base, legacy, utilities.
+ *   - `base` is a reset for shadcn/ui's components ONLY (components/ui/, and ours built on them: every
+ *     one carries a `data-slot`), below. It is what Tailwind's preflight would do to those elements, so
+ *     they render as shadcn designed them; nothing without a data-slot is touched.
  *   - `legacy` is styles.css and the talk SDK's ui.css, wrapped verbatim by static-routes.ts. The
  *     hand-written rules keep working unchanged, and a utility on an element beats them, so
  *     `class="card mt-0"` does what it says whatever `.card` sets.
  *   - There is NO preflight (Tailwind's reset): styles.css already has the app's own, and a second
  *     one would change pages not yet converted.
  *
+ * shadcn/ui (components.json, components/ui/): its semantic colour tokens (`bg-primary`, `text-muted-foreground`,
+ * `border-input`, `ring-ring`) and its radius scale (`rounded-lg` = --radius) are mapped here too, onto
+ * the same custom properties: styles.css's :root defines `--primary`, `--muted`… in terms of the
+ * palette. Two of our old Tailwind names moved for it: `accent` is shadcn's (a hover surface), so the
+ * brand orange is `brand` (`text-brand`, `bg-brand`); `accent-from` / `accent-to` are unchanged.
+ *
  * The theme is the existing design (the custom properties at the top of styles.css), by
  * reference, so there is one source of truth: change a colour there and both follow. Nothing
  * here invents a colour; Tailwind's default palette is switched off.
  */
 
-@layer properties, theme, legacy, utilities;
+@layer properties, theme, base, legacy, utilities;
 
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
+/* shadcn/ui's animation utilities (animate-in, fade-in-0, zoom-in-95…) and its custom variants (data-open:…). */
+@import "tw-animate-css";
+@import "./vendor/shadcn-tailwind.css";
+
+/* The dashboard is always dark: shadcn's `dark:` classes always apply. */
+@custom-variant dark (&);
 
 /* Where to look for class names: the dashboard's own sources. (The talk SDK is plain CSS and is not scanned.) */
 @source "./**/*.tsx";
@@ -36,24 +51,64 @@
   --color-fg: var(--text);
   --color-dim: var(--text-dim);
   --color-faint: var(--text-faint);
-  --color-accent: var(--accent);
+  --color-brand: var(--brand);
   --color-accent-from: var(--accent-from);
   --color-accent-to: var(--accent-to);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-err: var(--err);
   --color-info: var(--info);
+  /* shadcn/ui's tokens (defined in styles.css's :root, from the palette above). */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
   --color-transparent: transparent;
   --color-current: currentColor;
 
   --radius-*: initial;
   --radius-card: var(--radius);
   --radius-ctl: var(--radius-sm);
+  /* shadcn/ui's scale, from --radius (10px): sm 6, md 8, lg 10, xl 14, 2xl 18, 3xl 22, 4xl 26. */
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 
   /* Sizes are in px, not Tailwind's rem: styles.css sets the page's root font size to 14px, so a rem
    * is 14px here and `p-3` would be 10.5px, not the 12px the old inline styles had. `p-3` = 12px. */
   --spacing: 4px;
+  /* Max widths (`max-w-sm`), Tailwind's own sizes written in px for the same reason. */
   --container-*: initial;
+  --container-3xs: 256px;
+  --container-2xs: 288px;
+  --container-xs: 320px;
+  --container-sm: 384px;
+  --container-md: 448px;
+  --container-lg: 512px;
+  --container-xl: 576px;
+  --container-2xl: 672px;
+  --container-3xl: 768px;
+  --container-4xl: 896px;
+  --container-5xl: 1024px;
   --text-*: initial;
   --text-xs: 12px;
   --text-xs--line-height: 1.5;
@@ -72,7 +127,36 @@
   --font-sans: var(--font);
   --font-mono: var(--mono);
 
-  /* The phone/desktop split styles.css uses: a phone is under 860px. `desk:` = 860px and up; `max-desk:` = a phone. */
+  /* The phone/desktop split styles.css uses: a phone is under 860px. `desk:` = 860px and up; `max-desk:` = a phone.
+   * Tailwind's own sm/md/lg are kept, in px, because shadcn's components use them (`md:text-sm`); pages use `desk:`. */
   --breakpoint-*: initial;
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
   --breakpoint-desk: 860px;
+  --breakpoint-lg: 1024px;
+}
+
+/* What Tailwind's preflight does, for shadcn/ui's elements only (anything with a data-slot). The
+ * dashboard has no preflight (styles.css has its own, older reset, and pages not yet converted rely
+ * on it), and shadcn's classes assume one: without this a ghost Button shows the browser's grey and
+ * its font. It is the lowest layer that styles anything, so styles.css and every utility beat it. */
+@layer base {
+  :where([data-slot]), :where([data-slot])::before, :where([data-slot])::after {
+    box-sizing: border-box;
+    border: 0 solid var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+  :where(button, input, select, textarea)[data-slot] {
+    margin: 0;
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background-color: transparent;
+    border-radius: 0;
+  }
+  :where(button, [role="button"])[data-slot]:not(:disabled) { cursor: pointer; }
+  :where(input, textarea)[data-slot]::placeholder { color: var(--muted-foreground); opacity: 1; }
+  :where(h1, h2, h3, h4, h5, h6)[data-slot] { margin: 0; font-size: inherit; font-weight: inherit; }
+  :where(p, ul, ol, dl, dd)[data-slot] { margin: 0; padding: 0; }
+  :where(ul, ol)[data-slot] { list-style: none; }
 }
