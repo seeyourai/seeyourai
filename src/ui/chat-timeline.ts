@@ -25,6 +25,15 @@ export const FILTERS: readonly { id: ChatFilter; label: string }[] = [
 ]
 export const DEFAULT_FILTER: ChatFilter = 'all'
 
+/** What the filter's button says: the chosen filter's name ("All", "Just us"…). */
+export const filterLabel = (f: ChatFilter): string => FILTERS.find(x => x.id === f)?.label ?? FILTERS[0]!.label
+
+/**
+ * Whether the bot page shows the filter, at the right of its tab row: on the Chat tab only, and
+ * only for a bot that can have other channels (channelsView's `can`).
+ */
+export const showsChatFilter = (tab: string, can: boolean): boolean => tab === 'chat' && can
+
 /** Where a bubble was sent or read. */
 export type Channel = 'web' | 'telegram'
 export const CHANNEL_TAG: Record<Channel, string> = { web: 'Web', telegram: 'Telegram' }

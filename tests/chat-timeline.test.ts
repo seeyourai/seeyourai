@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { partiesOf, telegramPerson, whoOf } from '../src/ui/chat-people.ts'
 import {
-  buildTimeline, filterKey, FILTERS, foldLabel, isUs, parseFilter, previewOf, readFilter, saveFilter,
+  buildTimeline, filterKey, filterLabel, FILTERS, foldLabel, isUs, parseFilter, previewOf, readFilter, saveFilter, showsChatFilter,
   type ChatFilter, type TimelineEntry,
 } from '../src/ui/chat-timeline.ts'
 import type { ChannelItem } from '../src/ui/chat-activity.ts'
@@ -139,8 +139,19 @@ describe('the chip is remembered per bot', () => {
     expect(parseFilter(null)).toBe('all')
     for (const f of FILTERS) expect(parseFilter(f.id)).toBe(f.id)
   })
-  test('the chips are, in order: All, Just us, Telegram, Mail, Schedules', () => {
+  test('the choices are, in order: All, Just us, Telegram, Mail, Schedules', () => {
     expect(FILTERS.map(f => f.label)).toEqual(['All', 'Just us', 'Telegram', 'Mail', 'Schedules'])
+  })
+  test("the filter's button says the chosen one", () => {
+    expect(filterLabel('all')).toBe('All')
+    expect(filterLabel('us')).toBe('Just us')
+    expect(filterLabel('schedule')).toBe('Schedules')
+    expect(filterLabel('nonsense' as ChatFilter)).toBe('All')
+  })
+  test('the filter shows on the Chat tab only, and only for a bot that can have other channels', () => {
+    expect(showsChatFilter('chat', true)).toBe(true)
+    expect(showsChatFilter('chat', false)).toBe(false)
+    for (const tab of ['board', 'activity', 'schedules', 'memory', 'settings']) expect(showsChatFilter(tab, true)).toBe(false)
   })
 })
 

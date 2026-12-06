@@ -1,7 +1,7 @@
 // The one layout every dashboard page is drawn inside: on a wide screen (1024px and up) the bot list down
 // the left (BotSidebar.tsx, shadcn's Sidebar), with Everything at its top and the other places at its
-// foot; on a narrower one a header (the Menu button, the brand, where you are), whose Menu opens the same
-// list as a sheet. Then what sits above the page (More's crumb, Schedules' List/Week), and the page itself.
+// foot; on a narrower one a header (the Menu button, the brand, where you are; on a bot's page the bot
+// itself, with Call and Text: BotTopbar.tsx), whose Menu opens the same list as a sheet. Then what sits above the page (More's crumb, Schedules' List/Week), and the page itself.
 // App.tsx picks the page and hands it in as `children`; no page draws navigation of its own. Where things
 // are is nav.ts. The canvas's frame (embed) and Setup get none of it: Setup has the brand only.
 //
@@ -15,6 +15,7 @@ import { pageOf } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
 import { Link } from './bot-parts.tsx'
 import { BotSidebar, sidebarOpenFrom } from './BotSidebar.tsx'
+import { BotTopbar } from './BotTopbar.tsx'
 import { NavMenu } from './NavMenu.tsx'
 import { OpenInAppBar } from './OpenInApp.tsx'
 import { Wordmark } from './Wordmark.tsx'
@@ -109,8 +110,11 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
             <header className="topbar">
               <MenuButton />
               <Wordmark />
-              <span className="nav-current">· {currentLabel(route)}</span>
-              <span className="spacer" />
+              {/* A bot's page: the bot itself (picture, name@host, Call and Text), so the page has no title row on a phone. */}
+              {route.kind === 'bot' && route.bot ? <BotTopbar bot={route.bot} /> : <>
+                <span className="nav-current">· {currentLabel(route)}</span>
+                <span className="spacer" />
+              </>}
               {signOut && <SignOut onSignOut={signOut} />}
             </header>
 

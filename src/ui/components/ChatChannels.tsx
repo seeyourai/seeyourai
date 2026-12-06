@@ -1,16 +1,20 @@
 // The Chat tab's other channels: what the bot did on Telegram, mail and schedules (read from the
-// host, refreshed while the page is in view), and the chip row that chooses what the timeline
-// shows. The chip is remembered per bot on this device. A bot on another host is read from that
-// host through this one (remote-chat-proxy.ts activity()); an older host, or one that does not let
-// this one read them, leaves just the web chat (channelsView). (The Talk page does not use this:
-// it is just that conversation.)
+// host, refreshed while the page is in view), and the filter that chooses what the timeline
+// shows: one small menu at the right of the bot page's tab row (BotTabs.tsx BotTabBar `end`). The
+// choice is remembered per bot on this device. A bot on another host is read from that host
+// through this one (remote-chat-proxy.ts activity()); an older host, or one that does not let this
+// one read them, leaves just the web chat (channelsView), and no filter. (The Talk page does not
+// use this: it is just that conversation.)
 
 import { useEffect, useState } from 'react'
+import { ChevronDownIcon } from 'lucide-react'
 import { api, ApiError } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import type { ChannelItem } from '../chat-activity.ts'
-import { channelsView, DEFAULT_FILTER, FILTERS, isRemoteBot, readFilter, saveFilter, type ChatFilter, type FailedRead } from '../chat-timeline.ts'
+import { channelsView, DEFAULT_FILTER, FILTERS, filterLabel, isRemoteBot, parseFilter, readFilter, saveFilter, type ChatFilter, type FailedRead } from '../chat-timeline.ts'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
 
@@ -26,6 +30,7 @@ export interface ChatChannels {
   note: string | null
 }
 
+/** `bot` null: nothing is read (the page is on another tab). */
 export function useChatChannels(bot: string | null): ChatChannels {
   const [filter, setFilterState] = useState<ChatFilter>(() => (bot ? readFilter(kv, bot) : DEFAULT_FILTER))
   // The page may move from one bot to another without starting over.
@@ -43,15 +48,30 @@ export function useChatChannels(bot: string | null): ChatChannels {
   return { filter, setFilter, can, others, error, note }
 }
 
-/** The chips. Nothing for a bot that cannot have other channels. */
-export function ChatFilterChips({ channels }: { channels: ChatChannels }) {
+/**
+ * The filter: a button that says what shows ("All ▾") and opens the five choices. Nothing for a
+ * bot that cannot have other channels. Keyboard and screen readers get the menu's own roles
+ * (a radio group of menu items); the button's name says what it is for.
+ */
+export function ChatFilterMenu({ channels }: { channels: Pick<ChatChannels, 'can' | 'filter' | 'setFilter'> }) {
   if (!channels.can) return null
+  const label = filterLabel(channels.filter)
   return (
-    <div className="chat-channels" role="group" aria-label="Show">
-      {FILTERS.map(f => (
-        <button key={f.id} type="button" className={`chip ${channels.filter === f.id ? 'on' : ''}`}
-          aria-pressed={channels.filter === f.id} onClick={() => channels.setFilter(f.id)}>{f.label}</button>
-      ))}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" className="h-10 gap-1 rounded-full px-3 text-[13.5px] font-normal text-muted-foreground hover:text-foreground"
+          data-testid="chat-filter" aria-label={`Show: ${label}`}>
+          {label}<ChevronDownIcon aria-hidden className="size-4 opacity-70" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-auto min-w-44">
+        <DropdownMenuLabel className="text-xs text-muted-foreground">Show</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={channels.filter} onValueChange={v => channels.setFilter(parseFilter(v))}>
+          {FILTERS.map(f => (
+            <DropdownMenuRadioItem key={f.id} value={f.id} className="min-h-11 px-3 text-base" data-filter={f.id}>{f.label}</DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

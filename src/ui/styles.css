@@ -112,6 +112,11 @@ code, pre, .mono { font-family: var(--mono); }
 
 /* The phone's: the Menu button, the wordmark and where you are, along the top. There is nothing at the bottom. */
 .topbar { display: none; align-items: center; gap: 10px; padding: 6px 14px; margin: 0 -14px 12px; min-width: 0; border-bottom: 1px solid var(--border-soft); }
+/* A bot's page: the bot in the header (BotTopbar.tsx). The name and @host stay on one line, cut with "…";
+   the brand keeps just its mark (the Menu's panel has the name). */
+.topbar-bot { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.topbar-bot-name { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar:has(.topbar-bot) .wordmark .name, .topbar:has(.topbar-bot) .wordmark .sub { display: none; }
 .nav-current {
   font-size: 15px; font-weight: 600; color: var(--text); min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -353,12 +358,18 @@ a.botrow:hover { background: #141414; }
 .bot-tab:hover { color: var(--text); }
 .bot-tab.on { color: var(--text); border-bottom-color: var(--brand); }
 @media (max-width: 859px) { .bot-tab { padding: 9px 10px; font-size: 13.5px; } }
-.bot-chat-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0; }
-.bot-chat-bar .chat-channels { margin-bottom: 0; flex: 0 1 auto; }
-.bot-chat-bar .chip { flex: none; white-space: nowrap; }
-.bot-chat-bar a.chip { text-decoration: none; }
+/* The tab row with something at its right (the Chat tab's filter): the tabs scroll sideways, the end never moves or wraps. */
+/* The line is the row's, so the fade that says "more tabs this way" does not fade the line too. */
+.bot-tabs-row { display: flex; align-items: stretch; margin: 0 0 16px; min-width: 0; border-bottom: 1px solid var(--border); }
+.bot-tabs-row .bot-tabs { flex: 1 1 auto; min-width: 0; margin: 0; border-bottom: 0; mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
+.bot-tabs-row .bot-tab { display: flex; align-items: center; margin-bottom: 0; }
+.bot-tabs-end { flex: none; display: flex; align-items: center; padding-left: 4px; }
+/* The filter above the chat when the page has no tab row (the agent canvas's frame). */
+.bot-chat-bar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
 /* On a phone the five chips take the whole row, and the Talk link goes under them. */
-@media (max-width: 600px) { .bot-chat-bar { flex-wrap: wrap; } .bot-chat-bar .chat-channels { flex-basis: 100%; } .bot-chat-bar .spacer { display: none; } }
+@media (max-width: 639px) { .bot-tabs, .bot-tabs-row { margin-bottom: 8px; } .bot-tabs-end { padding-left: 2px; } }
+/* Below 1024px a bot that is fine says nothing above its tabs: the header's status mark says it. Trouble still shows. */
+@media (max-width: 1023px) { .bot-banner.quiet { display: none; } }
 
 /* Home's "waiting on you" rows still use these two (views/HomeView.tsx); they go when Home moves. */
 .bd-meta { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 7px; }
@@ -928,8 +939,6 @@ textarea.field { resize: vertical; line-height: 1.5; }
 .chat-note-slot { display: contents; }
 .chat-fold-sign { flex: none; width: 10px; }
 .chat-fold > .chat-event { margin-left: 8px; }
-.chat-channels { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.chat-channels .chip { flex: none; white-space: nowrap; }
 .chat-img { padding: 0; border: 0; background: none; cursor: zoom-in; display: block; border-radius: 10px; overflow: hidden; }
 .chat-img img { display: block; max-width: 100%; max-height: 320px; object-fit: contain; border-radius: 10px; }
 .chat-file { color: var(--info); text-decoration: underline; }
@@ -1207,6 +1216,8 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
 .reach { display: inline-flex; gap: 6px; flex: none; }
 .reach-btn { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-dim); }
 .reach-btn:hover { color: var(--text); border-color: #3a3a3a; }
+.topbar .reach-btn { width: 40px; height: 40px; }
+.topbar .reach-btn svg { width: 16px; height: 16px; }
 
 /* ---------- Markdown (a card's description and notes) ---------- */
 .md { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }

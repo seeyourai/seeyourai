@@ -8,9 +8,9 @@
 import type { BotBrief } from '../api.ts'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { BotPicture } from '../components/BotPicture.tsx'
-import { ReachButtons } from '../components/ReachButtons.tsx'
 import { BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
+import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
+import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { remoteParts, remoteReachNote, remoteTabNote, remoteTabs, type BotTab } from '../bot-tabs.ts'
 import { isEmbed } from '../embed.ts'
 
@@ -32,29 +32,26 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
   embed?: boolean
 }) {
   const parts = remoteParts(bot)
+  // Read only while the Chat tab is open (null reads nothing); `can` turns on once that computer answers.
+  const channels = useChatChannels(parts && tab === 'chat' ? bot : null)
   if (!parts) return null
   const { bot: name, host } = parts
   const down = remoteReachNote(host, listed, entry)
   const elsewhere = remoteTabNote(name, host, tab)
   const status = !entry || down ? 'off' : entry.running ? 'online' : 'off'
+  const chat = !down && !elsewhere && tab === 'chat'
   return (
     <>
       {!embed && (
         <>
-          <div data-testid="bot-title" className="flex items-center gap-3 mb-3.5">
-            <BotPicture bot={bot} picture={entry?.picture} emoji={entry?.emoji} size="lg" status={listed ? status : undefined} />
-            <h1 className="m-0 mb-1 text-[26px] tracking-[-0.02em] min-w-0">
-              {name}<span className="botname-host text-[18px] max-sm:block max-sm:text-[15px]">@{host}</span>
-            </h1>
-            <span className="flex-auto" />
-            {!down && <ReachButtons bot={name} host={host} />}
-          </div>
-          {!down && <BotTabBar bot={bot} tab={tab} tabs={remoteTabs()} />}
+          <BotPageTitle bot={bot} name={name} host={host} picture={entry?.picture} emoji={entry?.emoji}
+            status={listed ? status : undefined} reach={!down} />
+          {!down && <BotTabBar bot={bot} tab={tab} tabs={remoteTabs()} end={chat ? <ChatFilterMenu channels={channels} /> : undefined} />}
         </>
       )}
       {down ? <div className="note small muted" data-testid="remote-note">{down}</div>
         : elsewhere ? <div className="note small muted" data-testid="remote-note">{elsewhere}</div>
-        : tab === 'chat' ? <BotChatTab bot={bot} />
+        : chat ? <BotChatTab bot={bot} channels={channels} filterHere={embed} />
         : null}
     </>
   )

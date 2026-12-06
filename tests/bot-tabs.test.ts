@@ -3,6 +3,8 @@
 // open on Memory.
 
 import { describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BOT_TABS, boardTaskOf, botTabHref, botTabOf, REMOTE_TABS, remoteParts, remoteReachNote, remoteTabNote, remoteTabs, taskHref, type BotTab } from '../src/ui/bot-tabs.ts'
@@ -12,7 +14,9 @@ import { calendarFor } from '../src/ui/bot-calendar.ts'
 const ui = (f: string) => import(`../src/ui/${f}`)
 type Route = { kind: string; tab: string; bot?: string; botTab?: string; path?: string }
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Route }
-const { BotTabBar } = (await ui('components/BotTabs.tsx')) as { BotTabBar: (p: { bot: string; tab: BotTab }) => ReactElement }
+const { BotTabBar } = (await ui('components/BotTabs.tsx')) as { BotTabBar: (p: { bot: string; tab: BotTab; end?: unknown }) => ReactElement }
+type Channels = { can: boolean; filter: string; setFilter: (f: string) => void }
+const { ChatFilterMenu } = (await ui('components/ChatChannels.tsx')) as { ChatFilterMenu: (p: { channels: Channels }) => ReactElement | null }
 const { TerminalLink } = (await ui('views/BotPage.tsx')) as { TerminalLink: (p: { bot: string }) => ReactElement }
 type Entry = { bot: string; running: boolean; remote?: { host: string; bot: string; reachable: boolean; source: 'fleet'; seenAt: string }; picture?: string; emoji?: string }
 const { RemoteBotView } = (await ui('views/RemoteBotPage.tsx')) as { RemoteBotView: (p: { bot: string; tab: BotTab; listed: boolean; entry?: Entry }) => ReactElement }
@@ -90,6 +94,27 @@ describe('the tab bar', () => {
     expect(html.match(/class="bot-tab on"[^>]*>([A-Za-z]+)</)?.[1]).toBe('Schedules')
     expect(html.match(/bot-tab on/g)).toHaveLength(1)
   })
+  test("Chat's filter sits at the right of the row: one button that says what shows, no chips, no Talk pill", () => {
+    const menu = (can: boolean, filter = 'all') => createElement(ChatFilterMenu, { channels: { can, filter, setFilter: () => {} } })
+    const html = renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'chat', end: menu(true, 'us') }))
+    expect(html).toContain('class="bot-tabs-row"')
+    expect(html).toMatch(/<\/nav><div class="bot-tabs-end">/)
+    expect(html.split('data-testid="chat-filter"').length - 1).toBe(1)
+    expect(html).toContain('aria-label="Show: Just us"')
+    expect(html).toContain('aria-haspopup="menu"')
+    expect(html).toContain('>Just us<')
+    // Closed: the choices are not drawn until it is opened.
+    expect(html).not.toContain('menuitemradio')
+    for (const no of ['chip', 'Talk', '/talk', '🎙']) expect(html).not.toContain(no)
+    // A bot that cannot have other channels: nothing at all.
+    expect(renderToStaticMarkup(menu(false))).toBe('')
+    // Without an end, the bar is just the tabs, as before.
+    expect(renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'chat' }))).not.toContain('bot-tabs-row')
+  })
+  test('a bot that is fine says nothing above its tabs below 1024px; trouble still shows', () => {
+    const css = readFileSync(join(import.meta.dir, '../src/ui/styles.css'), 'utf8')
+    expect(css).toMatch(/@media \(max-width: 1023px\) \{ \.bot-banner\.quiet \{ display: none; \} \}/)
+  })
   test('Settings has the terminal, the way to type into its live session', () => {
     const html = renderToStaticMarkup(createElement(TerminalLink, { bot: 'helperbot' }))
     expect(hrefs(html)).toEqual(['/terminal?bot=helperbot'])
@@ -130,6 +155,10 @@ describe('a bot on another computer', () => {
     expect(tabs).toEqual(['/bot/helperbot%40demo-m1'])
     expect(html).toContain('class="bot-tab on"')
     expect(html).not.toContain('remote-note')
+    // No Talk pill (Call does that), and no filter until that computer has answered for its other channels.
+    expect(html).not.toContain('🎙')
+    expect(html).not.toContain('/talk?bot=helperbot%40demo-m1&amp;mode=talk')
+    expect(html).not.toContain('data-testid="chat-filter"')
     // Nothing that belongs to the other computer: no Settings, no terminal, no files.
     for (const no of ['/settings', '/terminal', '/memory', 'Inspecting']) expect(html).not.toContain(no)
   })
