@@ -153,7 +153,7 @@ export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, o
         </div>
       )}
       <div className="tiny faint mt-1.5">
-        A numeric id, not a @username. Saved to <code>{st.access.file}</code>; the channel reads it as each message arrives, so no restart is needed.
+        A numeric id, not a @username. Saved to <code className="break-all">{st.access.file}</code>; the channel reads it as each message arrives, so no restart is needed.
       </div>
     </div>
   )

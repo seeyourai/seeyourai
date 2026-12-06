@@ -95,7 +95,7 @@ export const scenes: Scene[] = [
   }),
   ...pair('bot-tabs-memory', "A bot's Memory tab", 'bots', {
     ...still, path: '/bot/helperbot/memory',
-    ready: `${onTab('Memory')} && /memories/i.test(document.body.innerText) && !!document.querySelector('.frow')`,
+    ready: `${onTab('Memory')} && /memories/i.test(document.body.innerText) && !!document.querySelector('[data-testid="file-row"]')`,
   }),
   ...pair('bot-tabs-settings', "A bot's Settings tab", 'bots', {
     ...still, path: '/bot/helperbot/settings',

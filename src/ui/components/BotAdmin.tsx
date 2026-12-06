@@ -9,6 +9,10 @@ import { BotStatus, Command, Link, type useBotState } from './bot-parts.tsx'
 import { BotHelp } from './BotHelp.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from './bot-badges.tsx'
 import { usePoll } from '../hooks.ts'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 
 /** How long to watch that a stopped bot stays stopped. */
 const WATCH_MS = 20_000
@@ -114,24 +118,24 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
   const back = stoppedAt > 0 && running
   const watching = stoppedAt > 0 && !back
   return (
-    <div className="card mb-[18px]" data-testid="bot-admin">
+    <Card className="mb-[18px] gap-0 p-4" data-testid="bot-admin">
       {back && <div className="mb-2.5"><ErrorBox error={`Something started ${bot} again${s?.service ? ` (its ${s.service.manager} service is ${s.service.id})` : ''}.`} /></div>}
 
-      <div className="row gap-2 flex-wrap">
-        {s && !running && <button className="btn" disabled={!!busy} onClick={() => act('start')}>{busy === 'start' ? 'Starting…' : 'Start'}</button>}
-        {s && running && !s.managed && <button className="btn ghost" disabled={!!busy} onClick={() => open('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</button>}
-        {running && <button className="btn ghost" disabled={!!busy} onClick={() => open('restart')}>{busy === 'restart' ? 'Restarting…' : 'Restart'}</button>}
-        {s && !s.managed && <button className="btn ghost danger" disabled={!!busy} onClick={() => open('remove')}>{busy === 'remove' ? 'Removing…' : 'Remove'}</button>}
+      <div className="flex flex-wrap gap-2">
+        {s && !running && <Button disabled={!!busy} onClick={() => act('start')}>{busy === 'start' ? 'Starting…' : 'Start'}</Button>}
+        {s && running && !s.managed && <Button variant="outline" disabled={!!busy} onClick={() => open('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</Button>}
+        {running && <Button variant="outline" disabled={!!busy} onClick={() => open('restart')}>{busy === 'restart' ? 'Restarting…' : 'Restart'}</Button>}
+        {s && !s.managed && <Button variant="destructive" disabled={!!busy} onClick={() => open('remove')}>{busy === 'remove' ? 'Removing…' : 'Remove'}</Button>}
       </div>
       {s?.managed && <div className="small muted wrap mt-2.5">{s.managed}</div>}
 
       {running && mine && (mine.updateReady || mine.restartWhenIdle) && (
-        <div className="row gap-2.5 mt-3 flex-wrap items-center" data-testid="update-ready-card">
+        <div className="mt-3 flex flex-wrap items-center gap-2.5" data-testid="update-ready-card">
           <UpdateReadyTag bot={mine} />
           <span className="small muted">{OLD_VERSION_TEXT}</span>
           {mine.restartWhenIdle === 'waiting'
-            ? <button className="btn slim ghost" onClick={() => queue(true)}>Cancel</button>
-            : !mine.restartWhenIdle && <button className="btn slim" onClick={() => queue(false)}>Restart when idle</button>}
+            ? <Button variant="outline" size="sm" onClick={() => queue(true)}>Cancel</Button>
+            : !mine.restartWhenIdle && <Button size="sm" onClick={() => queue(false)}>Restart when idle</Button>}
         </div>
       )}
 
@@ -150,15 +154,15 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
             <Command>{s.dir ?? ''}</Command>
             {s.service && <>Its service file stays too: {s.service.file}</>}
           </p>
-          <label className="small" htmlFor="ba-name">Type <b>{bot}</b> to remove it</label>
-          <input id="ba-name" className="field wide mt-[5px]" value={typed} autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" onChange={e => setTyped(e.target.value)} />
+          <Label htmlFor="ba-name" className="mb-1.5">Type <b>{bot}</b> to remove it</Label>
+          <Input id="ba-name" value={typed} autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" onChange={e => setTyped(e.target.value)} />
         </Ask>
       )}
 
       {err && <div className="mt-3"><ErrorBox error={err} /></div>}
       {did.length > 0 && <ul className="small muted wrap mt-3 mb-0 mx-0 pl-[18px]">{did.map(d => <li key={d}>{d}</li>)}</ul>}
       {watching && <div className="small muted mt-1.5">{now - stoppedAt < WATCH_MS ? 'Watching that it stays stopped…' : 'Still stopped.'}</div>}
-    </div>
+    </Card>
   )
 }
 
@@ -166,24 +170,24 @@ function Ask({ text, action, children, onYes, onNo, busy, disabled, danger }: {
   text: string; action: string; children?: React.ReactNode; onYes: () => void; onNo: () => void; busy: boolean; disabled?: boolean; danger?: boolean
 }) {
   return (
-    <div className="inset" role="group" aria-label={text} data-testid="ask">
+    <Card size="sm" className="mt-4 gap-0 bg-muted/40 px-3.5" role="group" aria-label={text} data-testid="ask">
       <div className="wrap"><b>{text}</b></div>
       {children}
-      <div className="row gap-2 mt-3">
-        <button className={danger ? 'btn danger-fill' : 'btn'} disabled={busy || disabled} onClick={onYes}>{busy ? '…' : action}</button>
-        <button className="btn ghost" disabled={busy} onClick={onNo}>Cancel</button>
+      <div className="mt-3 flex gap-2">
+        <Button variant={danger ? 'destructive' : 'default'} disabled={busy || disabled} onClick={onYes}>{busy ? '…' : action}</Button>
+        <Button variant="outline" disabled={busy} onClick={onNo}>Cancel</Button>
       </div>
-    </div>
+    </Card>
   )
 }
 
 /** Said in place of a bot's page, once it is gone. */
 export function Removed({ bot, did }: { bot: string; did: string[] }) {
   return (
-    <div className="card" data-testid="removed">
+    <Card className="gap-0 p-4" data-testid="removed">
       <b>{bot} is removed</b>
       <ul className="small muted wrap mt-2 mb-3.5 mx-0 pl-[18px]">{did.map(d => <li key={d}>{d}</li>)}</ul>
-      <Link className="btn" to="/">All bots</Link>
-    </div>
+      <Button asChild className="self-start"><Link to="/">All bots</Link></Button>
+    </Card>
   )
 }
