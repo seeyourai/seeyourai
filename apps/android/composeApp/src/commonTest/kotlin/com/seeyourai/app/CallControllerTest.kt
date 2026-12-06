@@ -13,7 +13,12 @@ private class FakePlatform(var canCall: Boolean = true) : CallPlatform {
     val stops get() = stopReasons.size
     var answers = 0
     var pending: ((String?) -> Unit)? = null
+    val routeAsks = mutableListOf<AudioRoute>()
+    var routes = true
+    val shown = mutableListOf<CallAudio>()
     override fun available() = canCall
+    override fun requestRoute(route: AudioRoute): Boolean { if (routes) routeAsks += route; return routes }
+    override fun showAudio(audio: CallAudio) { shown += audio }
     override fun start(bot: String, ring: Boolean, done: (String?) -> Unit) { starts += bot; rings += ring; pending = done }
     override fun answered() { answers++ }
     override fun stop(reason: String?) { stopReasons += reason }
@@ -316,7 +321,7 @@ class BridgeTest {
         val s = bridgeScript()
         assertTrue(s.contains("shellVersion: \"$SHELL_VERSION\""))
         assertTrue(s.contains("bridgeVersion: $BRIDGE_VERSION"))
-        assertTrue(s.contains("""Object.freeze({"call":2})"""))
+        assertTrue(s.contains("""Object.freeze({"call":4,"update":1})"""))
         assertTrue(s.contains("window.$BRIDGE_NATIVE_NAME"))
     }
 
@@ -326,5 +331,167 @@ class BridgeTest {
         assertNull(originOf("file:///sdcard/x.html"))
         assertNull(originOf("https://user@host/"))
         assertNull(originOf("https:///x"))
+    }
+}
+
+class SpeakerAndMuteTest {
+    private val phone = setOf(AudioRoute.Earpiece, AudioRoute.Speaker)
+    private val phoneAndHeadset = setOf(AudioRoute.Earpiece, AudioRoute.Speaker, AudioRoute.Bluetooth)
+
+    private fun onCall(pageMutes: Boolean = true): Triple<FakePlatform, CallController, MutableList<Pair<String, Map<String, Any?>>>> {
+        val p = FakePlatform()
+        val c = CallController(p)
+        val events = mutableListOf<Pair<String, Map<String, Any?>>>()
+        c.onPageEvent = { e, d -> events += e to d }
+        c.start("mybot", pageMutes = pageMutes) {}
+        p.answer()
+        return Triple(p, c, events)
+    }
+
+    @Test fun routeBackPrefersWhereItCameFrom() {
+        assertEquals(AudioRoute.Bluetooth, routeBack(AudioRoute.Bluetooth, phoneAndHeadset))
+        assertEquals(AudioRoute.Earpiece, routeBack(AudioRoute.Bluetooth, phone)) // the headset went away
+        assertEquals(AudioRoute.Earpiece, routeBack(null, phoneAndHeadset))
+        assertEquals(AudioRoute.Wired, routeBack(null, setOf(AudioRoute.Speaker, AudioRoute.Wired, AudioRoute.Earpiece)))
+        assertEquals(AudioRoute.Earpiece, routeBack(AudioRoute.Speaker, phone))
+        assertNull(routeBack(null, setOf(AudioRoute.Speaker)))
+    }
+
+    @Test fun speakerAvailableNeedsAKnownRouteTheSpeakerAndSomewhereElse() {
+        assertFalse(CallAudio().speakerAvailable)
+        assertFalse(CallAudio(route = AudioRoute.Speaker, available = setOf(AudioRoute.Speaker)).speakerAvailable) // a tablet
+        assertFalse(CallAudio(route = AudioRoute.Earpiece, available = setOf(AudioRoute.Earpiece)).speakerAvailable)
+        assertTrue(CallAudio(route = AudioRoute.Earpiece, available = phone).speakerAvailable)
+        assertEquals(
+            mapOf("speaker" to true, "speakerAvailable" to true, "route" to "speaker"),
+            CallAudio(route = AudioRoute.Speaker, available = phone).toPage(),
+        )
+    }
+
+    @Test fun aRouteReportedWhileStartingIsToldOnceTheCallIsOn() {
+        val p = FakePlatform()
+        val c = CallController(p)
+        val events = mutableListOf<Pair<String, Map<String, Any?>>>()
+        c.onPageEvent = { e, d -> events += e to d }
+        c.start("mybot") {}
+        c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone))
+        assertEquals(emptyList(), events)
+        p.answer()
+        assertEquals(listOf(CallController.EVENT_AUDIO to mapOf<String, Any?>("speaker" to false, "speakerAvailable" to true, "route" to "earpiece")), events)
+        assertEquals(AudioRoute.Earpiece, p.shown.last().route)
+    }
+
+    @Test fun speakerOnThenOffGoesBackToBluetooth() {
+        val (p, c, events) = onCall()
+        c.routeChanged(RouteInfo(AudioRoute.Bluetooth, phoneAndHeadset))
+        assertTrue(c.speaker(true))
+        assertEquals(listOf(AudioRoute.Speaker), p.routeAsks)
+        assertFalse(c.audio.speaker) // asked, not moved: the platform says when it has
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phoneAndHeadset))
+        assertTrue(c.audio.speaker)
+        assertTrue(c.speakerTapped()) // off, from the notification
+        assertEquals(listOf(AudioRoute.Speaker, AudioRoute.Bluetooth), p.routeAsks)
+        c.routeChanged(RouteInfo(AudioRoute.Bluetooth, phoneAndHeadset))
+        assertEquals(listOf(true, true, true), events.map { it.first == CallController.EVENT_AUDIO })
+        assertEquals(listOf<Any?>("bluetooth", "speaker", "bluetooth"), events.map { it.second["route"] })
+    }
+
+    @Test fun speakerOffWithoutTheHeadsetGoesToTheEarpiece() {
+        val (p, c, _) = onCall()
+        c.routeChanged(RouteInfo(AudioRoute.Bluetooth, phoneAndHeadset))
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phoneAndHeadset))
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phone)) // the headset was switched off
+        assertTrue(c.speaker(false))
+        assertEquals(listOf(AudioRoute.Earpiece), p.routeAsks)
+    }
+
+    @Test fun nothingToSwitchIsFalseAndAsksNothing() {
+        val p = FakePlatform()
+        val c = CallController(p)
+        assertFalse(c.speaker(true)) // no call
+        c.start("mybot") {}
+        p.answer()
+        assertFalse(c.speaker(true)) // no route known (a call without Telecom)
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, setOf(AudioRoute.Speaker)))
+        assertFalse(c.speaker(false)) // nowhere else to go
+        c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone))
+        assertTrue(c.speaker(false)) // already so
+        p.routes = false
+        assertFalse(c.speaker(true)) // the platform refused
+        assertEquals(emptyList(), p.routeAsks)
+    }
+
+    @Test fun muteFollowsThePageAndTheNotificationAsksThePage() {
+        val (p, c, events) = onCall(pageMutes = true)
+        assertTrue(c.muteTapped())
+        assertEquals(CallController.EVENT_MUTE to mapOf<String, Any?>("muted" to true), events.last())
+        assertFalse(c.audio.muted) // only the page's answer changes it
+        assertTrue(c.pageMuted(true))
+        assertTrue(c.audio.muted)
+        assertTrue(p.shown.last().muted)
+        assertTrue(c.muteTapped())
+        assertEquals(CallController.EVENT_MUTE to mapOf<String, Any?>("muted" to false), events.last())
+        assertEquals(0, events.count { it.first == CallController.EVENT_AUDIO }) // mute is not the route
+    }
+
+    @Test fun anOlderPageGetsNoMuteFromTheNotification() {
+        val (_, c, events) = onCall(pageMutes = false)
+        assertFalse(c.muteTapped())
+        assertEquals(emptyList(), events)
+        assertTrue(c.pageMuted(true)) // (it may still say so)
+        assertFalse(c.audio.pageMutes)
+    }
+
+    @Test fun theEndForgetsMuteAndRoute() {
+        val (_, c, _) = onCall()
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phone))
+        c.pageMuted(true)
+        c.end()
+        assertEquals(CallAudio(), c.audio)
+        assertFalse(c.pageMuted(true))
+        assertFalse(c.muteTapped())
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phone)) // late
+        assertEquals(CallAudio(), c.audio)
+    }
+
+    @Test fun bridgeSpeakerMutedAndControls() {
+        val p = FakePlatform()
+        val c = CallController(p)
+        val d = BridgeDispatcher(c)
+        var reply: BridgeReply? = null
+        d.handle("call.speaker", mapOf("on" to true)) { reply = it }
+        assertEquals("failed", (reply as BridgeReply.Err).code) // no call
+        d.handle("call.start", mapOf("bot" to "mybot", "startedAt" to 1.0, "controls" to listOf("mute", "later"))) { reply = it }
+        p.answer()
+        assertTrue(c.audio.pageMutes)
+        d.handle("call.speaker", mapOf("on" to true)) { reply = it }
+        assertEquals("failed", (reply as BridgeReply.Err).code) // no route known yet
+        c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone))
+        d.handle("call.speaker", mapOf("on" to "yes")) { reply = it }
+        assertEquals("bad-args", (reply as BridgeReply.Err).code)
+        d.handle("call.speaker", mapOf("on" to true)) { reply = it }
+        assertEquals(BridgeReply.Ok(mapOf("speaker" to false, "speakerAvailable" to true, "route" to "earpiece")), reply)
+        assertEquals(listOf(AudioRoute.Speaker), p.routeAsks)
+        d.handle("call.muted", mapOf("muted" to 1)) { reply = it }
+        assertEquals("bad-args", (reply as BridgeReply.Err).code)
+        d.handle("call.muted", mapOf("muted" to true)) { reply = it }
+        assertEquals(BridgeReply.Ok(mapOf("muted" to true)), reply)
+        assertTrue(c.audio.muted)
+    }
+
+    @Test fun anOlderPageStartsACallWithoutControls() {
+        val p = FakePlatform()
+        val c = CallController(p)
+        BridgeDispatcher(c).handle("call.start", mapOf("bot" to "mybot", "controls" to "mute")) {}
+        p.answer()
+        assertEquals(CallState.Active, c.state)
+        assertFalse(c.audio.pageMutes)
+    }
+
+    @Test fun audioEventWireFormat() {
+        assertEquals(
+            """{"event":"call.audio","data":{"speaker":false,"speakerAvailable":true,"route":"earpiece"}}""",
+            eventJson("call.audio", CallAudio(route = AudioRoute.Earpiece, available = setOf(AudioRoute.Earpiece, AudioRoute.Speaker)).toPage()),
+        )
     }
 }

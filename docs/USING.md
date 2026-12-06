@@ -360,7 +360,7 @@ An old `?task=` address still works and goes to the card's page.
 **Home** shows, first, **Waiting on you** as one line with a count (it is left out when nothing waits); tap it to open one block per bot (the bot with the most urgent card first, and inside a block the high priority cards first). Under it is what each bot is **working on now**, always open: one block per bot, headed by its mark (its emoji, or its first letter on its colour when it has none) and name, with Call and Text beside it, then its cards in progress, and last a **Queued** line with that bot's count. Tap it to open that bot's numbered queue right there (a bot with queued work but nothing in progress still has its block; one with nothing queued has no Queued line). Waiting on you and each Queued line start closed on every visit, and stay as you left them while you go to a card and come back. Every line is a link to its
 card, and the **same two lists sit at the top of that bot's own page** (there the queue is always open). The bot's name opens its page,
 and beside it are **Call** (opens Talk and starts the call in the same tap; if Live cannot start there, for want of a microphone or a secure address, Talk just opens) and **Text** (its chat),
-shown only for a bot that can be reached. While a call (Live talk) is on, Talk shows how long it has been going (`4:12`, `1:02:09` from an hour on) beside the End-call button, whether you are muted or not. A bot on another computer links to that computer's own
+shown only for a bot that can be reached. While a call (Live talk) is on, Talk shows how long it has been going (`4:12`, `1:02:09` from an hour on) beside the End-call button, whether you are muted or not. In the Android app a **Speaker** button sits next to Mute during a call (when the phone can switch), and the call notification has **Mute** and **Speaker** beside Hang up. A bot on another computer links to that computer's own
 dashboard at the same path, using the address `Computers` already knows; when there is none, the line
 stays text.
 
@@ -370,7 +370,8 @@ On a computer the four places, **Bots**, **Activity**, **Schedules** and **More*
 phone there is no bar along the bottom, on any page: the **Menu** button at the top left of the header
 opens them, with every page **More** lists under it (Computers, Usage, Links, Bot Mail and the rest),
 and **Back**, **Forward** and **Reload** last (an app around the dashboard has no browser buttons of
-its own). The page you are on is marked. Tap a row, tap outside it, or press Escape, and it closes. The header
+its own). When this computer offers an Android build (`<seeyourai home>/android/`, see
+[apps/android/README.md](../apps/android/README.md)), **More** ends with **Get the Android app** and its version; the app, once installed, updates itself from the same place. The page you are on is marked. Tap a row, tap outside it, or press Escape, and it closes. The header
 stays at the top as the page scrolls, so the Menu is always there. The **See Your AI** name in the
 header also leads back to Bots.
 

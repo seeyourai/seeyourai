@@ -14,7 +14,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Self-update (spike): install a newer build of ourselves. -->
+    <!-- Updates from the connected dashboard (AppUpdater): install a newer build of ourselves.
+         REQUEST_INSTALL_PACKAGES needs the person's one-time "install unknown apps" switch.
+         UPDATE_PACKAGES_WITHOUT_USER_ACTION (a normal permission, Android 12+) lets an app that
+         updates itself skip Android's confirmation when Android agrees to (targetSdk recent enough,
+         not too many updates in a row); otherwise Android asks. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
@@ -39,12 +43,9 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
-        <receiver android:name=".Updater$Result" android:exported="false" />
-        <receiver android:name=".Updater$Replaced" android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-            </intent-filter>
-        </receiver>
+        <!-- The install session's outcome (AppUpdater). Not exported: only Android's own
+             PendingIntent, made by the app, reaches it. -->
+        <receiver android:name=".AppUpdater$Result" android:exported="false" />
         <service
             android:name=".CallService"
             android:exported="false"

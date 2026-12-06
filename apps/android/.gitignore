@@ -17,6 +17,8 @@ captures/
 
 # signing keys and their passwords: never committed
 *.keystore
+# ...except the public debug key every debug build is signed with (README "Signing").
+!/debug.keystore
 *.jks
 *.p12
 keystore.properties

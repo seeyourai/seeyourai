@@ -12,9 +12,9 @@ package com.seeyourai.app
  *     shellVersion: "0.3.0",          // the app's versionName
  *     bridgeVersion: 1,               // bumped only when the envelope below changes
  *     platform: "android",
- *     capabilities: { call: 2 },      // name -> version; additive
+ *     capabilities: { call: 4 },      // name -> version; additive
  *     call(name, args) -> Promise,    // rejects an Error with .code ("unsupported", "failed", "bad-args")
- *     on(event, handler) -> off()     // "call.ended" {reason}
+ *     on(event, handler) -> off()     // "call.ended" {reason}, "call.mute", "call.audio"
  *   }
  *
  * Calls (capability `call`):
@@ -26,6 +26,25 @@ package com.seeyourai.app
  *   call.end {reason?}        v1. Hang up. v2: reason "bot" (the bot hung up) or "no-answer"
  *                             files the call that way. Resolves {ended}.
  *   event call.ended {reason} hangup, another-call, aborted, stopped, app-closed, page-reloaded
+ *   call.muted {muted}        v3. The page's microphone is muted or not (it owns it); the
+ *                             notification's Mute button shows it. Resolves {muted}.
+ *   event call.mute {muted}   v3. Mute in the notification: the page should mute (or unmute) and
+ *                             answer with call.muted. Only for a page that said controls: ["mute"].
+ *   call.start {controls?}    v4. controls: ["mute"] = the page answers call.mute (an older page
+ *                             sends none, and its notification has no Mute).
+ *   call.speaker {on}         v4. Sound to the speaker, or back to where it was (earpiece, wired or
+ *                             Bluetooth headset). Resolves {speaker, speakerAvailable, route} as it
+ *                             is at that moment; rejects "failed" when it cannot switch now.
+ * Updates (capability `update` 1, AppUpdate.kt):
+ *   app.checkUpdate {}        Ask the dashboard for a newer build now (the app also asks once a
+ *                             page has loaded). Resolves {available, versionName?, versionCode?}.
+ *   event app.update {available, versionName?, versionCode?}
+ *                             A newer build is on offer. The app shows its own "Update available"
+ *                             prompt; the page need not show anything.
+ *
+ *   event call.audio {speaker, speakerAvailable, route}
+ *                             v4. Where the sound is: once the call is on (if known), and on every
+ *                             change, also one made from the notification or by the system.
  *
  * Wire format (JSON strings both ways):
  *   page -> shell  {"hello":1}                          once per document: gives the shell a way back
@@ -34,7 +53,7 @@ package com.seeyourai.app
  *   shell -> page  {"event":"call.ended","data":{"reason":"hangup"}}
  */
 /** Fallback only: Android reports the installed versionName. */
-const val SHELL_VERSION = "0.3.0"
+const val SHELL_VERSION = "0.4.0"
 const val BRIDGE_VERSION = 1
 const val BRIDGE_PLATFORM = "android"
 
@@ -42,7 +61,7 @@ const val BRIDGE_PLATFORM = "android"
 const val BRIDGE_NATIVE_NAME = "seeyouraiNative"
 
 /** Capability name -> version. Add a name when a native feature lands; bump one when it changes. */
-val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 2)
+val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 1)
 
 /** The document-start script that defines `window.seeyourai` over [BRIDGE_NATIVE_NAME]. */
 fun bridgeScript(
@@ -116,7 +135,7 @@ sealed interface BridgeReply {
 }
 
 /** The page's messages, decoded by the platform into plain maps (strings, numbers, booleans, maps, lists). */
-class BridgeDispatcher(private val call: CallController) {
+class BridgeDispatcher(private val call: CallController, private val updates: AppUpdates? = null) {
     fun handle(name: String, args: Map<String, Any?>, reply: (BridgeReply) -> Unit) {
         when (name) {
             "call.start" -> {
@@ -125,7 +144,9 @@ class BridgeDispatcher(private val call: CallController) {
                 if (bot !is String || !validBot(bot) || ring !is Boolean) {
                     reply(BridgeReply.Err("bad-args", "call.start needs {bot: <name>, ring?: boolean}")); return
                 }
-                call.start(bot, ring) { err ->
+                // v4: the page answers call.mute. Anything else in controls is for later and ignored.
+                val pageMutes = (args["controls"] as? List<*>)?.contains("mute") == true
+                call.start(bot, ring, pageMutes) { err ->
                     reply(
                         if (err == null) BridgeReply.Ok(mapOf("state" to "active", "bot" to bot, "ringing" to call.ringing))
                         else BridgeReply.Err("failed", err),
@@ -139,6 +160,26 @@ class BridgeDispatcher(private val call: CallController) {
                     reply(BridgeReply.Err("bad-args", "call.end reason is one of ${PAGE_END_REASONS.joinToString()}")); return
                 }
                 reply(BridgeReply.Ok(mapOf("ended" to call.end(reason as String?))))
+            }
+            "call.muted" -> {
+                val muted = args["muted"]
+                if (muted !is Boolean) { reply(BridgeReply.Err("bad-args", "call.muted needs {muted: boolean}")); return }
+                call.pageMuted(muted)
+                reply(BridgeReply.Ok(mapOf("muted" to call.audio.muted)))
+            }
+            "call.speaker" -> {
+                val on = args["on"]
+                if (on !is Boolean) { reply(BridgeReply.Err("bad-args", "call.speaker needs {on: boolean}")); return }
+                when {
+                    call.state != CallState.Active -> reply(BridgeReply.Err("failed", "no call is on"))
+                    !call.audio.speakerAvailable -> reply(BridgeReply.Err("failed", "the speaker cannot be switched now"))
+                    !call.speaker(on) -> reply(BridgeReply.Err("failed", "Android would not switch the sound"))
+                    else -> reply(BridgeReply.Ok(call.audio.toPage()))
+                }
+            }
+            "app.checkUpdate" -> {
+                val u = updates ?: run { reply(BridgeReply.Err("unsupported", "this app cannot update itself")); return }
+                u.check { reply(BridgeReply.Ok(it)) }
             }
             else -> reply(BridgeReply.Err("unsupported", "the app does not know $name"))
         }

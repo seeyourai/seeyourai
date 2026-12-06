@@ -5,10 +5,10 @@ import type { PageSDK, SdkBot, SdkState } from '../browser/sdk.ts'
 import { callClock, callClockWords, type CallTickerDeps } from '../browser/call-clock.ts'
 import { useCallElapsed } from './hooks.ts'
 import { justOff, watchOff } from './just-off.ts'
-import { MicIcon, MicOffIcon, Ring, StopIcon, WavesIcon } from './icons.tsx'
+import { MicIcon, MicOffIcon, Ring, SpeakerIcon, StopIcon, WavesIcon } from './icons.tsx'
 import { MicLevel } from './MicLevel.tsx'
 import { useOrbLook } from './Orb.tsx'
-import { LIVE_WORDS, liveNote, MUTE_WORDS, ORB_WORDS, type LiveWords, type MuteWords, type OrbWords } from './words.ts'
+import { LIVE_WORDS, liveNote, MUTE_WORDS, ORB_WORDS, SPEAKER_WORDS, type LiveWords, type MuteWords, type OrbWords, type SpeakerWords } from './words.ts'
 
 interface P { sdk: PageSDK<SdkBot>; state: SdkState; words?: LiveWords }
 
@@ -117,6 +117,53 @@ export function MuteButton({ sdk, state, small, words = MUTE_WORDS, className = 
       <button type="button" className={`psdk-mute${small ? ' small' : ''}${micMuted ? ' on' : ''}${className && ` ${className}`}`} aria-pressed={micMuted} aria-label={label} title={label}
         disabled={disabled} onClick={() => void sdk.live.mute().catch(() => { /* off by now */ })}>
         {micMuted ? <MicOffIcon /> : <MicIcon />}{!small && <span>{micMuted ? words.unmuteShort : words.muteShort}</span>}
+      </button>
+      <span className="psdk-sr" role="status">{said}</span>
+    </>
+  )
+}
+
+/** Where a call's sound goes, as the native app around the page reports it (see the app's bridge). */
+export interface SpeakerState {
+  /** The sound is on the loudspeaker (or a tap asked for it and the app has not answered yet). */
+  on: boolean
+  /** The app can switch it now. */
+  available: boolean
+  /** `on` is a tapped wish the app has not confirmed yet. */
+  pending?: boolean
+}
+
+/**
+ * The loudspeaker on or off, beside Mute, for Live talk that is a call in a native app that can
+ * route its sound. `speaker` comes from the app: null (a plain browser, which owns its own audio
+ * output, or an app that cannot switch) shows nothing, and so does Live being off. `aria-pressed`
+ * says the speaker is on; its name stays "Speaker". `onToggle(on)` asks for the new state; the
+ * button follows `speaker` as the app reports it.
+ */
+export function SpeakerButton({ state, speaker, onToggle, small, words = SPEAKER_WORDS, className = '', disabled }: {
+  state: SdkState
+  speaker: SpeakerState | null
+  onToggle(on: boolean): void
+  words?: SpeakerWords
+  small?: boolean
+  className?: string
+  disabled?: boolean
+}) {
+  const shown = !!speaker && speaker.available && state.live.on
+  const isOn = shown && speaker.on
+  const [said, setSaid] = useState('')
+  const first = useRef(true)
+  useEffect(() => {
+    if (!shown) { first.current = true; return }
+    if (first.current) { first.current = false; return }
+    setSaid(isOn ? words.saidOn : words.saidOff)
+  }, [shown, isOn, words.saidOn, words.saidOff])
+  if (!shown) return null
+  return (
+    <>
+      <button type="button" className={`psdk-speaker${small ? ' small' : ''}${isOn ? ' on' : ''}${className && ` ${className}`}`} aria-pressed={isOn}
+        aria-label={words.speaker} title={words.speaker} disabled={disabled} onClick={() => onToggle(!isOn)}>
+        <SpeakerIcon />{!small && <span>{words.speaker}</span>}
       </button>
       <span className="psdk-sr" role="status">{said}</span>
     </>

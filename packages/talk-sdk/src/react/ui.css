@@ -163,6 +163,16 @@
 .psdk-mute.on { background: var(--psdk-warn); border-color: var(--psdk-warn); color: #1a1300; }
 .psdk-mute:focus-visible { outline: 3px solid var(--psdk-focus); outline-offset: 2px; }
 .psdk-mute:disabled { opacity: .4; cursor: default; }
+/* The call's speaker (SpeakerButton): the same shape as Mute; on = the speak colour (sound out loud), never the warning amber. */
+.psdk-speaker {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; min-width: 44px; padding: 0 18px; border-radius: 999px;
+  border: 1px solid var(--psdk-border); background: var(--psdk-raised); color: var(--psdk-text); font: inherit; font-weight: 600; cursor: pointer;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.psdk-speaker.small { padding: 0 10px; border-radius: var(--psdk-radius); font-size: 20px; line-height: 1; }
+.psdk-speaker.on { background: var(--psdk-speak-from); border-color: var(--psdk-speak-from); color: var(--psdk-on); }
+.psdk-speaker:focus-visible { outline: 3px solid var(--psdk-focus); outline-offset: 2px; }
+.psdk-speaker:disabled { opacity: .4; cursor: default; }
 .psdk-muted-banner {
   display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 0 16px; border-radius: 999px;
   border: 2px solid var(--psdk-warn); background: var(--psdk-raised); color: var(--psdk-warn); font-size: 15px;

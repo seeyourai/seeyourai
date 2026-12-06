@@ -72,6 +72,20 @@ export const MUTE_WORDS: MuteWords = {
   saidOn: 'Microphone on',
 }
 
+/** The call's speaker (SpeakerButton). */
+export interface SpeakerWords {
+  /** The button's name and its word: the same whatever the state (`aria-pressed` says it is on). */
+  speaker: string
+  /** Announced to a screen reader when it changes. */
+  saidOn: string
+  saidOff: string
+}
+export const SPEAKER_WORDS: SpeakerWords = {
+  speaker: 'Speaker',
+  saidOn: 'Speaker on',
+  saidOff: 'Speaker off',
+}
+
 /** The recording bar of a hold (RecordingBar). */
 export interface RecordingWords {
   /** Name of the bar, for a screen reader. */

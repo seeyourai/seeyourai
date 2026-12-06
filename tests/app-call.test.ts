@@ -2,28 +2,31 @@
 // SDK and no clock: every step is settled by flushing promises.
 
 import { describe, expect, test } from 'bun:test'
-import { APP_LIVE, appBridge, CALL_MUTE_CAPABILITY, createAppCall, type AppBridge } from '../src/ui/app-call.ts'
+import { APP_LIVE, appBridge, CALL_MUTE_CAPABILITY, CALL_SPEAKER_CAPABILITY, createAppCall, readCallAudio, SPEAKER_PENDING_MS, type AppBridge, type AppCallTimers } from '../src/ui/app-call.ts'
 import type { LiveOptions } from '../packages/talk-sdk/src/browser/live.ts'
 
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
 
-function fakes(o: { refuse?: string; call?: number } = {}) {
+function fakes(o: { refuse?: string; call?: number; speaker?: (args: unknown) => unknown } = {}) {
   const log: string[] = []
   let ended: ((d: unknown) => void) | null = null
   let muteEvent: ((d: unknown) => void) | null = null
+  let audioEvent: ((d: unknown) => void) | null = null
   const listens: string[] = []
   const bridge: AppBridge = {
     capabilities: { call: o.call ?? CALL_MUTE_CAPABILITY },
     async call(name, args) {
       log.push(`${name} ${JSON.stringify(args)}`)
       if (name === 'call.start' && o.refuse) throw Object.assign(new Error(o.refuse), { code: 'failed' })
+      if (name === 'call.speaker' && o.speaker) return o.speaker(args)
       return {}
     },
     on(event, fn) {
       listens.push(event)
       if (event === 'call.ended') ended = fn
       if (event === 'call.mute') muteEvent = fn
-      return () => { if (event === 'call.ended') ended = null; if (event === 'call.mute') muteEvent = null }
+      if (event === 'call.audio') audioEvent = fn
+      return () => { if (event === 'call.ended') ended = null; if (event === 'call.mute') muteEvent = null; if (event === 'call.audio') audioEvent = null }
     },
   }
   const st = { bot: 'helperbot' as string | null, live: { on: false, phase: 'off', micMuted: false } }
@@ -42,8 +45,19 @@ function fakes(o: { refuse?: string; call?: number } = {}) {
   const surfaces: Array<'app-call' | null> = []
   const host = { setLive: (p: LiveOptions | null) => { opts.push(p) }, setSurface: (x: 'app-call' | null) => { surfaces.push(x) } }
   const notes: Array<string | null> = []
-  const make = () => createAppCall({ bridge, sdk, host, notice: t => notes.push(t) })!
-  return { log, bridge, sdk, set, host, opts, surfaces, notes, make, listens, appEnds: (reason: string) => ended?.({ reason }), appMutes: (d?: unknown) => muteEvent?.(d) }
+  // A clock that only moves when told (SPEAKER_PENDING_MS).
+  const due: Array<{ at: number; fn: () => void; id: number }> = []
+  let now = 0, seq = 0
+  const timers: AppCallTimers = {
+    setTimeout: (fn, ms) => { const id = ++seq; due.push({ at: now + ms, fn, id }); return id },
+    clearTimeout: id => { const i = due.findIndex(d => d.id === id); if (i >= 0) due.splice(i, 1) },
+  }
+  const tick = (ms: number) => { now += ms; for (const d of due.filter(d => d.at <= now)) { due.splice(due.indexOf(d), 1); d.fn() } }
+  const make = () => createAppCall({ bridge, sdk, host, notice: t => notes.push(t), timers })!
+  return {
+    log, bridge, sdk, set, host, opts, surfaces, notes, make, listens, tick,
+    appEnds: (reason: string) => ended?.({ reason }), appMutes: (d?: unknown) => muteEvent?.(d), appAudio: (d: unknown) => audioEvent?.(d),
+  }
 }
 
 describe('appBridge', () => {
@@ -304,5 +318,153 @@ describe('muting the microphone in a call (capability 3)', () => {
     f.appMutes({ muted: true })
     await settle()
     expect(f.log).toEqual([])
+  })
+})
+
+describe('the speaker in a call (capability 4)', () => {
+  const callOn = async (f: ReturnType<typeof fakes>) => {
+    const c = f.make()
+    f.set({ on: true, phase: 'listening' })
+    await settle()
+    f.log.length = 0
+    return c
+  }
+
+  test('readCallAudio takes only the two booleans', () => {
+    expect(readCallAudio({ speaker: true, speakerAvailable: true, route: 'speaker' })).toEqual({ speaker: true, speakerAvailable: true })
+    for (const bad of [null, undefined, 3, {}, { speaker: 'yes', speakerAvailable: true }, { speaker: true }]) expect(readCallAudio(bad)).toBeNull()
+  })
+
+  test('call.start tells an app at 4 that the page answers call.mute; an app at 3 gets the old args', async () => {
+    const f4 = fakes({ call: CALL_SPEAKER_CAPABILITY })
+    f4.make()
+    f4.set({ on: true, phase: 'listening' })
+    await settle()
+    expect(f4.log[0]).toBe('call.start {"bot":"helperbot","controls":["mute"]}')
+    expect(f4.listens).toContain('call.audio')
+    const f3 = fakes({ call: 3 })
+    f3.make()
+    f3.set({ on: true, phase: 'listening' })
+    await settle()
+    expect(f3.log[0]).toBe('call.start {"bot":"helperbot"}')
+    expect(f3.listens).not.toContain('call.audio')
+  })
+
+  test('no button until the app says where the sound is; then it follows the app', async () => {
+    const f = fakes({ call: 4 })
+    const c = await callOn(f)
+    expect(c.speaker()).toBeNull()
+    let told = 0
+    c.subscribe(() => told++)
+    f.appAudio({ speaker: false, speakerAvailable: true, route: 'earpiece' })
+    expect(c.speaker()).toEqual({ on: false, available: true, pending: false })
+    f.appAudio({ speaker: true, speakerAvailable: true, route: 'speaker' }) // switched in the notification
+    expect(c.speaker()).toEqual({ on: true, available: true, pending: false })
+    f.appAudio({ speaker: 'x' })
+    expect(c.speaker()?.on).toBe(true)
+    expect(told).toBe(2)
+  })
+
+  test('a report that comes before call.start resolves counts once the call is up', async () => {
+    const f = fakes({ call: 4 })
+    const c = f.make()
+    f.set({ on: true, phase: 'opening' })
+    f.appAudio({ speaker: false, speakerAvailable: true })
+    expect(c.speaker()).toBeNull() // still being placed
+    await settle()
+    expect(c.speaker()).toEqual({ on: false, available: true, pending: false })
+  })
+
+  test('a tap shows the wish at once, asks the app, and the app\'s report settles it', async () => {
+    const f = fakes({ call: 4, speaker: () => ({ speaker: false, speakerAvailable: true }) }) // (the route moves a moment later)
+    const c = await callOn(f)
+    f.appAudio({ speaker: false, speakerAvailable: true })
+    expect(c.setSpeaker(true)).toBe(true)
+    expect(c.speaker()).toEqual({ on: true, available: true, pending: true })
+    await settle()
+    expect(f.log).toEqual(['call.speaker {"on":true}'])
+    expect(c.speaker()).toEqual({ on: true, available: true, pending: true }) // the answer said "not yet"
+    f.appAudio({ speaker: true, speakerAvailable: true })
+    expect(c.speaker()).toEqual({ on: true, available: true, pending: false })
+    f.tick(SPEAKER_PENDING_MS) // nothing left to time out
+    expect(c.speaker()?.on).toBe(true)
+  })
+
+  test('an answer that already agrees settles it without waiting for the event', async () => {
+    const f = fakes({ call: 4, speaker: a => ({ speaker: (a as { on: boolean }).on, speakerAvailable: true }) })
+    const c = await callOn(f)
+    f.appAudio({ speaker: false, speakerAvailable: true })
+    c.setSpeaker(true)
+    await settle()
+    expect(c.speaker()).toEqual({ on: true, available: true, pending: false })
+  })
+
+  test('refused by the app: back to what it reported, at once', async () => {
+    const f = fakes({ call: 4, speaker: () => { throw Object.assign(new Error('no speaker now'), { code: 'failed' }) } })
+    const c = await callOn(f)
+    f.appAudio({ speaker: false, speakerAvailable: true })
+    c.setSpeaker(true)
+    expect(c.speaker()?.on).toBe(true)
+    await settle()
+    expect(c.speaker()).toEqual({ on: false, available: true, pending: false })
+  })
+
+  test('the app never confirms: after SPEAKER_PENDING_MS its report is the truth again', async () => {
+    const f = fakes({ call: 4, speaker: () => ({ speaker: false, speakerAvailable: true }) })
+    const c = await callOn(f)
+    f.appAudio({ speaker: false, speakerAvailable: true })
+    c.setSpeaker(true)
+    await settle()
+    f.tick(SPEAKER_PENDING_MS - 1)
+    expect(c.speaker()?.pending).toBe(true)
+    f.tick(1)
+    expect(c.speaker()).toEqual({ on: false, available: true, pending: false })
+  })
+
+  test('nothing to switch: no report, unavailable, an older app, or no call', async () => {
+    const f = fakes({ call: 4 })
+    const c = await callOn(f)
+    expect(c.setSpeaker(true)).toBe(false) // nothing reported yet
+    f.appAudio({ speaker: false, speakerAvailable: false })
+    expect(c.setSpeaker(true)).toBe(false)
+    expect(f.log).toEqual([])
+    const old = fakes({ call: 3 })
+    const oc = await callOn(old)
+    old.appAudio({ speaker: false, speakerAvailable: true }) // (not listened for)
+    expect(oc.speaker()).toBeNull()
+    expect(oc.setSpeaker(true)).toBe(false)
+    expect(old.log).toEqual([])
+  })
+
+  test('the call ends: the speaker is forgotten, and a late report is dropped', async () => {
+    const f = fakes({ call: 4 })
+    const c = await callOn(f)
+    f.appAudio({ speaker: true, speakerAvailable: true })
+    f.appEnds('hangup')
+    await settle()
+    expect(c.speaker()).toBeNull()
+    f.appAudio({ speaker: true, speakerAvailable: true })
+    expect(c.speaker()).toBeNull()
+    // The next call starts with nothing known until the app says so.
+    f.set({ on: true, phase: 'listening' })
+    await settle()
+    expect(c.speaker()).toBeNull()
+  })
+
+  test('the page ends Live: forgotten too', async () => {
+    const f = fakes({ call: 4 })
+    const c = await callOn(f)
+    f.appAudio({ speaker: true, speakerAvailable: true })
+    f.set({ on: false, phase: 'off' })
+    await settle()
+    expect(c.speaker()).toBeNull()
+  })
+
+  test('the mute button of the notification still works with an app at 4', async () => {
+    const f = fakes({ call: 4 })
+    await callOn(f)
+    f.appMutes({ muted: true })
+    await settle()
+    expect(f.log).toEqual(['live.mute true', 'call.muted {"muted":true}'])
   })
 })
