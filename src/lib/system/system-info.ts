@@ -104,21 +104,30 @@ export async function bhNetworkInfo(): Promise<NetworkInfo> {
 
 // The name another device should use to REACH this host: the full tailnet DNS name, else the
 // tailnet IP, the LAN IP, `localhost`. (shortHostName() is a short label and may not resolve.)
-let cachedPublicHost: string | null = null
-export async function publicHostName(): Promise<string> {
-  if (cachedPublicHost !== null) return cachedPublicHost
+let cachedTailnetName: string | null = null
+/** This computer's full tailnet DNS name, or null when Tailscale is not here. Cached once found. */
+export async function tailnetHostName(): Promise<string | null> {
+  if (cachedTailnetName !== null) return cachedTailnetName
   try {
     if (commandExists('tailscale')) {
       const r = await execCapture(['tailscale', 'status', '--json'])
       if (r.code === 0 && r.stdout) {
         const self = (JSON.parse(r.stdout) as { Self?: { DNSName?: string } }).Self
         const dns = String(self?.DNSName ?? '').replace(/\.$/, '')
-        if (dns) return (cachedPublicHost = dns)
+        if (dns) return (cachedTailnetName = dns)
       }
     }
   } catch {
-    // fall through to addresses
+    // not on a tailnet
   }
+  return null
+}
+
+let cachedPublicHost: string | null = null
+export async function publicHostName(): Promise<string> {
+  if (cachedPublicHost !== null) return cachedPublicHost
+  const dns = await tailnetHostName()
+  if (dns) return (cachedPublicHost = dns)
   const net = await bhNetworkInfo()
   const addr = [net.tailscaleIp, net.lanIp].find(a => a && a !== '?')
   return (cachedPublicHost = addr || String(net.hostname).split('.')[0] || 'localhost')

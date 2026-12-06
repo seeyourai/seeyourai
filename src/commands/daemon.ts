@@ -60,6 +60,10 @@ export interface DaemonOpts extends DashboardOpts {
   journalEveryMs?: number
   /** What the journal check keeps time by; a test passes a fake one. */
   journalClock?: IntervalClock
+  /** The registry check-in's once-a-minute pass (commands/registry-checkin). Unset = none. */
+  registryCheck?: () => Promise<unknown>
+  registryEveryMs?: number
+  registryClock?: IntervalClock
   /** The commit this daemon started on, for `update`'s health check; default the checkout's HEAD now. */
   startedOn?: string | null
 }
@@ -390,6 +394,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const renewTimer = setInterval(() => void refreshCert('daily'), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
+  const stopRegistry = opts.registryCheck ? startPeriodic(opts.registryCheck, opts.registryEveryMs ?? 60_000, undefined, opts.registryClock) : null
 
   // The app talk API: a separate socket, always on 127.0.0.1. With no tokens it
   // answers 401 to everything. SEEYOURAI_APP_PORT=off disables it.
@@ -411,6 +416,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       clearInterval(renewTimer)
       clearInterval(sweepTimer)
       stopJournal?.()
+      stopRegistry?.()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)
       tlsServer?.stop(true)
