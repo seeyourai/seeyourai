@@ -1,4 +1,5 @@
-// A single bot: how it is doing (above the tabs), then its tabs (bot-tabs.ts): Chat, Board, Activity,
+// A single bot: how it is doing (above the tabs), then its tabs; what it is working on is "Right now" in
+// the Chat tab (components/RightNow.tsx). The tabs (bot-tabs.ts): Chat, Board, Activity,
 // Schedules, Memory (what it is made of, and a read-only look inside its folder) and Settings.
 //
 // Containment is enforced on the SERVER (lib/bot/botfiles.ts), never here. A withheld file is
@@ -24,7 +25,6 @@ import { Link, useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../bot-tabs.ts'
 import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
-import { BotWorkSummary } from '../components/WorkSections.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
 import { AgendaView } from './AgendaView.tsx'
@@ -709,11 +709,10 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 <BotPageTitle bot={bot} name={inv.bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined} />
                 {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
                 <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
-                <BotWorkSummary bot={bot} />
                 <BotTabBar bot={bot} tab={tab} end={tab === 'chat' ? <ChatFilterMenu channels={channels} /> : undefined} />
               </>
             )}
-            {tab === 'chat' && <BotChatTab bot={bot} channels={channels} filterHere={embed} />}
+            {tab === 'chat' && <BotChatTab bot={bot} channels={channels} filterHere={embed} rightNow={!embed} />}
             {tab === 'board' && <BoardTab bot={bot} />}
             {tab === 'activity' && <BotActivityTab bot={bot} />}
             {tab === 'schedules' && <AgendaView bot={bot} />}

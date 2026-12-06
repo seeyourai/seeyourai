@@ -118,7 +118,7 @@ export const scenes: Scene[] = [
     ...still, path: '/bot/gardenbot',
     ready: `${drawn} && !!document.querySelector('[data-testid="picture-nudge"]') && !!document.querySelector('.bot-tab.on')`,
     final: `document.querySelector('[data-testid="picture-nudge"]')?.innerText.includes('Give gardenbot a face')`,
-    clip: '[data-testid="bot-title"]', pad: [10, 10, 330],
+    clip: '[data-testid="picture-nudge"]', pad: [90, 10, 200],
   }),
   // The pages that are not one of the four places, each with a line on what it is for.
   ...pair('nav-more', 'More: every page that is not one of the four places', 'bots', {

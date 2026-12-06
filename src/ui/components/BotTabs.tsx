@@ -14,6 +14,7 @@ import { ActivityFeed } from './ActivityFeed.tsx'
 import { CanvasSplit } from '../canvas/CanvasPane.tsx'
 import { PermissionLog, PermissionPrompts } from './PermissionPrompts.tsx'
 import { SectionStack } from './Section.tsx'
+import { RightNowSplit } from './RightNow.tsx'
 
 /**
  * The tabs, as links: each is an address (cmd-click, Back). `end` sits at the right of the same row
@@ -38,11 +39,12 @@ export function BotTabBar({ bot, tab, tabs = BOT_TABS, end }: { bot: string; tab
  * (components/ChatThread.tsx). The filter chooses what shows; it sits in the page's tab row
  * (BotTabBar `end`, from the page that owns `channels`), or above the chat when there is no tab
  * row (`filterHere`: the agent canvas's frame). Calling the bot is the Call button by its name;
- * the composer sends on the web thread.
+ * the composer sends on the web thread. `rightNow` (a bot on this computer): what it is doing, beside
+ * the chat on a wide screen and one line above it elsewhere (components/RightNow.tsx).
  */
-export function BotChatTab({ bot, channels, filterHere = false }: { bot: string; channels: ChatChannels; filterHere?: boolean }) {
+export function BotChatTab({ bot, channels, filterHere = false, rightNow = false }: { bot: string; channels: ChatChannels; filterHere?: boolean; rightNow?: boolean }) {
   const { lines, live, error, refresh } = useChatThread(bot, THREAD)
-  return (
+  const chat = (
     <CanvasSplit bot={bot} thread={THREAD}>
       {filterHere && channels.can && <div className="bot-chat-bar"><ChatFilterMenu channels={channels} /></div>}
       {error && <ErrorBox error={`voice thread: ${error}`} />}
@@ -70,6 +72,7 @@ export function BotChatTab({ bot, channels, filterHere = false }: { bot: string;
       />
     </CanvasSplit>
   )
+  return rightNow ? <RightNowSplit bot={bot}>{chat}</RightNowSplit> : chat
 }
 
 /** What the bot did: its chat, Telegram, mail, restarts and problems. The Activity page's list, filtered to it. */
