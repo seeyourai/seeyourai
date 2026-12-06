@@ -29,13 +29,13 @@ function Count({ c, k }: { c: { up: number; of: number } | null; k: string }) {
 function MailParty({ name, hostOf }: { name: string; hostOf: (b: string) => string | null }) {
   const at = name.indexOf('@')
   // The harness sets this: it could not tell which machine the message came from.
-  if (name.endsWith('@unverified')) return <><span>{name.slice(0, at)}</span><span className="tag" style={{ color: 'var(--warn, #e0a030)' }} title="Came from a machine this host does not recognise. The name is only a claim.">unverified sender</span></>
+  if (name.endsWith('@unverified')) return <><span>{name.slice(0, at)}</span><span className="tag text-warn" title="Came from a machine this host does not recognise. The name is only a claim.">unverified sender</span></>
   if (at > 0) return <BotName bot={name.slice(0, at)} host={name.slice(at + 1)} dot />
   return <BotName bot={name} host={hostOf(name)} dot />
 }
 
 const stateTone = (s: string): string =>
-  s === 'processed' ? 'var(--ok)' : s === 'dropped' || s === 'failed' ? 'var(--err)' : 'var(--warn)'
+  s === 'processed' ? 'text-ok' : s === 'dropped' || s === 'failed' ? 'text-err' : 'text-warn'
 
 // Forget and Hide, and Unhide on the Hidden list: one way to call them, and say a failure.
 function useComputerAction(done: () => void) {
@@ -69,39 +69,39 @@ function ComputerCard({ peer, onChanged }: { peer: Peer; onChanged: () => void }
   return (
     <div className="card">
       <div className="row between">
-        <div className="row" style={{ gap: 8 }}>
+        <div className="row gap-2">
           <span className={`dot ${peer.reachable ? 'ok' : 'err'}`} />
           <b>{peer.name}</b>
           {peer.self && <span className="tiny faint">this computer</span>}
         </div>
         <span className="tag">{peer.os}</span>
       </div>
-      <div className={`small ${peer.reachable ? 'muted' : ''}`} style={{ marginTop: 6, color: peer.reachable ? undefined : 'var(--err)' }}>
+      <div className={`small mt-1.5 ${peer.reachable ? 'muted' : 'text-err'}`}>
         {computerState(peer)}
       </div>
-      <div className="tiny faint mono-sm" style={{ marginTop: 4 }}>
+      <div className="tiny faint mono-sm mt-1">
         {peer.ip}:{peer.port}
         {peer.reachable && typeof peer.rttMs === 'number' && <> · {peer.rttMs}ms</>}
         {peer.version && <> · v{peer.version}</>}
       </div>
       {peer.bots.length > 0 && (
-        <div className="chips" style={{ marginTop: 9, opacity: peer.reachable ? undefined : 0.5 }}>
+        <div className={`chips mt-[9px] ${peer.reachable ? '' : 'opacity-50'}`}>
           {peer.bots.map(b => (
-            <span className="tag" key={b.name} style={{ color: b.status === 'RUNNING' ? 'var(--ok)' : undefined }}>
+            <span className={`tag ${b.status === 'RUNNING' ? 'text-ok' : ''}`} key={b.name}>
               {b.name}
             </span>
           ))}
         </div>
       )}
       {!peer.self && (
-        <div className="row" style={{ marginTop: 12, gap: 8, flexWrap: 'wrap' }}>
+        <div className="row mt-3 gap-2 flex-wrap">
           {!peer.reachable && (
             <button className="btn ghost slim" disabled={busy} title="Listed again if it is ever seen on the tailnet"
               onClick={() => void run(FORGET_ASK(peer.name), () => api.forgetComputer(peer.name))}>Forget this computer</button>
           )}
           <button className="btn ghost slim" disabled={busy} title="Not contacted until you unhide it"
             onClick={() => void run(HIDE_ASK(peer.name), () => api.hideComputer(peer.name, true))}>Hide</button>
-          {error && <span className="tiny" style={{ color: 'var(--err)' }}>{error}</span>}
+          {error && <span className="tiny text-err">{error}</span>}
         </div>
       )}
     </div>
@@ -115,8 +115,8 @@ function HiddenRow({ computer, onChanged }: { computer: HiddenComputer; onChange
     <div className="item">
       <b className="small">{computer.name}</b>
       <span className="tiny faint mono-sm">{computer.ip}{computer.os ? ` · ${computer.os}` : ''} · last seen {relative(computer.lastSeen)}</span>
-      <span style={{ flex: 1 }} />
-      {error && <span className="tiny" style={{ color: 'var(--err)' }}>{error}</span>}
+      <span className="flex-1" />
+      {error && <span className="tiny text-err">{error}</span>}
       <button className="btn ghost slim" disabled={busy} onClick={() => void run(null, () => api.hideComputer(computer.name, false))}>Unhide</button>
     </div>
   )
@@ -132,7 +132,7 @@ export function MachinesView() {
 
   return (
     <>
-      <div className="grid cols4 pairs" data-testid="network-stats" style={{ marginBottom: 6 }}>
+      <div className="grid cols4 pairs mb-1.5" data-testid="network-stats">
         <Count c={stats.computers} k="computers online" />
         <Count c={stats.bots} k="bots online" />
       </div>
@@ -140,9 +140,9 @@ export function MachinesView() {
       <section data-testid="computers">
         <div className="h2">
           Computers
-          {peers.data && <span className="tiny faint" style={{ marginLeft: 10 }}>{peers.data.peers.filter(p => p.reachable).length} / {peers.data.peers.length} online</span>}
+          {peers.data && <span className="tiny faint ml-2.5">{peers.data.peers.filter(p => p.reachable).length} / {peers.data.peers.length} online</span>}
         </div>
-        <div className="tiny faint" style={{ margin: '-4px 0 10px' }}>
+        <div className="tiny faint -mt-1 mb-2.5">
           Forget a computer that is gone for good: it is listed again if it is ever seen. Hide one this dashboard should leave alone: it is not contacted until you unhide it.
         </div>
         <Panel state={peers} what="Looking for computers">
@@ -158,9 +158,9 @@ export function MachinesView() {
                 </div>
               )}
               {!!p.hidden?.length && (
-                <details data-testid="hidden-computers" style={{ marginTop: 12 }}>
-                  <summary className="small muted" style={{ cursor: 'pointer' }}>Hidden ({p.hidden.length})</summary>
-                  <div className="card list" style={{ marginTop: 8 }}>
+                <details data-testid="hidden-computers" className="mt-3">
+                  <summary className="small muted cursor-pointer">Hidden ({p.hidden.length})</summary>
+                  <div className="card list mt-2">
                     {p.hidden.map(c => <HiddenRow key={c.name} computer={c} onChanged={peers.reload} />)}
                   </div>
                 </details>
@@ -179,26 +179,18 @@ export function MachinesView() {
             {[...m.messages].reverse().slice(0, 60).map(msg => {
               const isOpen = open === msg.id
               return (
-                <div key={msg.id} className="item" style={{ alignItems: 'flex-start', cursor: 'pointer' }} onClick={() => setOpen(isOpen ? null : msg.id)}>
+                <div key={msg.id} className="item items-start cursor-pointer" onClick={() => setOpen(isOpen ? null : msg.id)}>
                   <span className="when" title={new Date(msg.ts).toLocaleString()}>{relative(msg.ts)}</span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="row small" style={{ gap: 7, flexWrap: 'wrap' }}>
+                  <div className="flex-1 min-w-0">
+                    <div className="row small gap-[7px] flex-wrap">
                       <MailParty name={msg.from} hostOf={hostOf} />
                       <span className="faint">→</span>
                       <MailParty name={msg.to} hostOf={hostOf} />
                       {msg.hops > 1 && <span className="tag">{msg.hops} hops</span>}
-                      <span className="tag" style={{ color: stateTone(msg.state) }}>{msg.state}</span>
+                      <span className={`tag ${stateTone(msg.state)}`}>{msg.state}</span>
                     </div>
-                    {msg.subject && <div className="small" style={{ marginTop: 4 }}>{msg.subject}</div>}
-                    <div
-                      className="small muted"
-                      style={{
-                        marginTop: 4,
-                        ...(isOpen
-                          ? { whiteSpace: 'pre-wrap', wordBreak: 'break-word' }
-                          : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }),
-                      }}
-                    >
+                    {msg.subject && <div className="small mt-1">{msg.subject}</div>}
+                    <div className={`small muted mt-1 ${isOpen ? 'whitespace-pre-wrap [word-break:break-word]' : 'overflow-hidden text-ellipsis whitespace-nowrap'}`}>
                       {msg.text}
                     </div>
                   </div>

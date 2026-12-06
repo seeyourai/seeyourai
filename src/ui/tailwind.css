@@ -1,0 +1,78 @@
+/* Tailwind v4 for the dashboard: utility classes (`mt-3`, `text-dim`, `desk:flex`) used in src/ui/**.
+ *
+ * Built, not served as written: commands/ui-built.ts runs the Tailwind CLI over this file and
+ * scans the .tsx files for the classes they use, so only those classes are in the output. It is
+ * done once per release build (a binary) or on first request (a checkout), in a child process,
+ * never inside the daemon. The output is not committed, like the JavaScript bundle.
+ *
+ * Layers, lowest to highest:  properties, theme, legacy, utilities.
+ *   - `legacy` is styles.css and the talk SDK's ui.css, wrapped verbatim by static-routes.ts. The
+ *     hand-written rules keep working unchanged, and a utility on an element beats them, so
+ *     `class="card mt-0"` does what it says whatever `.card` sets.
+ *   - There is NO preflight (Tailwind's reset): styles.css already has the app's own, and a second
+ *     one would change pages not yet converted.
+ *
+ * The theme is the existing design (the custom properties at the top of styles.css), by
+ * reference, so there is one source of truth: change a colour there and both follow. Nothing
+ * here invents a colour; Tailwind's default palette is switched off.
+ */
+
+@layer properties, theme, legacy, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+
+/* Where to look for class names: the dashboard's own sources. (The talk SDK is plain CSS and is not scanned.) */
+@source "./**/*.tsx";
+@source "./**/*.ts";
+
+@theme inline {
+  --color-*: initial;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-line: var(--border);
+  --color-line-soft: var(--border-soft);
+  --color-fg: var(--text);
+  --color-dim: var(--text-dim);
+  --color-faint: var(--text-faint);
+  --color-accent: var(--accent);
+  --color-accent-from: var(--accent-from);
+  --color-accent-to: var(--accent-to);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-err: var(--err);
+  --color-info: var(--info);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --radius-*: initial;
+  --radius-card: var(--radius);
+  --radius-ctl: var(--radius-sm);
+
+  /* Sizes are in px, not Tailwind's rem: styles.css sets the page's root font size to 14px, so a rem
+   * is 14px here and `p-3` would be 10.5px, not the 12px the old inline styles had. `p-3` = 12px. */
+  --spacing: 4px;
+  --container-*: initial;
+  --text-*: initial;
+  --text-xs: 12px;
+  --text-xs--line-height: 1.5;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.5;
+  --text-base: 14px;
+  --text-base--line-height: 1.5;
+  --text-lg: 16px;
+  --text-lg--line-height: 1.5;
+  --text-xl: 18px;
+  --text-xl--line-height: 1.5;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 1.25;
+
+  --font-*: initial;
+  --font-sans: var(--font);
+  --font-mono: var(--mono);
+
+  /* The phone/desktop split styles.css uses: a phone is under 860px. `desk:` = 860px and up; `max-desk:` = a phone. */
+  --breakpoint-*: initial;
+  --breakpoint-desk: 860px;
+}

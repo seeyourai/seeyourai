@@ -68,18 +68,18 @@ function statusTag(s: BotState['state']): { word: string; tone: string } {
 export function BotStatus({ s, instead }: { s: BotState; instead?: ReactNode }) {
   return (
     <div data-testid="bot-status" data-state={s.state}>
-      <div className="row" style={{ gap: 8, alignItems: 'baseline' }}>
-        <span className={`tag ${statusTag(s.state).tone}`} style={{ flex: 'none' }}>{statusTag(s.state).word}</span>
+      <div className="row gap-2 items-baseline">
+        <span className={`tag ${statusTag(s.state).tone} flex-none`}>{statusTag(s.state).word}</span>
         <span className="small wrap">{s.detail}</span>
       </div>
       {instead}
       {!instead && (s.state === 'stuck' || s.state === 'stopped') && s.fix && (
-        <div className="small muted wrap" style={{ marginTop: 8 }}>
+        <div className="small muted wrap mt-2">
           {s.fix.text}
           {s.fix.command && <Command>{s.fix.command}</Command>}
         </div>
       )}
-      {!instead && s.state === 'stuck' && <div style={{ marginTop: 10 }}><Link className="btn ghost" to={`/terminal?bot=${encodeURIComponent(s.bot)}`}>Open its terminal</Link></div>}
+      {!instead && s.state === 'stuck' && <div className="mt-2.5"><Link className="btn ghost" to={`/terminal?bot=${encodeURIComponent(s.bot)}`}>Open its terminal</Link></div>}
     </div>
   )
 }

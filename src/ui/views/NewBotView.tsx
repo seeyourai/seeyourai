@@ -14,8 +14,8 @@ import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, REPLIES, Warn } from '../com
 
 export function NewBotView({ made }: { made?: string }) {
   return (
-    <div style={{ maxWidth: 720, margin: '0 auto' }}>
-      <div className="small" style={{ marginBottom: 14, textAlign: 'right' }}><Link to="/setup">Step-by-step setup</Link></div>
+    <div className="max-w-[720px] mx-auto">
+      <div className="small mb-3.5 text-right"><Link to="/setup">Step-by-step setup</Link></div>
       {made ? <Progress key={made} name={made} /> : <Form />}
       <MachinePanel />
     </div>
@@ -39,7 +39,7 @@ export interface Settled { provider: 'claude' | 'ollama'; model?: string; contex
 export function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: ReactNode; error?: string; children: ReactNode }) {
   return (
     <div className="nb">
-      <label className="small" style={{ display: 'block', marginBottom: 5 }} htmlFor={id}><b>{label}</b>{hint && <span className="faint"> {hint}</span>}</label>
+      <label className="small block mb-[5px]" htmlFor={id}><b>{label}</b>{hint && <span className="faint"> {hint}</span>}</label>
       {children}
       {error && <div className="small field-err" role="alert">{error}</div>}
     </div>
@@ -126,18 +126,18 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
 
   const replies = (
     <>
-      <div style={{ marginTop: 16 }} role="radiogroup" aria-labelledby="nb-replies">
+      <div className="mt-4" role="radiogroup" aria-labelledby="nb-replies">
         <div className="small" id="nb-replies"><b>How it answers</b></div>
         {REPLIES.map(([v, title, what]) => (
           <label key={v} className="pick">
             <input type="radio" name="nb-replies" checked={r.replies === v} onChange={() => set({ replies: v })} />
-            <span>{title}<span className="tiny faint" style={{ display: 'block' }}>{what}</span></span>
+            <span>{title}<span className="tiny faint block">{what}</span></span>
           </label>
         ))}
       </div>
-      <label className="pick" style={{ marginTop: 8 }}>
+      <label className="pick mt-2">
         <input type="checkbox" checked={!!r.noThinking} onChange={e => set({ noThinking: e.target.checked })} />
-        <span>Thinking off<span className="tiny faint" style={{ display: 'block' }}>A small model can think for minutes about one line, or never finish.</span></span>
+        <span>Thinking off<span className="tiny faint block">A small model can think for minutes about one line, or never finish.</span></span>
       </label>
     </>
   )
@@ -145,14 +145,14 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   const givesUp = (
     <>
       {!settled && posted}
-      <div className="small muted" style={{ marginTop: 12 }}>An Ollama bot gives up</div>
-      <ul className="small muted" style={{ margin: '4px 0 0', paddingLeft: 18 }}>{GIVES_UP.map(g => <li key={g}>{g}</li>)}</ul>
+      <div className="small muted mt-3">An Ollama bot gives up</div>
+      <ul className="small muted mt-1 mb-0 mx-0 pl-[18px]">{GIVES_UP.map(g => <li key={g}>{g}</li>)}</ul>
     </>
   )
 
   return (
     <>
-      {!settled && <h1 className="page">New bot{info && <span className="botname-host" style={{ fontSize: 16 }}> on {info.host}</span>}</h1>}
+      {!settled && <h1 className="page">New bot{info && <span className="botname-host text-lg"> on {info.host}</span>}</h1>}
       <div className={settled ? '' : 'card'} data-testid="new-bot">
         <Field id="nb-name" label="Name" error={shown('name')}>
           <input id="nb-name" className="field wide" value={r.name} maxLength={64} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="scout" onChange={e => set({ name: e.target.value })} />
@@ -165,7 +165,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         </Field>
 
         {!settled && <>
-        <div style={{ marginTop: 16 }} role="radiogroup" aria-labelledby="nb-where">
+        <div className="mt-4" role="radiogroup" aria-labelledby="nb-where">
           <div className="small" id="nb-where"><b>Where it lives</b></div>
           {WHERE.map(([v, title]) => (
             <label key={v} className="pick">
@@ -180,13 +180,13 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         )}
         {r.where === 'existing' && dirField}
         {r.where !== 'new' && (
-          <label className="pick" style={{ marginTop: 10 }}>
+          <label className="pick mt-2.5">
             <input type="checkbox" checked={!!r.gitSync} onChange={e => set({ gitSync: e.target.checked })} />
-            <span>Commit and push everything in this folder every minute<span className="tiny faint" style={{ display: 'block' }}>All of it, not only what the bot changes. Leave it off for a project you work in.</span></span>
+            <span>Commit and push everything in this folder every minute<span className="tiny faint block">All of it, not only what the bot changes. Leave it off for a project you work in.</span></span>
           </label>
         )}
 
-        <div style={{ marginTop: 16 }} role="radiogroup" aria-labelledby="nb-on">
+        <div className="mt-4" role="radiogroup" aria-labelledby="nb-on">
           <div className="small" id="nb-on"><b>Runs on</b></div>
           {(['claude', 'ollama'] as const).map(v => (
             <label key={v} className="pick">
@@ -201,21 +201,21 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         {ollama && !settled && (
           <div className="inset">
             <Field id="nb-model" label="Model" error={shown('model')}>
-              <div className="row" style={{ gap: 8 }}>
+              <div className="row gap-2">
                 {models.length > 0 ? (
-                  <select id="nb-model" className="field" style={{ width: '100%' }} value={r.model} onChange={e => pickModel(e.target.value)}>
+                  <select id="nb-model" className="field w-full" value={r.model} onChange={e => pickModel(e.target.value)}>
                     <option value="">Pick a model…</option>
                     {models.map(m => <option key={m.name} value={m.name}>{modelLabel(m)}</option>)}
                   </select>
-                ) : <input id="nb-model" className="field" style={{ width: '100%' }} value={r.model} placeholder="model name" onChange={e => set({ model: e.target.value })} />}
+                ) : <input id="nb-model" className="field w-full" value={r.model} placeholder="model name" onChange={e => set({ model: e.target.value })} />}
                 <button className="btn ghost" onClick={loadModels} disabled={!list} aria-label="Ask Ollama again" title="Ask Ollama again">↻</button>
               </div>
             </Field>
-            {!list && <div className="tiny faint" style={{ marginTop: 6 }}>Asking Ollama…</div>}
+            {!list && <div className="tiny faint mt-1.5">Asking Ollama…</div>}
             {list?.ok && !models.length && <Warn>Ollama runs here, but has no models. Get one that can use tools (ollama.com/search?c=tools): ollama pull &lt;model&gt;</Warn>}
             {list && !list.ok && <Warn>{list.reason}. Start it and press ↻.</Warn>}
             <Field id="nb-context" label="Context" hint="tokens, the model’s num_ctx" error={shown('context')}>
-              <input id="nb-context" className="field" style={{ width: 140 }} inputMode="numeric" value={r.context} placeholder={String(MIN_CONTEXT)} onChange={e => set({ context: e.target.value })} />
+              <input id="nb-context" className="field w-[140px]" inputMode="numeric" value={r.context} placeholder={String(MIN_CONTEXT)} onChange={e => set({ context: e.target.value })} />
             </Field>
             {r.model && doubts(r.model, r.context ?? '', list).map(d => <Warn key={d}>{d}</Warn>)}
             {replies}
@@ -225,19 +225,19 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
 
         {ollama && settled && r.replies !== 'tool' && <Warn>It answers in plain text: what it wrote last, also about files or tool output, reaches everyone who can open the chat.</Warn>}
         {(r.where !== 'existing' || !ollama) && (
-          <details style={{ marginTop: 16 }} open={(r.where !== 'existing' && !!shown('dir')) || undefined}>
+          <details className="mt-4" open={(r.where !== 'existing' && !!shown('dir')) || undefined}>
             <summary className="small muted">Advanced</summary>
             {ollama && settled && <>{replies}{givesUp}</>}
             {r.where !== 'existing' && dirField}
             {!ollama && (
-              <label className="pick" style={{ marginTop: 10 }}>
+              <label className="pick mt-2.5">
                 <input type="checkbox" checked={r.remoteControl} onChange={e => set({ remoteControl: e.target.checked })} />
-                <span>Remote Control<span className="tiny faint" style={{ display: 'block' }}>Also reach it from the Claude app. Needs a Claude subscription login.</span></span>
+                <span>Remote Control<span className="tiny faint block">Also reach it from the Claude app. Needs a Claude subscription login.</span></span>
               </label>
             )}
-            <label className="pick" style={{ marginTop: 10 }}>
+            <label className="pick mt-2.5">
               <input type="checkbox" checked={r.service} onChange={e => set({ service: e.target.checked })} />
-              <span>Start at login<span className="tiny faint" style={{ display: 'block' }}>Installs a service that also starts it again when it ends.</span></span>
+              <span>Start at login<span className="tiny faint block">Installs a service that also starts it again when it ends.</span></span>
             </label>
           </details>
         )}
@@ -245,8 +245,8 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         <div className="inset" data-testid="will">
           <div className="small"><b>What this does</b></div>
           {r.name.trim() && plan && !plan.errors.name
-            ? <ol className="small muted wrap" style={{ margin: '6px 0 0', paddingLeft: 20 }}>{plan.will.map(w => <li key={w}>{w}</li>)}</ol>
-            : <div className="small faint" style={{ marginTop: 4 }}>Give it a name to see.</div>}
+            ? <ol className="small muted wrap mt-1.5 mb-0 mx-0 pl-5">{plan.will.map(w => <li key={w}>{w}</li>)}</ol>
+            : <div className="small faint mt-1">Give it a name to see.</div>}
           {plan?.warnings.map(w => <Warn key={w}>{w}</Warn>)}
           {plan?.notSignedIn && r.provider === 'claude' && <SignIn why={plan.notSignedIn} lead="Claude is not signed in on this machine, so it is made but not started yet." />}
         </div>
@@ -256,8 +256,8 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
           <span>{info ? info.consent[r.provider] : '…'} <b>I understand.</b></span>
         </label>
 
-        {err && <div style={{ marginTop: 14 }}><ErrorBox error={`Not made: ${err.text}`} /></div>}
-        <div className="row" style={{ marginTop: 16, flexWrap: 'wrap' }}>
+        {err && <div className="mt-3.5"><ErrorBox error={`Not made: ${err.text}`} /></div>}
+        <div className="row mt-4 flex-wrap">
           <button className="btn big" disabled={!canSend} onClick={create}>{busy ? 'Making it…' : plan?.notSignedIn && r.provider === 'claude' ? 'Create (start after you sign in)' : 'Create and start'}</button>
           {!busy && !canSend && plan && <span className="small faint">{wrong.length ? missing(wrong) : 'Tick the box above first.'}</span>}
         </div>
@@ -269,10 +269,10 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
 /** Not signed in to Claude: why we think so, and the one way to sign in (lib/claude/sign-in.ts). */
 function SignIn({ why, lead, children }: { why: NotSignedIn; lead: string; children?: ReactNode }) {
   return (
-    <div className="small" data-testid="not-signed-in" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, border: '1px solid rgba(245,165,36,.35)', background: 'rgba(245,165,36,.05)', overflowWrap: 'anywhere' }}>
+    <div className="small mt-2.5 py-2.5 px-3 rounded-[8px] border border-[rgba(245,165,36,.35)] bg-[rgba(245,165,36,.05)] wrap-anywhere" data-testid="not-signed-in">
       <div><b>{lead}</b> <span className="muted">{why.detail}</span></div>
-      <div style={{ marginTop: 6 }}>{why.fix.text}<Command>{why.fix.command}</Command></div>
-      <div className="row" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+      <div className="mt-1.5">{why.fix.text}<Command>{why.fix.command}</Command></div>
+      <div className="row mt-2 flex-wrap">
         <Link className="btn slim" to={SIGN_IN_PAGE}>Sign in on the setup page</Link>
         {children}
       </div>
@@ -320,7 +320,7 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
       <div className={next ? 'nb' : 'card'} data-testid="progress" data-state={failed ? 'failed' : settled ? s.state : 'starting'}>
         {error && <ErrorBox error={error} />}
         {failed && <><ErrorBox error={failed.error} /><p className="small muted">Nothing was left behind.</p><Link className="btn" to={again}>Try again</Link></>}
-        {gone && <p className="small muted" style={{ margin: 0 }}>There is no bot called {name} on this machine. <Link to={again}>New bot</Link></p>}
+        {gone && <p className="small muted m-0">There is no bot called {name} on this machine. <Link to={again}>New bot</Link></p>}
         {!failed && !gone && (
           !s ? <div className="small muted">Looking…</div>
             : s.state === 'none' ? <div className="small muted">{starting ? 'Making its folder. Cloning a repository can take minutes.' : s.detail}</div>
@@ -331,20 +331,20 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
         )}
         {!failed && s?.state === 'stopped' && (job?.result?.made?.notSignedIn
           ? <SignIn why={job.result.made.notSignedIn} lead="Not started: Claude is not signed in on this machine."><StartIt name={name} then={() => void reload()} /></SignIn>
-          : job?.result?.notStarted && <div style={{ marginTop: 10 }}><ErrorBox error={`It could not be started: ${job.result.notStarted}`} /></div>)}
+          : job?.result?.notStarted && <div className="mt-2.5"><ErrorBox error={`It could not be started: ${job.result.notStarted}`} /></div>)}
         {s?.state === 'ready' && settled && !next && (
-          <div className="row" style={{ marginTop: 14, flexWrap: 'wrap' }}>
+          <div className="row mt-3.5 flex-wrap">
             <Link className="btn" to={talkHref(name)}>Talk to it</Link>
             <Link className="btn ghost" to={`/talk?bot=${enc}`}>Talk</Link>
             <Link className="btn ghost" to={`/bot/${enc}`}>Its page</Link>
           </div>
         )}
         {s && s.state !== 'none' && s.state !== 'ready' && !failed && (
-          <div className="small muted" style={{ marginTop: 14 }}>
+          <div className="small muted mt-3.5">
             {s.state === 'stopped' && !starting ? <>It stays, stopped. <Link to={botTabHref(name, 'settings')}>Start or remove it on its page.</Link></> : <>This page keeps looking.{s.state === 'stuck' ? '' : ' A start takes up to a minute or two.'} <Link to={`/bot/${enc}`}>Its page</Link></>}
           </div>
         )}
-        {s?.dir && <div className="tiny faint mono-sm wrap" style={{ marginTop: 12 }}>{s.dir}</div>}
+        {s?.dir && <div className="tiny faint mono-sm wrap mt-3">{s.dir}</div>}
       </div>
     </>
   )

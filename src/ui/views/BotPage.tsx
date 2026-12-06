@@ -4,7 +4,7 @@
 // Containment is enforced on the SERVER (lib/bot/botfiles.ts), never here. A withheld file is
 // listed as withheld, with the server's reason.
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api, bytes, modelMix, modelNotes, money, relative, shortModel, type ConfigEntry, type FileEntry, type Inventory } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { friendlyModel } from '../../lib/claude/model-name.ts'
@@ -35,7 +35,7 @@ function InventoryBlocks({ inv }: { inv: Inventory }) {
       </div>
 
       {inv.errors.length > 0 && (
-        <div style={{ marginTop: 12 }}>
+        <div className="mt-3">
           {inv.errors.map((e, i) => <ErrorBox key={i} error={e} />)}
         </div>
       )}
@@ -46,11 +46,11 @@ function InventoryBlocks({ inv }: { inv: Inventory }) {
           <div className="grid cols2">
             {inv.skills.map(s => (
               <div className="card" key={s.path || s.name}>
-                <div className="row" style={{ gap: 8 }}>
+                <div className="row gap-2">
                   <b>{s.name}</b>
                   <span className="tag">{s.source}</span>
                 </div>
-                {s.description && <div className="small muted" style={{ marginTop: 6 }}>{s.description}</div>}
+                {s.description && <div className="small muted mt-1.5">{s.description}</div>}
               </div>
             ))}
           </div>
@@ -63,12 +63,12 @@ function InventoryBlocks({ inv }: { inv: Inventory }) {
           {/* Chips, not cards: this is a reference list answering "what can I
               type", and the console above already surfaces each description on
               hover. Cards here would push the real inventory below the fold. */}
-          <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
+          <div className="row gap-1.5 flex-wrap mb-1">
             {inv.commands.map(c => (
               <span key={c.name} className="tag mono-sm" title={c.description || c.source}>/{c.name}</span>
             ))}
           </div>
-          {inv.note && <div className="tiny faint" style={{ marginBottom: 14 }}>{inv.note}</div>}
+          {inv.note && <div className="tiny faint mb-3.5">{inv.note}</div>}
         </>
       )}
 
@@ -78,13 +78,13 @@ function InventoryBlocks({ inv }: { inv: Inventory }) {
           <div className="grid cols2">
             {inv.mcpServers.map(m => (
               <div className="card" key={m.name}>
-                <div className="row" style={{ gap: 8 }}>
+                <div className="row gap-2">
                   <b>{m.name}</b>
                   <span className="tag">{m.transport}</span>
                 </div>
-                <div className="tiny faint mono-sm" style={{ marginTop: 6, wordBreak: 'break-all' }}>{m.command}</div>
+                <div className="tiny faint mono-sm mt-1.5 break-all">{m.command}</div>
                 {m.envKeys.length > 0 && (
-                  <div className="chips" style={{ marginTop: 8 }}>
+                  <div className="chips mt-2">
                     {/* Key NAMES only. The server never reads these values, and
                         neither does this page. */}
                     {m.envKeys.map(k => <span className="tag" key={k}>{k}</span>)}
@@ -94,11 +94,11 @@ function InventoryBlocks({ inv }: { inv: Inventory }) {
             ))}
             {inv.channels.map(c => (
               <div className="card" key={c.name}>
-                <div className="row" style={{ gap: 8 }}>
+                <div className="row gap-2">
                   <b>{c.name.replace(/^plugin:/, '')}</b>
                   <span className="tag">{c.kind}</span>
                 </div>
-                <div className="tiny faint mono-sm" style={{ marginTop: 6 }}>{c.provides}</div>
+                <div className="tiny faint mono-sm mt-1.5">{c.provides}</div>
               </div>
             ))}
           </div>
@@ -107,7 +107,7 @@ function InventoryBlocks({ inv }: { inv: Inventory }) {
 
       {/* The server ships this caveat; surfacing it stops the list reading as
           exhaustive when account-level connectors cannot be enumerated. */}
-      {inv.note && <div className="tiny faint" style={{ marginTop: 12 }}>{inv.note}</div>}
+      {inv.note && <div className="tiny faint mt-3">{inv.note}</div>}
     </>
   )
 }
@@ -148,17 +148,17 @@ function FileBrowser({ bot, initialPath }: { bot: string; initialPath: string })
     <>
       <div className="h2">Files</div>
       <div className="card">
-        <div className="crumb">
-          <span className="seg" onClick={() => openDir('')}>{bot}</span>
+        <div className="flex gap-1.5 items-center font-mono text-[12px] text-dim flex-wrap">
+          <span className="cursor-pointer hover:text-fg hover:underline" onClick={() => openDir('')}>{bot}</span>
           {segs.map((s, i) => (
             <span key={i}>
               <span className="faint"> / </span>
-              <span className="seg" onClick={() => openDir(segs.slice(0, i + 1).join('/'))}>{s}</span>
+              <span className="cursor-pointer hover:text-fg hover:underline" onClick={() => openDir(segs.slice(0, i + 1).join('/'))}>{s}</span>
             </span>
           ))}
         </div>
 
-        <div style={{ marginTop: 10 }}>
+        <div className="mt-2.5">
           {listing.error && <ErrorBox error={listing.error} />}
           {!listing.data && listing.loading && <Loading what="Listing" />}
           {listing.data && (
@@ -172,15 +172,15 @@ function FileBrowser({ bot, initialPath }: { bot: string; initialPath: string })
               {listing.data.entries.map(e => (
                 <div
                   key={e.path}
-                  className={`frow ${e.blocked ? 'blocked' : ''}`}
+                  className={e.blocked ? 'frow cursor-not-allowed text-faint [&:hover]:bg-transparent' : 'frow'}
                   onClick={() => (e.kind === 'dir' ? (e.blocked ? undefined : openDir(e.path)) : openFile(e))}
                   title={e.blocked ?? e.path}
                 >
                   <span>{e.kind === 'dir' ? '📁' : '📄'}</span>
                   <span>{e.name}</span>
                   {/* Marked, not removed — see the note at the top of this file. */}
-                  {e.blocked && <span className="tag warn" style={{ marginLeft: 6 }}>not shown · {e.blocked}</span>}
-                  <span className="size">{bytes(e.size)}</span>
+                  {e.blocked && <span className="tag warn ml-1.5">not shown · {e.blocked}</span>}
+                  <span className="ml-auto text-faint text-[11px]">{bytes(e.size)}</span>
                 </div>
               ))}
             </>
@@ -189,11 +189,11 @@ function FileBrowser({ bot, initialPath }: { bot: string; initialPath: string })
       </div>
 
       {busy && <Loading what="Reading" />}
-      {fileErr && <div style={{ marginTop: 12 }}><div className="withheld">{fileErr}</div></div>}
+      {fileErr && <div className="mt-3 border border-dashed border-[#3a2a2a] bg-err/5 text-warn rounded-card p-3.5 text-[13px]">{fileErr}</div>}
 
       {file && (
-        <div style={{ marginTop: 12 }}>
-          <div className="row between" style={{ marginBottom: 8 }}>
+        <div className="mt-3">
+          <div className="row between mb-2">
             <span className="mono-sm muted">{file.path}</span>
             <span className="tiny faint">
               {bytes(file.size)}{file.truncated && ' · truncated to the read cap'}
@@ -218,24 +218,23 @@ function ConfigRow({ entry, busy, onSave, onRemove }: {
   useEffect(() => { setVal(entry.value); setEdited(false) }, [entry.value, entry.masked])
   return (
     <tr>
-      <td className="mono-sm" style={{ padding: '5px 8px 5px 0', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-        {entry.key}{entry.secret && <span className="tag" style={{ marginLeft: 6 }}>secret</span>}
+      <td className="mono-sm py-1.25 pr-2 align-middle whitespace-nowrap">
+        {entry.key}{entry.secret && <span className="tag ml-1.5">secret</span>}
       </td>
-      <td style={{ padding: '5px 0', width: '100%' }}>
+      <td className="py-1.25 w-full">
         <input
-          className="field"
-          style={{ width: '100%' }}
+          className="field w-full"
           value={val}
           placeholder={entry.masked ? '••••• — Reveal to edit' : ''}
           disabled={entry.masked}
           onChange={e => { setVal(e.target.value); setEdited(true) }}
         />
       </td>
-      <td style={{ padding: '5px 0 5px 8px', whiteSpace: 'nowrap' }}>
+      <td className="py-1.25 pl-2 whitespace-nowrap">
         <button className="btn" disabled={!edited || busy || entry.masked} onClick={() => onSave(val)}>
           {busy ? '…' : 'Save'}
         </button>
-        <button className="btn ghost" disabled={busy} onClick={onRemove} style={{ marginLeft: 6 }} title="remove key">✕</button>
+        <button className="btn ghost ml-1.5" disabled={busy} onClick={onRemove} title="remove key">✕</button>
       </td>
     </tr>
   )
@@ -290,44 +289,44 @@ function BotCmdEditor({ value, busy, onSave, ollama }: { value: string; busy: bo
     : [...EFFORT_OPTIONS, { value: effort, label: `${effort} (current)` }]
 
   return (
-    <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
-      <div className="mono-sm" style={{ marginBottom: 10 }}>BOT_CMD <span className="tiny faint">launch command</span></div>
+    <div className="border border-line rounded-[8px] p-3 mb-3">
+      <div className="mono-sm mb-2.5">BOT_CMD <span className="tiny faint">launch command</span></div>
       {ollama && (
-        <div className="tiny" style={{ color: 'var(--warn)', marginBottom: 10 }}>
+        <div className="tiny text-warn mb-2.5">
           This bot runs on Ollama: its model is chosen above, and channels and --remote-control do nothing.
         </div>
       )}
-      <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+      <div className="row gap-2.5 items-center flex-wrap mb-2.5">
         <label className="small muted">Model</label>
-        <select className="field" style={{ flex: 'none', minWidth: 200, maxWidth: '100%' }}
+        <select className="field flex-none min-w-[200px] max-w-full"
           value={model} onChange={e => { setModel(e.target.value); setDirty(true) }}>
           {modelOpts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
         <label className="small muted">Effort</label>
-        <select className="field" style={{ flex: 'none', minWidth: 260, maxWidth: '100%' }}
+        <select className="field flex-none min-w-[260px] max-w-full"
           value={effort} onChange={e => { setEffort(e.target.value); setDirty(true) }}>
           {effortOpts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       </div>
-      <div className="tiny faint" style={{ marginTop: -4, marginBottom: 10 }}>
+      <div className="tiny faint -mt-1 mb-2.5">
         Effort is how much thinking each turn spends — the other half of cost, alongside the model.
         Unset inherits the session default. Lower it for bots that mostly tick; leave it high where the bot judges work or debugs failures.
       </div>
-      <div className="row" style={{ gap: 16, flexWrap: 'wrap', marginBottom: 10 }}>
+      <div className="row gap-4 flex-wrap mb-2.5">
         {BOOL_FLAGS.map(f => (
-          <label key={f.flag} className="small mono-sm row" style={{ gap: 6, cursor: 'pointer', alignItems: 'center' }}>
+          <label key={f.flag} className="small mono-sm row gap-1.5 cursor-pointer items-center">
             <input type="checkbox" checked={flags.has(f.flag)} onChange={e => toggleFlag(f.flag, e.target.checked)} />
             {f.label}
           </label>
         ))}
       </div>
-      <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, marginBottom: 10 }}>
-        <div className="small muted" style={{ marginBottom: 6 }}>
+      <div className="border-t border-line pt-2.5 mb-2.5">
+        <div className="small muted mb-1.5">
           Channels <span className="tiny faint">how this bot RECEIVES messages — unchecking one makes it deaf there</span>
         </div>
-        <div className="row" style={{ gap: 16, flexWrap: 'wrap', marginBottom: 8 }}>
+        <div className="row gap-4 flex-wrap mb-2">
           {KNOWN_CHANNELS.map(c => (
-            <label key={c.spec} className="small row" style={{ gap: 6, cursor: 'pointer', alignItems: 'center' }}>
+            <label key={c.spec} className="small row gap-1.5 cursor-pointer items-center">
               <input type="checkbox" checked={chans.has(c.spec)} onChange={e => toggleChan(c.spec, e.target.checked)} />
               <span className="mono-sm">{c.label}</span>
               <span className="tiny faint">{c.hint}</span>
@@ -335,24 +334,24 @@ function BotCmdEditor({ value, busy, onSave, ollama }: { value: string; busy: bo
           ))}
         </div>
         {!ollama && allChannels.length === 0 && (
-          <div className="tiny" style={{ color: 'var(--warn, #c93)', marginBottom: 8 }}>
+          <div className="tiny text-warn mb-2">
             ⚠ No channels selected — this bot will start, report healthy, and be unreachable on every surface.
           </div>
         )}
-        <label className="small muted" style={{ display: 'block', marginBottom: 4 }}>
+        <label className="small muted block mb-1">
           Other channels <span className="tiny faint">space-separated, for anything unusual</span>
         </label>
-        <input className="field" style={{ width: '100%' }} value={otherChans}
+        <input className="field w-full" value={otherChans}
           onChange={e => { setOtherChans(e.target.value); setDirty(true) }} />
       </div>
-      <div style={{ marginBottom: 10 }}>
-        <label className="small muted" style={{ display: 'block', marginBottom: 4 }}>
+      <div className="mb-2.5">
+        <label className="small muted block mb-1">
           Advanced <span className="tiny faint">any other flags — edited verbatim</span>
         </label>
-        <input className="field" style={{ width: '100%' }} value={rest}
+        <input className="field w-full" value={rest}
           onChange={e => { setRest(e.target.value); setDirty(true) }} />
       </div>
-      <div className="mono-sm faint" style={{ marginBottom: 10, wordBreak: 'break-all' }}>{built}</div>
+      <div className="mono-sm faint mb-2.5 break-all">{built}</div>
       <button className="btn" disabled={!dirty || busy} onClick={() => { onSave(built); setDirty(false) }}>
         {busy ? '…' : 'Save BOT_CMD'}
       </button>
@@ -384,7 +383,6 @@ function groupConfig(entries: ConfigEntry[]): { title: string; items: ConfigEntr
   }
   return order.filter(t => map.has(t) || t === TELEGRAM_GROUP).map(t => ({ title: t, items: map.get(t) ?? [] }))
 }
-const groupHeadStyle: CSSProperties = { fontSize: 12, letterSpacing: '.04em', textTransform: 'uppercase', opacity: .7, marginBottom: 6 }
 
 // The bot's .env. Secrets are masked behind Reveal. Edits reach disk at once but take effect
 // on restart, so the panel says so.
@@ -395,22 +393,22 @@ function ModelEffortPanel({ bot }: { bot: string }) {
   const m = state.data?.bot === bot ? state.data : null
   if (!m) return null
   const row = (label: string, value: ReactNode, note?: string) => (
-    <div className="row" style={{ gap: 8, alignItems: 'baseline', marginBottom: 4, flexWrap: 'wrap' }}>
-      <span className="faint" style={{ minWidth: 110 }}>{label}</span>
+    <div className="row gap-2 items-baseline mb-1 flex-wrap">
+      <span className="faint min-w-[110px]">{label}</span>
       <span>{value}</span>
       {note && <span className="tiny faint">{note}</span>}
     </div>
   )
   return (
-    <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
-      <div className="mono-sm" style={{ marginBottom: 8 }}>Model &amp; effort</div>
+    <div className="border border-line rounded-[8px] p-3 mb-3">
+      <div className="mono-sm mb-2">Model &amp; effort</div>
       {row('Running on', m.observed
-        ? <><b title={m.observed.model}>{friendlyModel(m.observed.model)}</b> <span className="tiny faint" style={{ whiteSpace: 'nowrap' }}>{m.observed.model}</span></>
+        ? <><b title={m.observed.model}>{friendlyModel(m.observed.model)}</b> <span className="tiny faint whitespace-nowrap">{m.observed.model}</span></>
         : <span className="faint">not seen yet</span>,
       m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
       {row('Launch command', m.configured ? friendlyModel(m.configured) : <span className="faint">no --model: Claude's default</span>)}
       {row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
-      <div className="tiny faint" style={{ marginTop: 6 }}>
+      <div className="tiny faint mt-1.5">
         The model is read from the bot's latest turn. Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.
       </div>
     </div>
@@ -479,16 +477,16 @@ function BotConfigPanel({ bot }: { bot: string }) {
   }
 
   return (
-    <div className="card" style={{ marginBottom: 18 }}>
-      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <div className="h2" style={{ margin: 0 }}>Config <span className="tiny faint">bots/{bot}.env</span></div>
-        <label className="small muted row" style={{ gap: 6, cursor: 'pointer', alignItems: 'center' }}>
+    <div className="card mb-4.5">
+      <div className="row justify-between items-center">
+        <div className="h2 m-0">Config <span className="tiny faint">bots/{bot}.env</span></div>
+        <label className="small muted row gap-1.5 cursor-pointer items-center">
           <input type="checkbox" checked={reveal} onChange={e => setReveal(e.target.checked)} /> Reveal secrets
         </label>
       </div>
       {err && <ErrorBox error={err} />}
       {entries === null ? <Loading what="config" /> : (
-        <div style={{ marginTop: 10 }}>
+        <div className="mt-2.5">
           <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
           <AvatarPanel bot={bot} />
           {groupConfig(entries).map(g => {
@@ -496,10 +494,10 @@ function BotConfigPanel({ bot }: { bot: string }) {
             const telegram = g.title === TELEGRAM_GROUP
             const rows = g.items.filter(e => !(e.key === 'BOT_CMD' && !e.masked) && !(telegram && e.key === TELEGRAM_TOKEN))
             return (
-              <div key={g.title} style={{ marginBottom: 16 }}>
-                <div className="h2" style={groupHeadStyle}>{g.title}</div>
+              <div key={g.title} className="mb-4">
+                <div className="h2 text-[12px] tracking-[.04em] uppercase opacity-70 mb-1.5">{g.title}</div>
                 {g.title === TELEMETRY_GROUP && (
-                  <div className="tiny" style={{ color: 'var(--warn)', marginBottom: 8 }}>
+                  <div className="tiny text-warn mb-2">
                     ⚠️ Actually delivered via <code>.claude/settings.json</code> — editing these <code>.env</code> values alone won’t change what’s exported (the harness doesn’t forward arbitrary <code>.env</code> keys to the model process).
                   </div>
                 )}
@@ -511,7 +509,7 @@ function BotConfigPanel({ bot }: { bot: string }) {
                   <BotCmdEditor key={e.key} value={e.value} ollama={entries.some(x => x.key === 'BOT_PROVIDER' && x.value !== '')} busy={busy === e.key} onSave={v => save(e.key, v)} />
                 ))}
                 {rows.length > 0 && (
-                  <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <table className="w-full border-collapse">
                     <tbody>
                       {rows.map(e => (
                         <ConfigRow key={e.key} entry={e} busy={busy === e.key}
@@ -523,20 +521,20 @@ function BotConfigPanel({ bot }: { bot: string }) {
               </div>
             )
           })}
-          <div className="h2" style={groupHeadStyle}>Add key</div>
-          <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <div className="h2 text-[12px] tracking-[.04em] uppercase opacity-70 mb-1.5">Add key</div>
+          <table className="w-full border-collapse">
             <tbody>
               <tr>
-                <td style={{ padding: '5px 8px 5px 0' }}>
-                  <input className="field" style={{ width: 160 }} placeholder="NEW_KEY"
+                <td className="py-1.25 pr-2">
+                  <input className="field w-40" placeholder="NEW_KEY"
                     value={newKey} onChange={e => setNewKey(e.target.value.toUpperCase())} />
                 </td>
-                <td style={{ padding: '5px 0' }}>
-                  <input className="field" style={{ width: '100%' }} placeholder="value"
+                <td className="py-1.25">
+                  <input className="field w-full" placeholder="value"
                     value={newVal} onChange={e => setNewVal(e.target.value)}
                     onKeyDown={e => { if (e.key === 'Enter') void addNew() }} />
                 </td>
-                <td style={{ padding: '5px 0 5px 8px', whiteSpace: 'nowrap' }}>
+                <td className="py-1.25 pl-2 whitespace-nowrap">
                   <button className="btn" disabled={!newKey.trim() || busy === newKey.trim()} onClick={addNew}>Add</button>
                 </td>
               </tr>
@@ -545,15 +543,15 @@ function BotConfigPanel({ bot }: { bot: string }) {
         </div>
       )}
       {dirty && (
-        <div className="row" style={{ gap: 12, alignItems: 'center', marginTop: 12 }}>
-          <span className="small" style={{ color: 'var(--warn)' }}>⚠️ Saved to disk — restart to apply.</span>
-          <button className="btn" style={{ background: '#241414', border: '1px solid #7a3838', color: '#f0a0a0' }}
+        <div className="row gap-3 items-center mt-3">
+          <span className="small text-warn">⚠️ Saved to disk — restart to apply.</span>
+          <button className="btn bg-[#241414] border border-[#7a3838] text-[#f0a0a0]"
             disabled={busy === '__restart'} onClick={restart}>
             {busy === '__restart' ? 'Restarting…' : 'Restart to apply'}
           </button>
         </div>
       )}
-      <div className="tiny faint" style={{ marginTop: 8 }}>
+      <div className="tiny faint mt-2">
         By default no sign-in is needed on this machine or the tailnet, so anyone there can read and change this. Secret-named keys stay masked until “Reveal”.
       </div>
     </div>
@@ -570,10 +568,10 @@ function ChannelStatusPanel({ bot }: { bot: string }) {
   const down = states.filter(c => c.health === 'not-connected')
 
   return (
-    <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
-      <div className="row between" style={{ marginBottom: 8 }}>
+    <div className="border border-line rounded-[8px] p-3 mb-3">
+      <div className="row between mb-2">
         <div className="mono-sm">Reachability <span className="tiny faint">observed, not declared</span></div>
-        <div className="row" style={{ gap: 6 }}>
+        <div className="row gap-1.5">
           {/* Same "observed not declared" spirit as the panel title: `model` is
               only the --model flag BOT_CMD declares (almost never set, and
               stale the instant a `/model` switch happens in the REPL).
@@ -615,7 +613,7 @@ function ChannelStatusPanel({ bot }: { bot: string }) {
           different models, and 🤖 marks how much of each model's spend was
           sub-agents. Same today-scoped numbers as the fleet card. */}
       {!!me.modelsToday?.length && (
-        <div className="tiny faint" style={{ marginBottom: 8, lineHeight: 1.6 }}>
+        <div className="tiny faint mb-2 leading-[1.6]">
           today {money(me.costToday)} · {modelMix(me.modelsToday, 4).join(' · ')}
           {/* The legend earns its space only when a 🤖 is actually on screen. */}
           {me.modelsToday.some(m => m.subMessages > 0) && (
@@ -624,28 +622,28 @@ function ChannelStatusPanel({ bot }: { bot: string }) {
         </div>
       )}
       {me.provider ? (
-        <div className="tiny" style={{ color: me.typedWeb ? undefined : 'var(--warn)' }}>
+        <div className={me.typedWeb ? 'tiny' : 'tiny text-warn'}>
           {me.typedWeb
             ? 'Runs on a local model: web chat is typed into its session. No other channel works.'
             : 'Runs on a local model and its .mcp.json has no web server: nothing reaches it but schedules.'}
         </div>
       ) : states.length === 0 ? (
-        <div className="tiny" style={{ color: 'var(--warn)' }}>
+        <div className="tiny text-warn">
           No channels declared — this bot will start, report healthy, and be unreachable on every surface.
         </div>
       ) : (
         <>
           <ChannelChips states={states} declared={me.channels} delivery={me.delivery} running={me.running} />
-          <div style={{ marginTop: 10 }}>
+          <div className="mt-2.5">
             {states.map(c => (
-              <div key={c.spec} className="tiny" style={{ marginBottom: 3 }}>
+              <div key={c.spec} className="tiny mb-0.75">
                 <span className="mono-sm">{c.name}</span>{' '}
                 <span className="faint">{c.detail}</span>
               </div>
             ))}
           </div>
           {down.length > 0 && (
-            <div className="tiny" style={{ color: 'var(--err)', marginTop: 8 }}>
+            <div className="tiny text-err mt-2">
               ⚠ Declared but not running: {down.map(c => c.name).join(', ')} — messages sent here are lost, not queued.
             </div>
           )}
@@ -665,7 +663,7 @@ function BotLinksPanel({ bot }: { bot: string }) {
 // Chat is a tab now; the Terminal view, where commands are typed into the live session, is here.
 export function TerminalLink({ bot }: { bot: string }) {
   return (
-    <div className="card bot-talk" style={{ marginBottom: 18 }} data-testid="bot-terminal">
+    <div className="card flex items-center justify-between gap-3 flex-wrap mb-4.5" data-testid="bot-terminal">
       <span className="small muted">Type a command into {bot}'s live session.</span>
       <Link className="btn ghost" to={`/terminal?bot=${encodeURIComponent(bot)}`}>Terminal</Link>
     </div>
@@ -687,11 +685,11 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
       <Panel state={state} what={`Inspecting ${bot}`}>
         {inv => (
           <>
-            <div className="bot-title" style={{ marginBottom: 14 }}>
-              <h1 style={{ margin: '0 0 4px', fontSize: 26, letterSpacing: '-0.02em' }}>
-                {inv.bot}<span className="botname-host" style={{ fontSize: 18 }}>@{host ?? '…'}</span>
+            <div data-testid="bot-title" className="flex items-start gap-2.5 mb-3.5">
+              <h1 className="m-0 mb-1 text-[26px] tracking-[-0.02em] min-w-0 wrap-anywhere">
+                {inv.bot}<span className="botname-host text-[18px]">@{host ?? '…'}</span>
               </h1>
-              <span className="sp" />
+              <span className="flex-auto" />
               <ReachButtons bot={bot} />
             </div>
             <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
@@ -715,8 +713,8 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
                 <ModelEffortPanel bot={bot} />
                 <ChannelStatusPanel key={life} bot={bot} />
                 <BotConfigPanel bot={bot} />
-                <div className="small faint" style={{ marginTop: 18 }}>
-                  Folder <span className="mono-sm" style={{ wordBreak: 'break-all' }}>{inv.dir}</span>
+                <div className="small faint mt-4.5">
+                  Folder <span className="mono-sm break-all">{inv.dir}</span>
                 </div>
               </>
             )}

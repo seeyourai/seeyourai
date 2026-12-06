@@ -4,7 +4,7 @@
 // way it is kept in memory once read, so each is built or read at most once per process.
 
 import { join } from 'node:path'
-import { assets, BUDDY_BUNDLE, EYEBOT_VRM, SOURCE_ROOT, UI_BUNDLE } from '../lib/core/assets.ts'
+import { assets, BUDDY_BUNDLE, EYEBOT_VRM, SOURCE_ROOT, UI_BUNDLE, UI_CSS } from '../lib/core/assets.ts'
 
 const js = async (entry: string): Promise<Uint8Array | null> => {
   const res = await Bun.build({
@@ -15,6 +15,21 @@ const js = async (entry: string): Promise<Uint8Array | null> => {
   })
   if (!res.success || !res.outputs[0]) return null
   return new Uint8Array(await res.outputs[0].arrayBuffer())
+}
+
+/**
+ * The dashboard's Tailwind CSS (src/ui/tailwind.css): the utility classes src/ui/** uses. Tailwind
+ * runs in a child process of its own that ends when it is done, so the daemon never holds it in
+ * memory. null when Tailwind is not installed (a checkout installed without dev dependencies):
+ * the page then has styles.css alone and most pages look broken, so the build is tried again on
+ * the next page load.
+ */
+async function tailwindCss(): Promise<Uint8Array | null> {
+  const cli = join(SOURCE_ROOT, 'node_modules', '@tailwindcss', 'cli', 'dist', 'index.mjs')
+  const p = Bun.spawn([process.execPath, cli, '-i', join(SOURCE_ROOT, 'src/ui/tailwind.css'), '--minify'], { cwd: SOURCE_ROOT, stdout: 'pipe', stderr: 'pipe' })
+  const [out, err, code] = await Promise.all([new Response(p.stdout).arrayBuffer(), new Response(p.stderr).text(), p.exited])
+  if (code !== 0) throw new Error(`tailwind exited ${code}: ${err.trim().slice(0, 500)}`)
+  return new Uint8Array(out)
 }
 
 /**
@@ -43,6 +58,7 @@ async function eyebotVrm(): Promise<Uint8Array> {
 /** Each built file (a repository-style path, as a binary names it) and how to build it. */
 export const BUILT: Readonly<Record<string, () => Promise<Uint8Array | null>>> = {
   [UI_BUNDLE]: () => js('src/ui/main.tsx'),
+  [UI_CSS]: tailwindCss,
   [BUDDY_BUNDLE]: () => js('packages/buddy-sdk/src/three.ts'),
   [EYEBOT_VRM]: eyebotVrm,
 }

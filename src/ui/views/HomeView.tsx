@@ -8,7 +8,7 @@
 // computer's name and address), and each local bot's own verdict, GET /api/bot/<name>/state,
 // the same one its page shows. Nothing here has an endpoint of its own.
 
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
 import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer } from '../api.ts'
@@ -45,7 +45,7 @@ export function lastLine(b: Pick<BotBrief, 'lastChat' | 'lastActivity' | 'remote
 function Avatar({ b, tone }: { b: BotBrief; tone: string }) {
   const name = b.remote?.bot ?? b.bot
   return (
-    <span className="av" style={b.emoji ? undefined : { background: botColor(b.bot), color: '#111' }} aria-hidden>
+    <span className={b.emoji ? 'av' : 'av bg-(--bg-c) text-[#111]'} style={b.emoji ? undefined : { '--bg-c': botColor(b.bot) } as CSSProperties} aria-hidden>
       {b.emoji || name.charAt(0).toUpperCase()}
       <span className={`st ${tone}`} />
     </span>
@@ -156,7 +156,7 @@ export function WaitingList({ items, emojiOf }: { items: BoardWaiting[]; emojiOf
       <div className="botlist">
         {items.map(i => (
           <Link key={`${i.bot}/${i.id}`} className="botrow" to={taskHref(i.bot, i.id)}>
-            <span className="av" style={emojiOf.get(i.bot) ? undefined : { background: botColor(i.bot), color: '#111' }} aria-hidden>
+            <span className={emojiOf.get(i.bot) ? 'av' : 'av bg-(--bg-c) text-[#111]'} style={emojiOf.get(i.bot) ? undefined : { '--bg-c': botColor(i.bot) } as CSSProperties} aria-hidden>
               {emojiOf.get(i.bot) || i.bot.charAt(0).toUpperCase()}
             </span>
             <span className="t">
@@ -213,7 +213,7 @@ export function HomeView() {
   return (
     <div className="home" data-testid="home">
       <div className="ph"><h1>Your bots</h1><span className="sp" /><NewBot /></div>
-      {list.error && <div style={{ marginBottom: 10 }}><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
+      {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : emojiOf.get(k.slice(4)) || '⚠️')} />
       <WaitingOnYou emojiOf={emojiOf} />
@@ -222,7 +222,7 @@ export function HomeView() {
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
           <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
           {/* A computer not answering: its last-known bots, greyed. */}
-          <div className="botlist" style={g.reachable ? undefined : { opacity: 0.55 }}>
+          <div className={g.reachable ? 'botlist' : 'botlist opacity-55'}>
             {g.bots.length
               ? g.bots.map(b => <BotRow key={b.bot} b={b} state={stateOf.get(b.bot)} seenTs={seen[b.bot]} now={now} />)
               : <div className="botrow empty-row"><span className="muted small">No bots on this computer yet.</span><span className="sp" /><NewBot /></div>}
@@ -260,7 +260,7 @@ function Welcome({ peers }: { peers: Peer[] | null }) {
         <Link className={`btn big welcome-go ${notReady ? 'ghost' : ''}`} to="/new">Make my first bot</Link>
       </div>
       <PhoneCard self={peers?.find(p => p.self) ?? null} />
-      <p className="hint" style={{ textAlign: 'center' }}>Already have bots? This screen only shows when there are none.</p>
+      <p className="hint text-center">Already have bots? This screen only shows when there are none.</p>
     </div>
   )
 }
@@ -275,7 +275,7 @@ function PhoneCard({ self }: { self: Peer | null }) {
   return (
     <div className="card phone-card" data-testid="phone-card">
       {url && <QrCode text={url} />}
-      <div className="wrap" style={{ minWidth: 0 }}>
+      <div className="wrap min-w-0">
         <b>Then use it from your phone</b>
         <div className="small muted">
           {url

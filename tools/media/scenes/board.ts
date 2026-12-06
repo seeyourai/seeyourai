@@ -60,7 +60,7 @@ export const scenes: Scene[] = [
   shot('bot-work-summary-phone', "A bot's page with its work in progress and queued on top, the lines linking to the cards (phone)", 'board', {
     path: '/bot/researchbot', size: [390, 844], motion: 'reduce',
     ready: `${drawn} && !!document.querySelector('[data-testid="work-summary"] a.wq-card') && ${text('Summarise the energy tariffs')}`,
-    final: `!!document.querySelector('.bot-title [data-testid="reach"]')`,
+    final: `!!document.querySelector('[data-testid="bot-title"] [data-testid="reach"]')`,
   }),
   // Activity opens on the Work view and its Status changes: the lines that tell where things stand, newest first,
   // by day, the card's title a link, the reason under the line it was given for. A row that has more to show has a Details button.

@@ -6,6 +6,7 @@
 // numbers into a demo shell, the same idea is rebuilt here against the actual
 // /api/usage shape, in the same spirit: plain SVG, no chart library.
 
+import type { CSSProperties } from 'react'
 import { api, compact, money, type Usage } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { Panel, Stat } from '../components/basics.tsx'
@@ -14,33 +15,33 @@ import { CostTimeline } from '../components/CostTimeline.tsx'
 /** Cost split across input / output / cache, as one proportional bar. */
 function CostSplit({ u }: { u: Usage }) {
   const parts = [
-    { k: 'cache read', v: u.breakdown.cacheRead, c: '#38bdf8' },
-    { k: 'cache write', v: u.breakdown.cacheWrite, c: '#a78bfa' },
-    { k: 'output', v: u.breakdown.output, c: 'var(--accent-to)' },
-    { k: 'input', v: u.breakdown.input, c: 'var(--accent-from)' },
+    { k: 'cache read', v: u.breakdown.cacheRead, c: 'bg-[#38bdf8]' },
+    { k: 'cache write', v: u.breakdown.cacheWrite, c: 'bg-[#a78bfa]' },
+    { k: 'output', v: u.breakdown.output, c: 'bg-accent-to' },
+    { k: 'input', v: u.breakdown.input, c: 'bg-accent-from' },
   ].filter(p => p.v > 0)
   const total = parts.reduce((a, p) => a + p.v, 0) || 1
 
   return (
     <div className="card">
-      <div className="row between" style={{ marginBottom: 10 }}>
-        <span className="tiny faint" style={{ textTransform: 'uppercase', letterSpacing: '.08em' }}>Where the money goes</span>
+      <div className="row between mb-2.5">
+        <span className="tiny faint uppercase tracking-[.08em]">Where the money goes</span>
         <span className="mono-sm">{money(total)}</span>
       </div>
-      <div style={{ display: 'flex', height: 10, borderRadius: 999, overflow: 'hidden', background: 'var(--raised)' }}>
+      <div className="flex h-2.5 rounded-full overflow-hidden bg-raised">
         {parts.map(p => (
-          <div key={p.k} style={{ width: `${(p.v / total) * 100}%`, background: p.c }} title={`${p.k} — ${money(p.v)}`} />
+          <div key={p.k} className={`w-(--w) ${p.c}`} style={{ '--w': `${(p.v / total) * 100}%` } as CSSProperties} title={`${p.k} — ${money(p.v)}`} />
         ))}
       </div>
-      <div className="row" style={{ gap: 14, marginTop: 10, flexWrap: 'wrap' }}>
+      <div className="row gap-3.5 mt-2.5 flex-wrap">
         {parts.map(p => (
-          <span key={p.k} className="tiny muted row" style={{ gap: 6 }}>
-            <span className="dot" style={{ background: p.c }} />
+          <span key={p.k} className="tiny muted row gap-1.5">
+            <span className={`dot ${p.c}`} />
             {p.k} <span className="faint mono-sm">{money(p.v)}</span>
           </span>
         ))}
       </div>
-      <div className="tiny faint" style={{ marginTop: 10 }}>
+      <div className="tiny faint mt-2.5">
         Cache reads are billed at a fraction of input price — a large cache-read
         share is the pricing working, not waste.
       </div>
@@ -53,18 +54,18 @@ function Ranked({ title, rows }: { title: string; rows: { label: string; value: 
   const max = Math.max(1, ...rows.map(r => r.value))
   return (
     <div className="card">
-      <div className="tiny faint" style={{ textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 12 }}>{title}</div>
+      <div className="tiny faint uppercase tracking-[.08em] mb-3">{title}</div>
       <div className="list">
         {rows.map(r => (
-          <div key={r.label} style={{ padding: '7px 0' }}>
-            <div className="row between" style={{ marginBottom: 5 }}>
-              <span className="small mono-sm" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.label}</span>
-              <span className="small mono-sm faint" style={{ flex: 'none', marginLeft: 10 }}>
-                {r.sub && <span style={{ marginRight: 8 }}>{r.sub}</span>}
+          <div key={r.label} className="py-[7px]">
+            <div className="row between mb-[5px]">
+              <span className="small mono-sm overflow-hidden text-ellipsis whitespace-nowrap">{r.label}</span>
+              <span className="small mono-sm faint flex-none ml-2.5">
+                {r.sub && <span className="mr-2">{r.sub}</span>}
                 {money(r.value)}
               </span>
             </div>
-            <div className="bar"><i style={{ width: `${Math.max(1.5, (r.value / max) * 100)}%` }} /></div>
+            <div className="bar"><i className="w-(--w)" style={{ '--w': `${Math.max(1.5, (r.value / max) * 100)}%` } as CSSProperties} /></div>
           </div>
         ))}
       </div>
@@ -85,7 +86,7 @@ export function UsageView() {
             <Stat n={money(u.totals.cost)} k="all time" />
           </div>
 
-          <div className="grid cols4" style={{ marginTop: 12 }}>
+          <div className="grid cols4 mt-3">
             <Stat n={compact(u.totals.tokens.input)} k="input tokens" />
             <Stat n={compact(u.totals.tokens.output)} k="output tokens" />
             <Stat n={compact(u.totals.tokens.cacheRead)} k="cache reads" />
@@ -98,7 +99,7 @@ export function UsageView() {
           <div className="h2">Breakdown</div>
           <CostSplit u={u} />
 
-          <div className="grid cols2" style={{ marginTop: 12 }}>
+          <div className="grid cols2 mt-3">
             <Ranked
               title="By model"
               rows={u.models.slice(0, 8).map(m => ({
