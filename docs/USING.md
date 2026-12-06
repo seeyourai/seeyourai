@@ -341,10 +341,9 @@ files; each card says when it was updated and created, and **Done** shows its ne
 **Timeline**, the switch above the lanes, is what changed on the board, newest first and grouped by day:
 a card added, started, finished or moved, a note, a change of priority or place in the queue, an idea
 accepted. Each line says in plain words what happened and has the card's title as a link to the
-card's page; under it is why, when whoever made the change said, and `bot` or `you` says who made it. It opens
-on **Status changes**, the lines that tell where things stand; tap **Details** on one to see the other
-lines for that card since it last changed status (notes, edits, the reasons), and choose **All** to see
-every line. **Load older** goes further back. The same list for every bot on this computer is what
+card's page; under it is why, when whoever made the change said, and `bot` or `you` says who made it. It lists
+the status changes, the lines that tell where things stand; tap **Details** on one to see the other
+lines for that card since it last changed status and, on its newest status line, any since (notes, edits, the reasons). A card with no status change loaded has no line to open, so its notes and edits are on the card's own page. **Load older** goes further back. The same list for every bot on this computer is what
 **Activity** opens on (its **Work** view; **Messages & system** is next to it), and Home's
 **Working on now** has a **Timeline** link to it.
 
