@@ -33,6 +33,8 @@ export const HIDDEN_HINT = 'Stopped because the page was hidden. Nothing was sen
 
 export interface TrackLike extends TrackState {
   stop(): void
+  /** Live talk's mute() switches this off: a disabled track delivers silence and stays open. */
+  enabled?: boolean
   onunmute?: (() => void) | null
 }
 export interface StreamLike { readonly active: boolean; getTracks(): TrackLike[] }

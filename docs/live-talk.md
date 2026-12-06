@@ -54,6 +54,28 @@ button.onclick = () => live.start()  // inside a tap
 - **Busy is deaf.** A line sent while the bot is answering would queue behind that
   answer and the next line would be taken for a reply to the wrong one.
 
+### Mute the microphone
+
+`live.mute(on?)` (`on` omitted: toggle) silences the microphone while Live stays on: the mic is
+open, so unmuting is instant, but nothing it hears counts. `live.muted` reads it; the hook
+`onMute(muted, discarded)` says when it changes (`discarded`: muting threw away a turn that was
+still being said and not yet sent).
+
+- Muted, there is no speech detection, no turn starts, nothing is sent, and no clap counts. A turn
+  still being said, and one whose end was only being waited for, is dropped, not sent.
+- The bot may go on speaking, and an answer that was already on its way is still delivered. Live
+  does not go off.
+- **Muted time is not silence.** The silence limit (`idleOffMs`, 60 s) does not run while muted,
+  and restarts from the moment of unmuting. A forgotten mute is bounded by its own limit
+  instead: `mutedMaxMs` (`MUTED_MAX_MS`, 30 min) ends Live as `idle`; `Infinity` switches it off.
+  In the Android call it is `Infinity` (see below): the call is what a person hangs up.
+- It ends with Live: stopping, or any other end, unmutes, and a new Live starts unmuted. A mute
+  asked while Live is off is ignored (`false`).
+- The tracks of the mic stream are disabled, not stopped (`MediaStreamTrack.enabled`), and they
+  are enabled again before the stream is handed back.
+
+![Live talk muted, on a phone](media/talk-live-muted.webp)
+
 ### Why it went off
 
 | `why` | when |
@@ -144,7 +166,9 @@ created with needs a `meter`.
 ```ts
 button.onclick = () => sdk.live.start()   // inside a tap; refused while a held recording is on its way
 sdk.live.stop()
-sdk.getState().live   // { on, phase, end, note, detail }, codes only; also sdk.on('live', …)
+sdk.getState().live   // { on, phase, micMuted, end, note, detail }, codes only; also sdk.on('live', …)
+await sdk.live.mute()      // toggle; mute(true) / mute(false); resolves to whether it is muted now
+                           // (refused while Live is off, and by profiles without `live`)
 sdk.can('live')       // the profile's capability
 sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', 'meter'; null = it can
 ```
@@ -191,6 +215,20 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
   locked and does not end after 60 s of silence; every other limit stays. If the app refuses the
   call (another call is on), Live is stopped again with a notice. Another bot in the picker ends
   Live, and with it the call. In a browser, or an app without the capability, none of this exists.
+- **Muting the microphone in a call.** In the app, muting is the call's too. The page tells the
+  app, and the app can tell the page, only when `capabilities.call` is 3 or more (an app at 2
+  gets none of these messages and keeps working as before):
+  - page to app: `call('call.muted', { muted: boolean })`, sent when a call is placed (only if it
+    started muted) and every time the mute changes while the call is on, and not twice with the
+    same value; sent after the call was answered, never before.
+  - app to page: the event `call.mute` with `{ muted?: boolean }` (omitted: toggle), for the
+    notification's mute action or a headset button. A value that is not a boolean is ignored,
+    and so is one with no call on. The page does it (`sdk.live.mute`) and answers with
+    `call.muted` with the state that results, so the app can show what is true.
+  - Live ends with the call, so there is no `call.muted` for "unmuted by the end": a call that
+    ends is over, and the next one starts unmuted.
+  In a call the page sets `mutedMaxMs: Infinity` (with `idleOffMs: Infinity`): a muted call is
+  not ended for being quiet, only hung up.
 - Early transcription: only with `VoiceHost.early`. `PageSdkOptions.live` sets the
   pauses and limits; `stayAwake` keeps the screen on.
 

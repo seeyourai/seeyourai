@@ -32,7 +32,7 @@ export { clipEnvelope, loudness } from './browser/dom-envelope.ts'
 export { createLevelTracker, rmsDb, type Level, type LevelTracker, type MeterFrame } from './browser/level.ts'
 export { createTurnDetector, type TurnEvent, type TurnOptions } from './browser/turns.ts'
 export {
-  CLAP_HOLD_MAX_MS, CLAP_HOLD_MS, createLive, CUE_GUARD_MS, PAUSED_MAX_MS,
+  CLAP_HOLD_MAX_MS, CLAP_HOLD_MS, createLive, CUE_GUARD_MS, MUTED_MAX_MS, PAUSED_MAX_MS,
   type ClapCue, type ClapNews, type Live, type LiveClapOptions, type LiveDeps, type LiveEnd, type LiveHooks, type LiveOptions, type LivePhase, type LiveTurn,
 } from './browser/live.ts'
 export { CLAP_DEFAULTS, createClapDetector, measureFrame, pendingMaxMs, type ClapDetector, type ClapJudgement, type ClapOptions, type ClapSignal } from './browser/clap.ts'
@@ -40,6 +40,10 @@ export {
   createRecorder, MIN_BLOB_BYTES, MIN_HOLD_MS, pickMime, RELEASE_MIC_AFTER_MS, TAIL_MS,
   type RecDrop, type Recorder, type RecorderDeps, type RecorderHooks, type RecorderLike, type RecPhase, type StreamLike,
 } from './browser/recorder.ts'
+export {
+  CANCEL_DRAG_PX, CANCELLED_FLASH_MS, classifyDrag, createHoldGesture, DRAG_HYSTERESIS_PX, gestureStep, LOCK_DRAG_PX, timerText,
+  type GestureAction, type GestureEvent, type GesturePhase, type GestureState, type GestureView, type HoldGesture, type HoldGestureDeps, type Point,
+} from './browser/hold-gesture.ts'
 export { createSpeaker, type SpeechEnvelope, type SpeechOutputs } from './browser/speaker.ts'
 export { playPieces, type PieceOutputs, type RenderedPiece } from './browser/pieces.ts'
 export { MAX_PIECE, MAX_REPLY, splitSpeech } from './browser/sentences.ts'

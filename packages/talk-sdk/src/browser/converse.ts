@@ -95,6 +95,8 @@ export interface ConverseState {
   phase: ConversePhase
   /** Live talk is on: the mic stays open between turns. Show that it is, all the time. */
   live: boolean
+  /** The microphone is muted (live.mute()): live talk is on, but nothing it hears counts. Always false while it is off. */
+  micMuted: boolean
   /** The last thing heard or typed. */
   heard: string
   note: ConverseNote | null
@@ -165,7 +167,7 @@ export function createConverse<R extends ConverseReply = ConverseReply>(io: Conv
   const retryMs = o.retryMs ?? 2000
   const minPollMs = o.minPollMs ?? 1000
 
-  let state: ConverseState = { phase: 'idle', live: false, heard: '', note: null }
+  let state: ConverseState = { phase: 'idle', live: false, micMuted: false, heard: '', note: null }
   const subs = new Set<() => void>()
   const listeners = new Map<keyof ConverseEvents<R>, Set<(d: never) => void>>()
   const emit = <K extends keyof ConverseEvents<R>>(event: K, data: ConverseEvents<R>[K]) => {
@@ -416,7 +418,7 @@ export function createConverse<R extends ConverseReply = ConverseReply>(io: Conv
     try { awake?.() } catch { /* */ }
     awake = null
     if (why && why !== 'stopped') commit({ note: why })
-    commit({ live: false })
+    commit({ live: false, micMuted: false })
     news.end(why ?? 'stopped', detail)
     // A question already asked is still being answered: that phase ends itself.
     if (state.phase !== 'thinking') commit({ phase: 'idle' })
@@ -450,6 +452,7 @@ export function createConverse<R extends ConverseReply = ConverseReply>(io: Conv
         else if (p === 'paused') { commit({ phase: 'paused' }); news.step('paused') }
       },
       onClap: n => emit('clap', n),
+      onMute: muted => commit({ micMuted: muted }),
       onLevel: l => emit('level', l),
       prepare: o.early ? (audio, signal) => io.hear(audio, { signal, early: true }) : undefined,
       async onUtterance(audio, turn) {
@@ -552,6 +555,8 @@ export function createConverse<R extends ConverseReply = ConverseReply>(io: Conv
       pause(): boolean { return lv?.pause() ?? false },
       /** Listen again. False = not paused. */
       resume(): boolean { return lv?.resume() ?? false },
+      /** Mute (true), unmute (false) or toggle (omitted) the MICROPHONE: live talk stays on, nothing it hears counts, the bot may still speak. Returns whether it is muted now (false when live talk is off). */
+      mute(on?: boolean): boolean { return lv?.mute(on) ?? false },
       /** Why it can never start here: no level meter. null = it can. */
       missing(): 'meter' | null { return deps.meter ? null : 'meter' },
     },

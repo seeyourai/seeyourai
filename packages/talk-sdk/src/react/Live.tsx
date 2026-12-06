@@ -1,12 +1,12 @@
 // Live talk: the switch, and the sign that is there for as long as the mic is on.
 
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PageSDK, SdkBot, SdkState } from '../browser/sdk.ts'
 import { justOff, watchOff } from './just-off.ts'
-import { Ring, StopIcon, WavesIcon } from './icons.tsx'
+import { MicIcon, MicOffIcon, Ring, StopIcon, WavesIcon } from './icons.tsx'
 import { MicLevel } from './MicLevel.tsx'
 import { useOrbLook } from './Orb.tsx'
-import { LIVE_WORDS, liveNote, ORB_WORDS, type LiveWords, type OrbWords } from './words.ts'
+import { LIVE_WORDS, liveNote, MUTE_WORDS, ORB_WORDS, type LiveWords, type MuteWords, type OrbWords } from './words.ts'
 
 interface P { sdk: PageSDK<SdkBot>; state: SdkState; words?: LiveWords }
 
@@ -43,13 +43,16 @@ export function LiveSign({ sdk, state, words = LIVE_WORDS, orbWords = ORB_WORDS,
   if (!live.on) return null
   // (The mic is listened to while somebody may talk: only then is there a level.)
   const open = live.phase === 'listening' || live.phase === 'hearing'
+  // Muted: nothing it hears counts, so no level and no "listening" (live.mute).
+  const muted = live.micMuted === true
   return (
-    <div className={`psdk-sign ${live.phase}`.trim() + (className && ` ${className}`)}>
+    <div className={`psdk-sign ${live.phase}${muted ? ' muted' : ''}`.trim() + (className && ` ${className}`)}>
       <span className="psdk-sign-dot" aria-hidden="true" />
-      <span className="psdk-sign-on">{words.micOn}</span>
+      <span className="psdk-sign-on">{muted ? (words.micMuted ?? LIVE_WORDS.micMuted) : words.micOn}</span>
       <span className="psdk-sign-doing">
-        {open ? <MicLevel sdk={sdk} words={null} /> : look === 'understanding' || look === 'thinking' ? <Ring /> : null}
-        <span className="psdk-sign-word">{orbWords[look]}</span>
+        {muted ? (look === 'understanding' || look === 'thinking' ? <Ring /> : null)
+          : open ? <MicLevel sdk={sdk} words={null} /> : look === 'understanding' || look === 'thinking' ? <Ring /> : null}
+        <span className="psdk-sign-word">{muted && open ? '' : orbWords[look]}</span>
       </span>
       {stop && <LiveButton sdk={sdk} state={state} words={words} stop={words.stopShort} />}
     </div>
@@ -60,4 +63,49 @@ export function LiveSign({ sdk, state, words = LIVE_WORDS, orbWords = ORB_WORDS,
 export function LiveNews({ state, words = LIVE_WORDS }: { state: SdkState; words?: LiveWords }) {
   const text = liveNote(state.live, state.bot ?? '', words)
   return text ? <div className={`psdk-news${state.live.end === 'stopped' ? '' : ' warn'}`} role="status">{text}</div> : null
+}
+
+/**
+ * Mute the microphone while Live is on (live.mute): Live stays on and the bot may go on speaking,
+ * but nothing the mic hears counts. A real button: its name says what a tap does, `aria-pressed`
+ * says it is muted, and a change is announced. Nothing while Live is off (a mute ends with it).
+ * `small`: one picture, for a composer row.
+ */
+export function MuteButton({ sdk, state, small, words = MUTE_WORDS, className = '', disabled }: {
+  sdk: PageSDK<SdkBot>
+  state: SdkState
+  words?: MuteWords
+  small?: boolean
+  className?: string
+  disabled?: boolean
+}) {
+  const { on, micMuted } = state.live
+  // (Told to a screen reader when it changes, not when the button first appears.)
+  const [said, setSaid] = useState('')
+  const first = useRef(true)
+  useEffect(() => {
+    if (first.current) { first.current = false; return }
+    setSaid(micMuted ? words.saidMuted : words.saidOn)
+  }, [micMuted, words.saidMuted, words.saidOn])
+  if (!on) return null
+  const label = micMuted ? words.unmute : words.mute
+  return (
+    <>
+      <button type="button" className={`psdk-mute${small ? ' small' : ''}${micMuted ? ' on' : ''}${className && ` ${className}`}`} aria-pressed={micMuted} aria-label={label} title={label}
+        disabled={disabled} onClick={() => void sdk.live.mute().catch(() => { /* off by now */ })}>
+        {micMuted ? <MicOffIcon /> : <MicIcon />}{!small && <span>{micMuted ? words.unmuteShort : words.muteShort}</span>}
+      </button>
+      <span className="psdk-sr" role="status">{said}</span>
+    </>
+  )
+}
+
+/** "Muted", where nobody can miss it: for the stage, while the microphone is muted. Nothing otherwise. */
+export function MutedBanner({ state, words = MUTE_WORDS, className = '' }: { state: SdkState; words?: MuteWords; className?: string }) {
+  if (!state.live.on || !state.live.micMuted) return null
+  return (
+    <div className={`psdk-muted-banner${className && ` ${className}`}`}>
+      <MicOffIcon /><span><b>{words.muted}</b></span>
+    </div>
+  )
 }

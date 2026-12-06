@@ -98,13 +98,13 @@ export function fakeMic(clock: FakeClock, o: {
   /** Fresh tracks begin muted (the device is still waking up). */
   muted?: boolean
 } = {}) {
-  interface FakeTrack { stopped: boolean; muted: boolean; onunmute: (() => void) | null; stop(): void }
+  interface FakeTrack { stopped: boolean; muted: boolean; enabled: boolean; onunmute: (() => void) | null; stop(): void }
   const tracks: FakeTrack[] = []
   const recorders: FakeRecorder[] = []
   let pendingGrant: (() => void) | null = null
   let manual = false
   const stream = (): StreamLike => {
-    const track: FakeTrack = { stopped: false, muted: !!o.muted, onunmute: null, stop() { this.stopped = true } }
+    const track: FakeTrack = { stopped: false, muted: !!o.muted, enabled: true, onunmute: null, stop() { this.stopped = true } }
     tracks.push(track)
     return { get active() { return !track.stopped }, getTracks: () => [track] }
   }

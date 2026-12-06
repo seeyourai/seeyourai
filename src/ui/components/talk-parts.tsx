@@ -9,7 +9,8 @@ import { stripMarkers } from '../../lib/channels/chat-markers.ts'
 import { stripSuffix } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { FEATURED_VOICES, isKokoro, HIGH_PITCH, prettyVoice, speechEngineSentence } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
-import { Conversation, HoldButton, LiveButton, LiveNews, Orb, ORB_WORDS, OrbWord } from '../../../packages/talk-sdk/src/ui.ts'
+import type { HoldGesture } from '../../../packages/talk-sdk/src/browser/hold-gesture.ts'
+import { Conversation, HoldButton, LiveButton, LiveNews, LockHint, MUTE_WORDS, MuteButton, MutedBanner, Orb, ORB_WORDS, OrbWord, RecordingBar, useHoldGesture } from '../../../packages/talk-sdk/src/ui.ts'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 
 // ---------------------------------------------------------------- explainers
@@ -67,11 +68,13 @@ export function micBlocked(state: SdkState, avail: VoiceAvailability | null): 'i
 
 /** The stage, or setting up speech in its place. With no microphone the card stays, its buttons
  *  off and the line under it saying why (MicNote). */
-export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup, onMinimize, details }: {
+export function OwnerStage({ sdk, state, avail, onPointerDown, gesture, now, setup, onMinimize, details }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   avail: VoiceAvailability | null
   onPointerDown: (e: RPointerEvent<HTMLElement>) => void
+  /** The recording bar's gestures (useHoldToTalk with `gesture`). */
+  gesture: HoldGesture
   now: number
   /** In its place: setting up speech. */
   setup?: ReactNode
@@ -82,7 +85,7 @@ export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup, onMin
 }) {
   const noMic = micBlocked(state, avail) === 'insecure'
   if (setup && !noMic) return setup
-  return <CardStage sdk={sdk} state={state} now={now} onPointerDown={onPointerDown} disabled={noMic || !avail?.transcribe.ok || !state.bot}
+  return <CardStage sdk={sdk} state={state} now={now} onPointerDown={onPointerDown} gesture={gesture} disabled={noMic || !avail?.transcribe.ok || !state.bot}
     note={noMic ? <MicNote /> : undefined} onMinimize={onMinimize} details={details} />
 }
 
@@ -90,6 +93,8 @@ export function OwnerStage({ sdk, state, avail, onPointerDown, now, setup, onMin
 const CARD_WORDS = { ...ORB_WORDS, idle: 'Ready to talk', error: 'Something went wrong' }
 /** With no bot picked there is no one to be ready for. */
 const NO_BOT_WORDS = { ...CARD_WORDS, idle: 'Pick a bot' }
+/** While the microphone is muted nothing is "listened" to. */
+const MUTED_WORDS = { ...CARD_WORDS, listening: MUTE_WORDS.muted, hearing: MUTE_WORDS.muted }
 
 const TOUCHED_KEY = 'sya:talk-avatar-touched'
 
@@ -98,11 +103,12 @@ const TOUCHED_KEY = 'sya:talk-avatar-touched'
  * rounded card in the bot's colour, its name and state on a tag over the card's foot, one line
  * of what to do, then a wide hold-to-talk bar where the thumb is and Live as a pill under it.
  */
-function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize, details }: {
+function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, onMinimize, details }: {
   sdk: PageSDK<SdkBot>
   state: SdkState
   now: number
   onPointerDown: (e: RPointerEvent<HTMLElement>) => void
+  gesture: HoldGesture
   disabled: boolean
   /** How to turn the microphone on: opened by the "Mic is off" button. */
   note?: ReactNode
@@ -122,15 +128,19 @@ function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize,
   const [help, setHelp] = useState(false)
   const helpId = useId()
   const on = state.live.on
-  const bar = on ? 'Stop live talk' : phase === 'recording' ? 'Let go to send' : phase === 'speaking' ? 'Hold to interrupt' : 'Hold to talk'
-  const line = state.status
+  const muted = on && state.live.micMuted
+  const held = useHoldGesture(gesture)
+  const barOn = held.active || held.cancelled
+  const bar = on ? 'Stop live talk' : held.locked ? 'Recording locked' : held.armed ? 'Let go to cancel' : phase === 'recording' ? 'Let go to send' : phase === 'speaking' ? 'Hold to interrupt' : 'Hold to talk'
+  const line = muted && !state.status && !state.live.note ? MUTE_WORDS.mutedLine : state.status
     || (on ? (state.live.note ? <LiveNews state={state} /> : 'Just talk, I am listening.')
       : state.live.end ? <LiveNews state={state} />
         : phase === 'idle' ? `Hold the button (or the space bar) and talk to ${bot || 'your bot'}, or tap Live.` : '')
   const orb = <div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>
   return (
-    <div className="talk-card-stage" style={bot ? avatarStyle(bot) : undefined}>
+    <div className={`talk-card-stage${on ? ' is-live' : ''}${muted ? ' is-muted' : ''}`} style={bot ? avatarStyle(bot) : undefined}>
       <div className="talk-card" onPointerDown={touch}>
+        <MutedBanner state={state} className="talk-card-muted" />
         {bot ? <BotAvatar key={bot} bot={bot} talk={sdk} touch fallback={orb} onShown={s => setDrawn(s !== 'none')} /> : <div className="bot-avatar-fallback">{orb}</div>}
         {drawn && !touched && <span className="talk-card-hint" aria-hidden="true">tap me · drag me</span>}
         {onMinimize && (
@@ -140,10 +150,13 @@ function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize,
         )}
         <div className="talk-card-tag">
           <NameTo bot={bot} details={details} />
-          <OrbWord sdk={sdk} state={state} now={now} words={noBot ? NO_BOT_WORDS : CARD_WORDS} className="talk-card-word" />
+          <OrbWord sdk={sdk} state={state} now={now} words={noBot ? NO_BOT_WORDS : muted ? MUTED_WORDS : CARD_WORDS} className="talk-card-word" />
         </div>
       </div>
-      <div className="talk-card-line" aria-live="polite">{noBot ? 'Pick a bot at the top to talk to.' : micOff ? `${micOffWords()}.` : line}</div>
+      {/* One slot, always as high as the bar, so nothing moves when the bar comes and goes. */}
+      <div className="talk-card-line" aria-live={barOn ? 'off' : 'polite'}>
+        {barOn ? <RecordingBar gesture={gesture} /> : noBot ? 'Pick a bot at the top to talk to.' : micOff ? `${micOffWords()}.` : line}
+      </div>
       <div className={`talk-card-bar ${phase}${on ? ' live' : ''}`}>
         {micOff ? (
           <button type="button" className="psdk-hold talk-card-fix" aria-expanded={help} aria-controls={helpId} onClick={() => setHelp(o => !o)}>
@@ -154,6 +167,9 @@ function CardStage({ sdk, state, now, onPointerDown, disabled, note, onMinimize,
             <span>{bar}</span>
           </HoldButton>
         )}
+        {!micOff && !on && <LockHint gesture={gesture} />}
+        {/* Beside Stop, not under it: the page is no taller for it (the sticky Live strip covers what is below the fold). */}
+        {on && <MuteButton sdk={sdk} state={state} className="talk-card-mute" />}
       </div>
       {micOff && <div id={helpId} className="talk-card-help" hidden={!help}>{note ?? <MicNote />}</div>}
       {!on && !micOff && sdk.can('live') && <div className="talk-card-live"><LiveButton sdk={sdk} state={state} disabled={disabled} /></div>}

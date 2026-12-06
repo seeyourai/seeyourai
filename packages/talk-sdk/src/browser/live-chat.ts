@@ -44,6 +44,8 @@ export interface LiveChatHost {
   silence(): void
   /** `unsent`: it went off with a finished line that was not sent. */
   onPhase(p: LivePhase, end?: LiveChatEnd, detail?: string, unsent?: boolean): void
+  /** The microphone was muted or unmuted (`discarded`: a sentence under way was dropped). Optional: a host that does not show it need not hear it. */
+  onMute?(muted: boolean, discarded: boolean): void
   onStep(s: LiveStep): void
   onNote(n: LiveNote, detail?: string): void
   /** These words are being sent now. */
@@ -139,6 +141,11 @@ export function createLiveChat(h: LiveChatHost) {
           else h.onPhase(p)
         },
         onLevel: l => h.onLevel(l),
+        onMute(muted, discarded) {
+          if (live !== me) return
+          if (discarded) unsent = false // (a clip held for a clap went with the mute)
+          h.onMute?.(muted, discarded)
+        },
         onUtterance: turnOf,
         ...(h.early() ? { prepare: (audio: Blob, signal: AbortSignal) => h.transcribe(audio, { early: true, signal }) } : {}),
         stopSpeech: () => h.hush(),
@@ -152,6 +159,9 @@ export function createLiveChat(h: LiveChatHost) {
     },
     stop,
     hide(): void { live?.hide() },
+    /** Mute, unmute or toggle the microphone (Live stays on); false = not on, or unmuted. */
+    mute(on?: boolean): boolean { return live?.mute(on) ?? false },
+    get muted(): boolean { return live?.muted ?? false },
     /** Say something nobody asked for just now; false = not while they talk or it is busy. */
     say(work: (turn: LiveTurn) => Promise<void>): boolean { return live?.say(work) ?? false },
     /** Quiet: what is being read stops, and the rest of it is not read. */

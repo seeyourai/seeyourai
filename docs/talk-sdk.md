@@ -157,6 +157,7 @@ talk.on('reply', r => showLine(r))
 button.onpointerdown = () => talk.press(); window.onpointerup = () => talk.release()
 talk.send('typed question')
 await talk.live.start()                                 // hands-free, until talk.live.stop()
+await talk.live.mute()                                  // deaf to the mic, Live stays on; mute(true|false); getState().micMuted
 ```
 
 **Sentence by sentence** (the first sound one sentence away, not one whole answer): give the io
@@ -219,6 +220,17 @@ const stop = followThread((after, signal) => myServer.lines(after, signal), host
 
 `followThread` long-polls (`GET …/messages?after=<id>&waitMs=25000` on the app talk API), hands
 the whole thread to `host.setLines` on every change, and resyncs by itself after a failure.
+
+### Mute the microphone during live talk (unreleased)
+
+`talk.live.mute(on?)` / `sdk.live.mute(on?)` (omitted: toggle) resolves to whether the mic is
+muted now; the state is `ConverseState.micMuted` / `SdkState.live.micMuted`. Live stays on, the
+bot may go on speaking, and nothing the mic hears counts: no turn starts, a half-said one is
+dropped, no claps. Muted time is not silence (the silence limit does not run and restarts on
+unmute; a forgotten mute ends Live as `idle` after `mutedMaxMs`, 30 min). It ends with Live and
+the next one starts unmuted. Additive: a profile that has no `live` refuses it (`live.mute` is
+in `SDK_METHODS`), and nothing existing changes. Details and the Android call messages:
+[live-talk.md](live-talk.md#mute-the-microphone).
 
 ### Clap clap: pause and resume live talk by clapping (unreleased)
 
@@ -352,6 +364,40 @@ function Talk({ sdk }) {
 
 `TalkStage`, `HoldButton`, `Orb`, `MicLevel`, the live pieces and the hooks work over a `createPageSDK`
 instance; `Answer` and `Conversation` (`lines`, e.g. from `followThread`) take plain props.
+
+**Mute button** (unreleased; opt in, nothing changes without it). `MuteButton` (`sdk`, `state`,
+`small`) is a real button with `aria-pressed`, named "Mute microphone" / "Unmute microphone", at
+least 44 px, and says the change to a screen reader; it draws nothing while live talk is off.
+`MutedBanner` is the unmistakable "Muted", `LiveSign` shows "Mic is muted" (and drops the level
+bars) once `state.live.micMuted`, and `useMuteKey(sdk)` makes `M` toggle it while live talk is on
+(never while typing, never with Ctrl, Cmd or Alt). Words: `MUTE_WORDS`, `LiveWords.micMuted`.
+
+![Live talk with its mute button](media/talk-live-mute-button.webp)
+![Live talk muted](media/talk-live-muted.webp)
+
+**Recording bar** (unreleased; opt in). Hold to talk with the Telegram-style bar: pass
+`useHoldToTalk(sdk, { gesture: true })`, which returns `gesture` as well as `onPointerDown`, and
+draw `<RecordingBar gesture={gesture} />` where the bar goes (a place that keeps its height, so
+nothing jumps) and `<LockHint gesture={gesture} />` inside a `position: relative` box that is the
+button's own (class `psdk-anchor`). Without `gesture: true` the hook, and every component above,
+behaves exactly as before: a release always sends.
+
+| What the person does | What happens |
+| --- | --- |
+| holds | red dot, the time `0:03` (from when the recorder is really running), "Slide to cancel", a lock above the button |
+| slides 80 px or more sideways and lets go | "Release to cancel" while past the line, then `talk.cancel()` and "Cancelled" for a moment; sliding back (a little short of the line) takes it back |
+| slides 80 px or more up | LOCKED: recording goes on with the finger lifted; the bar has the time, Cancel (`talk.cancel()`) and Send (`talk.stop()`) |
+| Escape (held, armed or locked) | `talk.cancel()` |
+| page hidden, or the pointer is lost | as before: hidden discards, a lost pointer ends the hold like a release that never cancels |
+| a short press, the space bar | as before (the too-short hint; the bar has no slide with a key, it says "Esc to cancel") |
+
+The rules are a plain module, `gestureStep` / `createHoldGesture` (`browser/hold-gesture.ts`, also
+exported from the core, with `CANCEL_DRAG_PX`, `LOCK_DRAG_PX`, `timerText`): pointer positions and a
+clock in, `start`, `stop` or `cancel` out. Words: `RECORDING_WORDS`.
+
+![Hold to talk, recording](media/talk-hold-recording.webp)
+![Slid to cancel](media/talk-hold-cancel-armed.webp)
+![Locked](media/talk-hold-locked.webp)
 
 **Styling.** Every class is `psdk-…`, and the colours and sizes are CSS variables declared at
 zero specificity, so set them anywhere above the pieces:

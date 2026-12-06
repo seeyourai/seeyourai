@@ -829,8 +829,25 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
   position: absolute; bottom: 12px; right: 12px; width: 44px; height: 44px; border-radius: 50%; border: 0; cursor: pointer;
   display: grid; place-items: center; background: rgb(255 255 255 / .8); color: #5a4a40; box-shadow: 0 2px 8px rgb(0 0 0 / .15);
 }
-.talk-card-line { min-height: 1.4em; text-align: center; color: var(--text-dim); padding: 0 12px; }
-.talk-card-bar { width: 100%; }
+.talk-card-line { width: 100%; box-sizing: border-box; min-height: 48px; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--text-dim); padding: 0 12px; }
+/* The recording bar takes the whole slot (it is as high as the slot: nothing moves). */
+.talk-card-line:has(.psdk-recbar) { padding: 0; }
+/* Live talk has no hold, so no bar to make room for: the line is as high as it was before the bar (the page is no taller). */
+.talk-card-stage.is-live .talk-card-line { min-height: 1.4em; }
+/* The lock rises at the button's right end: the bar stops short of it. */
+.talk-card-line:has(.psdk-recbar.lockable) { padding-inline-end: 66px; }
+.talk-card-line .psdk-recbar.lockable { padding-inline-end: 12px; }
+.talk-card-bar { position: relative; width: 100%; }
+/* The lock rises out of the top of the hold bar, at its right end. */
+.talk-card-bar .psdk-lock { right: 14px; }
+/* Muted: the card is ringed in amber, and the word sits where nobody can miss it. */
+.talk-card-muted { position: absolute; top: 12px; left: 12px; z-index: 2; box-shadow: 0 2px 10px rgb(0 0 0 / .2); }
+.talk-card-stage.is-muted .talk-card { box-shadow: 0 0 0 4px var(--warn), 0 8px 30px rgb(0 0 0 / .18); }
+.talk-card-stage.is-muted .talk-card > .bot-avatar { filter: grayscale(.6) brightness(.92); }
+.talk-card-stage.is-muted .talk-card-line { color: var(--warn); font-weight: 600; }
+.talk-card-bar.live { display: flex; gap: 8px; align-items: center; }
+.talk-card-bar.live .psdk-hold { flex: 1 1 auto; min-width: 0; width: auto; }
+.talk-card-bar .psdk-mute.talk-card-mute { flex: none; height: 64px; min-width: 112px; padding: 0 16px; font-size: 17px; }
 .talk-card-bar .psdk-hold {
   width: 100%; aspect-ratio: auto; height: 64px; border-radius: 999px; font-size: 20px; font-weight: 700; color: #fff;
   background: linear-gradient(135deg, var(--psdk-from), var(--psdk-to)); text-shadow: 0 1px 2px rgb(0 0 0 / .35);
@@ -843,6 +860,10 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 .talk-card-bar .talk-card-fix { background: var(--raised); color: var(--text); border: 1px solid var(--border); text-shadow: none; box-shadow: none; font-size: 18px; }
 .talk-card-help { width: 100%; }
 .talk-card-live .psdk-live { border-radius: 999px; }
+/* In the conversation's composer the bar floats over the thread just above it: no height of its own, so the page does not shift. */
+.talk-mini-bar { position: relative; height: 0; z-index: 4; }
+.talk-mini-bar > .psdk-recbar { position: absolute; left: 0; right: 0; bottom: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+.talk-mini-bar > .psdk-recbar.lockable { padding-inline-end: 112px; }
 /* The chat view's header: the avatar small and round; tap it to grow it back. */
 .talk-mini { display: flex; align-items: center; gap: 12px; padding: 6px 10px 6px 6px; margin-bottom: 8px; border-radius: 20px; background: var(--raised); animation: talk-mini-in .32s cubic-bezier(.2,.8,.2,1); }
 @keyframes talk-mini-in { from { transform: translateY(40%) scale(1.6); opacity: 0; } }

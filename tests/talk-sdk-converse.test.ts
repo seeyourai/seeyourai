@@ -321,6 +321,29 @@ describe('live talk', () => {
   })
 })
 
+describe('live talk: mute the microphone', () => {
+  test('mute() shows in the state, nothing said while muted is asked, unmute and stop clear it', async () => {
+    const r = liveRig({ replies: [{ id: 'b1', text: 'ice', audio: 'w1' }] })
+    expect(r.c.live.mute(true)).toBe(false) // not on: nothing to mute
+    expect(r.c.getState().micMuted).toBe(false)
+    await r.c.live.start()
+    await r.sound(ROOM, 600)
+    expect(r.c.live.mute()).toBe(true)
+    expect(r.c.getState()).toMatchObject({ live: true, micMuted: true, phase: 'listening' })
+    await r.sound(VOICE, 2000); await r.sound(ROOM, 2000)
+    expect(r.calls.ask).toEqual([])
+    expect(r.c.live.mute(false)).toBe(false)
+    expect(r.c.getState().micMuted).toBe(false)
+    await r.sound(ROOM, 300); await r.sound(VOICE, 900); await r.sound(ROOM, 1200); await r.run(200)
+    expect(r.calls.ask).toEqual(['what is a comet'])
+    r.c.live.mute(true)
+    r.c.live.stop()
+    await r.run(100)
+    expect(r.c.getState()).toMatchObject({ live: false, micMuted: false })
+    expect(r.open()).toBe(0)
+  })
+})
+
 describe('follow', () => {
   test('a new question cuts the wait off; its own answer is handled as usual', async () => {
     const r = rig({ replies: [{ id: 'b1', text: 'first', audio: 'w1' }] })

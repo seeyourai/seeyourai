@@ -10,7 +10,7 @@
 export const SDK_METHODS = [
   'info',
   'talk.start', 'talk.stop', 'talk.cancel', 'talk.autoSpeak', 'talk.replay',
-  'live.start', 'live.stop',
+  'live.start', 'live.stop', 'live.mute',
   'chat.send', 'chat.attach', 'chat.lines', 'chat.image', 'chat.react',
   'speak', 'hush',
   'voice.get', 'voice.set', 'voice.sample',
@@ -68,7 +68,7 @@ export const hasCapability = (p: Profile, cap: Capability): boolean => p.caps[ca
 /** The capability a method needs, when it needs one. */
 const NEEDS: Partial<Record<SdkMethod, Capability>> = {
   'chat.send': 'typing', 'chat.attach': 'attach', 'chat.react': 'react', 'bots.select': 'pickBot',
-  'live.start': 'live',
+  'live.start': 'live', 'live.mute': 'live',
 }
 
 /** Why `method` is refused for this page, or null when it is allowed. */

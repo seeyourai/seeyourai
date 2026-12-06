@@ -2,37 +2,47 @@
 // SDK and no clock: every step is settled by flushing promises.
 
 import { describe, expect, test } from 'bun:test'
-import { APP_LIVE, appBridge, createAppCall, type AppBridge } from '../src/ui/app-call.ts'
+import { APP_LIVE, appBridge, CALL_MUTE_CAPABILITY, createAppCall, type AppBridge } from '../src/ui/app-call.ts'
 import type { LiveOptions } from '../packages/talk-sdk/src/browser/live.ts'
 
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
 
-function fakes(o: { refuse?: string } = {}) {
+function fakes(o: { refuse?: string; call?: number } = {}) {
   const log: string[] = []
   let ended: ((d: unknown) => void) | null = null
+  let muteEvent: ((d: unknown) => void) | null = null
+  const listens: string[] = []
   const bridge: AppBridge = {
-    capabilities: { call: 2 },
+    capabilities: { call: o.call ?? CALL_MUTE_CAPABILITY },
     async call(name, args) {
       log.push(`${name} ${JSON.stringify(args)}`)
       if (name === 'call.start' && o.refuse) throw Object.assign(new Error(o.refuse), { code: 'failed' })
       return {}
     },
-    on(event, fn) { if (event === 'call.ended') ended = fn; return () => { ended = null } },
+    on(event, fn) {
+      listens.push(event)
+      if (event === 'call.ended') ended = fn
+      if (event === 'call.mute') muteEvent = fn
+      return () => { if (event === 'call.ended') ended = null; if (event === 'call.mute') muteEvent = null }
+    },
   }
-  const st = { bot: 'helperbot' as string | null, live: { on: false, phase: 'off' } }
+  const st = { bot: 'helperbot' as string | null, live: { on: false, phase: 'off', micMuted: false } }
   const subs = new Set<() => void>()
   const poke = () => { for (const f of [...subs]) f() }
   const sdk = {
     getState: () => st,
     subscribe: (fn: () => void) => { subs.add(fn); return () => { subs.delete(fn) } },
-    live: { stop: async () => { log.push('live.stop'); st.live = { on: false, phase: 'off' }; poke() } },
+    live: {
+      stop: async () => { log.push('live.stop'); st.live = { on: false, phase: 'off', micMuted: false }; poke() },
+      mute: async (on?: boolean) => { log.push(`live.mute ${on}`); st.live = { ...st.live, micMuted: on ?? !st.live.micMuted }; poke(); return st.live.micMuted },
+    },
   }
-  const set = (live: { on: boolean; phase: string }, bot?: string) => { st.live = live; if (bot) st.bot = bot; poke() }
+  const set = (live: { on: boolean; phase: string; micMuted?: boolean }, bot?: string) => { st.live = { micMuted: false, ...live }; if (bot) st.bot = bot; poke() }
   const opts: Array<LiveOptions | null> = []
   const host = { setLive: (p: LiveOptions | null) => { opts.push(p) } }
   const notes: Array<string | null> = []
   const make = () => createAppCall({ bridge, sdk, host, notice: t => notes.push(t) })!
-  return { log, bridge, sdk, set, host, opts, notes, make, appEnds: (reason: string) => ended?.({ reason }) }
+  return { log, bridge, sdk, set, host, opts, notes, make, listens, appEnds: (reason: string) => ended?.({ reason }), appMutes: (d?: unknown) => muteEvent?.(d) }
 }
 
 describe('appBridge', () => {
@@ -63,7 +73,8 @@ describe('createAppCall', () => {
     expect(APP_LIVE.keepWhenHidden).toBe(true)
     expect(APP_LIVE.idleOffMs).toBe(Infinity)
     // only those two: every other limit stays the SDK's
-    expect(Object.keys(APP_LIVE).sort()).toEqual(['idleOffMs', 'keepWhenHidden'])
+    expect(APP_LIVE.mutedMaxMs).toBe(Infinity)
+    expect(Object.keys(APP_LIVE).sort()).toEqual(['idleOffMs', 'keepWhenHidden', 'mutedMaxMs'])
   })
 
   test('start without a ring, answered once Live listens, end when Live ends', async () => {
@@ -175,6 +186,105 @@ describe('createAppCall', () => {
     expect(f.opts).toEqual([APP_LIVE, null])
     f.log.length = 0
     f.set({ on: false, phase: 'off' })
+    await settle()
+    expect(f.log).toEqual([])
+  })
+})
+
+describe('muting the microphone in a call (capability 3)', () => {
+  const listening = async (f: ReturnType<typeof fakes>) => {
+    f.make()
+    f.set({ on: true, phase: 'listening' })
+    await settle()
+    f.log.length = 0
+  }
+
+  test('the app is told when the page mutes and unmutes, once per change', async () => {
+    const f = fakes()
+    await listening(f)
+    f.set({ on: true, phase: 'listening', micMuted: true })
+    f.set({ on: true, phase: 'hearing', micMuted: true }) // (the bot is heard to be talking: not a change)
+    await settle()
+    expect(f.log).toEqual(['call.muted {"muted":true}'])
+    f.set({ on: true, phase: 'listening', micMuted: false })
+    await settle()
+    expect(f.log).toEqual(['call.muted {"muted":true}', 'call.muted {"muted":false}'])
+  })
+
+  test('a new call starts unmuted: the app is told nothing until it changes', async () => {
+    const f = fakes()
+    await listening(f)
+    f.set({ on: true, phase: 'listening', micMuted: true })
+    await settle()
+    f.set({ on: false, phase: 'off' })
+    await settle()
+    f.log.length = 0
+    f.set({ on: true, phase: 'listening' })
+    await settle()
+    expect(f.log).toEqual(['call.start {"bot":"helperbot"}', 'call.answered {}'])
+  })
+
+  test('muted while the call is being placed: told once the call is up, after answered', async () => {
+    const f = fakes()
+    f.make()
+    f.set({ on: true, phase: 'opening', micMuted: true })
+    await settle()
+    f.set({ on: true, phase: 'listening', micMuted: true })
+    await settle()
+    expect(f.log.filter(l => l.startsWith('call.muted'))).toEqual(['call.muted {"muted":true}'])
+    expect(f.log[0]).toBe('call.start {"bot":"helperbot"}')
+  })
+
+  test('the app asks: the page mutes Live (omitted = toggle) and answers with where it is now', async () => {
+    const f = fakes()
+    await listening(f)
+    f.appMutes({ muted: true })
+    await settle()
+    expect(f.log).toEqual(['live.mute true', 'call.muted {"muted":true}'])
+    f.log.length = 0
+    f.appMutes({})
+    await settle()
+    expect(f.log).toEqual(['live.mute undefined', 'call.muted {"muted":false}'])
+    f.log.length = 0
+    f.appMutes({ muted: false }) // already unmuted: the app still hears where it is
+    await settle()
+    expect(f.log).toEqual(['live.mute false', 'call.muted {"muted":false}'])
+  })
+
+  test('nonsense from the app is ignored; so is a mute with no call', async () => {
+    const f = fakes()
+    f.make()
+    f.appMutes({ muted: true }) // no call yet
+    await settle()
+    expect(f.log).toEqual([])
+    f.set({ on: true, phase: 'listening' })
+    await settle()
+    f.log.length = 0
+    for (const bad of [{ muted: 'yes' }, { muted: 1 }]) f.appMutes(bad)
+    await settle()
+    expect(f.log).toEqual([])
+  })
+
+  test('an older app (call 2): no mute message is sent and the mute event is not listened for', async () => {
+    const f = fakes({ call: 2 })
+    await listening(f)
+    expect(f.listens).toEqual(['call.ended'])
+    f.set({ on: true, phase: 'listening', micMuted: true })
+    await settle()
+    expect(f.log).toEqual([])
+    expect(f.appMutes({ muted: false })).toBeUndefined()
+    expect(f.sdk.getState().live.micMuted).toBe(true)
+  })
+
+  test('after dispose the mute button does nothing', async () => {
+    const f = fakes()
+    const c = f.make()
+    f.set({ on: true, phase: 'listening' })
+    await settle()
+    c.dispose()
+    await settle()
+    f.log.length = 0
+    f.appMutes({ muted: true })
     await settle()
     expect(f.log).toEqual([])
   })
