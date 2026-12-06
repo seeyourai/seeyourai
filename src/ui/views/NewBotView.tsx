@@ -15,7 +15,7 @@ import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, REPLIES, Warn } from '../com
 export function NewBotView({ made }: { made?: string }) {
   return (
     <div style={{ maxWidth: 720, margin: '0 auto' }}>
-      <div className="small row between" style={{ marginBottom: 14 }}><Link to="/">← all bots</Link><Link to="/setup">Step-by-step setup</Link></div>
+      <div className="small" style={{ marginBottom: 14, textAlign: 'right' }}><Link to="/setup">Step-by-step setup</Link></div>
       {made ? <Progress key={made} name={made} /> : <Form />}
       <MachinePanel />
     </div>

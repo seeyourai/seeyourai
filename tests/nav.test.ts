@@ -7,11 +7,11 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createElement } from 'react'
+import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { detailsHref, talkHref } from '../src/ui/links.ts'
-import { DESTS, MORE_ITEMS, PAGES, pageAt, pageOf, showsTabbar } from '../src/ui/nav.ts'
+import { backLink, badgeText, DESTS, MORE_ITEMS, PAGES, menuBadge, menuItems, pageAt, pageOf, type PageId } from '../src/ui/nav.ts'
 
 interface Route { kind: string; tab: string; to?: string; bot?: string; botTab?: string; unknown?: true }
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
@@ -19,6 +19,11 @@ const ui = (f: string) => import(`../src/ui/${f}`)
 const { parseRoute, destOf } = (await ui('App.tsx')) as { parseRoute(p: string): Route; destOf(r: Route): string }
 const { MoreView } = (await ui('views/MoreView.tsx')) as { MoreView: () => null }
 const { App } = (await ui('App.tsx')) as { App: () => null }
+const { AppLayout } = (await ui('components/AppLayout.tsx')) as { AppLayout: (p: { route: Route; signOut: (() => void) | null; children?: unknown }) => null }
+const { MenuPanel, pageActions } = (await ui('components/NavMenu.tsx')) as {
+  MenuPanel: (p: { items: ReturnType<typeof menuItems>; id: string; onPick?: () => void; actions: { back(): void; forward(): void; reload(): void } }) => ReactElement
+  pageActions: { back(): void; forward(): void; reload(): void }
+}
 
 /** Every address the dashboard has had, and the page it opens (`tab`) or where it is sent (`to`). */
 const OLD: [string, { tab?: string; kind?: string; to?: string }][] = [
@@ -107,59 +112,198 @@ describe('the four places', () => {
   })
 })
 
-describe('the bottom tab bar', () => {
-  const shows = (href: string) => showsTabbar(parseRoute(href))
-
-  test('is hidden on a bot page, every tab of it, and on Talk', () => {
-    for (const href of ['/bot/helperbot', '/bot/helperbot/chat', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory?path=notes', '/bot/helperbot/settings', '/talk', '/talk?bot=helperbot&mode=chat']) {
-      expect(shows(href)).toBe(false)
-    }
-  })
-
-  test('stays on Home, the four places, More and its pages, New bot, Setup and an unknown address', () => {
-    for (const href of ['/', '/new', '/new?made=helperbot', '/setup', '/setup?on=ollama', '/nowhere', ...PAGES.filter(p => p.id !== 'talk').map(p => p.path)]) {
-      expect(shows(href)).toBe(true)
-    }
-    // An old address is on its way somewhere else; the page it lands on decides.
-    expect(shows('/agenda')).toBe(true)
-  })
-
-  test('is decided by the route alone', () => {
-    expect(showsTabbar({ kind: 'bot', tab: 'home' })).toBe(false)
-    expect(showsTabbar({ kind: 'tab', tab: 'talk' })).toBe(false)
-    expect(showsTabbar({ kind: 'tab', tab: 'home' })).toBe(true)
-    expect(showsTabbar({ kind: 'new', tab: 'home' })).toBe(true)
-    expect(showsTabbar({ kind: 'moved', tab: 'home' })).toBe(true)
-  })
-
-  // The shell as drawn at an address (no effects run when rendering to a string, so nothing is fetched).
-  const draw = (href: string) => {
+describe('no bottom tab bar', () => {
+  // What is drawn with the browser's address set to `href` (no effects run when rendering to a string, so nothing is fetched).
+  const at = (href: string, draw: () => string) => {
     const [pathname, search = ''] = href.split('?')
     const had = Object.getOwnPropertyDescriptor(globalThis, 'location')
     Object.defineProperty(globalThis, 'location', { value: { pathname, search: search ? `?${search}` : '' }, configurable: true, writable: true })
-    try { return renderToStaticMarkup(createElement(App)) } finally {
+    try { return draw() } finally {
       if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location
     }
   }
+  const draw = (href: string) => at(href, () => renderToStaticMarkup(createElement(App)))
+  // Talk reads browser-only stores, so the page cannot be drawn to a string; the layout around it can.
+  const layout = (href: string) => at(href, () => renderToStaticMarkup(createElement(AppLayout, { route: parseRoute(href), signOut: null })))
 
-  test('is not drawn on a bot page, and is drawn on Home', () => {
-    const home = draw('/')
-    expect(home).toContain('class="tabbar"')
-    expect(home).toContain('class="shell"')
-    // (Talk reads browser-only stores, so it cannot be drawn to a string; showsTabbar above covers it.)
-    for (const href of ['/bot/helperbot', '/bot/helperbot/settings']) {
+  const ROUTES = [
+    '/', '/new', '/new?made=helperbot', '/setup', '/setup?on=ollama', '/nowhere', '/agenda', '/schedules/alpha/plant-check',
+    '/bot/helperbot', '/bot/helperbot/chat', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory?path=notes', '/bot/helperbot/settings',
+    '/talk', '/talk?bot=helperbot&mode=chat',
+    ...PAGES.map(p => p.path),
+  ]
+
+  test('no route is drawn with one: not the layout around it, and not the page in it', () => {
+    for (const href of ROUTES) {
+      const html = layout(href)
+      expect(html).not.toContain('tabbar')
+      expect(html).not.toContain('tab-i')
+      expect(html).toContain('class="shell"')
+    }
+    for (const href of ROUTES.filter(h => !h.startsWith('/talk'))) {
       const html = draw(href)
-      expect(html).not.toContain('<nav class="tabbar"')
-      expect(html).toContain('class="shell no-tabbar"')
-      // The way out is on the page, and the desktop sidebar is still there.
-      expect(html).toContain('← all bots')
-      expect(html).toContain('class="side"')
+      expect(html).not.toContain('tabbar')
+      expect(html).toContain('class="shell"')
     }
   })
 
-  test('Home has four places in the bar', () => {
-    const bar = /<nav class="tabbar"[^>]*>(.*?)<\/nav>/.exec(draw('/'))![1]!
-    for (const d of DESTS) expect(bar).toContain(`href="${d.href}"`)
+  test('every route has the one header, with the one Menu button (closed to begin with) and the brand', () => {
+    for (const href of ROUTES) {
+      const html = layout(href)
+      expect(html.split('<header class="topbar">').length - 1).toBe(1)
+      expect(html.split('aria-label="Menu"').length - 1).toBe(1)
+      expect(html).toContain('aria-expanded="false"')
+      expect(html).toContain('See Your AI')
+      // Closed: no rows yet. The desktop's sidebar is still drawn.
+      expect(html).not.toContain('class="menu-panel"')
+      expect(html).toContain('class="side"')
+    }
+    // The same on a page drawn whole.
+    const home = draw('/')
+    expect(home).toContain('<header class="topbar">')
+    expect(home).toContain('aria-label="Menu"')
+  })
+
+  test('the way back to Bots is the layout\'s: on a bot\'s page, Talk and New bot, once, not on the other pages', () => {
+    for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/talk', '/talk?bot=helperbot', '/new', '/new?made=helperbot']) {
+      expect(layout(href).split('← all bots').length - 1).toBe(1)
+    }
+    for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/new']) expect(draw(href).split('← all bots').length - 1).toBe(1)
+    for (const href of ['/', '/activity', '/schedules', '/more', '/usage', '/setup', '/schedules/alpha/plant-check']) expect(layout(href)).not.toContain('← all bots')
+  })
+
+  test('backLink is decided by the route alone', () => {
+    expect(backLink({ kind: 'bot', tab: 'home' })).toEqual({ label: '← all bots', to: '/' })
+    expect(backLink({ kind: 'new', tab: 'home' })).toEqual({ label: '← all bots', to: '/' })
+    expect(backLink({ kind: 'tab', tab: 'talk' })).toEqual({ label: '← all bots', to: '/' })
+    expect(backLink({ kind: 'tab', tab: 'home' })).toBeNull()
+    expect(backLink({ kind: 'schedule', tab: 'schedules' })).toBeNull()
+    expect(backLink({ kind: 'setup', tab: 'setup' })).toBeNull()
+  })
+})
+
+describe('the phone menu', () => {
+  const at = (href: string, badges?: Record<string, number>) => {
+    const r = parseRoute(href)
+    return menuItems({ kind: r.kind, tab: r.tab as PageId }, badges)
+  }
+  const current = (href: string) => at(href).filter(i => i.current).map(i => `${i.id}:${i.current}`)
+
+  test('lists Bots, Activity, Schedules, More, then each page More lists, in More\'s order', () => {
+    const items = at('/')
+    expect(items.map(i => i.label)).toEqual(['Bots', 'Activity', 'Schedules', 'More', ...MORE_ITEMS.map(m => pageOf(m.page).label)])
+    expect(items.map(i => i.level)).toEqual([0, 0, 0, 0, ...MORE_ITEMS.map(() => 1 as const)])
+    expect(items.slice(0, 4).map(i => i.href)).toEqual(DESTS.map(d => d.href))
+    for (const i of items.slice(4)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
+    expect(new Set(items.map(i => i.id)).size).toBe(items.length)
+    expect(new Set(items.map(i => i.href)).size).toBe(items.length)
+  })
+
+  test('marks the page shown as the page, and the place it is under as the location', () => {
+    expect(current('/')).toEqual(['bots:page'])
+    expect(current('/activity')).toEqual(['activity:page'])
+    expect(current('/schedules')).toEqual(['schedules:page'])
+    expect(current('/more')).toEqual(['more:page'])
+    // A page under More: that page, and More as the place it is under.
+    expect(current('/usage')).toEqual(['more:location', 'usage:page'])
+    expect(current('/terminal?bot=helperbot')).toEqual(['more:location', 'terminal:page'])
+    // Pages that are under a place without being its page.
+    for (const href of ['/bot/helperbot', '/bot/helperbot/memory', '/talk?bot=helperbot', '/new', '/new?made=helperbot']) expect(current(href)).toEqual(['bots:location'])
+    expect(current('/schedules/week')).toEqual(['schedules:location'])
+    expect(current('/schedules/alpha/plant-check')).toEqual(['schedules:location'])
+    // An address no page has shows Home, so Bots is lit.
+    expect(current('/nowhere')).toEqual(['bots:page'])
+  })
+
+  test('every page is marked in exactly one place or one row', () => {
+    for (const p of PAGES) {
+      const lit = at(p.path).filter(i => i.current === 'page')
+      expect(lit.length).toBe(p.id === 'talk' || p.id === 'week' ? 0 : 1)
+    }
+  })
+
+  test('carries a count to its row and to the button, and shows none when there is none', () => {
+    expect(menuBadge(at('/'))).toBe(0)
+    expect(at('/').every(i => i.badge === 0)).toBe(true)
+    const items = at('/', { activity: 3, mail: 2 })
+    expect(items.find(i => i.id === 'activity')!.badge).toBe(3)
+    expect(items.find(i => i.id === 'mail')!.badge).toBe(2)
+    expect(items.filter(i => i.badge > 0).length).toBe(2)
+    expect(menuBadge(items)).toBe(5)
+    expect(badgeText(7)).toBe('7')
+    expect(badgeText(99)).toBe('99')
+    expect(badgeText(100)).toBe('99+')
+  })
+
+  test('draws every row as a link, the current one marked, and a count on its row', () => {
+    const html = renderToStaticMarkup(createElement(MenuPanel, { items: at('/usage', { schedules: 4 }), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))
+    for (const i of at('/')) expect(html).toContain(`href="${i.href}"`)
+    expect(html).toContain('aria-label="Menu"')
+    expect(html.split('aria-current="page"').length - 1).toBe(1)
+    expect(html.split('aria-current="location"').length - 1).toBe(1)
+    expect(html).toMatch(/aria-current="page"[^>]*>(?:(?!<\/a>).)*Usage/)
+    expect(html).toContain('aria-label="4 waiting"')
+    expect(html.split('menu-badge').length - 1).toBe(1)
+    // Back, Forward and Reload close it, and are the only rows that are not links (their own tests are below).
+    expect(html.endsWith('Reload</span></button></nav>')).toBe(true)
+    expect(html.split('<button').length - 1).toBe(3)
+    expect(renderToStaticMarkup(createElement(MenuPanel, { items: at('/'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))).not.toContain('menu-badge')
+  })
+})
+
+describe('Back, Forward and Reload', () => {
+  // The panel is a plain function of its props: its tree is read for the buttons, and they are pressed.
+  type El = { type?: unknown; props?: { className?: string; onClick?: () => void; children?: unknown } }
+  const buttons = (node: unknown, out: El[] = []): El[] => {
+    if (Array.isArray(node)) { for (const n of node) buttons(n, out); return out }
+    const e = node as El
+    if (!e || typeof e !== 'object') return out
+    if (e.type === 'button') out.push(e)
+    return buttons(e.props?.children, out)
+  }
+  const none = { back() {}, forward() {}, reload() {} }
+
+  test('are the last three rows, in that order, each a button', () => {
+    const html = renderToStaticMarkup(createElement(MenuPanel, { items: menuItems({ kind: 'tab', tab: 'home' }), id: 'm', actions: none }))
+    expect(html.split('<button').length - 1).toBe(3)
+    expect(html).toMatch(/Back<\/span><\/button><button[^>]*><span[^>]*>→<\/span><span class="l">Forward<\/span><\/button><button[^>]*><span[^>]*>↻<\/span><span class="l">Reload<\/span><\/button><\/nav>$/)
+    // The places and pages above them are links.
+    expect(html.lastIndexOf('</a>')).toBeLessThan(html.indexOf('<button'))
+  })
+
+  test('each calls its own action, once, and closes the menu', () => {
+    const calls: string[] = []
+    let picked = 0
+    const tree = MenuPanel({ items: [], id: 'm', onPick: () => { picked++ }, actions: { back: () => calls.push('back'), forward: () => calls.push('forward'), reload: () => calls.push('reload') } })
+    const [back, forward, reload] = buttons(tree)
+    expect(calls).toEqual([])
+    back!.props!.onClick!()
+    expect(calls).toEqual(['back'])
+    forward!.props!.onClick!()
+    reload!.props!.onClick!()
+    expect(calls).toEqual(['back', 'forward', 'reload'])
+    expect(picked).toBe(3)
+  })
+
+  test('are in the menu of every route', () => {
+    for (const href of ['/', '/activity', '/bot/helperbot', '/talk', '/new', '/usage', '/setup']) {
+      const r = parseRoute(href)
+      const html = renderToStaticMarkup(createElement(MenuPanel, { items: menuItems({ kind: r.kind, tab: r.tab as PageId }), id: 'm', actions: none }))
+      for (const w of ['>Back<', '>Forward<', '>Reload<']) expect(html).toContain(w)
+    }
+  })
+
+  test('the real ones go through the browser: history back and forward, and a reload of the page', () => {
+    const seen: string[] = []
+    const had = { location: Object.getOwnPropertyDescriptor(globalThis, 'location'), history: Object.getOwnPropertyDescriptor(globalThis, 'history') }
+    Object.defineProperty(globalThis, 'location', { value: { reload: () => seen.push('reload') }, configurable: true, writable: true })
+    Object.defineProperty(globalThis, 'history', { value: { back: () => seen.push('back'), forward: () => seen.push('forward') }, configurable: true, writable: true })
+    try { pageActions.back(); pageActions.forward(); pageActions.reload() } finally {
+      for (const k of ['location', 'history'] as const) {
+        if (had[k]) Object.defineProperty(globalThis, k, had[k]!); else delete (globalThis as Record<string, unknown>)[k]
+      }
+    }
+    expect(seen).toEqual(['back', 'forward', 'reload'])
   })
 })
 

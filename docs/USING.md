@@ -348,6 +348,16 @@ every line. **Load older** goes further back. The same list for every bot on thi
 **Activity** opens on (its **Work** view; **Messages & system** is next to it), and Home's
 **Working on now** has a **Timeline** link to it.
 
+## Getting around the dashboard
+
+On a computer the four places, **Bots**, **Activity**, **Schedules** and **More**, are down the left. On a
+phone there is no bar along the bottom, on any page: the **Menu** button at the top left of the header
+opens them, with every page **More** lists under it (Computers, Usage, Links, Bot Mail and the rest),
+and **Back**, **Forward** and **Reload** last (an app around the dashboard has no browser buttons of
+its own). The page you are on is marked. Tap a row, tap outside it, or press Escape, and it closes. The header
+stays at the top as the page scrolls, so the Menu is always there. A bot's page, Talk and New bot have
+**← all bots** above them.
+
 ## Signing in
 
 Off by default. `seeyourai auth pin`, then `auth require watch` and `auth require on`,

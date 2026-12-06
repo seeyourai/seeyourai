@@ -1,6 +1,6 @@
 // The dashboard's navigation: four places to go (Bots, Activity, Schedules, More), every page and
-// the place it sits under, and what More lists. The sidebar (desktop), the bottom tab bar (phone),
-// the More page and the router all read these tables, so a page is added in one place.
+// the place it sits under, and what More lists. The sidebar (desktop), the menu in the phone's top
+// header, the More page and the router all read these tables, so a page is added in one place.
 // Pure and import-free, so the tests compile it.
 
 /** The four places the navigation offers. */
@@ -56,11 +56,54 @@ export const MORE_ITEMS: readonly { page: PageId; icon: string; blurb: string }[
   { page: 'setup', icon: '🧰', blurb: 'Step by step: the checks, the Claude login, a first bot' },
 ]
 
-/** Whether the phone's bottom tab bar is drawn on a route. A bot's own page (every tab of it) and
- *  the Talk page give the chat the whole screen: they have their own way out ("← all bots"), so
- *  the bar steps aside. Every other page keeps it. Takes the route's `kind` and `tab` as
- *  App.tsx's parseRoute gives them. */
-export function showsTabbar(route: { kind: string; tab: string }): boolean {
-  if (route.kind === 'bot') return false
-  return !(route.kind === 'tab' && route.tab === 'talk')
+/** The way back from a page that sits under Home: a bot's page, Talk and New bot. The layout draws
+ *  it above the page, so those pages do not each carry a copy. Null where there is none.
+ *  Takes the route's `kind` and `tab` as App.tsx's parseRoute gives them. */
+export function backLink(route: { kind: string; tab: string }): { label: string; to: string } | null {
+  const under = route.kind === 'bot' || route.kind === 'new' || (route.kind === 'tab' && route.tab === 'talk')
+  return under ? { label: '← all bots', to: '/' } : null
 }
+
+/** One row of the phone's menu. */
+export interface MenuItem {
+  /** A place's id (`bots`, `activity`, `schedules`, `more`) or, under More, a page's id. Badges are keyed by it. */
+  id: string
+  label: string
+  icon: string
+  href: string
+  /** `page`: this is the page shown. `location`: the page shown is under it (a bot's page is under Bots). */
+  current: false | 'page' | 'location'
+  /** A count to show on the row (0 = none). */
+  badge: number
+  /** 0: one of the places. 1: a page listed under More. */
+  level: 0 | 1
+}
+
+/**
+ * What the menu in the phone's header lists, in order, for the page being shown: Bots, Activity,
+ * Schedules, then More and every page More lists. `badges` are counts by item id; there are none
+ * today (the bottom bar the menu replaced showed none), and a count given here shows on its row
+ * and, summed (menuBadge), on the menu button, so nothing a row carries is hidden behind the closed menu.
+ * Takes the route's `kind` and `tab` as App.tsx's parseRoute gives them.
+ */
+export function menuItems(route: { kind: string; tab: PageId }, badges: Readonly<Record<string, number>> = {}): MenuItem[] {
+  const shown = pageOf(route.tab)
+  // A route that is a page of its own (not a bot's page, New bot, ...) is exactly that page; Setup's is routed apart for its query.
+  const exact = (href: string) => (route.kind === 'tab' || route.kind === 'setup') && shown.path === href
+  const place = (d: (typeof DESTS)[number]): MenuItem => ({
+    id: d.id, label: d.label, icon: d.icon, href: d.href, level: 0, badge: badges[d.id] ?? 0,
+    current: exact(d.href) ? 'page' : shown.dest === d.id ? 'location' : false,
+  })
+  const [bots, activity, schedules, more] = DESTS.map(place) as [MenuItem, MenuItem, MenuItem, MenuItem]
+  const listed: MenuItem[] = MORE_ITEMS.map(m => {
+    const p = pageOf(m.page)
+    return { id: p.id, label: p.label, icon: m.icon, href: p.path, level: 1, badge: badges[p.id] ?? 0, current: exact(p.path) ? 'page' : false }
+  })
+  return [bots, activity, schedules, more, ...listed]
+}
+
+/** What the menu button shows: the counts of every row, together (0 = nothing). */
+export const menuBadge = (items: readonly MenuItem[]): number => items.reduce((n, i) => n + i.badge, 0)
+
+/** A count as it is written on a badge: "99+" past 99. */
+export const badgeText = (n: number): string => (n > 99 ? '99+' : String(n))

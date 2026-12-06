@@ -5,19 +5,14 @@ import { api, ApiError, type BotState } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { BOT_STATUS, statusOfState } from '../bot-status.ts'
 
-export function Link({ to, className, current, children }: { to: string; className?: string; current?: boolean; children: ReactNode }) {
+/** `current`: this link is the page shown (`true`), or the page shown is under it (`'location'`). */
+export function Link({ to, className, current, children }: { to: string; className?: string; current?: boolean | 'location'; children: ReactNode }) {
   return (
-    <a className={className ?? 'linkish'} href={to} aria-current={current ? 'page' : undefined}
+    <a className={className ?? 'linkish'} href={to} aria-current={current === 'location' ? 'location' : current ? 'page' : undefined}
       onClick={e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(to) }}>
       {children}
     </a>
   )
-}
-
-/** The way out of a bot's page and of Talk to the list of bots. On a phone those pages have no
- *  bottom tab bar (nav.ts showsTabbar), so this is where "back to everything else" starts. */
-export function AllBotsLink() {
-  return <div className="small all-bots-link"><Link to="/">← all bots</Link></div>
 }
 
 /** A command to run; one tap selects it. */

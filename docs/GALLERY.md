@@ -74,9 +74,9 @@ Hold the mic and speak, or tap Live: the bot's avatar grows and the conversation
 
 ## On a phone
 
-The same dashboard, on a small screen.
+The same dashboard, on a small screen. Nothing sits along the bottom: the **Menu** button in the header, next to the name, opens Bots, Activity, Schedules, everything More lists, then Back, Forward and Reload.
 
-<img src="media/home-phone.webp" width="300" alt="Your bots on a phone"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
+<img src="media/home-phone.webp" width="300" alt="Your bots on a phone"> <img src="media/menu-open-phone.webp" width="300" alt="The Menu open on a phone: Bots, Activity, Schedules, More and its pages"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
 
 ## Board
 

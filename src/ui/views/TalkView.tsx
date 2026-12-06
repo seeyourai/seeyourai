@@ -19,7 +19,7 @@ import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { detailsHref, detailsMenu } from '../links.ts'
-import { AllBotsLink, Link } from '../components/bot-parts.tsx'
+import { Link } from '../components/bot-parts.tsx'
 import { micOffWords } from '../components/talk-parts.tsx'
 import {
   FACE, HOLD_LEVEL_WORDS, HoldButton, LiveButton, LiveNews, LiveSign, LockHint, MicIcon, MicLevel, MuteButton, OrbWord, RecordingBar, Ring,
@@ -375,7 +375,6 @@ export function TalkView() {
 
   return (
     <div className="talk">
-      {!full && <AllBotsLink />}
       {!full && (
         <div className="talk-bar">
           <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} sub={modelSub} />
