@@ -87,7 +87,7 @@ describe('noting an idea', () => {
       expect(b.ideas!.every(i => i.status === 'Draft')).toBe(true)
       expect(await ls(dir, 'drafts')).toHaveLength(titles.length)
       expect((await ls(dir, 'drafts')).every(f => /^draft-\d+ - [^/\\]+\.md$/.test(f))).toBe(true)
-      expect(await readdir(dir)).toEqual(['backlog'])
+      expect((await readdir(dir)).filter(n => n !== '.watchdog')).toEqual(['backlog']) // the feed's own state folder is the only other thing
       // and each survives being accepted
       for (const i of b.ideas!) await changeBoard(dir, { action: 'accept', id: i.id }, NOW)
       const after = await loadBoard(dir)

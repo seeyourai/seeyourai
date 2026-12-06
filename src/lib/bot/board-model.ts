@@ -35,10 +35,10 @@ export interface Board {
 
 /** One change a person makes on the board: what the page sends, what the daemon applies. */
 export type BoardAction =
-  | { action: 'add'; title: string; description?: string; status?: string; assignee?: string[]; labels?: string[] }
-  | { action: 'edit'; id: string; title?: string; description?: string; assignee?: string[]; labels?: string[]; priority?: string }
-  | { action: 'move'; id: string; status: string; index?: number }
-  | { action: 'done'; id: string }
+  | { action: 'add'; title: string; description?: string; status?: string; assignee?: string[]; labels?: string[]; priority?: string; why?: string }
+  | { action: 'edit'; id: string; title?: string; description?: string; assignee?: string[]; labels?: string[]; dependencies?: string[]; priority?: string }
+  | { action: 'move'; id: string; status: string; index?: number; why?: string }
+  | { action: 'done'; id: string; why?: string }
   | { action: 'note'; id: string; text: string }
   /** Note something down as a draft: not asked for, not in the queue. */
   | { action: 'idea'; title: string; description?: string }

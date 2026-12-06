@@ -23,8 +23,20 @@ format: `backlog/config.yml` (the statuses, `To Do`, `In Progress`, `Done` by de
 Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML frontmatter (`id`,
 `title`, `status`, `assignee`, `labels`, `ordinal` ...) and a body (`## Description`).
 
-- **Keep it current as you work.** Add a task when you take something on, set `status:` to
-  `In Progress` while you do it, and to `Done` when it is finished.
+- **Prefer `seeyourai board` for card changes:** `list`, `show <id>`, `add "<title>"`,
+  `start <id>`, `note <id> "<text>"`, `done <id>`, `move <id> "<status>"`, and `edit <id>` for the
+  title, description, priority, assignee, labels and dependencies; `queue <id> --top | --after <id> |
+  --position <n>` for its place in the queue; `idea "<title>"` to note something not asked for yet
+  and `accept <id>` to take an idea into the queue (`seeyourai board --help`). It
+  keeps the files valid. Every change, however it is made, shows in the board's feed; editing a
+  file by hand works too.
+- **Keep it current as you work.** Every piece of work has a card before you start it. A card is
+  `In Progress` only while you are actually working on it, one at a time per worker (`start` assigns
+  it to you; `start <id> --as <worker>` names a helper instead); when you stop or
+  finish, move it to `Done` or back to `To Do`. Add a short `note` as the work goes ("tests passing",
+  "PR opened"). In a long stretch on your own, work from the queue: take the next card, do not invent work
+  that has no card. `--why "..."` (or `--reason`) is recommended on `add`: who asked, in their words; give it on
+  `done` and `move` too when you stop or block a card.
 - **Assign to the human when you need them**: `assignee: ['@human']`. It appears on their Home
   under "Waiting on you". Say in the description what you need from them.
 - **Say how urgent it is and what it holds up.** Set `priority: high` (or `medium`, `low`) on the
@@ -43,5 +55,5 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
 - **Keep In Progress to what you are actually working on**, one or two things; the rest waits in the queue.
 - **Their board edits arrive as mail** from `dashboard` (a short line: a card moved, a note
   added, a task edited). Read the task file for the detail; notes are in its `## Comments`.
-- If the `backlog` CLI is installed you may use it (`backlog task create`, `backlog task edit`).
-  Writing the files directly is fine. Keep the layout and keys as above so both can read them.
+- If the `backlog` CLI is installed you may use it too. Whatever you use, keep the layout and keys as above so
+  all of them can read the cards.

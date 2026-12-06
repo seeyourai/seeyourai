@@ -15,8 +15,9 @@
 // the pure parts (assigneeKind, isDone).
 
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
+import { readFeed, reconcileFeed, type CardSnapshot, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedLimits } from './board-feed.ts'
 
 export const BOARD_DIR = 'backlog'
 export const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done']
@@ -239,7 +240,7 @@ export function parseTask(raw: string): BoardTask | null {
 }
 
 /** The file for a new task: the same keys, in the same order, Backlog.md writes. */
-export function newTaskFile(t: { id: string; title: string; status: string; assignee: string[]; labels: string[]; ordinal?: number; description: string }, now: Date): string {
+export function newTaskFile(t: { id: string; title: string; status: string; assignee: string[]; labels: string[]; ordinal?: number; description: string; priority?: string }, now: Date): string {
   const d: Doc = { entries: [], body: '', crlf: false }
   setScalar(d, 'id', t.id)
   setScalar(d, 'title', t.title)
@@ -248,6 +249,7 @@ export function newTaskFile(t: { id: string; title: string; status: string; assi
   setScalar(d, 'created_date', stamp(now))
   setList(d, 'labels', t.labels)
   setList(d, 'dependencies', [])
+  if (t.priority) setScalar(d, 'priority', t.priority)
   setScalar(d, 'ordinal', t.ordinal)
   d.body = t.description.trim() ? setSection('', 'Description', 'DESCRIPTION', t.description) : ''
   d.body = `\n${d.body.replace(/^\n+/, '')}`
@@ -260,6 +262,7 @@ export interface TaskPatch {
   status?: string
   assignee?: string[]
   labels?: string[]
+  dependencies?: string[]
   description?: string
   /** none removes the key. */
   priority?: string
@@ -276,6 +279,7 @@ export function patchTaskFile(raw: string, p: TaskPatch, now: Date): string {
   if (p.status !== undefined) setScalar(d, 'status', p.status)
   if (p.assignee) setList(d, 'assignee', p.assignee)
   if (p.labels) setList(d, 'labels', p.labels)
+  if (p.dependencies) setList(d, 'dependencies', p.dependencies)
   if (p.priority !== undefined) setScalar(d, 'priority', p.priority === 'none' ? '' : p.priority)
   if (p.ordinal !== undefined) setScalar(d, 'ordinal', p.ordinal)
   if (p.description !== undefined) d.body = setSection(d.body, 'Description', 'DESCRIPTION', p.description)
@@ -334,7 +338,7 @@ const tasksDir = (botDir: string) => join(botDir, BOARD_DIR, 'tasks')
 const draftsDir = (botDir: string) => join(botDir, BOARD_DIR, 'drafts')
 const cap = (s: string, n: number) => s.slice(0, n)
 
-interface Loaded { file: string; raw: string; task: BoardTask }
+interface Loaded { file: string; raw: string; task: BoardTask; mtimeMs: number }
 
 async function readTasks(botDir: string, dir = tasksDir(botDir)): Promise<Loaded[]> {
   const names = (await readdir(dir).catch(() => [] as string[])).filter(n => n.endsWith('.md') && !n.startsWith('.')).sort().slice(0, MAX_TASKS)
@@ -345,7 +349,7 @@ async function readTasks(botDir: string, dir = tasksDir(botDir)): Promise<Loaded
     if (!st?.isFile() || st.size > MAX_FILE_BYTES) continue
     const raw = await readFile(path, 'utf8').catch(() => '')
     const task = parseTask(raw)
-    if (task) out.push({ file, raw, task })
+    if (task) out.push({ file, raw, task, mtimeMs: st.mtimeMs })
   }
   return out
 }
@@ -421,9 +425,13 @@ export interface BoardChange {
   board: Board
 }
 
-/** Apply one change a person made on the board, and say what it was. */
-export function changeBoard(botDir: string, act: BoardAction, now: Date, who = HUMAN): Promise<BoardChange> {
-  return serial(botDir, () => apply(botDir, act, now, who))
+export interface ChangeOpts {
+  /** The bot whose board this is, as the feed names it. Default: the folder's name. */
+  bot?: string
+  /** Who is changing it. Default: the person when `who` is the person, else the bot. */
+  by?: 'bot' | 'person'
+  /** The feed file's limits; a test passes small ones. */
+  feed?: FeedLimits
 }
 
 /**
@@ -441,11 +449,77 @@ async function nextNumber(botDir: string, folders: string[], ids: string[]): Pro
   return Math.max(0, ...seen.map(Math.floor)) + 1
 }
 
-async function apply(botDir: string, act: BoardAction, now: Date, who: string): Promise<BoardChange> {
+const WHY_STORED = 500
+/** A reason as it is written on a card and in the feed: one line, capped. */
+const whyOf = (s: unknown): string => cap(String(s ?? '').replace(/\s+/g, ' ').trim(), WHY_STORED)
+
+/**
+ * Apply one change to the board, and say what it was. Afterwards the board is compared with
+ * the bot's feed index, which logs the change (lib/bot/board-feed.ts) as made by `o.by`; the
+ * writer does not write feed lines of its own. `who` is the author a note carries.
+ */
+export function changeBoard(botDir: string, act: BoardAction, now: Date, who = HUMAN, o: ChangeOpts = {}): Promise<BoardChange> {
+  return serial(botDir, () => apply(botDir, act, now, who, o))
+}
+
+const snapshotOf = (l: Loaded): CardSnapshot => ({
+  id: l.task.id, title: l.task.title, status: l.task.status, priority: priorityOf(l.task.priority), assignee: l.task.assignee, labels: l.task.labels,
+  dependencies: l.task.dependencies, ...(l.task.ordinal !== undefined ? { ordinal: l.task.ordinal } : {}), description: l.task.description, notes: l.task.notes,
+  comments: l.task.comments.map(c => `${c.author}: ${c.body}\n`).join(''), mtimeMs: l.mtimeMs,
+})
+
+/** The feed is a log: failing to write it must not undo or hide the change it describes. */
+async function feedSafely<T>(what: string, fn: () => Promise<T>): Promise<T | undefined> {
+  try { return await fn() } catch (e) { process.stderr.write(`board feed: ${what} failed: ${e instanceof Error ? e.message : String(e)}\n`); return undefined }
+}
+
+export interface ReconcileOpts {
+  now: Date
+  by?: FeedBy
+  feed?: FeedLimits
+  /** Start a bot with no cards yet from an empty index, so its first card is logged. */
+  seed?: boolean
+  /** The reason given with the change being logged: the added or status line carries it. */
+  why?: string
+}
+
+/** Compare the cards with the index and log the difference (lib/bot/board-feed.ts); not serialized: callers hold the folder's turn. */
+async function reconcileNow(botDir: string, bot: string, o: ReconcileOpts, loaded?: Loaded[], loadedDrafts?: Loaded[]): Promise<FeedEvent[]> {
+  const tasksOk = await stat(tasksDir(botDir)).then(s => s.isDirectory(), () => false)
+  const boardThere = o.seed || (await stat(join(botDir, BOARD_DIR)).catch(() => null))
+  if (!tasksOk && !boardThere) return []
+  const drafts: DraftSnapshot[] = (loadedDrafts ?? await readTasks(botDir, draftsDir(botDir))).map(l => ({ id: l.task.id, title: l.task.title, mtimeMs: l.mtimeMs }))
+  // No cards folder: compare the drafts only. A folder that is only missing for now is not a board whose cards were all removed.
+  return reconcileFeed(botDir, bot, tasksOk ? (loaded ?? await readTasks(botDir)).map(snapshotOf) : [], o.now, o.by ?? 'unknown', o.feed, { why: o.why, drafts, skipCards: !tasksOk })
+}
+
+/**
+ * Log what changed on a bot's board since the last compare, whoever changed it: the
+ * daemon's watcher calls this when files move under backlog/, and again for every bot when
+ * it starts. `by` says who, when the caller knows; otherwise the lines say `unknown`.
+ */
+export function reconcileBoard(botDir: string, bot: string, o: ReconcileOpts): Promise<FeedEvent[]> {
+  return serial(botDir, async () => (await feedSafely('reconcile', () => reconcileNow(botDir, bot, o))) ?? [])
+}
+
+/** A bot's feed, newest first: the cards on disk are compared with the index first, so a change made by hand is in it, then the tail is read. */
+export function loadFeed(botDir: string, bot: string, now: Date, o: { limit?: number; before?: string; feed?: FeedLimits } = {}): Promise<FeedEvent[]> {
+  return serial(botDir, async () => {
+    if (await stat(join(botDir, BOARD_DIR)).catch(() => null)) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed }))
+    return readFeed(botDir, o)
+  })
+}
+
+/** `inner`: this change is a step of another (accept moves the task it makes), which compares and logs for both. */
+async function apply(botDir: string, act: BoardAction, now: Date, who: string, o: ChangeOpts, inner = false): Promise<BoardChange> {
   const cfg = readConfig(await readConfigFile(botDir))
   const loaded = await readTasks(botDir)
   const drafts = await readTasks(botDir, draftsDir(botDir))
   const board = toBoard(true, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
+  const bot = o.bot ?? basename(botDir)
+  const by = o.by ?? (who === HUMAN ? 'person' : 'bot')
+  // Whatever changed since the last compare is logged first, as not ours, so the lines after the change are only the change.
+  if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed, seed: act.action === 'add' || act.action === 'idea' }, loaded, drafts))
   const dir = tasksDir(botDir)
   const find = (id: unknown) => {
     const l = loaded.find(x => x.task.id === String(id))
@@ -459,6 +533,9 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string): 
   }
   const label = (t: BoardTask) => `"${t.title}" (${t.id})`
   let summary = ''
+  // A reason given with an add, a move or a done: written on the card in the same write, carried by that change's feed line.
+  const why = act.action === 'add' || act.action === 'move' || act.action === 'done' ? whyOf(act.why) : ''
+  const whyNote = { author: who, created: stamp(now), body: `Why: ${why}` }
 
   switch (act.action) {
     case 'add': {
@@ -469,7 +546,9 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string): 
       const id = `${cfg.prefix.toUpperCase()}-${next}`
       const last = Math.max(0, ...board.tasks.filter(t => t.status === status).map(t => t.ordinal ?? 0))
       const assignee = clean(act.assignee, 5, 40)
-      const raw = newTaskFile({ id, title, status, assignee, labels: clean(act.labels, 20, 40), ordinal: last + ORDINAL_STEP, description: cap(String(act.description ?? ''), 20_000) }, now)
+      const priority = act.priority === undefined ? '' : String(act.priority).trim().toLowerCase()
+      if (priority && !(PRIORITIES as readonly string[]).includes(priority)) throw new BoardError('priority must be none, low, medium or high')
+      const raw = newTaskFile({ id, title, status, assignee, labels: clean(act.labels, 20, 40), ordinal: last + ORDINAL_STEP, description: cap(`${why ? `Why: ${why}\n\n` : ''}${String(act.description ?? '')}`.trim(), 20_000), priority: priority === 'none' ? '' : priority }, now)
       await mkdir(dir, { recursive: true })
       if (!(await readConfigFile(botDir))) await writeFileAtomic(join(botDir, BOARD_DIR, 'config.yml'), DEFAULT_CONFIG(cfg))
       await write(fileName(id, title), raw)
@@ -493,6 +572,10 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string): 
       if (act.labels) {
         const a = clean(act.labels, 20, 40)
         if (a.join('|') !== l.task.labels.join('|')) { p.labels = a; changed.push('labels') }
+      }
+      if (act.dependencies) {
+        const a = clean(act.dependencies, 20, 40)
+        if (a.join('|') !== l.task.dependencies.join('|')) { p.dependencies = a; changed.push('dependencies') }
       }
       if (act.priority !== undefined) {
         const want = String(act.priority).trim().toLowerCase()
@@ -524,13 +607,13 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string): 
         : Math.floor((prev + nxt) / 2)
       const flip = to !== l.task.status
       if (fits && mine >= 1) {
-        await write(l.file, patchTaskFile(l.raw, { ...(flip ? { status: to } : {}), ordinal: mine }, now))
+        await write(l.file, patchTaskFile(l.raw, { ...(flip ? { status: to } : {}), ordinal: mine, ...(why ? { comment: whyNote } : {}) }, now))
       } else {
         // No room between its neighbours, or a card with no position yet: number the lane again.
         for (const [i, t] of order.entries()) {
           const f = loaded.find(x => x.task.id === t.id)!
           const ordinal = (i + 1) * ORDINAL_STEP
-          if (t.id === l.task.id) await write(f.file, patchTaskFile(f.raw, { ...(flip ? { status: to } : {}), ordinal }, now))
+          if (t.id === l.task.id) await write(f.file, patchTaskFile(f.raw, { ...(flip ? { status: to } : {}), ordinal, ...(why ? { comment: whyNote } : {}) }, now))
           else if (t.ordinal !== ordinal) await write(f.file, patchTaskFile(f.raw, { ordinal }, now))
         }
       }
@@ -567,7 +650,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string): 
       await write(fileName(id, l.task.title), renumberFile(l.raw, id, status))
       await rm(join(draftsDir(botDir), l.file), { force: true })
       // Where it lands is the move's own rule: the end of its lane, numbered again if the lane has no room.
-      await apply(botDir, { action: 'move', id, status }, now, who)
+      await apply(botDir, { action: 'move', id, status }, now, who, o, true)
       summary = `accepted the idea ${l.task.id} "${l.task.title}" into the queue as ${id}`
       break
     }
@@ -590,5 +673,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string): 
     default:
       throw new BoardError('unknown action')
   }
-  return { summary, board: await loadBoard(botDir) }
+  const after = await loadBoard(botDir)
+  if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, by, feed: o.feed, why: why || undefined }))
+  return { summary, board: after }
 }

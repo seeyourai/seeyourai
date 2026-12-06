@@ -143,4 +143,61 @@ describe('the board routes', () => {
       expect((await call('POST', '/api/bot/helperbot/board', { action: 'edit', id: 'TASK-1', priority: 'asap' })).status).toBe(400)
     })
   })
+
+  test('the feed: a bot\'s changes newest first, by the person for the dashboard, paged with before; every bot merged', async () => {
+    await machine(async ({ call, dir }) => {
+      await call('POST', '/api/bot/helperbot/board', { action: 'add', title: 'Pick a paint colour' })
+      await call('POST', '/api/bot/helperbot/board', { action: 'note', id: 'TASK-1', text: 'Try green' })
+      await call('POST', '/api/bot/researchbot/board', { action: 'add', title: 'Read the paper' })
+      await call('POST', '/api/bot/helperbot/board', { action: 'move', id: 'TASK-1', status: 'Done' })
+      const r = await call('GET', '/api/bot/helperbot/board/feed')
+      expect(r.status).toBe(200)
+      const own = await r.json() as { bot: string; events: { kind: string; by: string; id: string; bot: string; ts: string }[]; next?: string }
+      expect(own.bot).toBe('helperbot')
+      expect(own.events.map(e => [e.kind, e.by, e.id, e.bot])).toEqual([['status', 'person', 'TASK-1', 'helperbot'], ['note', 'person', 'TASK-1', 'helperbot'], ['added', 'person', 'TASK-1', 'helperbot']])
+      expect(own.next).toBeUndefined() // fewer than the limit: nothing more to ask for
+      const all = await (await call('GET', '/api/board/feed')).json() as { events: { bot: string; kind: string }[] }
+      expect(all.events.map(e => `${e.bot}:${e.kind}`).sort()).toEqual(['helperbot:added', 'helperbot:note', 'helperbot:status', 'researchbot:added'])
+      const page = await (await call('GET', '/api/board/feed?limit=2')).json() as { events: { ts: string }[]; next?: string }
+      expect(page.events).toHaveLength(2)
+      expect(page.next).toBe(page.events[1]!.ts)
+      // all the lines carry the injected clock: a page `before` it is empty
+      const older = await (await call('GET', `/api/board/feed?before=${encodeURIComponent(NOW.toISOString())}`)).json() as { events: unknown[] }
+      expect(older.events).toEqual([])
+      // the feed is not in backlog/
+      expect((await readdir(join(dir('helperbot'), 'backlog'))).sort()).toEqual(['config.yml', 'tasks'])
+    })
+  })
+  test('the feed includes a card changed by hand, and reading a bot with no board makes nothing', async () => {
+    await machine(async ({ call, dir }) => {
+      await call('POST', '/api/bot/helperbot/board', { action: 'add', title: 'Pick a paint colour' })
+      const f = join(dir('helperbot'), 'backlog', 'tasks', 'task-1 - Pick-a-paint-colour.md')
+      await writeFile(f, (await Bun.file(f).text()).replace('status: To Do', 'status: In Progress'))
+      const e = (await (await call('GET', '/api/bot/helperbot/board/feed')).json() as { events: { kind: string; by: string; to?: string }[] }).events
+      expect(e[0]).toMatchObject({ kind: 'status', to: 'In Progress', by: 'unknown' })
+      expect(await readdir(dir('researchbot'))).toEqual([])
+      expect((await (await call('GET', '/api/bot/researchbot/board/feed')).json() as { events: unknown[] }).events).toEqual([])
+      expect(await readdir(dir('researchbot'))).toEqual([])
+    })
+  })
+  test('the feed is for full access, read only, and a bot that is not there is a 404', async () => {
+    await machine(async ({ call }) => {
+      expect((await call('GET', '/api/bot/helperbot/board/feed', undefined, 'host')).status).toBe(403)
+      expect((await call('GET', '/api/board/feed', undefined, 'host')).status).toBe(403)
+      expect((await call('POST', '/api/board/feed', {})).status).toBe(405)
+      expect((await call('POST', '/api/bot/helperbot/board/feed', {})).status).toBe(405)
+      expect((await call('GET', '/api/bot/ghostbot/board/feed')).status).toBe(404)
+    })
+  })
+  test('the feed has an accepted and a sent-back line from the dashboard, one each, by the person', async () => {
+    await machine(async ({ call }) => {
+      await call('POST', '/api/bot/helperbot/board', { action: 'idea', title: 'Try a rain sensor' })
+      await call('POST', '/api/bot/helperbot/board', { action: 'accept', id: 'DRAFT-1' })
+      await call('POST', '/api/bot/helperbot/board', { action: 'sendback', id: 'TASK-1' })
+      const e = (await (await call('GET', '/api/bot/helperbot/board/feed')).json() as { events: { kind: string; id: string; from?: string; to?: string; by: string }[] }).events
+      expect(e.map(x => [x.kind, x.id, x.from, x.to, x.by]).reverse()).toEqual([
+        ['idea', 'DRAFT-1', undefined, undefined, 'person'], ['accepted', 'TASK-1', 'DRAFT-1', 'TASK-1', 'person'], ['sent-back', 'DRAFT-1', 'TASK-1', 'DRAFT-1', 'person'] // the number is free again: the idea's file went when it was accepted,
+      ])
+    })
+  })
 })

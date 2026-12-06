@@ -1,0 +1,185 @@
+// The daemon's board watcher: when a card file changes under a bot's backlog/ (written by the
+// dashboard, `seeyourai board`, the Backlog.md CLI or an editor), log it in the bot's feed by
+// comparing the board with the feed's index (lib/bot/board-feed.ts, `reconcileBoard`). One
+// compare runs for every bot when the watcher starts, which catches what changed while the
+// daemon was off.
+//
+// It uses `fs.watch` on each folder that matters, one at a time, and does not rely on its
+// `recursive` option (which Linux has only in recent Bun and Node versions): the bot's own
+// folder (for a backlog/ made later; only the name `backlog` counts there, so notes and
+// memory being written do not wake it), backlog/, and its tasks/ and drafts/ folders. A
+// folder that appears later is picked up on the next event in its parent, or on the periodic
+// look at the bots. A burst of events is one compare: the first starts a short wait, the
+// compare runs when it ends. Two compares of one bot never overlap; an event that arrives
+// during one makes it run once more.
+//
+// Everything outside the process is a parameter (the bot list, the watch function, the timers,
+// the compare), so a test passes its own and nothing sleeps. Memory: a handle per folder and
+// a few flags per bot.
+
+import { watch as fsWatch } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { botRefs } from '../lib/bot/bot-roster.ts'
+import { BOARD_DIR, reconcileBoard } from '../lib/bot/board.ts'
+
+export interface WatchHandle { close(): void }
+
+export interface BoardWatchDeps {
+  /** The bots to watch, looked at again every `rescanMs`. */
+  bots: () => Promise<{ name: string; dir: string }[]>
+  /** Watch one folder, not its subfolders. `onChange` gets the file's name, or null when the system does not say; `onDead` is called if the watch stops working. null: it cannot be watched. */
+  watch: (dir: string, onChange: (name: string | null) => void, onDead: () => void) => WatchHandle | null
+  isDir: (path: string) => Promise<boolean>
+  /** Compare a bot's board with its feed (default: reconcileBoard, no author known). */
+  reconcile: (bot: { name: string; dir: string }) => Promise<unknown>
+  setTimer: (fn: () => void, ms: number) => unknown
+  clearTimer: (handle: unknown) => void
+  /** How long a burst of events is gathered into one compare. Default 300. */
+  debounceMs?: number
+  /** How often the bots and their folders are looked at again. Default 60000. */
+  rescanMs?: number
+  log?: (message: string) => void
+}
+
+export interface BoardWatch {
+  /** Resolves when the first look at every bot (the compare at start) is done. */
+  started: Promise<void>
+  /** Look at the bots and their folders now. */
+  rescan: () => Promise<void>
+  stop: () => void
+}
+
+interface Bot {
+  name: string
+  dir: string
+  handles: Map<string, WatchHandle>
+  timer?: unknown
+  running: boolean
+  again: boolean
+}
+
+const TEMP = (name: string) => name.startsWith('.') || name.endsWith('.tmp')
+
+/** The real thing: fs.watch, which does not keep the process alive. */
+export const realWatch: BoardWatchDeps['watch'] = (dir, onChange, onDead) => {
+  try {
+    const w = fsWatch(dir, { persistent: false }, (_event, name) => onChange(name == null ? null : String(name)))
+    w.on('error', () => { try { w.close() } catch { /* already closed */ } onDead() })
+    return { close: () => { try { w.close() } catch { /* already closed */ } } }
+  } catch {
+    return null
+  }
+}
+
+export function startBoardWatch(deps: BoardWatchDeps): BoardWatch {
+  const debounce = deps.debounceMs ?? 300
+  const rescanEvery = deps.rescanMs ?? 60_000
+  const log = deps.log ?? (() => {})
+  const bots = new Map<string, Bot>()
+  let stopped = false
+  let rescanTimer: unknown
+
+  /** The folders to watch for a bot and, for each, whether a change of this name matters. */
+  const targets = (b: Bot): { path: string; matters: (name: string | null) => boolean; child?: Record<string, string> }[] => {
+    const board = join(b.dir, BOARD_DIR)
+    return [
+      { path: b.dir, matters: n => n === null || n === BOARD_DIR, child: { [BOARD_DIR]: board } },
+      { path: board, matters: n => n === null || !TEMP(n), child: { tasks: join(board, 'tasks'), drafts: join(board, 'drafts') } },
+      { path: join(board, 'tasks'), matters: n => n === null || (n.endsWith('.md') && !TEMP(n)) },
+      { path: join(board, 'drafts'), matters: n => n === null || (n.endsWith('.md') && !TEMP(n)) },
+    ]
+  }
+
+  const drop = (b: Bot, path: string) => { b.handles.get(path)?.close(); b.handles.delete(path) }
+
+  /** Watch the folders that exist; stop watching ones that are gone. */
+  async function sync(b: Bot): Promise<void> {
+    for (const t of targets(b)) {
+      const there = await deps.isDir(t.path)
+      if (!there) { drop(b, t.path); continue }
+      if (b.handles.has(t.path) || stopped) continue
+      const h = deps.watch(t.path, name => {
+        if (stopped) return
+        if (name !== null && t.child?.[name]) drop(b, t.child[name]!) // replaced: a watch on the old folder is dead
+        if (t.matters(name)) schedule(b)
+      }, () => { b.handles.delete(t.path); schedule(b) })
+      if (h) b.handles.set(t.path, h)
+      else log(`cannot watch ${t.path}`)
+    }
+  }
+
+  function schedule(b: Bot): void {
+    if (stopped || b.timer !== undefined) return
+    b.timer = deps.setTimer(() => { b.timer = undefined; void run(b) }, debounce)
+  }
+
+  async function run(b: Bot): Promise<void> {
+    if (stopped) return
+    if (b.running) { b.again = true; return }
+    b.running = true
+    try {
+      await sync(b)
+      await deps.reconcile({ name: b.name, dir: b.dir })
+    } catch (e) {
+      log(`${b.name}: ${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      b.running = false
+      if (b.again) { b.again = false; schedule(b) }
+    }
+  }
+
+  async function rescan(): Promise<void> {
+    const now = await deps.bots().catch((e: unknown) => { log(`bot list: ${e instanceof Error ? e.message : String(e)}`); return null })
+    if (!now || stopped) return
+    const names = new Set(now.map(x => x.name))
+    for (const [name, b] of bots) {
+      if (names.has(name)) continue
+      for (const p of [...b.handles.keys()]) drop(b, p)
+      if (b.timer !== undefined) deps.clearTimer(b.timer)
+      bots.delete(name)
+    }
+    for (const x of now) {
+      const known = bots.get(x.name)
+      if (known && known.dir === x.dir) { await sync(known); continue }
+      if (known) for (const p of [...known.handles.keys()]) drop(known, p)
+      const b: Bot = { name: x.name, dir: x.dir, handles: new Map(), running: false, again: false }
+      bots.set(x.name, b)
+      await run(b) // a bot seen for the first time: watch it, and compare once
+    }
+  }
+
+  const arm = () => {
+    if (stopped) return
+    rescanTimer = deps.setTimer(() => { void rescan().finally(arm) }, rescanEvery)
+  }
+  const started = rescan().finally(arm)
+
+  return {
+    started,
+    rescan,
+    stop: () => {
+      stopped = true
+      if (rescanTimer !== undefined) deps.clearTimer(rescanTimer)
+      for (const b of bots.values()) {
+        if (b.timer !== undefined) deps.clearTimer(b.timer)
+        for (const p of [...b.handles.keys()]) drop(b, p)
+      }
+      bots.clear()
+    },
+  }
+}
+
+/** The daemon's watcher: the bots of this home, the real fs.watch and timers, every compare logged as by nobody in particular. */
+export function boardWatchFor(o: { botsDir?: string; seeyouraiHome?: string }, over: Partial<BoardWatchDeps> = {}): BoardWatchDeps {
+  return {
+    bots: async () => (await botRefs({ botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, includeDeclared: true })).map(r => ({ name: r.name, dir: r.dir })),
+    watch: realWatch,
+    isDir: p => stat(p).then(s => s.isDirectory(), () => false),
+    reconcile: b => reconcileBoard(b.dir, b.name, { now: new Date() }),
+    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t },
+    clearTimer: h => clearTimeout(h as ReturnType<typeof setTimeout>),
+    log: m => console.error(`daemon: board watch: ${m}`),
+    ...over,
+  }
+}
