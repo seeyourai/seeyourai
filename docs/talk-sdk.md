@@ -213,7 +213,7 @@ const { sdk, host } = createPageSDK({
     render: (text, prefs, { signal }) => myServer.speak(text, { signal }),   // → { clip: Blob, engine, fellBack, envelope? }
   }),
   profile: 'app', bot: 'alphabot',
-  spokenSuffix: '',   // your server frames lines itself; the default appends the harness's own note
+  spokenSuffix: '',   // your server frames lines itself; the default appends a note by mode (spokenNote)
 })
 const stop = followThread((after, signal) => myServer.lines(after, signal), host.setLines)
 ```

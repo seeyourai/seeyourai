@@ -39,10 +39,11 @@ function fakes(o: { refuse?: string; call?: number } = {}) {
   }
   const set = (live: { on: boolean; phase: string; micMuted?: boolean }, bot?: string) => { st.live = { micMuted: false, ...live }; if (bot) st.bot = bot; poke() }
   const opts: Array<LiveOptions | null> = []
-  const host = { setLive: (p: LiveOptions | null) => { opts.push(p) } }
+  const surfaces: Array<'app-call' | null> = []
+  const host = { setLive: (p: LiveOptions | null) => { opts.push(p) }, setSurface: (x: 'app-call' | null) => { surfaces.push(x) } }
   const notes: Array<string | null> = []
   const make = () => createAppCall({ bridge, sdk, host, notice: t => notes.push(t) })!
-  return { log, bridge, sdk, set, host, opts, notes, make, listens, appEnds: (reason: string) => ended?.({ reason }), appMutes: (d?: unknown) => muteEvent?.(d) }
+  return { log, bridge, sdk, set, host, opts, surfaces, notes, make, listens, appEnds: (reason: string) => ended?.({ reason }), appMutes: (d?: unknown) => muteEvent?.(d) }
 }
 
 describe('appBridge', () => {
@@ -64,6 +65,14 @@ describe('createAppCall', () => {
     expect(createAppCall({ bridge: null, sdk: f.sdk, host: f.host, notice: () => {} })).toBeNull()
     expect(f.opts).toEqual([])
     expect(f.log).toEqual([])
+  })
+
+  test('the SDK is told Live is a call in the app, and told no more once disposed', () => {
+    const f = fakes()
+    const c = f.make()
+    expect(f.surfaces).toEqual(['app-call'])
+    c.dispose()
+    expect(f.surfaces).toEqual(['app-call', null])
   })
 
   test('in the app the call limits are set: hidden is fine, no idle-off', () => {

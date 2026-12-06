@@ -66,7 +66,11 @@ export interface AppCallSdk {
   subscribe(fn: () => void): () => void
   live: { stop(): Promise<void> | void; mute?(on?: boolean): Promise<boolean> | boolean }
 }
-export interface AppCallHost { setLive(patch: LiveOptions | null): void }
+export interface AppCallHost {
+  setLive(patch: LiveOptions | null): void
+  /** Tells the SDK its Live talk is a call in the app, so a spoken question says so to the bot. */
+  setSurface?(s: 'app-call' | null): void
+}
 
 export interface AppCall {
   /** A call is on, or being placed, for the bot in Live now. */
@@ -100,6 +104,7 @@ export function createAppCall(o: {
   const say = (name: string, args: unknown) => bridge.call(name, args).catch(() => null)
 
   host.setLive(APP_LIVE)
+  host.setSurface?.('app-call') // in the app, Live is a call
 
   /** Tell the app the microphone is muted or not: when it changed, or `again` (it asked, so it hears the answer). */
   const tellMute = (again = false) => {
@@ -178,6 +183,7 @@ export function createAppCall(o: {
       offEnded()
       offMute()
       host.setLive(null)
+      host.setSurface?.(null)
       if (held) { held = null; later(async () => { if (on) { on = false; await say('call.end', {}) } }) }
     },
   }

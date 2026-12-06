@@ -20,11 +20,35 @@ export interface ChatLine {
 }
 
 // Appended, so the thread's title stays the spoken sentence. It says what the envelope
-// cannot: this was SPEECH (expect mis-hearings) and the reply will be HEARD.
-export const SPOKEN_SUFFIX =
-  '\n\n(spoken on the See Your AI talk page, transcribed locally — may contain mis-hearings. ' +
-  'Your reply is read aloud: keep it short and speakable — no markdown, lists, code or URLs.)'
-export const stripSuffix = (t: string) => (t.endsWith(SPOKEN_SUFFIX) ? t.slice(0, -SPOKEN_SUFFIX.length) : t)
+// cannot: this was SPEECH (expect mis-hearings), how it was spoken, and whether the reply
+// will be HEARD. Typed messages carry no note.
+/** How a spoken question was said: a call in the app, Live on the talk page, or one held-down clip. */
+export type SpokenMode = 'call' | 'live' | 'clip'
+
+const SPEAKABLE = 'keep it short and speakable — no markdown, lists, code or URLs'
+
+/** The note after a spoken question: one line in parentheses. `spokenReply`: the reply will be read aloud. */
+export function spokenNote(o: { mode: SpokenMode; spokenReply: boolean }): string {
+  const aloud = `Your reply is read aloud: ${SPEAKABLE}.`
+  const heard = `Short turns and background noise make mis-hearings likely: read for intent, and check a key word that looks off before acting. ${aloud}`
+  if (o.mode === 'call') {
+    return `\n\n(spoken on a live call in the See Your AI app, transcribed locally — may contain mis-hearings. ${heard})`
+  }
+  if (o.mode === 'live') {
+    return `\n\n(spoken on the See Your AI talk page in hands-free Live talk, transcribed locally — may contain mis-hearings. ${heard})`
+  }
+  const how = 'spoken on the See Your AI talk page as a voice message, transcribed locally — may contain mis-hearings'
+  return o.spokenReply
+    ? `\n\n(${how}. ${aloud})`
+    : `\n\n(${how}. Your reply is shown as text, not read aloud, so normal formatting is fine.)`
+}
+
+/** The note a plain Live question gets with the reply read aloud (the long-standing default). */
+export const SPOKEN_SUFFIX = spokenNote({ mode: 'live', spokenReply: true })
+
+// Any note above, or an older one: matched by shape, so a thread keeps its titles whichever wording was sent.
+const NOTE_RE = /\n\n\(spoken on [^\n]*transcribed locally[^\n]*\)$/
+export const stripSuffix = (t: string) => t.replace(NOTE_RE, '')
 
 const CHAT_PICTURE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,120}\.(png|jpe?g|gif|webp)$/i
 

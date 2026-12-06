@@ -2,7 +2,7 @@
 // events (turn-news.ts), for holding and live. Manual clock, scripted loudness, fakes.
 
 import { describe, expect, test } from 'bun:test'
-import { SPOKEN_SUFFIX, type ChatLine } from '../packages/talk-sdk/src/browser/conversation.ts'
+import { SPOKEN_SUFFIX, spokenNote, stripSuffix, type ChatLine } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { LEVEL_EVERY_MS, rmsDb, type MeterFrame } from '../packages/talk-sdk/src/browser/level.ts'
 import type { LiveOptions, LivePhase } from '../packages/talk-sdk/src/browser/live.ts'
 import type { TranscribeOptions, Transcript } from '../packages/talk-sdk/src/browser/live-chat.ts'
@@ -100,7 +100,7 @@ function make(o: { early?: boolean; deny?: string; bytes?: number; envelope?: Sp
     over: async () => { await sound(ROOM, 2700); await talk(900); await flush(20) },
     get live() { return sdk.getState().live },
     get phase() { return sdk.getState().phase as TalkPhase },
-    get sent() { return tr.sends.map(s => s.text.replace(SPOKEN_SUFFIX, '')) },
+    get sent() { return tr.sends.map(s => stripSuffix(s.text)) },
     get said() { return speech.said.map(s => s.text) },
     get steps() { return news.map(n => n.reason ? `${n.step}:${n.reason}` : n.step) },
     get metering() { return onDb !== null },
@@ -123,6 +123,23 @@ async function refused(p: Promise<unknown>): Promise<string> {
 }
 
 describe('live talk', () => {
+  test('the note says how it was spoken: Live in a browser, then a call in the app', async () => {
+    const r = make()
+    await r.start()
+    await r.say()
+    expect(r.tr.sends.at(-1)!.text).toBe('what is a comet' + spokenNote({ mode: 'live', spokenReply: true }))
+    await r.reply('r1', 'A ball of ice.')
+    await r.finish()
+    r.host.setSurface('app-call')
+    await r.say('and a star')
+    expect(r.tr.sends.at(-1)!.text).toBe('and a star' + spokenNote({ mode: 'call', spokenReply: true }))
+    r.host.setSurface(null)
+    await r.reply('r2', 'A ball of gas.')
+    await r.finish()
+    await r.say('and the moon')
+    expect(r.tr.sends.at(-1)!.text).toBe('and the moon' + spokenNote({ mode: 'live', spokenReply: true }))
+  })
+
   test('two turns in a row: heard, sent, answered aloud, listening again', async () => {
     const r = make()
     const phases: LivePhase[] = []

@@ -1,7 +1,7 @@
 // The talk SDK as a whole (packages/talk-sdk/src/browser/sdk.ts).
 
 import { describe, expect, test } from 'bun:test'
-import { SPOKEN_SUFFIX, type ChatLine } from '../packages/talk-sdk/src/browser/conversation.ts'
+import { spokenNote, type ChatLine } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { REACTED_WAIT_MS } from '../packages/talk-sdk/src/browser/questions.ts'
 import { TAIL_MS } from '../packages/talk-sdk/src/browser/recorder.ts'
@@ -44,7 +44,7 @@ describe('talk SDK: push-to-talk end to end', () => {
     await r.sdk.talk.stop()
     r.clock.advance(TAIL_MS)
     await flush()
-    expect(r.tr.sends).toEqual([{ bot: 'sparkbot', thread: 'voice', text: 'what is a comet' + SPOKEN_SUFFIX }])
+    expect(r.tr.sends).toEqual([{ bot: 'sparkbot', thread: 'voice', text: 'what is a comet' + spokenNote({ mode: 'clip', spokenReply: true }) }])
     expect(r.sdk.getState()).toMatchObject({ phase: 'waiting', heard: 'what is a comet', heardTyped: false })
     expect(phases).toEqual(['starting', 'recording', 'transcribing', 'sending', 'waiting'])
 
@@ -60,6 +60,19 @@ describe('talk SDK: push-to-talk end to end', () => {
     r.host.setLines([L('old', 'out'), L('in-1', 'in'), L('r1', 'out', 'A ball of ice.')])
     await flush()
     expect(r.speech.said).toHaveLength(1)
+  })
+
+  test('a clip whose reply is not read aloud says the reply is shown as text', async () => {
+    const r = make('owner')
+    await r.sdk.talk.autoSpeak(false)
+    await r.sdk.talk.start()
+    await flush()
+    r.clock.advance(1500)
+    await r.sdk.talk.stop()
+    r.clock.advance(TAIL_MS)
+    await flush()
+    expect(r.tr.sends.map(s => s.text)).toEqual(['what is a comet' + spokenNote({ mode: 'clip', spokenReply: false })])
+    expect(r.tr.sends[0]!.text).toContain('shown as text')
   })
 
   test('two pages on one thread: a question asked on the other one is answered aloud only there', async () => {
