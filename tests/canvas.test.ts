@@ -450,7 +450,7 @@ describe('over stdio, as Claude Code runs it', () => {
       const canvas = tools.find(t => t.name === 'canvas')!
       // The description teaches: say it aloud, glanceable, identifiers, prefer a view.
       expect(canvas.description.split('\n').length).toBeLessThanOrEqual(10)
-      for (const w of ['Say aloud', 'glanceable', 'IDENTIFIERS', 'Prefer it', 'canvas tap']) expect(canvas.description).toContain(w)
+      for (const w of ['Say aloud', 'glanceable', 'IDENTIFIERS', 'Prefer it', 'canvas tap', 'Please refresh']) expect(canvas.description).toContain(w)
       const call = (args: object) => s.call('tools/call', { name: 'canvas', arguments: args }) as Promise<{ isError?: boolean; content: { text: string }[] }>
 
       const bad = await call({ action: 'show', a2ui: [{ version: V, createSurface: { surfaceId: 'a-b' } }] })

@@ -10,6 +10,7 @@
 // a short one on researchbot's, and demo-m1's codebot answering with its own (Home's work queue); and
 // their logs of card changes (the Timeline), homebot's empty.
 // arg 'canvas-work' / 'canvas-throughput': the two documented examples (lib/canvas-examples.ts).
+// arg 'canvas-stale': the a2ui canvas, set two hours before the pictures' moment (the stale mark).
 // arg 'canvas-a2ui' / 'canvas-view': the board example, with helperbot's canvas set: a small A2UI surface, or a page of this dashboard (its Board).
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -357,7 +358,7 @@ function exampleFeed(root: string, now: number): void {
 }
 
 /** What helperbot put on its canvas four minutes before the pictures' moment (channels/web/canvas.ts writes the same file). */
-function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work' | 'throughput'): void {
+function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work' | 'throughput' | 'stale'): void {
   const V = '1.0'
   const item = (n: number, label: string, id: string) => [
     { id: `b${n}`, component: 'Button', child: `t${n}`, action: { event: { name: 'open', context: { item: id } } } },
@@ -373,10 +374,10 @@ function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work'
       ...item(1, 'Pick the plumber', 'plumber'), ...item(2, 'Confirm the dentist', 'dentist'), ...item(3, 'Collect the parcel before five', 'parcel'),
     ] } },
   ]
-  const input = kind === 'a2ui' ? { title: 'This afternoon', a2ui }
+  const input = kind === 'a2ui' || kind === 'stale' ? { title: 'This afternoon', a2ui }
     : kind === 'work' ? workInput() : kind === 'throughput' ? throughputInput()
     : { title: "Today's board", view: '/bot/helperbot/board' }
-  const set = applyShow(emptyCanvas('helperbot'), input, new Date(now - 4 * MIN))
+  const set = applyShow(emptyCanvas('helperbot'), input, new Date(now - (kind === 'stale' ? 2 * 60 : 4) * MIN))
   if (!set.ok) throw new Error(set.error)
   const web = join(root, '.seeyourai', 'channels', 'helperbot', 'web')
   mkdirSync(web, { recursive: true })
@@ -390,7 +391,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   if (ctx.arg === 'long-queue') { exampleResearchBoard(ctx.root, ctx.now); exampleLongQueue(ctx.root, ctx.now) }
   if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now); exampleCardChat(ctx.root, ctx.now) }
   if (ctx.arg === 'canvas-view') exampleBoard(ctx.root, ctx.now)
-  if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view' || ctx.arg === 'canvas-work' || ctx.arg === 'canvas-throughput') exampleCanvas(ctx.root, ctx.now, ctx.arg.slice('canvas-'.length) as 'a2ui' | 'view' | 'work' | 'throughput')
+  if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view' || ctx.arg === 'canvas-work' || ctx.arg === 'canvas-throughput' || ctx.arg === 'canvas-stale') exampleCanvas(ctx.root, ctx.now, ctx.arg.slice('canvas-'.length) as 'a2ui' | 'view' | 'work' | 'throughput' | 'stale')
   const port = ctx.port
   // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.

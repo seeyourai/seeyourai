@@ -15,19 +15,21 @@
 // A tap on an A2UI Button is POSTed to the canvas action route; the bot hears it as a message.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDownIcon, ChevronUpIcon, XIcon } from 'lucide-react'
+import { ChevronDownIcon, ChevronUpIcon, RefreshCwIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
-import { relative } from '../format.ts'
 import { checkViewPath, embedSrc } from '../../lib/channels/canvas-view.ts'
 import { validateA2ui } from '../../lib/channels/canvas-a2ui.ts'
 import type { CanvasState } from '../../lib/channels/canvas.ts'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import type { A2uiAction, A2uiHost } from './a2ui-entry.tsx'
+import { ageLabel, staleMark } from './fresh.ts'
 import { chipLabel } from './phone.ts'
 import { useCanvas } from './useCanvas.ts'
 import { useDesk } from './useDesk.ts'
+import { useNow, useRefresh } from './useRefresh.ts'
 
 type Entry = typeof import('./a2ui-entry.tsx')
 
@@ -115,7 +117,30 @@ function Body({ bot, thread, canvas }: { bot: string; thread: string; canvas: Ca
   return canvas.kind === 'view' ? <ViewBody state={canvas} /> : <A2uiBody bot={bot} thread={thread} state={canvas} />
 }
 
-const meta = (bot: string, canvas: CanvasState) => `${bot} · ${relative(canvas.ts)}`
+/** "<bot> · 7 min ago": the age is read from the clock, so it ticks while the page is open. */
+function Meta({ bot, canvas }: { bot: string; canvas: CanvasState }) {
+  const now = useNow()
+  return <>{bot} · {ageLabel(canvas.ts, now) ?? 'a while ago'}</>
+}
+
+/** Under the header: whether this is current (a calm mark once it is old) and Refresh, which asks the bot to redraw it. */
+function FreshBar({ bot, thread, canvas }: { bot: string; thread: string; canvas: CanvasState }) {
+  const now = useNow()
+  const { phase, failed, ask } = useRefresh(bot, thread, canvas, now)
+  const mark = staleMark(canvas.ts, now)
+  const note = phase === 'updating' ? 'Updating…' : phase === 'no-update' ? 'No update yet' : failed ? 'Could not ask the bot' : null
+  return (
+    <div className="canvas-fresh flex min-h-11 items-center gap-2 border-b border-border px-3.5 py-1.5 text-xs">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+        {mark && <Badge variant="warn" className="h-auto whitespace-normal py-0.5">{mark}</Badge>}
+        {note && <span className="text-muted-foreground" role="status" aria-live="polite">{note}</span>}
+      </div>
+      <Button type="button" variant="outline" size="sm" onClick={ask} disabled={phase === 'updating'} aria-label="Refresh the canvas (asks the bot to redraw it)">
+        <RefreshCwIcon className={phase === 'updating' ? 'animate-spin' : ''} />Refresh
+      </Button>
+    </div>
+  )
+}
 
 /** The pane on a desktop: a Card, its content scrolling under a title row. */
 export function CanvasCard({ bot, thread, className }: { bot: string | null; thread: string; className?: string }) {
@@ -125,11 +150,12 @@ export function CanvasCard({ bot, thread, className }: { bot: string | null; thr
     <Card size="sm" className={`canvas-pane min-h-0 gap-0 py-0 ${className ?? ''}`} aria-label={`${bot}'s canvas`}>
       <CardHeader className="border-b pt-3">
         <CardTitle>{canvas.title ?? 'Canvas'}</CardTitle>
-        <CardDescription>{meta(bot, canvas)}</CardDescription>
+        <CardDescription><Meta bot={bot} canvas={canvas} /></CardDescription>
         <CardAction>
           <Button type="button" variant="ghost" size="icon-sm" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
         </CardAction>
       </CardHeader>
+      <FreshBar bot={bot} thread={thread} canvas={canvas} />
       <CardContent className="min-h-0 flex-1 overflow-auto overscroll-contain px-0">
         <Body bot={bot} thread={thread} canvas={canvas} />
       </CardContent>
@@ -170,11 +196,12 @@ export function CanvasSheet({ bot, thread, floating = false }: { bot: string | n
           <SheetHeader className="flex-row items-center gap-2 border-b py-2 pr-2 pl-4">
             <div className="min-w-0 flex-1">
               <SheetTitle className="truncate">{canvas.title ?? 'Canvas'}</SheetTitle>
-              <SheetDescription className="truncate">{meta(bot, canvas)}</SheetDescription>
+              <SheetDescription className="truncate"><Meta bot={bot} canvas={canvas} /></SheetDescription>
             </div>
             <Button type="button" variant="ghost" size="icon" onClick={showChat} aria-label="Put the canvas away" title="Put away (the chip brings it back)"><ChevronDownIcon /></Button>
             <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
           </SheetHeader>
+          <FreshBar bot={bot} thread={thread} canvas={canvas} />
           <div className="min-h-0 flex-1 overflow-auto overscroll-contain"><Body bot={bot} thread={thread} canvas={canvas} /></div>
         </SheetContent>
       </Sheet>

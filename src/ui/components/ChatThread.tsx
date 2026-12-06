@@ -49,6 +49,7 @@ import { Badge } from '@/components/ui/badge'
 import { TaskChip } from './TaskChip.tsx'
 import { canvasStore } from '../canvas/store.ts'
 import { parseTap, tapRowText } from '../canvas/phone.ts'
+import { isRefreshMessage } from '../canvas/fresh.ts'
 
 /** A code block in a message: monospace, scrolls sideways, its own Copy (just this block). */
 function CodeBlock({ code, copy, lang }: { code: string; copy: string; lang?: string }) {
@@ -744,6 +745,7 @@ export function ChatThread({
           const l = r.line!
           const tap = l.direction === 'in' ? parseTap(lineText(l)) : null
           if (tap) return <TapRow key={r.key} text={tapRowText(tap, canvasMessages)} ts={l.ts} />
+          if (l.direction === 'in' && isRefreshMessage(lineText(l))) return <TapRow key={r.key} text="Asked for a refresh" ts={l.ts} />
           return (
             <MessageRow key={r.key} bot={bot} line={l} text={lineText(l)}
               reactions={shownReactions(l)} canReact={reactionsOn} picking={picker === l.id} links={links}

@@ -24,6 +24,7 @@ export const CANVAS_TOOL = {
     'Every message has "version":"1.0". Surface and component ids are IDENTIFIERS: letters, digits, _ only; a dash draws nothing. The root component has id "root"; children are listed by id. Minimal: [{"version":"1.0","createSurface":{"surfaceId":"s1"}},{"version":"1.0","updateComponents":{"surfaceId":"s1","components":[{"id":"root","component":"Column","children":["m1","b1"]},{"id":"m1","component":"Metric","label":"Open","value":"3"},{"id":"b1","component":"Button","child":"t1","action":{"event":{"name":"pick","context":{"item":"one"}}}},{"id":"t1","component":"Text","text":"Item one"}]}}]',
     'A show with a createSurface starts the canvas over. A show with only updateComponents / updateDataModel changes what is showing, in place (same surfaceId). Optional "title" is the pane\'s heading.',
     'Make the things to tap Buttons (a Button holds a Text); put an item\'s id in the action\'s context so "the third one" is clear. A tap arrives as a message from the human: [canvas tap: <name> on <component id> — <context>].',
+    'A message "[canvas] Please refresh the canvas … with current data." comes from the page\'s Refresh button: redraw that canvas with current data (a show), and say so.',
     'action "read" returns what is showing now (the view path or the A2UI messages, and when it was set) and the human\'s last taps on it; use it before changing something you did not just set. action "clear" empties the canvas and hides the pane.',
   ].join('\n'),
   inputSchema: {

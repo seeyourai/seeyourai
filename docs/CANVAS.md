@@ -112,6 +112,21 @@ takes N days" (the queue divided by the average a day).
 
 Desktop pictures: [work](media/canvas-work-desktop.webp), [throughput](media/canvas-throughput-desktop.webp).
 
+## Is it current?
+
+A canvas shows its age in the header ("just now", "7 min ago", "2 h ago") and the age keeps counting
+while the page is open. Once it is more than **10 minutes** old, a calm mark says so: "From 2 h ago ·
+may be out of date". **Refresh** is always there: it sends the bot one message on the same conversation,
+`[canvas] Please refresh the canvas "<title>" with current data.` (shown in the chat as a slim line,
+"Asked for a refresh"; the title is cleaned and cut at 80 characters). The bot redraws the canvas
+and the new one replaces the old. While it waits, the pane says "Updating…" and the button is off; if
+no new canvas arrives within 2 minutes it says "No update yet". The canvas only ever changes when the
+bot draws it: Refresh asks, it does not fetch anything itself.
+
+![A two-hour-old canvas on a phone: the mark, and Refresh](media/canvas-stale-phone.webp)
+
+![The same beside the conversation](media/canvas-stale-desktop.webp)
+
 ## Closing it
 
 The ✕ on the pane hides it on this device until the bot shows something new.
