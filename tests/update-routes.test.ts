@@ -472,6 +472,17 @@ describe('a binary install', () => {
     expect(spawned).toHaveLength(1)
   })
 
+  test('POST from another page or a device without full access starts nothing, as for a checkout', async () => {
+    const url = new URL('http://127.0.0.1/api/harness/update')
+    const post = (access: 'full' | 'login', origin?: string) =>
+      updateRoutes(new Request(url.href, { method: 'POST', headers: { host: '127.0.0.1', ...(origin ? { origin } : {}) }, body: JSON.stringify({ version: 'v2026.12.2' }) }), url, { access }, { ...opts(bdeps()), binary: bin })
+    expect((await post('full', 'https://evil.example'))!.status).toBe(403)
+    expect((await post('login'))!.status).toBe(403)
+    expect((await post('full', 'null'))!.status).toBe(403)
+    expect(spawned).toEqual([])
+    expect(asked).toBe(0)
+  })
+
   test('POST: a release must be named, and be one', async () => {
     for (const body of [{}, { version: 'latest' }, { expect: 'b'.repeat(40) }, { version: 7 }]) {
       const r = await bcall('POST', { body })

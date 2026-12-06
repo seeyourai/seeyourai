@@ -406,7 +406,12 @@ the dashboard (if its service runs this checkout) and rolls back if the dashboar
 come back on the new commit; there, `--latest` (the newest `vYYYY.M.N` tag, never a beta)
 or a tag goes to a release instead, detached, and never backwards without `--force`.
 Details for both: [INSTALL](INSTALL.md#update). The dashboard's Machines page has the same
-as an Update button. Bots are not restarted: each picks the new code up on its next
+as an Update button, and so does **Home**: when a newer release exists, this computer's
+heading gets a line, "Update available: 2026.12.14 → 2026.12.15", with an **Update** button
+(tap it, then tap **Update now?**; there is no pop-up). The page says "Updating…" while the
+dashboard restarts, waits for it to come back, says "Updated to …" and reloads the page by itself. A computer on an
+older release than another shows the same line with a link that opens *its own* dashboard: one
+computer never updates another. Bots are not restarted: each picks the new code up on its next
 restart (`seeyourai bot restart <bot>`).
 
 Opt into automatic updates per bot with `SEEYOURAI_AUTO_UPDATE=notify|latest` in its

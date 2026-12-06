@@ -19,6 +19,8 @@ import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
 import { PriorityChip } from '../components/BoardTab.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
+import { PeerUpdate, SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
+import { newestKnown } from '../update-home.ts'
 import { botColor } from '../bot-identity.ts'
 import { cardUrl, type PeerAddr } from '../work-links.ts'
 import { botChat } from '../bot-chat.ts'
@@ -196,6 +198,7 @@ export function HomeView() {
   const peers = usePoll(api.peers, 30_000)
   const local = (list.data?.bots ?? []).filter(b => !b.remote).map(b => b.bot)
   // Each bot's own verdict, the one its page shows: what the strip and the dots say.
+  const selfUpdate = useSelfUpdate()
   const states = usePoll(() => Promise.all(local.map(n => api.botState(n).catch(() => null))), 15_000, [local.join(',')])
 
   if (!list.data) {
@@ -214,6 +217,7 @@ export function HomeView() {
   const listed = withRemembered(list.data, peers.data?.peers, (host, bot, seenAt): BotBrief =>
     ({ bot: `${bot}@${host}`, running: false, channels: [], remote: { host, bot, reachable: false, source: 'last-known', seenAt } }))
   const groups = homeGroups(listed, peers.data?.peers)
+  const newest = newestKnown(peers.data?.peers, selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const peerOf = new Map((peers.data?.peers ?? []).map(p => [p.name, p]))
   const items = [
     ...needsYouItems([...stateOf.values()], b => botTabHref(b, 'settings')),
@@ -233,6 +237,7 @@ export function HomeView() {
       {groups.map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
           <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
+          {g.self ? <SelfUpdate u={selfUpdate} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} />}
           {/* A computer not answering: its last-known bots, greyed. */}
           <div className={g.reachable ? 'botlist' : 'botlist opacity-55'}>
             {g.bots.length
