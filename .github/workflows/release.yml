@@ -3,8 +3,9 @@
 #   curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash
 # Both binaries are cross-compiled on one Linux runner. Never a macOS runner (billed at 10x)
 # and never a self-hosted one: this repository's code must not run on anyone's own machine.
-# The Android app's debug build is attached too, as seeyourai-android.apk with its SHA256SUMS
-# line (job `android`, after the binaries); `seeyourai update` fetches it for the dashboard to offer.
+# The Android app's release build (R8-shrunk, signed with the public debug key) is attached too, as
+# seeyourai-android.apk with its SHA256SUMS line (job `android`, after the binaries); `seeyourai
+# update` fetches it for the dashboard to offer. Its R8 map rides along as seeyourai-android-mapping.txt.
 name: Release
 
 on:
@@ -55,8 +56,9 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "seeyourai $VERSION" --generate-notes $prerelease
           gh release upload "$GITHUB_REF_NAME" out/* --clobber
 
-  # The Android app: the standard debug build, signed with the checked-in public test key
-  # (apps/android/README.md "Signing"), versioned from the tag (src/lib/core/android-version.ts).
+  # The Android app: the release build (R8 shrinks it from ~33 MB to ~2 MB, not debuggable), signed
+  # with the checked-in public test key like every debug build (apps/android/README.md "Signing"),
+  # versioned from the tag (src/lib/core/android-version.ts).
   # Its own job, after the binaries and on the same kind of runner: a failed app build fails
   # only this job, and the release it follows is already published with its binaries. Such a
   # release simply has no app (`seeyourai update` says so in one line and keeps what it offers);
@@ -68,7 +70,8 @@ jobs:
     env:
       # The SHA-256 of debug.keystore's certificate (apps/android/README.md "Signing"): no other key ships.
       KNOWN_KEY: 7f38e7b72575f6243f86cd8f5e63d2adec95109950ab31615b8283ff2f86375f
-      APK: apps/android/androidApp/build/outputs/apk/debug/androidApp-debug.apk
+      APK: apps/android/androidApp/build/outputs/apk/release/androidApp-release.apk
+      MAPPING: apps/android/androidApp/build/outputs/mapping/release/mapping.txt
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -93,9 +96,9 @@ jobs:
           ls "$ANDROID_HOME/platforms"
           [ -d "$ANDROID_HOME/platforms/android-37.2" ] ||
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-37.2' > /dev/null
-      - name: Test, then build the debug APK
+      - name: Test, then build the release APK
         working-directory: apps/android
-        run: ./gradlew $APP_PROPS :composeApp:testAndroidHostTest :androidApp:assembleDebug
+        run: ./gradlew $APP_PROPS :composeApp:testAndroidHostTest :androidApp:assembleRelease
       - name: The APK is this release's, signed with the checked-in key and no other
         run: |
           bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
@@ -114,6 +117,9 @@ jobs:
             *"name='com.seeyourai.app' versionCode='$APP_CODE' versionName='$APP_VERSION'"*) ;;
             *) echo "the APK is not com.seeyourai.app $APP_VERSION (versionCode $APP_CODE)" >&2; exit 1 ;;
           esac
+          case "$("$bt/aapt2" dump badging "$APK")" in
+            *application-debuggable*) echo "the APK is debuggable: not the release build" >&2; exit 1 ;;
+          esac
       - name: Attach to the release, with its SHA256SUMS line
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,3 +131,6 @@ jobs:
           # The APK first: until its line is in SHA256SUMS, `seeyourai update` treats the release as having no app.
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" seeyourai-android.apk --clobber
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" SHA256SUMS --clobber
+          # R8's map from renamed classes back to the real ones, for reading a crash's stack trace.
+          cd .. && cp "$MAPPING" out/seeyourai-android-mapping.txt
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" out/seeyourai-android-mapping.txt --clobber

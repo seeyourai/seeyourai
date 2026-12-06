@@ -12,12 +12,14 @@ yourself.
 
 ## Where builds come from
 
-- **A release.** Pushing a release tag builds the standard debug APK on GitHub's Linux runner
+- **A release.** Pushing a release tag builds the release APK on GitHub's Linux runner
   (`.github/workflows/release.yml`, job `android`): the host tests first, then
-  `:androidApp:assembleDebug`, signed with this folder's public `debug.keystore` (see
-  Signing). The job checks the APK's signing certificate against that key and its version
-  against the tag, and attaches it as `seeyourai-android.apk` with its line in the release's
-  `SHA256SUMS`. If the app build fails, the binaries are released anyway, without the app.
+  `:androidApp:assembleRelease`, shrunk by R8 (about 2 MB; the debug build is about 33 MB) and
+  signed with this folder's public `debug.keystore` (see Signing). The job checks the APK's
+  signing certificate against that key, its version against the tag and that it is not
+  debuggable, and attaches it as `seeyourai-android.apk` with its line in the release's
+  `SHA256SUMS`, plus R8's map as `seeyourai-android-mapping.txt`. If the app build fails, the
+  binaries are released anyway, without the app.
 - **Your computer fetches it.** A binary install's `seeyourai update` downloads the APK of the
   release it installs (from GitHub, or the folder `SEEYOURAI_RELEASE_URL` names), checks it
   against `SHA256SUMS` and offers it from `<seeyourai home>/android/`. The installer does the
@@ -36,7 +38,7 @@ it is computed). `bun scripts/android-version.ts 2026.12.17` prints the Gradle p
 it, which is what the release build passes:
 
 ```bash
-./gradlew :androidApp:assembleDebug $(bun ../../scripts/android-version.ts 2026.12.17)
+./gradlew :androidApp:assembleRelease $(bun ../../scripts/android-version.ts 2026.12.17)
 ```
 
 A build without them gets the Gradle file's defaults (versionCode 7, versionName 0.4.1), far
@@ -113,10 +115,18 @@ Plugin, Kotlin, Compose Multiplatform). The wrapper fetches its Gradle version i
 
 ```bash
 cd apps/android
-./gradlew :androidApp:assembleDebug          # the APK: androidApp/build/outputs/apk/debug/
+./gradlew :androidApp:assembleRelease        # what a release ships: androidApp/build/outputs/apk/release/
+./gradlew :androidApp:assembleDebug          # for development: androidApp/build/outputs/apk/debug/
 ./gradlew :composeApp:testAndroidHostTest    # the shared code's tests, on your computer
-adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+adb install -r androidApp/build/outputs/apk/release/androidApp-release.apk
 ```
+
+Both are signed with the same key (see Signing), so either installs over the other. The release
+build runs R8 (`androidApp/proguard-rules.pro`): it drops unused code and resources and renames
+what is left, about 2 MB instead of 33 MB. `androidApp/build/outputs/mapping/release/mapping.txt`
+maps the renamed names back, for reading a stack trace (`retrace` in the SDK's cmdline-tools).
+Code reached only by name (an `@JavascriptInterface` object, reflection) needs a keep rule there;
+the manifest's components are kept by themselves.
 
 The layout: `composeApp/` is the shared code (screens, the `window.seeyourai` bridge, the
 call logic and its tests); `androidApp/` is the Android app around it (manifest, icon,
@@ -124,7 +134,8 @@ launcher shortcuts).
 
 A debug build also lets plain `http://localhost` through, for a test dashboard reached with
 `adb reverse tcp:4300 tcp:4300`, and lets `chrome://inspect` look at the page. A release
-build allows no plain http at all, so the dashboard needs HTTPS (`seeyourai tls setup`).
+build (what a release ships) does neither: it allows no plain http at all, so the dashboard
+needs HTTPS (`seeyourai tls setup`).
 
 Give a test build another version with `-PappVersionCode=7 -PappVersionName=0.4.1`. For the
 phone to take it as an update its versionCode must be higher than the installed app's, which
@@ -145,14 +156,14 @@ versionName` after the folder):
 
 ```bash
 cd apps/android
-./publish-local.sh androidApp/build/outputs/apk/debug/androidApp-debug.apk ~/.seeyourai/android
+./publish-local.sh androidApp/build/outputs/apk/release/androidApp-release.apk ~/.seeyourai/android
 ```
 
 By hand it is:
 
 ```bash
 mkdir -p ~/.seeyourai/android
-cp androidApp/build/outputs/apk/debug/androidApp-debug.apk ~/.seeyourai/android/seeyourai-0.4.1.apk
+cp androidApp/build/outputs/apk/release/androidApp-release.apk ~/.seeyourai/android/seeyourai-0.4.1.apk
 shasum -a 256 ~/.seeyourai/android/seeyourai-0.4.1.apk     # the sha256
 wc -c < ~/.seeyourai/android/seeyourai-0.4.1.apk           # the size
 # ~/.seeyourai/android/latest.json:
@@ -167,24 +178,25 @@ download. Remove `latest.json` to stop offering it.
 
 ## Signing
 
-Debug builds are signed with a **public test key**, `debug.keystore`, checked into this folder
-on purpose (alias `androiddebugkey`, password `android`, Android's usual debug values). Every
-debug build, from any machine, then has the same signature, so a newer one installs over an
+Debug builds, and the release build, are signed with a **public test key**, `debug.keystore`,
+checked into this folder on purpose (alias `androiddebugkey`, password `android`, Android's usual
+debug values). Every build, from any machine, then has the same signature, so a newer one installs over an
 older one: that is what lets the app update itself. Its certificate's SHA-256 is
 `7f38e7b72575f6243f86cd8f5e63d2adec95109950ab31615b8283ff2f86375f`.
 
-What that means: anyone can sign an APK with this key, so a debug build proves nothing about
+What that means: anyone can sign an APK with this key, so a build signed with it proves nothing about
 who made it. It is fine for your own phone, updated from your own dashboard (which only a
 signed-in device can reach, and whose file the app checks against the hash it was given). It
 is not a key to hand an app out with.
 
-The release's `seeyourai-android.apk` is this debug build, on purpose: one key for every build
-means a phone moves between your own builds and the releases' as plain updates. The signature
+The release's `seeyourai-android.apk` is the shrunk release build signed with this same key, on
+purpose: one key for every build means a phone moves between your own builds (debug or release)
+and the releases' as plain updates. The signature
 says nothing about who built it; the release's `SHA256SUMS` (which `seeyourai update` checks)
 is what ties the file to the release.
 
-`assembleRelease` gives an unsigned APK. To hand the app out, make your own key and signing
-config and keep them out of git (`*.jks`, other `*.keystore` files and `keystore.properties` are
+To hand the app out, make your own key, point the `release` build type's `signingConfig` at it
+and keep both out of git (`*.jks`, other `*.keystore` files and `keystore.properties` are
 ignored here). Android will not update an app across keys: a phone with a debug build needs it
 uninstalled before a build with your key goes on, and the other way round.
 

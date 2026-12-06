@@ -24,8 +24,8 @@ android {
     signingConfigs {
         // A PUBLIC test key, checked in on purpose (README "Signing"): every debug build, from any
         // machine, has the same signature, so a newer one installs over an older one as an update.
-        // Its password is Android's well-known debug password. The release's debug APK is signed with
-        // it on purpose (README "Signing"); a build handed out any other way wants its own key.
+        // Its password is Android's well-known debug password. The release build below is signed with
+        // it too, on purpose (README "Signing"); a build handed out any other way wants its own key.
         getByName("debug") {
             storeFile = rootProject.file("debug.keystore")
             storePassword = "android"
@@ -36,6 +36,18 @@ android {
 
     buildTypes {
         getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+        // What a release ships (README "Build it"): R8 (full mode, AGP's default) shrinks, optimizes and
+        // renames the code and drops unused resources: about 2 MB instead of the debug build's 33 MB.
+        // Signed with the same public debug key, so it installs over a debug build as an update and the
+        // other way round. Not debuggable: no chrome://inspect, and no plain http to localhost
+        // (src/debug only). The map from renamed names back to the real ones is
+        // build/outputs/mapping/release/mapping.txt.
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }
