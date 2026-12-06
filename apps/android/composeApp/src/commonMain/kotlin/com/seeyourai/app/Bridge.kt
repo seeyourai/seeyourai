@@ -12,7 +12,7 @@ package com.seeyourai.app
  *     shellVersion: "0.3.0",          // the app's versionName
  *     bridgeVersion: 1,               // bumped only when the envelope below changes
  *     platform: "android",
- *     capabilities: { call: 4, update: 2 }, // name -> version; additive
+ *     capabilities: { call: 4, update: 2, notify: 1 }, // name -> version; additive
  *     call(name, args) -> Promise,    // rejects an Error with .code ("unsupported", "failed", "bad-args")
  *     on(event, handler) -> off()     // "call.ended" {reason}, "call.mute", "call.audio"
  *   }
@@ -51,6 +51,20 @@ package com.seeyourai.app
  *                             A newer build is on offer. The app shows its own "Update available"
  *                             prompt; the page need not show anything.
  *
+ * Message notifications (capability `notify`, Notify.kt; the app keeps one quiet connection to
+ * this dashboard and posts a notification when a bot writes in web chat; off until turned on):
+ *   notify.status {}          Resolves {enabled, permission: "granted"|"off", state, computer,
+ *                             batteryLimited}. state: off, connecting, connected, retrying,
+ *                             signed-out (sign in again; it starts by itself then), unsupported.
+ *   notify.enable {}          Asks for the notification permission (Android 13+) if needed, then
+ *                             starts. Resolves the status; rejects "denied" when it is refused.
+ *   notify.disable {}         Stops, and clears what is showing. Resolves the status.
+ *   notify.viewing {bot}      The chat open on the page (bot: null when none). While the app is on
+ *                             screen that bot's messages are not notified, and its notification goes.
+ *   notify.battery {}         Opens Android's battery settings for the app, where the person may let
+ *                             it run unrestricted (delivery is late otherwise). Resolves {opened}.
+ *   event notify.status {...} The status above, whenever the connection's state changes.
+ *
  *   event call.audio {speaker, speakerAvailable, route}
  *                             v4. Where the sound is: once the call is on (if known), and on every
  *                             change, also one made from the notification or by the system.
@@ -62,7 +76,7 @@ package com.seeyourai.app
  *   shell -> page  {"event":"call.ended","data":{"reason":"hangup"}}
  */
 /** Fallback only: Android reports the installed versionName. */
-const val SHELL_VERSION = "0.4.1"
+const val SHELL_VERSION = "0.5.0"
 const val BRIDGE_VERSION = 1
 const val BRIDGE_PLATFORM = "android"
 
@@ -70,7 +84,7 @@ const val BRIDGE_PLATFORM = "android"
 const val BRIDGE_NATIVE_NAME = "seeyouraiNative"
 
 /** Capability name -> version. Add a name when a native feature lands; bump one when it changes. */
-val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2)
+val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2, "notify" to 1)
 
 /** The document-start script that defines `window.seeyourai` over [BRIDGE_NATIVE_NAME]. */
 fun bridgeScript(
@@ -144,7 +158,11 @@ sealed interface BridgeReply {
 }
 
 /** The page's messages, decoded by the platform into plain maps (strings, numbers, booleans, maps, lists). */
-class BridgeDispatcher(private val call: CallController, private val updates: AppUpdates? = null) {
+class BridgeDispatcher(
+    private val call: CallController,
+    private val updates: AppUpdates? = null,
+    private val notifications: AppNotifications? = null,
+) {
     fun handle(name: String, args: Map<String, Any?>, reply: (BridgeReply) -> Unit) {
         when (name) {
             "call.start" -> {
@@ -194,7 +212,9 @@ class BridgeDispatcher(private val call: CallController, private val updates: Ap
                 val u = updates ?: run { reply(BridgeReply.Err("unsupported", "this app cannot update itself")); return }
                 reply(installReply(u.installOffered()))
             }
-            else -> reply(BridgeReply.Err("unsupported", "the app does not know $name"))
+            else ->
+                if (name.startsWith("notify.")) handleNotify(notifications, name, args, reply)
+                else reply(BridgeReply.Err("unsupported", "the app does not know $name"))
         }
     }
 

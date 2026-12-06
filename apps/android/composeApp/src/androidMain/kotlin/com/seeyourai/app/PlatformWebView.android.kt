@@ -90,7 +90,36 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
     val updater = remember { AppUpdater(context.applicationContext, url) }
     var offer by remember { mutableStateOf<LatestBuild?>(null) }
     var updateStep by remember { mutableStateOf<AppUpdater.Step?>(null) }
-    val dispatcher = remember { BridgeDispatcher(call, updater) }
+    // Message notifications (capability notify, NotifyHub): asked for when the person turns them on.
+    var afterNotifyPermission by remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
+    val notifyPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        afterNotifyPermission?.invoke(granted)
+        afterNotifyPermission = null
+    }
+    val notifications = remember {
+        val app = context.applicationContext
+        object : AppNotifications {
+            override fun status() = NotifyHub.status(app)
+            override fun enable(reply: (BridgeReply) -> Unit) {
+                val start = {
+                    if (NotifyHub.permissionHeld(app)) { NotifyHub.enable(app, url); reply(BridgeReply.Ok(NotifyHub.status(app))) }
+                    else reply(BridgeReply.Err("denied", "notifications are off for this app in Android's settings"))
+                }
+                val ask = Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                if (!ask) { start(); return }
+                afterNotifyPermission = { start() }
+                try { notifyPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) } catch (e: Exception) { afterNotifyPermission = null; start() }
+            }
+            override fun disable(): Map<String, Any?> { NotifyHub.disable(app); return NotifyHub.status(app) + mapOf("enabled" to false, "state" to "off") }
+            override fun viewing(bot: String?) {
+                val resumed = (context as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) ?: true
+                NotifyHub.viewing(app, bot, resumed)
+            }
+            override fun battery() = NotifyHub.openBatterySettings(context)
+        }
+    }
+    val dispatcher = remember { BridgeDispatcher(call, updater, notifications) }
     /** The way back to the page's current document (from its hello). */
     var pageProxy by remember { mutableStateOf<JavaScriptReplyProxy?>(null) }
 
@@ -133,6 +162,7 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                     canGoBack = view.canGoBack()
                     CookieManager.getInstance().flush()
                     updater.pageLoaded() // until the dashboard answers once (not a sign-in page's 403)
+                    NotifyHub.pageLoaded(context.applicationContext, url ?: return) // the session, for the message service
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) currentOnLoadError(error.description?.toString() ?: "error ${error.errorCode}")
@@ -183,7 +213,9 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
                 if (!loaded && r - l > 0 && b - t > 0) {
                     loaded = true
-                    v.post { loadUrl(url) }
+                    // Started by a message notification's tap: that bot's chat.
+                    val chat = NotifyHub.takePendingChat()?.let { bot -> originOf(url)?.let { it + chatPath(bot) } }
+                    v.post { loadUrl(chat ?: url) }
                 }
             }
         }
@@ -207,6 +239,13 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         // call.audio (where the sound is) and call.mute (the notification's Mute) to the page.
         call.onPageEvent = { event, data -> toPage(event, data) }
         CallHub.controller = call
+        // A message notification tapped while the app is open: its chat (not in the middle of a call,
+        // which a new page would end; the notification is cleared either way).
+        NotifyHub.openInView = { bot ->
+            val origin = originOf(url)
+            if (origin != null && call.state == CallState.Idle) webView.loadUrl(origin + chatPath(bot))
+        }
+        NotifyHub.onChange = { toPage("notify.status", NotifyHub.status(context.applicationContext)) }
         // A newer build: the app's own prompt, and the page hears it too (app.update).
         updater.onOffer = { build ->
             if (build != null && build != offer) updateStep = null
@@ -226,8 +265,8 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         val lifecycle = (context as? LifecycleOwner)?.lifecycle
         val watch = LifecycleEventObserver { _, e ->
             when (e) {
-                Lifecycle.Event.ON_RESUME -> { AppUpdater.resumed(context); updater.foreground() }
-                Lifecycle.Event.ON_PAUSE -> AppUpdater.foreground = false
+                Lifecycle.Event.ON_RESUME -> { AppUpdater.resumed(context); updater.foreground(); NotifyHub.foreground(context.applicationContext, true) }
+                Lifecycle.Event.ON_PAUSE -> { AppUpdater.foreground = false; NotifyHub.foreground(context.applicationContext, false) }
                 else -> Unit
             }
         }
@@ -235,6 +274,8 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         onDispose {
             lifecycle?.removeObserver(watch)
             updater.onOffer = null
+            NotifyHub.openInView = null
+            NotifyHub.onChange = null
             updater.onInstall = null
             AppUpdater.onFailure = null
             if (CallHub.onNativeEnd != null) CallHub.onNativeEnd = null

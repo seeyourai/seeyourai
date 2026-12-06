@@ -24,12 +24,15 @@ import { boardRoutes } from './board-routes.ts'
 import { botAdminRoutes, type BotAdminDeps } from './bot-admin-routes.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { chatRoutes } from './chat-routes.ts'
+import { chatFeedFor, type ChatFeed } from './chat-feed.ts'
+import { notifyRoutes } from './notify-routes.ts'
+import { botRefs } from '../lib/bot/bot-roster.ts'
 import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
 import { insightRoutes } from './insight-routes.ts'
 import { loginPage } from './login-page.ts'
 import { mailRoutes } from './mail-routes.ts'
 import { createRemoteServices, refuseHiddenCaller, type RemoteServices, type RemoteServicesOpts } from './remote-services.ts'
-import { homeOf, NO_STORE, nostore, type RouteCtx } from './route-kit.ts'
+import { homeOf, knownBots, NO_STORE, nostore, type RouteCtx } from './route-kit.ts'
 import { setupRoutes, type SetupDeps } from './setup-routes.ts'
 import { speechRoutes } from './speech-routes.ts'
 import { staticRoutes } from './static-routes.ts'
@@ -89,6 +92,8 @@ export interface DashboardOpts {
   speechSetup?: SpeechSetup
   /** fetch() for calls to peers; injectable for tests. */
   remoteFetch?: (input: string, init?: RequestInit) => Promise<Response>
+  /** The phone's message feed (commands/chat-feed.ts), one per server; the daemon passes its own so it can stop it. */
+  chatFeed?: ChatFeed
 }
 
 /** The sign-in page and what it needs, for a router used without the daemon's gate. */
@@ -117,6 +122,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const speech = opts.speechSetup ?? dashboardSpeech(voice, opts.speech)
   const remote = opts.remote ?? createRemoteServices(opts)
   const roster = botNames(opts)
+  const feed = opts.chatFeed ?? localChatFeed(opts)
   const harnessDir = opts.harnessDir ?? assets().root()
   return async (req, ctx = {}) => {
     const url = new URL(req.url)
@@ -187,6 +193,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await terminalRoutes(req, url, ctx, opts)) ??
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster })) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote })) ??
+      (await notifyRoutes(req, url, ctx, { feed })) ??
       (await botAdminRoutes(req, url, ctx, {
         seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: opts.botAdmin,
       })) ??
@@ -201,6 +208,11 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await staticRoutes(req, url, ctx, opts))
     )
   }
+}
+
+/** The message feed over this computer's own bots (as the chat routes find them). It starts with its first reader. */
+export function localChatFeed(o: { botsDir?: string; seeyouraiHome?: string }): ChatFeed {
+  return chatFeedFor({ home: homeOf(o), bots: async () => (await botRefs(knownBots(o))).map(r => r.name) })
 }
 
 async function applogRoutes(req: Request, url: URL, _ctx: RouteCtx, o: { seeyouraiHome?: string }): Promise<Response | null> {

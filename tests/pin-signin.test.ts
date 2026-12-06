@@ -22,7 +22,7 @@ const opens = (url: string, headers: Record<string, string> = {}) => new Promise
 
 async function routes(): Promise<string[]> {
   const paths = new Set<string>()
-  for (const f of ['daemon.ts', 'web-routes.ts', 'insight-routes.ts', 'mail-routes.ts', 'terminal-routes.ts', 'voice-routes.ts', 'chat-routes.ts', 'static-routes.ts', 'bot-admin-routes.ts', 'board-routes.ts', 'device-routes.ts', 'auth-routes.ts']) {
+  for (const f of ['daemon.ts', 'web-routes.ts', 'insight-routes.ts', 'mail-routes.ts', 'terminal-routes.ts', 'voice-routes.ts', 'chat-routes.ts', 'static-routes.ts', 'bot-admin-routes.ts', 'board-routes.ts', 'device-routes.ts', 'auth-routes.ts', 'notify-routes.ts']) {
     const text = await readFile(join(import.meta.dir, '..', 'src', 'commands', f), 'utf8')
     for (const m of text.matchAll(/(['"`])(\/[A-Za-z][^'"`\s<>{}$\\]*)\1/g)) paths.add(m[2]!)
   }

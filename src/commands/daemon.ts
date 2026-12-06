@@ -8,7 +8,8 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
-import { webRoute, type DashboardOpts } from './web-routes.ts'
+import { localChatFeed, webRoute, type DashboardOpts } from './web-routes.ts'
+import { FEED_IDLE_S, NOTIFY_FEED_PATH } from './notify-routes.ts'
 import { createRemoteServices } from './remote-services.ts'
 import { dashboardSpeech } from './voice-routes.ts'
 import { parseRemoteBot } from '../lib/channels/remote-bots.ts'
@@ -154,7 +155,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // This computer's https address, kept for /api/identity: worked out at start and again
   // with the daily certificate check, never per request (it runs tailscale).
   let ownUrl: string | null = null
-  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen })
+  // The phone's message feed: one watcher for every listening phone, stopped with the daemon.
+  const chatFeed = opts.chatFeed ?? localChatFeed(opts)
+  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -278,6 +281,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     if (chat !== false) return chat
     const mine = own()
     if (mine) return mine
+    // The feed is a long poll: Bun cuts a request idle for 10 s unless told otherwise.
+    if (url.pathname === NOTIFY_FEED_PATH) s.timeout?.(req, FEED_IDLE_S)
     // peer is the source IP; mail ingest derives the origin host from it, never from the payload.
     return (await web(req, { peerIp: peer, ...g })) ?? new Response('not found', { status: 404 })
   }
@@ -448,6 +453,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       clearInterval(sweepTimer)
       stopJournal?.()
       boardWatch?.stop()
+      chatFeed.stop()
       stopRegistry?.()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)

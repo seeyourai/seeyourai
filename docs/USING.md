@@ -447,6 +447,29 @@ fetches each release's app there when it updates; see
 stays at the top as the page scrolls, so the Menu is always there. The **See Your AI** name in the
 header also leads back to Bots.
 
+### Notifications on your phone
+
+In the Android app (0.5.0 and up), Home offers **Get notified when a bot writes** with **Turn on**
+(× hides the offer; **More** always has it). Turned on, a bot's message in web chat shows on your
+phone like a text: one conversation per bot, **Reply** right from the notification, **Mark as
+read**, and a tap opens that bot's chat. While you have that chat open nothing is notified for it,
+and opening it clears its notification. **More** then says where it stands ("On · connected to
+<computer>") with **Turn off**.
+
+![Home in the Android app, offering message notifications](media/notify-offer-phone.webp)
+![More with message notifications on](media/notify-on-phone.webp)
+
+**What leaves your network: nothing.** The app keeps one quiet connection to your own computer,
+at the address and with the sign-in the dashboard already uses; no push service or anyone else
+is involved. Android shows a silent "Connected to <computer>" line while it listens; turn off its
+**Connection** category in Android's notification settings to hide it.
+
+**The honest limit:** to save battery, Android (and some phone makers more so) can hold that
+connection back while the phone sits idle, so a message can arrive late. **More** offers
+**Allow** to let the app run unrestricted, if you want them right away. Only this computer's bots
+notify; for another computer's, connect the app to it. Details:
+[apps/android/README.md](../apps/android/README.md).
+
 ## Signing in
 
 Off by default. `seeyourai auth pin`, then `auth require watch` and `auth require on`,

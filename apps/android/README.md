@@ -41,7 +41,7 @@ it, which is what the release build passes:
 ./gradlew :androidApp:assembleRelease $(bun ../../scripts/android-version.ts 2026.12.17)
 ```
 
-A build without them gets the Gradle file's defaults (versionCode 7, versionName 0.4.1), far
+A build without them gets the Gradle file's defaults (versionCode 8, versionName 0.5.0), far
 below every release, so a local build can never outrank one: the phone takes the next release
 as an update.
 
@@ -93,7 +93,44 @@ as an update.
     seeing `update` 1 (an older app) has only `app.checkUpdate` and the `app.update` event; it must
     not send `app.install`. The messages are listed at the top of `composeApp/.../Bridge.kt`.
 
+- **Message notifications: a bot writes, your phone shows it** (0.5.0, capability `notify` 1).
+  Off until you turn it on: Home offers "Get notified when a bot writes" (**Turn on**, × to hide
+  the offer) and More always has the switch. Android asks for the notification permission at
+  that moment, not at first launch.
+  - **What you get.** A notification like a text from a friend: one conversation per bot (its
+    initials in its colour, since bots have no 2D picture), its last few messages, grouped when
+    several bots write, on the **Messages** channel (sound and a peek). A picture says "Sent a
+    picture" (with its caption); a file, "Sent a file". Tap opens that bot's chat. **Reply**
+    sends from the notification through the chat's own send, and the conversation shows your
+    line (or that it did not go). **Mark as read** clears it. Opening the bot's chat clears it
+    too, and while that chat is on screen nothing is notified for that bot. Only messages in the
+    web chat (the thread Talk and the bot's Chat show) and only from this computer's bots;
+    never your own lines, never the app talk API's thread.
+  - **How.** The app keeps one quiet connection to the address you connected to: a long poll of
+    `GET /api/notify/feed` (`src/commands/notify-routes.ts`) with your web view's sign-in
+    cookie, which it copies when a page loads (so the service needs no web view). A foreground
+    service (`MessageService`, type `remoteMessaging`) holds it, with a silent "Connected to
+    <computer>" line on its own **Connection** channel: turn that channel off in Android's
+    settings to hide the line; messages still come. One connection, no wake lock while it waits,
+    after a failure 2 s doubling to 5 minutes, and a new network tries again at once. It keeps
+    running when the app is swiped away, comes back after a restart or an app update only if it
+    is on, and stops when you turn it off, change server, or are signed out (then one quiet note
+    says to sign in again; the next page load starts it by itself).
+  - **What leaves your network: nothing.** No push service, no Google, no relay: the phone asks
+    your own computer, over the same address and sign-in the dashboard uses. (A content-free
+    wake-up push could be added later; the "fetch what is new and notify" step is already
+    separate from what starts it.)
+  - **The honest limit.** Android's Doze and battery savers (and some phone makers' own, more
+    aggressive ones) can hold the connection back while the phone sits idle, so a message may
+    arrive minutes late, or when you next pick the phone up. More offers **Allow** (Android's
+    battery setting for the app) to let it run unrestricted; that is your choice, not needed
+    to use it. A VPN that drops (a tailnet on mobile data, say) delays it the same way until the
+    VPN is back.
+
 ## Not there yet
+
+- Message notifications for a bot on another computer: connect the app to that computer.
+- A picture's thumbnail in its notification (it says "Sent a picture").
 
 - Scanning a QR code for the address: you type it.
 - Changing server while the dashboard is open, other than from the icon's long-press menu.
@@ -137,7 +174,7 @@ A debug build also lets plain `http://localhost` through, for a test dashboard r
 build (what a release ships) does neither: it allows no plain http at all, so the dashboard
 needs HTTPS (`seeyourai tls setup`).
 
-Give a test build another version with `-PappVersionCode=7 -PappVersionName=0.4.1`. For the
+Give a test build another version with `-PappVersionCode=8 -PappVersionName=0.5.0`. For the
 phone to take it as an update its versionCode must be higher than the installed app's, which
 after a release is that release's (26121799 for 2026.12.17).
 
@@ -163,11 +200,11 @@ By hand it is:
 
 ```bash
 mkdir -p ~/.seeyourai/android
-cp androidApp/build/outputs/apk/release/androidApp-release.apk ~/.seeyourai/android/seeyourai-0.4.1.apk
-shasum -a 256 ~/.seeyourai/android/seeyourai-0.4.1.apk     # the sha256
-wc -c < ~/.seeyourai/android/seeyourai-0.4.1.apk           # the size
+cp androidApp/build/outputs/apk/release/androidApp-release.apk ~/.seeyourai/android/seeyourai-0.5.0.apk
+shasum -a 256 ~/.seeyourai/android/seeyourai-0.5.0.apk     # the sha256
+wc -c < ~/.seeyourai/android/seeyourai-0.5.0.apk           # the size
 # ~/.seeyourai/android/latest.json:
-# {"versionCode":7,"versionName":"0.4.1","sha256":"<sha256>","size":<size>,"file":"seeyourai-0.4.1.apk"}
+# {"versionCode":8,"versionName":"0.5.0","sha256":"<sha256>","size":<size>,"file":"seeyourai-0.5.0.apk"}
 ```
 
 No restart is needed. `GET /api/android/latest` then answers with that JSON and

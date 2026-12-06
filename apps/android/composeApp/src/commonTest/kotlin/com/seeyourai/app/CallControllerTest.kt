@@ -321,7 +321,7 @@ class BridgeTest {
         val s = bridgeScript()
         assertTrue(s.contains("shellVersion: \"$SHELL_VERSION\""))
         assertTrue(s.contains("bridgeVersion: $BRIDGE_VERSION"))
-        assertTrue(s.contains("""Object.freeze({"call":4,"update":2})"""))
+        assertTrue(s.contains("""Object.freeze({"call":4,"update":2,"notify":1})"""))
         assertTrue(s.contains("window.$BRIDGE_NATIVE_NAME"))
     }
 
