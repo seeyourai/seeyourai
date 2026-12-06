@@ -12,6 +12,7 @@ import { botTabHref } from '../bot-tabs.ts'
 import { DESTS, pageOf, type Dest } from '../nav.ts'
 import { Link } from './bot-parts.tsx'
 import { NavMenu } from './NavMenu.tsx'
+import { OpenInAppBar } from './OpenInApp.tsx'
 
 /** Which of the four places a route is under (lit in the sidebar and the menu). */
 const destOf = (route: Route): Dest => pageOf(route.tab).dest
@@ -121,6 +122,8 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
           <span className="spacer" />
           {signOut && <SignOut onSignOut={signOut} />}
         </header>
+
+        {route.tab !== 'talk' && <OpenInAppBar />}
 
         <PageHead route={route} />
 

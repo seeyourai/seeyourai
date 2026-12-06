@@ -10,6 +10,22 @@ and a computer with the release binary offers it on its dashboard (**More**, **G
 app**). Install it from either; the app then updates itself from the dashboard. Or build it
 yourself.
 
+## Open in app
+
+A dashboard link opened from another app lands in the browser: Android cannot let this app claim
+web links, because every person's dashboard has its own address. So the app registers a link of
+its own, `seeyourai://open?url=<url-encoded dashboard page>` (intent filter for scheme `seeyourai`,
+host `open`; `OpenLink.kt`, `OpenLinkHub.kt`, `MainActivity.kt`), and the dashboard's page offers
+it in an Android phone browser as an **Open in app** bar (the page's side is `src/ui/open-in-app.ts`).
+
+The app treats the link as untrusted input. The address inside must pass the same rule as a tap in
+the page (`linkTarget`): same scheme, host and port as the dashboard the app is connected to. Then
+it loads that page, whether the app was closed (the page is loaded instead of the usual first
+page) or already open (the web view moves to it, unless a call is on). Anything else, another
+site, a look-alike host, an address with a login in it, `javascript:`, `intent:` or `file:`, a missing or
+garbled address, one too long, or no dashboard connected yet, is ignored and the app opens on
+its usual page. It never opens an outside address from this link and never hands one to another app.
+
 ## Where builds come from
 
 - **A release.** Pushing a release tag builds the release APK on GitHub's Linux runner

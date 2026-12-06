@@ -475,6 +475,10 @@ header also leads back to Bots.
 
 ### Notifications on your phone
 
+**Open in app.** A dashboard link you tap in another app (a chat app, say) opens in the phone's browser, because Android cannot let an app claim web links for a private address of your own. So in an Android phone's browser the page shows a slim bar under the header, **Open this page in the app** with an **Open in app** button, which is a plain link to `seeyourai://open?url=<this page>`. The app opens that page, but only if it is the dashboard it is connected to; any other address, or the link when no dashboard is connected yet, is ignored and the app opens as usual. The × hides the bar for 30 days. It never opens the app by itself, never shows in the app, on a computer or on an iPhone, and if the app is not installed the tap does nothing.
+
+![The Open in app bar on Home in a phone browser](media/open-in-app-phone.webp)
+
 In the Android app (0.5.0 and up), Home offers **Get notified when a bot writes** with **Turn on**
 (× hides the offer; **More** always has it). Turned on, a bot's message in web chat shows on your
 phone like a text: one conversation per bot, **Reply** right from the notification, **Mark as

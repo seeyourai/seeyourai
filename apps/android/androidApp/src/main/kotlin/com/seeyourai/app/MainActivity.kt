@@ -34,6 +34,8 @@ class MainActivity : ComponentActivity() {
             ACTION_RELOAD -> generation.intValue++
             // A message notification's tap: that bot's chat.
             ACTION_OPEN_CHAT -> intent.getStringExtra("bot")?.let { NotifyHub.openChat(this, it) }
+            // A seeyourai://open?url=... link from another app: only this dashboard's own pages (OpenLinkHub).
+            Intent.ACTION_VIEW -> OpenLinkHub.handle(this, intent.dataString)
         }
     }
 
