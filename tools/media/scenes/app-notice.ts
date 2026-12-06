@@ -41,3 +41,21 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('[data-testid=app-notice][data-kind=uptodate]')`,
   }),
 ]
+
+// The "Open in app" bar: only an Android phone browser shows it. The headless browser is neither, so
+// the scene gives the page an Android user agent and a finger (a coarse pointer) before it loads.
+const phoneBrowser = async (page: Page) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 15; Phone) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36' })
+    const mm = window.matchMedia.bind(window)
+    window.matchMedia = (q: string) => (q.includes('pointer: coarse') ? new Proxy(mm(q), { get: (t, k) => (k === 'matches' ? true : typeof t[k as keyof MediaQueryList] === 'function' ? (t[k as keyof MediaQueryList] as () => unknown).bind(t) : t[k as keyof MediaQueryList]) }) : mm(q))
+  })
+  await page.reload()
+}
+
+scenes.push(
+  shot('open-in-app-phone', 'Home in an Android phone browser: a slim "Open this page in the app" bar under the header, with its Open in app button and a hide cross', 'home-channels', {
+    ...base, answer: {}, path: '/', ready: drawn, act: phoneBrowser,
+    then: `${drawn} && !!document.querySelector('[data-testid=open-in-app]')`,
+  }),
+)

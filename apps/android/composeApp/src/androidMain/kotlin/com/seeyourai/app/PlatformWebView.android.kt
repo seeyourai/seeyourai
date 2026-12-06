@@ -262,7 +262,8 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                     loaded = true
                     // Started by a message notification's tap: that bot's chat.
                     val chat = NotifyHub.takePendingChat()?.let { bot -> originOf(url)?.let { it + chatPath(bot) } }
-                    v.post { loadUrl(chat ?: url) }
+                    // Started by a seeyourai://open link: that page (OpenLinkHub already checked it).
+                    v.post { loadUrl(chat ?: OpenLinkHub.takePending() ?: url) }
                 }
             }
         }
@@ -292,6 +293,8 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             val origin = originOf(url)
             if (origin != null && call.state == CallState.Idle) webView.loadUrl(origin + chatPath(bot))
         }
+        // A seeyourai://open link while the app is open: that page, likewise not in the middle of a call.
+        OpenLinkHub.openInView = { page -> if (call.state == CallState.Idle) webView.loadUrl(page) }
         NotifyHub.onChange = { toPage("notify.status", NotifyHub.status(context.applicationContext)) }
         // A newer build: the app's own prompt, and the page hears it too (app.update).
         updater.onOffer = { build ->
@@ -322,6 +325,7 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             lifecycle?.removeObserver(watch)
             updater.onOffer = null
             NotifyHub.openInView = null
+            OpenLinkHub.openInView = null
             NotifyHub.onChange = null
             updater.onInstall = null
             AppUpdater.onFailure = null
