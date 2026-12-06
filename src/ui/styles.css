@@ -90,6 +90,9 @@ code, pre, .mono { font-family: var(--mono); }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .tabbar { display: none; }
+/* "← all bots", above a bot's page and Talk: the way out where the bottom bar is not shown. */
+.all-bots-link { margin-bottom: 14px; }
+.talk > .all-bots-link { margin-bottom: -4px; }
 
 /* The wordmark. Text, not an asset — there is no real logo file, and inventing
  * one would be overbuilding. */
@@ -158,6 +161,10 @@ code, pre, .mono { font-family: var(--mono); }
   :root { --tabbar-h: calc(60px + env(safe-area-inset-bottom)); }
   .side { display: none; }
   .app { padding: 0 14px calc(40px + var(--tabbar-h)); }
+  /* A bot's page and Talk have no bar (nav.ts showsTabbar): nothing is reserved for it, and the
+   * chat composer, which sits at --tabbar-h, rests on the bottom of the screen. */
+  .shell.no-tabbar { --tabbar-h: 0px; }
+  .shell.no-tabbar .app { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
   .topbar { display: flex; }
   /* The descriptor beside the name is desktop chrome; on a phone the current view earns the space. */
   .wordmark .sub { display: none; }

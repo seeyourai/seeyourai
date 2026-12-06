@@ -55,3 +55,12 @@ export const MORE_ITEMS: readonly { page: PageId; icon: string; blurb: string }[
   { page: 'terminal', icon: '⌨️', blurb: "Type into a bot's live session" },
   { page: 'setup', icon: '🧰', blurb: 'Step by step: the checks, the Claude login, a first bot' },
 ]
+
+/** Whether the phone's bottom tab bar is drawn on a route. A bot's own page (every tab of it) and
+ *  the Talk page give the chat the whole screen: they have their own way out ("← all bots"), so
+ *  the bar steps aside. Every other page keeps it. Takes the route's `kind` and `tab` as
+ *  App.tsx's parseRoute gives them. */
+export function showsTabbar(route: { kind: string; tab: string }): boolean {
+  if (route.kind === 'bot') return false
+  return !(route.kind === 'tab' && route.tab === 'talk')
+}

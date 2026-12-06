@@ -1,5 +1,5 @@
 // The See Your AI dashboard shell: wordmark, nav, routing. Where things are is nav.ts; a desktop
-// gets a sidebar, a phone a bottom tab bar, with the same four places.
+// gets a sidebar, a phone a bottom tab bar (except on a bot's page and Talk), with the same four places.
 //
 // NAMING: the product a human looks at is "See Your AI"; the command, the package and
 // the repo are `seeyourai`, so text that tells someone what to RUN says seeyourai.
@@ -27,7 +27,7 @@ import { AccessView } from './views/AccessView.tsx'
 import { Link } from './components/bot-parts.tsx'
 import { botTabHref, botTabOf, type BotTab } from './bot-tabs.ts'
 import { movedTo } from './links.ts'
-import { DESTS, pageAt, pageOf, type Dest, type PageId } from './nav.ts'
+import { DESTS, pageAt, pageOf, showsTabbar, type Dest, type PageId } from './nav.ts'
 import { api } from './api.ts'
 
 interface Route {
@@ -182,8 +182,11 @@ export function App() {
     }
     : null
 
+  // A bot's page and Talk give the chat the whole screen: no bottom bar (nav.ts showsTabbar).
+  const tabbar = showsTabbar(route)
+
   return (
-    <div className="shell">
+    <div className={tabbar ? 'shell' : 'shell no-tabbar'}>
       <aside className="side">
         <Wordmark />
         <nav className="side-nav" aria-label="Primary">
@@ -217,9 +220,11 @@ export function App() {
         </footer>
       </div>
 
-      <nav className="tabbar" aria-label="Primary">
-        <DestLinks route={route} variant="tabbar" />
-      </nav>
+      {tabbar && (
+        <nav className="tabbar" aria-label="Primary">
+          <DestLinks route={route} variant="tabbar" />
+        </nav>
+      )}
     </div>
   )
 }

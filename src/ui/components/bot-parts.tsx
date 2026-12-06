@@ -14,6 +14,12 @@ export function Link({ to, className, current, children }: { to: string; classNa
   )
 }
 
+/** The way out of a bot's page and of Talk to the list of bots. On a phone those pages have no
+ *  bottom tab bar (nav.ts showsTabbar), so this is where "back to everything else" starts. */
+export function AllBotsLink() {
+  return <div className="small all-bots-link"><Link to="/">← all bots</Link></div>
+}
+
 /** A command to run; one tap selects it. */
 export const Command = ({ children }: { children: string }) => <code className="cmd">{children}</code>
 
