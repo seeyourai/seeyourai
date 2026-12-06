@@ -136,7 +136,7 @@ describe('gatherTelemetry', () => {
     const t = await gatherTelemetry({ claudeProjectsDir: base, bots: [{ name: BOT, dir: BOT_DIR }], now: NOW })
     const ev = t.events[0]!
     expect(ev.title).not.toContain(fakeKey('abcdef0123456789'))
-    expect(ev.title).toContain('•')
+    expect(ev.title).toContain('[redacted: Anthropic key]')
   })
 })
 
@@ -215,8 +215,10 @@ describe('gatherTelemetry · incremental reads', () => {
 describe('maskSecrets', () => {
   test('masks common credential shapes, leaves ordinary text alone', () => {
     expect(maskSecrets(`key is ${fakeKey('0123456789abcdefXYZ')} done`)).not.toContain('0123456789abcdef')
-    expect(maskSecrets(['ghp', '0123456789abcdefghij0123'].join('_'))).toContain('ghp_•••')
-    expect(maskSecrets(`token ${['8123456789', 'AAF-abcdefghijklmnopqrstuvwxyz012345'].join(':')}`)).toContain('•••')
+    expect(maskSecrets(['ghp', '0123456789abcdefghij0123'].join('_'))).toContain('[redacted: GitHub token]')
+    expect(maskSecrets(`token ${['8123456789', 'AAF-abcdefghijklmnopqrstuvwxyz012345'].join(':')}`)).toContain('[redacted: Telegram bot token]')
+    expect(maskSecrets(`${['sk', 'ant', 'api03abcdefghij'].join('-')}`)).toBe('[redacted: Anthropic key]')
+    expect(maskSecrets('password: abcdefghij12345')).toBe('password: [redacted]')
     expect(maskSecrets('ran git status in /Users/you/x')).toBe('ran git status in /Users/you/x')
     expect(maskSecrets('read file config.ts line 42')).toBe('read file config.ts line 42')
   })

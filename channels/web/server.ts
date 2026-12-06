@@ -60,7 +60,7 @@ const CHAT_DIR = join(HOME_DIR, 'channels', SELF, 'web')
 const OLD_THREADS_DIR = join(CHAT_DIR, 'threads')
 // HISTORY_TO_REPO=on: the threads are the bot's history in its repo, written under its autosync lock.
 const HISTORY_BOT_DIR = historyBotDir(process.env)
-const HISTORY = HISTORY_BOT_DIR ? new History({ botDir: HISTORY_BOT_DIR, known: secretsFor(HOME_DIR, SELF, process.env) }) : null
+const HISTORY = HISTORY_BOT_DIR ? new History({ botDir: HISTORY_BOT_DIR, known: () => secretsFor(HOME_DIR, SELF, process.env) }) : null
 const THREADS_DIR = HISTORY_BOT_DIR ? join(HISTORY_BOT_DIR, 'history', 'web') : OLD_THREADS_DIR
 // Mirrors attachmentsDir() in src/commands/chat.ts — the dashboard serves files
 // from here at /api/chat/<bot>/attachments/<name>.

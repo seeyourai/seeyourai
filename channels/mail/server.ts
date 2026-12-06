@@ -43,7 +43,7 @@ const MAIL_DIR = process.env.BOT_MAIL_DIR || join(HOME_DIR, 'mail')
 // HISTORY_TO_REPO=on: each mail sent or delivered is also written to the bot's repo,
 // history/mail/<conversation>.jsonl (docs/SYNC.md). Never in the way of delivery: a failure is logged.
 const HISTORY_BOT_DIR = historyBotDir(process.env)
-const HISTORY = HISTORY_BOT_DIR ? new History({ botDir: HISTORY_BOT_DIR, known: secretsFor(HOME_DIR, SELF, process.env) }) : null
+const HISTORY = HISTORY_BOT_DIR ? new History({ botDir: HISTORY_BOT_DIR, known: () => secretsFor(HOME_DIR, SELF, process.env) }) : null
 function keepMail(rec: Partial<MailRecord> & { conversation_id: string }): void {
   HISTORY?.record('mail', rec.conversation_id, rec).catch(e => process.stderr.write(`mail[${SELF}] history: could not keep ${rec.id ?? '?'}: ${e}\n`))
 }

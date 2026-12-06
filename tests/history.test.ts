@@ -2,8 +2,8 @@
 // (src/lib/bot/history.ts), the Chat view's thread store moving into history/web, and the web
 // and mail channel servers writing it, run for real. Temp homes and temp bot folders only.
 
-import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -78,7 +78,7 @@ describe('text', () => {
     const r = scanSecrets(`a plainword-but-secret b ${fakeGh()} c ${tg} d https://me:hunter22@example.com/x e ${pem} f Bearer abcdefghijklmnop1234`, known)
     expect(r.redacted).toBe(true)
     for (const leak of ['plainword-but-secret', fakeGh(), tg, 'hunter22', 'abc\n', 'abcdefghijklmnop1234']) expect(r.text).not.toContain(leak)
-    expect(r.text).toContain('[redacted:MY_SERVICE_TOKEN]')
+    expect(r.text).toContain('[secret: MY_SERVICE_TOKEN]')
     expect(scanSecrets('nothing to see here').redacted).toBe(false)
   })
 
@@ -143,7 +143,7 @@ describe('the layout and the writer', () => {
     ])
     const got = lines(historyFile(botDir, 'mail', 'c1'))
     expect(got.map(l => l.id)).toEqual(['m1', 'm2'])
-    expect(got[0]).toMatchObject({ redacted: true, body: 'it is [redacted:HELPER_TOKEN]' })
+    expect(got[0]).toMatchObject({ redacted: true, body: 'it is [secret: HELPER_TOKEN]' })
     expect(got[0].subject).not.toContain(fakeGh())
     expect(got[1].redacted).toBeUndefined()
     expect(got[1].attachments).toEqual([{ name: 'pic.png', size: 7, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), file: expect.stringMatching(/^attachments\/[0-9a-f]{64}\.png$/) }])
@@ -186,6 +186,116 @@ describe('the layout and the writer', () => {
     const { home } = setup()
     writeFileSync(join(home, 'bots', `${BOT}.env`), 'SERVICE_API_KEY=abcdefgh12345\nBOT_DIR=/x\n')
     expect(secretsFor(home, BOT, { TELEGRAM_BOT_TOKEN: fakeTgToken(), PATH: '/usr/bin' }).map(k => k.key).sort()).toEqual(['SERVICE_API_KEY', 'TELEGRAM_BOT_TOKEN'])
+  })
+})
+
+describe('secrets by name, from every bot on this computer', () => {
+  const val = (...p: string[]) => p.join('')
+  const OTHER_KEY = val('other-bots-', 'value-0001')
+  const HOST_KEY = val('host-config-', 'value-0002')
+
+  function fleet() {
+    const { home, botDir } = setup()
+    writeFileSync(join(home, 'bots', `${BOT}.env`), `HELPER_API_KEY=${val('own-bots-', 'value-0000')}\nBOT_DIR=${botDir}\n`)
+    writeFileSync(join(home, 'bots', 'otherbot.env'), `OPENAI_API_KEY=${OTHER_KEY}\n`)
+    writeFileSync(join(home, 'config'), `ADMIN_TOKEN='${HOST_KEY}'\n`)
+    return { home, botDir }
+  }
+
+  test('another bot\'s .env and the host config are masked in this bot\'s history, by name', async () => {
+    const { home, botDir } = fleet()
+    const h = new History({ botDir, known: () => secretsFor(home, BOT), lock: spyLock().lock })
+    await h.record('mail', 'c1', { id: 'm1', body: `use ${OTHER_KEY} and ${HOST_KEY} and ${val('own-bots-', 'value-0000')}` })
+    const line = lines(historyFile(botDir, 'mail', 'c1'))[0]
+    expect(line.body).toBe('use [secret: OPENAI_API_KEY] and [secret: ADMIN_TOKEN] and [secret: HELPER_API_KEY]')
+    expect(line.redacted).toBe(true)
+  })
+
+  test('a value two keys share is named by the first: own .env, other bots A to Z, then the host config', () => {
+    const { home } = setup()
+    const shared = val('shared-', 'value-123456')
+    writeFileSync(join(home, 'config'), `A_HOST_TOKEN=${shared}\n`)
+    writeFileSync(join(home, 'bots', 'zbot.env'), `Z_TOKEN=${shared}\n`)
+    writeFileSync(join(home, 'bots', 'abot.env'), `A_TOKEN=${shared}\n`)
+    expect(secretsFor(home, 'nobody')).toEqual([{ key: 'A_TOKEN', value: shared }])
+    writeFileSync(join(home, 'bots', `${BOT}.env`), `OWN_TOKEN=${shared}\n`)
+    expect(secretsFor(home, BOT)).toEqual([{ key: 'OWN_TOKEN', value: shared }])
+    rmSync(join(home, 'bots', 'abot.env'))
+    rmSync(join(home, 'bots', `${BOT}.env`))
+    expect(secretsFor(home, BOT)).toEqual([{ key: 'Z_TOKEN', value: shared }])
+    rmSync(join(home, 'bots', 'zbot.env'))
+    expect(secretsFor(home, BOT)).toEqual([{ key: 'A_HOST_TOKEN', value: shared }])
+    expect(scanSecrets(`x ${shared}`, secretsFor(home, BOT)).text).toBe('x [secret: A_HOST_TOKEN]')
+  })
+
+  test('a changed .env is seen on the next call; an unchanged one is not read again', () => {
+    const { home } = setup()
+    const p = join(home, 'bots', 'otherbot.env')
+    const at = (sec: number) => utimesSync(p, sec, sec)
+    writeFileSync(p, `OPENAI_API_KEY=${val('first-', 'value-1234567')}\n`)
+    at(1_000)
+    expect(secretsFor(home, BOT).map(k => k.value)).toEqual([val('first-', 'value-1234567')])
+    writeFileSync(p, `OPENAI_API_KEY=${val('other-', 'value-7654321')}\n`) // same size
+    at(2_000)
+    expect(secretsFor(home, BOT).map(k => k.value)).toEqual([val('other-', 'value-7654321')])
+    // Not read again while the file is as it was: put the old text back with the old stamp and size.
+    writeFileSync(p, `OPENAI_API_KEY=${val('third-', 'value-1111111')}\n`)
+    at(2_000)
+    expect(secretsFor(home, BOT).map(k => k.value)).toEqual([val('other-', 'value-7654321')])
+    writeFileSync(join(home, 'bots', 'newbot.env'), `NEW_BOT_TOKEN=${val('newbot-', 'value-999')}\n`) // a new file
+    expect(secretsFor(home, BOT).map(k => k.key).sort()).toEqual(['NEW_BOT_TOKEN', 'OPENAI_API_KEY'])
+  })
+
+  test('a long-lived channel asks again for every line', async () => {
+    const { home, botDir } = fleet()
+    const h = new History({ botDir, known: () => secretsFor(home, BOT), lock: spyLock().lock })
+    const later = val('added-later-', 'value-55')
+    expect((await h.record('mail', 'c2', { id: '1', body: later })).body).toBe(later)
+    writeFileSync(join(home, 'bots', 'otherbot.env'), `OPENAI_API_KEY=${OTHER_KEY}\nNEW_SECRET=${later}\n`)
+    expect((await h.record('mail', 'c2', { id: '2', body: later })).body).toBe('[secret: NEW_SECRET]')
+  })
+
+  test('patterns are named by kind, and a NAME=value keeps its name', () => {
+    const t = (s: string) => scanSecrets(s).text
+    expect(t(val('sk-', 'ant-', 'api03abcdefghij'))).toBe('[redacted: Anthropic key]')
+    expect(t(val('sk-', 'abcdefghijklmnopqrstuv'))).toBe('[redacted: OpenAI key]')
+    expect(t(fakeGh())).toBe('[redacted: GitHub token]')
+    expect(t(val('xoxb-', '1234567890-abcdef'))).toBe('[redacted: Slack token]')
+    expect(t(val('AKIA', 'ABCDEFGHIJKLMNOP'))).toBe('[redacted: AWS key]')
+    expect(t(fakeTgToken())).toBe('[redacted: Telegram bot token]')
+    expect(t(val('eyJhbGciOiJIUzI1', 'NiJ9.eyJzdWIiOiIxMjM0NTY3.abcdef12345'))).toBe('[redacted: JWT]')
+    expect(t(val('$argon2', 'id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$aGFzaGhhc2hoYXNoaGFzaA'))).toBe('[redacted: password hash]')
+    expect(t(['-----BEGIN RSA PRIVATE', 'KEY-----\nabc\n-----END RSA PRIVATE', 'KEY-----'].join(' '))).toBe('[redacted: private key]')
+    expect(t('git clone https://me:hunter22@example.com/x.git')).toBe('git clone https://[redacted: password in URL]@example.com/x.git')
+    expect(t('DB_PASSWORD=hunter22hunter')).toBe('DB_PASSWORD=[redacted]')
+    expect(t('"apiKey": "abcd1234efgh"')).toBe('"apiKey": "[redacted]"')
+  })
+
+  test('a named mask is not masked again as a NAME=value', () => {
+    const known = [{ key: 'OPENAI_API_KEY', value: val('named-', 'value-1234') }]
+    expect(scanSecrets(`OPENAI_API_KEY=${val('named-', 'value-1234')}`, known).text).toBe('OPENAI_API_KEY=[secret: OPENAI_API_KEY]')
+    expect(scanSecrets(`{"api_key": "${val('named-', 'value-1234')}"}`, known).text).toBe('{"api_key": "[secret: OPENAI_API_KEY]"}')
+  })
+
+  test('values never reach a log or an error, even from files that cannot be read', () => {
+    const { home } = fleet()
+    mkdirSync(join(home, 'bots', 'adir.env')) // a folder where a file should be
+    const spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map(m => spyOn(console, m).mockImplementation(() => {}))
+    const err = spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const out = spyOn(process.stdout, 'write').mockImplementation(() => true)
+    let got: unknown
+    try {
+      got = secretsFor(home, BOT, { PATH: '/usr/bin' })
+      scanSecrets(`${OTHER_KEY}`, got as never)
+    } finally {
+      for (const s of spies) s.mockRestore()
+      err.mockRestore()
+      out.mockRestore()
+    }
+    expect(spies.every(s => s.mock.calls.length === 0)).toBe(true)
+    expect(err.mock.calls.length + out.mock.calls.length).toBe(0)
+    expect((got as { key: string }[]).map(k => k.key).sort()).toEqual(['ADMIN_TOKEN', 'HELPER_API_KEY', 'OPENAI_API_KEY'])
+    expect(secretsFor(join(home, 'nowhere'), BOT)).toEqual([])
   })
 })
 
