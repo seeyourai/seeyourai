@@ -284,7 +284,7 @@ describe('who a task is for', () => {
 describe('the empty state', () => {
   test('a bot with no backlog/ folder has an empty board with the default lanes, and reading makes nothing', async () => {
     await using(false, async dir => {
-      expect(await loadBoard(dir)).toEqual({ exists: false, statuses: ['To Do', 'In Progress', 'Done'], defaultStatus: 'To Do', doneStatus: 'Done', tasks: [] })
+      expect(await loadBoard(dir)).toEqual({ exists: false, statuses: ['To Do', 'In Progress', 'Done'], defaultStatus: 'To Do', doneStatus: 'Done', tasks: [], ideas: [] })
       expect(await readdir(dir)).toEqual([])
     })
   })

@@ -3,6 +3,7 @@
 //
 //   backlog/config.yml                      statuses, default status, task prefix
 //   backlog/tasks/task-12 - Some title.md   one Markdown file per task: YAML frontmatter + body
+//   backlog/drafts/draft-3 - Some idea.md    a draft: a task nobody has accepted yet (the page calls it an idea)
 //
 // This is a small reader and writer for that format, not a copy of their package: it reads
 // every task file Backlog.md writes, and changes only what the board changes. A frontmatter
@@ -24,7 +25,7 @@ const MAX_FILE_BYTES = 256 * 1024
 const ORDINAL_STEP = 1000
 
 export * from './board-model.ts'
-import { HUMAN, PRIORITIES, byPosition, compareWaiting, idParts, countBlocked, isHuman, isDone, priorityOf, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardTask } from './board-model.ts'
+import { HUMAN, PRIORITIES, byPosition, compareWaiting, idParts, countBlocked, isHuman, isDone, priorityOf, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardTask } from './board-model.ts'
 
 // ---------------------------------------------------------------- frontmatter
 
@@ -238,7 +239,7 @@ export function parseTask(raw: string): BoardTask | null {
 }
 
 /** The file for a new task: the same keys, in the same order, Backlog.md writes. */
-export function newTaskFile(t: { id: string; title: string; status: string; assignee: string[]; labels: string[]; ordinal: number; description: string }, now: Date): string {
+export function newTaskFile(t: { id: string; title: string; status: string; assignee: string[]; labels: string[]; ordinal?: number; description: string }, now: Date): string {
   const d: Doc = { entries: [], body: '', crlf: false }
   setScalar(d, 'id', t.id)
   setScalar(d, 'title', t.title)
@@ -254,6 +255,7 @@ export function newTaskFile(t: { id: string; title: string; status: string; assi
 }
 
 export interface TaskPatch {
+  id?: string
   title?: string
   status?: string
   assignee?: string[]
@@ -269,6 +271,7 @@ export interface TaskPatch {
 export function patchTaskFile(raw: string, p: TaskPatch, now: Date): string {
   const d = parseDoc(raw)
   if (!d) throw new Error('not a task file')
+  if (p.id !== undefined) setScalar(d, 'id', p.id)
   if (p.title !== undefined) setScalar(d, 'title', p.title)
   if (p.status !== undefined) setScalar(d, 'status', p.status)
   if (p.assignee) setList(d, 'assignee', p.assignee)
@@ -279,6 +282,37 @@ export function patchTaskFile(raw: string, p: TaskPatch, now: Date): string {
   if (p.comment) d.body = addComment(d.body, p.comment)
   if (Object.keys(p).some(k => k !== 'ordinal')) setScalar(d, 'updated_date', stamp(now))
   return writeDoc(d)
+}
+
+/**
+ * The file as Backlog.md's `draft promote` / `task demote` leave it: a new id and status, and
+ * nothing else touched (not updated_date either: their CLI does not set it).
+ */
+export function renumberFile(raw: string, id: string, status: string): string {
+  const d = parseDoc(raw)
+  if (!d) throw new Error('not a task file')
+  setScalar(d, 'id', id)
+  setScalar(d, 'status', status)
+  return writeDoc(d)
+}
+
+/** The file without `dependencies` and `references` that name the vacated task id, or null when it names it nowhere. */
+export function withoutLinksTo(raw: string, vacated: string): string | null {
+  const d = parseDoc(raw)
+  if (!d) return null
+  const key = taskKey(vacated)
+  const prefix = /^([A-Za-z]\w*)-\d/.exec(vacated.trim())?.[1]?.toLowerCase()
+  // A dependency may be `task-3`, `TASK-3` or `3`; a draft's id is another thing even with the same number.
+  const dep = (x: string) => !/^draft-/i.test(x.trim()) && taskKey(x) === key
+  // A reference names the task only when it is exactly that id (a URL or path that contains it does not).
+  const ref = (x: string) => /^[A-Za-z]\w*-\d+(?:\.\d+)*$/.test(x.trim()) && x.trim().toLowerCase().startsWith(`${prefix}-`) && taskKey(x) === key
+  let changed = false
+  for (const [k, hit] of [['dependencies', dep], ['references', ref]] as const) {
+    const have = readList(get(d, k))
+    const keep = have.filter(x => !hit(x))
+    if (keep.length !== have.length) { setList(d, k, keep); changed = true }
+  }
+  return changed ? writeDoc(d) : null
 }
 
 // ---------------------------------------------------------------- config
@@ -297,12 +331,12 @@ function readConfig(text: string | null): BoardConfig {
 // ---------------------------------------------------------------- the folder
 
 const tasksDir = (botDir: string) => join(botDir, BOARD_DIR, 'tasks')
+const draftsDir = (botDir: string) => join(botDir, BOARD_DIR, 'drafts')
 const cap = (s: string, n: number) => s.slice(0, n)
 
 interface Loaded { file: string; raw: string; task: BoardTask }
 
-async function readTasks(botDir: string): Promise<Loaded[]> {
-  const dir = tasksDir(botDir)
+async function readTasks(botDir: string, dir = tasksDir(botDir)): Promise<Loaded[]> {
   const names = (await readdir(dir).catch(() => [] as string[])).filter(n => n.endsWith('.md') && !n.startsWith('.')).sort().slice(0, MAX_TASKS)
   const out: Loaded[] = []
   for (const file of names) {
@@ -324,20 +358,21 @@ async function readConfigFile(botDir: string): Promise<string | null> {
   return null
 }
 
-function toBoard(exists: boolean, cfg: BoardConfig, tasks: BoardTask[]): Board {
+function toBoard(exists: boolean, cfg: BoardConfig, tasks: BoardTask[], ideas: BoardTask[] = []): Board {
   // A status in use that the config does not list still gets its lane.
   const statuses = [...cfg.statuses]
   for (const t of tasks) if (t.status && !statuses.includes(t.status)) statuses.push(t.status)
   const doneStatus = statuses.find(s => s.toLowerCase() === 'done') ?? statuses[statuses.length - 1]!
-  return { exists, statuses, defaultStatus: cfg.defaultStatus, doneStatus, tasks: [...tasks].sort(byPosition) }
+  return { exists, statuses, defaultStatus: cfg.defaultStatus, doneStatus, tasks: [...tasks].sort(byPosition), ideas: [...ideas].sort(byPosition) }
 }
 
 /** The board of a bot: what is in backlog/, or the empty one when there is none. */
 export async function loadBoard(botDir: string): Promise<Board> {
   const cfg = readConfig(await readConfigFile(botDir))
   const loaded = await readTasks(botDir)
+  const drafts = await readTasks(botDir, draftsDir(botDir))
   const exists = loaded.length > 0 || !!(await stat(join(botDir, BOARD_DIR)).catch(() => null))
-  return toBoard(exists, cfg, loaded.map(l => l.task))
+  return toBoard(exists, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
 }
 
 /**
@@ -391,10 +426,26 @@ export function changeBoard(botDir: string, act: BoardAction, now: Date, who = H
   return serial(botDir, () => apply(botDir, act, now, who))
 }
 
+/**
+ * The next free number for ids of a kind: above every id in the given folders (as Backlog.md counts
+ * them: live, finished and archived) and above `ids` already loaded. Never a number a file has had.
+ */
+async function nextNumber(botDir: string, folders: string[], ids: string[]): Promise<number> {
+  const seen = ids.map(i => idParts(i)[0] ?? 0)
+  for (const f of folders) {
+    for (const n of await readdir(join(botDir, BOARD_DIR, f)).catch(() => [] as string[])) {
+      const m = /^[A-Za-z]\w*-(\d+)(?:\.\d+)* - /.exec(n)
+      if (m) seen.push(Number(m[1]))
+    }
+  }
+  return Math.max(0, ...seen.map(Math.floor)) + 1
+}
+
 async function apply(botDir: string, act: BoardAction, now: Date, who: string): Promise<BoardChange> {
   const cfg = readConfig(await readConfigFile(botDir))
   const loaded = await readTasks(botDir)
-  const board = toBoard(true, cfg, loaded.map(l => l.task))
+  const drafts = await readTasks(botDir, draftsDir(botDir))
+  const board = toBoard(true, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
   const dir = tasksDir(botDir)
   const find = (id: unknown) => {
     const l = loaded.find(x => x.task.id === String(id))
@@ -414,7 +465,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string): 
       const title = cap(String(act.title ?? '').replace(/\s+/g, ' ').trim(), 200)
       if (!title) throw new BoardError('a task needs a title')
       const status = known(act.status || board.defaultStatus)
-      const next = Math.max(0, ...loaded.map(l => Math.floor(idParts(l.task.id)[0] ?? 0))) + 1
+      const next = await nextNumber(botDir, ['tasks', 'completed', 'archive/tasks'], loaded.map(l => l.task.id))
       const id = `${cfg.prefix.toUpperCase()}-${next}`
       const last = Math.max(0, ...board.tasks.filter(t => t.status === status).map(t => t.ordinal ?? 0))
       const assignee = clean(act.assignee, 5, 40)
@@ -492,6 +543,48 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string): 
       if (!text) throw new BoardError('a note needs some text')
       await write(l.file, patchTaskFile(l.raw, { comment: { author: who, created: stamp(now), body: text } }, now))
       summary = `added a note to ${label(l.task)}: ${cap(text.replace(/\s+/g, ' '), 200)}`
+      break
+    }
+    case 'idea': {
+      const title = cap(String(act.title ?? '').replace(/\s+/g, ' ').trim(), 200)
+      if (!title) throw new BoardError('an idea needs a title')
+      const id = `DRAFT-${await nextNumber(botDir, ['drafts', 'archive/drafts'], drafts.map(l => l.task.id))}`
+      const raw = newTaskFile({ id, title, status: 'Draft', assignee: [], labels: [], description: cap(String(act.description ?? ''), 20_000) }, now)
+      await mkdir(draftsDir(botDir), { recursive: true })
+      await writeFileAtomic(join(draftsDir(botDir), fileName(id, title)), raw)
+      summary = `noted an idea ${id} "${title}"`
+      break
+    }
+    case 'accept': {
+      // Backlog.md's `draft promote`: a NEW task id (the next free one), the file moves from
+      // drafts/ to tasks/ under it, the draft is deleted. Its status stays unless it is Draft (then
+      // the default status). Unlike the CLI, which leaves the position empty, it joins the END of the queue.
+      const l = drafts.find(x => x.task.id === String(act.id))
+      if (!l) throw new BoardError(`no idea ${String(act.id).slice(0, 40)}`, 404)
+      const id = `${cfg.prefix.toUpperCase()}-${await nextNumber(botDir, ['tasks', 'completed', 'archive/tasks'], loaded.map(x => x.task.id))}`
+      const status = !l.task.status || l.task.status.trim().toLowerCase() === 'draft' ? board.defaultStatus : l.task.status
+      await mkdir(dir, { recursive: true })
+      await write(fileName(id, l.task.title), renumberFile(l.raw, id, status))
+      await rm(join(draftsDir(botDir), l.file), { force: true })
+      // Where it lands is the move's own rule: the end of its lane, numbered again if the lane has no room.
+      await apply(botDir, { action: 'move', id, status }, now, who)
+      summary = `accepted the idea ${l.task.id} "${l.task.title}" into the queue as ${id}`
+      break
+    }
+    case 'sendback': {
+      // Backlog.md's `task demote`: a NEW draft id, the file moves from tasks/ to drafts/, status Draft,
+      // the task file is deleted, and the links other tasks (and this one) had to the vacated task id go.
+      const l = find(act.id)
+      const id = `DRAFT-${await nextNumber(botDir, ['drafts', 'archive/drafts'], drafts.map(x => x.task.id))}`
+      await mkdir(draftsDir(botDir), { recursive: true })
+      const moved = renumberFile(l.raw, id, 'Draft')
+      await writeFileAtomic(join(draftsDir(botDir), fileName(id, l.task.title)), withoutLinksTo(moved, l.task.id) ?? moved)
+      await rm(join(dir, l.file), { force: true })
+      for (const o of [...loaded.filter(x => x.file !== l.file).map(x => ({ x, at: dir })), ...drafts.map(x => ({ x, at: draftsDir(botDir) }))]) {
+        const fixed = withoutLinksTo(o.x.raw, l.task.id)
+        if (fixed !== null) await writeFileAtomic(join(o.at, o.x.file), fixed)
+      }
+      summary = `sent ${label(l.task)} back to ideas as ${id}`
       break
     }
     default:

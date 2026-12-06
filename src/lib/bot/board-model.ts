@@ -29,6 +29,8 @@ export interface Board {
   /** What a finished task's status is called. */
   doneStatus: string
   tasks: BoardTask[]
+  /** Backlog.md's drafts (backlog/drafts/): noted, not accepted into the queue yet. Absent from an older daemon. */
+  ideas?: BoardTask[]
 }
 
 /** One change a person makes on the board: what the page sends, what the daemon applies. */
@@ -38,6 +40,12 @@ export type BoardAction =
   | { action: 'move'; id: string; status: string; index?: number }
   | { action: 'done'; id: string }
   | { action: 'note'; id: string; text: string }
+  /** Note something down as a draft: not asked for, not in the queue. */
+  | { action: 'idea'; title: string; description?: string }
+  /** Accept an idea (Backlog.md's draft promote): it becomes a task, last in the queue. */
+  | { action: 'accept'; id: string }
+  /** Send a task back to the ideas (Backlog.md's task demote). */
+  | { action: 'sendback'; id: string }
 
 // ---------------------------------------------------------------- who is who
 
@@ -131,4 +139,17 @@ export function compareWaiting(a: WaitingItem, b: WaitingItem): number {
     || (da < db ? -1 : da > db ? 1 : 0)
     || a.bot.localeCompare(b.bot)
     || a.task.id.localeCompare(b.task.id, undefined, { numeric: true })
+}
+
+// ---------------------------------------------------------------- the words
+
+/**
+ * What a status is called on the page: the work-queue words for Backlog.md's default statuses only
+ * (To Do, In Progress, Done; a draft is an Idea). A board with its own statuses shows its own
+ * names; nothing in the files is renamed.
+ */
+const LANE_WORDS: Record<string, string> = { 'to do': 'Queue', 'in progress': 'Now', done: 'Done' }
+export function laneName(status: string, statuses: string[]): string {
+  const defaults = statuses.length === 3 && statuses.every((s, i) => s === ['To Do', 'In Progress', 'Done'][i])
+  return defaults ? LANE_WORDS[status.trim().toLowerCase()] ?? status : status
 }

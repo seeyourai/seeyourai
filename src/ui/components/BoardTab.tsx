@@ -6,10 +6,12 @@
 // lane numbers its cards, and a card is put in another place there by drag or from its sheet.
 // Drag a card to another lane, or, in the Queue, to another place in its lane; tap it for its details and to leave a note. What the person changes
 // here is mailed to the bot (the daemon does that).
+// Ideas (Backlog.md's drafts) sit above the lanes: noted, not accepted. Accept puts one last in the queue;
+// a queued task's sheet can send it back. The default statuses are shown as Queue, Now and Done (laneName).
 
 import { useEffect, useState } from 'react'
 import { api, type BotBoard } from '../api.ts'
-import { assigneeKind, HUMAN, isDone, PRIORITIES, priorityOf, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
+import { assigneeKind, HUMAN, isDone, laneName, PRIORITIES, priorityOf, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
 import { cutLane, dateParts, DEFAULT_SORT, DONE_SHOWN, followedDate, fullDates, queueIndex, readSort, reorderable, SORT_INFO, SORT_MODES, writeSort, type QueueStep, type SortMode } from '../board-sort.ts'
 import { cardOpen, chipLabel, dropIndex, laneCards, moveFor, parseLabels, showsPosition } from '../board-view.ts'
 import { deviceKV } from '../chat-seen.ts'
@@ -72,6 +74,7 @@ export function BoardView({ bot, board, act, open = null, onOpen = () => {}, sor
   now?: number
 }) {
   const [adding, setAdding] = useState<string | null>(null)
+  const ideas = board.ideas ?? []
   // The Done lanes opened to every card; per visit, not remembered.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [drag, setDrag] = useState<string | null>(null)
@@ -111,6 +114,7 @@ export function BoardView({ bot, board, act, open = null, onOpen = () => {}, sor
           </span>
         </div>
       )}
+      <Ideas ideas={ideas} act={act} />
       <div className="bd-lanes" data-testid="board-lanes">
         {board.statuses.map(status => {
           const finished = isDone(status, board.statuses)
@@ -135,10 +139,10 @@ export function BoardView({ bot, board, act, open = null, onOpen = () => {}, sor
               onDrop={e => { e.preventDefault(); drop(status) }}
             >
               <header className="bd-lane-head">
-                <b>{status}</b>
+                <b>{laneName(status, board.statuses)}</b>
                 <span className="bd-count">{cards.length}</span>
                 <span className="sp" />
-                <button className="bd-plus" title={`Add a task to ${status}`} aria-label={`Add a task to ${status}`} onClick={() => setAdding(adding === status ? null : status)}>＋</button>
+                <button className="bd-plus" title={`Add a task to ${laneName(status, board.statuses)}`} aria-label={`Add a task to ${laneName(status, board.statuses)}`} onClick={() => setAdding(adding === status ? null : status)}>＋</button>
               </header>
               {adding === status && (
                 <AddCard
@@ -182,6 +186,49 @@ export function BoardView({ bot, board, act, open = null, onOpen = () => {}, sor
         />
       )}
     </div>
+  )
+}
+
+const IDEAS_SHOWN = 3
+
+/** Ideas: what is noted but not asked for. Each has an Accept button; accepted, it is last in the queue. */
+function Ideas({ ideas, act }: { ideas: BoardTask[]; act: Act }) {
+  const [all, setAll] = useState(false)
+  const [adding, setAdding] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
+  const shown = all ? ideas : ideas.slice(0, IDEAS_SHOWN)
+  return (
+    <section className="bd-ideas" data-testid="board-ideas" aria-label="Ideas">
+      <header className="bd-lane-head">
+        <b>Ideas</b>
+        <span className="bd-count">{ideas.length}</span>
+        <span className="small muted bd-ideas-hint">noted, not accepted yet</span>
+        <span className="sp" />
+        <button className="bd-plus" title="Note an idea" aria-label="Note an idea" onClick={() => setAdding(!adding)}>＋</button>
+      </header>
+      {adding && (
+        <AddCard
+          placeholder="An idea, not asked for yet"
+          onAdd={async title => { if (await act({ action: 'idea', title })) setAdding(false) }}
+          onCancel={() => setAdding(false)}
+        />
+      )}
+      {shown.length > 0 && (
+        <div className="bd-idea-list">
+          {shown.map(i => (
+            <article key={i.id} className="bd-idea" data-idea={i.id}>
+              <div className="bd-idea-text">
+                <div className="bd-title">{i.title}</div>
+                {i.description && <div className="bd-idea-desc small muted">{i.description}</div>}
+              </div>
+              <button className="btn slim" disabled={busy === i.id} onClick={() => { setBusy(i.id); void act({ action: 'accept', id: i.id }).then(() => setBusy(null)) }} aria-label={`Accept ${i.title}`}>Accept</button>
+            </article>
+          ))}
+          {!all && ideas.length > IDEAS_SHOWN && <button className="bd-more" onClick={() => setAll(true)}>Show all {ideas.length}</button>}
+        </div>
+      )}
+      {!ideas.length && !adding && <div className="bd-none bd-ideas-none">Nothing noted yet</div>}
+    </section>
   )
 }
 
@@ -239,11 +286,11 @@ function Card({ task, bot, now, follow, position, dragging, onOpen, onDragStart,
   )
 }
 
-function AddCard({ onAdd, onCancel }: { onAdd: (title: string) => Promise<void>; onCancel: () => void }) {
+function AddCard({ onAdd, onCancel, placeholder = 'What needs doing?' }: { onAdd: (title: string) => Promise<void>; onCancel: () => void; placeholder?: string }) {
   const [title, setTitle] = useState('')
   return (
     <form className="bd-add" onSubmit={e => { e.preventDefault(); if (title.trim()) void onAdd(title.trim()) }}>
-      <input className="field" autoFocus value={title} placeholder="What needs doing?" onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') onCancel() }} maxLength={200} />
+      <input className="field" autoFocus value={title} placeholder={placeholder} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') onCancel() }} maxLength={200} />
       <button className="btn slim" type="submit" disabled={!title.trim()}>Add</button>
     </form>
   )
@@ -313,7 +360,7 @@ function Sheet({ task, bot, statuses, act, onClose, queue }: {
         <div className="bd-row">
           <label className="small muted" htmlFor="bd-status">Status</label>
           <select id="bd-status" className="chip" value={task.status} onChange={e => void act({ action: 'move', id: task.id, status: e.target.value })}>
-            {statuses.map(s => <option key={s}>{s}</option>)}
+            {statuses.map(s => <option key={s} value={s}>{laneName(s, statuses)}</option>)}
           </select>
         </div>
 
@@ -344,6 +391,9 @@ function Sheet({ task, bot, statuses, act, onClose, queue }: {
           <button className="btn slim" disabled={!dirty || !title.trim()} onClick={() => void act({ action: 'edit', id: task.id, title, description, labels: parseLabels(labels) })}>Save changes</button>
           {task.status !== statuses[statuses.length - 1] && !/^done$/i.test(task.status) && (
             <button className="btn slim ghost" onClick={() => void act({ action: 'done', id: task.id }).then(ok => ok && onClose())}>✓ Mark done</button>
+          )}
+          {task.status === statuses[0] && (
+            <button className="btn slim ghost" data-testid="send-back" onClick={() => void act({ action: 'sendback', id: task.id }).then(ok => ok && onClose())}>Send back to ideas</button>
           )}
         </div>
 

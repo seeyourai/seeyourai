@@ -31,7 +31,7 @@ describe('the board routes', () => {
     await machine(async ({ call, dir }) => {
       const r = await call('GET', '/api/bot/helperbot/board')
       expect(r.status).toBe(200)
-      expect(await r.json()).toEqual({ bot: 'helperbot', exists: false, statuses: ['To Do', 'In Progress', 'Done'], defaultStatus: 'To Do', doneStatus: 'Done', tasks: [] })
+      expect(await r.json()).toEqual({ bot: 'helperbot', exists: false, statuses: ['To Do', 'In Progress', 'Done'], defaultStatus: 'To Do', doneStatus: 'Done', tasks: [], ideas: [] })
       expect(await readdir(dir('helperbot'))).toEqual([])
     })
   })
@@ -51,6 +51,25 @@ describe('the board routes', () => {
       // a reorder says nothing
       await call('POST', '/api/bot/helperbot/board', { action: 'move', id: 'TASK-1', status: 'In Progress', index: 0 })
       expect(told).toHaveLength(2)
+    })
+  })
+  test('ideas: note one, accept it, send it back; each is told to the bot in one line, and the answer carries the ideas', async () => {
+    await machine(async ({ call, dir, told }) => {
+      const post = async (body: unknown) => (await call('POST', '/api/bot/helperbot/board', body)).json() as Promise<{ tasks: { id: string }[]; ideas: { id: string }[]; mailed: boolean }>
+      const a = await post({ action: 'idea', title: 'Try a rain sensor' })
+      expect(a).toMatchObject({ mailed: true, ideas: [{ id: 'DRAFT-1' }], tasks: [] })
+      expect(await readdir(join(dir('helperbot'), 'backlog', 'drafts'))).toEqual(['draft-1 - Try-a-rain-sensor.md'])
+      const b = await post({ action: 'accept', id: 'DRAFT-1' })
+      expect(b).toMatchObject({ ideas: [], tasks: [{ id: 'TASK-1' }] })
+      const c = await post({ action: 'sendback', id: 'TASK-1' })
+      expect(c).toMatchObject({ ideas: [{ id: 'DRAFT-1' }], tasks: [] })
+      expect(told.map(t => t[1])).toEqual([
+        'The board changed: the human noted an idea DRAFT-1 "Try a rain sensor". The board is in backlog/.',
+        'The board changed: the human accepted the idea DRAFT-1 "Try a rain sensor" into the queue as TASK-1. The board is in backlog/.',
+        'The board changed: the human sent "Try a rain sensor" (TASK-1) back to ideas as DRAFT-1. The board is in backlog/.',
+      ])
+      expect((await call('POST', '/api/bot/helperbot/board', { action: 'accept', id: 'DRAFT-9' })).status).toBe(404)
+      expect((await call('POST', '/api/bot/helperbot/board', { action: 'idea', title: ' ' })).status).toBe(400)
     })
   })
   test('the change is kept when the mail cannot be delivered, and the answer says so', async () => {
