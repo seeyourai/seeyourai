@@ -128,3 +128,18 @@ the daemon and the app talk API's `/health` read it from the tag at HEAD
 only marks the harness root. A GitHub **Release** = a tag + notes. Consumers install
 via `git clone` + `git checkout <tag>` (+ `install.sh` to put `seeyourai` on PATH).
 No package manager. Tagging is the owner's call.
+
+Pushing the tag runs `.github/workflows/release.yml` (Linux runners only): job `binaries`
+attaches `seeyourai-darwin-arm64`, `seeyourai-linux-x64`, `install.sh` and `SHA256SUMS`;
+then job `android` attaches the Android app, `seeyourai-android.apk` (the standard debug
+build, signed with the checked-in public key `apps/android/debug.keystore`), and adds its
+line to `SHA256SUMS`. The app's versionName is the release (`2026.12.17`, a beta keeps its
+suffix) and its versionCode comes from it (`src/lib/core/android-version.ts`:
+`(YYYY-2000)*1_000_000 + M*10_000 + N*100 + (K for beta.K, else 99)`, so 2026.12.17 =
+26121799); the job runs the app's host tests first, and refuses an APK whose versionCode,
+versionName or signing certificate is not what it should be. A failed `android` job does not
+touch the binaries' release: that release just has no app until **Re-run failed jobs**. A
+binary install's `seeyourai update` (and install.sh) fetches the same release's APK for the
+dashboard to offer the phone (`src/commands/update-app.ts`; `seeyourai update --app` on its
+own). Keep N under 100 and K under 99 within a month: past that the scheme has no
+versionCode and the `android` job fails on purpose.

@@ -65,6 +65,12 @@ export interface BinaryUpdateDeps extends FrameDeps, ReleaseDeps {
   daemon: () => Promise<DaemonControl>
   /** Running bots on this install. */
   runningBots: () => Promise<string[]>
+  /**
+   * After the binary is updated, or found current: offer that release's Android app
+   * (update-app.ts offerReleaseApp). Its line is printed; it cannot fail or roll back the update.
+   * None: nothing is fetched.
+   */
+  app?: (rel: FoundRelease, version: string, o: { replaceNewer: boolean; signal?: AbortSignal }) => Promise<string>
 }
 
 /** Where a release's files are, and its version when it is known before a download (GitHub's says; a folder's does not). */
@@ -127,7 +133,7 @@ export async function findRelease(source: ReleaseSource, tag: string | undefined
 }
 
 /** One release file's bytes. Through the API with a token; the redirect it answers is followed without it. */
-async function download(f: ReleaseFile, token: string | null, http: typeof fetch, signal?: AbortSignal): Promise<Response> {
+export async function download(f: ReleaseFile, token: string | null, http: typeof fetch, signal?: AbortSignal): Promise<Response> {
   const timeout = AbortSignal.timeout(10 * 60_000)
   const sig = signal ? AbortSignal.any([signal, timeout]) : timeout
   if (token && f.api) {
@@ -231,7 +237,13 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
       const s: Partial<UpdateState> = { oldVersion: o.current, newVersion: target, target: `v${target}` }
       say(describeBinaryPlan(plan))
       if (o.check) return plan.kind === 'current' ? EXIT.ok : EXIT.available // as a checkout's --check
+      // The app, quietly: whatever happens there, the update's own result stands.
+      const offerApp = async (replaceNewer: boolean) => {
+        if (!d.app) return
+        try { say(await d.app(rel, plan.target, { replaceNewer, signal: ac.signal })) } catch (e) { say(`app: the Android app was not fetched (${e instanceof Error ? e.message : String(e)}).`) }
+      }
       if (plan.kind === 'current') {
+        await offerApp(false)
         await record({ outcome: 'up-to-date', ...s })
         return EXIT.ok
       }
@@ -301,6 +313,8 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
         }
       }
       if (kept) rmSync(keep, { force: true })
+      // A deliberate downgrade offers that release's app too, for phones set up from now on.
+      if (outcome === 'updated') await offerApp(plan.kind === 'change' && plan.direction === 'downgrade')
       if (outcome === 'updated') {
         tail.push(plan.kind === 'change' && plan.direction === 'reinstall' ? `Reinstalled: ${target}.` : plan.kind === 'change' && plan.direction === 'downgrade' ? `Downgraded: ${o.current} → ${target}.` : `Updated: ${o.current} → ${target}.`)
         if (todo) tail.push(todo)

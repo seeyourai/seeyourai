@@ -455,6 +455,8 @@ case "$url" in file://*) cp "\${url#file://}" "$out" ;; *) exit 22 ;; esac`)
     expect(readdirSync(join(home, '.seeyourai/bin'))).toEqual(['seeyourai']) // the download is not left beside it
     expect(calls()).toContain(`curl file://${rel}/${asset}`)
     expect(calls()).not.toContain('bun ')
+    // The same release's Android app, for the dashboard to offer (update-app.ts); its trouble is never the install's.
+    expect(calls()).toContain('binary update --app')
   })
 
   test.if(supported)('a binary that does not match SHA256SUMS is not installed', () => {

@@ -5,8 +5,9 @@
 #                                piped, or run from anywhere but a checkout: download
 #                                the latest release's binary, check it against the
 #                                release's SHA256SUMS and install it, with the
-#                                dashboard service and the every-minute tick. No
-#                                checkout and no bun.
+#                                dashboard service and the every-minute tick, and
+#                                fetch that release's Android app for the dashboard
+#                                to offer (when it carries one). No checkout and no bun.
 #
 #   ./install.sh                 in a checkout: dev-link install. Put an opaque
 #                                `seeyourai` launcher on your PATH that runs the
@@ -321,6 +322,9 @@ if [ "$MODE" = "binary" ]; then
   mv -f "$DOWNLOADED" "$BINDIR/seeyourai"
   SYA_BIN="$BINDIR/seeyourai"
   echo "installed: $BINDIR/seeyourai (one binary; update it with: seeyourai update)"
+  # The same release's Android app, for the dashboard to offer the phone (checked against the
+  # same SHA256SUMS). Never a reason for the install to fail.
+  "$SYA_BIN" update --app 2>&1 || true
 elif [ "$MODE" = "compiled" ]; then
   OUT="$ROOT/dist/seeyourai"
   mkdir -p "$ROOT/dist"

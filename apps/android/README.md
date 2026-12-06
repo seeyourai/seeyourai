@@ -4,8 +4,44 @@ A small Android app that opens your own seeyourai dashboard full screen. It is a
 shell: the dashboard you already run on your computer is the app's whole screen, and
 nothing is hosted anywhere else.
 
-Early: there is no store listing. You build the APK yourself, or download it from a dashboard
-that offers one (**More**, **Get the Android app**), and the app then updates itself from there.
+Early: there is no store listing. Every seeyourai release carries the app,
+`seeyourai-android.apk` on the [release page](https://github.com/seeyourai/seeyourai/releases),
+and a computer with the release binary offers it on its dashboard (**More**, **Get the Android
+app**). Install it from either; the app then updates itself from the dashboard. Or build it
+yourself.
+
+## Where builds come from
+
+- **A release.** Pushing a release tag builds the standard debug APK on GitHub's Linux runner
+  (`.github/workflows/release.yml`, job `android`): the host tests first, then
+  `:androidApp:assembleDebug`, signed with this folder's public `debug.keystore` (see
+  Signing). The job checks the APK's signing certificate against that key and its version
+  against the tag, and attaches it as `seeyourai-android.apk` with its line in the release's
+  `SHA256SUMS`. If the app build fails, the binaries are released anyway, without the app.
+- **Your computer fetches it.** A binary install's `seeyourai update` downloads the APK of the
+  release it installs (from GitHub, or the folder `SEEYOURAI_RELEASE_URL` names), checks it
+  against `SHA256SUMS` and offers it from `<seeyourai home>/android/`. The installer does the
+  same on a first install; `seeyourai update --app` fetches it for the release installed now.
+  It never replaces an offered build with a higher versionCode, except after you deliberately
+  downgrade seeyourai. A checkout fetches nothing: you build and offer the app yourself.
+- **Your own build**, offered with `publish-local.sh` (below).
+
+## Versions
+
+A release's app has versionName = the release (`2026.12.17`; a beta keeps its suffix,
+`2026.12.18-beta.2`) and a versionCode that grows with every release:
+`(YYYY-2000)*1_000_000 + M*10_000 + N*100 + (K for beta.K, else 99)`, so 2026.12.17 is
+26121799 and 2026.12.18-beta.2 is 26121802 (`src/lib/core/android-version.ts`, the one place
+it is computed). `bun scripts/android-version.ts 2026.12.17` prints the Gradle properties for
+it, which is what the release build passes:
+
+```bash
+./gradlew :androidApp:assembleDebug $(bun ../../scripts/android-version.ts 2026.12.17)
+```
+
+A build without them gets the Gradle file's defaults (versionCode 6, versionName 0.4.0), far
+below every release, so a local build can never outrank one: the phone takes the next release
+as an update.
 
 ## What it does
 
@@ -78,9 +114,17 @@ A debug build also lets plain `http://localhost` through, for a test dashboard r
 `adb reverse tcp:4300 tcp:4300`, and lets `chrome://inspect` look at the page. A release
 build allows no plain http at all, so the dashboard needs HTTPS (`seeyourai tls setup`).
 
-Give a test build a higher version with `-PappVersionCode=7 -PappVersionName=0.4.1`.
+Give a test build another version with `-PappVersionCode=7 -PappVersionName=0.4.1`. For the
+phone to take it as an update its versionCode must be higher than the installed app's, which
+after a release is that release's (26121799 for 2026.12.17).
 
-## Offer a build on your dashboard
+## Offer your own build on your dashboard
+
+A binary install offers each release's app by itself (above). `publish-local.sh` is for a
+build of your own: it replaces what is on offer. Two things follow. The app offers an update
+only when the build's versionCode is higher than the installed one, so a build of your own
+needs a higher versionCode than the release app on the phone. And the next `seeyourai update`
+replaces your build with the release's app unless yours has the higher versionCode.
 
 Put the APK and a `latest.json` in the `android` folder of your seeyourai home (the folder the
 dashboard reads its bots from, `~/.seeyourai` by default). `publish-local.sh` does it, reading
@@ -121,6 +165,11 @@ What that means: anyone can sign an APK with this key, so a debug build proves n
 who made it. It is fine for your own phone, updated from your own dashboard (which only a
 signed-in device can reach, and whose file the app checks against the hash it was given). It
 is not a key to hand an app out with.
+
+The release's `seeyourai-android.apk` is this debug build, on purpose: one key for every build
+means a phone moves between your own builds and the releases' as plain updates. The signature
+says nothing about who built it; the release's `SHA256SUMS` (which `seeyourai update` checks)
+is what ties the file to the release.
 
 `assembleRelease` gives an unsigned APK. To hand the app out, make your own key and signing
 config and keep them out of git (`*.jks`, other `*.keystore` files and `keystore.properties` are
