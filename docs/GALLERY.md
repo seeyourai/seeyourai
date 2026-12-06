@@ -96,6 +96,10 @@ Did they run: each schedule's last run over the last 7 days, read from the trans
 
 ![Did they run? on a phone](media/schedule-runs-phone.webp)
 
+One schedule's page: the prompt, when it runs, and how its runs went.
+
+![A schedule's page on a phone](media/schedule-detail-phone.webp)
+
 ![Week grid](media/grid.webp)
 
 ## Bot Mail: to your bots, and between them

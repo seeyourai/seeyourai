@@ -9,13 +9,14 @@
 
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { botEnvPath, botRefs, botsDirOf, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { botEnvPath, botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { declaredProjectsRoot } from '../lib/bot/provider.ts'
 import { addTallies, HISTORY_DAYS, readRuns, scheduleHistory, type ScheduleHistory, type Tally } from '../lib/bot/schedule-history.ts'
 import { projectsRoot, transcriptDir } from '../lib/claude/transcript.ts'
 import { describeCron, nextRuns } from '../lib/bot/cron.ts'
-import { describeRun, lastRuns, schedulerDir, type ScheduleRun } from '../lib/bot/schedule-runs.ts'
+import { deliveryOf, describeRun, lastRuns, schedulerDir, type ScheduleRun } from '../lib/bot/schedule-runs.ts'
+import { buildScheduleDetail, isPlainName, MAX_PROMPT_BYTES, MAX_RUNS, READ_MARGIN, scheduleFileOf, type ScheduleDetail } from '../lib/bot/schedule-detail.ts'
 import { parseCronFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
 import type { BotSchedules, ScheduleInfo } from '../lib/bot/schedule-view.ts'
 
@@ -24,16 +25,19 @@ export interface GatherOpts extends RosterOpts {
   nextCount?: number
 }
 
-async function readSchedules(dir: string, now: Date, nextCount: number, runs?: Map<string, ScheduleRun>): Promise<ScheduleInfo[]> {
-  const schedDir = join(dir, 'schedules')
-  let files: string[] = []
+/** The schedule files of a bot's folder, by file name. What counts as a schedule is decided here only. */
+async function scheduleFiles(dir: string): Promise<string[]> {
   try {
-    files = (await readdir(schedDir)).filter(f => f.endsWith('.md'))
+    return (await readdir(join(dir, 'schedules'))).filter(f => f.endsWith('.md')).sort()
   } catch {
     return []
   }
+}
+
+async function readSchedules(dir: string, now: Date, nextCount: number, runs?: Map<string, ScheduleRun>): Promise<ScheduleInfo[]> {
+  const schedDir = join(dir, 'schedules')
   const out: ScheduleInfo[] = []
-  for (const f of files.sort()) {
+  for (const f of await scheduleFiles(dir)) {
     const text = await readFile(join(schedDir, f), 'utf8')
     const cron = parseCronFrontmatter(text)
     const last = runs?.get(basename(f, '.md'))
@@ -90,17 +94,19 @@ export interface ScheduleRunsReport {
   bots: { bot: string; running: boolean; schedules: (ScheduleHistory & { cron: string | null; human: string })[] }[]
 }
 
-/** Where a bot's transcripts are: its provider's folder, else Claude Code's. */
-async function botTranscripts(bot: string, dir: string, o: ScheduleRunsOpts): Promise<string | null> {
-  let root = o.claudeProjectsDir ?? projectsRoot()
-  if (o.seeyouraiHome) {
-    try {
-      const env = parseEnvFile(await readFile(botEnvPath(botsDirOf(o.seeyouraiHome), bot), 'utf8'))
-      root = declaredProjectsRoot(env, o.seeyouraiHome, bot) ?? root
-    } catch {
-      // a folder bot with no declaration: the default place
-    }
+/** A bot's declaration (its .env), or null for a folder bot that has none. */
+async function declaredEnv(bot: string, o: ScheduleRunsOpts): Promise<Record<string, string> | null> {
+  if (!o.seeyouraiHome) return null
+  try {
+    return parseEnvFile(await readFile(botEnvPath(botsDirOf(o.seeyouraiHome), bot), 'utf8'))
+  } catch {
+    return null
   }
+}
+
+/** Where a bot's transcripts are: its provider's folder, else Claude Code's. */
+async function botTranscripts(bot: string, dir: string, o: ScheduleRunsOpts, env: Record<string, string> | null): Promise<string | null> {
+  const root = (env && o.seeyouraiHome ? declaredProjectsRoot(env, o.seeyouraiHome, bot) : undefined) ?? o.claudeProjectsDir ?? projectsRoot()
   return transcriptDir(dir, root)
 }
 
@@ -122,11 +128,67 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
   const out: ScheduleRunsReport['bots'] = []
   for (const b of bots) {
     const scheds = b.schedules
-    const tdir = scheds.length ? await botTranscripts(b.bot, b.dir, opts) : null
+    const tdir = scheds.length ? await botTranscripts(b.bot, b.dir, opts, await declaredEnv(b.bot, opts)) : null
     const runs = tdir ? await readRuns(tdir, now.getTime()) : []
     const specs = await Promise.all(scheds.map(async s => ({ name: s.name, cron: s.cron, bornMs: await bornAt(join(b.dir, 'schedules', `${s.name}.md`)) })))
     const hist = scheduleHistory(specs, runs, now.getTime(), days)
     out.push({ bot: b.bot, running: b.running, schedules: hist.map((h, i) => ({ ...h, cron: scheds[i]!.cron, human: scheds[i]!.human })) })
   }
   return { generatedAt: now.toISOString(), days, lastDay: addTallies(out.flatMap(b => b.schedules.map(s => s.lastDay))), bots: out }
+}
+
+// --- one schedule ---------------------------------------------------------------------
+
+export type ScheduleDetailResult =
+  | { ok: true; detail: ScheduleDetail }
+  | { ok: false; status: 400 | 404; error: string }
+
+/** The start of a file, as text, and how big it is. Never more than `max` bytes are read. */
+async function readHead(path: string, max: number): Promise<{ text: string; size: number } | null> {
+  const file = Bun.file(path)
+  const st = await stat(path).catch(() => null)
+  if (!st?.isFile()) return null
+  const head = await file.slice(0, max).text()
+  // A cut can leave half a character at the end.
+  return { text: st.size > max ? head.replace(/\uFFFD+$/, '') : head, size: st.size }
+}
+
+/**
+ * One schedule of one bot: its file (only that one is read), when it runs, its prompt, and its
+ * runs over the last `days` days from the transcripts that the list reads too (one cache). The
+ * name must be a file the list shows, so no other path is ever built from it.
+ */
+export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: string; name: string }): Promise<ScheduleDetailResult> {
+  const now = opts.now ?? new Date()
+  if (!isPlainName(opts.name)) return { ok: false, status: 400, error: 'not a schedule name' }
+  const ref = await resolveBotRef(opts.bot, opts)
+  if (!ref) return { ok: false, status: 404, error: `unknown bot: ${opts.bot}` }
+  const unknown = { ok: false, status: 404, error: `${ref.name} has no schedule named ${opts.name}` } as const
+  if (!(await scheduleFiles(ref.dir)).includes(`${opts.name}.md`)) return unknown
+  const path = join(ref.dir, scheduleFileOf(opts.name))
+  const head = await readHead(path, MAX_PROMPT_BYTES + READ_MARGIN)
+  if (!head) return unknown
+
+  const days = Math.min(HISTORY_DAYS, Math.max(1, Math.floor(opts.days ?? HISTORY_DAYS)))
+  const env = await declaredEnv(ref.name, opts)
+  const tdir = await botTranscripts(ref.name, ref.dir, opts, env)
+  const runs = tdir ? await readRuns(tdir, now.getTime()) : []
+  const cron = parseCronFrontmatter(head.text)
+  const [history] = scheduleHistory([{ name: opts.name, cron, bornMs: await bornAt(path) }], runs, now.getTime(), days, MAX_RUNS)
+  const last = opts.seeyouraiHome && ref.followed ? lastRuns(schedulerDir(opts.seeyouraiHome, ref.followed)).get(opts.name) : undefined
+  return {
+    ok: true,
+    detail: buildScheduleDetail({
+      bot: ref.name,
+      running: await opts.hasSession(ref.session),
+      name: opts.name,
+      text: head.text,
+      size: head.size,
+      now,
+      delivery: deliveryOf(env ?? {}),
+      ...(last ? { lastRun: describeRun(last) } : {}),
+      days,
+      history: history!,
+    }),
+  }
 }

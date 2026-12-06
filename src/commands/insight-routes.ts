@@ -20,7 +20,7 @@ import { gatherActivity } from './activity.ts'
 import { gatherBriefs, gatherFleet } from './fleet.ts'
 import type { RemoteServices } from './remote-services.ts'
 import { errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
-import { gatherScheduleRuns, gatherSchedules } from './schedules.ts'
+import { gatherScheduleDetail, gatherScheduleRuns, gatherSchedules } from './schedules.ts'
 import { buildCalendar } from '../lib/bot/schedule-view.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
 import { readEffort } from '../lib/bot/effort.ts'
@@ -61,6 +61,21 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       return Response.json(await gatherScheduleRuns({ ...running, days, bot }), nostore)
     } catch (err) {
       return failed(err)
+    }
+  }
+  // One schedule in full: GET /api/schedules/detail?bot=&name= (lib/bot/schedule-detail.ts). The
+  // name is checked against the files the list shows, and the prompt goes out size-capped and
+  // with secrets masked. Read-only; nothing here writes a schedule.
+  if (url.pathname === '/api/schedules/detail') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    const bot = url.searchParams.get('bot') ?? ''
+    const name = url.searchParams.get('name') ?? ''
+    if (!bot || !name) return no('missing ?bot= or ?name=', 400)
+    try {
+      const found = await gatherScheduleDetail({ ...running, bot, name })
+      return found.ok ? Response.json(found.detail, nostore) : no(found.error, found.status)
+    } catch (err) {
+      return no(errorText(err), 500)
     }
   }
   // Per-bot inventory: skills, MCP servers, memories. Read-only scan of the bot's folder.

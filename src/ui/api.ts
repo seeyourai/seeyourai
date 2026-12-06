@@ -327,6 +327,37 @@ export interface ScheduleRuns {
   bots: { bot: string; running: boolean; schedules: ScheduleRunHistory[] }[]
 }
 
+/** GET /api/schedules/detail: one schedule in full (lib/bot/schedule-detail.ts). */
+export interface ScheduleSetting {
+  key: string
+  label: string
+  text: string
+  /** seeyourai reads it; false = shown as written, and does nothing. */
+  used: boolean
+}
+export interface ScheduleDetail {
+  generatedAt: string
+  bot: string
+  running: boolean
+  name: string
+  /** Relative to the bot's folder. */
+  file: string
+  /** The prompt's first line, when the prompt says more. */
+  lead: string | null
+  cron: string | null
+  human: string
+  next: string[]
+  delivery: 'type' | 'tracked' | 'channel'
+  settings: ScheduleSetting[]
+  prompt: string
+  truncated: boolean
+  size: number
+  lastRun?: { text: string; at: string }
+  days: number
+  counts: RunTally
+  lastDay: RunTally
+  runs: RunView[]
+}
 
 export interface ConfigEntry {
   key: string
@@ -784,6 +815,8 @@ export const api = {
   refreshPlan: () => postJSON<PlanMeter>('/api/capacity/plan', {}),
   calendar: () => getJSON<Calendar>('/api/calendar'),
   scheduleRuns: (days = 7) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}`),
+  scheduleDetail: (bot: string, name: string) =>
+    getJSON<ScheduleDetail>(`/api/schedules/detail?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
   files: (bot: string, path: string) =>
     getJSON<Browse>(`/api/bot-files?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(path)}`),

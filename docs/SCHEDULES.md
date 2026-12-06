@@ -62,6 +62,28 @@ the same as JSON.
 
 ![Did they run?](media/schedule-runs.webp)
 
+Each row opens that schedule's own page, and so does a schedule named anywhere
+else on the Schedules page. Above the list, on the page for all bots, you can
+show one bot's schedules (the choice is remembered in the browser), put the ones
+with a problem on top, and filter by name. A bot's own Schedules tab has no bot filter.
+
+![Schedules for one bot, problems first](media/schedule-list-desktop.webp)
+
+## One schedule's page
+
+`/schedules/<bot>/<name>` shows a schedule read-only: which bot it is on, when it
+runs in words (and the raw cron, with the next five times), how it is sent, the
+options in its file, the whole prompt with a Copy button, its recent runs
+(newest 50 of the last 7 days) and where the file is. The prompt has a first line
+shown as a lead; the file format has no description of its own. Anything that
+looks like a secret in the prompt is masked, and a prompt over 64 KB is cut, with
+a note. The page changes nothing: to change a schedule, edit its file.
+
+`GET /api/schedules/detail?bot=<name>&name=<schedule>` answers the same as JSON.
+The name must be one of the files in the bot's `schedules/` folder.
+
+![A schedule's page](media/schedule-detail-desktop.webp)
+
 ## Why one static tick
 
 The tick never changes when schedules or bots do: add or remove schedule *files*

@@ -386,7 +386,7 @@ export interface ScheduleHistory {
   counts: Tally
   /** Over the last 24 hours. */
   lastDay: Tally
-  /** Newest first, at most RECENT. */
+  /** Newest first, at most RECENT (or the `keep` asked for). */
   recent: RunView[]
 }
 
@@ -397,7 +397,7 @@ const RECENT = 10
  * its header names; a header without a time, to the slot it came in within MISSED_GRACE_MS of.
  * A run in no slot (run by hand) still counts. Pure: `runs` come from readRuns.
  */
-export function scheduleHistory(specs: ScheduleSpec[], runs: FileRun[], now: number, days = HISTORY_DAYS): ScheduleHistory[] {
+export function scheduleHistory(specs: ScheduleSpec[], runs: FileRun[], now: number, days = HISTORY_DAYS, keep = RECENT): ScheduleHistory[] {
   const from = now - Math.min(days, HISTORY_DAYS) * 86_400_000
   return specs.map(spec => {
     const mine = runs.filter(r => r.schedule === spec.name && r.startMs >= from)
@@ -421,7 +421,7 @@ export function scheduleHistory(specs: ScheduleSpec[], runs: FileRun[], now: num
       counts[KEY[v.outcome]]++
       if (Date.parse(v.at) >= now - 86_400_000) lastDay[KEY[v.outcome]]++
     }
-    return { name: spec.name, last: views[0] ?? null, counts, lastDay, recent: views.slice(0, RECENT) }
+    return { name: spec.name, last: views[0] ?? null, counts, lastDay, recent: views.slice(0, keep) }
   })
 }
 

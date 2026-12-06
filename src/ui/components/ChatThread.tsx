@@ -30,6 +30,7 @@ import { addStaged, removeStaged, sendPlan, type Staged } from '../chat-staging.
 import { SOURCE_LABEL } from '../chat-activity.ts'
 import { partiesOf, whoOf } from '../chat-people.ts'
 import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, type Channel, type ChatFilter } from '../chat-timeline.ts'
+import { copyText } from '../copy-text.ts'
 
 /** A code block in a message: monospace, scrolls sideways, its own Copy (just this block). */
 function CodeBlock({ code, copy, lang }: { code: string; copy: string; lang?: string }) {
@@ -354,21 +355,6 @@ function ReactionPicker({ reactions, onPick, onCopy, onClose }: {
       {onCopy && <button type="button" role="menuitem" className="chat-picker-copy" onClick={onCopy} title="Copy the text">Copy</button>}
     </div>
   )
-}
-
-/** Copy text; navigator.clipboard needs a secure page, so fall back to a hidden textarea. */
-async function copyText(text: string): Promise<void> {
-  try {
-    if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return }
-  } catch { /* fall through */ }
-  const ta = document.createElement('textarea')
-  ta.value = text
-  ta.setAttribute('readonly', '')
-  ta.style.position = 'fixed'
-  ta.style.opacity = '0'
-  document.body.appendChild(ta)
-  ta.select()
-  try { document.execCommand('copy') } finally { ta.remove() }
 }
 
 /** Does this target have its own tap/long-press (a picture, a link, a player, a button)? */
