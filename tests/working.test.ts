@@ -125,10 +125,10 @@ describe('what Home says', () => {
   })
 
   const row = (extra: Record<string, unknown>) => renderToStaticMarkup(createElement(BotRow, { b: { bot: 'helper', running: true, channels: [], ...extra }, now: new Date() }))
-  test('a working row has the word and the ringing dot; an idle one has neither', () => {
+  test('a working row has the word and the working mark on its picture; an idle one has neither', () => {
     const w = row({ working: true })
     expect(w).toContain('data-testid="working">Working<')
-    expect(w).toContain('st ok working')
+    expect(w).toContain('data-status="working"')
     const i = row({})
     expect(i).not.toContain('Working')
     expect(i).not.toContain('working')

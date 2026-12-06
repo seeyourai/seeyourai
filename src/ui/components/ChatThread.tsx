@@ -18,6 +18,7 @@
 // folds into "+N background events". `filter` is the chip chosen. The text from another channel
 // is plain (never markers, links or HTML) and attachments are names only.
 
+import { BotPicture } from './BotPicture.tsx'
 import {
   useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type ClipboardEvent as ReactClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject,
@@ -515,6 +516,7 @@ function MessageRow({
   const about = line.direction === 'in' ? parseAbout(text) : null
   return (
     <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}`}>
+      {line.direction === 'out' && <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />}
       <div className="chat-col">
         {picking && (
           <ReactionPicker reactions={reactions} onClose={() => onPicker(false)}

@@ -380,6 +380,32 @@ The mic in the Bot Mail compose box uses the same local transcription (hold it a
 the words are added to the box and never sent by themselves. No page uses the browser's own
 speech recognition, which would upload the audio.
 
+### Bot picture
+
+Every page that lists or names a bot (Home, the bot's page, Chat, Mail, Activity, the Board's
+assignee chip, the Talk header) draws it with one small picture. Choose it under **Picture** at
+the top of the bot's **Settings** tab, in one of three ways, each with a live preview at
+every size:
+
+- **Avatar**: a still of the bot's Talk avatar, in the colour worked out from its name.
+- **Emoji**: one emoji on a background colour of your choice.
+- **Letters**: one or two letters or digits on a background colour.
+
+The colour is one of ten, picked to keep the letters readable. **Use the default** puts it back
+to what you get with nothing chosen: the first two letters of the name, on a colour from the
+name. A bot with no picture yet shows a card, **Give the bot a face**, at the top of its page;
+**Choose** opens the picker, and the cross puts the card away for that bot on that device.
+
+The choice is one line in the bot's declaration, `BOT_PICTURE=avatar`, `BOT_PICTURE=emoji:🦊:teal`
+or `BOT_PICTURE=text:GB:rose`, so it travels with the bot's other settings and other computers
+see it in the bot list. The older `BOT_EMOJI` still shows until a picture is chosen. The
+Avatar still is the same for every bot (Eye-bot); a bot's own `avatar.vrm` shows only on the
+Talk page.
+
+![The Picture setting in a bot's Settings tab](media/bot-picture-picker-desktop.webp)
+
+![A bot with no picture yet: the nudge above its tabs](media/bot-picture-nudge-desktop.webp)
+
 ## The Board tab
 
 Each bot's Board tab shows its `backlog/` folder ([Backlog.md](https://github.com/MrLesk/Backlog.md)'s

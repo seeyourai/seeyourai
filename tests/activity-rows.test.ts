@@ -120,6 +120,12 @@ describe('the rows, drawn', () => {
     expect(html).toContain('what is on the list today?')
   })
 
+  test("every row carries the bot's picture, so who is who can be told at a glance", () => {
+    expect(html.match(/data-testid="bot-picture"/g)?.length).toBeGreaterThanOrEqual(EVENTS.length)
+    // Nothing chosen: its first two letters, on a colour from its name.
+    expect(html).toContain('>HE<')
+  })
+
   test('a failure is marked, says its error, and links to the bot', () => {
     expect(html.match(/act-row is-problem/g)).toHaveLength(2)
     expect(html).toContain('<span class="tag err">Channel gave up</span>')

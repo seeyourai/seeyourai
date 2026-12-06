@@ -103,7 +103,7 @@ function PinnedRow({ pins, unreadOf, hostOf, active, onPick }: {
         const u = unreadOf(bot)
         return (
           <span key={bot} className={`chip ${active === bot ? 'on' : ''}`} onClick={() => onPick(bot)}>
-            <BotName bot={bot} host={hostOf(bot)} dot />
+            <BotName bot={bot} host={hostOf(bot)} picture />
             {u > 0 && <span className={`tag ${UNREAD} ml-1`}>{u}</span>}
           </span>
         )
@@ -162,7 +162,7 @@ function Conversation({ bot, host, onRead }: { bot: string; host: string | null;
   return (
     <div className="flex-1 min-w-0 flex flex-col">
       <div className="row mb-2">
-        <BotName bot={bot} host={host} dot />
+        <BotName bot={bot} host={host} picture />
       </div>
       {conv.error && !conv.data && <ErrorBox error={conv.error} />}
       {!conv.data && conv.loading && <Loading what={`Loading conversation with ${bot}`} />}

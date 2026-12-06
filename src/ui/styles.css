@@ -309,12 +309,6 @@ a.botrow:hover { background: #141414; }
 }
 .empty-row { padding: 14px; }
 
-/* The avatar: the bot's emoji (or initial, on its colour), its status dot at the corner. */
-.av {
-  width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; font-weight: 650;
-  flex: none; background: #1c1c1c; border: 1px solid var(--border); position: relative;
-}
-.av .st { position: absolute; right: -3px; bottom: -3px; border: 2px solid var(--surface); width: 12px; height: 12px; box-shadow: none; }
 
 /* First run: the four steps, and the phone card. */
 .wstep { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; }
@@ -377,8 +371,6 @@ a.botrow:hover { background: #141414; }
 /* ---------- status ---------- */
 
 .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
-/* BOT_EMOJI stand-in for the dot: same footprint in the row, glyph-sized. */
-.dot-emoji { flex: none; display: inline-block; font-size: 13px; line-height: 1; }
 .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(34,197,94,.14); }
 .dot.off { background: #3f3f3f; }
 .dot.err { background: var(--err); box-shadow: 0 0 0 3px rgba(239,68,68,.14); }
@@ -480,7 +472,8 @@ select.chip { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .item:last-child { border-bottom: 0; }
 .item .when { font-family: var(--mono); font-size: 12px; color: var(--text-faint); width: 84px; flex: none; }
 .run-row { align-items: flex-start; }
-.run-row .dot, .run-row .dot-emoji { margin-top: 5px; }
+.run-row .dot { margin-top: 5px; }
+.run-row [data-slot=avatar] { margin-top: 1px; }
 .run-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .run-last { margin-top: 2px; overflow-wrap: anywhere; }
 .run-mark { display: inline-block; width: 1em; text-align: center; font-weight: 700; }
@@ -494,7 +487,7 @@ select.chip { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row-link .go { margin-left: 6px; color: var(--text-faint); font-size: 18px; line-height: 1; flex: none; }
 .row-link:hover .go { color: var(--text); }
 .run-row.row-link { padding-left: 6px; padding-right: 6px; align-items: center; }
-.run-row.row-link .dot, .run-row.row-link .dot-emoji { align-self: flex-start; }
+.run-row.row-link .dot, .run-row.row-link [data-slot=avatar] { align-self: flex-start; }
 .card a.row-link.row { margin: -6px; padding: 6px; }
 /* The filters above the list: the bot, problems first, words in the name. */
 .sched-filters { display: flex; flex-direction: column; gap: 8px; margin: 0 0 4px; }

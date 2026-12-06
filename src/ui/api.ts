@@ -11,7 +11,7 @@ import type { Surface } from '../lib/channels/surface.ts'
 import { currentSurface } from './surface.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
-import { registerBots, registerEmojis } from './bot-identity.ts'
+import { registerBots, registerPictures } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
 export type { ChannelItem }
 import type { ActivityEvent } from './activity-rows.ts'
@@ -56,7 +56,9 @@ export interface FleetBot {
   uptimeSince: string | null
   costToday: number
   costMonth?: number
-  /** Optional display glyph from BOT_EMOJI — shown in place of the colour dot when set. */
+  /** Its picture setting (BOT_PICTURE: `avatar`, `emoji:🦊:amber`, `text:GB:teal`); '' = none chosen (lib/bot/picture.ts). */
+  picture?: string
+  /** BOT_EMOJI from before pictures: still worn until a picture is chosen. */
   emoji?: string
   /** Started before the last update: runs the old code until it restarts. */
   updateReady?: boolean
@@ -155,7 +157,7 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'emoji' | 'lastChat' | 'lastActivity'> &
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'emoji' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working'>>
 export interface BotList {
   generatedAt: string
@@ -810,13 +812,13 @@ export const api = {
   // fleet/bots/peers feed the identity maps (hue + emoji) so bot colors stay consistent; see registerBots.
   fleet: () => getJSON<Fleet>('/api/fleet').then(f => {
     registerBots(f.bots.map(b => b.bot))
-    registerEmojis(f.bots)
+    registerPictures(f.bots)
     return f
   }),
   /** The quick list, for pages that only need to know which bots there are (Talk). */
   bots: () => getJSON<BotList>('/api/bots').then(l => {
     registerBots(l.bots.map(b => b.bot))
-    registerEmojis(l.bots)
+    registerPictures(l.bots)
     return l
   }),
   board: (bot: string) => getJSON<BotBoard>(`/api/bot/${encodeURIComponent(bot)}/board`),
@@ -884,6 +886,9 @@ export const api = {
     requestJSON<{ ok: true; size: number }>(`/api/bot/${encodeURIComponent(bot)}/avatar`, { method: 'POST', body: file, type: 'model/gltf-binary' }),
   /** Use the default avatar again (the bot's own is moved aside to avatar.vrm.bak). */
   resetAvatar: (bot: string) => postJSON<{ ok: true; moved: boolean }>(`/api/bot/${encodeURIComponent(bot)}/avatar/reset`, {}),
+  /** How the bot is drawn on every page (BOT_PICTURE): `{ kind: 'none' }` clears it. Answers the stored value. */
+  setPicture: (bot: string, p: { kind: 'avatar' } | { kind: 'none' } | { kind: 'emoji'; emoji: string; color: string } | { kind: 'text'; text: string; color: string }) =>
+    postJSON<{ ok: true; picture: string }>(`/api/bot/${encodeURIComponent(bot)}/picture`, p),
   telegram: (bot: string) => getJSON<TelegramState>(`/api/bot/${encodeURIComponent(bot)}/telegram`),
   setTelegramEnabled: (bot: string, on: boolean) =>
     postJSON<TelegramState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: on ? 'enable' : 'disable' }),

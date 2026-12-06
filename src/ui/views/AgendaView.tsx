@@ -13,7 +13,7 @@ import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { api, clock, describeRunView, lastDayLine, relative, type CalDay, type Calendar, type Recurring, type ScheduleRuns } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { Panel } from '../components/basics.tsx'
-import { BotDot } from '../components/bot-badges.tsx'
+import { BotPicture } from '../components/BotPicture.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { calendarWhere } from '../bot-calendar.ts'
 import { Badge } from '@/components/ui/badge'
@@ -46,7 +46,7 @@ export function RecurringCard({ r }: { r: Recurring }) {
     <div className="card">
       <Link to={scheduleHref(r.bot, r.schedule)} className="row between row-link">
         <span className="row gap-2 min-w-0">
-          <BotDot bot={r.bot} />
+          <BotPicture bot={r.bot} size="xs" />
           <b className="run-name">{r.schedule}</b>
         </span>
         <span className="row gap-1.5">
@@ -98,7 +98,7 @@ export function Day({ day, alwaysOn }: { day: CalDay; alwaysOn: Recurring[] }) {
           {day.events.map((e, i) => (
             <Link to={scheduleHref(e.bot, e.schedule)} className="item row-link" key={`${e.iso}-${e.schedule}-${i}`}>
               <span className="when">{clock(e.iso)}</span>
-              <BotDot bot={e.bot} />
+              <BotPicture bot={e.bot} size="xs" />
               <span>{e.schedule}</span>
               <span className="small faint ml-auto">{e.bot}</span>
               <Chevron />
@@ -119,7 +119,7 @@ export function NotDone({ items }: { items: NonNullable<Calendar['unfinished']> 
         {items.map(r => (
           <Link to={scheduleHref(r.bot, r.schedule)} className="item row-link" key={`${r.bot}-${r.schedule}`}>
             <span className="when">{clock(r.at)}</span>
-            <BotDot bot={r.bot} />
+            <BotPicture bot={r.bot} size="xs" />
             <span>
               {r.schedule} <span className="small muted">{r.text}</span>
             </span>
@@ -154,7 +154,7 @@ export function Filters({ rows, bot, prefs, query, onPrefs, onQuery }: {
           </button>
           {chips.map(c => (
             <button type="button" key={c.bot} className={`chip ${chosen === c.bot ? 'on' : ''}`} aria-pressed={chosen === c.bot} onClick={() => onPrefs({ ...prefs, bot: c.bot })}>
-              <BotDot bot={c.bot} /> {c.bot} <span className="faint">{c.count}</span>
+              <BotPicture bot={c.bot} size="xs" /> {c.bot} <span className="faint">{c.count}</span>
               {c.problems > 0 && <span className="min-w-4 px-[5px] rounded-full bg-[rgba(239,68,68,.18)] text-err text-[10.5px] font-bold text-center leading-4" title={`${c.problems} to look at`}>{c.problems}</span>}
             </button>
           ))}
@@ -190,7 +190,7 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
             const d = last && describeRunView(last)
             return (
               <Link to={scheduleHref(bot, name)} className="item run-row row-link" key={`${bot}-${name}`}>
-                <BotDot bot={bot} />
+                <BotPicture bot={bot} size="xs" />
                 <div className="min-w-0 flex-1">
                   <div className="row between gap-2">
                     <span className="flex min-w-0 items-center gap-2">

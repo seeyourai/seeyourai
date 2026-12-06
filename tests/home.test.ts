@@ -283,14 +283,14 @@ describe('a row', () => {
     expect(h).toContain('Needs you')
     expect(h).toContain('class="unread"')
     expect(h).toMatch(/class="unread"[^>]*>2</)
-    expect(h).toContain('class="st err"')
+    expect(h).toContain('data-status="needs"')
     expect(hrefs(h)).toEqual([`/talk?bot=${name}`])
   })
   test('online says nothing extra; the last line says who spoke', () => {
     const h = html({ b: local('helperbot', { lastChat: chat('in', 3, 'Remind me at four') }), state: state('helperbot', 'ready') })
     expect(h).not.toContain('Online')
     expect(h).toContain('You: Remind me at four')
-    expect(h).toContain('class="st ok"')
+    expect(h).toContain('data-status="online"')
   })
   test('a row says what the bot runs, and a local model that would not launch is marked broken', () => {
     expect(html({ b: local('codebot', { provider: { name: 'ollama' }, model: 'qwen3.5:2b' } as never) })).toMatch(/class="botrow-runs"[^>]*>Ollama · qwen3.5:2b</)
@@ -482,7 +482,7 @@ describe('"Waiting on you"', () => {
     const html = renderToStaticMarkup(createElement(WaitingList, { open: true, items: [item('alpha', 'a1', 'One'), item('alpha', 'a2', 'Two'), item('beta', 'b1', 'Three')] }))
     expect(html.match(/data-testid="waiting-bot"/g)).toHaveLength(2)
     expect(html).not.toContain('To Do · ')
-    expect(html.match(/data-testid="bot-mark"/g)).toHaveLength(2)
+    expect(html.match(/data-testid="bot-picture"/g)).toHaveLength(2)
     expect(html).toContain('Call alpha')
     expect(html).toContain('>3<')
   })
@@ -729,26 +729,3 @@ describe('folded sections: counts and remembered state', () => {
   })
 })
 
-// The one tile for a bot: its emoji, else its letter on its colour. The letter lives only here.
-const { BotMark, markOf } = (await ui('components/BotMark.tsx')) as {
-  BotMark: (p: { bot: string; emoji?: string | null; size?: 'md' | 'sm' }) => ReactElement
-  markOf: (bot: string, emoji?: string | null) => { emoji: string | null; letter: string }
-}
-describe('a bot\'s mark', () => {
-  test('its emoji when it has one; otherwise its first letter, capital, on a colour', () => {
-    expect(markOf('helperbot', '🦊')).toEqual({ emoji: '🦊', letter: 'H' })
-    expect(markOf('helperbot', '')).toEqual({ emoji: null, letter: 'H' })
-    const emoji = renderToStaticMarkup(createElement(BotMark, { bot: 'helperbot', emoji: '🦊' }))
-    expect(emoji).toContain('data-mark="emoji"')
-    expect(emoji).toContain('🦊')
-    expect(emoji).not.toContain('--bg-c')
-    const letter = renderToStaticMarkup(createElement(BotMark, { bot: 'helperbot' }))
-    expect(letter).toContain('data-mark="letter"')
-    expect(letter).toMatch(/>H</)
-    expect(letter).toContain('--bg-c')
-  })
-  test("a bot on another computer: the letter is the bot's, never the host's, and the colour is its own", () => {
-    expect(markOf('farbot@demo-m1').letter).toBe('F')
-    expect(renderToStaticMarkup(createElement(BotMark, { bot: 'farbot@demo-m1', size: 'sm' }))).toContain('w-7')
-  })
-})

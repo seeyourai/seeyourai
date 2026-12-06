@@ -94,6 +94,25 @@ export const scenes: Scene[] = [
     ...still, path: '/bot/helperbot/settings',
     ready: `${onTab('Settings')} && !!document.querySelector('[data-testid="bot-admin"] button') && /launch command/i.test(document.body.innerText)`,
   }),
+  // The Picture section of Settings, with the Emoji way tried: a fox on teal, the preview at every size (nothing saved).
+  ...pair('bot-picture-picker', "A bot's Picture setting: Avatar, Emoji or Letters, the colours, and a preview at every size", 'bots', {
+    ...still, path: '/bot/helperbot/settings',
+    ready: `${onTab('Settings')} && !!document.querySelector('[data-testid="picture-picker"] [role="tab"]')`,
+    act: async page => {
+      await page.getByRole('tab', { name: 'Emoji' }).click()
+      await page.getByRole('button', { name: 'Use 🦊' }).click()
+      await page.getByRole('radio', { name: 'Teal' }).click()
+    },
+    then: `document.querySelector('[data-testid="picture-preview"] [data-kind="emoji"]')?.textContent?.includes('🦊') && document.querySelector('[role="radio"][aria-checked="true"]')?.getAttribute('data-color') === 'teal'`,
+    clip: '[data-testid="picture-picker"]', pad: [10, 10, 10],
+  }),
+  // A bot that has not chosen a picture: "Give gardenbot a face" above its tabs (gardenbot is stopped, on the fixes machine).
+  ...pair('bot-picture-nudge', 'A bot with no picture chosen: the nudge to give it a face, above its tabs', 'fixes', {
+    ...still, path: '/bot/gardenbot',
+    ready: `${drawn} && !!document.querySelector('[data-testid="picture-nudge"]') && !!document.querySelector('.bot-tab.on')`,
+    final: `document.querySelector('[data-testid="picture-nudge"]')?.innerText.includes('Give gardenbot a face')`,
+    clip: '[data-testid="bot-title"]', pad: [10, 10, 330],
+  }),
   // The pages that are not one of the four places, each with a line on what it is for.
   ...pair('nav-more', 'More: every page that is not one of the four places', 'bots', {
     ...still, path: '/more',

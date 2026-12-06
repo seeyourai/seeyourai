@@ -1,19 +1,12 @@
-// A bot as the page shows it: its dot or emoji, its `bot@host` name, the channels it can be
+// A bot as the page shows it: its picture, its `bot@host` name, the channels it can be
 // reached on and the links it serves.
 
 import { useState, type CSSProperties } from 'react'
 import { api, viewerUrl, type BotLink, type BotLinks, type ChannelHealth, type ChannelState, type FleetBot } from '../api.ts'
-import { botColor, botEmoji, hostMap, qualify } from '../bot-identity.ts'
+import { hostMap, qualify } from '../bot-identity.ts'
+import { BotPicture } from './BotPicture.tsx'
 import { usePoll } from '../hooks.ts'
 import { Empty, Section } from './basics.tsx'
-
-// The 7px colour dot, or the bot's BOT_EMOJI glyph when one is configured — an
-// emoji carries far more identity than a hue ever can, but it's opt-in per bot.
-export function BotDot({ bot }: { bot: string }) {
-  const e = botEmoji(bot)
-  if (e) return <span className="dot-emoji">{e}</span>
-  return <span className="dot bg-(--c)" style={{ '--c': botColor(bot) } as CSSProperties} />
-}
 
 // Coloured by OBSERVED state: red means declared and NOT running, on a bot that is (red is for
 // what needs you). `unknown` (the process table could not be read) has its own colour. A stopped
@@ -185,10 +178,10 @@ export function useHostMap(): { hostOf: (bot: string) => string | null; selfHost
 }
 
 // A bot's mail identity, `bot@host`. `host` may be passed, else it is looked up.
-export function BotName({ bot, host, dot }: { bot: string; host?: string | null; dot?: boolean }) {
+export function BotName({ bot, host, picture }: { bot: string; host?: string | null; picture?: boolean }) {
   return (
     <span className="botname" title={qualify(bot, host)}>
-      {dot && <BotDot bot={bot} />}
+      {picture && <BotPicture bot={bot} host={host} size="xs" className="self-center" />}
       <span className="botname-name">{bot}</span>
       {host && <span className="botname-host">@{host}</span>}
     </span>

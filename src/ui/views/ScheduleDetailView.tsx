@@ -9,7 +9,7 @@ import { copyText } from '../copy-text.ts'
 import { DELIVERY_WORDS, describeRunView, lastDayLine, relative, runWhen } from '../format.ts'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
-import { BotDot } from '../components/bot-badges.tsx'
+import { BotPicture } from '../components/BotPicture.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { Badge } from '@/components/ui/badge'
 import { ScheduleActions } from '../components/ScheduleActions.tsx'
@@ -90,7 +90,7 @@ export function Detail({ d, actions }: { d: ScheduleDetail; actions?: React.Reac
     <div className="sd">
       <div className="card">
         <div className="row gap-2 flex-wrap">
-          <BotDot bot={d.bot} />
+          <BotPicture bot={d.bot} size="xs" />
           <h1 className="text-[21px] m-0 font-[weight:650] tracking-[-.01em] [overflow-wrap:anywhere]">{d.name}</h1>
           {d.paused && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
         </div>

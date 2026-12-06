@@ -33,6 +33,7 @@ export interface RemoteFleetBot {
   effort?: string
   effortSetting?: { level: string; source: string }
   emoji?: string
+  picture?: string
   uptimeSince?: string | null
   lastActive?: string | null
   observedModel?: string
@@ -84,7 +85,7 @@ function pickRemoteDetail(b: Record<string, unknown>): Partial<RemoteFleetBot> {
       .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object')
       .map(c => ({ name: c.name, kind: c.kind, health: c.health, detail: c.detail }))
   }
-  for (const k of ['model', 'effort', 'emoji', 'observedModel', 'observedModelAt'] as const) {
+  for (const k of ['model', 'effort', 'emoji', 'picture', 'observedModel', 'observedModelAt'] as const) {
     if (typeof b[k] === 'string') (out as Record<string, unknown>)[k] = b[k]
   }
   const es = b.effortSetting as { level?: unknown; source?: unknown } | null | undefined

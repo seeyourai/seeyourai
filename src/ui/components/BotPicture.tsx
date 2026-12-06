@@ -1,0 +1,82 @@
+// A bot, as a small picture: the ONE way a bot is drawn on every page (Home, the lists, its page, chat, mail,
+// the activity feed, the board). What it shows is the bot's own choice (decidePicture in bot-picture.ts): a
+// still of its avatar, an emoji on a colour, or one or two characters on a colour; until it chooses, its
+// first two letters on a colour from its name. Built on shadcn's Avatar.
+//
+// Never a live 3D canvas: a list of bots would hold one GL context per row. The avatar is a still (a frame
+// of assets/eyebot-stills.webp, made by tools/media/bot-stills.ts). A bot on another computer carries its
+// picture over with its listing; until that is read, it wears its letters.
+
+import { useSyncExternalStore, type CSSProperties } from 'react'
+import { Avatar, AvatarBadge, AvatarFallback } from './ui/avatar.tsx'
+import { botPictureOf, picturesVersion, qualify, subscribePictures } from '../bot-identity.ts'
+import { decidePicture, STILL_FRAMES, STILLS_URL, type PictureLook } from '../bot-picture.ts'
+import { PICTURE_INK } from '../../lib/bot/picture.ts'
+import type { BotStatusKind } from '../bot-status.ts'
+import { cn } from 'cn'
+
+export type PictureSize = 'xs' | 'sm' | 'md' | 'lg'
+/** The corner mark: online, working a turn now, needs you, starting, or off (stopped or its computer not answering). */
+export type PictureStatus = 'online' | 'working' | 'needs' | 'starting' | 'off'
+
+/** A bot's status word (bot-status.ts) as the corner mark. */
+export const PICTURE_STATUS: Record<BotStatusKind, PictureStatus> = { online: 'online', needs: 'needs', starting: 'starting', stopped: 'off', offline: 'off' }
+
+const BOX: Record<PictureSize, string> = { xs: 'size-5', sm: 'size-7', md: 'size-10', lg: 'size-16' }
+const TEXT: Record<PictureSize, string> = { xs: 'text-[9px]', sm: 'text-[12px]', md: 'text-[16px]', lg: 'text-[26px]' }
+const EMOJI: Record<PictureSize, string> = { xs: 'text-[11px]', sm: 'text-[15px]', md: 'text-[22px]', lg: 'text-[34px]' }
+/** The corner mark's size; shadcn's Avatar sizes its badge by its own three sizes, so the default one is overridden here. */
+const BADGE: Record<PictureSize, string> = {
+  xs: 'group-data-[size=default]/avatar:size-2',
+  sm: 'group-data-[size=default]/avatar:size-2.5',
+  md: 'group-data-[size=default]/avatar:size-3',
+  lg: 'group-data-[size=default]/avatar:size-4',
+}
+const DOT: Record<PictureStatus, string> = {
+  online: 'bg-ok',
+  working: 'bg-ok motion-safe:animate-pulse',
+  needs: 'bg-err',
+  starting: 'bg-warn',
+  off: 'bg-[#444]',
+}
+
+/** What the picture is made of, without the chrome: the face of the avatar. */
+export function PictureFace({ look, size }: { look: PictureLook; size: PictureSize }) {
+  if (look.kind === 'avatar') {
+    const style: CSSProperties = {
+      backgroundImage: `url(${STILLS_URL})`,
+      backgroundSize: `${STILL_FRAMES * 100}% 100%`,
+      backgroundPosition: `${(look.frame / (STILL_FRAMES - 1)) * 100}% 0`,
+    }
+    return <AvatarFallback className="bg-[#1c1c1c]"><span className="size-full rounded-full bg-no-repeat" style={style} data-still={look.frame} /></AvatarFallback>
+  }
+  const style = { background: look.bg, color: PICTURE_INK } as CSSProperties
+  return look.kind === 'emoji'
+    ? <AvatarFallback className={cn('leading-none', EMOJI[size])} style={style}>{look.emoji}</AvatarFallback>
+    : <AvatarFallback className={cn('font-bold leading-none tracking-tight', TEXT[size])} style={style}>{look.text}</AvatarFallback>
+}
+
+/**
+ * `bot`: the name the page knows it by (`name@host` for a bot on another computer), or `bot` + `host`.
+ * `picture` / `emoji` override what the fleet reported (the picker's preview). `status`: the corner mark.
+ */
+export function BotPicture({ bot, host, size = 'md', status, picture, emoji, className }: {
+  bot: string
+  host?: string | null
+  size?: PictureSize
+  status?: PictureStatus
+  picture?: string | null
+  emoji?: string | null
+  className?: string
+}) {
+  // A saved choice re-draws every picture of the bot at once.
+  useSyncExternalStore(subscribePictures, picturesVersion, picturesVersion)
+  const known = botPictureOf(qualify(bot, host)) ?? botPictureOf(bot)
+  const look = decidePicture({ bot: qualify(bot, host), picture: picture !== undefined ? picture : known?.picture, emoji: emoji !== undefined ? emoji : known?.emoji })
+  return (
+    <Avatar className={cn(BOX[size], className)} aria-hidden data-testid="bot-picture" data-kind={look.kind} data-chosen={look.chosen ? 'yes' : 'no'} data-pic-size={size}>
+      <PictureFace look={look} size={size} />
+      {status && <AvatarBadge className={cn(DOT[status], BADGE[size])} data-testid="bot-picture-status" data-status={status} />}
+    </Avatar>
+  )
+}

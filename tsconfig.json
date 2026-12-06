@@ -39,7 +39,7 @@
   "exclude": [
     "src/ui/**/*",
     "packages/talk-sdk/src/core.ts", "packages/talk-sdk/src/ui.ts", "packages/talk-sdk/src/browser/**/*", "packages/talk-sdk/src/react/**/*", "packages/buddy-sdk/src/three.ts", "packages/buddy-sdk/demo/web/**/*",
-    "tools/media/media.ts", "tools/media/scenes.ts", "tools/media/scene-kit.ts", "tools/media/scenes/**/*", "tools/media/lib/browser.ts", "tests/media-scenes.test.ts",
+    "tools/media/media.ts", "tools/media/bot-stills.ts", "tools/media/scenes.ts", "tools/media/scene-kit.ts", "tools/media/scenes/**/*", "tools/media/lib/browser.ts", "tests/media-scenes.test.ts",
     "packages/*/dist", "packages/*/out", "dist"
   ]
 }
