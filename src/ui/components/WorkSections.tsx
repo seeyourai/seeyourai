@@ -10,7 +10,8 @@ import { activityHref } from '../activity-view.ts'
 import { usePoll } from '../hooks.ts'
 import { botUrl, cardUrl, type PeerAddr } from '../work-links.ts'
 import { Link } from './bot-parts.tsx'
-import { queuedTotal } from '../home-list.ts'
+import { qualify } from '../bot-identity.ts'
+import { BotMark } from './BotMark.tsx'
 import { Disclosure } from './Disclosure.tsx'
 import { ReachButtons } from './ReachButtons.tsx'
 
@@ -22,7 +23,7 @@ function Line({ b, id, title, peers }: { b: BotWork; id: string; title: string; 
 
 export function Head({ b, peers }: { b: Pick<BotWork, 'bot' | 'host'>; peers?: readonly PeerAddr[] }) {
   const to = botUrl(b, peers)
-  const name = <b>{b.bot}</b>
+  const name = <><BotMark bot={qualify(b.bot, b.host)} size="sm" /><b>{b.bot}</b></>
   return (
     <div className="wq-head">
       {to ? <Link className="wq-bot" to={to}>{name}{b.host && <span className="text-[11.5px] text-faint">on {b.host}</span>}</Link>
@@ -36,8 +37,9 @@ export function Head({ b, peers }: { b: Pick<BotWork, 'bot' | 'host'>; peers?: r
 /**
  * Both sections for the bots given. `named`: each group is headed by its bot (Home); off, the list is one bot's
  * and has no heading of its own. `quiet`: draw nothing when there is nothing to show (a bot's page), not a line
- * saying so. `timeline`: the way into the Timeline (Home). `fold`: the queue is one closed line, "Queued" and its
- * total, until opened (Home); `queueOpen` starts it open (tests).
+ * saying so. `timeline`: the way into the Timeline (Home). `fold` (Home): no section of its own for the queue;
+ * each bot's block ends with a "Queued" line and its count, closed until opened (and remembered for the session),
+ * and a bot with only queued work still has its block; `queueOpen` starts them open (tests).
  */
 export function WorkSections({ bots, loaded = true, peers, named = true, quiet = false, timeline = true, fold = false, queueOpen }: {
   bots: BotWork[]; loaded?: boolean; peers?: readonly PeerAddr[]; named?: boolean; quiet?: boolean; timeline?: boolean; fold?: boolean; queueOpen?: boolean
@@ -45,39 +47,46 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
   if (!loaded) return null
   const nowBots = bots.filter(b => b.counts.now > 0)
   const queueBots = bots.filter(b => b.counts.queue > 0)
+  const shown = fold ? bots.filter(b => b.counts.now > 0 || b.counts.queue > 0) : nowBots
   if (quiet && !nowBots.length && !queueBots.length) return null
   const more = (shown: number, total: number) => total > shown ? <li className="wq-more">+{total - shown} more</li> : null
-  const queueList = (
-    <div className="botlist">
-      {queueBots.map(b => (
-        <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={`${b.host ?? ''}/${b.bot}`}>
-          {named && <Head b={b} peers={peers} />}
-          <ol className="wq-list wq-numbered">{b.queue.map((t, i) => <li key={t.id + t.title} value={t.position ?? i + 1}><Line b={b} id={t.id} title={t.title} peers={peers} /></li>)}{more(b.queue.length, b.counts.queue)}</ol>
-        </div>
-      ))}
-    </div>
-  )
+  const queueOf = (b: BotWork) => <ol className="wq-list wq-numbered">{b.queue.map((t, i) => <li key={t.id + t.title} value={t.position ?? i + 1}><Line b={b} id={t.id} title={t.title} peers={peers} /></li>)}{more(b.queue.length, b.counts.queue)}</ol>
+  const keyOf = (b: BotWork) => `${b.host ?? ''}/${b.bot}`
   return (
     <div className="wq" data-testid="work-summary">
       <section data-testid="work-now">
         <div className="hosthead"><b>Working on now</b><span className="sp" />{timeline && <Link className="inline-flex items-center min-h-11 px-1 text-[13px] text-dim hover:text-fg" to={activityHref('work')}>Timeline ›</Link>}</div>
-        {nowBots.length === 0 ? <p className="my-0 mx-0.5 text-[13px] text-faint">Nothing in progress.</p> : (
+        {shown.length === 0 ? <p className="my-0 mx-0.5 text-[13px] text-faint">Nothing in progress.</p> : (
           <div className="botlist">
-            {nowBots.map(b => (
-              <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={`${b.host ?? ''}/${b.bot}`}>
+            {shown.map(b => (
+              <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={keyOf(b)} data-testid="work-bot">
                 {named && <Head b={b} peers={peers} />}
-                <ul className="wq-list">{b.now.map(t => <li key={t.id + t.title}><Line b={b} id={t.id} title={t.title} peers={peers} /></li>)}{more(b.now.length, b.counts.now)}</ul>
+                {b.counts.now > 0
+                  ? <ul className="wq-list">{b.now.map(t => <li key={t.id + t.title}><Line b={b} id={t.id} title={t.title} peers={peers} /></li>)}{more(b.now.length, b.counts.now)}</ul>
+                  : <p className="mt-1.5 mb-0 text-[13px] text-faint">Nothing in progress.</p>}
+                {fold && b.counts.queue > 0 && (
+                  <Disclosure id={`home-queued-${b.host ?? 'here'}-${b.bot}`} title="Queued" count={b.counts.queue} row testid="queued-fold" defaultOpen={queueOpen}>{queueOf(b)}</Disclosure>
+                )}
               </div>
             ))}
           </div>
         )}
       </section>
-      <section data-testid="work-queue">
-        {!fold && <div className="hosthead"><b>Queue</b></div>}
-        {queueBots.length === 0 ? <p className="my-0 mx-0.5 text-[13px] text-faint">Nothing queued.</p> : fold
-          ? <Disclosure id="home-queued" title="Queued" count={queuedTotal(bots)} testid="queued-fold" defaultOpen={queueOpen}>{queueList}</Disclosure>
-          : queueList}
-      </section>
+      {!fold && (
+        <section data-testid="work-queue">
+          <div className="hosthead"><b>Queue</b></div>
+          {queueBots.length === 0 ? <p className="my-0 mx-0.5 text-[13px] text-faint">Nothing queued.</p> : (
+            <div className="botlist">
+              {queueBots.map(b => (
+                <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={keyOf(b)}>
+                  {named && <Head b={b} peers={peers} />}
+                  {queueOf(b)}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }

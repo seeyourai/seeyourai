@@ -8,7 +8,7 @@
 // computer's name and address), and each local bot's own verdict, GET /api/bot/<name>/state,
 // the same one its page shows. Nothing here has an endpoint of its own.
 
-import { useState, type CSSProperties } from 'react'
+import { useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
 import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer } from '../api.ts'
@@ -22,7 +22,7 @@ import { Disclosure } from '../components/Disclosure.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { PeerUpdate, SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { newestKnown } from '../update-home.ts'
-import { botColor } from '../bot-identity.ts'
+import { BotMark } from '../components/BotMark.tsx'
 import { cardUrl, type PeerAddr } from '../work-links.ts'
 import { botChat } from '../bot-chat.ts'
 import { botTabHref } from '../bot-tabs.ts'
@@ -47,13 +47,7 @@ export function lastLine(b: Pick<BotBrief, 'lastChat' | 'lastActivity' | 'remote
 }
 
 function Avatar({ b, tone }: { b: BotBrief; tone: string }) {
-  const name = b.remote?.bot ?? b.bot
-  return (
-    <span className={b.emoji ? 'av' : 'av bg-(--bg-c) text-[#111]'} style={b.emoji ? undefined : { '--bg-c': botColor(b.bot) } as CSSProperties} aria-hidden>
-      {b.emoji || name.charAt(0).toUpperCase()}
-      <span className={`st ${tone}`} />
-    </span>
-  )
+  return <BotMark bot={b.bot} emoji={b.emoji}><span className={`st ${tone}`} /></BotMark>
 }
 
 export function BotRow({ b, state, seenTs, now }: { b: BotBrief; state?: BotState | null; seenTs?: string; now: Date }) {
