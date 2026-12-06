@@ -75,6 +75,33 @@ export function callButton(i: CallInput): { label: string; on: boolean; disabled
   return i.liveOn ? { label: 'End call', on: true, disabled: false } : { label: 'Call', on: false, disabled: !!i.liveBlocked }
 }
 
+export interface AutoCallInput {
+  /** The address carries the call marker (links.ts wantsCall). */
+  marker: boolean
+  /** The page and the talk SDK can say whether Live can start (the bot is chosen, availability is read). */
+  ready: boolean
+  canLive: boolean
+  liveOn: boolean
+  /** The same flag the header's Call button gets. */
+  liveBlocked: boolean
+  /** A call was already started (or decided against) for this bot on this page. */
+  alreadyDone: boolean
+}
+
+/**
+ * What to do with the call marker: 'none' (no marker), 'wait' (not ready yet), 'start' (start Live,
+ * as the header's Call button would, and take the marker off), or 'drop' (take the marker off and
+ * do nothing else: already done, a call is on, or the Call button would not be an enabled "Call").
+ */
+export function autoCallStep(i: AutoCallInput): 'none' | 'wait' | 'start' | 'drop' {
+  if (!i.marker) return 'none'
+  if (i.alreadyDone) return 'drop'
+  if (!i.ready) return 'wait'
+  if (i.liveOn) return 'drop'
+  const b = callButton({ liveOn: i.liveOn, canLive: i.canLive, liveBlocked: i.liveBlocked })
+  return b && !b.disabled ? 'start' : 'drop'
+}
+
 // ---------------------------------------------------------------- the ⋮ menu
 
 export interface MenuLink { label: string; href: string }

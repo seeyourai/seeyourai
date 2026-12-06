@@ -191,6 +191,11 @@ button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; 
   .wordmark .sub { display: none; }
   /* The week grid is for a wide screen; a phone has the list (/schedules/week still opens). */
   .view-switch { display: none; }
+  /* Talk (the chat) is exactly as tall as the visible screen: the page does not scroll, the message list does.
+     dvh (vh first, for a browser without it) follows the address bar as it collapses; ChatThread's `fit` sizes
+     the list to what is left. The column scrolls only if something taller than the screen is open in it. */
+  .shell.talk-shell { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+  .talk-shell > .app { height: 100%; box-sizing: border-box; overflow-y: auto; overscroll-behavior: none; padding-bottom: 0; }
 }
 
 .pill {
@@ -733,7 +738,6 @@ textarea.field { resize: vertical; line-height: 1.5; }
 .linkish { color: var(--info); cursor: pointer; }
 .linkish:hover { text-decoration: underline; }
 
-footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-top: 1px solid var(--border-soft); margin-top: 34px; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #2a2a2a; border-radius: 6px; }

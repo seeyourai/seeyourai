@@ -1,5 +1,4 @@
-// Two small buttons beside a bot's name: Call (Talk with it, where Live is one tap; the microphone
-// does not start by itself) and Text (its chat). Icon and an accessible name, 44px to touch.
+// Two small buttons beside a bot's name: Call (Talk with it, and the call starts as Talk opens) and Text (its chat). Icon and an accessible name, 44px to touch.
 // Where they lead is work-links.ts reachOf.
 
 import { reachOf, type PeerAddr } from '../work-links.ts'

@@ -56,10 +56,10 @@ describe('a bot on another computer', () => {
 
 describe('Call and Text', () => {
   test('a bot here: Call is Talk, Text is its chat', () => {
-    expect(reachOf({ bot: 'helperbot' })).toEqual({ call: '/talk?bot=helperbot', text: '/bot/helperbot' })
+    expect(reachOf({ bot: 'helperbot' })).toEqual({ call: '/talk?bot=helperbot&call=1', text: '/bot/helperbot' })
   })
   test('a bot on another computer is talked to through this dashboard as bot@host', () => {
-    expect(reachOf({ bot: 'homebot', host: 'demo-m1' }, peers)).toEqual({ call: '/talk?bot=homebot%40demo-m1', text: '/talk?bot=homebot%40demo-m1' })
+    expect(reachOf({ bot: 'homebot', host: 'demo-m1' }, peers)).toEqual({ call: '/talk?bot=homebot%40demo-m1&call=1', text: '/talk?bot=homebot%40demo-m1' })
   })
   test('a computer that is not answering cannot be called or texted', () => {
     expect(reachOf({ bot: 'homebot', host: 'asleep' }, peers)).toBeNull()

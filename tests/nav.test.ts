@@ -4,7 +4,7 @@
 // open its page, or be sent on to the page it became. Nothing may fall back to Home unnoticed.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
@@ -138,13 +138,25 @@ describe('no bottom tab bar', () => {
       const html = layout(href)
       expect(html).not.toContain('tabbar')
       expect(html).not.toContain('tab-i')
-      expect(html).toContain('class="shell"')
+      expect(html).toMatch(/class="shell( talk-shell)?"/)
     }
     for (const href of ROUTES.filter(h => !h.startsWith('/talk'))) {
       const html = draw(href)
       expect(html).not.toContain('tabbar')
       expect(html).toContain('class="shell"')
     }
+  })
+
+  test('no page has the footer paragraph; only Talk gets the screen-high shell, with its phone rules in the CSS', () => {
+    for (const href of ROUTES) {
+      const html = layout(href)
+      expect(html).not.toContain('<footer')
+      expect(html).not.toContain('a live view of')
+      expect(html.includes('talk-shell')).toBe(href.startsWith('/talk'))
+    }
+    const css = readFileSync(join(import.meta.dir, '../src/ui/styles.css'), 'utf8')
+    expect(css).not.toMatch(/^footer\s*\{/m)
+    expect(css).toMatch(/\.shell\.talk-shell\s*\{[^}]*height:\s*100dvh;[^}]*overflow:\s*hidden/)
   })
 
   test('every route has the one header, with the one Menu button (closed to begin with) and the brand', () => {

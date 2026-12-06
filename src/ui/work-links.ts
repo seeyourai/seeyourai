@@ -7,7 +7,7 @@
 import { botChat } from './bot-chat.ts'
 import { botTabHref, taskHref } from './bot-tabs.ts'
 import { peerDashboardUrl } from '../lib/access/peer-url.ts'
-import { talkHref } from './links.ts'
+import { callHref } from './links.ts'
 
 /** The part of a peer (GET /api/peers) an address is made from. */
 export interface PeerAddr {
@@ -38,14 +38,14 @@ export const botUrl = (b: { bot: string; host?: string }, peers?: readonly PeerA
   dashboardUrl(b.host, botTabHref(b.bot, 'board'), peers)
 
 /**
- * The two ways to reach a bot from here: "Call" is Talk with it (the page where Live is one tap;
- * nothing starts by itself), "Text" its chat. A bot here has its chat on its own page; one on
+ * The two ways to reach a bot from here: "Call" is Talk with it, opened with the call marker so
+ * Live starts as the page opens (links.ts callHref; Talk consumes it), "Text" its chat. A bot here has its chat on its own page; one on
  * another computer is chatted with through this dashboard as `bot@host`, in Talk, so both lead
  * there. Null when it cannot be reached (its computer is not answering).
  */
 export function reachOf(b: { bot: string; host?: string }, peers?: readonly PeerAddr[]): { call: string; text: string } | null {
-  if (!b.host) return { call: talkHref(b.bot), text: botTabHref(b.bot, 'chat') }
+  if (!b.host) return { call: callHref(b.bot), text: botTabHref(b.bot, 'chat') }
   const peer = peers?.find(x => !x.self && x.name.toLowerCase() === b.host!.toLowerCase())
   const go = botChat({ bot: b.bot, host: b.host.toLowerCase(), local: false, reachable: peer ? peer.reachable !== false : true }).href
-  return go ? { call: go, text: go } : null
+  return go ? { call: callHref(`${b.bot}@${b.host}`), text: go } : null
 }

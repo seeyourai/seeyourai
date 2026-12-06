@@ -1,6 +1,6 @@
 // The one layout every dashboard page is drawn inside: on a desktop the sidebar, on a phone a header
 // (the brand, where you are, the Menu button), then what sits above the page (More's
-// crumb, Schedules' List/Week), the page itself and the footer. App.tsx picks the page and hands it
+// crumb, Schedules' List/Week), and the page itself. App.tsx picks the page and hands it
 // in as `children`; no page draws navigation of its own. Where things are is nav.ts.
 //
 // NAMING: the product a human looks at is "See Your AI"; the command, the package and
@@ -101,7 +101,7 @@ function SignOut({ onSignOut }: { onSignOut: () => void }) {
 /** `signOut` is given on a shared (short sign-in) device. */
 export function AppLayout({ route, signOut, children }: { route: Route; signOut: (() => void) | null; children: ReactNode }) {
   return (
-    <div className="shell">
+    <div className={route.tab === 'talk' ? 'shell talk-shell' : 'shell'}>
       <aside className="side">
         <Wordmark />
         <nav className="side-nav" aria-label="Primary">
@@ -123,11 +123,6 @@ export function AppLayout({ route, signOut, children }: { route: Route; signOut:
         <PageHead route={route} />
 
         {children}
-
-        <footer>
-          See Your AI — a live view of <code>seeyourai</code> on this machine. The page renders
-          what the CLI reports; <code>seeyourai schedules</code> shows the same data in a terminal.
-        </footer>
       </div>
     </div>
   )
