@@ -1,8 +1,8 @@
 // Home, a bot's tabs, More and Activity, each on a desktop and on a phone (stages/home.ts): the
-// sidebar on a desktop, the tab bar on a phone.
+// sidebar on a desktop, the header with its Menu on a phone (and the Menu open, once).
 
 import type { Page } from 'playwright-core'
-import { COMPOSER_NOISE, pair, until, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, pair, shot, until, type Scene } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 /** A bot page has drawn, on that tab. */
@@ -17,6 +17,50 @@ export const scenes: Scene[] = [
     storage: { 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
     ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && document.body.innerText.includes("homebot can't hear Telegram")
       && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')`,
+  }),
+  // The phone's Menu open on Home (the picture of Home as it is shut is home-phone): the places, then
+  // More and its pages; Bots is the current one. The scene also tries what a finger and a keyboard do,
+  // in a real browser: Escape, a tap outside and a pick each close it, and Escape puts focus back on the button.
+  shot('menu-open-phone', 'The phone\'s Menu open on Home: the places, then More and every page it lists, then Back, Forward and Reload', 'bots', {
+    ...still, path: '/', size: [390, 844],
+    ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && !!document.querySelector('.menu-btn')`,
+    act: async page => {
+      const open = async () => {
+        await page.locator('.menu-btn').click()
+        await until(page, `document.querySelector('.menu-btn').getAttribute('aria-expanded') === 'true' && !!document.querySelector('.menu-panel')
+          && document.activeElement?.closest('.menu-panel') !== null`, false, 'the menu open')
+      }
+      const shut = (what: string) => until(page, `document.querySelector('.menu-btn').getAttribute('aria-expanded') === 'false' && !document.querySelector('.menu-panel')`, false, what)
+      await open()
+      await page.keyboard.press('Escape')
+      await shut('Escape to close it')
+      await until(page, `document.activeElement === document.querySelector('.menu-btn')`, false, 'focus back on the button')
+      await open()
+      await page.mouse.click(380, 800)
+      await shut('a tap outside to close it')
+      await open()
+      await page.locator('.menu-panel a', { hasText: 'Activity' }).click()
+      await until(page, `location.pathname === '/activity' && !document.querySelector('.menu-panel')`, false, 'a pick to go there and close it')
+      // Back and Forward step through where the window has been, and close the menu.
+      await open()
+      await page.locator('.menu-panel button', { hasText: 'Back' }).click()
+      await until(page, `location.pathname === '/' && !!document.querySelector('[data-testid="needs-you"]') && !document.querySelector('.menu-panel')`, false, 'Back to Home')
+      await open()
+      await page.locator('.menu-panel button', { hasText: 'Forward' }).click()
+      await until(page, `location.pathname === '/activity' && !document.querySelector('.menu-panel')`, false, 'Forward to Activity')
+      await open()
+      await page.locator('.menu-panel button', { hasText: 'Back' }).click()
+      await until(page, `location.pathname === '/' && !!document.querySelector('[data-testid="needs-you"]')`, false, 'back on Home')
+      // Reload: the page is loaded again (a marker left on the old page is gone), and the menu is shut.
+      await open()
+      await page.evaluate(() => { (window as unknown as { __old?: number }).__old = 1 })
+      await page.locator('.menu-panel button', { hasText: 'Reload' }).click()
+      await until(page, `window.__old === undefined && !!document.querySelector('[data-testid="needs-you"]') && !document.querySelector('.menu-panel')`, false, 'Reload to load the page again')
+      await open()
+    },
+    then: `document.querySelector('.menu-i.on')?.textContent === '💬Bots' && document.querySelectorAll('.menu-panel a').length === 13
+      && document.querySelector('.menu-panel a[aria-current="page"]')?.getAttribute('href') === '/'
+      && [...document.querySelectorAll('.menu-panel button')].map(b => b.textContent).join() === '←Back,→Forward,↻Reload'`,
   }),
   // A computer with no bot yet: the welcome, its steps from the machine checks, and the phone card.
   ...pair('home-first-run', 'Home on a computer with no bot yet: the welcome', 'no-bots', {
@@ -53,18 +97,18 @@ export const scenes: Scene[] = [
   ...pair('nav-more', 'More: every page that is not one of the four places', 'bots', {
     ...still, path: '/more',
     ready: `${drawn} && document.querySelectorAll('[data-testid="more"] .more-row').length > 0
-      && [...document.querySelectorAll('.nav-i.on, .tab-i.on')].every(e => e.textContent?.includes('More'))`,
+      && [...document.querySelectorAll('.nav-i.on, .menu-i.on')].every(e => e.textContent?.includes('More'))`,
   }),
   // Every bot, one list: chat, mail between the bots, and homebot's failed Telegram marked as a
   // problem; the restarts that came up fine are folded and hidden behind "Show routine".
   ...pair('activity', 'Activity: every bot, one list, problems marked', 'bots', {
-    ...still, path: '/activity',
+    ...still, path: '/activity?view=messages',
     ready: `${drawn} && !!document.querySelector('.act-row.is-problem') && document.body.innerText.includes('Parcel locker code')`,
   }),
   // Show routine on, the hour of helperbot's restart picked in the chart (2 hours ago: the 22nd
   // of 24 bars), and that restart opened: the watchdog lines it was folded from.
   ...pair('activity-open', "Activity: one hour picked, a restart opened to the watchdog's lines", 'bots', {
-    ...still, path: '/activity',
+    ...still, path: '/activity?view=messages',
     ready: `${drawn} && !!document.querySelector('[data-testid="show-routine"]')`,
     act: async page => {
       await page.locator('[data-testid="show-routine"]').click()
@@ -75,7 +119,7 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('[data-testid="act-lines"]') && !!document.querySelector('[data-testid="hour-filter"]')`,
   }),
   ...pair('activity-problems', 'Activity, problems only', 'bots', {
-    ...still, path: '/activity',
+    ...still, path: '/activity?view=messages',
     ready: `${drawn} && !!document.querySelector('.act-row.is-problem')`,
     act: `document.querySelector('[data-testid="problems-only"]').click()`,
     then: `[...document.querySelectorAll('.act-row')].length > 0 && [...document.querySelectorAll('.act-row')].every(r => r.classList.contains('is-problem'))`,

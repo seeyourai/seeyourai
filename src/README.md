@@ -49,6 +49,9 @@ How a message reaches a running bot is in [`../channels`](../channels).
   the dashboard bundles it with `Bun.build` the first time a page is asked for, and
   [`App.tsx`](ui/App.tsx) picks the page.
   - [`views/`](ui/views): one file per page, and nothing else.
+  - [`components/AppLayout.tsx`](ui/components/AppLayout.tsx) is the one layout every page is drawn inside: the sidebar on a
+    desktop, on a phone the header with its Menu ([`NavMenu.tsx`](ui/components/NavMenu.tsx)), the way back, and the footer. A page
+    draws no navigation of its own; where things are is [`nav.ts`](ui/nav.ts).
   - [`components/`](ui/components): the pieces pages are made of. [`basics.tsx`](ui/components/basics.tsx)
     (a stat, a section, loading and error states) and [`bot-badges.tsx`](ui/components/bot-badges.tsx)
     (a bot's dot, name, channels and links) are used everywhere; the rest belong to one or two

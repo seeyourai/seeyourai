@@ -62,11 +62,7 @@ html, body {
 a { color: inherit; text-decoration: none; }
 code, pre, .mono { font-family: var(--mono); }
 
-/* ---------- app shell: a sidebar on a desktop, a bottom tab bar on a phone ---------- */
-
-/* The phone's tab bar is fixed over the bottom of the page: anything pinned to the bottom
- * (the chat composer) sits on top of it, by this height. 0 where there is no tab bar. */
-:root { --tabbar-h: 0px; }
+/* ---------- app shell (components/AppLayout.tsx): a sidebar on a desktop, a header with a Menu on a phone ---------- */
 
 .shell { display: flex; min-height: 100vh; }
 .app { flex: 1 1 auto; min-width: 0; max-width: 1400px; margin: 0 auto; padding: 22px 24px 64px; }
@@ -83,16 +79,47 @@ code, pre, .mono { font-family: var(--mono); }
 .nav-i.on { background: var(--raised); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
 .nav-i .ic { width: 18px; text-align: center; }
 
-/* The phone's: the wordmark and where you are on top, the four places at the bottom. */
-.topbar { display: none; align-items: center; gap: 10px; padding: 12px 0; min-width: 0; }
+/* The phone's: the Menu button, the wordmark and where you are, along the top. There is nothing at the bottom. */
+.topbar { display: none; align-items: center; gap: 10px; padding: 6px 14px; margin: 0 -14px 12px; min-width: 0; border-bottom: 1px solid var(--border-soft); }
 .nav-current {
   font-size: 15px; font-weight: 600; color: var(--text); min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.tabbar { display: none; }
-/* "← all bots", above a bot's page and Talk: the way out where the bottom bar is not shown. */
+/* "← all bots", above a bot's page, Talk and New bot. */
 .all-bots-link { margin-bottom: 14px; }
-.talk > .all-bots-link { margin-bottom: -4px; }
+
+/* The Menu: a button in the header, and under it the places and every page More lists. */
+.menu { flex: none; }
+.menu-btn {
+  position: relative; z-index: 2; display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; margin-left: -10px; padding: 0; border: 0; border-radius: 10px;
+  background: transparent; color: var(--text); cursor: pointer;
+}
+.menu-btn:hover, .menu-btn[aria-expanded="true"] { background: var(--raised); }
+.menu-btn:focus-visible, .menu-i:focus-visible { outline: 2px solid var(--info); outline-offset: -2px; }
+.menu-scrim { position: fixed; inset: 0; z-index: 0; background: rgba(0, 0, 0, .5); }
+.menu-panel {
+  position: absolute; z-index: 1; top: 100%; left: 8px; width: min(320px, calc(100vw - 16px));
+  max-height: calc(100dvh - 72px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .6);
+}
+.menu-i { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 12px; border-radius: 8px; color: var(--text-dim); font-size: 15px; }
+.menu-i:hover { background: var(--raised); color: var(--text); }
+/* Back, Forward and Reload are buttons, last, set apart from the pages. */
+button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.menu-i.ctl.first { margin-top: 6px; border-top: 1px solid var(--border-soft); border-radius: 0 0 8px 8px; }
+.menu-i.on { background: var(--raised); color: var(--text); box-shadow: inset 2px 0 0 var(--accent); }
+.menu-i .ic { width: 22px; text-align: center; flex: none; }
+.menu-i .l { flex: 1 1 auto; min-width: 0; }
+/* The pages More lists sit under More, set in from the places above. */
+.menu-i.sub { min-height: 40px; padding-left: 22px; font-size: 14px; }
+.menu-i.more-head { margin-top: 6px; border-top: 1px solid var(--border-soft); border-radius: 0 0 8px 8px; }
+.menu-badge {
+  flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center;
+  background: var(--accent); color: #111;
+}
+.menu-badge.on-btn { position: absolute; top: 4px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; line-height: 18px; }
 
 /* The wordmark. Text, not an asset — there is no real logo file, and inventing
  * one would be overbuilding. */
@@ -156,33 +183,16 @@ code, pre, .mono { font-family: var(--mono); }
 .more-row .s { font-size: 12.5px; color: var(--text-dim); }
 .more-go { color: var(--text-faint); font-size: 18px; }
 
-/* The breakpoint. Below it the sidebar becomes the bottom tab bar. */
+/* The breakpoint. Below it the sidebar goes and the header (with its Menu) takes its place; there is no bar at the bottom. */
 @media (max-width: 859px) {
-  :root { --tabbar-h: calc(60px + env(safe-area-inset-bottom)); }
   .side { display: none; }
-  .app { padding: 0 14px calc(40px + var(--tabbar-h)); }
-  /* A bot's page and Talk have no bar (nav.ts showsTabbar): nothing is reserved for it, and the
-   * chat composer, which sits at --tabbar-h, rests on the bottom of the screen. */
-  .shell.no-tabbar { --tabbar-h: 0px; }
-  .shell.no-tabbar .app { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
-  .topbar { display: flex; }
+  .app { padding: 0 14px calc(24px + env(safe-area-inset-bottom)); }
+  /* Stays in view as the page scrolls: the Menu is always one tap away. Above the page, under what pops over it (a modal is 60, the viewer 200, full-screen Talk 100). */
+  .topbar { display: flex; position: sticky; top: 0; z-index: 25; background: var(--bg); }
   /* The descriptor beside the name is desktop chrome; on a phone the current view earns the space. */
   .wordmark .sub { display: none; }
-  .tabbar {
-    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; height: var(--tabbar-h);
-    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
-    background: rgba(14, 14, 14, .96); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-    border-top: 1px solid var(--border);
-  }
-  .tab-i { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: 10.5px; color: var(--text-faint); }
-  .tab-i .ic { font-size: 19px; line-height: 1.2; filter: grayscale(1); opacity: .75; }
-  .tab-i.on { color: var(--text); }
-  .tab-i.on .ic { filter: none; opacity: 1; }
   /* The week grid is for a wide screen; a phone has the list (/schedules/week still opens). */
   .view-switch { display: none; }
-  /* Typing: the keyboard covers the bottom of the screen, so the tab bar steps aside. */
-  html:has(:is(textarea, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="file"])):focus) { --tabbar-h: 0px; }
-  html:has(:is(textarea, [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"], [type="file"])):focus) .tabbar { display: none; }
 }
 
 .pill {
@@ -749,7 +759,7 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
   --psdk-raised: var(--raised); --psdk-border: var(--border); --psdk-border-soft: var(--border-soft); --psdk-radius: var(--radius);
 }
 /* Live talk's mic-on sign stays on screen while the page scrolls under it. */
-.talk-sign { position: sticky; bottom: max(calc(var(--tabbar-h) + 8px), env(safe-area-inset-bottom)); z-index: 5; flex: none; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.talk-sign { position: sticky; bottom: max(8px, env(safe-area-inset-bottom)); z-index: 5; flex: none; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 
 .talk { display: flex; flex-direction: column; gap: 14px; max-width: 680px; margin: 0 auto; }
 .talk-note { font-size: 13px; padding: 9px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); }
@@ -1143,11 +1153,11 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 .talk-name-go { color: var(--text-faint); font-weight: 600; }
 .talk-name-link:hover b { text-decoration: underline; }
 /* fit (owner /talk chat): the list is sized in JS so the composer ends at the
- * screen bottom (above the phone's tab bar); the composer is ALSO sticky, so it stays on screen if the page
+ * screen bottom; the composer is ALSO sticky, so it stays on screen if the page
  * is scrolled anyway (chrome taller than the screen, keyboard edge cases). */
 .chat-thread.fit .chat-composer {
-  position: sticky; bottom: var(--tabbar-h); z-index: 3; background: var(--bg);
-  padding: 6px 0 max(6px, calc(env(safe-area-inset-bottom) - var(--tabbar-h)));
+  position: sticky; bottom: 0; z-index: 3; background: var(--bg);
+  padding: 6px 0 max(6px, env(safe-area-inset-bottom));
 }
 /* Full screen (owner /talk, talk AND chat): a fixed overlay — never the
  * Fullscreen API, so the phone's status bar stays — sized to the VISIBLE

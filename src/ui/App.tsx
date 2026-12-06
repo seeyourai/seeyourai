@@ -1,8 +1,6 @@
-// The See Your AI dashboard shell: wordmark, nav, routing. Where things are is nav.ts; a desktop
-// gets a sidebar, a phone a bottom tab bar (except on a bot's page and Talk), with the same four places.
-//
-// NAMING: the product a human looks at is "See Your AI"; the command, the package and
-// the repo are `seeyourai`, so text that tells someone what to RUN says seeyourai.
+// The See Your AI dashboard: which page an address is (parseRoute), and every page drawn inside the one
+// layout (components/AppLayout.tsx), which owns the navigation: a sidebar on a desktop, a header with
+// a Menu on a phone. Where things are is nav.ts.
 
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { navigate, usePathname } from './hooks.ts'
@@ -24,13 +22,13 @@ import { NewBotView } from './views/NewBotView.tsx'
 import { MoreView } from './views/MoreView.tsx'
 import { BotPage } from './views/BotPage.tsx'
 import { AccessView } from './views/AccessView.tsx'
-import { Link } from './components/bot-parts.tsx'
-import { botTabHref, botTabOf, type BotTab } from './bot-tabs.ts'
+import { AppLayout } from './components/AppLayout.tsx'
+import { botTabOf, type BotTab } from './bot-tabs.ts'
 import { movedTo } from './links.ts'
-import { DESTS, pageAt, pageOf, showsTabbar, type Dest, type PageId } from './nav.ts'
+import { pageAt, pageOf, type Dest, type PageId } from './nav.ts'
 import { api } from './api.ts'
 
-interface Route {
+export interface Route {
   /** `moved`: an old address, sent on to `to`. */
   kind: 'tab' | 'bot' | 'new' | 'setup' | 'moved' | 'schedule'
   /** The page (nav.ts PAGES). A bot's page and New bot are under Home. */
@@ -76,88 +74,8 @@ export function parseRoute(pathname: string): Route {
 /** A page's address: Home is `/`. */
 export const tabHref = (id: PageId): string => pageOf(id).path
 
-/** Which of the four places a route is under (lit in the sidebar and the tab bar). */
+/** Which of the four places a route is under (lit in the sidebar and the menu). */
 export const destOf = (route: Route): Dest => pageOf(route.tab).dest
-
-/** The eye-in-rounded-square motif — the only mark that already existed. */
-function Wordmark() {
-  return (
-    <Link className="wordmark" to="/">
-      <span className="mark">
-        <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M1.5 12S5 5 12 5s10.5 7 10.5 7-3.5 7-10.5 7S1.5 12 1.5 12Z" />
-          <circle cx="12" cy="12" r="3.2" />
-        </svg>
-      </span>
-      <span className="name">See Your AI</span>
-      <span className="sub">your bots</span>
-    </Link>
-  )
-}
-
-// Where the phone's top bar says you are: the page, or the bot's name on its page.
-function currentLabel(route: Route): string {
-  if (route.kind === 'new') return 'New bot'
-  if (route.kind === 'bot') return route.bot ?? 'Bot'
-  if (route.kind === 'schedule') return route.schedule ?? 'Schedule'
-  return pageOf(route.tab).label
-}
-
-/** The four places, as real links (cmd-click, new tab and Back all work): the sidebar on a
- *  desktop, the bottom tab bar on a phone. One of them shows at a time (styles.css). */
-function DestLinks({ route, variant }: { route: Route; variant: 'side' | 'tabbar' }) {
-  const lit = destOf(route)
-  return (
-    <>
-      {DESTS.map(d => (
-        <Link key={d.id} className={`${variant === 'side' ? 'nav-i' : 'tab-i'}${lit === d.id ? ' on' : ''}`} to={d.href} current={lit === d.id && route.kind === 'tab' && pageOf(route.tab).path === d.href}>
-          <span className="ic" aria-hidden>{d.icon}</span>
-          <span className="l">{d.label}</span>
-        </Link>
-      ))}
-    </>
-  )
-}
-
-/** Above a page, the way back to where it sits: More's pages say so; Schedules has List and Week; a schedule says which bot it is on. */
-function PageHead({ route }: { route: Route }) {
-  if (route.kind === 'schedule' && route.bot) {
-    return (
-      <nav className="page-crumb" aria-label="Breadcrumb">
-        <Link to={tabHref('schedules')}>Schedules</Link>
-        <span aria-hidden>›</span>
-        <Link to={botTabHref(route.bot, 'schedules')}>{route.bot}</Link>
-        <span aria-hidden>›</span>
-        <span aria-current="page">{route.schedule}</span>
-      </nav>
-    )
-  }
-  if (route.kind === 'bot' || route.kind === 'new' || route.kind === 'moved') return null
-  const page = pageOf(route.tab)
-  if (page.dest === 'more' && page.id !== 'more') {
-    return (
-      <nav className="page-crumb" aria-label="Breadcrumb">
-        <Link to={tabHref('more')}>More</Link>
-        <span aria-hidden>›</span>
-        <span aria-current="page">{page.label}</span>
-      </nav>
-    )
-  }
-  if (page.dest === 'schedules') {
-    return (
-      <nav className="view-switch" aria-label="Schedules as">
-        {(['schedules', 'week'] as const).map(id => (
-          <Link key={id} className={route.tab === id ? 'on' : ''} to={tabHref(id)} current={route.tab === id}>{id === 'week' ? 'Week' : 'List'}</Link>
-        ))}
-      </nav>
-    )
-  }
-  return null
-}
-
-function SignOut({ onSignOut }: { onSignOut: () => void }) {
-  return <button className="btn ghost slim nav-signout" onClick={onSignOut} title="Sign out of this shared device">🔒 Sign out</button>
-}
 
 export function App() {
   const pathname = usePathname()
@@ -182,50 +100,16 @@ export function App() {
     }
     : null
 
-  // A bot's page and Talk give the chat the whole screen: no bottom bar (nav.ts showsTabbar).
-  const tabbar = showsTabbar(route)
-
   return (
-    <div className={tabbar ? 'shell' : 'shell no-tabbar'}>
-      <aside className="side">
-        <Wordmark />
-        <nav className="side-nav" aria-label="Primary">
-          <DestLinks route={route} variant="side" />
-        </nav>
-        <span className="spacer" />
-        {signOut && <SignOut onSignOut={signOut} />}
-      </aside>
-
-      <div className="app">
-        <div className="topbar">
-          <Wordmark />
-          <span className="nav-current">· {currentLabel(route)}</span>
-          <span className="spacer" />
-          {signOut && <SignOut onSignOut={signOut} />}
-        </div>
-
-        <PageHead route={route} />
-
-        {route.kind === 'bot' && route.bot
-          ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} />
-          : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
-          : route.kind === 'new' ? <NewBotView made={route.bot} />
-          : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
-          : route.kind === 'moved' ? null
-          : <TabView tab={route.tab} />}
-
-        <footer>
-          See Your AI — a live view of <code>seeyourai</code> on this machine. The page renders
-          what the CLI reports; <code>seeyourai schedules</code> shows the same data in a terminal.
-        </footer>
-      </div>
-
-      {tabbar && (
-        <nav className="tabbar" aria-label="Primary">
-          <DestLinks route={route} variant="tabbar" />
-        </nav>
-      )}
-    </div>
+    <AppLayout route={route} signOut={signOut}>
+      {route.kind === 'bot' && route.bot
+        ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} />
+        : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
+        : route.kind === 'new' ? <NewBotView made={route.bot} />
+        : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
+        : route.kind === 'moved' ? null
+        : <TabView tab={route.tab} />}
+    </AppLayout>
   )
 }
 

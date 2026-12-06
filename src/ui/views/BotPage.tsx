@@ -15,7 +15,7 @@ import { BotAdmin, BotBanner, Removed } from '../components/BotAdmin.tsx'
 import { ProviderPanel } from '../components/ProviderPanel.tsx'
 import { AvatarPanel } from '../components/AvatarPanel.tsx'
 import { TelegramPanel } from '../components/TelegramPanel.tsx'
-import { AllBotsLink, Link, useBotState } from '../components/bot-parts.tsx'
+import { Link, useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../bot-tabs.ts'
 import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
@@ -682,8 +682,6 @@ export function BotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; i
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
   return (
     <>
-      <AllBotsLink />
-
       <Panel state={state} what={`Inspecting ${bot}`}>
         {inv => (
           <>
