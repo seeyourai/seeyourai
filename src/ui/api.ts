@@ -173,6 +173,8 @@ export interface Peer {
   hostname: string
   /** The port its dashboard answered on. */
   port: number
+  /** Its dashboard's https address, when it reports one (see lib/access/peer-url.ts). */
+  url?: string
   bots: PeerBotRef[]
   /** ISO time it last answered. An offline computer (seen before, not answering now) has
    *  reachable and online false, and its last-known bots with status 'offline'. */

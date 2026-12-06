@@ -18,6 +18,7 @@ import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { hiddenIn, notAnswering, readKnownComputers, type KnownComputer } from '../lib/system/known-computers.ts'
 import { ago } from './machine-check.ts'
+import { peerUrlFor } from '../lib/access/peer-url.ts'
 
 /** A candidate host to probe, before we know if it runs seeyourai. */
 export interface PeerNode {
@@ -26,6 +27,8 @@ export interface PeerNode {
   /** IPv4 address to reach it on (tailnet 100.x, or LAN). */
   ip: string
   os: string
+  /** Its full tailnet (MagicDNS) name from Tailscale, lower case, no trailing dot; absent when Tailscale gave none. */
+  dns?: string
   /** Tailscale's own view of whether the node is up (unknown for LAN scan). */
   online?: boolean
 }
@@ -69,7 +72,8 @@ export function parseTailscaleStatus(raw: unknown): PeerNode[] {
     const node = n as { HostName?: string; DNSName?: string; TailscaleIPs?: unknown; OS?: string; Online?: boolean }
     const ip = firstV4(node.TailscaleIPs)
     if (!ip) continue
-    nodes.push({ name: shortName(node), ip, os: node.OS ?? '?', online: node.Online })
+    const dns = (node.DNSName ?? '').toLowerCase().replace(/\.$/, '')
+    nodes.push({ name: shortName(node), ip, os: node.OS ?? '?', ...(dns ? { dns } : {}), online: node.Online })
   }
   return nodes
 }
@@ -152,6 +156,8 @@ export interface PeerIdentity {
   tailscaleIp?: string
   port?: number
   bots?: PeerBot[]
+  /** The https address of its dashboard (absent on an older daemon, or one with no certificate). Untrusted: see peer-url.ts. */
+  url?: string
 }
 
 /** A discovered instance plus whatever /api/identity told us about it. */
@@ -160,6 +166,8 @@ export interface PeerRecord extends DiscoverResult {
   hostname?: string
   lanIp?: string
   bots?: PeerBot[]
+  /** Its dashboard's https address, as it reported it and as peer-url.ts accepts it. */
+  url?: string
   /** ISO time it last answered: now for one that just did. */
   lastSeen?: string
 }
@@ -225,7 +233,9 @@ export async function discoverPeers(opts: DiscoverOpts = {}): Promise<PeerRecord
       if (!r.reachable) return r
       const id = await fetchIdentity(r.ip, port, timeoutMs)
       if (!id) return r
-      return { ...r, hostname: id.hostname, lanIp: id.lanIp, bots: id.bots, version: id.version ?? r.version }
+      // Held to the name Tailscale gave this very computer (this one's own, for the self entry).
+      const url = peerUrlFor(id.url, r.dns)
+      return { ...r, hostname: id.hostname, lanIp: id.lanIp, bots: id.bots, version: id.version ?? r.version, ...(url ? { url } : {}) }
     }),
   )
 }

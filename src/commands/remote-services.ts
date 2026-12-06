@@ -4,6 +4,7 @@
 
 import { bhNetworkInfo } from '../lib/system/system-info.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import { peerUrlFor } from '../lib/access/peer-url.ts'
 import { discoverPeers, offlinePeer, type PeerRecord } from './discover.ts'
 import {
   forgetComputer, hiddenIn, HiddenComputerError, notAnswering, readKnownComputers, rememberSeen, saveKnownComputers, setHidden,
@@ -122,7 +123,11 @@ export function createComputerList(o: { home: string; find: () => Promise<PeerRe
       })
     }
     const seenAt = new Date(t).toISOString()
-    const answered = found.filter(p => !hiddenAs(p)).map(p => ({ ...p, self: !!p.self, lastSeen: seenAt }))
+    // Whatever found them, an address a computer reported is checked again on its way out.
+    const answered = found.filter(p => !hiddenAs(p)).map(({ url, ...p }) => {
+      const https = peerUrlFor(url, p.dns)
+      return { ...p, ...(https ? { url: https } : {}), self: !!p.self, lastSeen: seenAt }
+    })
     // known(), not next: a forget or a hide may have landed while the write was awaited.
     const offline = notAnswering(known(), answered.map(p => p.name)).map(c => ({ ...offlinePeer(c), self: false }))
     const snap = { result: { peers: [...answered, ...offline], hidden: hiddenList() }, at: t }

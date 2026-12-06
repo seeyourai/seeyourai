@@ -46,6 +46,8 @@ export interface DashboardOpts {
   hasSession: RosterOpts['hasSession']
   /** Harness version, surfaced on /api/identity so peers can compare builds. */
   version?: string
+  /** This computer's own https dashboard address, as last worked out (the daemon keeps it); null = none. Reported on /api/identity. */
+  ownUrl?: () => string | null
   /** This harness clone's dir, for actions that run its own cli.ts. */
   harnessDir?: string
   /** Local speech (whisper/kokoro/piper) for /talk; injectable so tests never spawn binaries. */
