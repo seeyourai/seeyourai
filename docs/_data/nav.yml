@@ -30,6 +30,7 @@
     - { title: Security, url: /SECURITY.html }
     - { title: Privacy, url: /PRIVACY.html }
     - { title: Device approval, url: /device-approval.html }
+    - { title: Registry check-in, url: /registry-checkin.html }
 - title: Reference
   pages:
     - { title: Channel status, url: /status-api.html }
