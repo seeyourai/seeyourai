@@ -8,7 +8,7 @@ import { BOT_TABS, botTabHref, type BotTab } from '../bot-tabs.ts'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { ChatThread } from './ChatThread.tsx'
-import { AllChannelsChip, useAllChannels } from './AllChannels.tsx'
+import { ChatFilterChips, useChatChannels } from './ChatChannels.tsx'
 import { ActivityFeed } from './ActivityFeed.tsx'
 
 /** The tabs, as links: each is an address (cmd-click, Back). Scrolls sideways on a phone. */
@@ -23,20 +23,24 @@ export function BotTabBar({ bot, tab }: { bot: string; tab: BotTab }) {
 }
 
 /**
- * Chat with the bot: its web "voice" thread, the same one the Talk page's chat view shows, with
- * the All channels chip. Talking out loud is on the Talk page (the link beside the chip).
+ * Chat with the bot: one timeline of everything it received and sent. The operator's messages, on
+ * the web "voice" thread (the one the Talk page shows) and on their own Telegram chat, are chat
+ * bubbles; mail between bots, schedules and other people's Telegram are slim background rows
+ * (components/ChatThread.tsx). The chips choose what shows. Talking out loud is on the Talk page
+ * (the link beside the chips); the composer sends on the web thread.
  */
 export function BotChatTab({ bot }: { bot: string }) {
   const { lines, live, error, refresh } = useChatThread(bot, THREAD)
-  const all = useAllChannels(bot)
+  const channels = useChatChannels(bot)
   return (
     <div className="bot-chat">
       <div className="bot-chat-bar">
-        <AllChannelsChip all={all} />
+        <ChatFilterChips channels={channels} />
         <span className="spacer" />
         <Link className="chip" to={`/talk?bot=${encodeURIComponent(bot)}&mode=talk`}>🎙 Talk</Link>
       </div>
       {error && <ErrorBox error={`voice thread: ${error}`} />}
+      {channels.error && <div className="note tiny faint" aria-live="polite">Couldn't read Telegram, mail and schedules: {channels.error}</div>}
       <ChatThread
         bot={bot}
         thread={THREAD}
@@ -51,7 +55,9 @@ export function BotChatTab({ bot }: { bot: string }) {
         // Down to the bottom of the screen, the composer last (and above a phone's keyboard).
         fit
         emptyText={`Nothing in ${bot}'s chat yet. Say hello.`}
-        others={all.others}
+        others={channels.others}
+        filter={channels.filter}
+        youLabel="you"
       />
     </div>
   )

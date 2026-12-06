@@ -1,4 +1,4 @@
-// "All channels" on Talk's chat view: what a bot did on Telegram, mail and schedules, read back
+// The Chat timeline: what a bot did on Telegram, mail and schedules, read back
 // from the tails of its transcripts (src/lib/claude/channel-activity.ts), over the route, and
 // how the page sets it among the thread (src/ui/chat-activity.ts).
 
@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, utimesSync, writeFileSync, writeSync, ftruncateSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MAX_TEXT, parseChannelActivity, readChannelActivity } from '../src/lib/claude/channel-activity.ts'
+import { MAX_TEXT, parseChannelActivity, readChannelActivity, resolveTelegramPeople } from '../src/lib/claude/channel-activity.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { interleave, otherWho } from '../src/ui/chat-activity.ts'
+import { interleave } from '../src/ui/chat-activity.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 
 // ---- synthetic transcript lines, in the shapes Claude Code writes them
@@ -134,6 +134,50 @@ function transcript(name: string, lines: string[], mtimeSec?: number): string {
   return f
 }
 
+describe('resolveTelegramPeople', () => {
+  const base = { ts: at(1), source: 'telegram' as const }
+  const inb = (key: string, chat: string, from: string | undefined, text = 'hi') =>
+    ({ ...base, key, direction: 'in' as const, chat, ...(from ? { from } : {}), text })
+  const outb = (key: string, chat: string, to: string | undefined, text = 'ok') =>
+    ({ ...base, key, direction: 'out' as const, chat, ...(to ? { to } : {}), text })
+
+  test('a chat number is never a name: a reply is named by whoever wrote in that chat, in ANY file of the tail', () => {
+    const out = resolveTelegramPeople([inb('a', '111222333', 'Alex'), outb('b', '111222333', '111222333')])
+    expect(out.map(i => i.from ?? i.to)).toEqual(['Alex', 'Alex'])
+  })
+
+  test('no name known: the number is dropped, not shown', () => {
+    const out = resolveTelegramPeople([outb('b', '111222333', '111222333'), inb('c', '444555666', '444555666')])
+    expect(out[0]!.to).toBeUndefined()
+    expect(out[1]!.from).toBeUndefined()
+    expect(JSON.stringify(out)).not.toContain('111222333')
+  })
+
+  test('the operator is the one whose DIRECT chat id the harness has configured; someone else, or a group, is not', () => {
+    const out = resolveTelegramPeople([
+      inb('a', '111222333', 'Alex'), outb('b', '111222333', undefined),
+      inb('c', '777888999', 'Jordan'), inb('d', '-100123', 'Alex'),
+    ], '111222333')
+    expect(out.map(i => !!i.operator)).toEqual([true, true, false, false])
+  })
+
+  test('the chat id leaves with the item, and mail and schedules pass through untouched', () => {
+    const mailItem = { key: 'm', ts: at(1), source: 'mail' as const, direction: 'in' as const, from: '123', text: 'x' }
+    const out = resolveTelegramPeople([inb('a', '111222333', 'Alex'), mailItem], '111222333')
+    expect('chat' in out[0]!).toBe(false)
+    expect(out[1]).toBe(mailItem)
+  })
+
+  test('readChannelActivity marks the operator and names a reply whose message fell out of the tail', () => {
+    transcript('old', [userRec(tg(1, 'earlier', 1), 1)], 1_000)
+    transcript('new', [toolUse('tu1', 'mcp__plugin_telegram_telegram__reply', { chat_id: '5550001', text: 'answer' }, 2)], 2_000)
+    const { items } = readChannelActivity(botDir(), { root: projects(), operatorChatId: '5550001' })
+    expect(items.map(i => [i.direction, i.from ?? i.to, i.operator])).toEqual([['in', 'alex', true], ['out', 'alex', true]])
+    expect(items.every(i => !('chat' in i))).toBe(true)
+    expect(readChannelActivity(botDir(), { root: projects() }).items.some(i => i.operator)).toBe(false)
+  })
+})
+
 describe('readChannelActivity', () => {
   test('across a /clear: the newest transcripts, merged by time; a repeated message once', () => {
     transcript('old', [userRec(tg(1, 'before the clear', 1), 1), userRec(mail('m9', 'dup', 2), 2)], 1_000)
@@ -217,16 +261,20 @@ describe('GET /api/bot/<name>/activity', () => {
     }
   })
 
-  test('the newest items as JSON, never cached; an unknown bot is a 404, a POST a 405', async () => {
-    transcript('s', SAMPLE)
+  const startActivityDaemon = async () => {
     const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
     process.env.SEEYOURAI_TLS_PORT = String(probe.port)
     probe.stop(true)
-    server = await startDaemon({
+    return await startDaemon({
       port: 0, hostname: '127.0.0.1', botsDir: join(home, 'bots'), seeyouraiHome: home, harnessDir: join(root, 'harness'), hasSession: async () => false,
       version: 'test', tlsAutoRenew: false, voice, appApiPort: null, peerAccess: {}, ownerName: null, remotePeers: async () => [],
       deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) }, loginOnly: { cidrs: [], invalid: [] },
     } as DaemonOpts)
+  }
+
+  test('the newest items as JSON, never cached; an unknown bot is a 404, a POST a 405', async () => {
+    transcript('s', SAMPLE)
+    server = await startActivityDaemon()
     const base = `http://127.0.0.1:${server.port}`
     const r = await fetch(`${base}/api/bot/helperbot/activity?limit=2`)
     expect(r.status).toBe(200)
@@ -236,6 +284,26 @@ describe('GET /api/bot/<name>/activity', () => {
     expect(body.items.map(i => i.source)).toEqual(['schedule', 'schedule'])
     expect((await fetch(`${base}/api/bot/nobody/activity`)).status).toBe(404)
     expect((await fetch(`${base}/api/bot/helperbot/activity`, { method: 'POST' })).status).toBe(405)
+  })
+
+  test('the operator’s own Telegram chat is marked from the harness config, and no chat number goes to the browser', async () => {
+    writeFileSync(join(home, 'config'), 'TELEGRAM_ADMIN_CHAT_ID=5550001\n')
+    transcript('s', [
+      userRec(tg(1, 'from the operator', 1), 1),
+      userRec(`<channel source="plugin:telegram:telegram" chat_id="5550009" message_id="2" user="jordan" user_id="5550009" ts="${at(2)}">\nfrom someone else\n</channel>`, 2),
+      toolUse('tu1', 'mcp__plugin_telegram_telegram__reply', { chat_id: '5550001', text: 'to the operator' }, 3),
+      toolUse('tu2', 'mcp__plugin_telegram_telegram__reply', { chat_id: '5550123', text: 'to a stranger' }, 4),
+    ])
+    server = await startActivityDaemon()
+    const r = await fetch(`http://127.0.0.1:${server.port}/api/bot/helperbot/activity`)
+    const body = await r.text()
+    const items = (JSON.parse(body) as { items: { text: string; operator?: boolean; to?: string; from?: string }[] }).items
+    expect(items.map(i => [i.text, !!i.operator])).toEqual([
+      ['from the operator', true], ['from someone else', false], ['to the operator', true], ['to a stranger', false],
+    ])
+    expect(items[3]!.to).toBeUndefined()
+    // Nothing a page would show is a number (an item's key is an opaque list key, and is not shown).
+    expect(items.some(i => 'chat' in i || /\d{5,}/.test(`${i.from ?? ''} ${i.to ?? ''}`))).toBe(false)
   })
 
   test('only for a device with full access', async () => {
@@ -257,9 +325,5 @@ describe('interleave', () => {
   })
   test('no others is just the thread', () => {
     expect(interleave([line('a', 1)], [])).toEqual([{ kind: 'line', line: line('a', 1) }])
-  })
-  test('who: the sender, or the bot and where it went', () => {
-    expect(otherWho(item('k', 1), 'helperbot')).toBe('gardenbot')
-    expect(otherWho({ ...item('k', 1), direction: 'out', to: 'alex' }, 'helperbot')).toBe('helperbot → alex')
   })
 })

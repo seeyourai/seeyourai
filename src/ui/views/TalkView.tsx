@@ -27,7 +27,6 @@ import {
 import { usePageSDK } from '../usePageSDK.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
-import { AllChannelsChip, useAllChannels } from '../components/AllChannels.tsx'
 import { BuddyBar, Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, VoicePanel } from '../components/talk-parts.tsx'
 
 /** Page-level prefs (the voice prefs live in the SDK — the SDK's prefs.ts has every key). */
@@ -171,8 +170,6 @@ export function TalkView() {
   // Expanded: the buddy big, the conversation folded to captions. Not remembered: Talk opens on
   // the conversation. (An old `?mode=` on the address is ignored.)
   const [expanded, setExpanded] = useState(false)
-  // The conversation's "All channels" (AllChannels.tsx), while it is shown.
-  const all = useAllChannels(bot, !expanded)
   // Full screen is a fixed overlay, never the Fullscreen API, so the phone's status bar stays.
   // Remembered per device.
   //
@@ -333,10 +330,8 @@ export function TalkView() {
       // Fill the screen down to the composer (the overlay does its own sizing).
       fit={!full}
       emptyText={`Nothing in ${bot}'s voice thread yet.`}
-      others={all.others}
     />
   ) : null
-  const channelsEl = <AllChannelsChip all={all} />
   const notesEl = (
     <>
       {!listed && list.error && <div className="talk-note warn">Couldn't list the bots: {list.error}</div>}
@@ -386,7 +381,7 @@ export function TalkView() {
         )}
         {full && notesEl}
         <div className="talk-main">
-          {!expanded ? <><BuddyBar sdk={sdk} state={state} now={now} onExpand={() => setExpanded(true)} details={details} />{channelsEl}{chatEl}</> : (
+          {!expanded ? <><BuddyBar sdk={sdk} state={state} now={now} onExpand={() => setExpanded(true)} details={details} />{chatEl}</> : (
             <>
               {stageEl}
               <Captions lines={lines} bot={bot} onOpen={() => setExpanded(false)} />

@@ -1,6 +1,7 @@
-// The Chat view's "All channels": the web thread with what the bot did elsewhere (Telegram, mail,
+// The Chat view's one timeline: the web thread with what the bot did elsewhere (Telegram, mail,
 // schedules; GET /api/bot/<name>/activity) set in by time. Pure and import-free, so the tests
-// compile it (api.ts reads `location`).
+// compile it (api.ts reads `location`). What is a message and what is background is
+// chat-timeline.ts; who each is between, chat-people.ts.
 
 /** One thing a bot did on another channel (lib/claude/channel-activity.ts, by hand: no server import here). */
 export interface ChannelItem {
@@ -15,6 +16,8 @@ export interface ChannelItem {
   text: string
   /** Names only. */
   files?: string[]
+  /** Telegram: the operator's own direct chat with the bot (decided on the host, from its config). */
+  operator?: boolean
 }
 
 export type ChatRow<L> = { kind: 'line'; line: L } | { kind: 'other'; item: ChannelItem }
@@ -43,10 +46,4 @@ export function interleave<L extends { ts: string }>(lines: readonly L[], others
   }
   while (i < items.length) out.push({ kind: 'other', item: items[i++]! })
   return out
-}
-
-/** Who it is between: in, the sender; out, `bot → recipient`. */
-export function otherWho(item: ChannelItem, bot: string): string {
-  if (item.direction === 'in') return item.from ?? ''
-  return item.to ? `${bot} → ${item.to}` : bot
 }

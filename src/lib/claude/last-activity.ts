@@ -1,6 +1,6 @@
 // A bot's newest message on ANY channel, for the Home list and the Activity page: web chat,
 // Telegram, mail or a schedule. Web chat comes from its thread (commands/chat.ts lastChat); the
-// others from channel-activity.ts (the "All channels" source), so there is one reader of the
+// others from channel-activity.ts (the Chat timeline source), so there is one reader of the
 // transcripts, not two.
 //
 // Cheap: the channel read is a small tail of the newest transcripts, and it runs behind a cache

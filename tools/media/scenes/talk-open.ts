@@ -1,12 +1,15 @@
-// Talk opens at once, and Chat's "All channels" (stages/talk-open.ts). The first two hold the
-// page's bot list, so it is pictured still coming, as on a cold dashboard.
+// Talk opens at once, and a bot's Chat timeline (stages/talk-open.ts). The first three picture
+// the Talk page, and hold the page's bot list, so it is pictured still coming, as on a cold dashboard.
 
 import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
 
 const BOT = 'helperbot'
 const base = { motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/talk?bot=${BOT}`, storage: { 'sya:talk-mode': 'chat' } } as const
 const HOLD = ['**/api/bots', '**/api/bots?*']
-const all = { ...base.storage, 'sya:talk-all-channels': '1' }
+/** The list scrolled to the folded run (the chat opens at its newest message). */
+const toFold = `document.querySelector('.chat-fold').scrollIntoView({ block: 'start' }); document.querySelector('.chat-scroll').dispatchEvent(new Event('scroll'))`
+const chatDrawn = `!!document.querySelector('.app') && document.querySelector('.bot-tab.on')?.textContent === 'Chat'
+  && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-event') && !!document.querySelector('.chat-fold')`
 
 export const scenes: Scene[] = [
   // Opened with ?bot= while the bot list is still coming: the card and the thread are there at
@@ -29,16 +32,29 @@ export const scenes: Scene[] = [
     act: `document.querySelector('.talk-picker-btn').click()`,
     then: `/buildbot/.test(document.querySelector('.talk-picker-list')?.textContent ?? '')`,
   }),
-  // Telegram, mail and schedules among the voice thread, read-only.
-  shot('chat-all-channels', 'Chat with All channels: Telegram, mail and schedules among the thread', 'talk-open', {
-    ...base, size: [390, 844], storage: all,
-    ready: `document.body.innerText.includes('pick up the parcel') && document.querySelectorAll('.chat-other').length >= 6`,
+  // A bot's Chat: one timeline of everything it received and sent. The operator's messages, on the web
+  // and on his own Telegram chat, are bubbles tagged with their channel; mail between bots, a schedule
+  // and another person's Telegram are slim dimmed rows, a run of them folded into one.
+  shot('chat-timeline-desktop', "A bot's Chat: the web and the operator's Telegram as bubbles, the rest as background rows (desktop)", 'talk-open', {
+    motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [1280, 1180], ready: chatDrawn,
   }),
-  // The same, scrolled up: a schedule and the Telegram before the thread began.
-  shot('chat-all-channels-top', 'The same, scrolled up', 'talk-open', {
-    ...base, size: [390, 844], storage: all,
-    ready: `document.body.innerText.includes('pick up the parcel') && document.querySelectorAll('.chat-other').length >= 6`,
-    act: `document.querySelector('.chat-scroll').scrollTop = 0`,
-    then: `document.querySelector('.chat-scroll').scrollTop === 0`,
+  shot('chat-timeline-phone', "A bot's Chat: the web and the operator's Telegram as bubbles, the rest as background rows (phone)", 'talk-open', {
+    motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 1100], ready: chatDrawn,
+  }),
+  // The same, with the fold and one background row opened by a tap.
+  shot('chat-timeline-open', 'The same, a folded run and a background row opened', 'talk-open', {
+    motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 844], ready: chatDrawn,
+    act: async page => {
+      await page.locator('.chat-fold-line').click()
+      await page.locator('.chat-fold .chat-event-line').nth(1).click()
+      await page.evaluate(toFold)
+    },
+    then: `!!document.querySelector('.chat-fold .chat-event-body')`,
+  }),
+  // The Just us chip: the same chat with everything in the background taken away.
+  shot('chat-timeline-just-us', 'The Just us chip: only the operator and the bot', 'talk-open', {
+    motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE, path: `/bot/${BOT}`, size: [390, 844], ready: chatDrawn,
+    act: `[...document.querySelectorAll('.chat-channels .chip')].find(c => c.textContent === 'Just us').click()`,
+    then: `!document.querySelector('.chat-event') && !!document.querySelector('.chat-channels .chip.on')`,
   }),
 ]
