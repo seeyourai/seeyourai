@@ -69,6 +69,12 @@ as an update.
   "Muted", "On speaker · muted", "On Bluetooth", else "In call") and in the icons (a speaker with
   or without sound waves, a microphone crossed out or not). The words are `callNotice` in
   `CallNotice.kt`, covered by host tests.
+- **Links open where they belong.** A tap on a link to another site (in a chat, say) opens in
+  your phone's browser; mail, phone, map and text links open in their apps; the dashboard's own
+  pages stay in the app. `target="_blank"` links get the same answer (the app supports new windows
+  and routes them through the same rule). `intent:`, `file:`, `content:`, `javascript:` and `data:`
+  links from a page are never opened. The rule is `linkTarget` in `LinkPolicy.kt`, covered by host
+  tests. Redirects (a sign-in bounce) and sub-frames are left alone.
 - **Can't reach it?** It says so plainly, with Retry and Change server, instead of a web
   error page.
 - **Long-press the icon** for Reload and Change server.

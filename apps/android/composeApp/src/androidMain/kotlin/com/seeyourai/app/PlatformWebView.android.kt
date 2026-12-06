@@ -2,11 +2,14 @@ package com.seeyourai.app
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
+import android.os.Message
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -17,6 +20,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.widget.Toast
 import android.webkit.WebViewClient
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
@@ -148,6 +152,9 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             settings.mediaPlaybackRequiresUserGesture = false
             settings.allowFileAccess = false
             settings.allowContentAccess = true
+            // target="_blank" and window.open: onCreateWindow below sends the URL through linkTarget.
+            settings.setSupportMultipleWindows(true)
+            settings.javaScriptCanOpenWindowsAutomatically = true
             CookieManager.getInstance().apply {
                 setAcceptCookie(true)
                 setAcceptThirdPartyCookies(this@webView, false)
@@ -171,11 +178,51 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                     handler.cancel() // never proceed past a bad certificate
                     if (originOf(error.url ?: "") == originOf(url)) currentOnLoadError("its certificate is not trusted")
                 }
+                // A person's tap on a link: the dashboard stays here, any other site opens in the
+                // system's browser (mail, phone and map links in their apps), and nothing else is
+                // handed on. Redirects (sign-in bounces) and taps in sub-frames are left alone, and
+                // so is an external address reached by a script with no tap behind it.
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (!request.isForMainFrame || request.isRedirect) return false
+                    val target = linkTarget(request.url.toString(), listOf(url))
+                    return when {
+                        target == LinkTarget.InApp -> false
+                        target == LinkTarget.Block -> true
+                        !request.hasGesture() -> false
+                        else -> { openOutside(context, request.url.toString()); true }
+                    }
+                }
                 override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                     canGoBack = view.canGoBack()
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                // A new-window link (target="_blank", window.open): the same decision as a plain tap.
+                // The web view hands over a blank window that then reports its first address; the
+                // dashboard's own pages load here in the app, others go to the browser.
+                override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                    val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                    val main = view
+                    val temp = WebView(view.context)
+                    var handled = false
+                    fun route(link: String?) {
+                        if (handled || link.isNullOrBlank() || link == "about:blank") return
+                        handled = true
+                        when (linkTarget(link, listOf(url))) {
+                            LinkTarget.InApp -> main.post { main.loadUrl(link) }
+                            LinkTarget.External -> if (isUserGesture) openOutside(view.context, link)
+                            LinkTarget.Block -> Unit
+                        }
+                        temp.post { temp.destroy() }
+                    }
+                    temp.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { route(r.url.toString()); return true }
+                        override fun onPageStarted(v: WebView, u: String?, favicon: android.graphics.Bitmap?) { v.stopLoading(); route(u) }
+                    }
+                    transport.webView = temp
+                    resultMsg.sendToTarget()
+                    return true
+                }
                 override fun onPermissionRequest(request: PermissionRequest) {
                     if (!request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
                         request.deny(); return
@@ -372,6 +419,18 @@ private fun plain(v: Any?): Any? = when (v) {
     is JSONObject -> toMap(v)
     is JSONArray -> (0 until v.length()).map { plain(v.opt(it)) }
     else -> v
+}
+
+/** Opens [link] in whatever app the system picks (the browser for a web address); a short note if none can. */
+private fun openOutside(context: android.content.Context, link: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+        .addCategory(Intent.CATEGORY_BROWSABLE)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "No app can open this link", Toast.LENGTH_SHORT).show()
+    }
 }
 
 private const val TAG = "seeyourai"
