@@ -21,10 +21,10 @@ export function dropIndex(lane: Pick<BoardTask, 'id'>[], moving: string, over: s
   return at < 0 ? ids.length : after ? at + 1 : at
 }
 
-/** `@helperbot` as a chip says it: the person is "you". */
+/** `@helperbot` as a chip says it. A card assigned to the person says what that means: it needs their input. */
 export function chipLabel(assignee: string, bot: string): string {
   const kind = assigneeKind(assignee, bot)
-  return kind === 'human' ? 'you' : assignee.trim().replace(/^@/, '')
+  return kind === 'human' ? 'needs input' : assignee.trim().replace(/^@/, '')
 }
 
 /** Labels typed in one box, as a list: comma separated, no blanks, no repeats. */

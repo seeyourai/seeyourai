@@ -37,7 +37,7 @@ describe('where a dragged card lands', () => {
 describe('small helpers', () => {
   test('labels', () => expect(parseLabels(' a, b ,, a,c ')).toEqual(['a', 'b', 'c']))
   test('chips say "you" for the person', () => {
-    expect(chipLabel('@human', 'helperbot')).toBe('you')
+    expect(chipLabel('@human', 'helperbot')).toBe('needs input')
     expect(chipLabel('@researchbot', 'helperbot')).toBe('researchbot')
   })
   test('a lane keeps the board order', () => {
@@ -102,7 +102,7 @@ describe('the tab', () => {
       task('TASK-3', 'In Progress', { title: 'Ask the other bot', assignee: ['@researchbot'] }),
     ]))
     expect(html).not.toContain('board-empty')
-    expect(html).toContain('<span class="bd-who human" title="Assigned to you">you</span>')
+    expect(html).toContain('<span class="bd-who human" title="Assigned to you: it waits for your input">needs input</span>')
     expect(html).toContain('<span class="bd-who self" title="Assigned to helperbot">helperbot</span>')
     expect(html).toContain('<span class="bd-who other" title="Assigned to @researchbot">researchbot</span>')
     expect(html).toContain('<span class="bd-label">home</span>')
