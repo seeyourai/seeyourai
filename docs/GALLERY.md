@@ -56,19 +56,23 @@ With no bot yet, a welcome: is this computer ready, are you logged in to Claude,
 
 ## One bot
 
-Its page, from Talk's **ⓘ** menu (Settings, Activity, Usage, Schedules, Memory) or the bot's name there: restart, terminal, channels and settings, on tabs. Back returns to Talk.
+Its page, from the **⋮** menu on Talk (Settings, where Restart is; Bot page; Details: Activity, Usage, Schedules, Memory; Terminal): restart, terminal, channels and settings, on tabs. Back returns to Talk.
 
 ![Bot page](media/bot.webp)
 
 ## Chat
 
-Write to a bot in the browser, on its Talk page; the reply comes back on the same page.
+Write to a bot in the browser, on its Talk page; the reply comes back on the same page. Links in a message are tappable.
+
+On a phone it is laid out like a messenger: one header row (the bot's avatar, its name with a quiet line under it, a **Call** button and the **⋮** menu), the conversation, and a one-line message box that grows as you type. One round button sits at its end: a microphone while the box is empty (hold to record, slide left to cancel, slide up to lock), a Send arrow once there is text or a file. **Call** starts Live talk in one tap and turns red while it is on (tap again to end it). The **⋮** menu also has Speak replies (on or off) and Full screen; while a reply is being read aloud, **Stop speaking** appears above the box.
+
+<img src="media/talk-chat-empty.webp" width="300" alt="Talk on a phone: one header row, a one-line box and the microphone"> <img src="media/talk-chat-typed.webp" width="300" alt="The same with a message typed: the microphone is Send"> <img src="media/talk-chat-menu.webp" width="300" alt="The ⋮ menu open"> <img src="media/talk-chat-speaking.webp" width="300" alt="A reply being spoken, with Stop speaking above the box"> <img src="media/talk-chat-recording.webp" width="300" alt="Holding the microphone: the recording bar and the lock">
 
 ![A chat reply arriving](https://seeyour.ai/media/chat.gif)
 
 ## Push to talk
 
-Hold the mic and speak, or tap Live: the bot's avatar grows and the conversation folds to captions under it. Speech is turned into text on your own machine, if whisper.cpp is set up.
+Hold the mic and speak, or tap **Call** in the header to start Live: the bot's avatar grows and the conversation folds to captions under it. Speech is turned into text on your own machine, if whisper.cpp is set up.
 
 ![Talk page](media/talk.webp)
 

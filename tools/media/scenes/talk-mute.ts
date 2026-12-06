@@ -7,11 +7,11 @@
 // picture is taken a fixed time later (shootAt): it reads 0:03.
 
 import type { Page } from 'playwright-core'
-import { shot, until, type Scene } from '../scene-kit.ts'
+import { shot, tapCall, until, type Scene } from '../scene-kit.ts'
 
 const BOT = 'helperbot'
 const base = { motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, size: [390, 844] as [number, number] } as const
-const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .psdk-live:not([disabled])')`
+const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .psdk-mini:not([disabled])')`
 /**
  * While a hold records, the buddy's eye rings follow the microphone in real time: two renders of the
  * same page differ by up to ~1,600 px (3 runs, 6 December 2026), all inside the buddy's head.
@@ -24,12 +24,12 @@ const START = 15_000
 
 const startLive = async (page: Page) => {
   await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
-  await page.evaluate(() => (document.querySelector('.chat-composer .psdk-live') as HTMLElement).click())
+  await tapCall(page)
 }
 
 /** The big hold button of the card, open the buddy first. The clock stays put while waiting. */
 const holdStart = async (page: Page) => {
-  await page.evaluate(() => (document.querySelector('.talk-mini-face') as HTMLElement).click())
+  await page.evaluate(() => (document.querySelector('.talk-head-face') as HTMLElement).click())
   await until(page, `!!document.querySelector('.talk-card-bar .psdk-hold:not([disabled])')`, true, 'the big hold button')
   await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
   const box = (await page.locator('.talk-card-bar .psdk-hold').boundingBox())!

@@ -25,8 +25,8 @@ async function threeBots(env: SceneEnv): Promise<Uint8Array> {
   for (const bot of ['alphabot', 'betabot', 'gammabot']) {
     const page = await env.page({ url: `${env.url}/talk?bot=${bot}`, width: 1280, height: 900, scale: 1, storage: talk(bot, 'talk'), clock: 'paused', motion: 'reduce' })
     // Talk opens with the buddy small: make it big.
-    await until(page, `${talkReady(bot)} && !!document.querySelector('.talk-mini-face')`, true, bot)
-    await page.locator('.talk-mini-face').click()
+    await until(page, `${talkReady(bot)} && !!document.querySelector('.talk-head-face')`, true, bot)
+    await page.locator('.talk-head-face').click()
     await until(page, `!!document.querySelector('.is-expanded .talk-card-stage')`, true, `${bot}'s card`)
     await settlePaused(page)
     cards.push(Buffer.from(await page.locator('.talk-card-stage').first().screenshot({ type: 'png' })).toString('base64'))

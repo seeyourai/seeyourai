@@ -1,0 +1,77 @@
+// The Talk page's chat view on a phone (components/talk-header.tsx, talk-chat.ts): one header row, the
+// composer's one round button (the microphone while empty, Send once there is text), the ⋮ menu, and
+// Stop speaking while a reply is read aloud. On the example machine's Talk page.
+//
+// The hold is a real mouse on the real button (the stage's fake microphone is the mic), with the
+// page's clock paused, as talk-mute.ts: the timer is the page's clock, so it reads the same every run.
+
+import type { Page } from 'playwright-core'
+import { COMPOSER_NOISE, shot, until, type Scene } from '../scene-kit.ts'
+
+const BOT = 'helperbot'
+const base = { motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, size: [390, 844] as [number, number] } as const
+/** The thread is drawn, the header knows the bot, and the microphone is there to be held. */
+const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-head .talk-picker-btn .dot.ok')
+  && !!document.querySelector('.chat-composer .psdk-mini:not([disabled])')`
+/** A hold records in real time (the buddy's eye rings follow the microphone), as talk-mute.ts. */
+const HOLD_NOISE = 2_500
+const START = 15_000
+const HOLD_SHOOT_AT = START + 2_000
+
+/** In a headless browser there is no voice: this speechSynthesis never finishes a line, so the reply stays "being spoken". Then the page's own SDK is asked to say a line. */
+const speak = async (page: Page) => {
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { speak() { /* never ends */ }, cancel() { /* */ }, getVoices: () => [], speaking: false, pending: false, paused: false } })
+    const face = document.querySelector('.talk-head-face') as Element
+    const key = Object.keys(face).find(k => k.startsWith('__reactFiber$'))!
+    type Fiber = { memoizedProps?: { sdk?: { speak(t: string): Promise<unknown> } }; return: Fiber | null }
+    for (let f = (face as unknown as Record<string, Fiber>)[key] ?? null; f; f = f.return) {
+      const sdk = f.memoizedProps?.sdk
+      if (sdk?.speak) { void sdk.speak('The parcel is on the porch, by the blue door. I will keep an eye on it.'); return }
+    }
+    throw new Error('the page has no SDK to speak with')
+  })
+}
+
+export const scenes: Scene[] = [
+  // Nothing typed: the microphone, one header row, the message box on one line.
+  shot('talk-chat-empty', 'Talk, the chat view on a phone: one header row, the box on one line, the microphone', 'bots', {
+    ...base, maxChanged: COMPOSER_NOISE, ready: chatReady,
+  }),
+  // Something typed: the microphone becomes Send, and the box grows to a second line.
+  shot('talk-chat-typed', 'Talk, the chat view with a message typed: Send in place of the microphone', 'bots', {
+    ...base, maxChanged: COMPOSER_NOISE, ready: chatReady,
+    act: async page => { await page.locator('.chat-input').fill('Thanks. Could you also check the https://example.com/parcels page for a tracking update?') },
+    then: `!!document.querySelector('.chat-composer .chat-send') && !document.querySelector('.chat-composer .psdk-mini')`,
+  }),
+  // Held on the microphone: the recording bar with its timer, the lock above the button.
+  shot('talk-chat-recording', 'Talk, holding the microphone: the recording bar and the lock', 'bots', {
+    ...base, maxChanged: HOLD_NOISE, ready: chatReady,
+    act: async page => {
+      await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
+      const box = (await page.locator('.chat-composer .psdk-mini').boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.down()
+      await until(page, `!!document.querySelector('.psdk-recbar')`, false, 'the recording bar')
+    },
+    then: `!!document.querySelector('.psdk-recbar .psdk-recbar-time') && !!document.querySelector('.psdk-lock')`,
+    shootAt: HOLD_SHOOT_AT, final: `document.querySelector('.psdk-recbar-time')?.textContent === '0:03'`,
+  }),
+  // The ⋮ menu open.
+  shot('talk-chat-menu', 'Talk: the ⋮ menu, the way to the bot\'s settings and the page\'s switches', 'bots', {
+    ...base, maxChanged: COMPOSER_NOISE, ready: chatReady,
+    act: `document.querySelector('.talk-menu-btn').click()`,
+    then: `!!document.querySelector('.talk-menu-list') && /Speak replies/.test(document.querySelector('.talk-menu-list').textContent)`,
+  }),
+  // A reply being read aloud: the header says so, and Stop speaking is just above the box.
+  shot('talk-chat-speaking', 'Talk: a reply being spoken, with Stop speaking above the box', 'bots', {
+    ...base, maxChanged: COMPOSER_NOISE, ready: chatReady,
+    // Said at a fixed page time, and shot soon after: the line is "spoken" for about ten seconds of page time.
+    act: async page => {
+      await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
+      await speak(page)
+    },
+    then: `!!document.querySelector('.talk-stop-speaking') && /Speaking/.test(document.querySelector('.talk-picker-sub')?.textContent ?? '')`,
+    shootAt: START + 2_000, final: `!!document.querySelector('.talk-stop-speaking')`,
+  }),
+]

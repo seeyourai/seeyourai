@@ -2,7 +2,7 @@
 // sidebar on a desktop, the header with its Menu on a phone (and the Menu open, once).
 
 import type { Page } from 'playwright-core'
-import { COMPOSER_NOISE, pair, shot, until, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, pair, shot, tapCall, until, type Scene } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 /** A bot page has drawn, on that tab. */
@@ -130,17 +130,17 @@ export const scenes: Scene[] = [
     ...still, path: '/talk?bot=helperbot', clock: 'paused', maxChanged: COMPOSER_NOISE,
     storage: { 'sya:talk-bot': 'researchbot' },
     ready: `document.body.innerText.includes('pick up the parcel') && document.querySelector('.talk-picker-name')?.textContent === 'helperbot'
-      && !!document.querySelector('.is-thread .talk-mini')`,
+      && !!document.querySelector('.is-thread') && !!document.querySelector('.talk-head')`,
   }),
-  // Live talk started from the composer: the buddy big, the conversation as captions under it.
+  // Live talk started with the header's Call button: the buddy big, the conversation as captions under it.
   ...pair('talk-live', 'Live talk: the buddy big, the conversation as captions under it', 'bots', {
     ...still, path: '/talk?bot=helperbot', clock: 'paused',
-    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .psdk-live:not([disabled])')`,
+    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .psdk-mini:not([disabled])')`,
     // Started at the same page time every run, so the buddy is at the same point of its listening
     // motion when the picture is taken.
     act: async page => {
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + 15_000)
-      await page.evaluate(() => (document.querySelector('.chat-composer .psdk-live') as HTMLElement).click())
+      await tapCall(page)
     },
     then: `!!document.querySelector('.is-expanded .talk-card') && !!document.querySelector('.talk-captions .psdk-line') && !!document.querySelector('.psdk-sign')`,
     // The buddy is driven by the live microphone, in real time: two renders differ by up to ~20,000 px. Live talk ends by itself after 60 s of quiet (page time): shoot well before that.
@@ -149,6 +149,6 @@ export const scenes: Scene[] = [
   // The same page over plain http: no microphone, so its buttons are off, with one line on why.
   ...pair('talk-no-mic', 'Talk over plain http: no microphone, one line on why', 'bots', {
     ...still, path: '/talk?bot=helperbot', clock: 'paused', onHost: true, maxChanged: COMPOSER_NOISE,
-    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-micnote') && !!document.querySelector('.is-thread .talk-mini')`,
+    ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-micnote') && !!document.querySelector('.is-thread') && !!document.querySelector('.talk-head')`,
   }),
 ]

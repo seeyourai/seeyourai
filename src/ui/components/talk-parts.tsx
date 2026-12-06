@@ -10,8 +10,9 @@ import { stripSuffix } from '../../../packages/talk-sdk/src/browser/conversation
 import { FEATURED_VOICES, isKokoro, HIGH_PITCH, prettyVoice, speechEngineSentence } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
 import type { HoldGesture } from '../../../packages/talk-sdk/src/browser/hold-gesture.ts'
-import { Conversation, HoldButton, LiveButton, LiveNews, LockHint, MUTE_WORDS, MuteButton, MutedBanner, Orb, ORB_WORDS, OrbWord, RecordingBar, useHoldGesture } from '../../../packages/talk-sdk/src/ui.ts'
+import { Conversation, HoldButton, LiveButton, LiveNews, LockHint, MUTE_WORDS, MuteButton, MutedBanner, Orb, ORB_WORDS, OrbWord, RecordingBar, StopIcon, useHoldGesture } from '../../../packages/talk-sdk/src/ui.ts'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
+import { showStopSpeaking } from '../talk-chat.ts'
 
 // ---------------------------------------------------------------- explainers
 
@@ -183,31 +184,14 @@ function NameTo({ bot, details }: { bot: string; details?: string | null }) {
   return details ? <Link className="talk-name-link" to={details}>{name}<span className="talk-name-go" aria-hidden="true">›</span></Link> : name
 }
 
-/**
- * The conversation's header: the bot's buddy, small and round, still listening and talking; tap
- * it to make it big (expanded: the card, with the conversation folded to captions).
- */
-export function BuddyBar({ sdk, state, now, onExpand, details }: {
-  sdk: PageSDK<SdkBot>
-  state: SdkState
-  now: number
-  onExpand: () => void
-  /** The bot's page (on Settings): its name leads there. */
-  details?: string | null
-}) {
-  const bot = state.bot
-  if (!bot) return null
+/** Above the composer while a reply is being spoken: one tap stops the voice of THIS reply. The next
+ *  reply is spoken as before (that is the Speak replies switch in the ⋮ menu). */
+export function StopSpeaking({ sdk, state }: { sdk: PageSDK<SdkBot>; state: SdkState }) {
+  if (!showStopSpeaking(state)) return null
   return (
-    <div className="talk-mini" style={avatarStyle(bot)}>
-      <button type="button" className="talk-mini-face" onClick={onExpand} aria-label="Make the buddy big" title="Make the buddy big">
-        <BotAvatar key={bot} bot={bot} talk={sdk} fallback={<Orb sdk={sdk} state={state} />} />
-        <span className="talk-mini-grow" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg></span>
-      </button>
-      <div className="talk-mini-text">
-        <NameTo bot={bot} details={details} />
-        <OrbWord sdk={sdk} state={state} now={now} words={CARD_WORDS} className="talk-card-word" />
-      </div>
-    </div>
+    <button type="button" className="talk-stop-speaking" onClick={() => void sdk.hush().catch(() => { /* */ })}>
+      <StopIcon /><span>Stop speaking</span>
+    </button>
   )
 }
 

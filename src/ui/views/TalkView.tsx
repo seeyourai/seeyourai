@@ -11,149 +11,32 @@
 // because it uploads audio. (speechSynthesis OUTPUT is local.)
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, type BotBrief } from '../api.ts'
-import { friendlyModel, modelEffortLine } from '../../lib/claude/model-name.ts'
+import { api } from '../api.ts'
 import { ChatComposer, ChatThread, type ChatSender } from '../components/ChatThread.tsx'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
-import { detailsHref, detailsMenu } from '../links.ts'
-import { Link } from '../components/bot-parts.tsx'
-import { micOffWords } from '../components/talk-parts.tsx'
+import { detailsHref } from '../links.ts'
 import {
-  FACE, HOLD_LEVEL_WORDS, HoldButton, LiveButton, LiveNews, LiveSign, LockHint, MicIcon, MicLevel, MuteButton, OrbWord, RecordingBar, Ring,
+  HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, RecordingBar,
   useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
 import { usePageSDK } from '../usePageSDK.ts'
 import { appBridge, createAppCall } from '../app-call.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
-import { BuddyBar, Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, VoicePanel } from '../components/talk-parts.tsx'
+import { Captions, micBlocked, micOffWords, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
+import { TalkHeader, useModelSub, type TalkBot } from '../components/talk-header.tsx'
 
 /** Page-level prefs (the voice prefs live in the SDK — the SDK's prefs.ts has every key). */
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
 /** history.state marker of the full-screen entry (see TalkView). */
 const FULL_KEY = 'syaTalkFull'
 
-/** What the page needs to know about a bot: the quick list (GET /api/bots), never the fleet. */
-type TalkBot = BotBrief
 const NO_BOTS: TalkBot[] = []
-
-// ---------------------------------------------------------------- bot picker
-
-/** A bot's name in the picker. The host part of `bot@host` is lighter, and a long one
- *  ellipsizes. */
-function PickerName({ name }: { name: string }) {
-  const at = name.indexOf('@')
-  if (at <= 0) return <>{name}</>
-  return <>{name.slice(0, at)}<span className="botname-host">{name.slice(at)}</span></>
-}
-
-/** `bots` null = the list is still coming (the page is already talking to `bot`). `ask` opens the
- *  list by itself, once: there is no bot yet and one has to be chosen. */
-function BotPicker({ bots, error, bot, ask, onPick, sub }: {
-  bots: TalkBot[] | null; error: string | null; bot: string | null; ask: boolean; onPick: (b: string) => void
-  /** A muted line under the name: the model and effort. */
-  sub?: { text: string; title: string }
-}) {
-  const [open, setOpen] = useState(false)
-  useEffect(() => { if (ask) setOpen(true) }, [ask])
-  const boxRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: PointerEvent) => { if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false) }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    addEventListener('pointerdown', onDown)
-    addEventListener('keydown', onKey)
-    return () => { removeEventListener('pointerdown', onDown); removeEventListener('keydown', onKey) }
-  }, [open])
-  const cur = bots?.find(b => b.bot === bot)
-  // Not known yet is neither running nor stopped.
-  const dot = cur ? (cur.running ? 'ok' : 'off') : 'unknown'
-  return (
-    <div className="talk-picker" ref={boxRef}>
-      <button type="button" className="talk-picker-btn" aria-haspopup="listbox" aria-expanded={open}
-        aria-label={`Talking to ${bot ?? 'no bot'} — change bot`} onClick={() => setOpen(o => !o)}>
-        <span className={`dot ${dot}`} />
-        <span className="talk-picker-text">
-          <span className="talk-picker-name">{bot ? <PickerName name={bot} /> : 'Pick a bot'}</span>
-          {sub?.text && <span className="talk-picker-sub" title={sub.title}>{sub.text}</span>}
-        </span>
-        <span aria-hidden="true" className="talk-picker-caret">▾</span>
-      </button>
-      {open && (
-        <ul className="talk-picker-list" role="listbox" aria-label="Bot to talk to">
-          {bots === null && (
-            <li className="talk-picker-note" aria-live="polite">{error ? `Couldn't list the bots: ${error}` : 'Loading bots…'}</li>
-          )}
-          {bots?.length === 0 && <li className="talk-picker-note">No bots on this machine yet.</li>}
-          {bots?.map(b => (
-            <li key={b.bot} role="option" aria-selected={b.bot === bot}>
-              <button type="button" className={b.bot === bot ? 'on' : ''} title={b.running ? 'running' : 'not running'}
-                onClick={() => { setOpen(false); if (b.bot !== bot) onPick(b.bot) }}>
-                <span className={`dot ${b.running ? 'ok' : 'off'}`} /><span className="talk-picker-name"><PickerName name={b.bot} /></span>
-                {!b.running && <span className="tiny faint"> · not running</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
-
-// ---------------------------------------------------------------- model and effort
-
-/** "Opus 5.5 · high" under the bot's name, with the long form as its tooltip. A bot on another
- *  computer has no route of ours to ask, so it shows what that computer's list carried. */
-function useModelSub(bot: string | null, info: TalkBot | undefined): { text: string; title: string } | undefined {
-  const remote = !!info?.remote
-  const own = usePoll(() => (bot && !remote ? api.botModel(bot) : Promise.resolve(null)), 60_000, [bot, remote])
-  const m = own.data?.bot === bot ? own.data : null
-  const model = remote ? info?.observedModel : m?.observed?.model
-  const effort = remote ? info?.effortSetting?.level ?? info?.effort : m?.effort.level
-  const text = modelEffortLine(model, effort)
-  if (!text) return undefined
-  const source = remote ? info?.effortSetting?.source : m?.effort.source
-  const title = `${friendlyModel(model) || 'Model not seen yet'} (what it last ran on)` +
-    (effort ? ` · effort ${effort}${source ? `, ${source}` : ''}. It is the configured setting, unless changed in the session with /effort.` : '')
-  return { text, title }
-}
-
-// ---------------------------------------------------------------- the ⓘ menu
-
-/** The rest of what there is about a bot: its page's tabs, Settings first (links.ts detailsMenu).
- *  Beside the picker in both bars, so it is on screen on a phone too. Back comes back here. */
-function DetailsMenu({ bot }: { bot: string }) {
-  const items = detailsMenu(bot)
-  const [open, setOpen] = useState(false)
-  const boxRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: PointerEvent) => { if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false) }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    addEventListener('pointerdown', onDown)
-    addEventListener('keydown', onKey)
-    return () => { removeEventListener('pointerdown', onDown); removeEventListener('keydown', onKey) }
-  }, [open])
-  if (!items.length) return null
-  return (
-    <div className="talk-details-box" ref={boxRef}>
-      <button type="button" className="chip talk-details" aria-haspopup="menu" aria-expanded={open}
-        aria-label={`About ${bot}: settings, activity, usage, schedules, memory`} title={`About ${bot}`} onClick={() => setOpen(o => !o)}>
-        <span aria-hidden="true">ⓘ</span><span className="talk-details-word">Details</span>
-      </button>
-      {open && (
-        <ul className="talk-picker-list talk-details-list" role="menu" aria-label={`About ${bot}`}>
-          {items.map(i => (
-            <li key={i.label} role="none"><Link className="talk-details-item" to={i.href}><span role="menuitem">{i.label}</span></Link></li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
+/** The composer's mic keeps one picture through a spoken reply: holding it interrupts, so it is still a mic. */
+const MIC_ICONS = { ...MINI_ICON, speaking: <MicIcon /> }
 
 // ---------------------------------------------------------------- the view
 
@@ -229,7 +112,7 @@ export function TalkView() {
     if (meta && bg) meta.content = bg
     const onKey = (e: KeyboardEvent) => {
       // Escape closes the picture viewer / bot list first.
-      if (e.key === 'Escape' && !document.querySelector('.chat-viewer, .talk-picker-list')) exitFull()
+      if (e.key === 'Escape' && !document.querySelector('.chat-viewer, .talk-picker-list, .talk-menu-list')) exitFull()
     }
     // Follow the visible viewport, so the composer rides above the Android
     // keyboard (which shrinks the visual viewport, not 100dvh, by default).
@@ -297,32 +180,23 @@ export function TalkView() {
   const micOn = liveOn || phase === 'recording'
   const stageEl = <OwnerStage sdk={sdk} state={state} avail={avail} onPointerDown={onPointerDown} gesture={gesture} now={now}
     setup={!micOn && (settingUp || why === 'no-whisper') ? setupEl : undefined} onMinimize={() => setExpanded(false)} details={details} />
-  // The composer's mic: the same hold-to-talk as the big button.
+  // The composer's round button while nothing is typed: the same hold-to-talk as the big button
+  // (the Send arrow takes its place once there is text, ChatComposer). During Live it is the mic's mute.
   const miniWhy = why === 'insecure' ? micOffWords() : null
-  const miniMic = (
-    <>
-      {why === 'no-whisper' ? (
-        <button type="button" className="psdk-mini idle" aria-label="Set up speech" title="Set up speech" aria-expanded={settingUp} onClick={() => setSettingUp(o => !o)}>
-          <MicIcon />
-        </button>
-      ) : !liveOn && (
-        // (The lock rises out of the top of the button's own box.)
-        <span className="psdk-anchor"><HoldButton small sdk={sdk} state={state} onPointerDown={onPointerDown} disabled={blocked} why={miniWhy} /><LockHint gesture={gesture} /></span>
-      )}
-      <MuteButton small sdk={sdk} state={state} />
-      <LiveButton small sdk={sdk} state={state} disabled={blocked} />
-    </>
+  const miniMic = liveOn ? <MuteButton small sdk={sdk} state={state} /> : why === 'no-whisper' ? (
+    <button type="button" className="psdk-mini idle" aria-label="Set up speech" title="Set up speech" aria-expanded={settingUp} onClick={() => setSettingUp(o => !o)}>
+      <MicIcon />
+    </button>
+  ) : (
+    // (The lock rises out of the top of the button's own box.)
+    <span className="psdk-anchor"><HoldButton small sdk={sdk} state={state} icons={MIC_ICONS} onPointerDown={onPointerDown} disabled={blocked} why={miniWhy} /><LockHint gesture={gesture} /></span>
   )
-  const miniBusy = phase === 'transcribing' || phase === 'sending' || phase === 'waiting'
-  const miniStatus = liveOn ? <><LiveSign sdk={sdk} state={state} stop={false} /><LiveNews state={state} /></>
+  // Just above the composer: the Live sign, the recording bar, or what the page has to say. (What
+  // the bot is doing is in the header, and a spoken reply has its own Stop speaking.)
+  const miniStatus = liveOn ? <><LiveSign sdk={sdk} state={state} /><LiveNews state={state} /></>
     : held.active || held.cancelled ? <div className="talk-mini-bar"><RecordingBar gesture={gesture} /></div>
-    : phase !== 'idle' || state.status ? (
-      <div className={`psdk-mini-status ${phase}`} aria-live="polite">
-        {phase === 'recording' ? <MicLevel sdk={sdk} words={HOLD_LEVEL_WORDS} />
-          : miniBusy ? <><Ring /><OrbWord sdk={sdk} state={state} now={now} /></>
-            : state.status || FACE[phase].label}
-      </div>
-    ) : state.live.end ? <div className="psdk-mini-status"><LiveNews state={state} /></div> : null
+    : state.status ? <div className="psdk-mini-status" aria-live="polite">{state.status}</div>
+    : state.live.end ? <div className="psdk-mini-status"><LiveNews state={state} /></div> : null
   // The mic-on sign stays in view over a full-screen picture.
   const viewerSign = liveOn ? <LiveSign sdk={sdk} state={state} /> : null
   const chatEl = bot ? (
@@ -330,7 +204,7 @@ export function TalkView() {
       bot={bot}
       thread={THREAD}
       lines={lines}
-      live={live}
+      live={live ? undefined : false}
       composer={sdk.can('typing')}
       attach={sdk.can('attach')}
       sender={quietSender}
@@ -340,8 +214,13 @@ export function TalkView() {
       reactions={sdk.can('react')}
       reactor={(id, emoji, remove) => sdk.chat.react(id, emoji, remove)}
       links={sdk.can('links')}
-      composerExtra={miniMic}
-      composerNote={settingUp && !micOn && why !== 'insecure' ? setupEl : miniStatus ?? (why === 'insecure' ? <MicNote /> : null)}
+      composerMic={miniMic}
+      composerNote={(
+        <>
+          <StopSpeaking sdk={sdk} state={state} />
+          {settingUp && !micOn && why !== 'insecure' ? setupEl : miniStatus ?? (why === 'insecure' ? <MicNote /> : null)}
+        </>
+      )}
       viewerOver={viewerSign}
       // Fill the screen down to the composer (the overlay does its own sizing).
       fit={!full}
@@ -369,39 +248,30 @@ export function TalkView() {
       {threadError && <ErrorBox error={`voice thread: ${threadError}`} />}
     </>
   )
-  const modelSub = useModelSub(bot, botInfo)
-  const detailsEl = bot ? <DetailsMenu bot={bot} /> : null
   const onPick = (b: string) => { void sdk.bots.select(b).catch(() => { /* not in the roster any more */ }) }
+  const modelSub = useModelSub(bot, botInfo)
+  // One header for the chat and the stage, in the page or (full screen) in the overlay.
+  const headerEl = (
+    <TalkHeader sdk={sdk} state={state} bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} model={modelSub}
+      liveBlocked={blocked} expanded={expanded} onToggleExpanded={() => setExpanded(e => !e)} full={full} onToggleFull={full ? exitFull : enterFull} />
+  )
 
   return (
     <div className="talk">
-      {!full && (
-        <div className="talk-bar">
-          <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} sub={modelSub} />
-          {detailsEl}
-          <span className="spacer" />
-          <button type="button" className="chip talk-full-btn" onClick={enterFull} aria-label="Full screen" title="Full screen">⛶</button>
-        </div>
-      )}
+      {!full && headerEl}
       {!full && notesEl}
       {/* One wrapper either way, so the thread (a half-typed message, a staged
           picture, a recording) survives going in and out of full screen. */}
       <div ref={fullRef} className={`${full ? 'talk-full' : 'talk-body'} ${expanded ? 'is-expanded' : 'is-thread'}`} role={full ? 'dialog' : undefined}
         aria-label={full ? `Talk with ${bot ?? 'a bot'}` : undefined}>
-        {full && (
-          <div className="talk-full-bar">
-            <BotPicker bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} sub={modelSub} />
-            {detailsEl}
-            <span className="spacer" />
-            <button type="button" className="talk-full-exit" onClick={exitFull} aria-label="Exit full screen">✕ Exit</button>
-          </div>
-        )}
+        {full && headerEl}
         {full && notesEl}
         <div className="talk-main">
-          {!expanded ? <><BuddyBar sdk={sdk} state={state} now={now} onExpand={() => setExpanded(true)} details={details} />{chatEl}</> : (
+          {!expanded ? chatEl : (
             <>
               {stageEl}
               <Captions lines={lines} bot={bot} onOpen={() => setExpanded(false)} />
+              <StopSpeaking sdk={sdk} state={state} />
               {bot && (
                 <ChatComposer
                   className="talk-type"

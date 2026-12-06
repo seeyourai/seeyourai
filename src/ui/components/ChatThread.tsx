@@ -1,6 +1,7 @@
 // A web-chat thread as chat bubbles. Presentational: the caller owns the socket
 // (useChatThread) and passes the lines in. Features are capability props:
-//   composer  text box + Send
+//   composer  text box (one line, growing to five) and ONE round button: the microphone when `composerMic` is
+//             given and nothing is typed or attached, else Send (talk-chat.ts composerButton)
 //   attach    paperclip button; picked, pasted or dropped files are staged (a picture as a thumbnail,
 //             any other file as a chip) and sent with the caption
 //   readOnly  forces both off
@@ -28,6 +29,7 @@ import {
 } from '../../lib/channels/chat-reactions.ts'
 import { splitMarkers } from '../../lib/channels/chat-markers.ts'
 import { splitCode } from '../chat-code.ts'
+import { composerButton, fieldHeight } from '../talk-chat.ts'
 import { LinkedText } from './LinkedText.tsx'
 import { addTransferred, removeStaged, sendPlan, type Staged } from '../chat-staging.ts'
 import { dragDepth, dragHasFiles, filesFromTransfer } from '../chat-transfer.ts'
@@ -123,8 +125,8 @@ export interface ChatThreadProps {
   onSent?: (id: string, text: string) => void
   /** How text and files are sent (default: straight to the chat API). The talk pages pass their talk SDK's. */
   sender?: ChatSender
-  /** Extra controls at the end of the composer row (e.g. a push-to-talk mic). */
-  composerExtra?: ReactNode
+  /** The round button at the end of the composer row while nothing is typed or attached (a push-to-talk mic). Send takes its place once there is something to send. */
+  composerMic?: ReactNode
   /** A line just above the composer (e.g. that mic's status). */
   composerNote?: ReactNode
   /** Stays on top of a full-screen picture. */
@@ -178,14 +180,16 @@ export interface ChatComposerProps {
   /** Called synchronously in the send gesture, before the request, so a page can bank a user activation. */
   onBeforeSend?: () => void
   onSent?: (id: string, text: string) => void
-  /** Extra controls at the end of the row. */
-  extra?: ReactNode
+  /** The round button while there is nothing to send, e.g. a push-to-talk mic. Without one, Send is always there. */
+  mic?: ReactNode
+  /** The box's name for a screen reader, when its placeholder is shorter than that. */
+  label?: string
   className?: string
 }
 
 /** The send path for a web-chat thread: POST …/send (text) and …/attach (files). */
 export function ChatComposer({
-  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, extra, className, sender, dropRef, onDragging,
+  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging,
 }: ChatComposerProps) {
   const sendText = (text: string) => (sender ? sender.text(text) : api.chatSend(bot, thread, text))
   const sendFiles = (files: File[], caption: string) => (sender ? sender.files(files, caption) : api.chatAttach(bot, thread, files, caption))
@@ -300,9 +304,28 @@ export function ChatComposer({
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
   }
   const canSend = !!draft.trim() || (attach && staged.length > 0)
+  const button = composerButton({ text: draft, staged: attach ? staged.length : 0, mic: !!mic })
 
-  if (!composer && !attach && !extra) return null
+  // The box is one line tall and grows with what is typed, up to five lines (then it scrolls).
+  const boxRef = useRef<HTMLTextAreaElement | null>(null)
+  useLayoutEffect(() => {
+    const el = boxRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    const cs = getComputedStyle(el)
+    const border = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth)
+    const padding = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + border
+    const line = parseFloat(cs.lineHeight)
+    if (!(line > 0)) return // (not drawn yet)
+    const content = el.scrollHeight + border
+    const h = fieldHeight({ content, line, padding })
+    el.style.height = `${h}px`
+    el.style.overflowY = content > h + 1 ? 'auto' : 'hidden'
+  }, [draft, composer, singleLine])
+
+  if (!composer && !attach && !mic) return null
   const ph = placeholder ?? `Message ${bot}`
+  const name = label ?? ph
   return (
     <>
       {err && <div className="chat-err small">{err}</div>}
@@ -333,16 +356,21 @@ export function ChatComposer({
           <>
             <input ref={fileRef} type="file" multiple hidden onChange={e => stage(e.target.files)} />
             <button type="button" className="chat-attach" disabled={busy} onClick={() => fileRef.current?.click()}
-              aria-label="Attach a file or picture" title="Attach a file or picture">📎</button>
+              aria-label="Attach a file or picture" title="Attach a file or picture">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9" /></svg>
+            </button>
           </>
         )}
         {composer && (singleLine
           ? <input type="text" className="chat-input" value={draft} placeholder={ph} enterKeyHint="send" autoComplete="off"
-              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} disabled={busy} aria-label={ph} />
-          : <textarea className="chat-input" rows={1} value={draft} placeholder={ph}
-              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} disabled={busy} aria-label={ph} />)}
-        {(composer || (attach && staged.length > 0)) && <button type="submit" className="chat-send" disabled={busy || !canSend}>Send</button>}
-        {extra}
+              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} disabled={busy} aria-label={name} />
+          : <textarea ref={boxRef} className="chat-input" rows={1} value={draft} placeholder={ph}
+              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} disabled={busy} aria-label={name} />)}
+        {button === 'mic' ? mic : (composer || (attach && staged.length > 0)) && (
+          <button type="submit" className="chat-send" disabled={busy || !canSend} aria-label="Send" title="Send">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+          </button>
+        )}
       </form>
     </>
   )
@@ -571,7 +599,7 @@ const FIT_MIN_PX = 160
 
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
-  formatText, youLabel = 'you', botLabel, onSent, sender, composerExtra, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
+  formatText, youLabel = 'you', botLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
   reactions: reactionsOn = false, reactor, links = false, others, filter,
 }: ChatThreadProps) {
   const rows = buildTimeline(lines, others ?? [], { filter })
@@ -696,10 +724,11 @@ export function ChatThread({
         thread={thread}
         composer={composer && !readOnly}
         attach={attach && !readOnly}
-        placeholder={`Message ${botLabel ?? bot}`}
+        placeholder="Message"
+        label={`Message ${botLabel ?? bot}`}
         onSent={(id, text) => { pinned.current = true; onSent?.(id, text) }}
         sender={sender}
-        extra={readOnly ? undefined : composerExtra}
+        mic={readOnly ? undefined : composerMic}
         dropRef={rootRef}
         onDragging={setDropping}
       />
