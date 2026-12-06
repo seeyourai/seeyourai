@@ -10,8 +10,8 @@ const orb = `!!document.querySelector('.talk-head-face canvas, .talk-head-face .
 export const scenes: Scene[] = [
   shot('mail-pick-bot', "Bot Mail, after a bot is picked: that bot's letters", 'fixes', {
     motion: 'reduce', path: '/mail', size: [1000, 560],
-    ready: `[...document.querySelectorAll('.split-list .frow')].some(e => e.textContent.includes('helperbot'))`,
-    act: click('.split-list .frow', 'helperbot'),
+    ready: `[...document.querySelectorAll('.split-list [data-slot="item"]')].some(e => e.textContent.includes('helperbot'))`,
+    act: click('.split-list [data-slot="item"]', 'helperbot'),
     then: `document.body.innerText.includes('say hello')`,
   }),
   // The page's bot list answered empty, as on a machine where no bot is made yet.

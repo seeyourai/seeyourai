@@ -8,7 +8,15 @@ import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading, Stat } from '../components/basics.tsx'
 import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { BotPicture } from '../components/BotPicture.tsx'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Item } from '@/components/ui/item'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { cn } from '@/lib/utils'
+import { Section } from '../components/Section.tsx'
 
+const ALL = '__all__'
 const WINDOWS = [
   { h: 6, label: '6h' },
   { h: 24, label: '24h' },
@@ -23,7 +31,7 @@ const toolTone = (kind: 'tool' | 'mcp'): string => (kind === 'mcp' ? 'bg-brand' 
 function RankedTools({ tools }: { tools: ToolStat[] }) {
   const max = Math.max(1, ...tools.map(t => t.total))
   return (
-    <div className="card">
+    <Card><CardContent>
       <div className="tiny faint uppercase tracking-[.08em] mb-3">
         Tools used
       </div>
@@ -43,7 +51,7 @@ function RankedTools({ tools }: { tools: ToolStat[] }) {
         ))}
         {tools.length === 0 && <div className="empty">No tool calls in this window.</div>}
       </div>
-    </div>
+    </CardContent></Card>
   )
 }
 
@@ -61,7 +69,7 @@ function McpUsage({ mcp }: { mcp: McpStat[] }) {
   }, [mcp])
 
   return (
-    <div className="card">
+    <Card><CardContent>
       <div className="tiny faint uppercase tracking-[.08em] mb-3">
         MCP servers &amp; tools
       </div>
@@ -77,15 +85,15 @@ function McpUsage({ mcp }: { mcp: McpStat[] }) {
           </div>
           <div className="chips">
             {g.tools.sort((a, b) => b.count - a.count).map(t => (
-              <span key={t.tool} className="tag" title={`${t.count} calls${t.fail ? `, ${t.fail} failed` : ''}`}>
+              <Badge key={t.tool} variant="dashed" className="h-auto py-0.5" title={`${t.count} calls${t.fail ? `, ${t.fail} failed` : ''}`}>
                 {t.tool} <span className="faint">{t.count}</span>
                 {t.fail > 0 && <span className="text-err ml-1">!{t.fail}</span>}
-              </span>
+              </Badge>
             ))}
           </div>
         </div>
       ))}
-    </div>
+    </CardContent></Card>
   )
 }
 
@@ -94,13 +102,13 @@ function ToolCallDetail({ ev }: { ev: TelemetryEvent }) {
   const { hostOf } = useHostMap()
   const okColor = ev.ok === false ? 'text-err' : ev.ok === true ? 'text-ok' : 'text-faint'
   return (
-    <div className={`card ${ev.kind === 'mcp' ? 'border-[rgba(249,115,22,.4)]' : ''}`}>
+    <Card className={cn(ev.kind === 'mcp' && 'ring-brand/40')}><CardContent>
       <div className="row between">
         <span className="row gap-2">
           <BotPicture bot={ev.bot} size="xs" />
           <b className="mono-sm">{ev.kind === 'mcp' ? `${ev.mcpServer} / ${ev.tool}` : ev.tool}</b>
-          {ev.kind === 'mcp' && <span className="tag text-brand border-[rgba(249,115,22,.4)]">MCP</span>}
-          {ev.isSidechain && <span className="tag">subagent</span>}
+          {ev.kind === 'mcp' && <Badge variant="brand">MCP</Badge>}
+          {ev.isSidechain && <Badge variant="dashed">subagent</Badge>}
         </span>
         <span className={`tiny mono-sm ${okColor}`}>
           {ev.ok === false ? 'failed' : ev.ok === true ? 'ok' : 'pending'} · {dur(ev.durationMs)}
@@ -110,7 +118,7 @@ function ToolCallDetail({ ev }: { ev: TelemetryEvent }) {
       <div className="tiny faint mono-sm mt-2">
         {qualify(ev.bot, hostOf(ev.bot))} · session {ev.session} · {new Date(ev.ts).toLocaleString()} · {ev.model ?? 'model n/a'}
       </div>
-    </div>
+    </CardContent></Card>
   )
 }
 
@@ -130,18 +138,20 @@ function TraceTimeline({ events, onPick, picked }: {
   const span = Math.max(1, max - min)
 
   return (
-    <div className="card list max-h-[60vh] overflow-auto">
+    <Card className="max-h-[60vh] gap-0 overflow-auto py-1">
       {rows.map(e => {
         const start = ((new Date(e.ts).getTime() - min) / span) * 100
         const width = Math.max(0.6, ((e.durationMs ?? 0) / span) * 100)
         const barColor = e.ok === false ? 'bg-err' : e.kind === 'mcp' ? 'bg-brand' : 'bg-(--c)'
         const laneVars = { '--l': `${start}%`, '--w': `${width}%`, '--c': botColor(e.bot) } as CSSProperties
         return (
-          <div
+          <Item
             key={e.id}
-            className={`frow block py-[7px] px-2 ${picked === e.id ? 'bg-raised' : ''}`}
+            size="xs"
+            className={cn('cursor-pointer rounded-none border-0 border-b border-b-line-soft py-[7px] last:border-b-0 hover:bg-raised', picked === e.id && 'bg-raised')}
             onClick={() => onPick(e.id)}
           >
+            <div className="w-full min-w-0">
             <div className="row gap-2 mb-1">
               <span className={`dot ${toolTone(e.kind)}`} />
               <span className="mono-sm text-[11px]">
@@ -151,16 +161,17 @@ function TraceTimeline({ events, onPick, picked }: {
                 {e.title}
               </span>
               <span className="tiny faint mono-sm flex-none">{dur(e.durationMs)}</span>
-              {e.ok === false && <span className="tag err flex-none">fail</span>}
+              {e.ok === false && <Badge variant="destructive" className="flex-none">fail</Badge>}
             </div>
             {/* the waterfall lane */}
             <div className="relative h-1 bg-line-soft rounded-[2px]">
               <div className={`absolute left-(--l) w-(--w) h-full rounded-[2px] ${barColor}`} style={laneVars} />
             </div>
-          </div>
+            </div>
+          </Item>
         )
       })}
-    </div>
+    </Card>
   )
 }
 
@@ -179,18 +190,17 @@ export function InsightsView() {
     <>
       <div className="row between flex-wrap gap-2.5">
         <div className="chips">
-          <span className={`chip ${bot === null ? 'on' : ''}`} onClick={() => setBot(null)}>all bots</span>
-          {t.bots.map(b => (
-            <span key={b} className={`chip ${bot === b ? 'on' : ''}`} onClick={() => setBot(b)}>
-              <BotName bot={b} host={hostOf(b)} picture />
-            </span>
+          {[null, ...t.bots].map(b => (
+            <Button key={b ?? ALL} type="button" variant={bot === b ? 'secondary' : 'outline'} size="sm" className="rounded-full max-desk:min-h-11" aria-pressed={bot === b} onClick={() => setBot(b)}>
+              {b === null ? 'all bots' : <BotName bot={b} host={hostOf(b)} picture />}
+            </Button>
           ))}
         </div>
-        <div className="chips">
-          {WINDOWS.map(w => (
-            <span key={w.h} className={`chip ${hours === w.h ? 'on' : ''}`} onClick={() => setHours(w.h)}>{w.label}</span>
-          ))}
-        </div>
+        <Tabs value={String(hours)} onValueChange={v => setHours(Number(v))}>
+          <TabsList aria-label="Time window" className="h-10 max-desk:h-11 pointer-coarse:h-11">
+            {WINDOWS.map(w => <TabsTrigger key={w.h} value={String(w.h)} className="px-3">{w.label}</TabsTrigger>)}
+          </TabsList>
+        </Tabs>
       </div>
 
       {state.error && <div className="mt-2.5"><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
@@ -207,13 +217,14 @@ export function InsightsView() {
         <McpUsage mcp={t.summary.mcp} />
       </div>
 
-      <div className="h2">Trace {t.truncated && <span className="tiny faint">(newest {t.events.length})</span>}</div>
-      <div className="grid cols2">
-        <TraceTimeline events={t.events} onPick={setPicked} picked={picked} />
-        <div>
-          {pickedEv ? <ToolCallDetail ev={pickedEv} /> : <div className="empty">Pick a call to see its detail.</div>}
+      <Section title="Trace" note={t.truncated ? `(newest ${t.events.length})` : undefined} className="mt-6">
+        <div className="grid cols2">
+          <TraceTimeline events={t.events} onPick={setPicked} picked={picked} />
+          <div>
+            {pickedEv ? <ToolCallDetail ev={pickedEv} /> : <div className="empty">Pick a call to see its detail.</div>}
+          </div>
         </div>
-      </div>
+      </Section>
     </>
   )
 }

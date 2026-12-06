@@ -11,6 +11,11 @@ import { api, ApiError, compact, shortModel, type Capacity, type CapacityAgentNo
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { Panel, Stat } from '../components/basics.tsx'
 import { modelColor } from '../components/CostTimeline.tsx'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Section } from '../components/Section.tsx'
 
 const WINDOWS: Array<{ id: CapacityWindow; label: string }> = [
   { id: 'now', label: 'Now' },
@@ -32,7 +37,7 @@ function span(ms: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`
 }
 
-const label = (k: string) => <div className="tiny faint uppercase tracking-[.08em] mb-2.5">{k}</div>
+const label = (k: string) => <div className="tiny faint uppercase tracking-[.08em]">{k}</div>
 
 function ModelDot({ model }: { model: string | null }) {
   return <span className="dot bg-(--c)" style={{ '--c': model ? modelColor(model) : '#555' } as CSSProperties} />
@@ -60,18 +65,20 @@ function PlanCard({ plan: polled }: { plan: PlanMeter }) {
       setBusy(false)
     }
   }
-  const button = <button className="btn ghost slim" disabled={busy} onClick={() => void refresh()}>{busy ? 'Reading…' : 'Refresh'}</button>
+  const button = <Button variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>{busy ? 'Reading…' : 'Refresh'}</Button>
   const foot = note && <div className="tiny faint mt-2">{note}</div>
   if (!plan.ok) {
     return (
-      <div className="card">
-        <div className="row between">
-          {label('Plan meter')}
-          <span className="mb-2.5">{button}</span>
-        </div>
-        <div className="small muted">Not read yet. It fills in when a bot session starts, after <code>seeyourai plan</code> runs on this machine, or on Refresh.</div>
-        {foot}
-      </div>
+      <Card>
+        <CardContent>
+          <div className="row between mb-2.5">
+            {label('Plan meter')}
+            {button}
+          </div>
+          <div className="small muted">Not read yet. It fills in when a bot session starts, after <code>seeyourai plan</code> runs on this machine, or on Refresh.</div>
+          {foot}
+        </CardContent>
+      </Card>
     )
   }
   const rows = [
@@ -81,10 +88,10 @@ function PlanCard({ plan: polled }: { plan: PlanMeter }) {
   ]
   const age = plan.ageSeconds < 90 ? 'just now' : `${span(plan.ageSeconds * 1000)} ago`
   return (
-    <div className="card">
-      <div className="row between gap-2">
+    <Card><CardContent>
+      <div className="row between mb-2.5 gap-2">
         {label(`Plan meter${plan.plan ? ` · ${plan.plan}` : ''}`)}
-        <span className="row gap-2 mb-2.5">
+        <span className="row gap-2">
           <span className="tiny faint">read {age}</span>
           {button}
         </span>
@@ -101,7 +108,7 @@ function PlanCard({ plan: polled }: { plan: PlanMeter }) {
         ))}
       </div>
       {foot}
-    </div>
+    </CardContent></Card>
   )
 }
 
@@ -114,10 +121,10 @@ function TokenSplit({ t }: { t: CapacityTokens }) {
   ]
   const sum = total(t) || 1
   return (
-    <div className="card">
-      <div className="row between">
+    <Card><CardContent>
+      <div className="row between mb-2.5">
         {label('Sub-agent tokens')}
-        <span className="mono-sm mb-2.5">{compact(total(t))}</span>
+        <span className="mono-sm">{compact(total(t))}</span>
       </div>
       <div className="flex h-2.5 rounded-full overflow-hidden bg-raised">
         {parts.filter(p => p.v > 0).map(p => <div key={p.k} className={`w-(--w) ${p.c}`} style={{ '--w': `${(p.v / sum) * 100}%` } as CSSProperties} />)}
@@ -130,15 +137,15 @@ function TokenSplit({ t }: { t: CapacityTokens }) {
           </span>
         ))}
       </div>
-    </div>
+    </CardContent></Card>
   )
 }
 
 function Ranked({ title, rows }: { title: string; rows: Array<{ key: string; name: ReactNode; tokens: number; sub: string }> }) {
   const max = Math.max(1, ...rows.map(r => r.tokens))
   return (
-    <div className="card">
-      {label(title)}
+    <Card><CardContent>
+      <div className="mb-2.5">{label(title)}</div>
       {rows.length === 0 && <div className="small faint">None in this window.</div>}
       <div className="list">
         {rows.map(r => (
@@ -151,7 +158,7 @@ function Ranked({ title, rows }: { title: string; rows: Array<{ key: string; nam
           </div>
         ))}
       </div>
-    </div>
+    </CardContent></Card>
   )
 }
 
@@ -167,7 +174,7 @@ function AgentRow({ n }: { n: CapacityAgentNode }) {
           {n.parentModel && n.model && n.parentModel !== n.model && <span className="faint">{shortModel(n.parentModel)} → </span>}
           <span className={n.model ? 'text-(--c)' : ''} style={n.model ? ({ '--c': modelColor(n.model) } as CSSProperties) : undefined}>{shortModel(n.model ?? 'unknown')}</span>
         </span>
-        {n.agentType && <span className="tag">{n.agentType}</span>}
+        {n.agentType && <Badge variant="dashed">{n.agentType}</Badge>}
         {n.description && <span className="small muted flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap max-[601px]:basis-full max-[601px]:order-5 max-[601px]:whitespace-normal max-[601px]:pl-[15px]">{n.description}</span>}
         <span className="flex-none ml-auto mono-sm faint">d{n.depth} · {span(n.runMs)} · {compact(total(n.tokens))}</span>
       </div>
@@ -178,17 +185,17 @@ function AgentRow({ n }: { n: CapacityAgentNode }) {
 
 function SessionTree({ s }: { s: CapacitySession }) {
   return (
-    <div className="card py-3 px-3.5">
+    <Card size="sm"><CardContent>
       <div className="row flex-wrap gap-2">
         <span className={`dot ${s.live ? 'ok' : 'off'}`} title={s.live ? 'live session' : 'not the live session'} />
         <b className="small">{s.bot}</b>
         <span className="mono-sm faint">{s.session}</span>
-        <span className="pill"><ModelDot model={s.model} /> lead {shortModel(s.model ?? 'unknown')}</span>
+        <Badge variant="outline"><ModelDot model={s.model} /> lead {shortModel(s.model ?? 'unknown')}</Badge>
         <span className="flex-1" />
         <span className="tiny faint">{s.agents} sub-agent{s.agents === 1 ? '' : 's'}{s.running ? ` · ${s.running} running` : ''} · {compact(total(s.tokens))}</span>
       </div>
       {s.tree.length > 0 && <div className={`${KIDS} mt-2`}>{s.tree.map(n => <AgentRow key={n.id} n={n} />)}</div>}
-    </div>
+    </CardContent></Card>
   )
 }
 
@@ -197,9 +204,11 @@ function Body({ c }: { c: Capacity }) {
   return (
     <>
       {c.takeaways.length > 0 && (
-        <div className="card flex flex-col gap-1.5 border-l-[3px] border-l-accent-from">
-          {c.takeaways.map(t => <div key={t} className="small">{t}</div>)}
-        </div>
+        <Card className="border-l-[3px] border-l-accent-from">
+          <CardContent className="flex flex-col gap-1.5">
+            {c.takeaways.map(t => <div key={t} className="small">{t}</div>)}
+          </CardContent>
+        </Card>
       )}
 
       <div className="grid cols4 pairs mt-3">
@@ -226,22 +235,23 @@ function Body({ c }: { c: Capacity }) {
       </div>
 
       {(c.handoffs.length > 0 || c.byType.length > 0) && (
-        <div className="card mt-3">
-          {label('Who spawned what')}
+        <Card className="mt-3"><CardContent>
+          <div className="mb-2.5">{label('Who spawned what')}</div>
           <div className="chips">
             {c.handoffs.map(h => (
-              <span key={`${h.from}>${h.to}`} className="pill"><ModelDot model={h.from} />{shortModel(h.from)} → <ModelDot model={h.to} />{shortModel(h.to)} <b>×{h.agents}</b></span>
+              <Badge key={`${h.from}>${h.to}`} variant="outline"><ModelDot model={h.from} />{shortModel(h.from)} → <ModelDot model={h.to} />{shortModel(h.to)} <b>×{h.agents}</b></Badge>
             ))}
-            {c.byType.map(t => <span key={t.type} className="pill">{t.type} <b>×{t.agents}</b></span>)}
+            {c.byType.map(t => <Badge key={t.type} variant="outline">{t.type} <b>×{t.agents}</b></Badge>)}
           </div>
           <div className="tiny faint mt-2">Any model can start a sub-agent on any other. The tokens count against the sub-agent's model.</div>
-        </div>
+        </CardContent></Card>
       )}
 
-      <div className="h2">Sessions</div>
-      {c.sessions.length === 0
-        ? <div className="empty">No bot sessions or sub-agents in this window.</div>
-        : <div className="grid gap-2.5">{c.sessions.map(s => <SessionTree key={`${s.bot}/${s.session}`} s={s} />)}</div>}
+      <Section title="Sessions" className="mt-6">
+        {c.sessions.length === 0
+          ? <div className="empty">No bot sessions or sub-agents in this window.</div>
+          : <div className="grid gap-2.5">{c.sessions.map(s => <SessionTree key={`${s.bot}/${s.session}`} s={s} />)}</div>}
+      </Section>
     </>
   )
 }
@@ -253,11 +263,11 @@ export function CapacityView() {
   const state = usePoll(() => api.capacity(win), win === 'now' ? 10_000 : 30_000, [win])
   return (
     <>
-      <div className="chips mb-3.5">
-        {WINDOWS.map(w => (
-          <span key={w.id} className={`chip ${w.id === win ? 'on' : ''}`} onClick={() => navigate(`/capacity?window=${w.id}`)}>{w.label}</span>
-        ))}
-      </div>
+      <Tabs value={win} onValueChange={v => navigate(`/capacity?window=${v}`)} className="mb-3.5">
+        <TabsList aria-label="Time window" className="h-10 max-w-full max-desk:h-11 pointer-coarse:h-11">
+          {WINDOWS.map(w => <TabsTrigger key={w.id} value={w.id} className="px-3">{w.label}</TabsTrigger>)}
+        </TabsList>
+      </Tabs>
       {/* The last window's numbers are not this one's: show loading until the new answer is in. */}
       <Panel state={state.data?.window === win ? state : { data: null, error: state.error, loading: true }} what="Reading agents">
         {c => <Body c={c} />}

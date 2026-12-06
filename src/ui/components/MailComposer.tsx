@@ -11,7 +11,14 @@ import { api } from '../api.ts'
 import { appendTranscript, createDictation, createHoldInput, draftAfterSend, micChoice, type Dictation, type DictationState, type HoldInput } from '../dictation.ts'
 import { usePoll } from '../hooks.ts'
 import { domRecorder, micSupported } from '../../../packages/talk-sdk/src/browser/dom-mic.ts'
+import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 import { SpeechSetup } from './SpeechSetup.tsx'
+
+// Hold to dictate: a press must not scroll, select or open a long-press menu; while it records, the brand gradient and a pulse.
+const MIC = 'flex-none touch-none select-none [-webkit-touch-callout:none] [&>*]:pointer-events-none'
+const MIC_LISTENING = 'border-transparent bg-linear-to-r from-accent-from to-accent-to text-primary-foreground animate-[mic-pulse_1.1s_ease-in-out_infinite]'
 
 const MIC_SVG = (
   <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -87,9 +94,10 @@ function MicButton({ bot, onText, disabled, onStatus }: {
   useEffect(() => () => onStatus(''), [onStatus]) // gone: no stale line under the box
   const recording = st.phase === 'starting' || st.phase === 'recording'
   return (
-    <button
+    <Button
       type="button"
-      className={`btn ghost mic ${st.phase === 'recording' ? 'listening' : ''}`}
+      variant="outline"
+      className={cn(MIC, st.phase === 'recording' && MIC_LISTENING)}
       aria-label={recording ? 'Recording — let go to stop' : st.phase === 'transcribing' ? 'Transcribing' : 'Hold to dictate'}
       aria-pressed={recording}
       disabled={disabled || st.phase === 'transcribing'}
@@ -100,7 +108,7 @@ function MicButton({ bot, onText, disabled, onStatus }: {
       title="Hold to dictate, or hold Space (transcribed on this host)"
     >
       {MIC_SVG}
-    </button>
+    </Button>
   )
 }
 
@@ -139,18 +147,18 @@ export function MailComposer({ onSend, sending, placeholder, voiceBot }: {
       <MicButton bot={voiceBot!} disabled={sending} onStatus={setMicStatus}
         onText={t => setDraft(d => appendTranscript(d, t))} />
     ) : (
-      <button type="button" className="btn ghost mic" aria-label="Set up speech" title="Set up speech to text"
+      <Button type="button" variant="outline" className={MIC} aria-label="Set up speech" title="Set up speech to text"
         aria-expanded={settingUp} onClick={() => setSettingUp(o => !o)}>
         {MIC_SVG}
-      </button>
+      </Button>
     )
   }
 
   return (
     <div className="mt-2.5">
       <div className="row gap-2 items-end">
-        <textarea
-          className="field resize-none min-h-10 font-(family-name:--font)"
+        <Textarea
+          className="min-h-10 resize-none"
           rows={1}
           placeholder={placeholder}
           value={draft}
@@ -161,9 +169,9 @@ export function MailComposer({ onSend, sending, placeholder, voiceBot }: {
           }}
         />
         {mic}
-        <button className="btn" disabled={sending || !draft.trim()} onClick={() => void submit()}>
+        <Button disabled={sending || !draft.trim()} onClick={() => void submit()}>
           {sending ? 'sending…' : 'Send'}
-        </button>
+        </Button>
       </div>
       {choice === 'mic' && micStatus && <div className="small muted mt-1" aria-live="polite">{micStatus}</div>}
       {choice === 'setup' && settingUp && (

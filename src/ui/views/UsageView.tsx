@@ -11,6 +11,8 @@ import { api, compact, money, type Usage } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { Panel, Stat } from '../components/basics.tsx'
 import { CostTimeline } from '../components/CostTimeline.tsx'
+import { Card, CardContent } from '@/components/ui/card'
+import { Section } from '../components/Section.tsx'
 
 /** Cost split across input / output / cache, as one proportional bar. */
 function CostSplit({ u }: { u: Usage }) {
@@ -23,7 +25,7 @@ function CostSplit({ u }: { u: Usage }) {
   const total = parts.reduce((a, p) => a + p.v, 0) || 1
 
   return (
-    <div className="card">
+    <Card><CardContent>
       <div className="row between mb-2.5">
         <span className="tiny faint uppercase tracking-[.08em]">Where the money goes</span>
         <span className="mono-sm">{money(total)}</span>
@@ -45,7 +47,7 @@ function CostSplit({ u }: { u: Usage }) {
         Cache reads are billed at a fraction of input price — a large cache-read
         share is the pricing working, not waste.
       </div>
-    </div>
+    </CardContent></Card>
   )
 }
 
@@ -53,7 +55,7 @@ function CostSplit({ u }: { u: Usage }) {
 function Ranked({ title, rows }: { title: string; rows: { label: string; value: number; sub?: string }[] }) {
   const max = Math.max(1, ...rows.map(r => r.value))
   return (
-    <div className="card">
+    <Card><CardContent>
       <div className="tiny faint uppercase tracking-[.08em] mb-3">{title}</div>
       <div className="list">
         {rows.map(r => (
@@ -69,7 +71,7 @@ function Ranked({ title, rows }: { title: string; rows: { label: string; value: 
           </div>
         ))}
       </div>
-    </div>
+    </CardContent></Card>
   )
 }
 
@@ -93,11 +95,13 @@ export function UsageView() {
             <Stat n={compact(u.totals.messages)} k="messages" />
           </div>
 
-          <div className="h2">Cost over time</div>
-          <CostTimeline usage={u} />
+          <Section title="Cost over time" className="mt-6">
+            <CostTimeline usage={u} />
+          </Section>
 
-          <div className="h2">Breakdown</div>
-          <CostSplit u={u} />
+          <Section title="Breakdown" className="mt-6">
+            <CostSplit u={u} />
+          </Section>
 
           <div className="grid cols2 mt-3">
             <Ranked

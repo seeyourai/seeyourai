@@ -5,7 +5,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type HarnessUpdateInfo, type HarnessUpdateRun } from '../api.ts'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
 import { ErrorBox, Loading } from './basics.tsx'
+import { Section } from './Section.tsx'
 
 const OUTCOME: Record<NonNullable<HarnessUpdateRun['outcome']>, { text: string; tone: 'ok' | 'warn' | 'err' }> = {
   'updated': { text: 'Updated', tone: 'ok' },
@@ -89,11 +93,9 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
   const o = run?.outcome ? OUTCOME[run.outcome] : null
   return (
     <div data-testid="harness-update">
-      <div className="row between">
-        <div className="h2">This harness</div>
-        {!waiting && <button className="btn ghost slim mt-3.5" onClick={onCheck}>Check now</button>}
-      </div>
-      <div className="card">
+      <Section title="This harness" action={!waiting && <Button variant="outline" size="sm" onClick={onCheck}>Check now</Button>}>
+      <Card>
+        <CardContent>
         {error && <ErrorBox error={error} />}
         {!info && !error && <Loading what="Looking" />}
         {info && (
@@ -113,7 +115,7 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
         {!waiting && info?.binary && info.available && (
           <div className="mt-2.5" data-testid="harness-release">
             <b className="small">{info.downgrade ? `Older release: ${info.target} (installing it is a downgrade)` : `New release: ${info.target}`}</b>
-            <div className="mt-2"><button className="btn" disabled={starting} onClick={onUpdate}>{info.downgrade ? 'Downgrade' : 'Update'}</button></div>
+            <div className="mt-2"><Button disabled={starting} onClick={onUpdate}>{info.downgrade ? 'Downgrade' : 'Update'}</Button></div>
           </div>
         )}
         {!waiting && !info?.binary && info?.available && (
@@ -123,19 +125,19 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
               {(info.commits ?? []).map(c => <li key={c.sha}><code>{c.sha}</code> {c.subject}</li>)}
               {(info.ahead ?? 0) > (info.commits?.length ?? 0) && <li className="muted">… and {(info.ahead ?? 0) - (info.commits?.length ?? 0)} more</li>}
             </ul>
-            <button className="btn" disabled={starting} onClick={onUpdate}>Update</button>
+            <Button disabled={starting} onClick={onUpdate}>Update</Button>
           </div>
         )}
         {!waiting && run && run.state === 'done' && o && (
           <div className="mt-3" data-testid="harness-last-run">
-            <span className={`tag ${o.tone}`}>{o.text}</span>
+            <Badge variant={o.tone === 'ok' ? 'ok' : o.tone === 'warn' ? 'warn' : 'destructive'}>{o.text}</Badge>
             <span className="tiny faint"> {finished ? '' : 'last run '}{when(run.finishedAt)}{run.oldVersion ? ` · ${run.oldVersion}${run.newVersion ? ` → ${run.newVersion}` : ''}` : run.oldSha ? ` · ${run.oldSha.slice(0, 7)}${run.newSha ? ` → ${run.newSha.slice(0, 7)}` : ''}` : ''}</span>
             {run.outcome === 'rollback-unhealthy' && run.restored !== undefined && (
               <div className="small mt-1" data-testid="harness-restored"><b>{run.oldVersion ? (run.restored ? `The binary was put back to ${run.oldVersion}.` : 'The binary was NOT put back.') : run.restored ? `The checkout was restored to ${run.oldSha?.slice(0, 7) ?? 'the old commit'}.` : 'The checkout was NOT restored.'}</b></div>
             )}
             {run.reason && <div className="small mt-1">{run.reason}</div>}
             {run.todo && <div className="small mt-1">{run.todo}</div>}
-            {finished && run.outcome === 'updated' && <button className="btn slim mt-2" onClick={() => location.reload()}>Reload the page</button>}
+            {finished && run.outcome === 'updated' && <Button size="sm" className="mt-2" onClick={() => location.reload()}>Reload the page</Button>}
             {run.log.length > 0 && (
               <details className="mt-1.5">
                 <summary className="tiny faint">Output</summary>
@@ -146,13 +148,15 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
         )}
         {!waiting && run?.interrupted && (
           <div className="mt-3">
-            <span className="tag err">Interrupted</span>
+            <Badge variant="destructive">Interrupted</Badge>
             <div className="small mt-1">The update's process ended part way. Run <code>seeyourai update</code> on the machine to see where it is.</div>
             {run.restore && <div className="small mt-1" data-testid="harness-restore">If the dashboard misbehaves, put the old code back with <code>{run.restore}</code>, then <code>seeyourai daemon restart</code>.</div>}
             {(run.childLog?.length ?? 0) > 0 && <pre className="tiny whitespace-pre-wrap">{run.childLog!.join('\n')}</pre>}
           </div>
         )}
-      </div>
+        </CardContent>
+      </Card>
+      </Section>
     </div>
   )
 }

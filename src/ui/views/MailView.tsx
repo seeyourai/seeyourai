@@ -12,6 +12,11 @@ import { Empty, ErrorBox, Loading } from '../components/basics.tsx'
 import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { MailComposer } from '../components/MailComposer.tsx'
 import { LinkedText } from '../components/LinkedText.tsx'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Item } from '@/components/ui/item'
+import { cn } from '@/lib/utils'
 
 // Honest wording for a message's state, from the operator's seat.
 function stateLabel(m: InboxMessageView): { text: string; tone: string } {
@@ -26,14 +31,16 @@ function stateLabel(m: InboxMessageView): { text: string; tone: string } {
 }
 
 // The accent-gradient unread count.
-const UNREAD = 'text-[#fff] [background:linear-gradient(90deg,var(--accent-from),var(--accent-to))] border-transparent'
+const UNREAD = 'border-transparent bg-linear-to-r from-accent-from to-accent-to text-primary-foreground'
 
 // A star that pins/unpins a bot without triggering the row's select.
 function PinStar({ pinned, onToggle }: { pinned: boolean; onToggle: () => void }) {
   return (
-    <button
+    <Button
       type="button"
-      className="pinstar"
+      variant="ghost"
+      size="icon-xs"
+      className="flex-none text-faint"
       aria-label={pinned ? 'Unpin bot' : 'Pin bot'}
       aria-pressed={pinned}
       title={pinned ? 'Unpin' : 'Pin for quick access'}
@@ -42,7 +49,7 @@ function PinStar({ pinned, onToggle }: { pinned: boolean; onToggle: () => void }
       <svg viewBox="0 0 24 24" width="14" height="14" fill={pinned ? 'var(--brand)' : 'none'} stroke={pinned ? 'var(--brand)' : 'currentColor'} strokeWidth="2" strokeLinejoin="round">
         <path d="M12 2.5l2.9 6.1 6.6.9-4.8 4.6 1.2 6.6L12 18.6 5.9 21.3l1.2-6.6L2.3 9.5l6.6-.9z"/>
       </svg>
-    </button>
+    </Button>
   )
 }
 
@@ -54,13 +61,14 @@ function PeerList({ peers, active, onPick, isPinned, onPin }: {
   onPin: (bot: string) => void
 }) {
   return (
-    <div className="card split-list">
+    <Card className="split-list gap-0 px-4">
       <div className="tiny faint uppercase tracking-[.08em] mb-2">Bots</div>
       {peers.length === 0 && <Empty>No bots yet.</Empty>}
       {peers.map(p => (
-        <div
+        <Item
           key={p.bot}
-          className={`frow justify-between border-l-2 ${active === p.bot ? 'bg-raised border-l-brand' : 'border-l-transparent'}`}
+          size="xs"
+          className={cn('cursor-pointer flex-nowrap justify-between rounded-none border-0 border-l-2 hover:bg-raised max-desk:min-h-11', active === p.bot ? 'bg-raised border-l-brand' : 'border-l-transparent')}
           onClick={() => onPick(p.bot)}
           title={p.running ? 'running' : 'not running'}
         >
@@ -75,15 +83,13 @@ function PeerList({ peers, active, onPick, isPinned, onPin }: {
           </span>
           <span className="row gap-1.5 flex-none">
             {p.unread > 0 && (
-              <span className={`tag ${UNREAD}`}>
-                {p.unread}
-              </span>
+              <Badge className={UNREAD}>{p.unread}</Badge>
             )}
             <PinStar pinned={isPinned(p.bot)} onToggle={() => onPin(p.bot)} />
           </span>
-        </div>
+        </Item>
       ))}
-    </div>
+    </Card>
   )
 }
 
@@ -102,10 +108,10 @@ function PinnedRow({ pins, unreadOf, hostOf, active, onPick }: {
       {pins.map(bot => {
         const u = unreadOf(bot)
         return (
-          <span key={bot} className={`chip ${active === bot ? 'on' : ''}`} onClick={() => onPick(bot)}>
+          <Button key={bot} type="button" variant={active === bot ? 'secondary' : 'outline'} size="sm" className="rounded-full max-desk:min-h-11" aria-pressed={active === bot} onClick={() => onPick(bot)}>
             <BotName bot={bot} host={hostOf(bot)} picture />
-            {u > 0 && <span className={`tag ${UNREAD} ml-1`}>{u}</span>}
-          </span>
+            {u > 0 && <Badge className={cn(UNREAD, 'ml-1')}>{u}</Badge>}
+          </Button>
         )
       })}
     </div>
@@ -167,7 +173,7 @@ function Conversation({ bot, host, onRead }: { bot: string; host: string | null;
       {conv.error && !conv.data && <ErrorBox error={conv.error} />}
       {!conv.data && conv.loading && <Loading what={`Loading conversation with ${bot}`} />}
       {conv.data && (
-        <div className="card flex flex-col max-h-[56vh] overflow-auto">
+        <Card className="max-h-[56vh] gap-0 overflow-auto px-4">
           {messages.length === 0 && <Empty>No messages with {qualify(bot, host)} yet — say hello.</Empty>}
           {messages.map(m => {
             const st = stateLabel(m)
@@ -184,7 +190,7 @@ function Conversation({ bot, host, onRead }: { bot: string; host: string | null;
             )
           })}
           <div ref={endRef} />
-        </div>
+        </Card>
       )}
 
       {sendErr && <div className="mt-2"><ErrorBox error={sendErr} /></div>}
@@ -251,7 +257,7 @@ export function MailView() {
           Your inbox as <span className="mono-sm">claude_dispatch</span> — message any bot, no account needed.
         </span>
         <span className="row gap-2">
-          {totalUnread > 0 && <span className="pill"><b>{totalUnread}</b> unread</span>}
+          {totalUnread > 0 && <Badge variant="outline"><b>{totalUnread}</b> unread</Badge>}
         </span>
       </div>
 
