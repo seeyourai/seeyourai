@@ -17,7 +17,8 @@ pushes its folder, and runs its schedules. Read the reference that fits the requ
 ## Your board
 
 Every bot has a board on its dashboard page (the Board tab): what you are doing and what you
-need to do. It lives in `backlog/` in your folder, in [Backlog.md](https://github.com/MrLesk/Backlog.md)'s
+need to do. The person who runs you sees it there, so keep your tasks here; if you keep a
+board or task list of your own somewhere else, move it here. It lives in `backlog/` in your folder, in [Backlog.md](https://github.com/MrLesk/Backlog.md)'s
 format: `backlog/config.yml` (the statuses, `To Do`, `In Progress`, `Done` by default) and one
 Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML frontmatter (`id`,
 `title`, `status`, `assignee`, `labels`, `ordinal` ...) and a body (`## Description`).

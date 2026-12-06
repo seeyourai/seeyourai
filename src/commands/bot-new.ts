@@ -314,6 +314,12 @@ ${purpose || `(Not written yet. Ask the person who runs you what ${name} is for,
 
 Save durable facts to \`memory/\`, one fact per file, with one line each in
 \`memory/MEMORY.md\`. Read that file when a session starts. Never store secrets there.
+
+## Your board
+
+Keep track of what you are doing and what is next on your board: one Markdown file per task in
+\`backlog/tasks/\`, in the Backlog.md format. It shows on your page in the dashboard (the Board
+tab), so use it instead of a task list of your own. The seeyourai skill has the details.
 `
 }
 
