@@ -3,7 +3,7 @@
 // install.sh keeps a copy in bash (TOOL_HOME_DIRS / TOOL_DIRS); a test holds the two equal.
 
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 /** The folders under `home`, in the order they are looked in. */
 export const TOOL_HOME_DIRS = ['.local/bin', '.bun/bin', '.linuxbrew/bin'] as const
@@ -14,6 +14,16 @@ export const TOOL_SYSTEM_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/home/l
 /** All of them, for this account. */
 export function toolDirs(home: string = homedir()): string[] {
   return [...TOOL_HOME_DIRS.map(d => join(home, d)), ...TOOL_SYSTEM_DIRS]
+}
+
+/**
+ * The folders the `seeyourai` command is in, for a bot's PATH: the home's bin, where the
+ * installer puts it, and the folder of the running binary when that is the compiled
+ * `seeyourai` (it may have been installed elsewhere). No profile file is needed for either.
+ */
+export function selfBinDirs(seeyouraiHome: string, execPath: string = process.execPath): string[] {
+  const own = execPath && /^seeyourai(\.exe)?$/.test(basename(execPath)) ? [dirname(execPath)] : []
+  return [...new Set([join(seeyouraiHome, 'bin'), ...own])]
 }
 
 export type Tool = 'tmux' | 'claude' | 'git' | 'bun'
