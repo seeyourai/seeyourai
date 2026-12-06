@@ -166,6 +166,8 @@ describe('the layout and the writer', () => {
     expect(storeAttachment(botDir, join(home, 'gone.png'))).toMatchObject({ skipped: 'unreadable' })
     expect(ATTACHMENT_MAX_BYTES).toBe(10 * 1024 * 1024)
     expect(markerFiles('look\n[attached image: /a/b c.png]\n[attached file: /a/d.pdf]\nnot [attached image: /x.png]')).toEqual(['/a/b c.png', '/a/d.pdf'])
+    // A marker that carries the original name and size names the same file.
+    expect(markerFiles('[attached file: /a/b c/d.pdf | Q3 report.pdf | 20480 bytes]\n[attached image: /a/e.png | e.png | 5 bytes]')).toEqual(['/a/b c/d.pdf', '/a/e.png'])
   })
 
   test('a write that fails half way leaves the file as it was', () => {

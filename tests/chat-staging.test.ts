@@ -1,6 +1,6 @@
-// The chat composer stages picked pictures (removable thumbnails) and sends
-// them WITH the typed caption on Send, Telegram-style. Picking a
-// picture must not upload it at once with the caption sent separately.
+// The chat composer stages picked files (a picture as a removable thumbnail, any other file as a
+// chip) and sends them WITH the typed caption on Send, Telegram-style. Picking a file must not
+// upload it at once with the caption sent separately.
 
 import { test, expect, describe } from 'bun:test'
 import { addStaged, removeStaged, sendPlan, type StageFile } from '../src/ui/chat-staging.ts'
@@ -19,10 +19,24 @@ describe('addStaged', () => {
     const one = addStaged([], [img('a.png')], url).list
     expect(addStaged(one, [img('b.png')], url).list.map(s => s.file.name)).toEqual(['a.png', 'b.png'])
   })
-  test('a non-picture is refused by name, the rest still staged', () => {
-    const r = addStaged([], [{ name: 'x.pdf', size: 1, type: 'application/pdf' }, img('a.png')], url)
-    expect(r.list.map(s => s.file.name)).toEqual(['a.png'])
-    expect(r.error).toContain('x.pdf')
+  test('any file type is staged: a picture gets a thumbnail, anything else a chip with no url', () => {
+    const made: string[] = []
+    const r = addStaged([], [{ name: 'x.pdf', size: 1, type: 'application/pdf' }, img('a.png'), { name: 'v.mp4', size: 5, type: 'video/mp4' }, { name: 'raw', size: 2, type: '' }], f => { made.push(f.name); return url(f) })
+    expect(r.error).toBe('')
+    expect(r.list.map(s => [s.file.name, s.kind, s.url])).toEqual([
+      ['x.pdf', 'file', ''], ['a.png', 'image', 'blob:a.png'], ['v.mp4', 'file', ''], ['raw', 'file', ''],
+    ])
+    // An object URL is made for a picture only, so a file leaves nothing to revoke.
+    expect(made).toEqual(['a.png'])
+  })
+  test('the limits hold for any file: 10 files, 25 MB in total, each refusal named', () => {
+    const files = Array.from({ length: 12 }, (_, i) => ({ name: `f${i}.zip`, size: 10, type: 'application/zip' }))
+    const r = addStaged([], files, url)
+    expect(r.list).toHaveLength(10)
+    expect(r.error).toBe('Not added: f10.zip (max 10 per message), f11.zip (max 10 per message)')
+    const big = addStaged([], [{ name: 'a.mov', size: 20 * 1024 * 1024, type: 'video/quicktime' }, { name: 'b.mov', size: 6 * 1024 * 1024, type: 'video/quicktime' }], url)
+    expect(big.list.map(s => s.file.name)).toEqual(['a.mov'])
+    expect(big.error).toBe('Not added: b.mov (over 26MB in total)')
   })
   test('the count cap and the size cap are enforced, never silently', () => {
     const r = addStaged([], [img('a'), img('b'), img('c')], url, { maxFiles: 2 })

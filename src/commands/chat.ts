@@ -17,6 +17,7 @@ import {
 import { sleep as realSleep } from '../lib/system/proc.ts'
 import { readTail } from '../lib/claude/transcript.ts'
 import { spokenText } from '../lib/talk/talk-journal.ts'
+import { markerLine } from '../lib/channels/chat-markers.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
 
 export interface ChatMessage {
@@ -353,8 +354,9 @@ export function attachmentExt(filename: string | undefined, contentType: string 
   const fromName = String(filename ?? '')
     .replace(/[^a-zA-Z0-9._-]/g, '')
     .match(/\.([a-zA-Z0-9]{1,8})$/)
-  if (fromName) return `.${fromName[1]!.toLowerCase()}`
   const t = String(contentType ?? '').split(';')[0]!.trim().toLowerCase()
+  // A voice note recorded in the browser is audio in a .webm: the chat shows .webm as a video, .weba as sound.
+  if (fromName) return fromName[1]!.toLowerCase() === 'webm' && t.startsWith('audio/') ? '.weba' : `.${fromName[1]!.toLowerCase()}`
   const known: Record<string, string> = {
     'image/jpeg': '.jpg',
     'image/jpg': '.jpg',
@@ -541,8 +543,9 @@ export function attachmentPath(home: string, bot: string, id: string): string | 
  */
 export function attachmentMessage(caption: string, files: StoredAttachment[]): string {
   const head = caption.trim()
-  const lines = files.map(
-    f => `[attached ${f.contentType.startsWith('image/') ? 'image' : 'file'}: ${f.path}]`,
+  // The original name and size ride in the marker (see chat-markers.ts); a file with no name of its own has nothing to add.
+  const lines = files.map(f =>
+    markerLine(f.contentType.startsWith('image/') ? 'image' : 'file', f.path, f.name === f.id ? '' : f.name, f.size),
   )
   return [head, ...lines].filter(Boolean).join('\n')
 }

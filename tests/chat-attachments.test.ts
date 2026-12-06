@@ -115,8 +115,9 @@ describe('attachmentMessage', () => {
     const text = attachmentMessage('[Mia · Phone] look at this', [
       { id: 'x', path: '/home/.seeyourai/channels/b/web/attachments/x.jpg', name: 'x.jpg', size: 1, contentType: 'image/jpeg' },
     ])
+    // …and the name it came with and its size, for the file bubble.
     expect(text).toBe(
-      '[Mia · Phone] look at this\n[attached image: /home/.seeyourai/channels/b/web/attachments/x.jpg]',
+      '[Mia · Phone] look at this\n[attached image: /home/.seeyourai/channels/b/web/attachments/x.jpg | x.jpg | 1 bytes]',
     )
   })
 
@@ -126,7 +127,7 @@ describe('attachmentMessage', () => {
     ])
     // No leading blank line — an empty caption must not produce one, or the
     // model sees a message that starts with whitespace and reads as truncated.
-    expect(text).toBe('[attached file: /p/x.pdf]')
+    expect(text).toBe('[attached file: /p/x.pdf | x.pdf | 1 bytes]')
   })
 
   test('non-images are labelled as files, not images', () => {
@@ -134,7 +135,31 @@ describe('attachmentMessage', () => {
       { id: 'a', path: '/p/a.png', name: 'a.png', size: 1, contentType: 'image/png' },
       { id: 'b', path: '/p/b.pdf', name: 'b.pdf', size: 1, contentType: 'application/pdf' },
     ])
-    expect(text.split('\n')).toEqual(['[attached image: /p/a.png]', '[attached file: /p/b.pdf]'])
+    expect(text.split('\n')).toEqual(['[attached image: /p/a.png | a.png | 1 bytes]', '[attached file: /p/b.pdf | b.pdf | 1 bytes]'])
+  })
+})
+
+describe('attachmentMessage carries the original name and size', () => {
+  test('a stored file with a hostile name is written as one safe marker line', () => {
+    const text = attachmentMessage('', [
+      { id: 'main-ab12cd34.pdf', path: '/h/channels/b/web/attachments/main-ab12cd34.pdf', name: 'Q3 [draft]\n| x.pdf', size: 20480, contentType: 'application/pdf' },
+    ])
+    expect(text).toBe('[attached file: /h/channels/b/web/attachments/main-ab12cd34.pdf | Q3 (draft) - x.pdf | 20480 bytes]')
+    expect(text.split('\n')).toHaveLength(1)
+  })
+  test('a file with no name of its own (name = its id) adds nothing: the old line', () => {
+    expect(attachmentMessage('', [
+      { id: 'main-1.ogg', path: '/h/channels/b/web/attachments/main-1.ogg', name: 'main-1.ogg', size: 9, contentType: 'audio/ogg' },
+    ])).toBe('[attached file: /h/channels/b/web/attachments/main-1.ogg]')
+  })
+})
+
+describe('a video or voice note named .webm', () => {
+  test('video/webm keeps .webm (a video); audio/webm named .webm is stored as .weba (a voice note)', () => {
+    expect(attachmentExt('clip.webm', 'video/webm')).toBe('.webm')
+    expect(attachmentExt('clip.webm', 'audio/webm;codecs=opus')).toBe('.weba')
+    expect(attachmentExt('clip.mov', 'video/quicktime')).toBe('.mov')
+    expect(attachmentExt('clip.m4v', undefined)).toBe('.m4v')
   })
 })
 

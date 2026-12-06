@@ -6,10 +6,10 @@ import { test, expect, describe } from 'bun:test'
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { copyOutboundFiles, outboundExt, withMarkers, MAX_OUT_BYTES } from '../channels/web/outbound.ts'
+import { copyOutboundFiles, markerName as outboundMarkerName, outboundExt, withMarkers, MAX_OUT_BYTES } from '../channels/web/outbound.ts'
 import type { FilePolicy } from '../channels/web/file-policy.ts'
 import { attachmentsDir, attachmentPath } from '../src/commands/chat.ts'
-import { attachmentUrl, splitMarkers } from '../src/lib/channels/chat-markers.ts'
+import { attachmentUrl, markerLine, markerName, splitMarkers } from '../src/lib/channels/chat-markers.ts'
 
 /** An unrestricted bot's policy (file-policy.ts). */
 const ANY: FilePolicy = { kind: 'any' }
@@ -100,5 +100,46 @@ describe('outboundExt / withMarkers', () => {
     expect(text).toBe(`Here you go!\n[attached image: ${path}]`)
     expect(splitMarkers('alexbot', text).map(p => p.kind)).toEqual(['text', 'image'])
     expect(withMarkers('', [{ path, kind: 'image' }])).toBe(`[attached image: ${path}]`)
+  })
+})
+
+describe('the bot’s own files carry their real name and size', () => {
+  test('a sent file is a marker with the source file’s name and size, which the page reads back', () => {
+    const t = setup()
+    try {
+      const f = join(t.src, 'Trip photos (final).zip')
+      writeFileSync(f, new Uint8Array(1234))
+      const out = copyOutboundFiles(t.dir, 'voice', [f], ANY)
+      expect(out[0]).toMatchObject({ kind: 'file', name: 'Trip photos (final).zip', size: 1234 })
+      const text = withMarkers('Here.', out)
+      expect(text).toBe(`Here.\n[attached file: ${out[0]!.path} | Trip photos (final).zip | 1234 bytes]`)
+      expect(splitMarkers('alexbot', text)[1]).toMatchObject({ kind: 'file', label: 'Trip photos (final).zip', size: 1234 })
+    } finally {
+      t.done()
+    }
+  })
+  test('a video file is a video part for the page', () => {
+    const t = setup()
+    try {
+      const f = join(t.src, 'beach.mp4')
+      writeFileSync(f, new Uint8Array(10))
+      const text = withMarkers('', copyOutboundFiles(t.dir, 'voice', [f], ANY))
+      expect(splitMarkers('alexbot', text)[0]).toMatchObject({ kind: 'video', label: 'beach.mp4', size: 10 })
+    } finally {
+      t.done()
+    }
+  })
+  test('this process’s markerName is the page’s, and its marker line is the page’s', () => {
+    const names = ['a.pdf', 'a [1] | b.png', '../x/y.txt', 'C:\\a\\b', '\u202egnp.exe', `${'long'.repeat(60)}.docx`, '', '  spaced   out  ', 'ünïcode ✓.pdf']
+    for (const n of names) expect(outboundMarkerName(n)).toBe(markerName(n))
+    const path = '/h/channels/alexbot/web/attachments/voice-out-1.pdf'
+    for (const n of names) {
+      const mine = withMarkers('', [{ path, kind: 'file', name: n, size: 7 }])
+      expect(mine).toBe(markerLine('file', path, n, 7))
+    }
+  })
+  test('a marker with no name (an older caller) is the path-only line', () => {
+    const path = '/h/channels/alexbot/web/attachments/voice-out-1.pdf'
+    expect(withMarkers('', [{ path, kind: 'file' }])).toBe(`[attached file: ${path}]`)
   })
 })

@@ -819,7 +819,7 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 .nav-signout { flex: none; }
 
 /* ---------- ChatThread (components/ChatThread.tsx): /talk chat view ---------- */
-.chat-thread { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.chat-thread { display: flex; flex-direction: column; gap: 8px; min-width: 0; position: relative; }
 .chat-scroll {
   display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overscroll-behavior: contain;
   max-height: min(62vh, 640px); min-height: 160px; padding: 10px;
@@ -939,12 +939,65 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
   background: var(--raised); color: var(--text); font: inherit; cursor: pointer;
 }
 .chat-send:disabled, .chat-attach:disabled { opacity: .5; cursor: default; }
-.chat-viewer {
-  position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.88); display: flex; align-items: center; justify-content: center;
-  padding: 16px; cursor: zoom-out;
+/* Media viewer (MediaViewer.tsx): the stage takes the pointers (touch-action none, or the browser
+   scrolls and zooms the page instead); the picture is moved by a transform set from script. */
+.chat-viewer { position: fixed; inset: 0; z-index: 200; }
+.chat-viewer-stage {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  padding: 56px 8px 24px; box-sizing: border-box; background: rgba(0,0,0,var(--viewer-alpha, .92));
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-.chat-viewer-over { position: absolute; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; cursor: default; }
-.chat-viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.chat-viewer-stage[data-zoomed="1"] { cursor: grab; }
+.chat-viewer-stage img, .chat-viewer-stage video { max-width: 100%; max-height: 100%; object-fit: contain; will-change: transform; -webkit-user-drag: none; }
+.chat-viewer-bad { color: #fff; text-align: center; display: flex; flex-direction: column; gap: 6px; padding: 24px; }
+.chat-viewer-bar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 8px; pointer-events: none;
+  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  background: linear-gradient(rgba(0,0,0,.6), transparent);
+}
+.chat-viewer-count { flex: 1; color: #fff; font-variant-numeric: tabular-nums; }
+.chat-viewer-btn, .chat-viewer-nav {
+  pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; border: 0; cursor: pointer;
+  background: rgba(255,255,255,.16); color: #fff; font: inherit; text-decoration: none;
+}
+.chat-viewer-btn { min-height: 40px; padding: 0 14px; border-radius: 999px; }
+.chat-viewer-btn:hover, .chat-viewer-nav:hover { background: rgba(255,255,255,.28); }
+.chat-viewer-nav { position: absolute; top: 50%; z-index: 2; width: 44px; height: 64px; margin-top: -32px; border-radius: 12px; font-size: 32px; line-height: 1; }
+.chat-viewer-nav.prev { left: max(8px, env(safe-area-inset-left)); }
+.chat-viewer-nav.next { right: max(8px, env(safe-area-inset-right)); }
+@media (pointer: coarse) { .chat-viewer-nav { width: 36px; opacity: .6; } }
+.chat-viewer-over { position: absolute; z-index: 3; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; cursor: default; }
+/* Albums: 2 side by side, 3 = one wide over two, 4+ = 2x2 with "+N" on the last. */
+.chat-album { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 280px; max-width: 100%; margin: 2px 0; border-radius: 10px; overflow: hidden; }
+.chat-album-tile { position: relative; display: block; min-width: 0; padding: 0; border: 0; overflow: hidden; background: var(--surface); cursor: zoom-in; aspect-ratio: 1; color: var(--text); }
+.chat-album-tile.wide { grid-column: span 2; aspect-ratio: 2 / 1; }
+.chat-album-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.chat-album-more { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.5); color: #fff; font-size: 28px; font-weight: 600; }
+.chat-album-bad { display: flex; align-items: center; justify-content: center; height: 100%; padding: 6px; text-align: center; word-break: break-word; }
+/* A video plays in the bubble. */
+.chat-video { position: relative; width: 280px; max-width: 100%; margin: 2px 0; }
+.chat-video video { display: block; width: 100%; max-height: 320px; border-radius: 10px; background: #000; object-fit: contain; }
+.chat-video.sound-only video { height: 40px; background: none; }
+.chat-video-open {
+  position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%;
+  background: rgba(0,0,0,.6); color: #fff; font-size: 16px; line-height: 30px; cursor: pointer;
+}
+/* A file: icon, its own name, its size; tap to download. */
+.chat-fileb {
+  display: flex; align-items: center; gap: 10px; width: 260px; max-width: 100%; box-sizing: border-box; margin: 2px 0; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); text-decoration: none;
+}
+.chat-fileb:hover { border-color: var(--text-faint); }
+.chat-fileb-icon { flex: none; font-size: 26px; line-height: 1; }
+.chat-fileb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.chat-fileb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-fileb-dl { flex: none; color: var(--text-dim); }
+/* Files dragged over the chat. */
+.chat-thread.drop-hot { outline: 2px dashed var(--info); outline-offset: 2px; border-radius: var(--radius); }
+.chat-drop {
+  position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  border-radius: var(--radius); background: rgba(56,189,248,.14); color: var(--info); font-weight: 600;
+}
 .psdk-reply .chat-img img { max-height: 260px; }
 /* Talk view's one-line "or type" box under the push-to-talk button. */
 .chat-composer.single { align-items: center; }
@@ -962,6 +1015,11 @@ footer { color: var(--text-faint); font-size: 12px; padding: 30px 0 0; border-to
 .chat-staged { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .chat-staged-item { position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: var(--surface); }
 .chat-staged-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* A staged file that is not a picture: icon, name, size. */
+.chat-staged-item.chip { width: auto; max-width: 220px; height: 64px; display: flex; align-items: center; gap: 8px; padding: 0 30px 0 10px; box-sizing: border-box; }
+.chat-staged-icon { flex: none; font-size: 24px; line-height: 1; }
+.chat-staged-text { min-width: 0; display: flex; flex-direction: column; }
+.chat-staged-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .chat-staged-x {
   position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; border-radius: 50%; border: 0; padding: 0;
   background: rgba(0,0,0,.7); color: #fff; font-size: 16px; line-height: 24px; cursor: pointer;

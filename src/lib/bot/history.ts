@@ -259,9 +259,9 @@ export function storeAttachment(botDir: string, path: string, o: { name?: string
   return { name, size, sha256, file: rel }
 }
 
-/** The files a web message names, as lines like `[attached image: /abs/path]`. */
+/** The files a web message names, as lines like `[attached image: /abs/path]` (optionally `/abs/path | name | N bytes`, chat-markers.ts). */
 export function markerFiles(text: string): string[] {
-  return [...String(text).matchAll(/^\[attached (?:image|file|audio): (\/[^\n\]]+)\]$/gm)].map(m => m[1]!)
+  return [...String(text).matchAll(/^\[attached (?:image|file|audio): (\/[^\n\]]+?)(?: \| [^\n\]]*)?\]$/gm)].map(m => m[1]!)
 }
 
 // ------------------------------------------------------------------ files

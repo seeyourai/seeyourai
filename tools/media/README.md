@@ -25,7 +25,7 @@ There is no fallback encoder: if a webp tool is missing the run stops before it 
 - **Stages** ([`stages.ts`](stages.ts), [`stages/`](stages)) are made-up machines: a
   seeyourai home in a throwaway folder under `/tmp/seeyourai-media` (`SEEYOURAI_MEDIA_DIR` to
   move it), with made-up bots, mail, chats, schedules and usage, served by the real dashboard
-  (`startDaemon`) in a process of its own, on a port of its own (4389-4399). Its PATH holds
+  (`startDaemon`) in a process of its own, on a port of its own (4388-4399). Its PATH holds
   only stand-ins: tmux, ps and tailscale answer as the example machine; launchctl, git,
   claude and the rest refuse. A stage never touches `~/.seeyourai`, a real dashboard or a
   bot, and makes no network call: the example tailnet address (100.64.0.1) is the stage

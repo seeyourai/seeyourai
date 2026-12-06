@@ -241,7 +241,7 @@ export interface AppLine {
   /** Bot lines only: what the talk page would read aloud (markers, code, links and markdown removed). */
   speech?: string
   /** Attachments the line carried (kind + file name). Not downloadable in v1. */
-  attachments?: { kind: 'image' | 'file' | 'audio'; name: string }[]
+  attachments?: { kind: 'image' | 'file' | 'audio' | 'video'; name: string }[]
 }
 
 function toAppLine(bot: string, m: ChatMessage): AppLine {
