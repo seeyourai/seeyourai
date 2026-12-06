@@ -424,8 +424,15 @@ describe('the channels write the shared layout (servers run for real)', () => {
       await rename(tmp, join(mailRoot, BOT, 'inbox', '1-in000001.json'))
       await s.until(() => s.delivered().length, 'the mail')
       const file = join(botDir, 'history', 'mail', 'conv1.jsonl')
-      // Written beside delivery, not on its path: ask the server round trips until it is there.
-      for (let i = 0; i < 500 && lines(file).length < 2; i++) await s.settled()
+      // Written beside delivery, not on its path, by a real server process: there is no event to
+      // wait on, so poll the file against a deadline. Counting round trips (as this once did) does
+      // not bound the time, and on a loaded machine they all finish before the write lands. The
+      // wait ends the moment the line is there; the generous deadline only matters when it fails.
+      const deadline = Date.now() + 30_000
+      while (lines(file).length < 2 && Date.now() < deadline) {
+        await s.settled()
+        await Bun.sleep(5)
+      }
       const got = lines(file)
       expect(got.map(l => [l.from, l.to, l.subject])).toEqual([[BOT, 'peerbot', 'plan'], ['peerbot', BOT, 'Re: plan']])
       expect(got[1]).toMatchObject({ id: 'in000001', redacted: true })

@@ -12,6 +12,7 @@ import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { interleave } from '../src/ui/chat-activity.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { tlsTestPort } from './fixtures/tls-port.ts'
 
 // ---- synthetic transcript lines, in the shapes Claude Code writes them
 
@@ -262,9 +263,7 @@ describe('GET /api/bot/<name>/activity', () => {
   })
 
   const startActivityDaemon = async () => {
-    const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
-    process.env.SEEYOURAI_TLS_PORT = String(probe.port)
-    probe.stop(true)
+    process.env.SEEYOURAI_TLS_PORT = String(tlsTestPort())
     return await startDaemon({
       port: 0, hostname: '127.0.0.1', botsDir: join(home, 'bots'), seeyouraiHome: home, harnessDir: join(root, 'harness'), hasSession: async () => false,
       version: 'test', tlsAutoRenew: false, voice, appApiPort: null, peerAccess: {}, ownerName: null, remotePeers: async () => [],

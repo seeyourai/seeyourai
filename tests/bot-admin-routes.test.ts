@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { botAdminRoutes, type BotAdminDeps } from '../src/commands/bot-admin-routes.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { tlsTestPort } from './fixtures/tls-port.ts'
 
 const voice = {
   config: {}, availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, missing: [], voices: [] } }),
@@ -78,9 +79,7 @@ const admin = (over: BotAdminDeps = {}): BotAdminDeps => ({
 })
 
 async function up(over: Partial<DaemonOpts> = {}): Promise<string> {
-  const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') })
-  process.env.SEEYOURAI_TLS_PORT = String(probe.port)
-  probe.stop(true)
+  process.env.SEEYOURAI_TLS_PORT = String(tlsTestPort())
   server = await startDaemon({
     port: 0, hostname: '127.0.0.1', botsDir: join(bh, 'bots'), seeyouraiHome: bh, harnessDir: join(root, 'harness'), hasSession: async s => sessions.has(s), version: 'test',
     tlsAutoRenew: false, voice, appApiPort: null, peerAccess: {}, ownerName: null, remotePeers: async () => [],
