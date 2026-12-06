@@ -94,7 +94,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         const total = parts.reduce((n, f) => n + (f.size || 0), 0)
         if (total > MAX_BYTES) {
           return Response.json(
-            { error: `upload is ${Math.round(total / 1e6)}MB; the limit is ${MAX_BYTES / 1e6}MB` },
+            { error: `upload is ${Math.round(total / 1048576)}MB; the limit is ${MAX_BYTES / 1048576}MB` },
             { status: 413 },
           )
         }

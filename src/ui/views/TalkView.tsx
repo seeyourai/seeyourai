@@ -260,11 +260,11 @@ export function TalkView() {
   // read aloud). Expanded, the one-line box under the buddy asks like a spoken question.
   const quietSender: ChatSender = useMemo(() => ({
     text: t => sdk.chat.send(t, { quiet: true }),
-    pictures: (f, c) => sdk.chat.attach(f, c, { quiet: true }),
+    files: (f, c) => sdk.chat.attach(f, c, { quiet: true }),
   }), [sdk])
   const askSender: ChatSender = useMemo(() => ({
     text: t => sdk.chat.send(t),
-    pictures: (f, c) => sdk.chat.attach(f, c),
+    files: (f, c) => sdk.chat.attach(f, c),
   }), [sdk])
 
   // ---- render

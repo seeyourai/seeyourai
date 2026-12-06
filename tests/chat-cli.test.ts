@@ -47,7 +47,7 @@ test('a file goes with it, as from the Talk tab', async () => {
   await writeFile(file, 'x')
   expect(await chatSend(d(), 'scout', 'voice', 'look', 100, file)).toBe(false)
   const [m] = await readThread(home, 'scout', 'voice')
-  expect(m!.text).toMatch(/^look\n\[attached image: .*\/web\/attachments\/voice-[0-9a-f]{8}\.png\]$/)
+  expect(m!.text).toMatch(/^look\n\[attached image: .*\/web\/attachments\/voice-[0-9a-f]{8}\.png \| cat\.png \| 1 bytes\]$/)
   await expect(chatSend(d(), 'scout', 'voice', '', 100, home)).rejects.toThrow('no such file')
   expect((await readThread(home, 'scout', 'voice')).length).toBe(1)
 })

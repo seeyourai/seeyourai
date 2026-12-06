@@ -35,6 +35,7 @@ export const STAGES = {
   'schedule-runs': { host: 'demo-host', port: 4394, about: 'two bots with six schedules: ran, no reply, an error, never reached; one has a prompt and options' },
   'talk-open': { host: 'demo-host', port: 4397, about: 'three bots, one on another computer, and a chat beside Telegram, mail and schedules' },
   'home-channels': { host: 'demo-host', port: 4397, about: 'three bots whose last word was on Telegram, mail and web chat, and another computer with two more' },
+  'chat-media': { host: 'demo-host', port: 4388, env: () => ({ SEEYOURAI_MEDIA_FFMPEG: Bun.which('ffmpeg') ?? '' }), about: 'one bot whose chat has an album of four pictures, a short video and a PDF' },
   capacity: {
     host: 'demo-host', port: 4395, about: 'three bots and their sub-agents, by model and depth, and the plan meter',
     // tools/capacity/stage.ts keeps its home one folder down.

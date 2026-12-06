@@ -1,10 +1,13 @@
 // A web-chat thread as chat bubbles. Presentational: the caller owns the socket
 // (useChatThread) and passes the lines in. Features are capability props:
 //   composer  text box + Send
-//   attach    image button; picked pictures are staged as thumbnails and sent with the caption
+//   attach    paperclip button; picked, pasted or dropped files are staged (a picture as a thumbnail,
+//             any other file as a chip) and sent with the caption
 //   readOnly  forces both off
 // `[attached image: <path>]` lines render inline when the path is in this bot's
-// attachments dir; an audio `file` marker renders as a player.
+// attachments dir (2+ in a row as an album); an audio `file` marker renders as a player, a video
+// as a video, any other file as a file bubble (its own name and size, tap to download).
+// Tapping a picture or video opens the viewer (MediaViewer.tsx) on all the loaded media.
 // `links`: http(s) addresses open in a new tab (not inside code blocks).
 // `reactions`: double-tap/double-click a bubble to 👍; the ☺ button or a right-click
 // opens a picker. A single tap and a long-press are left to the browser.
@@ -16,7 +19,7 @@
 
 import {
   useEffect, useLayoutEffect, useRef, useState,
-  type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode,
+  type ClipboardEvent as ReactClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject,
 } from 'react'
 import { api, type ChannelItem, type ChatLine } from '../api.ts'
 import type { ReactionSummary } from '../../lib/channels/chat-reactions.ts'
@@ -26,7 +29,13 @@ import {
 import { splitMarkers } from '../../lib/channels/chat-markers.ts'
 import { splitCode } from '../chat-code.ts'
 import { LinkedText } from './LinkedText.tsx'
-import { addStaged, removeStaged, sendPlan, type Staged } from '../chat-staging.ts'
+import { addTransferred, removeStaged, sendPlan, type Staged } from '../chat-staging.ts'
+import { dragDepth, dragHasFiles, filesFromTransfer } from '../chat-transfer.ts'
+import { groupParts, mediaSequence } from '../chat-media.ts'
+import { extLabel, fileIcon, safeDownloadName } from '../chat-files.ts'
+import { bytes } from '../format.ts'
+import { MediaViewer } from './MediaViewer.tsx'
+import { Album, FileBubble, PictureBlock, VideoBlock, labelOf } from './chat-media-parts.tsx'
 import { SOURCE_LABEL } from '../chat-activity.ts'
 import { partiesOf, whoOf } from '../chat-people.ts'
 import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, type Channel, type ChatFilter } from '../chat-timeline.ts'
@@ -51,67 +60,42 @@ function CodeBlock({ code, copy, lang }: { code: string; copy: string; lang?: st
   )
 }
 
-/** One message body: text runs (code blocks set apart, addresses linked when `links`) and inline attachments, in order. */
-export function MessageBody({ bot, text, onImage, onLoad, links = false }: {
-  bot: string; text: string; onImage?: (url: string) => void; onLoad?: () => void
+/** One message body: text runs (code blocks set apart, addresses linked when `links`) and attachments, in order. */
+export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false }: {
+  bot: string; text: string
+  /** A picture or video was tapped: its address. */
+  onOpen?: (url: string) => void; onLoad?: () => void
+  /** A picture or video the browser could not show (drawn as a file bubble instead). */
+  onBroken?: (url: string) => void
   /** Show http(s) addresses as links (off: plain text). */
   links?: boolean
 }) {
-  const parts = splitMarkers(bot, text)
+  const blocks = groupParts(splitMarkers(bot, text))
+  const media = { onOpen, onLoad, onBroken }
   return (
     <>
-      {parts.map((p, i) => {
+      {blocks.map((b, i) => {
+        if (b.kind === 'album') return <Album key={i} images={b.images} {...media} />
+        const p = b.part
         if (p.kind === 'text') {
           return splitCode(p.text).map((c, j) => c.kind === 'code'
             ? <CodeBlock key={`${i}.${j}`} code={c.code} copy={c.copy} lang={c.lang} />
             : <div key={`${i}.${j}`} className="chat-text"><LinkedText text={c.text} links={links} /></div>)
         }
-        if (p.kind === 'image') {
-          return (
-            <button key={i} type="button" className="chat-img" onClick={e => { e.stopPropagation(); onImage?.(p.url) }} title="Tap to enlarge">
-              <img src={p.url} alt={p.name} loading="lazy" onLoad={onLoad} />
-            </button>
-          )
-        }
+        if (p.kind === 'image') return <PictureBlock key={i} part={p} {...media} />
+        if (p.kind === 'video') return <VideoBlock key={i} part={p} {...media} />
         if (p.kind === 'audio') {
           // preload="metadata" fetches only enough for the length. The link is the fallback for an unsupported codec.
           return (
             <div key={i} className="chat-audio" onClick={e => e.stopPropagation()}>
               <audio controls preload="metadata" src={p.url} />
-              <a className="chat-file tiny" href={p.url} download={p.name}>⬇ {p.name}</a>
+              <a className="chat-file tiny" href={p.url} download={safeDownloadName(labelOf(p), p.name)}>⬇ {labelOf(p)}</a>
             </div>
           )
         }
-        return (
-          <a key={i} className="chat-file" href={p.url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}>
-            📎 {p.name}
-          </a>
-        )
+        return <FileBubble key={i} part={p} />
       })}
     </>
-  )
-}
-
-/** A tap this soon after the viewer opens is the tail of the tap that opened it. */
-const VIEWER_GRACE_MS = 350
-
-/** Full-screen view of one picture; tap anywhere (or Escape) to close. `over`: stays on top of it. */
-export function ImageViewer({ url, onClose, over }: { url: string | null; onClose: () => void; over?: ReactNode }) {
-  const openedAt = useRef(0)
-  useEffect(() => {
-    if (!url) return
-    openedAt.current = performance.now()
-    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    addEventListener('keydown', onKey)
-    return () => removeEventListener('keydown', onKey)
-  }, [url, onClose])
-  if (!url) return null
-  return (
-    <div className="chat-viewer" role="dialog" aria-label="Picture"
-      onClick={() => { if (performance.now() - openedAt.current >= VIEWER_GRACE_MS) onClose() }}>
-      <img src={url} alt="" />
-      {over && <div className="chat-viewer-over" onClick={e => e.stopPropagation()}>{over}</div>}
-    </div>
   )
 }
 
@@ -137,7 +121,7 @@ export interface ChatThreadProps {
   botLabel?: string
   /** Called with the new line's id (and the text sent) after a successful send/attach. */
   onSent?: (id: string, text: string) => void
-  /** How text and pictures are sent (default: straight to the chat API). The talk pages pass their talk SDK's. */
+  /** How text and files are sent (default: straight to the chat API). The talk pages pass their talk SDK's. */
   sender?: ChatSender
   /** Extra controls at the end of the composer row (e.g. a push-to-talk mic). */
   composerExtra?: ReactNode
@@ -171,7 +155,8 @@ export type Reactor = (id: string, emoji: string, remove: boolean) => Promise<{ 
 /** The send path a composer uses. The talk pages route it through their talk SDK (chat.send / chat.attach). */
 export interface ChatSender {
   text(text: string): Promise<{ id: string }>
-  pictures(files: File[], caption: string): Promise<{ id: string }>
+  /** Files of any type (pictures included) with an optional caption, as ONE message. */
+  files(files: File[], caption: string): Promise<{ id: string }>
 }
 
 export interface ChatComposerProps {
@@ -181,8 +166,12 @@ export interface ChatComposerProps {
   sender?: ChatSender
   /** A text box + Send. */
   composer?: boolean
-  /** An image button. */
+  /** A paperclip button, and paste and drop: send files of any type. */
   attach?: boolean
+  /** Where files may be dropped (default: nowhere; the chat thread passes itself). */
+  dropRef?: RefObject<HTMLElement | null>
+  /** Told when a file drag is over the drop area (to highlight it). */
+  onDragging?: (over: boolean) => void
   /** A one-line <input> instead of the growing textarea. */
   singleLine?: boolean
   placeholder?: string
@@ -194,39 +183,96 @@ export interface ChatComposerProps {
   className?: string
 }
 
-/** The send path for a web-chat thread: POST …/send (text) and …/attach (pictures). */
+/** The send path for a web-chat thread: POST …/send (text) and …/attach (files). */
 export function ChatComposer({
-  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, extra, className, sender,
+  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, extra, className, sender, dropRef, onDragging,
 }: ChatComposerProps) {
   const sendText = (text: string) => (sender ? sender.text(text) : api.chatSend(bot, thread, text))
-  const sendPictures = (files: File[], caption: string) => (sender ? sender.pictures(files, caption) : api.chatAttach(bot, thread, files, caption))
+  const sendFiles = (files: File[], caption: string) => (sender ? sender.files(files, caption) : api.chatAttach(bot, thread, files, caption))
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
-  // Staged pictures go out with the caption as one message. Thumbnails are object URLs, revoked on exit.
+  // Staged files go out with the caption as one message. Thumbnails are object URLs, revoked on exit.
   const [staged, setStaged] = useState<Staged<File>[]>([])
+  // A thumbnail the browser could not decode (a HEIC in Chrome) is shown as a chip.
+  const [noThumb, setNoThumb] = useState<ReadonlySet<string>>(new Set())
   const stagedRef = useRef(staged)
   stagedRef.current = staged
-  useEffect(() => () => { for (const x of stagedRef.current) URL.revokeObjectURL(x.url) }, [])
+  useEffect(() => () => { for (const x of stagedRef.current) if (x.url) URL.revokeObjectURL(x.url) }, [])
   const fileRef = useRef<HTMLInputElement | null>(null)
 
   const fail = (e: unknown) => {
     setErr(e instanceof Error ? e.message : String(e))
   }
 
+  /** Stage what was picked, pasted or dropped. */
+  const stageFiles = (got: { files: File[]; folders: string[] }) => {
+    if (!got.files.length && !got.folders.length) return
+    const r = addTransferred(stagedRef.current, got, f => URL.createObjectURL(f))
+    stagedRef.current = r.list
+    setStaged(r.list)
+    setErr(r.error || null)
+  }
   const stage = (files: FileList | null) => {
-    if (files && files.length) {
-      const r = addStaged(staged, [...files], f => URL.createObjectURL(f))
-      setStaged(r.list)
-      setErr(r.error || null)
-    }
+    if (files && files.length) stageFiles({ files: [...files], folders: [] })
     if (fileRef.current) fileRef.current.value = ''
   }
   const unstage = (key: string) => {
     const r = removeStaged(staged, key)
-    if (r.removed) URL.revokeObjectURL(r.removed.url)
+    if (r.removed?.url) URL.revokeObjectURL(r.removed.url)
     setStaged(r.list)
   }
+  // Paste: files on the clipboard (a screenshot, a copied file) are staged; plain text pastes as text.
+  const onPaste = (e: ReactClipboardEvent) => {
+    if (!attach || busy) return
+    const got = filesFromTransfer<File>(e.clipboardData)
+    if (!got.files.length && !got.folders.length) return
+    e.preventDefault()
+    stageFiles(got)
+  }
+  // Drop: files dragged onto the drop area (the whole chat) are staged, and the area is highlighted meanwhile.
+  const dropLatest = useRef({ busy, stageFiles })
+  dropLatest.current = { busy, stageFiles }
+  useEffect(() => {
+    const area = dropRef?.current
+    if (!attach || !area) return
+    let depth = 0
+    const show = (on: boolean) => onDragging?.(on)
+    const enter = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return
+      e.preventDefault()
+      depth = dragDepth(depth, 'enter')
+      show(true)
+    }
+    const over = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return
+      e.preventDefault() // a drop only happens where dragover was cancelled
+      if (e.dataTransfer) e.dataTransfer.dropEffect = dropLatest.current.busy ? 'none' : 'copy'
+    }
+    const leave = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return
+      depth = dragDepth(depth, 'leave')
+      if (depth === 0) show(false)
+    }
+    const drop = (e: DragEvent) => {
+      if (!dragHasFiles(e.dataTransfer)) return
+      e.preventDefault()
+      depth = dragDepth(depth, 'drop')
+      show(false)
+      if (!dropLatest.current.busy) dropLatest.current.stageFiles(filesFromTransfer<File>(e.dataTransfer))
+    }
+    area.addEventListener('dragenter', enter)
+    area.addEventListener('dragover', over)
+    area.addEventListener('dragleave', leave)
+    area.addEventListener('drop', drop)
+    return () => {
+      area.removeEventListener('dragenter', enter)
+      area.removeEventListener('dragover', over)
+      area.removeEventListener('dragleave', leave)
+      area.removeEventListener('drop', drop)
+      show(false)
+    }
+  }, [attach, dropRef, onDragging])
 
   const send = async (ev?: FormEvent) => {
     ev?.preventDefault()
@@ -242,9 +288,9 @@ export function ChatComposer({
         onSent?.(r.id, plan.text)
       } else {
         const sent = staged
-        const r = await sendPictures(sent.map(x => x.file), plan.caption)
+        const r = await sendFiles(sent.map(x => x.file), plan.caption)
         setDraft('')
-        for (const x of sent) URL.revokeObjectURL(x.url)
+        for (const x of sent) if (x.url) URL.revokeObjectURL(x.url)
         setStaged(cur => cur.filter(x => !sent.includes(x)))
         onSent?.(r.id, plan.caption)
       }
@@ -261,10 +307,20 @@ export function ChatComposer({
     <>
       {err && <div className="chat-err small">{err}</div>}
       {attach && staged.length > 0 && (
-        <div className="chat-staged" aria-label="Pictures to send">
+        <div className="chat-staged" aria-label="Files to send">
           {staged.map(x => (
-            <div key={x.key} className="chat-staged-item">
-              <img src={x.url} alt={x.file.name} />
+            <div key={x.key} className={`chat-staged-item${x.kind === 'image' && !noThumb.has(x.key) ? '' : ' chip'}`}>
+              {x.kind === 'image' && !noThumb.has(x.key)
+                ? <img src={x.url} alt={x.file.name} onError={() => setNoThumb(cur => new Set(cur).add(x.key))} />
+                : (
+                  <>
+                    <span className="chat-staged-icon" aria-hidden="true">{fileIcon(x.file.name)}</span>
+                    <span className="chat-staged-text">
+                      <span className="chat-staged-name">{x.file.name}</span>
+                      <span className="tiny faint">{x.file.size ? bytes(x.file.size) : extLabel(x.file.name)}</span>
+                    </span>
+                  </>
+                )}
               <button type="button" className="chat-staged-x" disabled={busy} onClick={() => unstage(x.key)}
                 aria-label={`Remove ${x.file.name}`} title="Remove">×</button>
             </div>
@@ -275,16 +331,16 @@ export function ChatComposer({
       <form className={`chat-composer${singleLine ? ' single' : ''}${className ? ` ${className}` : ''}`} onSubmit={send}>
         {attach && (
           <>
-            <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={e => stage(e.target.files)} />
+            <input ref={fileRef} type="file" multiple hidden onChange={e => stage(e.target.files)} />
             <button type="button" className="chat-attach" disabled={busy} onClick={() => fileRef.current?.click()}
-              aria-label="Send a picture" title="Send a picture">📷</button>
+              aria-label="Attach a file or picture" title="Attach a file or picture">📎</button>
           </>
         )}
         {composer && (singleLine
           ? <input type="text" className="chat-input" value={draft} placeholder={ph} enterKeyHint="send" autoComplete="off"
-              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} disabled={busy} aria-label={ph} />
+              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} disabled={busy} aria-label={ph} />
           : <textarea className="chat-input" rows={1} value={draft} placeholder={ph}
-              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} disabled={busy} aria-label={ph} />)}
+              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} disabled={busy} aria-label={ph} />)}
         {(composer || (attach && staged.length > 0)) && <button type="submit" className="chat-send" disabled={busy || !canSend}>Send</button>}
         {extra}
       </form>
@@ -411,13 +467,13 @@ function useReactGestures(enabled: boolean, onDoubleTap: () => void, onMenu: () 
 
 /** One message row: the bubble, its reactions, and (when open) the picker. */
 function MessageRow({
-  bot, line, text, reactions, canReact, picking, links, youLabel, botLabel, tags, onImage, onLoad, onReact, onPicker,
+  bot, line, text, reactions, canReact, picking, links, youLabel, botLabel, tags, onOpen, onBroken, onLoad, onReact, onPicker,
 }: {
   bot: string; line: ChatLine; text: string; reactions: readonly ReactionSummary[] | undefined; canReact: boolean; picking: boolean; links: boolean
   youLabel: string; botLabel: string
   /** The channels it was on, when the chat shows more than one. */
   tags?: readonly Channel[]
-  onImage: (url: string) => void; onLoad: () => void
+  onOpen: (url: string) => void; onBroken: (url: string) => void; onLoad: () => void
   onReact: (emoji: string) => void; onPicker: (open: boolean) => void
 }) {
   const gestures = useReactGestures(canReact, () => onReact(DEFAULT_REACTION), () => onPicker(true))
@@ -431,7 +487,7 @@ function MessageRow({
         )}
         <div className="chat-bubble-wrap">
           <div className="chat-bubble" {...gestures}>
-            <MessageBody bot={bot} text={text} onImage={onImage} onLoad={onLoad} links={links} />
+            <MessageBody bot={bot} text={text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} />
             <div className="chat-meta tiny faint">
               <ChannelTags tags={tags} />{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}
             </div>
@@ -520,7 +576,15 @@ export function ChatThread({
 }: ChatThreadProps) {
   const rows = buildTimeline(lines, others ?? [], { filter })
   const lineText = (l: ChatLine) => (formatText ? formatText(l) : l.text)
+  // The viewer's picture, by address; it pages through every picture and video of the loaded lines.
   const [viewing, setViewing] = useState<string | null>(null)
+  // Addresses the browser could not show: drawn as file bubbles, and skipped by the viewer.
+  const [broken, setBroken] = useState<ReadonlySet<string>>(new Set())
+  const markBroken = (url: string) => setBroken(cur => (cur.has(url) ? cur : new Set(cur).add(url)))
+  const media = mediaSequence(bot, rows.flatMap(r => (r.kind === 'bubble' && r.line ? [lineText(r.line)] : [])), broken)
+  const viewIndex = viewing === null ? -1 : media.findIndex(m => m.url === viewing)
+  // Dragging files over the chat: highlight it.
+  const [dropping, setDropping] = useState(false)
   // Optimistic reactions until the lines catch up; dropped once the line says the same.
   const [over, setOver] = useState<Record<string, ReactionSummary[]>>({})
   const [picker, setPicker] = useState<string | null>(null)
@@ -609,7 +673,8 @@ export function ChatThread({
   }, [fit])
 
   return (
-    <div ref={rootRef} className={`chat-thread${fit ? ' fit' : ''}${className ? ` ${className}` : ''}`}>
+    <div ref={rootRef} className={`chat-thread${fit ? ' fit' : ''}${dropping ? ' drop-hot' : ''}${className ? ` ${className}` : ''}`}>
+      {dropping && <div className="chat-drop" aria-hidden="true">Drop to attach</div>}
       <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
         {rows.length === 0 && <div className="chat-empty small muted">{emptyText}</div>}
         {rows.map(r => {
@@ -620,7 +685,7 @@ export function ChatThread({
           return (
             <MessageRow key={r.key} bot={bot} line={l} text={lineText(l)}
               reactions={shownReactions(l)} canReact={reactionsOn} picking={picker === l.id} links={links}
-              youLabel={youLabel} botLabel={botLabel ?? bot} tags={others ? r.channels : undefined} onImage={setViewing} onLoad={onImgLoad}
+              youLabel={youLabel} botLabel={botLabel ?? bot} tags={others ? r.channels : undefined} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
               onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} />
           )
         })}
@@ -639,8 +704,11 @@ export function ChatThread({
         onSent={(id, text) => { pinned.current = true; onSent?.(id, text) }}
         sender={sender}
         extra={readOnly ? undefined : composerExtra}
+        dropRef={rootRef}
+        onDragging={setDropping}
       />
-      <ImageViewer url={viewing} onClose={() => setViewing(null)} over={viewerOver} />
+      <MediaViewer items={media} index={viewIndex >= 0 ? viewIndex : null} onIndex={i => setViewing(media[i]?.url ?? null)}
+        onClose={() => setViewing(null)} over={viewerOver} />
     </div>
   )
 }

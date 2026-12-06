@@ -9,6 +9,7 @@ import { scenes as board } from './scenes/board.ts'
 import { scenes as brokenBot } from './scenes/broken-bot.ts'
 import { scenes as buddy } from './scenes/buddy.ts'
 import { scenes as capacity } from './scenes/capacity.ts'
+import { scenes as chatMedia } from './scenes/chat-media.ts'
 import { scenes as computers } from './scenes/computers.ts'
 import { scenes as demo } from './scenes/demo.ts'
 import { scenes as fixes } from './scenes/fixes.ts'
@@ -21,7 +22,7 @@ import { scenes as talkOpen } from './scenes/talk-open.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...talkOpen, ...capacity, ...settings, ...buddy]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...talkOpen, ...chatMedia, ...capacity, ...settings, ...buddy]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {

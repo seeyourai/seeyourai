@@ -3,7 +3,11 @@
 // and the text gains `[attached image: <abs path in that dir>]`, see src/lib/channels/chat-markers.ts.
 //
 // Self-contained: this runs as its own process. Keep it in sync with chat.ts attachmentsDir(),
-// attachmentExt() and attachmentMessage().
+// attachmentExt() and attachmentMessage(), and with markerName()/markerLine() in
+// src/lib/channels/chat-markers.ts (tests/web-reply-files.test.ts compares them).
+//
+// A marker carries the file's REAL name and size after the path (`<path> | name | N bytes`), so the
+// dashboard can show "report.pdf, 20 KB" instead of the stored random name.
 
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { basename, isAbsolute, join } from 'path'
@@ -25,6 +29,27 @@ export interface Outbound {
   /** Absolute path of the copy inside the attachments dir. */
   path: string
   kind: 'image' | 'file'
+  /** The source file's own name (a name, never a path). */
+  name?: string
+  /** Bytes copied. */
+  size?: number
+}
+
+// Mirrors markerName() in src/lib/channels/chat-markers.ts: one safe line of text.
+const NAME_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g
+const NAME_MAX = 120
+export function markerName(raw: unknown): string {
+  const name = String(raw ?? '')
+    .replace(NAME_CONTROL_RE, ' ')
+    .replace(/[\\/]/g, '_')
+    .replace(/\[/g, '(')
+    .replace(/\]/g, ')')
+    .replace(/\|/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (name.length <= NAME_MAX) return name
+  const ext = /\.[A-Za-z0-9]{1,8}$/.exec(name)?.[0] ?? ''
+  return `${name.slice(0, NAME_MAX - ext.length - 1).trimEnd()}…${ext}`
 }
 
 /**
@@ -94,17 +119,17 @@ export function copyOutboundFiles(attachmentsDir: string, thread: string, files:
     if (!s || !isAbsolute(s)) throw new Error(`files: '${s}' is not an absolute path`)
     const r = readSource(s, policy, budget)
     budget -= r.data.length
-    return { ...r, ext: outboundExt(s) }
+    return { ...r, ext: outboundExt(s), name: basename(s) }
   })
   mkdirSync(attachmentsDir, { recursive: true })
   const written: string[] = []
   try {
-    return read.map(({ data, mode, ext }) => {
+    return read.map(({ data, mode, ext, name }) => {
       // "-out-" says on disk that the bot sent it; the random tail avoids collisions.
       const dest = join(attachmentsDir, `${tid}-out-${randomBytes(4).toString('hex')}${ext}`)
       writeFileSync(dest, data, { flag: 'wx', mode })
       written.push(dest)
-      return { path: dest, kind: IMAGE_EXT.has(ext) ? 'image' : 'file' }
+      return { path: dest, kind: IMAGE_EXT.has(ext) ? 'image' : 'file', name, size: data.length }
     })
   } catch (e) {
     for (const w of written) try { unlinkSync(w) } catch { /* best effort */ }
@@ -112,8 +137,11 @@ export function copyOutboundFiles(attachmentsDir: string, thread: string, files:
   }
 }
 
-/** The reply text with one marker line per file appended (mirrors attachmentMessage). */
+/** The reply text with one marker line per file appended (mirrors attachmentMessage / markerLine). */
 export function withMarkers(text: string, out: Outbound[]): string {
-  const lines = out.map(o => `[attached ${o.kind}: ${o.path}]`)
+  const lines = out.map(o => {
+    const name = markerName(o.name)
+    return `[attached ${o.kind}: ${o.path}${name ? ` | ${name} | ${o.size ?? 0} bytes` : ''}]`
+  })
   return [text.trim(), ...lines].filter(Boolean).join('\n')
 }
