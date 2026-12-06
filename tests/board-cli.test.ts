@@ -60,29 +60,29 @@ describe('the verbs', () => {
       const o = ['--bot', 'alphabot']
       expect((await run(['list', ...o])).text).toBe('No cards.')
       expect((await run(['add', 'Write the report', '--priority', 'high', '--description', 'Two pages.', '--assignee', 'human', '--labels', 'docs,urgent', ...o])).text)
-        .toBe('Added TASK-1 "Write the report" to To Do, assigned to @human\nhint: add --why "<who asked, in their words>" so the card says why it exists.')
+        .toBe('Added ALPH-1 "Write the report" to To Do, assigned to @human\nhint: add --why "<who asked, in their words>" so the card says why it exists.')
       await run(['add', 'Second thing', ...o])
-      expect((await run(['list', ...o])).text).toBe('To Do:\n  TASK-1  Write the report  [high] @human\n  TASK-2  Second thing')
-      expect((await run(['start', 'task-2', ...o])).text).toBe('Moved "Second thing" (TASK-2) from To Do to In Progress, assignee now @alphabot')
-      expect((await run(['start', '1', ...o])).text).toContain('assignee now @human, @alphabot\nnote: already In Progress: TASK-2')
-      expect((await run(['list', ...o])).text).toBe('In Progress:\n  TASK-2  Second thing  @alphabot\n  TASK-1  Write the report  [high] @human @alphabot')
-      expect((await run(['note', 'TASK-2', 'tests', 'passing', ...o])).text).toBe('Added a note to "Second thing" (TASK-2): tests passing')
-      expect((await run(['done', 'TASK-2', ...o])).text).toBe('Marked "Second thing" (TASK-2) done')
-      expect((await run(['move', 'TASK-1', 'to do', ...o])).text).toBe('Moved "Write the report" (TASK-1) from In Progress to To Do')
-      expect((await run(['list', ...o])).text).toBe('To Do:\n  TASK-1  Write the report  [high] @human @alphabot')
-      expect((await run(['list', '--all', ...o])).text).toBe('Done:\n  TASK-2  Second thing  @alphabot\nTo Do:\n  TASK-1  Write the report  [high] @human @alphabot')
-      const shown = (await run(['show', 'TASK-1', ...o])).text
-      expect(shown).toContain('TASK-1  Write the report\nStatus: To Do\nPriority: high\nAssignee: @human, @alphabot\nLabels: docs, urgent')
+      expect((await run(['list', ...o])).text).toBe('To Do:\n  ALPH-1  Write the report  [high] @human\n  ALPH-2  Second thing')
+      expect((await run(['start', 'alph-2', ...o])).text).toBe('Moved "Second thing" (ALPH-2) from To Do to In Progress, assignee now @alphabot')
+      expect((await run(['start', '1', ...o])).text).toContain('assignee now @human, @alphabot\nnote: already In Progress: ALPH-2')
+      expect((await run(['list', ...o])).text).toBe('In Progress:\n  ALPH-2  Second thing  @alphabot\n  ALPH-1  Write the report  [high] @human @alphabot')
+      expect((await run(['note', 'ALPH-2', 'tests', 'passing', ...o])).text).toBe('Added a note to "Second thing" (ALPH-2): tests passing')
+      expect((await run(['done', 'ALPH-2', ...o])).text).toBe('Marked "Second thing" (ALPH-2) done')
+      expect((await run(['move', 'ALPH-1', 'to do', ...o])).text).toBe('Moved "Write the report" (ALPH-1) from In Progress to To Do')
+      expect((await run(['list', ...o])).text).toBe('To Do:\n  ALPH-1  Write the report  [high] @human @alphabot')
+      expect((await run(['list', '--all', ...o])).text).toBe('Done:\n  ALPH-2  Second thing  @alphabot\nTo Do:\n  ALPH-1  Write the report  [high] @human @alphabot')
+      const shown = (await run(['show', 'ALPH-1', ...o])).text
+      expect(shown).toContain('ALPH-1  Write the report\nStatus: To Do\nPriority: high\nAssignee: @human, @alphabot\nLabels: docs, urgent')
       expect(shown).toContain('Description:\nTwo pages.')
-      expect((await run(['show', 'TASK-2', ...o])).text).toMatch(/Comments:\n {2}.*@alphabot: tests passing/)
+      expect((await run(['show', 'ALPH-2', ...o])).text).toMatch(/Comments:\n {2}.*@alphabot: tests passing/)
       // the feed: one line each, by the bot
       expect((await feed()).map(e => `${e.kind}:${e.id}:${e.by}`)).toEqual([
-        'added:TASK-1:bot', 'added:TASK-2:bot', 'assignee:TASK-2:bot', 'status:TASK-2:bot', 'assignee:TASK-1:bot', 'status:TASK-1:bot', 'note:TASK-2:bot', 'status:TASK-2:bot', 'status:TASK-1:bot',
+        'added:ALPH-1:bot', 'added:ALPH-2:bot', 'assignee:ALPH-2:bot', 'status:ALPH-2:bot', 'assignee:ALPH-1:bot', 'status:ALPH-1:bot', 'note:ALPH-2:bot', 'status:ALPH-2:bot', 'status:ALPH-1:bot',
       ])
       // a start's status line says who is on it
       expect((await feed()).filter(e => e.kind === 'status').map(e => e.who)).toEqual(['@alphabot', '@human, @alphabot', '@alphabot', '@human, @alphabot'])
       expect(await feed('betabot')).toEqual([])
-      expect((await readdir(join(dirs.alphabot!, 'backlog', 'tasks'))).sort()).toEqual(['task-1 - Write-the-report.md', 'task-2 - Second-thing.md'])
+      expect((await readdir(join(dirs.alphabot!, 'backlog', 'tasks'))).sort()).toEqual(['alph-1 - Write-the-report.md', 'alph-2 - Second-thing.md'])
     })
   })
   test('edit changes each field it is given, replaces lists, and none clears them', async () => {
@@ -90,17 +90,17 @@ describe('the verbs', () => {
       const o = ['--bot', 'alphabot']
       await run(['add', 'One', ...o])
       await run(['add', 'Two', ...o])
-      const r = await run(['edit', 'TASK-1', '--title', 'Uno', '--description', 'New text', '--priority', 'medium', '--assignee', 'human', '--assignee', 'betabot', '--labels', 'a', '--labels', 'b,c', '--dependencies', '2', ...o])
+      const r = await run(['edit', 'ALPH-1', '--title', 'Uno', '--description', 'New text', '--priority', 'medium', '--assignee', 'human', '--assignee', 'betabot', '--labels', 'a', '--labels', 'b,c', '--dependencies', '2', ...o])
       expect(r.code).toBe(0)
-      expect((await run(['show', 'TASK-1', ...o])).text).toContain('Uno\nStatus: To Do\nPriority: medium\nAssignee: @human, @betabot\nLabels: a, b, c\nDepends on: TASK-2')
-      expect((await run(['edit', 'TASK-1', '--assignee', 'none', '--labels', 'none', '--dependencies', 'none', '--priority', 'none', ...o])).code).toBe(0)
-      const cleared = (await run(['show', 'TASK-1', ...o])).text
-      expect(cleared).toStartWith('TASK-1  Uno\nStatus: To Do\nCreated: 2026-12-05 10:3')
+      expect((await run(['show', 'ALPH-1', ...o])).text).toContain('Uno\nStatus: To Do\nPriority: medium\nAssignee: @human, @betabot\nLabels: a, b, c\nDepends on: ALPH-2')
+      expect((await run(['edit', 'ALPH-1', '--assignee', 'none', '--labels', 'none', '--dependencies', 'none', '--priority', 'none', ...o])).code).toBe(0)
+      const cleared = (await run(['show', 'ALPH-1', ...o])).text
+      expect(cleared).toStartWith('ALPH-1  Uno\nStatus: To Do\nCreated: 2026-12-05 10:3')
       for (const gone of ['Priority', 'Assignee', 'Labels', 'Depends on']) expect(cleared).not.toContain(gone)
-      expect((await feed()).filter(e => e.id === 'TASK-1').map(e => e.kind)).toEqual(['added', 'title', 'priority', 'assignee', 'labels', 'dependencies', 'note', 'priority', 'assignee', 'labels', 'dependencies'])
-      expect((await run(['edit', 'TASK-1', ...o])).text).toContain('nothing to change')
-      expect((await run(['edit', 'TASK-1', '--priority', 'urgent', ...o])).text).toBe('seeyourai board: priority must be none, low, medium or high')
-      expect((await run(['edit', 'TASK-1', '--dependencies', 'TASK-77', ...o])).text).toContain('no card TASK-77')
+      expect((await feed()).filter(e => e.id === 'ALPH-1').map(e => e.kind)).toEqual(['added', 'title', 'priority', 'assignee', 'labels', 'dependencies', 'note', 'priority', 'assignee', 'labels', 'dependencies'])
+      expect((await run(['edit', 'ALPH-1', ...o])).text).toContain('nothing to change')
+      expect((await run(['edit', 'ALPH-1', '--priority', 'urgent', ...o])).text).toBe('seeyourai board: priority must be none, low, medium or high')
+      expect((await run(['edit', 'ALPH-1', '--dependencies', 'ALPH-77', ...o])).text).toContain('no card ALPH-77')
     })
   })
   test('clear errors for an unknown card, status, verb or flag, and for missing words', async () => {
@@ -108,16 +108,16 @@ describe('the verbs', () => {
       const o = ['--bot', 'alphabot']
       await run(['add', 'One', ...o])
       const err = async (args: string[]) => { const r = await run(args.length ? [args[0]!, ...o, ...args.slice(1)] : o); expect(r.code).toBe(1); return r.text }
-      expect(await err(['show', 'TASK-9'])).toBe('seeyourai board: no card TASK-9 (seeyourai board list)')
-      expect(await err(['done', 'TASK-9'])).toContain('no card TASK-9')
-      expect(await err(['move', 'TASK-1', 'Someday'])).toBe('seeyourai board: no status "Someday"; this board has: To Do, In Progress, Done')
+      expect(await err(['show', 'ALPH-9'])).toBe('seeyourai board: no card ALPH-9 (seeyourai board list)')
+      expect(await err(['done', 'ALPH-9'])).toContain('no card ALPH-9')
+      expect(await err(['move', 'ALPH-1', 'Someday'])).toBe('seeyourai board: no status "Someday"; this board has: To Do, In Progress, Done')
       expect(await err(['add', 'x', '--status', 'Nope'])).toContain('no status "Nope"')
       expect(await err(['add', '   '])).toContain('needs a title')
       expect(await err(['add', 'x', '--bogus', '1'])).toBe('seeyourai board: unknown flag --bogus')
       expect(await err(['frobnicate'])).toContain("unknown verb 'frobnicate'")
       expect(await err([])).toContain('usage: seeyourai board')
-      expect(await err(['note', 'TASK-1'])).toContain('needs some text')
-      expect(await err(['move', 'TASK-1'])).toContain('move to which status')
+      expect(await err(['note', 'ALPH-1'])).toContain('needs some text')
+      expect(await err(['move', 'ALPH-1'])).toContain('move to which status')
       expect(await err(['show'])).toContain('which card')
       expect(await err(['add', 'x', '--priority'])).toBe('seeyourai board: --priority needs a value')
       expect((await loadBoard(dirs.alphabot!)).tasks).toHaveLength(1) // none of those changed anything
@@ -128,13 +128,13 @@ describe('the verbs', () => {
       const o = ['--bot', 'alphabot']
       await run(['add', 'Fix it', '--assignee', '@human', ...o])
       await run(['add', 'Fix more', ...o])
-      expect((await run(['start', 'TASK-1', '--as', 'worker-2', ...o])).text).toBe('Moved "Fix it" (TASK-1) from To Do to In Progress, assignee now @human, @worker-2')
-      expect((await run(['start', 'TASK-1', '--as=@worker-2', ...o])).text).toBe('TASK-1 is already In Progress.') // the same worker: nothing to do
-      expect((await run(['start', 'TASK-1', ...o])).text).toBe('TASK-1 is already In Progress, assignee now @human, @worker-2, @alphabot') // another comes on
-      expect((await run(['start', 'TASK-2', '--as', 'worker-2', ...o])).text).toContain('assignee now @worker-2')
-      expect((await run(['start', 'TASK-2', '--as', '@', ...o])).text).toBe('seeyourai board: --as needs a name')
+      expect((await run(['start', 'ALPH-1', '--as', 'worker-2', ...o])).text).toBe('Moved "Fix it" (ALPH-1) from To Do to In Progress, assignee now @human, @worker-2')
+      expect((await run(['start', 'ALPH-1', '--as=@worker-2', ...o])).text).toBe('ALPH-1 is already In Progress.') // the same worker: nothing to do
+      expect((await run(['start', 'ALPH-1', ...o])).text).toBe('ALPH-1 is already In Progress, assignee now @human, @worker-2, @alphabot') // another comes on
+      expect((await run(['start', 'ALPH-2', '--as', 'worker-2', ...o])).text).toContain('assignee now @worker-2')
+      expect((await run(['start', 'ALPH-2', '--as', '@', ...o])).text).toBe('seeyourai board: --as needs a name')
       const starts = (await feed()).filter(e => e.kind === 'status')
-      expect(starts.map(e => [e.id, e.who])).toEqual([['TASK-1', '@human, @worker-2'], ['TASK-2', '@worker-2']])
+      expect(starts.map(e => [e.id, e.who])).toEqual([['ALPH-1', '@human, @worker-2'], ['ALPH-2', '@worker-2']])
     })
   })
   test('--why: kept on the card in the same write and on the feed line of that change, not as a note of its own', async () => {
@@ -143,11 +143,11 @@ describe('the verbs', () => {
       await run(['add', 'Fix the login bug', '--description', 'Users cannot sign in.', '--reason', 'Pat asked: the login is broken', ...o])
       const file = (await readdir(join(dirs.alphabot!, 'backlog', 'tasks')))[0]!
       expect(await readFile(join(dirs.alphabot!, 'backlog', 'tasks', file), 'utf8')).toContain('Why: Pat asked: the login is broken\n\nUsers cannot sign in.')
-      await run(['start', 'TASK-1', '--why', 'picking it up first', ...o])
-      await run(['start', 'TASK-1', '--as', 'worker-2', '--why', 'second pair of hands', ...o]) // already started: the reason is a note
-      await run(['move', 'TASK-1', 'To Do', '--why', 'blocked: waiting on the key', ...o])
-      await run(['done', 'TASK-1', '--why', 'fixed in the PR', ...o])
-      await run(['move', 'TASK-1', 'To Do', ...o]) // no reason given: none on the line
+      await run(['start', 'ALPH-1', '--why', 'picking it up first', ...o])
+      await run(['start', 'ALPH-1', '--as', 'worker-2', '--why', 'second pair of hands', ...o]) // already started: the reason is a note
+      await run(['move', 'ALPH-1', 'To Do', '--why', 'blocked: waiting on the key', ...o])
+      await run(['done', 'ALPH-1', '--why', 'fixed in the PR', ...o])
+      await run(['move', 'ALPH-1', 'To Do', ...o]) // no reason given: none on the line
       const e = await feed()
       expect(e.map(x => [x.kind, x.why, x.text])).toEqual([
         ['added', 'Pat asked: the login is broken', undefined],
@@ -159,15 +159,15 @@ describe('the verbs', () => {
         ['status', 'fixed in the PR', undefined],
         ['status', undefined, undefined],
       ])
-      const show = (await run(['show', 'TASK-1', ...o])).text
+      const show = (await run(['show', 'ALPH-1', ...o])).text
       expect(show).toContain('Why: blocked: waiting on the key')
       expect(show).toContain('Why: fixed in the PR')
       expect('why' in e.at(-1)!).toBe(false)
       // without a reason the add still works, with one line of advice and no Why line on the card
       const plain = await run(['add', 'No reason', ...o])
-      expect(plain).toEqual({ text: 'Added TASK-2 "No reason" to To Do\nhint: add --why "<who asked, in their words>" so the card says why it exists.', code: 0 })
+      expect(plain).toEqual({ text: 'Added ALPH-2 "No reason" to To Do\nhint: add --why "<who asked, in their words>" so the card says why it exists.', code: 0 })
       expect((await run(['add', 'With reason', '--why', 'ok', ...o])).text).not.toContain('hint')
-      expect((await feed()).filter(x => x.id === 'TASK-2').map(x => [x.kind, 'why' in x])).toEqual([['added', false]])
+      expect((await feed()).filter(x => x.id === 'ALPH-2').map(x => [x.kind, 'why' in x])).toEqual([['added', false]])
       const long = await run(['add', 'Long reason', '--why', 'x'.repeat(900), ...o])
       expect(long.code).toBe(0)
       expect((await feed()).at(-1)!.why!.length).toBeLessThanOrEqual(300)
@@ -178,22 +178,22 @@ describe('the verbs', () => {
       const o = ['--bot', 'alphabot']
       for (const t of ['One', 'Two', 'Three', 'Four']) await run(['add', t, ...o])
       const order = async () => (await run(['list', ...o])).text.split('\n').slice(1).map(l => l.trim().split(/\s+/)[0])
-      expect(await order()).toEqual(['TASK-1', 'TASK-2', 'TASK-3', 'TASK-4'])
-      expect((await run(['queue', 'TASK-4', '--top', ...o])).text).toBe('Moved TASK-4 to number 1 of 4 in To Do (was 4)')
-      expect((await run(['queue', 'TASK-4', '--top', ...o])).text).toBe('TASK-4 is already number 1 of 4 in To Do.')
-      expect((await run(['queue', '1', '--after', 'TASK-3', ...o])).text).toBe('Moved TASK-1 to number 4 of 4 in To Do (was 2)')
-      expect((await run(['queue', 'TASK-3', '--position', '2', ...o])).text).toBe('Moved TASK-3 to number 2 of 4 in To Do (was 3)')
-      expect(await order()).toEqual(['TASK-4', 'TASK-3', 'TASK-2', 'TASK-1'])
-      expect((await run(['queue', 'TASK-4', '--position', '99', ...o])).text).toBe('Moved TASK-4 to number 4 of 4 in To Do (was 1)')
+      expect(await order()).toEqual(['ALPH-1', 'ALPH-2', 'ALPH-3', 'ALPH-4'])
+      expect((await run(['queue', 'ALPH-4', '--top', ...o])).text).toBe('Moved ALPH-4 to number 1 of 4 in To Do (was 4)')
+      expect((await run(['queue', 'ALPH-4', '--top', ...o])).text).toBe('ALPH-4 is already number 1 of 4 in To Do.')
+      expect((await run(['queue', '1', '--after', 'ALPH-3', ...o])).text).toBe('Moved ALPH-1 to number 4 of 4 in To Do (was 2)')
+      expect((await run(['queue', 'ALPH-3', '--position', '2', ...o])).text).toBe('Moved ALPH-3 to number 2 of 4 in To Do (was 3)')
+      expect(await order()).toEqual(['ALPH-4', 'ALPH-3', 'ALPH-2', 'ALPH-1'])
+      expect((await run(['queue', 'ALPH-4', '--position', '99', ...o])).text).toBe('Moved ALPH-4 to number 4 of 4 in To Do (was 1)')
       expect((await feed()).filter(e => e.kind === 'reorder').map(e => [e.id, e.from, e.to, e.by])).toEqual([
-        ['TASK-4', '4', '1', 'bot'], ['TASK-1', '2', '4', 'bot'], ['TASK-3', '3', '2', 'bot'], ['TASK-4', '1', '4', 'bot'],
+        ['ALPH-4', '4', '1', 'bot'], ['ALPH-1', '2', '4', 'bot'], ['ALPH-3', '3', '2', 'bot'], ['ALPH-4', '1', '4', 'bot'],
       ])
       const err = async (args: string[]) => { const r = await run([args[0]!, ...o, ...args.slice(1)]); expect(r.code).toBe(1); return r.text }
-      expect(await err(['queue', 'TASK-1'])).toContain('exactly one of --top')
-      expect(await err(['queue', 'TASK-1', '--top', '--position', '1'])).toContain('exactly one of --top')
-      expect(await err(['queue', 'TASK-1', '--position', '0'])).toContain('from 1')
-      await run(['start', 'TASK-2', ...o])
-      expect(await err(['queue', 'TASK-1', '--after', 'TASK-2'])).toContain('is not in To Do')
+      expect(await err(['queue', 'ALPH-1'])).toContain('exactly one of --top')
+      expect(await err(['queue', 'ALPH-1', '--top', '--position', '1'])).toContain('exactly one of --top')
+      expect(await err(['queue', 'ALPH-1', '--position', '0'])).toContain('from 1')
+      await run(['start', 'ALPH-2', ...o])
+      expect(await err(['queue', 'ALPH-1', '--after', 'ALPH-2'])).toContain('is not in To Do')
     })
   })
   test('idea and accept: an idea is not in the queue until it is accepted, and each is one feed line', async () => {
@@ -202,10 +202,10 @@ describe('the verbs', () => {
       expect((await run(['idea', 'Try a rain sensor', '--description', 'For the vents.', ...o])).text).toBe('Noted an idea DRAFT-1 "Try a rain sensor"')
       expect((await run(['list', ...o])).text).toBe('Ideas:\n  DRAFT-1  Try a rain sensor')
       await run(['add', 'First', '--why', 'a test', ...o])
-      expect((await run(['accept', '1', ...o])).text).toBe('Accepted the idea DRAFT-1 "Try a rain sensor" into the queue as TASK-2')
-      expect((await run(['list', ...o])).text).toBe('To Do:\n  TASK-1  First\n  TASK-2  Try a rain sensor')
+      expect((await run(['accept', '1', ...o])).text).toBe('Accepted the idea DRAFT-1 "Try a rain sensor" into the queue as ALPH-2')
+      expect((await run(['list', ...o])).text).toBe('To Do:\n  ALPH-1  First\n  ALPH-2  Try a rain sensor')
       expect((await feed()).map(e => [e.kind, e.id, e.from, e.to, e.by])).toEqual([
-        ['idea', 'DRAFT-1', undefined, undefined, 'bot'], ['added', 'TASK-1', undefined, 'To Do', 'bot'], ['accepted', 'TASK-2', 'DRAFT-1', 'TASK-2', 'bot'],
+        ['idea', 'DRAFT-1', undefined, undefined, 'bot'], ['added', 'ALPH-1', undefined, 'To Do', 'bot'], ['accepted', 'ALPH-2', 'DRAFT-1', 'ALPH-2', 'bot'],
       ])
       const err = async (args: string[]) => { const r = await run([args[0]!, ...o, ...args.slice(1)]); expect(r.code).toBe(1); return r.text }
       expect(await err(['accept', 'DRAFT-9'])).toContain('no idea DRAFT-9')
@@ -238,5 +238,43 @@ describe('the verbs', () => {
       const e = await feed()
       expect(e.map(x => `${x.kind}:${x.id}:${x.by}`)).toEqual(['assignee:BACK-741:bot', 'status:BACK-741:bot']) // the board was there first: no lines for what it already had
     }, true)
+  })
+  test('prefix: shows the prefix and what the name suggests; renames the board; --dry-run changes nothing; old ids keep working in every verb', async () => {
+    await rig(async ({ run, dirs, feed }) => {
+      const o = ['--bot', 'alphabot']
+      await run(['add', 'First', '--why', 'a test', ...o])
+      await run(['add', 'Second', '--why', 'a test', ...o])
+      await run(['idea', 'An idea', ...o])
+      expect((await run(['prefix', ...o])).text).toBe("The prefix of alphabot's board is ALPH (cards are ALPH-1, ALPH-2 ...).\nThat is the prefix its name suggests.")
+      expect((await run(['prefix', 'SYA', '--dry-run', ...o])).text).toContain('Would rename 2 cards ALPH -> SYA (2 in tasks); nothing was changed.')
+      expect((await readdir(join(dirs.alphabot!, 'backlog', 'tasks'))).sort()).toEqual(['alph-1 - First.md', 'alph-2 - Second.md'])
+      const done = await run(['prefix', 'sya', ...o])
+      expect(done.code).toBe(0)
+      expect(done.text).toContain('Renamed 2 cards ALPH -> SYA (2 in tasks).')
+      expect(done.text).toContain('ALPH ids keep working')
+      expect(done.text).toContain('was not rewritten: it is history')
+      expect((await run(['prefix', ...o])).text).toContain('is SYA (cards are SYA-1')
+      expect((await run(['prefix', ...o])).text).toContain('Earlier prefixes that still find their cards: ALPH.')
+      expect((await run(['prefix', 'SYA', ...o])).text).toBe('The prefix is already SYA; nothing to rename.')
+      // every verb takes the old id, the old id in another case, and the new one
+      expect((await run(['show', 'alph-1', ...o])).text).toStartWith('SYA-1  First')
+      expect((await run(['note', 'ALPH-1', 'a note', ...o])).text).toStartWith('Added a note to "First" (SYA-1)')
+      expect((await run(['queue', 'ALPH-2', '--top', ...o])).code).toBe(0)
+      expect((await run(['queue', 'ALPH-1', '--after', 'ALPH-2', ...o])).code).toBe(0)
+      expect((await run(['start', 'ALPH-1', ...o])).text).toContain('Moved "First" (SYA-1) from To Do to In Progress')
+      expect((await run(['edit', 'alph-2', '--dependencies', 'ALPH-1', ...o])).text).toStartWith('Edited "Second" (SYA-2): dependencies')
+      expect((await run(['show', 'SYA-2', ...o])).text).toContain('Depends on: SYA-1')
+      expect((await run(['link', 'ALPH-2', 'https://example.com/x', ...o])).text).toContain('"Second" (SYA-2)')
+      expect((await run(['move', 'ALPH-1', 'To Do', ...o])).text).toContain('(SYA-1)')
+      expect((await run(['done', 'ALPH-1', ...o])).text).toBe('Marked "First" (SYA-1) done')
+      expect((await run(['accept', 'DRAFT-1', ...o])).text).toContain('as SYA-3')
+      expect((await run(['add', 'Fourth', ...o])).text).toStartWith('Added SYA-4 "Fourth"')
+      // the rename is not a removal and an addition in the feed
+      expect((await feed()).filter(e => e.kind === 'removed')).toEqual([])
+      // refused
+      for (const bad of ['x', '1ab', 'DRAFT', 'ab-c']) expect((await run(['prefix', bad, ...o])).code).toBe(1)
+      expect((await run(['prefix', '--dry-run', ...o])).code).toBe(1)
+      expect((await run(['prefix', 'A', 'B', ...o])).text).toContain('too many arguments')
+    })
   })
 })

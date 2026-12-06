@@ -158,12 +158,12 @@ describe('the route', () => {
         return (await boardRoutes(req, new URL(req.url), { access: access as never }, o))!
       }
       await call({ action: 'add', title: 'Card' })
-      expect((await call({ action: 'link', id: 'TASK-1', url: PR }, 'host')).status).toBeGreaterThanOrEqual(400)
-      const r = await call({ action: 'link', id: 'TASK-1', url: PR })
+      expect((await call({ action: 'link', id: 'HELP-1', url: PR }, 'host')).status).toBeGreaterThanOrEqual(400)
+      const r = await call({ action: 'link', id: 'HELP-1', url: PR })
       expect(r.status).toBe(200)
       expect(((await r.json()) as { tasks: { links: unknown }[] }).tasks[0]!.links).toEqual([{ url: PR }])
       expect(told.at(-1)).toContain('linked')
-      expect((await call({ action: 'link', id: 'TASK-1', url: 'javascript:1' })).status).toBe(400)
+      expect((await call({ action: 'link', id: 'HELP-1', url: 'javascript:1' })).status).toBe(400)
     } finally {
       await rm(home, { recursive: true, force: true })
     }
@@ -171,7 +171,7 @@ describe('the route', () => {
 })
 
 describe('the page', () => {
-  const task: BoardTask = { id: 'TASK-1', title: 'A card', status: 'To Do', assignee: [], labels: [], dependencies: [], created: '', updated: '', description: 'Hi', notes: '', comments: [] }
+  const task: BoardTask = { id: 'HELP-1', title: 'A card', status: 'To Do', assignee: [], labels: [], dependencies: [], created: '', updated: '', description: 'Hi', notes: '', comments: [] }
   const view = (t: BoardTask) => renderToStaticMarkup(createElement(TaskView, { bot: 'helperbot', board: { statuses: ['To Do', 'Done'], tasks: [t] }, task: t, act: async () => true, leave: async () => {} }))
   test('links draw as new-tab anchors with their words; none is one quiet line', () => {
     const html = view({ ...task, links: [{ url: PR }, { url: 'https://example.com/a', label: 'A <page>' }] })
@@ -184,9 +184,9 @@ describe('the page', () => {
     expect(view(task)).toContain('No links yet')
   })
   test('a link shown at once, and taken off again', () => {
-    const added = applyAction(task, { action: 'link', id: 'TASK-1', url: PR, label: 'PR' })
+    const added = applyAction(task, { action: 'link', id: 'HELP-1', url: PR, label: 'PR' })
     expect(added.links).toEqual([{ url: PR, label: 'PR' }])
-    expect(applyAction(added, { action: 'link', id: 'TASK-1', url: PR, remove: true }).links).toBeUndefined()
-    expect(applyAction(task, { action: 'link', id: 'TASK-1', url: 'javascript:1' })).toBe(task)
+    expect(applyAction(added, { action: 'link', id: 'HELP-1', url: PR, remove: true }).links).toBeUndefined()
+    expect(applyAction(task, { action: 'link', id: 'HELP-1', url: 'javascript:1' })).toBe(task)
   })
 })

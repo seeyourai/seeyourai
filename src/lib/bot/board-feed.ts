@@ -273,6 +273,20 @@ async function writeIndex(botDir: string, ix: Index): Promise<void> {
   await writeFileAtomic(indexPath(botDir), `${JSON.stringify(ix)}\n`)
 }
 
+/**
+ * The index with every card id (its keys, and the ids in each card's dependencies) passed through `rename`: a board
+ * whose ids were renamed keeps its index, so the next compare finds no difference and logs nothing. Lines already in the feed are history and stay as written.
+ * Returns whether there was an index to change.
+ */
+export async function renameIndexIds(botDir: string, rename: (id: string) => string): Promise<boolean> {
+  const ix = await readIndex(botDir)
+  if (!ix) return false
+  const cards: Index['cards'] = {}
+  for (const [id, c] of Object.entries(ix.cards)) cards[rename(id)] = { ...c, dependencies: c.dependencies.map(rename) }
+  await writeIndex(botDir, { ...ix, cards })
+  return true
+}
+
 /** Whether the bot has an index yet. */
 export const hasIndex = async (botDir: string): Promise<boolean> => (await readIndex(botDir)) !== null
 
@@ -331,13 +345,14 @@ const newest = (a: { e: FeedEvent; i: number }, b: { e: FeedEvent; i: number }) 
  * carries its card file's time, which can be older than lines written before it, so the
  * result is ordered by `ts`, not by position.
  */
-export async function readFeed(botDir: string, o: { limit?: number; before?: string; id?: string } = {}): Promise<FeedEvent[]> {
+export async function readFeed(botDir: string, o: { limit?: number; before?: string; /** One id, or every spelling of it (a card renamed with its board's prefix). Case does not count. */ id?: string | string[] } = {}): Promise<FeedEvent[]> {
+  const ids = o.id === undefined ? undefined : new Set((Array.isArray(o.id) ? o.id : [o.id]).map(i => i.toLowerCase()))
   const limit = Math.max(1, Math.min(500, Math.floor(o.limit ?? 50) || 50))
   const path = feedPath(botDir)
   for (let want = limit * 2; ; want *= 4) {
     const { lines, whole } = await tailLines(path, want)
     const found = lines.map(parseLine).map((e, i) => ({ e, i })).filter((x): x is { e: FeedEvent; i: number } => x.e !== null)
-      .filter(x => (!o.before || x.e.ts < o.before) && (!o.id || x.e.id === o.id)).sort(newest)
+      .filter(x => (!o.before || x.e.ts < o.before) && (!ids || ids.has(x.e.id.toLowerCase()))).sort(newest)
     if (found.length >= limit || whole || want > FEED_MAX_LINES * 4) return found.slice(0, limit).map(x => x.e)
   }
 }

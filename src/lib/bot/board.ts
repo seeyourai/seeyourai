@@ -27,7 +27,7 @@ const MAX_FILE_BYTES = 256 * 1024
 const ORDINAL_STEP = 1000
 
 export * from './board-model.ts'
-import { HUMAN, PRIORITIES, byPosition, compareWaiting, idParts, countBlocked, isHuman, isDone, priorityOf, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardLink, type BoardTask, type Criterion } from './board-model.ts'
+import { HUMAN, PRIORITIES, byPosition, canonicalId, compareWaiting, defaultPrefix, findCard, idParts, idVariants, countBlocked, isHuman, isDone, priorityOf, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardLink, type BoardTask, type Criterion } from './board-model.ts'
 
 // ---------------------------------------------------------------- frontmatter
 
@@ -382,21 +382,26 @@ export function withoutLinksTo(raw: string, vacated: string): string | null {
 
 // ---------------------------------------------------------------- config
 
-interface BoardConfig { statuses: string[]; defaultStatus: string; prefix: string }
+export interface BoardConfig { statuses: string[]; defaultStatus: string; prefix: string; /** Earlier prefixes (lower case): `prefix_aliases` in config.yml, an extra key Backlog.md leaves alone. */ aliases: string[] }
 
-function readConfig(text: string | null): BoardConfig {
+/**
+ * The config in `text` (null: there is none). `fresh` is the prefix a board with no config of its
+ * own starts with; without it that is Backlog.md's default, `task`.
+ */
+export function readConfig(text: string | null, fresh?: string): BoardConfig {
   const d = text ? parseDoc(`---\n${text.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')}---\n`) : null
   const statuses = readList(d ? get(d, 'statuses') : undefined)
-  const prefix = (d ? readScalar(get(d, 'task_prefix')) : '').replace(/[^A-Za-z0-9_-]/g, '') || 'task'
+  const prefix = (d ? readScalar(get(d, 'task_prefix')) : '').replace(/[^A-Za-z0-9_-]/g, '') || (text === null && fresh ? fresh.toLowerCase() : 'task')
+  const aliases = [...new Set(readList(d ? get(d, 'prefix_aliases') : undefined).map(a => a.replace(/[^A-Za-z0-9_-]/g, '').toLowerCase()).filter(a => a && a !== prefix.toLowerCase()))]
   const list = statuses.length ? statuses : DEFAULT_STATUSES
   const def = d ? readScalar(get(d, 'default_status')) : ''
-  return { statuses: list, defaultStatus: list.includes(def) ? def : list[0]!, prefix }
+  return { statuses: list, defaultStatus: list.includes(def) ? def : list[0]!, prefix, aliases }
 }
 
 // ---------------------------------------------------------------- the folder
 
-const tasksDir = (botDir: string) => join(botDir, BOARD_DIR, 'tasks')
-const draftsDir = (botDir: string) => join(botDir, BOARD_DIR, 'drafts')
+export const tasksDir = (botDir: string) => join(botDir, BOARD_DIR, 'tasks')
+export const draftsDir = (botDir: string) => join(botDir, BOARD_DIR, 'drafts')
 const cap = (s: string, n: number) => s.slice(0, n)
 
 interface Loaded { file: string; raw: string; task: BoardTask; mtimeMs: number }
@@ -415,7 +420,7 @@ async function readTasks(botDir: string, dir = tasksDir(botDir)): Promise<Loaded
   return out
 }
 
-async function readConfigFile(botDir: string): Promise<string | null> {
+export async function readConfigFile(botDir: string): Promise<string | null> {
   for (const n of ['config.yml', 'config.yaml']) {
     const t = await readFile(join(botDir, BOARD_DIR, n), 'utf8').catch(() => null)
     if (t !== null) return t
@@ -423,18 +428,18 @@ async function readConfigFile(botDir: string): Promise<string | null> {
   return null
 }
 
-function toBoard(exists: boolean, cfg: BoardConfig, tasks: BoardTask[], ideas: BoardTask[] = []): Board {
+export function toBoard(exists: boolean, cfg: BoardConfig, tasks: BoardTask[], ideas: BoardTask[] = []): Board {
   // A status in use that the config does not list still gets its lane.
   const statuses = [...cfg.statuses]
   for (const t of tasks) if (t.status && !statuses.includes(t.status)) statuses.push(t.status)
   const doneStatus = statuses.find(s => s.toLowerCase() === 'done') ?? statuses[statuses.length - 1]!
-  return { exists, statuses, defaultStatus: cfg.defaultStatus, doneStatus, tasks: [...tasks].sort(byPosition), ideas: [...ideas].sort(byPosition) }
+  return { exists, statuses, defaultStatus: cfg.defaultStatus, doneStatus, tasks: [...tasks].sort(byPosition), ideas: [...ideas].sort(byPosition), prefix: cfg.prefix.toUpperCase(), prefixAliases: cfg.aliases.map(a => a.toUpperCase()) }
 }
 
-/** The board of a bot: what is in backlog/, or the empty one when there is none. */
-export async function loadBoard(botDir: string): Promise<Board> {
-  const cfg = readConfig(await readConfigFile(botDir))
+/** The board of a bot: what is in backlog/, or the empty one when there is none. `bot` (its name) says what prefix a board with no config yet will start with. */
+export async function loadBoard(botDir: string, bot?: string): Promise<Board> {
   const loaded = await readTasks(botDir)
+  const cfg = readConfig(await readConfigFile(botDir), loaded.length === 0 && bot ? defaultPrefix(bot) : undefined)
   const drafts = await readTasks(botDir, draftsDir(botDir))
   const exists = loaded.length > 0 || !!(await stat(join(botDir, BOARD_DIR)).catch(() => null))
   return toBoard(exists, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
@@ -452,7 +457,7 @@ export function waitingOnHuman(boards: { bot: string; board: Board }[]): Waiting
 
 // One write at a time per folder: two taps must not both read the same files.
 const chains = new Map<string, Promise<unknown>>()
-function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
+export function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const run = (chains.get(key) ?? Promise.resolve()).then(fn, fn)
   chains.set(key, run.catch(() => {}))
   return run
@@ -462,13 +467,14 @@ export class BoardError extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
 }
 
-const DEFAULT_CONFIG = (cfg: BoardConfig) => [
+export const DEFAULT_CONFIG = (cfg: BoardConfig) => [
   'project_name: "Board"',
   `default_status: "${cfg.defaultStatus}"`,
   `statuses: [${cfg.statuses.map(s => `"${s}"`).join(', ')}]`,
   'labels: []',
   'date_format: yyyy-mm-dd hh:mm',
-  `task_prefix: "${cfg.prefix}"`,
+  `task_prefix: "${cfg.prefix.toLowerCase()}"`,
+  ...(cfg.aliases.length ? [`prefix_aliases: [${cfg.aliases.map(a => `"${a}"`).join(', ')}]`] : []),
   '',
 ].join('\n')
 
@@ -582,14 +588,21 @@ export function reconcileBoard(botDir: string, bot: string, o: ReconcileOpts): P
 export function loadFeed(botDir: string, bot: string, now: Date, o: { limit?: number; before?: string; id?: string; feed?: FeedLimits } = {}): Promise<FeedEvent[]> {
   return serial(botDir, async () => {
     if (await stat(join(botDir, BOARD_DIR)).catch(() => null)) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed }))
+    // Lines written before a rename carry the old prefix: one card's lines are found under every prefix it has had.
+    if (o.id) {
+      const cfg = readConfig(await readConfigFile(botDir))
+      return readFeed(botDir, { ...o, id: idVariants(o.id, cfg.prefix, cfg.aliases) })
+    }
     return readFeed(botDir, o)
   })
 }
 
 /** `inner`: this change is a step of another (accept moves the task it makes), which compares and logs for both. */
 async function apply(botDir: string, act: BoardAction, now: Date, who: string, o: ChangeOpts, inner = false): Promise<BoardChange> {
-  const cfg = readConfig(await readConfigFile(botDir))
+  const configText = await readConfigFile(botDir)
   const loaded = await readTasks(botDir)
+  // A board with no config and no cards starts with the prefix its bot's name gives (defaultPrefix); one with cards keeps Backlog.md's default.
+  const cfg = readConfig(configText, loaded.length === 0 && o.bot ? defaultPrefix(o.bot) : undefined)
   const drafts = await readTasks(botDir, draftsDir(botDir))
   const board = toBoard(true, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
   const bot = o.bot ?? basename(botDir)
@@ -598,7 +611,8 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
   if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed, seed: act.action === 'add' || act.action === 'idea' }, loaded, drafts))
   const dir = tasksDir(botDir)
   const find = (id: unknown) => {
-    const l = loaded.find(x => x.task.id === String(id))
+    // An id under an earlier prefix of this board (task-12 after a rename to SYA) is the same card.
+    const l = findCard(loaded.map(x => ({ id: x.task.id, x })), String(id), cfg.prefix, cfg.aliases)?.x
     if (!l) throw new BoardError(`no task ${String(id).slice(0, 40)}`, 404)
     return l
   }
@@ -652,7 +666,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
         if (a.join('|') !== l.task.labels.join('|')) { p.labels = a; changed.push('labels') }
       }
       if (act.dependencies) {
-        const a = clean(act.dependencies, 20, 40)
+        const a = clean(act.dependencies, 20, 40).map(x => canonicalId(x, cfg.prefix, cfg.aliases))
         if (a.join('|') !== l.task.dependencies.join('|')) { p.dependencies = a; changed.push('dependencies') }
       }
       if (act.priority !== undefined) {
@@ -755,7 +769,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       // Backlog.md's `draft promote`: a NEW task id (the next free one), the file moves from
       // drafts/ to tasks/ under it, the draft is deleted. Its status stays unless it is Draft (then
       // the default status). Unlike the CLI, which leaves the position empty, it joins the END of the queue.
-      const l = drafts.find(x => x.task.id === String(act.id))
+      const l = findCard(drafts.map(x => ({ id: x.task.id, x })), String(act.id))?.x
       if (!l) throw new BoardError(`no idea ${String(act.id).slice(0, 40)}`, 404)
       const id = `${cfg.prefix.toUpperCase()}-${await nextNumber(botDir, ['tasks', 'completed', 'archive/tasks'], loaded.map(x => x.task.id))}`
       const status = !l.task.status || l.task.status.trim().toLowerCase() === 'draft' ? board.defaultStatus : l.task.status

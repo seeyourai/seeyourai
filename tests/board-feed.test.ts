@@ -82,7 +82,7 @@ describe('the file', () => {
     await using(false, async dir => {
       await mkdir(join(dir, 'backlog', 'tasks'), { recursive: true })
       await changeBoard(dir, { action: 'add', title: 'One' }, at(0), '@alphabot', { bot: 'alphabot', by: 'bot' })
-      for (let i = 1; i <= 7; i++) await changeBoard(dir, { action: 'note', id: 'TASK-1', text: `note ${i}` }, at(i), '@alphabot', { bot: 'alphabot', by: 'bot' })
+      for (let i = 1; i <= 7; i++) await changeBoard(dir, { action: 'note', id: 'ALPH-1', text: `note ${i}` }, at(i), '@alphabot', { bot: 'alphabot', by: 'bot' })
       const all = await readFeed(dir, { limit: 100 })
       expect(all.map(e => e.text ?? e.kind)).toEqual(['@alphabot: note 7', '@alphabot: note 6', '@alphabot: note 5', '@alphabot: note 4', '@alphabot: note 3', '@alphabot: note 2', '@alphabot: note 1', 'added'])
       const page1 = await readFeed(dir, { limit: 3 })
@@ -95,7 +95,7 @@ describe('the file', () => {
     await using(false, async dir => {
       const limits = { maxLines: 5, trimBytes: 1500 }
       await changeBoard(dir, { action: 'add', title: 'One' }, at(0), '@alphabot', { bot: 'alphabot', by: 'bot', feed: limits })
-      for (let i = 1; i <= 12; i++) await changeBoard(dir, { action: 'note', id: 'TASK-1', text: `note ${i}` }, at(i), '@alphabot', { bot: 'alphabot', by: 'bot', feed: limits })
+      for (let i = 1; i <= 12; i++) await changeBoard(dir, { action: 'note', id: 'ALPH-1', text: `note ${i}` }, at(i), '@alphabot', { bot: 'alphabot', by: 'bot', feed: limits })
       const kept = await lines(dir)
       expect(kept.length).toBeLessThanOrEqual(limits.maxLines + 5)
       expect(kept.length).toBeLessThan(13)
@@ -134,20 +134,20 @@ describe('what the library writes', () => {
     await using(false, async dir => {
       const o = { bot: 'alphabot', by: 'bot' as const }
       await changeBoard(dir, { action: 'add', title: 'Pick a colour', priority: 'high', assignee: ['@human'] }, at(0), '@alphabot', o)
-      await changeBoard(dir, { action: 'move', id: 'TASK-1', status: 'In Progress' }, at(1), '@alphabot', o)
-      await changeBoard(dir, { action: 'note', id: 'TASK-1', text: 'tests passing' }, at(2), '@alphabot', o)
-      await changeBoard(dir, { action: 'edit', id: 'TASK-1', title: 'Pick a paint colour', priority: 'low', labels: ['paint'], dependencies: ['TASK-9'] }, at(3), undefined, { bot: 'alphabot', by: 'person' })
-      await changeBoard(dir, { action: 'done', id: 'TASK-1' }, at(4), '@alphabot', o)
+      await changeBoard(dir, { action: 'move', id: 'ALPH-1', status: 'In Progress' }, at(1), '@alphabot', o)
+      await changeBoard(dir, { action: 'note', id: 'ALPH-1', text: 'tests passing' }, at(2), '@alphabot', o)
+      await changeBoard(dir, { action: 'edit', id: 'ALPH-1', title: 'Pick a paint colour', priority: 'low', labels: ['paint'], dependencies: ['ALPH-9'] }, at(3), undefined, { bot: 'alphabot', by: 'person' })
+      await changeBoard(dir, { action: 'done', id: 'ALPH-1' }, at(4), '@alphabot', o)
       const e = await lines(dir)
       expect(e.map(x => [x.ts, x.kind, x.from, x.to, x.text, x.by, x.id, x.bot])).toEqual([
-        [at(0).toISOString(), 'added', undefined, 'To Do', undefined, 'bot', 'TASK-1', 'alphabot'],
-        [at(1).toISOString(), 'status', 'To Do', 'In Progress', undefined, 'bot', 'TASK-1', 'alphabot'],
-        [at(2).toISOString(), 'note', undefined, undefined, '@alphabot: tests passing', 'bot', 'TASK-1', 'alphabot'],
-        [at(3).toISOString(), 'title', 'Pick a colour', 'Pick a paint colour', undefined, 'person', 'TASK-1', 'alphabot'],
-        [at(3).toISOString(), 'priority', 'high', 'low', undefined, 'person', 'TASK-1', 'alphabot'],
-        [at(3).toISOString(), 'labels', 'none', 'paint', undefined, 'person', 'TASK-1', 'alphabot'],
-        [at(3).toISOString(), 'dependencies', 'none', 'TASK-9', undefined, 'person', 'TASK-1', 'alphabot'],
-        [at(4).toISOString(), 'status', 'In Progress', 'Done', undefined, 'bot', 'TASK-1', 'alphabot'],
+        [at(0).toISOString(), 'added', undefined, 'To Do', undefined, 'bot', 'ALPH-1', 'alphabot'],
+        [at(1).toISOString(), 'status', 'To Do', 'In Progress', undefined, 'bot', 'ALPH-1', 'alphabot'],
+        [at(2).toISOString(), 'note', undefined, undefined, '@alphabot: tests passing', 'bot', 'ALPH-1', 'alphabot'],
+        [at(3).toISOString(), 'title', 'Pick a colour', 'Pick a paint colour', undefined, 'person', 'ALPH-1', 'alphabot'],
+        [at(3).toISOString(), 'priority', 'high', 'low', undefined, 'person', 'ALPH-1', 'alphabot'],
+        [at(3).toISOString(), 'labels', 'none', 'paint', undefined, 'person', 'ALPH-1', 'alphabot'],
+        [at(3).toISOString(), 'dependencies', 'none', 'ALPH-9', undefined, 'person', 'ALPH-1', 'alphabot'],
+        [at(4).toISOString(), 'status', 'In Progress', 'Done', undefined, 'bot', 'ALPH-1', 'alphabot'],
       ])
       expect(e[0]!.title).toBe('Pick a colour')
       expect(e[3]!.title).toBe('Pick a paint colour')
@@ -157,10 +157,10 @@ describe('what the library writes', () => {
     await using(false, async dir => {
       const o = { bot: 'alphabot', by: 'person' as const }
       for (const t of ['One', 'Two', 'Three']) await changeBoard(dir, { action: 'add', title: t }, at(0), undefined, o)
-      await changeBoard(dir, { action: 'move', id: 'TASK-3', status: 'To Do', index: 0 }, at(1), undefined, o)
-      await changeBoard(dir, { action: 'edit', id: 'TASK-1', title: 'One' }, at(2), undefined, o)
+      await changeBoard(dir, { action: 'move', id: 'ALPH-3', status: 'To Do', index: 0 }, at(1), undefined, o)
+      await changeBoard(dir, { action: 'edit', id: 'ALPH-1', title: 'One' }, at(2), undefined, o)
       const e = await lines(dir)
-      expect(brief(e.slice(3))).toEqual(['reorder|TASK-3|3|1|person'])
+      expect(brief(e.slice(3))).toEqual(['reorder|ALPH-3|3|1|person'])
       expect(e).toHaveLength(4)
     })
   })
@@ -306,9 +306,9 @@ describe('ideas, accepting them, and the order of a lane', () => {
     await using(false, async dir => {
       const o = { bot: 'alphabot', by: 'bot' as const }
       for (const t of ['One', 'Two', 'Three']) await changeBoard(dir, { action: 'add', title: t }, NOW, '@alphabot', o)
-      await changeBoard(dir, { action: 'move', id: 'TASK-3', status: 'To Do', index: 0 }, at(1), '@alphabot', o)
+      await changeBoard(dir, { action: 'move', id: 'ALPH-3', status: 'To Do', index: 0 }, at(1), '@alphabot', o)
       const e = (await lines(dir)).filter(x => x.kind === 'reorder')
-      expect(e.map(x => [x.id, x.from, x.to, x.by])).toEqual([['TASK-3', '3', '1', 'bot']])
+      expect(e.map(x => [x.id, x.from, x.to, x.by])).toEqual([['ALPH-3', '3', '1', 'bot']])
     })
   })
   test('a priority change moves a card past those with none, and the compare ranks the way the board does', () => {
