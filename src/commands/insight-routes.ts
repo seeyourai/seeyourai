@@ -16,6 +16,8 @@ import { gatherTelemetry } from '../lib/claude/telemetry.ts'
 import { ACTIVITY_LIMIT, readChannelActivity } from '../lib/claude/channel-activity.ts'
 import { declaredProjectsRoot } from '../lib/bot/provider.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { attachTelegramMedia } from '../lib/channels/telegram-media.ts'
+import { attachmentsDir } from './chat.ts'
 import { resolveOperator } from '../lib/channels/operator.ts'
 import { gatherActivity } from './activity.ts'
 import { gatherBriefs, gatherFleet } from './fleet.ts'
@@ -354,8 +356,9 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const root = raw ? declaredProjectsRoot(raw, home, ref.name) : undefined
       // Its Telegram messages with the operator are told apart from everyone else's (the chat id stays here).
       const operatorChatId = resolveOperator(raw ?? {}, home).chatId
-      const { items } = readChannelActivity(ref.dir, { limit, ...(root ? { root } : {}), ...(operatorChatId ? { operatorChatId } : {}) })
-      return Response.json({ bot: ref.name, items }, nostore)
+      const { items } = readChannelActivity(ref.dir, { limit, keepPaths: true, ...(root ? { root } : {}), ...(operatorChatId ? { operatorChatId } : {}) })
+      // Telegram's pictures and files are copied into the bot's chat store, so the page shows them like web attachments.
+      return Response.json({ bot: ref.name, items: attachTelegramMedia(items, attachmentsDir(home, ref.name)) }, nostore)
     } catch (err) {
       return no(errorText(err), 500)
     }

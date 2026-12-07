@@ -34,7 +34,7 @@ import type { ReactionSummary } from '../../lib/channels/chat-reactions.ts'
 import {
   DEFAULT_REACTION, REACTION_PICKER, hasReaction, isDoubleTap, reactionsSig, toggledReactions, type Tap,
 } from '../../lib/channels/chat-reactions.ts'
-import { splitMarkers } from '../../lib/channels/chat-markers.ts'
+import { splitMarkers, type ChatPart } from '../../lib/channels/chat-markers.ts'
 import { chatDrafts, shouldRefocusAfterSend } from '../chat-drafts.ts'
 import { replySnippet } from '../../lib/channels/chat-reply.ts'
 import { splitCode } from '../chat-code.ts'
@@ -43,7 +43,7 @@ import { LinkedText } from './LinkedText.tsx'
 import { BotStatusRow, Ticks } from './ChatTicks.tsx'
 import { addTransferred, removeStaged, sendPlan, stagedViewerItems, type Staged } from '../chat-staging.ts'
 import { dragDepth, dragHasFiles, filesFromTransfer } from '../chat-transfer.ts'
-import { groupParts, mediaSequence } from '../chat-media.ts'
+import { goneNote, groupParts, mediaOf, mediaParts, mediaSequence } from '../chat-media.ts'
 import { extLabel, fileIcon, safeDownloadName } from '../chat-files.ts'
 import { bytes } from '../format.ts'
 import { MediaViewer } from './MediaViewer.tsx'
@@ -121,6 +121,24 @@ export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false
           )
         }
         return <FileBubble key={i} part={p} />
+      })}
+    </>
+  )
+}
+
+/** A message's already-split attachments (a Telegram message's): pictures inline (2+ as an album), videos as players, other files to download. */
+function MediaParts({ parts, onOpen, onLoad, onBroken }: {
+  parts: ChatPart[]; onOpen: (url: string) => void; onLoad: () => void; onBroken: (url: string) => void
+}) {
+  const media = { onOpen, onLoad, onBroken }
+  return (
+    <>
+      {groupParts(parts).map((b, i) => {
+        if (b.kind === 'album') return <Album key={i} images={b.images} {...media} />
+        const p = b.part
+        if (p.kind === 'image') return <PictureBlock key={i} part={p} {...media} />
+        if (p.kind === 'video') return <VideoBlock key={i} part={p} {...media} />
+        return <FileBubble key={i} part={p as Exclude<ChatPart, { kind: 'text' }>} />
       })}
     </>
   )
@@ -700,12 +718,18 @@ function ChannelTags({ tags }: { tags?: readonly Channel[] }) {
 }
 
 /** One of the operator's own Telegram messages, or the bot's answer to one: a bubble like the thread's, in plain text. */
-function TelegramBubble({ item, youLabel, botLabel }: { item: ChannelItem; youLabel: string; botLabel: string }) {
+function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken, onLoad }: {
+  bot: string; item: ChannelItem; youLabel: string; botLabel: string
+  onOpen: (url: string) => void; onBroken: (url: string) => void; onLoad: () => void
+}) {
+  const { parts, gone } = mediaParts(bot, item.media)
   return (
     <div className={`chat-row ${item.direction}`}>
       <div className="chat-col">
         <div className="chat-bubble">
           {item.text && <div className="chat-text">{item.text}</div>}
+          {parts.length > 0 && <MediaParts parts={parts} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} />}
+          {gone.length > 0 && <div className="chat-other-files tiny faint">{gone.map(m => `📎 ${m.name} ${goneNote(m)}`).join(', ')}</div>}
           {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
           <div className="chat-meta tiny faint">
             <ChannelTags tags={['telegram']} />{item.direction === 'in' ? youLabel : botLabel}{timeOf(item.ts) ? ` · ${timeOf(item.ts)}` : ''}
@@ -828,7 +852,11 @@ export function ChatThread({
   // Addresses the browser could not show: drawn as file bubbles, and skipped by the viewer.
   const [broken, setBroken] = useState<ReadonlySet<string>>(new Set())
   const markBroken = (url: string) => setBroken(cur => (cur.has(url) ? cur : new Set(cur).add(url)))
-  const media = mediaSequence(bot, rows.flatMap(r => (r.kind === 'bubble' && r.line ? [lineText(r.line)] : [])), broken)
+  const media = rows.flatMap(r => {
+    if (r.kind !== 'bubble') return []
+    if (r.line) return mediaSequence(bot, [lineText(r.line)], broken)
+    return mediaOf(mediaParts(bot, r.item?.media).parts).filter(m => !broken.has(m.url))
+  })
   const viewIndex = viewing === null ? -1 : media.findIndex(m => m.url === viewing)
   // Dragging files over the chat: highlight it.
   const [dropping, setDropping] = useState(false)
@@ -1100,7 +1128,7 @@ export function ChatThread({
           if (r.kind === 'fold') return <FoldRow key={r.key} bot={bot} items={r.items} you={youLabel} />
           if (r.kind === 'runs') return <ScheduleRow key={r.key} items={r.items} />
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
-          if (r.item) return <TelegramBubble key={r.key} item={r.item} youLabel={youLabel} botLabel={botLabel ?? bot} />
+          if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel ?? bot} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} />
           const l = r.line!
           const tap = l.direction === 'in' ? parseTap(lineText(l)) : null
           if (tap) return <TapRow key={r.key} text={tapRowText(tap, canvasMessages)} ts={l.ts} />

@@ -85,3 +85,26 @@ export function moveIndex(index: number, step: number, count: number): number {
   const next = index + step
   return next < 0 || next >= count ? index : next
 }
+
+/** What the page needs of a Telegram message's file (chat-activity.ts ChannelItem.media). */
+type ItemMedia = { id?: string; name: string; size?: number; kind?: 'image' | 'video' | 'file'; note?: 'missing' | 'skipped' }
+
+/**
+ * The files of a Telegram message as chat parts, served by the same route as a web attachment
+ * (a bot on another computer by its address, through the proxy). Only a file with a copy (an id)
+ * is a part; the rest (`gone`) are only named.
+ */
+export function mediaParts(bot: string, media: readonly ItemMedia[] | undefined): { parts: ChatPart[]; gone: ItemMedia[] } {
+  const parts: ChatPart[] = []
+  const gone: ItemMedia[] = []
+  for (const m of media ?? []) {
+    if (!m.id) { gone.push(m); continue }
+    const url = `/api/chat/${encodeURIComponent(bot)}/attachments/${encodeURIComponent(m.id)}`
+    const base = { path: m.id, url, name: m.id, label: m.name, ...(m.size !== undefined ? { size: m.size } : {}) }
+    parts.push(m.kind === 'image' ? { kind: 'image', ...base } : m.kind === 'video' ? { kind: 'video', ...base } : { kind: 'file', ...base })
+  }
+  return { parts, gone }
+}
+
+/** The note after a file's name that has no copy. */
+export const goneNote = (m: { note?: 'missing' | 'skipped' }) => (m.note === 'missing' ? '(no longer on this computer)' : '(not shown)')

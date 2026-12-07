@@ -16,6 +16,8 @@ export interface ChannelItem {
   text: string
   /** Names only. */
   files?: string[]
+  /** Telegram: files copied into the bot's chat store (shown like web attachments), or noted as gone. */
+  media?: { id?: string; name: string; size?: number; kind?: 'image' | 'video' | 'file'; note?: 'missing' | 'skipped' }[]
   /** Telegram: the operator's own direct chat with the bot (decided on the host, from its config). */
   operator?: boolean
 }
