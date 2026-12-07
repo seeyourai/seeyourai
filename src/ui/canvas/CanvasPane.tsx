@@ -189,7 +189,9 @@ export function CanvasSheet({ bot, thread, floating = false }: { bot: string | n
           overlay={false}
           showCloseButton={false}
           aria-label={`${bot}'s canvas`}
-          className="canvas-pane h-[72dvh] gap-0 rounded-t-xl border-t pb-[env(safe-area-inset-bottom)] shadow-2xl"
+          // The height is forced (`!`): the kit's bottom sheet says `data-[side=bottom]:h-auto`, which outranks a plain
+          // `h-[…]`, and a sheet as tall as its content grows off the top of a phone, taking its own header (Close) with it.
+          className="canvas-pane h-[72dvh]! max-h-[72dvh] gap-0 rounded-t-xl border-t pb-[env(safe-area-inset-bottom)] shadow-2xl"
           onInteractOutside={e => e.preventDefault()}
           onOpenAutoFocus={e => e.preventDefault()}
         >

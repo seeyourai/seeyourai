@@ -16,7 +16,8 @@ const workDrawn = `${drawn} && ['In progress', 'Order new soil sensor batteries'
 const throughputDrawn = `${drawn} && ['Finished', 'Queued', 'Thu', 'At this pace the queue takes'].every(t => ${deep}.includes(t))`
 
 /** A phone: the canvas is a sheet over the conversation, and the composer is still there beneath it. */
-const phoneSheet = `!!document.querySelector('[data-slot="sheet-content"].canvas-pane') && !!document.querySelector('.chat-scroll')`
+// The sheet's top edge is on the screen: a sheet as tall as its content once grew off the top, its Close with it.
+const phoneSheet = `!!document.querySelector('[data-slot="sheet-content"].canvas-pane') && document.querySelector('[data-slot="sheet-content"].canvas-pane').getBoundingClientRect().top > 100 && !!document.querySelector('.chat-scroll')`
 /** A phone with the sheet put away: the chip, and the conversation in full. */
 const phoneChat = `!!document.querySelector('.canvas-chip') && !document.querySelector('[data-slot="sheet-content"]') && !!document.querySelector('.chat-scroll')`
 /** The header says the canvas is old. */
