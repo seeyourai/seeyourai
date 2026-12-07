@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { MessageProcessor } from '@a2ui/web_core'
-import { canvasCatalog } from '../src/ui/canvas/a2ui-catalog.tsx'
+import { canvasCatalog, unitFor } from '../src/ui/canvas/a2ui-catalog.tsx'
 import {
   CANVAS_CATALOG_ID, CANVAS_COMPONENTS, isIdentifier, MAX_A2UI_BYTES, MAX_COMPONENTS, safeImageUrl, surfaceIds, validateA2ui,
 } from '../src/lib/channels/canvas-a2ui.ts'
@@ -132,6 +132,17 @@ describe('validateA2ui', () => {
       expect(validateA2ui([create(), comps([T('root', '<img src=x onerror=alert(1)><script>alert(1)</script>')])]).ok).toBe(true) // allowed as TEXT; drawn escaped (canvas-pane.test.tsx)
       bad([create(), comps([{ id: 'root', component: 'Html', html: '<b>x</b>' }])])
       bad([create(), comps([{ id: 'root', component: 'Text', text: 'x', dangerouslySetInnerHTML: { __html: 'x' } }])])
+    })
+  })
+
+  describe('Bars: a unit reads singular for one', () => {
+    test('"cards" is "card" for 1 only; other units are left alone', () => {
+      expect(unitFor('cards', 1)).toBe('card')
+      expect(unitFor('cards', 2)).toBe('cards')
+      expect(unitFor('cards', 0)).toBe('cards')
+      expect(unitFor('cards', 1.5)).toBe('cards')
+      expect(unitFor('done', 1)).toBe('done')
+      expect(unitFor('s', 1)).toBe('s')
     })
   })
 

@@ -10,7 +10,8 @@
 // a tap can do is send the bot an event. No function is in the catalog (`functions: []`): the standard
 // `openUrl` would open any address from a tap, and a Button's `event` action needs none.
 
-import type { ReactNode } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
+import { Loader2Icon } from 'lucide-react'
 import { createComponentImplementation } from '@a2ui/react'
 import {
   ButtonApi, CardApi, ColumnApi, DividerApi, ImageApi, ListApi, RowApi, TabsApi, TextApi, basicCatalog,
@@ -83,16 +84,26 @@ export const Divider = createComponentImplementation(DividerApi, ({ props }) => 
   <Separator orientation={props.axis === 'vertical' ? 'vertical' : 'horizontal'} />
 ))
 
+/** After a tap: every Button is off until the canvas changes, and the one tapped shows it was pressed (set by the page, a2ui-entry.tsx). */
+export interface TapState { busy: boolean; pressed: string | null }
+export const TapContext = createContext<TapState>({ busy: false, pressed: null })
+
 /** A Button in a Column is a full-width row, the way a list of choices reads. */
-export const Tap = createComponentImplementation(ButtonApi, ({ props, buildChild }) => (
+export const Tap = createComponentImplementation(ButtonApi, ({ props, buildChild, context }) => {
+  const { busy, pressed } = useContext(TapContext)
+  const mine = pressed !== null && pressed === context.componentModel.id
+  return (
   <Button
     {...grow(props.weight)}
     type="button"
+    disabled={busy}
+    aria-busy={mine || undefined}
     variant={props.variant === 'primary' ? 'default' : props.variant === 'borderless' ? 'ghost' : 'outline'}
     className="h-auto min-h-11 w-full justify-start py-2 text-left whitespace-normal text-foreground"
-    onClick={() => { void props.action?.() }}
-  >{props.child ? kid(buildChild, props.child as Child) : null}</Button>
-))
+    onClick={() => { if (!busy) void props.action?.() }}
+  >{mine && <Loader2Icon className="animate-spin" aria-hidden="true" />}{props.child ? kid(buildChild, props.child as Child) : null}</Button>
+  )
+})
 
 // ---- ours
 
@@ -109,12 +120,16 @@ export const MetricApi = {
 export const Metric = createComponentImplementation(MetricApi, ({ props }) => (
   <Card size="sm" {...grow(props.weight)} className="gap-0.5">
     <CardContent className="flex min-w-0 flex-col gap-0.5">
-      <span className="text-[15px] text-muted-foreground desk:text-xs">{props.label}</span>
-      <span className="text-4xl leading-tight font-semibold tracking-tight tabular-nums wrap-anywhere desk:text-3xl">{props.value}</span>
+      {/* (The scale has no 3xl-5xl: the value's size is written out, as the one big number.) */}
+      <span className="text-sm text-muted-foreground">{props.label}</span>
+      <span className="text-[44px] leading-none font-bold tracking-tight tabular-nums wrap-anywhere desk:text-[36px]">{props.value}</span>
       {props.note ? <span className="text-sm text-muted-foreground desk:text-xs">{props.note}</span> : null}
     </CardContent>
   </Card>
 ))
+
+/** "1 card", "2 cards": a unit ending in "s" loses it for exactly one. */
+export const unitFor = (unit: string, n: number): string => (n === 1 && unit.length > 1 && unit.endsWith('s') ? unit.slice(0, -1) : unit)
 
 /** A list of numbers as bars, one to a line: a label, its number, and a bar as long as the number is of the largest (or of `max`). */
 export const BarsApi = {
@@ -133,7 +148,8 @@ export const Bars = createComponentImplementation(BarsApi, ({ props }) => {
     <div {...grow(props.weight)} className="flex flex-col gap-3" role="list">
       {items.map((b, i) => {
         const value = Math.max(0, b.value)
-        const shown = `${Number.isInteger(value) ? value : Math.round(value * 10) / 10}${props.unit ? ` ${props.unit}` : ''}`
+        const n = Number.isInteger(value) ? value : Math.round(value * 10) / 10
+        const shown = `${n}${props.unit ? ` ${unitFor(props.unit, n)}` : ''}`
         return (
           <div key={i} role="listitem" className="flex min-w-0 flex-col gap-1">
             <div className="flex items-baseline justify-between gap-3 text-[15px] desk:text-sm">

@@ -31,7 +31,7 @@ import { usePageSDK } from '../usePageSDK.ts'
 import { appBridge, createAppCall, type AppCall, type CallSpeaker } from '../app-call.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
-import { CanvasCallSheet, CanvasSplit } from '../canvas/CanvasPane.tsx'
+import { CanvasSplit, useCallCanvas } from '../canvas/CanvasPane.tsx'
 import { Captions, micBlocked, micOffWords, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
 import { TalkHeader, useModelSub, type TalkBot } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
@@ -378,11 +378,12 @@ export function TalkView() {
       <span>Return to call</span><CallTimer state={state} className="text-[#04210f]" />
     </button>
   ) : null
+  const callCanvas = useCallCanvas(screen === 'call' ? bot : null, THREAD)
   const callEl = screen === 'call' && bot ? (
     <CallScreen sdk={sdk} state={state} bot={bot} name={<BotName bot={bot} />} colors={avatarStyle(bot)}
       avatar={<BotAvatar key={bot} bot={bot} talk={sdk} fallback={<div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>} />}
       caption={callCaption(lines, t => stripMarkers(stripSuffix(t)))}
-      speaker={speaker} onSpeaker={onSpeaker} onChat={() => setChatInCall(true)} notes={notesEl} mic={callMic} onMic={setCallMic} />
+      speaker={speaker} onSpeaker={onSpeaker} onChat={() => setChatInCall(true)} notes={notesEl} mic={callMic} onMic={setCallMic} canvas={callCanvas.panel} canvasChip={callCanvas.chip} />
   ) : null
 
   return (
@@ -427,7 +428,6 @@ export function TalkView() {
       </div>
     </div>
     {callEl}
-    {screen === 'call' && <CanvasCallSheet bot={bot} thread={THREAD} />}
     </>
   )
 }

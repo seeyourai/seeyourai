@@ -9,7 +9,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { A2uiSurface } from '@a2ui/react'
 import { MessageProcessor } from '@a2ui/web_core'
 import { useEffect, useState } from 'react'
-import { canvasCatalog } from './a2ui-catalog.tsx'
+import { TapContext, canvasCatalog, type TapState } from './a2ui-catalog.tsx'
 
 /** What a tap on a Button reports (A2UI's action). */
 export interface A2uiAction {
@@ -23,6 +23,8 @@ export interface A2uiAction {
 export interface A2uiHost {
   /** Draw `messages` (the whole stored list). `epoch` changes when the content was replaced. Throws if they cannot be drawn. */
   update(messages: unknown[], epoch: number): void
+  /** After a tap: every Button off, and the one with this id shown as pressed. Null puts them back. */
+  setPending(componentId: string | null): void
   dispose(): void
 }
 
@@ -47,6 +49,8 @@ export function mountA2ui(el: HTMLElement, onAction: (a: A2uiAction) => void): A
   let proc: Proc | null = null
   let epoch = -1
   let fed = 0
+  let tap: TapState = { busy: false, pressed: null }
+  const draw = () => { if (proc) root.render(<TapContext.Provider value={tap}><Surfaces processor={proc} /></TapContext.Provider>) }
   return {
     update(messages, nextEpoch) {
       if (!proc || nextEpoch !== epoch || messages.length < fed) {
@@ -63,7 +67,11 @@ export function mountA2ui(el: HTMLElement, onAction: (a: A2uiAction) => void): A
         throw e
       }
       fed = messages.length
-      root.render(<Surfaces processor={proc} />)
+      draw()
+    },
+    setPending(componentId) {
+      tap = componentId === null ? { busy: false, pressed: null } : { busy: true, pressed: componentId }
+      draw()
     },
     // After the caller's own render: unmounting a root while React is rendering is refused.
     dispose() { queueMicrotask(() => root.unmount()) },

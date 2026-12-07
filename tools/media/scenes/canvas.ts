@@ -2,7 +2,7 @@
 // (stages.ts canvas-a2ui, canvas-view). Phone pictures first: that is where it is used.
 // A2UI content with a tap that reaches the conversation, and a page of the dashboard in a frame.
 
-import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, MIC_STANDIN, shot, tapCall, until, type Scene } from '../scene-kit.ts'
 
 const BOT = 'helperbot'
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
@@ -28,14 +28,43 @@ const tapDentist = async (page: import('playwright-core').Page) => { await page.
 /** Put the sheet away. */
 const putAway = async (page: import('playwright-core').Page) => { await page.getByRole('button', { name: 'Put the canvas away' }).click() }
 
+/** A Live call on the Talk page, its call screen up (the buddy moves with the live microphone, as in talk-mute.ts). */
+const CALL_NOISE = 25_000
+const callUp = async (page: import('playwright-core').Page) => {
+  await tapCall(page)
+  await until(page, `!!document.querySelector('.call-screen') && !!document.querySelector('.canvas-pane, .canvas-chip')`, true, 'the call screen with the canvas')
+}
+const at = (sel: string) => `(() => { const r = document.querySelector('${sel}')?.getBoundingClientRect(); if (!r) return null; return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) })()`
+/** The End call button is the thing at its own centre: nothing covers it. */
+const endClear = `(${at('.call-end')})?.closest('.call-end') !== null && (${at('.call-end')}) !== null`
+/** The canvas panel is on the call screen and is what is at its centre; End call is not covered. */
+const panelOnTop = `!!document.querySelector('.call-screen .canvas-pane') && !!(${at('.call-screen .canvas-pane')})?.closest('.canvas-pane') && ${endClear}`
+/** Hidden: the chip is on the call screen, is what is at its centre, and sits above the call's row of buttons. */
+const chipOnTop = `(() => { const c = document.querySelector('.call-screen .canvas-chip')?.getBoundingClientRect(); const row = document.querySelector('.call-row')?.getBoundingClientRect(); return !!c && !!row && c.bottom <= row.top && !!(${at('.call-screen .canvas-chip')})?.closest('.canvas-chip') })() && !document.querySelector('.call-screen .canvas-pane') && ${endClear}`
+const callShot = (name: string, about: string, size: [number, number], hide: boolean, ok: string) => shot(name, about, 'canvas-call-phone', {
+  ...base, path: `/talk?bot=${BOT}`, size, init: MIC_STANDIN, ready: `!!document.querySelector('.talk-call-btn')`,
+  act: async page => { await callUp(page); if (hide) await page.getByRole('button', { name: 'Put the canvas away' }).click() },
+  then: ok, maxChanged: CALL_NOISE, shootAt: 40_000, final: ok,
+})
+
 export const scenes: Scene[] = [
-  shot('canvas-a2ui-phone', "On a phone the canvas is a sheet that slides up over the conversation: two numbers and three things to tap, with the message box still below", 'canvas-a2ui', {
+  callShot('canvas-call-phone', "On a Live call the canvas takes the avatar's place, as a shared screen would: the bot is a small circle by its name, and the mic, Speaker, End call and Chat stay in reach (phone)", PHONE, false, panelOnTop),
+  callShot('canvas-call-hidden-phone', 'Hide on a call: the big avatar is back, and a Show canvas button waits above the caption, clear of the call buttons (phone)', PHONE, true, chipOnTop),
+  callShot('canvas-call-desktop', 'The same call on a wide screen: the canvas in place of the avatar', [1280, 800], false, panelOnTop),
+  shot('canvas-a2ui-phone', "On a phone the canvas is its own layer, a sheet with a grab bar and a Hide button over the dimmed conversation: two numbers and three things to tap", 'canvas-a2ui', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
   }),
-  shot('canvas-chat-chip-phone', 'Put away, the sheet leaves a chip over the conversation that brings it back', 'canvas-a2ui', {
+  shot('canvas-chat-chip-phone', 'Put away, the sheet leaves a button over the conversation, \"Show canvas\", that brings it back', 'canvas-a2ui', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
     act: putAway,
     then: phoneChat,
+  }),
+  shot('canvas-pending-phone', "Right after a tap on a phone: the tapped button is pressed with a spinner, the others are off, and a line at the foot says what was sent and that the bot is being waited for", 'canvas-tap-phone', {
+    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
+    act: tapDentist,
+    then: `${phoneSheet} && (document.querySelector('.canvas-status')?.innerText ?? '').includes('Sent: "Confirm the dentist" · waiting for ${BOT}') && [...document.querySelectorAll('.canvas-a2ui button')].every(b => b.disabled)`,
+    // Page time stops before the minute is up, or the picture would show "No answer yet".
+    shootAt: 25_000,
   }),
   shot('canvas-tap-phone', 'After a tap on a phone: the conversation shows what was tapped as a slim line', 'canvas-tap-phone', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
