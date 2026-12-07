@@ -10,6 +10,7 @@ import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { Surface } from '../lib/channels/surface.ts'
 import { currentSurface } from './surface.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
+import type { ChatReceipt } from '../lib/channels/chat-receipts.ts'
 import type { SearchHit } from '../lib/channels/chat-search.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
 import { registerBots, registerPictures } from './bot-identity.ts'
@@ -749,6 +750,8 @@ export interface ChatLine {
   surface?: Surface
   /** The id of the message this one answers (lib/channels/chat-reply.ts). */
   replyTo?: string
+  /** Has the bot got it: queued, reached it, or picked up (lib/channels/chat-receipts.ts). Absent = the host does not say. */
+  receipt?: ChatReceipt
 }
 export interface VoiceAvailability {
   /** early: the host knows `?early=1`. Absent = it does not, and would queue such a clip like any other: do not send one. */

@@ -39,6 +39,7 @@ import { replySnippet } from '../../lib/channels/chat-reply.ts'
 import { splitCode } from '../chat-code.ts'
 import { composerButton, fieldHeight } from '../talk-chat.ts'
 import { LinkedText } from './LinkedText.tsx'
+import { BotStatusRow, Ticks } from './ChatTicks.tsx'
 import { addTransferred, removeStaged, sendPlan, type Staged } from '../chat-staging.ts'
 import { dragDepth, dragHasFiles, filesFromTransfer } from '../chat-transfer.ts'
 import { groupParts, mediaSequence } from '../chat-media.ts'
@@ -639,7 +640,7 @@ function MessageRow({
             {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} />}
             <div className="chat-meta tiny faint">
-              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}
+              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
             </div>
           </div>
           {(canReact || canReply) && (
@@ -662,15 +663,7 @@ function MessageRow({
   )
 }
 
-/** The bot is on your message: its picture and three quiet dots, where its reply will come. */
-export function WorkingRow({ bot, label }: { bot: string; label: string }) {
-  return (
-    <div className="chat-row out chat-working" role="status" aria-label={`${label} is working`} data-testid="chat-working">
-      <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />
-      <div className="chat-bubble chat-dots" aria-hidden="true"><i /><i /><i /></div>
-    </div>
-  )
-}
+export { WorkingRow } from './ChatTicks.tsx'
 
 /** Which surface of the web channel the person typed it on: "phone app", quiet and dashed. Nothing when unknown. A hint, not a fact. */
 export function SurfaceBadge({ surface }: { surface?: unknown }) {
@@ -1111,7 +1104,7 @@ export function ChatThread({
             </Fragment>
           )
         })}
-        {working && <WorkingRow bot={bot} label={botLabel ?? bot} />}
+        <BotStatusRow bot={bot} label={botLabel ?? bot} grace={working} readOnly={!!readOnly} />
       </div>
       {away && (
         <Button type="button" variant="outline" size="icon-lg" className="chat-jump border-primary text-foreground absolute right-3 bottom-3 rounded-full shadow-md" aria-label={missed ? `Jump to the newest message, ${missed} new` : 'Jump to the newest message'} onClick={jump}>

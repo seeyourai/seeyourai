@@ -26,6 +26,10 @@
  * Outbound: the `reply` tool, { text, thread } — reply INTO the thread the
  * message came from (pass its thread back).
  *
+ * RECEIPTS (src/lib/channels/chat-receipts.ts). The ticks on a message of the human's: this server notes
+ * in `receipts.jsonl`, beside the threads (never in one), when each message went into the bot's
+ * session ("reached") and when the bot's transcript shows it took the message up ("started").
+ *
  * REACTIONS (./reactions.ts). A reaction is one more line in the thread:
  *   { kind: "reaction", target, emoji, by: "human"|"bot", ts, text: "", remove? }
  * A human's (from the dashboard's …/react route) is delivered to the bot as a
@@ -62,6 +66,8 @@ import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
 import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writeWebStore } from '../../src/lib/bot/history.ts'
 import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from './permissions.ts'
 import { PERMISSIONS_FILE } from '../../src/lib/channels/permission-log.ts'
+import { RECEIPTS_FILE, receiptLine, sinceLine, type ReceiptStage } from '../../src/lib/channels/chat-receipts.ts'
+import { readPickedUp } from '../../src/lib/claude/web-picked-up.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
@@ -98,6 +104,68 @@ if (existsSync(LEGACY) && !existsSync(MAIN)) {
     process.stderr.write(`web channel: legacy migrate failed: ${e}\n`)
   }
 }
+
+// ---- receipts: the ticks on the human's messages ------------------------------------------------
+const RECEIPTS = join(CHAT_DIR, RECEIPTS_FILE)
+const RECEIPTS_KEEP = 2000
+const PICK_UP_POLL_MS = Number(process.env.BOT_RECEIPT_POLL_MS) || 1500
+/** A message not seen taken up this long after it reached is let go (the bot may be stuck; a reply still shows it). */
+const PICK_UP_GIVE_UP_MS = 20 * 60_000
+const BOT_DIR_FOR_TRANSCRIPT = process.env.BOT_DIR || process.cwd()
+
+function writeReceipt(line: string): void {
+  try {
+    appendFileSync(RECEIPTS, line + '\n')
+  } catch (e) {
+    process.stderr.write(`web channel: could not write a receipt: ${e}\n`)
+  }
+}
+// What this server has put in a session and not yet seen taken up: id → thread and when it reached.
+const waitingToStart = new Map<string, { thread: string; since: number }>()
+let pickUpTimer: ReturnType<typeof setInterval> | null = null
+
+function noteReached(thread: string, id: string): void {
+  if (!id) return
+  writeReceipt(receiptLine(thread, id, 'reached', new Date().toISOString()))
+  process.stderr.write(`web channel: receipt reached ${id}\n`)
+  waitingToStart.set(id, { thread, since: Date.now() })
+  pickUpTimer ??= setInterval(lookForPickUps, PICK_UP_POLL_MS)
+  pickUpTimer.unref?.()
+}
+
+function lookForPickUps(): void {
+  const now = Date.now()
+  for (const [id, w] of waitingToStart) if (now - w.since > PICK_UP_GIVE_UP_MS) waitingToStart.delete(id)
+  if (!waitingToStart.size) {
+    if (pickUpTimer) clearInterval(pickUpTimer)
+    pickUpTimer = null
+    return
+  }
+  for (const [id, at] of readPickedUp(BOT_DIR_FOR_TRANSCRIPT, new Set(waitingToStart.keys()))) {
+    writeReceipt(receiptLine(waitingToStart.get(id)!.thread, id, 'started' satisfies ReceiptStage, at))
+    waitingToStart.delete(id)
+    process.stderr.write(`web channel: receipt started ${id}\n`)
+  }
+}
+
+/** Keep the file short: a long-lived bot's receipts are only wanted for recent messages. */
+function startReceipts(): void {
+  try {
+    const lines = existsSync(RECEIPTS) ? readFileSync(RECEIPTS, 'utf8').split('\n').filter(l => l.trim()) : []
+    if (lines.length > RECEIPTS_KEEP * 2) {
+      // Older messages lose their receipts here, so they must stop counting as tracked: a new "since" at the oldest kept line.
+      const kept = lines.slice(-RECEIPTS_KEEP)
+      let oldest = new Date().toISOString()
+      try { const t = JSON.parse(kept.find(l => !l.includes('"since"')) ?? '{}').ts; if (typeof t === 'string') oldest = t } catch { /* now */ }
+      writeFileSync(RECEIPTS, [sinceLine(oldest), ...kept].join('\n') + '\n')
+    }
+  } catch (e) {
+    process.stderr.write(`web channel: could not trim the receipts: ${e}\n`)
+  }
+  // From the first start, a message with no receipt is one still waiting to be delivered (the folded file reads the EARLIEST "since").
+  writeReceipt(sinceLine(new Date().toISOString()))
+}
+startReceipts()
 
 const sanitizeId = (id: string) => String(id).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'main'
 const threadFile = (tid: string) => join(THREADS_DIR, `${sanitizeId(tid)}.jsonl`)
@@ -389,7 +457,10 @@ function notifyAll(): void {
       process.stderr.write(`web channel: delivering ${what} to ${SELF}\n`)
       mcp
         .notification({ method: 'notifications/claude/channel', params: { content, meta } })
-        .then(() => process.stderr.write(`web channel: delivered ${what}\n`))
+        .then(() => {
+          process.stderr.write(`web channel: delivered ${what}\n`)
+          if (meta.kind !== 'reaction') noteReached(tid, meta.id!)
+        })
         .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
     }
     if (state.processed[tid] !== got.total) moved = true
@@ -453,6 +524,7 @@ async function injectPass(): Promise<boolean> {
     stuck = null
     done(next.tid, next.index + 1)
     process.stderr.write(`web channel: typed ${what} into ${SELF}'s session\n`)
+    if (next.meta.kind !== 'reaction') noteReached(next.tid, next.meta.id!)
   }
 }
 

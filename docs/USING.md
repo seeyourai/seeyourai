@@ -554,13 +554,23 @@ thread; anything else is ignored), and so does `…/attach` as a form field. A r
 - **Your message shows at once**, a little dimmed with "Sending...", and turns plain when the dashboard has it. It is never shown twice.
 - **If it does not go** (the network is down, or the computer did not answer), it stays in the chat as "Not sent" with
   your text kept. Tap **Retry** to send it again, or **Delete** to give it up.
-- **The bot is working.** After your message, a quiet row with the bot's picture and three dots sits at the end of the
-  chat until its reply comes or it goes idle. It follows the same "working" word the bot list shows, which the
-  dashboard reads about every 15 seconds, so for the first 20 seconds after you send, the row shows even if that word
-  has not caught up yet. A bot on another computer works the same way when that computer reports it; if it does not
-  (an older version), the row only shows for those first 20 seconds.
-- Not here yet: replies appearing piece by piece, delivered and read ticks, editing a sent message.
+- **Ticks on your messages.** Small, in the line under each of your messages. A **clock** with "waiting for <bot>":
+  the message is saved and has not been handed to the bot yet (it is down or starting; it is delivered when it is
+  back). **One tick**: it reached the bot, meaning the web channel put it into the bot's session. **Two ticks**: the bot
+  picked it up, meaning the message entered its conversation (read from its Claude Code transcript), or it replied to
+  it or reacted. Tap the ticks to read it in words, with the time ("Reached helperbot 8:18. helperbot started on it
+  8:19"). One tick does not mean the bot has finished, and two ticks do not promise a reply: a bot that is busy
+  takes a new message up when its current turn allows. A message from before a bot's web channel was updated shows two ticks only if
+  the bot answered it, and none otherwise; bots on a computer that is not up to date show no ticks.
+- **Is the bot active?** A quiet row with the bot's picture and three dots sits at the end of the chat whenever the bot
+  is on a turn, whether or not it is about your message: "helperbot is working...". It says "waiting for permission"
+  while one of its prompts waits for you, and "helperbot is offline" when it is not running. Idle, it shows nothing.
+  It follows the same "working" word the bot list shows, which the dashboard reads about every 15 seconds, so for the
+  first 20 seconds after you send, the row shows even if that word has not caught up yet.
+- Not here yet: replies appearing piece by piece, editing a sent message.
 
+![Ticks on your messages and the bot working](media/chat-ticks-working-phone.webp)
+![The bot is offline: a message waits](media/chat-ticks-offline-phone.webp)
 ![Your message went and the bot is working](media/chat-working-phone.webp)
 ![A message that was not sent, with Retry](media/chat-not-sent-phone.webp)
 
