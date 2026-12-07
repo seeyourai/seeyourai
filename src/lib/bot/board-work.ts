@@ -9,7 +9,7 @@
 // what does not fit is dropped. It is only ever rendered as text.
 
 import { BOT_NAME_RE } from './bot-name.ts'
-import type { Board } from './board-model.ts'
+import { isDone, isHuman, priorityOf, type Board, type BoardTask } from './board-model.ts'
 import { HOST_CALL } from '../access/host-credential.ts'
 import { type Fetch, findPeer, HOST_LABEL_RE, peerBase, type RemotePeer } from '../channels/remote-bots.ts'
 
@@ -19,15 +19,28 @@ const MAX_BOTS_PER_HOST = 100
 const MAX_TITLE = 200
 const MAX_ID = 40
 const MAX_COUNT = 1_000_000
+/** Finished cards listed per bot (the newest); the count stays true. */
+export const MAX_DONE = 10
+const PRIORITY_WORDS = ['high', 'medium', 'low']
 
-export interface WorkNow { id: string; title: string }
+export interface WorkNow {
+  id: string; title: string
+  /** high, medium or low; left out for none. */
+  priority?: string
+  /** true: the card is assigned to the person (it needs their input); left out otherwise. */
+  waiting?: true
+}
 export interface WorkQueued extends WorkNow { position: number }
+/** A finished card, with when it last changed (as the task file writes it). */
+export interface WorkDone { id: string; title: string; updated?: string }
 export interface BotWork {
   bot: string
   now: WorkNow[]
   queue: WorkQueued[]
-  /** The true numbers; the lists above stop at MAX_TITLES. */
-  counts: { now: number; queue: number }
+  /** The newest finished cards (Home's Board view); absent from a computer on an older version. */
+  done?: WorkDone[]
+  /** The true numbers; the lists above stop at MAX_TITLES (done: MAX_DONE). */
+  counts: { now: number; queue: number; done?: number }
 }
 export interface PeerBotWork extends BotWork { host: string }
 export interface PeerHostStatus { host: string; reachable: boolean; error?: string }
@@ -35,15 +48,24 @@ export interface PeerWork { bots: PeerBotWork[]; hosts: PeerHostStatus[] }
 
 const lane = (status: string) => status.trim().toLowerCase()
 
-/** One bot's board as Now and Queue. The board's tasks are already in queue order (byPosition). */
+/** What a Now or Queue card carries beyond its id and title: its priority and whether it waits on the person, only when they are so. */
+function extras(t: BoardTask): Pick<WorkNow, 'priority' | 'waiting'> {
+  const p = priorityOf(t.priority)
+  return { ...(p !== 'none' ? { priority: p } : {}), ...(t.assignee.some(isHuman) ? { waiting: true as const } : {}) }
+}
+
+/** One bot's board as Now and Queue (and its newest finished cards). The board's tasks are already in queue order (byPosition). */
 export function workOf(bot: string, board: Board): BotWork {
   const now = board.tasks.filter(t => lane(t.status) === 'in progress')
   const queue = board.tasks.filter(t => lane(t.status) === 'to do')
+  const stamp = (t: BoardTask) => t.updated || t.created || ''
+  const done = board.tasks.filter(t => isDone(t.status, board.statuses)).sort((a, b) => stamp(b).localeCompare(stamp(a)))
   return {
     bot,
-    now: now.slice(0, MAX_TITLES).map(t => ({ id: t.id, title: t.title })),
-    queue: queue.slice(0, MAX_TITLES).map((t, i) => ({ id: t.id, title: t.title, position: i + 1 })),
-    counts: { now: now.length, queue: queue.length },
+    now: now.slice(0, MAX_TITLES).map(t => ({ id: t.id, title: t.title, ...extras(t) })),
+    queue: queue.slice(0, MAX_TITLES).map((t, i) => ({ id: t.id, title: t.title, ...extras(t), position: i + 1 })),
+    done: done.slice(0, MAX_DONE).map(t => ({ id: t.id, title: t.title, ...(stamp(t) ? { updated: stamp(t) } : {}) })),
+    counts: { now: now.length, queue: queue.length, done: done.length },
   }
 }
 
@@ -60,14 +82,31 @@ function clean(v: unknown, max: number): string | null {
 const count = (v: unknown, floor: number): number =>
   typeof v === 'number' && Number.isInteger(v) && v >= floor ? Math.min(v, MAX_COUNT) : floor
 
-function items(v: unknown): WorkNow[] {
+function items(v: unknown, max = MAX_TITLES): WorkNow[] {
   if (!Array.isArray(v)) return []
   const out: WorkNow[] = []
-  for (const x of v.slice(0, MAX_TITLES * 2)) {
-    const title = clean((x as { title?: unknown } | null)?.title, MAX_TITLE)
+  for (const x of v.slice(0, max * 2)) {
+    const r = x as { title?: unknown; id?: unknown; priority?: unknown; waiting?: unknown } | null
+    const title = clean(r?.title, MAX_TITLE)
     if (!title) continue
-    out.push({ id: clean((x as { id?: unknown }).id, MAX_ID) ?? '', title })
-    if (out.length === MAX_TITLES) break
+    const priority = typeof r!.priority === 'string' && PRIORITY_WORDS.includes(r!.priority) ? r!.priority : undefined
+    out.push({ id: clean(r!.id, MAX_ID) ?? '', title, ...(priority ? { priority } : {}), ...(r!.waiting === true ? { waiting: true as const } : {}) })
+    if (out.length === max) break
+  }
+  return out
+}
+
+/** A peer's finished cards: id, title and when, as text. */
+function doneItems(v: unknown): WorkDone[] {
+  if (!Array.isArray(v)) return []
+  const out: WorkDone[] = []
+  for (const x of v.slice(0, MAX_DONE * 2)) {
+    const r = x as { title?: unknown; id?: unknown; updated?: unknown } | null
+    const title = clean(r?.title, MAX_TITLE)
+    if (!title) continue
+    const updated = clean(r!.updated, 40)
+    out.push({ id: clean(r!.id, MAX_ID) ?? '', title, ...(updated ? { updated } : {}) })
+    if (out.length === MAX_DONE) break
   }
   return out
 }
@@ -82,10 +121,11 @@ export function parsePeerWork(body: unknown, host: string): PeerBotWork[] | null
     if (!r || typeof r.bot !== 'string' || !BOT_NAME_RE.test(r.bot)) continue // also drops an `x@y` a peer relayed
     const now = items(r.now)
     const queue = items(r.queue).map((q, i) => ({ ...q, position: i + 1 }))
-    const c = (r.counts ?? {}) as { now?: unknown; queue?: unknown }
-    const counts = { now: count(c.now, now.length), queue: count(c.queue, queue.length) }
-    if (counts.now === 0 && counts.queue === 0) continue // nothing to show
-    out.push({ bot: r.bot, host, now, queue, counts })
+    const done = doneItems(r.done)
+    const c = (r.counts ?? {}) as { now?: unknown; queue?: unknown; done?: unknown }
+    const counts = { now: count(c.now, now.length), queue: count(c.queue, queue.length), ...(Array.isArray(r.done) ? { done: count(c.done, done.length) } : {}) }
+    if (counts.now === 0 && counts.queue === 0 && !done.length) continue // nothing to show
+    out.push({ bot: r.bot, host, now, queue, ...(Array.isArray(r.done) ? { done } : {}), counts })
   }
   return out
 }

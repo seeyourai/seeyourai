@@ -476,7 +476,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
     : path === '/api/identity' ? Response.json({ service: 'seeyourai', version: 'example', os: host === 'demo-m1' ? 'darwin' : 'linux', hostname: host, port, bots: peerBots[host] })
     : path === '/api/fleet' ? Response.json({ bots: peerBots[host]!.map(b => ({ bot: b.name, running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }], ...(b.name === 'codebot' ? { working: true } : {}) })) })
     : ctx.arg === 'remote-tabs' && host === 'demo-m1' && REMOTE_READS[path] ? Response.json(REMOTE_READS[path]!(ctx.now))
-    : path === '/api/board/work' && ctx.arg === 'board' && host === 'demo-m1' ? Response.json({ bots: [{ bot: 'codebot', now: [{ id: 'task-1', title: 'Fix the flaky login test' }], queue: [{ id: 'task-2', title: 'Update the build image' }, { id: 'task-3', title: 'Write the release notes' }], counts: { now: 1, queue: 2 } }] })
+    : path === '/api/board/work' && ctx.arg === 'board' && host === 'demo-m1' ? Response.json({ bots: [{ bot: 'codebot', now: [{ id: 'task-1', title: 'Fix the flaky login test', priority: 'high' }], queue: [{ id: 'task-2', title: 'Update the build image' }, { id: 'task-3', title: 'Choose the release date', priority: 'medium', waiting: true }, { id: 'task-4', title: 'Write the release notes' }], done: [{ id: 'task-5', title: 'Pin the base image', updated: new Date(ctx.now - 3 * HOUR).toISOString() }, { id: 'task-6', title: 'Speed up the build cache', updated: new Date(ctx.now - 30 * HOUR).toISOString() }], counts: { now: 1, queue: 3, done: 2 } }] })
     : new Response('not here', { status: 404 })
   fence(url => (url.hostname === PEER_IP ? fromPeer('demo-m1', url.pathname) : undefined))
   await startExample({
