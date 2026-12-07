@@ -129,8 +129,9 @@ both Sunday. When both day-of-month and day-of-week are restricted, a match on
 ## A bot that is waiting at a prompt
 
 The text is typed and Enter pressed without checking the screen. If the bot is at a
-permission prompt, that can answer it. Bots launched with
-`--dangerously-skip-permissions` rarely show one.
+permission prompt, that can answer it. In auto mode (the default) a bot shows one only
+for an `ask` rule, or after its check has blocked several actions in a row; bots launched
+with `--dangerously-skip-permissions` rarely show one.
 
 A bot whose runs are followed (below) does not have this problem.
 

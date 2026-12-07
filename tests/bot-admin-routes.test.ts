@@ -274,7 +274,7 @@ describe('make', () => {
     const base = await up()
     const r = (await call(`${base}/api/new-bot`)).body
     expect(r.botsFolder).toBe('~/bots')
-    expect(r.consent.claude).toContain('permission prompts off')
+    expect(r.consent.claude).toContain('auto mode')
   })
 })
 

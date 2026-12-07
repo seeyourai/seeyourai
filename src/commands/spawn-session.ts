@@ -49,7 +49,8 @@ export async function spawnSession(
 
   const claudeArgs = [
     'claude',
-    '--dangerously-skip-permissions',
+    '--permission-mode',
+    'auto',
     '--remote-control',
     '--remote-control-session-name-prefix',
     sessionName,

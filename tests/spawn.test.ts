@@ -220,7 +220,7 @@ describe('spawnSession (isolated tmux server + fake claude shim)', () => {
     expect(logs.some(l => l.includes('prompt: hello world'))).toBe(true)
 
     const marker = await untilWritten(markerFile, 'claude', t => t.includes(result.sessionName))
-    expect(marker).toContain('--dangerously-skip-permissions')
+    expect(marker).toContain('--permission-mode auto')
     expect(marker).toContain('--remote-control')
     expect(marker).toContain(result.sessionName)
     expect(marker).toContain('hello world')

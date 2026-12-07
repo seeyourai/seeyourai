@@ -22,6 +22,7 @@ import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx
 import { BoardTab } from '../components/BoardTab.tsx'
 import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
+import { PermissionNotice } from '../components/PermissionNotice.tsx'
 import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
 import { ChatSearchButton, useBotChatSearch } from '../components/ChatSearchBar.tsx'
 import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
@@ -66,6 +67,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                   runs={<BotRuns bot={mine} />} />
                 {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
                 <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
+                <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 <BotTabBar bot={bot} tab={tab} end={tab === 'chat' ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />
               </>
             )}

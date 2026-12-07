@@ -186,6 +186,10 @@ process.on('uncaughtException', err => process.stderr.write(`web channel: uncaug
 // (docs/OLLAMA.md, "Text replies").
 const TEXT_REPLIES = process.env.BOT_WEB_REPLIES === 'text'
 
+// Auto mode (the default for a bot) stops an action it judges risky and tells only the model, so
+// the person hears about it only if the bot says so, here, in the conversation they are in.
+const BLOCKED_NOTE = 'BLOCKED ACTIONS. If Claude Code stops something you tried (auto mode blocks it, or a permission request is denied), tell the person in this same thread: what you tried, why it was stopped, and ask whether to go ahead. Try it again only after they say yes; do not look for another way around it.'
+
 const mcp = new StdioMcpServer(
   { name: 'web', version: '0.2.0' },
   {
@@ -201,6 +205,8 @@ const mcp = new StdioMcpServer(
       'A message may carry a line like `[attached image: /abs/path.jpg]` (or `[attached file: /abs/path.pdf | report.pdf | 20480 bytes]`: the path is what comes before the first ` | `, then the name the person gave it and its size): the file is ALREADY on this host at that path. Read it.',
       '',
       'A note like `[reaction 👍 on your message "…"]` is an acknowledgment, not a question.',
+      '',
+      BLOCKED_NOTE,
     ] : [
       `You are the bot "${SELF}", chatting with a human over the See Your AI dashboard's web "Talk" tab — NOT Telegram, NOT mail.`,
       '',
@@ -221,6 +227,8 @@ const mcp = new StdioMcpServer(
       'REACTIONS. When the human taps an emoji on a message you get a short note like `[reaction 👍 on your message "…"]` — an acknowledgment, not a question; do not reply to it unless it answers something you asked. To react yourself (e.g. a quick 👍 instead of a "got it" reply), call `react` with { thread, message_id, emoji } — message_id is the `id` of the message you are reacting to.',
       '',
       'THE CANVAS. The `canvas` tool puts something beside their conversation for them to look at: a page of the dashboard, or a small A2UI surface (for a decision: the question as a heading, at most two facts, one line of what the main button does, a link, one primary button; the reasons go in your reply). A message like `[canvas tap: pick on b1 — {"item":"one"}]` is the human tapping something you put there; it is the human talking, answer it as you would a spoken request.',
+      '',
+      BLOCKED_NOTE,
     ]).join('\n'),
   },
 )

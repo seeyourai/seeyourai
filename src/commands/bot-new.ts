@@ -103,7 +103,7 @@ export class NewBotError extends Error {
 
 /** Said before a bot is made, in both front ends. */
 export const CONSENT = {
-  claude: 'This bot runs with permission prompts off. It can read, change and delete anything your account can on this machine, and run any command, without asking.',
+  claude: 'This bot runs as you on this machine, in Claude Code\'s auto mode: routine work goes ahead without asking, and a check stops actions that look risky. What it does, it does with your account\'s rights. Turning permission checks off is a separate choice, per bot, in its Settings.',
   ollama: 'This bot runs as you on this machine. Claude Code asks before most actions and waits for your answer in its terminal; what you allow, it can do with your account\'s rights.',
 } as const
 

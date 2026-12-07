@@ -7,6 +7,7 @@ import { resolveBotContext } from '../lib/bot/config.ts'
 import { cmdInject } from '../commands/inject.ts'
 import { cmdReplyFallback } from '../commands/reply-fallback.ts'
 import { runWatchdogLoop } from '../commands/watchdog.ts'
+import { switchDefaultBypassAt } from '../commands/bot-permissions.ts'
 import { notifyRestart } from '../commands/notify.ts'
 import { DAEMON_PORT, die, harnessVersion, SELF_HARNESS } from './context.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
@@ -90,6 +91,8 @@ async function cmdInternal(args: string[]): Promise<void> {
   }
 
   const botEnvPath = process.env.BOT_ENV
+  // Before its launch command is read: bypass by default becomes auto mode, once (bot-permissions.ts).
+  const permSwitch = sub === 'watchdog' && botEnvPath ? await switchDefaultBypassAt(botEnvPath) : null
   const ctx = await resolveBotContext({
     selfHarnessDir: SELF_HARNESS,
     botEnvPath,
@@ -99,6 +102,9 @@ async function cmdInternal(args: string[]): Promise<void> {
   switch (sub) {
     case 'watchdog': {
       const log = makeLogger(ctx.logFile, true)
+      const d = permSwitch?.decision
+      if (d?.action === 'switch') await log('permissions: switched from bypass (the old default) to auto mode; PERMISSIONS=auto recorded')
+      if (d?.action === 'warn') await log(`permissions: kept on bypass, auto mode does not work on ${d.on}; the owner decides in Settings → Permissions`)
       // The binary when compiled, else the checkout: what this watchdog's code is, until the bot restarts.
       const binary = isCompiledPath(fileURLToPath(import.meta.url))
       await runWatchdogLoop(ctx, log, { version: harnessVersion(), kind: binary ? 'binary' : 'source', path: binary ? process.execPath : SELF_HARNESS, at: new Date().toISOString() })

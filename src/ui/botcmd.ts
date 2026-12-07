@@ -2,6 +2,7 @@
 // and no DOM types, because the server-side typecheck reaches this file through the tests.
 
 import { CHANNELS_FLAG, channelArgs, DEV_CHANNELS_FLAG, TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
+import { isPermissionWord, MODE_FLAG } from '../lib/bot/permission-mode.ts'
 
 const EFFORT_FLAG = '--effort'
 
@@ -33,9 +34,10 @@ export const EFFORT_CHOICES: { value: string; label: string }[] = [
 ]
 
 // Boolean flags surfaced as checkboxes. Anything not here (and not --model/its arg)
-// falls through to the advanced field verbatim, so no flag is silently lost.
+// falls through to the advanced field verbatim, so no flag is silently lost. How the bot answers
+// permission prompts is not one of them: it has its own control (Permissions, the owner's
+// choice) and is kept as it is here (`permission`).
 export const BOOL_FLAGS: { flag: string; label: string }[] = [
-  { flag: '--dangerously-skip-permissions', label: '--dangerously-skip-permissions' },
   { flag: '--remote-control', label: '--remote-control' },
 ]
 
@@ -55,7 +57,7 @@ const quoteArg = (v: string): string => (NEEDS_QUOTING.test(v) ? `'${v}'` : v)
 const unquote = (v: string): string =>
   (v.startsWith("'") && v.endsWith("'") && v.length > 1) ? v.slice(1, -1) : v
 
-export interface ParsedCmd { base: string; model: string; effort: string; flags: Set<string>; channels: string[]; rest: string[] }
+export interface ParsedCmd { base: string; model: string; effort: string; flags: Set<string>; channels: string[]; rest: string[]; permission: string[] }
 export function parseBotCmd(cmd: string): ParsedCmd {
   const tokens = cmd.trim().split(/\s+/).filter(Boolean)
   let base = 'claude'
@@ -64,6 +66,7 @@ export function parseBotCmd(cmd: string): ParsedCmd {
   const flags = new Set<string>()
   const channels: string[] = []
   const rest: string[] = []
+  const permission: string[] = []
   let i = 0
   if (tokens.length && !tokens[0]!.startsWith('-')) { base = tokens[0]!; i = 1 }
   const known = new Set(BOOL_FLAGS.map(f => f.flag))
@@ -75,6 +78,11 @@ export function parseBotCmd(cmd: string): ParsedCmd {
     if (t === EFFORT_FLAG) { effort = tokens[i + 1] ?? ''; i++; continue }
     if (t.startsWith(`${EFFORT_FLAG}=`)) { effort = t.slice(EFFORT_FLAG.length + 1); continue }
     if (known.has(t)) { flags.add(t); continue }
+    if (isPermissionWord(t)) {
+      permission.push(t)
+      if (t === MODE_FLAG && i + 1 < tokens.length && !tokens[i + 1]!.startsWith('-')) permission.push(tokens[++i]!)
+      continue
+    }
     // --channels takes ONE comma-joined argument.
     if (t === CHANNELS_FLAG) {
       const v = tokens[i + 1]
@@ -93,9 +101,9 @@ export function parseBotCmd(cmd: string): ParsedCmd {
     }
     rest.push(t)
   }
-  return { base, model, effort, flags, channels, rest }
+  return { base, model, effort, flags, channels, rest, permission }
 }
-// `effort` is last and optional so every existing caller keeps working.
+// `effort` and `permission` are last and optional so every existing caller keeps working.
 export function buildBotCmd(
   base: string,
   model: string,
@@ -103,8 +111,9 @@ export function buildBotCmd(
   channels: string[],
   rest: string[],
   effort = '',
+  permission: string[] = [],
 ): string {
-  const parts = [base || 'claude']
+  const parts = [base || 'claude', ...permission]
   for (const f of BOOL_FLAGS) if (flags.has(f.flag)) parts.push(f.flag)
   if (model) parts.push('--model', quoteArg(model))
   if (effort) parts.push(EFFORT_FLAG, effort)

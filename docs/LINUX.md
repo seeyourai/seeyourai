@@ -92,8 +92,9 @@ watchdog answers the second one for the bot's own folder; the other two are your
    ❯ No, exit
      Yes, I trust this folder
    ```
-3. **Bypass-permissions acceptance** (because `BOT_CMD` uses
-   `--dangerously-skip-permissions`):
+3. **Bypass-permissions acceptance** (only for a bot switched to bypass, whose `BOT_CMD`
+   uses `--dangerously-skip-permissions`; a bot in auto mode, the default, showed a notice
+   here in our runs, not a question):
    ```
    WARNING: Claude Code running in Bypass Permissions mode
    ❯ 1. No, exit   2. Yes, I accept
@@ -102,9 +103,10 @@ watchdog answers the second one for the bot's own folder; the other two are your
 Clear them for the config the bot uses (`~/.claude.json` +
 `~/.claude/settings.json` by default) *before* starting the bot.
 
-- **Simplest:** run `claude --dangerously-skip-permissions` yourself in a terminal
-  once — pick a theme, log in, trust the folder, accept the bypass warning — then
-  quit. Later launches are clean.
+- **Simplest:** run the bot's own launch command (`claude --permission-mode auto`, or
+  `claude --dangerously-skip-permissions` for a bypass bot) yourself in a terminal
+  once — pick a theme, log in, trust the folder, accept the bypass warning if shown —
+  then quit. Later launches are clean.
 - **Desktop-app users:** your CLI config may already hold auth (`oauthAccount` is
   set in `~/.claude.json`) even though the wizard still shows, because the app
   never sets the CLI's onboarding/trust flags. Seed both non-interactively:

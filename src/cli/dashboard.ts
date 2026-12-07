@@ -7,6 +7,8 @@ import { registryCheckin } from '../commands/registry-checkin.ts'
 import { journalTickAll } from '../commands/journal-timer.ts'
 import { tlsSetup, tlsStatus } from '../commands/tls.ts'
 import { startDaemon } from '../commands/daemon.ts'
+import { switchAllDefaultBypass } from '../commands/bot-permissions.ts'
+import { botsDirOf } from '../lib/bot/bot-roster.ts'
 import { alreadyAnswering, daemonAction, daemonHow, daemonRunning, daemonServiceAction, describePortHolder, foregroundAppApi, foregroundRefusal } from '../commands/daemon-service.ts'
 import { backgroundDeps, claimBackground } from '../commands/daemon-background.ts'
 import { daemonStatus, machineChecks } from '../commands/machine-check.ts'
@@ -149,11 +151,19 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
     die(`daemon: could not bind port ${port} — ${err instanceof Error ? err.message : String(err)} (is another service using it?)`)
   }
   process.stdout.write(`seeyourai daemon → ${server.url}  ·  dashboard + /api + MCP at ${server.url}/mcp\n`)
+  // Bypass by default becomes auto mode, once per bot; each running bot keeps what it has until its next restart.
+  await reportDefaultSwitch(await switchAllDefaultBypass(botsDirOf(SEEYOURAI_HOME), { home: SEEYOURAI_HOME }).catch(e => ({ switched: [], warned: [], failed: [{ bot: '*', error: e instanceof Error ? e.message : String(e) }] })))
   if (botsDir) process.stdout.write(`  showing declared bots + folder bots under ${botsDir}\n`)
   await new Promise<void>(resolve => {
     // Once: what is still finishing up is left to a second one.
     process.once('SIGINT', () => { server.stop(); resolve() })
   })
+}
+
+function reportDefaultSwitch(r: Awaited<ReturnType<typeof switchAllDefaultBypass>>): void {
+  for (const b of r.switched) process.stderr.write(`daemon: permissions: ${b} switched from bypass (the old default) to auto mode; applies at its next restart\n`)
+  for (const w of r.warned) process.stderr.write(`daemon: permissions: ${w.bot} kept on bypass, auto mode does not work on ${w.on}\n`)
+  for (const f of r.failed) process.stderr.write(`daemon: permissions: ${f.bot}: could not check (${f.error})\n`)
 }
 
 export const dashboardCommands: Command[] = [dashboard, daemon, tls]

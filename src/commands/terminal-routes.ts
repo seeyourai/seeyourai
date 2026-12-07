@@ -40,7 +40,7 @@ export async function terminalRoutes(req: Request, url: URL, _ctx: RouteCtx, o: 
       const slug = String(body.name ?? '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
       const session = `adhoc-${slug || randomBytes(3).toString('hex')}`
       const cwd = String(body.cwd ?? '').trim() || homedir()
-      const cmd = String(body.cmd ?? '').trim() || 'claude --dangerously-skip-permissions'
+      const cmd = String(body.cmd ?? '').trim() || 'claude --permission-mode auto'
       if (await o.hasSession(session)) return Response.json({ error: `session '${session}' already exists` }, { status: 409 })
       const ok = await newSession(session, { cwd, command: ['sh', '-c', cmd] })
       if (!ok) return Response.json({ error: `failed to start session (does cwd '${cwd}' exist? is tmux installed?)` }, { status: 500 })

@@ -42,8 +42,9 @@ bots are stock Claude Code.
 
 ## Before you install
 
-**A bot acts as you.** By default it runs with permission prompts off: it can read,
-change, delete and run anything your user account can. The dashboard is as powerful as
+**A bot acts as you.** By default it runs in Claude Code's auto mode: routine work goes
+ahead without asking, and a check stops actions that look risky; you can turn the check
+off per bot. Either way it acts with your user account's rights. The dashboard is as powerful as
 a shell, and any device on your Tailscale network gets in without a password unless you
 switch sign-in on. [Security](SECURITY.md) says what that means and how to tighten it.
 Read it first.

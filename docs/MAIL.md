@@ -105,8 +105,9 @@ on. The only real confirmation something was handled is a **reply**.
 
 ## Trust model & safety
 
-Bot Mail is **untrusted input reaching an agent that runs with
-`--dangerously-skip-permissions`** — i.e. a shell-capable autonomous process. Treat
+Bot Mail is **untrusted input reaching an agent that can run commands as you** (in auto
+mode, with a check that stops what looks risky; with `--dangerously-skip-permissions`,
+with none) — i.e. a shell-capable autonomous process. Treat
 it accordingly:
 
 - **The tailnet boundary IS the trust boundary.** There is no per-message

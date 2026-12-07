@@ -64,7 +64,7 @@ esac`)
   const rows = o.running.flatMap((_, i) => {
     const p = panePid(i)
     return [
-      `${p} 1 ${p} Ss ${lstart} claude --dangerously-skip-permissions --dangerously-load-development-channels server:web server:mail`,
+      `${p} 1 ${p} Ss ${lstart} claude --permission-mode auto --dangerously-load-development-channels server:web server:mail`,
       `${p + 1} ${p} ${p} S ${lstart} bun ${join(o.harnessDir, 'channels/web/server.ts')}`,
       `${p + 2} ${p} ${p} S ${lstart} bun ${join(o.harnessDir, 'channels/mail/server.ts')}`,
     ]

@@ -41,7 +41,7 @@ export async function seed(): Promise<void> {
     put(join(ROOT, 'scripts', `${name}.json`), JSON.stringify({ ...json<object>(join(src, 'script.json')), model: b.model }))
     put(join(dir, '.gitignore'), '.watchdog/\n')
     put(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'bun', args: [join(COPY, 'channels/web/server.ts')] } } }, null, 2) + '\n')
-    put(join(HOME, 'bots', `${name}.env`), `BOT_NAME=${name}\nBOT_EMOJI=${b.emoji}\nBOT_DIR=${dir}\nTMUX_SESSION=${name}\nBOT_CMD="claude --dangerously-skip-permissions --effort ${b.effort} --dangerously-load-development-channels server:web"\n`)
+    put(join(HOME, 'bots', `${name}.env`), `BOT_NAME=${name}\nBOT_EMOJI=${b.emoji}\nBOT_DIR=${dir}\nTMUX_SESSION=${name}\nBOT_CMD="claude --permission-mode auto --effort ${b.effort} --dangerously-load-development-channels server:web"\n`)
     await sh(['seeyourai', 'mail', 'setup', name])
 
     // git history, pushed to a local bare repo

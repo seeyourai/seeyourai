@@ -7,11 +7,11 @@ import { parseStartedFrom, STARTED_FROM_FILE, type StartedFrom } from './started
 
 export const startedFromPath = (stateDir: string): string => join(stateDir, STARTED_FROM_FILE)
 
-/** Write it whole (atomic). Only these four fields: no environment, nothing else. Returns false when it cannot be written. */
+/** Write it whole (atomic). Only these fields: no environment, nothing else. Returns false when it cannot be written. */
 export function writeStartedFrom(stateDir: string, rec: StartedFrom): boolean {
-  const { version, kind, path, at } = rec
+  const { version, kind, path, at, permissions } = rec
   try {
-    writeFileAtomicSync(startedFromPath(stateDir), `${JSON.stringify({ version, kind, path, at }, null, 2)}\n`)
+    writeFileAtomicSync(startedFromPath(stateDir), `${JSON.stringify({ version, kind, path, at, ...(permissions ? { permissions } : {}) }, null, 2)}\n`)
     return true
   } catch {
     return false

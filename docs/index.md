@@ -13,8 +13,9 @@ On the command line it is `seeyourai`. The code is on
 the words these docs use. Then [what you could do with it](USE-CASES.md): three
 everyday examples, with the steps.
 
-**A bot acts as you.** By default it runs with permission prompts off, and the
-dashboard is as powerful as a shell. Read [Security](SECURITY.md) first.
+**A bot acts as you.** By default it runs in Claude Code's auto mode: routine work goes
+ahead, a check stops what looks risky, and the bot asks you in chat. The dashboard is as
+powerful as a shell. Read [Security](SECURITY.md) first.
 
 <video class="film" src="https://seeyour.ai/media/film.mp4" poster="media/film-poster.jpg" controls playsinline preload="none" width="1920" height="1080"></video>
 
