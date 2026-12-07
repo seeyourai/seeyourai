@@ -21,7 +21,8 @@ import {
   verifyChannelsAfterLaunch,
 } from '../lib/channels/channel-health.ts'
 import { preparePluginChannels } from '../lib/channels/plugin-prewarm.ts'
-import { claudeJsonPath, ensureChannelsAllowed, pluginServerNames, projectKeyFor } from '../lib/channels/mcp-project-allowlist.ts'
+import { claudeJsonPath, ensureChannelsAllowed, gitRootOf, pluginServerNames, projectKeyFor } from '../lib/channels/mcp-project-allowlist.ts'
+import { ensureOwnServersApproved } from '../lib/channels/mcp-json-approval.ts'
 import {
   claudeBinFromBotCmd,
   claudeVersionDrift,
@@ -160,6 +161,10 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   // Space launches out machine-wide, and while we hold the gate make the shared plugin cache
   // safe to start from concurrently (plugin-prewarm.ts).
   await awaitLaunchSlot(ctx.seeyouraiHome, log, o.staggerMs, undefined, async () => {
+    // Its own channel servers in .mcp.json: approved, and not left rejected by an earlier
+    // answer to Claude Code's "new MCP servers found" question (mcp-json-approval.ts). Under
+    // the gate: the git root's settings.local.json is shared by every bot in that repo.
+    await ensureOwnServersApproved(ctx.botDir, ctx.botCmd, { gitRoot: await gitRootOf(ctx.botDir) }, log)
     if (ctx.provider) return // has its own config dir, and no plugin channels to prepare
     const cacheRoot = join(homedir(), '.claude', 'plugins', 'cache')
     const channels = declaredPluginChannels(ctx.botCmd)
@@ -198,7 +203,13 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
 
   // Fire-and-forget, same as bash's backgrounded `auto_accept_dev_channels &`.
   if (tmuxAvailable()) {
-    void autoAcceptStartupPrompts(ctx, fileLog, tmuxStartupPane(ctx.tmuxSession, { alive: () => running, stateDir: providerStateDir(ctx.seeyouraiHome, ctx.botName) })).catch(err =>
+    void autoAcceptStartupPrompts(ctx, fileLog, tmuxStartupPane(ctx.tmuxSession, { alive: () => running, stateDir: providerStateDir(ctx.seeyouraiHome, ctx.botName) }), {
+      onUnanswered: async prompt => {
+        const text = `⚠️ ${ctx.botName} is waiting on a question on its screen and cannot be reached until someone answers it: ${prompt.summary} Open its terminal: seeyourai bot attach ${ctx.botName}`
+        await fileLog(`auto_accept: ${text}\n${prompt.quote}`)
+        await (o.tell ?? (t => notify(ctx, t)))(text).catch(() => false)
+      },
+    }).catch(err =>
       fileLog(`auto_accept: failed: ${err instanceof Error ? err.message : String(err)}`).catch(() => {}),
     )
   }

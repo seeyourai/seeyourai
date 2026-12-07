@@ -7,7 +7,10 @@
 // creates it, and every other server of that project, the plugin channel included, is
 // dropped without an error, a retry or an mcp-log. The only trace is "1 setup issue: MCP".
 // It survives restarts, and claude keys it to the GIT ROOT, so one toggle deafens every
-// bot in that repo. `server:` channels are safe: `.mcp.json` has a list of its own.
+// bot in that repo. `server:` channels (from the bot's `.mcp.json`) are not covered by this
+// list, but they have one of their own that fails the same way: a past answer to Claude Code's
+// "new MCP servers found" question can switch one off for the whole repo. That is
+// mcp-json-approval.ts.
 //
 // The repair ADDS the declared channels: deleting the list would throw away what the
 // operator enabled on purpose.
@@ -60,11 +63,16 @@ export function missingFromAllowlist(allowlist: unknown, required: string[]): st
   return required.filter(name => !have.has(name))
 }
 
+/** The git root of `dir`, or null when it is in no repository. */
+export async function gitRootOf(dir: string): Promise<string | null> {
+  const { code, stdout } = await execCapture(['git', '-C', dir, 'rev-parse', '--show-toplevel'])
+  const root = (stdout ?? '').trim()
+  return code === 0 && root ? root : null
+}
+
 /** The key claude files this bot's project config under: the GIT ROOT, else the directory. */
 export async function projectKeyFor(botDir: string): Promise<string> {
-  const { code, stdout } = await execCapture(['git', '-C', botDir, 'rev-parse', '--show-toplevel'])
-  const root = (stdout ?? '').trim()
-  return code === 0 && root ? root : botDir
+  return (await gitRootOf(botDir)) ?? botDir
 }
 
 export interface AllowlistCheck {

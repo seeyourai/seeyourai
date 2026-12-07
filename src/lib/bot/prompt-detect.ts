@@ -12,6 +12,7 @@ export type PromptKind =
   | 'computer-use-access'
   | 'folder-trust'
   | 'dev-channels'
+  | 'mcp-approval'
   | 'tool-permission'
   | 'feedback'
   | 'unknown'
@@ -33,11 +34,14 @@ export interface PromptInfo {
 }
 
 // True when the pane looks like it's sitting on a blocking modal awaiting input.
-// Covers the startup dialogs (trust/dev-channels — footer "Enter to confirm") and
-// mid-session tool-permission / computer-use consent prompts.
+// Covers the startup dialogs (trust/dev-channels — footer "Enter to confirm"; the .mcp.json
+// approval — footer "Space to select · Esc to reject all", where a typed Enter enables or a
+// typed Esc rejects for the whole repository) and mid-session tool-permission / computer-use
+// consent prompts.
 export function looksBlockedOnPrompt(pane: string): boolean {
   return (
     pane.includes('Enter to confirm') ||
+    MCP_APPROVAL.test(pane) ||
     /Do you want to (proceed|continue|allow|create|make|run|trust)/i.test(pane) ||
     pane.includes('Would you like to proceed') ||
     /request_access|control your (computer|desktop|screen)|grant\b.*\b(access|control)/i.test(pane) ||
@@ -45,7 +49,10 @@ export function looksBlockedOnPrompt(pane: string): boolean {
   )
 }
 
+const MCP_APPROVAL = /Esc to reject all|New MCP servers? found in \.mcp\.json|MCP servers? found in this project/
+
 function detectKind(pane: string): PromptKind {
+  if (MCP_APPROVAL.test(pane)) return 'mcp-approval'
   if (/request_access|control your (computer|desktop|screen)|grant\b.*\b(access|control)|computer.use/i.test(pane)) {
     return 'computer-use-access'
   }
@@ -66,6 +73,8 @@ function summarize(kind: PromptKind): string {
       return 'Trusting a project folder — lets the agent read, write, and execute files in it.'
     case 'dev-channels':
       return 'Loading development channels (e.g. mail / web) into the session.'
+    case 'mcp-approval':
+      return 'Enabling the MCP servers of the project\'s .mcp.json. Rejecting one keeps it off for every bot in that repository until it is taken out of disabledMcpjsonServers.'
     case 'tool-permission':
       return 'Allowing a specific tool action the agent requested (read the prompt for exactly what).'
     case 'feedback':

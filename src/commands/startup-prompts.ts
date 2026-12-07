@@ -8,6 +8,7 @@ import type { BotContext } from '../lib/bot/config.ts'
 import { sleep } from '../lib/system/proc.ts'
 import { capturePane, hasSession, sendKey } from '../lib/system/tmux.ts'
 import { TrustAccepter } from '../lib/bot/trust-dialog.ts'
+import { analyzePrompt, type PromptInfo } from '../lib/bot/prompt-detect.ts'
 import { withInputLock } from './inject.ts'
 
 // Startup prompts the harness answers so a bot launches unattended. The trust dialog is
@@ -58,7 +59,13 @@ export async function autoAcceptStartupPrompts(
   ctx: StartupTarget,
   log: (line: string) => Promise<void>,
   io: StartupPane,
-  o: { prompts?: StartupPrompt[]; polls?: number } = {},
+  o: {
+    prompts?: StartupPrompt[]
+    polls?: number
+    /** Told once when, at the end, the session still sits on a question no one here answers
+     *  (one of Claude Code's, e.g. the .mcp.json approval): the bot is deaf until a person does. */
+    onUnanswered?: (prompt: PromptInfo) => Promise<void>
+  } = {},
 ): Promise<void> {
   const prompts = o.prompts ?? STARTUP_PROMPTS
   const polls = o.polls ?? ACCEPT_POLLS
@@ -106,6 +113,13 @@ export async function autoAcceptStartupPrompts(
       return 'on'
     })
     if (went === 'gone') return
+  }
+
+  // Still on a question none of the above answers: nothing reaches the bot until a person does.
+  if (!exited && o.onUnanswered) {
+    const pane = await io.capture()
+    const info = pane === null ? null : analyzePrompt(pane)
+    if (info?.blocked && info.kind !== 'folder-trust' && !prompts.some(p => p.matches(pane!))) await o.onUnanswered(info)
   }
 
   const problem = trust.warning()
