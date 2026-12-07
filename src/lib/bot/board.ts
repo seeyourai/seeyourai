@@ -610,12 +610,23 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
   // Whatever changed since the last compare is logged first, as not ours, so the lines after the change are only the change.
   if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed, seed: act.action === 'add' || act.action === 'idea' }, loaded, drafts))
   const dir = tasksDir(botDir)
-  const find = (id: unknown) => {
+  // A DRAFT-n id is an idea and is only ever looked for among the ideas; any other id only among the tasks.
+  // A verb that cannot act on an idea (move, done) refuses it by name rather than reading its number as a task's.
+  const find = (id: unknown, o: { ideas?: boolean } = {}) => {
+    if (/^draft-/i.test(String(id).trim())) {
+      const i = findCard(drafts.map(x => ({ id: x.task.id, x })), String(id))?.x
+      if (!i) throw new BoardError(`no idea ${String(id).slice(0, 40)}`, 404)
+      if (!o.ideas) throw new BoardError(`${i.task.id} is an idea, not in the queue yet: accept it first (seeyourai board accept ${i.task.id})`, 404)
+      return i
+    }
     // An id under an earlier prefix of this board (task-12 after a rename to SYA) is the same card.
     const l = findCard(loaded.map(x => ({ id: x.task.id, x })), String(id), cfg.prefix, cfg.aliases)?.x
     if (!l) throw new BoardError(`no task ${String(id).slice(0, 40)}`, 404)
     return l
   }
+  /** Where a card's file lives: an idea in drafts/, a task in tasks/. */
+  const homeOf = (l: (typeof loaded)[number]) => (drafts.includes(l) ? draftsDir(botDir) : dir)
+  const put = (l: (typeof loaded)[number], file: string, raw: string) => writeFileAtomic(join(homeOf(l), file), raw)
   const write = (file: string, raw: string) => writeFileAtomic(join(dir, file), raw)
   const known = (s: string) => {
     if (!board.statuses.includes(s)) throw new BoardError(`no lane called ${s.slice(0, 40)}`)
@@ -648,7 +659,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       break
     }
     case 'edit': {
-      const l = find(act.id)
+      const l = find(act.id, { ideas: true })
       const p: TaskPatch = {}
       const changed: string[] = []
       if (act.title !== undefined) {
@@ -677,8 +688,8 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       if (!changed.length) break
       const raw = patchTaskFile(l.raw, p, now)
       const name = p.title ? fileName(l.task.id, p.title) : l.file
-      await write(name, raw)
-      if (name !== l.file) await rm(join(dir, l.file), { force: true })
+      await put(l, name, raw)
+      if (name !== l.file) await rm(join(homeOf(l), l.file), { force: true })
       summary = `edited ${label({ ...l.task, title: p.title ?? l.task.title })}: ${changed.join(', ')}`
       break
     }
@@ -715,16 +726,16 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       break
     }
     case 'note': {
-      const l = find(act.id)
+      const l = find(act.id, { ideas: true })
       const text = cap(String(act.text ?? '').trim(), 5000)
       if (!text) throw new BoardError('a note needs some text')
-      await write(l.file, patchTaskFile(l.raw, { comment: { author: who, created: stamp(now), body: text } }, now))
+      await put(l, l.file, patchTaskFile(l.raw, { comment: { author: who, created: stamp(now), body: text } }, now))
       summary = `added a note to ${label(l.task)}: ${cap(text.replace(/\s+/g, ' '), 200)}`
       message = `The person wrote to you on the task ${label(l.task)}:\n\n${text}\n\nThis is from them, about that task: answer it, and do what it asks. Reply with a note on the card (seeyourai board note ${l.task.id} "...") so the answer stays with the task. The board is in backlog/.`
       break
     }
     case 'link': {
-      const l = find(act.id)
+      const l = find(act.id, { ideas: true })
       const url = normalizeLinkUrl(act.url)
       if (!url) throw new BoardError('a link must be an http or https address (no spaces, under 2000 characters)')
       const have = l.task.links ?? []
@@ -733,14 +744,14 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       if (act.remove) {
         next = have.filter(x => x.url !== url)
         if (next.length === have.length) throw new BoardError(`${l.task.id} has no such link`, 404)
-        await write(l.file, patchTaskFile(l.raw, { links: next, comment: { author: who, created: stamp(now), body: `Unlinked: ${url}` } }, now))
+        await put(l, l.file, patchTaskFile(l.raw, { links: next, comment: { author: who, created: stamp(now), body: `Unlinked: ${url}` } }, now))
         summary = `removed a link from ${label(l.task)}: ${cap(url, 200)}`
       } else {
         const same = have.find(x => x.url === url)
         if (same && (same.label ?? '') === text) break
         if (!same && have.length >= MAX_LINKS) throw new BoardError(`a card can have ${MAX_LINKS} links`)
         next = same ? have.map(x => (x.url === url ? { url, ...(text ? { label: text } : {}) } : x)) : [...have, { url, ...(text ? { label: text } : {}) }]
-        await write(l.file, patchTaskFile(l.raw, { links: next, comment: { author: who, created: stamp(now), body: `Linked: ${text ? `${text} ` : ''}${url}` } }, now))
+        await put(l, l.file, patchTaskFile(l.raw, { links: next, comment: { author: who, created: stamp(now), body: `Linked: ${text ? `${text} ` : ''}${url}` } }, now))
         summary = `linked ${label(l.task)} to ${cap(url, 200)}${text ? ` (${text})` : ''}`
       }
       break
