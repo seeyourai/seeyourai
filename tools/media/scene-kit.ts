@@ -27,8 +27,10 @@ export interface PageOpts {
   /**
    * 'fixed': the clock reads NOW and stands still, timers run (pages). 'paused': it does not run
    * at all until the scene runs it (anything animated: the talk orb, an avatar, the buddy).
+   * 'running': it reads NOW when the page opens and then goes on at the real rate (a gesture whose
+   * handling reads the time, as dragging a sheet does).
    */
-  clock: 'fixed' | 'paused'
+  clock: 'fixed' | 'paused' | 'running'
   /** prefers-reduced-motion. Default no-preference. */
   motion?: 'reduce'
   /** Requests (URL globs) left unanswered: what is still coming when the picture is taken. */
