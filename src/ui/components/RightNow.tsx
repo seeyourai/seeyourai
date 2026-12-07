@@ -1,10 +1,10 @@
-// "Right now" on a bot's Chat tab: what this bot is doing, beside the conversation on a wide screen,
-// one slim line above it everywhere else. What it says is right-now.ts; this draws it.
+// "Right now" on a bot's Chat tab: what this bot is doing, beside the conversation on a wide screen.
+// What it says is right-now.ts; this draws it.
 //
 //   a wide screen (1280px and up)   a panel on the right: Working on, Running now, Just finished, Up next.
 //                                   It can be folded to a thin rail (remembered on this device).
-//   narrower, or a canvas open      one line above the chat, "Working on: <card> · 3 queued ›", to the Board.
-//                                   The canvas takes the right side when the bot puts one up.
+//   narrower, or a canvas open      nothing. There is no line above the chat: on a desktop the bot's row in the
+//                                   bot list says what it is on, and the canvas takes the right side.
 //   a bot with no work              nothing at all.
 //
 // Read from what the dashboard already has: the bot's board (shared poll, 30 s), and only while the panel
@@ -18,7 +18,7 @@ import { useSharedPoll } from '../shared-poll.ts'
 import { useCanvas } from '../canvas/useCanvas.ts'
 import { useDesk } from '../canvas/useDesk.ts'
 import { useNow } from '../canvas/useRefresh.ts'
-import { hasAnything, lineText, readCollapsed, rightNowOf, whenText, writeCollapsed, type RightNow, type RightNowCard } from '../right-now.ts'
+import { hasAnything, readCollapsed, rightNowOf, whenText, writeCollapsed, type RightNow, type RightNowCard } from '../right-now.ts'
 import { Link } from './bot-parts.tsx'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -154,21 +154,6 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle }: { bot: st
   )
 }
 
-/** The one line above the chat (a phone, a narrow window, or a canvas open). Nothing when there is no work. */
-export function RightNowLine({ data }: { data: RightNow }) {
-  const text = lineText(data)
-  if (!text) return null
-  return (
-    <Link to={data.boardHref} className="mb-2 flex min-h-10 items-center gap-2 rounded-lg border border-border bg-card px-3 text-[13px] text-muted-foreground no-underline hover:text-foreground" data-testid="right-now-line" aria-label={`${text}. Open the Board`}>
-      {/* The card's title gives way on a narrow screen; the count never does. */}
-      {data.working.length > 0 && <span className="min-w-0 truncate">{lineText({ ...data, queued: 0 })}</span>}
-      {data.queued > 0 && <span className="flex-none whitespace-nowrap">{data.working.length > 0 ? '· ' : ''}{data.queued} queued</span>}
-      <span className="flex-1" aria-hidden="true" />
-      <ChevronRightIcon className="size-4 flex-none" aria-hidden="true" />
-    </Link>
-  )
-}
-
 /** The panel with its own reads: mounted only while it is open on a wide screen, so a phone never asks for them. */
 function OpenPanel({ bot, board, onToggle }: { bot: string; board: Board; onToggle: () => void }) {
   const now = useNow()
@@ -193,15 +178,14 @@ export function RightNowSplit({ bot, children }: { bot: string; children: ReactN
   const [collapsed, setCollapsed] = useState(() => readCollapsed())
   const toggle = () => setCollapsed(c => { writeCollapsed(!c); return !c })
   const now = Date.now()
-  // The line needs no clock: it names cards and counts, never times.
+  // Only the folded rail is drawn from this: it names cards and counts, never times.
   const basic = rightNowOf(bot, board.data ?? null, now)
   const work = !!board.data && hasAnything(basic)
-  // The canvas wins the right side; "Right now" goes back to its line.
+  // The canvas wins the right side; nothing is drawn in its place.
   const canvasBeside = !!canvas && visible && desk
   const panel = work && wide && !canvasBeside
   return (
     <>
-      {!panel && board.data && <RightNowLine data={basic} />}
       <div className={panel ? 'flex items-start gap-3.5' : 'contents'}>
         <div className={panel ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>{children}</div>
         {panel && (collapsed

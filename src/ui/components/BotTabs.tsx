@@ -41,7 +41,7 @@ export function BotTabBar({ bot, tab, tabs = BOT_TABS, end }: { bot: string; tab
  * (BotTabBar `end`, from the page that owns `channels`), or above the chat when there is no tab
  * row (`filterHere`: the agent canvas's frame). Calling the bot is the Call button by its name;
  * the composer sends on the web thread. `rightNow` (a bot on this computer): what it is doing, beside
- * the chat on a wide screen and one line above it elsewhere (components/RightNow.tsx).
+ * the chat on a wide screen and nothing elsewhere (components/RightNow.tsx).
  */
 export function BotChatTab({ bot, channels, filterHere = false, rightNow = false }: { bot: string; channels: ChatChannels; filterHere?: boolean; rightNow?: boolean }) {
   const { lines, live, error, refresh } = useChatThread(bot, THREAD)

@@ -1,4 +1,4 @@
-// "Right now" on a bot's Chat tab: which sections show for which board, the phone's one line, the links,
+// "Right now" on a bot's Chat tab: which sections show for which board, the links,
 // the folded rail, and nothing at all for a bot with no work. Over right-now.ts and server-rendered
 // markup, so no browser is needed; tools/media/scenes/right-now.ts looks at the same page in a real one.
 
@@ -12,9 +12,8 @@ import { stamp } from '../src/lib/bot/board.ts'
 // Browser modules by a computed path: the server-side type check must not follow them.
 const ui = (f: string) => import(`../src/ui/${f}`)
 const rn = (await ui('right-now.ts')) as typeof import('../src/ui/right-now.ts')
-const { RightNowPanel, RightNowLine, RightNowSplit } = (await ui('components/RightNow.tsx')) as {
+const { RightNowPanel, RightNowSplit } = (await ui('components/RightNow.tsx')) as {
   RightNowPanel: (p: { bot: string; data: import('../src/ui/right-now.ts').RightNow; now: number; collapsed: boolean; onToggle: () => void }) => ReactElement
-  RightNowLine: (p: { data: import('../src/ui/right-now.ts').RightNow }) => ReactElement | null
   RightNowSplit: (p: { bot: string; children: ReactNode }) => ReactElement
 }
 const { pollStore } = (await ui('shared-poll.ts')) as { pollStore: { prime(key: string, data: unknown): void } }
@@ -83,27 +82,6 @@ describe('what the panel reads from the board', () => {
   })
 })
 
-describe("the phone's one line", () => {
-  const only = (tasks: BoardTask[]) => rn.lineText(rn.rightNowOf('helperbot', board(tasks), NOW))
-  test('nothing at all when there is no work', () => {
-    expect(only([])).toBeNull()
-    expect(only([task('task-1', 'Water the tomatoes', 'Done', { updated: at(2 * MIN) })])).toBeNull()
-    expect(renderToStaticMarkup(createElement(RightNowLine, { data: rn.rightNowOf('helperbot', board([]), NOW) }))).toBe('')
-  })
-  test('one card, one queued, many', () => {
-    expect(only([task('task-2', 'Order batteries', 'In Progress')])).toBe('Working on: Order batteries')
-    expect(only([task('task-3', 'Pick the plumber', 'To Do')])).toBe('1 queued')
-    expect(only([task('task-2', 'Order batteries', 'In Progress'), task('task-12', 'Repot the basil', 'In Progress'), task('task-3', 'A', 'To Do'), task('task-4', 'B', 'To Do'), task('task-5', 'C', 'To Do')]))
-      .toBe('Working on: Order batteries +1 more · 3 queued')
-  })
-  test('it is a link to the Board tab, labelled for a screen reader', () => {
-    const h = renderToStaticMarkup(createElement(RightNowLine, { data: rn.rightNowOf('helperbot', BUSY, NOW) }))
-    expect(hrefs(h)).toEqual(['/bot/helperbot/board'])
-    expect(h).toContain('data-testid="right-now-line"')
-    expect(h).toContain('aria-label="Working on: Order new soil sensor batteries · 4 queued. Open the Board"')
-  })
-})
-
 describe('the panel', () => {
   test('a labelled region, a real button to fold it, every section with something in it', () => {
     const h = panel(rn.rightNowOf('helperbot', BUSY, NOW, { feed: FEED, agents: 2 }))
@@ -159,13 +137,14 @@ describe('around the chat', () => {
     const h = split('idlebot')
     expect(h).toBe('<div class="contents"><div class="contents"><div id="the-chat">chat</div></div></div>')
   })
-  test('not read yet: the chat, no line', () => {
+  test('not read yet: the chat alone', () => {
     expect(split('unreadbot')).not.toContain('right-now')
   })
-  test('a bot with work, on a narrow screen (no window here): the one line above the chat, no panel', () => {
+  test('a busy bot on a screen with no panel (a phone, a narrow window, a canvas open): the chat alone, no "Working on" line', () => {
     pollStore.prime('board:helperbot', BUSY)
     const h = split('helperbot')
-    expect(h.indexOf('right-now-line')).toBeLessThan(h.indexOf('the-chat'))
+    expect(h).not.toContain('right-now')
     expect(h).not.toContain('<aside')
+    expect(h).toContain('the-chat')
   })
 })
