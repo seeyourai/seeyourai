@@ -117,8 +117,10 @@ export function createTurnDetector(options: Partial<TurnOptions> = {}) {
   let overAt = 0
   let leakFrom: number | null = null
   let leakDb = -90
+  /** The pause that ends the turn under way (endAfter()), or null: `pauseMs`. */
+  let endMs: number | null = null
 
-  const clear = () => { talking = false; quietSince = null; paused = false; voiced = 0; build = 0; frames = [] }
+  const clear = () => { talking = false; quietSince = null; paused = false; voiced = 0; build = 0; frames = []; endMs = null }
 
   /** Is this loud enough, next to the answer's own leak, to be somebody else? null = not judged yet. */
   const overLeak = (t: number, dt: number): boolean | null => {
@@ -174,6 +176,11 @@ export function createTurnDetector(options: Partial<TurnOptions> = {}) {
     setOver(on: boolean, t: number) { over = on; overAt = t; leakFrom = null; leakDb = -90; lastT = null; clear() },
     /** Forget this turn; keep what was learned about the room. */
     clear,
+    /**
+     * The pause that ends the turn under way, from now on (endpoint.ts: chosen from its words so
+     * far); null = `pauseMs` again. Forgotten when they talk on ('resume') and when the turn ends.
+     */
+    endAfter(ms: number | null) { if (talking) endMs = ms },
     reset() { tracker.reset(); clear(); recent = []; over = false; lastT = null },
 
     push(db: number, t: number): TurnEvent | null {
@@ -211,11 +218,12 @@ export function createTurnDetector(options: Partial<TurnOptions> = {}) {
       if (sound) { voiced += dt; quietSince = null } else quietSince ??= t
       if (t - startedAt >= o.maxTurnMs) return close('cap')
       if (quietSince === null) {
+        endMs = null // (what the words so far said is old news)
         if (!paused) return null
         paused = false
         return 'resume'
       }
-      if (t - quietSince >= o.pauseMs) return close('end')
+      if (t - quietSince >= (endMs ?? o.pauseMs)) return close('end')
       if (paused || o.earlyMs <= 0 || t - quietSince < o.earlyMs || voiced < least || !speechLike()) return null
       paused = true
       return 'pause'

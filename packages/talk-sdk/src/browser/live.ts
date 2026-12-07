@@ -2,9 +2,26 @@
 // decides what a turn does (onUtterance) and draws the states.
 //
 //   off → opening → listening ⇄ hearing → busy → speaking → listening …
+//                                       busy ⇄ hearing (they talk on while it thinks)
 //
-// BUSY IS DEAF: a line sent then queues behind the answer, and the next bot line would be
-// taken for a reply to the wrong one. Talking over the answer stops it and starts a turn.
+// BUSY STILL LISTENS. What somebody says is a message, whenever they say it: while a turn is
+// being transcribed, sent and answered (busy) the mic is listened to and recorded as when it
+// listens. Talking then starts a new turn ('hearing') and the one being answered goes on: if the
+// new one comes to nothing (a cough), it is busy again; if it is handed over, the earlier one is
+// PASSED (LiveTurn.passed): it is not aborted (what it was sending still goes, in its order), it
+// just does not lead any more (its speaking() and its end move nothing) and its answer is not read
+// by it. No answer is read while somebody talks (LiveTurn.floor()). Nothing in busy is the bot's
+// voice (it is 'speaking' once audible), except what a turn says is audible (LiveTurn.audible()):
+// then talking must be over it, as in speaking, and stops it.
+//
+// Talking over the answer (speaking) stops it and starts a turn. It must be clearly a voice over the
+// speaker's leak (turns.ts: overMs, overDb; the browser's echoCancellation does the rest), and
+// after MAX_BARGE_INS in a row that never came to a sent line (LiveTurn.sent()), it may be hearing
+// itself: the next answer plays on, and onIgnored says a sound over it was not taken, never silently.
+//
+// WHEN A TURN ENDS: after `pauseMs` of quiet; with a prepare hook and `endpoint`, the words so far
+// (at earlyMs of quiet) choose it (endpoint.ts): sooner after a finished sentence, later after one
+// that stops on "to" or "about".
 //
 // THE FIRST WORD. A MediaRecorder cannot be rewound, so one always runs while listening. A
 // clip cannot lose its head either (the container header is there), so every ROLL_MS of quiet
@@ -30,7 +47,8 @@
 // the hold: no pause ends it, and maxTurnMs does not cut it; only release() does, or `holdMaxMs`
 // (HOLD_MAX_MS, generous) as a last resort, which sends what was heard ('cap'). Holding while the
 // bot speaks talks over it (always: an explicit press is not counted against maxBargeIns); while it
-// is busy (the last turn is being transcribed, sent, answered) hold() is refused: BUSY IS DEAF.
+// is busy (the last turn is being transcribed, sent, answered) it is a new turn, and that one goes on
+// (BUSY STILL LISTENS). Only a clip held for a clap refuses it.
 // release() ends the turn at once, without waiting for a pause: the clip keeps recording for
 // TAIL_MS (ptt-timing.ts: people let go while finishing the last word), then it is handed over
 // if anything was said in it, and thrown away if not ('empty'). A release within MIN_HOLD_MS of
@@ -76,6 +94,7 @@
 // listened to while it plays, so the cue is never a clap or a turn.
 
 import { createClapDetector, pendingMaxMs, type ClapOptions } from './clap.ts'
+import { END_PAUSE_DONE_MS, END_PAUSE_OPEN_MS, type Endpoint } from './endpoint.ts'
 import { createTurnDetector, TURN_DEFAULTS, type TurnOptions } from './turns.ts'
 import type { Level, MeterFrame } from './level.ts'
 import { MIN_HOLD_MS, TAIL_MS } from './ptt-timing.ts'
@@ -93,7 +112,7 @@ export const SPEAK_MAX_MS = 300_000
 /** The watchdog's tick, and how many in a row without one reading mean it is deaf. */
 export const WATCH_MS = 500
 export const WATCH_MISSES = 5
-/** Answers talked over in a row; the next plays to its end, in case it was hearing itself. */
+/** Answers talked over in a row that never came to a sent line (LiveTurn.sent()); the next plays to its end, in case it was hearing itself. */
 export const MAX_BARGE_INS = 3
 /** Turns in a row cut off by maxTurnMs with never a pause: that is not a person. */
 export const MAX_CAPS = 3
@@ -198,6 +217,12 @@ export interface LiveOptions extends Partial<TurnOptions> {
   maxBargeIns?: number
   /** Do not end when the page is hidden (hide() still does). */
   keepWhenHidden?: boolean
+  /**
+   * Listen while busy (BUSY STILL LISTENS; the default). false: busy is deaf, as it once was, for a
+   * page that can only have one question under way (createConverse): talking while it thinks is
+   * not heard, and hold() is refused then.
+   */
+  listenWhileBusy?: boolean
 }
 
 export interface LiveTurn {
@@ -207,6 +232,24 @@ export interface LiveTurn {
   speaking(): void
   /** What prepare() promised, if nothing was said after the clip it got; else null. May reject: then do it the long way. */
   readonly prepared: Promise<unknown> | null
+  /**
+   * Aborted when the person talked on and a newer turn of theirs was handed over while this one
+   * was still worked on (see BUSY STILL LISTENS). Not `signal`: what it sends still goes; it only
+   * leads no more, and its answer is not for it to read.
+   */
+  readonly passed: AbortSignal
+  /**
+   * Resolves true when nobody is talking (now, or once they stop), false when this turn no longer
+   * leads (passed, aborted, off). Wait for it before each line read aloud.
+   */
+  floor(): Promise<boolean>
+  /**
+   * Something is audible while busy (not this turn's answer: speaking() is for that), as an earlier
+   * answer read before this turn is sent: talking is then judged over it, and stops it. false: quiet again.
+   */
+  audible(on: boolean): void
+  /** What was said in this turn went out as a message: it was a person, so talking over answers counts from 0 again. */
+  sent(): void
 }
 
 export interface LiveHooks {
@@ -225,6 +268,17 @@ export interface LiveHooks {
   stopSpeech(): void
   /** Paused or resumed (after onPhase). */
   onClap?(n: ClapNews): void
+  /**
+   * The words so far of a turn under way (what prepare() resolved with, at a pause): do they end
+   * like a finished sentence ('done': the turn ends sooner) or mid-sentence ('open': later)? null =
+   * cannot tell (`pauseMs`). endpoint.ts endpointOf() does it for a transcript.
+   */
+  endpoint?(prepared: unknown): Endpoint | null
+  /**
+   * Talking over the answer was not taken (MAX_BARGE_INS: it may have been its own voice): the
+   * answer plays on. Told once an answer.
+   */
+  onIgnored?(): void
   /**
    * The microphone was muted or unmuted (mute()). `discarded`: a sentence under way (or a clip held
    * for a clap) was thrown away, unsent. Not called when live talk ends muted: onPhase('off') says that.
@@ -256,12 +310,14 @@ const words = (err: unknown): string => {
 export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOptions = {}) {
   const {
     idleOffMs = IDLE_OFF_MS, busyMaxMs = BUSY_MAX_MS, speakMaxMs = SPEAK_MAX_MS, maxBargeIns = MAX_BARGE_INS,
-    keepWhenHidden = false, clap: clapOption, pausedMaxMs = PAUSED_MAX_MS, mutedMaxMs = MUTED_MAX_MS, holdMaxMs = HOLD_MAX_MS, ...turnOptions
+    keepWhenHidden = false, listenWhileBusy = true, clap: clapOption, pausedMaxMs = PAUSED_MAX_MS, mutedMaxMs = MUTED_MAX_MS, holdMaxMs = HOLD_MAX_MS, ...turnOptions
   } = options
   const clapO: LiveClapOptions | null = clapOption === true ? {} : clapOption || null
   /** The longest a turn may be, from its first sound. */
   const turnLimit = turnOptions.maxTurnMs ?? TURN_DEFAULTS.maxTurnMs
   const det = createTurnDetector({ ...turnOptions, earlyMs: hooks.prepare ? turnOptions.earlyMs ?? EARLY_MS : 0 })
+  /** The pause that ends a turn when its words say nothing (endpoint). */
+  const basePause = turnOptions.pauseMs ?? TURN_DEFAULTS.pauseMs
   const claps = clapO ? createClapDetector(clapO) : null
   /** How many claps pause, and how many resume. */
   const pauseClaps = clapO?.claps ?? 2
@@ -321,6 +377,18 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
   let prep: Prep | null = null
   let prepares = 0
   let readAt = 0
+  /** onIgnored was told for this answer. */
+  let ignoredTold = false
+  /** Busy, and something is audible (LiveTurn.audible): talking is judged over it. */
+  let busyOver = false
+  /** The leading turn's `passed`. */
+  let passing: AbortController | null = null
+  /** Turns passed and still worked on: aborted when live talk ends or pauses. */
+  const behind = new Set<AbortController>()
+  /** floor() waiters: each says whether it is settled (and is then dropped). */
+  let floors: (() => boolean)[] = []
+  /** A finished turn of somebody's is on its way to onUtterance. */
+  let handing = false
 
   const call = (fn: () => void) => { try { fn() } catch { /* a page's bug must not leave the mic open */ } }
   const noLevel = () => { if (levelOn) { levelOn = false; call(() => hooks.onLevel?.(null)) } }
@@ -331,7 +399,21 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     const g = gen
     if (p === 'busy') noLevel()
     if (g === gen && phase === p) call(() => hooks.onPhase(p))
+    wake()
   }
+  /** Something changed that a floor() may be waiting on. */
+  const wake = () => { if (floors.length) floors = floors.filter(f => !f()) }
+  /** A newer turn takes the lead: the one being worked on goes on behind it (see BUSY STILL LISTENS). */
+  const pass = () => {
+    const ac = abort, pc = passing
+    abort = passing = null
+    if (!ac) return
+    if (!ac.signal.aborted) behind.add(ac)
+    pc?.abort()
+    wake()
+  }
+  /** Turns passed and still worked on: no longer wanted. */
+  const dropBehind = () => { const b = [...behind]; behind.clear(); for (const ac of b) ac.abort() }
 
   /** The recorder can throw (the mic was taken away): that ends live talk, visibly. */
   const orEnd = (fn: () => void) => { const g = gen; try { fn() } catch (err) { if (g === gen) end('mic-lost', words(err)) } }
@@ -357,9 +439,17 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
   const unprepare = () => { const p = prep; prep = null; p?.ac.abort() }
   const notBlind = () => { if (deps.now() - readAt > BLIND_MS) unprepare() }
   const begin = (p: Prep, s: Slot) => call(() => {
-    p.result = hooks.prepare!(new Blob(s.chunks, { type: s.rec.mimeType || 'audio/webm' }), p.ac.signal)
-    p.result.catch(() => {}) // looked at again in the turn, if at all
+    const r = p.result = hooks.prepare!(new Blob(s.chunks, { type: s.rec.mimeType || 'audio/webm' }), p.ac.signal)
+    r.catch(() => {}) // looked at again in the turn, if at all
+    if (hooks.endpoint) void r.then(words => endpoint(p, words), () => {})
   })
+  /** The words so far choose when the turn ends (see WHEN A TURN ENDS). */
+  const endpoint = (p: Prep, words: unknown) => {
+    if (prep !== p || phase !== 'hearing' || holding) return // they talked on, or it is over
+    let e: Endpoint | null = null
+    call(() => { e = hooks.endpoint!(words) })
+    det.endAfter(e === 'done' ? Math.min(basePause, END_PAUSE_DONE_MS) : e === 'open' ? Math.max(basePause, END_PAUSE_OPEN_MS) : null)
+  }
   const prepare = () => {
     const s = cur
     // Data does not say which request it answers, and what an earlier pause asked for
@@ -390,7 +480,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     if (back && g === gen) call(() => hooks.onMute?.(true, false))
   }
   /** A held clip is not sent (its stop, if still on its way, sees `gen` or `epoch` moved on). */
-  const dropHeld = () => { const h = heldClip; heldClip = null; if (h) { h.go = false; h.blob = null; h.p?.ac.abort() } }
+  const dropHeld = () => { const h = heldClip; heldClip = null; if (h) { h.go = false; h.blob = null; h.p?.ac.abort(); handing = false } }
 
   const end = (why: LiveEnd, detail?: string) => {
     if (phase === 'off') return
@@ -402,9 +492,12 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     watch = null
     stopTail()
     holding = holdVoiced = latched = false
+    passing = null
+    handing = busyOver = false
     unprepare()
     dropBoth()
     dropHeld()
+    dropBehind()
     call(() => um?.())
     call(() => uh?.())
     // (A stream an app hands out again must not stay switched off for whoever uses it next.)
@@ -416,6 +509,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     heldEnd = hearingAtClap = userTurn = unheard = false
     cueUntil = 0
     ac?.abort()
+    wake()
     call(() => hooks.stopSpeech())
     // One of those may have started it again: the page has been told about that one.
     if (g === gen) noLevel()
@@ -430,26 +524,68 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     if (deps.now() >= cueUntil && !muted) cur ??= open() // (else at the first reading after the cue: not in the clip. Muted: nothing records)
     set('listening')
   }
+  /**
+   * What they began came to nothing (a cough, a dropped hold, a mute): back to listening, or, while
+   * a turn is still worked on, back to busy with it (it never stopped).
+   */
+  const rest = (said = true) => {
+    if (abort === null || phase !== 'hearing') { listen(said); return }
+    det.setOver(false, deps.now())
+    if (said) quietFrom = deps.now()
+    if (deps.now() >= cueUntil && !muted) cur ??= open()
+    set('busy')
+  }
 
   const run = (work: (turn: LiveTurn) => Promise<void>, p: Prep | null) => {
     const ac = new AbortController()
+    const pc = new AbortController()
     if (p) ac.signal.addEventListener('abort', () => p.ac.abort())
-    abort = ac // end() and talking over it both clear this
+    abort = ac // end(), talking over it and a newer turn (pass) all clear this
+    passing = pc
+    busyOver = false
     const mine = () => abort === ac
     const turn: LiveTurn = {
       signal: ac.signal,
+      passed: pc.signal,
       prepared: p?.result ?? null,
       speaking() {
-        if (!mine() || phase !== 'busy') return
+        if (!mine()) return
+        // Somebody began to talk as it began: they have the floor (the answer stays on the page).
+        if (phase === 'hearing') { call(() => hooks.stopSpeech()); return }
+        if (phase !== 'busy') return
         orEnd(() => {
           det.setOver(true, deps.now())
+          busyOver = false
+          ignoredTold = false
+          dropBoth()
           if (!muted) cur = open()
           set('speaking')
         })
       },
+      floor() {
+        return new Promise<boolean>(res => {
+          const settled = () => {
+            if (!mine()) { res(false); return true }
+            if (phase === 'hearing') return false
+            res(true)
+            return true
+          }
+          if (!settled()) floors.push(settled)
+        })
+      },
+      audible(on) {
+        if (!mine() || phase !== 'busy' || on === busyOver) return
+        busyOver = on
+        det.setOver(on, deps.now())
+        if (on) { ignoredTold = false; dropBoth() } // (a recorder that heard it: the next one opens at the next reading)
+      },
+      sent() { if (!ac.signal.aborted) bargeIns = 0 },
     }
     const done = () => {
+      behind.delete(ac)
       if (!mine()) return
+      passing = null
+      busyOver = false
       abort = null
       userTurn = false
       // Talking over it already began: that turn carries on.
@@ -473,15 +609,20 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     drop(next)
     cur = next = null
     userTurn = true
-    if (how === 'lost') { p?.ac.abort(); drop(s); set('busy'); if (g === gen && ep === epoch) notCaught(); return }
+    // They talked on while a turn was worked on: this one leads now, that one goes on behind it.
+    pass()
+    if (g !== gen) return
+    det.setOver(false, deps.now())
+    handing = true
+    if (how === 'lost') { p?.ac.abort(); drop(s); set('busy'); handing = false; if (g === gen && ep === epoch) notCaught(); return }
     const h: Held = { blob: null, go: how === 'send', p }
     if (how === 'hold') heldClip = h
     set('busy')
     // (If the page stopped or paused it there, the clip is stopped all the same, and dropped.)
-    s.keep = b => { if (g === gen && ep === epoch) { h.blob = b; if (h.go) send(h) } else p?.ac.abort() }
+    s.keep = b => { if (g === gen && ep === epoch) { h.blob = b; if (h.go) send(h) } else { if (g === gen) handing = false; p?.ac.abort() } }
     s.rec.stop()
   }
-  const send = (h: Held) => { const b = h.blob!; h.blob = null; run(t => hooks.onUtterance(b, t), h.p) }
+  const send = (h: Held) => { const b = h.blob!; h.blob = null; handing = false; run(t => hooks.onUtterance(b, t), h.p) }
   /** No clap came: the held clip goes (now, or when its recorder hands it over). */
   const release = () => { const h = heldClip!; heldClip = null; h.go = true; if (h.blob) send(h) }
   /** A turn not caught: an empty clip, as for a noise (the page's "didn't catch that"). No audio. */
@@ -515,8 +656,11 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     unprepare()
     dropHeld()
     const ac = abort
-    abort = null
+    abort = passing = null
+    handing = busyOver = false
     ac?.abort()
+    dropBehind()
+    wake()
     if (was === 'speaking' || was === 'busy') call(() => hooks.stopSpeech())
     if (g !== gen) return true
     dropBoth()
@@ -567,18 +711,18 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
       dropBoth()
       noLevel()
       if (g !== gen) return muted
-      if (inTurn && phase !== 'paused') orEnd(() => listen(false))
+      if (inTurn && phase !== 'paused') orEnd(() => rest(false))
     } else {
       quietFrom = deps.now() // the idle clock starts again from here
-      if (deps.now() >= cueUntil && (phase === 'listening' || phase === 'speaking')) orEnd(() => { cur ??= open() })
+      if (deps.now() >= cueUntil && (phase === 'listening' || phase === 'speaking' || (phase === 'busy' && !heldClip && listenWhileBusy))) orEnd(() => { cur ??= open() })
     }
     if (g === gen) call(() => hooks.onMute?.(muted, on && inTurn))
     return muted
   }
 
-  /** Hold (see HOLD TO TALK): false = not now (off, opening, paused, busy). */
+  /** Hold (see HOLD TO TALK): false = not now (off, opening, paused, a clip held for a clap). */
   const holdNow = (): boolean => {
-    if (phase === 'off' || phase === 'opening' || phase === 'paused' || phase === 'busy') return false
+    if (phase === 'off' || phase === 'opening' || phase === 'paused' || (phase === 'busy' && (heldClip || !listenWhileBusy))) return false
     if (holding) { stopTail(); return true } // pressed again in the tail: the same turn goes on
     const g = gen
     holding = true
@@ -593,8 +737,13 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     if (phase === 'speaking') {
       // Talking over the answer, as a voice does (not counted: this one was meant).
       const ac = abort
-      abort = null
+      abort = passing = null
       ac?.abort()
+      call(() => hooks.stopSpeech())
+      if (g !== gen) return false
+    } else if (busyOver) {
+      // Over what is audible while busy: it stops; the turn being worked on goes on.
+      busyOver = false
       call(() => hooks.stopSpeech())
       if (g !== gen) return false
     }
@@ -607,7 +756,12 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     if (!holdVoiced) {
       // A clip of its own, from the press: not the rolling one, not one that caught the answer.
       dropBoth()
-      orEnd(() => listen())
+      if (phase === 'busy') {
+        // (Busy: what is being worked on goes on; the held turn passes it when it is sent.)
+        det.setOver(false, deps.now())
+        quietFrom = deps.now()
+        orEnd(() => { cur = open() })
+      } else orEnd(() => listen())
     }
     return g === gen && holding
   }
@@ -628,7 +782,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
       unprepare()
       dropBoth()
       det.clear()
-      if (phase === 'hearing') orEnd(() => listen(false))
+      if (phase === 'hearing') orEnd(() => rest(false))
     }
     if (g !== gen) return
     const back = holdWasMuted && !muted
@@ -659,7 +813,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
   /** Keep the recorder young while nobody is talking (see THE FIRST WORD). */
   const roll = (t: number) => {
     if (!cur) return
-    if (!next && t - cur.at >= (phase === 'speaking' ? ROLL_OVER_MS : ROLL_MS)) next = open()
+    if (!next && t - cur.at >= (phase === 'speaking' || busyOver ? ROLL_OVER_MS : ROLL_MS)) next = open()
     else if (next && t - next.at >= OVERLAP_MS) { drop(cur); cur = next; next = null }
   }
 
@@ -690,12 +844,13 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
       // No clap came after all, or it took too long (applause): the held clip goes.
       else if (heldClip && (!claps.pending || t - heldAt >= holdMs)) release()
     }
-    if (phase === 'busy' || phase === 'paused') return
+    // (Busy listens (see BUSY STILL LISTENS), but not while a finished clip waits for a clap.)
+    if (phase === 'paused' || (phase === 'busy' && (heldClip || !listenWhileBusy))) return
     if (!stream.active || recorderDied()) { end('mic-lost'); return }
     if (t < cueUntil) return // the cue, not somebody
     // Muted: the meter is still read (it is how a dead mic is noticed), but nothing it hears is a voice.
     if (muted) return
-    if (phase === 'listening' && !cur) cur = open()
+    if ((phase === 'listening' || phase === 'busy') && !cur) cur = open()
     notBlind()
     readAt = t
     let ev = det.push(db, t)
@@ -727,14 +882,33 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
       else if (t - turnFrom >= turnLimit) { caps = 0; finish('hold') }
     } else if (ev === 'start') {
       if (phase === 'speaking') {
-        if (bargeIns >= maxBargeIns) { det.clear(); return }
+        if (bargeIns >= maxBargeIns) {
+          det.clear()
+          if (!ignoredTold) { ignoredTold = true; call(() => hooks.onIgnored?.()) }
+          return
+        }
         bargeIns++
         quietFrom = t // they were being answered: only now can they have gone quiet
         const ac = abort
-        abort = null
+        abort = passing = null
         ac?.abort()
+        wake()
         call(() => hooks.stopSpeech())
         if (g !== gen) return
+      } else if (phase === 'busy') {
+        // They talk on while it thinks: a new turn; the one being worked on goes on (see BUSY STILL LISTENS).
+        quietFrom = t
+        if (busyOver) {
+          if (bargeIns >= maxBargeIns) {
+            det.clear()
+            if (!ignoredTold) { ignoredTold = true; call(() => hooks.onIgnored?.()) }
+            return
+          }
+          bargeIns++
+          busyOver = false
+          call(() => hooks.stopSpeech())
+          if (g !== gen) return
+        } else bargeIns = 0
       } else bargeIns = 0
       prepares = 0
       if (heldEnd) heldEnd = false // they talk on after a held end: the same turn
@@ -744,8 +918,8 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     else if (ev === 'resume') unprepare()
     else if (ev === 'end') { if (unheard) { caps = 0; finish('lost') } else if (claps?.pending) { heldEnd = true; heldAt = t } else { caps = 0; finish() } }
     else if (ev === 'cap') { if (++caps >= MAX_CAPS) end('noisy'); else { heldAt = t; finish(unheard ? 'lost' : claps?.pending ? 'hold' : 'send') } }
-    else if (ev === 'false') listen(false)
-    else if (phase === 'listening' || phase === 'speaking') {
+    else if (ev === 'false') rest(false)
+    else if (phase === 'listening' || phase === 'speaking' || phase === 'busy') {
       roll(t)
       if (phase === 'listening' && t - quietFrom >= idleOffMs) end('idle')
     }
@@ -772,6 +946,8 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
 
   return {
     get phase() { return phase },
+    /** A finished turn of somebody's is on its way to onUtterance (busy, before it gets there). */
+    get handing() { return handing },
     /** Call inside a tap: opening the mic and its meter needs one. */
     async start(): Promise<void> {
       if (phase !== 'off') return
@@ -833,8 +1009,9 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     get heldUntil(): number | null { return holding ? holdFrom + holdMaxMs : null },
     /**
      * Hold to talk inside Live (see HOLD TO TALK): the mic opens (unmuted) for one turn that lasts
-     * until release(), whatever pauses are in it. Talks over an answer being spoken. False = not now:
-     * off, opening, paused, or busy with the last turn. Call it inside a press.
+     * until release(), whatever pauses are in it. Talks over an answer being spoken; while busy, the
+     * turn being worked on goes on (BUSY STILL LISTENS). False = not now: off, opening, paused, or a
+     * clip held for a clap. Call it inside a press.
      */
     hold(): boolean { return holdNow() },
     /** The hold is latched (see LATCHED): on with no finger on it, until the next release(). */
@@ -842,7 +1019,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     /**
      * A latched turn (see LATCHED) without a press: the mic opens now as hold() opens it, and stays
      * open until release(). A hold already on is latched (pressed during its tail: the same turn goes
-     * on). False = not now, as hold(): off, opening, paused, or busy with the last turn.
+     * on). False = not now, as hold(): off, opening, paused, or a clip held for a clap.
      */
     latch(): boolean {
       if (holding) { stopTail(); latchIt(); return true }

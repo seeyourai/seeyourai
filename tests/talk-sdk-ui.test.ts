@@ -291,7 +291,7 @@ describe('pieces', () => {
       seen.add(LIVE_WORDS.ends[end](''))
     }
     expect(seen.size).toBe(9)
-    const notes: Record<LiveNote, true> = { queued: true, 'not-heard': true, failed: true, reacted: true, 'not-sent': true }
+    const notes: Record<LiveNote, true> = { queued: true, 'not-heard': true, failed: true, reacted: true, 'not-sent': true, echo: true }
     for (const note of Object.keys(notes) as LiveNote[]) {
       const p = make({ live: { on: true, phase: 'busy', note, detail: 'x7' } })
       // (In a place of its own: the sign is one line.)

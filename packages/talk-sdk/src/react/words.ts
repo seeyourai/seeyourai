@@ -165,6 +165,9 @@ export const LIVE_WORDS: LiveWords = {
     failed: (_b, detail) => `That didn't go through${detail ? `: ${detail}` : ''}. Say it again.`,
     reacted: bot => `${bot || 'The bot'} answered with a reaction.`,
     'not-sent': () => 'What you said last was not sent.',
+    echo: (bot, said) => said
+      ? `Not sent: it sounded like ${bot || 'the bot'}'s own voice (“${said}”). Say it again, or tap Stop speaking first.`
+      : `Not heard over ${bot || 'the bot'}'s voice. Tap Stop speaking, or hold to talk.`,
   },
   ends: {
     stopped: () => 'Live is off. The mic is closed.',

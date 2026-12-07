@@ -3,7 +3,9 @@
 // The thread does not say which line a reply answers; only the order does. So live
 // talk sends one line at a time: the next one waits until every earlier one was
 // answered (or has waited too long), whoever sent it. That is what keeps a late
-// answer from being taken as the reply to the next line.
+// answer from being taken as the reply to the next line. Not its own lines, though
+// (live-chat.ts): somebody who talks on while the bot thinks is adding to what they
+// said, and that goes at once, in its order; the answer then answers all of it.
 
 import type { ChatLine } from './conversation.ts'
 
@@ -91,12 +93,15 @@ export function createQuestions(clock: QuestionClock) {
     /** Is this one still waited for? */
     waits(q: Question): boolean { sweep(); return q.outcome === null },
     get open(): boolean { sweep(); return open.length > 0 },
-    /** Resolves when nothing is waited for any more, or `signal` was aborted. */
-    async settled(signal: AbortSignal): Promise<void> {
+    /** Is any waited for, besides those in `skip`? */
+    waitsBesides(skip: ReadonlySet<Question>): boolean { sweep(); return open.some(q => !skip.has(q)) },
+    /** Resolves when nothing (besides those in `skip`) is waited for any more, or `signal` was aborted. */
+    async settled(signal: AbortSignal, skip: ReadonlySet<Question> = new Set()): Promise<void> {
       for (;;) {
         sweep()
-        if (!open.length || signal.aborted) return
-        await change(Math.min(...open.map(q => q.until)) - clock.now(), signal)
+        const left = open.filter(q => !skip.has(q))
+        if (!left.length || signal.aborted) return
+        await change(Math.min(...left.map(q => q.until)) - clock.now(), signal)
       }
     },
     /** How it ended; null when `signal` was aborted first. */

@@ -3,6 +3,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { SPOKEN_SUFFIX, spokenNote, stripSuffix, type ChatLine } from '../packages/talk-sdk/src/browser/conversation.ts'
+import { END_PAUSE_MS } from '../packages/talk-sdk/src/browser/endpoint.ts'
 import { LEVEL_EVERY_MS, rmsDb, type MeterFrame } from '../packages/talk-sdk/src/browser/level.ts'
 import type { LiveOptions, LivePhase } from '../packages/talk-sdk/src/browser/live.ts'
 import type { TranscribeOptions, Transcript } from '../packages/talk-sdk/src/browser/live-chat.ts'
@@ -17,6 +18,8 @@ import { fakeClock, fakeMic, fakeSpeech, fakeTransport, flush } from './talk-sdk
 
 const HOST = { ok: true, kokoroOk: true, defaultVoice: 'kokoro:af_heart', voices: ['kokoro:af_heart'] }
 const ROOM = -62, VOICE = -24
+/** Quiet long enough to end a turn (live talk waits END_PAUSE_MS when it knows nothing of the words). */
+const END = END_PAUSE_MS + 200
 const SYLLABLES = [-3, 0, -1, -2, -6, -14, -13, -8]
 
 function make(o: { early?: boolean; deny?: string; bytes?: number; envelope?: SpeechEnvelope; noMeter?: boolean; mic?: boolean; live?: LiveOptions } = {}) {
@@ -93,7 +96,7 @@ function make(o: { early?: boolean; deny?: string; bytes?: number; envelope?: Sp
     say: async (text?: string) => {
       if (text) heard = { text }
       await talk(900)
-      await sound(ROOM, 1200)
+      await sound(ROOM, END)
       await flush(30)
     },
     /** Say it over the answer that is playing (with headphones: none of it in the mic). */
@@ -443,10 +446,81 @@ describe('live talk: who answers what', () => {
     await r.over()
     expect([r.live.phase, r.sdk.getState().speaking]).toEqual(['hearing', false])
     r.heard({ text: 'no, the other one' })
-    await r.sound(ROOM, 1200)
+    await r.sound(ROOM, END)
     expect(r.sent).toEqual(['what is a comet', 'no, the other one'])
     await r.reply('r2')
     expect(r.said).toEqual(['r1', 'r2'])
+  })
+  test('talked on while it thinks: the new line is sent at once, after the first, and the answer is read once', async () => {
+    const r = make()
+    await r.start()
+    await r.say('What is the weather')
+    expect([r.sent, r.live.phase]).toEqual([['What is the weather'], 'busy'])
+    await r.say('for tomorrow in the park')
+    // Not queued behind its own question: sent straight away, in the order it was said.
+    expect([r.sent, r.live.note]).toEqual([['What is the weather', 'for tomorrow in the park'], null])
+    await r.reply('r1', 'Sunny, and warm.')
+    expect([r.said, r.live.phase]).toEqual([['Sunny, and warm.'], 'speaking'])
+    await r.finish()
+    expect(r.live.phase).toBe('listening')
+    expect(r.said).toEqual(['Sunny, and warm.'])
+  })
+  test('talked on while the first line is still being sent: both go, in the order they were said', async () => {
+    const r = make()
+    await r.start()
+    r.hold('send')
+    await r.say('first part')
+    await r.say('second part')
+    expect(r.sent).toEqual(['first part'])
+    await r.let()
+    expect(r.sent).toEqual(['first part', 'second part'])
+  })
+  test('a sound while it thinks that has no words: nothing is sent, the turn under way is not touched', async () => {
+    const r = make()
+    await r.start()
+    await r.say('what is a comet')
+    r.heard({ text: '', empty: true })
+    await r.say()
+    expect(r.sent).toEqual(['what is a comet'])
+    await r.reply('r1')
+    expect([r.said, r.live.phase]).toEqual([['r1'], 'speaking'])
+  })
+  test('its own voice coming back into the mic is not sent, and the page says so', async () => {
+    const r = make()
+    await r.start()
+    await r.say()
+    await r.reply('r1', 'A comet is a ball of ice and dust.')
+    await r.over()
+    r.heard({ text: 'a ball of ice and dust' })
+    await r.sound(ROOM, END)
+    expect([r.sent, r.live.note, r.live.detail]).toEqual([['what is a comet'], 'echo', 'a ball of ice and dust'])
+    // A short word over it is always somebody.
+    r.heard({ text: 'stop' })
+    await r.say()
+    expect(r.sent).toEqual(['what is a comet', 'stop'])
+  })
+  test('the pause that ends a turn is END_PAUSE_MS (not the 900 ms a raw detector uses)', async () => {
+    const r = make()
+    await r.start()
+    await r.talk(900)
+    await r.sound(ROOM, 1000)
+    expect([r.sent, r.live.phase]).toEqual([[], 'hearing']) // a thinking pause mid-sentence does not end it
+    await r.sound(ROOM, END_PAUSE_MS - 1000 + 200)
+    await flush(30)
+    expect(r.sent).toEqual(['what is a comet'])
+  })
+  test('with early words, a finished sentence ends sooner and an unfinished one waits', async () => {
+    const r = make({ early: true })
+    await r.start()
+    r.heard({ text: "I'm just going to" })
+    await r.talk(900)
+    await r.sound(ROOM, END_PAUSE_MS + 200)
+    expect([r.sent, r.live.phase]).toEqual([[], 'hearing'])
+    r.heard({ text: "I'm just going to check the weather." })
+    await r.talk(600)
+    await r.sound(ROOM, 1200)
+    await flush(30)
+    expect(r.sent).toEqual(["I'm just going to check the weather."])
   })
   test('the rest of an answer that was talked over lands, silently', async () => {
     const r = make()
@@ -830,7 +904,7 @@ describe('live talk and the rest', () => {
     expect(await r.sdk.speak('over you')).toBe('muted')
     expect([r.live.phase, r.said]).toEqual(['hearing', ['a joke']])
   })
-  test('levels come while it listens and stop when it does not', async () => {
+  test('levels come while it listens, and while it thinks (it still listens then); they stop when it is off', async () => {
     const r = make()
     const got: (boolean | null)[] = []
     r.sdk.on('level', l => got.push(l && l.heard))
@@ -838,7 +912,9 @@ describe('live talk and the rest', () => {
     expect(got.at(-1)).toBe(false)
     await r.talk(600)
     expect(got.at(-1)).toBe(true)
-    await r.sound(ROOM, 1200)
+    await r.sound(ROOM, END)
+    expect([r.live.phase, got.at(-1)]).toEqual(['busy', false])
+    await r.sdk.live.stop()
     expect(got.at(-1)).toBeNull()
   })
 })
@@ -863,7 +939,7 @@ describe('turn events', () => {
     await r.sound(ROOM, 500)
     await r.talk(300)
     expect(r.steps).toEqual(['ready', 'listening', 'hearing'])
-    await r.sound(ROOM, 1200)
+    await r.sound(ROOM, END)
     expect(r.steps.slice(3)).toEqual(['listening'])
   })
   test('held: pressing again right after letting go carries on', async () => {
@@ -943,7 +1019,7 @@ describe('turn events', () => {
     await r.say()
     await r.reply('r1')
     await r.over()
-    await r.sound(ROOM, 1200)
+    await r.sound(ROOM, END)
     await r.reply('r2')
     await r.sdk.live.stop()
     expect(r.steps).toEqual([

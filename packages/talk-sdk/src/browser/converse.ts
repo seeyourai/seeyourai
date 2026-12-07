@@ -21,6 +21,7 @@
 // readied), a new one cuts it off.
 
 import { speakable } from '../../../../src/lib/voice/speech-text.ts'
+import { END_PAUSE_MS, endpointOf } from './endpoint.ts'
 import type { Level } from './level.ts'
 import { createLive, type ClapNews, type Live, type LiveDeps, type LiveEnd, type LiveOptions, type LiveTurn } from './live.ts'
 import { MAX_GAP_MS, playPieces } from './pieces.ts'
@@ -335,6 +336,7 @@ export function createConverse<R extends ConverseReply = ConverseReply>(io: Conv
       return
     }
     lastId = id
+    turn?.sent() // somebody's words went out (not its own voice): talking over answers counts from 0
     waiting?.abort()
     const w = waiting = new AbortController()
     let reply: R | null
@@ -455,6 +457,7 @@ export function createConverse<R extends ConverseReply = ConverseReply>(io: Conv
       onMute: muted => commit({ micMuted: muted }),
       onLevel: l => emit('level', l),
       prepare: o.early ? (audio, signal) => io.hear(audio, { signal, early: true }) : undefined,
+      endpoint: o.early ? words => (typeof words === 'string' ? endpointOf(words) : null) : undefined,
       async onUtterance(audio, turn) {
         const ac = begin()
         const stop = () => ac.abort()
@@ -483,7 +486,13 @@ export function createConverse<R extends ConverseReply = ConverseReply>(io: Conv
         }
       },
       stopSpeech() { news.cut(); io.stop() },
-    }, o.live)
+    }, {
+      pauseMs: END_PAUSE_MS,
+      // One question at a time here (a new one cuts the last off), so it does not listen while one
+      // is answered: what was said then would cut off what was said before it.
+      listenWhileBusy: false,
+      ...o.live,
+    })
   }
 
   const unhide = deps.onHidden?.(() => recorder.hide()) ?? null
