@@ -59,7 +59,7 @@ function DayColumn({ day, startHour, endHour, recurringCount }: {
         {recurringCount > 0 && <span className="tag" title="always-on routines firing this day">{recurringCount}∞</span>}
       </div>
       <div
-        className={`relative h-(--h) border border-line rounded-ctl ${isToday ? 'bg-[rgba(249,115,22,.035)]' : 'bg-surface'}`}
+        className={`relative h-(--h) border border-line rounded-ctl ${isToday ? 'bg-[color-mix(in_srgb,var(--brand)_5%,transparent)]' : 'bg-surface'}`}
         style={{ '--h': `${height}px` } as CSSProperties}
       >
         {/* hour gridlines */}

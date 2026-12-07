@@ -213,7 +213,7 @@ export function CostTimeline({ usage }: { usage: Usage }) {
           ))}
           {stack.hasOther && (
             <span className="tiny faint row gap-[5px]">
-              <span className="dot bg-[#3f3f46]" />
+              <span className="dot bg-(--off)" />
               other
             </span>
           )}

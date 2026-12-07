@@ -34,7 +34,7 @@ export function TerminalRenderer({ content, label = 'Terminal', emptyText = '(no
   }
 
   return (
-    <div className="border border-line rounded-card overflow-hidden bg-[#0d0d0d]">
+    <div className="border border-line rounded-card overflow-hidden bg-(--code-bg)">
       <div className="flex items-center gap-2.5 py-2 px-3 border-b border-line bg-raised">
         <span className="inline-flex gap-1.5">
           <i className="size-2.5 rounded-full inline-block opacity-85 bg-[#ef4444]" />

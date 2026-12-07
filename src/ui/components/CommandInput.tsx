@@ -129,7 +129,7 @@ export function CommandInput({ text, onChange, onSubmit, commands, disabled, pla
               key={c.value}
               onMouseDown={e => { e.preventDefault(); take(c.value) }}
               onMouseEnter={() => setSel(i)}
-              className={`py-[5px] px-2 rounded-[5px] cursor-pointer ${i === active ? 'bg-[#ffffff14]' : 'bg-transparent'}`}
+              className={`py-[5px] px-2 rounded-[5px] cursor-pointer ${i === active ? 'bg-raised' : 'bg-transparent'}`}
             >
               <span className="mono-sm">{kind === 'command' ? `/${c.value}` : c.value}</span>
               {c.hint && <span className="tiny faint ml-2">{c.hint}</span>}

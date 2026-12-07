@@ -114,8 +114,8 @@ function PlanCard({ plan: polled }: { plan: PlanMeter }) {
 
 function TokenSplit({ t }: { t: CapacityTokens }) {
   const parts = [
-    { k: 'cache read', v: t.cacheRead, c: 'bg-[#38bdf8]' },
-    { k: 'cache write', v: t.cacheWrite, c: 'bg-[#a78bfa]' },
+    { k: 'cache read', v: t.cacheRead, c: 'bg-info' },
+    { k: 'cache write', v: t.cacheWrite, c: 'bg-(--violet)' },
     { k: 'output', v: t.output, c: 'bg-accent-to' },
     { k: 'input', v: t.input, c: 'bg-accent-from' },
   ]

@@ -22,6 +22,7 @@ export { sidebarOpenFrom }
 import { Link } from './bot-parts.tsx'
 import { BotPicture } from './BotPicture.tsx'
 import { MenuPanel, pageActions } from './NavMenu.tsx'
+import { ThemeToggle } from './ThemeRow.tsx'
 import { Wordmark } from './Wordmark.tsx'
 import { Badge } from './ui/badge.tsx'
 import {
@@ -57,7 +58,7 @@ function BotItem({ b, f, route, seenTs, onPick }: { b: BotBrief; f: RowFacts; ro
           {f.working && !f.needsYou && <span className="flex-none text-[12px] text-ok">Working</span>}
           {word && <span className="flex-none text-[12px] text-faint">{word}</span>}
           <span className="ml-auto flex flex-none items-center gap-1 pl-1">
-            {unread > 0 && <span className="min-w-5 rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-[#111]" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{badgeText(unread)}</span>}
+            {unread > 0 && <span className="min-w-5 rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-(--on-brand)" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{badgeText(unread)}</span>}
             {f.needsYou && <Badge variant="attention">needs you</Badge>}
           </span>
         </span>
@@ -112,6 +113,7 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
     <Sidebar collapsible="icon" aria-label="Bots">
       <SidebarHeader className="flex-row items-center gap-2 px-3 pt-3 pb-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-2">
         <Wordmark className="sidebar-wordmark min-w-0 flex-1" />
+        <ThemeToggle />
         {!isMobile && (
           <SidebarTrigger className="flex-none text-dim hover:text-fg" aria-label={open ? 'Show pictures only' : 'Show names'} aria-expanded={open} />
         )}

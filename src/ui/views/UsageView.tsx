@@ -17,8 +17,8 @@ import { Section } from '../components/Section.tsx'
 /** Cost split across input / output / cache, as one proportional bar. */
 function CostSplit({ u }: { u: Usage }) {
   const parts = [
-    { k: 'cache read', v: u.breakdown.cacheRead, c: 'bg-[#38bdf8]' },
-    { k: 'cache write', v: u.breakdown.cacheWrite, c: 'bg-[#a78bfa]' },
+    { k: 'cache read', v: u.breakdown.cacheRead, c: 'bg-info' },
+    { k: 'cache write', v: u.breakdown.cacheWrite, c: 'bg-(--violet)' },
     { k: 'output', v: u.breakdown.output, c: 'bg-accent-to' },
     { k: 'input', v: u.breakdown.input, c: 'bg-accent-from' },
   ].filter(p => p.v > 0)
