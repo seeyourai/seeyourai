@@ -149,7 +149,7 @@ export function TalkView() {
     }
   }, [full, exitFull])
   // ---- the engine
-  const { sdk, host, state, lines, live, threadError, avail, reloadAvail } = usePageSDK<TalkBot>({ profile: 'owner', bot, bots, onSelectBot: pickBot })
+  const { sdk, host, state, lines, live, chatHistory, threadError, avail, reloadAvail } = usePageSDK<TalkBot>({ profile: 'owner', bot, bots, onSelectBot: pickBot })
   // In the Android app, Live is a phone call (app-call.ts); in a browser this does nothing.
   const [callNote, setCallNote] = useState<string | null>(null)
   const [appCall, setAppCall] = useState<AppCall | null>(null)
@@ -344,6 +344,7 @@ export function TalkView() {
       bot={bot}
       thread={THREAD}
       lines={lines}
+      history={chatHistory}
       live={live ? undefined : false}
       composer={sdk.can('typing')}
       attach={sdk.can('attach')}

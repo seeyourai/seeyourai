@@ -18,6 +18,7 @@ import { sleep as realSleep } from '../lib/system/proc.ts'
 import { readTail } from '../lib/claude/transcript.ts'
 import { spokenText } from '../lib/talk/talk-journal.ts'
 import { parseSurface, type Surface } from '../lib/channels/surface.ts'
+import { PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
 import { markerLine } from '../lib/channels/chat-markers.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
 
@@ -142,6 +143,47 @@ export async function readThread(home: string, bot: string, threadId: string, li
   }
   const out = foldThread<ChatMessage>(records)
   return limit > 0 ? out.slice(-limit) : out
+}
+
+/** Where a page read starts looking: the end of the file, doubling until the page is in it. */
+const PAGE_START_BYTES = 64 * 1024
+
+/**
+ * One page of a thread, oldest first: up to `limit` messages ending just before the message
+ * `before` (an id), or the newest ones without it. The anchor is the message's place in the thread,
+ * never a time. It reads from the END of the file in growing pieces, so a page costs what lies
+ * between it and the end, not the whole file. Reactions come later in the file than their
+ * message, so every message in the page has its reactions folded in. `hasMore`: older messages
+ * exist. An unknown `before` gives an empty page.
+ */
+export async function readThreadPage(
+  home: string, bot: string, threadId: string, opts: { before?: string; limit?: number } = {},
+): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
+  const limit = Math.min(PAGE_MAX, Math.max(1, Math.floor(opts.limit ?? PAGE_DEFAULT) || PAGE_DEFAULT))
+  const file = threadPath(home, bot, threadId)
+  for (let bytes = PAGE_START_BYTES; ; bytes *= 2) {
+    const t = readTail(file, bytes)
+    if (!t) return { messages: [], hasMore: false }
+    const lines = t.text.split('\n')
+    if (t.truncated) lines.shift() // starts mid-line
+    const records: unknown[] = []
+    for (const l of lines) {
+      if (!l.trim()) continue
+      try {
+        records.push(JSON.parse(l))
+      } catch {
+        // skip a partial/corrupt line
+      }
+    }
+    const all = foldThread<ChatMessage>(records)
+    const end = opts.before === undefined ? all.length : all.findIndex(m => m.id === opts.before)
+    if (end < 0) {
+      if (t.truncated) continue // the anchor is further back
+      return { messages: [], hasMore: false }
+    }
+    if (end < limit && t.truncated) continue // not enough in view yet
+    return { messages: all.slice(Math.max(0, end - limit), end), hasMore: end > limit || t.truncated }
+  }
 }
 
 /** How much of a thread lastChat() reads: the end only, whatever the file's size. */

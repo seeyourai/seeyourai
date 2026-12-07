@@ -485,6 +485,30 @@ next three runs shown, or a raw cron line under **Advanced**, and the prompt), a
 to `schedules/.trash/`, it is not erased). Each change mails the bot one short line, so it knows. Details:
 [SCHEDULES.md](SCHEDULES.md).
 
+## Reading back through a chat
+
+A bot's **Chat** opens on the newest messages. It behaves like a messenger:
+
+- **Older messages.** Scroll to the top, or tap **Load earlier messages**, and the page before it is read and put in
+  front without the view moving. At the very start it says "Start of the conversation".
+- **Day lines.** A quiet line, "Today", "Yesterday", then a plain date such as "Fri 4 Dec", sits where a new day starts.
+- **Jump to the newest.** Once you have scrolled up more than a screen, a round arrow button appears at the bottom right
+  of the list. It shows how many messages came in while you were up there, and takes you to the newest. On a phone it
+  sits above the canvas strip, never over it.
+- **New messages.** If the chat opens with messages from the bot that this device has not seen yet, a thin "New messages"
+  line sits above the first one. It goes when you scroll down to the end. (This device's own last visit is the measure;
+  for a chat you were scrolled up in, it is the messages that came in meanwhile.)
+- At the bottom, new messages keep the view pinned to the bottom. Scrolled up, they never pull the view away.
+
+For scripts: `GET /api/chat/<bot>/threads/<thread>?limit=<n>&before=<message id>` answers one page, oldest first, with
+`hasMore`. The page ends just before the message `before`; the count is capped at 200 (default 50). Without those two
+parameters the answer is what it was: the newest 500 messages. The live socket sends only the newest 100 when it opens.
+
+![A long chat scrolled up, with a day line and the jump button](media/chat-history-phone.webp)
+![The same on a desktop](media/chat-history-desktop.webp)
+![The New messages line](media/chat-new-messages-phone.webp)
+![The start of the conversation](media/chat-start-phone.webp)
+
 ## Permission prompts in the chat
 
 A bot that runs without `--dangerously-skip-permissions` (see [SECURITY](SECURITY.md#permission-prompts))

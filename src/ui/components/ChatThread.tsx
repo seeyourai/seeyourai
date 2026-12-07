@@ -20,7 +20,7 @@
 
 import { BotPicture } from './BotPicture.tsx'
 import {
-  useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
+  Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
   type ClipboardEvent as ReactClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject,
 } from 'react'
 import { api, type ChannelItem, type ChatLine } from '../api.ts'
@@ -43,9 +43,12 @@ import { SOURCE_LABEL } from '../chat-activity.ts'
 import { partiesOf, whoOf } from '../chat-people.ts'
 import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, type Channel, type ChatFilter } from '../chat-timeline.ts'
 import { copyText } from '../copy-text.ts'
+import { arrivals, firstUnread, jumpCount, showsJump, withDayLines, type MoreState } from '../chat-history.ts'
 import { parseAbout } from '../../lib/channels/task-about.ts'
 import { parseSurface, SURFACE_LABEL } from '../../lib/channels/surface.ts'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { ArrowDownIcon, LoaderCircleIcon } from 'lucide-react'
 import { TaskChip } from './TaskChip.tsx'
 import { canvasStore } from '../canvas/store.ts'
 import { parseTap, tapRowText } from '../canvas/phone.ts'
@@ -154,6 +157,17 @@ export interface ChatThreadProps {
   others?: readonly ChannelItem[]
   /** Which of them show (default all). */
   filter?: ChatFilter
+  /** Older history (useChatThread): loaded a page at a time when the top is reached or "Load earlier messages" is tapped. Omit for a thread held whole. */
+  history?: ChatHistory
+}
+
+export interface ChatHistory {
+  more: MoreState
+  loading: boolean
+  failed: boolean
+  load: () => Promise<void>
+  /** When this device last saw the chat, as the page opened: lines from the bot after it get the "New messages" line. */
+  seenAt?: string
 }
 
 /**
@@ -634,7 +648,7 @@ const FIT_MIN_SHARE = 0.6
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
   formatText, youLabel = 'you', botLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
-  reactions: reactionsOn = false, reactor, links = false, others, filter,
+  reactions: reactionsOn = false, reactor, links = false, others, filter, history,
 }: ChatThreadProps) {
   const rows = buildTimeline(lines, others ?? [], { filter })
   // A tap row names the Button tapped, from the canvas as it is now: redrawn when the canvas changes.
@@ -684,15 +698,87 @@ export function ChatThread({
   const rootRef = useRef<HTMLDivElement | null>(null)
   // Stay pinned to the bottom unless the reader has scrolled up.
   const pinned = useRef(true)
+  // The jump button: shown once the reader is more than a screen above the newest line.
+  const [away, setAway] = useState(false)
+  // Lines the reader missed (came in while the view was scrolled up or the page hidden), and the
+  // first of them: where the "New messages" line goes. Opening with lines newer than the last
+  // visit (history.seenAt) also puts it there, once the first look at the thread is back.
+  const [missed, setMissed] = useState(0)
+  const [unreadId, setUnreadId] = useState<string | null>(null)
+  const unreadRef = useRef<HTMLDivElement | null>(null)
+  const prevLast = useRef<string | null>(null)
+  const settled = useRef(false)
+  // The reader has used the list (scroll, touch, key): only then does reaching the bottom count as reading.
+  const engaged = useRef(false)
+  // Older lines are about to be put above: where the view was, to keep it there (see the layout effect).
+  const hold = useRef<{ firstId: string; height: number; top: number } | null>(null)
+  const more = history?.more
+  const firstId = lines[0]?.id
 
+  const markRead = () => { setMissed(0); setUnreadId(null) }
+  const loadOlder = () => {
+    const el = scrollRef.current
+    if (!history || !el || history.loading || !firstId) return
+    hold.current = { firstId, height: el.scrollHeight, top: el.scrollTop }
+    void history.load()
+  }
   const onScroll = () => {
     const el = scrollRef.current
-    if (el) pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+    if (!el) return
+    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    pinned.current = fromBottom < 48
+    const far = showsJump(fromBottom, el.clientHeight)
+    setAway(a => (a === far ? a : far))
+    if (pinned.current && engaged.current && (missed || unreadId)) markRead()
+    if (history && history.more === 'more' && !history.failed && el.scrollTop < 60) loadOlder()
   }
+  const touched = () => { engaged.current = true }
+  const jump = () => {
+    const el = scrollRef.current
+    if (!el) return
+    pinned.current = true
+    el.scrollTop = el.scrollHeight
+    markRead()
+  }
+
+  // The first look is back: the "New messages" line, from the last visit.
+  useEffect(() => {
+    if (settled.current || !history || history.more === 'unknown' || !lines.length) return
+    settled.current = true
+    setUnreadId(firstUnread(lines, history.seenAt))
+  }, [history?.more, lines.length])
+  // Lines at the end since last time: the ones the reader is not looking at are counted.
+  useEffect(() => {
+    const got = arrivals(lines, prevLast.current)
+    prevLast.current = lines[lines.length - 1]?.id ?? null
+    if (!got.length || !settled.current && history) return
+    if (!pinned.current || document.hidden) {
+      setMissed(n => n + got.length)
+      setUnreadId(cur => cur ?? got[0]!.id)
+    }
+  }, [lines])
+  // Back to the page: the reader sees what came in, so the line stays until they scroll down.
   useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el && pinned.current) el.scrollTop = el.scrollHeight
-  }, [rows.length])
+    if (!el) return
+    const h = hold.current
+    if (h && firstId !== h.firstId) {
+      // Older lines went in above: keep what the reader was looking at where it was.
+      el.scrollTop = h.top + (el.scrollHeight - h.height)
+      hold.current = null
+      return
+    }
+    if (pinned.current) el.scrollTop = el.scrollHeight
+  }, [rows.length, firstId])
+  // Opened with lines not seen yet: show them from the "New messages" line down, not the newest.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    const mark = unreadRef.current
+    if (!el || !mark || engaged.current || !settled.current) return
+    if (el.scrollHeight - mark.offsetTop <= el.clientHeight) return // it all fits on the screen below the line
+    pinned.current = false
+    el.scrollTop = Math.max(0, mark.offsetTop - 24)
+  }, [unreadId])
   // A loaded picture changes the height.
   const onImgLoad = () => {
     const el = scrollRef.current
@@ -736,9 +822,25 @@ export function ChatThread({
   return (
     <div ref={rootRef} className={`chat-thread${fit ? ' fit' : ''}${dropping ? ' drop-hot' : ''}${className ? ` ${className}` : ''}`}>
       {dropping && <div className="chat-drop" aria-hidden="true">Drop to attach</div>}
-      <div className="chat-scroll" ref={scrollRef} onScroll={onScroll}>
+      <div className="chat-scroll-wrap">
+      <div className="chat-scroll" ref={scrollRef} onScroll={onScroll} onWheel={touched} onTouchMove={touched} onPointerDown={touched} onKeyDown={touched}>
+        {history && more === 'more' && (
+          <Button type="button" variant="ghost" size="sm" className="self-center" disabled={history.loading} onClick={loadOlder}>
+            {history.loading ? <><LoaderCircleIcon className="animate-spin" aria-hidden="true" /> Loading earlier messages</>
+              : history.failed ? 'Could not load. Tap to try again' : 'Load earlier messages'}
+          </Button>
+        )}
+        {history && more === 'start' && lines.length > 0 && (
+          <div className="chat-start self-center text-xs text-muted-foreground" data-testid="chat-start">Start of the conversation</div>
+        )}
         {rows.length === 0 && <div className="chat-empty small muted">{emptyText}</div>}
-        {rows.map(r => {
+        {withDayLines(rows, r => (r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts), new Date()).map(d => {
+          if (d.kind === 'day') {
+            return <div key={d.key} className="chat-day self-center rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground" role="separator">{d.label}</div>
+          }
+          const r = d.row
+          const unread = r.kind === 'bubble' && r.line?.id === unreadId && unreadId !== null
+          const row = (() => {
           if (r.kind === 'fold') return <FoldRow key={r.key} bot={bot} items={r.items} you={youLabel} />
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
           if (r.item) return <TelegramBubble key={r.key} item={r.item} youLabel={youLabel} botLabel={botLabel ?? bot} />
@@ -752,7 +854,24 @@ export function ChatThread({
               youLabel={youLabel} botLabel={botLabel ?? bot} tags={others ? r.channels : undefined} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
               onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} />
           )
+          })()
+          if (!unread) return row
+          return (
+            <Fragment key={`unread-${r.key}`}>
+              <div ref={unreadRef} className="chat-new flex items-center gap-2 text-xs font-semibold text-primary" role="separator" data-testid="chat-new-line">
+                <span className="h-px flex-1 bg-primary/40" /> New messages <span className="h-px flex-1 bg-primary/40" />
+              </div>
+              {row}
+            </Fragment>
+          )
         })}
+      </div>
+      {away && (
+        <Button type="button" variant="outline" size="icon-lg" className="chat-jump border-primary text-foreground absolute right-3 bottom-3 rounded-full shadow-md" aria-label={missed ? `Jump to the newest message, ${missed} new` : 'Jump to the newest message'} onClick={jump}>
+          <ArrowDownIcon aria-hidden="true" />
+          {missed > 0 && <Badge className="absolute -top-2 -left-2 min-w-5 justify-center px-1" data-testid="chat-jump-count">{jumpCount(missed)}</Badge>}
+        </Button>
+      )}
       </div>
       {reactErr && <div className="chat-err small" role="alert">{reactErr}</div>}
       {live !== undefined && (
@@ -769,7 +888,7 @@ export function ChatThread({
         attach={attach && !readOnly}
         placeholder="Message"
         label={`Message ${botLabel ?? bot}`}
-        onSent={(id, text) => { pinned.current = true; onSent?.(id, text) }}
+        onSent={(id, text) => { pinned.current = true; markRead(); onSent?.(id, text) }}
         sender={sender}
         mic={readOnly ? undefined : composerMic}
         dropRef={rootRef}

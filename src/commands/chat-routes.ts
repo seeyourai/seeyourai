@@ -14,6 +14,7 @@ import {
   listThreads,
   ReactionError,
   readThread,
+  readThreadPage,
   saveAttachment,
   waitForReply,
   type StoredAttachment,
@@ -34,7 +35,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
   // session appends "out" lines through its `reply` tool.
   //   GET  /api/chat/<bot>/threads          list threads
   //   POST /api/chat/<bot>/threads          create a thread  ({ id? })
-  //   GET  /api/chat/<bot>/threads/<tid>    messages in a thread
+  //   GET  /api/chat/<bot>/threads/<tid>    messages in a thread (?before=<id>&limit=<n>: one page, older first)
   //   POST /api/chat/<bot>/threads/<tid>/send   send ({ text })
   //   POST /api/chat/<bot>/threads/<tid>/attach multipart: file[] + optional text
   //   GET  /api/chat/<bot>/attachments/<id>     serve a stored attachment
@@ -162,6 +163,14 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         // (see waitForReply() in chat.ts).
         const after = url.searchParams.get('after') ?? undefined
         const waitMs = Number(url.searchParams.get('waitMs')) || 0
+        // ?before=<id>&limit=<n> reads one page (readThreadPage) and adds `hasMore`; without
+        // either, the answer is what it always was: the newest 500, no `hasMore`.
+        const before = url.searchParams.get('before') ?? undefined
+        const limit = Number(url.searchParams.get('limit')) || undefined
+        if (!(after && waitMs > 0) && (before !== undefined || limit !== undefined)) {
+          const page = await readThreadPage(home, botName, tid, { before, limit })
+          return Response.json({ bot: botName, thread: tid, ...page }, nostore)
+        }
         const messages = after && waitMs > 0
           ? await waitForReply(home, botName, tid, { after, waitMs })
           : await readThread(home, botName, tid)

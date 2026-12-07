@@ -9,6 +9,12 @@
 // A reaction adds no line: the socket sends { type: 'reactions', id, reactions }. Only
 // well-formed MESSAGES are kept, so a raw reaction line never becomes a bubble.
 //
+// Only the newest lines are read at first (the socket replays FIRST_LOOK of them); loadEarlier()
+// reads the page before the oldest line held and puts it in front. `more` says whether older lines
+// exist ('unknown' until the first look comes back). `seenAt` is when this device last saw the
+// shared thread, taken as the page opened (before this page marks it seen): where the "New
+// messages" line goes.
+//
 // Lines of the shared thread (THREAD) that arrive while the page is showing count as seen on
 // this device (chat-seen.ts): the Home list's unread count. In the Android app, the bot whose
 // shared thread is open gets no message notification while the app is on screen (notify-row.ts).
@@ -18,7 +24,9 @@ import { api, chatSocketUrl, type ChatLine } from './api.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import { isMessageLine, withReactions } from '../lib/channels/chat-reactions.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
-import { deviceKV, markSeen } from './chat-seen.ts'
+import { deviceKV, markSeen, readSeen } from './chat-seen.ts'
+import { moreAfterLook, moreAfterPage, prependPage, type MoreState } from './chat-history.ts'
+import { FIRST_LOOK, PAGE_DEFAULT } from '../lib/channels/chat-page.ts'
 import { tellAppViewing } from './notify-row.ts'
 import { canvasStore } from './canvas/store.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
@@ -35,21 +43,36 @@ export function useChatThread(
   lines: ChatLine[]; live: boolean; error: string | null; refresh: () => void
   /** Show a message's reactions now (e.g. from a react POST's answer), before the socket says so. */
   setReactions: (id: string, reactions: ReactionSummary[]) => void
+  more: MoreState
+  loadingEarlier: boolean
+  earlierFailed: boolean
+  /** Read the page before the oldest line held. Resolves once it is in `lines`. */
+  loadEarlier: () => Promise<void>
+  seenAt: string | undefined
 } {
   const [lines, setLines] = useState<ChatLine[]>([])
   const [live, setLive] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const refreshRef = useRef<() => void>(() => {})
   const reactRef = useRef<(id: string, reactions: ReactionSummary[]) => void>(() => {})
+  const [more, setMore] = useState<MoreState>('unknown')
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const [earlierFailed, setEarlierFailed] = useState(false)
+  const [seenAt, setSeenAt] = useState<string | undefined>(undefined)
+  const earlierRef = useRef<() => Promise<void>>(async () => {})
 
   useEffect(() => {
-    setLines([]); setLive(false); setError(null)
+    setLines([]); setLive(false); setError(null); setMore('unknown'); setLoadingEarlier(false); setEarlierFailed(false)
+    setSeenAt(bot && thread === THREAD ? readSeen(deviceKV)[bot] : undefined)
     if (!bot) return
     let closed = false
     let ws: WebSocket | null = null
     let backoff = 1000
     let reconnect: ReturnType<typeof setTimeout> | null = null
     const seen = new Set<string>()
+    let held: ChatLine[] = []
+    let looked = false // the first look at the thread has come back
+    let paging = false
     // The newest line held, marked seen whenever the page is in view.
     let newest = ''
     const markRead = () => { if (thread === THREAD && newest && !document.hidden) markSeen(deviceKV, bot, newest) }
@@ -67,16 +90,37 @@ export function useChatThread(
       if (!fresh.length && !known.size) return
       setLines(prev => {
         const updated = known.size ? withReactions(prev, known) : prev
-        return fresh.length ? [...updated, ...fresh] : updated
+        held = fresh.length ? [...updated, ...fresh] : updated
+        return held
       })
     }
+    earlierRef.current = async () => {
+      if (closed || paging || !held.length) return
+      paging = true
+      setLoadingEarlier(true); setEarlierFailed(false)
+      try {
+        const d = await api.chatThread(bot, thread, { before: held[0]!.id, limit: PAGE_DEFAULT })
+        if (closed) return
+        const page = (d.messages ?? []).filter(isLine)
+        const r = prependPage(held, page)
+        for (const m of page) seen.add(m.id)
+        held = r.lines
+        setLines(held)
+        setMore(moreAfterPage(d.hasMore, r.fresh))
+      } catch {
+        if (!closed) setEarlierFailed(true)
+      } finally {
+        paging = false
+        if (!closed) setLoadingEarlier(false)
+      }
+    }
     reactRef.current = (id, reactions) => {
-      if (!closed) setLines(prev => withReactions(prev, new Map([[id, reactions]])))
+      if (!closed) setLines(prev => (held = withReactions(prev, new Map([[id, reactions]]))))
     }
 
     const connect = () => {
       if (closed) return
-      try { ws = new WebSocket(chatSocketUrl(bot, thread)) } catch { return void scheduleReconnect() }
+      try { ws = new WebSocket(chatSocketUrl(bot, thread, held.length ? held[held.length - 1]!.id : undefined)) } catch { return void scheduleReconnect() }
       ws.onopen = () => { backoff = 1000; setLive(true); setError(null) }
       ws.onmessage = ev => {
         try {
@@ -86,7 +130,7 @@ export function useChatThread(
           else if (p.type === 'reactions' && typeof p.id === 'string') {
             const id = p.id
             const rs = Array.isArray(p.reactions) ? p.reactions : []
-            setLines(prev => withReactions(prev, new Map([[id, rs]])))
+            setLines(prev => (held = withReactions(prev, new Map([[id, rs]]))))
           }
         } catch { /* not ours — the poll is the backstop */ }
       }
@@ -107,9 +151,21 @@ export function useChatThread(
     } else connect()
 
     const fetchAll = () => {
-      api.chatThread(bot, thread).then(d => ingest(d.messages ?? [])).catch(() => { /* the next poll tries again */ })
+      api.chatThread(bot, thread, { limit: FIRST_LOOK })
+        .then(d => {
+          const got = d.messages ?? []
+          // A full look that meets nothing held: more came in than a look holds, so what is held is cut
+          // off from it. Start again from the look rather than leave a hole.
+          if (held.length && got.length >= FIRST_LOOK && !got.some(m => seen.has(m.id))) {
+            seen.clear(); held = []; looked = false; setLines([]); setMore('unknown')
+          }
+          ingest(got)
+          if (!looked && !closed) { looked = true; if (!paging) setMore(m => (m === 'unknown' ? moreAfterLook(d.hasMore, (d.messages ?? []).length, FIRST_LOOK) : m)) }
+        })
+        .catch(() => { /* the next poll tries again */ })
     }
     refreshRef.current = () => { if (!closed) fetchAll() }
+    fetchAll() // the first look: it also says whether there is more before it
     const poll = setInterval(() => {
       if (ws && ws.readyState === WebSocket.OPEN) return
       fetchAll()
@@ -121,6 +177,7 @@ export function useChatThread(
       closed = true
       refreshRef.current = () => {}
       reactRef.current = () => {}
+      earlierRef.current = async () => {}
       document.removeEventListener('visibilitychange', onVisible)
       clearInterval(poll)
       if (reconnect) clearTimeout(reconnect)
@@ -136,5 +193,6 @@ export function useChatThread(
 
   const refresh = useCallback(() => refreshRef.current(), [])
   const setReactions = useCallback((id: string, reactions: ReactionSummary[]) => reactRef.current(id, reactions), [])
-  return { lines, live, error, refresh, setReactions }
+  const loadEarlier = useCallback(() => earlierRef.current(), [])
+  return { lines, live, error, refresh, setReactions, more, loadingEarlier, earlierFailed, loadEarlier, seenAt }
 }
