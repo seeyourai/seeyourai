@@ -5,7 +5,7 @@
 //   where releases come from    the GitHub repository, through its API; or, when
 //                               SEEYOURAI_RELEASE_URL is set, a folder of one release's files,
 //                               the same override install.sh --binary reads
-//   which file is this machine's  releaseAsset
+//   which file is this machine's  releaseAsset; its gzip copy first (pickBinaryDownload)
 //   is the download the release's  sha256Of in SHA256SUMS
 //   which release, and is it news  releaseTag (what --version names), planBinaryUpdate
 //   is the new file that release   printedVersion (what `<file> version` says)
@@ -15,7 +15,7 @@ import { compareVersions, RELEASE_TAG } from './release-version.ts'
 /** The repository the releases are published from. */
 export const REPO = 'seeyourai/seeyourai'
 
-/** Where the releases are: each has seeyourai-<os>-<arch>, SHA256SUMS and install.sh. */
+/** Where the releases are: each has seeyourai-<os>-<arch> (a newer one its .gz copy too), SHA256SUMS and install.sh. */
 export const RELEASES = `https://github.com/${REPO}/releases`
 
 /** GitHub's API for this repository's releases. */
@@ -31,6 +31,39 @@ export const SUMS_ASSET = 'SHA256SUMS'
 export function releaseAsset(platform: string, arch: string): string | null {
   if (platform === 'darwin' && arch === 'arm64') return 'seeyourai-darwin-arm64'
   if (platform === 'linux' && arch === 'x64') return 'seeyourai-linux-x64'
+  return null
+}
+
+/**
+ * The compressed copy of a release binary, published beside it: gzip, which every Mac and
+ * Linux can undo (`gzip -d`) and Bun undoes in-process (Bun.gunzipSync), so neither install.sh
+ * nor `update` needs anything else. It roughly halves the download.
+ */
+export const compressedAsset = (asset: string): string => `${asset}.gz`
+
+/** The file to download for a release binary, and the checksums that hold it. */
+export interface BinaryDownload {
+  /** The release file: the binary, or its compressedAsset. */
+  name: string
+  /** The sha256 SHA256SUMS gives that file. */
+  sha256: string
+  /** It is the gzip copy: decompress it, then check the result against `binarySha256`. */
+  gzip: boolean
+  /** The sha256 SHA256SUMS gives the binary itself; null = no line for it (only the copy's). */
+  binarySha256: string | null
+}
+
+/**
+ * Which file to download for `asset`: its gzip copy when the release has it and SHA256SUMS has a
+ * line for it, else the binary (an older release has no copy). `has`: the release has that file.
+ * null = neither has a line in SHA256SUMS that the release can serve.
+ */
+export function pickBinaryDownload(sums: string, asset: string, has: (name: string) => boolean): BinaryDownload | null {
+  const raw = sha256Of(sums, asset)
+  const gz = compressedAsset(asset)
+  const gzSum = sha256Of(sums, gz)
+  if (gzSum && has(gz)) return { name: gz, sha256: gzSum, gzip: true, binarySha256: raw }
+  if (raw && has(asset)) return { name: asset, sha256: raw, gzip: false, binarySha256: raw }
   return null
 }
 

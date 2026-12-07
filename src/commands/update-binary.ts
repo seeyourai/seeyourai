@@ -6,10 +6,12 @@
 //
 //   find     the release: GitHub's API (GET <api>/latest, or <api>/tags/<tag>), or the folder
 //            SEEYOURAI_RELEASE_URL names, as install.sh --binary reads it
-//   stage    download this machine's file and SHA256SUMS into a temporary file beside the
-//            binary (so the swap is a rename on one file system); refuse it unless its sha256
-//            matches; chmod 755; on macOS sign it ad hoc if its signature does not hold; run
-//            `<it> version` and require the release's version
+//   stage    download this machine's file (its .gz copy when the release has one, decompressed
+//            in-process; the binary itself from an older release) and SHA256SUMS into a temporary
+//            file beside the binary (so the swap is a rename on one file system); refuse it unless
+//            the sha256 of what was downloaded AND of the binary matches; chmod 755; on macOS
+//            sign it ad hoc if its signature does not hold; run `<it> version` and require the
+//            release's version
 //   swap     rename() it over the binary: one atomic step. The old file is kept as a hard link
 //            until the dashboard answers on the new one, so a failure there is put back.
 //   restart  the dashboard service, when it is this home's and runs this file (update-daemon.ts)
@@ -27,7 +29,7 @@ import { randomBytes } from 'node:crypto'
 import { chmodSync, linkSync, renameSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import {
-  confirmQuestion, describeBinaryPlan, folderFile, noAssetFor, parseGithubRelease, planBinaryUpdate, printedVersion, REPO,
+  confirmQuestion, describeBinaryPlan, folderFile, noAssetFor, parseGithubRelease, pickBinaryDownload, planBinaryUpdate, printedVersion, REPO,
   releaseAsset, releaseSource, sha256Of, SUMS_ASSET, type ReleaseFile, type ReleaseSource,
 } from '../lib/core/binary-install.ts'
 import { execCapture, type ExecResult } from '../lib/system/proc.ts'
@@ -152,8 +154,14 @@ const named = (f: ReleaseFile) => f.browser
 /** A verified copy of the release's binary, beside the one it replaces. */
 export interface Staged { path: string; version: string; sha256: string }
 
+/** The sha256 of some bytes, lower-case hex. */
+const sha256Hex = (bytes: Uint8Array | ArrayBuffer): string => new Bun.CryptoHasher('sha256').update(bytes).digest('hex')
+
 /**
- * Download `asset` and SHA256SUMS, check, make runnable, sign (macOS), and run `version`.
+ * Download `asset` (its gzip copy when the release has one: pickBinaryDownload) and SHA256SUMS,
+ * check, make runnable, sign (macOS), and run `version`. The gzip copy is checked against its own
+ * line, decompressed, and the result checked against the binary's line: what is installed is
+ * byte for byte the release's binary, as when the binary itself is downloaded.
  * `expect`: the version it must say; null = whatever it says is its version (a folder).
  * Throws, with the temporary file removed, when any of that fails.
  */
@@ -162,22 +170,41 @@ export async function stageBinary(rel: FoundRelease, asset: string, binary: stri
   const exec = o.exec ?? defaultExec
   const say = o.say ?? (() => {})
   const sumsFile = rel.file(SUMS_ASSET)
-  const binFile = rel.file(asset)
   if (!sumsFile) throw new Error(`the release has no ${SUMS_ASSET}`)
-  if (!binFile) throw new Error(`the release has no ${asset}`)
   const tmp = join(dirname(binary), `.${basename(binary)}.download.${process.pid}.${randomBytes(4).toString('hex')}`)
   try {
     const s = await download(sumsFile, rel.token, http, o.signal)
     if (!s.ok) throw new Error(`could not download ${named(sumsFile)} (HTTP ${s.status})`)
-    const want = sha256Of(await s.text(), asset)
-    if (!want) throw new Error(`${SUMS_ASSET} has no line for ${asset}`)
-    say(`downloading ${asset}…`)
-    const b = await download(binFile, rel.token, http, o.signal)
-    if (!b.ok) throw new Error(`could not download ${named(binFile)} (HTTP ${b.status})`)
-    await Bun.write(tmp, b)
-    const got = new Bun.CryptoHasher('sha256').update(await Bun.file(tmp).arrayBuffer()).digest('hex')
-    if (got !== want) throw new Error(`${asset} does not match ${SUMS_ASSET} (got ${got}, expected ${want})`)
-    say(`checksum: ok (${want})`)
+    const sums = await s.text()
+    let pick = pickBinaryDownload(sums, asset, name => rel.file(name) !== null)
+    if (!pick) throw new Error(sha256Of(sums, asset) ? `the release has no ${asset}` : `${SUMS_ASSET} has no line for ${asset}`)
+    say(`downloading ${pick.name}…`)
+    let b = await download(rel.file(pick.name)!, rel.token, http, o.signal)
+    // A folder that has the copy's line but not the copy (SHA256SUMS copied from a newer release, say): the binary, as before.
+    if (!b.ok && pick.gzip && pick.binarySha256) {
+      await b.body?.cancel().catch(() => {})
+      say(`note: could not download ${pick.name} (HTTP ${b.status}); downloading ${asset} instead…`)
+      pick = { name: asset, sha256: pick.binarySha256, gzip: false, binarySha256: pick.binarySha256 }
+      b = await download(rel.file(asset)!, rel.token, http, o.signal)
+    }
+    if (!b.ok) throw new Error(`could not download ${named(rel.file(pick.name)!)} (HTTP ${b.status})`)
+    const got = new Uint8Array(await b.arrayBuffer())
+    const gotSum = sha256Hex(got)
+    if (gotSum !== pick.sha256) throw new Error(`${pick.name} does not match ${SUMS_ASSET} (got ${gotSum}, expected ${pick.sha256})`)
+    let bytes = got
+    if (pick.gzip) {
+      try {
+        bytes = Bun.gunzipSync(got)
+      } catch (e) {
+        throw new Error(`could not decompress ${pick.name}: ${e instanceof Error ? e.message : String(e)}`)
+      }
+      if (pick.binarySha256) {
+        const binSum = sha256Hex(bytes)
+        if (binSum !== pick.binarySha256) throw new Error(`${asset}, decompressed from ${pick.name}, does not match ${SUMS_ASSET} (got ${binSum}, expected ${pick.binarySha256})`)
+      }
+    }
+    await Bun.write(tmp, bytes)
+    say(`checksum: ok (${pick.binarySha256 ?? pick.sha256})${pick.gzip ? `, decompressed from ${pick.name}` : ''}`)
     chmodSync(tmp, 0o755)
     // Apple silicon runs nothing unsigned. Should the release's ad-hoc signature not hold here, sign it ad hoc, as install.sh does.
     if ((o.platform ?? process.platform) === 'darwin' && (await exec(['codesign', '-v', tmp]).catch(() => ({ code: 1 }))).code !== 0) {
@@ -188,7 +215,7 @@ export async function stageBinary(rel: FoundRelease, asset: string, binary: stri
     const says = v.code === 0 ? printedVersion(v.stdout) : null
     if (!says) throw new Error(`the downloaded ${asset} did not run (\`version\` exited ${v.code}${v.stderr ? `: ${v.stderr.trim().split('\n')[0]}` : ''})`)
     if (expect !== null && says !== expect) throw new Error(`the downloaded ${asset} says it is ${says}, not ${expect}`)
-    return { path: tmp, version: says, sha256: want }
+    return { path: tmp, version: says, sha256: pick.binarySha256 ?? sha256Hex(bytes) }
   } catch (e) {
     rmSync(tmp, { force: true })
     throw e

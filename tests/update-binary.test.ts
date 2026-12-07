@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  describeBinaryPlan, parseGithubRelease, planBinaryUpdate, printedVersion, releaseAsset, releaseSource, releaseTag, sha256Of,
+  compressedAsset, describeBinaryPlan, parseGithubRelease, pickBinaryDownload, planBinaryUpdate, printedVersion, releaseAsset, releaseSource, releaseTag, sha256Of,
 } from '../src/lib/core/binary-install.ts'
 import { githubToken, runBinaryUpdate, type BinaryUpdateDeps, type BinaryUpdateOpts, type Exec } from '../src/commands/update-binary.ts'
 import { lockHolderMe, takeUpdateLocks, updateLockHolder } from '../src/commands/update-lock.ts'
@@ -43,6 +43,23 @@ describe('the rules', () => {
     expect(sha256Of(sums, 'seeyourai-linux-x64')).toBe('b'.repeat(64))
     expect(sha256Of(sums, 'install.sh')).toBeNull()
     expect(sha256Of('not a sums file', 'seeyourai-linux-x64')).toBeNull()
+  })
+
+  test('which file to download: the gzip copy when the release has it and SHA256SUMS a line for it, else the binary', () => {
+    const a = 'a'.repeat(64), g = 'f'.repeat(64)
+    const bin = 'seeyourai-linux-x64'
+    expect(compressedAsset(bin)).toBe('seeyourai-linux-x64.gz')
+    const all = () => true
+    const both = `${a}  ${bin}\n${g}  ${bin}.gz\n`
+    expect(pickBinaryDownload(both, bin, all)).toEqual({ name: `${bin}.gz`, sha256: g, gzip: true, binarySha256: a })
+    // An older release: no copy, or a copy SHA256SUMS does not name.
+    expect(pickBinaryDownload(both, bin, n => n === bin)).toEqual({ name: bin, sha256: a, gzip: false, binarySha256: a })
+    expect(pickBinaryDownload(`${a}  ${bin}\n`, bin, all)).toEqual({ name: bin, sha256: a, gzip: false, binarySha256: a })
+    // The copy alone: its own line is the check.
+    expect(pickBinaryDownload(`${g}  ${bin}.gz\n`, bin, all)).toEqual({ name: `${bin}.gz`, sha256: g, gzip: true, binarySha256: null })
+    // Another machine's copy is not this one's.
+    expect(pickBinaryDownload(`${g}  seeyourai-darwin-arm64.gz\n`, bin, all)).toBeNull()
+    expect(pickBinaryDownload(both, bin, () => false)).toBeNull()
   })
 
   test("what `version` printed", () => {
@@ -85,9 +102,19 @@ const ASSET = 'seeyourai-linux-x64'
 const MAC = 'seeyourai-darwin-arm64'
 const TOKEN = 'ghp_SECRETtoken1234567890'
 const script = (version: string) => `#!/bin/sh\ncase "$1" in version) echo "seeyourai ${version}" ;; *) exit 3 ;; esac\n`
-const sha = (s: string) => new Bun.CryptoHasher('sha256').update(s).digest('hex')
+const sha = (s: string | Uint8Array) => new Bun.CryptoHasher('sha256').update(s).digest('hex')
+const gzOf = (r: FakeRelease) => r.gzBytes ?? Bun.gzipSync(new TextEncoder().encode(r.body))
+const names = (r: FakeRelease) => [
+  ...(r.gzOnly ? [] : [ASSET, MAC]),
+  ...(r.gz && !r.gzMissing ? [`${ASSET}.gz`, `${MAC}.gz`] : []),
+  'SHA256SUMS',
+]
 
-interface FakeRelease { tag: string; body: string; sums?: string; prerelease?: boolean }
+/**
+ * A release. `gz`: it carries each binary's gzip copy (`gzBytes` instead of the real one), with its
+ * SHA256SUMS line; `gzOnly`: and not the binaries; `gzMissing`: the line, but no file.
+ */
+interface FakeRelease { tag: string; body: string; sums?: string; prerelease?: boolean; gz?: boolean; gzBytes?: Uint8Array; gzOnly?: boolean; gzMissing?: boolean }
 let root: string
 let home: string
 let binary: string
@@ -120,10 +147,21 @@ beforeEach(() => {
   const json = (r: FakeRelease) => ({
     tag_name: r.tag,
     prerelease: !!r.prerelease,
-    assets: [ASSET, MAC, 'SHA256SUMS'].map(n => ({ name: n, url: `${base}/api/assets/${r.tag}/${n}`, browser_download_url: `${base}/dl/${r.tag}/${n}` })),
+    assets: names(r).map(n => ({ name: n, url: `${base}/api/assets/${r.tag}/${n}`, browser_download_url: `${base}/dl/${r.tag}/${n}` })),
   })
   // Both machines' files are the same script here.
-  const file = (r: FakeRelease, name: string) => (name === ASSET || name === MAC ? r.body : name === 'SHA256SUMS' ? (r.sums ?? `${sha(r.body)}  ${ASSET}\n${sha(r.body)}  ${MAC}\n`) : null)
+  const file = (r: FakeRelease, name: string): string | Uint8Array | null => {
+    if (!names(r).includes(name)) return null
+    if (name === ASSET || name === MAC) return r.body
+    if (name === `${ASSET}.gz` || name === `${MAC}.gz`) return gzOf(r)
+    if (name === 'SHA256SUMS') {
+      if (r.sums !== undefined) return r.sums
+      const lines = r.gzOnly ? [] : [`${sha(r.body)}  ${ASSET}`, `${sha(r.body)}  ${MAC}`]
+      if (r.gz) lines.push(`${sha(gzOf(r))}  ${ASSET}.gz`, `${sha(gzOf(r))}  ${MAC}.gz`)
+      return lines.join('\n') + '\n'
+    }
+    return null
+  }
   server = Bun.serve({
     port: 0,
     hostname: '127.0.0.1',
@@ -211,7 +249,7 @@ const run = (o: Partial<BinaryUpdateOpts> = {}, d: Partial<BinaryUpdateDeps> = {
 
 /** The binary's folder holds the binary and nothing else: no temporary file, no kept copy, no lock left. */
 const onlyTheBinary = () => expect(readdirSync(join(root, 'bin'))).toEqual(['seeyourai'])
-const assetDownloads = () => seen.filter(s => /seeyourai-(linux-x64|darwin-arm64)$/.test(s.path))
+const assetDownloads = () => seen.filter(s => /seeyourai-(linux-x64|darwin-arm64)(\.gz)?$/.test(s.path))
 const text = () => out.join('\n')
 
 describe('seeyourai update, binary install', () => {
@@ -433,6 +471,113 @@ describe('seeyourai update, binary install', () => {
   test('not a service here: not restarted, and it says how', async () => {
     expect(await run()).toBe(EXIT.ok)
     expect(text()).toContain('The dashboard was not restarted: not a service here. It runs')
+  })
+})
+
+describe('the gzip copy', () => {
+  const gzRelease = (o: Partial<FakeRelease> = {}) => Object.assign(releases[1]!, { gz: true }, o)
+
+  test('preferred: only the copy is downloaded, and the binary it unpacks to is checked and installed', async () => {
+    gzRelease()
+    expect(await run()).toBe(EXIT.ok)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+    expect(statSync(binary).mode & 0o777).toBe(0o755)
+    expect(assetDownloads().map(s => s.path)).toEqual([`/dl/v2026.12.2/${ASSET}.gz`])
+    expect(text()).toContain(`downloading ${ASSET}.gz`)
+    expect(text()).toContain(`checksum: ok (${sha(script('2026.12.2'))}), decompressed from ${ASSET}.gz`)
+    onlyTheBinary()
+  })
+
+  test("an older release has no copy: the binary, as before", async () => {
+    expect(await run()).toBe(EXIT.ok)
+    expect(assetDownloads().map(s => s.path)).toEqual([`/dl/v2026.12.2/${ASSET}`])
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+  })
+
+  test('a copy that does not match its line is refused, and the binary is not tried instead', async () => {
+    gzRelease({ gzBytes: Bun.gzipSync('#!/bin/sh\necho tampered\n') })
+    const r = releases[1]!
+    r.sums = `${sha(r.body)}  ${ASSET}\n${sha(Bun.gzipSync(new TextEncoder().encode(r.body)))}  ${ASSET}.gz\n`
+    expect(await run()).toBe(EXIT.error)
+    expect(text()).toContain(`${ASSET}.gz does not match SHA256SUMS`)
+    expect(assetDownloads().map(s => s.path)).toEqual([`/dl/v2026.12.2/${ASSET}.gz`])
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    onlyTheBinary()
+    expect(readUpdateState(home)).toMatchObject({ outcome: 'failed' })
+  })
+
+  test("a copy that unpacks to something else than the binary's line is refused", async () => {
+    gzRelease({ gzBytes: Bun.gzipSync(script('2026.12.9')) }) // its own line matches it: SHA256SUMS is built from gzOf
+    expect(await run()).toBe(EXIT.error)
+    expect(text()).toContain(`${ASSET}, decompressed from ${ASSET}.gz, does not match SHA256SUMS`)
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    onlyTheBinary()
+  })
+
+  test('a copy that is not gzip is refused', async () => {
+    gzRelease({ gzBytes: new TextEncoder().encode('not gzip at all') })
+    expect(await run()).toBe(EXIT.error)
+    expect(text()).toContain(`could not decompress ${ASSET}.gz`)
+    expect(readFileSync(binary, 'utf8')).toBe(OLD)
+    onlyTheBinary()
+  })
+
+  test('the copy alone, with no line for the binary: its own checksum is the check', async () => {
+    gzRelease({ gzOnly: true })
+    expect(await run()).toBe(EXIT.ok)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+    expect(text()).toContain(`checksum: ok (${sha(Bun.gzipSync(new TextEncoder().encode(script('2026.12.2'))))}), decompressed from ${ASSET}.gz`)
+  })
+
+  test('the folder SEEYOURAI_RELEASE_URL names: the copy when its SHA256SUMS names it; the binary when the file is not there', async () => {
+    gzRelease()
+    const env = { SEEYOURAI_RELEASE_URL: `${base}/folder` }
+    expect(await run({}, { env })).toBe(EXIT.ok)
+    expect(assetDownloads().map(s => s.path)).toEqual([`/folder/${ASSET}.gz`])
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+    onlyTheBinary()
+    // SHA256SUMS names the copy, the folder does not have it.
+    writeFileSync(binary, OLD)
+    seen = []
+    out = []
+    gzRelease({ gzMissing: true })
+    expect(await run({}, { env })).toBe(EXIT.ok)
+    expect(assetDownloads().map(s => s.path)).toEqual([`/folder/${ASSET}.gz`, `/folder/${ASSET}`])
+    expect(text()).toContain(`note: could not download ${ASSET}.gz (HTTP 404); downloading ${ASSET} instead`)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+    onlyTheBinary()
+  })
+
+  test('a private repository: the copy through the API too, its signed download without the token', async () => {
+    isPrivate = true
+    gzRelease()
+    expect(await run({}, { token: async () => ({ token: TOKEN, from: 'GH_TOKEN' }) })).toBe(EXIT.ok)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+    expect(seen.filter(x => x.path.endsWith('.gz')).map(x => [x.path, x.auth !== null])).toEqual([
+      [`/api/assets/v2026.12.2/${ASSET}.gz`, true],
+      [`/signed/v2026.12.2/${ASSET}.gz`, false],
+    ])
+    expect(text()).not.toContain(TOKEN)
+  })
+
+  test('macOS: its own copy', async () => {
+    gzRelease()
+    expect(await run({}, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: true }) })).toBe(EXIT.ok)
+    expect(assetDownloads().map(s => s.path)).toEqual([`/dl/v2026.12.2/${MAC}.gz`])
+  })
+})
+
+// An installed older `seeyourai update` downloads seeyourai-<os>-<arch> by name and checks it against
+// that name's line: a release must keep both until no supported version does.
+describe('the release workflow', () => {
+  const wf = readFileSync(join(import.meta.dir, '..', '.github', 'workflows', 'release.yml'), 'utf8')
+  test('publishes each binary AND its gzip copy, every one with a SHA256SUMS line', () => {
+    const sums = wf.split('\n').find(l => l.includes('> SHA256SUMS'))!
+    for (const f of [ASSET, MAC, `${ASSET}.gz`, `${MAC}.gz`, 'install.sh']) expect(sums.split(/\s+/)).toContain(f)
+    expect(wf).toContain('gzip -9 -n -c "$b" > "$b.gz"')
+    expect(wf).toContain('gh release upload "$GITHUB_REF_NAME" out/* --clobber')
+    expect(releaseAsset('darwin', 'arm64')).toBe(MAC)
+    expect(releaseAsset('linux', 'x64')).toBe(ASSET)
   })
 })
 

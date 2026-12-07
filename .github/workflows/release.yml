@@ -1,5 +1,6 @@
 # A release tag (vYYYY.M.N, src/lib/core/release-version.ts) builds the seeyourai binaries
-# and attaches them to that tag's GitHub release, with SHA256SUMS and install.sh:
+# and attaches them to that tag's GitHub release, each with a gzip copy (.gz, about half the
+# download, which install.sh and `seeyourai update` prefer), with SHA256SUMS and install.sh:
 #   curl -fsSL https://github.com/seeyourai/seeyourai/releases/latest/download/install.sh | bash
 # Both binaries are cross-compiled on one Linux runner. Never a macOS runner (billed at 10x)
 # and never a self-hosted one: this repository's code must not run on anyone's own machine.
@@ -42,10 +43,23 @@ jobs:
           bun run build --target bun-linux-x64 --outfile out/seeyourai-linux-x64
       - name: The Linux one runs
         run: out/seeyourai-linux-x64 version && out/seeyourai-linux-x64 version | grep -qF "$VERSION"
+      # A gzip copy of each binary, about half the download: install.sh and `seeyourai update`
+      # take it first (src/lib/core/binary-install.ts pickBinaryDownload) and check the binary it
+      # unpacks to against its own line. The binaries themselves stay: an older `seeyourai update`
+      # downloads seeyourai-<os>-<arch> by that name. -n: no name or time inside, so the same
+      # binary always makes the same copy.
+      - name: Compressed copies
+        run: |
+          cd out
+          for b in seeyourai-darwin-arm64 seeyourai-linux-x64; do
+            gzip -9 -n -c "$b" > "$b.gz"
+            gzip -dc "$b.gz" | cmp - "$b"
+          done
+          ls -l
       - name: Checksums
         run: |
           cp install.sh out/install.sh
-          cd out && sha256sum seeyourai-darwin-arm64 seeyourai-linux-x64 install.sh > SHA256SUMS && cat SHA256SUMS
+          cd out && sha256sum seeyourai-darwin-arm64 seeyourai-linux-x64 seeyourai-darwin-arm64.gz seeyourai-linux-x64.gz install.sh > SHA256SUMS && cat SHA256SUMS
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
