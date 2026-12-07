@@ -19,7 +19,15 @@ const toEnd = `(() => { const s = document.querySelector('.chat-scroll'); s.scro
 const picture = Buffer.from(gradientPng(640, 480, [32, 80, 130], [240, 160, 110]))
 const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n% an example\n'), Buffer.alloc(48_000, 0x2e), Buffer.from('\n%%EOF\n')])
 
+/** The Telegram bubbles are drawn and their pictures have loaded. */
+const telegramDrawn = `document.querySelector('.bot-tab.on')?.textContent === 'Chat' && document.querySelectorAll('.chat-row .chat-tag').length >= 3
+  && document.querySelectorAll('.chat-bubble img').length === 3 && [...document.querySelectorAll('.chat-bubble img')].every(i => i.complete && i.naturalWidth > 0)
+  && document.body.innerText.includes('no longer on this computer')`
+
 export const scenes: Scene[] = [
+  shot('chat-telegram-media-phone', "A bot's Chat: pictures and a PDF it sent on Telegram shown in the chat, and a file that is gone, named (phone)", 'telegram-media', {
+    ...base, size: [390, 1100], ready: telegramDrawn, act: toEnd,
+  }),
   shot('chat-media-phone', 'A bot\'s Chat: an album of four pictures, a short video and a PDF with its name and size (phone)', 'chat-media', {
     ...base, size: tall, ready: drawn, act: `${toEnd}; document.querySelector('.chat-video video').currentTime = 0.6`,
     then: `document.querySelector('.chat-video video')?.seeking === false && document.querySelector('.chat-video video').currentTime > 0`,

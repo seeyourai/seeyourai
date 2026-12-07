@@ -11,7 +11,7 @@
 // Telegram items are named by person, never by chat number, and the operator's own direct chat is
 // marked (resolveTelegramPeople), so the page can tell "us" from everyone else.
 //
-// Web messages are left out: the thread already shows them. Attachments are named, never read.
+// Web messages are left out: the thread already shows them. Attachments are named here; telegram-media.ts copies the viewable ones into the bot's chat store.
 // Text is as the channel delivered it, and untrusted: the page shows it as plain text. A text
 // longer than MAX_TEXT is cut with a note saying how much was left out.
 //
@@ -42,6 +42,13 @@ export interface ChannelItem {
   text: string
   /** Names of attached files; their contents are never read. */
   files?: string[]
+  /**
+   * Telegram: the absolute paths of the attached files, as the transcript names them. Server-only:
+   * readChannelActivity drops it unless `keepPaths`, and telegram-media.ts turns it into `media`.
+   */
+  paths?: string[]
+  /** Telegram: the attached files that were copied into the bot's chat store (telegram-media.ts), or why they were not. */
+  media?: ChannelMedia[]
   /** Telegram, while parsing: the chat it was in. Never in what a reader gets (see resolveTelegramPeople). */
   chat?: string
   /**
@@ -49,6 +56,18 @@ export interface ChannelItem {
    * harness's config). The page shows these as messages; everything else is background.
    */
   operator?: true
+}
+
+/** One file of a Telegram message, as the page draws it. */
+export interface ChannelMedia {
+  /** The copy's name in the bot's attachments store (served at /api/chat/<bot>/attachments/<id>); absent when there is no copy. */
+  id?: string
+  /** What the file was called. */
+  name: string
+  size?: number
+  kind?: 'image' | 'video' | 'file'
+  /** No copy: the file was gone from the computer, or not one we show. */
+  note?: 'missing' | 'skipped'
 }
 
 export interface ChannelActivity {
@@ -145,10 +164,11 @@ function inbound(prompt: string): Inbound | null {
     const ts = isoOf(a.ts)
     if (source === 'telegram') {
       const files = [a.image_path ? basename(a.image_path) : '', a.attachment_name || a.attachment_kind || ''].filter(Boolean)
+      const paths = a.image_path && a.image_path.startsWith('/') ? [a.image_path] : []
       const name = a.user || a.user_id || a.chat_id || ''
       return {
         key, ts,
-        item: { source, direction: 'in', ...(name ? { from: name } : {}), ...(a.chat_id ? { chat: a.chat_id } : {}), text: capped(body), ...(files.length ? { files } : {}) },
+        item: { source, direction: 'in', ...(name ? { from: name } : {}), ...(a.chat_id ? { chat: a.chat_id } : {}), text: capped(body), ...(files.length ? { files } : {}), ...(paths.length ? { paths } : {}) },
         ...(a.chat_id && name ? { chat: { id: a.chat_id, name } } : {}),
       }
     }
@@ -183,6 +203,12 @@ const fileNames = (v: unknown): string[] | undefined => {
   if (!Array.isArray(v)) return undefined
   const names = v.filter((f): f is string => typeof f === 'string' && !!f).map(f => basename(f))
   return names.length ? names : undefined
+}
+
+const absPaths = (v: unknown): string[] | undefined => {
+  if (!Array.isArray(v)) return undefined
+  const ps = v.filter((f): f is string => typeof f === 'string' && f.startsWith('/') && f.length < 4096)
+  return ps.length ? ps : undefined
 }
 
 const byTime = (a: ChannelItem, b: ChannelItem) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0)
@@ -251,7 +277,8 @@ export function parseChannelActivity(chunk: Buffer | string, cut = false): Chann
         seen.add(key)
         const chat = input.chat_id === undefined ? '' : String(input.chat_id)
         const files = fileNames(input.files)
-        const item: ChannelItem = { key, ts, source: 'telegram', direction: 'out', ...(chat ? { chat } : {}), text: capped(String(input.text ?? '')), ...(files ? { files } : {}) }
+        const paths = absPaths(input.files)
+        const item: ChannelItem = { key, ts, source: 'telegram', direction: 'out', ...(chat ? { chat } : {}), text: capped(String(input.text ?? '')), ...(files ? { files } : {}), ...(paths ? { paths } : {}) }
         out.push(item)
         replies.push({ item, chat })
       } else if (SEND_MAIL.test(b.name)) {
@@ -305,6 +332,8 @@ export interface ReadActivityOpts {
   /** Bytes read in all. */
   budget?: number
   maxFiles?: number
+  /** Keep each item's `paths` (for telegram-media.ts, which copies the files and drops them). Default: dropped. */
+  keepPaths?: boolean
 }
 
 /** The newest `limit` items of the bot in `botDir`. Never reads more than `budget` bytes. Never throws. */
@@ -342,5 +371,6 @@ export function readChannelActivity(botDir: string, o: ReadActivityOpts = {}): C
     for (const it of parseChannelActivity(tail.bytes, tail.truncated)) if (!found.has(it.key)) found.set(it.key, it)
   }
   res.items = resolveTelegramPeople([...found.values()].sort(byTime), o.operatorChatId).slice(-limit)
+  if (!o.keepPaths) res.items = res.items.map(({ paths: _p, ...rest }) => rest)
   return res
 }

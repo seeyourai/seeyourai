@@ -544,6 +544,25 @@ export type RemoteChatProxy = ReturnType<typeof createRemoteChatProxy>
 const SOURCES = new Set(['telegram', 'mail', 'schedule'])
 const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
 
+/** A peer's Telegram files, checked: an id the attachments route would accept, a short name, plain sizes and kinds. */
+function cleanMedia(raw: unknown): NonNullable<ChannelItem['media']> {
+  if (!Array.isArray(raw)) return []
+  const out: NonNullable<ChannelItem['media']> = []
+  for (const v of raw.slice(0, 20)) {
+    const m = v as Record<string, unknown> | null
+    const name = m && typeof m === 'object' ? str(m.name, 200) : undefined
+    if (!m || !name) continue
+    const e: NonNullable<ChannelItem['media']>[number] = { name }
+    if (typeof m.id === 'string' && ATTACHMENT_RE.test(m.id)) e.id = m.id
+    if (typeof m.size === 'number' && Number.isSafeInteger(m.size) && m.size >= 0) e.size = m.size
+    if (m.kind === 'image' || m.kind === 'video' || m.kind === 'file') e.kind = m.kind
+    if (m.note === 'missing' || m.note === 'skipped') e.note = m.note
+    if (!e.id && !e.note) e.note = 'skipped'
+    out.push(e)
+  }
+  return out
+}
+
 /**
  * A peer's activity items, checked: each one the shape channel-activity.ts makes, cut to its
  * sizes, with only the fields the Chat timeline draws (no chat numbers, nothing else). Anything
@@ -568,6 +587,8 @@ export function remoteActivityItems(raw: unknown, max: number): ChannelItem[] {
       const files = o.files.filter((f): f is string => typeof f === 'string').slice(0, 20).map(f => f.slice(0, 200))
       if (files.length) item.files = files
     }
+    const media = cleanMedia(o.media)
+    if (media.length) item.media = media
     if (o.operator === true) item.operator = true
     out.push(item)
   }
