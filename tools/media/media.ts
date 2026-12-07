@@ -126,7 +126,7 @@ try {
           page: async (o: PageOpts) => {
             const p = await openPage(browser!, {
               width: o.width, height: o.height, scale: o.scale, phone: o.phone, storage: o.storage, motion: o.motion, init: o.init,
-              ...(o.clock === 'paused' ? { pausedTime: NOW, stillCss: false } : { fixedTime: NOW }),
+              ...(o.clock === 'paused' ? { pausedTime: NOW, stillCss: false } : o.clock === 'running' ? { runningTime: NOW } : { fixedTime: NOW }),
             })
             pages.push(p)
             for (const glob of o.hold ?? []) await p.route(glob, () => {}) // never answered

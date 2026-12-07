@@ -72,6 +72,8 @@ export interface View {
   fixedTime?: number
   /** The page's clock reads this and does not move at all until the scene runs it (animations). */
   pausedTime?: number
+  /** The page's clock reads this when it opens and then runs on at the real rate (a drag, whose release is judged by its speed, needs time to pass). */
+  runningTime?: number
   /** Saved in the page's localStorage before it loads. */
   storage?: Record<string, string>
   /** prefers-reduced-motion. Default no-preference. */
@@ -109,6 +111,7 @@ export async function openPage(browser: Browser, v: View & { stillCss?: boolean 
     await page.clock.pauseAt(v.pausedTime)
     ;(page as Page & { pausedAt?: number }).pausedAt = v.pausedTime
   }
+  else if (v.runningTime !== undefined) await page.clock.install({ time: v.runningTime })
   else if (v.fixedTime !== undefined) await page.clock.setFixedTime(v.fixedTime)
   const errors: string[] = []
   page.on('pageerror', e => errors.push(e.message))

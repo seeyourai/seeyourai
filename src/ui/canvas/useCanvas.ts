@@ -7,9 +7,10 @@ import { api } from '../api.ts'
 import type { CanvasState } from '../../lib/channels/canvas.ts'
 import { canvasStore, shown } from './store.ts'
 import { phoneLayer, type Layer } from './phone.ts'
+import { hasNew, type Snap } from './sheet.ts'
 import { isEmbed } from '../embed.ts'
 
-export function useCanvas(bot: string | null): { canvas: CanvasState | undefined; visible: boolean; layer: Layer; close: () => void; showChat: () => void; showCanvas: () => void } {
+export function useCanvas(bot: string | null): { canvas: CanvasState | undefined; visible: boolean; layer: Layer; snap: Snap; isNew: boolean; setSnap: (s: Snap) => void; close: () => void; showChat: () => void; showCanvas: () => void } {
   useSyncExternalStore(canvasStore.subscribe, canvasStore.version, canvasStore.version)
   useEffect(() => {
     // A bot on another host has no canvas here (its pane would need that host's daemon).
@@ -21,8 +22,12 @@ export function useCanvas(bot: string | null): { canvas: CanvasState | undefined
   const canvas = bot ? canvasStore.get(bot) : undefined
   // Never inside a canvas's own frame: a canvas in a canvas.
   const visible = !!bot && !(typeof location !== 'undefined' && isEmbed(location.search)) && shown(canvas, canvasStore.closedRev(bot))
+  const memo = bot ? canvasStore.sheet(bot) : undefined
   return {
     canvas,
+    snap: memo?.snap ?? 'half',
+    isNew: !!canvas && hasNew(memo, canvas.rev),
+    setSnap: (s: Snap) => { if (bot) canvasStore.setSheet(bot, s) },
     visible,
     layer: bot && canvas ? phoneLayer(visible, canvas.rev, canvasStore.chatRev(bot)) : 'none',
     close: () => { if (bot) canvasStore.close(bot) },

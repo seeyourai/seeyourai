@@ -7,6 +7,8 @@ import { COMPOSER_NOISE, MIC_STANDIN, shot, tapCall, until, type Scene } from '.
 const BOT = 'helperbot'
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 const base = { motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE } as const
+/** The sheet is dragged and moves with timers (vaul's, and the strip's), and vaul reads the time to tell a drag from a tap: these pages keep a clock that runs. */
+const live = { ...base, clock: 'running' } as const
 /** The text of the A2UI surface. */
 const deep = `(document.querySelector('.canvas-a2ui')?.innerText ?? '')`
 /** The A2UI surface has drawn: both numbers and the three things to tap. */
@@ -15,18 +17,48 @@ const inFrame = `(() => { const d = document.querySelector('.canvas-pane iframe'
 const workDrawn = `${drawn} && ['In progress', 'Order new soil sensor batteries', 'Summarise the energy tariffs', 'Waiting on you: Pick the plumber'].every(t => ${deep}.includes(t))`
 const throughputDrawn = `${drawn} && ['Finished', 'Queued', 'Thu', 'At this pace the queue takes'].every(t => ${deep}.includes(t))`
 
-/** A phone: the canvas is a sheet over the conversation, and the composer is still there beneath it. */
+/** A phone: the canvas is a bottom sheet over the conversation, at one of its three resting places. */
+const SHEET = '[data-slot="drawer-content"].canvas-pane'
+const sheetTop = `(document.querySelector('${SHEET}')?.getBoundingClientRect().top ?? -1)`
 // The sheet's top edge is on the screen: a sheet as tall as its content once grew off the top, its Close with it.
-const phoneSheet = `!!document.querySelector('[data-slot="sheet-content"].canvas-pane') && document.querySelector('[data-slot="sheet-content"].canvas-pane').getBoundingClientRect().top > 100 && !!document.querySelector('.chat-scroll')`
-/** A phone with the sheet put away: the chip, and the conversation in full. */
-const phoneChat = `!!document.querySelector('.canvas-chip') && !document.querySelector('[data-slot="sheet-content"]') && !!document.querySelector('.chat-scroll')`
+const phoneSheet = `!!document.querySelector('${SHEET}[data-snap="half"]') && ${sheetTop} > 100 && !!document.querySelector('.chat-scroll')`
+/** The sheet is full: it reaches up to just under the top bar. */
+const sheetFull = `!!document.querySelector('${SHEET}[data-snap="full"]') && ${sheetTop} > 20 && ${sheetTop} < 100`
+/** The sheet is at peek: a strip of about 60 px, whole above the message box (which is the thing at its own centre, so nothing covers it), the chat above it in use. */
+const composerAt = `(() => { const r = document.querySelector('.chat-composer')?.getBoundingClientRect(); return r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null })()`
+const stripAboveComposer = `(() => { const s = document.querySelector('${SHEET}[data-snap="peek"]'); const c = document.querySelector('.chat-composer')?.getBoundingClientRect(); if (!s || !c) return false; const t = s.getBoundingClientRect().top; return t + 60 <= c.top + 1 && t + 60 > c.top - 80 })() && !!(${composerAt})?.closest('.chat-composer') && !!document.querySelector('.chat-scroll') && !document.querySelector('.canvas-dim')`
+/** A phone with the sheet at peek: the conversation in full, the strip above its message box, no top bar of "Show canvas". */
+const phoneChat = `!!document.querySelector('${SHEET}[data-snap="peek"]') && !document.querySelector('.canvas-chip') && ${stripAboveComposer}`
 /** The header says the canvas is old. */
 const stale = `(document.querySelector('.canvas-fresh')?.innerText ?? '').includes('may be out of date')`
 const PHONE: [number, number] = [390, 844]
 /** The tap: the same Button. */
 const tapDentist = async (page: import('playwright-core').Page) => { await page.locator('.canvas-a2ui').getByText('Confirm the dentist').click() }
-/** Put the sheet away. */
-const putAway = async (page: import('playwright-core').Page) => { await page.getByRole('button', { name: 'Put the canvas away' }).click() }
+/** Collapse the sheet to its strip: the chevron. */
+const collapse = async (page: import('playwright-core').Page) => { await page.getByRole('button', { name: 'Collapse the canvas to a strip' }).click() }
+/** Drag the sheet by its title bar (a mouse drag in steps, as a finger moves) from where it is to `toY`; the sheet's top edge follows and settles on the nearest resting place. */
+const dragTo = (toY: number, fromX = 120) => async (page: import('playwright-core').Page) => {
+  const top = await page.evaluate(`${sheetTop}`) as number
+  const y = top + 40
+  await page.mouse.move(fromX, y)
+  await page.mouse.down()
+  const steps = 12
+  for (let i = 1; i <= steps; i++) { await page.mouse.move(fromX, y + ((toY - y) * i) / steps); await page.waitForTimeout(16) }
+  await page.mouse.up()
+  await page.waitForTimeout(900)
+}
+/** A stand-in for the page's sockets, kept where a scene can reach them: a new canvas from the bot is a frame on the chat socket, and this lets a scene send one. */
+const SOCKETS = `(() => { const W = window.WebSocket; window.__sockets = []; const F = function (...a) { const s = new W(...a); window.__sockets.push(s); return s }; F.prototype = W.prototype; Object.assign(F, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }); window.WebSocket = F })()`
+/** The bot puts up another canvas: the one held, one rev newer and with a new title. */
+const botShowsAnother = async (page: import('playwright-core').Page) => {
+  await page.evaluate(async () => {
+    const r = await fetch('/api/bot/helperbot/canvas').then(x => x.json()) as { canvas: { rev: number; ts: string; title?: string } }
+    const next = { ...r.canvas, rev: r.canvas.rev + 1, ts: new Date(Date.parse(r.canvas.ts) + 60_000).toISOString(), title: 'Tomorrow morning' }
+    const s = (window as unknown as { __sockets: EventTarget[] }).__sockets.find(x => (x as WebSocket).url.includes('/ws') || true)
+    for (const sock of (window as unknown as { __sockets: EventTarget[] }).__sockets) sock.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'canvas', canvas: next }) }))
+    void s
+  })
+}
 
 /** A Live call on the Talk page, its call screen up (the buddy moves with the live microphone, as in talk-mute.ts). */
 const CALL_NOISE = 25_000
@@ -71,18 +103,39 @@ export const scenes: Scene[] = [
   callShot('canvas-call-phone', "On a Live call the canvas takes the avatar's place, as a shared screen would: the bot is a small circle by its name, and the mic, Speaker, End call and Chat stay in reach (phone)", PHONE, false, panelOnTop),
   callShot('canvas-call-hidden-phone', 'Hide on a call: the big avatar is back, and a Show canvas button waits above the caption, clear of the call buttons (phone)', PHONE, true, chipOnTop),
   callShot('canvas-call-desktop', 'The same call on a wide screen: the canvas in place of the avatar', [1280, 800], false, panelOnTop),
-  shot('canvas-a2ui-phone', "On a phone the canvas is its own layer, a sheet with a grab bar and a Hide button over the dimmed conversation: two numbers and three things to tap", 'canvas-a2ui', {
+  shot('canvas-a2ui-phone', "On a phone the canvas is a bottom sheet over the dimmed conversation, open at half: a grab bar, Refresh, a chevron that collapses it, and Close; two numbers and three things to tap", 'canvas-a2ui', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
   }),
-  shot('canvas-chat-chip-phone', 'Put away, the sheet leaves a button over the conversation, \"Show canvas\", that brings it back', 'canvas-a2ui', {
-    ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
-    act: putAway,
-    then: phoneChat,
+  shot('canvas-sheet-full-phone', 'Dragged up by its title bar, the sheet settles at full: nearly the whole screen under the top bar (phone)', 'canvas-a2ui', {
+    ...live, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
+    act: async page => {
+      // Real drags, each judged by where the sheet's top edge is before and after: half -> strip -> full.
+      const top = async () => await page.evaluate(`${sheetTop}`) as number
+      const half = await top()
+      await dragTo(830)(page)
+      const strip = await top()
+      if (!(strip > half + 100)) throw new Error(`a drag down did not move the sheet: top ${half} -> ${strip}`)
+      await until(page, phoneChat, false, 'the strip after a drag down')
+      await dragTo(10)(page)
+      const full = await top()
+      if (!(full < strip - 400)) throw new Error(`a drag up did not move the sheet: top ${strip} -> ${full}`)
+    },
+    then: sheetFull, final: sheetFull,
   }),
-  shot('canvas-pending-phone', "Right after a tap on a phone: the tapped button is pressed with a spinner, the others are off, and a line at the foot says what was sent and that the bot is being waited for", 'canvas-tap-phone', {
+  shot('canvas-sheet-peek-phone', 'Collapsed, the sheet is a slim strip just above the message box, with the grab bar, "Canvas" and the title; the chat is in full above it (phone)', 'canvas-a2ui', {
+    ...live, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
+    act: collapse, then: phoneChat, final: phoneChat,
+  }),
+  shot('canvas-sheet-new-phone', 'The bot puts up another canvas while the sheet is a strip: it stays a strip, marked New, and does not open over the chat (phone)', 'canvas-a2ui', {
+    ...live, path: `/bot/${BOT}`, size: PHONE, init: SOCKETS, ready: `${a2uiDrawn} && ${phoneSheet}`,
+    act: async page => { await collapse(page); await until(page, phoneChat, false, 'the strip'); await botShowsAnother(page) },
+    then: `${phoneChat} && !!document.querySelector('.canvas-new') && (document.querySelector('${SHEET}')?.innerText ?? '').includes('Tomorrow morning')`,
+    final: `${phoneChat} && !!document.querySelector('.canvas-new')`,
+  }),
+  shot('canvas-pending-phone', "Right after a tap on a phone: the tapped button is pressed with a spinner, and a line at the foot of the sheet says what was sent and that the bot is being waited for", 'canvas-tap-phone', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
     act: tapDentist,
-    then: `${phoneSheet} && (document.querySelector('.canvas-status')?.innerText ?? '').includes('Sent: "Confirm the dentist" · waiting for ${BOT}') && [...document.querySelectorAll('.canvas-a2ui button')].every(b => b.disabled)`,
+    then: `${phoneSheet} && (document.querySelector('.canvas-status')?.innerText ?? '').includes('Sent: "Confirm the dentist" · waiting for ${BOT}') && [...document.querySelectorAll('.canvas-a2ui button')].filter(b => b.dataset.sent !== undefined).length === 1`,
     // Page time stops before the minute is up, or the picture would show "No answer yet".
     shootAt: 25_000,
   }),
@@ -91,7 +144,7 @@ export const scenes: Scene[] = [
     act: async page => {
       await tapDentist(page)
       await page.locator('.chat-tap', { hasText: 'Tapped: Confirm the dentist' }).waitFor({ state: 'attached' })
-      await putAway(page)
+      await collapse(page)
     },
     then: `${phoneChat} && document.querySelector('.chat-tap')?.innerText.includes('Tapped: Confirm the dentist') && !document.querySelector('.chat-scroll').innerText.includes('[canvas tap')`,
   }),

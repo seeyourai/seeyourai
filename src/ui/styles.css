@@ -1235,3 +1235,6 @@ h3.md-h { font-size: 17px; }
 /* Embed mode (ui/embed.ts): a page in the canvas's frame, drawn with none of the dashboard's navigation (AppLayout.tsx). */
 .shell.embed { min-height: 0; }
 .shell.embed .app { padding-top: 10px; padding-bottom: 10px; }
+
+/* The canvas sheet at peek (a strip above the message box, ui/canvas/sheet.ts): the chat's last lines scroll clear of it. */
+html.canvas-peek .chat-scroll { padding-bottom: 64px; }

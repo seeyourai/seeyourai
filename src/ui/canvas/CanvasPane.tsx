@@ -3,9 +3,10 @@
 // no canvas is exactly the page without this.
 //
 //   a desktop    a Card beside the conversation (CanvasSplit), as wide as the conversation
-//   a phone      a sheet that slides up over the conversation (or over a call) and can be put away; put away,
-//                a chip "Show canvas: <title>" brings it back. The page behind stays usable (a non-modal sheet),
-//                a little dimmed (a scrim that lets every tap through).
+//   a phone      a bottom sheet (the shadcn Drawer, vaul) over the conversation with three resting places: peek (a
+//                slim strip just above the message box), half (where a new canvas opens) and full. Drag its header,
+//                tap the grab bar, or use the chevron. The page behind stays usable (a non-modal sheet), a little
+//                dimmed at half and full (a scrim that lets every tap through). A call has its own panel (below).
 //
 // Two kinds of content:
 //   view   a page of this dashboard, in a frame (embed mode, ui/embed.ts). Its address is checked
@@ -15,7 +16,7 @@
 //          shows "could not draw this", never a broken page.
 // A tap on an A2UI Button is POSTed to the canvas action route; the bot hears it as a message.
 
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDownIcon, ChevronUpIcon, Loader2Icon, RefreshCwIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { checkViewPath, embedSrc } from '../../lib/channels/canvas-view.ts'
@@ -24,11 +25,12 @@ import type { CanvasState } from '../../lib/channels/canvas.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { cn } from 'cn'
 import type { A2uiAction, A2uiHost } from './a2ui-entry.tsx'
 import { ageLabel, staleMark } from './fresh.ts'
 import { buttonLabel, chipLabel } from './phone.ts'
+import { dockFrom, handleLabel, PEEK_PX, pointOf, snapOf, snapPoints, stepDown, tapChevron, tapHandle, type Snap } from './sheet.ts'
 import { addPending, canTap, nextExpiry, pendingLine, settle, startPending, viewOf, type Pending } from './pending.ts'
 import { useCanvas } from './useCanvas.ts'
 import { useDesk } from './useDesk.ts'
@@ -225,30 +227,23 @@ function Chip({ canvas, onOpen, className }: { canvas: CanvasState; onOpen: () =
   )
 }
 
-/**
- * The phone sheet's content: a grab bar, then the title bar (tap it to put the canvas away; Refresh, Hide and
- * Close beside it), what the freshness has to say, and the canvas itself.
- */
-function PhoneContent({ bot, thread, canvas, close, showChat, inSheet = true }: { bot: string; thread: string; canvas: CanvasState; close: () => void; showChat: () => void; inSheet?: boolean }) {
+/** The Refresh, Hide and Close of a canvas on a call's panel, and the title bar that puts the canvas away. */
+function CallContent({ bot, thread, canvas, close, showChat }: { bot: string; thread: string; canvas: CanvasState; close: () => void; showChat: () => void }) {
   const fresh = useFresh(bot, thread, canvas)
-  // In the sheet the title and description are the dialog's own (its name); on a call's panel they are plain text.
-  const asTitle = (n: ReactNode) => (inSheet ? <SheetTitle asChild>{n as ReactElement}</SheetTitle> : n)
-  const asDescription = (n: ReactNode) => (inSheet ? <SheetDescription asChild>{n as ReactElement}</SheetDescription> : n)
   return (
     <>
-      <SheetHeader className="relative flex-row items-center gap-0.5 border-b p-0 pr-1.5">
-        {inSheet && <div className="pointer-events-none absolute inset-x-0 top-1.5 flex justify-center" aria-hidden="true"><div className="h-1 w-10 rounded-full bg-muted-foreground/50" /></div>}
-        <button type="button" onClick={showChat} aria-label="Put the canvas away" className={cn('flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 rounded-tl-xl border-0 bg-transparent px-4 pb-2 text-left font-[inherit] text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50', inSheet ? 'pt-4' : 'pt-2')}>
+      <div className="relative flex flex-row items-center gap-0.5 border-b p-0 pr-1.5">
+        <button type="button" onClick={showChat} aria-label="Put the canvas away" className="flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 rounded-tl-xl border-0 bg-transparent px-4 pb-2 pt-2 text-left font-[inherit] text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
           <span className="flex max-w-full items-center gap-1.5">
             <Badge variant="brand" className="shrink-0">Canvas</Badge>
-            {asDescription(<span className="truncate text-xs"><Meta bot={bot} canvas={canvas} /></span>)}
+            <span className="truncate text-xs text-muted-foreground"><Meta bot={bot} canvas={canvas} /></span>
           </span>
-          {asTitle(<span className="max-w-full truncate">{canvas.title ?? 'Canvas'}</span>)}
+          <span className="max-w-full truncate">{canvas.title ?? 'Canvas'}</span>
         </button>
         <RefreshButton refresh={fresh.refresh} />
         <Button type="button" variant="ghost" size="sm" onClick={showChat} aria-label="Hide the canvas" title="Hide (the chip brings it back)"><ChevronDownIcon />Hide</Button>
         <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
-      </SheetHeader>
+      </div>
       <FreshNote fresh={fresh} />
       <div className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain"><Body bot={bot} thread={thread} canvas={canvas} /></div>
     </>
@@ -256,32 +251,143 @@ function PhoneContent({ bot, thread, canvas, close, showChat, inSheet = true }: 
 }
 
 /**
- * The pane on a phone: a bottom sheet over the page. It does not take the page's focus or its taps (so the
- * message box and a call's buttons keep working above it), and it can be put away (its title bar, Hide, or
- * Escape), which leaves the chip. A new show from the bot brings it back up.
+ * Where the strip sits: how far the message box's top edge is above the bottom of the window (sheet.ts dockFrom),
+ * and the window's height. Measured again when the window, the keyboard or the message box changes size.
+ */
+function useWindowDock(on: boolean): { dock: number; height: number } {
+  const [m, setM] = useState({ dock: 0, height: typeof innerHeight === 'number' ? innerHeight : 800 })
+  useLayoutEffect(() => {
+    if (!on) return
+    const measure = () => {
+      // The message box with the note above it (a permission question) when the page has one box of its own, else the bare box.
+      const el = [document.querySelector('.chat-dock'), document.querySelector('.chat-composer')].find(e => e && e.getBoundingClientRect().height > 0)
+      const dock = dockFrom(el ? el.getBoundingClientRect().top : null, innerHeight)
+      setM(old => (old.dock === dock && old.height === innerHeight ? old : { dock, height: innerHeight }))
+    }
+    measure()
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    ro?.observe(document.body)
+    addEventListener('resize', measure)
+    visualViewport?.addEventListener('resize', measure)
+    return () => { ro?.disconnect(); removeEventListener('resize', measure); visualViewport?.removeEventListener('resize', measure) }
+  }, [on])
+  return m
+}
+
+/** The sheet's snap points in pixels for this window (vaul wants pixels or fractions of the window). */
+const reduced = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/**
+ * The title bar of the phone sheet: the grab bar (a button), the "Canvas" label and title (the same button), what is new,
+ * and Refresh, the chevron and Close. Dragging it moves the sheet (vaul takes the drag from anywhere on the sheet).
+ */
+function SheetBar({ bot, thread, canvas, snap, isNew, setSnap, close, wasTap }: { bot: string; thread: string; canvas: CanvasState; snap: Snap; isNew: boolean; setSnap: (s: Snap) => void; close: () => void; wasTap: (e: { clientX: number; clientY: number }) => boolean }) {
+  const fresh = useFresh(bot, thread, canvas)
+  const peek = snap === 'peek'
+  // A drag that began on the bar ends in a click on it: that is not a tap.
+  const toggle = (e: { clientX: number; clientY: number }) => { if (wasTap(e)) setSnap(tapHandle(snap)) }
+  return (
+    <DrawerHeader className="relative flex-row items-center gap-0.5 border-b p-0 pr-1.5">
+      <button type="button" onClick={toggle} aria-label={handleLabel(snap)} aria-expanded={!peek} className="canvas-handle absolute inset-x-0 top-0 z-10 mx-auto flex h-5 w-28 cursor-pointer items-start justify-center border-0 bg-transparent pt-1.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+        <span className="h-1 w-10 rounded-full bg-muted-foreground/50" aria-hidden="true" />
+      </button>
+      <button type="button" onClick={toggle} aria-label={handleLabel(snap)} aria-expanded={!peek} tabIndex={-1} className={cn('flex min-w-0 flex-1 cursor-pointer items-start gap-0.5 rounded-tl-xl border-0 bg-transparent px-4 pb-2 pt-4 text-left font-[inherit] text-foreground outline-none', peek ? 'min-h-[3.75rem] flex-row items-center gap-2 pb-0 pt-1' : 'min-h-14 flex-col')}>
+        <span className="flex max-w-full items-center gap-1.5">
+          <Badge variant="brand" className="shrink-0">Canvas</Badge>
+          {!peek && <DrawerDescription asChild><span className="truncate text-xs"><Meta bot={bot} canvas={canvas} /></span></DrawerDescription>}
+        </span>
+        <DrawerTitle asChild><span className="min-w-0 max-w-full truncate text-sm font-normal">{canvas.title ?? 'Canvas'}</span></DrawerTitle>
+        {peek && isNew && <Badge variant="warn" className="canvas-new shrink-0">New</Badge>}
+      </button>
+      {!peek && <RefreshButton refresh={fresh.refresh} />}
+      <Button type="button" variant="ghost" size="icon" onClick={() => setSnap(tapChevron(snap))} aria-label={peek ? 'Open the canvas' : 'Collapse the canvas to a strip'} title={peek ? 'Open' : 'Collapse (the strip stays above the message box)'}>
+        {peek ? <ChevronUpIcon /> : <ChevronDownIcon />}
+      </Button>
+      <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
+    </DrawerHeader>
+  )
+}
+
+/**
+ * The pane on a phone: a bottom sheet (the shadcn Drawer) with three resting places, peek, half and full (sheet.ts).
+ * It is not modal: it does not take the page's focus or its taps, so the message box and a call's buttons keep
+ * working, and at peek the chat is fully usable above the strip. Drag the title bar, tap the grab bar, or use the
+ * chevron. A new canvas from the bot opens at half when there was none, and leaves a sheet at peek alone but marks it "New".
  */
 export function CanvasSheet({ bot, thread }: { bot: string | null; thread: string }) {
-  const { canvas, visible, layer, close, showChat, showCanvas } = useCanvas(bot)
-  if (!bot || !canvas || !visible) return null
+  const { canvas, visible, snap, isNew, setSnap, close } = useCanvas(bot)
+  const on = !!bot && !!canvas && visible
+  const { dock, height } = useWindowDock(on)
+  // The strip's clip waits for the sheet to finish coming down; a drag shows the whole sheet.
+  const [settled, setSettled] = useState(true)
+  const [dragging, setDragging] = useState(false)
+  const downAt = useRef<{ x: number; y: number } | null>(null)
+  const wasTap = (e: { clientX: number; clientY: number }) => !downAt.current || Math.hypot(e.clientX - downAt.current.x, e.clientY - downAt.current.y) < 8
+  const key = `${snap}:${dock}`
+  useEffect(() => {
+    if (reduced()) { setSettled(true); return }
+    setSettled(false)
+    const t = setTimeout(() => setSettled(true), 600)
+    return () => clearTimeout(t)
+  }, [key])
+  useEffect(() => {
+    if (!on) return
+    const root = document.documentElement
+    root.classList.toggle('canvas-peek', snap === 'peek')
+    return () => root.classList.remove('canvas-peek')
+  }, [on, snap])
+  useEffect(() => {
+    if (!dragging) return
+    const up = () => setDragging(false)
+    addEventListener('pointerup', up); addEventListener('pointercancel', up)
+    return () => { removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
+  }, [dragging])
+  if (!on || !bot || !canvas) return null
+  const points = snapPoints(dock, height)
+  const peek = snap === 'peek'
   return (
     <>
-      {/* A light dim over the page behind the sheet; it takes no taps (the sheet is not modal). */}
-      {layer === 'canvas' && <div className={'canvas-dim pointer-events-none fixed inset-0 z-40 bg-background/50'} aria-hidden="true" />}
-      <Sheet open={layer === 'canvas'} modal={false} onOpenChange={o => { if (o) showCanvas(); else showChat() }}>
-        <SheetContent
-          side="bottom"
+      {/* A light dim over the page behind the sheet; it takes no taps (the sheet is not modal). Not at peek: the chat is in use. */}
+      {!peek && <div className={'canvas-dim pointer-events-none fixed inset-0 z-40 bg-background/50'} aria-hidden="true" />}
+      <Drawer
+        open
+        modal={false}
+        dismissible={false}
+        snapPoints={points}
+        activeSnapPoint={pointOf(snap, dock, height)}
+        setActiveSnapPoint={p => { const next = snapOf(p, dock, height); if (next !== snap) setSnap(next) }}
+        snapToSequentialPoint
+      >
+        <DrawerContent
           overlay={false}
-          showCloseButton={false}
           aria-label={`${bot}'s canvas`}
-          // The height is forced (`!`): the kit's bottom sheet says `data-[side=bottom]:h-auto`, which outranks a plain
-          // `h-[…]`, and a sheet as tall as its content grows off the top of a phone, taking its own header (Close) with it.
-          className={cn('canvas-pane h-[72dvh]! max-h-[72dvh] gap-0 rounded-t-xl border-t-2 border-t-brand pb-[env(safe-area-inset-bottom)] shadow-2xl', LAYER)}
-          onInteractOutside={e => e.preventDefault()}
+          data-snap={snap}
+          // The element is as tall as the window, as vaul wants; only the top of it shows (its snap point), the rest is below the screen.
+          // At peek only the strip is drawn (clipped), so the message box under the rest of it stays in reach.
+          className={cn('canvas-pane h-dvh max-h-none! gap-0 border-t-2 border-t-brand shadow-2xl motion-reduce:transition-none!', LAYER)}
+          style={peek && settled && !dragging ? { clipPath: `inset(-24px 0 calc(100% - ${PEEK_PX}px) 0)` } : undefined}
+          onPointerDown={e => { downAt.current = { x: e.clientX, y: e.clientY }; setDragging(true) }}
+          onEscapeKeyDown={e => { e.preventDefault(); setSnap(stepDown(snap)) }}
           onOpenAutoFocus={e => e.preventDefault()}
         >
-          <PhoneContent bot={bot} thread={thread} canvas={canvas} close={close} showChat={showChat} />
-        </SheetContent>
-      </Sheet>
+          <SheetBar bot={bot} thread={thread} canvas={canvas} snap={snap} isNew={isNew} setSnap={setSnap} close={close} wasTap={wasTap} />
+          {/* The visible part of the sheet is what is above the screen's foot: the body is as tall as that, so the status line stays in view. */}
+          <div className="flex min-h-0 flex-col" style={{ height: 'calc(100dvh - var(--snap-point-height, 0px) - 3.75rem - 2px)' }} inert={peek}>
+            <FreshBody bot={bot} thread={thread} canvas={canvas} />
+          </div>
+        </DrawerContent>
+      </Drawer>
+    </>
+  )
+}
+
+/** What the freshness has to say, and the canvas itself (scrolling). */
+function FreshBody({ bot, thread, canvas }: { bot: string; thread: string; canvas: CanvasState }) {
+  const fresh = useFresh(bot, thread, canvas)
+  return (
+    <>
+      <FreshNote fresh={fresh} />
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain pb-[env(safe-area-inset-bottom)]"><Body bot={bot} thread={thread} canvas={canvas} /></div>
     </>
   )
 }
@@ -298,7 +404,7 @@ export function useCallCanvas(bot: string | null, thread: string): { panel: Reac
   return {
     panel: (
       <section className={cn('canvas-pane flex size-full min-h-0 flex-col overflow-hidden rounded-xl border-t-2 border-t-brand text-sm text-foreground ring-1 ring-foreground/10', LAYER)} aria-label={`${bot}'s canvas`}>
-        <PhoneContent bot={bot} thread={thread} canvas={canvas} close={close} showChat={showChat} inSheet={false} />
+        <CallContent bot={bot} thread={thread} canvas={canvas} close={close} showChat={showChat} />
       </section>
     ),
     chip: null,
@@ -307,12 +413,12 @@ export function useCallCanvas(bot: string | null, thread: string): { panel: Reac
 
 /**
  * Wraps the conversation. With a canvas up it is a row on a desktop (the conversation, the canvas as a Card
- * beside it) and, on a phone, the conversation with the chip above it and the sheet over it. With none it
+ * beside it) and, on a phone, the conversation with the sheet over it (a strip above the message box when it is put away). With none it
  * is nothing at all (`display: contents`): the same elements are kept either way, so a half-written message
  * survives the canvas appearing. `full` is the Talk page's full-screen layout; `call` is a call on screen.
  */
 export function CanvasSplit({ bot, thread, full = false, call = false, children }: { bot: string | null; thread: string; full?: boolean; call?: boolean; children: ReactNode }) {
-  const { canvas, visible, layer, showCanvas } = useCanvas(bot)
+  const { canvas, visible } = useCanvas(bot)
   const desk = useDesk()
   // On a call the canvas is CanvasCallSheet's, over the call screen.
   const up = !!bot && !!canvas && visible && !call
@@ -320,7 +426,6 @@ export function CanvasSplit({ bot, thread, full = false, call = false, children 
   return (
     <div className={beside ? `flex gap-3.5 ${full ? 'mx-auto min-h-0 w-full max-w-350 flex-1 items-stretch' : 'items-start'}` : 'contents'}>
       <div className={beside ? `flex min-w-0 flex-[54] flex-col ${full ? 'min-h-0' : ''}` : 'contents'}>
-        {up && !desk && layer === 'chat' && bot && canvas && <Chip canvas={canvas} onOpen={showCanvas} className="mb-2.5" />}
         {children}
       </div>
       {beside && <CanvasCard bot={bot} thread={thread} className={`min-w-0 flex-[46] ${full ? 'h-auto' : 'sticky top-3 h-[min(74dvh,760px)]'}`} />}
