@@ -166,11 +166,11 @@ describe('the tick', () => {
     const logs: string[] = []
     const deps = { autosync: async () => {}, log: async (m: string) => void logs.push(m) }
     await tickOne(ctx, deps, NOW)
-    expect(logs.filter(l => l.startsWith('firing:'))).toEqual(['firing: on (* * * * *)'])
+    expect(logs.filter(l => l.startsWith('firing:')).map(l => l.replace(/ for \S+$/, ''))).toEqual(['firing: on (* * * * *)'])
     await setPaused(bot, 'off', false)
     logs.length = 0
     await tickOne(ctx, deps, NOW)
-    expect(logs.filter(l => l.startsWith('firing:')).sort()).toEqual(['firing: off (* * * * *)', 'firing: on (* * * * *)'])
+    expect(logs.filter(l => l.startsWith('firing:')).map(l => l.replace(/ for \S+$/, '')).sort()).toEqual(['firing: off (* * * * *)', 'firing: on (* * * * *)'])
   })
 })
 

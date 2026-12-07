@@ -97,7 +97,7 @@ export async function tickOne(
     if (!cron || isPaused(text)) continue
     if (cronMatches(cron, now)) {
       const name = basename(f, '.md')
-      await log(`firing: ${name} (${cron})`)
+      await log(`firing: ${name} (${cron}) for ${ctx.botName}`)
       due.push(name)
     }
   }

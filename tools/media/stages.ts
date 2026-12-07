@@ -48,6 +48,7 @@ export const STAGES = {
   'new-bot-signed-in': { module: 'new-bot', arg: 'signed-in', host: 'demo-host', port: 4393, about: 'no bot yet, signed in to Claude' },
   'new-bot-signed-out': { module: 'new-bot', arg: 'signed-out', host: 'demo-host', port: 4393, about: 'no bot yet, not signed in to Claude' },
   'schedule-runs': { host: 'demo-host', port: 4394, about: 'two bots with seven schedules: ran, no reply, an error, never reached, one paused; one has a prompt and options' },
+  'schedule-timeline': { host: 'demo-host', port: 4394, about: 'two bots whose schedules fired this afternoon: a morning brief, a sprinkler check every five minutes, a compost reminder that was skipped' },
   'talk-open': { host: 'demo-host', port: 4397, about: 'three bots, one on another computer, and a chat beside Telegram, mail and schedules' },
   'home-channels': { host: 'demo-host', port: 4397, about: 'three bots whose last word was on Telegram, mail and web chat, and another computer with two more' },
   'chat-media': { host: 'demo-host', port: 4388, env: () => ({ SEEYOURAI_MEDIA_FFMPEG: Bun.which('ffmpeg') ?? '' }), about: 'one bot whose chat has an album of four pictures, a short video and a PDF' },

@@ -12,15 +12,18 @@ import { api, ApiError } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import type { ChannelItem } from '../chat-activity.ts'
-import { channelsView, DEFAULT_FILTER, FILTERS, filterLabel, isRemoteBot, parseFilter, readFilter, saveFilter, type ChatFilter, type FailedRead } from '../chat-timeline.ts'
+import { channelsView, DEFAULT_FILTER, FILTERS, filterLabel, isRemoteBot, parseFilter, readFilter, readShowSchedules, saveFilter, saveShowSchedules, type ChatFilter, type FailedRead } from '../chat-timeline.ts'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
 
 export interface ChatChannels {
   filter: ChatFilter
   setFilter: (f: ChatFilter) => void
+  /** Schedule runs shown in the chat (kept in this browser). */
+  showSchedules: boolean
+  setShowSchedules: (on: boolean) => void
   /** This bot has them: it is on this host, or its host has answered for them. */
   can: boolean
   /** The other channels' items, for ChatThread's `others`; undefined until they are read, or when they cannot be. */
@@ -36,6 +39,8 @@ export function useChatChannels(bot: string | null): ChatChannels {
   // The page may move from one bot to another without starting over.
   useEffect(() => { setFilterState(bot ? readFilter(kv, bot) : DEFAULT_FILTER) }, [bot])
   const setFilter = (f: ChatFilter) => { setFilterState(f); if (bot) saveFilter(kv, bot, f) }
+  const [showSchedules, setShowState] = useState(() => readShowSchedules(kv))
+  const setShowSchedules = (on: boolean) => { setShowState(on); saveShowSchedules(kv, on) }
   // Another host is asked less often: each read is a call across the network.
   const every = !bot ? 0 : isRemoteBot(bot) ? 20_000 : 10_000
   // Another computer's refusal is kept as data, with its status, so the page can say why in plain words.
@@ -45,7 +50,7 @@ export function useChatChannels(bot: string | null): ChatChannels {
   })
   const activity = usePoll(() => (bot ? read(bot) : Promise.resolve(null)), every, [bot])
   const { can, others, error, note } = channelsView(bot, activity.data, activity.error)
-  return { filter, setFilter, can, others, error, note }
+  return { filter, setFilter, showSchedules, setShowSchedules, can, others, error, note }
 }
 
 /**
@@ -53,7 +58,7 @@ export function useChatChannels(bot: string | null): ChatChannels {
  * bot that cannot have other channels. Keyboard and screen readers get the menu's own roles
  * (a radio group of menu items); the button's name says what it is for.
  */
-export function ChatFilterMenu({ channels }: { channels: Pick<ChatChannels, 'can' | 'filter' | 'setFilter'> }) {
+export function ChatFilterMenu({ channels }: { channels: Pick<ChatChannels, 'can' | 'filter' | 'setFilter' | 'showSchedules' | 'setShowSchedules'> }) {
   if (!channels.can) return null
   const label = filterLabel(channels.filter)
   return (
@@ -71,6 +76,9 @@ export function ChatFilterMenu({ channels }: { channels: Pick<ChatChannels, 'can
             <DropdownMenuRadioItem key={f.id} value={f.id} className="min-h-11 px-3 text-base" data-filter={f.id}>{f.label}</DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem checked={channels.showSchedules} onCheckedChange={v => channels.setShowSchedules(v === true)}
+          className="min-h-11 px-3 text-base" data-testid="chat-show-schedules">Schedule runs</DropdownMenuCheckboxItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

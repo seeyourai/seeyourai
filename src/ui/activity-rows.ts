@@ -19,6 +19,10 @@ export interface ActivityEvent {
   subject?: string
   /** mail: still in the recipient's inbox, or delivered. */
   state?: 'pending' | 'processed'
+  /** schedule: its name and cron, and what became of the run. */
+  schedule?: string
+  cron?: string
+  outcome?: 'delivered' | 'skipped' | 'failed'
   /** Something went wrong: a short label. The text says what. */
   problem?: string
   /** A run of watchdog lines folded into this one event (activity-groups.ts), oldest first. */
@@ -33,6 +37,7 @@ export const KINDS: Record<string, KindLook> = {
   chat: { label: 'chat', tone: 'var(--brand)' },
   telegram: { label: 'telegram', tone: 'var(--info)' },
   mail: { label: 'mail', tone: 'var(--info)' },
+  schedule: { label: 'schedule', tone: 'var(--violet)' },
   system: { label: 'system', tone: 'var(--text-faint)' },
 }
 export const kindLook = (kind: string): KindLook => KINDS[kind] ?? { label: kind, tone: 'var(--text-faint)' }
@@ -158,6 +163,7 @@ export function rowHref(e: ActivityEvent, scopedTo: string | null): string | nul
   const who = e.problem && e.kind === 'mail' && e.peer ? e.peer : e.bot
   if (!who || remote(who)) return null
   if (e.kind === 'chat' || e.kind === 'telegram') return botTabHref(who, 'chat')
+  if (e.kind === 'schedule' && e.schedule && !e.problem) return `/schedules/${encodeURIComponent(who)}/${encodeURIComponent(e.schedule)}`
   if (e.problem) return who === scopedTo ? `/terminal?bot=${encodeURIComponent(who)}` : botTabHref(who, 'chat')
   return scopedTo ? null : botTabHref(who, 'activity')
 }

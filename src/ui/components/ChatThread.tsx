@@ -48,7 +48,7 @@ import { MediaViewer } from './MediaViewer.tsx'
 import { Album, FileBubble, PictureBlock, VideoBlock, labelOf } from './chat-media-parts.tsx'
 import { SOURCE_LABEL } from '../chat-activity.ts'
 import { partiesOf, whoOf } from '../chat-people.ts'
-import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, type Channel, type ChatFilter } from '../chat-timeline.ts'
+import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, promptOf, runsLabel, scheduleOf, type Channel, type ChatFilter } from '../chat-timeline.ts'
 import { copyText } from '../copy-text.ts'
 import { arrivals, firstUnread, jumpCount, showsJump, withDayLines, type MoreState } from '../chat-history.ts'
 import { parseAbout } from '../../lib/channels/task-about.ts'
@@ -169,6 +169,8 @@ export interface ChatThreadProps {
   others?: readonly ChannelItem[]
   /** Which of them show (default all). */
   filter?: ChatFilter
+  /** Show the schedules' runs (default yes; the filter menu's switch). */
+  showSchedules?: boolean
   /** Older history (useChatThread): loaded a page at a time when the top is reached or "Load earlier messages" is tapped. Omit for a thread held whole. */
   history?: ChatHistory
   /** A message to show: the view scrolls to it and it is marked (the chat search). `n` changes to scroll to the same one again. */
@@ -703,6 +705,7 @@ function TelegramBubble({ item, youLabel, botLabel }: { item: ChannelItem; youLa
 /** A background event: one dimmed line (channel, who, the first words, the time); tap for the whole text. */
 function EventRow({ bot, item, you }: { bot: string; item: ChannelItem; you: string }) {
   const [open, setOpen] = useState(false)
+  if (item.source === 'schedule') return <ScheduleRow items={[item]} />
   const p = partiesOf(item, bot, you)
   return (
     <div className={`chat-event src-${item.source}${open ? ' open' : ''}`}>
@@ -718,6 +721,35 @@ function EventRow({ bot, item, you }: { bot: string; item: ChannelItem; you: str
           {item.subject && <div className="chat-other-subject">{item.subject}</div>}
           {item.text && <div className="chat-text">{item.text}</div>}
           {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A schedule's run as a small centred line, like a message with a source: "⏰ Schedule · work ran · 8:17".
+ * Several in a row (nothing said between) are one line, "ran 12 times". A tap shows what the schedule
+ * told the bot (the file's prompt as it was sent) and, for a run of them, each time. Display only.
+ */
+function ScheduleRow({ items }: { items: readonly ChannelItem[] }) {
+  const [open, setOpen] = useState(false)
+  const last = items[items.length - 1]!
+  const first = items[0]!
+  const many = items.length > 1
+  const span = many && timeOf(first.ts) !== timeOf(last.ts) ? `${timeOf(first.ts)}–${timeOf(last.ts)}` : timeOf(last.ts)
+  return (
+    <div className={`chat-event chat-schedule src-schedule${open ? ' open' : ''}`} data-testid="chat-schedule-row">
+      <button type="button" className="chat-event-line tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span aria-hidden="true">⏰</span>
+        <span className="chat-src">Schedule</span>
+        <span className="chat-event-who">{scheduleOf(last)} {many ? runsLabel(items.length) : 'ran'}</span>
+        <span className="chat-event-time">{span}</span>
+      </button>
+      {open && (
+        <div className="chat-event-body small">
+          {many && <div className="chat-event-between tiny faint">{items.map(i => timeOf(i.ts)).filter(Boolean).join(', ')}</div>}
+          {promptOf(last) && <div className="chat-text">{promptOf(last)}</div>}
         </div>
       )}
     </div>
@@ -759,7 +791,7 @@ const FIT_MIN_SHARE = 0.6
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
   formatText, youLabel = 'you', botLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
-  reactions: reactionsOn = false, reactor, links = false, others, filter, history, focus, replies = false, onJumpTo,
+  reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo,
 }: ChatThreadProps) {
   // Your messages not plain yet (chat-status.ts), drawn after the lines until the server's own line arrives.
   const [pending, setPending] = useState<Pending[]>([])
@@ -772,7 +804,7 @@ export function ChatThread({
     ? [...lines, ...pending.map(p => pendingLine(p, lines[lines.length - 1]?.ts) as ChatLine)]
     : lines
   const pendingOf = (id: string) => pending.find(p => p.cid === id)
-  const rows = buildTimeline(shown, others ?? [], { filter })
+  const rows = buildTimeline(shown, others ?? [], { filter, showSchedules })
   // A tap row names the Button tapped, from the canvas as it is now: redrawn when the canvas changes.
   useSyncExternalStore(canvasStore.subscribe, canvasStore.version, canvasStore.version)
   const canvasMessages = canvasStore.get(bot)?.messages
@@ -1052,6 +1084,7 @@ export function ChatThread({
           const unread = r.kind === 'bubble' && r.line?.id === unreadId && unreadId !== null
           const row = (() => {
           if (r.kind === 'fold') return <FoldRow key={r.key} bot={bot} items={r.items} you={youLabel} />
+          if (r.kind === 'runs') return <ScheduleRow key={r.key} items={r.items} />
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
           if (r.item) return <TelegramBubble key={r.key} item={r.item} youLabel={youLabel} botLabel={botLabel ?? bot} />
           const l = r.line!

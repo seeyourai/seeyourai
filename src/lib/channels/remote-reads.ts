@@ -232,7 +232,7 @@ export function remoteEvents(raw: unknown, bot: string, address: string) {
     const kind = str(e.kind, 40)
     const text = str(e.text, 4000)
     if (!ts || !who || !kind || text === undefined) return null
-    const ev: { ts: string; bot: string; kind: string; text: string; detail?: string; peer?: string; subject?: string; state?: 'pending' | 'processed'; problem?: string; routine?: boolean } = { ts, bot: as(who), kind, text }
+    const ev: { ts: string; bot: string; kind: string; text: string; detail?: string; peer?: string; subject?: string; state?: 'pending' | 'processed'; problem?: string; routine?: boolean; schedule?: string; cron?: string; outcome?: 'delivered' | 'skipped' | 'failed' } = { ts, bot: as(who), kind, text }
     const detail = str(e.detail, 4000)
     if (detail) ev.detail = detail
     const peer = str(e.peer, 80)
@@ -243,6 +243,12 @@ export function remoteEvents(raw: unknown, bot: string, address: string) {
     const problem = str(e.problem, 120)
     if (problem) ev.problem = problem
     if (e.routine === true) ev.routine = true
+    // A schedule's run (newer hosts); an older host sends none of these.
+    const schedule = str(e.schedule, 200)
+    if (schedule) ev.schedule = schedule
+    const cron = str(e.cron, 120)
+    if (cron) ev.cron = cron
+    if (e.outcome === 'delivered' || e.outcome === 'skipped' || e.outcome === 'failed') ev.outcome = e.outcome
     return ev
   })
   return { generatedAt: str(o.generatedAt, 40) ?? '', events }
