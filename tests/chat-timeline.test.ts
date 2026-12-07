@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { partiesOf, telegramPerson, whoOf } from '../src/ui/chat-people.ts'
 import {
-  buildTimeline, promptOf, readShowSchedules, runsLabel, saveShowSchedules, filterKey, filterLabel, FILTERS, foldLabel, isUs, parseFilter, previewOf, readFilter, saveFilter, showsChatFilter,
+  buildTimeline, promptOf, readShowSchedules, runsLine, cadenceOf, saveShowSchedules, filterKey, filterLabel, FILTERS, foldLabel, isUs, parseFilter, previewOf, readFilter, saveFilter, showsChatFilter,
   type ChatFilter, type TimelineEntry,
 } from '../src/ui/chat-timeline.ts'
 import type { ChannelItem } from '../src/ui/chat-activity.ts'
@@ -192,6 +192,27 @@ describe('the one line of a background row', () => {
   })
 })
 
+describe('what the schedule chip says', () => {
+  test('one run, many runs, and runs at the same time', () => {
+    expect(runsLine(['10:00 AM'])).toBe('ran at 10:00 AM')
+    expect(runsLine(['10:00 AM', '11:00 AM', '2:00 PM'])).toBe('3 runs since the last message · 10:00 AM–2:00 PM')
+    expect(runsLine(['10:00 AM', '10:00 AM'])).toBe('2 runs since the last message · 10:00 AM')
+    expect(runsLine(['', ''])).toBe('2 runs since the last message')
+  })
+  test('cadence phrases for common crons; nothing for odd ones', () => {
+    expect(cadenceOf('*/5 * * * *')).toBe('every 5 minutes')
+    expect(cadenceOf('* * * * *')).toBe('every minute')
+    expect(cadenceOf('0 * * * *')).toBe('hourly')
+    expect(cadenceOf('15 */2 * * *')).toBe('every 2 hours')
+    expect(cadenceOf('0 21 * * *')).toBe('daily at 9:00 PM')
+    expect(cadenceOf('30 0 * * *')).toBe('daily at 12:30 AM')
+    expect(cadenceOf('0 8 * * 1-5')).toBe('weekdays at 8:00 AM')
+    expect(cadenceOf('0 9 * * 6,0')).toBe('weekends at 9:00 AM')
+    expect(cadenceOf('0 9 * * 1')).toBe('Mondays at 9:00 AM')
+    for (const odd of ['', null, undefined, '0 9 1 * *', '0 9 * 3 *', '0,30 9 * * *', '0 9-17 * * *', '*/0 * * * *', '61 9 * * *', '0 9 * * 1,3', '0 9 * *']) expect(cadenceOf(odd)).toBe('')
+  })
+})
+
 describe('schedule runs in the chat', () => {
   const ran = (key: string, sec: number, name = 'plant-check') => tick(key, sec, { from: name, text: `[scheduled-tick] Time to run the "${name}" schedule\n\nWater the ferns.` })
   const lines = [line('l1', 'in', 'hi', 0), line('l2', 'out', 'hello', 600)]
@@ -204,7 +225,6 @@ describe('schedule runs in the chat', () => {
     const r = many[1]!
     expect(r.kind === 'runs' && r.items.length).toBe(3)
     expect(r.kind === 'runs' && r.schedule).toBe('plant-check')
-    expect(runsLabel(3)).toBe('ran 3 times')
   })
   test('a message between, or a different schedule, breaks the run', () => {
     const es = buildTimeline(lines, [ran('a', -10), ran('b', 100), ran('c', 700), ran('d', 710, 'other')])

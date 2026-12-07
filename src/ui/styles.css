@@ -1361,5 +1361,7 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 /* A schedule's run: a small centred line, like a message with a source. */
 .chat-schedule { align-self: center; max-width: 92%; }
 .chat-schedule .chat-event-line { justify-content: center; flex-wrap: wrap; }
-.chat-schedule .chat-event-who { max-width: none; white-space: normal; text-align: center; }
+.chat-schedule .chat-event-who { flex: 0 1 auto; min-width: 0; max-width: none; overflow: visible; white-space: normal; text-align: center; }
 .chat-schedule .chat-event-time { margin-left: 0; }
+.chat-schedule-more { text-align: center; }
+.chat-schedule-more a { color: inherit; text-decoration: underline; }

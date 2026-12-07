@@ -5,7 +5,7 @@
 //           Telegram chat: a full chat bubble with a tag for each channel it was on
 //   event   anything else, as background: mail between bots, schedule ticks, Telegram from other
 //           people. One dimmed line, opened on tap
-//   runs    a schedule that ran two or more times in a row with no message between: one "ran 12 times" line
+//   runs    a schedule that ran two or more times in a row with no message between: one "12 runs since the last message" line
 //   fold    a run of two or more events in a row (on "All"), as one "+N background events" line
 //
 // The store is never changed. A bot turn that answered one message on two channels (the same
@@ -142,7 +142,7 @@ export function buildTimeline<L extends TimelineLine>(lines: readonly L[], items
 /** The schedule a run belongs to: its name. */
 export const scheduleOf = (item: ChannelItem): string => item.from || 'a schedule'
 
-/** The same schedule firing again and again, with nothing said between, is one line: "ran 12 times". */
+/** The same schedule firing again and again, with nothing said between, is one line: "12 runs since the last message". */
 function groupRuns<L extends TimelineLine>(entries: TimelineEntry<L>[]): TimelineEntry<L>[] {
   const out: TimelineEntry<L>[] = []
   for (const e of entries) {
@@ -160,8 +160,49 @@ function groupRuns<L extends TimelineLine>(entries: TimelineEntry<L>[]): Timelin
   return out
 }
 
-/** "ran 12 times". */
-export const runsLabel = (n: number) => `ran ${n} times`
+/**
+ * What the chip says, counting only what it holds: the runs since the last message, never the day's.
+ * `times` are the runs' clock times as shown, oldest first ("10:00 AM"). One run: "ran at 10:00 AM";
+ * several: "5 runs since the last message · 10:00 AM–2:00 PM" (one time if they share it).
+ */
+export function runsLine(times: readonly string[]): string {
+  const t = times.filter(Boolean)
+  const from = t[0] ?? ''
+  const to = t[t.length - 1] ?? ''
+  const span = from && from !== to ? `${from}–${to}` : to
+  if (times.length <= 1) return span ? `ran at ${span}` : 'ran'
+  return `${times.length} runs since the last message${span ? ` · ${span}` : ''}`
+}
+
+const clock12 = (h: number, m: number) => `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+const DOW = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays']
+
+/** A cron as a short plain phrase ("hourly", "daily at 9:00 PM"), or '' for anything odd: better none than wrong. */
+export function cadenceOf(cron: string | null | undefined): string {
+  const f = (cron ?? '').trim().split(/\s+/)
+  if (f.length !== 5) return ''
+  const [mi, ho, dom, mon, dow] = f as [string, string, string, string, string]
+  const num = (x: string) => /^\d+$/.test(x)
+  if (mon !== '*' || dom !== '*') return ''
+  if (dow === '*') {
+    if (mi === '*' && ho === '*') return 'every minute'
+    const step = mi.match(/^\*\/(\d+)$/)
+    if (step && ho === '*') return Number(step[1]) > 1 && Number(step[1]) < 60 ? `every ${step[1]} minutes` : ''
+    if (num(mi) && Number(mi) < 60) {
+      if (ho === '*') return 'hourly'
+      const hs = ho.match(/^\*\/(\d+)$/)
+      if (hs) return Number(hs[1]) > 1 && Number(hs[1]) < 24 ? `every ${hs[1]} hours` : ''
+      if (num(ho) && Number(ho) < 24) return `daily at ${clock12(Number(ho), Number(mi))}`
+    }
+    return ''
+  }
+  if (!num(mi) || !num(ho) || Number(mi) > 59 || Number(ho) > 23) return ''
+  const at = clock12(Number(ho), Number(mi))
+  if (dow === '1-5') return `weekdays at ${at}`
+  if (dow === '0,6' || dow === '6,0') return `weekends at ${at}`
+  if (/^[0-7]$/.test(dow)) return `${DOW[Number(dow) % 7]} at ${at}`
+  return ''
+}
 
 /** The schedule's own instructions, for a tap: what it told the bot, without the scheduler's header. */
 export const promptOf = (item: ChannelItem): string => afterTickHeader(item.text).trim()
