@@ -1096,8 +1096,9 @@ textarea.field { resize: vertical; line-height: 1.5; }
 .talk-head > .spacer { flex: 1 1 0; min-width: 0; }
 .talk-head-face {
   position: relative; width: 44px; height: 44px; flex: none; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
-  background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--psdk-from) 28%, white), color-mix(in srgb, var(--psdk-to) 45%, white) 78%);
 }
+/* The soft circle of the bot's colour behind its character: the big one (Talk's header) and every small one (BotPicture). */
+.avatar-backdrop { background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--psdk-from) 28%, white), color-mix(in srgb, var(--psdk-to) 45%, white) 78%); }
 .talk-head-dot { position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--bg); background: var(--off); }
 .talk-head-dot.ok { background: var(--ok); }
 .talk-head-face > .bot-avatar { border-radius: 50%; }
@@ -1361,7 +1362,5 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 /* A schedule's run: a small centred line, like a message with a source. */
 .chat-schedule { align-self: center; max-width: 92%; }
 .chat-schedule .chat-event-line { justify-content: center; flex-wrap: wrap; }
-.chat-schedule .chat-event-who { flex: 0 1 auto; min-width: 0; max-width: none; overflow: visible; white-space: normal; text-align: center; }
+.chat-schedule .chat-event-who { max-width: none; white-space: normal; text-align: center; }
 .chat-schedule .chat-event-time { margin-left: 0; }
-.chat-schedule-more { text-align: center; }
-.chat-schedule-more a { color: inherit; text-decoration: underline; }
