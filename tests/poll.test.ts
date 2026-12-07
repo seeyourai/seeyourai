@@ -8,8 +8,8 @@ function fakePage(hidden = false) {
   const fns = new Set<() => void>()
   const page: PollPage & { hidden: boolean } = {
     hidden,
-    addEventListener: (_t, fn) => { fns.add(fn) },
-    removeEventListener: (_t, fn) => { fns.delete(fn) },
+    addEventListener: (t, fn) => { if (t === 'visibilitychange') fns.add(fn) },
+    removeEventListener: (t, fn) => { if (t === 'visibilitychange') fns.delete(fn) },
   }
   return { page, listeners: fns, set(h: boolean) { page.hidden = h; for (const f of [...fns]) f() } }
 }

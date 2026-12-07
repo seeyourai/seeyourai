@@ -3,11 +3,13 @@
 // a dashboard left open in the background costs the daemon nothing. DOM-free on purpose (the
 // page and the timers are passed in), so it is testable without a browser.
 
+import { RESUME_EVENT } from './resume.ts'
+
 /** The slice of `document` this needs. */
 export interface PollPage {
   readonly hidden: boolean
-  addEventListener(type: 'visibilitychange', fn: () => void): void
-  removeEventListener(type: 'visibilitychange', fn: () => void): void
+  addEventListener(type: 'visibilitychange' | typeof RESUME_EVENT, fn: () => void): void
+  removeEventListener(type: 'visibilitychange' | typeof RESUME_EVENT, fn: () => void): void
 }
 
 export interface PollTimers {
@@ -39,10 +41,15 @@ export function startPolling(run: () => void, everyMs: number, page?: PollPage, 
     timer = null
   }
   const onVisibility = () => (page?.hidden ? pause() : resume())
+  // The app came back to the front: poll now and start the interval over, whatever the page believes
+  // about its own visibility.
+  const onResumeEvent = () => { pause(); resume() }
   page?.addEventListener('visibilitychange', onVisibility)
+  page?.addEventListener(RESUME_EVENT, onResumeEvent)
   onVisibility() // a view mounted in a hidden tab waits until it is shown
   return () => {
     page?.removeEventListener('visibilitychange', onVisibility)
+    page?.removeEventListener(RESUME_EVENT, onResumeEvent)
     pause()
   }
 }

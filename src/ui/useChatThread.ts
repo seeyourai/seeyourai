@@ -32,6 +32,7 @@ import { FIRST_LOOK, PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts
 import { tellAppViewing } from './notify-row.ts'
 import { canvasStore } from './canvas/store.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
+import { onResume } from './resume.ts'
 import { freshLines, gapAction, pollDue } from './page-heal.ts'
 
 /** A line we will draw: a message with an id and text. */
@@ -216,6 +217,7 @@ export function useChatThread(
     }
     const onBack = () => wake(true)
     const onVisible = () => { if (!document.hidden) { markRead(); wake() } }
+    const offResume = onResume(() => { markRead(); wake(true) }) // the app came back to the front (resume.ts)
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('online', onBack)
     window.addEventListener('pageshow', onBack)
@@ -225,6 +227,7 @@ export function useChatThread(
       refreshRef.current = () => {}
       reactRef.current = () => {}
       earlierRef.current = async () => {}
+      offResume()
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onBack)
       window.removeEventListener('pageshow', onBack)

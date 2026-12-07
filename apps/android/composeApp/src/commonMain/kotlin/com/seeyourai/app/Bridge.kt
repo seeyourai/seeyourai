@@ -151,6 +151,20 @@ fun originOf(url: String): String? {
     return "$scheme://${authority.lowercase()}"
 }
 
+/**
+ * What the app runs in the dashboard's page when the app comes back to the front: one event on
+ * `document` that the page treats like `online` (read again, replace its socket, check the version;
+ * never a reload, so a draft stays). Kept here as a constant so the name cannot drift from the page's
+ * (src/ui/resume.ts), and so a test can pin it.
+ */
+const val RESUME_SCRIPT = "document.dispatchEvent(new Event('seeyourai:resume'))"
+
+/** Run [RESUME_SCRIPT] only in the dashboard's own origin ([current] is the view's address now). */
+fun resumeScriptFor(dashboard: String, current: String?): String? {
+    val origin = originOf(dashboard) ?: return null
+    return if (current != null && originOf(current) == origin) RESUME_SCRIPT else null
+}
+
 /** One reply to a page call. */
 sealed interface BridgeReply {
     data class Ok(val result: Map<String, Any?> = emptyMap()) : BridgeReply
