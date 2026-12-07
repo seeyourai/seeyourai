@@ -513,6 +513,21 @@ parameters the answer is what it was: the newest 500 messages. The live socket s
 ![The New messages line](media/chat-new-messages-phone.webp)
 ![The start of the conversation](media/chat-start-phone.webp)
 
+## When you send a message, and while the bot works
+
+- **Your message shows at once**, a little dimmed with "Sending...", and turns plain when the dashboard has it. It is never shown twice.
+- **If it does not go** (the network is down, or the computer did not answer), it stays in the chat as "Not sent" with
+  your text kept. Tap **Retry** to send it again, or **Delete** to give it up.
+- **The bot is working.** After your message, a quiet row with the bot's picture and three dots sits at the end of the
+  chat until its reply comes or it goes idle. It follows the same "working" word the bot list shows, which the
+  dashboard reads about every 15 seconds, so for the first 20 seconds after you send, the row shows even if that word
+  has not caught up yet. A bot on another computer works the same way when that computer reports it; if it does not
+  (an older version), the row only shows for those first 20 seconds.
+- Not here yet: replies appearing piece by piece, delivered and read ticks, editing a sent message.
+
+![Your message went and the bot is working](media/chat-working-phone.webp)
+![A message that was not sent, with Retry](media/chat-not-sent-phone.webp)
+
 ## Permission prompts in the chat
 
 A bot that runs without `--dangerously-skip-permissions` (see [SECURITY](SECURITY.md#permission-prompts))
