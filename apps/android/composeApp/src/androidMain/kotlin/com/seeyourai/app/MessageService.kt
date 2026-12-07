@@ -257,6 +257,7 @@ class MessageService : Service() {
                 .setSmallIcon(R.drawable.ic_notify_message)
                 .setContentTitle(text)
                 .setOngoing(true)
+                .setLocalOnly(CONNECTION_PLAN.localOnly) // about this phone only: never on the watch
                 .setSilent(true)
                 .setShowWhen(false)
                 .setPriority(NotificationCompat.PRIORITY_MIN)

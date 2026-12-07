@@ -22,6 +22,8 @@ data class FeedItem(
     val text: String,
     /** "image", "file", "audio", "video", or null. */
     val attachment: String?,
+    /** What the bot marked it: "low", "urgent" or null (normal; an older dashboard says nothing). */
+    val priority: String? = null,
 )
 
 /** One answer of the feed. */
@@ -61,9 +63,63 @@ fun parseFeedPage(text: String): FeedPage? {
             ts = i["ts"] as? String ?: "",
             text = i["text"] as? String ?: "",
             attachment = i["attachment"] as? String,
+            priority = (i["priority"] as? String)?.takeIf { it == PRIORITY_LOW || it == PRIORITY_URGENT },
         )
     }
     return FeedPage(cursor, items, o["reset"] == true, o["gap"] == true)
+}
+
+const val PRIORITY_LOW = "low"
+const val PRIORITY_URGENT = "urgent"
+
+/** How loud a notification channel is: the platform maps these to its own importance levels. */
+enum class ChannelLevel { Quiet, Loud }
+
+/** Where a notification of a bot's goes. [group] is Android's channel group ("Bots"). */
+data class ChannelSpec(val id: String, val name: String, val description: String, val level: ChannelLevel, val group: String)
+
+/** The one channel group the bots' channels live in; its name is what Android's settings show. */
+const val CHANNEL_GROUP = "bots"
+const val CHANNEL_GROUP_NAME = "Bots"
+
+/** The shared channel for what can wait, and for the group's summary: no sound, no heads-up, nothing for the watch to buzz about. */
+val QUIET_CHANNEL = ChannelSpec("quiet", "Quiet messages", "Messages a bot marked as able to wait. No sound.", ChannelLevel.Quiet, CHANNEL_GROUP)
+
+/**
+ * The channel for a message. One channel per bot (named after it) so the person can tune each bot in
+ * Android's own settings: sound, Do Not Disturb, whether the watch shows it. A second per bot for
+ * what the bot marked urgent, which the person can let through Do Not Disturb on its own. A message
+ * marked low goes to the shared quiet channel.
+ */
+fun channelFor(bot: String, label: String, priority: String?): ChannelSpec = when (priority) {
+    PRIORITY_LOW -> QUIET_CHANNEL
+    PRIORITY_URGENT -> ChannelSpec("urgent-$bot", "$label (urgent)", "Only what $label marks urgent. Allow this one through Do Not Disturb if you want it to.", ChannelLevel.Loud, CHANNEL_GROUP)
+    else -> ChannelSpec("bot-$bot", label, "When $label writes to you.", ChannelLevel.Loud, CHANNEL_GROUP)
+}
+
+/** What a notification is made with (the platform side applies it): kept pure so the host tests can check it. */
+data class NotifyPlan(
+    val channel: ChannelSpec,
+    /** Alert (sound, heads-up) rather than update silently. */
+    val alert: Boolean,
+    /** Kept off a paired watch. */
+    val localOnly: Boolean,
+)
+
+/** A bot's message: bridged to a paired watch (never local-only); low priority is silent. */
+fun planFor(bot: String, label: String, priority: String?): NotifyPlan =
+    NotifyPlan(channelFor(bot, label, priority), alert = priority != PRIORITY_LOW, localOnly = false)
+
+/** The app's "listening" line and "sign in again" line: about this phone only, never for a watch. */
+val CONNECTION_PLAN = NotifyPlan(ChannelSpec("connection", "Connection", "The quiet line that shows the app is listening for messages.", ChannelLevel.Quiet, ""), alert = false, localOnly = true)
+
+/** What a watch face can read: one line of at most [max] characters, cut at a word. */
+fun watchText(text: String, max: Int = 90): String {
+    val one = text.replace(Regex("\\s+"), " ").trim()
+    if (one.length <= max) return one
+    val cut = one.take(max - 1)
+    val at = cut.lastIndexOf(' ')
+    return (if (at > max / 2) cut.take(at) else cut).trimEnd(',', '.', ';', ':', ' ') + "…"
 }
 
 /** What a message says in its notification: its words, and what it carries ("Sent a picture"). */
@@ -131,11 +187,14 @@ fun hslToArgb(hue: Int, s: Double, l: Double): Int {
  *  - A message already shown (the same id, as after a reconnect) is not shown again.
  */
 class Inbox(private val keepPerBot: Int = 6, private val rememberIds: Int = 300) {
-    data class Message(val id: String, val text: String, val ts: String, val fromMe: Boolean)
+    data class Message(val id: String, val text: String, val ts: String, val fromMe: Boolean, val priority: String? = null)
 
     data class Conversation(val bot: String, val label: String, val thread: String, val messages: List<Message>) {
         /** The bot's messages since the person last wrote here. */
         val unread: Int get() = messages.takeLastWhile { !it.fromMe }.size
+
+        /** The newest message's priority: what the notification is posted as. */
+        val priority: String? get() = messages.lastOrNull()?.takeIf { !it.fromMe }?.priority
     }
 
     private val conversations = LinkedHashMap<String, Conversation>()
@@ -157,7 +216,7 @@ class Inbox(private val keepPerBot: Int = 6, private val rememberIds: Int = 300)
             if (!remember(item.id)) continue
             if (onScreen(item.bot)) continue
             val prev = conversations.remove(item.bot)
-            val msg = Message(item.id, messageText(item), item.ts, fromMe = false)
+            val msg = Message(item.id, messageText(item), item.ts, fromMe = false, priority = item.priority)
             conversations[item.bot] = Conversation(item.bot, item.botLabel, item.thread, ((prev?.messages ?: emptyList()) + msg).takeLast(keepPerBot))
             changed.remove(item.bot)
             changed += item.bot

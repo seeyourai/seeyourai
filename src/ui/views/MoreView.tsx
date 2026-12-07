@@ -1,7 +1,7 @@
 // More (`/more`): the pages that are not one of the four places the navigation offers, each with
 // one plain line on what it is for. The list is nav.ts MORE_ITEMS. Below it, when this dashboard
 // offers an Android build (android-app.ts), a plain download link with its version; in the app,
-// its update or "up to date" line instead (app-notice.ts), and its message notifications (notify-row.ts).
+// its update or "up to date" line instead (app-notice.ts), and its message notifications (notify-row.ts). Then which bots notify you (BotNotifyRow).
 // Built from components/ui: a Card of Items.
 
 import { Fragment } from 'react'
@@ -10,6 +10,7 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemSeparator
 import { Link } from '../components/bot-parts.tsx'
 import { MORE_ITEMS, pageOf } from '../nav.ts'
 import { MoreAppNotice } from '../components/AppNotice.tsx'
+import { BotNotifyRow } from '../components/BotNotifyRow.tsx'
 import { MoreNotifyRow } from '../components/NotifyRow.tsx'
 import { ReplySoundRow } from '../components/ReplySoundRow.tsx'
 import { SectionStack } from '../components/Section.tsx'
@@ -44,6 +45,7 @@ export function MoreView() {
       <ThemeRow />
       <ReplySoundRow />
       <MoreNotifyRow />
+      <BotNotifyRow />
       <MoreAppNotice />
     </SectionStack>
   )

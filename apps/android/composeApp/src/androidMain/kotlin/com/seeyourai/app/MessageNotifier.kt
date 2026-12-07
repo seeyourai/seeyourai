@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import android.app.NotificationChannelGroup
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -22,15 +23,26 @@ import com.seeyourai.shared.R
 /**
  * The message notifications: like a text from a friend. One conversation per bot
  * (MessagingStyle, the bot as a Person with its initials in its colour, a conversation shortcut so
- * Android files it under Conversations), all in one group, on the "Messages" channel (high
- * importance: it sounds and peeks). Tap = that bot's chat; Reply right from the notification;
- * Mark as read. Main thread (NotifyHub).
+ * Android files it under Conversations), all in one group. Each bot has its own channel (named after
+ * it, in the channel group "Bots"; high importance: it sounds and peeks) plus one for what it marks
+ * urgent, and what it marks low goes to a shared quiet one, so the person can tune each bot in
+ * Android's own settings (channels: [channelFor]). Tap = that bot's chat; Reply right from the
+ * notification; Mark as read. Main thread (NotifyHub).
+ *
+ * THE WATCH. Android bridges a phone's notifications to a paired Wear OS watch by itself, unless
+ * one is local-only, ongoing-silent or minimum importance. These are none of those (the plan says
+ * `localOnly = false`), so they reach the watch, grouped under the summary, each bot replacing its
+ * own on the watch (bridge tag) and dismissed there when dismissed here (dismissal id). A short line
+ * is the content text (the watch's collapsed view); tapping it on the watch opens the chat on the
+ * phone (`setContentIntentAvailableOffline(false)`, "Open on phone"). Reply and Mark as read are
+ * actions the watch offers too. The connection line is local-only (MessageService).
  *
  * A picture reads "Sent a picture" (with its caption). No thumbnail in this version: the image is
  * on the computer, and fetching it for the notification is a second download per message.
  */
 internal object MessageNotifier {
-    const val CHANNEL = "messages"
+    /** The channel that existed before one per bot: deleted when found. */
+    private const val LEGACY_CHANNEL = "messages"
     private const val GROUP = "com.seeyourai.app.MESSAGES"
     private const val MESSAGE_ID = 1
     private const val SUMMARY_TAG = "summary"
@@ -43,15 +55,31 @@ internal object MessageNotifier {
     const val EXTRA_THREAD = "thread"
     const val EXTRA_LABEL = "label"
 
+    /** The channel group and the shared quiet channel (the summary's too); a bot's own are made when it first writes. */
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java)
-        if (nm.getNotificationChannel(CHANNEL) != null) return
+        if (nm.getNotificationChannel(LEGACY_CHANNEL) != null) nm.deleteNotificationChannel(LEGACY_CHANNEL)
+        nm.createNotificationChannelGroup(NotificationChannelGroup(CHANNEL_GROUP, CHANNEL_GROUP_NAME))
+        make(nm, QUIET_CHANNEL)
+    }
+
+    /** Create the channel if it is not there (an existing one keeps what the person set). */
+    private fun make(nm: NotificationManager, spec: ChannelSpec) {
+        if (nm.getNotificationChannel(spec.id) != null) return
+        val importance = if (spec.level == ChannelLevel.Loud) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_LOW
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "When a bot writes to you"
+            NotificationChannel(spec.id, spec.name, importance).apply {
+                description = spec.description
+                if (spec.group.isNotEmpty()) group = spec.group
             },
         )
+    }
+
+    private fun ensureFor(context: Context, spec: ChannelSpec) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        ensureChannel(context)
+        make(context.getSystemService(NotificationManager::class.java), spec)
     }
 
     private val me by lazy { Person.Builder().setName("You").setKey("me").build() }
@@ -124,11 +152,12 @@ internal object MessageNotifier {
         }
     }
 
-    /** Post (or update) a bot's conversation. [alert]: sound and peek (a new message); else silent (an update). */
-    fun show(context: Context, c: Inbox.Conversation, alert: Boolean) {
+    /** Post (or update) a bot's conversation. [newMessage]: sound and peek (unless it is low priority); else silent (an update). */
+    fun show(context: Context, c: Inbox.Conversation, newMessage: Boolean) {
         val nm = NotificationManagerCompat.from(context)
         if (!NotifyHub.permissionHeld(context)) return
-        ensureChannel(context)
+        val plan = planFor(c.bot, c.label, c.priority)
+        ensureFor(context, plan.channel)
         val bot = botPerson(context, c)
         pushShortcut(context, c, bot)
         val style = NotificationCompat.MessagingStyle(me)
@@ -146,14 +175,24 @@ internal object MessageNotifier {
         val open = openIntent(context, c.bot)?.let {
             PendingIntent.getActivity(context, code(c.bot, 2), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
-        val n = NotificationCompat.Builder(context, CHANNEL)
+        val alert = newMessage && plan.alert
+        val n = NotificationCompat.Builder(context, plan.channel.id)
             .setSmallIcon(R.drawable.ic_notify_message)
+            .setContentTitle(c.label)
+            .setContentText(watchText(c.messages.lastOrNull()?.text ?: ""))
             .setStyle(style)
             .setShortcutId(shortcutId(c.bot))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setColor(botColor(c.bot))
             .setGroup(GROUP)
+            .setLocalOnly(plan.localOnly)
+            .extend(
+                NotificationCompat.WearableExtender()
+                    .setBridgeTag("bot:${c.bot}")
+                    .setDismissalId("bot:${c.bot}")
+                    .setContentIntentAvailableOffline(false),
+            )
             .setAutoCancel(true)
             .setOnlyAlertOnce(!alert)
             .setSilent(!alert)
@@ -175,10 +214,13 @@ internal object MessageNotifier {
         val nm = NotificationManagerCompat.from(context)
         val active = NotifyHub.inbox.active()
         if (active.isEmpty()) { nm.cancel(SUMMARY_TAG, MESSAGE_ID); return }
-        val n = NotificationCompat.Builder(context, CHANNEL)
+        val n = NotificationCompat.Builder(context, QUIET_CHANNEL.id)
             .setSmallIcon(R.drawable.ic_notify_message)
             .setContentTitle(if (active.size == 1) active[0].label else "${active.size} bots wrote")
-            .setStyle(NotificationCompat.InboxStyle().also { s -> active.forEach { s.addLine("${it.label}: ${it.messages.lastOrNull()?.text ?: ""}") } })
+            .setContentText(watchText(active.joinToString(", ") { it.label }))
+            .setStyle(NotificationCompat.InboxStyle().also { s -> active.forEach { s.addLine("${it.label}: ${watchText(it.messages.lastOrNull()?.text ?: "")}") } })
+            .setLocalOnly(false)
+            .extend(NotificationCompat.WearableExtender().setBridgeTag("summary"))
             .setGroup(GROUP)
             .setGroupSummary(true)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
@@ -214,6 +256,7 @@ internal object MessageNotifier {
             .setSmallIcon(R.drawable.ic_notify_message)
             .setContentTitle("Message notifications paused")
             .setContentText("Open the app and sign in to $computer again.")
+            .setLocalOnly(CONNECTION_PLAN.localOnly)
             .setSilent(true)
             .setAutoCancel(true)
             .apply { if (open != null) setContentIntent(open) }

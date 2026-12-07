@@ -46,3 +46,12 @@ scenes.push(
     then: `!!document.querySelector('[data-testid=reply-sound][data-on=true]')`,
   }),
 )
+
+// Which bots notify: one switch each on More, one bot narrowed to urgent only, one off. The phone
+// app's own message notifications row (above it) is the same page in the app.
+scenes.push(
+  shot('notify-per-bot-phone', 'More on a phone: "Bots that notify you", a switch for each bot, gardenbot on for urgent only, notesbot off', 'home-channels', {
+    ...base, path: '/more', fullPage: true, ready: `!!document.querySelector('[data-testid=more]')`, act: inApp(on),
+    then: `document.querySelectorAll('[data-testid=bot-notify-item]').length === 3`,
+  }),
+)

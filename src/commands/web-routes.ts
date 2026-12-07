@@ -199,7 +199,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await terminalRoutes(req, url, ctx, opts)) ??
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster })) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote })) ??
-      (await notifyRoutes(req, url, ctx, { feed })) ??
+      (await notifyRoutes(req, url, ctx, { feed, settings: { home: homeOf(opts), bots: async () => (await botRefs(knownBots(opts))).map(r => r.name) } })) ??
       (await botAdminRoutes(req, url, ctx, {
         seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: opts.botAdmin,
       })) ??

@@ -12,13 +12,47 @@
 // Only this computer's own bots: a bot on another computer is that computer's feed.
 
 import { FEED_MAX_WAIT_MS, type ChatFeed } from './chat-feed.ts'
-import { no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { isNotifyMode, NOTIFY_MODES, readNotifyModes, writeNotifyMode } from './notify-settings.ts'
+import { no, nostore, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+
+//   GET  /api/notify/settings          → { bots: [{ bot, mode }], modes }   (any device with full access)
+//   POST /api/notify/settings {bot, mode}  → the same                     (the owner's own signed-in session)
+// `mode` is on | urgent | off (commands/notify-settings.ts); the feed applies it for every device.
 
 export const NOTIFY_FEED_PATH = '/api/notify/feed'
+export const NOTIFY_SETTINGS_PATH = '/api/notify/settings'
 /** The idle timeout the daemon gives a feed request (seconds): the longest hold, and some. */
 export const FEED_IDLE_S = Math.ceil(FEED_MAX_WAIT_MS / 1000) + 30
 
-export async function notifyRoutes(req: Request, url: URL, ctx: RouteCtx, o: { feed: ChatFeed }): Promise<Response | null> {
+export interface NotifySettingsOpts {
+  /** This computer's home (where notify-settings.json is kept). */
+  home: string
+  /** This computer's bots. */
+  bots: () => Promise<string[]>
+}
+
+async function settingsRoute(req: Request, ctx: RouteCtx, o: NotifySettingsOpts): Promise<Response> {
+  const refused = requireFull(ctx.access)
+  if (refused) return refused
+  const answer = async () => {
+    const modes = readNotifyModes(o.home)
+    return Response.json({ bots: (await o.bots()).map(bot => ({ bot, mode: modes[bot] ?? 'on' })), modes: NOTIFY_MODES }, nostore)
+  }
+  if (req.method === 'GET') return answer()
+  if (req.method !== 'POST') return no('GET or POST only', 405)
+  // Who is told about and who is not is the owner's own call: a signed-in session, not the network alone.
+  const notOwner = requireOwnerSession(ctx)
+  if (notOwner) return notOwner
+  let body: { bot?: unknown; mode?: unknown }
+  try { body = (await req.json()) as typeof body } catch { return no('send {bot, mode} as JSON', 400) }
+  if (typeof body?.bot !== 'string' || !(await o.bots()).includes(body.bot)) return no('no such bot on this computer', 404)
+  if (!isNotifyMode(body.mode)) return no(`mode must be one of ${NOTIFY_MODES.join(', ')}`, 400)
+  writeNotifyMode(o.home, body.bot, body.mode)
+  return answer()
+}
+
+export async function notifyRoutes(req: Request, url: URL, ctx: RouteCtx, o: { feed: ChatFeed; settings?: NotifySettingsOpts }): Promise<Response | null> {
+  if (url.pathname === NOTIFY_SETTINGS_PATH && o.settings) return settingsRoute(req, ctx, o.settings)
   if (url.pathname !== NOTIFY_FEED_PATH) return null
   const refused = requireFull(ctx.access)
   if (refused) return refused

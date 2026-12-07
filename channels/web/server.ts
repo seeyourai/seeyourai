@@ -216,6 +216,8 @@ const mcp = new StdioMcpServer(
       '',
       'REPLIES. A message may start with a line like `[replying to your earlier message: "…"]`: the person tapped Reply on that message, so their text answers it, and the quote is already there, no lookup needed. The line also comes as the `reply_to` attribute (the id of that message). To answer one particular message yourself, pass its `id` as `reply_to` to `reply`.',
       '',
+      'PRIORITY. `reply` takes an optional `priority`: `urgent` only when the person must see it now (it reaches their phone and watch with a heads-up), `low` for what can wait; leave it out otherwise.',
+      '',
       'REACTIONS. When the human taps an emoji on a message you get a short note like `[reaction 👍 on your message "…"]` — an acknowledgment, not a question; do not reply to it unless it answers something you asked. To react yourself (e.g. a quick 👍 instead of a "got it" reply), call `react` with { thread, message_id, emoji } — message_id is the `id` of the message you are reacting to.',
       '',
       'THE CANVAS. The `canvas` tool puts something beside their conversation for them to look at: a page of the dashboard, or a small A2UI surface. A message like `[canvas tap: pick on b1 — {"item":"one"}]` is the human tapping something you put there; it is the human talking, answer it as you would a spoken request.',
@@ -233,6 +235,11 @@ const TOOLS = [
       properties: {
         text: { type: 'string', description: 'Message body.' },
         thread: { type: 'string', description: 'Thread id to reply into (the `thread` from the inbound message).' },
+        priority: {
+          type: 'string',
+          enum: ['low', 'normal', 'urgent'],
+          description: 'Optional. `urgent`: the person must see it now (a heads-up on their phone, on their watch). `low`: no buzz, they see it when they next look. Leave it out for a normal message.',
+        },
         reply_to: {
           type: 'string',
           description: 'Optional `id` of a message in this thread that your text answers. The chat then shows your message with a quote of it. Use it when several questions are open; leave it out for a plain answer.',
@@ -338,7 +345,7 @@ mcp.onRequest('tools/call', async req => {
   if (req.params.name === 'react') return react((req.params.arguments || {}) as Record<string, unknown>)
   if (req.params.name === 'canvas') return runCanvas(req.params.arguments, { dir: CHAT_DIR, bot: SELF })
   if (req.params.name !== 'reply') throw new Error(`unknown tool: ${req.params.name}`)
-  const args = (req.params.arguments || {}) as { text?: string; thread?: string; files?: unknown; reply_to?: unknown }
+  const args = (req.params.arguments || {}) as { text?: string; thread?: string; files?: unknown; reply_to?: unknown; priority?: unknown }
   let text = String(args.text ?? '')
   const thread = sanitizeId(String(args.thread ?? 'main'))
   const files = Array.isArray(args.files) ? args.files : []
@@ -358,7 +365,8 @@ mcp.onRequest('tools/call', async req => {
     try { replyTo = validReplyTo(args.reply_to, parseLines(readFileSync(threadFile(thread), 'utf8')) as never) } catch { /* no thread file yet */ }
   }
   const id = randomBytes(4).toString('hex')
-  const rec = { direction: 'out', text, ts: new Date().toISOString(), id, ...(replyTo ? { replyTo } : {}) }
+  const priority = args.priority === 'low' || args.priority === 'urgent' ? args.priority : undefined
+  const rec = { direction: 'out', text, ts: new Date().toISOString(), id, ...(replyTo ? { replyTo } : {}), ...(priority ? { priority } : {}) }
   await keepLine(threadFile(thread), rec)
   process.stderr.write(`web channel: replied to ${SELF}'s human in thread ${thread} (id ${id})\n`)
   const dropped = args.reply_to !== undefined && !replyTo ? ` (reply_to ignored: no message '${String(args.reply_to).slice(0, 64)}' in this thread)` : ''

@@ -642,6 +642,21 @@ and opening it clears its notification. **More** then says where it stands ("On 
 ![Home in the Android app, offering message notifications](media/notify-offer-phone.webp)
 ![More with message notifications on](media/notify-on-phone.webp)
 
+**Per bot, and what matters.** **More** lists this computer's bots under **Bots that notify you**, a
+switch each (on by default). Turn one off and it stops notifying on every device, the app and web
+push alike; **Urgent only** lets through just the messages the bot marks urgent. The bot sets that
+itself (`priority` on its reply: `urgent` when you must see it now, `low` for what can wait); you
+change the setting only from your own signed-in session. In Android's own notification settings
+each bot also has its own channel under **Bots** (and an "(urgent)" one you can let through Do Not
+Disturb), so sound and Do Not Disturb can be set per bot there too.
+
+![More: a switch for each bot, one on for urgent only, one off](media/notify-per-bot-phone.webp)
+
+**On a watch.** Android passes these notifications to a paired Wear OS watch by itself: one
+conversation per bot with a short line, Reply and Mark as read, and a tap on the watch opens the chat
+on the phone. A message marked low is silent and does not buzz the watch. The "Connected to
+<computer>" line stays on the phone. (Written to the platform's rules; not yet tried on a real watch.)
+
 **What leaves your network: nothing.** The app keeps one quiet connection to your own computer,
 at the address and with the sign-in the dashboard already uses; no push service or anyone else
 is involved. Android shows a silent "Connected to <computer>" line while it listens; turn off its

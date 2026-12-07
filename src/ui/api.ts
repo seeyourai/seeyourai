@@ -617,6 +617,10 @@ const getJSON = <T>(path: string): Promise<T> => requestJSON<T>(path)
 const postJSON = <T>(path: string, body: unknown): Promise<T> => requestJSON<T>(path, { method: 'POST', json: body ?? {} })
 
 
+/** GET /api/notify/settings: each bot of this computer and how its messages notify (on, urgent only, off). */
+export type NotifyMode = 'on' | 'urgent' | 'off'
+export interface NotifySettings { bots: { bot: string; mode: NotifyMode }[]; modes: NotifyMode[] }
+
 /** A bot's tool permission prompts (GET /api/bot/<name>/permissions): `available` false = sign-in is off here, so they cannot be answered from this page. */
 export interface BotPermissions { available: boolean; reason?: 'sign-in-off'; bot?: string; pending: PromptView[]; recent: PromptView[] }
 export type { PromptView }
@@ -873,6 +877,9 @@ export const api = {
   botActivity: (bot: string, limit = 100) =>
     getJSON<BotActivity>(`/api/bot/${encodeURIComponent(bot)}/activity?limit=${limit}`),
   usage: () => getJSON<Usage>('/api/usage'),
+  /** Which of this computer's bots notify the person (commands/notify-settings.ts); changing one needs the owner's own signed-in session. */
+  notifySettings: () => getJSON<NotifySettings>('/api/notify/settings'),
+  setNotifyMode: (bot: string, mode: NotifyMode) => postJSON<NotifySettings>('/api/notify/settings', { bot, mode }),
   capacity: (window: CapacityWindow) => getJSON<Capacity>(`/api/capacity?window=${window}`),
   /** Read the plan meter live, once, and update the cached reading. Full access only. */
   refreshPlan: () => postJSON<PlanMeter>('/api/capacity/plan', {}),

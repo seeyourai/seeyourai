@@ -31,7 +31,7 @@ class MessageActionReceiver : BroadcastReceiver() {
                     val error = try { send(app, bot, thread, text) } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
                     NotifyHub.post {
                         val shown = if (error == null) text else "Not sent ($error): $text"
-                        MessageNotifier.show(app, NotifyHub.inbox.replied(bot, label, thread, shown, isoNow()), alert = false)
+                        MessageNotifier.show(app, NotifyHub.inbox.replied(bot, label, thread, shown, isoNow()), newMessage = false)
                         pending.finish()
                     }
                 }, "seeyourai-reply").start()
