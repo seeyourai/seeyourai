@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { runLabel, runParts } from '../src/ui/run-label.ts'
+import { runLabel, runNote, runParts } from '../src/ui/run-label.ts'
 
 const label = (b: Parameters<typeof runParts>[0], drop: 0 | 1 | 2 = 0) => { const p = runParts(b); return p && runLabel(p, drop) }
 
@@ -31,5 +31,37 @@ describe('run label', () => {
     expect(runParts({ remote: {}, model: 'system-default' })).toBeNull()
     expect(label({ remote: {}, observedModel: 'claude-sonnet-5-5', effortSetting: { level: 'medium' } })).toBe('Claude · Sonnet 5.5 · medium')
     expect(label({ remote: {}, observedModel: 'qwen3:8b' })).toBe('qwen3:8b')
+  })
+})
+
+describe('run note (bot page, beside the status)', () => {
+  const now = Date.parse('2026-12-07T12:00:00Z')
+  test('observed model, friendly name, effort and its source', () => {
+    const n = runNote({ observedModel: 'claude-opus-5-5', observedModelAt: '2026-12-07T11:00:00Z', effortSetting: { level: 'medium', source: 'settings' } }, now)!
+    expect(n.text).toBe('Claude · Opus 5.5 · medium')
+    expect(n.stale).toBe(false)
+    expect(n.title).toContain('(settings)')
+  })
+  test('only declared: marked set:, muted', () => {
+    const n = runNote({ model: 'claude-sonnet-5-5' }, now)!
+    expect(n.text).toBe('set: Claude · Sonnet 5.5')
+    expect(n.stale).toBe(true)
+    expect(n.title).toContain('Not seen yet')
+  })
+  test('an old observation is muted, with its age', () => {
+    const n = runNote({ observedModel: 'claude-fable-5-2', observedModelAt: '2026-12-05T12:00:00Z' }, now)!
+    expect(n.text).toBe('Claude · Fable 5.2')
+    expect(n.stale).toBe(true)
+    expect(n.title).toContain('48 h ago')
+  })
+  test('unknown ids stay as-is; unknown effort is omitted', () => {
+    expect(runNote({ observedModel: 'claude-newthing-9', effort: 'default' }, now)!.text).toBe('Claude · claude-newthing-9')
+  })
+  test('nothing known, or an older computer: nothing', () => {
+    expect(runNote({ model: 'system-default', effort: 'unknown' }, now)).toBeNull()
+    expect(runNote({ remote: {}, model: null }, now)).toBeNull()
+  })
+  test('a provider bot: its declared model, not marked set:', () => {
+    expect(runNote({ provider: { name: 'ollama' }, model: 'qwen3.5:2b' }, now)!.text).toBe('Ollama · qwen3.5:2b')
   })
 })

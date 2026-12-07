@@ -16,6 +16,7 @@ import { scenes as chatMedia } from './scenes/chat-media.ts'
 import { scenes as chatHistory } from './scenes/chat-history.ts'
 import { scenes as chatStatus } from './scenes/chat-status.ts'
 import { scenes as chatTicks } from './scenes/chat-ticks.ts'
+import { scenes as botRuns } from './scenes/bot-runs.ts'
 import { scenes as chatReply } from './scenes/chat-reply.ts'
 import { scenes as computers } from './scenes/computers.ts'
 import { scenes as demo } from './scenes/demo.ts'
@@ -37,7 +38,7 @@ import { scenes as talkWide } from './scenes/talk-wide.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...remoteTabs, ...botList, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...chatReply, ...capacity, ...settings, ...permissions, ...buddy, ...appNotice, ...notifyRow]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...remoteTabs, ...botList, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...capacity, ...settings, ...permissions, ...buddy, ...appNotice, ...notifyRow]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {
