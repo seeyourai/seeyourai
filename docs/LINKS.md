@@ -79,7 +79,7 @@ server red. A bad cert on a *remote* host is still reported as down.
 
 ## Links from the other computers
 
-The Links page (More, then Links) lists every bot's links on this computer and on the other
+The Links page (Other, then Links) lists every bot's links on this computer and on the other
 seeyourai computers on your network. It asks each one for its bots' links, the way the bot list
 asks for their bots, so each computer works out its own links and nothing is guessed here.
 

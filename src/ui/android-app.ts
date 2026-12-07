@@ -1,4 +1,4 @@
-// The "Get the Android app" link on More: shown only when this dashboard offers a build
+// The "Get the Android app" link on Notifications: shown only when this dashboard offers a build
 // (GET /api/android/latest, commands/android-routes.ts), with its version. Pure, so the tests
 // compile it; anything that is not a well-formed answer means no link.
 

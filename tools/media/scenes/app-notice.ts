@@ -1,5 +1,5 @@
 // The quiet app notice: Home's one slim row (an update in the Android app, or "Get the Android app" in
-// an Android browser) and More's "up to date" line. The stage serves no Android build, so the scene
+// an Android browser) and the Notifications page's "up to date" line. The stage serves no Android build, so the scene
 // answers GET /api/android/latest itself, and fakes what an app or an Android browser would give the
 // page (window.seeyourai, the user agent) before the page loads, on a reload.
 
@@ -36,8 +36,8 @@ export const scenes: Scene[] = [
     ...base, path: '/', ready: drawn, act: androidBrowser,
     then: `${drawn} && !!document.querySelector('[data-testid=app-notice][data-kind=get]')`,
   }),
-  shot('app-notice-uptodate-phone', 'More in the Android app: a quiet "up to date" line with the installed version', 'home-channels', {
-    ...base, path: '/more', fullPage: true, ready: `!!document.querySelector('[data-testid=more]')`, act: inApp({ available: false }),
+  shot('app-notice-uptodate-phone', 'Notifications in the Android app: a quiet "up to date" line with the installed version', 'home-channels', {
+    ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: inApp({ available: false }),
     then: `!!document.querySelector('[data-testid=app-notice][data-kind=uptodate]')`,
   }),
 ]

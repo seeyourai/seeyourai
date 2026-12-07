@@ -1,5 +1,5 @@
 // "Get notified when a bot writes": the Android app's message notifications, offered on Home and
-// shown on More once on. The scene fakes what the app gives the page (window.seeyourai with the
+// shown on Notifications once on. The scene fakes what the app gives the page (window.seeyourai with the
 // `notify` capability, answering notify.status) before the page loads, on a reload. The Android
 // notification itself is drawn by Android, not the page, so it is not pictured here.
 
@@ -28,30 +28,30 @@ export const scenes: Scene[] = [
     ...base, path: '/', ready: drawn, act: inApp(off),
     then: `${drawn} && !!document.querySelector('[data-testid=notify-row][data-kind=offer]')`,
   }),
-  shot('notify-on-phone', 'More in the Android app: "Message notifications · On, connected to demo-host" with Turn off, and the battery line', 'home-channels', {
-    ...base, path: '/more', fullPage: true, ready: `!!document.querySelector('[data-testid=more]')`, act: inApp(on),
+  shot('notify-on-phone', 'Notifications in the Android app: "Message notifications · On, connected to demo-host" with Turn off, and the battery line', 'home-channels', {
+    ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: inApp(on),
     then: `!!document.querySelector('[data-testid=notify-row][data-kind=on]')`,
   }),
 ]
 
-// The More page's sound switch (a device choice, kept in this browser): turned on before the page loads.
+// The Notifications page's sound switch (a device choice, kept in this browser): turned on before the page loads.
 const soundOn = async (page: Page) => {
   await page.addInitScript(() => localStorage.setItem('sya:reply-sound', '1'))
   await page.reload()
 }
 
 scenes.push(
-  shot('reply-sound-phone', 'More on a phone: the "Play a sound when a bot replies" switch, turned on', 'home-channels', {
-    ...base, path: '/more', fullPage: true, ready: `!!document.querySelector('[data-testid=more]')`, act: soundOn,
+  shot('reply-sound-phone', 'Notifications on a phone: the "Play a sound when a bot replies" switch, turned on', 'home-channels', {
+    ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: soundOn,
     then: `!!document.querySelector('[data-testid=reply-sound][data-on=true]')`,
   }),
 )
 
-// Which bots notify: one switch each on More, one bot narrowed to urgent only, one off. The phone
+// Which bots notify: one switch each on Notifications, one bot narrowed to urgent only, one off. The phone
 // app's own message notifications row (above it) is the same page in the app.
 scenes.push(
-  shot('notify-per-bot-phone', 'More on a phone: "Bots that notify you", a switch for each bot, gardenbot on for urgent only, notesbot off', 'home-channels', {
-    ...base, path: '/more', fullPage: true, ready: `!!document.querySelector('[data-testid=more]')`, act: inApp(on),
+  shot('notify-per-bot-phone', 'Notifications on a phone: "Bots that notify you", a switch for each bot, gardenbot on for urgent only, notesbot off', 'home-channels', {
+    ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: inApp(on),
     then: `document.querySelectorAll('[data-testid=bot-notify-item]').length === 3`,
   }),
 )
@@ -73,8 +73,8 @@ scenes.push(
     motion: 'reduce', size: [1100, 760], path: '/', ready: drawn, act: unasked(true),
     then: `${drawn} && !!document.querySelector('[data-testid=push-offer]')`,
   }),
-  shot('push-switch-phone', 'More on a phone: the "Notify me when a bot writes" switch below the reply sound, off', 'home-channels', {
-    ...base, path: '/more', fullPage: true, ready: `!!document.querySelector('[data-testid=more]')`, act: unasked(false),
+  shot('push-switch-phone', 'Notifications on a phone: the "Notify me when a bot writes" switch below the reply sound, off', 'home-channels', {
+    ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: unasked(false),
     then: `!!document.querySelector('[data-testid=push-row][data-support=ok]')`,
   }),
 )

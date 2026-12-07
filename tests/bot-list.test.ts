@@ -227,8 +227,8 @@ describe('the column, drawn', () => {
     expect(html.split('aria-current="page"').length - 1).toBe(1)
     // One computer: no computer's name over the bots.
     expect(html).not.toContain('Bots · demo-host')
-    // The places at its foot, so nothing in the old navigation is out of reach; and the fold button is named.
-    for (const href of ['/activity', '/schedules', '/more']) expect(html).toContain(`href="${href}"`)
+    // Activity, Schedules and the Other section's pages, each its own row, so nothing is out of reach; and the fold button is named.
+    for (const href of ['/activity', '/schedules', '/notifications', '/usage']) expect(html).toContain(`href="${href}"`)
     expect(html).toContain('aria-label="Show pictures only"')
   })
 

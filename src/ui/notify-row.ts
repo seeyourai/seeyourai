@@ -69,7 +69,7 @@ export interface NotifyView {
 export const OFFER_TITLE = 'Get notified when a bot writes'
 export const OFFER_LINE = 'The app keeps a quiet connection to your own computer. Nothing goes through anyone else.'
 
-/** What the row says on More (null = nothing), and on Home (only the offer and a pause; null when dismissed). */
+/** What the row says on Notifications (null = nothing), and on Home (only the offer and a pause; null when dismissed). */
 export function notifyRow(i: { can: boolean; status: NotifyStatus | null; phase: NotifyPhase; dismissed: boolean }): { more: NotifyView | null; home: NotifyView | null } {
   if (!i.can || !i.status) return { more: null, home: null }
   const s = i.status

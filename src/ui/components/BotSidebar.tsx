@@ -3,8 +3,8 @@
 //
 // Top to bottom: Everything (Home, with "N need you"), one row per bot (its picture with its status mark,
 // its name, ONE line, an unread count or a filled "needs you"), grouped by computer only when there is
-// more than one, then the places the navigation has always had (Activity, Schedules, More; on a phone
-// also every page More lists, and Back, Forward and Reload for an app with no browser buttons). On a
+// more than one, then the places the navigation has always had (Activity, Schedules, then the "Other" section's pages; on a phone
+// all in the sheet, and Back, Forward and Reload for an app with no browser buttons). On a
 // wide screen it folds to pictures only, remembered on this device (shadcn's own cookie).
 //
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
@@ -15,7 +15,7 @@ import type { BotBrief } from '../api.ts'
 import { usePathname } from '../hooks.ts'
 import { isOpenBot, listSections, sidebarOpenFrom, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { badgeText, DESTS, menuItems, type PageId } from '../nav.ts'
+import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
 
 export { sidebarOpenFrom }
@@ -77,23 +77,31 @@ function BotItem({ b, f, route, seenTs, onPick }: { b: BotBrief; f: RowFacts; ro
   )
 }
 
-/** The places at the bottom: on a wide screen Activity, Schedules and More (Bots is Everything, above). */
+/** The pages under the bots on a wide screen: Activity, Schedules, then the "Other" label and every page of that
+ *  section at the same level (Bots is Everything, above). */
 function Places({ route }: { route: SidebarRoute }) {
-  const items = menuItems(route).filter(i => i.level === 0 && i.id !== 'bots')
-  const icon = Object.fromEntries(DESTS.map(d => [d.id, d.icon]))
-  return (
-    <SidebarMenu aria-label="Pages">
-      {items.map(i => (
+  const items = menuItems(route).filter(i => i.id !== 'bots')
+  const split = items.findIndex(i => i.group === 'other')
+  const row = (i: (typeof items)[number]) => (
         <SidebarMenuItem key={i.id}>
           <SidebarMenuButton asChild isActive={!!i.current} tooltip={i.label} className="h-10 gap-3 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:justify-center">
             <Link to={i.href} current={i.current === 'location' ? 'location' : i.current === 'page'}>
-              <span aria-hidden className="w-10 flex-none text-center text-[16px] group-data-[collapsible=icon]:w-auto">{icon[i.id]}</span>
+              <span aria-hidden className="w-10 flex-none text-center text-[16px] group-data-[collapsible=icon]:w-auto">{i.icon}</span>
               <span className="text-[14px] text-dim group-data-[collapsible=icon]:hidden">{i.label}</span>
             </Link>
           </SidebarMenuButton>
         </SidebarMenuItem>
-      ))}
-    </SidebarMenu>
+  )
+  return (
+    <>
+      <SidebarGroup className="pt-0" data-testid="sidebar-places">
+        <SidebarMenu aria-label="Pages">{items.slice(0, split).map(row)}</SidebarMenu>
+      </SidebarGroup>
+      <SidebarGroup data-testid="sidebar-other">
+        <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">{OTHER_LABEL}</SidebarGroupLabel>
+        <SidebarMenu aria-label={OTHER_LABEL}>{items.slice(split).map(row)}</SidebarMenu>
+      </SidebarGroup>
+    </>
   )
 }
 
@@ -152,6 +160,7 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
             </SidebarMenu>
           </SidebarGroup>
         ))}
+        {!isMobile && <Places route={route} />}
         {/* A phone: every page the Menu has always listed, and Back, Forward and Reload (Bots is Everything,
             above), scrolling with the bots so a long list never squeezes them. */}
         {isMobile && (
@@ -160,11 +169,8 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
           </SidebarGroup>
         )}
       </SidebarContent>
-      {!isMobile && (
-        <SidebarFooter className="border-t border-sidebar-border">
-          <Places route={route} />
-          {signOut}
-        </SidebarFooter>
+      {!isMobile && signOut && (
+        <SidebarFooter className="border-t border-sidebar-border">{signOut}</SidebarFooter>
       )}
       <SidebarRail />
     </Sidebar>

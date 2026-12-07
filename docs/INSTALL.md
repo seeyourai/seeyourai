@@ -72,7 +72,7 @@ such as `v2026.12.2-beta.1` only when named). From then on, `seeyourai update` u
 
 The release also carries the Android app, `seeyourai-android.apk`. The installer fetches it
 for the dashboard to offer (checked against the same `SHA256SUMS`), so the phone's first copy
-comes from the dashboard's **More**, **Get the Android app**, or straight from the release's
+comes from the dashboard's **Notifications**, **Get the Android app**, or straight from the release's
 page; from then on the app updates itself from the dashboard. A release without it changes
 nothing. See [apps/android/README.md](../apps/android/README.md).
 

@@ -13,13 +13,13 @@
 //     an installed app (isInstalled: display-mode standalone, window-controls-overlay or minimal-ui,
 //     or iOS's navigator.standalone), where it can work and has not been answered yet (pushOffer).
 //     In a plain browser tab there is no offer and nothing ever asks by itself: the owner does not
-//     want a site's "allow notifications?" there. The switch on More stays, and the browser's
+//     want a site's "allow notifications?" there. The switch on Notifications stays, and the browser's
 //     question comes only from the person's own tap on it. Never in the Android app, which has its
 //     own (notify-row.ts).
 //   - Once the browser allows notifications for this site, this device is subscribed by itself, with
 //     no prompt (autoSubscribeDue): every bot, every message addressed to the person (the daemon's
 //     feed and the per-bot settings decide which, commands/chat-feed.ts).
-//   - Turning it off on More is remembered on this device (PUSH_OFF_KEY), so it stays off until it
+//   - Turning it off on Notifications is remembered on this device (PUSH_OFF_KEY), so it stays off until it
 //     is turned on again there or from the offer.
 
 export interface PushEnv {

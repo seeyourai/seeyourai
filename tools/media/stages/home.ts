@@ -1,4 +1,4 @@
-// Home, a bot's tabs, More and Activity. On demo-host: helperbot (Telegram, mail and web; two
+// Home, a bot's tabs, Notifications and Activity. On demo-host: helperbot (Telegram, mail and web; two
 // schedules; a voice thread and a transcript with Telegram, mail and schedule traffic),
 // researchbot (mail and web; it crashed once, last night; on a turn right now) and homebot (Telegram declared but not
 // running: it "needs you", and its watchdog log shows the relaunches that did not bring Telegram

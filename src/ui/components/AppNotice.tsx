@@ -1,4 +1,4 @@
-// The quiet app notice (ui/app-notice.ts decides): one slim row on Home, one line on More. No modal,
+// The quiet app notice (ui/app-notice.ts decides): one slim row on Home, one line on Notifications. No modal,
 // nothing animated. Home's row is dismissed with ×, remembered in this browser for that version, so
 // a newer build brings it back. In the Android app an update is installed by the app itself: with an
 // app that has `app.install` (update >= 2) the row has an Update button, else it says the app will offer it.

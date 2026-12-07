@@ -15,7 +15,7 @@ import { useAnswerWorker, useAutoPush } from './usePush.ts'
 
 const SOUND_EVENT = 'sya:reply-sound-changed'
 
-/** The sound switch on More: this device's choice, live. */
+/** The sound switch on Notifications: this device's choice, live. */
 export function useReplySound(): [boolean, (on: boolean) => void] {
   const on = useSyncExternalStore(
     cb => { window.addEventListener(SOUND_EVENT, cb); window.addEventListener('storage', cb); return () => { window.removeEventListener(SOUND_EVENT, cb); window.removeEventListener('storage', cb) } },
