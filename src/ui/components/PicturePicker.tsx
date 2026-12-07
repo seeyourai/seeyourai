@@ -1,13 +1,17 @@
 // "Picture" in a bot's Settings: how the bot is drawn on every page. Three ways: its avatar (a still of it), an
 // emoji, or one or two characters, the last two on a colour from a fixed palette. A preview at every size
 // shows what it will look like, and Save makes it so (BOT_PICTURE in the bot's declaration; no restart).
-// Also the "Give <bot> a face" nudge on a bot's page, which leads here until a picture is chosen.
+// Under Avatar: the avatars to choose from as a grid of stills (Eye-bot, the bot's own model when it has one,
+// and "Add your own (.vrm)", which opens the upload; the server checks the file, commands/avatar-routes.ts).
+// Taking the own model off moves it aside (avatar.vrm.bak). Also the "Give <bot> a face" nudge on a bot's page, which leads here until a picture is chosen.
 
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
 import { botPictureOf, picturesVersion, subscribePictures } from '../bot-identity.ts'
 import { botTabHref } from '../bot-tabs.ts'
-import { nudgeKey, SUGGESTED_EMOJI } from '../bot-picture.ts'
+import { avatarTiles, nudgeKey, removeOwnPrompt, SUGGESTED_EMOJI, WAY_HINTS } from '../bot-picture.ts'
+import { hasOwn } from '../avatar/BotAvatar.tsx'
+import { ensureOwnStill } from '../avatar/own-still.ts'
 import { cleanPictureText, isOneEmoji, parsePicture, PICTURE_COLORS, pictureColorOf, type PictureColorId } from '../../lib/bot/picture.ts'
 import { BotPicture, type PictureSize } from './BotPicture.tsx'
 import { ErrorBox } from './basics.tsx'
@@ -42,6 +46,10 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
+  // Whether it has a model of its own: from its still at first, then from the daemon.
+  const [own, setOwn] = useState(ownStill)
+  const input = useRef<HTMLInputElement | null>(null)
+  useEffect(() => { let live = true; void hasOwn(bot).then(h => { if (!live) return; setOwn(h); if (h) void ensureOwnStill(bot) /* a model put there by hand has no still yet */ }); return () => { live = false } }, [bot])
 
   const value = draftValue(way, emoji, text, color)
   const save = async (body: Parameters<typeof api.setPicture>[1], said: string) => {
@@ -51,6 +59,31 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
       await api.bots() // registers it: every picture of the bot on this page redraws
       setDone(said)
       onSaved?.()
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  /** Their model: stored, a still made of it, and chosen as the picture. */
+  const upload = async (file: File) => {
+    setBusy(true); setErr(null); setDone(null)
+    try {
+      const r = await api.setAvatar(bot, file)
+      const still = await ensureOwnStill(bot, { force: true })
+      await api.setPicture(bot, { kind: 'avatar' })
+      await api.bots() // every picture of the bot redraws
+      setOwn(true); setWay('avatar')
+      setDone(`${file.name} (${(r.size / 1024 / 1024).toFixed(1)} MB) is ${bot}'s avatar now.${still ? '' : ' Its picture elsewhere stays Eye-bot: a still of it could not be made here.'}`)
+      onSaved?.()
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  const removeOwn = async () => {
+    if (!window.confirm(removeOwnPrompt(bot))) return
+    setBusy(true); setErr(null); setDone(null)
+    try {
+      const r = await api.resetAvatar(bot)
+      await api.bots().catch(() => null) // its still went aside too: every picture of it redraws as Eye-bot
+      setOwn(false)
+      setDone(r.moved ? `${bot} wears Eye-bot again; its own model is kept as avatar.vrm.bak.` : `${bot} already wears Eye-bot.`)
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
@@ -83,12 +116,35 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
             <TabsTrigger value="emoji">Emoji</TabsTrigger>
             <TabsTrigger value="text">Letters</TabsTrigger>
           </TabsList>
-          <TabsContent value="avatar" className="text-sm text-muted-foreground" data-testid="picture-avatar-about">
-            {ownStill
-              ? <>A still of {bot}'s own model, the one the Talk page shows.</>
-              : <>A still of {bot}'s avatar, the one the Talk page shows: Eye-bot, in the colour worked out from its name, until it has a model of its own (Upload .vrm, under Avatar).</>}
+          <TabsContent value="avatar" className="flex flex-col gap-3" data-testid="picture-avatar-about">
+            <p className="text-sm text-muted-foreground">{WAY_HINTS.avatar} The Talk page shows the same one; the other pages show a still of it.</p>
+            <div role="radiogroup" aria-label="Avatars" data-testid="avatar-grid" className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-2">
+              {avatarTiles({ bot, own, avatarChosen: way === 'avatar' }).map(t => t.id === 'add' ? (
+                <button key={t.id} type="button" data-testid="avatar-add" disabled={busy} onClick={() => input.current?.click()}
+                  className="flex min-h-32 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-line bg-transparent p-3 text-center outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50">
+                  <span className="grid size-16 place-items-center rounded-full border border-dashed border-line text-2xl text-muted-foreground" aria-hidden>+</span>
+                  <span className="text-sm font-medium">{busy ? 'Working…' : t.label}</span>
+                  <span className="text-xs text-muted-foreground">{t.note}</span>
+                </button>
+              ) : (
+                <div key={t.id} className="flex flex-col gap-1">
+                  <button type="button" role="radio" aria-checked={t.selected} data-testid={`avatar-${t.id}`} disabled={busy}
+                    onClick={() => t.id === 'eyebot' && own ? void removeOwn() : setWay('avatar')}
+                    className={`flex min-h-32 flex-col items-center justify-center gap-1 rounded-lg border bg-transparent p-3 text-center outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${t.selected ? 'border-foreground ring-1 ring-foreground' : 'border-line'}`}>
+                    <BotPicture bot={bot} size="lg" picture="avatar" still={t.id === 'eyebot' ? null : undefined} emoji="" />
+                    <span className="text-sm font-medium">{t.label}</span>
+                    <span className="text-xs text-muted-foreground">{t.note}</span>
+                  </button>
+                  {t.id === 'own' && <Button type="button" variant="ghost" size="sm" className="h-auto whitespace-normal py-1.5 text-xs text-muted-foreground" disabled={busy} data-testid="avatar-remove-own" onClick={() => void removeOwn()}>Remove your own model</Button>}
+                </div>
+              ))}
+            </div>
+            <input ref={input} type="file" accept=".vrm,model/gltf-binary" hidden data-testid="avatar-file"
+              onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(f) }} />
+            <p className="text-xs text-faint">Your own: a <code>.vrm</code> (VRM 1.0) of up to 30 MB. It is shown in its own colours, with {bot}'s name only if it has a <code>NameTag</code> mesh.</p>
           </TabsContent>
           <TabsContent value="emoji" className="flex flex-col gap-3">
+            <p className="text-sm text-muted-foreground">{WAY_HINTS.emoji}</p>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`pic-emoji-${bot}`}>One emoji</Label>
               <Input id={`pic-emoji-${bot}`} value={emoji} onChange={e => setEmoji(e.target.value.trim())} placeholder="🦊" inputMode="text" autoComplete="off" aria-invalid={!!emoji && !isOneEmoji(emoji)} className="max-w-32 text-xl" />
@@ -102,6 +158,7 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
             {swatches}
           </TabsContent>
           <TabsContent value="text" className="flex flex-col gap-3">
+            <p className="text-sm text-muted-foreground">{WAY_HINTS.text}</p>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`pic-text-${bot}`}>One or two characters</Label>
               <Input id={`pic-text-${bot}`} value={text} onChange={e => setText(e.target.value.trim())} placeholder="GB" maxLength={4} autoComplete="off" aria-invalid={!!text && !cleanPictureText(text)} className="max-w-32 text-xl uppercase" />

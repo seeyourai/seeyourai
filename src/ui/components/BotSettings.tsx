@@ -9,7 +9,6 @@ import { ErrorBox, Loading } from './basics.tsx'
 import { ChannelChips, LinksSection } from './bot-badges.tsx'
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES, parseBotCmd } from '../botcmd.ts'
 import { ProviderPanel } from './ProviderPanel.tsx'
-import { AvatarPanel } from './AvatarPanel.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
@@ -324,7 +323,6 @@ export function BotConfigPanel({ bot }: { bot: string }) {
       {entries === null ? <Loading what="config" /> : (
         <div className="mt-2.5">
           <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
-          <AvatarPanel bot={bot} />
           {groupConfig(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
             const telegram = g.title === TELEGRAM_GROUP

@@ -1,5 +1,5 @@
 // What the bot is really doing (BotBanner, above a bot page's tabs; BotHelp when it is broken), and start, stop, restart,
-// remove (BotAdmin, on its Settings tab). The page reads the state once (useBotState) and hands
+// (BotAdmin, "This bot", on its Settings tab) and remove (BotRemove, its "Danger zone", last on that tab). The page reads the state once (useBotState) and hands
 // it to both.
 
 import { useEffect, useState } from 'react'
@@ -55,10 +55,25 @@ export function BotBanner({ live, settings }: {
   )
 }
 
-export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot; onRemoved: (did: string[]) => void }) {
+/** The outcome of an action that outlasted its request. */
+async function outcome(bot: string, what: string): Promise<{ did?: string[] }> {
+  for (let i = 0; i < 240; i++) {
+    await new Promise(r => setTimeout(r, 1000))
+    const st = await api.botState(bot)
+    if (st.job?.what === what && !st.job.running) {
+      if (st.job.failed) throw new Error(st.job.failed.error)
+      return st.job.result ?? {}
+    }
+  }
+  throw new Error('It is taking very long; look again later.')
+}
+
+/** "Running" / "Stopped" / "Stuck", in a word. */
+export const stateWord = (state: string | undefined): string => (!state ? 'Looking…' : state === 'stopped' ? 'Stopped' : state === 'stuck' ? 'Stuck' : 'Running')
+
+export function BotAdmin({ bot, live }: { bot: string; live: LiveBot }) {
   const { state: s, reload } = live
-  const [ask, setAsk] = useState<'stop' | 'remove' | 'restart' | null>(null)
-  const [typed, setTyped] = useState('')
+  const [ask, setAsk] = useState<'stop' | 'restart' | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [did, setDid] = useState<string[]>([])
   const [err, setErr] = useState<string | null>(null)
@@ -77,26 +92,12 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
     return () => clearInterval(t)
   }, [stoppedAt])
 
-  /** The outcome of an action that outlasted its request. */
-  const outcome = async (what: string): Promise<{ did?: string[] }> => {
-    for (let i = 0; i < 240; i++) {
-      await new Promise(r => setTimeout(r, 1000))
-      const st = await api.botState(bot)
-      if (st.job?.what === what && !st.job.running) {
-        if (st.job.failed) throw new Error(st.job.failed.error)
-        return st.job.result ?? {}
-      }
-    }
-    throw new Error('It is taking very long; look again later.')
-  }
-
-  const act = async (what: 'start' | 'stop' | 'remove') => {
+  const act = async (what: 'start' | 'stop') => {
     setBusy(what); setErr(null); setDid([]); setStoppedAt(0)
     try {
-      const first = await api.botAction(bot, what, what === 'remove' ? typed : undefined)
-      const r = first.pending ? await outcome(what) : first
-      setAsk(null); setTyped('')
-      if (what === 'remove') return onRemoved(r.did ?? [])
+      const first = await api.botAction(bot, what)
+      const r = first.pending ? await outcome(bot, what) : first
+      setAsk(null)
       setDid(r.did ?? [])
       if (what === 'stop') { setStoppedAt(Date.now()); setNow(Date.now()) }
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
@@ -118,7 +119,7 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
     finally { brief.reload() }
   }
 
-  const open = (what: typeof ask) => { setAsk(a => (a === what ? null : what)); setTyped(''); setErr(null) }
+  const open = (what: typeof ask) => { setAsk(a => (a === what ? null : what)); setErr(null) }
   const running = s ? s.state !== 'stopped' : true
   const back = stoppedAt > 0 && running
   const watching = stoppedAt > 0 && !back
@@ -126,11 +127,14 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
     <Card className="mb-[18px] gap-0 p-4" data-testid="bot-admin">
       {back && <div className="mb-2.5"><ErrorBox error={`Something started ${bot} again${s?.service ? ` (its ${s.service.manager} service is ${s.service.id})` : ''}.`} /></div>}
 
+      <div className="mb-3 flex flex-wrap items-baseline gap-2">
+        <h2 className="text-base font-semibold">This bot</h2>
+        <span className="text-sm text-muted-foreground" data-testid="bot-state-word">{stateWord(s?.state)}</span>
+      </div>
       <div className="flex flex-wrap gap-2">
         {s && !running && <Button disabled={!!busy} onClick={() => act('start')}>{busy === 'start' ? 'Starting…' : 'Start'}</Button>}
         {s && running && !s.managed && <Button variant="outline" disabled={!!busy} onClick={() => open('stop')}>{busy === 'stop' ? 'Stopping…' : 'Stop'}</Button>}
         {running && <Button variant="outline" disabled={!!busy} onClick={() => open('restart')}>{busy === 'restart' ? 'Restarting…' : 'Restart'}</Button>}
-        {s && !s.managed && <Button variant="destructive" disabled={!!busy} onClick={() => open('remove')}>{busy === 'remove' ? 'Removing…' : 'Remove'}</Button>}
       </div>
       {s?.managed && <div className="small muted wrap mt-2.5">{s.managed}</div>}
 
@@ -153,21 +157,47 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
           {s.service && <p className="small muted wrap">Its {s.service.manager} service ({s.service.id}) is unloaded too, so nothing starts it again now. At your next login it starts again, unless you delete {s.service.file}.</p>}
         </Ask>
       )}
-      {ask === 'remove' && s && (
-        <Ask text={`Remove ${bot} from this machine?`} action="Remove it" onYes={() => act('remove')} onNo={() => setAsk(null)} busy={!!busy} disabled={typed !== bot} danger>
+      {err && <div className="mt-3"><ErrorBox error={err} /></div>}
+      {did.length > 0 && <ul className="small muted wrap mt-3 mb-0 mx-0 pl-[18px]">{did.map(d => <li key={d}>{d}</li>)}</ul>}
+      {watching && <div className="small muted mt-1.5">{now - stoppedAt < WATCH_MS ? 'Watching that it stays stopped…' : 'Still stopped.'}</div>}
+    </Card>
+  )
+}
+
+/** The last thing on a bot's Settings: taking the bot off this machine. Asks first, and names the bot. */
+export function BotRemove({ bot, live, onRemoved }: { bot: string; live: LiveBot; onRemoved: (did: string[]) => void }) {
+  const { state: s, reload } = live
+  const [asking, setAsking] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  if (s?.managed) return null // another system runs it: BotAdmin says so, and it is not ours to remove
+  const remove = async () => {
+    setBusy(true); setErr(null)
+    try {
+      const first = await api.botAction(bot, 'remove', typed)
+      const r = first.pending ? await outcome(bot, 'remove') : first
+      onRemoved(r.did ?? [])
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false); void reload() }
+  }
+  return (
+    <Card className="mt-6 gap-0 border-destructive/40 p-4" data-testid="bot-danger-zone">
+      <h2 className="text-base font-semibold text-destructive">Danger zone</h2>
+      <p className="small muted mt-1 mb-3">Remove {bot} from this machine. Its folder stays on disk.</p>
+      <div><Button variant="destructive" disabled={busy} onClick={() => { setAsking(a => !a); setTyped(''); setErr(null) }}>Remove {bot}…</Button></div>
+      {asking && (
+        <Ask text={`Remove ${bot}? Its folder stays on disk.`} action="Remove it" onYes={() => void remove()} onNo={() => setAsking(false)} busy={busy} disabled={typed !== bot} danger>
           <p className="small muted wrap">
-            It is stopped, and its declaration{s.envPath ? ` (${s.envPath})` : ''} is deleted. Its folder is not touched; it stays at:
-            <Command>{s.dir ?? ''}</Command>
-            {s.service && <>Its service file stays too: {s.service.file}</>}
+            {bot} is stopped, and its declaration{s?.envPath ? ` (${s.envPath})` : ''} is deleted. Its folder, memory and files are not touched; they stay at:
+            <Command>{s?.dir ?? ''}</Command>
+            {s?.service && <>Its service file stays too: {s.service.file}</>}
           </p>
           <Label htmlFor="ba-name" className="mb-1.5">Type <b>{bot}</b> to remove it</Label>
           <Input id="ba-name" value={typed} autoCapitalize="off" autoCorrect="off" spellCheck={false} autoComplete="off" onChange={e => setTyped(e.target.value)} />
         </Ask>
       )}
-
       {err && <div className="mt-3"><ErrorBox error={err} /></div>}
-      {did.length > 0 && <ul className="small muted wrap mt-3 mb-0 mx-0 pl-[18px]">{did.map(d => <li key={d}>{d}</li>)}</ul>}
-      {watching && <div className="small muted mt-1.5">{now - stoppedAt < WATCH_MS ? 'Watching that it stays stopped…' : 'Still stopped.'}</div>}
     </Card>
   )
 }

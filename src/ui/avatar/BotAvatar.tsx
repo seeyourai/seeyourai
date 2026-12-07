@@ -32,7 +32,7 @@ export function loadRenderer(): Promise<Renderer> {
 export type AvatarShown = 'own' | 'default' | 'none'
 
 /** Whether the bot has a model of its own that may be shown. A bot on another host always wears the default. */
-async function hasOwn(bot: string): Promise<boolean> {
+export async function hasOwn(bot: string): Promise<boolean> {
   if (bot.includes('@')) return false
   try { return (await fetch(ownAvatarUrl(bot), { method: 'HEAD', cache: 'no-cache' })).ok } catch { return false }
 }

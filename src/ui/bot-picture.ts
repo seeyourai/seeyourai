@@ -61,3 +61,31 @@ export const nudgeKey = (bot: string): string => `sya:picture-nudge-off:${bot}`
 
 /** A few emoji to tap, for a keyboard that makes one hard to type. */
 export const SUGGESTED_EMOJI = ['🤖', '🦊', '🐙', '🦉', '🌱', '🔧', '📚', '🏠', '🎧', '🚀', '🧠', '🐝'] as const
+
+/** What each way of being drawn is, in a line: shown under the Avatar / Emoji / Letters choice. */
+export const WAY_HINTS = {
+  avatar: 'A character: a ready-made one, or your own model.',
+  emoji: 'One emoji on a colour you pick.',
+  text: 'One or two letters on a colour you pick.',
+} as const
+
+/** A tile in the Avatar grid: a ready-made avatar, the bot's own model, or the way to add one. */
+export interface AvatarTile { id: 'eyebot' | 'own' | 'add'; label: string; note: string; selected: boolean }
+
+/**
+ * The tiles under Avatar, in order. The ready-made avatars are the ones the app ships (only Eye-bot, in the
+ * colour worked out from the bot's name); then the bot's own model when it has one, marked "Your own"; then
+ * "Add your own (.vrm)". The Talk page draws the own model when there is one and Eye-bot when not, so the
+ * selected tile is the one the Talk page shows too.
+ */
+export function avatarTiles(o: { bot: string; own: boolean; avatarChosen: boolean }): AvatarTile[] {
+  return [
+    { id: 'eyebot', label: 'Eye-bot', note: `In ${o.bot}'s colour`, selected: o.avatarChosen && !o.own },
+    ...(o.own ? [{ id: 'own' as const, label: 'Your own', note: 'Your model (.vrm)', selected: o.avatarChosen }] : []),
+    { id: 'add', label: 'Add your own (.vrm)', note: o.own ? 'Replace your model' : 'Upload a model', selected: false },
+  ]
+}
+
+/** The question asked before a bot's own model is taken off (it is kept aside, never deleted). */
+export const removeOwnPrompt = (bot: string): string =>
+  `Remove ${bot}'s own model? ${bot} wears Eye-bot again, here and on the Talk page. The file is kept in its folder as avatar.vrm.bak.`
