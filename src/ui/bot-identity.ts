@@ -31,14 +31,16 @@ export function registerBots(names: Iterable<string>): void {
 export const botColor = (name: string): string =>
   `hsl(${botHues.get(name) ?? hashInt(name) % 360} 62% 58%)`
 
-// Each bot's BOT_PICTURE (and the BOT_EMOJI it replaces), as the fleet reports them, registered like
+// Each bot's BOT_PICTURE (and the BOT_EMOJI it replaces, and the version of the still of its own
+// avatar when it has one), as the fleet reports them, registered like
 // the hues; BotPicture reads them here so a row needs no setting passed down. A change tells
 // whoever draws a picture (a picker that saved), through the subscription.
-const botPictures = new Map<string, { picture: string; emoji: string }>()
+export interface KnownPicture { picture: string; emoji: string; still: string }
+const botPictures = new Map<string, KnownPicture>()
 const pictureListeners = new Set<() => void>()
 let pictureVersion = 0
 
-export const botPictureOf = (name: string): { picture: string; emoji: string } | null => botPictures.get(name) ?? null
+export const botPictureOf = (name: string): KnownPicture | null => botPictures.get(name) ?? null
 export const subscribePictures = (fn: () => void): (() => void) => {
   pictureListeners.add(fn)
   return () => { pictureListeners.delete(fn) }
@@ -46,13 +48,13 @@ export const subscribePictures = (fn: () => void): (() => void) => {
 export const picturesVersion = (): number => pictureVersion
 
 /** What the fleet reports for each bot; a bot that reports neither loses an old one. */
-export function registerPictures(bots: Iterable<{ bot: string; picture?: string | null; emoji?: string | null }>): void {
+export function registerPictures(bots: Iterable<{ bot: string; picture?: string | null; emoji?: string | null; avatarStill?: string | null }>): void {
   let changed = false
   for (const b of bots) {
-    const next = { picture: b.picture ?? '', emoji: b.emoji ?? '' }
+    const next = { picture: b.picture ?? '', emoji: b.emoji ?? '', still: b.avatarStill ?? '' }
     const old = botPictures.get(b.bot)
-    if (old && old.picture === next.picture && old.emoji === next.emoji) continue
-    if (next.picture || next.emoji) botPictures.set(b.bot, next)
+    if (old && old.picture === next.picture && old.emoji === next.emoji && old.still === next.still) continue
+    if (next.picture || next.emoji || next.still) botPictures.set(b.bot, next)
     else if (!botPictures.delete(b.bot)) continue
     changed = true
   }

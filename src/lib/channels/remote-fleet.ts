@@ -34,6 +34,8 @@ export interface RemoteFleetBot {
   effortSetting?: { level: string; source: string }
   emoji?: string
   picture?: string
+  /** The version of the still of its own avatar, as its host lists it (read through avatar-still); absent from an older host. */
+  avatarStill?: string
   uptimeSince?: string | null
   lastActive?: string | null
   observedModel?: string
@@ -91,6 +93,8 @@ function pickRemoteDetail(b: Record<string, unknown>): Partial<RemoteFleetBot> {
   for (const k of ['model', 'effort', 'emoji', 'picture', 'observedModel', 'observedModelAt'] as const) {
     if (typeof b[k] === 'string') (out as Record<string, unknown>)[k] = b[k]
   }
+  // A version goes into a URL here: only its own short shape crosses.
+  if (typeof b.avatarStill === 'string' && /^[a-z0-9-]{1,40}$/.test(b.avatarStill)) out.avatarStill = b.avatarStill
   const es = b.effortSetting as { level?: unknown; source?: unknown } | null | undefined
   if (es && typeof es.level === 'string' && typeof es.source === 'string') out.effortSetting = { level: es.level, source: es.source }
   for (const k of ['uptimeSince', 'lastActive'] as const) {

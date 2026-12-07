@@ -203,7 +203,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await botAdminRoutes(req, url, ctx, {
         seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: opts.botAdmin,
       })) ??
-      (await avatarRoutes(req, url, ctx, opts)) ??
+      (await avatarRoutes(req, url, ctx, { ...opts, remote })) ??
       (await androidRoutes(req, url, ctx, opts)) ??
       (await setupRoutes(req, url, ctx, { seeyouraiHome: homeOf(opts), port: opts.port, hasSession: opts.hasSession, deps: opts.setup })) ??
       (await updateRoutes(req, url, ctx, {

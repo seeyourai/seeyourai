@@ -10,6 +10,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEven
 import { createBuddyState } from '../../../packages/buddy-sdk/src/state.ts'
 import { followTalk, type TalkEvents } from '../../../packages/buddy-sdk/src/talk.ts'
 import { avatarColors } from './avatar-color.ts'
+import { ensureOwnStill } from './own-still.ts'
 
 type Renderer = typeof import('../../../packages/buddy-sdk/src/three.ts')
 type VrmBuddy = Awaited<ReturnType<Renderer['createVrmBuddy']>>
@@ -21,7 +22,7 @@ export const ownAvatarUrl = (bot: string) => `/api/bot/${encodeURIComponent(bot)
 
 let renderer: Promise<Renderer> | null = null
 /** The renderer bundle, imported once. Through a variable, so the page's own build leaves it alone. */
-function loadRenderer(): Promise<Renderer> {
+export function loadRenderer(): Promise<Renderer> {
   const url: string = RENDERER_URL
   renderer ??= (import(/* @vite-ignore */ url) as Promise<Renderer>).catch(e => { renderer = null; throw e })
   return renderer
@@ -85,6 +86,8 @@ export function BotAvatar({ bot, fallback, talk, touch = false, onShown, classNa
       if (!b && !gone) b = await make(EYEBOT_URL, { name: bot, hueShift: avatarColors(bot).hueShift })
       if (!b || gone) return
       buddy.current = b
+      // A bot whose own model has no still yet (put in its folder by hand, or before stills): make it, so the other pages draw it.
+      if (s === 'own') void ensureOwnStill(bot)
       if (talk) {
         // Feelings stay off: a reply's words are not read for one (followTalk's default reads a
         // `feeling` field the talk page's replies never carry; this says so out loud).

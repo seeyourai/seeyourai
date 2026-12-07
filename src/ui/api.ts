@@ -61,6 +61,8 @@ export interface FleetBot {
   costMonth?: number
   /** Its picture setting (BOT_PICTURE: `avatar`, `emoji:🦊:amber`, `text:GB:teal`); '' = none chosen (lib/bot/picture.ts). */
   picture?: string
+  /** The version of the still of its own avatar (`/api/bot/<bot>/avatar-still?v=`), when it has one; absent: Eye-bot. */
+  avatarStill?: string
   /** BOT_EMOJI from before pictures: still worn until a picture is chosen. */
   emoji?: string
   /** Started before the last update: runs the old code until it restarts. */
@@ -165,7 +167,7 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'emoji' | 'lastChat' | 'lastActivity'> &
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'startedVersion' | 'startedKind' | 'startedPath'>>
 export interface BotList {
   generatedAt: string
@@ -578,7 +580,7 @@ function signInIfAsked(status: number, body: unknown): void {
  */
 async function request(
   path: string,
-  o: { method?: 'GET' | 'POST'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal } = {},
+  o: { method?: 'GET' | 'POST' | 'PUT'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal } = {},
 ): Promise<Response> {
   const type = o.json !== undefined ? 'application/json' : o.type
   const res = await fetch(path, {
@@ -907,7 +909,10 @@ export const api = {
   /** Set the bot's own avatar: the .vrm file is the body (commands/avatar-routes.ts). */
   setAvatar: (bot: string, file: File) =>
     requestJSON<{ ok: true; size: number }>(`/api/bot/${encodeURIComponent(bot)}/avatar`, { method: 'POST', body: file, type: 'model/gltf-binary' }),
-  /** Use the default avatar again (the bot's own is moved aside to avatar.vrm.bak). */
+  /** Keep a still of the bot's own avatar (a WebP or PNG the page drew from it): every page then draws that for it. */
+  setAvatarStill: (bot: string, picture: Blob) =>
+    requestJSON<{ ok: true; version: string }>(`/api/bot/${encodeURIComponent(bot)}/avatar-still`, { method: 'PUT', body: picture, type: picture.type || 'image/png' }),
+  /** Use the default avatar again (the bot's own is moved aside to avatar.vrm.bak, and its still beside it). */
   resetAvatar: (bot: string) => postJSON<{ ok: true; moved: boolean }>(`/api/bot/${encodeURIComponent(bot)}/avatar/reset`, {}),
   /** How the bot is drawn on every page (BOT_PICTURE): `{ kind: 'none' }` clears it. Answers the stored value. */
   setPicture: (bot: string, p: { kind: 'avatar' } | { kind: 'none' } | { kind: 'emoji'; emoji: string; color: string } | { kind: 'text'; text: string; color: string }) =>

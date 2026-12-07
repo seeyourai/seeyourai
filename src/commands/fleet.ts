@@ -31,6 +31,7 @@ import { readStartedFrom } from '../lib/bot/started-from-file.ts'
 import { gatherUsage } from './usage.ts'
 import { lastChat, type LastChat } from './chat.ts'
 import { formatPicture, parsePicture } from '../lib/bot/picture.ts'
+import { ownStill } from '../lib/bot/avatar.ts'
 import { createLastActivityCache, newestActivity, readNewestChannelItem, type LastActivity } from '../lib/claude/last-activity.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 
@@ -74,6 +75,9 @@ export interface BotBrief {
   emoji: string
   /** BOT_PICTURE from the .env: how the dashboard draws this bot (lib/bot/picture.ts). '' when none is chosen or the value is not valid. */
   picture: string
+  /** The version of the still of its own avatar (lib/bot/avatar.ts ownStill), when it has one: pages draw
+   *  `/api/bot/<bot>/avatar-still?v=<this>` for its avatar picture instead of Eye-bot. Absent: none (or an older host). */
+  avatarStill?: string
   /** It started before the last update, so it runs the old code until it restarts. */
   updateReady?: boolean
   /** The version its watchdog started from and whether that was the installed binary or a source checkout
@@ -211,6 +215,7 @@ async function readBrief(
   const started = readStartedFrom(join(s.dir, '.watchdog'))
   const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')) })
   const webServer = await hasWebServer(s.dir)
+  const still = await ownStill(s.dir)
   // Its web messages are typed in, through the web server in .mcp.json: BOT_CMD names no web
   // channel, so it is added to both lists here, or a bot reached only on web shows no web.
   const typedWeb = (providerModel !== undefined || delivery.mode === 'typed') && webServer
@@ -240,6 +245,7 @@ async function readBrief(
       ...(provider ? { provider } : {}),
       emoji,
       picture,
+      ...(still ? { avatarStill: still.version } : {}),
       ...(updateReady ? { updateReady } : {}),
       ...(started ? { startedVersion: started.version, startedKind: started.kind, startedPath: started.path } : {}),
       ...(queued ? { restartWhenIdle: queued } : {}),

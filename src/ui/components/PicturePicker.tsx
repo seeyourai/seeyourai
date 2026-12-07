@@ -3,9 +3,9 @@
 // shows what it will look like, and Save makes it so (BOT_PICTURE in the bot's declaration; no restart).
 // Also the "Give <bot> a face" nudge on a bot's page, which leads here until a picture is chosen.
 
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
-import { botPictureOf } from '../bot-identity.ts'
+import { botPictureOf, picturesVersion, subscribePictures } from '../bot-identity.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { nudgeKey, SUGGESTED_EMOJI } from '../bot-picture.ts'
 import { cleanPictureText, isOneEmoji, parsePicture, PICTURE_COLORS, pictureColorOf, type PictureColorId } from '../../lib/bot/picture.ts'
@@ -31,7 +31,10 @@ function draftValue(way: Way, emoji: string, text: string, color: PictureColorId
 }
 
 export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => void }) {
+  // A saved choice or a new still re-draws this too.
+  useSyncExternalStore(subscribePictures, picturesVersion, picturesVersion)
   const known = parsePicture(botPictureOf(bot)?.picture)
+  const ownStill = !!botPictureOf(bot)?.still
   const [way, setWay] = useState<Way>(known?.kind ?? 'avatar')
   const [emoji, setEmoji] = useState(known?.kind === 'emoji' ? known.emoji : '')
   const [text, setText] = useState(known?.kind === 'text' ? known.text : '')
@@ -80,8 +83,10 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
             <TabsTrigger value="emoji">Emoji</TabsTrigger>
             <TabsTrigger value="text">Letters</TabsTrigger>
           </TabsList>
-          <TabsContent value="avatar" className="text-sm text-muted-foreground">
-            A still of {bot}'s avatar, the one the Talk page shows, in the colour worked out from its name.
+          <TabsContent value="avatar" className="text-sm text-muted-foreground" data-testid="picture-avatar-about">
+            {ownStill
+              ? <>A still of {bot}'s own model, the one the Talk page shows.</>
+              : <>A still of {bot}'s avatar, the one the Talk page shows: Eye-bot, in the colour worked out from its name, until it has a model of its own (Upload .vrm, under Avatar).</>}
           </TabsContent>
           <TabsContent value="emoji" className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">
