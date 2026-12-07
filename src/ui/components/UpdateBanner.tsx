@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { chatDrafts } from '../chat-drafts.ts'
+import { onResume } from '../resume.ts'
 import { canAutoReload, healthVersion, noVersionYet, seeVersion, updatedLine, type VersionState } from '../page-heal.ts'
 
 const CHECK_MS = 30_000
@@ -21,8 +22,8 @@ export function UpdateBanner() {
 
   useEffect(() => {
     let live = true
-    const check = () => {
-      if (document.hidden) return
+    const check = (force = false) => {
+      if (document.hidden && !force) return
       fetch('/healthz', { cache: 'no-store' })
         .then(r => (r.ok ? r.json() : null))
         .then(j => { if (live) { stateRef.current = seeVersion(stateRef.current, healthVersion(j)); setState(stateRef.current) } }, () => { /* the next check tries again */ })
@@ -30,9 +31,11 @@ export function UpdateBanner() {
     const used = () => { lastUse.current = Date.now() }
     const events = ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll'] as const
     for (const e of events) window.addEventListener(e, used, { passive: true, capture: true })
-    document.addEventListener('visibilitychange', check)
-    window.addEventListener('online', check)
-    window.addEventListener('pageshow', check)
+    const onEvent = () => check()
+    const offResume = onResume(() => check(true)) // the app came back to the front: ask now, even if the page still thinks it is hidden
+    document.addEventListener('visibilitychange', onEvent)
+    window.addEventListener('online', onEvent)
+    window.addEventListener('pageshow', onEvent)
     check()
     const timer = setInterval(() => {
       check()
@@ -42,9 +45,10 @@ export function UpdateBanner() {
       live = false
       clearInterval(timer)
       for (const e of events) window.removeEventListener(e, used, { capture: true })
-      document.removeEventListener('visibilitychange', check)
-      window.removeEventListener('online', check)
-      window.removeEventListener('pageshow', check)
+      offResume()
+      document.removeEventListener('visibilitychange', onEvent)
+      window.removeEventListener('online', onEvent)
+      window.removeEventListener('pageshow', onEvent)
     }
   }, [])
 

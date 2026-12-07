@@ -318,7 +318,14 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         val lifecycle = (context as? LifecycleOwner)?.lifecycle
         val watch = LifecycleEventObserver { _, e ->
             when (e) {
-                Lifecycle.Event.ON_RESUME -> { AppUpdater.resumed(context); updater.foreground(); NotifyHub.foreground(context.applicationContext, true) }
+                Lifecycle.Event.ON_RESUME -> {
+                    AppUpdater.resumed(context); updater.foreground(); NotifyHub.foreground(context.applicationContext, true)
+                    // A Compose-hosted WebView is never told the app is back: wake it, then tell the page
+                    // (on every resume; it is cheap) so it re-reads and renews its socket without a reload.
+                    webView.onResume()
+                    webView.resumeTimers()
+                    resumeScriptFor(url, webView.url)?.let { webView.evaluateJavascript(it, null) }
+                }
                 Lifecycle.Event.ON_PAUSE -> { AppUpdater.foreground = false; NotifyHub.foreground(context.applicationContext, false) }
                 else -> Unit
             }
