@@ -12,6 +12,11 @@
 // `links`: http(s) addresses open in a new tab (not inside code blocks).
 // `reactions`: double-tap/double-click a bubble to 👍; the ☺ button or a right-click
 // opens a picker. A single tap and a long-press are left to the browser.
+// `working` row + message state (chat-status.ts): while the bot is on your message a quiet row in its place
+// (its picture and three dots) ends the thread; your own message is drawn at once as "Sending…", a
+// plain bubble once the server has it, and "Not sent" with Retry and Delete when it did not go (the
+// text kept). The composer hands the send to the thread (`outbox`), which matches the server's line to
+// the one shown. A composer without a thread round it (the Talk page's small one) sends as it always did.
 // `others`: what the bot did on its other channels, set in among the lines by time (the timeline,
 // chat-timeline.ts), read-only. The operator's own Telegram chat shows as bubbles like the
 // thread's; everything else is a slim dimmed background row, opened on tap, and a run of them
@@ -53,6 +58,11 @@ import { TaskChip } from './TaskChip.tsx'
 import { canvasStore } from '../canvas/store.ts'
 import { parseTap, tapRowText } from '../canvas/phone.ts'
 import { isRefreshMessage } from '../canvas/fresh.ts'
+import {
+  NO_WORK_SEEN, awaiting, awaitingKey, discard, markFailed, markRetry, markSent, pendingLine, resolvePending, seeWork, showsWorking,
+  startSend, stateWord, timersWanted, failureText, type Pending,
+} from '../chat-status.ts'
+import { useBotWorking } from '../useBotWorking.ts'
 
 /** A code block in a message: monospace, scrolls sideways, its own Copy (just this block). */
 function CodeBlock({ code, copy, lang }: { code: string; copy: string; lang?: string }) {
@@ -206,12 +216,19 @@ export interface ChatComposerProps {
   mic?: ReactNode
   /** The box's name for a screen reader, when its placeholder is shorter than that. */
   label?: string
+  /** Hand the send to the thread, which draws the message at once and keeps it when the send fails. Without it the composer waits for the send itself and shows an error under the box. */
+  outbox?: Outbox
   className?: string
+}
+
+/** What a thread does with a send the composer hands it. `run` sends it, and may be run again (Retry). */
+export interface Outbox {
+  begin(m: { text: string; files: number; run: () => Promise<{ id: string }> }): void
 }
 
 /** The send path for a web-chat thread: POST …/send (text) and …/attach (files). */
 export function ChatComposer({
-  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging,
+  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox,
 }: ChatComposerProps) {
   const sendText = (text: string) => (sender ? sender.text(text) : api.chatSend(bot, thread, text))
   const sendFiles = (files: File[], caption: string) => (sender ? sender.files(files, caption) : api.chatAttach(bot, thread, files, caption))
@@ -306,6 +323,24 @@ export function ChatComposer({
     const plan = sendPlan(draft, attach ? staged : [])
     if (plan.kind === 'none') return
     try { onBeforeSend?.() } catch { /* */ }
+    if (outbox) {
+      // The thread draws it now and keeps it if the send fails: the box is free again at once.
+      setErr(null)
+      if (plan.kind === 'text') {
+        const text = plan.text
+        outbox.begin({ text, files: 0, run: () => sendText(text) })
+        setDraft('')
+      } else {
+        const sent = staged
+        const files = sent.map(x => x.file)
+        const caption = plan.caption
+        outbox.begin({ text: caption, files: files.length, run: () => sendFiles(files, caption) })
+        setDraft('')
+        for (const x of sent) if (x.url) URL.revokeObjectURL(x.url)
+        setStaged(cur => cur.filter(x => !sent.includes(x)))
+      }
+      return
+    }
     setBusy(true); setErr(null)
     try {
       if (plan.kind === 'text') {
@@ -517,12 +552,15 @@ function useReactGestures(enabled: boolean, onDoubleTap: () => void, onMenu: () 
 
 /** One message row: the bubble, its reactions, and (when open) the picker. */
 function MessageRow({
-  bot, line, text, reactions, canReact, picking, links, youLabel, botLabel, tags, onOpen, onBroken, onLoad, onReact, onPicker,
+  bot, line, text, reactions, canReact, picking, links, youLabel, botLabel, tags, pending, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker,
 }: {
   bot: string; line: ChatLine; text: string; reactions: readonly ReactionSummary[] | undefined; canReact: boolean; picking: boolean; links: boolean
   youLabel: string; botLabel: string
   /** The channels it was on, when the chat shows more than one. */
   tags?: readonly Channel[]
+  /** Yours, and not plain yet (sending, or not sent): its state shows, and a failed one offers Retry. */
+  pending?: Pending
+  onRetry?: () => void; onDiscard?: () => void
   onOpen: (url: string) => void; onBroken: (url: string) => void; onLoad: () => void
   onReact: (emoji: string) => void; onPicker: (open: boolean) => void
 }) {
@@ -530,7 +568,7 @@ function MessageRow({
   // A message the person sent from a card's page starts with a line naming the card: a chip, not text.
   const about = line.direction === 'in' ? parseAbout(text) : null
   return (
-    <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}`}>
+    <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}`} data-state={pending?.state}>
       {line.direction === 'out' && <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />}
       <div className="chat-col">
         {picking && (
@@ -539,11 +577,11 @@ function MessageRow({
             onCopy={text.trim() ? () => { onPicker(false); void copyText(text).catch(() => { /* */ }) } : undefined} />
         )}
         <div className="chat-bubble-wrap">
-          <div className="chat-bubble" {...gestures}>
+          <div className={`chat-bubble${pending ? ` ${pending.state}` : ''}`} {...gestures}>
             {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} />}
             <div className="chat-meta tiny faint">
-              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}
+              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}
             </div>
           </div>
           {canReact && (
@@ -554,7 +592,24 @@ function MessageRow({
         {canReact && reactions && reactions.length > 0 && (
           <ReactionChips reactions={reactions} youLabel={youLabel} botLabel={botLabel} onToggle={onReact} />
         )}
+        {pending?.state === 'failed' && (
+          <div className="chat-failed flex flex-wrap items-center justify-end gap-1" role="alert">
+            <span className="chat-err basis-full text-right text-xs">{pending.error ?? 'Not sent'}</span>
+            <Button type="button" variant="outline" size="lg" onClick={onRetry}>Retry</Button>
+            <Button type="button" variant="ghost" size="lg" onClick={onDiscard}>Delete</Button>
+          </div>
+        )}
       </div>
+    </div>
+  )
+}
+
+/** The bot is on your message: its picture and three quiet dots, where its reply will come. */
+export function WorkingRow({ bot, label }: { bot: string; label: string }) {
+  return (
+    <div className="chat-row out chat-working" role="status" aria-label={`${label} is working`} data-testid="chat-working">
+      <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />
+      <div className="chat-bubble chat-dots" aria-hidden="true"><i /><i /><i /></div>
     </div>
   )
 }
@@ -650,7 +705,18 @@ export function ChatThread({
   formatText, youLabel = 'you', botLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
   reactions: reactionsOn = false, reactor, links = false, others, filter, history,
 }: ChatThreadProps) {
-  const rows = buildTimeline(lines, others ?? [], { filter })
+  // Your messages not plain yet (chat-status.ts), drawn after the lines until the server's own line arrives.
+  const [pending, setPending] = useState<Pending[]>([])
+  const pendingRef = useRef(pending)
+  pendingRef.current = pending
+  const linesRef = useRef(lines)
+  linesRef.current = lines
+  useEffect(() => { setPending(cur => resolvePending(cur, lines)) }, [lines])
+  const shown: ChatLine[] = pending.length
+    ? [...lines, ...pending.map(p => pendingLine(p, lines[lines.length - 1]?.ts) as ChatLine)]
+    : lines
+  const pendingOf = (id: string) => pending.find(p => p.cid === id)
+  const rows = buildTimeline(shown, others ?? [], { filter })
   // A tap row names the Button tapped, from the canvas as it is now: redrawn when the canvas changes.
   useSyncExternalStore(canvasStore.subscribe, canvasStore.version, canvasStore.version)
   const canvasMessages = canvasStore.get(bot)?.messages
@@ -694,6 +760,64 @@ export function ChatThread({
         setReactErr(e instanceof Error ? e.message : String(e))
       })
   }
+  // Sends, one after another, so two quick messages reach the bot in the order they were typed.
+  const retries = useRef(new Map<string, () => Promise<{ id: string }>>())
+  const chain = useRef<Promise<unknown>>(Promise.resolve())
+  const counter = useRef(0)
+  const botWork = useBotWorking(bot)
+  const attempt = (cid: string) => {
+    const run = retries.current.get(cid)
+    if (!run) return
+    chain.current = chain.current.then(async () => {
+      try {
+        const r = await run()
+        setPending(cur => resolvePending(markSent(cur, cid, r.id), linesRef.current))
+        pinned.current = true
+        markRead()
+        onSent?.(r.id, pendingRef.current.find(p => p.cid === cid)?.text ?? '')
+        botWork.ask()
+      } catch (e) {
+        setPending(cur => markFailed(cur, cid, failureText(e, typeof navigator !== 'undefined' && navigator.onLine === false)))
+      }
+    })
+  }
+  const outbox: Outbox = {
+    begin: m => {
+      const cid = `sending-${++counter.current}-${Date.now().toString(36)}`
+      retries.current.set(cid, m.run)
+      pinned.current = true
+      setPending(cur => startSend(cur, { cid, text: m.text, files: m.files, at: Date.now(), before: linesRef.current.map(l => l.id) }))
+      attempt(cid)
+    },
+  }
+  const retry = (cid: string) => {
+    pinned.current = true
+    setPending(cur => markRetry(cur, cid, Date.now(), linesRef.current.map(l => l.id)))
+    attempt(cid)
+  }
+  const dropPending = (cid: string) => { retries.current.delete(cid); setPending(cur => discard(cur, cid)) }
+  useEffect(() => {
+    // A message that is plain now has nothing left to retry.
+    const live = new Set(pending.map(p => p.cid))
+    for (const k of [...retries.current.keys()]) if (!live.has(k)) retries.current.delete(k)
+  }, [pending])
+
+  // The working row: from your message until a reply lands or the bot goes idle (chat-status.ts showsWorking).
+  const [, setTick] = useState(0)
+  const wait = readOnly ? null : awaiting(lines, pending)
+  const waitKey = awaitingKey(wait, pending)
+  const [seen, setSeen] = useState(NO_WORK_SEEN)
+  useEffect(() => { setSeen(cur => seeWork(cur, waitKey, botWork.working)) }, [waitKey, botWork.working])
+  const sawNow = seen.key === waitKey && seen.sawWorking
+  const want = timersWanted({ awaiting: wait, working: botWork.working, sawWorking: sawNow, now: Date.now() })
+  // Only while the row can still change (chat-status.ts timersWanted): the clock moves on (the grace ends), and the list is asked again, as it is only read every 15 s.
+  useEffect(() => {
+    if (!want.tick && !want.ask) return
+    const tick = want.tick ? setInterval(() => setTick(n => n + 1), 1000) : null
+    const ask = want.ask ? setInterval(() => botWork.ask(), 5000) : null
+    return () => { if (tick) clearInterval(tick); if (ask) clearInterval(ask) }
+  }, [waitKey, want.tick, want.ask])
+  const working = showsWorking({ awaiting: wait, working: botWork.working, sawWorking: sawNow, now: Date.now() })
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   // Stay pinned to the bottom unless the reader has scrolled up.
@@ -769,7 +893,7 @@ export function ChatThread({
       return
     }
     if (pinned.current) el.scrollTop = el.scrollHeight
-  }, [rows.length, firstId])
+  }, [rows.length, firstId, working, pending.map(p => p.state).join()])
   // Opened with lines not seen yet: show them from the "New messages" line down, not the newest.
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -850,8 +974,9 @@ export function ChatThread({
           if (l.direction === 'in' && isRefreshMessage(lineText(l))) return <TapRow key={r.key} text="Asked for a refresh" ts={l.ts} />
           return (
             <MessageRow key={r.key} bot={bot} line={l} text={lineText(l)}
-              reactions={shownReactions(l)} canReact={reactionsOn} picking={picker === l.id} links={links}
-              youLabel={youLabel} botLabel={botLabel ?? bot} tags={others ? r.channels : undefined} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
+              reactions={shownReactions(l)} canReact={reactionsOn && !pendingOf(l.id)} picking={picker === l.id} links={links}
+              youLabel={youLabel} botLabel={botLabel ?? bot} tags={others ? r.channels : undefined}
+              pending={pendingOf(l.id)} onRetry={() => retry(l.id)} onDiscard={() => dropPending(l.id)} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
               onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} />
           )
           })()
@@ -865,6 +990,7 @@ export function ChatThread({
             </Fragment>
           )
         })}
+        {working && <WorkingRow bot={bot} label={botLabel ?? bot} />}
       </div>
       {away && (
         <Button type="button" variant="outline" size="icon-lg" className="chat-jump border-primary text-foreground absolute right-3 bottom-3 rounded-full shadow-md" aria-label={missed ? `Jump to the newest message, ${missed} new` : 'Jump to the newest message'} onClick={jump}>
@@ -890,6 +1016,7 @@ export function ChatThread({
         label={`Message ${botLabel ?? bot}`}
         onSent={(id, text) => { pinned.current = true; markRead(); onSent?.(id, text) }}
         sender={sender}
+        outbox={outbox}
         mic={readOnly ? undefined : composerMic}
         dropRef={rootRef}
         onDragging={setDropping}
