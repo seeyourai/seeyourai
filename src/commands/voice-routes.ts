@@ -3,6 +3,7 @@
 
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import { parseRemoteBot } from '../lib/channels/remote-bots.ts'
+import { appendSpeed, cleanSpeed, readSpeeds, SPEED_BOT, speedFile, speedReport } from '../lib/voice/call-speed-log.ts'
 import { readBotSpeechModel } from '../lib/voice/speech-model.ts'
 import { createSpeechSetup, type SpeechDeps, type SpeechSetup } from '../lib/voice/speech-setup.ts'
 import { MAX_AUDIO_BYTES, readCappedBody, VoiceError, type VoiceService } from '../lib/voice/voice.ts'
@@ -15,6 +16,9 @@ export interface VoiceOpts {
   voice: VoiceService
   /** The bots' names, for whisper's vocabulary hint (botNames()). */
   roster: () => Promise<string[]>
+  /** This host's version, kept with each call-speed turn. */
+  version?: string
+  now?: () => Date
 }
 
 /** Tried through the voice service the microphone uses. */
@@ -46,6 +50,8 @@ export async function voiceRoutes(req: Request, url: URL, _ctx: RouteCtx, o: Voi
   //   GET  /api/voice                    what is installed
   //   POST /api/voice/transcribe?bot=<n> raw audio body -> { text, empty }
   //   POST /api/voice/speak              { text, voice?, pitch?, rate?, engine? } -> audio/wav
+  //   GET  /api/voice/speed?bot=<n>      how fast Live turns were answered (lib/voice/call-speed-log.ts)
+  //   POST /api/voice/speed?bot=<n>      keep one turn ({ totalMs, heardMs, stages, replyId, surface })
   if (url.pathname === '/api/voice' || url.pathname.startsWith('/api/voice/')) {
     const fail = (err: unknown): Response =>
       err instanceof VoiceError ? no(err.message, err.status, err.detail ?? {}) : no(errorText(err), 500)
@@ -83,6 +89,23 @@ export async function voiceRoutes(req: Request, url: URL, _ctx: RouteCtx, o: Voi
         const engineHeaders: Record<string, string> = { 'x-voice-engine': r.engine }
         if (r.fallback) engineHeaders['x-voice-fallback'] = r.fallback.replace(/[^\x20-\x7e]/g, '?').slice(0, 200)
         return new Response(r.wav, { headers: { 'content-type': 'audio/wav', ...engineHeaders, ...NO_STORE } })
+      }
+      if (url.pathname === '/api/voice/speed') {
+        // Timed on this host's page, so kept on this host, for a bot here or one elsewhere (<bot>@<host>).
+        const bot = url.searchParams.get('bot') ?? ''
+        if (!SPEED_BOT.test(bot)) return no('a bot name is needed (?bot=)', 400)
+        if (!bot.includes('@') && !(await o.roster()).includes(bot)) return no(`unknown bot '${bot}'`, 404)
+        const file = speedFile(defaultHome(o.seeyouraiHome), bot)
+        if (req.method === 'GET') return Response.json(speedReport(await readSpeeds(file)), nostore)
+        if (req.method !== 'POST') return Response.json({ error: 'GET or POST only' }, { status: 405 })
+        const text = await req.text()
+        if (text.length > 4096) return no('too big for one turn', 413)
+        let raw: unknown = null
+        try { raw = JSON.parse(text) } catch { /* below */ }
+        const rec = cleanSpeed(raw)
+        if (!rec) return no('not a turn', 400)
+        await appendSpeed(file, rec, { ts: (o.now?.() ?? new Date()).toISOString(), v: o.version ?? 'unknown' })
+        return Response.json({ ok: true }, nostore)
       }
       return Response.json({ error: `unknown voice path '${url.pathname}'` }, { status: 404 })
     } catch (err) {

@@ -119,6 +119,8 @@ export function createTurnDetector(options: Partial<TurnOptions> = {}) {
   let leakDb = -90
   /** The pause that ends the turn under way (endAfter()), or null: `pauseMs`. */
   let endMs: number | null = null
+  /** When the last turn that ended by a pause ('end') went quiet; null after any other end, and once a turn starts. */
+  let endedQuiet: number | null = null
 
   const clear = () => { talking = false; quietSince = null; paused = false; voiced = 0; build = 0; frames = []; endMs = null }
 
@@ -163,7 +165,9 @@ export function createTurnDetector(options: Partial<TurnOptions> = {}) {
   /** The turn is over: was it one? */
   const close = (as: 'end' | 'cap'): TurnEvent => {
     const ok = voiced >= least && speechLike()
+    const quiet = as === 'end' ? quietSince : null
     clear()
+    endedQuiet = ok ? quiet : null
     return ok ? as : 'false'
   }
 
@@ -172,6 +176,11 @@ export function createTurnDetector(options: Partial<TurnOptions> = {}) {
     get talking() { return talking },
     /** When the turn under way began (its first sound), or null. */
     get startedAt(): number | null { return talking ? startedAt : null },
+    /**
+     * When the speech of the turn that just ended by a pause ('end') went quiet (the first quiet
+     * reading of that pause), for call-speed.ts. Null after a cap or a noise, and once a turn starts.
+     */
+    get endedQuietAt(): number | null { return endedQuiet },
     /** The answer is (not) playing now, as of time `t`. Forgets a turn in progress. */
     setOver(on: boolean, t: number) { over = on; overAt = t; leakFrom = null; leakDb = -90; lastT = null; clear() },
     /** Forget this turn; keep what was learned about the room. */
@@ -181,7 +190,7 @@ export function createTurnDetector(options: Partial<TurnOptions> = {}) {
      * far); null = `pauseMs` again. Forgotten when they talk on ('resume') and when the turn ends.
      */
     endAfter(ms: number | null) { if (talking) endMs = ms },
-    reset() { tracker.reset(); clear(); recent = []; over = false; lastT = null },
+    reset() { tracker.reset(); clear(); recent = []; over = false; lastT = null; endedQuiet = null },
 
     push(db: number, t: number): TurnEvent | null {
       const dt = lastT === null ? 0 : Math.max(0, Math.min(200, t - lastT))
@@ -207,6 +216,7 @@ export function createTurnDetector(options: Partial<TurnOptions> = {}) {
           }
         } else if (build < o.startMs) return null
         talking = true
+        endedQuiet = null
         startedAt = t - build
         least = over ? Math.max(o.minSpeechMs, o.overMs + 100) : o.minSpeechMs
         quietSince = null

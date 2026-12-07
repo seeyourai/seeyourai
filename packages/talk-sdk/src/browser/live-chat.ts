@@ -16,12 +16,18 @@
 //
 // The silence that ends a turn is endpoint.ts's: END_PAUSE_MS, chosen from the words so far
 // when the host transcribes early.
+//
+// HOW FAST (call-speed.ts): each sent turn's marks (quiet, end, heard, sent, the first line of its
+// answer, its first audio ready and playing) go to onSpeed once: as that audio starts, or when the
+// turn is over without it (the voice muted, talked over, no answer). Nothing about a turn changes.
 
+import type { TurnMarks } from './call-speed.ts'
 import type { ChatLine } from './conversation.ts'
 import { END_PAUSE_MS, endpointOf } from './endpoint.ts'
 import { createLive, type HoldEnd, type Live, type LiveDeps, type LiveEnd, type LiveOptions, type LivePhase, type LiveTurn } from './live.ts'
 import { GIVE_UP_MS, type Question, type Questions } from './questions.ts'
 import { MIN_BLOB_BYTES } from './recorder.ts'
+import type { SpeechMarks } from './speaker.ts'
 
 /** A code, for the page to put into words. */
 export type LiveChatEnd = LiveEnd | 'bot-changed'
@@ -65,8 +71,8 @@ export interface LiveChatHost {
   early(): boolean
   /** Put the words on the thread; from then on reply() gets the lines that answer them. */
   send(text: string, q: Question, signal: AbortSignal): Promise<void>
-  /** Read one line aloud; settles when it has ended, was cut off, or is not to be read. */
-  say(line: ChatLine, onStart: () => void): Promise<void>
+  /** Read one line aloud; settles when it has ended, was cut off, or is not to be read. `marks`: tell them (speaker.ts). */
+  say(line: ChatLine, onStart: () => void, marks?: SpeechMarks): Promise<void>
   /** Is anything read aloud at all (mute)? */
   aloud(): boolean
   hush(): void
@@ -88,12 +94,23 @@ export interface LiveChatHost {
   /** These words are being sent now. */
   onHeard(text: string): void
   onLevel: NonNullable<Parameters<typeof createLive>[1]['onLevel']>
+  /**
+   * How fast a sent turn was answered (call-speed.ts turnSpeed()), once per turn. `replyId`: the
+   * first line of its answer, null when none came. Optional.
+   */
+  onSpeed?(marks: TurnMarks, replyId: string | null): void
+}
+
+/** What a turn reads aloud; and, once its line is sent, its marks (see HOW FAST). */
+interface Reading {
+  inbox: ChatLine[]
+  speed?: { marks: TurnMarks; replyId: string | null; armed: boolean; told: boolean }
 }
 
 export function createLiveChat(h: LiveChatHost) {
   let live: Live | null = null
   /** The turn that is taking answers now, and what it has not spoken yet. */
-  let cur: { inbox: ChatLine[] } | null = null
+  let cur: Reading | null = null
   /** Lines nobody is reading (the turn that took them was passed, or it was busy): the next turn reads them, or they are read when it listens. */
   let spare: ChatLine[] = []
   let why: LiveChatEnd | null = null
@@ -113,14 +130,33 @@ export function createLiveChat(h: LiveChatHost) {
     live.stop()
   }
 
+  /** The turn's marks go out (once). */
+  const tell = (sp: NonNullable<Reading['speed']>) => {
+    if (sp.told) return
+    sp.told = true
+    try { h.onSpeed?.({ ...sp.marks }, sp.replyId) } catch { /* a page's bug is not ours */ }
+  }
+  /** Marks for saying `line`: from the first line of the turn's answer on, until one is heard. */
+  const marksFor = (c: Reading, line: ChatLine): SpeechMarks | undefined => {
+    const sp = c.speed
+    if (!sp || sp.marks.playingAt !== null) return undefined
+    if (!sp.armed && line.id !== sp.replyId) return undefined
+    sp.armed = true
+    const m = sp.marks
+    return {
+      ready: () => { m.readyAt ??= h.mic.now() },
+      playing: () => { if (m.playingAt === null) { m.playingAt = h.mic.now(); m.readyAt ??= m.playingAt; tell(sp) } },
+    }
+  }
   /** Read what `c` has, a line at a time, each once nobody is talking (LiveTurn.floor). */
-  const speak = async (c: { inbox: ChatLine[] }, turn: LiveTurn, onStart = () => turn.speaking()) => {
+  const speak = async (c: Reading, turn: LiveTurn, onStart = () => turn.speaking()) => {
     while (c.inbox.length && !turn.signal.aborted) {
       if (!(await turn.floor())) return // passed or over: what is left is someone else's to read
       const line = c.inbox.shift()
       if (!line) return
       readOut.push({ text: line.text, at: h.mic.now() })
-      await h.say(line, onStart)
+      const marks = marksFor(c, line)
+      await (marks ? h.say(line, onStart, marks) : h.say(line, onStart))
     }
   }
   /** Lines with no turn to read them: read now if it listens, else kept for the next chance. */
@@ -160,7 +196,8 @@ export function createLiveChat(h: LiveChatHost) {
     const before = chain
     let free!: () => void
     chain = new Promise<void>(r => { free = r })
-    let c: { inbox: ChatLine[] } | null = null
+    let c: Reading | null = null
+    const marks: TurnMarks = { quietAt: turn.quietAt, endAt: turn.endedAt, heardAt: null, sentAt: null, replyAt: null, readyAt: null, playingAt: null }
     /** Passed: what it was given to read goes to whoever reads next. */
     const handOn = () => { if (c && cur === c) { cur = null; spare.push(...c.inbox.splice(0)) } }
     passed.addEventListener('abort', handOn)
@@ -169,6 +206,7 @@ export function createLiveChat(h: LiveChatHost) {
       let t: Transcript
       try { t = await hear(audio, turn) } catch (e) { failed(e); return }
       if (signal.aborted) return
+      marks.heardAt = h.mic.now()
       if (t.empty || !t.text) { unsent = false; if (leads()) h.onNote('not-heard', t.reason); return }
       if (soundsLikeEcho(t.text, spokenLately())) { unsent = false; h.onNote('echo', t.text); return }
       c = { inbox: leads() ? spare.splice(0) : [] }
@@ -191,7 +229,9 @@ export function createLiveChat(h: LiveChatHost) {
       unsent = false
       const q = h.questions.ask()
       own.add(q)
-      try { await h.send(t.text, q, signal) } catch (e) { h.questions.drop(q); failed(e); return }
+      marks.sentAt = h.mic.now()
+      c.speed = { marks, replyId: null, armed: false, told: false }
+      try { await h.send(t.text, q, signal) } catch (e) { h.questions.drop(q); c.speed = undefined; failed(e); return }
       free()
       if (signal.aborted) return
       turn.sent()
@@ -204,6 +244,7 @@ export function createLiveChat(h: LiveChatHost) {
       await speak(c, turn)
     } finally {
       free()
+      if (c?.speed) tell(c.speed) // (over without a sound: what is known of it)
       passed.removeEventListener('abort', handOn)
       if (c && cur === c) cur = null
     }
@@ -288,7 +329,12 @@ export function createLiveChat(h: LiveChatHost) {
     quiet(): void { if (cur) cur.inbox = []; spare = [] },
     /** The bot's lines, as they come. */
     reply(lines: readonly ChatLine[]): void {
-      if (cur) { cur.inbox.push(...lines); return }
+      if (cur) {
+        const sp = cur.speed
+        if (sp && sp.marks.replyAt === null && lines.length) { sp.marks.replyAt = h.mic.now(); sp.replyId = lines[0]!.id }
+        cur.inbox.push(...lines)
+        return
+      }
       if (!h.aloud() || !live) return
       // Busy with a turn that does not read them yet, or somebody talking: read them when it can.
       spare.push(...lines)

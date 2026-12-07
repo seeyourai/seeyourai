@@ -126,7 +126,7 @@ export function callTop(livePhase: string): 'calling' | 'timer' {
 }
 
 /** One line of the thread as the call screen's caption: who said it and what, markers already taken out by the caller. */
-export interface CallCaption { from: 'me' | 'bot'; text: string }
+export interface CallCaption { from: 'me' | 'bot'; text: string; /** The line's id, when it has one. */ id?: string }
 
 /**
  * The call screen's caption: the last thing said, from either side (while the bot speaks that is
@@ -134,11 +134,11 @@ export interface CallCaption { from: 'me' | 'bot'; text: string }
  * takes the markers and the spoken note out of a line's text; a line with nothing left (a picture)
  * is skipped.
  */
-export function callCaption(lines: { direction: 'in' | 'out'; text: string }[], clean: (t: string) => string): CallCaption | null {
+export function callCaption(lines: { direction: 'in' | 'out'; text: string; id?: string }[], clean: (t: string) => string): CallCaption | null {
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i]!
     const text = clean(l.text).trim()
-    if (text) return { from: l.direction === 'in' ? 'me' : 'bot', text }
+    if (text) return { from: l.direction === 'in' ? 'me' : 'bot', text, ...(l.id ? { id: l.id } : {}) }
   }
   return null
 }

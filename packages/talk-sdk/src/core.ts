@@ -30,6 +30,7 @@ export { clipEnvelope, loudness } from './browser/dom-envelope.ts'
 
 // The primitives under all of it
 export { callClock, callClockWords, startCallTicker, type CallTickerDeps } from './browser/call-clock.ts'
+export { felt, seconds, STAGE_WORDS, STAGES, summarize, turnSpeed, type SpeedRecord, type SpeedSummary, type Stage, type TurnMarks, type TurnSpeed } from './browser/call-speed.ts'
 export { createLevelTracker, rmsDb, type Level, type LevelTracker, type MeterFrame } from './browser/level.ts'
 export { createTurnDetector, type TurnEvent, type TurnOptions } from './browser/turns.ts'
 export { END_PAUSE_DONE_MS, END_PAUSE_MS, END_PAUSE_OPEN_MS, endPauseFor, endpointOf, OPEN_WORDS, type Endpoint } from './browser/endpoint.ts'
@@ -46,7 +47,7 @@ export {
   CANCEL_DRAG_PX, CANCELLED_FLASH_MS, classifyDrag, createHoldGesture, DRAG_HYSTERESIS_PX, gestureStep, liveHoldRelease, LOCK_DRAG_PX, timerText,
   type GestureAction, type GestureEvent, type GesturePhase, type GestureState, type GestureView, type HoldGesture, type HoldGestureDeps, type LiveHoldEnd, type Point,
 } from './browser/hold-gesture.ts'
-export { createSpeaker, type SpeechEnvelope, type SpeechOutputs } from './browser/speaker.ts'
+export { createSpeaker, type SpeechEnvelope, type SpeechMarks, type SpeechOutputs } from './browser/speaker.ts'
 export { playPieces, type PieceOutputs, type RenderedPiece } from './browser/pieces.ts'
 export { MAX_PIECE, MAX_REPLY, splitSpeech } from './browser/sentences.ts'
 export { createTurnNews, type TurnMode, type TurnNews, type TurnReason, type TurnStep } from './browser/turn-news.ts'
