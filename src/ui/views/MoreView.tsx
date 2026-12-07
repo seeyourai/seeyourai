@@ -11,6 +11,7 @@ import { Link } from '../components/bot-parts.tsx'
 import { MORE_ITEMS, pageOf } from '../nav.ts'
 import { MoreAppNotice } from '../components/AppNotice.tsx'
 import { MoreNotifyRow } from '../components/NotifyRow.tsx'
+import { ReplySoundRow } from '../components/ReplySoundRow.tsx'
 import { SectionStack } from '../components/Section.tsx'
 
 export function MoreView() {
@@ -39,6 +40,7 @@ export function MoreView() {
           })}
         </ItemGroup>
       </Card>
+      <ReplySoundRow />
       <MoreNotifyRow />
       <MoreAppNotice />
     </SectionStack>

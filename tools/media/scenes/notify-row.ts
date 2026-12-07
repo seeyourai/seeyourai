@@ -33,3 +33,16 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('[data-testid=notify-row][data-kind=on]')`,
   }),
 ]
+
+// The More page's sound switch (a device choice, kept in this browser): turned on before the page loads.
+const soundOn = async (page: Page) => {
+  await page.addInitScript(() => localStorage.setItem('sya:reply-sound', '1'))
+  await page.reload()
+}
+
+scenes.push(
+  shot('reply-sound-phone', 'More on a phone: the "Play a sound when a bot replies" switch, turned on', 'home-channels', {
+    ...base, path: '/more', fullPage: true, ready: `!!document.querySelector('[data-testid=more]')`, act: soundOn,
+    then: `!!document.querySelector('[data-testid=reply-sound][data-on=true]')`,
+  }),
+)

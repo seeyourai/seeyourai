@@ -34,6 +34,15 @@ export function markSeen(kv: KV, bot: string, ts: string): void {
   const seen = readSeen(kv)
   if (ms(ts) <= ms(seen[bot])) return
   kv.set(SEEN_KEY, JSON.stringify({ ...seen, [bot]: ts }))
+  // Tell this page (the tab's count reads it); the storage event only reaches other tabs.
+  for (const f of [...seenListeners]) f()
+}
+
+const seenListeners = new Set<() => void>()
+/** Call `f` whenever this page marks a chat seen; returns the way to stop. */
+export function onSeen(f: () => void): () => void {
+  seenListeners.add(f)
+  return () => { seenListeners.delete(f) }
 }
 
 /** The mark of a bot listed before it had any chat: everything it says later is new. */
@@ -60,3 +69,16 @@ export function unreadCount(last: ChatTail | undefined, seenTs: string | undefin
   if (!last || last.direction !== 'out') return 0
   return ms(last.ts) > ms(seenTs) ? Math.max(1, last.replies) : 0
 }
+
+/** Each bot's unread replies on this device (only those with some), the one rule behind every count. */
+export function unreadByBot(bots: readonly { bot: string; lastChat?: ChatTail }[], seen: Readonly<Record<string, string>>): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const b of bots) {
+    const n = unreadCount(b.lastChat, seen[b.bot])
+    if (n > 0) out[b.bot] = n
+  }
+  return out
+}
+
+/** All unread replies across bots. */
+export const totalUnread = (by: Readonly<Record<string, number>>): number => Object.values(by).reduce((a, n) => a + n, 0)
