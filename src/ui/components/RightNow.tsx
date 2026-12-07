@@ -171,7 +171,7 @@ function OpenPanel({ bot, board, onToggle }: { bot: string; board: Board; onTogg
  * otherwise nothing at all (`display: contents`), so the conversation keeps its elements, and a
  * half-written message, whichever way it is drawn.
  */
-export function RightNowSplit({ bot, children }: { bot: string; children: ReactNode }) {
+export function RightNowSplit({ bot, children, full = false }: { bot: string; children: ReactNode; full?: boolean }) {
   const board = useBotBoard(bot)
   const wide = useWide()
   const desk = useDesk()
@@ -187,8 +187,8 @@ export function RightNowSplit({ bot, children }: { bot: string; children: ReactN
   const panel = work && wide && !canvasBeside
   return (
     <>
-      <div className={panel ? 'flex items-stretch gap-3.5' : 'contents'}>
-        <div className={panel ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>{children}</div>
+      <div className={panel ? `flex items-stretch gap-3.5${full ? ' min-h-0 flex-1' : ''}` : 'contents'}>
+        <div className={panel ? `flex min-w-0 flex-1 flex-col${full ? ' min-h-0' : ''}` : 'contents'}>{children}</div>
         {panel && (collapsed
           ? <RightNowPanel bot={bot} data={basic} now={now} collapsed onToggle={toggle} />
           : <OpenPanel bot={bot} board={board.data!} onToggle={toggle} />)}

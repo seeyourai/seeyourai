@@ -9,7 +9,7 @@
 // the repo are `seeyourai`, so text that tells someone what to RUN says seeyourai.
 
 import { UpdateBanner } from './UpdateBanner.tsx'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import type { Route } from '../App.tsx'
 import { botTabHref } from '../bot-tabs.ts'
 import { pageOf } from '../nav.ts'
@@ -76,11 +76,28 @@ function ReplyAlert({ route }: { route: Route }) {
   return null
 }
 
+/** A bot's Chat tab is the window's height, not a page: header and tabs on top, the composer at the foot, only the list scrolls (.chat-shell). */
+export const isChatShell = (route: Route): boolean => route.kind === 'bot' && !!route.bot && (route.botTab ?? 'chat') === 'chat'
+
+/** Keeps `--vvh` at the visible height (visualViewport), so the composer rides above a phone's keyboard; 100dvh is the fallback. */
+function useVisibleHeight(on: boolean): void {
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null
+    if (!on || !vv) return
+    const set = () => document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`)
+    set()
+    vv.addEventListener('resize', set)
+    return () => { vv.removeEventListener('resize', set); document.documentElement.style.removeProperty('--vvh') }
+  }, [on])
+}
+
 /** The column's open/folded state as this device left it (shadcn's cookie); open when there is none. */
 const openOnLoad = (): boolean => (typeof document === 'undefined' ? true : sidebarOpenFrom(document.cookie))
 
 /** `signOut` is given on a shared (short sign-in) device. */
 export function AppLayout({ route, signOut, embed = false, children }: { route: Route; signOut: (() => void) | null; embed?: boolean; children: ReactNode }) {
+  const chatShell = isChatShell(route)
+  useVisibleHeight(chatShell && !embed)
   // In the agent canvas's frame (embed.ts): the page, with none of the dashboard's own navigation around it.
   if (embed) return <div className="shell embed"><div className="app">{children}</div></div>
   // Setup: one thing to do, so no list and no menu; the brand leads Home.
@@ -100,7 +117,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
     )
   }
   return (
-    <div className={route.tab === 'talk' ? 'shell talk-shell' : 'shell'}>
+    <div className={route.tab === 'talk' ? 'shell talk-shell' : chatShell ? 'shell chat-shell' : 'shell'}>
       <TooltipProvider delayDuration={300}>
         {/* `contents!`: the provider's box is not drawn, so the column and the page are the shell's own two children. */}
         <SidebarProvider defaultOpen={openOnLoad()} className="contents!">

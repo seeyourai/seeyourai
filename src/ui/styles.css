@@ -284,6 +284,21 @@ button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; 
   .talk-shell .app { height: 100%; box-sizing: border-box; overflow-y: auto; overscroll-behavior: none; padding-bottom: 0; }
 }
 
+/* A bot's Chat tab (AppLayout `isChatShell`): the page is exactly the window. The header, the banners and the tabs
+   keep the top, the composer the foot, and the message list is the one thing that scrolls (the Right now panel
+   scrolls on its own). A wide window is used: the page is not held to a column, and the messages keep a readable line.
+   --vvh (the visible height, set from visualViewport) follows a phone's keyboard; dvh is the fallback. */
+.shell.chat-shell { height: 100vh; height: 100dvh; height: var(--vvh, 100dvh); min-height: 0; overflow: hidden; }
+.chat-shell .app { height: 100%; box-sizing: border-box; max-width: none; display: flex; flex-direction: column; overflow: hidden; overscroll-behavior: none; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+.chat-shell .app > * { flex: none; }
+.chat-shell .app > .chat-thread, .chat-shell .app > div:has(.chat-thread) { flex: 1 1 0; min-height: 0; }
+.chat-shell div:has(> .chat-thread) > :not(.chat-thread) { flex: none; }
+.chat-shell .chat-thread { flex: 1 1 0; min-height: 0; }
+.chat-shell .chat-scroll-wrap { flex: 1 1 0; min-height: 0; }
+.chat-shell .chat-scroll { flex: 1 1 0; min-height: 0; max-height: none; padding-inline: max(10px, calc((100% - 860px) / 2)); }
+.chat-shell .chat-dock { display: block; flex: none; }
+.chat-shell .chat-composer { padding-bottom: 2px; }
+
 /* ---------- cards / layout ---------- */
 
 .card {
