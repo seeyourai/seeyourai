@@ -13,6 +13,7 @@ import { MoreAppNotice } from '../components/AppNotice.tsx'
 import { MoreNotifyRow } from '../components/NotifyRow.tsx'
 import { ReplySoundRow } from '../components/ReplySoundRow.tsx'
 import { SectionStack } from '../components/Section.tsx'
+import { ThemeRow } from '../components/ThemeRow.tsx'
 
 export function MoreView() {
   return (
@@ -40,6 +41,7 @@ export function MoreView() {
           })}
         </ItemGroup>
       </Card>
+      <ThemeRow />
       <ReplySoundRow />
       <MoreNotifyRow />
       <MoreAppNotice />

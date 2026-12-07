@@ -404,8 +404,8 @@ export function TalkView() {
   // In a call, looking at the conversation: one bar on top leads back to the call screen (a phone's "return to call").
   const returnEl = liveOn && chatInCall ? (
     <button ref={returnRef} type="button" data-testid="return-to-call" onClick={() => setChatInCall(false)}
-      className="flex-none w-full min-h-11 px-4 rounded-[999px] border-0 bg-ok text-[#04210f] text-lg font-semibold flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2">
-      <span>Return to call</span><CallTimer state={state} className="text-[#04210f]" />
+      className="flex-none w-full min-h-11 px-4 rounded-[999px] border-0 bg-ok text-(--on-ok) text-lg font-semibold flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2">
+      <span>Return to call</span><CallTimer state={state} className="text-(--on-ok)" />
     </button>
   ) : null
   const callCanvas = useCallCanvas(screen === 'call' ? bot : null, THREAD)

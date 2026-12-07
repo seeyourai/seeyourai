@@ -26,7 +26,7 @@ const badgeVariants = cva(
         info: "border-info/35 text-info",
         warn: "border-warn/45 bg-warn/8 text-warn",
         /** Something for you to do: filled, the one badge meant to be seen first. */
-        attention: "bg-warn font-semibold text-[#111]",
+        attention: "bg-warn font-semibold text-(--on-warn)",
         /** A label: quieter than a status, dashed. */
         dashed: "border-border border-dashed text-faint",
       },

@@ -34,8 +34,8 @@
 @import "tw-animate-css";
 @import "./vendor/shadcn-tailwind.css";
 
-/* The dashboard is always dark: shadcn's `dark:` classes always apply. */
-@custom-variant dark (&);
+/* shadcn's class mode: `dark:` applies under <html class="dark"> (theme.ts sets it; styles.css has the palettes). */
+@custom-variant dark (&:is(.dark, .dark *));
 
 /* Where to look for class names: the dashboard's own sources. (The talk SDK is plain CSS and is not scanned.) */
 @source "./**/*.tsx";

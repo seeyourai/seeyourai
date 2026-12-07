@@ -35,7 +35,7 @@ function Prompt({ d }: { d: ScheduleDetail }) {
       </div>
       <div className="card">
         {d.prompt
-          ? <pre className="m-0 text-[12.5px] leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] text-[#d4d4d4]" data-testid="prompt">{d.prompt}</pre>
+          ? <pre className="m-0 text-[12.5px] leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] text-(--code-text)" data-testid="prompt">{d.prompt}</pre>
           : <div className="faint small">This file has no prompt: there is nothing to run.</div>}
         {d.truncated && (
           <div className="small mt-2.5 pt-2 border-t border-line-soft text-warn" data-testid="truncated">

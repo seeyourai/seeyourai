@@ -37,7 +37,7 @@ const DOT: Record<PictureStatus, string> = {
   working: 'bg-ok motion-safe:animate-pulse',
   needs: 'bg-err',
   starting: 'bg-warn',
-  off: 'bg-[#444]',
+  off: 'bg-(--off)',
 }
 
 /** What the picture is made of, without the chrome: the face of the avatar. */
@@ -48,7 +48,7 @@ export function PictureFace({ look, size }: { look: PictureLook; size: PictureSi
       backgroundSize: `${STILL_FRAMES * 100}% 100%`,
       backgroundPosition: `${(look.frame / (STILL_FRAMES - 1)) * 100}% 0`,
     }
-    return <AvatarFallback className="bg-[#1c1c1c]"><span className="size-full rounded-full bg-no-repeat" style={style} data-still={look.frame} /></AvatarFallback>
+    return <AvatarFallback className="bg-raised"><span className="size-full rounded-full bg-no-repeat" style={style} data-still={look.frame} /></AvatarFallback>
   }
   const style = { background: look.bg, color: PICTURE_INK } as CSSProperties
   return look.kind === 'emoji'

@@ -8,6 +8,7 @@ import { built } from './ui-built.ts'
 import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { knownBots, NO_STORE, type RouteCtx } from './route-kit.ts'
 import { talkHref } from '../ui/links.ts'
+import { THEME_BOOT_SCRIPT, THEME_COLORS } from '../ui/theme.ts'
 
 export interface StaticOpts {
   botsDir?: string
@@ -94,8 +95,9 @@ async function nextShell(): Promise<string> {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0a0a0a">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="${THEME_COLORS.dark}">
+<script>${THEME_BOOT_SCRIPT}</script>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
