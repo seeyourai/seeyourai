@@ -680,6 +680,9 @@ textarea.field { resize: vertical; line-height: 1.5; }
 .talk-sign { position: sticky; bottom: max(8px, env(safe-area-inset-bottom)); z-index: 5; flex: none; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 
 .talk { display: flex; flex-direction: column; gap: 14px; max-width: 680px; margin: 0 auto; }
+/* A desktop (useDesk's 860px): the page uses the width the Chat tab does (the app column's own cap), so the
+ * conversation fills and the canvas beside it gets a comfortable share; a phone keeps the narrow column. */
+@media (min-width: 860px) { .talk { max-width: none; } }
 .talk-note { font-size: 13px; padding: 9px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); }
 .talk-note.warn { color: var(--warn); border-color: rgba(245,165,36,.35); background: rgba(245,165,36,.05); }
 .talk-voice-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
