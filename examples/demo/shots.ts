@@ -70,7 +70,7 @@ export const shots: Shot[] = [
     name: 'chat', kind: 'clip', page: '/talk', storage: talk('chat'),
     steps: async d => {
       await d.sleep(400); await d.click('textarea'); await d.type('Is there frost tonight?'); await d.sleep(250)
-      await d.click('text=Send', 400); await d.waitFor('Low of 1 C'); await d.sleep(2600)
+      await d.click('button[aria-label=Send]', 400); await d.waitFor('Low of 1 C'); await d.sleep(2600)
     },
   },
   {
