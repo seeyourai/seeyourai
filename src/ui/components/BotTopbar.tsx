@@ -9,6 +9,7 @@ import { hostMap } from '../bot-identity.ts'
 import { rowMark } from '../bot-list.ts'
 import { useBotList } from '../useBotList.ts'
 import { BotPicture } from './BotPicture.tsx'
+import { BotRuns } from './BotRuns.tsx'
 import { ReachButtons } from './ReachButtons.tsx'
 
 export function BotTopbar({ bot }: { bot: string }) {
@@ -22,7 +23,10 @@ export function BotTopbar({ bot }: { bot: string }) {
   return (
     <div className="topbar-bot" data-testid="topbar-bot">
       <BotPicture bot={bot} picture={brief?.picture} emoji={brief?.emoji} size="sm" className="size-8" status={brief ? rowMark(factsOf(brief)) : undefined} />
-      <h1 className="topbar-bot-name" title={`${name}@${host ?? '…'}`}>{name}<span className="botname-host">@{host ?? '…'}</span></h1>
+      <div className="topbar-bot-text">
+        <h1 className="topbar-bot-name" title={`${name}@${host ?? '…'}`}>{name}<span className="botname-host">@{host ?? '…'}</span></h1>
+        <BotRuns bot={brief} />
+      </div>
       {reach && <ReachButtons bot={name} host={parts?.host} />}
     </div>
   )

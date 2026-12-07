@@ -11,7 +11,7 @@ import { COMPOSER_NOISE, MIC_STANDIN, RECORDING, shot, until, type Scene } from 
 const BOT = 'helperbot'
 const base = { motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, size: [390, 844] as [number, number] } as const
 /** The thread is drawn, the header knows the bot, and the microphone is there to be held. */
-const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-head .talk-picker-btn [data-status=online]')
+const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-head .talk-head-dot[data-status=online]')
   && !!document.querySelector('.chat-composer .psdk-mini:not([disabled])')`
 /** A hold records in real time (the buddy's eye rings follow the microphone), as talk-mute.ts. */
 const HOLD_NOISE = 2_500

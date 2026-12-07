@@ -38,16 +38,12 @@ function BotPicker({ bots, error, bot, ask, onPick, sub }: {
   useEffect(() => { if (ask) setOpen(true) }, [ask])
   const boxRef = useRef<HTMLDivElement | null>(null)
   useDismiss(open, boxRef, () => setOpen(false))
-  const cur = bots?.find(b => b.bot === bot)
-  // Not known yet is neither running nor stopped.
-  const dot = cur ? (cur.running ? 'ok' : 'off') : 'unknown'
   return (
     <div className="talk-picker" ref={boxRef}>
       <button type="button" className="talk-picker-btn" aria-haspopup="listbox" aria-expanded={open}
         aria-label={`Talking to ${bot ?? 'no bot'} — change bot`} onClick={() => setOpen(o => !o)}>
         <span className="talk-picker-text">
           <span className="talk-picker-line">
-            <BotPicture bot={bot ?? ''} size="xs" status={dot === 'ok' ? 'online' : dot === 'off' ? 'off' : undefined} />
             <span className="talk-picker-name">{bot ? <PickerName name={bot} /> : 'Pick a bot'}</span>
             <span aria-hidden="true" className="talk-picker-caret">▾</span>
           </span>
@@ -194,6 +190,9 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
   onToggleFull: () => void
 }) {
   const said = headerStatus(state)
+  // The one picture carries the status mark; not known yet is neither running nor stopped.
+  const cur = bots?.find(b => b.bot === bot)
+  const dot = cur ? (cur.running ? 'ok' : 'off') : 'unknown'
   const sub = said ? { text: said, title: '' } : model
   const liveOn = state.live.on
   const missing = liveOn ? null : sdk.live.missing()
@@ -207,6 +206,7 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
         <button type="button" className="talk-head-face" onClick={onToggleExpanded}
           aria-label={expanded ? 'Make the buddy small' : 'Make the buddy big'} title={expanded ? 'Make the buddy small' : 'Make the buddy big'}>
           <BotAvatar key={bot} bot={bot} talk={sdk} fallback={<Orb sdk={sdk} state={state} />} />
+          {dot !== 'unknown' && <span className={`talk-head-dot ${dot}`} data-testid="talk-head-status" data-status={dot === 'ok' ? 'online' : 'off'} aria-hidden="true" />}
         </button>
       )}
       <BotPicker bots={bots} error={error} bot={bot} ask={ask} onPick={onPick} sub={sub} />

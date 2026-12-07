@@ -58,11 +58,10 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
       {!embed && (
         <>
           <BotPageTitle bot={bot} name={name} host={host} picture={entry?.picture} emoji={entry?.emoji}
-            status={listed ? status : undefined} reach={!down} />
+            status={listed ? status : undefined} reach={!down} runs={!down && entry ? <BotRuns bot={entry} /> : undefined} />
           {!down && <BotTabBar bot={bot} tab={tab} tabs={remoteTabs()} end={chat ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />}
         </>
       )}
-      {!down && entry && <div className="mb-3 -mt-1"><BotRuns bot={entry} /></div>}
       {oldText && <div className="small muted mb-3" data-testid="old-version">{oldText}</div>}
       {down ? <div className="note small muted" data-testid="remote-note">{down}</div>
         : elsewhere ? <div className="note small muted" data-testid="remote-note">{elsewhere}</div>

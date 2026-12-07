@@ -113,8 +113,7 @@ describe('the tab bar', () => {
   })
   test('a bot that is fine says nothing above its tabs below 1024px; trouble still shows', () => {
     const css = readFileSync(join(import.meta.dir, '../src/ui/styles.css'), 'utf8')
-    expect(css).toMatch(/\.bot-banner\.quiet:not\(\.has-runs\) \{ display: none; \}/)
-    expect(css).toMatch(/\.bot-banner\.quiet \.bot-tag, \.bot-banner\.quiet \.bot-detail \{ display: none; \}/)
+    expect(css).toMatch(/\.bot-banner\.quiet \{ display: none; \}/)
   })
   test('Settings has the terminal, the way to type into its live session', () => {
     const html = renderToStaticMarkup(createElement(TerminalLink, { bot: 'helperbot' }))

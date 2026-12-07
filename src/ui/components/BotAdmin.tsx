@@ -2,7 +2,7 @@
 // remove (BotAdmin, on its Settings tab). The page reads the state once (useBotState) and hands
 // it to both.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../api.ts'
 import { ErrorBox } from './basics.tsx'
 import { BotStatus, Command, Link, type useBotState } from './bot-parts.tsx'
@@ -26,10 +26,8 @@ export type LiveBot = ReturnType<typeof useBotState>
  * What the bot is doing. Seen from every tab: one line when it is fine; when it is not, the help
  * banner (BotHelp) says what is wrong and has the button that helps.
  */
-export function BotBanner({ live, settings, runs }: {
+export function BotBanner({ live, settings }: {
   live: LiveBot
-  /** What it runs on (run-label.ts runNote), shown quietly after the status sentence. */
-  runs?: ReactNode
   /** Off the Settings tab: where its Start / Restart are, for a bot that is stopped or stuck. */
   settings?: string
 }) {
@@ -46,9 +44,9 @@ export function BotBanner({ live, settings, runs }: {
   // Running and nothing wrong (or still looking): nothing to say on a phone, where the header's mark says it (styles.css).
   const quiet = !live.error && (!s || s.state === 'ready')
   return (
-    <div className={`bot-banner${down ? ' card' : ''}${quiet ? ' quiet' : ''}${runs ? ' has-runs' : ''}`} data-testid="bot-banner">
+    <div className={`bot-banner${down ? ' card' : ''}${quiet ? ' quiet' : ''}`} data-testid="bot-banner">
       {live.error && <ErrorBox error={live.error} />}
-      {s ? <BotStatus s={s} runs={runs} /> : !live.gone && <div className="small muted">Looking…</div>}
+      {s ? <BotStatus s={s} /> : !live.gone && <div className="small muted">Looking…</div>}
       {/* Stopped or stuck with nothing more to say: the buttons are in Settings. */}
       {settings && down && (
         <div className="small mt-2"><Link to={settings}>Start, stop and restart are in Settings →</Link></div>
