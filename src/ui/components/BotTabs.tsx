@@ -42,9 +42,10 @@ export function BotTabBar({ bot, tab, tabs = BOT_TABS, end }: { bot: string; tab
  * (BotTabBar `end`, from the page that owns `channels`), or above the chat when there is no tab
  * row (`filterHere`: the agent canvas's frame). Calling the bot is the Call button by its name;
  * the composer sends on the web thread. `rightNow` (a bot on this computer): what it is doing, beside
- * the chat on a wide screen and nothing elsewhere (components/RightNow.tsx).
+ * the chat on a wide screen and nothing elsewhere (components/RightNow.tsx). `fill`: the page is the window's
+ * height (AppLayout), the list is the only thing that scrolls.
  */
-export function BotChatTab({ bot, channels, chatSearch, filterHere = false, rightNow = false }: { bot: string; channels: ChatChannels; chatSearch: BotChatSearch; filterHere?: boolean; rightNow?: boolean }) {
+export function BotChatTab({ bot, channels, chatSearch, filterHere = false, rightNow = false, fill = false }: { bot: string; channels: ChatChannels; chatSearch: BotChatSearch; filterHere?: boolean; rightNow?: boolean; fill?: boolean }) {
   const { lines, live, error, refresh, more, loadingEarlier, earlierFailed, loadEarlier, loadUntil, seenAt } = useChatThread(bot, THREAD)
   // Search in this chat: the bar, and the message it has stepped to (ChatThread scrolls to it and marks it).
   const { search, open: searching, close: closeSearch } = chatSearch
@@ -72,7 +73,7 @@ export function BotChatTab({ bot, channels, chatSearch, filterHere = false, righ
     return true
   }
   const chat = (
-    <CanvasSplit bot={bot} thread={THREAD}>
+    <CanvasSplit bot={bot} thread={THREAD} full={fill}>
       {/* The search button is in the tab row (BotTabBar `end`); only an open search takes a row. In the canvas frame there is no tab row: it sits here with the filter. */}
       {searching ? <ChatSearchBar search={search} onClose={closeSearch} />
         : filterHere && (
@@ -100,8 +101,9 @@ export function BotChatTab({ bot, channels, chatSearch, filterHere = false, righ
         replies
         onJumpTo={goTo}
         links
-        // Down to the bottom of the screen, the composer last (and above a phone's keyboard).
-        fit
+        // Down to the bottom of the screen, the composer last (and above a phone's keyboard). `fill`: the page is exactly
+        // the window (AppLayout's chat shell), so CSS gives the list what is left; `fit` measures it by hand where it is not.
+        fit={!fill}
         emptyText={`Nothing in ${bot}'s chat yet. Say hello.`}
         others={channels.others}
         filter={channels.filter}
@@ -112,7 +114,7 @@ export function BotChatTab({ bot, channels, chatSearch, filterHere = false, righ
       />
     </CanvasSplit>
   )
-  return rightNow ? <RightNowSplit bot={bot}>{chat}</RightNowSplit> : chat
+  return rightNow ? <RightNowSplit bot={bot} full={fill}>{chat}</RightNowSplit> : chat
 }
 
 /**

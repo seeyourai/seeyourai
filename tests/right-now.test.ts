@@ -14,7 +14,7 @@ const ui = (f: string) => import(`../src/ui/${f}`)
 const rn = (await ui('right-now.ts')) as typeof import('../src/ui/right-now.ts')
 const { RightNowPanel, RightNowSplit } = (await ui('components/RightNow.tsx')) as {
   RightNowPanel: (p: { bot: string; data: import('../src/ui/right-now.ts').RightNow; now: number; collapsed: boolean; onToggle: () => void }) => ReactElement
-  RightNowSplit: (p: { bot: string; children: ReactNode }) => ReactElement
+  RightNowSplit: (p: { bot: string; children: ReactNode; full?: boolean }) => ReactElement
 }
 const { pollStore } = (await ui('shared-poll.ts')) as { pollStore: { prime(key: string, data: unknown): void } }
 
@@ -146,5 +146,22 @@ describe('around the chat', () => {
     expect(h).not.toContain('right-now')
     expect(h).not.toContain('<aside')
     expect(h).toContain('the-chat')
+  })
+})
+
+describe('the Chat tab fills the window', () => {
+  test('with the panel and `full`, the row and its column may shrink, so the list inside is what scrolls', () => {
+    pollStore.prime('board:helperbot', BUSY)
+    const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', full: true, children: createElement('div', {}, 'chat') }))
+    // The server render has no wide screen, so no panel: the chat alone, wrapped in nothing that takes height.
+    expect(h).toContain('contents')
+    expect(h).not.toContain('<aside')
+  })
+  test('only a bot page on its Chat tab is the window-height shell', async () => {
+    const { isChatShell } = (await ui('components/AppLayout.tsx')) as { isChatShell: (r: unknown) => boolean }
+    expect(isChatShell({ kind: 'bot', bot: 'helperbot' })).toBe(true)
+    expect(isChatShell({ kind: 'bot', bot: 'helperbot', botTab: 'chat' })).toBe(true)
+    expect(isChatShell({ kind: 'bot', bot: 'helperbot', botTab: 'board' })).toBe(false)
+    expect(isChatShell({ kind: 'home' })).toBe(false)
   })
 })

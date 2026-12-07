@@ -71,7 +71,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 <BotTabBar bot={bot} tab={tab} end={tab === 'chat' ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />
               </>
             )}
-            {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} filterHere={embed} rightNow={!embed} />}
+            {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} filterHere={embed} rightNow={!embed} fill={!embed} />}
             {tab === 'board' && <BoardTab bot={bot} />}
             {tab === 'activity' && <BotActivityTab bot={bot} />}
             {tab === 'schedules' && <AgendaView bot={bot} />}

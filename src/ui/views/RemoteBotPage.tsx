@@ -65,7 +65,7 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
       {oldText && <div className="small muted mb-3" data-testid="old-version">{oldText}</div>}
       {down ? <div className="note small muted" data-testid="remote-note">{down}</div>
         : elsewhere ? <div className="note small muted" data-testid="remote-note">{elsewhere}</div>
-        : chat ? <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} filterHere={embed} />
+        : chat ? <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} filterHere={embed} fill={!embed} />
         : shown ? (
           // Board, Activity and Schedules, read from that computer: said once, above the tab, so it
           // shows while it loads and when that computer cannot answer too.

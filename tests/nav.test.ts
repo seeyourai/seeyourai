@@ -146,12 +146,12 @@ describe('no bottom tab bar', () => {
       expect(html).not.toContain('tabbar')
       expect(html).not.toContain('tab-i')
       // Setup's is bare: no bot list (the next test).
-      expect(html).toMatch(/class="shell( talk-shell| bare)?"/)
+      expect(html).toMatch(/class="shell( talk-shell| chat-shell| bare)?"/)
     }
     for (const href of ROUTES.filter(h => !h.startsWith('/talk'))) {
       const html = draw(href)
       expect(html).not.toContain('tabbar')
-      expect(html).toContain(href.startsWith('/setup') ? 'class="shell bare"' : 'class="shell"')
+      expect(html).toMatch(href.startsWith('/setup') ? /class="shell bare"/ : /class="shell( chat-shell)?"/)
     }
   })
 
