@@ -9,14 +9,22 @@ export interface StageFile { name: string; size: number; type: string }
 export interface Staged<F extends StageFile = StageFile> {
   key: string
   file: F
-  /** 'image' has a thumbnail; 'file' is shown as a chip. */
-  kind: 'image' | 'file'
-  /** Thumbnail URL (an object URL in the browser); '' for a file. */
+  /** 'image' has a thumbnail; 'video' and 'file' are shown as chips (a video can be played full size). */
+  kind: 'image' | 'video' | 'file'
+  /** Object URL for a picture or video (revoked when it leaves the list); '' for a file. */
   url: string
 }
 
 /** Is this a picture the page can draw a thumbnail of? */
 export const isStagedImage = (f: StageFile): boolean => String(f.type || '').startsWith('image/')
+
+/** Is this a video the viewer can play? */
+export const isStagedVideo = (f: StageFile): boolean => String(f.type || '').startsWith('video/')
+
+/** The staged pictures and videos as viewer items, in order (so the viewer can step between them). */
+export function stagedViewerItems(list: readonly Staged[]): { key: string; url: string; kind: 'image' | 'video'; name: string }[] {
+  return list.flatMap(x => (x.kind === 'file' || !x.url ? [] : [{ key: x.key, url: x.url, kind: x.kind, name: x.file.name }]))
+}
 
 /** Same cap as the daemon's /attach (MAX_BYTES in commands/chat-routes.ts). */
 const STAGE_MAX_BYTES = 25 * 1024 * 1024
@@ -47,8 +55,8 @@ export function addStaged<F extends StageFile>(
     if (out.length >= maxFiles) { refused.push(`${f.name} (max ${maxFiles} per message)`); continue }
     if (total + (f.size || 0) > maxBytes) { refused.push(`${f.name} (over ${Math.round(maxBytes / 1e6)}MB in total)`); continue }
     total += f.size || 0
-    const image = isStagedImage(f)
-    out.push({ key: `s${++seq}`, file: f, kind: image ? 'image' : 'file', url: image ? makeUrl(f) : '' })
+    const kind = isStagedImage(f) ? 'image' : isStagedVideo(f) ? 'video' : 'file'
+    out.push({ key: `s${++seq}`, file: f, kind, url: kind === 'file' ? '' : makeUrl(f) })
   }
   return { list: out, error: refused.length ? `Not added: ${refused.join(', ')}` : '' }
 }

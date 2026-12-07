@@ -3,7 +3,7 @@
 // upload it at once with the caption sent separately.
 
 import { test, expect, describe } from 'bun:test'
-import { addStaged, removeStaged, sendPlan, type StageFile } from '../src/ui/chat-staging.ts'
+import { addStaged, removeStaged, sendPlan, stagedViewerItems, type StageFile } from '../src/ui/chat-staging.ts'
 
 const img = (name: string, size = 1000): StageFile => ({ name, size, type: 'image/png' })
 const url = (f: StageFile) => `blob:${f.name}`
@@ -24,10 +24,10 @@ describe('addStaged', () => {
     const r = addStaged([], [{ name: 'x.pdf', size: 1, type: 'application/pdf' }, img('a.png'), { name: 'v.mp4', size: 5, type: 'video/mp4' }, { name: 'raw', size: 2, type: '' }], f => { made.push(f.name); return url(f) })
     expect(r.error).toBe('')
     expect(r.list.map(s => [s.file.name, s.kind, s.url])).toEqual([
-      ['x.pdf', 'file', ''], ['a.png', 'image', 'blob:a.png'], ['v.mp4', 'file', ''], ['raw', 'file', ''],
+      ['x.pdf', 'file', ''], ['a.png', 'image', 'blob:a.png'], ['v.mp4', 'video', 'blob:v.mp4'], ['raw', 'file', ''],
     ])
-    // An object URL is made for a picture only, so a file leaves nothing to revoke.
-    expect(made).toEqual(['a.png'])
+    // An object URL is made for a picture or video only, so a plain file leaves nothing to revoke.
+    expect(made).toEqual(['a.png', 'v.mp4'])
   })
   test('the limits hold for any file: 10 files, 25 MB in total, each refusal named', () => {
     const files = Array.from({ length: 12 }, (_, i) => ({ name: `f${i}.zip`, size: 10, type: 'application/zip' }))
@@ -79,5 +79,17 @@ describe('sendPlan', () => {
   })
   test('nothing to send', () => {
     expect(sendPlan('   ', [])).toEqual({ kind: 'none' })
+  })
+})
+
+describe('stagedViewerItems', () => {
+  test('lists staged pictures and videos in order, skipping plain files', () => {
+    const r = addStaged([], [img('a.png'), { name: 'x.pdf', size: 1, type: 'application/pdf' }, { name: 'v.mp4', size: 5, type: 'video/mp4' }], url)
+    expect(stagedViewerItems(r.list).map(i => [i.name, i.kind, i.url])).toEqual([['a.png', 'image', 'blob:a.png'], ['v.mp4', 'video', 'blob:v.mp4']])
+  })
+  test('follows removal', () => {
+    const r = addStaged([], [img('a.png'), img('b.png')], url)
+    const left = removeStaged(r.list, r.list[0]!.key).list
+    expect(stagedViewerItems(left).map(i => i.name)).toEqual(['b.png'])
   })
 })

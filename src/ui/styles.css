@@ -1079,6 +1079,8 @@ textarea.field { resize: vertical; line-height: 1.5; }
 .chat-staged-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* A staged file that is not a picture: icon, name, size. */
 .chat-staged-item.chip { width: auto; max-width: 220px; height: 64px; display: flex; align-items: center; gap: 8px; padding: 0 30px 0 10px; box-sizing: border-box; }
+.chat-staged-open { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; border-radius: inherit; }
+.chat-staged-open:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
 .chat-staged-icon { flex: none; font-size: 24px; line-height: 1; }
 .chat-staged-text { min-width: 0; display: flex; flex-direction: column; }
 .chat-staged-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
