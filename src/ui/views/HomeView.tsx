@@ -25,6 +25,9 @@ import { HomeAppNotice } from '../components/AppNotice.tsx'
 import { HomeNotifyRow } from '../components/NotifyRow.tsx'
 import { Disclosure } from '../components/Disclosure.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
+import { FleetBoard } from '../components/HomeBoard.tsx'
+import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs.tsx'
+import { readHomeView, writeHomeView, type HomeViewMode } from '../home-board.ts'
 import { PeerUpdate, SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { newestKnown } from '../update-home.ts'
 import { BotPicture } from '../components/BotPicture.tsx'
@@ -187,6 +190,8 @@ const NewBot = () => <Link className="btn slim ghost" to="/new">＋ New bot</Lin
 export function HomeView() {
   const { list, peers, stateOf, groups, factsOf } = useBotList()
   const selfUpdate = useSelfUpdate()
+  // Which of the two Home draws: remembered on this device.
+  const [view, setView] = useState<HomeViewMode>(() => readHomeView(deviceKV))
 
   if (!list.data) {
     return (
@@ -214,8 +219,19 @@ export function HomeView() {
       {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : emojiOf.get(k.slice(4)) || '⚠️')} />
-      <WaitingOnYou peers={peers.data?.peers} />
-      <FleetWork peers={peers.data?.peers} />
+      <Tabs value={view} onValueChange={v => { setView(v as HomeViewMode); writeHomeView(deviceKV, v as HomeViewMode) }} className="mb-3">
+        <TabsList aria-label="Show Home as" className="h-10 max-desk:h-11 pointer-coarse:h-11">
+          <TabsTrigger value="list" className="px-4">List</TabsTrigger>
+          <TabsTrigger value="board" className="px-4">Board</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {/* The board holds what Waiting on you and Working on now say, so only one of them is drawn. */}
+      {view === 'board' ? <FleetBoard peers={peers.data?.peers} /> : (
+        <>
+          <WaitingOnYou peers={peers.data?.peers} />
+          <FleetWork peers={peers.data?.peers} />
+        </>
+      )}
       {groups.map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
           <HostHead g={g} peer={peerOf.get(g.host)} now={now} />

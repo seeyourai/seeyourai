@@ -617,8 +617,10 @@ export type BotBoard = Board & { bot: string }
 export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
 
 /** What each bot is working on and has queued (GET /api/board/work?fleet): this computer's bots in `bots`, the others' in `remote`. */
-export interface BotWorkItem { id: string; title: string; position?: number }
-export interface BotWork { bot: string; host?: string; now: BotWorkItem[]; queue: BotWorkItem[]; counts: { now: number; queue: number } }
+export interface BotWorkItem { id: string; title: string; position?: number; priority?: string; waiting?: boolean }
+/** A finished card (Home's Board view); a computer on an older version sends none. */
+export interface BotDoneItem { id: string; title: string; updated?: string }
+export interface BotWork { bot: string; host?: string; now: BotWorkItem[]; queue: BotWorkItem[]; done?: BotDoneItem[]; counts: { now: number; queue: number; done?: number } }
 export interface BoardWork { bots: BotWork[]; remote?: BotWork[]; hosts?: { host: string; reachable: boolean; error?: string }[] }
 
 /** A page of the board feed (GET /api/bot/<name>/board/feed, or /api/board/feed for every bot on this computer): newest first; `next` goes back for the older page (`before=`), and is absent on the last. */

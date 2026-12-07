@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { boardRoutes, type BoardOpts } from '../src/commands/board-routes.ts'
 import { changeBoard } from '../src/lib/bot/board.ts'
-import { createPeerWork, MAX_TITLES, parsePeerWork } from '../src/lib/bot/board-work.ts'
+import { createPeerWork, MAX_DONE, MAX_TITLES, parsePeerWork } from '../src/lib/bot/board-work.ts'
 import { hostRoute } from '../src/lib/access/host-credential.ts'
 
 const NOW = new Date(2026, 11, 5, 10, 30)
@@ -50,10 +50,24 @@ describe('this computer', () => {
       const body = (await r.json()) as Body
       const h = body.bots.find(b => b.bot === 'helperbot')
       expect(h.now).toEqual([{ id: 'TASK-4', title: 'Working now' }])
-      expect(h.queue.map((q: any) => [q.position, q.title])).toEqual([[1, 'Second added'], [2, 'First added'], [3, 'Third added, high priority']])
-      expect(h.counts).toEqual({ now: 1, queue: 3 })
-      expect(body.bots.find(b => b.bot === 'notesbot')).toEqual({ bot: 'notesbot', now: [], queue: [], counts: { now: 0, queue: 0 } })
+      expect(h.queue.map((q: any) => [q.position, q.title, q.priority])).toEqual([[1, 'Second added', undefined], [2, 'First added', undefined], [3, 'Third added, high priority', 'high']])
+      expect(h.counts).toEqual({ now: 1, queue: 3, done: 1 })
+      expect(h.done).toEqual([{ id: 'TASK-5', title: 'Finished', updated: expect.any(String) }])
+      expect(body.bots.find(b => b.bot === 'notesbot')).toEqual({ bot: 'notesbot', now: [], queue: [], done: [], counts: { now: 0, queue: 0, done: 0 } })
       expect(body.remote).toBeUndefined()
+    })
+  })
+
+  test('a card for the person says so, and the newest finished cards come first, capped', async () => {
+    await machine(async ({ add, call, dir }) => {
+      await add('helperbot', 'Pick one', { assignee: ['@human'], priority: 'medium' })
+      for (let i = 1; i <= MAX_DONE + 2; i++) await add('helperbot', `Done ${i}`)
+      for (let i = 1; i <= MAX_DONE + 2; i++) await changeBoard(dir('helperbot'), { action: 'move', id: `TASK-${i + 1}`, status: 'Done' }, new Date(NOW.getTime() + i * 60_000))
+      const h = ((await (await call('/api/board/work')).json()) as Body).bots.find(b => b.bot === 'helperbot')
+      expect(h.queue).toEqual([{ id: 'TASK-1', title: 'Pick one', priority: 'medium', waiting: true, position: 1 }])
+      expect(h.done).toHaveLength(MAX_DONE)
+      expect(h.done[0].title).toBe(`Done ${MAX_DONE + 2}`)
+      expect(h.counts.done).toBe(MAX_DONE + 2)
     })
   })
 
@@ -148,5 +162,23 @@ describe('other computers', () => {
     expect(out[1]!.counts).toEqual({ now: 1_000_000, queue: 1 })
     expect(parsePeerWork({ bots: 'x' }, 'h')).toBeNull()
     expect(parsePeerWork(null, 'h')).toBeNull()
+  })
+
+  test('a newer peer: priority, waiting and finished cards are read, checked and capped; an older one has none of them', () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ id: `T-${i}`, title: `Done ${i}`, updated: i === 0 ? 'y'.repeat(500) : '2026-12-05 10:00' }))
+    const [b] = parsePeerWork({ bots: [{
+      bot: 'newbot',
+      now: [{ id: 'T-1', title: 'A', priority: 'urgent!' }, { id: 'T-2', title: 'B', priority: 'high', waiting: true }, { id: 'T-3', title: 'C', waiting: 'yes' }],
+      queue: [], done: many, counts: { now: 3, queue: 0, done: 40 },
+    }] }, 'examplebox')!
+    expect(b!.now).toEqual([{ id: 'T-1', title: 'A' }, { id: 'T-2', title: 'B', priority: 'high', waiting: true }, { id: 'T-3', title: 'C' }])
+    expect(b!.done).toHaveLength(MAX_DONE)
+    expect(b!.done![0]!.updated).toHaveLength(40)
+    expect(b!.counts.done).toBe(40)
+    const [old] = parsePeerWork({ bots: [{ bot: 'oldbot', now: [{ id: 'T-1', title: 'A' }], queue: [], counts: { now: 1, queue: 0 } }] }, 'examplebox')!
+    expect(old!.done).toBeUndefined()
+    expect(old!.counts).toEqual({ now: 1, queue: 0 })
+    // A bot with only finished cards still arrives (the Board view's Done lane).
+    expect(parsePeerWork({ bots: [{ bot: 'idlebot', now: [], queue: [], done: [{ id: 'T-9', title: 'Z' }], counts: { now: 0, queue: 0, done: 1 } }] }, 'h')!.map(x => x.bot)).toEqual(['idlebot'])
   })
 })

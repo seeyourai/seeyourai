@@ -8,6 +8,8 @@ import { shot, text, type Scene } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 /** Home has drawn its two folded sections. */
+/** Home's Board view has drawn its cards. */
+const homeBoard = `${drawn} && !!document.querySelector('[data-testid="home-board"]') && document.querySelectorAll('[data-testid="card-bot"]').length >= 8 && document.body.innerText.includes('Choose the release date')`
 const homeDrawn = `${drawn} && !!document.querySelector('[data-testid="waiting-on-you"] button') && !!document.querySelector('[data-testid="queued-fold"] button')`
 /** The board has drawn its lanes and the control that orders them. */
 const onBoard = `${drawn} && !!document.querySelector('[data-testid="board-sort"]') && document.body.innerText.includes('Pick the plumber')`
@@ -105,6 +107,24 @@ export const scenes: Scene[] = [
     act: `document.querySelector('[data-testid="waiting-on-you"] button').click()`,
     then: `document.querySelectorAll('[data-testid="waiting-bot"]').length === 2`,
     final: `document.querySelectorAll('[data-testid="waiting-bot"]').length === 2 && !document.querySelector('.wq-numbered')`,
+  }),
+  // Home's Board view (the choice is remembered on the device): one board for every bot, Now, Queue and Done, a bot's picture and name on each card.
+  shot('home-board-phone', 'Home as a board: the List and Board switch, the bot chips, and the Now lane first, each card with its bot and the ones waiting on you outlined; the other lanes swipe in beside it (phone)', 'board', {
+    path: '/', size: [390, 844], motion: 'reduce', storage: { 'sya:home-view': 'board' },
+    ready: homeBoard,
+    final: `document.querySelectorAll('[data-testid="home-board"] [data-waiting="yes"]').length >= 3 && !document.querySelector('[data-testid="waiting-on-you"]') && !document.querySelector('[data-testid="work-summary"]')`,
+  }),
+  shot('home-board-desktop', 'Home as a board on a wide screen: Now, Queue and Done side by side across every bot, cards waiting on you first in their lanes, codebot on another computer marked as such, the Done lane cut with Show more (desktop)', 'board', {
+    path: '/', size: [1280, 900], motion: 'reduce', storage: { 'sya:home-view': 'board' },
+    ready: homeBoard,
+    final: `document.querySelectorAll('[data-testid="home-board-lanes"] > section').length === 3 && !!document.body.innerText.match(/Show \\d+ more/) && document.body.innerText.includes('on demo-m1')`,
+  }),
+  shot('home-board-one-bot-phone', 'Home as a board narrowed to one bot with its chip: only its cards, the chip row still there to go back to All (phone)', 'board', {
+    path: '/', size: [390, 844], motion: 'reduce', storage: { 'sya:home-view': 'board' },
+    ready: homeBoard,
+    act: `[...document.querySelectorAll('[data-testid="board-bots"] button')].find(b => b.getAttribute('aria-label').startsWith('researchbot')).click()`,
+    then: `document.querySelectorAll('[data-testid="card-bot"]').length > 0`,
+    final: `[...document.querySelectorAll('[data-testid="card-bot"] b')].every(b => b.textContent === 'researchbot') && document.querySelector('[data-testid="board-bots"] button[aria-pressed="true"]')?.getAttribute('aria-label').startsWith('researchbot')`,
   }),
   // Activity opens on the Work view and its Status changes: the lines that tell where things stand, newest first,
   // by day, the card's title a link, the reason under the line it was given for. A row that has more to show has a Details button.

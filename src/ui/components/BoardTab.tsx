@@ -258,7 +258,7 @@ function Ideas({ ideas, act, readOnly = false }: { ideas: BoardTask[]; act: Act;
 }
 
 /** The lane's title row: its name, how many cards, and the + that opens its add form (none without `onAdd`). */
-function LaneHead({ title, count, addLabel, onAdd }: { title: string; count: number; addLabel: string; onAdd?: () => void }) {
+export function LaneHead({ title, count, addLabel, onAdd }: { title: string; count: number; addLabel: string; onAdd?: () => void }) {
   return (
     <header className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-[13px]">
       <b>{title}</b>
@@ -273,24 +273,29 @@ function PlusButton({ label, onClick }: { label: string; onClick: () => void }) 
 }
 
 /** "Show all 13" / "Show fewer" at the foot of a list. */
-function MoreButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+export function MoreButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return <Button variant="outline" size="sm" className="w-full border-dashed text-[12.5px]" onClick={onClick}>{children}</Button>
 }
 
-function BoardCard({ task, bot, now, follow, position, dragging, draggable = true, onOpen, onDragStart, onDragEnd, onOver }: {
-  task: BoardTask; bot: string; now: number; follow: 'updated' | 'created' | null; dragging: boolean
+/** A card, as the Board and Home's Board view draw it. `owner`: whose it is, over the title (Home's, where the lanes mix bots). */
+export function BoardCard({ task, bot, now, follow, position, dragging = false, draggable = true, owner, stand = false, onOpen, onDragStart = () => {}, onDragEnd = () => {}, onOver = () => {} }: {
+  task: BoardTask; bot: string; now: number; follow: 'updated' | 'created' | null; dragging?: boolean
+  owner?: ReactNode
+  /** Stands out: the card waits on the person. */
+  stand?: boolean
   /** It can be dragged to another lane or place (not on a read-only board). */
   draggable?: boolean
   /** Its place in the queue (1 = next), in the first lane of the Queue; none elsewhere. */
   position?: number
-  onOpen: () => void; onDragStart: () => void; onDragEnd: () => void; onOver: (after: boolean) => void
+  onOpen: () => void; onDragStart?: () => void; onDragEnd?: () => void; onOver?: (after: boolean) => void
 }) {
   const dates = dateParts(task, now)
   return (
     <UiCard
       role="article"
       size="sm"
-      className={cn('shrink-0 gap-0 bg-raised px-3 py-2.5 text-left outline-none ring-border hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-info', draggable ? 'cursor-grab' : 'cursor-pointer', dragging && 'opacity-40')}
+      className={cn('shrink-0 gap-0 bg-raised px-3 py-2.5 text-left outline-none ring-border hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-info', draggable ? 'cursor-grab' : 'cursor-pointer', dragging && 'opacity-40', stand && 'ring-2 ring-warn/70')}
+      data-waiting={stand ? 'yes' : undefined}
       draggable={draggable}
       data-task={task.id}
       onClick={onOpen}
@@ -306,6 +311,7 @@ function BoardCard({ task, bot, now, follow, position, dragging, draggable = tru
         onOver(e.clientY > r.top + r.height / 2)
       }}
     >
+      {owner}
       <div className="text-[13.5px] leading-[1.35] [overflow-wrap:anywhere]">{position !== undefined && <span className="inline-block min-w-5 mr-[7px] px-[5px] border border-line rounded-full bg-surface text-dim font-mono font-semibold text-[11px] leading-[18px] text-center align-[1px]" title={`${position === 1 ? 'Next up' : `Number ${position} in the queue`}`} data-testid="card-position">{position}</span>}{task.title}</div>
       <div className="mt-[7px] flex flex-wrap items-center gap-[5px] empty:hidden">
         <PriorityChip priority={task.priority} />
