@@ -7,6 +7,7 @@
 // channels/web/server.ts is a separate process that re-implements this layout; keep the two in sync.
 
 import { appendFile, mkdir, open, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { readFileSync, statSync } from 'node:fs'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -22,6 +23,7 @@ import { PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
 import { validReplyTo } from '../lib/channels/chat-reply.ts'
 import { markerLine } from '../lib/channels/chat-markers.ts'
 import { matchIndex, normalizeQuery, SEARCH_LIMIT, snippetOf, type SearchResult } from '../lib/channels/chat-search.ts'
+import { applyReceipts, foldReceiptLines, RECEIPTS_FILE, type ChatReceipt, type ReceiptStore } from '../lib/channels/chat-receipts.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
 
 export interface ChatMessage {
@@ -39,6 +41,10 @@ export interface ChatMessage {
   reactions?: ReactionSummary[]
   /** The id of the message this one answers (lib/channels/chat-reply.ts). Absent = not a reply. */
   replyTo?: string
+  /** Has the bot got it (lib/channels/chat-receipts.ts): on a message of the person's. Absent = this host does not know. */
+  receipt?: ChatReceipt
+  /** Set on the harness's own "has not received this yet" notice, which is not the bot answering. */
+  undelivered?: string
 }
 export interface ThreadInfo {
   id: string
@@ -128,6 +134,26 @@ function titleFrom(messages: ChatMessage[]): string {
   return t.length > 48 ? `${t.slice(0, 47)}…` : t
 }
 
+const receiptCache = new Map<string, { sig: string; store: ReceiptStore }>()
+
+/** The bot's receipts file, folded; kept until the file changes. Nothing (a bot that never wrote one) = no receipts. */
+export function readReceiptStore(home: string, bot: string): ReceiptStore {
+  const file = join(chatDir(home, bot), RECEIPTS_FILE)
+  let sig: string
+  try {
+    const st = statSync(file)
+    sig = `${st.size}:${st.mtimeMs}`
+  } catch {
+    return { ids: new Map() }
+  }
+  const hit = receiptCache.get(file)
+  if (hit?.sig === sig) return hit.store
+  let store: ReceiptStore
+  try { store = foldReceiptLines(readFileSync(file, 'utf8')) } catch { store = { ids: new Map() } }
+  receiptCache.set(file, { sig, store })
+  return store
+}
+
 export async function readThread(home: string, bot: string, threadId: string, limit = 500): Promise<ChatMessage[]> {
   let text: string
   try {
@@ -145,7 +171,7 @@ export async function readThread(home: string, bot: string, threadId: string, li
       // skip a partial/corrupt line rather than failing the whole read
     }
   }
-  const out = foldThread<ChatMessage>(records)
+  const out = applyReceipts(foldThread<ChatMessage>(records), readReceiptStore(home, bot))
   return limit > 0 ? out.slice(-limit) : out
 }
 
@@ -186,7 +212,7 @@ export async function readThreadPage(
       return { messages: [], hasMore: false }
     }
     if (end < limit && t.truncated) continue // not enough in view yet
-    return { messages: all.slice(Math.max(0, end - limit), end), hasMore: end > limit || t.truncated }
+    return { messages: applyReceipts(all, readReceiptStore(home, bot)).slice(Math.max(0, end - limit), end), hasMore: end > limit || t.truncated }
   }
 }
 

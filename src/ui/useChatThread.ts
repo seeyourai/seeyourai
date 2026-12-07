@@ -23,6 +23,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, chatSocketUrl, type ChatLine } from './api.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import { isMessageLine, withReactions } from '../lib/channels/chat-reactions.ts'
+import { cleanReceipt, withReceipts, type ChatReceipt } from '../lib/channels/chat-receipts.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { deviceKV, markSeen, readSeen } from './chat-seen.ts'
 import { moreAfterLook, moreAfterPage, prependPage, type MoreState } from './chat-history.ts'
@@ -84,17 +85,18 @@ export function useChatThread(
 
     const ingest = (msgs: ChatLine[]) => {
       if (closed) return
-      const good = msgs.filter(isLine)
+      const good = msgs.filter(isLine).map(m => (m.receipt === undefined ? m : { ...m, receipt: cleanReceipt(m.receipt) }))
       const fresh = good.filter(m => !seen.has(m.id))
       // Lines already held: their reactions may have moved since.
       const known = new Map<string, ReactionSummary[] | undefined>()
-      for (const m of good) if (seen.has(m.id)) known.set(m.id, m.reactions)
+      const knownReceipts = new Map<string, ChatReceipt | undefined>()
+      for (const m of good) if (seen.has(m.id)) { known.set(m.id, m.reactions); knownReceipts.set(m.id, m.receipt) }
       for (const m of fresh) seen.add(m.id)
       for (const m of fresh) if (Date.parse(m.ts) > Date.parse(newest || '0')) newest = m.ts
       if (fresh.length) markRead()
       if (!fresh.length && !known.size) return
       setLines(prev => {
-        const updated = known.size ? withReactions(prev, known) : prev
+        const updated = known.size ? withReceipts(withReactions(prev, known), knownReceipts) : prev
         held = fresh.length ? [...updated, ...fresh] : updated
         return held
       })
@@ -142,10 +144,13 @@ export function useChatThread(
       ws.onopen = () => { backoff = 1000; setLive(true); setError(null) }
       ws.onmessage = ev => {
         try {
-          const p = JSON.parse(String(ev.data)) as { type?: string; message?: ChatLine; id?: string; reactions?: ReactionSummary[]; canvas?: CanvasState }
+          const p = JSON.parse(String(ev.data)) as { type?: string; message?: ChatLine; id?: string; reactions?: ReactionSummary[]; receipt?: unknown; canvas?: CanvasState }
           if (p.type === 'message' && p.message) ingest([p.message])
           else if (p.type === 'canvas' && p.canvas) canvasStore.publish(bot, p.canvas) // the agent canvas rides this socket
-          else if (p.type === 'reactions' && typeof p.id === 'string') {
+          else if (p.type === 'receipt' && typeof p.id === 'string') {
+            const id = p.id
+            setLines(prev => (held = withReceipts(prev, new Map([[id, cleanReceipt(p.receipt)]]))))
+          } else if (p.type === 'reactions' && typeof p.id === 'string') {
             const id = p.id
             const rs = Array.isArray(p.reactions) ? p.reactions : []
             setLines(prev => (held = withReactions(prev, new Map([[id, rs]]))))

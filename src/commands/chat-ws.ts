@@ -6,6 +6,9 @@
 //   { type: 'reactions', id, reactions }
 // for the message whose reactions changed.
 //
+// A receipt (lib/channels/chat-receipts: queued, reached the bot, picked up) is part of the message;
+// when it changes on a message already sent, the socket sends { type: 'receipt', id, receipt }.
+//
 // The agent canvas (lib/channels/canvas.ts) rides the same socket: when the bot changes it, the
 // socket sends { type: 'canvas', canvas } with the whole (small) state. Nothing is sent for a
 // canvas that was never used; the page also reads GET /api/bot/<name>/canvas when it opens.
@@ -16,6 +19,7 @@ import type { ServerWebSocket } from 'bun'
 import { defaultHome, readThread, threadPath, type ChatMessage } from './chat.ts'
 import { FIRST_LOOK } from '../lib/channels/chat-page.ts'
 import { reactionsSig } from '../lib/channels/chat-reactions.ts'
+import { receiptSig, RECEIPTS_FILE } from '../lib/channels/chat-receipts.ts'
 import { CANVAS_FILE } from '../lib/channels/canvas.ts'
 import { canvasPath, loadCanvas } from './canvas.ts'
 
@@ -27,7 +31,7 @@ export interface ChatSocketData {
   sent: number // messages already pushed to this client (dedupe offset)
   /** ?after=<id> on the socket's address: the newest message the page already holds, so a reconnect replays what came after it. */
   resumeAfter?: string
-  /** Per message id, the reactions this client was last sent (reactionsSig). */
+  /** Per message id, the reactions and receipt this client was last sent (sigOf). */
   reacted?: Map<string, string>
   /** The canvas's `rev` this client was last sent (0: nothing yet, which is also the empty canvas). */
   canvasRev?: number
@@ -49,25 +53,31 @@ export function makeChatSocketData(bot: string, thread: string, home?: string, r
 /** The frames for a fresh read of a thread, given what this client was sent: each new message,
  *  then a `reactions` frame for every OLD one whose reactions changed. Updates `reacted`.
  *  `replayFrom`: messages before this index are not sent (the history on open, see FIRST_LOOK). */
+/** What a client was last told of a message that can change after it is sent: its reactions, then its receipt. */
+const sigOf = (m: ChatMessage): string => `${reactionsSig(m)}\u0001${receiptSig(m)}`
+
 export function framesFor(msgs: readonly ChatMessage[], sent: number, reacted: Map<string, string>, replayFrom = 0): { frames: string[]; sent: number } {
   const frames: string[] = []
   if (msgs.length < sent) sent = msgs.length // file shrank/rotated — resync
   for (let i = 0; i < sent; i++) {
     const m = msgs[i]!
-    const sig = reactionsSig(m)
-    if ((reacted.get(m.id) ?? '') !== sig) {
+    const sig = sigOf(m)
+    const was = reacted.get(m.id) ?? '\u0001'
+    if (was !== sig) {
       reacted.set(m.id, sig)
-      frames.push(JSON.stringify({ type: 'reactions', id: m.id, reactions: m.reactions ?? [] }))
+      const [wasReactions, wasReceipt] = was.split('\u0001')
+      if (wasReactions !== reactionsSig(m)) frames.push(JSON.stringify({ type: 'reactions', id: m.id, reactions: m.reactions ?? [] }))
+      if (wasReceipt !== receiptSig(m)) frames.push(JSON.stringify({ type: 'receipt', id: m.id, receipt: m.receipt ?? null }))
     }
   }
   for (let i = sent; i < msgs.length; i++) {
     const m = msgs[i]!
     // Older than the replay: the page asks for those in pages (GET …?before=); they count as sent.
     if (i < replayFrom) {
-      reacted.set(m.id, reactionsSig(m))
+      reacted.set(m.id, sigOf(m))
       continue
     }
-    reacted.set(m.id, reactionsSig(m))
+    reacted.set(m.id, sigOf(m))
     frames.push(JSON.stringify({ type: 'message', message: m }))
   }
   return { frames, sent: msgs.length }
@@ -117,7 +127,10 @@ export function chatWebSocketHandler() {
       // The canvas is replaced by a rename, so watch the folder, and look only when its file moved.
       try {
         const dir = dirname(canvasPath(ws.data.home, ws.data.bot))
-        ws.data.canvasWatcher = watch(dir, (_event, name) => { if (!name || name === CANVAS_FILE) void pushCanvas(ws) })
+        ws.data.canvasWatcher = watch(dir, (_event, name) => {
+          if (!name || name === CANVAS_FILE) void pushCanvas(ws)
+          if (!name || name === RECEIPTS_FILE) void push(ws) // a receipt moved: the ticks
+        })
       } catch {
         // no folder yet — the poll below covers it
       }
@@ -145,7 +158,7 @@ export interface RemoteChatSocketData {
   bot: string
   host: string
   thread: string
-  /** Per message id already pushed, its reactions as last sent (reactionsSig). */
+  /** Per message id already pushed, its reactions and receipt as last sent (sigOf). */
   sent: Map<string, string>
   failures: number
   timer?: ReturnType<typeof setTimeout>
@@ -170,12 +183,17 @@ export function remoteChatWebSocketHandler(
       d.failures = 0
       for (const m of msgs) {
         if (!m?.id) continue
-        const sig = reactionsSig(m)
+        const sig = sigOf(m)
         const was = d.sent.get(m.id)
         if (was === sig) continue
         d.sent.set(m.id, sig)
-        const frame = was === undefined ? { type: 'message', message: m } : { type: 'reactions', id: m.id, reactions: m.reactions ?? [] }
-        try { ws.send(JSON.stringify(frame)) } catch { /* closing */ }
+        const frames = was === undefined
+          ? [{ type: 'message', message: m }]
+          : [
+              ...(was.split('\u0001')[0] !== reactionsSig(m) ? [{ type: 'reactions', id: m.id, reactions: m.reactions ?? [] }] : []),
+              ...(was.split('\u0001')[1] !== receiptSig(m) ? [{ type: 'receipt', id: m.id, receipt: m.receipt ?? null }] : []),
+            ]
+        for (const frame of frames) try { ws.send(JSON.stringify(frame)) } catch { /* closing */ }
       }
     } catch {
       if (++d.failures >= maxFailures) {

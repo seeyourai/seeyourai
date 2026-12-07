@@ -1306,12 +1306,22 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 .chat-bubble.sending { opacity: .7; }
 .chat-row .chat-bubble.failed { border-color: var(--err); }
 .chat-working { align-items: center; }
-.chat-dots { flex-direction: row; align-items: center; gap: 5px; min-height: 30px; padding: 8px 14px; }
+.chat-dots { flex-direction: row; align-items: center; gap: 8px; min-height: 30px; padding: 8px 14px; }
+.chat-dots-i { display: inline-flex; align-items: center; gap: 5px; }
+.chat-working-text { white-space: normal; }
+.chat-working.offline .chat-bubble, .chat-working.permission .chat-bubble { padding: 6px 12px; }
 .chat-dots i { display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint); animation: chat-dot 1.2s infinite ease-in-out; }
 .chat-dots i:nth-child(2) { animation-delay: .2s; }
 .chat-dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes chat-dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
 @media (prefers-reduced-motion: reduce) { .chat-dots i { animation: none; opacity: .6; } }
+
+/* The ticks on your own message (components/ChatTicks.tsx): a clock while it waits, one tick when it reached the bot, two when the bot picked it up. Quiet: the meta line's own colour. */
+.chat-ticks { display: inline-flex; align-items: center; gap: 3px; min-height: 18px; padding: 0 2px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; vertical-align: middle; }
+.chat-ticks.reached { opacity: .6; }
+.chat-ticks.started { opacity: .9; }
+.chat-ticks .chat-clock { width: 12px; height: 12px; }
+.chat-tick-note { display: block; margin-top: 2px; font-size: 11px; opacity: .85; }
 
 /* The chat search is on this message (ChatThread `focus`): a blue ring (your own bubbles already have an orange edge) that stays, and a short pulse. */
 .chat-hit .chat-bubble { box-shadow: 0 0 0 3px var(--info); animation: chat-hit-pulse 1.4s ease-out; }
