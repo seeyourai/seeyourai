@@ -11,6 +11,7 @@ import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES,
 import { ProviderPanel } from './ProviderPanel.tsx'
 import { AvatarPanel } from './AvatarPanel.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
+import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
@@ -98,9 +99,12 @@ function BotCmdEditor({ value, busy, onSave, ollama }: { value: string; busy: bo
   const [chans, setChans] = useState<Set<string>>(new Set())
   const [otherChans, setOtherChans] = useState('')
   const [rest, setRest] = useState('')
+  // How it answers permission prompts: kept as it is; the Permissions panel changes it.
+  const [permission, setPermission] = useState<string[]>([])
   const [dirty, setDirty] = useState(false)
   useEffect(() => {
     const p = parseBotCmd(value)
+    setPermission(p.permission)
     const knownSpecs = new Set(KNOWN_CHANNELS.map(c => c.spec))
     setBase(p.base); setModel(p.model); setEffort(p.effort); setFlags(p.flags)
     setChans(new Set(p.channels.filter(c => knownSpecs.has(c))))
@@ -114,7 +118,7 @@ function BotCmdEditor({ value, busy, onSave, ollama }: { value: string; busy: bo
     ...KNOWN_CHANNELS.filter(c => chans.has(c.spec)).map(c => c.spec),
     ...otherChans.trim().split(/\s+/).filter(Boolean),
   ]
-  const built = buildBotCmd(base, model, flags, allChannels, rest.trim() ? rest.trim().split(/\s+/) : [], effort)
+  const built = buildBotCmd(base, model, flags, allChannels, rest.trim() ? rest.trim().split(/\s+/) : [], effort, permission)
   const toggleFlag = (flag: string, on: boolean) => {
     setFlags(prev => { const n = new Set(prev); if (on) n.add(flag); else n.delete(flag); return n })
     setDirty(true)
@@ -337,6 +341,7 @@ export function BotConfigPanel({ bot }: { bot: string }) {
                   <TelegramPanel bot={bot} token={g.items.find(e => e.key === TELEGRAM_TOKEN)} edits={edits}
                     onSaveToken={saveToken} onRemoveToken={removeToken} onChanged={() => void changed()} />
                 )}
+                {g.title === 'Launch command' && <PermissionModePanel bot={bot} edits={edits} onChanged={() => void changed()} />}
                 {cmd.map(e => (
                   <BotCmdEditor key={e.key} value={e.value} ollama={entries.some(x => x.key === 'BOT_PROVIDER' && x.value !== '')} busy={busy === e.key} onSave={v => save(e.key, v)} />
                 ))}

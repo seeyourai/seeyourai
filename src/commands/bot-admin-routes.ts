@@ -27,7 +27,10 @@ import { changeTelegramAccess, readTelegramState, setTelegramEnabled, TelegramEr
 import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
-import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, ownerSessionRefusal, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { PermissionsError, readPermissionState, setPermissions } from './bot-permissions.ts'
+import { permissionModeOf, turnsBypassOn } from '../lib/bot/permission-mode.ts'
+import { chosenBypass, decideDefault, PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
 
 export interface BotAdminDeps {
   lifecycle?: Partial<LifecycleDeps> & { watchdogCommand?: string[] }
@@ -103,7 +106,8 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await controlRoutes(req, url, ctx, o)) ??
     (await lifecycleRoutes(req, url, ctx, o)) ??
     (await providerRoutes(req, url, ctx, o)) ??
-    (await telegramRoutes(req, url, ctx, o))
+    (await telegramRoutes(req, url, ctx, o)) ??
+    (await permissionModeRoutes(req, url, ctx, o))
   )
 }
 
@@ -135,7 +139,7 @@ const idleQueue = (o: BotAdminOpts): RestartQueue => useSharedRestartQueue(() =>
 
 // Restart, send-command and config: no full-access check of their own (the daemon's
 // gate decides), and errors answered as the dashboard always has.
-async function controlRoutes(req: Request, url: URL, _ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
   // Restart when idle: queue the bot (or take it out with {cancel:true}). The queue restarts them
   // one at a time, each only when its pane is neither busy nor on a prompt (restart-queue.ts).
   // Restart-all: every bot that runs old code.
@@ -245,11 +249,21 @@ async function controlRoutes(req: Request, url: URL, _ctx: RouteCtx, o: BotAdmin
         if (!key || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
           return Response.json({ error: 'missing or invalid key (must match [A-Za-z_][A-Za-z0-9_]*)' }, { status: 400 })
         }
+        // Turning permission checks off is the owner's own call (permissionModeRoutes): not this
+        // machine's other processes, the bot itself included, nor a device without a session.
+        const ownerBypass = !body?.unset && bypassKey(key, body?.value ?? '', parseEnvFile(await readFile(f, 'utf8')))
+        if (ownerBypass) {
+          const refused = requireOwnerSession(ctx)
+          if (refused) return refused
+        }
         if (body?.unset) {
           await configUnset(botsDir, name, key)
           return Response.json({ ok: true, path: f, unset: key }, nostore)
         }
         await configSet(botsDir, name, key, body?.value ?? '')
+        // The owner turned bypass on in the launch command: recorded as their choice, so the switch
+        // from the old default (lib/bot/permission-default.ts) leaves it.
+        if (ownerBypass && key === 'BOT_CMD') await configSet(botsDir, name, PERMISSIONS_KEY, 'bypass')
         return Response.json({ ok: true, path: f, key }, nostore)
       } catch (err) {
         return failed(err)
@@ -415,6 +429,57 @@ async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
     }
   } catch (e) {
     return no(errorText(e), e instanceof TelegramError ? e.status : 500)
+  }
+}
+
+/** Would setting `key` to `value` turn permission checks off for this bot? */
+function bypassKey(key: string, value: string, before: Record<string, string>): boolean {
+  if (key === 'BOT_CMD') return turnsBypassOn(before.BOT_CMD || 'claude', value) || escapesDefaultSwitch(before, value)
+  if (key === 'BOT_PROVIDER_ALLOW_BYPASS') return value.trim() === '1' && before.BOT_PROVIDER_ALLOW_BYPASS !== '1'
+  // The record that keeps bypass (PERMISSIONS=bypass): written only by the owner.
+  if (key === PERMISSIONS_KEY) return value.trim().toLowerCase() === 'bypass' && !chosenBypass(before)
+  return false
+}
+
+/**
+ * Would this launch command take a bot that is on bypass by default out of the switch to auto
+ * mode, keeping bypass (adding `--settings` beside the skip flag, say)? That keeps checks off,
+ * so it is the owner's call too.
+ */
+function escapesDefaultSwitch(before: Record<string, string>, botCmd: string): boolean {
+  const was = decideDefault(before).action
+  if (was !== 'switch' && was !== 'warn') return false
+  return permissionModeOf(botCmd).mode === 'bypass' && decideDefault({ ...before, BOT_CMD: botCmd }).action === 'keep'
+}
+
+// How the bot answers permission prompts (bot-permissions.ts). GET: full access. POST auto: full
+// access (it only turns checks back on). POST bypass: the owner's own signed-in session only, as
+// answering a permission prompt is: never this machine's other processes (a bot included), the
+// network alone, or another computer.
+const PERMISSION_MODE_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/permission-mode$/
+async function permissionModeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  const m = PERMISSION_MODE_RE.exec(url.pathname)
+  if (!m) return null
+  const refused = requireFull(ctx.access)
+  if (refused) return refused
+  const home = homeOf(o)
+  const paths = { botsDir: o.botsDir ?? botsDirOf(home), bot: m[1]! }
+  try {
+    if (req.method === 'GET') {
+      return Response.json({ ...(await readPermissionState(paths)), bypassHere: ownerSessionRefusal(ctx) === null, bypassRefusal: ownerSessionRefusal(ctx) }, nostore)
+    }
+    if (req.method !== 'POST') return no('GET or POST only', 405)
+    const b = (await req.json().catch(() => null)) as { mode?: unknown } | null
+    const mode = b?.mode
+    if (mode !== 'auto' && mode !== 'bypass') return no('mode must be auto or bypass', 400)
+    if (mode === 'bypass') {
+      const notOwner = requireOwnerSession(ctx)
+      if (notOwner) return notOwner
+    }
+    const r = await setPermissions(paths, mode)
+    return Response.json({ ok: true, ...r, ...(await readPermissionState(paths)) }, nostore)
+  } catch (e) {
+    return no(errorText(e), e instanceof PermissionsError ? e.status : 500)
   }
 }
 

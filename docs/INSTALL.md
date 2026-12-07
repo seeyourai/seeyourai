@@ -141,7 +141,7 @@ after you sign in)*; `new` says so and exits 2): sign in with `claude auth login
 in with Claude* on the setup page, then `seeyourai bot start mybot`. A new bot's instructions go in
 `AGENTS.md`; an `AGENTS.md` or `CLAUDE.md` already in the folder is never changed.
 Without a terminal `new` asks nothing: give it everything, with `--yes` for "it runs
-with permission prompts off".
+as you, in auto mode".
 
 > **Over SSH on macOS:** macOS keeps the login keychain locked in an SSH session, so
 > Claude Code there looks logged out, and a bot started from that session may come up
@@ -175,12 +175,11 @@ keyboard, so do this once per machine:
 ```bash
 mkdir -p ~/bots/mybot
 cd ~/bots/mybot
-claude --dangerously-skip-permissions
+claude --permission-mode auto
 ```
 
-Log in, pick a theme, trust the folder, and accept the bypass-permissions warning
-after reading it. Then `/exit`. (What that flag means is under
-[Security](SECURITY.md). To run a bot with permission prompts instead, see
+Log in, pick a theme and trust the folder. Then `/exit`. (What auto mode does, and how to
+turn the check off for one bot, is under
 [Permission prompts](SECURITY.md#permission-prompts).)
 
 **2. Give it a mission.** `AGENTS.md` is loaded in every session. (An older bot's
@@ -207,7 +206,7 @@ Claude app), which needs a Claude subscription login. **If you use an API key, t
 out now:**
 
 ```bash
-seeyourai bot config mybot set "BOT_CMD=claude --dangerously-skip-permissions"
+seeyourai bot config mybot set "BOT_CMD=claude --permission-mode auto"
 ```
 
 Then:

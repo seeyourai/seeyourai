@@ -38,7 +38,7 @@ import { botTabHref } from '../bot-tabs.ts'
 import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
 import { rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, phoneUrl, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
+import { chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, permissionItems, phoneUrl, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
 import { useBoardWaiting, useBotList } from '../useBotList.ts'
 
 // Where a row goes and its last line are bot-list.ts's (the list down the left uses them too).
@@ -210,6 +210,7 @@ export function HomeView() {
   const items = [
     ...needsYouItems([...stateOf.values()], b => botTabHref(b, 'settings')),
     ...offlineItems(groups, iso => chatWhen(iso, now)),
+    ...permissionItems(list.data.bots, b => botTabHref(b, 'settings')),
   ]
   const emojiOf = new Map(list.data.bots.map(b => [b.bot, b.emoji]))
   const seen = seedSeen(deviceKV, list.data.bots)
@@ -219,7 +220,7 @@ export function HomeView() {
       <div className="ph"><h1>Your bots</h1><span className="sp" /><NewBot /></div>
       {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
       <StaleBots bots={list.data.bots} onDone={list.reload} />
-      <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : emojiOf.get(k.slice(4)) || '⚠️')} />
+      <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : k.startsWith('perm:') ? '⚠️' : emojiOf.get(k.slice(4)) || '⚠️')} />
       <Tabs value={view} onValueChange={v => { setView(v as HomeViewMode); writeHomeView(deviceKV, v as HomeViewMode) }} className="mb-3">
         <TabsList aria-label="Show Home as" className="h-10 max-desk:h-11 pointer-coarse:h-11">
           <TabsTrigger value="list" className="px-4">List</TabsTrigger>

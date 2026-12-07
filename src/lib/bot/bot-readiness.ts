@@ -104,7 +104,7 @@ export function classify(o: Observed): Readiness {
     if (firstRunScreen(plain)) {
       return stuck('first-run', 'Claude Code is asking its first-run questions (theme, login).', {
         text: 'Run Claude Code once in a terminal on this machine, answer its questions, leave with /exit, then restart the bot.',
-        command: 'claude --dangerously-skip-permissions',
+        command: 'claude',
       })
     }
     if (LOGIN_SCREEN.test(plain)) return notLoggedIn(o.bot)

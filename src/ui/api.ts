@@ -22,6 +22,7 @@ import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
 import { feedUrl } from './board-timeline.ts'
 import type { PromptView } from './permission-card.ts'
 import type { SpeedRecord, SpeedReport } from '../../packages/talk-sdk/src/browser/call-speed.ts'
+import type { PermissionModeName, PermissionSummary } from '../lib/bot/permission-label.ts'
 export type { ActivityEvent }
 
 export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
@@ -73,6 +74,8 @@ export interface FleetBot {
   startedKind?: 'binary' | 'source'
   /** Where that is on this computer; only on this computer's own bots, for a signed-in device. */
   startedPath?: string
+  /** How it answers permission prompts (commands/bot-permissions.ts PermissionSummary). Absent: an older computer. */
+  permissions?: PermissionSummary
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
   /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
@@ -169,7 +172,7 @@ export interface Fleet {
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'lastChat' | 'lastActivity'> &
-  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'startedVersion' | 'startedKind' | 'startedPath'>>
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions'>>
 export interface BotList {
   generatedAt: string
   bots: BotBrief[]
@@ -555,6 +558,21 @@ export interface BotScreen { stuck: string; detail: string; text: string; id: st
 
 export interface BotConfig { bot: string; path: string; entries: ConfigEntry[] }
 
+// Mirrors commands/bot-permissions.ts and its route (commands/bot-admin-routes.ts).
+export type { PermissionModeName, PermissionSummary }
+export interface PermissionModeState {
+  bot: string
+  mode: PermissionModeName
+  value?: string
+  /** Why this bot's setting is not changed here, or null. */
+  fixed: string | null
+  /** It skips all checks only because auto mode would not work on what it runs: the owner decides. */
+  warning?: string
+  /** May this page turn bypass on (the owner's signed-in session)? */
+  bypassHere: boolean
+  bypassRefusal: 'sign-in-off' | 'no-session' | null
+}
+
 // Mirrors commands/bot-telegram.ts. The token itself never comes back.
 export type DmPolicy = 'pairing' | 'allowlist' | 'disabled'
 export interface TelegramAccess { file: string; dmPolicy: DmPolicy; allowFrom: string[]; pending: number }
@@ -925,6 +943,9 @@ export const api = {
   /** How the bot is drawn on every page (BOT_PICTURE): `{ kind: 'none' }` clears it. Answers the stored value. */
   setPicture: (bot: string, p: { kind: 'avatar' } | { kind: 'none' } | { kind: 'emoji'; emoji: string; color: string } | { kind: 'text'; text: string; color: string }) =>
     postJSON<{ ok: true; picture: string }>(`/api/bot/${encodeURIComponent(bot)}/picture`, p),
+  permissionMode: (bot: string) => getJSON<PermissionModeState>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`),
+  setPermissionMode: (bot: string, mode: 'auto' | 'bypass') =>
+    postJSON<PermissionModeState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`, { mode }),
   telegram: (bot: string) => getJSON<TelegramState>(`/api/bot/${encodeURIComponent(bot)}/telegram`),
   setTelegramEnabled: (bot: string, on: boolean) =>
     postJSON<TelegramState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: on ? 'enable' : 'disable' }),

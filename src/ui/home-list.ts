@@ -3,6 +3,7 @@
 // steps, and the address a phone should open.
 
 import type { NeedsYouItem } from './bot-status.ts'
+import type { PermissionSummary } from '../lib/bot/permission-label.ts'
 
 // The shapes it reads are its own (api.ts's BotBrief, BotList, Peer and MachineCheck fit them):
 // api.ts is browser code, and this module is tested without a DOM.
@@ -163,6 +164,19 @@ export function offlineItems(groups: readonly HomeGroup[], when: (iso: string) =
       title: `${g.host} is offline`,
       detail: `${g.seenAt ? `Last seen ${when(g.seenAt)} · ` : ''}${names(g.bots)} can't be reached until it's back.`,
       action: { label: 'See', href: '/machines' },
+    }))
+}
+
+/** A strip line for each bot here that still skips all permission checks only because auto mode would not work on its model. */
+export function permissionItems(bots: readonly { bot: string; remote?: unknown; permissions?: PermissionSummary }[], settingsHref: (bot: string) => string): NeedsYouItem[] {
+  return bots
+    .filter(b => !b.remote && b.permissions?.warning)
+    .map(b => ({
+      key: `perm:${b.bot}`,
+      tone: 'warn' as const,
+      title: `${b.bot} skips all permission checks`,
+      detail: b.permissions!.warning!,
+      action: { label: 'Decide', href: settingsHref(b.bot) },
     }))
 }
 

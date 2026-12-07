@@ -56,7 +56,7 @@ const TELEGRAM = 'plugin:telegram@claude-plugins-official'
 interface BotSpec { name: string; pane: number; emoji: string; picture?: string; cmd: string; procs: ('telegram' | 'mail' | 'web')[]; token?: string }
 // One of each way a bot is drawn (lib/bot/picture.ts); codebot, on demo-m1, has chosen nothing and wears its letters.
 const BOTS: BotSpec[] = [
-  { name: 'helperbot', pane: 1000, emoji: '🧭', picture: 'avatar', cmd: `claude --channels ${TELEGRAM} --dangerously-load-development-channels server:mail server:web`, procs: ['telegram', 'mail', 'web'], token: '123456789:AAHexampleExampleExampleExample00' },
+  { name: 'helperbot', pane: 1000, emoji: '🧭', picture: 'avatar', cmd: `claude --permission-mode auto --channels ${TELEGRAM} --dangerously-load-development-channels server:mail server:web`, procs: ['telegram', 'mail', 'web'], token: '123456789:AAHexampleExampleExampleExample00' },
   { name: 'researchbot', pane: 2000, emoji: '🔎', picture: 'emoji:🔎:sky', cmd: 'claude --dangerously-load-development-channels server:mail server:web', procs: ['mail', 'web'] },
   // Telegram declared, but its plugin is not running: the bot that needs you.
   { name: 'homebot', pane: 3000, emoji: '🏠', picture: 'text:HB:amber', cmd: `claude --channels ${TELEGRAM} --dangerously-load-development-channels server:mail server:web`, procs: ['mail', 'web'], token: '987654321:AAHexampleExampleExampleExample11' },

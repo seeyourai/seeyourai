@@ -25,8 +25,8 @@ bot) — the layout this repo demonstrates with `examples/bots/samplebot`.
 
 ## ⚠️ This bot runs fully autonomously
 
-Starting samplebot launches Claude Code with `--dangerously-skip-permissions`,
-and the harness **auto-accepts Claude Code's startup safety prompts** so it runs
+Starting samplebot launches Claude Code in auto mode (`--permission-mode auto`:
+routine work goes ahead, a check blocks what looks risky), and the harness **auto-accepts Claude Code's startup safety prompts** so it runs
 unattended — including **"Is this a project you trust?"** (auto-answered *Yes*)
 the first time it opens this directory. The running agent can read, edit, and
 execute files here and act through any channels in `BOT_CMD`, with no human in
@@ -47,7 +47,7 @@ mkdir -p ~/bots && cp -R examples/bots/samplebot ~/bots/samplebot
 #    tokens for a real bot); it lives under ~/.seeyourai, never in the brain.
 #    No GIT_SYNC needed — the harness detects the non-git folder and skips sync.
 seeyourai bot add samplebot --dir ~/bots/samplebot
-seeyourai bot config samplebot set "BOT_CMD=claude --dangerously-skip-permissions"
+seeyourai bot config samplebot set "BOT_CMD=claude --permission-mode auto"
 
 #    Run the same command once yourself first, to log in and accept its warnings.
 #    See "First bot" in the repo README.

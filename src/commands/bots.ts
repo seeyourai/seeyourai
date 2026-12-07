@@ -9,6 +9,7 @@ import { ensureChannelFlag } from '../lib/channels/channel-setup.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
+import { DEFAULT_PERMISSION_ARGS } from '../lib/bot/permission-mode.ts'
 import { botEnvPath, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 
 // ---------------------------------------------------------------------------
@@ -68,7 +69,10 @@ export function renderBotEnvScaffold(name: string, opts: BotEnvScaffoldOpts = {}
   else lines.push(`# BOT_DIR=   (unset: the clone, checkouts/${name} in the harness's folder)`)
   if (opts.harness) lines.push(`SEEYOURAI_DIR=${opts.harness}`)
   lines.push(`TMUX_SESSION=${name}`)
-  let cmd = `claude --dangerously-skip-permissions${opts.remoteControl === false ? '' : ' --remote-control'}`
+  // Auto mode, not --dangerously-skip-permissions: Claude Code checks each risky action, and a
+  // prompt it raises reaches the owner (web chat, seeyourai's Telegram). Bypass is the owner's
+  // choice per bot afterwards: `seeyourai bot permissions <bot> bypass` (lib/bot/permission-mode.ts).
+  let cmd = `claude ${DEFAULT_PERMISSION_ARGS.join(' ')}${opts.remoteControl === false ? '' : ' --remote-control'}`
   for (const c of opts.channels ?? []) cmd = ensureChannelFlag(cmd, c).cmd
   lines.push(`BOT_CMD='${cmd}'`)
   lines.push('# --- channel / Telegram config (non-git; safe to hold IDs here) ---')

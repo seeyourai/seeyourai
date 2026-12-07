@@ -32,6 +32,7 @@ import {
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
 import { writeStartedFrom } from '../lib/bot/started-from-file.ts'
+import { permissionModeOf } from '../lib/bot/permission-mode.ts'
 import type { StartedFrom } from '../lib/bot/started-from.ts'
 import { crashLoopAlert, exitLine, exitsIn, lastWords, NO_AGENT } from '../lib/bot/last-exit.ts'
 import { logSince } from '../lib/bot/bot-readiness.ts'
@@ -356,7 +357,8 @@ export async function recordWatchdogStart(ctx: Pick<BotContext, 'stateDir'>, log
 }
 
 export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: StartedFrom): Promise<never> {
-  if (started) await recordWatchdogStart(ctx, log, started)
+  // With how it answers permission prompts: what the dashboard compares the declaration with.
+  if (started) await recordWatchdogStart(ctx, log, { ...started, permissions: permissionModeOf(ctx.botCmd).mode })
   process.on('SIGTERM', () => {
     log('watchdog received SIGTERM/SIGINT, exiting').finally(() => process.exit(0))
   })

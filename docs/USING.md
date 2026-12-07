@@ -129,7 +129,7 @@ Set it per bot, not fleet-wide:
 | `high`+ | judging work, debugging live failures |
 
 ```
-BOT_CMD='claude --dangerously-skip-permissions --model haiku --effort low'
+BOT_CMD='claude --permission-mode auto --model sonnet --effort low'
 ```
 
 Turning it down on a bot that judges or debugs degrades output slowly and
@@ -297,7 +297,7 @@ Talk (and the threaded chat in it) reaches a bot through the **web** channel. Ne
    the line. Print it, then set the new one:
    ```bash
    seeyourai bot config mybot get BOT_CMD
-   seeyourai bot config mybot set "BOT_CMD=claude --dangerously-skip-permissions --remote-control --dangerously-load-development-channels server:mail server:web"
+   seeyourai bot config mybot set "BOT_CMD=claude --permission-mode auto --remote-control --dangerously-load-development-channels server:mail server:web"
    seeyourai bot restart mybot
    ```
 
@@ -591,7 +591,9 @@ thread; anything else is ignored), and so does `…/attach` as a form field. A r
 ## Permission prompts in the chat
 
 A bot that runs without `--dangerously-skip-permissions` (see [SECURITY](SECURITY.md#permission-prompts))
-stops when it wants to use a tool its rules do not allow yet. Its web channel passes that question
+stops when it wants to use a tool its rules do not allow yet; in auto mode, the default, that is
+mostly a tool an `ask` rule names, since the auto-mode check blocks instead of asking. (When it
+blocks something, the bot says so in the chat and asks; say yes and it tries again.) Its web channel passes that question
 to the dashboard ([Claude Code's permission relay](https://code.claude.com/docs/en/channels-reference#relay-permission-prompts)),
 and its **Chat** shows it as a card above the composer: "helperbot wants to use Bash", the command or
 file in a monospace block, **Says:** the bot's own words for why (written by the model, so not

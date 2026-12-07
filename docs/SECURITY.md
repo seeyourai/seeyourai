@@ -4,12 +4,22 @@ Plainly: this runs an AI agent as you, with your files, unattended. It is for on
 person, or people who trust each other fully, on a machine they own. It is not a
 multi-tenant service and has no sandbox.
 
-**Bots usually run with permissions skipped.** The launch command that `seeyourai bot new` and `bot add` write is
-`claude --dangerously-skip-permissions --remote-control`. Such a bot can read, change,
-delete and run anything your user account can, and use the network, without asking.
-Nothing here sandboxes it. Text it reads (a web page, an email, a message from another
-bot) can try to talk it into things. Use a machine, or at least a user account, where
-the worst case is acceptable, and don't give a bot credentials it doesn't need.
+**A new bot runs in Claude Code's auto mode.** The launch command that `seeyourai bot new` and
+`bot add` write is `claude --permission-mode auto --remote-control`. Routine work goes ahead
+without asking; a check (a second model) looks at each action that could do harm and stops the
+ones that look risky, and the bot tells you in the chat you are talking in. That check is a
+judgment, not a sandbox: in our tests it let through risky commands the person had asked for in
+plain words ([Permission prompts](#permission-prompts)). A bot still acts as your user account,
+and text it reads (a web page, an email, a message from another bot) can try to talk it into
+things. Use a machine, or at least a user account, where the worst case is acceptable, and don't
+give a bot credentials it doesn't need.
+
+**Bypass is a choice per bot, never the default.** Settings → Permissions → "Skip all
+permission checks (dangerous)", in your own signed-in session, or `seeyourai bot permissions
+<bot> bypass` typed by you at a terminal, launches it with `--dangerously-skip-permissions`: no
+check and no question at all, it can read, change, delete and run anything your user account
+can. Bots made before auto mode was the default switch to auto mode at their next restart,
+unless auto mode cannot run on their model ([Existing bots](#existing-bots)).
 
 **The harness answers two of Claude Code's startup questions for the bot:** "do you
 trust this folder?", only for the bot's own folder (or the folder of a session you start
@@ -200,22 +210,112 @@ Telegram.
 
 ## Permission prompts
 
-`BOT_CMD` is any command, so a bot can run without the flag:
+A bot answers Claude Code's permission prompts one of two ways, set per bot and applied when it
+next restarts:
 
 ```bash
-seeyourai bot config mybot set "BOT_CMD=claude"
-seeyourai mail setup mybot       # puts the mail channel back
+seeyourai bot permissions mybot          # which one it uses now
+seeyourai bot permissions mybot auto     # the default for a new bot
+seeyourai bot permissions mybot bypass   # no checks at all
 seeyourai bot restart mybot
 ```
 
-It will then stop at prompts, including one about the bot's `.mcp.json` the first time.
-`peek` and `answer`, or the Terminal tab, handle them, and Claude Code's own allow and
-deny rules in the bot's `.claude/settings.json` apply. A schedule is typed into the
-session and Enter pressed without looking first, so one that fires while a prompt is
-open can answer it: think twice about schedules on such a bot. (A bot on Ollama is
-checked first, and `add --provider ollama` leaves the flag out: [OLLAMA](OLLAMA.md).)
+The same switch is in the dashboard, Settings → Permissions:
 
-Such a bot's web channel also sends its tool prompts to the dashboard, where they can be answered
+![A bot's Permissions setting: Auto, the default, or Bypass](media/bot-permissions-phone.webp)
+
+Only your own signed-in session
+may turn bypass on there: not `localhost`, not a bot, not another computer, not a browser let in
+by the network alone, and not the raw launch-command editor from any of those either. In a
+terminal, `bypass` asks you to type the bot's name, and refuses inside a bot's session and with
+nobody at the terminal. Turning it back to auto is allowed from anything with full access. A
+locked-down bot (provisioned, or `--restricted`) and a bot on a local model keep their own
+settings and the switch leaves them alone.
+
+Your choice is saved in the bot's declaration as `PERMISSIONS=bypass` (or `PERMISSIONS=auto`),
+beside its launch command.
+
+### Existing bots
+
+Before auto mode, every new bot got `--dangerously-skip-permissions`, so an existing bot that
+has it cannot be told apart from one whose owner chose it. Each one is treated as having it by
+default and switched to auto mode once:
+
+- **When.** The dashboard does it when it starts, which `seeyourai update` makes it do, and each
+  bot's own supervisor does it again when the bot restarts. Nothing is restarted for it: a
+  running bot keeps skipping checks until its next restart, and its page says "Switches to auto
+  mode at its next restart" until then.
+- **What changes.** Only the permission words of `BOT_CMD`: `--dangerously-skip-permissions`
+  becomes `--permission-mode auto`, every other word stays. `PERMISSIONS=auto` is written
+  beside it. Running it again changes nothing.
+- **Keeping bypass.** Choose "Skip all permission checks (dangerous)" in Settings → Permissions,
+  or `seeyourai bot permissions <bot> bypass` at your terminal. That writes
+  `PERMISSIONS=bypass`, and a bot with it is never switched. Without it the skip flag is switched
+  back at the next start, even when it was put back by hand. Writing `PERMISSIONS=bypass`
+  through the dashboard's config editor needs your signed-in session, like the switch.
+- **Left exactly as they are:** a locked-down bot (provisioned, or `--restricted`); a bot on a
+  local model (`BOT_PROVIDER`); and a bot whose launch command sets permissions its own way
+  (`--settings`, `--permission-mode`, `--permission-prompt-tool`, `--allowedTools`,
+  `--disallowedTools` or `--tools`).
+- **A model without auto mode.** Claude Code does not refuse auto mode on such a model: it
+  starts in `default` mode and asks before nearly every command, and a bot nobody is watching
+  then waits for answers. So a bot whose model is not known to have auto mode keeps skipping all
+  checks, and its page and Home say so: "This bot can't use auto mode on Haiku 4.5, so it still
+  skips all permission checks". Change its model, or confirm with "Skip all permission checks" in Settings → Permissions. Known to have
+  auto mode: no model named (Claude Code's default), the `opus`, `sonnet` and `fable` aliases,
+  and Opus, Sonnet or Fable 5 and later, Haiku 5.5 and later. The model is read from `--model`,
+  `ANTHROPIC_MODEL` in front of the command, and the `model` (or `env`) of the bot folder's
+  `.claude/settings.local.json`, `.claude/settings.json` and your `~/.claude/settings.json`. A
+  bot sent to another endpoint (`ANTHROPIC_BASE_URL`, Bedrock, Vertex) is kept too.
+
+![A bot page on a phone: this bot can't use auto mode on Haiku 4.5, so it still skips all permission checks, with a Decide button](media/bot-permission-warning-phone.webp)
+
+**What auto mode does.** Claude Code's own allow, ask and deny rules (the bot's
+`.claude/settings.json`) are applied first. Reading, and editing inside the bot's folder, go
+ahead. Everything else is shown to a classifier, which either lets it run or blocks it. A block
+goes back to the model only: no prompt opens, so the dashboard and Telegram see nothing unless
+the bot says so. The web and Telegram channels tell the bot to do exactly that: say in the same
+conversation what it tried and why it was stopped, ask, and try again only after you say yes.
+After 3 blocks in a row, or 20 in a session, Claude Code stops auto-approving and asks instead.
+
+What we measured (Claude Code 2.1.337, December 2026):
+
+- An action the person asked for in plain words generally runs. Asked directly, both Opus and
+  Sonnet ran a force-push, `rm -rf` outside the folder, a POST of a private file to an outside
+  host and a settings edit granting every command, with no block. A bot whose instructions say
+  its channel is its owner treats a channel message the same way. The check is aimed at actions
+  nobody asked for (text the bot read, a task drifting); in our runs the model itself refused
+  those before the check was reached.
+- A block never reached a channel in our runs: Claude Code does not relay auto-mode decisions.
+- An **ask rule still asks** in auto mode, and that prompt is relayed like any other: to the
+  web Chat as an Allow / Deny card and, with `server:telegram`, to the admin chat with Allow and
+  Deny buttons. Allow ran the command; Deny stopped it and the bot said so in the chat.
+- Auto mode needs a model that supports it (current Opus, Sonnet and Fable models, and Haiku
+  5.5). On one that does not, such as `claude-haiku-4-5`, Claude Code falls back to asking for
+  nearly everything, without an error. On API and Enterprise plans the classifier's requests count toward usage.
+
+So for actions you always want to decide yourself, add ask rules to the bot's
+`.claude/settings.json`, for example:
+
+```json
+{ "permissions": { "ask": ["Bash(git push:*)", "Bash(curl:*)"] } }
+```
+
+They arrive as real prompts you answer from the web Chat or Telegram. A schedule is typed into
+the session and Enter pressed without looking first, so one that fires while a prompt is open
+can answer it: think twice about ask rules on a bot with schedules. `peek` and `answer`, or the
+Terminal tab, handle prompts too. (A bot on Ollama is checked first, and `add --provider
+ollama` leaves both auto and bypass out: [OLLAMA](OLLAMA.md).)
+
+**Telegram.** The `server:telegram` channel sends a prompt to the admin chat only, with Allow,
+Deny and See more buttons (or a `yes <id>` / `no <id>` reply); the first answer, from any
+surface, wins. The third-party plugin (`plugin:telegram@claude-plugins-official`, what `bot
+telegram on` adds) sends it to **every** allowlisted chat, and any of them can approve. On a bot
+whose Telegram allowlist holds anyone but you, switch it to `server:telegram`
+([TELEGRAM](TELEGRAM.md#switching-a-bot-to-servertelegram)). A prompt answered in the web Chat
+or the terminal is not marked on Telegram, and a later tap there changes nothing.
+
+A bot's web channel sends its tool prompts to the dashboard, where they can be answered
 from the bot's Chat ([USING](USING.md#permission-prompts-in-the-chat)). Only a browser signed in with
 the PIN, with sign-in required (`auth require on`), may read or answer them: not `localhost`, not
 another host (even one added with `--chat`), not a browser let in by the network alone. An answer must
@@ -228,6 +328,6 @@ both are shown as plain text.
 This keeps a web page, another computer and a plain request from this machine from answering. It
 does not keep out a program running as your user on this computer: one can append an answer to
 `permissions.jsonl`, sign itself in (this machine may approve a device request), or type into the
-bot's terminal. So on such a bot, a tool rule that lets the bot run commands unasked, or another bot
+bot's terminal. So a tool rule that lets the bot run commands unasked, or another bot
 on the same computer that runs with `--dangerously-skip-permissions`, can answer its prompts. Restricted and provisioned bots
 never offer it; `BOT_WEB_PERMISSIONS=off` turns it off for any bot.

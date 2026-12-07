@@ -14,7 +14,11 @@ export interface StartedFrom {
   path: string
   /** ISO time the watchdog started. */
   at: string
+  /** How its launch answers permission prompts (lib/bot/permission-mode.ts). Absent: an older watchdog. */
+  permissions?: 'auto' | 'bypass' | 'other' | 'unset'
 }
+
+const PERMISSION_MODES = ['auto', 'bypass', 'other', 'unset'] as const
 
 /** The file's name inside the watchdog state dir. */
 export const STARTED_FROM_FILE = 'started-from.json'
@@ -29,7 +33,8 @@ export function parseStartedFrom(text: string | null | undefined): StartedFrom |
   if (typeof o.version !== 'string' || !o.version.trim()) return null
   if (o.kind !== 'binary' && o.kind !== 'source') return null
   if (typeof o.path !== 'string' || typeof o.at !== 'string') return null
-  return { version: o.version.trim(), kind: o.kind, path: o.path, at: o.at }
+  const perm = PERMISSION_MODES.find(m => m === o.permissions)
+  return { version: o.version.trim(), kind: o.kind, path: o.path, at: o.at, ...(perm ? { permissions: perm } : {}) }
 }
 
 /** A version without a leading `v` and without build metadata, so `v2026.12.22+abc` and `2026.12.22` are one. */

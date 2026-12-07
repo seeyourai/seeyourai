@@ -55,8 +55,9 @@ On a phone, the way most people use it. Made-up bots and replies.
 
 ## Before you start
 
-- **A bot acts as you.** By default it runs with permission prompts off: it can read,
-  change, delete and run anything your account can.
+- **A bot acts as you.** By default it runs in Claude Code's auto mode: routine work goes
+  ahead, a check stops what looks risky and the bot asks you in chat or on Telegram.
+  Turning the check off is a separate choice per bot. Either way it has your account's rights.
 - **The dashboard is as powerful as a shell,** and it listens on every network
   interface. This machine and any Tailscale address get in without a password; others
   are refused, or get a sign-in page if you set one. You can have every device enter a

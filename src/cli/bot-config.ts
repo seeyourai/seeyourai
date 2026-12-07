@@ -21,6 +21,8 @@ import { configGet, configList, configSet, configUnset, listBots } from '../comm
 import { BOTS_DIR, die, managedHere, resolveBot, say, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
 import type { Command } from './command.ts'
 import { PROVIDER_USAGE, setProvider, showModels, showProvider } from './provider-cli.ts'
+import { cliBypassRefusal, describeMode, PermissionsError, readPermissionState, setPermissions } from '../commands/bot-permissions.ts'
+import { askOnce, atTerminal } from './prompt.ts'
 
 const status: Command = {
   name: 'status',
@@ -163,6 +165,49 @@ async function cmdAccess(args: string[]): Promise<void> {
   process.stdout.write((await accessBot(accessFile, sub, arg)) + '\n')
 }
 
+const PERMISSIONS_USAGE = 'usage: seeyourai bot permissions <bot> [auto|bypass]'
+
+const permissions: Command = {
+  name: 'permissions',
+  botVerb: true,
+  help: [
+    '  seeyourai bot permissions <bot> [auto|bypass]',
+    '                                       how it answers permission prompts: auto (the default: risky actions are checked)',
+    '                                       or bypass (--dangerously-skip-permissions: nothing is checked; you type the bot\'s',
+    '                                       name to confirm, and a bot cannot); applies on its next restart',
+  ],
+  run: cmdPermissions,
+}
+
+async function cmdPermissions(args: string[]): Promise<void> {
+  const name = args[0] ?? die(PERMISSIONS_USAGE)
+  const to = args[1]
+  const p = { botsDir: BOTS_DIR, bot: name }
+  try {
+    if (to === undefined) {
+      const s = await readPermissionState(p)
+      say([`${name}: ${describeMode(s)}`, ...(s.fixed ? [s.fixed] : []), ...(s.warning ? [s.warning] : [])])
+      return
+    }
+    if (to !== 'auto' && to !== 'bypass') die(PERMISSIONS_USAGE)
+    if (to === 'bypass') {
+      const refused = cliBypassRefusal(process.env, atTerminal())
+      if (refused) die(refused)
+      const typed = await askOnce(`It will run any command and change any file your account can, with no check. Type ${name} to turn permission checks off: `).catch(() => '')
+      if (typed.trim() !== name) die('Not changed.')
+    }
+    const r = await setPermissions(p, to)
+    if (!r.changed) return say([`${name} is already set to ${to}.`])
+    say([
+      `${name}: ${describeMode({ mode: to })}.`,
+      `Saved in ${join(BOTS_DIR, name)}.env; it applies when ${name} next restarts: seeyourai bot restart ${name}`,
+      ...(to === 'bypass' ? ['Recorded as your choice (PERMISSIONS=bypass), so it stays on bypass after updates.'] : []),
+    ])
+  } catch (e) {
+    die(e instanceof PermissionsError || e instanceof Error ? e.message : String(e))
+  }
+}
+
 const idleFit: Command = {
   name: 'idle-fit',
   run: cmdIdleFit,
@@ -197,4 +242,4 @@ async function cmdIdleFit(args: string[]): Promise<void> {
   }
 }
 
-export const botConfigCommands: Command[] = [status, info, config, provider, access, idleFit]
+export const botConfigCommands: Command[] = [status, info, config, provider, permissions, access, idleFit]

@@ -101,6 +101,12 @@ export const scenes: Scene[] = [
     ...still, path: '/bot/helperbot/settings',
     ready: `${onTab('Settings')} && !!document.querySelector('[data-testid="bot-admin"] button') && /launch command/i.test(document.body.innerText)`,
   }),
+  // The Permissions section of Settings on a phone: auto mode (the default) chosen, bypass one tap away.
+  shot('bot-permissions-phone', "A bot's Permissions setting on a phone: Auto (the default) or Skip all permission checks (dangerous)", 'bots', {
+    ...still, path: '/bot/helperbot/settings',
+    size: [390, 3600], clip: '[data-testid="permission-mode"]', pad: [6, 12, 12],
+    ready: `${onTab('Settings')} && /Auto \\(recommended\\) · current/.test(document.querySelector('[data-testid="permission-mode"]')?.innerText ?? '')`,
+  }),
   // The Picture section of Settings, with the Emoji way tried: a fox on teal, the preview at every size (nothing saved).
   ...pair('bot-picture-picker', "A bot's Picture setting: Avatar, Emoji or Letters, the colours, and a preview at every size", 'bots', {
     ...still, path: '/bot/helperbot/settings',

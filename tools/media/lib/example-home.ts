@@ -79,7 +79,7 @@ export function buildExampleHome(root: string, now: number): ExampleHome {
     put(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: server('web'), mail: server('mail') } }, null, 2) + '\n')
     put(join(botsDir, `${name}.env`), [
       `BOT_NAME=${name}`, `BOT_EMOJI=${seed.emoji}`, `BOT_DIR=${dir}`, `TMUX_SESSION=${name}`,
-      `BOT_CMD="claude --dangerously-skip-permissions --effort ${seed.effort} --dangerously-load-development-channels server:web server:mail"`, '',
+      `BOT_CMD="claude --permission-mode auto --effort ${seed.effort} --dangerously-load-development-channels server:web server:mail"`, '',
     ].join('\n'))
     for (const box of ['inbox', 'seen']) mkdirSync(join(home, 'mail', name, box), { recursive: true })
 

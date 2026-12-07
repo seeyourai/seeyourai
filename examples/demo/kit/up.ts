@@ -40,7 +40,7 @@ async function startBots(): Promise<void> {
     const dir = join(ROOT, 'bots', name)
     const env = demoEnv({ BOT_NAME: name, BOT_DIR: dir })
     await sh([join(STUB, 'tmux'), 'new-session', '-d', '-s', name, '-x', '88', '-y', '22', '-c', dir, '-e', `BOT_NAME=${name}`, '-e', `BOT_DIR=${dir}`,
-      'claude --dangerously-skip-permissions --dangerously-load-development-channels server:web server:mail'], { env })
+      'claude --permission-mode auto --dangerously-load-development-channels server:web server:mail'], { env })
   }
 }
 

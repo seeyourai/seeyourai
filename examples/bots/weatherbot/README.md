@@ -27,6 +27,6 @@ Run it the same way as `examples/bots/samplebot` (see that README). It's used he
 to populate the schedule dashboard (`seeyourai dashboard`) with a realistic
 mix of cron cadences.
 
-> ⚠️ Like all harness bots, this runs Claude Code fully autonomously
-> (`--dangerously-skip-permissions`, startup prompts auto-accepted). See the
+> ⚠️ Like all harness bots, this runs Claude Code unattended (auto mode by default:
+> a check blocks risky actions, nothing else asks; startup prompts auto-accepted). See the
 > Security section of the repo's top-level `README.md`.

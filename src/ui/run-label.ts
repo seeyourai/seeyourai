@@ -3,6 +3,7 @@
 // screen the effort goes first, then the provider word; the model stays.
 
 import { friendlyModel } from '../lib/claude/model-name.ts'
+import { permissionTitle, permissionWords, type PermissionSummary } from '../lib/bot/permission-label.ts'
 
 export interface RunInput {
   remote?: unknown
@@ -57,19 +58,21 @@ export interface RunNote {
   stale: boolean
 }
 
-/** The bot page's line beside its status. null = nothing to say (an older computer, or nothing known). */
-export function runNote(b: RunInput & { observedModelAt?: string }, now = Date.now()): RunNote | null {
+/** The bot page's line beside its status, with how it answers permission prompts last ("· auto mode").
+ *  null = nothing to say (an older computer, or nothing known). */
+export function runNote(b: RunInput & { observedModelAt?: string; permissions?: PermissionSummary }, now = Date.now()): RunNote | null {
   const parts = runParts(b)
-  if (!parts || (!parts.model && !parts.effort)) return null
+  const perm = permissionWords(b.permissions)
+  if (!parts || (!parts.model && !parts.effort)) return perm ? { text: perm, title: permissionTitle(b.permissions), stale: false } : null
   const seen = !!b.observedModel
   const age = seen && b.observedModelAt ? now - Date.parse(b.observedModelAt) : 0
   const old = seen && Number.isFinite(age) && age > STALE_MS
   const declared = !seen && !b.provider && !!parts.model
-  const text = `${declared ? 'set: ' : ''}${runLabel(parts)}`
+  const text = `${declared ? 'set: ' : ''}${[runLabel(parts), perm].filter(Boolean).join(' · ')}`
   const how = b.provider ? 'The model this bot declares.'
     : seen ? (old ? `Last seen ${Math.round(age / 3_600_000)} h ago; it may have changed.` : 'The model its latest turn used.')
     : parts.model ? 'Not seen yet: this is the model its launch command names.' : ''
   const src = b.effortSetting?.source
   const eff = parts.effort ? `Effort is the configured setting${src ? ` (${src})` : ''}, unless changed in the session.` : ''
-  return { text, title: [how, eff].filter(Boolean).join(' '), stale: old || declared }
+  return { text, title: [how, eff, permissionTitle(b.permissions)].filter(Boolean).join(' '), stale: old || declared }
 }

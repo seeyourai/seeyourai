@@ -28,6 +28,7 @@ import { deliveryStatus, type DeliveryStatus } from '../lib/channels/delivery.ts
 import { readDeliveryRecord } from './delivery.ts'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
 import { readStartedFrom } from '../lib/bot/started-from-file.ts'
+import { readPermissionSummary, type PermissionSummary } from './bot-permissions.ts'
 import { gatherUsage } from './usage.ts'
 import { lastChat, type LastChat } from './chat.ts'
 import { formatPicture, parsePicture } from '../lib/bot/picture.ts'
@@ -87,6 +88,10 @@ export interface BotBrief {
   /** Where that binary or checkout is, on this computer. Only for this computer's own signed-in pages: the
    *  routes drop it for every other caller, and it never goes to another computer. */
   startedPath?: string
+  /** How it answers permission prompts: what it launched with, what changes at its next restart, and a warning
+   *  when it skips all checks only because auto mode would not work on what it runs (commands/bot-permissions.ts).
+   *  Absent: no declaration, or an older host. */
+  permissions?: PermissionSummary
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
   /** Its screen shows a turn under way right now (the busy test of the restart queue and idle-clear,
@@ -213,6 +218,7 @@ async function readBrief(
     // folder bot with no declaration — fine, defaults apply
   }
   const started = readStartedFrom(join(s.dir, '.watchdog'))
+  const permissions = botCmd ? await readPermissionSummary({ botsDir: botsDirOf(home), bot: s.bot, home, dir: s.dir, running: s.running, started }).catch(() => null) : null
   const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')) })
   const webServer = await hasWebServer(s.dir)
   const still = await ownStill(s.dir)
@@ -248,6 +254,7 @@ async function readBrief(
       ...(still ? { avatarStill: still.version } : {}),
       ...(updateReady ? { updateReady } : {}),
       ...(started ? { startedVersion: started.version, startedKind: started.kind, startedPath: started.path } : {}),
+      ...(permissions ? { permissions } : {}),
       ...(queued ? { restartWhenIdle: queued } : {}),
       ...(working ? { working: true as const } : {}),
       ...withLastChat(home, s.bot, s.dir, projects),
