@@ -34,6 +34,7 @@ import {
   DEFAULT_REACTION, REACTION_PICKER, hasReaction, isDoubleTap, reactionsSig, toggledReactions, type Tap,
 } from '../../lib/channels/chat-reactions.ts'
 import { splitMarkers } from '../../lib/channels/chat-markers.ts'
+import { chatDrafts, shouldRefocusAfterSend } from '../chat-drafts.ts'
 import { replySnippet } from '../../lib/channels/chat-reply.ts'
 import { splitCode } from '../chat-code.ts'
 import { composerButton, fieldHeight } from '../talk-chat.ts'
@@ -243,7 +244,12 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const sendText = (text: string) => (sender ? sender.text(text) : api.chatSend(bot, thread, text, replyTo))
   const sendFiles = (files: File[], caption: string) => (sender ? sender.files(files, caption) : api.chatAttach(bot, thread, files, caption, replyTo))
-  const [draft, setDraft] = useState('')
+  const [draft, setDraftState] = useState(() => chatDrafts.get(bot, thread))
+  // The same box may be shown for another bot or thread: swap in that one's draft.
+  const draftKey = `${bot}\u0000${thread}`
+  const [shownKey, setShownKey] = useState(draftKey)
+  if (shownKey !== draftKey) { setShownKey(draftKey); setDraftState(chatDrafts.get(bot, thread)) }
+  const setDraft = (text: string) => { setDraftState(text); chatDrafts.set(bot, thread, text) }
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   // Staged files go out with the caption as one message. Thumbnails are object URLs, revoked on exit.
@@ -334,6 +340,12 @@ export function ChatComposer({
     const plan = sendPlan(draft, attach ? staged : [])
     if (plan.kind === 'none') return
     try { onBeforeSend?.() } catch { /* */ }
+    const box = boxRef.current
+    const refocus = shouldRefocusAfterSend({
+      boxHadFocus: !!box && document.activeElement === box,
+      finePointer: typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches,
+    })
+    const giveBackFocus = () => { if (refocus) boxRef.current?.focus({ preventScroll: true }) }
     if (outbox) {
       // The thread draws it now and keeps it if the send fails: the box is free again at once.
       setErr(null)
@@ -350,6 +362,7 @@ export function ChatComposer({
         for (const x of sent) if (x.url) URL.revokeObjectURL(x.url)
         setStaged(cur => cur.filter(x => !sent.includes(x)))
       }
+      giveBackFocus()
       return
     }
     setBusy(true); setErr(null)
@@ -366,7 +379,11 @@ export function ChatComposer({
         setStaged(cur => cur.filter(x => !sent.includes(x)))
         onSent?.(r.id, plan.caption)
       }
-    } catch (e) { fail(e) } finally { setBusy(false) }
+    } catch (e) { fail(e) } finally {
+      setBusy(false)
+      // The box stays focusable while sending (read-only, not disabled: disabling drops focus), so this is a safety net.
+      giveBackFocus()
+    }
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
@@ -375,10 +392,10 @@ export function ChatComposer({
   const button = composerButton({ text: draft, staged: attach ? staged.length : 0, mic: !!mic })
 
   // The box is one line tall and grows with what is typed, up to five lines (then it scrolls).
-  const boxRef = useRef<HTMLTextAreaElement | null>(null)
+  const boxRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null)
   useLayoutEffect(() => {
     const el = boxRef.current
-    if (!el) return
+    if (!el || el instanceof HTMLInputElement) return
     el.style.height = 'auto'
     const cs = getComputedStyle(el)
     const border = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth)
@@ -432,10 +449,10 @@ export function ChatComposer({
           </>
         )}
         {composer && (singleLine
-          ? <input type="text" className="chat-input" value={draft} placeholder={ph} enterKeyHint="send" autoComplete="off"
-              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} disabled={busy} aria-label={name} />
-          : <textarea ref={boxRef} className="chat-input" rows={1} value={draft} placeholder={ph}
-              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} disabled={busy} aria-label={name} />)}
+          ? <input ref={boxRef as RefObject<HTMLInputElement | null>} type="text" className="chat-input" value={draft} placeholder={ph} enterKeyHint="send" autoComplete="off"
+              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />
+          : <textarea ref={boxRef as RefObject<HTMLTextAreaElement | null>} className="chat-input" rows={1} value={draft} placeholder={ph}
+              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />)}
         {button === 'mic' ? mic : (composer || (attach && staged.length > 0)) && (
           <button type="submit" className="chat-send" disabled={busy || !canSend} aria-label="Send" title="Send">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
