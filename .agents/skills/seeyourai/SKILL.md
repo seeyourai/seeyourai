@@ -49,6 +49,12 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   issue or commit named by its number. `--remove` takes one off. http and https addresses only, at most 20
   a card. In the card file this is Backlog.md's own `references:` list of plain URLs (a label, when you
   give one, is kept beside it in `link_labels:`); other `references` are left as they are.
+- **Link what the card is about.** Each card has a Links section on the Board; fill it in, so the
+  person can open the real work from their phone: `seeyourai board link <id> <url> [--label "text"]`
+  (or `--link URL` on `add` and `done`). Always link the pull request as soon as it is open, and
+  the issue in any other tracker the work belongs to (Linear, Jira, GitHub Issues ...) when there
+  is one. If you are asked to file the work in another tracker too, create the issue there with
+  whatever tools you have for it and link it here. Add design docs or a deploy the same way.
 - **Assign to the human when you need them**: `assignee: ['@human']`. It appears on their Home
   under "Waiting on you". Say in the description what you need from them.
 - **Say how urgent it is and what it holds up.** Set `priority: high` (or `medium`, `low`) on the
