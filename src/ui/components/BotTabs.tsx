@@ -3,13 +3,14 @@
 // on another computer). The other tabs hold the page's existing panels,
 // moved (views/BotPage.tsx).
 
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useChatThread } from '../useChatThread.ts'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_TABS, botTabHref, type BotTab } from '../bot-tabs.ts'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { ChatThread } from './ChatThread.tsx'
+import { ChatSearchBar, ChatSearchButton, type BotChatSearch } from './ChatSearchBar.tsx'
 import { ChatFilterMenu, type ChatChannels } from './ChatChannels.tsx'
 import { ActivityFeed } from './ActivityFeed.tsx'
 import { CanvasSplit } from '../canvas/CanvasPane.tsx'
@@ -43,11 +44,35 @@ export function BotTabBar({ bot, tab, tabs = BOT_TABS, end }: { bot: string; tab
  * the composer sends on the web thread. `rightNow` (a bot on this computer): what it is doing, beside
  * the chat on a wide screen and nothing elsewhere (components/RightNow.tsx).
  */
-export function BotChatTab({ bot, channels, filterHere = false, rightNow = false }: { bot: string; channels: ChatChannels; filterHere?: boolean; rightNow?: boolean }) {
-  const { lines, live, error, refresh, more, loadingEarlier, earlierFailed, loadEarlier, seenAt } = useChatThread(bot, THREAD)
+export function BotChatTab({ bot, channels, chatSearch, filterHere = false, rightNow = false }: { bot: string; channels: ChatChannels; chatSearch: BotChatSearch; filterHere?: boolean; rightNow?: boolean }) {
+  const { lines, live, error, refresh, more, loadingEarlier, earlierFailed, loadEarlier, loadUntil, seenAt } = useChatThread(bot, THREAD)
+  // Search in this chat: the bar, and the message it has stepped to (ChatThread scrolls to it and marks it).
+  const { search, open: searching, close: closeSearch } = chatSearch
+  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null)
+  const [reachNote, setReachNote] = useState<string | null>(null)
+  const hitId = searching ? search.current?.id : undefined
+  useEffect(() => {
+    setReachNote(null)
+    if (!hitId) { setFocus(null); return }
+    let stale = false
+    void loadUntil(hitId).then(ok => {
+      if (stale) return
+      if (ok) setFocus({ id: hitId, n: search.nudge })
+      else setReachNote('That message could not be loaded.')
+    })
+    return () => { stale = true }
+  }, [hitId, search.nudge])
   const chat = (
     <CanvasSplit bot={bot} thread={THREAD}>
-      {filterHere && channels.can && <div className="bot-chat-bar"><ChatFilterMenu channels={channels} /></div>}
+      {/* The search button is in the tab row (BotTabBar `end`); only an open search takes a row. In the canvas frame there is no tab row: it sits here with the filter. */}
+      {searching ? <ChatSearchBar search={search} onClose={closeSearch} />
+        : filterHere && (
+          <div className="bot-chat-bar flex items-center justify-end gap-1">
+            {channels.can && <ChatFilterMenu channels={channels} />}
+            <ChatSearchButton bot={bot} chat={chatSearch} />
+          </div>
+        )}
+      {reachNote && <div className="note tiny faint" role="status">{reachNote}</div>}
       {error && <ErrorBox error={`voice thread: ${error}`} />}
       {channels.error && <div className="note tiny faint" aria-live="polite">Couldn't read Telegram, mail and schedules: {channels.error}</div>}
       {channels.note && <div className="note tiny faint" data-testid="channels-note">{channels.note}</div>}
@@ -60,6 +85,7 @@ export function BotChatTab({ bot, channels, filterHere = false, rightNow = false
         attach
         formatText={l => stripSuffix(l.text)}
         onSent={refresh}
+        focus={focus}
         history={{ more, loading: loadingEarlier, failed: earlierFailed, load: loadEarlier, seenAt }}
         reactions
         links

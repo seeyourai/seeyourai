@@ -169,6 +169,8 @@ export interface ChatThreadProps {
   filter?: ChatFilter
   /** Older history (useChatThread): loaded a page at a time when the top is reached or "Load earlier messages" is tapped. Omit for a thread held whole. */
   history?: ChatHistory
+  /** A message to show: the view scrolls to it and it is marked (the chat search). `n` changes to scroll to the same one again. */
+  focus?: { id: string; n: number } | null
 }
 
 export interface ChatHistory {
@@ -552,7 +554,7 @@ function useReactGestures(enabled: boolean, onDoubleTap: () => void, onMenu: () 
 
 /** One message row: the bubble, its reactions, and (when open) the picker. */
 function MessageRow({
-  bot, line, text, reactions, canReact, picking, links, youLabel, botLabel, tags, pending, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker,
+  bot, line, text, reactions, canReact, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker,
 }: {
   bot: string; line: ChatLine; text: string; reactions: readonly ReactionSummary[] | undefined; canReact: boolean; picking: boolean; links: boolean
   youLabel: string; botLabel: string
@@ -560,6 +562,8 @@ function MessageRow({
   tags?: readonly Channel[]
   /** Yours, and not plain yet (sending, or not sent): its state shows, and a failed one offers Retry. */
   pending?: Pending
+  /** The chat search is on this message. */
+  found?: boolean
   onRetry?: () => void; onDiscard?: () => void
   onOpen: (url: string) => void; onBroken: (url: string) => void; onLoad: () => void
   onReact: (emoji: string) => void; onPicker: (open: boolean) => void
@@ -568,7 +572,7 @@ function MessageRow({
   // A message the person sent from a card's page starts with a line naming the card: a chip, not text.
   const about = line.direction === 'in' ? parseAbout(text) : null
   return (
-    <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}`} data-state={pending?.state}>
+    <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}${found ? ' chat-hit' : ''}`} data-state={pending?.state} data-line-id={line.id}>
       {line.direction === 'out' && <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />}
       <div className="chat-col">
         {picking && (
@@ -703,7 +707,7 @@ const FIT_MIN_SHARE = 0.6
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
   formatText, youLabel = 'you', botLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
-  reactions: reactionsOn = false, reactor, links = false, others, filter, history,
+  reactions: reactionsOn = false, reactor, links = false, others, filter, history, focus,
 }: ChatThreadProps) {
   // Your messages not plain yet (chat-status.ts), drawn after the lines until the server's own line arrives.
   const [pending, setPending] = useState<Pending[]>([])
@@ -903,6 +907,16 @@ export function ChatThread({
     pinned.current = false
     el.scrollTop = Math.max(0, mark.offsetTop - 24)
   }, [unreadId])
+  // The chat search stepped to a message: scroll it into view (a third of the way down) and keep the view off the bottom.
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!focus || !el) return
+    const row = [...el.querySelectorAll<HTMLElement>('[data-line-id]')].find(r => r.dataset.lineId === focus.id)
+    if (!row) return
+    pinned.current = false
+    engaged.current = true
+    el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight / 3
+  }, [focus?.id, focus?.n])
   // A loaded picture changes the height.
   const onImgLoad = () => {
     const el = scrollRef.current
@@ -976,7 +990,7 @@ export function ChatThread({
             <MessageRow key={r.key} bot={bot} line={l} text={lineText(l)}
               reactions={shownReactions(l)} canReact={reactionsOn && !pendingOf(l.id)} picking={picker === l.id} links={links}
               youLabel={youLabel} botLabel={botLabel ?? bot} tags={others ? r.channels : undefined}
-              pending={pendingOf(l.id)} onRetry={() => retry(l.id)} onDiscard={() => dropPending(l.id)} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
+              pending={pendingOf(l.id)} found={focus?.id === l.id} onRetry={() => retry(l.id)} onDiscard={() => dropPending(l.id)} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
               onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} />
           )
           })()

@@ -2,7 +2,7 @@
 // scrolled up, the "New messages" line when the page opens with lines not seen yet, and the end of
 // the conversation after the older pages are read.
 
-import { COMPOSER_NOISE, pair, shot, until, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, pair, shot, until, type Scene, type Shot } from '../scene-kit.ts'
 import { lines } from '../lib/chat-history-data.ts'
 
 const base = { motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot' } as const
@@ -15,7 +15,30 @@ const scrolledUp = `(() => { const s = document.querySelector('.chat-scroll'); c
 const all = lines(Date.UTC(2026, 11, 2, 14, 53))
 const seenTs = (JSON.parse(all[all.length - 4]!) as { ts: string }).ts
 
+/** The search button is tapped, "ferry" typed, and the first hit reached: the count shows and the message is marked. */
+const searched = `(() => {
+  document.querySelector('[aria-label$="chat"]').click()
+})()`
+const typeFerry: Shot['act'] = async page => {
+  await page.evaluate(searched)
+  await until(page, `!!document.querySelector('[data-testid="chat-search"] input')`, false, 'the search field')
+  await page.evaluate(`(() => {
+    const el = document.querySelector('[data-testid="chat-search"] input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'ferry')
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await until(page, `document.querySelector('[data-testid="chat-search-count"]')?.textContent?.includes(' of ') && !!document.querySelector('.chat-hit')`, false, 'the hits')
+  // Step to an older hit, so the picture shows a message that is not the newest.
+  await page.evaluate(`document.querySelector('[aria-label="Older match"]').click()`)
+  await until(page, `document.querySelector('[data-testid="chat-search-count"]')?.textContent?.startsWith('2 of')`, false, 'the second hit')
+}
+const searching = { ...base, ready: drawn, act: typeFerry, then: `!!document.querySelector('.chat-hit') && /^2 of/.test(document.querySelector('[data-testid="chat-search-count"]').textContent)` } as const
+
 export const scenes: Scene[] = [
+  shot('chat-search-closed-phone', 'A chat with search closed: the magnifying glass at the end of the tab row, beside "All", and no extra row above the chat (phone)', 'chat-history', {
+    ...base, size: [390, 844], ready: drawn, then: `!!document.querySelector('[data-testid="chat-search-button"]')`,
+  }),
+  ...pair('chat-search', 'Search inside a chat: the field with its count and arrows, and the message found marked', 'chat-history', searching),
   ...pair('chat-history', 'A long chat scrolled up: the day lines, and the round button that jumps to the newest message', 'chat-history', {
     ...base, ready: drawn, act: scrolledUp,
     then: `!!document.querySelector('.chat-jump') && [...document.querySelectorAll('.chat-day')].some(d => d.textContent === 'Today')`,

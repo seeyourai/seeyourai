@@ -15,6 +15,7 @@ import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx
 import { BoardTab } from '../components/BoardTab.tsx'
 import { AgendaView } from './AgendaView.tsx'
 import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
+import { ChatSearchButton, useBotChatSearch } from '../components/ChatSearchBar.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { remoteParts, remoteReachNote, remoteTabNote, remoteTabs, type BotTab } from '../bot-tabs.ts'
 import { isEmbed } from '../embed.ts'
@@ -40,6 +41,7 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
   const parts = remoteParts(bot)
   // Read only while the Chat tab is open (null reads nothing); `can` turns on once that computer answers.
   const channels = useChatChannels(parts && tab === 'chat' ? bot : null)
+  const chatSearch = useBotChatSearch(bot)
   if (!parts) return null
   const { bot: name, host } = parts
   const down = remoteReachNote(host, listed, entry)
@@ -53,12 +55,12 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
         <>
           <BotPageTitle bot={bot} name={name} host={host} picture={entry?.picture} emoji={entry?.emoji}
             status={listed ? status : undefined} reach={!down} />
-          {!down && <BotTabBar bot={bot} tab={tab} tabs={remoteTabs()} end={chat ? <ChatFilterMenu channels={channels} /> : undefined} />}
+          {!down && <BotTabBar bot={bot} tab={tab} tabs={remoteTabs()} end={chat ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />}
         </>
       )}
       {down ? <div className="note small muted" data-testid="remote-note">{down}</div>
         : elsewhere ? <div className="note small muted" data-testid="remote-note">{elsewhere}</div>
-        : chat ? <BotChatTab bot={bot} channels={channels} filterHere={embed} />
+        : chat ? <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} filterHere={embed} />
         : shown ? (
           // Board, Activity and Schedules, read from that computer: said once, above the tab, so it
           // shows while it loads and when that computer cannot answer too.
