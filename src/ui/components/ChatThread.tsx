@@ -29,6 +29,7 @@ import {
   type ClipboardEvent as ReactClipboardEvent, type FormEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject,
 } from 'react'
 import { api, type ChannelItem, type ChatLine } from '../api.ts'
+import { createPortal } from 'react-dom'
 import type { ReactionSummary } from '../../lib/channels/chat-reactions.ts'
 import {
   DEFAULT_REACTION, REACTION_PICKER, hasReaction, isDoubleTap, reactionsSig, toggledReactions, type Tap,
@@ -40,7 +41,7 @@ import { splitCode } from '../chat-code.ts'
 import { composerButton, fieldHeight } from '../talk-chat.ts'
 import { LinkedText } from './LinkedText.tsx'
 import { BotStatusRow, Ticks } from './ChatTicks.tsx'
-import { addTransferred, removeStaged, sendPlan, type Staged } from '../chat-staging.ts'
+import { addTransferred, removeStaged, sendPlan, stagedViewerItems, type Staged } from '../chat-staging.ts'
 import { dragDepth, dragHasFiles, filesFromTransfer } from '../chat-transfer.ts'
 import { groupParts, mediaSequence } from '../chat-media.ts'
 import { extLabel, fileIcon, safeDownloadName } from '../chat-files.ts'
@@ -263,6 +264,11 @@ export function ChatComposer({
   stagedRef.current = staged
   useEffect(() => () => { for (const x of stagedRef.current) if (x.url) URL.revokeObjectURL(x.url) }, [])
   const fileRef = useRef<HTMLInputElement | null>(null)
+  // Tapping a staged picture or video opens the same full-size viewer the sent ones use (it steps between them).
+  const [viewKey, setViewKey] = useState<string | null>(null)
+  const stagedMedia = stagedViewerItems(staged)
+  const stagedViewIndex = viewKey === null ? -1 : stagedMedia.findIndex(m => m.key === viewKey)
+  const closeStagedViewer = () => { setViewKey(null); boxRef.current?.focus({ preventScroll: true }) }
 
   const fail = (e: unknown) => {
     setErr(e instanceof Error ? e.message : String(e))
@@ -424,7 +430,12 @@ export function ChatComposer({
           {staged.map(x => (
             <div key={x.key} className={`chat-staged-item${x.kind === 'image' && !noThumb.has(x.key) ? '' : ' chip'}`}>
               {x.kind === 'image' && !noThumb.has(x.key)
-                ? <img src={x.url} alt={x.file.name} onError={() => setNoThumb(cur => new Set(cur).add(x.key))} />
+                ? (
+                  <button type="button" className="chat-staged-open" onClick={() => setViewKey(x.key)}
+                    aria-label={`View ${x.file.name} full size`} title="View full size">
+                    <img src={x.url} alt="" onError={() => setNoThumb(cur => new Set(cur).add(x.key))} />
+                  </button>
+                )
                 : (
                   <>
                     <span className="chat-staged-icon" aria-hidden="true">{fileIcon(x.file.name)}</span>
@@ -432,6 +443,10 @@ export function ChatComposer({
                       <span className="chat-staged-name">{x.file.name}</span>
                       <span className="tiny faint">{x.file.size ? bytes(x.file.size) : extLabel(x.file.name)}</span>
                     </span>
+                    {x.kind === 'video' && (
+                      <button type="button" className="chat-staged-open" onClick={() => setViewKey(x.key)}
+                        aria-label={`Play ${x.file.name}`} title="Play" />
+                    )}
                   </>
                 )}
               <button type="button" className="chat-staged-x" disabled={busy} onClick={() => unstage(x.key)}
@@ -462,6 +477,12 @@ export function ChatComposer({
           </button>
         )}
       </form>
+      {attach && stagedViewIndex >= 0 && createPortal(
+        // On the page itself, so a parent's stacking context cannot put the page's own header over the viewer's bar.
+        <MediaViewer items={stagedMedia} index={stagedViewIndex}
+          onIndex={i => setViewKey(stagedMedia[i]?.key ?? null)} onClose={closeStagedViewer} />,
+        document.body,
+      )}
     </>
   )
 }

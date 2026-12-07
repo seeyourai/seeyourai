@@ -40,4 +40,16 @@ export const scenes: Scene[] = [
     },
     then: `document.querySelectorAll('.chat-staged-item').length === 2 && !!document.querySelector('.chat-staged-item img')?.complete`,
   }),
+  shot('chat-staged-viewer', 'A picture waiting to be sent, opened full size from the composer (phone)', 'chat-media', {
+    ...base, size, ready: drawn,
+    act: async page => {
+      await page.locator('.chat-composer input[type=file]').setInputFiles([
+        { name: 'harbour at dawn.png', mimeType: 'image/png', buffer: picture },
+        { name: 'harbour at dusk.png', mimeType: 'image/png', buffer: picture },
+      ])
+      await page.locator('.chat-staged-open').first().click()
+    },
+    then: `!!document.querySelector('.chat-viewer-stage img')?.complete && document.querySelector('.chat-viewer-stage img').naturalWidth > 0`,
+    final: `document.querySelector('.chat-viewer-count')?.textContent === '1 of 2'`,
+  }),
 ]
