@@ -279,6 +279,10 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       // The newest line on any channel (lastActivity) also goes to a listed host that may read this
       // computer's chats, so its Home can show it on the bot's row.
       const chatHost = ctx.access === 'host' && ctx.host?.chat === true
+      // Where a bot's code is on disk stays on this computer's own signed-in pages: not for a peer
+      // (?local=1) and not for a device without full access.
+      const ownPages = hasFullAccess(ctx.access) && wantRemote
+      if (!ownPages) for (const b of list.bots as { startedPath?: unknown }[]) delete b.startedPath
       if (!hasFullAccess(ctx.access)) {
         for (const b of list.bots as { lastChat?: unknown; lastActivity?: unknown }[]) {
           delete b.lastChat

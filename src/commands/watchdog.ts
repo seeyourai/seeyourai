@@ -31,6 +31,8 @@ import {
 } from '../lib/claude/claude-version.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
+import { writeStartedFrom } from '../lib/bot/started-from-file.ts'
+import type { StartedFrom } from '../lib/bot/started-from.ts'
 import { crashLoopAlert, exitLine, exitsIn, lastWords, NO_AGENT } from '../lib/bot/last-exit.ts'
 import { logSince } from '../lib/bot/bot-readiness.ts'
 import { assertProviderLaunchable, noteRunning, providerStateDir, seedProviderConfig } from '../lib/bot/provider.ts'
@@ -346,7 +348,15 @@ export async function tellCrashLoop(ctx: BotContext, crashes: number, sinceMs: n
   return true
 }
 
-export async function runWatchdogLoop(ctx: BotContext, log: Logger): Promise<never> {
+/** What this watchdog (and the channel servers it starts) run from, for the dashboard's old-version flag. Best effort. */
+export async function recordWatchdogStart(ctx: Pick<BotContext, 'stateDir'>, log: Logger, started: StartedFrom): Promise<boolean> {
+  const ok = writeStartedFrom(ctx.stateDir, started)
+  if (!ok) await log('could not record the version this watchdog started from')
+  return ok
+}
+
+export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: StartedFrom): Promise<never> {
+  if (started) await recordWatchdogStart(ctx, log, started)
   process.on('SIGTERM', () => {
     log('watchdog received SIGTERM/SIGINT, exiting').finally(() => process.exit(0))
   })

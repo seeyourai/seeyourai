@@ -1,5 +1,6 @@
 // `seeyourai internal …`: what the harness runs itself, not people.
 
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from '../lib/core/args.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { resolveBotContext } from '../lib/bot/config.ts'
@@ -7,7 +8,8 @@ import { cmdInject } from '../commands/inject.ts'
 import { cmdReplyFallback } from '../commands/reply-fallback.ts'
 import { runWatchdogLoop } from '../commands/watchdog.ts'
 import { notifyRestart } from '../commands/notify.ts'
-import { DAEMON_PORT, die, SELF_HARNESS } from './context.ts'
+import { DAEMON_PORT, die, harnessVersion, SELF_HARNESS } from './context.ts'
+import { isCompiledPath } from '../lib/core/harness-root.ts'
 import type { Command } from './command.ts'
 import { runLimitsContext } from './plan.ts'
 import { runJournalWorker } from './schedules.ts'
@@ -97,7 +99,9 @@ async function cmdInternal(args: string[]): Promise<void> {
   switch (sub) {
     case 'watchdog': {
       const log = makeLogger(ctx.logFile, true)
-      await runWatchdogLoop(ctx, log)
+      // The binary when compiled, else the checkout: what this watchdog's code is, until the bot restarts.
+      const binary = isCompiledPath(fileURLToPath(import.meta.url))
+      await runWatchdogLoop(ctx, log, { version: harnessVersion(), kind: binary ? 'binary' : 'source', path: binary ? process.execPath : SELF_HARNESS, at: new Date().toISOString() })
       return
     }
     case 'notify-restart':
