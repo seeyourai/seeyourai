@@ -21,7 +21,7 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     // The dashboard's shadcn/ui alias (components.json): `@/components/ui/button` is src/ui/components/ui/button.tsx.
-    "paths": { "@/*": ["./src/ui/*"] }
+    "paths": { "@/*": ["./src/ui/*"], "highlight.js/lib/core": ["./src/ui/highlight-shim.d.ts"], "highlight.js/lib/languages/*": ["./src/ui/highlight-shim.d.ts"] }
   },
   // Browser code (src/ui/**) is checked by tsconfig.ui.json, which has the DOM
   // lib. Adding DOM lib HERE would let SERVER code reference `document` with tsc

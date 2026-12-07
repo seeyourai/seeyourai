@@ -84,7 +84,7 @@ export const ACTIVITY_TAIL_BYTES = 4 * 1024 * 1024
 export const ACTIVITY_MAX_FILES = 8
 export const ACTIVITY_LIMIT = 100
 /** Longest text kept per item. */
-export const MAX_TEXT = 2000
+export const MAX_TEXT = 10_000
 
 type Rec = Record<string, any>
 

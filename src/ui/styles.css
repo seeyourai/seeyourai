@@ -949,6 +949,21 @@ textarea.field { resize: vertical; line-height: 1.5; }
   background: var(--raised); color: var(--text-faint); font: inherit; font-size: 12px; cursor: pointer;
 }
 .chat-code-copy:hover, .chat-code-copy:focus-visible { color: var(--text); }
+/* The language a block names: a small label on a line of its own, Copy beside it, so neither sits on the code. */
+.chat-code-lang { display: block; padding: 5px 10px 0; font-size: 11px; line-height: 18px; color: var(--text-faint); text-transform: lowercase; }
+.chat-code-lang + pre { padding-top: 2px; padding-right: 10px; }
+/* `inline code` in a message. */
+.chat-inline-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; background: color-mix(in srgb, currentColor 14%, transparent); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.bubble.out .chat-inline-code { background: rgba(0, 0, 0, .22); color: inherit; }
+/* Highlighted code: theme tokens only, so it reads in light and dark. */
+.hl-keyword, .hl-literal, .hl-built_in, .hl-tag, .hl-selector-tag, .hl-doctag { color: var(--info); }
+.hl-string, .hl-regexp, .hl-symbol, .hl-bullet, .hl-addition, .hl-template-variable { color: var(--ok); }
+.hl-number, .hl-attr, .hl-attribute, .hl-type, .hl-meta, .hl-selector-class, .hl-selector-id { color: var(--warn); }
+.hl-title, .hl-section, .hl-name, .hl-function { color: var(--text); font-weight: 600; }
+.hl-comment, .hl-quote { color: var(--text-dim); font-style: italic; }
+.hl-deletion { color: var(--err); }
+.hl-emphasis { font-style: italic; }
+.hl-strong { font-weight: 700; }
 .chat-meta { align-self: flex-end; }
 /* The Chat timeline: the operator's messages (web, and their own Telegram chat) are bubbles with a small
    channel tag; everything else is background: a slim, dimmed line that opens on tap, and runs of them fold. */

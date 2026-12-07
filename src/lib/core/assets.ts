@@ -43,6 +43,8 @@ export const UI_CSS = 'ui-bundle/next.css'
 export const BUDDY_BUNDLE = 'ui-bundle/buddy.js'
 /** The agent canvas's A2UI renderer (ui/canvas/a2ui-entry.tsx, React and @a2ui inside), built the same way: loaded only when a canvas holds A2UI. */
 export const CANVAS_BUNDLE = 'ui-bundle/canvas.js'
+/** The syntax highlighter for code blocks (ui/highlight-entry.ts, highlight.js with a few languages inside), built the same way: loaded the first time a code block names a language. */
+export const HIGHLIGHT_BUNDLE = 'ui-bundle/highlight.js'
 /** The default avatar, Eye-bot (examples/buddies/eyebot/make.ts), built the same way. */
 export const EYEBOT_VRM = 'ui-bundle/eyebot.vrm'
 /** Eye-bot as a still in 24 colours side by side, the small picture of a bot (src/ui/bot-picture.ts). Made by tools/media/bot-stills.ts and committed. */

@@ -5,17 +5,25 @@
 
 import { useMemo, type ReactNode } from 'react'
 import { splitLinks } from '../chat-links.ts'
+import { splitInlineCode } from '../chat-code.ts'
 import { splitCardIds, type CardIds } from '../card-ids.ts'
 import { taskHref } from '../bot-tabs.ts'
 import { Link } from './bot-parts.tsx'
 import { useBotBoard } from '../useBotBoard.ts'
 
 function render(text: string, cards: CardIds | undefined, bot: string | undefined): ReactNode[] {
+  // `inline code` is set apart first, so an address or card id inside it stays plain code.
+  return splitInlineCode(text).flatMap<ReactNode>((c, k) => c.kind === 'code'
+    ? [<code key={`c${k}`} className="chat-inline-code">{c.code}</code>]
+    : renderLinks(c.text, cards, bot, `${k}.`))
+}
+
+function renderLinks(text: string, cards: CardIds | undefined, bot: string | undefined, at: string): ReactNode[] {
   return splitLinks(text).map((p, i) => {
-    if (p.kind === 'link') return <a key={i} className="chat-link" href={p.href} target="_blank" rel="noopener noreferrer">{p.text}</a>
+    if (p.kind === 'link') return <a key={at + i} className="chat-link" href={p.href} target="_blank" rel="noopener noreferrer">{p.text}</a>
     if (!cards || !bot) return p.text
     return splitCardIds(p.text, cards).map((c, j) => c.kind === 'card'
-      ? <Link key={`${i}.${j}`} className="chat-link" to={taskHref(bot, c.id)}>{c.text}</Link>
+      ? <Link key={`${at}${i}.${j}`} className="chat-link" to={taskHref(bot, c.id)}>{c.text}</Link>
       : c.text)
   })
 }
@@ -30,15 +38,15 @@ function WithCards({ text, bot }: { text: string; bot: string }) {
 }
 
 /**
- * `text`, with each http(s) address an <a> that opens a new tab when `links`
- * is on; off, exactly the plain text. Built as React elements (never HTML), and
+ * `text`, with `inline code` marked and each http(s) address an <a> that opens a new tab when `links`
+ * is on; off, the plain text (its inline code still marked). Built as React elements (never HTML), and
  * the href is the parsed http(s) URL. In a chat bubble a tap on a link is the
  * link's: the double-tap 👍 ignores it (ChatThread's ownGesture). Given the
  * `bot` whose chat it is, a card id of that bot's board is a link too, opening
  * the card's page inside the app.
  */
 export function LinkedText({ text, links, bot }: { text: string; links: boolean; bot?: string }) {
-  if (!links) return <>{text}</>
+  if (!links) return <>{splitInlineCode(text).map((c, i) => (c.kind === 'code' ? <code key={i} className="chat-inline-code">{c.code}</code> : c.text))}</>
   if (bot) return <WithCards text={text} bot={bot} />
   return <>{render(text, undefined, undefined)}</>
 }

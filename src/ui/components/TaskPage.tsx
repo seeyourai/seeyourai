@@ -33,7 +33,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ErrorBox, Loading, ReadError, ReadOnlyNote } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { PriorityChip, WHO_BADGE } from './board-chips.tsx'
-import { LinkedText } from './LinkedText.tsx'
+import { RichText } from './RichText.tsx'
 import { Markdown } from './Markdown.tsx'
 import { Property, PropertyChoices, PropertyList, PropertyOption } from './PropertyList.tsx'
 import { Section, SectionStack } from './Section.tsx'
@@ -224,7 +224,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
                   <Item key={i} role="listitem" variant="muted" size="sm">
                     <ItemContent>
                       <ItemDescription className="text-xs text-faint">{c.author ? (assigneeKind(c.author, bot) === 'human' ? 'you' : c.author.replace(/^@/, '')) : 'someone'}{c.created ? ` · ${c.created}` : ''}</ItemDescription>
-                      <div className="whitespace-pre-wrap [overflow-wrap:anywhere]"><LinkedText text={c.body} links /></div>
+                      <div className="min-w-0 [overflow-wrap:anywhere]"><RichText text={c.body} /></div>
                     </ItemContent>
                   </Item>
                 ))}

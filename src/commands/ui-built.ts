@@ -4,7 +4,7 @@
 // way it is kept in memory once read, so each is built or read at most once per process.
 
 import { join } from 'node:path'
-import { assets, BUDDY_BUNDLE, CANVAS_BUNDLE, EYEBOT_VRM, SOURCE_ROOT, UI_BUNDLE, UI_CSS } from '../lib/core/assets.ts'
+import { assets, BUDDY_BUNDLE, CANVAS_BUNDLE, EYEBOT_VRM, HIGHLIGHT_BUNDLE, SOURCE_ROOT, UI_BUNDLE, UI_CSS } from '../lib/core/assets.ts'
 
 const js = async (entry: string): Promise<Uint8Array | null> => {
   const res = await Bun.build({
@@ -61,6 +61,7 @@ export const BUILT: Readonly<Record<string, () => Promise<Uint8Array | null>>> =
   [UI_CSS]: tailwindCss,
   [BUDDY_BUNDLE]: () => js('packages/buddy-sdk/src/three.ts'),
   [CANVAS_BUNDLE]: () => js('src/ui/canvas/a2ui-entry.tsx'),
+  [HIGHLIGHT_BUNDLE]: () => js('src/ui/highlight-entry.ts'),
   [EYEBOT_VRM]: eyebotVrm,
 }
 
