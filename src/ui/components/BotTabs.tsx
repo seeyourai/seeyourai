@@ -105,6 +105,7 @@ export function BotChatTab({ bot, channels, chatSearch, filterHere = false, righ
         emptyText={`Nothing in ${bot}'s chat yet. Say hello.`}
         others={channels.others}
         filter={channels.filter}
+        showSchedules={channels.showSchedules}
         youLabel="you"
         // A tool permission prompt waiting for an answer: from its own API only, never from a message.
         composerNote={<PermissionPrompts bot={bot} />}

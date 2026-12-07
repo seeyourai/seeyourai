@@ -5,6 +5,7 @@
 //           Telegram chat: a full chat bubble with a tag for each channel it was on
 //   event   anything else, as background: mail between bots, schedule ticks, Telegram from other
 //           people. One dimmed line, opened on tap
+//   runs    a schedule that ran two or more times in a row with no message between: one "ran 12 times" line
 //   fold    a run of two or more events in a row (on "All"), as one "+N background events" line
 //
 // The store is never changed. A bot turn that answered one message on two channels (the same
@@ -45,6 +46,7 @@ export type TimelineEntry<L extends TimelineLine> =
   | { kind: 'bubble'; key: string; ts: string; direction: 'in' | 'out'; channels: Channel[]; line?: L; item?: ChannelItem }
   | { kind: 'event'; key: string; item: ChannelItem }
   | { kind: 'fold'; key: string; items: ChannelItem[] }
+  | { kind: 'runs'; key: string; schedule: string; items: ChannelItem[] }
 
 /** The chip's id from what was stored; anything else is the default. */
 export function parseFilter(v: string | null | undefined): ChatFilter {
@@ -104,6 +106,8 @@ function repeatedOnWeb(items: readonly ChannelItem[], lines: readonly TimelineLi
 
 export interface TimelineOpts {
   filter?: ChatFilter
+  /** Show the schedules' runs (default yes). Off hides them on every chip but "Schedules", which asks for them. */
+  showSchedules?: boolean
   /** For the tests; see SAME_TURN_MS. */
   sameTurnMs?: number
 }
@@ -114,7 +118,8 @@ const FOLD_FROM = 2
 export function buildTimeline<L extends TimelineLine>(lines: readonly L[], items: readonly ChannelItem[], o: TimelineOpts = {}): TimelineEntry<L>[] {
   const filter = o.filter ?? DEFAULT_FILTER
   const shownLines = showsLines(filter) ? lines : []
-  const shownItems = items.filter(i => wants(filter, i))
+  const hideRuns = o.showSchedules === false && filter !== 'schedule'
+  const shownItems = items.filter(i => wants(filter, i) && !(hideRuns && i.source === 'schedule'))
   const repeats = repeatedOnWeb(shownItems, shownLines, o.sameTurnMs ?? SAME_TURN_MS)
   const alsoOnTelegram = new Set(repeats.values())
   const rest = shownItems.filter(i => !repeats.has(i.key))
@@ -130,8 +135,41 @@ export function buildTimeline<L extends TimelineLine>(lines: readonly L[], items
       out.push({ kind: 'event', key: `o:${row.item.key}`, item: row.item })
     }
   }
-  return filter === 'all' ? foldRuns(out) : out
+  const grouped = groupRuns(out)
+  return filter === 'all' ? foldRuns(grouped) : grouped
 }
+
+/** The schedule a run belongs to: its name. */
+export const scheduleOf = (item: ChannelItem): string => item.from || 'a schedule'
+
+/** The same schedule firing again and again, with nothing said between, is one line: "ran 12 times". */
+function groupRuns<L extends TimelineLine>(entries: TimelineEntry<L>[]): TimelineEntry<L>[] {
+  const out: TimelineEntry<L>[] = []
+  for (const e of entries) {
+    const prev = out[out.length - 1]
+    if (e.kind === 'event' && e.item.source === 'schedule') {
+      const name = scheduleOf(e.item)
+      if (prev?.kind === 'runs' && prev.schedule === name) { prev.items.push(e.item); continue }
+      if (prev?.kind === 'event' && prev.item.source === 'schedule' && scheduleOf(prev.item) === name) {
+        out[out.length - 1] = { kind: 'runs', key: `r:${prev.item.key}`, schedule: name, items: [prev.item, e.item] }
+        continue
+      }
+    }
+    out.push(e)
+  }
+  return out
+}
+
+/** "ran 12 times". */
+export const runsLabel = (n: number) => `ran ${n} times`
+
+/** The schedule's own instructions, for a tap: what it told the bot, without the scheduler's header. */
+export const promptOf = (item: ChannelItem): string => afterTickHeader(item.text).trim()
+
+/** Where "show schedule runs" is kept: one choice for this browser. */
+export const SCHEDULES_KEY = 'sya:chat-schedules'
+export const readShowSchedules = (kv: FilterStore): boolean => kv.get(SCHEDULES_KEY) !== 'off'
+export const saveShowSchedules = (kv: FilterStore, on: boolean): void => kv.set(SCHEDULES_KEY, on ? 'on' : 'off')
 
 /** Runs of FOLD_FROM or more events in a row become one fold; a lone event stays a line. */
 function foldRuns<L extends TimelineLine>(entries: TimelineEntry<L>[]): TimelineEntry<L>[] {

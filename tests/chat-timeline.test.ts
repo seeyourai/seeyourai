@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { partiesOf, telegramPerson, whoOf } from '../src/ui/chat-people.ts'
 import {
-  buildTimeline, filterKey, filterLabel, FILTERS, foldLabel, isUs, parseFilter, previewOf, readFilter, saveFilter, showsChatFilter,
+  buildTimeline, promptOf, readShowSchedules, runsLabel, saveShowSchedules, filterKey, filterLabel, FILTERS, foldLabel, isUs, parseFilter, previewOf, readFilter, saveFilter, showsChatFilter,
   type ChatFilter, type TimelineEntry,
 } from '../src/ui/chat-timeline.ts'
 import type { ChannelItem } from '../src/ui/chat-activity.ts'
@@ -24,7 +24,7 @@ const tick = (key: string, sec: number, o: Partial<ChannelItem> = {}) => item(ke
 
 /** A short picture of a timeline: b = bubble, e = event, f<N> = fold of N; the key after a colon. */
 const shape = (es: TimelineEntry<{ id: string; ts: string; direction: 'in' | 'out'; text: string }>[]) =>
-  es.map(e => (e.kind === 'fold' ? `f${e.items.length}` : `${e.kind[0]}:${e.kind === 'bubble' ? e.line?.id ?? e.item?.key : e.item.key}`))
+  es.map(e => (e.kind === 'fold' ? `f${e.items.length}` : e.kind === 'runs' ? `r${e.items.length}` : `${e.kind[0]}:${e.kind === 'bubble' ? e.line?.id ?? e.item?.key : e.item.key}`))
 
 describe('who is us', () => {
   test('only the operator’s own Telegram chat; another person, mail and schedules are background', () => {
@@ -69,7 +69,7 @@ describe('buildTimeline', () => {
     const run = (f: ChatFilter) => shape(buildTimeline(lines, items, { filter: f }))
 
     test('All: everything, with the background folded', () => {
-      expect(run('all')).toEqual(['b:w1', 'b:t1', 'f5', 'b:w2'])
+      expect(run('all')).toEqual(['b:w1', 'b:t1', 'f3', 'r2', 'b:w2'])
     })
     test('Just us: the web thread and the operator’s Telegram, no background at all', () => {
       expect(run('us')).toEqual(['b:w1', 'b:t1', 'b:w2'])
@@ -77,9 +77,9 @@ describe('buildTimeline', () => {
     test('Telegram: Telegram only, the operator’s as a bubble and others’ as slim rows, not folded', () => {
       expect(run('telegram')).toEqual(['b:t1', 'e:o1'])
     })
-    test('Mail and Schedules: just those, one slim row each (the chip is asking to see them)', () => {
+    test('Mail and Schedules: just those, one slim row each; a schedule run of fires is one ran-N-times row', () => {
       expect(run('mail')).toEqual(['e:m1', 'e:m2'])
-      expect(run('schedule')).toEqual(['e:s1', 'e:s2'])
+      expect(run('schedule')).toEqual(['r2'])
     })
   })
 
@@ -189,5 +189,42 @@ describe('the one line of a background row', () => {
     const cut = previewOf(other('o', 1, { text: 'x'.repeat(300) }), 20)
     expect(cut.length).toBe(20)
     expect(cut.endsWith('…')).toBe(true)
+  })
+})
+
+describe('schedule runs in the chat', () => {
+  const ran = (key: string, sec: number, name = 'plant-check') => tick(key, sec, { from: name, text: `[scheduled-tick] Time to run the "${name}" schedule\n\nWater the ferns.` })
+  const lines = [line('l1', 'in', 'hi', 0), line('l2', 'out', 'hello', 600)]
+
+  test('a lone run stays one event; runs of one schedule with nothing between are one "ran N times" entry', () => {
+    const one = buildTimeline(lines, [ran('a', 100)])
+    expect(one.map(e => e.kind)).toEqual(['bubble', 'event', 'bubble'])
+    const many = buildTimeline(lines, [ran('a', 100), ran('b', 200), ran('c', 300)])
+    expect(many.map(e => e.kind)).toEqual(['bubble', 'runs', 'bubble'])
+    const r = many[1]!
+    expect(r.kind === 'runs' && r.items.length).toBe(3)
+    expect(r.kind === 'runs' && r.schedule).toBe('plant-check')
+    expect(runsLabel(3)).toBe('ran 3 times')
+  })
+  test('a message between, or a different schedule, breaks the run', () => {
+    const es = buildTimeline(lines, [ran('a', -10), ran('b', 100), ran('c', 700), ran('d', 710, 'other')])
+    expect(es.map(e => e.kind)).toEqual(['event', 'bubble', 'event', 'bubble', 'fold'])
+  })
+  test('the prompt for a tap has no scheduler header; no copy is stored', () => {
+    expect(promptOf(ran('a', 1))).toBe('Water the ferns.')
+  })
+  test('showSchedules false hides runs on every chip but Schedules', () => {
+    const its = [ran('a', 100), ran('b', 200), mail('m', 300)]
+    expect(buildTimeline(lines, its, { showSchedules: false }).some(e => e.kind === 'runs' || (e.kind === 'event' && e.item.source === 'schedule'))).toBe(false)
+    expect(buildTimeline(lines, its, { showSchedules: false, filter: 'schedule' }).some(e => e.kind === 'runs')).toBe(true)
+  })
+  test('the choice is kept per browser; shown by default', () => {
+    const m = new Map<string, string>()
+    const kv = { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v) }
+    expect(readShowSchedules(kv)).toBe(true)
+    saveShowSchedules(kv, false)
+    expect(readShowSchedules(kv)).toBe(false)
+    saveShowSchedules(kv, true)
+    expect(readShowSchedules(kv)).toBe(true)
   })
 })

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gatherActivity, LOG_TAIL_BYTES, MAIL_STALE_MS, parseHarnessLog, problemOf } from '../src/commands/activity.ts'
+import { gatherActivity, LOG_TAIL_BYTES, MAIL_STALE_MS, parseHarnessLog, parseTickLog, problemOf } from '../src/commands/activity.ts'
 
 let home: string
 const BOT = 'alpha'
@@ -223,5 +223,61 @@ describe('one bot', () => {
     expect(one.events.every(e => e.bot === BOT || e.peer === BOT)).toBe(true)
     expect(one.events.map(e => e.text)).toContain('to alpha')
     expect(one.events.map(e => e.text)).not.toContain('not about alpha')
+  })
+})
+
+describe('schedule runs from the tick log', () => {
+  const owners = (s: string) => (s === 'solo' ? ['alpha'] : s === 'both' ? ['alpha', 'beta'] : [])
+  const log = (lines: string[]) => lines.map((l, i) => `[2026-12-07 08:${String(10 + i).padStart(2, '0')}:00] ${l}`).join('\n')
+
+  test('a typed fire names its bot in the injection line', () => {
+    const [e] = parseTickLog(log(['firing: brief (17 * * * *)', 'injecting schedule: brief (1170b body inline) → tmux(helperbot)']), owners)
+    expect(e).toMatchObject({ kind: 'schedule', bot: 'helperbot', schedule: 'brief', cron: '17 * * * *', outcome: 'delivered' })
+    expect(e!.problem).toBeUndefined()
+  })
+  test('the bot the firing line names wins; channel delivery is delivered', () => {
+    const [e] = parseTickLog(log(['firing: brief (*/5 * * * *) for helperbot', 'schedule brief is due (run r1)', 'schedule brief → channel (run r1, copy 1, 90b)', 'schedule brief is in the session (run r1, channel)', 'schedule brief processed (run r1)']), owners)
+    expect(e).toMatchObject({ bot: 'helperbot', outcome: 'delivered' })
+  })
+  test('an older log with no bot: the one bot that has the schedule, else the fire is left out', () => {
+    expect(parseTickLog(log(['firing: solo (0 * * * *)']), owners)[0]?.bot).toBe('alpha')
+    expect(parseTickLog(log(['firing: both (0 * * * *)']), owners)).toEqual([])
+    expect(parseTickLog(log(['firing: nobody (0 * * * *)']), owners)).toEqual([])
+  })
+  test('skipped: waiting already, waits again, bot not running', () => {
+    for (const l of ['schedule brief is waiting already (run r2)', 'schedule brief waits again (run r1): the channel did not pick it up', 'schedule brief waits: the bot is busy']) {
+      const [e] = parseTickLog(log(['firing: brief (0 * * * *) for helperbot', l]), owners)
+      expect(e).toMatchObject({ outcome: 'skipped' })
+      expect(e!.problem).toBeUndefined()
+    }
+    const [e] = parseTickLog(log(['firing: brief (0 * * * *)', "tmux session 'helperbot' not running — skipping brief"]), owners)
+    expect(e).toMatchObject({ bot: 'helperbot', outcome: 'skipped' })
+  })
+  test('failed is a problem: NOT delivered, FAILED, no tmux, a later alert by run id', () => {
+    for (const l of ['schedule brief NOT delivered: the bot was busy', 'schedule brief FAILED: boom', 'waiting schedule brief failed: x', 'tmux not on PATH — cannot inject brief']) {
+      const [e] = parseTickLog(log(['firing: brief (0 * * * *) for helperbot', l]), owners)
+      expect(e).toMatchObject({ outcome: 'failed', problem: 'Schedule failed' })
+    }
+    const [e] = parseTickLog(log(['firing: brief (0 * * * *) for helperbot', 'schedule brief is due (run r9)', 'firing: other (0 * * * *) for helperbot', 'schedule brief (run r9): lost, never seen in the session']), owners)
+    expect(e).toMatchObject({ schedule: 'brief', outcome: 'failed', problem: 'Schedule failed' })
+  })
+  test('a failure stays failed when something later reads delivered; other lines are ignored', () => {
+    const evs = parseTickLog(log(['no schedule file: /x/y.md', 'local changes detected — committing', 'firing: brief (0 * * * *) for helperbot', 'schedule brief NOT delivered: x', 'schedule brief delivered after a wait']), owners)
+    expect(evs).toHaveLength(1)
+    expect(evs[0]!.outcome).toBe('failed')
+  })
+  test('a tail cut mid-line drops its first line', () => {
+    expect(parseTickLog('ne\n' + log(['firing: brief (0 * * * *) for helperbot']), owners, true)).toHaveLength(1)
+    expect(parseTickLog('2-07 08:00:00] firing: brief (0 * * * *) for helperbot\n', owners, true)).toHaveLength(0)
+  })
+  test('gatherActivity reads the tick log from the home, for the right bot only', async () => {
+    const dir = await setup()
+    await writeFile(join(dir, 'schedules', 'solo.md'), '---\ncron: "0 * * * *"\n---\nhi\n')
+    await mkdir(join(home, '.watchdog'), { recursive: true })
+    await writeFile(join(home, '.watchdog', 'tick.log'), log(['firing: solo (0 * * * *)', 'schedule solo → channel (run r1, copy 1, 5b)', 'firing: ghost (0 * * * *) for ghostbot']) + '\n')
+    const a = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false, limit: 50, now: new Date('2026-12-08T00:00:00Z') })
+    const s = a.events.filter(e => e.kind === 'schedule')
+    expect(s.map(e => [e.bot, e.schedule])).toEqual([['alpha', 'solo']])
+    expect((await gatherActivity({ seeyouraiHome: home, hasSession: async () => false, bot: 'beta' })).events.some(e => e.kind === 'schedule')).toBe(false)
   })
 })

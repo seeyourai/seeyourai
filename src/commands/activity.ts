@@ -2,13 +2,14 @@
 // feed, reconstructed entirely from state already on disk. No new instrumentation:
 //   - mail   : bot↔bot messages, read by gatherMail (src/commands/mail.ts)
 //   - chat   : human↔bot web-chat threads (src/commands/chat.ts)
+//   - schedule: each fire of a schedule, from the tick log (.watchdog/tick.log in the home)
 //   - system : the tail of each bot's watchdog log (.watchdog/harness.log) — launches,
 //              restarts, crashes, channel failures, git sync, auto-accepted prompts,
 //              schedule injections — and its auth watch (.watchdog/auth-health.json)
 // Merged and sorted newest-first so you can watch the fleet live. An event that is
 // something going wrong carries `problem`, a short label; its text says what happened.
 
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { join } from 'node:path'
 import { botRefs, type RosterOpts } from '../lib/bot/bot-roster.ts'
@@ -19,7 +20,7 @@ import { bodyOf, gatherMail, subjectOf } from './mail.ts'
 
 /** Where an event came from. A new source adds its kind here, and its look in the dashboard's
  *  src/ui/activity-rows.ts (an unknown kind still shows, under its own name). */
-export type ActivityKind = 'mail' | 'chat' | 'system'
+export type ActivityKind = 'mail' | 'chat' | 'system' | 'schedule'
 export interface ActivityEvent {
   ts: string // ISO
   bot: string
@@ -32,6 +33,10 @@ export interface ActivityEvent {
   subject?: string
   /** mail: 'pending' = still in the recipient's inbox, 'processed' = it was delivered. */
   state?: 'pending' | 'processed'
+  /** schedule: its name and cron, and what became of the run (a failure also carries `problem`). */
+  schedule?: string
+  cron?: string
+  outcome?: 'delivered' | 'skipped' | 'failed'
   /** Something went wrong: a short label ("Crashed", "Channel down", "Logged out"). */
   problem?: string
 }
@@ -149,6 +154,109 @@ export function parseHarnessLog(text: string, bot: string, cut = false): Activit
   return out
 }
 
+// The tick log (commands/tick.ts, run-schedule.ts, schedule-channel.ts) is one file for every bot.
+// A fire is its `firing:` line; the lines after it that name the same schedule say what became of
+// it. Variants (each handled in parseTickLog):
+//   firing: NAME (CRON) for BOT          one fire (older logs: no ` for BOT`)
+//   injecting schedule: NAME (…) → tmux(BOT)        delivered, typed (names the bot)
+//   schedule NAME → channel (run ID, …)             delivered, as a channel message
+//   schedule NAME is due (run ID)                   the run's id, so later lines find their fire
+//   schedule NAME is in the session | processed | delivered after a wait    delivered
+//   schedule NAME is waiting already | waits again (…) | waits: WHY          skipped, for now
+//   tmux session 'BOT' not running — skipping NAME                           skipped
+//   schedule NAME NOT delivered[ (run ID)]: WHY | FAILED: WHY | (run ID): WHY    failed
+//   tmux not on PATH — cannot inject NAME | waiting schedule NAME failed: …     failed
+const FIRING = /^firing: (\S+) \(([^)]*)\)(?: for (\S+))?\s*$/
+const RUN_ID = /\(run ([^,)\s]+)/
+
+type Outcome = NonNullable<ActivityEvent['outcome']>
+const TICK_OUTCOMES: { re: RegExp; name: number; outcome: Outcome | null; bot?: number }[] = [
+  { re: /^injecting schedule: (\S+) .*→ tmux\(([^)]+)\)/, name: 1, bot: 2, outcome: 'delivered' },
+  { re: /^schedule (\S+) → channel /, name: 1, outcome: 'delivered' },
+  { re: /^schedule (\S+) (?:is in the session|processed|delivered after a wait)\b/, name: 1, outcome: 'delivered' },
+  { re: /^schedule (\S+) NOT delivered\b/, name: 1, outcome: 'failed' },
+  { re: /^schedule (\S+) FAILED\b/, name: 1, outcome: 'failed' },
+  { re: /^waiting schedule (\S+) failed\b/, name: 1, outcome: 'failed' },
+  { re: /^tmux not on PATH — cannot inject (\S+)/, name: 1, outcome: 'failed' },
+  { re: /^tmux session '([^']*)' not running — skipping (\S+)/, name: 2, bot: 1, outcome: 'skipped' },
+  { re: /^schedule (\S+) (?:is waiting already|waits again|waits:)/, name: 1, outcome: 'skipped' },
+  // The run's own alerts (lost, unknown, waited an hour…): `schedule NAME (run ID): WHAT HAPPENED`.
+  { re: /^schedule (\S+) \(run [^)]+\): /, name: 1, outcome: 'failed' },
+  { re: /^schedule (\S+) is due \(run /, name: 1, outcome: null },
+]
+
+/**
+ * The schedule fires in the tick log's text, as events (one per fire, oldest first). A fire's bot
+ * is its `for BOT`, else the tmux session its injection names, else the one bot that has a
+ * schedule of that name (`owners`); a fire no bot can be given to is left out.
+ */
+export function parseTickLog(text: string, owners: (schedule: string) => string[], cut = false): ActivityEvent[] {
+  const lines = text.split('\n')
+  if (cut) lines.shift()
+  const fires: ActivityEvent[] = []
+  const byName = new Map<string, ActivityEvent>() // the newest fire of each schedule
+  const byRun = new Map<string, ActivityEvent>()
+  const guessed = new Set<ActivityEvent>() // bot not named by the log
+  for (const line of lines) {
+    const m = LOG_LINE.exec(line)
+    if (!m) continue
+    const dt = new Date(m[1]!.replace(' ', 'T'))
+    if (Number.isNaN(dt.getTime())) continue
+    const body = m[2]!
+    const f = FIRING.exec(body)
+    if (f) {
+      const e: ActivityEvent = { ts: dt.toISOString(), bot: f[3] ?? '', kind: 'schedule', text: '', schedule: f[1]!, cron: f[2]!, outcome: 'delivered' }
+      if (!f[3]) guessed.add(e)
+      fires.push(e)
+      byName.set(f[1]!, e)
+      continue
+    }
+    for (const o of TICK_OUTCOMES) {
+      const x = o.re.exec(body)
+      if (!x) continue
+      const name = x[o.name]!
+      const run = RUN_ID.exec(body)?.[1]
+      const e = (run && byRun.get(run)) || byName.get(name)
+      if (!e) break
+      if (run) byRun.set(run, e)
+      if (o.bot && !e.bot) e.bot = x[o.bot]!
+      if (o.outcome) {
+        // A failure is not undone by a later "delivered": the worst word stands.
+        if (e.outcome !== 'failed' || o.outcome === 'failed') e.outcome = o.outcome
+        if (o.outcome === 'failed') e.problem = 'Schedule failed'
+        if (o.outcome !== 'delivered') e.detail = oneLine(body, PROBLEM_TEXT)
+      }
+      break
+    }
+  }
+  const out: ActivityEvent[] = []
+  for (const e of fires) {
+    if (!e.bot) {
+      const who = owners(e.schedule!)
+      if (who.length !== 1) continue
+      e.bot = who[0]!
+    }
+    const verb = e.outcome === 'failed' ? 'did not run' : e.outcome === 'skipped' ? 'was skipped' : 'ran'
+    e.text = `${e.schedule} ${verb} (${e.cron})`
+    if (e.detail && e.outcome !== 'delivered') e.text = oneLine(`${e.text}: ${e.detail}`, PROBLEM_TEXT)
+    out.push(e)
+  }
+  return out
+}
+
+async function scheduleEvents(home: string, bots: { name: string; dir: string }[], only?: string): Promise<ActivityEvent[]> {
+  const tail = readTail(join(home, '.watchdog', 'tick.log'), LOG_TAIL_BYTES)
+  if (!tail) return []
+  const names = new Map<string, string[]>()
+  for (const b of bots) {
+    try {
+      for (const f of await readdir(join(b.dir, 'schedules'))) if (f.endsWith('.md')) names.set(f.slice(0, -3), [...(names.get(f.slice(0, -3)) ?? []), b.name])
+    } catch { /* no schedules */ }
+  }
+  const known = new Set(bots.map(b => b.name))
+  return parseTickLog(tail.text, s => names.get(s) ?? [], tail.truncated).filter(e => known.has(e.bot) && (!only || e.bot === only))
+}
+
 function systemEvents(dir: string, bot: string): ActivityEvent[] {
   const tail = readTail(join(dir, '.watchdog', 'harness.log'), LOG_TAIL_BYTES)
   return tail ? parseHarnessLog(tail.text, bot, tail.truncated) : []
@@ -193,6 +301,7 @@ export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
     ...bots.map(b => chatEvents(home, b.name)),
     ...bots.map(async b => systemEvents(b.dir, b.name)),
     ...bots.map(b => authEvents(b.dir, b.name)),
+    scheduleEvents(home, all.map(b => ({ name: b.name, dir: b.dir })), opts.bot),
   ])
   let events = parts.flat().filter(e => e.ts)
   if (cutoff) events = events.filter(e => new Date(e.ts).getTime() >= cutoff)
