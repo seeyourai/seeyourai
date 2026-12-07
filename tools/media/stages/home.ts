@@ -10,6 +10,7 @@
 // a short one on researchbot's, and demo-m1's codebot answering with its own (Home's work queue); and
 // their logs of card changes (the Timeline), homebot's empty.
 // arg 'canvas-work' / 'canvas-throughput': the two documented examples (lib/canvas-examples.ts).
+// arg 'canvas-decision': one decision card (a question, two numbers, what the tap does, a link, two Buttons).
 // arg 'canvas-questions': three questions with two Buttons each (answered one after another in the pictures).
 // arg 'canvas-stale': the a2ui canvas, set two hours before the pictures' moment (the stale mark).
 // arg 'canvas-a2ui' / 'canvas-view': the board example, with helperbot's canvas set: a small A2UI surface, or a page of this dashboard (its Board).
@@ -22,7 +23,7 @@ import { newTaskFile, patchTaskFile } from '../../../src/lib/bot/board.ts'
 import { toEvent, type FeedBy, type FeedKind } from '../../../src/lib/bot/board-feed.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
 import { applyShow, emptyCanvas, CANVAS_FILE } from '../../../src/lib/channels/canvas.ts'
-import { throughputInput, workInput } from '../lib/canvas-examples.ts'
+import { decisionInput, throughputInput, workInput } from '../lib/canvas-examples.ts'
 import { fence, HOUR, hostStandIns, loopbackFetch, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const PEER_IP = '100.64.0.2'
@@ -359,7 +360,7 @@ function exampleFeed(root: string, now: number): void {
 }
 
 /** What helperbot put on its canvas four minutes before the pictures' moment (channels/web/canvas.ts writes the same file). */
-function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work' | 'throughput' | 'stale' | 'questions'): void {
+function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work' | 'throughput' | 'stale' | 'questions' | 'decision'): void {
   const V = '1.0'
   // Three questions, a Row of two Buttons under each: answering one must not hold up the others.
   const question = (n: number, text: string, yes: string, no: string) => [
@@ -394,7 +395,7 @@ function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work'
     ] } },
   ]
   const input = kind === 'questions' ? { title: 'Three quick questions', a2ui: questions } : kind === 'a2ui' || kind === 'stale' ? { title: 'This afternoon', a2ui }
-    : kind === 'work' ? workInput() : kind === 'throughput' ? throughputInput()
+    : kind === 'work' ? workInput() : kind === 'decision' ? decisionInput() : kind === 'throughput' ? throughputInput()
     : { title: "Today's board", view: '/bot/helperbot/board' }
   const set = applyShow(emptyCanvas('helperbot'), input, new Date(now - (kind === 'stale' ? 2 * 60 : 4) * MIN))
   if (!set.ok) throw new Error(set.error)
@@ -460,7 +461,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   if (ctx.arg === 'long-queue') { exampleResearchBoard(ctx.root, ctx.now); exampleLongQueue(ctx.root, ctx.now) }
   if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now); exampleCardChat(ctx.root, ctx.now) }
   if (ctx.arg === 'canvas-view') exampleBoard(ctx.root, ctx.now)
-  if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view' || ctx.arg === 'canvas-work' || ctx.arg === 'canvas-throughput' || ctx.arg === 'canvas-stale' || ctx.arg === 'canvas-questions') exampleCanvas(ctx.root, ctx.now, ctx.arg.slice('canvas-'.length) as 'a2ui' | 'view' | 'work' | 'throughput' | 'stale' | 'questions')
+  if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view' || ctx.arg === 'canvas-work' || ctx.arg === 'canvas-throughput' || ctx.arg === 'canvas-stale' || ctx.arg === 'canvas-questions' || ctx.arg === 'canvas-decision') exampleCanvas(ctx.root, ctx.now, ctx.arg.slice('canvas-'.length) as 'a2ui' | 'view' | 'work' | 'throughput' | 'stale' | 'questions' | 'decision')
   const port = ctx.port
   // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.

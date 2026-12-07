@@ -88,16 +88,33 @@ numbers, a short list to pick from, a page of the dashboard.
 - `show` with `view` (a path of this dashboard, such as `/bot/<name>/board`; prefer it for
   anything the dashboard already has) **or** `a2ui` (A2UI 1.0 messages). `read` returns what is
   showing and their last taps; `clear` hides the pane.
-- **Say aloud what you put up**, and keep it glanceable: a heading, a few big items.
+- **Say aloud what you put up.** The card holds the decision or the numbers; the reasons and the
+  detail go in the chat. Keep a card to about 40 words besides its buttons.
+- **How to write a card** (the same rules for every bot):
+  - one heading first: `Text` with `variant` `h2` (h3 for a group inside; `caption` for small print);
+  - at most two short facts, best a before/after pair of `Metric`s side by side in a `Row`;
+  - one line of what the main button does and what it costs;
+  - a real link to what it is about: `Link` (`url` https only, `text`), or a bare https address in a `Text`;
+  - at most 3 `Button`s in one `Row`, exactly one `variant: "primary"` (the one you recommend), its words
+    saying what it does ("Yes, merge it", not "OK"); one question per card, or one Row of Buttons per question.
 - A2UI ids are identifiers (letters, digits, `_`; a dash draws nothing), the root component has
-  id `root`, and our own components are `Metric` (`label`, `value` as a string, `note`), `Bars` (`items` of
-  `{label, value, note?}`, `max`, `unit`), `Badge` (`text`, `tone`) and `Item` (`title`,
-  `description`, `badge`, `tone`); tones: outline, brand, ok, info, warn, attention, dashed.
-  Make the things to tap `Button`s and put the item's id in the action's `context`.
+  id `root`. Besides the standard parts: `Metric` (`label`, `value` as a string, `delta`, `trend` up/down/flat,
+  `deltaTone` good/bad/neutral, `note`), `Bars` (`items` of `{label, value, note?}`, `max`, `unit`),
+  `Badge` (`text`, `tone`), `Item` (`title`, `description`, `badge`, `tone`), `Link` (`url`, `text`) and
+  `Section` (`title`, `eyebrow`, `description`, `children`); a `Card` may have a `title`. Tones: outline,
+  brand, ok, info, warn, attention, dashed. Make the things to tap `Button`s and put the item's id in the
+  action's `context`.
 - A tap arrives as a message from them: `[canvas tap: <name> on <component id> — <context>]`. They can
   answer several questions before you redraw: each tap is its own message, and only the other Buttons in
   the tapped Button's Row or Column are turned off, so give each question its own Row or Column.
-- Two worth knowing, from `seeyourai board list --all --bot <name>` (or `/api/board/work`).
+- Three patterns to copy. **A decision** (heading = the question, before/after, what Yes does, the link,
+  one primary and one other Button):
+
+  ```json
+{"action":"show","title":"One decision","a2ui":[{"version":"1.0","createSurface":{"surfaceId":"decide"}},{"version":"1.0","updateComponents":{"surfaceId":"decide","components":[{"id":"root","component":"Column","children":["q","sizes","what","link","choices"]},{"id":"q","component":"Text","variant":"h2","text":"Should new releases ship a smaller download?"},{"id":"sizes","component":"Row","children":["now","after"]},{"id":"now","component":"Metric","label":"Today","value":"61 MB","weight":1},{"id":"after","component":"Metric","label":"With the change","value":"38 MB","delta":"−38%","trend":"down","deltaTone":"good","weight":1},{"id":"what","component":"Text","text":"Yes compresses the next release. First start is about 0.2 s slower."},{"id":"link","component":"Link","text":"See the change (pull request 42)","url":"https://example.com/pull/42"},{"id":"choices","component":"Row","children":["yes","no"]},{"id":"yes","component":"Button","variant":"primary","child":"yest","action":{"event":{"name":"decide","context":{"change":"compress","answer":"yes"}}}},{"id":"yest","component":"Text","text":"Yes, ship it smaller"},{"id":"no","component":"Button","child":"not","action":{"event":{"name":"decide","context":{"change":"compress","answer":"no"}}}},{"id":"not","component":"Text","text":"Not now"}]}}]}
+  ```
+
+  A **status list** and **numbers**, from `seeyourai board list --all --bot <name>` (or `/api/board/work`).
   **What is everyone working on** (per bot: the card In Progress, the next 3, what waits on them):
 
   ```json

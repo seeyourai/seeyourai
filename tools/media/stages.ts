@@ -40,6 +40,7 @@ export const STAGES = {
   'canvas-stale-desktop': { module: 'home', arg: 'canvas-stale', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's canvas was set two hours ago (desktop): the stale mark and Refresh" },
   'canvas-work': { module: 'home', arg: 'canvas-work', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's canvas shows what everyone is working on (example 1 of the skill)" },
   'canvas-throughput': { module: 'home', arg: 'canvas-throughput', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's canvas shows cards finished per day and the pace (example 2 of the skill)" },
+  'canvas-decision': { module: 'home', arg: 'canvas-decision', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's canvas holds one decision: a question, the numbers before and after, what Yes does, a link, and two Buttons" },
   'canvas-view': { module: 'home', arg: 'canvas-view', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's canvas shows its Board, a page of this dashboard" },
   'broken-bot': { host: 'demo-host', port: 4398, about: 'a crash loop, a bot signed out of Claude, a deaf one, a stopped one and a healthy one' },
   computers: { host: 'demo-host', port: 4392, about: 'this computer, one that answers, one offline since 3h 5m, one hidden' },

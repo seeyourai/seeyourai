@@ -4,9 +4,11 @@
 
 import { describe, expect, test } from 'bun:test'
 import { MessageProcessor } from '@a2ui/web_core'
-import { canvasCatalog, unitFor } from '../src/ui/canvas/a2ui-catalog.tsx'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { canvasCatalog, LinkOut, unitFor } from '../src/ui/canvas/a2ui-catalog.tsx'
 import {
-  CANVAS_CATALOG_ID, CANVAS_COMPONENTS, isIdentifier, MAX_A2UI_BYTES, MAX_COMPONENTS, safeImageUrl, surfaceIds, validateA2ui,
+  CANVAS_CATALOG_ID, CANVAS_COMPONENTS, isIdentifier, linkParts, MAX_A2UI_BYTES, MAX_COMPONENTS, safeImageUrl, safeLinkUrl, surfaceIds, validateA2ui,
 } from '../src/lib/channels/canvas-a2ui.ts'
 
 const V = '1.0'
@@ -128,10 +130,59 @@ describe('validateA2ui', () => {
       expect(bad(btn({ event: { name: 'x', context: { '@evil': 1 } } }))).toContain('not allowed')
     })
     test('no raw markup: text is text, and there is no component that takes HTML', () => {
-      expect(CANVAS_COMPONENTS).toEqual(['Text', 'Image', 'Row', 'Column', 'List', 'Card', 'Tabs', 'Divider', 'Button', 'Metric', 'Bars', 'Badge', 'Item'])
+      expect(CANVAS_COMPONENTS).toEqual(['Text', 'Image', 'Row', 'Column', 'List', 'Card', 'Tabs', 'Divider', 'Button', 'Metric', 'Bars', 'Badge', 'Item', 'Link', 'Section'])
       expect(validateA2ui([create(), comps([T('root', '<img src=x onerror=alert(1)><script>alert(1)</script>')])]).ok).toBe(true) // allowed as TEXT; drawn escaped (canvas-pane.test.tsx)
       bad([create(), comps([{ id: 'root', component: 'Html', html: '<b>x</b>' }])])
       bad([create(), comps([{ id: 'root', component: 'Text', text: 'x', dangerouslySetInnerHTML: { __html: 'x' } }])])
+    })
+  })
+
+  describe('readable cards: headings, links, sections, a change on a Metric', () => {
+    const one = (c: Record<string, unknown>) => [create(), comps([{ id: 'root', ...c }])]
+    test('Text takes the headings h1-h5 (and usageHint, 0.8\'s name), and nothing else', () => {
+      for (const v of ['h1', 'h2', 'h3', 'h4', 'h5', 'body', 'caption']) {
+        expect(validateA2ui(one({ component: 'Text', text: 'x', variant: v })).ok).toBe(true)
+        expect(validateA2ui(one({ component: 'Text', text: 'x', usageHint: v })).ok).toBe(true)
+      }
+      expect(bad(one({ component: 'Text', text: 'x', variant: 'h6' }))).toContain('variant must be one of')
+      expect(bad(one({ component: 'Text', text: 'x', variant: 'title' }))).toContain('variant must be one of')
+    })
+    test('a Link is a literal https address; anything else is refused', () => {
+      expect(validateA2ui(one({ component: 'Link', url: 'https://example.com/pull/42', text: 'The change' })).ok).toBe(true)
+      expect(validateA2ui(one({ component: 'Link', url: 'https://example.com/a?b=c#d' })).ok).toBe(true)
+      for (const url of ['http://example.com/', 'javascript:alert(1)', 'data:text/html,x', '/bot/x/board', '//evil.example/x', 'https://user:pw@example.com/', 'https://exa mple.com', ' https://example.com', 'ftp://example.com', '', { '@path': '/url' }]) {
+        expect(bad(one({ component: 'Link', url }))).toContain('https://')
+      }
+      expect(bad(one({ component: 'Link', text: 'no address' }))).toContain('needs "url"')
+      expect(safeLinkUrl('https://example.com')).toBe(true)
+      expect(safeLinkUrl('HTTPS://example.com')).toBe(true)
+      expect(safeLinkUrl('https:\\\\evil.example')).toBe(false)
+    })
+    test('a bare https address in a Text is a link; trailing punctuation and other schemes are not', () => {
+      expect(linkParts('See https://example.com/pull/42. Then (https://a.example/x) or http://b.example and javascript:alert(1)')).toEqual([
+        { text: 'See ' }, { url: 'https://example.com/pull/42' }, { text: '. Then (' }, { url: 'https://a.example/x' }, { text: ') or http://b.example and javascript:alert(1)' },
+      ])
+      expect(linkParts('no links here')).toEqual([{ text: 'no links here' }])
+      expect(linkParts('')).toEqual([])
+    })
+    test('a link is drawn opening a new tab with no opener; a non-https address is drawn as plain text', () => {
+      const a = renderToStaticMarkup(createElement(LinkOut, { url: 'https://example.com/pull/42' }, 'The change'))
+      expect(a).toContain('href="https://example.com/pull/42"')
+      expect(a).toContain('target="_blank"')
+      expect(a).toContain('rel="noopener noreferrer"')
+      for (const url of ['javascript:alert(1)', 'http://example.com/', 'data:text/html,x']) {
+        const t = renderToStaticMarkup(createElement(LinkOut, { url }))
+        expect(t).not.toContain('<a')
+        expect(t).not.toContain('href')
+      }
+    })
+    test('Section has a title and children; a Card may have a title; a Metric a change', () => {
+      expect(validateA2ui([create(), comps([{ id: 'root', component: 'Section', title: 'This week', eyebrow: 'Overview', description: 'Two things', children: ['t'] }, T('t', 'x')])]).ok).toBe(true)
+      expect(bad([create(), comps([{ id: 'root', component: 'Section', children: ['t'] }, T('t', 'x')])])).toContain('needs "title"')
+      expect(validateA2ui([create(), comps([{ id: 'root', component: 'Card', title: 'helperbot', description: 'On demo-host', child: 't' }, T('t', 'x')])]).ok).toBe(true)
+      expect(validateA2ui(one({ component: 'Metric', label: 'Size', value: '38 MB', delta: '-38%', trend: 'down', deltaTone: 'good' })).ok).toBe(true)
+      expect(bad(one({ component: 'Metric', label: 'Size', value: '1', trend: 'sideways' }))).toContain('trend must be one of')
+      expect(bad(one({ component: 'Metric', label: 'Size', value: '1', deltaTone: 'great' }))).toContain('deltaTone must be one of')
     })
   })
 
@@ -211,7 +262,13 @@ describe('agrees with the renderer', () => {
     const all = [
       create(),
       comps([
-        { id: 'root', component: 'Column', justify: 'start', align: 'stretch', children: ['row', 'list', 'card', 'tabs', 'div', 'img', 'btn', 'met', 'bars', 'badge', 'item', 'cap'] },
+        { id: 'root', component: 'Column', justify: 'start', align: 'stretch', children: ['row', 'list', 'card', 'tabs', 'div', 'img', 'btn', 'met', 'bars', 'badge', 'item', 'cap', 'head', 'hint', 'link', 'sec', 'tcard', 'delta'] },
+        { id: 'head', component: 'Text', variant: 'h2', text: 'Ship it? https://example.com/pull/1' },
+        { id: 'hint', component: 'Text', usageHint: 'h3', text: 'A group' },
+        { id: 'link', component: 'Link', url: 'https://example.com/pull/1', text: 'The change' },
+        { id: 'sec', component: 'Section', title: 'This week', eyebrow: 'Overview', description: { '@path': '/label' }, children: ['cap'] },
+        { id: 'tcard', component: 'Card', title: 'A card', description: 'with a line', child: 'cap' },
+        { id: 'delta', component: 'Metric', label: 'Size', value: '38 MB', delta: '-38%', trend: 'down', deltaTone: 'good', note: 'smaller' },
         { id: 'row', component: 'Row', justify: 'spaceBetween', align: 'center', children: ['cap'], weight: 1 },
         { id: 'list', component: 'List', direction: 'horizontal', align: 'start', children: ['cap'] },
         { id: 'card', component: 'Card', child: 'cap' },
@@ -239,6 +296,9 @@ describe('agrees with the renderer', () => {
       ['a surface created twice', [create(), create()]],
       ['an extra property', [create(), comps([{ id: 'root', component: 'Text', text: 'x', bogus: 1 }])]],
       ['a wrong type', [create(), comps([{ id: 'root', component: 'Text', text: 5 }])]],
+      ['an unknown heading', [create(), comps([{ id: 'root', component: 'Text', text: 'x', variant: 'h6' }])]],
+      ['a Section with no title', [create(), comps([{ id: 'root', component: 'Section', children: [] }])]],
+      ['an extra property on a Card', [create(), comps([{ id: 'root', component: 'Card', child: 'root', bogus: 1 }])]],
     ]
     for (const [name, msgs] of cases) {
       // The renderer wants its catalog id; give it the one this checker would store.

@@ -1,16 +1,16 @@
-// The two documented examples (tools/media/lib/canvas-examples.ts) are what the docs and the skill print,
+// The three documented examples (tools/media/lib/canvas-examples.ts) are what the docs and the skill print,
 // and the canvas accepts them.
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { validateA2ui } from '../src/lib/channels/canvas-a2ui.ts'
 import { applyShow, emptyCanvas } from '../src/lib/channels/canvas.ts'
-import { throughputInput, workInput } from '../tools/media/lib/canvas-examples.ts'
+import { decisionInput, throughputInput, workInput } from '../tools/media/lib/canvas-examples.ts'
 
 const docs = readFileSync('docs/CANVAS.md', 'utf8')
 const skill = readFileSync('.agents/skills/seeyourai/SKILL.md', 'utf8')
 
 describe('canvas examples', () => {
-  for (const [name, input] of [['work', workInput()], ['throughput', throughputInput()]] as const) {
+  for (const [name, input] of [['decision', decisionInput()], ['work', workInput()], ['throughput', throughputInput()]] as const) {
     test(`${name}: valid, shown by the tool, and printed in the docs and the skill`, () => {
       expect(validateA2ui(input.a2ui).ok).toBe(true)
       expect(applyShow(emptyCanvas('helperbot'), input, new Date()).ok).toBe(true)

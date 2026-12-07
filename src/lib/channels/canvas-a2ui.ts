@@ -12,7 +12,9 @@
 // page's processor still throws on; the page then says it could not draw it.
 //
 // THE CATALOG. Only what a glanceable pane needs, and nothing that reaches off the page:
-//   Text, Image, Row, Column, List, Card, Tabs, Divider, Button, and our own Metric, Bars, Badge and Item.
+//   Text, Image, Row, Column, List, Card, Tabs, Divider, Button, and our own Metric, Bars, Badge, Item,
+//   Link and Section. Text takes the heading variants h1-h5 (A2UI 0.9's names; 1.0's basic catalog kept only
+//   caption and body) and 0.8's `usageHint` as another name for `variant`; a Card may have a title.
 //   No Video or AudioPlayer (a bot's way to play sound is its voice), no inputs (a tap is the
 //   only thing that goes back), no Modal, no Icon (its glyphs come from a font file).
 // Three more rules keep a payload from leaving the page:
@@ -21,7 +23,8 @@
 //   - no function call anywhere in a component (`openUrl` is a function, and would open any
 //     address in a new tab): a Button's action is an `event` only;
 //   - a component id and a surface id are identifiers, as the renderer demands: a bad one draws nothing.
-// There are no links at all: the basic catalog has no link component, and Text shows plain text.
+//   - a link is https only, LITERAL (never a binding), and opens in a new tab with no opener and no
+//     referrer: a Link {text?, url}, or a bare https address inside a Text, which the page draws as one.
 
 /** The one catalog a canvas surface uses: the basic catalog above, plus Metric (ui/canvas/a2ui-catalog.tsx). */
 export const CANVAS_CATALOG_ID = 'seeyourai.com:canvas-v1'
@@ -54,6 +57,32 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 
 /** An id of a surface or a component. */
 export const isIdentifier = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_NAME && IDENT.test(v)
+
+/** A link a canvas may show: an https address with a host, nothing hidden in it. */
+export function safeLinkUrl(v: unknown): boolean {
+  if (typeof v !== 'string' || !v || v.length > 2000 || CONTROL.test(v) || v !== v.trim() || /\s/.test(v) || v.includes('\\')) return false
+  try {
+    const u = new URL(v)
+    return u.protocol === 'https:' && !!u.hostname && !u.username && !u.password
+  } catch {
+    return false
+  }
+}
+
+/** A Text cut into plain runs and the bare https addresses in it (a full stop or bracket after one is not part of it); anything else stays text. */
+export function linkParts(text: string): ({ text: string } | { url: string })[] {
+  const out: ({ text: string } | { url: string })[] = []
+  let last = 0
+  for (const m of text.matchAll(/https:\/\/[^\s<>"'`]+/g)) {
+    const url = m[0].replace(/[.,;:!?)\]}]+$/, '')
+    if (!safeLinkUrl(url)) continue
+    if (m.index > last) out.push({ text: text.slice(last, m.index) })
+    out.push({ url })
+    last = m.index + url.length
+  }
+  if (last < text.length) out.push({ text: text.slice(last) })
+  return out
+}
 
 /** An image address a canvas may load: https, or a path of this dashboard. */
 export function safeImageUrl(v: unknown): boolean {
@@ -151,6 +180,9 @@ const choice = (...allowed: string[]): Check => (v, at) => oneOf(v, allowed, at)
 const url: Check = (v, at) => {
   if (!safeImageUrl(v)) bad(`${at} must be a literal https:// address or a path of this dashboard starting with "/" (no data binding, no data: or javascript:)`)
 }
+const link: Check = (v, at) => {
+  if (!safeLinkUrl(v)) bad(`${at} must be a literal https:// address (no data binding, no http:, no javascript:)`)
+}
 const tabs: Check = (v, at, refs) => {
   if (!Array.isArray(v) || !v.length || v.length > 12) return bad(`${at} must be a list of 1-12 {"title", "child"}`)
   v.forEach((t, i) => {
@@ -175,12 +207,20 @@ const bars: Check = (v, at) => {
 /** The tones of a Badge, and of an Item's badge: the dashboard's own (ui/components/ui/badge.tsx). */
 export const TONES = ['outline', 'brand', 'ok', 'info', 'warn', 'attention', 'dashed']
 
+/** Text's variants: headings h1-h5 (A2UI 0.9's names), body and caption. */
+export const TEXT_VARIANTS = ['h1', 'h2', 'h3', 'h4', 'h5', 'body', 'caption']
+/** A Metric's change, for its arrow and colour. */
+export const TRENDS = ['up', 'down', 'flat']
+/** Whether a Metric's change is good news (green) or bad (red); without it up is good and down is bad. A smaller download going down is good. */
+export const DELTA_TONES = ['good', 'bad', 'neutral']
+
 const JUSTIFY = ['start', 'center', 'end', 'spaceBetween', 'spaceAround', 'spaceEvenly', 'stretch']
 const ALIGN = ['start', 'center', 'end', 'stretch']
 
 /** Each component: its props, whether each is required, and how it is checked. */
 const COMPONENTS: Record<string, Record<string, { check: Check; required?: true }>> = {
-  Text: { text: { check: str, required: true }, variant: { check: choice('caption', 'body') } },
+  // usageHint: A2UI 0.8's name for the same thing; when both are given, variant wins.
+  Text: { text: { check: str, required: true }, variant: { check: choice(...TEXT_VARIANTS) }, usageHint: { check: choice(...TEXT_VARIANTS) } },
   Image: {
     url: { check: url, required: true }, description: { check: str },
     fit: { check: choice('contain', 'cover', 'fill', 'none', 'scaleDown') },
@@ -189,16 +229,19 @@ const COMPONENTS: Record<string, Record<string, { check: Check; required?: true 
   Row: { children: { check: kids, required: true }, justify: { check: choice(...JUSTIFY) }, align: { check: choice(...ALIGN) } },
   Column: { children: { check: kids, required: true }, justify: { check: choice(...JUSTIFY) }, align: { check: choice(...ALIGN) } },
   List: { children: { check: kids, required: true }, direction: { check: choice('vertical', 'horizontal') }, align: { check: choice(...ALIGN) } },
-  Card: { child: { check: child, required: true } },
+  Card: { child: { check: child, required: true }, title: { check: str }, description: { check: str } },
   Tabs: { tabs: { check: tabs, required: true } },
   Divider: { axis: { check: choice('horizontal', 'vertical') } },
   Button: { child: { check: child, required: true }, variant: { check: choice('default', 'primary', 'borderless') }, action: { check: action, required: true } },
   // Ours: a headline number (ui/canvas/a2ui-catalog.tsx; Bars, Badge and Item below).
-  Metric: { label: { check: str, required: true }, value: { check: str, required: true }, note: { check: str } },
+  Metric: { label: { check: str, required: true }, value: { check: str, required: true }, note: { check: str }, delta: { check: str }, trend: { check: choice(...TRENDS) }, deltaTone: { check: choice(...DELTA_TONES) } },
   // Ours: bars with a label and a number each, a small status label, and a row with a title, a line under it and a label at its end.
   Bars: { items: { check: bars, required: true }, max: { check: num }, unit: { check: str } },
   Badge: { text: { check: str, required: true }, tone: { check: choice(...TONES) } },
   Item: { title: { check: str, required: true }, description: { check: str }, badge: { check: str }, tone: { check: choice(...TONES) } },
+  // Ours: a link that opens in a new tab (https only), and a titled group with a small line above and under its title.
+  Link: { url: { check: link, required: true }, text: { check: str } },
+  Section: { title: { check: str, required: true }, eyebrow: { check: str }, description: { check: str }, children: { check: kids, required: true } },
 }
 export const CANVAS_COMPONENTS: readonly string[] = Object.keys(COMPONENTS)
 
@@ -306,7 +349,7 @@ export function validateA2ui(input: unknown): A2uiCheck {
         if (surfaces.has(sid)) bad(`${at}: surface "${sid}" is created twice`)
         if (surfaces.size >= MAX_SURFACES) bad(`${at}: more than ${MAX_SURFACES} surfaces`)
         if (body.catalogId !== undefined && body.catalogId !== CANVAS_CATALOG_ID && body.catalogId !== BASIC_CATALOG_ID) {
-          bad(`${at}: catalogId must be omitted, or "${BASIC_CATALOG_ID}"; the canvas has one catalog (Text, Image, Row, Column, List, Card, Tabs, Divider, Button, Metric, Bars, Badge, Item)`)
+          bad(`${at}: catalogId must be omitted, or "${BASIC_CATALOG_ID}"; the canvas has one catalog (${CANVAS_COMPONENTS.join(', ')})`)
         }
         if (body.dataModel !== undefined && !isObj(body.dataModel)) bad(`${at}: dataModel must be an object`)
         body.catalogId = CANVAS_CATALOG_ID
