@@ -22,12 +22,50 @@ import { ErrorBox, Loading } from '../components/basics.tsx'
 import { refreshDeviceNames } from '../device-names.ts'
 import { shortDeviceId } from '../../lib/channels/sender.ts'
 import { Section } from '../components/Section.tsx'
+import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
+import type { AccessInfo } from '../api.ts'
 
 const IPV4_RE = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/
 const isIPv4 = (s: string) => IPV4_RE.test(s) && s.split('.').every(p => Number(p) <= 255)
 
 export function AccessView() {
-  return <div><DevicesPanel /></div>
+  return <div><ProfilePanel /><DevicesPanel /></div>
+}
+
+// ---------------------------------------------------------------- profile
+
+/** Locked or Home, and Terminal on or off: the owner's switches (signed in), shown to everyone else. */
+function ProfilePanel() {
+  const { access, setAccess } = useAccess()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  if (!access) return null
+  const run = async (p: Promise<AccessInfo>) => {
+    setBusy(true); setError(null)
+    try { setAccess(await p) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  const locked = access.profile === 'locked'
+  return (
+    <Section title="This computer">
+      <Card className="gap-2 px-4" data-testid="access-profile">
+        <p className="small"><strong>{locked ? 'Locked.' : 'Home.'}</strong> {locked
+          ? 'Every browser signs in, on this computer too. Trusted addresses in the dashboard\'s settings are ignored.'
+          : 'Devices on this computer and its networks get in as sign-in is set below.'}</p>
+        {access.ignored.length > 0 && <p className="tiny faint">Ignored here: {access.ignored.join(', ')}.</p>}
+        {!locked && <AccessBanner access={access} onChanged={setAccess} dismissible={false} />}
+        <p className="small">Terminal (a shell as you, from this dashboard): <strong>{access.terminal ? 'on' : 'off'}</strong></p>
+        {access.owner
+          ? <div className="flex flex-wrap gap-2">
+              <Button variant="outline" disabled={busy} onClick={() => void run(api.setTerminal(!access.terminal))} data-testid="terminal-switch">
+                Turn Terminal {access.terminal ? 'off' : 'on'}
+              </Button>
+              {locked && <Button variant="outline" disabled={busy} onClick={() => { if (confirm('Go back to Home? Browsers on this computer and devices on trusted networks get in as sign-in is set.')) void run(api.setProfile('home')) }}>Back to Home</Button>}
+            </div>
+          : <p className="tiny faint">Only you can change these: sign in on this browser first.</p>}
+        {error && <p className="small access-err" role="alert">{error}</p>}
+      </Card>
+    </Section>
+  )
 }
 
 // ---------------------------------------------------------------- devices
@@ -266,7 +304,7 @@ function SignInPanel({ info, tls }: { info: SignInInfo; tls?: TlsInfo }) {
         </p>
         {tls && <TlsNote tls={tls} />}
         <p className="tiny faint">
-          Changed on the machine, in a terminal: <code>seeyourai auth pin</code>, <code>seeyourai auth require watch</code> / <code>on</code> / <code>off</code>, <code>seeyourai auth hosts</code>.
+          Changed by you on the machine, in a terminal (each asks for the PIN or password): <code>seeyourai auth pin</code>, <code>seeyourai auth require watch</code> / <code>on</code> / <code>off</code>, <code>seeyourai auth hosts</code>, <code>seeyourai auth profile</code>.
         </p>
       </Card>
     </Section>

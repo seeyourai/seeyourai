@@ -113,9 +113,8 @@ export async function diagnoseTls(): Promise<TlsDiagnosis> {
         'Tailscale is not installed (or not on PATH).\n' +
         '  The HTTPS certificate comes from your tailnet, so this is the prerequisite.\n' +
         '  Install: https://tailscale.com/download — then run this again.\n' +
-        '  Without Tailscale the dashboard stays HTTP on localhost. To reach it from\n' +
-        '  another machine on your LAN, set SEEYOURAI_TRUSTED_CIDRS (e.g. 192.168.1.0/24)\n' +
-        '  — but understand that exposes the API, which can read bot tokens.\n' +
+        '  Without Tailscale the dashboard stays HTTP on localhost. Other devices\n' +
+        '  sign in from the sign-in page; who may get in is the owner\'s call.\n' +
         '  Or for HTTPS on your LAN without Tailscale (browser warns once, no passkeys):\n' +
         '    seeyourai tls setup --self-signed',
     }

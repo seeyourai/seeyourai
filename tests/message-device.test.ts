@@ -220,7 +220,6 @@ describe('a device\'s display name: editable, looked up by its id', () => {
     for (const ctx of [
       { access: 'full', via: 'loopback', signIn: true },
       { access: 'full', via: 'perimeter', signIn: false },
-      { access: 'full', via: 'session', signIn: false },
       { access: 'host', via: 'host', host: { name: 'demo-host', aliases: [] }, signIn: true },
       { access: 'login', via: 'login', signIn: true },
     ]) expect((await rename(id, 'Not yours', ctx))!.status).toBe(403)

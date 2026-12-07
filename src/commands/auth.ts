@@ -8,7 +8,9 @@
 // step that proves it will work.
 
 import {
+  accessProfile,
   authDir,
+  lockedTo,
   createEnrollment,
   enforceMarkerPath,
   hashPassword,
@@ -21,7 +23,11 @@ import {
   revokeAllSessions,
   setRecoveryCode,
   updateAuth,
+  terminalOn,
+  verifyPassword,
+  verifyRecovery,
   ENROLL_TTL_MS,
+  type AccessProfile,
 } from '../lib/access/auth-store.ts'
 import { findHost, localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
 import { loopbackRisks } from '../lib/access/loopback-risks.ts'
@@ -37,6 +43,61 @@ export type AuthCliDeps = {
   tailnet?: Tailnet
   /** Ways somebody else could look like this machine; default asks the local Tailscale. */
   risks?: () => Promise<string[]>
+}
+
+/** What a terminal gives the owner check: is it a real one, and a way to ask without echoing. */
+export type OwnerTerminal = { isTTY: boolean; ask: (question: string) => Promise<string>; wait?: (ms: number) => Promise<void> }
+
+/**
+ * Before the CLI changes who can get in: the owner, at a real terminal, with the PIN, password or
+ * recovery code. A program without a terminal (a bot's command, a script) is refused, so a bot
+ * asked in chat to let a device in cannot do it this way either. With nothing set up yet a
+ * terminal is enough (that is how the first PIN is set); with only passkeys, too (a passkey
+ * cannot be checked here). null = go ahead; otherwise why not.
+ */
+export async function ownerAtTerminal(deps: AuthCliDeps, t: OwnerTerminal): Promise<string | null> {
+  const refuse = 'Refusing: this changes who can get in to this computer, so only its owner does it, in a terminal on\n' +
+    '  this computer, with the PIN or password. A bot or script cannot (and should not be asked to).\n' +
+    '  From a browser: sign in on the dashboard and use its Access page.\n'
+  if (!t.isTTY) return refuse
+  const state = await loadAuth(authDir(deps.seeyouraiHome))
+  if (state.damaged) return 'Refusing: the sign-in file is damaged, so the PIN cannot be checked. See: seeyourai auth status\n'
+  if (state.pinHash === null && state.passwordHash === null && state.recoveryHash === null) return null
+  const said = (await t.ask('Your PIN or password (or recovery code), to confirm it is you: ')).trim()
+  if (said && ((await verifyPassword(said, state.pinHash)) || (await verifyPassword(said, state.passwordHash)) || (await verifyRecovery(state, said)))) return null
+  // Slow down guessing by a program that found a terminal.
+  await (t.wait ?? (ms => new Promise(r => setTimeout(r, ms))))(2000)
+  return 'Not changed: that is not the PIN, password or recovery code here.\n'
+}
+
+const PROFILE_LINE: Record<AccessProfile, string> = {
+  locked: 'Profile: LOCKED — every browser signs in, this computer\'s too; trusted-address settings in the environment are ignored.',
+  home: 'Profile: HOME — as sign-in is set below. Lock it down (owner, at a terminal): seeyourai auth profile locked',
+}
+
+/** `seeyourai auth profile [locked|home]`: show it, or (the owner, see ownerAtTerminal) change it. */
+export async function authProfile(want: AccessProfile | null, deps: AuthCliDeps = {}): Promise<string> {
+  const dir = authDir(deps.seeyouraiHome)
+  if (want === null) {
+    const s = await loadAuth(dir)
+    return `${PROFILE_LINE[accessProfile(s)]}\nTerminal: ${terminalOn(s) ? 'on' : 'off'}\n`
+  }
+  let refusal = ''
+  const state = await updateAuth(dir, s => {
+    if (want === 'locked' && !isConfigured(s)) { refusal = 'Refusing: Locked needs a way to sign in, and none is set up. First: seeyourai auth pin\n'; return null }
+    return accessProfile(s) === want ? null : lockedTo(s, want)
+  })
+  if (refusal) return refusal
+  return want === 'locked'
+    ? `${PROFILE_LINE.locked}\nTerminal: ${terminalOn(state) ? 'on' : 'off'}. Browsers signed in stay so; others are asked to sign in.\n`
+    : `${PROFILE_LINE.home}\n${MODE_LINE[signInMode(state)]}\n`
+}
+
+/** `seeyourai auth terminal [on|off]`: the dashboard's Terminal tab (a shell as you). */
+export async function authTerminal(want: boolean | null, deps: AuthCliDeps = {}): Promise<string> {
+  const dir = authDir(deps.seeyouraiHome)
+  const state = want === null ? await loadAuth(dir) : await updateAuth(dir, s => ({ ...s, terminal: want }))
+  return `Terminal: ${terminalOn(state) ? 'on — a shell as you, from the dashboard' : 'off'}\n`
 }
 
 const MODE_LINE = {
@@ -56,14 +117,15 @@ export async function authStatus(deps: AuthCliDeps = {}): Promise<string> {
       `  ${enforceMarkerPath(dir)} (it records that sign-in was required, so a missing file is not read as "never set up").`,
     ].join('\n') + '\n'
   }
+  out.push(PROFILE_LINE[accessProfile(state)])
   if (!isConfigured(state)) {
-    out.push('Login: NOT SET UP — the dashboard is open to anyone inside the network perimeter.')
+    out.push(accessProfile(state) === 'locked' ? 'Login: NOT SET UP — nobody can sign in yet, not even here.' : 'Login: NOT SET UP — the dashboard is open to anyone inside the network perimeter.')
     out.push('  start here:  seeyourai auth pin')
-    if (signInMode(state) !== 'off') out.push(MODE_LINE[signInMode(state)])
+    if (signInMode(state) !== 'off' && accessProfile(state) === 'home') out.push(MODE_LINE[signInMode(state)])
     out.push(...hostLines(state))
     return out.join('\n') + '\n'
   }
-  out.push(MODE_LINE[signInMode(state)])
+  if (accessProfile(state) === 'home') out.push(MODE_LINE[signInMode(state)])
   out.push(`Login: configured — ${state.pinHash ? 'PIN, ' : ''}${state.credentials.length} passkey(s)${state.passwordHash ? ' + password fallback' : ''}`)
   for (const c of state.credentials) {
     const used = c.lastUsedAt ? new Date(c.lastUsedAt).toISOString().slice(0, 16).replace('T', ' ') : 'never used'
@@ -194,6 +256,7 @@ export async function authRequire(want: 'on' | 'off' | 'watch', deps: AuthCliDep
   let refusal = ''
   const state = await updateAuth(authDir(deps.seeyouraiHome), s => {
     refusal = want === 'on' ? whyNotRequire(s) : ''
+    if (want !== 'on' && accessProfile(s) === 'locked') refusal = 'Refusing: this computer is Locked, so sign-in is always required. To change that: seeyourai auth profile home\n'
     return refusal ? null : { ...s, enforce: want === 'on', watch: want === 'watch' }
   })
   if (refusal) return refusal

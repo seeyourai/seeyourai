@@ -11,7 +11,7 @@ import { isTerminalKey } from '../lib/system/terminal-keys.ts'
 import { attachCommand } from '../lib/system/tmux-attach.ts'
 import { capturePane, killSession, listSessions, newSession, sendEnter, sendKeysLiteral, sendTerminalKey } from '../lib/system/tmux.ts'
 import { authDir } from '../lib/access/auth-store.ts'
-import { failed, homeOf, knownBots, nostore, type RouteCtx } from './route-kit.ts'
+import { failed, homeOf, knownBots, no, nostore, requirePower, type RouteCtx } from './route-kit.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
 
@@ -21,7 +21,20 @@ export interface TerminalOpts {
   hasSession: RosterOpts['hasSession']
 }
 
+/**
+ * Every route here is a shell as the owner, so each checks for itself, not only the daemon's gate:
+ * full access (in Locked, the signed-in owner), and Terminal switched on (Locked starts with it off).
+ */
+export function terminalRefusal(ctx: RouteCtx): Response | null {
+  if (ctx.terminal === false) return no('Terminal is off on this computer. The owner can turn it on from the Access page, signed in.', 403, { reason: 'terminal-off' })
+  return requirePower(ctx)
+}
+
 export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: TerminalOpts): Promise<Response | null> {
+  if (url.pathname.startsWith('/api/terminal/') || url.pathname === '/api/terminal') {
+    const refused = terminalRefusal(ctx)
+    if (refused) return refused
+  }
   const bots = knownBots(o)
   const running = { ...bots, hasSession: o.hasSession }
   const permission = () => terminalPermission(req, ctx, authDir(o.seeyouraiHome))

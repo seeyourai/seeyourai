@@ -3,7 +3,7 @@
 import { parseArgs } from '../lib/core/args.ts'
 import { publicDashboardUrl } from '../lib/access/tls-cert.ts'
 import { adminEnroll, adminShow } from '../commands/admin.ts'
-import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authLogoutAll, authPin, authRecovery, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus } from '../commands/auth.ts'
+import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authLogoutAll, authPin, authProfile, authRecovery, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME } from './context.ts'
 import { askHidden } from './prompt.ts'
 import type { Command } from './command.ts'
@@ -15,6 +15,9 @@ const auth: Command = {
     '  seeyourai auth hosts [add NAME [--chat] | remove NAME]   other hosts that may mail (with --chat: also chat with) the agents here when sign-in is required',
     '  seeyourai auth devices [approve CODE | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
     '  seeyourai auth short-signin [add IP [LABEL] | remove IP | init]   devices whose sign-ins last 2 hours',
+    '  seeyourai auth profile [locked|home]   Locked: every browser signs in, this one too (the default for a new install)',
+    '  seeyourai auth terminal [on|off]       the dashboard\'s Terminal tab (a shell as you)',
+    '                                       Every change asks for the PIN or password, at a terminal: never from a script or a bot',
     '                                       PIN / passkey / password login for the dashboard',
   ],
   run: cmdAuth,
@@ -31,8 +34,30 @@ async function cmdAuth(args: string[]): Promise<void> {
     seeyouraiHome: SEEYOURAI_HOME,
     dashboardUrl: await publicDashboardUrl(DAEMON_PORT, tlsPort).catch(() => null),
   }
+  // Anything that changes who gets in: the owner, at a real terminal, with the PIN or password.
+  const changes = ['enroll', 'recovery', 'require', 'pin', 'password', 'hosts', 'devices', 'short-signin', 'remove', 'profile', 'terminal'].includes(sub) && !(
+    (sub === 'hosts' && positionals.length === 1)
+    || (sub === 'devices' && positionals.length === 1)
+    || (sub === 'short-signin' && positionals.length === 1)
+    || ((sub === 'profile' || sub === 'terminal') && positionals.length === 1))
+  if (changes) {
+    const why = await ownerAtTerminal(deps, { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden })
+    if (why) { process.stderr.write(why); process.exit(1) }
+  }
   switch (sub) {
     case 'status': process.stdout.write(await authStatus(deps)); return
+    case 'profile': {
+      const v = positionals[1]
+      if (v !== undefined && v !== 'locked' && v !== 'home') die('usage: seeyourai auth profile [locked|home]')
+      process.stdout.write(await authProfile(v ?? null, deps))
+      return
+    }
+    case 'terminal': {
+      const v = positionals[1]
+      if (v !== undefined && v !== 'on' && v !== 'off') die('usage: seeyourai auth terminal [on|off]')
+      process.stdout.write(await authTerminal(v === undefined ? null : v === 'on', deps))
+      return
+    }
     case 'enroll': process.stdout.write(await authEnroll(deps)); return
     case 'recovery': process.stdout.write(await authRecovery(deps)); return
     case 'logout-all': process.stdout.write(await authLogoutAll(deps)); return
@@ -90,7 +115,7 @@ async function cmdAuth(args: string[]): Promise<void> {
       return
     }
   }
-  die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|short-signin)`)
+  die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|short-signin|profile|terminal)`)
 }
 
 const admin: Command = {

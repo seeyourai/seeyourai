@@ -129,7 +129,8 @@ export function loginPage(opts: { ownerName?: string | null } = {}): string {
           placeholder="9-digit code from your terminal"></div>
         <button id="enrollBtn">Register this device</button>
         <p class="sub" style="margin-top:16px;font-size:13px">
-          Run <code>seeyourai auth enroll</code> on the host to get a code.
+          Run <code>seeyourai auth enroll</code> on the host to get a code,
+          or set a PIN there with <code>seeyourai auth pin</code>.
         </p>
       </div>
 
@@ -228,6 +229,11 @@ async function init() {
     return;
   }
 
+  if (!state.configured && !state.passkeyCapable) {
+    $('sub').textContent = 'No way to sign in is set up yet';
+    msg('On the computer this dashboard runs on, in a terminal, run: seeyourai auth pin. Then sign in here with that PIN.', '');
+    return;
+  }
   if (!state.passkeyCapable) {
     $('sub').textContent = 'Passkeys unavailable here';
     msg(state.passkeyBlockedReason || 'This address cannot host a passkey.', 'err');

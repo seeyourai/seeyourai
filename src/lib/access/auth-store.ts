@@ -97,6 +97,15 @@ export type AuthState = {
   hosts: ListedHost[]
   /** When every sign-in was last ended: nothing begun before then may still become one. */
   logoutAllAt: number
+  /**
+   * How this computer is let in (lib/access/access-profile). 'locked': sign-in for every
+   * browser, this machine's too; trusted-address settings in the environment ignored; Terminal
+   * off until the owner turns it on. 'home' (or absent, as every install from before there were
+   * profiles): what the sign-in settings say, as always.
+   */
+  profile?: AccessProfile
+  /** The Terminal tab and its routes. Absent: on in 'home', off in 'locked'. */
+  terminal?: boolean
   /** Set by loadAuth, never stored: the file is there and cannot be read, so nothing in it is known. */
   damaged?: true
 }
@@ -111,8 +120,21 @@ export type ListedHost = {
 }
 
 export type SignInMode = 'off' | 'watch' | 'on'
-/** A file we cannot read may have said "on", so it counts as on. */
-export const signInMode = (s: AuthState): SignInMode => (s.enforce || s.damaged ? 'on' : s.watch ? 'watch' : 'off')
+/** A file we cannot read may have said "on", so it counts as on. Locked is always on. */
+export const signInMode = (s: AuthState): SignInMode => (s.enforce || s.damaged || s.profile === 'locked' ? 'on' : s.watch ? 'watch' : 'off')
+
+export type AccessProfile = 'locked' | 'home'
+/** The profile in force: 'home' unless the file says 'locked'. */
+export const accessProfile = (s: AuthState): AccessProfile => (s.profile === 'locked' ? 'locked' : 'home')
+/** Whether the Terminal tab and its routes are on. */
+export const terminalOn = (s: AuthState): boolean => s.terminal ?? accessProfile(s) === 'home'
+/** The state with `profile` switched. Locking turns Terminal off (the owner may turn it on again). */
+export const lockedTo = (s: AuthState, profile: AccessProfile): AuthState => {
+  const { terminal, ...rest } = s
+  return profile === 'locked' ? { ...rest, profile } : { ...rest, profile, ...(terminal === undefined ? {} : { terminal }) }
+}
+/** Sign-in must be required: the marker beside the directory is kept while this holds. */
+const mustSignIn = (s: AuthState): boolean => s.enforce || s.profile === 'locked'
 
 const EMPTY: AuthState = {
   credentials: [],
@@ -173,6 +195,7 @@ const looksLikeState = fits({
   hosts: opt(listOf({ name: text, nodeId: text, addedAt: num, chat: opt(bool) })),
   passwordHash: opt(hash), recoveryHash: opt(hash), pinHash: opt(hash),
   enforce: opt(bool), watch: opt(bool), logoutAllAt: opt(num),
+  profile: opt(v => v === 'locked' || v === 'home'), terminal: opt(bool),
 })
 
 export async function loadAuth(dir: string): Promise<AuthState> {
@@ -209,12 +232,12 @@ export async function saveAuth(dir: string, state: AuthState): Promise<void> {
   await mkdir(dir, { recursive: true })
   // Before the file when locking, after it when unlocking: a crash in between leaves
   // the marker up, which only matters if the file then goes missing.
-  if (state.enforce) await markEnforced(dir, true)
+  if (mustSignIn(state)) await markEnforced(dir, true)
   // First state on this host: start an empty short sign-in list (a missing one
   // means every sign-in is short).
   await initShortSignInIfFresh(dir)
   await writeFileAtomic(statePath(dir), JSON.stringify(state, null, 2), { mode: 0o600 })
-  if (!state.enforce) await markEnforced(dir, false)
+  if (!mustSignIn(state)) await markEnforced(dir, false)
 }
 
 /**

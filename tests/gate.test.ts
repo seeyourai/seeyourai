@@ -261,7 +261,8 @@ describe('watch', () => {
       const r = await g.call(TAILNET, p)
       expect([p, r.in, r.admitted!.signIn]).toEqual([p, 'full/perimeter', false])
       expect((await g.call(LOCAL, p)).in).toBe('full/perimeter')
-      expect((await g.call(LAN, p, { headers: g.cookie })).in).toBe('full/perimeter')
+      // A signed-in browser is the owner, even while sign-in is only watched.
+      expect((await g.call(LAN, p, { headers: g.cookie })).in).toBe('full/session')
     }
     // /api/fleet and /api/fleet?local=1 are one path.
     expect(g.logs).toHaveLength(PATHS.length - 1)

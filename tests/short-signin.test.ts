@@ -185,13 +185,16 @@ describe('editing the list', () => {
     expect(await authStatus({ seeyouraiHome: home })).toContain(SHARED)
     expect(await authShortSignIn(['remove', SHARED], { seeyouraiHome: home })).toContain('no devices listed')
     expect(await authShortSignIn(['nonsense'], { seeyouraiHome: home })).toContain('usage')
-    const api = (access: 'full' | 'login', path: string, body: unknown, type = 'application/json') =>
-      deviceRoutes(new Request(`http://127.0.0.1:4300${path}`, { method: 'POST', headers: { 'content-type': type, host: '127.0.0.1:4300' }, body: JSON.stringify(body) }), new URL(`http://127.0.0.1:4300${path}`), { access }, {
+    // The owner is a signed-in session (route-kit requireOwner); full access alone, as this machine has, is not.
+    const api = (access: 'full' | 'login' | 'machine', path: string, body: unknown, type = 'application/json') =>
+      deviceRoutes(new Request(`http://127.0.0.1:4300${path}`, { method: 'POST', headers: { 'content-type': type, host: '127.0.0.1:4300' }, body: JSON.stringify(body) }), new URL(`http://127.0.0.1:4300${path}`),
+        access === 'full' ? { access, via: 'session' } : access === 'machine' ? { access: 'full', via: 'loopback' } : { access }, {
         authDirPath: dir, store: createDeviceRequestStore(dir), notifier: noneNotifier(), throttle: createThrottle({ log: () => {} }), peerIp: '127.0.0.1',
         secure: false, polls: createPollLimiter(), log: () => {},
       })
     const add = '/api/devices/short-signin/add'
     expect((await api('login', add, { ip: SHARED }))!.status).toBe(403)
+    expect((await api('machine', add, { ip: SHARED, label: 'Tablet' }))!.status).toBe(403)
     expect((await api('full', add, { ip: SHARED }, 'text/plain'))!.status).toBe(415)
     expect((await api('full', add, { ip: 'x' }))!.status).toBe(400)
     expect((await api('full', add, { ip: SHARED, label: 'Tablet' }))!.status).toBe(200)

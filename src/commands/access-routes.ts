@@ -1,0 +1,99 @@
+// /api/access: how locked this computer is (lib/access/access-profile), and the owner's switches.
+//
+//   GET  /api/access            the profile, sign-in, Terminal, and what the environment would
+//                               widen: for the dashboard's banner and the Access page.
+//   POST /api/access/profile    {profile: 'locked' | 'home'}   owner only (route-kit requireOwner)
+//   POST /api/access/terminal   {on: boolean}                  owner only
+//
+// Owner only means a signed-in browser, in either profile: never this machine by itself, so a
+// bot asked in chat to "let that computer in" has no route here that does it.
+
+import { accessProfile, authDir, isConfigured, lockedTo, loadAuth, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
+import { ignoredWideningNote } from '../lib/access/access-profile.ts'
+import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
+import { no, nostore, requireFull, requireOwner, type RouteCtx } from './route-kit.ts'
+
+export interface AccessRouteOpts {
+  seeyouraiHome?: string
+  /** The network settings the daemon started with; default the environment. */
+  peerAccess?: PeerAccessOpts
+  log?: (line: string) => void
+}
+
+/** What the environment widens: the setting names only, never their values. */
+function widening(env: PeerAccessOpts): string[] {
+  return [env.extraCidrs?.trim() ? 'SEEYOURAI_TRUSTED_CIDRS' : '', env.allowAny ? 'SEEYOURAI_ALLOW_ANY_PEER' : ''].filter(Boolean)
+}
+
+export function accessSummary(state: AuthState, ctx: RouteCtx, env: PeerAccessOpts) {
+  const profile = accessProfile(state)
+  const widened = widening(env)
+  return {
+    profile,
+    signIn: signInMode(state),
+    terminal: terminalOn(state),
+    configured: isConfigured(state),
+    pin: state.pinHash !== null,
+    password: state.passwordHash !== null,
+    passkeys: state.credentials.length,
+    /** This browser is signed in, so it may use the switches. */
+    owner: ctx.access === 'full' && ctx.via === 'session',
+    /** Settings in the environment that widen who gets in: honoured in Home, ignored in Locked. */
+    widened: profile === 'home' ? widened : [],
+    ignored: profile === 'locked' ? widened : [],
+    ...(state.damaged ? { damaged: true } : {}),
+  }
+}
+
+const isJson = (req: Request) => (req.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')
+
+export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: AccessRouteOpts): Promise<Response | null> {
+  const p = url.pathname
+  if (p !== '/api/access' && !p.startsWith('/api/access/')) return null
+  const refused = requireFull(ctx.access)
+  if (refused) return refused
+  const dir = authDir(o.seeyouraiHome)
+  const env = o.peerAccess ?? peerAccessFromEnv()
+  const log = o.log ?? ((l: string) => process.stderr.write(l + '\n'))
+
+  if (p === '/api/access') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    return Response.json(accessSummary(await loadAuth(dir), ctx, env), nostore)
+  }
+
+  const which = p === '/api/access/profile' ? 'profile' : p === '/api/access/terminal' ? 'terminal' : null
+  if (!which) return no('not found', 404)
+  if (req.method !== 'POST') return no('POST only', 405)
+  const notOwner = requireOwner(ctx)
+  if (notOwner) {
+    log(`daemon: ACCESS: refused ${which} change from ${ctx.via === 'loopback' ? 'a program on this machine' : `a caller without a sign-in (${ctx.via ?? 'ungated'})`}`)
+    return notOwner
+  }
+  if (!isJson(req)) return no('send JSON', 415)
+  const body = (await req.json().catch(() => null)) as { profile?: unknown; on?: unknown } | null
+
+  if (which === 'profile') {
+    const want = body?.profile
+    if (want !== 'locked' && want !== 'home') return no("profile is 'locked' or 'home'", 400)
+    let why = ''
+    const state = await updateAuth(dir, s => {
+      if (s.damaged) { why = 'the sign-in file is damaged: see seeyourai auth status on this computer'; return null }
+      // Never lock the owner out: Locked needs a way to sign in.
+      if (want === 'locked' && !isConfigured(s)) { why = 'no-credential'; return null }
+      return accessProfile(s) === want ? null : lockedTo(s, want as AccessProfile)
+    }).catch(err => { why = err instanceof Error ? err.message : String(err); return null })
+    if (why === 'no-credential') return no('set a PIN first: on this computer, in a terminal, run seeyourai auth pin', 409, { reason: 'no-credential' })
+    if (why || !state) return no(why || 'not changed', 409)
+    log(`daemon: ACCESS: this computer is now ${want === 'locked' ? 'LOCKED' : 'HOME'} (changed by a signed-in browser)`)
+    const note = ignoredWideningNote(state, env)
+    if (note) log(note)
+    return Response.json({ ok: true, ...accessSummary(state, ctx, env) }, nostore)
+  }
+
+  if (typeof body?.on !== 'boolean') return no('on is true or false', 400)
+  const on = body.on
+  const state = await updateAuth(dir, s => (s.damaged ? null : { ...s, terminal: on }))
+  if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
+  log(`daemon: ACCESS: Terminal turned ${on ? 'ON' : 'OFF'} (by a signed-in browser)`)
+  return Response.json({ ok: true, ...accessSummary(state, ctx, env) }, nostore)
+}

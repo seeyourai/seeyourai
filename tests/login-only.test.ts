@@ -97,7 +97,7 @@ const SURFACE = ['/login', '/auth/state', '/auth/password', '/icon.svg', '/api/d
 /** Every path the daemon's route code names, an example for each pattern it matches, and the client's pages. */
 async function everyRoute(): Promise<string[]> {
   const src = join(import.meta.dir, '..', 'src')
-  const files = ['commands/daemon.ts', 'commands/web-routes.ts', 'commands/insight-routes.ts', 'commands/mail-routes.ts', 'commands/terminal-routes.ts', 'commands/voice-routes.ts', 'commands/chat-routes.ts', 'commands/static-routes.ts', 'commands/bot-admin-routes.ts', 'commands/board-routes.ts', 'commands/auth-routes.ts', 'commands/device-routes.ts', 'commands/chat-ws.ts', 'commands/app-api.ts', 'ui/App.tsx']
+  const files = ['commands/daemon.ts', 'commands/web-routes.ts', 'commands/insight-routes.ts', 'commands/mail-routes.ts', 'commands/terminal-routes.ts', 'commands/voice-routes.ts', 'commands/chat-routes.ts', 'commands/static-routes.ts', 'commands/bot-admin-routes.ts', 'commands/board-routes.ts', 'commands/auth-routes.ts', 'commands/device-routes.ts', 'commands/access-routes.ts', 'commands/chat-ws.ts', 'commands/app-api.ts', 'ui/App.tsx']
   const paths = new Set<string>()
   let patterns = 0
   for (const f of files) {
@@ -124,7 +124,7 @@ async function everyRoute(): Promise<string[]> {
   ]) paths.add(p)
   return [...paths].filter(p => !SURFACE.includes(p) && p !== '/healthz').sort()
 }
-const PATTERN_ROUTES = 19
+const PATTERN_ROUTES = 20
 
 /** Only a refusal: 403, the sign-in redirect, or (the app API's own rule, for every caller) its 404. */
 async function expectRefused(label: string, r: Response, navigation: boolean, canSignIn: boolean, path: string) {

@@ -56,8 +56,12 @@ import { createNodeIdentifier, type NodeIdentifier } from '../lib/access/host-cr
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { createJobService, type JobService } from '../lib/jobs/job-files.ts'
 import { jobRoutes, type WorkerServiceControl } from './job-routes.ts'
+import { accessRoutes } from './access-routes.ts'
+import type { PeerAccessOpts } from '../lib/access/peer-access.ts'
 
 export interface DashboardOpts {
+  /** Network perimeter rules; defaults to the environment (see lib/access/peer-access). */
+  peerAccess?: PeerAccessOpts
   port: number
   /** interface to bind. Default 0.0.0.0 so it's reachable on the LAN/Tailscale. */
   hostname?: string
@@ -201,6 +205,11 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // goes no further than this.
     {
       const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs, workerService: opts.workerService })
+      if (r) return r
+    }
+    // How locked this computer is, and the owner's switches (access-routes.ts).
+    {
+      const r = await accessRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, peerAccess: opts.peerAccess })
       if (r) return r
     }
     // Device approval: request/status (login surface) and the owner's side.

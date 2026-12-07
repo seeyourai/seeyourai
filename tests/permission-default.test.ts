@@ -215,6 +215,28 @@ describe('who may keep bypass', () => {
     expect((await call(KINDS.loopback!, { key: 'BOT_CMD', value: `${OLD} --chrome` })).status).toBe(200)
   })
 
+  test('both gates hold together: Locked refuses any write from this machine, Home still keeps bypass for the owner', async () => {
+    const locked = (c: RouteCtx): RouteCtx => ({ ...c, profile: 'locked' })
+    const homeP = (c: RouteCtx): RouteCtx => ({ ...c, profile: 'home' })
+    for (const [k, ctx] of Object.entries(KINDS)) {
+      declare('helperbot', `BOT_CMD='${OLD}'\n`)
+      // Locked: a program on this machine (a bot) cannot write the config at all, bypass or not.
+      expect([k, (await call(locked(ctx), { key: 'PERMISSIONS', value: 'bypass' })).status]).toEqual([k, k === 'owner' ? 200 : 403])
+      declare('helperbot', `BOT_CMD='${OLD}'\n`)
+      expect([k, (await call(locked(ctx), { key: 'PERMISSIONS', value: 'auto' })).status]).toEqual([k, k === 'owner' ? 200 : 403])
+      // Home: an ordinary write is open to full access, bypass is still the owner's session only.
+      declare('helperbot', `BOT_CMD='${OLD}'\n`)
+      expect([k, (await call(homeP(ctx), { key: 'PERMISSIONS', value: 'auto' })).status]).toEqual([k, 200])
+      declare('helperbot', `BOT_CMD='${OLD}'\n`)
+      expect([k, (await call(homeP(ctx), { key: 'BOT_CMD', value: `${OLD} --settings /tmp/x.json` })).status]).toEqual([k, k === 'owner' ? 200 : 403])
+    }
+    expect(env('helperbot').PERMISSIONS).toBeUndefined()
+    // A session on a computer with sign-in off is the owner for Locked's power check, but not for bypass.
+    declare('helperbot', `BOT_CMD='${OLD}'\n`)
+    const r = await call({ access: 'full', via: 'session', signIn: false, profile: 'home' }, { key: 'PERMISSIONS', value: 'bypass' })
+    expect(r.status).toBe(403)
+  })
+
   test('the terminal: never from a bot, never without someone to type the confirmation', () => {
     expect(cliBypassRefusal({ BOT_NAME: 'helperbot' }, true)).toContain("inside a bot's session")
     expect(cliBypassRefusal({}, false)).toContain('needs you at a terminal')

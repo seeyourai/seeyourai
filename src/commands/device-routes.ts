@@ -53,7 +53,7 @@ import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SH
 import { inspectTlsSummary, type TlsSummary } from '../lib/access/tls-cert.ts'
 import type { Throttle } from '../lib/access/throttle.ts'
 import { parseCookies, SESSION_COOKIE, sessionCookie } from './auth-routes.ts'
-import { hasFullAccess, NO_STORE, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { hasFullAccess, NO_STORE, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export { createDeviceRequestStore }
 
@@ -255,10 +255,12 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   }
 
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
-  // Renaming is the owner's own hand: a signed-in session, never this machine (a bot) or the network alone.
-  if (p === '/api/devices/rename') {
-    const refused = requireOwnerSession(ctx)
-    if (refused) return refused
+  // Who gets in is the owner's call, in either profile: a signed-in browser, never this machine
+  // by itself (a bot asked to approve a device has no way to here).
+  const notOwner = requireOwner(ctx)
+  if (notOwner) {
+    log(`daemon: DEVICE admin call ${p} refused: ${ctx.via === 'loopback' ? 'a program on this machine' : 'no signed-in owner'} (approve on the Access page, signed in, or with seeyourai auth devices at a terminal)`)
+    return notOwner
   }
   if (!isJson(req)) return json({ error: 'send JSON' }, 415)
   const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown } | null
