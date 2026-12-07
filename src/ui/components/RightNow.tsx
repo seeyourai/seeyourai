@@ -76,7 +76,7 @@ function Row({ c, now, icon }: { c: RightNowCard; now: number; icon?: ReactNode 
  * The panel, drawn from known data (tests and pictures draw it the same way). Each section shows only
  * when it has something; `collapsed` leaves a rail with the button that opens it again.
  */
-export function RightNowPanel({ bot, data, now, collapsed, onToggle }: { bot: string; data: RightNow; now: number; collapsed: boolean; onToggle: () => void }) {
+export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = false }: { bot: string; data: RightNow; now: number; collapsed: boolean; onToggle: () => void; beside?: boolean }) {
   if (collapsed) {
     return (
       <aside className="sticky top-3 flex w-11 flex-none flex-col items-center" aria-label={`What ${bot} is doing`} data-testid="right-now" data-collapsed="true">
@@ -86,8 +86,8 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle }: { bot: st
       </aside>
     )
   }
-  return (
-    <aside className="sticky top-3 flex max-h-[calc(100dvh-24px)] w-75 flex-none flex-col gap-4 overflow-y-auto overscroll-contain pb-3" aria-label={`What ${bot} is doing`} data-testid="right-now" data-collapsed="false">
+  const open = (
+    <aside className={beside ? 'absolute inset-0 flex flex-col gap-4 overflow-y-auto overscroll-contain pb-3' : 'sticky top-3 flex max-h-[calc(100dvh-24px)] w-75 flex-none flex-col gap-4 overflow-y-auto overscroll-contain pb-3'} aria-label={`What ${bot} is doing`} data-testid="right-now" data-collapsed="false">
       <div className="flex items-center justify-between pl-1">
         <h2 className="m-0 text-sm font-semibold">Right now</h2>
         <Button type="button" variant="ghost" size="icon-sm" onClick={onToggle} aria-expanded={true} aria-label={`Hide what ${bot} is doing`} title="Hide Right now" data-testid="right-now-toggle">
@@ -152,6 +152,8 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle }: { bot: st
       )}
     </aside>
   )
+  // Beside the chat the panel takes the chat's height and scrolls inside it, so a long panel never makes the page taller than the screen.
+  return beside ? <div className="relative w-75 flex-none self-stretch">{open}</div> : open
 }
 
 /** The panel with its own reads: mounted only while it is open on a wide screen, so a phone never asks for them. */
@@ -162,7 +164,7 @@ function OpenPanel({ bot, board, onToggle }: { bot: string; board: Board; onTogg
   const fleet = useSharedPoll('fleet', api.fleet, FLEET_MS)
   const agents = fleet.data?.bots.find(b => b.bot === bot)?.activeAgents ?? 0
   const data = rightNowOf(bot, board, now, { feed: feed.data?.events, agents })
-  return <RightNowPanel bot={bot} data={data} now={now} collapsed={false} onToggle={onToggle} />
+  return <RightNowPanel bot={bot} data={data} now={now} collapsed={false} onToggle={onToggle} beside />
 }
 
 /**
@@ -186,7 +188,7 @@ export function RightNowSplit({ bot, children }: { bot: string; children: ReactN
   const panel = work && wide && !canvasBeside
   return (
     <>
-      <div className={panel ? 'flex items-start gap-3.5' : 'contents'}>
+      <div className={panel ? 'flex items-stretch gap-3.5' : 'contents'}>
         <div className={panel ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>{children}</div>
         {panel && (collapsed
           ? <RightNowPanel bot={bot} data={basic} now={now} collapsed onToggle={toggle} />
