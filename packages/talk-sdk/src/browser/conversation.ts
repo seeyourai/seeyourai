@@ -27,10 +27,15 @@ export type SpokenMode = 'call' | 'live' | 'clip'
 
 const SPEAKABLE = 'keep it short and speakable — no markdown, lists, code or URLs'
 
+const oneLine = (t: string) => t.replace(/\s+/g, ' ').trim()
+
 /** The note after a spoken question: one line in parentheses. `spokenReply`: the reply will be read aloud. */
-export function spokenNote(o: { mode: SpokenMode; spokenReply: boolean }): string {
+export function spokenNote(o: { mode: SpokenMode; spokenReply: boolean; opened?: string }): string {
   const aloud = `Your reply is read aloud: ${SPEAKABLE}.`
-  const heard = `Short turns and background noise make mis-hearings likely: read for intent, and check a key word that looks off before acting. ${aloud}`
+  // The first question of a call also says what the page spoke when the call began: the bot did not
+  // say it (no model turn), so this is how its session learns the person already heard it.
+  const opening = o.opened ? ` The page opened this call by saying aloud, for you: "${oneLine(o.opened)}"` : ''
+  const heard = `Short turns and background noise make mis-hearings likely: read for intent, and check a key word that looks off before acting. ${aloud}${opening}`
   if (o.mode === 'call') {
     return `\n\n(spoken on a live call in the See Your AI app, transcribed locally — may contain mis-hearings. ${heard})`
   }

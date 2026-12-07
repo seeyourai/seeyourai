@@ -1001,3 +1001,52 @@ describe('questions', () => {
     expect([await o, clock.pending()]).toEqual(['timeout', 0])
   })
 })
+
+describe('the page greets as the call begins (host.greet)', () => {
+  test('it is spoken through the voice, can be talked over, and is told to the bot with the first question only', async () => {
+    const r = make()
+    await r.start()
+    expect(await Promise.race([r.host.greet('Hi, sparkbot here.'), flush(30).then(() => 'held')])).toBe('held')
+    expect(r.said).toEqual(['Hi, sparkbot here.'])
+    expect(r.live.phase).toBe('speaking')
+    await r.finish()
+    await r.sound(ROOM, 300)
+    expect(r.live.phase).toBe('listening')
+    // Nothing was sent to the bot for it: no model turn.
+    expect(r.tr.sends).toHaveLength(0)
+    await r.say('what is a comet')
+    expect(r.tr.sends.at(-1)!.text).toBe('what is a comet' + spokenNote({ mode: 'live', spokenReply: true, opened: 'Hi, sparkbot here.' }))
+    expect(stripSuffix(r.tr.sends.at(-1)!.text)).toBe('what is a comet')
+    await r.reply('r1', 'A ball of ice.')
+    await r.finish()
+    await r.say('and a star')
+    expect(r.tr.sends.at(-1)!.text).toBe('and a star' + spokenNote({ mode: 'live', spokenReply: true }))
+  })
+
+  test('it is dropped while somebody is talking, when voice is muted, and when Live is off', async () => {
+    const r = make()
+    expect(await r.host.greet('Hi.')).toBe(false) // not on
+    await r.start()
+    await r.talk(600) // hearing
+    expect(await r.host.greet('Hi.')).toBe(false)
+    expect(r.said).toEqual([])
+    r.sdk.voice.set({ muted: true })
+    await flush(10)
+    await r.sdk.live.stop()
+    await r.start()
+    expect(await r.host.greet('Hi.')).toBe(false)
+    expect(r.said).toEqual([])
+  })
+
+  test('a new call does not carry the old opening line', async () => {
+    const r = make()
+    await r.start()
+    void r.host.greet('Hi, sparkbot here.')
+    await flush(30)
+    await r.sdk.live.stop()
+    await flush(30)
+    await r.start()
+    await r.say('what is a comet')
+    expect(r.tr.sends.at(-1)!.text).toBe('what is a comet' + spokenNote({ mode: 'live', spokenReply: true }))
+  })
+})

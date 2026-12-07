@@ -275,6 +275,13 @@ export interface SdkHost<B extends SdkBot> {
   setVoiceHost(h: VoiceHost): void
   setBots(bots: readonly B[]): void
   setCallbacks(c: SdkCallbacks): void
+  /**
+   * Say a line nobody asked for as the call begins (the page's greeting): through the same voice and
+   * the same turn as a bot's reply, so it can be talked over. false = not said (Live is off or not
+   * listening, the person is talking, or the voice is muted). The first question of the call then
+   * tells the bot what was said.
+   */
+  greet(text: string): Promise<boolean>
   /** Where Live runs: 'app-call' = a call inside the See Your AI app (the note says so); null = the browser. */
   setSurface(s: 'app-call' | null): void
   /** The page was hidden or is closing: drop a hold, send a finished question now, hand the mic back. */
@@ -411,7 +418,14 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
   }
 
   /** The note after a spoken question: fixed when the app gave one, else by how it was spoken. */
-  const note = (mode: SpokenMode) => o.spokenSuffix ?? spokenNote({ mode, spokenReply: state.autoSpeak && !state.voice.muted })
+  const note = (mode: SpokenMode) => {
+    // The opening line goes with the first question of the call only.
+    const opened = opening ?? undefined
+    if (mode !== 'clip') opening = null
+    return o.spokenSuffix ?? spokenNote({ mode, spokenReply: state.autoSpeak && !state.voice.muted, ...(opened ? { opened } : {}) })
+  }
+  /** What the page said aloud when this call began (host.greet), until the first question tells the bot. */
+  let opening: string | null = null
 
   const sendAudio = async (blob: Blob) => {
     const b = bot
@@ -562,6 +576,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         try { awake?.() } catch { /* */ }
         awake = null
         silent = true // off means quiet: until the next question
+        opening = null
         offs++
         // A question already asked is still being answered; that phase ends itself.
         const waiting = state.phase === 'waiting' && state.waitStart !== null && end !== 'timeout'
@@ -887,6 +902,14 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     setBots(list) { bots = [...list] },
     setCallbacks(c) { cb = { ...cb, ...c } },
     setSurface(s) { surface = s },
+    async greet(text) {
+      const t = text.trim()
+      const v = state.voice
+      if (!t || !liveChat.on || !state.autoSpeak || v.muted) return false
+      // Set as it begins, not when it ends: talking over it sends the first question at once.
+      const said = await sayNow(onStart => sayWith(t, { voice: v.voice, pitch: v.pitch, rate: v.rate }, undefined, () => { if (liveChat.on) opening = t; onStart?.() }))
+      return said
+    },
     setLive(patch) { liveOver = patch ? { ...patch } : {} },
     keepsWhenHidden: () => liveChat.on && liveKeeps,
     hidden() {

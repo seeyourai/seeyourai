@@ -235,6 +235,17 @@ nothing existing changes. The core exports `callClock(ms)` (`4:12`, `1:02:09`),
 `aria-label` ("Call time 4 minutes 12 seconds"), not a live region, so a screen reader is not
 told every second. (`createConverse`'s small loop has no start time.)
 
+### The page speaks first (unreleased)
+
+`host.greet(text)` (page side, `SdkHost`; not a method a profile or an app bridge can call) says one
+line nobody asked for as a call begins, through the same voice and the same turn a bot's reply uses,
+so it can be talked over. It resolves `false` (and says nothing) when Live is not on and
+listening, the person is already talking, or the voice is muted. Nothing is sent to the bot for it
+(no model turn); instead the next spoken question of that call carries one more sentence in its
+note (`spokenNote({ …, opened })`) naming what the page said, so the bot's session knows the person
+already heard it. The dashboard composes the line from the bot's board (`src/ui/call-greeting.ts`).
+Additive: nothing existing changes.
+
 ### Mute the microphone during live talk (unreleased)
 
 `talk.live.mute(on?)` / `sdk.live.mute(on?)` (omitted: toggle) resolves to whether the mic is
