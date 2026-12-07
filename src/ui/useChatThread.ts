@@ -26,7 +26,8 @@ import { isMessageLine, withReactions } from '../lib/channels/chat-reactions.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { deviceKV, markSeen, readSeen } from './chat-seen.ts'
 import { moreAfterLook, moreAfterPage, prependPage, type MoreState } from './chat-history.ts'
-import { FIRST_LOOK, PAGE_DEFAULT } from '../lib/channels/chat-page.ts'
+import { reachHit, REACH_MAX_PAGES } from './chat-search.ts'
+import { FIRST_LOOK, PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
 import { tellAppViewing } from './notify-row.ts'
 import { canvasStore } from './canvas/store.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
@@ -48,6 +49,8 @@ export function useChatThread(
   earlierFailed: boolean
   /** Read the page before the oldest line held. Resolves once it is in `lines`. */
   loadEarlier: () => Promise<void>
+  /** Read older pages (200 at a time) until the line `id` is held. True when it is held; false when it could not be reached. */
+  loadUntil: (id: string) => Promise<boolean>
   seenAt: string | undefined
 } {
   const [lines, setLines] = useState<ChatLine[]>([])
@@ -59,7 +62,8 @@ export function useChatThread(
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [earlierFailed, setEarlierFailed] = useState(false)
   const [seenAt, setSeenAt] = useState<string | undefined>(undefined)
-  const earlierRef = useRef<() => Promise<void>>(async () => {})
+  const earlierRef = useRef<(limit?: number) => Promise<void>>(async () => {})
+  const untilRef = useRef<(id: string) => Promise<boolean>>(async () => false)
 
   useEffect(() => {
     setLines([]); setLive(false); setError(null); setMore('unknown'); setLoadingEarlier(false); setEarlierFailed(false)
@@ -73,6 +77,7 @@ export function useChatThread(
     let held: ChatLine[] = []
     let looked = false // the first look at the thread has come back
     let paging = false
+    let start = false // the first line of the thread is held
     // The newest line held, marked seen whenever the page is in view.
     let newest = ''
     const markRead = () => { if (thread === THREAD && newest && !document.hidden) markSeen(deviceKV, bot, newest) }
@@ -94,25 +99,38 @@ export function useChatThread(
         return held
       })
     }
-    earlierRef.current = async () => {
+    earlierRef.current = async (limit = PAGE_DEFAULT) => {
       if (closed || paging || !held.length) return
       paging = true
       setLoadingEarlier(true); setEarlierFailed(false)
       try {
-        const d = await api.chatThread(bot, thread, { before: held[0]!.id, limit: PAGE_DEFAULT })
+        const d = await api.chatThread(bot, thread, { before: held[0]!.id, limit })
         if (closed) return
         const page = (d.messages ?? []).filter(isLine)
         const r = prependPage(held, page)
         for (const m of page) seen.add(m.id)
         held = r.lines
         setLines(held)
-        setMore(moreAfterPage(d.hasMore, r.fresh))
+        const state = moreAfterPage(d.hasMore, r.fresh)
+        start = state === 'start'
+        setMore(state)
       } catch {
         if (!closed) setEarlierFailed(true)
       } finally {
         paging = false
         if (!closed) setLoadingEarlier(false)
       }
+    }
+    untilRef.current = async id => {
+      for (let i = 0; i <= REACH_MAX_PAGES && !closed; i++) {
+        const r = reachHit(held.map(l => l.id), id, start)
+        if (r !== 'load') return r === 'here'
+        while (paging && !closed) await new Promise(res => setTimeout(res, 50))
+        const before = held.length
+        await earlierRef.current(PAGE_MAX)
+        if (held.length === before && !start) return false // the page failed
+      }
+      return false
     }
     reactRef.current = (id, reactions) => {
       if (!closed) setLines(prev => (held = withReactions(prev, new Map([[id, reactions]]))))
@@ -160,7 +178,7 @@ export function useChatThread(
             seen.clear(); held = []; looked = false; setLines([]); setMore('unknown')
           }
           ingest(got)
-          if (!looked && !closed) { looked = true; if (!paging) setMore(m => (m === 'unknown' ? moreAfterLook(d.hasMore, (d.messages ?? []).length, FIRST_LOOK) : m)) }
+          if (!looked && !closed) { looked = true; if (!paging) { const st = moreAfterLook(d.hasMore, (d.messages ?? []).length, FIRST_LOOK); start = start || st === 'start'; setMore(m => (m === 'unknown' ? st : m)) } }
         })
         .catch(() => { /* the next poll tries again */ })
     }
@@ -194,5 +212,6 @@ export function useChatThread(
   const refresh = useCallback(() => refreshRef.current(), [])
   const setReactions = useCallback((id: string, reactions: ReactionSummary[]) => reactRef.current(id, reactions), [])
   const loadEarlier = useCallback(() => earlierRef.current(), [])
-  return { lines, live, error, refresh, setReactions, more, loadingEarlier, earlierFailed, loadEarlier, seenAt }
+  const loadUntil = useCallback((id: string) => untilRef.current(id), [])
+  return { lines, live, error, refresh, setReactions, more, loadingEarlier, earlierFailed, loadEarlier, loadUntil, seenAt }
 }

@@ -513,6 +513,24 @@ parameters the answer is what it was: the newest 500 messages. The live socket s
 ![The New messages line](media/chat-new-messages-phone.webp)
 ![The start of the conversation](media/chat-start-phone.webp)
 
+### Search in a chat
+
+Tap the magnifying glass at the end of the tab row, beside the channel filter, and type. Closed, it takes no room above the chat; open, its field takes one row. After a short pause the dashboard looks through that bot's web chat
+(not its other channels) for what you typed, ignoring capital letters. It needs 2 letters at least, and what you type is
+plain words, not a pattern. It shows "1 of 12", and the newest match is marked with a blue ring. The up arrow goes to an
+older match and the down arrow to a newer one; Enter does the same as up, and Shift+Enter as down. If the match is far
+back, older messages are read until it is on the screen. **Esc** or the cross closes the search and leaves the view
+where it is; the round arrow takes you back to the newest. A picture or file is found by the name it was sent with.
+The search shows the 50 newest matches, with a plus after the number when there are more. For a bot on another
+computer, that computer must be up to date; if it is not, the page says search is not available for that bot yet.
+
+For scripts: `GET /api/chat/<bot>/threads/<thread>/search?q=<words>&limit=<n>` answers `{ hits, more }`, newest first;
+each hit has `id`, `direction`, `ts` and a short `snippet`.
+
+![The magnifying glass in the tab row, search closed](media/chat-search-closed-phone.webp)
+![Searching a chat on a phone](media/chat-search-phone.webp)
+![The same on a desktop](media/chat-search-desktop.webp)
+
 ## When you send a message, and while the bot works
 
 - **Your message shows at once**, a little dimmed with "Sending...", and turns plain when the dashboard has it. It is never shown twice.

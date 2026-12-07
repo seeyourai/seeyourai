@@ -16,6 +16,7 @@ import {
   readThread,
   readThreadPage,
   saveAttachment,
+  searchThread,
   waitForReply,
   type StoredAttachment,
 } from './chat.ts'
@@ -36,6 +37,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
   //   GET  /api/chat/<bot>/threads          list threads
   //   POST /api/chat/<bot>/threads          create a thread  ({ id? })
   //   GET  /api/chat/<bot>/threads/<tid>    messages in a thread (?before=<id>&limit=<n>: one page, older first)
+  //   GET  /api/chat/<bot>/threads/<tid>/search?q=&limit=  messages that contain q, newest first ({ hits, more })
   //   POST /api/chat/<bot>/threads/<tid>/send   send ({ text })
   //   POST /api/chat/<bot>/threads/<tid>/attach multipart: file[] + optional text
   //   GET  /api/chat/<bot>/attachments/<id>     serve a stored attachment
@@ -153,12 +155,19 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         return attachmentResponse(abs, req.headers.get('range'))
       }
 
-      const tMatch = rest.match(/^threads\/([^/]+)(?:\/(send|attach|react))?$/)
+      const tMatch = rest.match(/^threads\/([^/]+)(?:\/(send|attach|react|search))?$/)
       if (tMatch) {
         const tid = decodeURIComponent(tMatch[1]!)
         if (tMatch[2] === 'send') return sendInto(tid)
         if (tMatch[2] === 'attach') return attachInto(tid)
         if (tMatch[2] === 'react') return reactInto(tid)
+        if (tMatch[2] === 'search') {
+          if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
+          const found = await searchThread(home, botName, tid, {
+            q: url.searchParams.get('q') ?? '', limit: Number(url.searchParams.get('limit')) || undefined,
+          })
+          return Response.json({ bot: botName, thread: tid, ...found }, nostore)
+        }
         // ?after=<id>&waitMs=<n> holds the read open until the bot answers that message
         // (see waitForReply() in chat.ts).
         const after = url.searchParams.get('after') ?? undefined

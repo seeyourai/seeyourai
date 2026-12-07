@@ -6,12 +6,12 @@
 // ({ kind: "reaction", target, emoji, by, ts }) folded in on read (lib/channels/chat-reactions.ts).
 // channels/web/server.ts is a separate process that re-implements this layout; keep the two in sync.
 
-import { appendFile, mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, open, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import {
-  foldThread, hasReaction, isMessageId, isReactionEmoji, reactionLine,
+  foldThread, hasReaction, isMessageId, isMessageLine, isReactionEmoji, reactionLine,
   type ReactionBy, type ReactionSummary,
 } from '../lib/channels/chat-reactions.ts'
 import { sleep as realSleep } from '../lib/system/proc.ts'
@@ -20,6 +20,7 @@ import { spokenText } from '../lib/talk/talk-journal.ts'
 import { parseSurface, type Surface } from '../lib/channels/surface.ts'
 import { PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
 import { markerLine } from '../lib/channels/chat-markers.ts'
+import { matchIndex, normalizeQuery, SEARCH_LIMIT, snippetOf, type SearchResult } from '../lib/channels/chat-search.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
 
 export interface ChatMessage {
@@ -183,6 +184,86 @@ export async function readThreadPage(
     }
     if (end < limit && t.truncated) continue // not enough in view yet
     return { messages: all.slice(Math.max(0, end - limit), end), hasMore: end > limit || t.truncated }
+  }
+}
+
+/** Bytes of a thread file one search step holds in memory. */
+export const SEARCH_CHUNK_BYTES = 256 * 1024
+/** A single line much longer than this (by more than one piece) is skipped by a search, so one line never holds more than about this in memory. */
+export const SEARCH_LINE_MAX_BYTES = 2 * 1024 * 1024
+
+/** `buf` cut at its newlines: the pieces between them (the first and last may be partial lines). */
+function splitLines(buf: Buffer): Buffer[] {
+  const out: Buffer[] = []
+  let from = 0
+  for (let at = buf.indexOf(10); at !== -1; at = buf.indexOf(10, from)) {
+    out.push(buf.subarray(from, at))
+    from = at + 1
+  }
+  out.push(buf.subarray(from))
+  return out
+}
+
+/**
+ * Messages of a thread that contain `q` (plain text, any case), newest first, at most `limit`
+ * (SEARCH_LIMIT at most); `more` says there were others. The file is read from its end in
+ * SEARCH_CHUNK_BYTES pieces, so a huge thread costs one piece (plus one line) of memory, and the
+ * scan stops as soon as the page of hits is full. Reaction lines are not messages and a file marker
+ * matches by the file's name only (lib/channels/chat-search.ts). An empty query, or a missing
+ * thread, has no hits.
+ */
+export async function searchThread(
+  home: string, bot: string, threadId: string, opts: { q?: string; limit?: number } = {},
+): Promise<SearchResult> {
+  const q = normalizeQuery(opts.q)
+  const limit = Math.min(SEARCH_LIMIT, Math.max(1, Math.floor(opts.limit ?? SEARCH_LIMIT) || SEARCH_LIMIT))
+  const hits: SearchResult['hits'] = []
+  if (!q) return { hits, more: false }
+  let fh
+  try {
+    fh = await open(threadPath(home, bot, threadId), 'r')
+  } catch {
+    return { hits, more: false }
+  }
+  // Whole lines, newest first. True once one more hit than the page holds is found.
+  const scan = (lines: Buffer[]): boolean => {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const raw = lines[i]!
+      if (!raw.length) continue
+      let rec: unknown
+      try { rec = JSON.parse(raw.toString('utf8')) } catch { continue }
+      if (!isMessageLine(rec)) continue
+      const m = rec as unknown as ChatMessage
+      if (typeof m.id !== 'string' || !m.id || matchIndex(m.text, q) < 0) continue
+      if (hits.length >= limit) return true
+      hits.push({ id: m.id, direction: m.direction, ts: String(m.ts ?? ''), snippet: snippetOf(m.text, q) })
+    }
+    return false
+  }
+  try {
+    let end = (await fh.stat()).size
+    // The start of a line whose end is already scanned (its beginning is in an earlier piece), or
+    // `skipping`: that line is too long to hold, so its remaining pieces are dropped.
+    let carry: Buffer = Buffer.alloc(0)
+    let skipping = false
+    while (end > 0) {
+      const start = Math.max(0, end - SEARCH_CHUNK_BYTES)
+      const piece = Buffer.alloc(end - start)
+      await fh.read(piece, 0, piece.length, start)
+      end = start
+      const segs = splitLines(skipping ? piece : Buffer.concat([piece, carry]))
+      // Skipping: what follows this piece's last newline is the tail of the dropped line.
+      if (skipping && segs.length > 1) { segs.pop(); skipping = false }
+      else if (skipping) continue
+      const head = segs.shift()! // a line that may start in an earlier piece
+      if (start === 0) segs.unshift(head)
+      if (scan(segs)) return { hits, more: true }
+      if (start === 0) break
+      if (head.length > SEARCH_LINE_MAX_BYTES) { carry = Buffer.alloc(0); skipping = true } else carry = head
+    }
+    return { hits, more: false }
+  } finally {
+    await fh.close()
   }
 }
 

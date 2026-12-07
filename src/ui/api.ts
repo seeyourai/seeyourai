@@ -10,6 +10,7 @@ import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { Surface } from '../lib/channels/surface.ts'
 import { currentSurface } from './surface.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
+import type { SearchHit } from '../lib/channels/chat-search.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
 import { registerBots, registerPictures } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
@@ -974,6 +975,10 @@ export const api = {
     if (page?.before) q.set('before', page.before)
     return getJSON<{ messages: ChatLine[]; hasMore?: boolean }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}${q.size ? `?${q}` : ''}`)
   },
+  // Messages that contain `q`, newest first. A computer that predates search answers 404 (ApiError.status).
+  chatSearch: (bot: string, thread: string, q: string) =>
+    getJSON<{ hits: SearchHit[]; more: boolean }>(
+      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/search?${new URLSearchParams({ q })}`),
   chatSend: (bot: string, thread: string, text: string) =>
     postJSON<{ ok: true; id: string; thread: string }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text, surface: currentSurface() }),

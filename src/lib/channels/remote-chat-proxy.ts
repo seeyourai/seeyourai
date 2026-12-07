@@ -9,6 +9,7 @@
 import { MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
 import { parseSurface, type Surface } from './surface.ts'
 import { foldMessages, isReactionEmoji } from './chat-reactions.ts'
+import { normalizeQuery, SEARCH_LIMIT, SNIPPET_CHARS, type SearchHit } from './chat-search.ts'
 import { HOST_CALL } from '../access/host-credential.ts'
 import { sleep as realSleep } from '../system/proc.ts'
 import { readBodyUpTo } from '../core/read-body.ts'
@@ -104,6 +105,19 @@ function failureOf(s: number, detail: string, where: string): ProxyError {
   return new ProxyError(s, `${where}: ${detail || `HTTP ${s}`}`, { remoteStatus: s })
 }
 
+/** Hits from a peer, cut to the shape and size this page draws (the peer's words are only text). */
+function cleanHits(raw: unknown): SearchHit[] {
+  if (!Array.isArray(raw)) return []
+  const out: SearchHit[] = []
+  for (const h of raw) {
+    const r = h as Record<string, unknown> | null
+    if (!r || typeof r.id !== 'string' || !MSG_ID_RE.test(r.id) || (r.direction !== 'in' && r.direction !== 'out')) continue
+    out.push({ id: r.id, direction: r.direction, ts: String(r.ts ?? '').slice(0, 40), snippet: String(r.snippet ?? '').slice(0, SNIPPET_CHARS + 2) })
+    if (out.length >= SEARCH_LIMIT) break
+  }
+  return out
+}
+
 /**
  * The chat proxy. `handle()` takes a request for `/api/chat/<bot>@<host>/<rest>`
  * (already split) and answers it from that peer. Routes are a whitelist:
@@ -111,6 +125,7 @@ function failureOf(s: number, detail: string, where: string): ProxyError {
  *   GET  threads/<tid>          read (?after=&waitMs= long-poll, emulated for older peers)
  *   POST threads/<tid>/send     send { text }  POST threads/<tid>/attach  multipart
  *   POST threads/<tid>/react    react { target, emoji, remove? }
+ *   GET  threads/<tid>/search   ?q=&limit= (an older peer answers 404: the page says search is not there yet)
  *   GET  attachments/<id>       a stored file (Range passes through)
  *   GET  ''  / POST send        the "main" thread aliases
  */
@@ -233,6 +248,15 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
         if (op === 'send') return await send(peer, addr, tid, req)
         if (op === 'attach') return await attach(peer, addr, tid, req)
         if (op === 'react') return await react(peer, addr, tid, req)
+        if (op === 'search') {
+          if (m !== 'GET') throw new ProxyError(405, 'GET only')
+          const q = normalizeQuery(url.searchParams.get('q'))
+          const limit = Math.min(SEARCH_LIMIT, Math.max(0, Math.floor(Number(url.searchParams.get('limit')) || 0)))
+          const query = new URLSearchParams({ q })
+          if (limit > 0) query.set('limit', String(limit))
+          const body = await json<{ hits?: unknown; more?: unknown }>(await call(peer, addr.bot, ['threads', tid, 'search'], { query }), `remote host '${peer.name}'`)
+          return Response.json({ bot: addr.address, host: peer.name, thread: tid, hits: cleanHits(body?.hits), more: body?.more === true }, { headers: nostore })
+        }
         throw new ProxyError(404, `unknown chat path '${rest}'`)
       }
       // attachments/<id>
