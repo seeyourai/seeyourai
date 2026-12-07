@@ -27,7 +27,7 @@
 import { realpath } from 'node:fs/promises'
 import { sep } from 'node:path'
 import { botRefs, resolveBotRef, type BotRef } from '../lib/bot/bot-roster.ts'
-import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, defaultPrefix, findCard, isDone, loadBoard, taskKey, type Board, type BoardAction, type BoardTask } from '../lib/bot/board.ts'
+import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, defaultPrefix, isDone, loadBoard, resolveCardId, type Board, type BoardAction, type BoardTask } from '../lib/bot/board.ts'
 import type { FeedLimits } from '../lib/bot/board-feed.ts'
 import { renameBoardPrefix, type PrefixResult } from '../lib/bot/board-prefix.ts'
 
@@ -113,29 +113,21 @@ export async function boardBot(flag: string | undefined, d: Pick<BoardCliDeps, '
 
 // ---------------------------------------------------------------- finding things
 
-function cardIn(board: Board, input: string | undefined): BoardTask {
+/** The card an id names (see resolveCardId): a task, or an idea for the verbs that take one. */
+function cardIn(board: Board, input: string | undefined, o: { ideas?: boolean; verb?: string } = {}): BoardTask {
   if (!input) throw new CliError('which card? give its id (seeyourai board list)')
-  // The id as it is now (an id under an earlier prefix of this board is the same card), then any card with that number if only one has it.
-  const hit = findCard(board.tasks, input, board.prefix, board.prefixAliases)
-    ?? (() => {
-      const byKey = board.tasks.filter(t => taskKey(t.id) === taskKey(input))
-      return byKey.length === 1 ? byKey[0] : undefined
-    })()
-  if (!hit) throw new CliError(`no card ${input.slice(0, 40)} (seeyourai board list)`)
-  return hit
+  const r = resolveCardId(board.tasks, board.ideas ?? [], input, board.prefix, board.prefixAliases)
+  if ('error' in r) throw new CliError(r.error)
+  if (r.idea && !o.ideas) throw new CliError(`${r.card.id} is an idea, not in the queue yet: accept it first (seeyourai board accept ${r.card.id})`)
+  return r.card
 }
 
-/** An idea (a draft): by its id, or by its number when only one draft has it. */
+/** An idea (a draft): by its DRAFT-n id, or by its number when no task has it too. */
 function ideaIn(board: Board, input: string | undefined): BoardTask {
   if (!input) throw new CliError('which idea? give its id (seeyourai board list shows the ideas)')
-  const want = input.trim().toLowerCase()
-  const ideas = board.ideas ?? []
-  const hit = ideas.find(t => t.id.toLowerCase() === want) ?? (() => {
-    const byKey = ideas.filter(t => taskKey(t.id) === taskKey(input))
-    return byKey.length === 1 ? byKey[0] : undefined
-  })()
-  if (!hit) throw new CliError(`no idea ${input.slice(0, 40)} (seeyourai board list shows the ideas)`)
-  return hit
+  const r = resolveCardId(board.tasks, board.ideas ?? [], input, board.prefix, board.prefixAliases, 'ideas')
+  if ('error' in r) throw new CliError(r.error)
+  return r.card
 }
 
 function statusIn(board: Board, input: string): string {
@@ -207,7 +199,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
       return listText(board, p.flags.has('all'))
     case 'show':
       extra(1)
-      return showText(cardIn(board, p.pos[0]))
+      return showText(cardIn(board, p.pos[0], { ideas: true }))
     case 'add': {
       extra(1)
       const title = p.pos[0]
@@ -263,7 +255,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
       return capital((await act({ action: 'move', id: t.id, status: to, ...why })).summary)
     }
     case 'note': {
-      const t = cardIn(board, p.pos[0])
+      const t = cardIn(board, p.pos[0], { ideas: true })
       const text = p.pos.slice(1).join(' ').trim()
       if (!text) throw new CliError('a note needs some text: seeyourai board note <id> "<text>"')
       return capital((await act({ action: 'note', id: t.id, text })).summary)
@@ -299,7 +291,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
     }
     case 'link': {
       extra(2)
-      const t = cardIn(board, p.pos[0])
+      const t = cardIn(board, p.pos[0], { ideas: true })
       if (!p.pos[1]) throw new CliError('link what? seeyourai board link <id> <url> [--label "text"] [--remove]')
       const remove = p.flags.has('remove')
       if (remove && one(p, 'label') !== undefined) throw new CliError('--remove takes no --label')
@@ -325,7 +317,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
     }
     case 'edit': {
       extra(1)
-      const t = cardIn(board, p.pos[0])
+      const t = cardIn(board, p.pos[0], { ideas: true })
       const deps = listOf(p, 'dependencies')?.map(x => cardIn(board, x).id)
       const a: Extract<BoardAction, { action: 'edit' }> = {
         action: 'edit', id: t.id,

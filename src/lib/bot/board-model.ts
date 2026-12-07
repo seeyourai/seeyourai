@@ -130,6 +130,39 @@ export function findCard<T extends { id: string }>(cards: T[], id: string, prefi
   return cards.find(c => c.id.toLowerCase() === want)
 }
 
+export type CardPick<T> = { card: T; idea: boolean } | { error: string }
+
+/**
+ * The card an id on the command line names, with no guessing:
+ *  - `DRAFT-n` is an idea, and only an idea;
+ *  - an id with a prefix is the task with that id (the board's prefix or an earlier one, any case), and
+ *    never another card that happens to share its number;
+ *  - a bare number is a card only when exactly one card has it, else the error lists the candidates;
+ *  - anything else is an error, never the nearest match.
+ * `scope` limits a bare number (and an id) to the ideas or to the tasks, for a verb that only takes one of them.
+ */
+export function resolveCardId<T extends { id: string }>(tasks: T[], ideas: T[], input: string, prefix?: string, aliases: string[] = [], scope: 'any' | 'ideas' = 'any'): CardPick<T> {
+  const raw = input.trim()
+  const shown = raw.slice(0, 40)
+  const s = splitId(raw)
+  if (s?.prefix.toLowerCase() === 'draft') {
+    const hit = ideas.find(c => c.id.toLowerCase() === `draft-${s.num}`)
+    return hit ? { card: hit, idea: true } : { error: `no idea ${shown} (seeyourai board list shows the ideas)` }
+  }
+  if (s) {
+    if (scope === 'ideas') return { error: `no idea ${shown} (an idea's id is DRAFT-n; seeyourai board list shows the ideas)` }
+    const hit = tasks.find(c => c.id.toLowerCase() === raw.toLowerCase()) ?? findCard(tasks, raw, prefix, aliases)
+    return hit ? { card: hit, idea: false } : { error: `no card ${shown} (seeyourai board list)` }
+  }
+  if (/^\d+(\.\d+)*$/.test(raw)) {
+    const found = [...(scope === 'ideas' ? [] : tasks.map(card => ({ card, idea: false }))), ...ideas.map(card => ({ card, idea: true }))].filter(x => taskKey(x.card.id) === raw)
+    if (found.length === 1) return found[0]!
+    if (found.length > 1) return { error: `${raw} is on more than one card (${found.map(x => x.card.id).join(', ')}): give the full id` }
+    return { error: scope === 'ideas' ? `no idea ${shown} (seeyourai board list shows the ideas)` : `no card ${shown} (seeyourai board list)` }
+  }
+  return { error: scope === 'ideas' ? `no idea ${shown} (seeyourai board list shows the ideas)` : `no card ${shown} (seeyourai board list)` }
+}
+
 /** Every spelling of a card's id a feed line may carry: its number under the current prefix and each earlier one. */
 export function idVariants(id: string, prefix: string | undefined, aliases: string[] = []): string[] {
   const s = splitId(canonicalId(id, prefix, aliases))

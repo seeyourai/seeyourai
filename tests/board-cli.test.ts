@@ -213,6 +213,65 @@ describe('the verbs', () => {
       expect(await err(['idea', ' '])).toContain('needs a title')
     })
   })
+  test('ids: DRAFT-n is an idea only, a prefixed id is that task only, a bare number must be unambiguous, an unknown id is an error', async () => {
+    await rig(async ({ run, dirs }) => {
+      const o = ['--bot', 'alphabot']
+      await run(['add', 'Task one', ...o]) // ALPH-1
+      await run(['add', 'Task two', ...o]) // ALPH-2
+      await run(['idea', 'Idea one', ...o]) // DRAFT-1
+      await run(['idea', 'Idea two', ...o]) // DRAFT-2
+      const cards = async () => (await loadBoard(dirs.alphabot!))
+      const err = async (args: string[]) => { const r = await run([args[0]!, ...o, ...args.slice(1)]); expect(r.code).toBe(1); return r.text }
+
+      // The original bug: a note for DRAFT-2 went onto the task numbered 2.
+      expect((await run(['note', 'DRAFT-2', 'for the idea', ...o])).text).toContain('Idea two')
+      let b = await cards()
+      expect(b.tasks.find(t => t.id === 'ALPH-2')!.comments).toHaveLength(0)
+      expect(b.ideas!.find(t => t.id === 'DRAFT-2')!.comments.map(c => c.body)).toEqual(['for the idea'])
+      expect((await run(['note', 'draft-1', 'lower case', ...o])).code).toBe(0)
+      expect((await cards()).ideas!.find(t => t.id === 'DRAFT-1')!.comments).toHaveLength(1)
+      expect((await run(['note', 'alph-2', 'for the task', ...o])).code).toBe(0)
+      b = await cards()
+      expect(b.tasks.find(t => t.id === 'ALPH-2')!.comments.map(c => c.body)).toEqual(['for the task'])
+      expect(b.ideas!.find(t => t.id === 'DRAFT-2')!.comments).toHaveLength(1)
+
+      // An unknown id, or an unknown prefix, is an error and never the card with that number.
+      expect(await err(['note', 'DRAFT-9', 'x'])).toContain('no idea DRAFT-9')
+      expect(await err(['note', 'OTHER-2', 'x'])).toBe('seeyourai board: no card OTHER-2 (seeyourai board list)')
+      expect(await err(['show', 'ALPH-7'])).toContain('no card ALPH-7')
+      expect(await err(['show', 'two'])).toContain('no card two')
+      expect(await err(['show', '9'])).toContain('no card 9')
+      expect((await cards()).tasks.every(t => t.id === 'ALPH-2' || t.comments.length === 0)).toBe(true)
+
+      // A bare number is only for one card; with two it lists them.
+      expect(await err(['show', '2'])).toBe('seeyourai board: 2 is on more than one card (ALPH-2, DRAFT-2): give the full id')
+      await run(['idea', 'Idea three', ...o]) // DRAFT-3
+      expect((await run(['show', '3', ...o])).text).toContain('DRAFT-3  Idea three') // only one card has 3
+
+      // show, edit and link take an idea; note was above.
+      expect((await run(['show', 'DRAFT-1', ...o])).text).toContain('Idea one')
+      expect((await run(['edit', 'DRAFT-1', '--title', 'Idea uno', '--labels', 'x', ...o])).code).toBe(0)
+      expect((await run(['link', 'DRAFT-1', 'https://example.com/a', ...o])).code).toBe(0)
+      b = await cards()
+      const i1 = b.ideas!.find(t => t.id === 'DRAFT-1')!
+      expect([i1.title, i1.labels, i1.links?.map(l => l.url), i1.status]).toEqual(['Idea uno', ['x'], ['https://example.com/a'], 'Draft'])
+      expect(b.tasks.map(t => t.title)).toEqual(['Task one', 'Task two'])
+      expect((await readdir(join(dirs.alphabot!, 'backlog', 'drafts'))).filter(f => f.startsWith('draft-1'))).toHaveLength(1)
+
+      // start, done, move and queue refuse an idea and say to accept it.
+      for (const args of [['start', 'DRAFT-1'], ['done', 'DRAFT-1'], ['move', 'DRAFT-1', 'Done'], ['queue', 'DRAFT-1', '--top']]) {
+        expect(await err(args)).toBe('seeyourai board: DRAFT-1 is an idea, not in the queue yet: accept it first (seeyourai board accept DRAFT-1)')
+      }
+      expect(await err(['start', '3'])).toContain('accept it first')
+      expect((await cards()).tasks.every(t => t.status === 'To Do')).toBe(true)
+
+      // accept takes ideas only, by DRAFT id or a number no task has; a task id is not an idea.
+      expect(await err(['accept', 'ALPH-1'])).toContain('no idea ALPH-1')
+      expect((await run(['accept', '2', ...o])).text).toContain('Accepted the idea DRAFT-2') // 2 is on a task too, but accept only looks at ideas
+      // the note written on the idea came along
+      expect((await cards()).tasks.find(t => t.title === 'Idea two')!.comments.map(c => c.body)).toEqual(['for the idea'])
+    })
+  })
   test('statuses come from the board config, not from the code', async () => {
     await rig(async ({ run, dirs }) => {
       await mkdir(join(dirs.alphabot!, 'backlog'), { recursive: true })
