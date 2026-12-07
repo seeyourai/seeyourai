@@ -405,15 +405,15 @@ where the browser has no WebGL, it is the orb.
   nothing to set: `alphabot`, `betabot` and `gammabot` come out purple, yellow-green and
   coral. The card and the hold-to-talk bar are tinted to match.
 - **A bot's own model**: put a VRM 1.0 file at `avatar.vrm` in the bot's folder, or use
-  **Upload .vrm** under **Avatar** in the bot's Config. It is shown in its own colours, and
+  **Add your own (.vrm)** in the avatar grid under **Picture** on the bot's Settings tab. It is shown in its own colours, and
   the bot's name is printed only if the model has a mesh named `NameTag`. Up to 30 MB; a file
   that is not a glTF binary is refused, and one that does not load shows the default.
-- **Back to the default**: **Use default** moves the file aside to `avatar.vrm.bak` (it is
+- **Back to the default**: **Remove your own model** (it asks first) moves the file aside to `avatar.vrm.bak` (it is
   never deleted), or move it yourself.
 
 ![Three example bots, each in its own colour](media/avatar-bots.webp)
 
-![The Avatar section in a bot's Config](media/avatar-bot-page.webp)
+![The Picture section in a bot's Settings, with the avatars to choose from](media/avatar-bot-page.webp)
 
 The mic in the Bot Mail compose box uses the same local transcription (hold it and talk):
 the words are added to the box and never sent by themselves. No page uses the browser's own
@@ -426,7 +426,7 @@ assignee chip, the Talk header) draws it with one small picture. Choose it under
 the top of the bot's **Settings** tab, in one of three ways, each with a live preview at
 every size:
 
-- **Avatar**: a still of the bot's Talk avatar, in the colour worked out from its name.
+- **Avatar**: pick from a grid of avatars: Eye-bot (in the colour worked out from the name), the bot's own model marked **Your own** when it has one, and **Add your own (.vrm)**. The Talk page shows the same one; the other pages show a still of it.
 - **Emoji**: one emoji on a background colour of your choice.
 - **Letters**: one or two letters or digits on a background colour.
 

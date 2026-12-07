@@ -14,7 +14,7 @@ const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Lookingâ
 /** The still is in the list, the header and the preview, and has loaded everywhere. */
 const stills = `${drawn} && document.querySelectorAll('[data-own="yes"] img[data-own-still]').length >= 6
   && [...document.querySelectorAll('[data-own="yes"] img[data-own-still]')].every(i => i.complete && i.naturalWidth > 0)
-  && document.body.innerText.includes("A still of helperbot's own model")`
+  && !!document.querySelector('[data-testid="avatar-own"]')`
 
 export const scenes: Scene[] = [
   shot('own-avatar-still-desktop', "A bot with a model of its own: the bot list, its page's header and the Picture preview show a still of that model, not Eye-bot", 'own-avatar', {

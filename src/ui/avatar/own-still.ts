@@ -2,7 +2,7 @@
 // browser with the same renderer the Talk page uses (packages/buddy-sdk), and kept by the daemon
 // beside the model (PUT /api/bot/<bot>/avatar-still, lib/bot/avatar.ts). Every page then draws
 // it for the bot (BotPicture) instead of Eye-bot. Made once: right after a model is uploaded
-// (AvatarPanel), and the first time a page shows a model that has none (BotAvatar).
+// (PicturePicker), and the first time a page shows a model that has none (BotAvatar).
 //
 // One frame is drawn on a canvas of its own, off screen, and read in the same animation frame
 // the renderer drew it in (WebGL clears its picture after that); then the renderer is gone.

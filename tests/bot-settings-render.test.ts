@@ -3,30 +3,53 @@
 
 import { describe, expect, test } from 'bun:test'
 
-describe('BotAdmin and Removed', async () => {
+describe('BotAdmin, BotRemove and Removed', async () => {
   // Imported by a computed name: browser files, outside the test tsconfig's libs.
   const ui = (f: string) => import(`../src/ui/${f}`)
   const { createElement } = await import('react')
   const { renderToStaticMarkup } = await import('react-dom/server')
-  const { BotAdmin, Removed } = (await ui('components/BotAdmin.tsx')) as {
-    BotAdmin: (p: { bot: string; live: object; onRemoved: (did: string[]) => void }) => import('react').ReactElement
+  const { BotAdmin, BotRemove, Removed } = (await ui('components/BotAdmin.tsx')) as {
+    BotAdmin: (p: { bot: string; live: object }) => import('react').ReactElement
+    BotRemove: (p: { bot: string; live: object; onRemoved: (did: string[]) => void }) => import('react').ReactElement
     Removed: (p: { bot: string; did: string[] }) => import('react').ReactElement
   }
   const live = (state: object) => ({ state: { bot: 'helperbot', channels: [], ...state }, gone: false, error: null, reload: async () => null })
 
-  test('a running bot: Restart, Stop and a destructive Remove', () => {
-    const h = renderToStaticMarkup(createElement(BotAdmin, { bot: 'helperbot', live: live({ state: 'ready' }), onRemoved: () => {} }))
+  test('a running bot: headed "This bot", says Running, has Restart and Stop, and no Remove', () => {
+    const h = renderToStaticMarkup(createElement(BotAdmin, { bot: 'helperbot', live: live({ state: 'ready' }) }))
     expect(h).toContain('data-testid="bot-admin"')
+    expect(h).toContain('>This bot</h2>')
+    expect(h).toMatch(/data-testid="bot-state-word">Running</)
     expect(h).toContain('>Restart</button>')
     expect(h).toContain('>Stop</button>')
-    expect(h).toMatch(/data-variant="destructive"[^>]*>Remove<\/button>/)
+    expect(h).not.toContain('Remove')
     expect(h).not.toContain('>Start</button>')
   })
-  test('a stopped bot: Start, not Stop', () => {
-    const h = renderToStaticMarkup(createElement(BotAdmin, { bot: 'helperbot', live: live({ state: 'stopped' }), onRemoved: () => {} }))
+  test('a stopped bot: says Stopped, Start, not Stop', () => {
+    const h = renderToStaticMarkup(createElement(BotAdmin, { bot: 'helperbot', live: live({ state: 'stopped' }) }))
+    expect(h).toMatch(/data-testid="bot-state-word">Stopped</)
     expect(h).toContain('>Start</button>')
     expect(h).not.toContain('>Stop</button>')
     expect(h).not.toContain('>Restart</button>')
+  })
+  test('Remove is a Danger zone: a destructive button that asks nothing yet, and the question is not shown until it is pressed', () => {
+    const h = renderToStaticMarkup(createElement(BotRemove, { bot: 'helperbot', live: live({ state: 'ready' }), onRemoved: () => {} }))
+    expect(h).toContain('data-testid="bot-danger-zone"')
+    expect(h).toContain('>Danger zone</h2>')
+    expect(h).toContain('Its folder stays on disk.')
+    expect(h).toMatch(/data-variant="destructive"[^>]*>Remove helperbot…<\/button>/)
+    expect(h).not.toContain('data-testid="ask"')
+  })
+  test('a bot another system runs has no Remove', () => {
+    const h = renderToStaticMarkup(createElement(BotRemove, { bot: 'helperbot', live: live({ state: 'ready', managed: 'Run by an example system.' }), onRemoved: () => {} }))
+    expect(h).toBe('')
+  })
+  test('on the Settings page the Danger zone comes after everything else', async () => {
+    const src = await Bun.file(new URL('../src/ui/views/BotPage.tsx', import.meta.url)).text()
+    const at = (t: string) => src.indexOf(`<${t} `)
+    expect(at('BotAdmin')).toBeGreaterThan(at('PicturePicker'))
+    expect(at('BotRemove')).toBeGreaterThan(at('BotConfigPanel'))
+    expect(at('BotRemove')).toBeGreaterThan(at('ChannelStatusPanel'))
   })
   test('removed: what was done, and the way back', () => {
     const h = renderToStaticMarkup(createElement(Removed, { bot: 'helperbot', did: ['Its declaration is deleted.'] }))

@@ -49,10 +49,26 @@ async function threeBots(env: SceneEnv): Promise<Uint8Array> {
 export const scenes: Scene[] = [
   { name: 'avatar-bots', file: 'avatar-bots.webp', about: 'Three bots, each in a colour worked out from its name', stage: 'settings', maxChanged: AVATAR_NOISE, shoot: threeBots },
   {
-    name: 'avatar-bot-page', file: 'avatar-bot-page.webp', about: "The Avatar panel on a bot's Settings", stage: 'settings',
+    name: 'avatar-bot-page', file: 'avatar-bot-page.webp', about: "The Picture section on a bot's Settings: Avatar, Emoji or Letters, with the avatars to pick from", stage: 'settings',
     shoot: env => takeShot(env, {
       path: '/bot/alphabot/settings', size: [1508, 900], scale: 1, clock: 'paused', motion: 'reduce',
-      ready: `${drawn} && !!document.querySelector('[data-testid="avatar-panel"] canvas')`, clip: '[data-testid="avatar-panel"]',
+      ready: `${drawn} && !!document.querySelector('[data-testid="avatar-grid"]')`, clip: '[data-testid="picture-picker"]',
+    }),
+  },
+  {
+    name: 'settings-picture-phone', file: 'settings-picture-phone.webp', about: "A bot's Settings on a phone: the Picture section, then This bot", stage: 'settings',
+    shoot: env => takeShot(env, {
+      path: '/bot/alphabot/settings', size: [390, 1000], scale: 1, clock: 'paused', motion: 'reduce',
+      ready: `${drawn} && !!document.querySelector('[data-testid="avatar-grid"]') && !!document.querySelector('[data-testid="bot-admin"]')`,
+    }),
+  },
+  {
+    name: 'settings-danger-zone', file: 'settings-danger-zone.webp', about: "The Danger zone, last on a bot's Settings: Remove asks first, and its folder stays on disk", stage: 'settings',
+    shoot: env => takeShot(env, {
+      path: '/bot/alphabot/settings', size: [390, 1500], scale: 1, motion: 'reduce',
+      ready: `${drawn} && !!document.querySelector('[data-testid="bot-danger-zone"]')`,
+      act: async page => { await page.getByRole('button', { name: /^Remove alphabot/ }).click(); await page.getByTestId('ask').waitFor() },
+      clip: '[data-testid="bot-danger-zone"]',
     }),
   },
   {

@@ -11,7 +11,7 @@ import { usePoll } from '../hooks.ts'
 import { isEmbed } from '../embed.ts'
 import { Panel } from '../components/basics.tsx'
 import { useHostMap } from '../components/bot-badges.tsx'
-import { BotAdmin, BotBanner, Removed } from '../components/BotAdmin.tsx'
+import { BotAdmin, BotBanner, BotRemove, Removed } from '../components/BotAdmin.tsx'
 import { PICTURE_STATUS } from '../components/BotPicture.tsx'
 import { PictureNudge, PicturePicker } from '../components/PicturePicker.tsx'
 import { showPictureNudge } from '../bot-picture.ts'
@@ -84,7 +84,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
             {tab === 'settings' && (
               <>
                 <PicturePicker key={bot} bot={bot} />
-                <BotAdmin key={bot} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
+                <BotAdmin key={bot} bot={bot} live={live} />
                 <TerminalLink bot={bot} />
                 <BotLinksPanel bot={bot} />
                 <ModelEffortPanel bot={bot} />
@@ -93,6 +93,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 <div className="small faint mt-4.5">
                   Folder <span className="mono-sm break-all">{inv.dir}</span>
                 </div>
+                <BotRemove key={bot} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
               </>
             )}
           </>

@@ -1,6 +1,6 @@
 // A bot's own avatar: `avatar.vrm` in the bot's folder, a VRM model (a glTF binary) that the
 // talk page shows in place of the default, Eye-bot. Set from the bot's page (saveAvatar) or by
-// putting the file there; "Use default" moves it aside to `avatar.vrm.bak` (resetAvatar), so a
+// putting the file there; "Remove your own model" moves it aside to `avatar.vrm.bak` (resetAvatar), so a
 // model is never deleted from here.
 //
 // A file is only ever served as a well-formed glTF binary under the size cap (customAvatar):
@@ -10,14 +10,14 @@
 // .png from a browser that cannot write WebP), which every page draws for the bot instead of a 3D
 // canvas (BotPicture). The page makes it, from the model, and sends it (saveStill); it counts only
 // while it is newer than the model (ownStill), so a model swapped by hand is never shown with the
-// old one's picture. A new model drops the old still; "Use default" moves it aside with the model.
+// old one's picture. A new model drops the old still; "Remove your own model" moves it aside with the model.
 
 import { open, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeStreamAtomic } from '../core/atomic-write.ts'
 
 export const AVATAR_FILE = 'avatar.vrm'
-/** Where "Use default" moves the bot's own avatar (one, the last). */
+/** Where "Remove your own model" moves the bot's own avatar (one, the last). */
 export const AVATAR_ASIDE = 'avatar.vrm.bak'
 /** The biggest avatar taken or served: a phone downloads it. */
 export const MAX_AVATAR_BYTES = 30 * 1024 * 1024
