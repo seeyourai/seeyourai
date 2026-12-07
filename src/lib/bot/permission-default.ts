@@ -10,6 +10,7 @@
 // Left exactly as they are:
 //   - a bot with PERMISSIONS=bypass (the owner chose it);
 //   - one launched locked down (provisioned or `--restricted`), or on a local model (BOT_PROVIDER);
+//   - one on another agent tool than Claude Code (BOT_HARNESS=antigravity): its flags are its own;
 //   - one whose launch command carries permission settings of its own: `--settings`,
 //     `--permission-mode`, `--permission-prompt-tool`, `--allowedTools`, `--disallowedTools`, `--tools`;
 //   - one whose model cannot run auto mode. Claude Code does not refuse auto mode there: it starts
@@ -19,6 +20,7 @@
 // Pure: the settings files are passed in.
 
 import { isRestrictedBot } from './restricted.ts'
+import { harnessOf } from '../harness/harness.ts'
 import { cmdArgs, flagValue } from './bot-cmd.ts'
 import { envPrefix, parseSettings } from './effort.ts'
 import { bareModel, friendlyModel, parseModel } from '../claude/model-name.ts'
@@ -56,8 +58,14 @@ export function hasDefaultBypass(botCmd: string): boolean {
 
 /** Could this bot be switched (before its model is looked at)? Cheap: no file is read. */
 export function switchCandidate(raw: Readonly<Record<string, string | undefined>>): boolean {
+  if (otherTool(raw)) return false
   const cmd = raw.BOT_CMD || 'claude'
   return hasDefaultBypass(cmd) && !chosenBypass(raw)
+}
+
+/** Does this bot run another agent tool than Claude Code (lib/harness/harness.ts)? Its permissions are that tool's own. */
+export function otherTool(raw: Readonly<Record<string, string | undefined>>): boolean {
+  return harnessOf(raw as Record<string, string>).harness.kind !== 'claude-code'
 }
 
 /** Did the owner choose bypass for this bot (PERMISSIONS=bypass)? */
@@ -103,6 +111,8 @@ const CLAUDE_WORD = /^(?:.*\/)?claude$/
 
 /** What to do with this bot's permissions. `raw` is its declaration. */
 export function decideDefault(raw: Readonly<Record<string, string | undefined>>, files: ModelFiles = {}): DefaultDecision {
+  // Another agent tool (BOT_HARNESS=antigravity): its launch flags are its own, and auto mode is Claude Code's.
+  if (otherTool(raw)) return { action: 'keep', why: 'no-claude' }
   const cmd = raw.BOT_CMD || 'claude'
   // `--permission-mode bypassPermissions` is the owner's own spelling, not the old default.
   if (!hasDefaultBypass(cmd)) return { action: 'keep', why: permissionModeOf(cmd).mode === 'bypass' ? 'own-config' : 'not-bypass' }

@@ -15,7 +15,7 @@ import { declaredBotDir } from '../lib/bot/config.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { permissionModeOf, setPermissionMode, type PermissionChoice, type PermissionMode } from '../lib/bot/permission-mode.ts'
-import { autoModeWarning, decideDefault, PERMISSIONS_KEY, switchCandidate, type DefaultDecision, type ModelFiles } from '../lib/bot/permission-default.ts'
+import { autoModeWarning, decideDefault, otherTool, PERMISSIONS_KEY, switchCandidate, type DefaultDecision, type ModelFiles } from '../lib/bot/permission-default.ts'
 import type { StartedFrom } from '../lib/bot/started-from.ts'
 import type { PermissionSummary } from '../lib/bot/permission-label.ts'
 export type { PermissionSummary }
@@ -48,6 +48,7 @@ export interface PermissionState {
 }
 
 export const LOCKED_DOWN = 'This bot is launched locked down (provisioned or --restricted) with its own permission settings; they are not changed here.'
+export const OTHER_TOOL = 'This bot runs Antigravity, not Claude Code: its own launch flags set what it may do (docs/ANTIGRAVITY.md), and auto mode does not apply. It is not changed here.'
 export const LOCAL_MODEL = 'This bot runs on a local model, which asks before acting unless BOT_PROVIDER_ALLOW_BYPASS=1 (docs/OLLAMA.md); it is not changed here.'
 
 async function declaration(p: PermissionPaths): Promise<Record<string, string>> {
@@ -62,6 +63,7 @@ async function declaration(p: PermissionPaths): Promise<Record<string, string>> 
 }
 
 function fixedWhy(raw: Record<string, string>): string | null {
+  if (otherTool(raw)) return OTHER_TOOL
   const cmd = raw.BOT_CMD || 'claude'
   if (isRestrictedBot(raw, cmd)) return LOCKED_DOWN
   if ((raw.BOT_PROVIDER ?? '').trim()) return LOCAL_MODEL
@@ -184,6 +186,8 @@ export async function readPermissionSummary(p: PermissionPaths & { dir: string; 
   } catch {
     return null
   }
+  // Claude Code's words ("auto mode", "skips all checks") would be wrong for another tool.
+  if (otherTool(raw)) return null
   return permissionSummary({ raw, decision: await decideFor(p, raw), running: p.running, started: p.started, declarationMs: ms })
 }
 

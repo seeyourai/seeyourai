@@ -2,7 +2,9 @@
 // processes, its log. The verdict is lib/bot/bot-readiness.ts.
 
 import { join } from 'node:path'
-import { classify, logSince, type Observed, type Readiness } from '../lib/bot/bot-readiness.ts'
+import { classify, classifyOtherTool, logSince, type Observed, type Readiness } from '../lib/bot/bot-readiness.ts'
+import { harnessOf } from '../lib/harness/harness.ts'
+import { AGY_SCREEN_SAYS, agyScreenOf } from '../lib/harness/antigravity.ts'
 import { botPath } from '../lib/bot/config.ts'
 import { botSubtreePids, declaredChannels, resolveChannelStates, type ChannelState, type DeclaredChannel } from '../lib/channels/channel-status.ts'
 import { readProcTable } from '../lib/system/proc.ts'
@@ -91,6 +93,13 @@ export async function botNow(bot: DeclaredBot, deps: ReadyDeps = {}): Promise<Bo
   const created = up ? await (deps.sessionCreated ?? sessionCreated)(bot.session) : null
   const createdMs = created ? Date.parse(created) : null
   const ageSec = createdMs === null ? null : Math.max(0, Math.round(((deps.now ?? Date.now)() - createdMs) / 1000))
+  const tool = harnessOf(bot.raw).harness
+  if (tool.kind !== 'claude-code') {
+    const log = up ? logSince(tailFile(bot.raw.LOG_FILE ? expandTilde(bot.raw.LOG_FILE) : join(bot.dir, '.watchdog', 'harness.log')), createdMs) : ''
+    const shown = up && tool.kind === 'antigravity' ? agyScreenOf(await (deps.capture ?? (s => capturePane(s)))(bot.session)) : null
+    const ownScreen = shown ? { kind: shown === 'terms' ? ('first-run' as const) : shown, says: AGY_SCREEN_SAYS[shown] } : null
+    return { ...classifyOtherTool({ bot: bot.name, sessionUp: up, ...(missing ? { missingBinary: missing } : {}), log, label: tool.label, ownScreen }), session: bot.session, ageSec, channels: [] }
+  }
   const channels = up ? await (deps.channels ?? observedChannels)(bot) : expectedChannels(bot).map(c => ({ name: c.name, health: 'not-connected' as const }))
   const o: Observed = {
     bot: bot.name,

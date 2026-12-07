@@ -35,6 +35,10 @@ import { formatPicture, parsePicture } from '../lib/bot/picture.ts'
 import { ownStill } from '../lib/bot/avatar.ts'
 import { createLastActivityCache, newestActivity, readNewestChannelItem, type LastActivity } from '../lib/claude/last-activity.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
+import { harnessOf } from '../lib/harness/harness.ts'
+import { AGY_CHANNELS } from './agy-watchdog.ts'
+import { AGY_STATE, agyWorking, parseAgyState } from '../lib/harness/antigravity.ts'
+import { readFileSync } from 'node:fs'
 
 /** What a bot is and whether it can hear: read from its declaration, its folder and one
  *  process-table read. No transcripts and no usage, so it is cheap enough for a page to wait
@@ -68,6 +72,9 @@ export interface BotBrief {
   webServer?: boolean
   /** Runs on a model provider instead of Claude; `error` = its launch would refuse the declaration. */
   provider?: { name: string; error?: string }
+  /** Runs another agent tool than Claude Code (BOT_HARNESS, lib/harness/harness.ts). Absent = Claude Code,
+   *  and an older host never sends it. Its model and busy state come from that tool's hooks, not a transcript. */
+  harness?: 'antigravity'
   /** How messages reach it: pushed over channels or typed in, and why (lib/channels/delivery.ts).
    *  `error`: they are being lost, or the launch command is wrong. */
   delivery?: DeliveryStatus
@@ -226,12 +233,15 @@ async function readBrief(
   // channel, so it is added to both lists here, or a bot reached only on web shows no web.
   const typedWeb = (providerModel !== undefined || delivery.mode === 'typed') && webServer
   const status = await botChannelStatus(s.bot, session, botCmd, procRows, { mcpWeb: typedWeb }).catch(() => null)
-  const channels = channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram'))
+  // An Antigravity bot's BOT_CMD names no channel: its mail and web servers are its plugin's (agy-watchdog.ts).
+  const channels = harnessOf(raw).harness.kind === 'antigravity' ? [...AGY_CHANNELS] : channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram'))
   const updateReady = s.running && (await isStale(home, session))
   const queued = sharedRestartQueue()?.stateOf(s.bot)
   const wkey = `${s.bot}\0${s.dir}`
-  if (s.running) workingCache.touch(wkey, session); else workingCache.drop(wkey)
-  const working = s.running && workingCache.peek(wkey) === true
+  // An Antigravity bot says busy or idle through its hooks' state file; its screen is not read.
+  const agy = harnessOf(raw).harness.kind === 'antigravity' ? agyBrief(s) : undefined
+  if (s.running && !agy) workingCache.touch(wkey, session); else workingCache.drop(wkey)
+  const working = s.running && (agy ? agy.working : workingCache.peek(wkey) === true)
   return {
     projects,
     brief: {
@@ -241,7 +251,8 @@ async function readBrief(
       session,
       model: providerModel || modelOf(botCmd) || 'system-default',
       effort: effortOf(botCmd) ?? 'session-default',
-      ...(provider ? {} : cachedModel(s, projects, botCmd, raw)),
+      ...(agy ? agy.model : provider ? {} : cachedModel(s, projects, botCmd, raw)),
+      ...(agy ? { harness: 'antigravity' as const } : {}),
       // A provider bot launches without Telegram (providerBotCmd), so it is not one of its channels.
       channels: typedWeb && !channels.includes('web') ? [...channels, 'web'] : channels,
       ...(typedWeb ? { typedWeb: true } : {}),
@@ -259,6 +270,21 @@ async function readBrief(
       ...(working ? { working: true as const } : {}),
       ...withLastChat(home, s.bot, s.dir, projects),
     },
+  }
+}
+
+/** An Antigravity bot's model and busy state, from the state file its hooks write (lib/harness/antigravity.ts). One small read. */
+function agyBrief(s: { dir: string; running: boolean }): { working: boolean; model: Partial<BotBrief> } {
+  let text: string | null = null
+  try {
+    text = readFileSync(join(s.dir, '.watchdog', AGY_STATE), 'utf8')
+  } catch {
+    // no hook has run yet
+  }
+  const st = parseAgyState(text)
+  return {
+    working: s.running && agyWorking(st, Date.now()) === true,
+    model: st?.model ? { observedModel: st.model, observedModelAt: new Date(st.at).toISOString() } : {},
   }
 }
 
@@ -319,7 +345,7 @@ export async function gatherFleet(opts: FleetOpts): Promise<Fleet> {
     // a failure here must never fail the fleet response.
     const [observed, uptimeSince, activeAgents] = s.running
       ? await Promise.all([
-        observedModel(s.dir, projects).catch(() => null),
+        brief.harness ? null : observedModel(s.dir, projects).catch(() => null),
         sessionCreated(brief.session),
         // Skipping stopped bots also spares the readdir. Best-effort — never fails the fleet response.
         countActiveSubagents(s.dir, projects).catch(() => 0),
@@ -356,8 +382,9 @@ export async function gatherFleet(opts: FleetOpts): Promise<Fleet> {
       lastActive: cost?.last ?? null,
       scheduleCount: s.schedules.length,
       activeAgents,
-      observedModel: observed?.model,
-      observedModelAt: observed?.at,
+      // An Antigravity bot has no Claude transcript: its brief carries the model its hooks saw.
+      observedModel: brief.harness ? brief.observedModel : observed?.model,
+      observedModelAt: brief.harness ? brief.observedModelAt : observed?.at,
       modelsToday: cost?.modelsToday ?? [],
     }
   })

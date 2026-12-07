@@ -32,6 +32,7 @@ import {
 import { loadGuardConfig, makeGuards, classifyInbound, VerbatimForwardGuard, bounceableReason, type Decision } from './loop-guard.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { exitWhenOrphaned, followDir } from '../follow.ts'
+import { pushToAgent } from '../agent-inbox.ts'
 import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
@@ -417,23 +418,21 @@ function drainInbox(opts: { deliver?: boolean } = {}): MailRecord[] {
 
     const content = renderMailContent(rec, { hot: !!decision.nudge, maxHops: MAX_HOPS })
 
-    mcp.notification({
-      method: 'notifications/claude/channel',
-      params: {
-        content,
-        meta: {
-          from,
-          to: SELF,
-          subject: subjectOf(rec),
-          id,
-          ts: String(rec.ts ?? ''),
-          hops: String(hops),
-          conversation_id: conversationId,
-          ...(rec.unverified ? { unverified: 'true' } : {}),
-          ...(rec.in_reply_to ? { in_reply_to: String(rec.in_reply_to) } : {}),
-        },
+    // A notification for Claude Code; a file in the agent inbox for a hook-delivered tool (../agent-inbox.ts).
+    void pushToAgent(mcp, 'mail', {
+      content,
+      meta: {
+        from,
+        to: SELF,
+        subject: subjectOf(rec),
+        id,
+        ts: String(rec.ts ?? ''),
+        hops: String(hops),
+        conversation_id: conversationId,
+        ...(rec.unverified ? { unverified: 'true' } : {}),
+        ...(rec.in_reply_to ? { in_reply_to: String(rec.in_reply_to) } : {}),
       },
-    })
+    }).catch(e => process.stderr.write(`mail[${SELF}] could not hand ${id || f} to the agent: ${e}\n`))
   }
   return drained
 }

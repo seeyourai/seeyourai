@@ -104,6 +104,10 @@ export interface BotModelInfo {
   /** `--model` in the launch command; null = none, so Claude's default. */
   configured: string | null
   effort: { level: string; source: string }
+  /** An Antigravity bot (BOT_HARNESS): the model comes from its hooks, and it can be chosen here. */
+  harness?: 'antigravity'
+  /** With ?choices=1: the models `agy models` lists (lib/harness/agy-models.ts); error when agy could not be run. */
+  choices?: { models: { id: string; label: string }[]; at: string | null; error?: string }
 }
 
 // What a bot says it is serving, declared in its links.json. Mirrors lib/bot/bot-links.ts.
@@ -878,6 +882,8 @@ export const api = {
   boardFeed: (bot: string | undefined, o: { limit?: number; before?: string; id?: string } = {}) => getJSON<BoardFeedPage>(feedUrl(bot, o)),
   boardWaiting: () => getJSON<{ waiting: BoardWaiting[] }>('/api/board/waiting'),
   botModel: (bot: string) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model`),
+  botModelChoices: (bot: string, refresh = false) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model?choices=1${refresh ? '&refresh=1' : ''}`),
+  setBotModel: (bot: string, model: string) => postJSON<{ ok: true; configured: string | null; restart: true }>(`/api/bot/${encodeURIComponent(bot)}/model`, { model }),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
     return p
