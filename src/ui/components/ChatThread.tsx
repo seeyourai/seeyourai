@@ -105,7 +105,7 @@ export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false
         if (p.kind === 'text') {
           return splitCode(p.text).map((c, j) => c.kind === 'code'
             ? <CodeBlock key={`${i}.${j}`} code={c.code} copy={c.copy} lang={c.lang} />
-            : <div key={`${i}.${j}`} className="chat-text"><LinkedText text={c.text} links={links} /></div>)
+            : <div key={`${i}.${j}`} className="chat-text"><LinkedText text={c.text} links={links} bot={bot} /></div>)
         }
         if (p.kind === 'image') return <PictureBlock key={i} part={p} {...media} />
         if (p.kind === 'video') return <VideoBlock key={i} part={p} {...media} />

@@ -6,7 +6,6 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { safeHref, splitLinks, trimTrailing, type LinkPart } from '../src/ui/chat-links.ts'
-import { LinkedText } from '../src/ui/components/LinkedText.tsx'
 import { hasCapability, PROFILES } from '../packages/talk-sdk/src/browser/profiles.ts'
 
 const links = (text: string) => splitLinks(text).filter((p): p is Extract<LinkPart, { kind: 'link' }> => p.kind === 'link')
@@ -105,6 +104,8 @@ describe('splitLinks: sentence punctuation is not part of the address', () => {
 // MessageBody lives in ChatThread.tsx, which uses DOM types; the tests' tsc
 // program is DOM-free (see tsconfig.json), so it is loaded by a computed path
 // that tsc does not follow. It is still the real component, rendered for real.
+const LINKED_TEXT = '../src/ui/components/' + 'LinkedText.tsx'
+const { LinkedText } = (await import(LINKED_TEXT)) as { LinkedText: (p: { text: string; links: boolean; bot?: string }) => unknown }
 const CHAT_THREAD = '../src/ui/components/' + 'ChatThread.tsx'
 type MessageBodyProps = { bot: string; text: string; links?: boolean }
 const { MessageBody } = (await import(CHAT_THREAD)) as { MessageBody: (p: MessageBodyProps) => unknown }
@@ -146,9 +147,9 @@ describe('MessageBody renders links', () => {
 
 describe('LinkedText (shared with the Mail view)', () => {
   test('on: links; off: the text', () => {
-    expect(renderToStaticMarkup(createElement(LinkedText, { text: 'x https://example.com/y.', links: true })))
+    expect(renderToStaticMarkup(createElement(LinkedText as never, { text: 'x https://example.com/y.', links: true })))
       .toBe('x <a class="chat-link" href="https://example.com/y" target="_blank" rel="noopener noreferrer">https://example.com/y</a>.')
-    expect(renderToStaticMarkup(createElement(LinkedText, { text: 'x https://example.com/y.', links: false }))).toBe('x https://example.com/y.')
+    expect(renderToStaticMarkup(createElement(LinkedText as never, { text: 'x https://example.com/y.', links: false }))).toBe('x https://example.com/y.')
   })
 })
 

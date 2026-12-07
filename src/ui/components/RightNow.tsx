@@ -15,6 +15,7 @@ import { CheckIcon, ChevronRightIcon, LoaderCircleIcon, PanelRightCloseIcon, Pan
 import { api } from '../api.ts'
 import type { Board } from '../../lib/bot/board-model.ts'
 import { useSharedPoll } from '../shared-poll.ts'
+import { useBotBoard } from '../useBotBoard.ts'
 import { useCanvas } from '../canvas/useCanvas.ts'
 import { useDesk } from '../canvas/useDesk.ts'
 import { useNow } from '../canvas/useRefresh.ts'
@@ -41,8 +42,6 @@ function subscribe(fn: () => void): () => void {
 export const useWide = (): boolean =>
   useSyncExternalStore(subscribe, () => typeof matchMedia !== 'undefined' && matchMedia(WIDE_QUERY).matches, () => false)
 
-/** One bot's board, shared with every other reader of the same key. */
-export const useBotBoard = (bot: string) => useSharedPoll<Board>(`board:${bot}`, () => api.board(bot), POLL_MS)
 
 function Section({ title, count, testid, children }: { title: string; count?: string; testid: string; children: ReactNode }) {
   return (
