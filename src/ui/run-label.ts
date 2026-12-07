@@ -1,4 +1,5 @@
-// What a bot runs, as one compact line for Home: "Claude · Opus 5.5 · high", "Ollama · qwen3.5:2b".
+// What a bot runs, as one compact line for Home: "Claude · Opus 5.5 · high", "Ollama · qwen3.5:2b",
+// "Antigravity · Gemini 4 Hydrogen".
 // The model is the one its newest turn used (a provider bot: the one it declares). On a narrow
 // screen the effort goes first, then the provider word; the model stays.
 
@@ -8,6 +9,8 @@ import { permissionTitle, permissionWords, type PermissionSummary } from '../lib
 export interface RunInput {
   remote?: unknown
   provider?: { name: string }
+  /** Another agent tool than Claude Code: its name leads the line, never "Claude". */
+  harness?: string
   /** The declared model: `--model`, a provider's model, or 'system-default'. */
   model?: string | null
   observedModel?: string
@@ -27,11 +30,23 @@ export function runParts(b: RunInput): RunParts | null {
     return { provider: cap(b.provider.name), model, effort: '' }
   }
   const raw = b.observedModel || (NONE.has(b.model ?? '') ? '' : b.model!)
+  // Its effort is part of the id and is left out: "Antigravity · Gemini 4 Hydrogen" already fills a phone's line.
+  if (b.harness === 'antigravity') return { provider: 'Antigravity', model: agyModel(raw).model, effort: '' }
   if (b.remote && !raw) return null
   // Only a model that is not a Claude one names its own provider; a remote one cannot be told otherwise.
   if (b.remote && !/^claude|^(opus|sonnet|haiku|fable)\b/.test(raw)) return { provider: '', model: friendlyModel(raw), effort: '' }
   const effort = b.effortSetting?.level ?? b.effort ?? ''
   return { provider: 'Claude', model: friendlyModel(raw), effort: NONE.has(effort) ? '' : effort }
+}
+
+const AGY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
+
+/** An id agy reports, as its own model list words it: "gemini-4-hydrogen-medium" → "Gemini 4 Hydrogen", effort "medium". Another id stays as it is. */
+export function agyModel(id: string): { model: string; effort: string } {
+  const parts = id.split('-')
+  if (parts[0] !== 'gemini' || parts.length < 3 || !parts.every(p => /^[a-z0-9.]+$/.test(p))) return { model: id ? friendlyModel(id) : '', effort: '' }
+  const effort = AGY_EFFORTS.has(parts[parts.length - 1]!) ? parts.pop()! : ''
+  return { model: parts.map(cap).join(' '), effort }
 }
 
 /** How many pieces to give up: 0 none, 1 the effort, 2 the provider word as well. */

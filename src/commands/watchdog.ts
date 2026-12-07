@@ -44,6 +44,7 @@ import { sleep } from '../lib/system/proc.ts'
 import { watchdogSyncRepo } from './sync.ts'
 import { provisionAgentFolder, provisionTelegramEnv, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
 import { checkLaunchDelivery, planLaunchDelivery, undeliveredSnapshot, type DeliveryDeps } from './delivery.ts'
+import { runAgyOnce } from './agy-watchdog.ts'
 
 
 // Opt-in harness update (SEEYOURAI_AUTO_UPDATE) at the restart boundary, for a shared clone.
@@ -131,8 +132,12 @@ const ownPane = (ctx: BotContext) => async (): Promise<string | null> =>
   tmuxAvailable() && (await hasSession(ctx.tmuxSession)) ? capturePane(ctx.tmuxSession) : null
 
 export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 0, o: WatchdogOnceOpts = {}): Promise<number> {
+  // Its BOT_HARNESS names a tool this seeyourai cannot start (lib/harness/harness.ts).
+  if (ctx.harnessError) throw new Error(`${ctx.botName} is not launched: ${ctx.harnessError}`)
   await maybeAutoUpdate(ctx, log)
   await watchdogSyncRepo(ctx, log)
+  // Another agent tool: none of the Claude Code steps below apply (agy-watchdog.ts).
+  if (ctx.harness === 'antigravity') return runAgyOnce(ctx, log, fastExits, { staggerMs: o.staggerMs, screen: o.screen })
   if (ctx.provider) {
     try {
       assertProviderLaunchable(ctx) // after the sync: it can bring in project settings
@@ -312,15 +317,16 @@ export function relaunchDelay(
 }
 
 /**
- * One launch; true when an agent ran. A provider bot that may not launch is tried again with
- * the usual backoff, and the operator is told once per reason.
+ * One launch; true when an agent ran. A provider bot that may not launch, or a bot whose
+ * BOT_HARNESS cannot be started, is tried again with the usual backoff, and the operator is
+ * told once per reason.
  */
 export async function launchOrWait(ctx: BotContext, log: Logger, fastExits: number, told: Set<string>, tell: (ctx: BotContext, text: string) => Promise<unknown> = notify, o: WatchdogOnceOpts = {}): Promise<boolean> {
   try {
     await runWatchdogOnce(ctx, log, fastExits, o)
     return true
   } catch (e) {
-    if (!ctx.provider) throw e
+    if (!ctx.provider && !ctx.harnessError) throw e
     const why = e instanceof Error ? e.message : String(e)
     if (told.has(why)) return false
     told.add(why)

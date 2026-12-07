@@ -28,6 +28,11 @@ import { buildCalendar } from '../lib/bot/schedule-view.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
 import { readEffort } from '../lib/bot/effort.ts'
 import { modelOf } from '../lib/bot/bot-cmd.ts'
+import { ANTIGRAVITY, harnessOf } from '../lib/harness/harness.ts'
+import { AGY_STATE, parseAgyState } from '../lib/harness/antigravity.ts'
+import { createAgyModelCache, isAgyModelId, runAgyModels, withAgyModel } from '../lib/harness/agy-models.ts'
+import { configSet } from './bots.ts'
+import { join } from 'node:path'
 import { gatherUsage } from './usage.ts'
 
 export interface InsightOpts {
@@ -35,7 +40,12 @@ export interface InsightOpts {
   seeyouraiHome?: string
   hasSession: RosterOpts['hasSession']
   remote: RemoteServices
+  /** The models `agy models` lists (tests pass their own). */
+  agyModels?: ReturnType<typeof createAgyModelCache>
 }
+
+/** One list for the daemon: listing runs agy, so it is kept (lib/harness/agy-models.ts). */
+const agyModels = createAgyModelCache(() => runAgyModels())
 
 const MODEL_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/model$/
 const ACTIVITY_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/activity$/
@@ -308,16 +318,44 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   // GET /api/bot/<name>/model: the model it last ran on (read off its transcript), the model its
   // launch command names if any, and the configured effort with where that comes from. A model
   // id and a level are no one's words, so no full access is needed. Cheap: one tail read.
+  // An Antigravity bot (BOT_HARNESS) answers from its hooks' state file instead, and lists the
+  // models `agy models` names when asked (?choices=1, run again with &refresh=1, at most once a
+  // minute: lib/harness/agy-models.ts). POST {model} sets --model in its BOT_CMD, full access only.
   const modelRoute = MODEL_RE.exec(url.pathname)
   if (modelRoute) {
-    if (req.method !== 'GET') return no('GET only', 405)
+    if (req.method !== 'GET' && req.method !== 'POST') return no('GET or POST only', 405)
     try {
       const ref = await resolveBotRef(modelRoute[1]!, bots)
       if (!ref) return no(`unknown bot: ${modelRoute[1]}`, 404)
       const home = homeOf(o)
-      const raw = await readFile(botEnvPath(o.botsDir ?? botsDirOf(home), ref.name), 'utf8')
+      const botsDir = o.botsDir ?? botsDirOf(home)
+      const raw = await readFile(botEnvPath(botsDir, ref.name), 'utf8')
         .then(t => parseEnvFile(t), () => ({} as Record<string, string>)) // a folder bot has no .env
       const botCmd = raw.BOT_CMD ?? ''
+      if (harnessOf(raw).harness.kind === 'antigravity') {
+        const launchCmd = botCmd || ANTIGRAVITY.defaultCmd
+        if (req.method === 'POST') {
+          const denied = requireFull(ctx.access)
+          if (denied) return denied
+          const body = (await req.json().catch(() => null)) as { model?: unknown } | null
+          const model = typeof body?.model === 'string' ? body.model.trim() : null
+          if (model === null || (model && !isAgyModelId(model))) return no('model: an id from `agy models`, or "" for agy\'s default', 400)
+          const next = withAgyModel(launchCmd, model)
+          await configSet(botsDir, ref.name, 'BOT_CMD', next)
+          return Response.json({ ok: true, configured: modelOf(next), restart: true }, nostore)
+        }
+        const st = parseAgyState(await readFile(join(ref.dir, '.watchdog', AGY_STATE), 'utf8').catch(() => null))
+        const choices = url.searchParams.get('choices') === '1' ? await (o.agyModels ?? agyModels).get(url.searchParams.get('refresh') === '1') : undefined
+        return Response.json({
+          bot: ref.name,
+          harness: 'antigravity',
+          observed: st?.model ? { model: st.model, at: new Date(st.at).toISOString() } : null,
+          configured: modelOf(launchCmd),
+          effort: { level: '', source: 'part of the model name' },
+          ...(choices ? { choices } : {}),
+        }, nostore)
+      }
+      if (req.method !== 'GET') return no('GET only', 405)
       const root = declaredProjectsRoot(raw, home, ref.name)
       const observed = await observedModel(ref.dir, root)
       const effort = await readEffort({ botDir: ref.dir, botCmd, env: raw, observedModel: observed?.model ?? null })

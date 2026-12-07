@@ -161,6 +161,29 @@ export function classify(o: Observed): Readiness {
   return stuck('slow', 'Its session is running, but Claude Code\'s prompt is not on its screen.', answer('Open its terminal to see what it shows.'))
 }
 
+/**
+ * A bot on another agent tool than Claude Code (Antigravity, lib/harness/antigravity.ts). Its
+ * screen is not Claude Code's, so none of the screen rules above apply, and its hooks only run
+ * once it has a message: a running session is as much as can be said, unless it keeps exiting
+ * or shows one of the tool's own questions (trust, terms, sign-in), which only a person answers.
+ */
+export function classifyOtherTool(o: Pick<Observed, 'bot' | 'sessionUp' | 'missingBinary' | 'log'> & { label: string; ownScreen?: { kind: 'trust' | 'login' | 'first-run'; says: string } | null }): Readiness {
+  if (o.missingBinary) {
+    return { state: o.sessionUp ? 'stuck' : 'stopped', stuck: 'claude-missing', detail: `'${o.missingBinary}' is not installed, or not where bots look for it.`, fix: { text: `Install ${o.label}, then start the bot again.` } }
+  }
+  if (!o.sessionUp) return { state: 'stopped', detail: 'It is not running.' }
+  // One of the tool's own screens that waits for a person (lib/harness/antigravity.ts agyScreenOf): nothing reaches it until it is answered.
+  if (o.ownScreen) {
+    return { state: 'stuck', stuck: o.ownScreen.kind, detail: `${o.ownScreen.says} Messages wait until you answer it; seeyourai does not.`, fix: { text: 'Open its terminal and answer it.', command: `seeyourai bot attach ${o.bot}` } }
+  }
+  const { codes: exits, said } = exitsIn(o.log)
+  if (exits.length >= 2) {
+    const keeps = `${o.label} keeps exiting (${exits.length} times, last with code ${exits.at(-1)}).`
+    return { state: 'stuck', stuck: 'exits', detail: said ? `${keeps} ${quoted(said)}` : keeps, fix: { text: 'Open its terminal to see what it shows.', command: `seeyourai bot attach ${o.bot}` } }
+  }
+  return { state: 'ready', detail: `It is running. Of ${o.label}'s screen, only its own trust, terms and sign-in questions are read: if messages get no answer, open its terminal.` }
+}
+
 function notLoggedIn(bot: string): Readiness {
   return {
     state: 'stuck',

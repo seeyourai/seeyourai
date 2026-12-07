@@ -1,0 +1,195 @@
+// One launch of an Antigravity bot (BOT_HARNESS=antigravity, lib/harness/antigravity.ts). The
+// watchdog loop is the same as for Claude Code (restart, backoff, crash alerts); only the launch
+// differs: its folder gets the seeyourai plugin (hooks + channel servers), none of the Claude
+// Code launch guards run, and while it runs a small loop wakes it when messages wait and it is
+// idle. Experimental: docs/ANTIGRAVITY.md says what works and what does not.
+
+import { watch as fsWatch } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import type { BotContext } from '../lib/bot/config.ts'
+import { makeLogger, type Logger } from '../lib/core/log.ts'
+import { launcherOf } from '../lib/core/assets.ts'
+import { channelServerSpec } from '../lib/channels/channel-setup.ts'
+import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
+import { capturePane, hasSession, sendEnter, sendKeysLiteral, tmuxAvailable } from '../lib/system/tmux.ts'
+import { exitLine, lastWords } from '../lib/bot/last-exit.ts'
+import { noteRunning } from '../lib/bot/provider.ts'
+import { launchFastExitsPath } from './notify.ts'
+import { readPending } from './agy-hook.ts'
+import { AGENT_INBOX, AGY_SCREEN_SAYS, AGY_STATE, agyScreenOf, PLUGIN_DIR, START_LINE, START_TRIES, WAKE_LINE, decideStart, decideWake, parseAgyState, renderAgyPlugin, type AgyScreen, type AgyState } from '../lib/harness/antigravity.ts'
+
+/** The channel servers an Antigravity bot replies through (its plugin's mcp_config.json). Telegram is not one yet. */
+export const AGY_CHANNELS = ['mail', 'web'] as const
+
+/** Write the bot's seeyourai plugin; returns the files that changed. The plugin folder ignores itself in git: its paths are this machine's. */
+export async function provisionAgyFolder(ctx: BotContext, log: Logger, launcher: string = launcherOf(ctx.harnessDir)): Promise<string[]> {
+  const servers = Object.fromEntries(AGY_CHANNELS.map(name => [name, channelServerSpec(name, ctx.harnessDir)]))
+  const files = { ...renderAgyPlugin({ launcher, botDir: ctx.botDir, servers }), [`${PLUGIN_DIR}/.gitignore`]: '*\n' }
+  const changed: string[] = []
+  for (const [rel, text] of Object.entries(files)) {
+    const path = join(ctx.botDir, rel)
+    if ((await readFile(path, 'utf8').catch(() => null)) === text) continue
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, text)
+    changed.push(rel)
+  }
+  if (changed.length) await log(`antigravity: wrote ${PLUGIN_DIR} (${changed.map(f => f.slice(PLUGIN_DIR.length + 1)).join(', ')})`)
+  return changed
+}
+
+export interface WakeDeps {
+  alive: () => boolean
+  now: () => number
+  /** The hooks' state file, as text; null when there is none. */
+  readState: () => Promise<string | null>
+  /** How many messages wait in the agent inbox. */
+  pending: () => Promise<number>
+  /** Type this line (WAKE_LINE or START_LINE) and Enter into its session. */
+  wake: (line: string) => Promise<void>
+  sleep: (ms: number) => Promise<void>
+  /** Call back when the inbox or the state file changes; returns a stop. With one, the loop looks at once on a change and polls only as a fallback. */
+  watch?: (changed: () => void) => () => void
+  /** Its screen, read just before a line would be typed: on one of agy's own screens (agyScreenOf) nothing is typed. */
+  screen?: () => Promise<string | null>
+  launchedAt: number
+  pollMs?: number
+  log?: Logger
+}
+
+/** How often the loop looks without a watcher, and as the fallback with one. */
+export const WAKE_POLL_MS = 2000
+export const WAKE_FALLBACK_POLL_MS = 10_000
+
+/** While the agent runs: start its first turn, then wake it when messages wait and its hooks say it is idle. Returns how many times it typed a line. */
+export async function runWakeLoop(d: WakeDeps): Promise<number> {
+  let lastWakeAt: number | null = null
+  let lastStartAt: number | null = null
+  let starts = 0
+  let woke = 0
+  // A change seen while a look runs is kept, so the next wait ends at once.
+  let changed = false
+  let kick: (() => void) | null = null
+  let shown: AgyScreen | null = null
+  /** On one of agy's own screens? Said in the log once per screen; a line typed now would answer it. */
+  const onItsOwnScreen = async (): Promise<boolean> => {
+    const now = agyScreenOf(d.screen ? await d.screen().catch(() => null) : null)
+    if (now && now !== shown) await d.log?.(`antigravity: ${AGY_SCREEN_SAYS[now]} seeyourai does not answer it, so nothing is typed until the owner does, in its terminal`)
+    if (!now && shown) await d.log?.('antigravity: its own screen is gone')
+    shown = now
+    return now !== null
+  }
+  const stop = d.watch?.(() => {
+    changed = true
+    kick?.()
+  })
+  const pollMs = d.pollMs ?? (stop ? WAKE_FALLBACK_POLL_MS : WAKE_POLL_MS)
+  try {
+    while (d.alive()) {
+      if (!changed) await Promise.race([d.sleep(pollMs), new Promise<void>(r => (kick = r))])
+      changed = false
+      kick = null
+      if (!d.alive()) break
+      try {
+        const state: AgyState | undefined = parseAgyState(await d.readState())
+        const now = d.now()
+        if (decideStart({ state, starts, lastStartAt, now, launchedAt: d.launchedAt })) {
+          if (await onItsOwnScreen()) continue
+          await d.wake(START_LINE)
+          lastStartAt = now
+          starts++
+          woke++
+          await d.log?.(starts === 1 ? 'antigravity: no turn yet since the launch: started one, so its mail and web servers run' : `antigravity: still no turn since the launch: typed the start line again (${starts} of ${START_TRIES})`)
+          continue
+        }
+        const pending = await d.pending()
+        if (decideWake({ state, pending, lastWakeAt, now, launchedAt: d.launchedAt })) {
+          if (await onItsOwnScreen()) continue
+          await d.wake(WAKE_LINE)
+          lastWakeAt = now
+          woke++
+          await d.log?.(`antigravity: ${pending} message(s) waiting and it is idle: woke it`)
+        }
+      } catch {
+        // a look that failed: the next one tries again
+      }
+    }
+  } finally {
+    stop?.()
+  }
+  return woke
+}
+
+export interface AgyOnceOpts {
+  staggerMs?: number
+  /** The bot's screen, read when the agent has exited. Default its tmux pane. */
+  screen?: () => Promise<string | null>
+  /** How a line is typed into it; default into its tmux session. */
+  wake?: (line: string) => Promise<void>
+  sleep?: (ms: number) => Promise<void>
+  pollMs?: number
+  /** Its screen while it runs, before a line is typed. Default its tmux pane. */
+  paneNow?: () => Promise<string | null>
+}
+
+/** Watch the agent inbox (a message dropped) and the state file (a hook ran); a watch that fails leaves the poll. */
+export function watchWake(stateDir: string, inbox: string, changed: () => void): () => void {
+  const closers: Array<() => void> = []
+  for (const [dir, only] of [[inbox, null], [stateDir, AGY_STATE]] as const) {
+    try {
+      const w = fsWatch(dir, (_e, name) => {
+        if (!only || name === only) changed()
+      })
+      w.on('error', () => {})
+      closers.push(() => w.close())
+    } catch {
+      // no watch: the fallback poll still looks
+    }
+  }
+  return () => closers.forEach(c => c())
+}
+
+export async function runAgyOnce(ctx: BotContext, log: Logger, fastExits = 0, o: AgyOnceOpts = {}): Promise<number> {
+  await provisionAgyFolder(ctx, log)
+  await writeFile(launchFastExitsPath(ctx.stateDir), `${fastExits}\n`).catch(() => {})
+  await awaitLaunchSlot(ctx.seeyouraiHome, log, o.staggerMs)
+  if (process.stdout.isTTY) process.stdout.write(`${'\n'.repeat(process.stdout.rows || 50)}\x1b[H\x1b[J`)
+
+  await log(`launching (Antigravity, experimental): ${ctx.botCmd}  (cwd=${ctx.botDir})`)
+  noteRunning(ctx)
+  const launchedAt = Date.now()
+  const child = Bun.spawn(['sh', '-c', ctx.botCmd], { cwd: ctx.botDir, env: ctx.childEnv, stdio: ['inherit', 'inherit', 'inherit'] })
+  let running = true
+  void child.exited.then(() => {
+    running = false
+  })
+
+  const fileLog = makeLogger(ctx.logFile)
+  const inbox = join(ctx.stateDir, AGENT_INBOX)
+  await mkdir(inbox, { recursive: true }).catch(() => {})
+  const wake = o.wake ?? (tmuxAvailable() ? async (line: string) => {
+    await sendKeysLiteral(ctx.tmuxSession, line)
+    await sendEnter(ctx.tmuxSession)
+  } : null)
+  const woken = wake
+    ? runWakeLoop({
+        alive: () => running,
+        now: Date.now,
+        readState: () => readFile(join(ctx.stateDir, AGY_STATE), 'utf8').catch(() => null),
+        pending: async () => readPending(inbox).length,
+        wake,
+        sleep: o.sleep ?? (ms => new Promise(r => setTimeout(r, ms))),
+        watch: changed => watchWake(ctx.stateDir, inbox, changed),
+        screen: o.paneNow ?? (async () => (tmuxAvailable() ? capturePane(ctx.tmuxSession) : null)),
+        launchedAt,
+        pollMs: o.pollMs,
+        log: fileLog,
+      })
+    : Promise.resolve(0)
+
+  const exitCode = await child.exited
+  await woken
+  const screen = o.screen ?? (async () => (tmuxAvailable() && (await hasSession(ctx.tmuxSession)) ? capturePane(ctx.tmuxSession) : null))
+  await log(exitLine(exitCode, lastWords(await screen().catch(() => null))))
+  return exitCode
+}

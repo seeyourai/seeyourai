@@ -6,6 +6,7 @@ import { makeLogger } from '../lib/core/log.ts'
 import { resolveBotContext } from '../lib/bot/config.ts'
 import { cmdInject } from '../commands/inject.ts'
 import { cmdReplyFallback } from '../commands/reply-fallback.ts'
+import { cmdAgyHook } from '../commands/agy-hook.ts'
 import { runWatchdogLoop } from '../commands/watchdog.ts'
 import { switchDefaultBypassAt } from '../commands/bot-permissions.ts'
 import { notifyRestart } from '../commands/notify.ts'
@@ -21,16 +22,16 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'channel', 'asset', 'daemon-unit'].includes(args[0] ?? ''),
+  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'channel', 'asset', 'daemon-unit'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
 
 // What the harness runs itself: the dashboard service (daemon), the plan hook (limits-context),
-// a channel's inject, a provider bot's Stop hook (reply-fallback), the talk-journal worker
-// (journal), a bot's watchdog loop (watchdog) and its restart message (notify-restart). A bot's
-// channel servers (channel), and for install.sh a file of the harness's (asset) and whose the
-// dashboard service is (daemon-unit).
+// a channel's inject, a provider bot's Stop hook (reply-fallback), an Antigravity bot's hooks
+// (agy-hook), the talk-journal worker (journal), a bot's watchdog loop (watchdog) and its
+// restart message (notify-restart). A bot's channel servers (channel), and for install.sh a
+// file of the harness's (asset) and whose the dashboard service is (daemon-unit).
 async function cmdInternal(args: string[]): Promise<void> {
   const sub = args[0]
 
@@ -81,6 +82,12 @@ async function cmdInternal(args: string[]): Promise<void> {
   // A provider bot's Stop hook: silent, and never a failure.
   if (sub === 'reply-fallback') {
     await cmdReplyFallback()
+    process.exit(0)
+  }
+
+  // An Antigravity bot's lifecycle hook (PreInvocation, Stop): answers agy, never fails.
+  if (sub === 'agy-hook') {
+    await cmdAgyHook(args.slice(1))
     process.exit(0)
   }
 

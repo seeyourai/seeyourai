@@ -35,6 +35,7 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 - [Schedules](SCHEDULES.md): prompts that run on a cron line
 - [Sync](SYNC.md): the brain is a git repo, committed and pushed as it changes
 - [Ollama](OLLAMA.md): run a bot on a local model instead of your Claude plan (experimental)
+- [Antigravity](ANTIGRAVITY.md): run a bot on Google's Antigravity CLI instead of Claude Code (experimental)
 
 ## Channels
 

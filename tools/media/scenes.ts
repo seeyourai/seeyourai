@@ -5,6 +5,7 @@
 // This file only lists scenes; it imports no browser and starts nothing, so a test can read it.
 
 import type { Scene } from './scene-kit.ts'
+import { scenes as antigravity } from './scenes/antigravity.ts'
 import { scenes as appNotice } from './scenes/app-notice.ts'
 import { scenes as board } from './scenes/board.ts'
 import { scenes as botList } from './scenes/bot-list.ts'
@@ -42,7 +43,7 @@ import { scenes as updateBanner } from './scenes/update-banner.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...remoteTabs, ...botList, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...chatCode, ...callSpeed, ...capacity, ...settings, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...chatCode, ...callSpeed, ...capacity, ...settings, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {

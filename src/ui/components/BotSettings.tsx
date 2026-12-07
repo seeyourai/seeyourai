@@ -2,7 +2,8 @@
 // serves, Model & effort, how it is reached, and its .env as controls. Page: views/BotPage.tsx.
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { api, modelMix, modelNotes, money, relative, shortModel, type ConfigEntry } from '../api.ts'
+import { api, modelMix, modelNotes, money, relative, shortModel, type BotModelInfo, type ConfigEntry } from '../api.ts'
+import { agyModel } from '../run-label.ts'
 import { usePoll } from '../hooks.ts'
 import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { ErrorBox, Loading } from './basics.tsx'
@@ -90,7 +91,7 @@ function Toggle({ id, checked, onChange, children }: { id: string; checked: bool
   )
 }
 
-function BotCmdEditor({ value, busy, onSave, ollama }: { value: string; busy: boolean; onSave: (v: string) => void; ollama?: boolean }) {
+function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; busy: boolean; onSave: (v: string) => void; ollama?: boolean; agy?: boolean }) {
   const [base, setBase] = useState('claude')
   const [model, setModel] = useState('')
   const [effort, setEffort] = useState('')
@@ -141,6 +142,9 @@ function BotCmdEditor({ value, busy, onSave, ollama }: { value: string; busy: bo
           This bot runs on Ollama: its model is chosen above, and channels and --remote-control do nothing.
         </div>
       )}
+      {agy ? (
+        <div className={NOTE}>This bot runs on Antigravity: its model is chosen in Model &amp; effort above.</div>
+      ) : (<>
       <div className="flex flex-wrap gap-x-3 gap-y-2.5">
         <Choice label="Model" value={model} options={modelOpts} onChange={v => { setModel(v); setDirty(true) }} />
         <Choice label="Effort" value={effort} options={effortOpts} onChange={v => { setEffort(v); setDirty(true) }} />
@@ -149,6 +153,7 @@ function BotCmdEditor({ value, busy, onSave, ollama }: { value: string; busy: bo
         Effort is how much thinking each turn spends — the other half of cost, alongside the model.
         Unset inherits the session default. Lower it for bots that mostly tick; leave it high where the bot judges work or debugs failures.
       </div>
+      </>)}
       <div className="flex flex-wrap gap-x-4">
         {BOOL_FLAGS.map(f => (
           <Toggle key={f.flag} id={`flag-${f.flag}`} checked={flags.has(f.flag)} onChange={on => toggleFlag(f.flag, on)}>
@@ -231,6 +236,7 @@ export function ModelEffortPanel({ bot }: { bot: string }) {
       {note && <span className={NOTE}>{note}</span>}
     </div>
   )
+  if (m.harness === 'antigravity') return <AgyModelPanel bot={bot} m={m} row={row} />
   return (
     <Card className={BOX}>
       <div className={`${MONO} mb-2`}>Model &amp; effort</div>
@@ -242,6 +248,64 @@ export function ModelEffortPanel({ bot }: { bot: string }) {
       {row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
       <div className={`${NOTE} mt-1.5`}>
         The model is read from the bot's latest turn. Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.
+      </div>
+    </Card>
+  )
+}
+
+// An Antigravity bot: the models `agy models` lists (read once when the page opens; no model
+// call), saved as --model in its launch command, which applies when it restarts. If agy cannot be
+// run here, the list holds its current model only.
+function AgyModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (label: string, value: ReactNode, note?: string) => ReactNode }) {
+  const [choices, setChoices] = useState<NonNullable<BotModelInfo['choices']> | null>(null)
+  const [pick, setPick] = useState(m.configured ?? '')
+  const [saved, setSaved] = useState(m.configured ?? '')
+  const [busy, setBusy] = useState(false)
+  const [restartDue, setRestartDue] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    api.botModelChoices(bot, true).then(r => { if (live) setChoices(r.choices ?? null) }, e => { if (live) setErr(e instanceof Error ? e.message : String(e)) })
+    return () => { live = false }
+  }, [bot])
+  const listed = choices?.models ?? []
+  const options = [{ value: '', label: "agy's default" }, ...listed.map(c => ({ value: c.id, label: c.label }))]
+  for (const id of [m.configured, m.observed?.model]) {
+    if (id && !options.some(o => o.value === id)) options.push({ value: id, label: `${agyModel(id).model || id} (current)` })
+  }
+  const save = async () => {
+    setBusy(true); setErr(null)
+    try { const r = await api.setBotModel(bot, pick); setSaved(r.configured ?? ''); setRestartDue(true) }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  const restart = async () => {
+    if (!window.confirm(`Restart "${bot}" to apply config changes? This interrupts its work.`)) return
+    setBusy(true); setErr(null)
+    try { const r = await api.restartBot(bot); if (r.ok) setRestartDue(false); else setErr('restart failed') }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  return (
+    <Card className={BOX}>
+      <div className={`${MONO} mb-2`}>Model &amp; effort</div>
+      {row('Running on', m.observed
+        ? <><b title={m.observed.model}>{agyModel(m.observed.model).model}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>
+        : <span className="text-faint">not seen yet</span>,
+      m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
+      <div className="mt-1 flex flex-wrap items-end gap-2">
+        <Choice label="Model" value={pick} options={options} onChange={setPick} />
+        <Button disabled={busy || pick === saved} onClick={save}>{busy ? '…' : 'Save'}</Button>
+      </div>
+      {err && <ErrorBox error={err} />}
+      {restartDue && (
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <span className="text-sm text-warn">⚠️ Saved to disk — restart to apply.</span>
+          <Button variant="destructive" disabled={busy} onClick={restart}>Restart to apply</Button>
+        </div>
+      )}
+      <div className={`${NOTE} mt-1.5`}>
+        {choices === null ? 'Asking agy which models it has…' : choices.error && !listed.length ? `agy could not list its models here (${choices.error}).` : 'The models agy lists. The effort is part of each model.'}
       </div>
     </Card>
   )
@@ -341,7 +405,7 @@ export function BotConfigPanel({ bot }: { bot: string }) {
                 )}
                 {g.title === 'Launch command' && <PermissionModePanel bot={bot} edits={edits} onChanged={() => void changed()} />}
                 {cmd.map(e => (
-                  <BotCmdEditor key={e.key} value={e.value} ollama={entries.some(x => x.key === 'BOT_PROVIDER' && x.value !== '')} busy={busy === e.key} onSave={v => save(e.key, v)} />
+                  <BotCmdEditor key={e.key} value={e.value} ollama={entries.some(x => x.key === 'BOT_PROVIDER' && x.value !== '')} agy={entries.some(x => x.key === 'BOT_HARNESS' && /^(antigravity|agy)$/i.test(x.value.trim()))} busy={busy === e.key} onSave={v => save(e.key, v)} />
                 ))}
                 {rows.map(e => (
                   <ConfigRow key={e.key} entry={e} busy={busy === e.key}

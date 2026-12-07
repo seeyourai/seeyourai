@@ -62,6 +62,7 @@ import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactio
 import { parseSurface } from '../../src/lib/channels/surface.ts'
 import { isReplyTo, replyNoteFor, validReplyTo } from '../../src/lib/channels/chat-reply.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
+import { pushToAgent } from '../agent-inbox.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
 import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writeWebStore } from '../../src/lib/bot/history.ts'
 import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from './permissions.ts'
@@ -471,8 +472,8 @@ function notifyAll(): void {
     for (const { content, meta } of got.items) {
       const what = `${meta.kind === 'reaction' ? 'reaction' : 'inbound'} id=${meta.id || '?'} thread=${tid}`
       process.stderr.write(`web channel: delivering ${what} to ${SELF}\n`)
-      mcp
-        .notification({ method: 'notifications/claude/channel', params: { content, meta } })
+      // A notification for Claude Code; a file in the agent inbox for a hook-delivered tool (../agent-inbox.ts).
+      pushToAgent(mcp, 'web', { content, meta })
         .then(() => {
           process.stderr.write(`web channel: delivered ${what}\n`)
           if (meta.kind !== 'reaction') noteReached(tid, meta.id!)

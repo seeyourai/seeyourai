@@ -1,0 +1,49 @@
+/**
+ * Where a channel server hands an inbound message to its agent.
+ *
+ * Claude Code takes a `notifications/claude/channel` notification. A tool without channel
+ * notifications (Antigravity, src/lib/harness/antigravity.ts) is started with
+ * BOT_CHANNEL_DELIVERY=hook and BOT_AGENT_INBOX=<dir>: each message is then written to that
+ * directory as one JSON file, and the agent's own hooks take it from there. Written to a
+ * temporary name and renamed, so a hook never reads half a message. Same content and meta
+ * either way, so the agent sees the same envelope.
+ */
+import { mkdirSync, renameSync, writeFileSync } from 'fs'
+import { randomBytes } from 'crypto'
+import { join } from 'path'
+
+export interface ChannelMessage {
+  content: string
+  meta: Record<string, string>
+}
+
+interface Notifier {
+  notification(n: { method: string; params: ChannelMessage }): Promise<void>
+}
+
+/** Hook delivery: the agent inbox to write to, or null for channel notifications. */
+export function agentInboxOf(env: Record<string, string | undefined>): string | null {
+  return env.BOT_CHANNEL_DELIVERY === 'hook' && env.BOT_AGENT_INBOX ? env.BOT_AGENT_INBOX : null
+}
+
+/** Write one message into the agent inbox; returns its file name. Names sort in arrival order. */
+export function dropForAgent(dir: string, source: string, msg: ChannelMessage, now: number = Date.now()): string {
+  mkdirSync(dir, { recursive: true })
+  const name = `${String(now).padStart(15, '0')}-${source}-${randomBytes(3).toString('hex')}.json`
+  const tmp = join(dir, `.${name}.tmp`)
+  writeFileSync(tmp, JSON.stringify({ source, content: msg.content, meta: msg.meta }))
+  renameSync(tmp, join(dir, name))
+  return name
+}
+
+/** Hand `msg` to the agent the way this launch takes it. */
+export function pushToAgent(mcp: Notifier, source: string, msg: ChannelMessage, env: Record<string, string | undefined> = process.env): Promise<void> {
+  const dir = agentInboxOf(env)
+  if (!dir) return mcp.notification({ method: 'notifications/claude/channel', params: msg })
+  try {
+    dropForAgent(dir, source, msg)
+    return Promise.resolve()
+  } catch (e) {
+    return Promise.reject(e)
+  }
+}

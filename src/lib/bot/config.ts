@@ -16,6 +16,8 @@ import { isRestrictedBot } from './restricted.ts'
 import { showSuperprojectWorkingTree } from '../system/git.ts'
 import { selfBinDirs, toolDirs } from '../system/tool-dirs.ts'
 import { applyProviderEnv, dropLeakedProviderEnv, providerBotCmd, resolveProvider, type BotProvider } from './provider.ts'
+import { HARNESS_KEY, harnessOf, type HarnessKind } from '../harness/harness.ts'
+import { applyAgyEnv } from '../harness/antigravity.ts'
 
 export const NOTIFY_CMD_INTERNAL_TELEGRAM = 'internal:telegram'
 
@@ -47,6 +49,10 @@ export interface BotContext {
   restricted: boolean
   /** Set when this bot runs on a non-Anthropic endpoint. See lib/bot/provider.ts. */
   provider?: BotProvider
+  /** The agent tool in its session (BOT_HARNESS, lib/harness/harness.ts); absent = Claude Code. */
+  harness?: HarnessKind
+  /** Why its declared tool cannot be launched; the watchdog refuses to start it. */
+  harnessError?: string
   raw: EnvRecord
   /** Environment prepared for spawning $BOT_CMD or other bot-scoped children. */
   childEnv: Record<string, string>
@@ -138,7 +144,10 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   const botName = opts.botNameOverride || raw.BOT_NAME || 'bot'
   const tmuxSession = sessionOf(botName, raw)
   const branch = raw.BRANCH || 'main'
-  let botCmd = raw.BOT_CMD || 'claude'
+  const chosen = harnessOf(raw)
+  const harness = chosen.harness.kind
+  let harnessError = chosen.error
+  let botCmd = raw.BOT_CMD || chosen.harness.defaultCmd
 
   // --- Remote Control session name --------------------------------------------
   if (
@@ -152,7 +161,9 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
     botCmd = `${botCmd} --remote-control-session-name-prefix '${rcName}' -n '${rcName}'`
   }
 
-  const provider = resolveProvider({ raw, ambient, seeyouraiHome, botName, botCmd })
+  // A model provider is a Claude Code setting (lib/bot/provider.ts): another tool picks its own model.
+  if (harness !== 'claude-code' && raw.BOT_PROVIDER) harnessError ??= `BOT_PROVIDER is for Claude Code bots; this one has ${HARNESS_KEY}=${raw[HARNESS_KEY]}`
+  const provider = harness === 'claude-code' ? resolveProvider({ raw, ambient, seeyouraiHome, botName, botCmd }) : undefined
   if (provider) botCmd = providerBotCmd(provider, botCmd)
 
   const schedulesDir = join(botDir, 'schedules')
@@ -232,6 +243,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   childEnv.BOT_RESTRICTED = restricted ? '1' : '0'
   // The channels write the bot's conversations into its repo (docs/SYNC.md). Both ways, like the above.
   childEnv.HISTORY_TO_REPO = historyEnabled(raw) ? 'on' : 'off'
+  if (harness === 'antigravity') applyAgyEnv(childEnv, stateDir)
 
   return {
     seeyouraiHome,
@@ -256,6 +268,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
     botEnvPath,
     restricted,
     ...(provider ? { provider } : {}),
+    ...(harness !== 'claude-code' ? { harness } : {}),
+    ...(harnessError ? { harnessError } : {}),
     raw,
     childEnv,
   }
