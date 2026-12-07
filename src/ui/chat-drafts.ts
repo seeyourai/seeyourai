@@ -7,6 +7,8 @@ export interface DraftStore {
   /** Keep `text` for this box; empty (or only spaces) forgets it. */
   set(bot: string, thread: string, text: string): void
   clear(bot: string, thread: string): void
+  /** Does any box hold unsent text? (A page that reloads itself must not lose it.) */
+  any(): boolean
 }
 
 export function createDraftStore(): DraftStore {
@@ -19,6 +21,7 @@ export function createDraftStore(): DraftStore {
       else drafts.delete(key(bot, thread))
     },
     clear: (bot, thread) => { drafts.delete(key(bot, thread)) },
+    any: () => drafts.size > 0,
   }
 }
 
