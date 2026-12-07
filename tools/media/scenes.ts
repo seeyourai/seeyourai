@@ -28,10 +28,11 @@ import { scenes as rightNow } from './scenes/right-now.ts'
 import { scenes as talkChat } from './scenes/talk-chat.ts'
 import { scenes as talkMute } from './scenes/talk-mute.ts'
 import { scenes as talkOpen } from './scenes/talk-open.ts'
+import { scenes as talkWide } from './scenes/talk-wide.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...remoteTabs, ...botList, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...chatMedia, ...capacity, ...settings, ...permissions, ...buddy, ...appNotice, ...notifyRow]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...remoteTabs, ...botList, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...capacity, ...settings, ...permissions, ...buddy, ...appNotice, ...notifyRow]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {
