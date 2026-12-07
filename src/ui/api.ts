@@ -742,6 +742,8 @@ export interface ChatLine {
   from_host?: string
   /** Which surface it was typed on (lib/channels/surface.ts). Absent = unknown. */
   surface?: Surface
+  /** The id of the message this one answers (lib/channels/chat-reply.ts). */
+  replyTo?: string
 }
 export interface VoiceAvailability {
   /** early: the host knows `?early=1`. Absent = it does not, and would queue such a clip like any other: do not send one. */
@@ -979,21 +981,22 @@ export const api = {
   chatSearch: (bot: string, thread: string, q: string) =>
     getJSON<{ hits: SearchHit[]; more: boolean }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/search?${new URLSearchParams({ q })}`),
-  chatSend: (bot: string, thread: string, text: string) =>
+  chatSend: (bot: string, thread: string, text: string, replyTo?: string) =>
     postJSON<{ ok: true; id: string; thread: string }>(
-      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text, surface: currentSurface() }),
+      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text, surface: currentSurface(), ...(replyTo ? { replyTo } : {}) }),
   // 👍 a message, or remove=true to take it back. Answers with the message's reactions.
   chatReact: (bot: string, thread: string, target: string, emoji: string, remove?: boolean) =>
     postJSON<{ ok: true; target: string; emoji: string; on: boolean; reactions: ReactionSummary[] }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/react`,
       remove === undefined ? { target, emoji } : { target, emoji, remove }),
   // Share files plus an optional caption: one "in" line naming each stored file by path (attachmentMessage in chat.ts).
-  chatAttach: (bot: string, thread: string, files: File[], caption = '') => {
+  chatAttach: (bot: string, thread: string, files: File[], caption = '', replyTo?: string) => {
     const form = new FormData()
     for (const f of files) form.append('file', f, f.name)
     if (caption.trim()) form.append('text', caption)
     const surface = currentSurface()
     if (surface) form.append('surface', surface)
+    if (replyTo) form.append('replyTo', replyTo)
     return requestJSON<{ ok: true; id: string; thread: string }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/attach`, { method: 'POST', body: form })
   },

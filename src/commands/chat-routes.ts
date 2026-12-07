@@ -67,10 +67,10 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
       if (!ref) return Response.json({ error: `unknown bot '${botName}'` }, { status: 404 })
       const sendInto = async (thread: string): Promise<Response> => {
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
-        const body = (await req.json().catch(() => ({}))) as { text?: string; surface?: unknown }
+        const body = (await req.json().catch(() => ({}))) as { text?: string; surface?: unknown; replyTo?: unknown }
         const text = String(body.text ?? '')
         if (!text) return Response.json({ error: 'text required' }, { status: 400 })
-        const rec = await appendMessage(home, botName, thread, 'in', text, fromHost, parseSurface(body.surface))
+        const rec = await appendMessage(home, botName, thread, 'in', text, fromHost, parseSurface(body.surface), body.replyTo)
         return Response.json({ ok: true, id: rec.id, thread }, nostore)
       }
 
@@ -111,7 +111,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
             }),
           )
         }
-        const rec = await appendMessage(home, botName, thread, 'in', attachmentMessage(caption, saved), fromHost, parseSurface(form.get('surface')))
+        const rec = await appendMessage(home, botName, thread, 'in', attachmentMessage(caption, saved), fromHost, parseSurface(form.get('surface')), form.get('replyTo'))
         return Response.json(
           { ok: true, id: rec.id, thread, attachments: saved.map(a => ({ id: a.id, name: a.name, size: a.size, contentType: a.contentType })) },
           nostore,

@@ -19,6 +19,7 @@ import { readTail } from '../lib/claude/transcript.ts'
 import { spokenText } from '../lib/talk/talk-journal.ts'
 import { parseSurface, type Surface } from '../lib/channels/surface.ts'
 import { PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
+import { validReplyTo } from '../lib/channels/chat-reply.ts'
 import { markerLine } from '../lib/channels/chat-markers.ts'
 import { matchIndex, normalizeQuery, SEARCH_LIMIT, snippetOf, type SearchResult } from '../lib/channels/chat-search.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
@@ -36,6 +37,8 @@ export interface ChatMessage {
   fallback_for?: string[]
   /** Folded from the thread's reaction lines; absent when there are none. */
   reactions?: ReactionSummary[]
+  /** The id of the message this one answers (lib/channels/chat-reply.ts). Absent = not a reply. */
+  replyTo?: string
 }
 export interface ThreadInfo {
   id: string
@@ -367,8 +370,11 @@ export async function appendMessage(
   text: string,
   fromHost?: string,
   surface?: Surface,
+  replyTo?: unknown,
 ): Promise<ChatMessage> {
-  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}) }
+  // Only a message that is in this thread; anything else is dropped without a word.
+  const reply = replyTo === undefined || replyTo === null || replyTo === '' ? undefined : validReplyTo(replyTo, await readThread(home, bot, threadId, 0))
+  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}), ...(reply ? { replyTo: reply } : {}) }
   return appendThreadLine(home, bot, threadId, rec)
 }
 

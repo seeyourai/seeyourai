@@ -52,6 +52,7 @@ export const STAGES = {
   'home-channels': { host: 'demo-host', port: 4397, about: 'three bots whose last word was on Telegram, mail and web chat, and another computer with two more' },
   'chat-media': { host: 'demo-host', port: 4388, env: () => ({ SEEYOURAI_MEDIA_FFMPEG: Bun.which('ffmpeg') ?? '' }), about: 'one bot whose chat has an album of four pictures, a short video and a PDF' },
   'chat-status': { host: 'demo-host', port: 4388, about: 'one bot with a short chat, to send a message into: the sending, working and not-sent signs' },
+  'chat-reply': { host: 'demo-host', port: 4388, about: 'one bot with a short chat that has a reply from each side, to start another reply in' },
   'chat-history': { host: 'demo-host', port: 4388, about: 'one bot whose chat is 148 messages over five days, to scroll back through' },
   capacity: {
     host: 'demo-host', port: 4395, about: 'three bots and their sub-agents, by model and depth, and the plan meter',
