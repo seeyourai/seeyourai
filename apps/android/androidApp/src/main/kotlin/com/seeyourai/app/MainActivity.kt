@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import android.graphics.Color
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -14,8 +16,13 @@ class MainActivity : ComponentActivity() {
     private lateinit var store: AndroidServerStore
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // Transparent bars either way (no grey scrim); SystemBars sets the icons from the page's colour.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
+        SystemBars.restore(this)
         store = AndroidServerStore(this)
         if (savedInstanceState == null) handle(intent)
         setContent { key(generation.intValue) { App(store) } }
