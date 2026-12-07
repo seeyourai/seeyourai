@@ -11,7 +11,7 @@
 // then the recorder never starts and the timer stays 0:00.
 
 import type { Page } from 'playwright-core'
-import { APP_BRIDGE, MIC_STANDIN, shot, tapCall, until, type Scene } from '../scene-kit.ts'
+import { APP_BRIDGE, MIC_STANDIN, RECORDING, shot, tapCall, until, type Scene } from '../scene-kit.ts'
 import { speak } from './talk-chat.ts'
 
 const BOT = 'helperbot'
@@ -19,9 +19,10 @@ const base = { motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, size
 const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .psdk-mini:not([disabled])')`
 /**
  * While a hold records, the buddy's eye rings follow the microphone in real time: two renders of the
- * same page differ by up to ~1,600 px (3 runs, 6 December 2026), all inside the buddy's head.
+ * same page differ by up to ~1,600 px (3 runs, 6 December 2026), and by 3,014 px on a machine under
+ * heavy load (9 scenes at once with 6 busy processes, 7 December 2026), all inside the buddy's head.
  */
-const HOLD_NOISE = 2_500
+const HOLD_NOISE = 3_500
 /** The buddy is driven by the live microphone in real time: renders differ by up to ~20,000 px (as talk-live). */
 const LIVE_NOISE = 25_000
 /** Page time the live scenes start at (talk-live starts the same way, so the buddy is at the same point of its motion). */
@@ -31,6 +32,9 @@ const ANSWER = 'Done. I will ping you at 4:00.'
 /** Page time it is said at: Live has been listening a few seconds by then. */
 const SAY_AT = START + 5_000
 // (The call screen's timer counts page time from START and shootAt is fixed, so it reads the same in every run.)
+
+/** Live has heard the microphone open and is listening: not before, or the clock moves first. */
+const LISTENING = `document.querySelector('.call-screen')?.textContent.includes('Listening')`
 
 const startLive = async (page: Page) => {
   await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
@@ -58,6 +62,9 @@ const holdStart = async (page: Page) => {
   await page.mouse.move(at.x, at.y)
   await page.mouse.down()
   // The recorder opens the mic in real time; page time stands still meanwhile, so the timer starts at START.
+  // The bar is there from the press, but its timer starts when the recorder runs, and on a busy machine
+  // that is later: wait for the button to say it is recording (RECORDING), or the clock moves first.
+  await until(page, RECORDING, false, 'the recorder running')
   await until(page, `!!document.querySelector('.psdk-recbar')`, false, 'the recording bar')
   return at
 }
@@ -70,6 +77,7 @@ export const scenes: Scene[] = [
     ...base, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       await startLive(page)
+      await until(page, LISTENING, true, 'the call listening')
       await until(page, `!!document.querySelector('.call-row .psdk-mute')`, true, 'the mute button')
       await page.evaluate(() => (document.querySelector('.call-row .psdk-mute') as HTMLElement).click())
     },
@@ -81,7 +89,7 @@ export const scenes: Scene[] = [
     ...base, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       await startLive(page)
-      await until(page, `document.querySelector('.call-screen')?.textContent.includes('Listening')`, true, 'the call listening')
+      await until(page, LISTENING, true, 'the call listening')
       // Said at a fixed page time; the browser voice gives a line about 7 s (dom-base.ts's guard), so it is shot well inside that.
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + SAY_AT)
       await speak(page, ANSWER)
@@ -94,6 +102,7 @@ export const scenes: Scene[] = [
     ...base, ready: chatReady, init: `${MIC_STANDIN};${APP_BRIDGE}`,
     act: async page => {
       await startLive(page)
+      await until(page, LISTENING, true, 'the call listening')
       await until(page, `!!document.querySelector('.call-row .psdk-speaker')`, true, 'the speaker button')
       await page.evaluate(() => (document.querySelector('.call-row .psdk-speaker') as HTMLElement).click())
     },
@@ -135,7 +144,7 @@ export const scenes: Scene[] = [
     ...base, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       await startLive(page)
-      await until(page, `document.querySelector('.call-screen')?.textContent.includes('Listening')`, true, 'the call listening')
+      await until(page, LISTENING, true, 'the call listening')
     },
     then: `!!document.querySelector('.call-mic [aria-checked="true"]') && !!document.querySelector('.call-row .psdk-mute')`,
     maxChanged: LIVE_NOISE, shootAt: 40_000, final: `document.querySelector('.call-mic [aria-checked="true"]')?.textContent === 'Open mic'`,
@@ -178,6 +187,7 @@ export const scenes: Scene[] = [
     act: async page => {
       await startLive(page)
       await until(page, goReady, true, 'the big mic')
+      await until(page, LISTENING, true, 'the call listening')
       await until(page, `!!document.querySelector('.call-row .psdk-speaker')`, true, 'the speaker button')
       await pressMic(page, true)
     },

@@ -170,7 +170,8 @@ export const scenes: Scene[] = [
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + 15_000)
       await tapCall(page)
     },
-    then: `!!document.querySelector('.call-screen .call-row .psdk-mute')`,
+    // Listening, not just the call screen: the microphone opens in real time, and the picture must not be taken before it has.
+    then: `!!document.querySelector('.call-screen .call-row .psdk-mute') && document.querySelector('.call-screen')?.textContent.includes('Listening')`,
     // The buddy is driven by the live microphone, in real time: two renders differ by up to ~20,000 px. Live talk ends by itself after 60 s of quiet (page time): shoot well before that.
     maxChanged: 25_000, shootAt: 40_000, final: `document.querySelector('.call-screen')?.textContent.includes('Listening')`,
   }),

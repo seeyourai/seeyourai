@@ -6,7 +6,7 @@
 // page's clock paused, as talk-mute.ts: the timer is the page's clock, so it reads the same every run.
 
 import type { Page } from 'playwright-core'
-import { COMPOSER_NOISE, MIC_STANDIN, shot, until, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, MIC_STANDIN, RECORDING, shot, until, type Scene } from '../scene-kit.ts'
 
 const BOT = 'helperbot'
 const base = { motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, size: [390, 844] as [number, number] } as const
@@ -52,6 +52,8 @@ export const scenes: Scene[] = [
       const box = (await page.locator('.chat-composer .psdk-mini').boundingBox())!
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
       await page.mouse.down()
+      // The timer starts when the recorder runs, not at the press: wait for that before the clock moves.
+      await until(page, RECORDING, false, 'the recorder running')
       await until(page, `!!document.querySelector('.psdk-recbar')`, false, 'the recording bar')
     },
     then: `!!document.querySelector('.psdk-recbar .psdk-recbar-time') && !!document.querySelector('.psdk-lock')`,
