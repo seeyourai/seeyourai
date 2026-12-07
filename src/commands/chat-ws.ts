@@ -1,4 +1,4 @@
-// The dashboard's live chat socket, /ws/chat/<bot>/<threadId>: the thread's history on open,
+// The dashboard's live chat socket, /ws/chat/<bot>/<threadId>: the newest FIRST_LOOK messages on open,
 // then each new message. Push-only; sends are HTTP POSTs that append to the thread file, which
 // is watched here.
 //
@@ -14,6 +14,7 @@ import { watch, type FSWatcher } from 'node:fs'
 import { dirname } from 'node:path'
 import type { ServerWebSocket } from 'bun'
 import { defaultHome, readThread, threadPath, type ChatMessage } from './chat.ts'
+import { FIRST_LOOK } from '../lib/channels/chat-page.ts'
 import { reactionsSig } from '../lib/channels/chat-reactions.ts'
 import { CANVAS_FILE } from '../lib/channels/canvas.ts'
 import { canvasPath, loadCanvas } from './canvas.ts'
@@ -24,6 +25,8 @@ export interface ChatSocketData {
   thread: string
   home: string
   sent: number // messages already pushed to this client (dedupe offset)
+  /** ?after=<id> on the socket's address: the newest message the page already holds, so a reconnect replays what came after it. */
+  resumeAfter?: string
   /** Per message id, the reactions this client was last sent (reactionsSig). */
   reacted?: Map<string, string>
   /** The canvas's `rev` this client was last sent (0: nothing yet, which is also the empty canvas). */
@@ -39,13 +42,14 @@ export function matchChatWs(pathname: string): { bot: string; thread: string } |
   return m ? { bot: decodeURIComponent(m[1]!), thread: decodeURIComponent(m[2]!) } : null
 }
 
-export function makeChatSocketData(bot: string, thread: string, home?: string): ChatSocketData {
-  return { kind: 'chat', bot, thread, home: defaultHome(home), sent: 0, reacted: new Map() }
+export function makeChatSocketData(bot: string, thread: string, home?: string, resumeAfter?: string): ChatSocketData {
+  return { kind: 'chat', bot, thread, home: defaultHome(home), sent: 0, reacted: new Map(), resumeAfter }
 }
 
 /** The frames for a fresh read of a thread, given what this client was sent: each new message,
- *  then a `reactions` frame for every OLD one whose reactions changed. Updates `reacted`. */
-export function framesFor(msgs: readonly ChatMessage[], sent: number, reacted: Map<string, string>): { frames: string[]; sent: number } {
+ *  then a `reactions` frame for every OLD one whose reactions changed. Updates `reacted`.
+ *  `replayFrom`: messages before this index are not sent (the history on open, see FIRST_LOOK). */
+export function framesFor(msgs: readonly ChatMessage[], sent: number, reacted: Map<string, string>, replayFrom = 0): { frames: string[]; sent: number } {
   const frames: string[] = []
   if (msgs.length < sent) sent = msgs.length // file shrank/rotated — resync
   for (let i = 0; i < sent; i++) {
@@ -58,6 +62,11 @@ export function framesFor(msgs: readonly ChatMessage[], sent: number, reacted: M
   }
   for (let i = sent; i < msgs.length; i++) {
     const m = msgs[i]!
+    // Older than the replay: the page asks for those in pages (GET …?before=); they count as sent.
+    if (i < replayFrom) {
+      reacted.set(m.id, reactionsSig(m))
+      continue
+    }
     reacted.set(m.id, reactionsSig(m))
     frames.push(JSON.stringify({ type: 'message', message: m }))
   }
@@ -82,7 +91,9 @@ export function chatWebSocketHandler() {
     await pushCanvas(ws)
     const msgs = await readThread(d.home, d.bot, d.thread, 0)
     d.reacted ??= new Map()
-    const r = framesFor(msgs, d.sent, d.reacted)
+    // On open: the newest FIRST_LOOK, or, for a page that holds lines already, everything after its newest.
+    const resumeAt = d.resumeAfter ? msgs.findIndex(m => m.id === d.resumeAfter) : -1
+    const r = framesFor(msgs, d.sent, d.reacted, d.sent === 0 ? (resumeAt >= 0 ? resumeAt + 1 : msgs.length - FIRST_LOOK) : 0)
     d.sent = r.sent
     for (const f of r.frames) {
       try {
@@ -97,7 +108,7 @@ export function chatWebSocketHandler() {
     async open(ws: ServerWebSocket<ChatSocketData>) {
       ws.data.sent = 0
       ws.data.reacted = new Map()
-      await push(ws) // full history on connect
+      await push(ws) // the newest messages on connect
       try {
         ws.data.watcher = watch(threadPath(ws.data.home, ws.data.bot, ws.data.thread), () => void push(ws))
       } catch {

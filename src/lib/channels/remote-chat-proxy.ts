@@ -213,6 +213,19 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
           const after = url.searchParams.get('after') ?? ''
           const waitMs = Math.min(MAX_WAIT_MS, Math.max(0, Math.floor(Number(url.searchParams.get('waitMs')) || 0)))
           if (after && !MSG_ID_RE.test(after)) throw new ProxyError(400, 'bad after= id')
+          // A page (?before=<id>&limit=<n>) goes to the peer as asked. An older peer ignores it and
+          // answers with its newest messages and no `hasMore`; the page then holds nothing new.
+          const before = url.searchParams.get('before') ?? ''
+          if (before && !MSG_ID_RE.test(before)) throw new ProxyError(400, 'bad before= id')
+          const limit = Math.floor(Number(url.searchParams.get('limit')) || 0)
+          if (!(after && waitMs > 0) && (before || limit > 0)) {
+            const q = new URLSearchParams()
+            if (before) q.set('before', before)
+            if (limit > 0) q.set('limit', String(Math.min(limit, 200)))
+            const body = await json<{ messages?: ChatMessage[]; hasMore?: boolean }>(await call(peer, addr.bot, ['threads', tid], { query: q }), `remote host '${peer.name}'`)
+            const page = Array.isArray(body?.messages) ? foldMessages<ChatMessage>(body.messages) : []
+            return Response.json({ bot: addr.address, host: peer.name, thread: tid, messages: page, hasMore: body?.hasMore === true }, { headers: nostore })
+          }
           const messages = after && waitMs > 0 ? await longPoll(peer, addr.bot, tid, after, waitMs) : await readThread(peer, addr.bot, tid)
           return Response.json({ bot: addr.address, host: peer.name, thread: tid, messages }, { headers: nostore })
         }

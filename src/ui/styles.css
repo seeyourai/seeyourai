@@ -820,6 +820,8 @@ textarea.field { resize: vertical; line-height: 1.5; }
   max-height: min(62vh, 640px); min-height: 160px; padding: 10px;
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
 }
+.chat-scroll-wrap { position: relative; display: flex; flex-direction: column; min-height: 0; }
+.chat-scroll-wrap > .chat-scroll { flex: 1 1 auto; }
 .chat-empty { text-align: center; padding: 24px 0; }
 .chat-row { display: flex; }
 .chat-row.in { justify-content: flex-end; }
@@ -1140,6 +1142,7 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
 /* The conversation: the thread fills, the composer is pinned. */
 .talk-full.is-thread .talk-main { overflow: hidden; }
 .talk-full .chat-thread { flex: 1 1 auto; min-height: 0; }
+.talk-full .chat-scroll-wrap { flex: 1 1 auto; min-height: 0; }
 .talk-full .chat-scroll { flex: 1 1 auto; min-height: 0; max-height: none; }
 .talk-full .chat-composer { flex: none; }
 
@@ -1238,3 +1241,5 @@ h3.md-h { font-size: 17px; }
 
 /* The canvas sheet at peek (a strip above the message box, ui/canvas/sheet.ts): the chat's last lines scroll clear of it. */
 html.canvas-peek .chat-scroll { padding-bottom: 64px; }
+/* ...and so does the jump button, which sits above that strip rather than over it. */
+html.canvas-peek .chat-jump { bottom: 76px; }

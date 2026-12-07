@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from './api.ts'
 import { usePoll } from './hooks.ts'
 import { useChatThread } from './useChatThread.ts'
+import type { ChatHistory } from './components/ChatThread.tsx'
 import { THREAD, type ChatLine } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { domDeps } from './talk-dom.ts'
 import { NO_VOICE_HOST, type VoiceHost } from '../../packages/talk-sdk/src/browser/prefs.ts'
@@ -27,6 +28,8 @@ export interface PageSdkHandle<B extends SdkBot> {
   /** The raw thread (for ChatThread, which draws pictures and audio). */
   lines: ChatLine[]
   live: boolean
+  /** Older history of the thread, for ChatThread's `history`. */
+  chatHistory: ChatHistory
   threadError: string | null
   /** GET /api/voice, for the parts of the page that explain what is missing. */
   avail: VoiceAvailability | null
@@ -58,7 +61,7 @@ export function usePageSDK<B extends SdkBot = SdkBot>(o: UsePageSdkOptions<B>): 
   // The bot first, so the thread's lines below are never read against the old bot.
   useEffect(() => { host.setBot(o.bot) }, [host, o.bot])
 
-  const { lines, live, error, refresh, setReactions } = useChatThread(o.bot, THREAD)
+  const { lines, live, error, refresh, setReactions, more, loadingEarlier, earlierFailed, loadEarlier, seenAt } = useChatThread(o.bot, THREAD)
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
   host.setCallbacks({
@@ -88,5 +91,5 @@ export function usePageSDK<B extends SdkBot = SdkBot>(o: UsePageSdkOptions<B>): 
   }, [host])
 
   const state = useSyncExternalStore(sdk.subscribe, sdk.getState)
-  return { sdk, host, state, lines, live, threadError: error, avail: avail.data, reloadAvail: avail.reload }
+  return { sdk, host, state, lines, live, chatHistory: { more, loading: loadingEarlier, failed: earlierFailed, load: loadEarlier, seenAt }, threadError: error, avail: avail.data, reloadAvail: avail.reload }
 }

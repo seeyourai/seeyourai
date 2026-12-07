@@ -230,7 +230,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // `<bot>@<host>`: a bot on another host, polled through the chat proxy.
     let addr: ReturnType<typeof parseRemoteBot> = null
     try { addr = parseRemoteBot(chat.bot) } catch { return new Response('bad bot address', { status: 400 }) }
-    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome)), admitted }
+    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), admitted }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
   const websocket = {

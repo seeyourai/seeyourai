@@ -783,10 +783,10 @@ export interface SpeechStatus {
 }
 export interface Transcript { text: string; empty: boolean; reason?: 'silence' | 'nothing-heard' | 'too-short'; ms: number }
 
-/** ws(s)://<this origin>/ws/chat/<bot>/<thread> — push-only: full history, then each new line. */
-export function chatSocketUrl(bot: string, thread: string): string {
+/** ws(s)://<this origin>/ws/chat/<bot>/<thread> — push-only: the newest lines, then each new one. `after`: the newest line the page holds, so a reconnect gets what came after it. */
+export function chatSocketUrl(bot: string, thread: string, after?: string): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
-  return `${scheme}://${location.host}/ws/chat/${encodeURIComponent(bot)}/${encodeURIComponent(thread)}`
+  return `${scheme}://${location.host}/ws/chat/${encodeURIComponent(bot)}/${encodeURIComponent(thread)}${after ? `?after=${encodeURIComponent(after)}` : ''}`
 }
 
 /** Device approval (GET /api/devices). */
@@ -967,8 +967,13 @@ export const api = {
   // Web chat threads; the bot's answer is an "out" line written by its reply tool.
   chatEnsureThread: (bot: string, id: string) =>
     postJSON<{ id: string }>(`/api/chat/${encodeURIComponent(bot)}/threads`, { id }),
-  chatThread: (bot: string, thread: string) =>
-    getJSON<{ messages: ChatLine[] }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}`),
+  // `limit` / `before` (a line's id) read one page; the answer then says `hasMore` (an older host may not).
+  chatThread: (bot: string, thread: string, page?: { limit?: number; before?: string }) => {
+    const q = new URLSearchParams()
+    if (page?.limit) q.set('limit', String(page.limit))
+    if (page?.before) q.set('before', page.before)
+    return getJSON<{ messages: ChatLine[]; hasMore?: boolean }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}${q.size ? `?${q}` : ''}`)
+  },
   chatSend: (bot: string, thread: string, text: string) =>
     postJSON<{ ok: true; id: string; thread: string }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text, surface: currentSurface() }),

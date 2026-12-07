@@ -44,7 +44,7 @@ export function BotTabBar({ bot, tab, tabs = BOT_TABS, end }: { bot: string; tab
  * the chat on a wide screen and nothing elsewhere (components/RightNow.tsx).
  */
 export function BotChatTab({ bot, channels, filterHere = false, rightNow = false }: { bot: string; channels: ChatChannels; filterHere?: boolean; rightNow?: boolean }) {
-  const { lines, live, error, refresh } = useChatThread(bot, THREAD)
+  const { lines, live, error, refresh, more, loadingEarlier, earlierFailed, loadEarlier, seenAt } = useChatThread(bot, THREAD)
   const chat = (
     <CanvasSplit bot={bot} thread={THREAD}>
       {filterHere && channels.can && <div className="bot-chat-bar"><ChatFilterMenu channels={channels} /></div>}
@@ -60,6 +60,7 @@ export function BotChatTab({ bot, channels, filterHere = false, rightNow = false
         attach
         formatText={l => stripSuffix(l.text)}
         onSent={refresh}
+        history={{ more, loading: loadingEarlier, failed: earlierFailed, load: loadEarlier, seenAt }}
         reactions
         links
         // Down to the bottom of the screen, the composer last (and above a phone's keyboard).
