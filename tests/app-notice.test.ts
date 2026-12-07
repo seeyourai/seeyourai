@@ -1,4 +1,4 @@
-// The quiet app notice (ui/app-notice.ts): which line shows on Home and on More.
+// The quiet app notice (ui/app-notice.ts): which line shows on Home and on Notifications.
 
 import { describe, expect, test } from 'bun:test'
 import { androidLink } from '../src/ui/android-app.ts'
@@ -10,12 +10,12 @@ const browser = { inApp: false, canCheck: false, canInstall: false, installed: n
 const base: NoticeInput = { app: browser, update: null, latest, androidUa: false, dismissed: null }
 
 describe('appNotice', () => {
-  test('in the app, an update on offer: the row on Home and on More, with the new version', () => {
+  test('in the app, an update on offer: the row on Home and on Notifications, with the new version', () => {
     const r = appNotice({ ...base, app: inApp, update: { available: true, versionName: '2026.12.17' } })
     expect(r.home).toEqual({ kind: 'update', versionName: '2026.12.17' })
     expect(r.more).toEqual(r.home)
   })
-  test('in the app, up to date: nothing on Home, a quiet line with the installed version on More', () => {
+  test('in the app, up to date: nothing on Home, a quiet line with the installed version on Notifications', () => {
     const r = appNotice({ ...base, app: inApp, update: { available: false } })
     expect(r.home).toBeNull()
     expect(r.more).toEqual({ kind: 'uptodate', versionName: '2026.12.16' })
@@ -24,7 +24,7 @@ describe('appNotice', () => {
     expect(appNotice({ ...base, app: inApp, update: null }).more).toBeNull()
     expect(appNotice({ ...base, app: { ...inApp, installed: null }, update: { available: false } }).more).toBeNull()
   })
-  test('in an older app (no update capability): nothing on Home, the plain link on More', () => {
+  test('in an older app (no update capability): nothing on Home, the plain link on Notifications', () => {
     const r = appNotice({ ...base, app: { inApp: true, canCheck: false, canInstall: false, installed: null }, androidUa: true })
     expect(r.home).toBeNull()
     expect(r.more?.kind).toBe('get')
@@ -34,7 +34,7 @@ describe('appNotice', () => {
     expect(r.home?.kind).toBe('get')
     expect(r.more?.kind).toBe('get')
   })
-  test('desktop or iOS: nothing on Home, the link stays on More; no build: nothing at all', () => {
+  test('desktop or iOS: nothing on Home, the link stays on Notifications; no build: nothing at all', () => {
     expect(appNotice(base).home).toBeNull()
     expect(appNotice(base).more?.kind).toBe('get')
     expect(appNotice({ ...base, latest: null, androidUa: true })).toEqual({ home: null, more: null })

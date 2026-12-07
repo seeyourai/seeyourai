@@ -1,9 +1,10 @@
 // The phone's way around: one Menu button in the header (AppLayout.tsx). It opens the bot list as a
 // sheet (BotSidebar.tsx, shadcn's Sidebar on a narrow screen): Everything, your bots, then the places and
-// every page More lists, then Back, Forward and Reload (MenuPanel, below). What is in the last part, and
+// every page of the Other section, then Back, Forward and Reload (MenuPanel, below). What is in the last part, and
 // which row is the current one, is nav.ts menuItems. A wide screen has the list down the left instead.
 
-import { badgeText, type MenuItem } from '../nav.ts'
+import { Fragment } from 'react'
+import { badgeText, OTHER_LABEL, type MenuItem } from '../nav.ts'
 import { Link } from './bot-parts.tsx'
 import { useSidebar } from './ui/sidebar.tsx'
 
@@ -19,7 +20,7 @@ export const pageActions: PageActions = {
   reload: () => { location.reload() },
 }
 
-/** The pages part of the open menu: the places, then More and its pages, then Back, Forward and Reload. Nothing is fetched or remembered here. */
+/** The pages part of the open menu: the places, the "Other" label and its pages (all at one level), then Back, Forward and Reload. Nothing is fetched or remembered here. */
 export function MenuPanel({ items, id, onPick, actions }: { items: readonly MenuItem[]; id: string; onPick?: () => void; actions: PageActions }) {
   const controls = [
     { key: 'back', icon: '←', label: 'Back', run: actions.back },
@@ -28,12 +29,15 @@ export function MenuPanel({ items, id, onPick, actions }: { items: readonly Menu
   ]
   return (
     <nav className="menu-panel" id={id} aria-label="Menu" onClick={e => { if ((e.target as Element).closest('a')) onPick?.() }}>
-      {items.map(i => (
-        <Link key={i.id} className={`menu-i${i.level ? ' sub' : ''}${i.id === 'more' ? ' more-head' : ''}${i.current ? ' on' : ''}`} to={i.href} current={i.current === 'location' ? 'location' : i.current === 'page'}>
-          <span className="ic" aria-hidden>{i.icon}</span>
-          <span className="l">{i.label}</span>
-          {i.badge > 0 && <span className="menu-badge" aria-label={`${i.badge} waiting`}>{badgeText(i.badge)}</span>}
-        </Link>
+      {items.map((i, n) => (
+        <Fragment key={i.id}>
+          {i.group === 'other' && items[n - 1]?.group !== 'other' && <div className="menu-label" role="presentation">{OTHER_LABEL}</div>}
+          <Link className={`menu-i${i.current ? ' on' : ''}`} to={i.href} current={i.current === 'location' ? 'location' : i.current === 'page'}>
+            <span className="ic" aria-hidden>{i.icon}</span>
+            <span className="l">{i.label}</span>
+            {i.badge > 0 && <span className="menu-badge" aria-label={`${i.badge} waiting`}>{badgeText(i.badge)}</span>}
+          </Link>
+        </Fragment>
       ))}
       {controls.map((c, n) => (
         <button key={c.key} type="button" className={`menu-i ctl ${c.key}${n === 0 ? ' first' : ''}`} onClick={() => { onPick?.(); c.run() }}>

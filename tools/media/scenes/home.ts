@@ -1,4 +1,4 @@
-// Home, a bot's tabs, More and Activity, each on a desktop and on a phone (stages/home.ts): the
+// Home, a bot's tabs, Notifications and Activity, each on a desktop and on a phone (stages/home.ts): the
 // bot list down the left on a desktop, the header with its Menu on a phone (and the Menu open, once:
 // the same bot list, as a sheet).
 
@@ -22,9 +22,9 @@ export const scenes: Scene[] = [
   }),
   // The phone's Menu open on Home (the picture of Home as it is shut is home-phone): the bot list as a
   // sheet (Everything, the bots, homebot that needs you first, researchbot working next), then the places,
-  // More and its pages, then Back, Forward and Reload. The scene also tries what a finger and a keyboard do,
+  // the Other section (one label, every page at the same level, Notifications first), then Back, Forward and Reload. The scene also tries what a finger and a keyboard do,
   // in a real browser: Escape, a tap outside and a pick each close it, and Escape puts focus back on the button.
-  shot('menu-open-phone', "The phone's Menu open on Home: the bot list as a sheet (needs you first, then working), then the places, More and every page it lists, then Back, Forward and Reload", 'bots', {
+  shot('menu-open-phone', "The phone's Menu open on Home: the bot list as a sheet (needs you first, then working), then the places, an Other label and every page under it at the same level, then Back, Forward and Reload", 'bots', {
     ...still, path: '/', size: [390, 844],
     ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && !!document.querySelector('.menu-btn')`,
     act: async page => {
@@ -120,11 +120,11 @@ export const scenes: Scene[] = [
     final: `document.querySelector('[data-testid="picture-nudge"]')?.innerText.includes('Give gardenbot a face')`,
     clip: '[data-testid="picture-nudge"]', pad: [90, 10, 200],
   }),
-  // The pages that are not one of the four places, each with a line on what it is for.
-  ...pair('nav-more', 'More: every page that is not one of the four places', 'bots', {
-    ...still, path: '/more',
-    ready: `${drawn} && document.querySelectorAll('[data-testid="more"] [data-more-row]').length > 0
-      && [...document.querySelectorAll('[data-slot="sidebar-footer"] a[aria-current], .menu-i.on')].every(e => e.textContent?.includes('More'))`,
+  // Notifications, the first page of the Other section: the section is a plain label with every page at the same level as Activity and Schedules.
+  ...pair('nav-other', 'Notifications, and the Other section of the menu: one label, every page at the same level', 'bots', {
+    ...still, path: '/notifications',
+    ready: `${drawn} && !!document.querySelector('[data-testid="notifications"]')
+      && [...document.querySelectorAll('[data-slot="sidebar"] a[aria-current="page"], .menu-i.on')].every(e => e.textContent?.includes('Notifications'))`,
   }),
   // Every bot, one list: chat, mail between the bots, and homebot's failed Telegram marked as a
   // problem; the restarts that came up fine are folded and hidden behind "Show routine".

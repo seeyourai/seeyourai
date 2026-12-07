@@ -1,6 +1,6 @@
 // The app's message notifications on Home and More (ui/notify-row.ts decides what shows). The same
 // quiet look as the app notice beside it (AppNotice.tsx): one slim row on Home, dismissed with ×
-// (remembered in this browser), one line on More that always says where things stand.
+// (remembered in this browser), one line on Notifications that always says where things stand.
 
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemSeparator, ItemTitle } from '@/components/ui/item'

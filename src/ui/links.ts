@@ -48,13 +48,14 @@ export function detailsMenu(bot: string): { label: string; href: string }[] {
  *  (one address wherever it is opened from, so Back closes it and a link opens it). */
 export const scheduleHref = (bot: string, name: string): string => `/schedules/${encodeURIComponent(bot)}/${encodeURIComponent(name)}`
 
-const MOVED: Record<string, string> = { '/fleet': '/', '/agenda': '/schedules', '/grid': '/schedules/week' }
+const MOVED: Record<string, string> = { '/fleet': '/', '/agenda': '/schedules', '/grid': '/schedules/week', '/more': '/notifications' }
 
 /** Where an address that is no longer a page goes now, or null. An installed home-screen shortcut
  *  or a bookmark keeps its address for good, so an old one is sent on, never dropped:
  *  - `/messages?bot=X`, the old shortcuts' "Message X": Talk with X.
  *  - `/fleet`, the old Home: Home.
  *  - `/capacity`: Usage, on its Agents and limits tab.
+ *  - `/more`, the old page that held the notification rows: Notifications.
  *  - `/agenda` and `/grid`, the old Schedule and Grid tabs: Schedules, as a list or as a week. */
 export function movedTo(path: string, query: string): string | null {
   if (/^\/messages\/?$/.test(path)) {

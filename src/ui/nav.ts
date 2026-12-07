@@ -1,35 +1,36 @@
-// The dashboard's navigation: four places to go (Bots, Activity, Schedules, More), every page and
-// the place it sits under, and what More lists. The sidebar (desktop), the menu in the phone's top
-// header, the More page and the router all read these tables, so a page is added in one place.
+// The dashboard's navigation: three places to go (Bots, Activity, Schedules), every page and
+// the place it sits under, and an "Other" section listing the rest, each at the same level as the places.
+// The sidebar (desktop), the menu in the phone's top header and the router all read these tables, so a
+// page is added in one place.
 // Pure and import-free, so the tests compile it.
 
-/** The four places the navigation offers. */
-export type Dest = 'bots' | 'activity' | 'schedules' | 'more'
+/** What a page sits under: one of the three places, or the Other section. */
+export type Dest = 'bots' | 'activity' | 'schedules' | 'other'
 
 export const DESTS: readonly { id: Dest; label: string; icon: string; href: string }[] = [
   { id: 'bots', label: 'Bots', icon: '💬', href: '/' },
   { id: 'activity', label: 'Activity', icon: '🕘', href: '/activity' },
   { id: 'schedules', label: 'Schedules', icon: '⏰', href: '/schedules' },
-  { id: 'more', label: 'More', icon: '⋯', href: '/more' },
 ]
 
-/** Every page with an address of its own (a bot's page and New bot are routed apart), and which
- *  of the four it sits under. An old address is not here: links.ts `movedTo` sends it on. */
+/** Every page with an address of its own (a bot's page and New bot are routed apart), and what
+ *  it sits under. An old address is not here: links.ts `movedTo` sends it on. */
 export const PAGES = [
   { id: 'home', path: '/', label: 'Bots', dest: 'bots' },
   { id: 'talk', path: '/talk', label: 'Talk', dest: 'bots' },
   { id: 'activity', path: '/activity', label: 'Activity', dest: 'activity' },
   { id: 'schedules', path: '/schedules', label: 'Schedules', dest: 'schedules' },
   { id: 'week', path: '/schedules/week', label: 'Week', dest: 'schedules' },
-  { id: 'more', path: '/more', label: 'More', dest: 'more' },
-  { id: 'machines', path: '/machines', label: 'Computers', dest: 'more' },
-  { id: 'usage', path: '/usage', label: 'Usage', dest: 'more' },
-  { id: 'access', path: '/access', label: 'Sign-in & devices', dest: 'more' },
-  { id: 'links', path: '/links', label: 'Links', dest: 'more' },
-  { id: 'mail', path: '/mail', label: 'Bot Mail', dest: 'more' },
-  { id: 'insights', path: '/insights', label: 'Tool calls', dest: 'more' },
-  { id: 'terminal', path: '/terminal', label: 'Terminal', dest: 'more' },
-  { id: 'setup', path: '/setup', label: 'Set up this computer', dest: 'more' },
+  { id: 'notifications', path: '/notifications', label: 'Notifications', dest: 'other' },
+  { id: 'machines', path: '/machines', label: 'Computers', dest: 'other' },
+  { id: 'usage', path: '/usage', label: 'Usage', dest: 'other' },
+  { id: 'access', path: '/access', label: 'Sign-in & devices', dest: 'other' },
+  { id: 'links', path: '/links', label: 'Links', dest: 'other' },
+  { id: 'mail', path: '/mail', label: 'Bot Mail', dest: 'other' },
+  { id: 'insights', path: '/insights', label: 'Tool calls', dest: 'other' },
+  { id: 'terminal', path: '/terminal', label: 'Terminal', dest: 'other' },
+  { id: 'appearance', path: '/appearance', label: 'Appearance', dest: 'other' },
+  { id: 'setup', path: '/setup', label: 'Set up this computer', dest: 'other' },
 ] as const satisfies readonly { id: string; path: string; label: string; dest: Dest }[]
 
 export type PageId = (typeof PAGES)[number]['id']
@@ -42,8 +43,9 @@ export function pageAt(path: string): (typeof PAGES)[number] | undefined {
   return PAGES.find(x => x.path === p)
 }
 
-/** What More lists, in order: each page with one plain line on what it is for. */
-export const MORE_ITEMS: readonly { page: PageId; icon: string; blurb: string }[] = [
+/** What the Other section lists, in order (a finite set): each page with one plain line on what it is for. */
+export const OTHER_ITEMS: readonly { page: PageId; icon: string; blurb: string }[] = [
+  { page: 'notifications', icon: '🔔', blurb: 'Message alerts on this device, and which bots notify you' },
   { page: 'machines', icon: '🖥️', blurb: 'This computer and the others on your network, and updates' },
   { page: 'usage', icon: '📊', blurb: 'What your bots cost, the agents they run, and your plan limits' },
   { page: 'access', icon: '🔐', blurb: 'Who can open this dashboard, and the devices you let in' },
@@ -51,12 +53,13 @@ export const MORE_ITEMS: readonly { page: PageId; icon: string; blurb: string }[
   { page: 'mail', icon: '✉️', blurb: 'Write to a bot, and read what your bots send each other' },
   { page: 'insights', icon: '🔧', blurb: 'Every tool a bot used, for when something went wrong' },
   { page: 'terminal', icon: '⌨️', blurb: "Type into a bot's live session" },
+  { page: 'appearance', icon: '🌗', blurb: 'Light or dark, on this browser' },
   { page: 'setup', icon: '🧰', blurb: 'Step by step: the checks, the Claude login, a first bot' },
 ]
 
-/** One row of the phone's menu. */
+/** One row of the menu. */
 export interface MenuItem {
-  /** A place's id (`bots`, `activity`, `schedules`, `more`) or, under More, a page's id. Badges are keyed by it. */
+  /** A place's id (`bots`, `activity`, `schedules`) or an Other page's id. Badges are keyed by it. */
   id: string
   label: string
   icon: string
@@ -65,31 +68,33 @@ export interface MenuItem {
   current: false | 'page' | 'location'
   /** A count to show on the row (0 = none). */
   badge: number
-  /** 0: one of the places. 1: a page listed under More. */
-  level: 0 | 1
+  /** `places`: Bots, Activity, Schedules. `other`: the rows under the "Other" label. All rows are at one level. */
+  group: 'places' | 'other'
 }
 
+/** The plain label above the Other rows. */
+export const OTHER_LABEL = 'Other'
+
 /**
- * What the menu in the phone's header lists, in order, for the page being shown: Bots, Activity,
- * Schedules, then More and every page More lists. `badges` are counts by item id; there are none
- * today (the bottom bar the menu replaced showed none), and a count given here shows on its row
+ * What the menu lists, in order, for the page being shown: Bots, Activity, Schedules, then every
+ * page of the Other section, all at the same level (the label "Other" is drawn by the menu, between
+ * the two groups). `badges` are counts by item id; a count given here shows on its row
  * and, summed (menuBadge), on the menu button, so nothing a row carries is hidden behind the closed menu.
  * Takes the route's `kind` and `tab` as App.tsx's parseRoute gives them.
  */
 export function menuItems(route: { kind: string; tab: PageId }, badges: Readonly<Record<string, number>> = {}): MenuItem[] {
   const shown = pageOf(route.tab)
-  // A route that is a page of its own (not a bot's page, New bot, ...) is exactly that page; Setup's is routed apart for its query.
+  // A route that is a page of its own (not a bot's page, New bot, ...) is exact; Setup's is routed apart for its query.
   const exact = (href: string) => (route.kind === 'tab' || route.kind === 'setup') && shown.path === href
-  const place = (d: (typeof DESTS)[number]): MenuItem => ({
-    id: d.id, label: d.label, icon: d.icon, href: d.href, level: 0, badge: badges[d.id] ?? 0,
+  const places: MenuItem[] = DESTS.map(d => ({
+    id: d.id, label: d.label, icon: d.icon, href: d.href, group: 'places', badge: badges[d.id] ?? 0,
     current: exact(d.href) ? 'page' : shown.dest === d.id ? 'location' : false,
-  })
-  const [bots, activity, schedules, more] = DESTS.map(place) as [MenuItem, MenuItem, MenuItem, MenuItem]
-  const listed: MenuItem[] = MORE_ITEMS.map(m => {
+  }))
+  const other: MenuItem[] = OTHER_ITEMS.map(m => {
     const p = pageOf(m.page)
-    return { id: p.id, label: p.label, icon: m.icon, href: p.path, level: 1, badge: badges[p.id] ?? 0, current: exact(p.path) ? 'page' : false }
+    return { id: p.id, label: p.label, icon: m.icon, href: p.path, group: 'other', badge: badges[p.id] ?? 0, current: exact(p.path) ? 'page' : false }
   })
-  return [bots, activity, schedules, more, ...listed]
+  return [...places, ...other]
 }
 
 /** What the menu button shows: the counts of every row, together (0 = nothing). */

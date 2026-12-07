@@ -18,7 +18,8 @@ import { TalkView } from './views/TalkView.tsx'
 import { LinksView } from './views/LinksView.tsx'
 import { SetupView } from './views/SetupView.tsx'
 import { NewBotView } from './views/NewBotView.tsx'
-import { MoreView } from './views/MoreView.tsx'
+import { NotificationsView } from './views/NotificationsView.tsx'
+import { AppearanceView } from './views/AppearanceView.tsx'
 import { BotPage } from './views/BotPage.tsx'
 import { TaskPage } from './components/TaskPage.tsx'
 import { AccessView } from './views/AccessView.tsx'
@@ -131,7 +132,8 @@ function TabView({ tab }: { tab: PageId }) {
     case 'activity': return <ActivityView />
     case 'schedules': return <AgendaView />
     case 'week': return <GridView />
-    case 'more': return <MoreView />
+    case 'notifications': return <NotificationsView />
+    case 'appearance': return <AppearanceView />
     case 'machines': return <MachinesView />
     case 'usage': return <UsageView />
     case 'access': return <AccessView />

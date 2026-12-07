@@ -37,7 +37,7 @@ function exampleMachine(root: string, host: string, now: number): void {
   thread('helperbot', [['a1', 'in', 'What is on the list for this afternoon?', 190], ['a2', 'out', 'Water the tomatoes and pick up the parcel before five.', 189]])
   thread('gardenbot', [['b1', 'in', 'Is the greenhouse door shut?', 1500], ['b2', 'out', 'Yes, it was closed at 9:10.', 1499]])
   thread('notesbot', [['c1', 'out', 'Anything to add to the shopping list?', 12], ['c2', 'in', 'Add oat milk and lemons.', 4]])
-  // Which bots notify (More): gardenbot only when urgent, notesbot not at all, helperbot on.
+  // Which bots notify (Notifications): gardenbot only when urgent, notesbot not at all, helperbot on.
   writeFileSync(join(home, 'notify-settings.json'), JSON.stringify({ bots: { gardenbot: 'urgent', notesbot: 'off' } }))
   // Transcripts: what helperbot and gardenbot did on their other channels, after those threads.
   const transcript = (bot: string, lines: string[]) => {

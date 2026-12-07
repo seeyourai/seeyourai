@@ -1,5 +1,5 @@
 // Web Push on this device (rules: push-setting.ts; the work: usePush.ts).
-//   More: one switch, "Notify me when a bot writes", always there (not in the Android app, which has
+//   Notifications page: one switch, "Notify me when a bot writes", always there (not in the Android app, which has
 //     its own); the way to turn it off. In a plain browser tab it is the only way in: nothing there
 //     asks by itself.
 //   Home: the offer, "Turn on notifications" with ×, only in the installed app (desktop or phone) and
@@ -48,7 +48,7 @@ export function HomePushOffer() {
       <span aria-hidden>🔔</span>
       <span className="flex-1 min-w-0 text-dim [overflow-wrap:anywhere]">
         <b className="font-semibold text-fg">Get notified when a bot writes to you</b>
-        <span className="block text-[11.5px] text-faint" role="status">{error ?? 'Every message to you, even with this app closed. Turn it off any time in More.'}</span>
+        <span className="block text-[11.5px] text-faint" role="status">{error ?? 'Every message to you, even with this app closed. Turn it off any time in Notifications.'}</span>
       </span>
       {offer && <button type="button" className="btn quiet flex-none" disabled={busy} onClick={() => set(true)} data-testid="push-offer-on">Turn on notifications</button>}
       <button type="button" className="flex-none w-11 min-h-11 border-0 bg-[transparent] cursor-pointer text-dim text-[16px]" aria-label="Hide this" title="Hide this" onClick={dismissOffer}>×</button>

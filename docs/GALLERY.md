@@ -82,9 +82,9 @@ Hold the mic and speak, or tap **Call** in the header to start Live: the bot's a
 
 ## On a phone
 
-The same dashboard, on a small screen. Nothing sits along the bottom: the **Menu** button in the header, next to the name, opens your bots (the same list a wide screen keeps down the left: Everything, then the bots that need you, then those working), then Activity, Schedules, everything More lists, and Back, Forward and Reload.
+The same dashboard, on a small screen. Nothing sits along the bottom: the **Menu** button in the header, next to the name, opens your bots (the same list a wide screen keeps down the left: Everything, then the bots that need you, then those working), then Activity, Schedules, an Other label with every other page under it, and Back, Forward and Reload.
 
-<img src="media/home-phone.webp" width="300" alt="Your bots on a phone"> <img src="media/menu-open-phone.webp" width="300" alt="The Menu open on a phone: your bots, then Activity, Schedules, More and its pages"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
+<img src="media/home-phone.webp" width="300" alt="Your bots on a phone"> <img src="media/menu-open-phone.webp" width="300" alt="The Menu open on a phone: your bots, then Activity, Schedules, then Other and its pages"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
 
 ## Board
 
@@ -163,7 +163,7 @@ Tokens per day and per bot, with what they would cost on the API.
 
 ## Usage: Agents and limits
 
-The second tab of the Usage page (More, then Usage; the old `/capacity` address opens it). How many agents and sub-agents ran, on which models and how deep, who spawned whom, and their
+The second tab of the Usage page (Other, then Usage; the old `/capacity` address opens it). How many agents and sub-agents ran, on which models and how deep, who spawned whom, and their
 tokens, beside the plan meter: now, in the last hour, today or over 7 days. Made by
 `bun run media capacity`, from made-up data.
 

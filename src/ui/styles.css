@@ -200,9 +200,8 @@ button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; 
 .menu-i.on { background: var(--raised); color: var(--text); box-shadow: inset 2px 0 0 var(--brand); }
 .menu-i .ic { width: 22px; text-align: center; flex: none; }
 .menu-i .l { flex: 1 1 auto; min-width: 0; }
-/* The pages More lists sit under More, set in from the places above. */
-.menu-i.sub { min-height: 40px; padding-left: 22px; font-size: 14px; }
-.menu-i.more-head { margin-top: 6px; border-top: 1px solid var(--border-soft); border-radius: 0 0 8px 8px; }
+/* The plain "Other" label above the last rows; they are at the same level as the places. */
+.menu-label { margin-top: 6px; padding: 12px 12px 4px; border-top: 1px solid var(--border-soft); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint, var(--text-dim)); }
 .menu-badge {
   flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center;
   background: var(--brand); color: var(--on-brand);

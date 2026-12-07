@@ -1,5 +1,5 @@
 // The page side of Web Push (push-setting.ts has the rules): this browser's subscription, offered on
-// Home, subscribed by itself once the browser allows it, and turned on and off from More. The
+// Home, subscribed by itself once the browser allows it, and turned on and off from Notifications. The
 // subscription itself is the per-device setting: it lives in this browser's push manager, so the
 // switch reads it, never a copy; only "the person turned it off here" is kept beside it. The page
 // also answers the service worker's "is a call running?" question (sw.js), so no notification
@@ -105,7 +105,7 @@ export function usePushSwitch(): PushSwitch {
     void (async () => {
       try {
         if (want) {
-          // The browser's question comes only from here: the person's tap (the Home offer, or the switch on More).
+          // The browser's question comes only from here: the person's tap (the Home offer, or the switch on Notifications).
           if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted') {
             setError('Notifications were not allowed, so none will come.')
             return

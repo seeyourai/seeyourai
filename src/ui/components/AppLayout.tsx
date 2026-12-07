@@ -1,7 +1,7 @@
 // The one layout every dashboard page is drawn inside: on a wide screen (1024px and up) the bot list down
 // the left (BotSidebar.tsx, shadcn's Sidebar), with Everything at its top and the other places at its
 // foot; on a narrower one a header (the Menu button, the brand, where you are; on a bot's page the bot
-// itself, with Call and Text: BotTopbar.tsx), whose Menu opens the same list as a sheet. Then what sits above the page (More's crumb, Schedules' List/Week), and the page itself.
+// itself, with Call and Text: BotTopbar.tsx), whose Menu opens the same list as a sheet. Then what sits above the page (Schedules' List/Week), and the page itself.
 // App.tsx picks the page and hands it in as `children`; no page draws navigation of its own. Where things
 // are is nav.ts. The canvas's frame (embed) and Setup get none of it: Setup has the brand only.
 //
@@ -32,7 +32,7 @@ function currentLabel(route: Route): string {
   if (route.kind === 'schedule') return route.schedule ?? 'Schedule'
   return pageOf(route.tab).label
 }
-/** Above a page: More's pages say where they sit; Schedules has List and Week; a schedule says which
+/** Above a page: Schedules has List and Week; a schedule says which
  *  bot it is on. (The way back to Bots is the Menu and the wordmark; there is no "all bots" link.) */
 function PageHead({ route }: { route: Route }) {
   if (route.kind === 'schedule' && route.bot) {
@@ -48,15 +48,6 @@ function PageHead({ route }: { route: Route }) {
   }
   if (route.kind === 'bot' || route.kind === 'task' || route.kind === 'new' || route.kind === 'moved') return null
   const page = pageOf(route.tab)
-  if (page.dest === 'more' && page.id !== 'more') {
-    return (
-      <nav className="page-crumb" aria-label="Breadcrumb">
-        <Link to={pageOf('more').path}>More</Link>
-        <span aria-hidden>›</span>
-        <span aria-current="page">{page.label}</span>
-      </nav>
-    )
-  }
   if (page.dest === 'schedules') {
     return (
       <nav className="view-switch" aria-label="Schedules as">

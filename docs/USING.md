@@ -611,16 +611,15 @@ grouped by computer when you have more than one: its picture with a status mark,
 line (the card it is working on, else its newest message), an unread count, and a filled **needs you**
 when it is stuck or a card on its board is waiting on you. Bots that need you come first, then those
 working, then the rest. The bot whose page is open is marked; picking another keeps the tab you are on
-(Board to Board). At the foot are **Activity**, **Schedules** and **More**. The button beside the name
+(Board to Board). Under the bots are **Activity** and **Schedules**, then a plain **Other** label with every other page (Notifications, Computers, Usage, Links, Bot Mail and the rest) at the same level. The button beside the name
 folds the column to pictures only (Ctrl or Cmd+B does too), and this device remembers it.
 
 On a narrower screen or a phone there is no column and no bar along the bottom, on any page: the
-**Menu** button at the top left of the header opens the same list of bots as a panel, with every page
-**More** lists under it (Computers, Usage, Links, Bot Mail and the rest), and **Back**, **Forward** and
+**Menu** button at the top left of the header opens the same list of bots as a panel, with Activity, Schedules, the **Other** label and every page under it (Notifications, Computers, Usage, Links, Bot Mail and the rest), and **Back**, **Forward** and
 **Reload** last (an app around the dashboard has no browser buttons of its own). Home's rows say the
 same things in the same order. When this computer offers an Android build (`<seeyourai home>/android/`: a binary install
 fetches each release's app there when it updates; see
-[apps/android/README.md](../apps/android/README.md)), **More** ends with **Get the Android app** and its version; the app, once installed, updates itself from the same place. On an Android phone's browser the same offer shows as one slim row at the bottom of **Home** (× hides it until a newer build); in the app, Home shows a row only when an update is waiting ("App update available · version" with an **Update** button that starts the install; an older app has no button and offers the install itself), and **More** says "Android app <version> · up to date" otherwise. The page you are on is marked. Tap a row, tap outside it, or press Escape, and it closes. The header
+[apps/android/README.md](../apps/android/README.md)), **Notifications** ends with **Get the Android app** and its version; the app, once installed, updates itself from the same place. On an Android phone's browser the same offer shows as one slim row at the bottom of **Home** (× hides it until a newer build); in the app, Home shows a row only when an update is waiting ("App update available · version" with an **Update** button that starts the install; an older app has no button and offers the install itself), and **Notifications** says "Android app <version> · up to date" otherwise. The page you are on is marked. Tap a row, tap outside it, or press Escape, and it closes. The header
 stays at the top as the page scrolls, so the Menu is always there. The **See Your AI** name in the
 header (and at the top of the column) also leads back to Home.
 
@@ -633,16 +632,16 @@ header (and at the top of the column) also leads back to Home.
 ![The Open in app bar on Home in a phone browser](media/open-in-app-phone.webp)
 
 In the Android app (0.5.0 and up), Home offers **Get notified when a bot writes** with **Turn on**
-(× hides the offer; **More** always has it). Turned on, a bot's message in web chat shows on your
+(× hides the offer; **Notifications** always has it). Turned on, a bot's message in web chat shows on your
 phone like a text: one conversation per bot, **Reply** right from the notification, **Mark as
 read**, and a tap opens that bot's chat. While you have that chat open nothing is notified for it,
-and opening it clears its notification. **More** then says where it stands ("On · connected to
+and opening it clears its notification. **Notifications** then says where it stands ("On · connected to
 <computer>") with **Turn off**.
 
 ![Home in the Android app, offering message notifications](media/notify-offer-phone.webp)
-![More with message notifications on](media/notify-on-phone.webp)
+![Notifications with message notifications on](media/notify-on-phone.webp)
 
-**Per bot, and what matters.** **More** lists this computer's bots under **Bots that notify you**, a
+**Per bot, and what matters.** **Notifications** lists this computer's bots under **Bots that notify you**, a
 switch each (on by default). Turn one off and it stops notifying on every device, the app and web
 push alike; **Urgent only** lets through just the messages the bot marks urgent. The bot sets that
 itself (`priority` on its reply: `urgent` when you must see it now, `low` for what can wait); you
@@ -650,7 +649,7 @@ change the setting only from your own signed-in session. In Android's own notifi
 each bot also has its own channel under **Bots** (and an "(urgent)" one you can let through Do Not
 Disturb), so sound and Do Not Disturb can be set per bot there too.
 
-![More: a switch for each bot, one on for urgent only, one off](media/notify-per-bot-phone.webp)
+![Notifications: a switch for each bot, one on for urgent only, one off](media/notify-per-bot-phone.webp)
 
 **On a watch.** Android passes these notifications to a paired Wear OS watch by itself: one
 conversation per bot with a short line, Reply and Mark as read, and a tap on the watch opens the chat
@@ -663,7 +662,7 @@ is involved. Android shows a silent "Connected to <computer>" line while it list
 **Connection** category in Android's notification settings to hide it.
 
 **The honest limit:** to save battery, Android (and some phone makers more so) can hold that
-connection back while the phone sits idle, so a message can arrive late. **More** offers
+connection back while the phone sits idle, so a message can arrive late. **Notifications** offers
 **Allow** to let the app run unrestricted, if you want them right away. Only this computer's bots
 notify; for another computer's, connect the app to it. Details:
 [apps/android/README.md](../apps/android/README.md).
@@ -674,13 +673,13 @@ while it works through a schedule. A schedule firing, mail between bots, your ow
 See Your AI's own notices in a chat ("not delivered yet") never notify.
 
 **In a browser (web push).** On a computer or an iPhone, with the dashboard at its https address,
-**More** has **Notify me when a bot writes**: messages arrive even with the page closed, through
+**Notifications** (in the **Other** menu) has **Notify me when a bot writes**: messages arrive even with the page closed, through
 the browser's own push service (the start of the message travels encrypted for your browser
 alone; the push service only sees that something was sent).
 When the dashboard is installed as an app (Chrome's **Install**, or **Add to Home Screen** on an
 iPhone), Home offers **Turn on notifications** once; in a plain browser tab nothing asks you, only
-the switch on More does when you tap it. Once the browser allows notifications for the dashboard,
-that device stays subscribed by itself until you turn it off on **More**. Nothing is shown while
+the switch on Notifications does when you tap it. Once the browser allows notifications for the dashboard,
+that device stays subscribed by itself until you turn it off on **Notifications**. Nothing is shown while
 you are reading that bot's chat or are in a call.
 
 ### Replies you have not seen
@@ -690,13 +689,13 @@ a count in front of the title ("(3) See Your AI") and on the tab's icon, and on 
 your browser or installed app offers one. It is the same unread count as on Home, per device, and
 clears as you read the replies.
 
-**More** has a switch, **Play a sound when a bot replies**, off by default. On, a short quiet sound
+**Notifications** has a switch, **Play a sound when a bot replies**, off by default. On, a short quiet sound
 plays when a reply arrives while the page is in the background or you are on another chat, at most
 once every few seconds, and never during a call. It is a choice for this device only. Browsers keep
 sound shut until you have tapped or typed on the page once, so after opening the page, touch it once.
 A page that is closed cannot show any of this; that needs push messages, which this does not use.
 
-![More, with the sound switch on](media/reply-sound-phone.webp)
+![Notifications, with the sound switch on](media/reply-sound-phone.webp)
 
 ## Signing in
 

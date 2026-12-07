@@ -1,4 +1,4 @@
-// The navigation: four places (Bots, Activity, Schedules, More), More's list, and every address
+// The navigation: three places (Bots, Activity, Schedules), the Other section's list, and every address
 // the dashboard ever had. An address is kept for good once it is out there (a bookmark, a
 // home-screen shortcut, the terminal link an outside tool builds), so each old one must still
 // open its page, or be sent on to the page it became. Nothing may fall back to Home unnoticed.
@@ -11,13 +11,13 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { detailsHref, talkHref } from '../src/ui/links.ts'
-import { badgeText, DESTS, MORE_ITEMS, PAGES, menuBadge, menuItems, pageAt, pageOf, type PageId } from '../src/ui/nav.ts'
+import { badgeText, DESTS, OTHER_ITEMS, OTHER_LABEL, PAGES, menuBadge, menuItems, pageAt, pageOf, type PageId } from '../src/ui/nav.ts'
 
 interface Route { kind: string; tab: string; to?: string; bot?: string; botTab?: string; unknown?: true }
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { parseRoute, destOf } = (await ui('App.tsx')) as { parseRoute(p: string): Route; destOf(r: Route): string }
-const { MoreView } = (await ui('views/MoreView.tsx')) as { MoreView: () => null }
+const { NotificationsView } = (await ui('views/NotificationsView.tsx')) as { NotificationsView: () => null }
 const { App } = (await ui('App.tsx')) as { App: () => null }
 const { AppLayout } = (await ui('components/AppLayout.tsx')) as { AppLayout: (p: { route: Route; signOut: (() => void) | null; children?: unknown }) => null }
 const { MenuPanel, pageActions } = (await ui('components/NavMenu.tsx')) as {
@@ -32,6 +32,9 @@ const OLD: [string, { tab?: string; kind?: string; to?: string }][] = [
   ['/talk', { tab: 'talk' }],
   ['/talk?bot=helperbot&mode=chat', { tab: 'talk' }],
   ['/talk?bot=helperbot', { tab: 'talk' }],
+  ['/more', { to: '/notifications' }],
+  ['/notifications', { tab: 'notifications' }],
+  ['/appearance', { tab: 'appearance' }],
   ['/mail', { tab: 'mail' }],
   ['/mail?bot=helperbot', { tab: 'mail' }],
   ['/insights', { tab: 'insights' }],
@@ -88,9 +91,9 @@ describe('every address the dashboard has had', () => {
   })
 })
 
-describe('the four places', () => {
-  test('are Bots, Activity, Schedules and More, each at a page of its own', () => {
-    expect(DESTS.map(d => d.label)).toEqual(['Bots', 'Activity', 'Schedules', 'More'])
+describe('the three places', () => {
+  test('are Bots, Activity and Schedules, each at a page of its own', () => {
+    expect(DESTS.map(d => d.label)).toEqual(['Bots', 'Activity', 'Schedules'])
     for (const d of DESTS) {
       const r = parseRoute(d.href)
       expect(r.kind).toBe('tab')
@@ -101,17 +104,17 @@ describe('the four places', () => {
   test('every page sits under one of them, at an address no other page has', () => {
     const paths = PAGES.map(p => p.path)
     expect(new Set(paths).size).toBe(paths.length)
-    for (const p of PAGES) expect(DESTS.map(d => d.id)).toContain(p.dest)
+    for (const p of PAGES) expect([...DESTS.map(d => d.id), 'other']).toContain(p.dest)
   })
 
-  test("a bot, its chat and New bot are under Bots; the old tabs are under More or Schedules", () => {
+  test("a bot, its chat and New bot are under Bots; the old tabs are under Other or Schedules", () => {
     const lit = (href: string) => destOf(parseRoute(href))
     expect(lit('/bot/helperbot/memory')).toBe('bots')
     expect(lit(talkHref('helperbot'))).toBe('bots')
     expect(lit(detailsHref('helperbot')!)).toBe('bots')
     expect(lit('/new')).toBe('bots')
     expect(lit('/schedules/week')).toBe('schedules')
-    for (const href of ['/machines', '/usage', '/usage?tab=agents&window=week', '/access', '/links', '/mail', '/insights', '/terminal?bot=helperbot', '/setup']) expect(lit(href)).toBe('more')
+    for (const href of ['/machines', '/usage', '/usage?tab=agents&window=week', '/access', '/links', '/mail', '/insights', '/terminal?bot=helperbot', '/setup', '/notifications', '/appearance']) expect(lit(href)).toBe('other')
   })
 })
 
@@ -222,12 +225,15 @@ describe('the phone menu', () => {
   }
   const current = (href: string) => at(href).filter(i => i.current).map(i => `${i.id}:${i.current}`)
 
-  test('lists Bots, Activity, Schedules, More, then each page More lists, in More\'s order', () => {
+  test('lists Bots, Activity, Schedules, then each page of Other, all at one level, in order', () => {
     const items = at('/')
-    expect(items.map(i => i.label)).toEqual(['Bots', 'Activity', 'Schedules', 'More', ...MORE_ITEMS.map(m => pageOf(m.page).label)])
-    expect(items.map(i => i.level)).toEqual([0, 0, 0, 0, ...MORE_ITEMS.map(() => 1 as const)])
-    expect(items.slice(0, 4).map(i => i.href)).toEqual(DESTS.map(d => d.href))
-    for (const i of items.slice(4)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
+    expect(items.map(i => i.label)).toEqual(['Bots', 'Activity', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
+    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', ...OTHER_ITEMS.map(() => 'other' as const)])
+    expect(items.slice(0, 3).map(i => i.href)).toEqual(DESTS.map(d => d.href))
+    for (const i of items.slice(3)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
+    // No "More" row, and Notifications is its own item, first in Other.
+    expect(items.map(i => i.id)).not.toContain('more')
+    expect(items[3]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: '🔔', href: '/notifications' })
     expect(new Set(items.map(i => i.id)).size).toBe(items.length)
     expect(new Set(items.map(i => i.href)).size).toBe(items.length)
   })
@@ -236,10 +242,10 @@ describe('the phone menu', () => {
     expect(current('/')).toEqual(['bots:page'])
     expect(current('/activity')).toEqual(['activity:page'])
     expect(current('/schedules')).toEqual(['schedules:page'])
-    expect(current('/more')).toEqual(['more:page'])
-    // A page under More: that page, and More as the place it is under.
-    expect(current('/usage')).toEqual(['more:location', 'usage:page'])
-    expect(current('/terminal?bot=helperbot')).toEqual(['more:location', 'terminal:page'])
+    expect(current('/notifications')).toEqual(['notifications:page'])
+    // A page of Other is that row alone: nothing above it is lit.
+    expect(current('/usage')).toEqual(['usage:page'])
+    expect(current('/terminal?bot=helperbot')).toEqual(['terminal:page'])
     // Pages that are under a place without being its page.
     for (const href of ['/bot/helperbot', '/bot/helperbot/memory', '/talk?bot=helperbot', '/new', '/new?made=helperbot']) expect(current(href)).toEqual(['bots:location'])
     expect(current('/schedules/week')).toEqual(['schedules:location'])
@@ -268,12 +274,25 @@ describe('the phone menu', () => {
     expect(badgeText(100)).toBe('99+')
   })
 
+  test('draws one plain "Other" label, not a link, with no nested group, above the Other rows', () => {
+    const html = renderToStaticMarkup(createElement(MenuPanel, { items: at('/'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))
+    expect(html.split('menu-label').length - 1).toBe(1)
+    expect(html).toContain(`<div class="menu-label" role="presentation">${OTHER_LABEL}</div>`)
+    expect(html).not.toContain('>More<')
+    expect(html).not.toContain('menu-i sub')
+    expect(html.indexOf('Schedules')).toBeLessThan(html.indexOf('menu-label'))
+    expect(html.indexOf('menu-label')).toBeLessThan(html.indexOf('Notifications'))
+    // Every row has the same class, so the same indent.
+    const rows = [...html.matchAll(/<a class="(menu-i[^"]*)"/g)].map(m => m[1]!.replace(' on', ''))
+    expect(new Set(rows)).toEqual(new Set(['menu-i']))
+  })
+
   test('draws every row as a link, the current one marked, and a count on its row', () => {
     const html = renderToStaticMarkup(createElement(MenuPanel, { items: at('/usage', { schedules: 4 }), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))
     for (const i of at('/')) expect(html).toContain(`href="${i.href}"`)
     expect(html).toContain('aria-label="Menu"')
     expect(html.split('aria-current="page"').length - 1).toBe(1)
-    expect(html.split('aria-current="location"').length - 1).toBe(1)
+    expect(html.split('aria-current="location"').length - 1).toBe(0)
     expect(html).toMatch(/aria-current="page"[^>]*>(?:(?!<\/a>).)*Usage/)
     expect(html).toContain('aria-label="4 waiting"')
     expect(html.split('menu-badge').length - 1).toBe(1)
@@ -340,23 +359,22 @@ describe('Back, Forward and Reload', () => {
   })
 })
 
-describe('More', () => {
-  test('lists every page under More, each once, in a fixed order', () => {
-    expect(MORE_ITEMS.map(i => pageOf(i.page).label)).toEqual([
-      'Computers', 'Usage', 'Sign-in & devices', 'Links', 'Bot Mail', 'Tool calls', 'Terminal', 'Set up this computer',
+describe('Other', () => {
+  test('lists every page under Other, each once, in a fixed order, Notifications near the top', () => {
+    expect(OTHER_ITEMS.map(i => pageOf(i.page).label)).toEqual([
+      'Notifications', 'Computers', 'Usage', 'Sign-in & devices', 'Links', 'Bot Mail', 'Tool calls', 'Terminal', 'Appearance', 'Set up this computer',
     ])
-    const under = PAGES.filter(p => p.dest === 'more' && p.id !== 'more').map(p => p.id).sort()
-    expect(MORE_ITEMS.map(i => i.page).sort()).toEqual(under)
+    const under = PAGES.filter(p => p.dest === 'other').map(p => p.id).sort()
+    expect(OTHER_ITEMS.map(i => i.page).sort()).toEqual(under)
+    for (const i of OTHER_ITEMS) expect(i.blurb.length).toBeLessThan(70)
   })
 
-  test('draws each as a link to its page, with its one line', () => {
-    const html = renderToStaticMarkup(createElement(MoreView))
-    for (const i of MORE_ITEMS) {
-      const p = pageOf(i.page)
-      expect(html).toContain(`href="${p.path}"`)
-      expect(html).toContain(i.blurb.replace(/'/g, '&#x27;'))
-      expect(i.blurb.length).toBeLessThan(70)
-    }
+  test('the old More address opens Notifications, which holds the notification rows', () => {
+    expect(parseRoute('/more')).toMatchObject({ kind: 'moved', to: '/notifications' })
+    expect(parseRoute('/more?x=1').to).toBe('/notifications?x=1')
+    const html = renderToStaticMarkup(createElement(NotificationsView))
+    expect(html).toContain('data-testid="notifications"')
+    expect(html).toContain('>Notifications<')
   })
 })
 

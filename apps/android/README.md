@@ -6,7 +6,7 @@ nothing is hosted anywhere else.
 
 Early: there is no store listing. Every seeyourai release carries the app,
 `seeyourai-android.apk` on the [release page](https://github.com/seeyourai/seeyourai/releases),
-and a computer with the release binary offers it on its dashboard (**More**, **Get the Android
+and a computer with the release binary offers it on its dashboard (**Notifications**, **Get the Android
 app**). Install it from either; the app then updates itself from the dashboard. Or build it
 yourself.
 
@@ -244,7 +244,7 @@ wc -c < ~/.seeyourai/android/seeyourai-0.5.0.apk           # the size
 ```
 
 No restart is needed. `GET /api/android/latest` then answers with that JSON and
-`GET /api/android/apk` with the file, to a signed-in device only; **More** shows **Get the
+`GET /api/android/apk` with the file, to a signed-in device only; **Notifications** shows **Get the
 Android app**. The dashboard checks the JSON's shape, that `file` is a plain file name in that
 folder (not a path or a link) and that its size matches; anything wrong is an error, not a
 download. Remove `latest.json` to stop offering it.
