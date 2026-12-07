@@ -121,13 +121,24 @@ as an update.
   that moment, not at first launch.
   - **What you get.** A notification like a text from a friend: one conversation per bot (its
     initials in its colour, since bots have no 2D picture), its last few messages, grouped when
-    several bots write, on the **Messages** channel (sound and a peek). A picture says "Sent a
+    several bots write, each bot on its own channel (sound and a peek; see below). A picture says "Sent a
     picture" (with its caption); a file, "Sent a file". Tap opens that bot's chat. **Reply**
     sends from the notification through the chat's own send, and the conversation shows your
     line (or that it did not go). **Mark as read** clears it. Opening the bot's chat clears it
     too, and while that chat is on screen nothing is notified for that bot. Only messages in the
     web chat (the thread Talk and the bot's Chat show) and only from this computer's bots;
     never your own lines, never the app talk API's thread.
+  - **Channels, priority, watch.** One notification channel per bot (named after it, in the
+    channel group **Bots**), an "(urgent)" channel per bot for messages it marks `urgent` (let it
+    through Do Not Disturb in Android's settings), and a shared **Quiet messages** channel for
+    `low` (no sound; also the group summary's). The pure rules are `channelFor` / `planFor` in
+    `Notify.kt` (host-tested). Muting a bot, or "urgent only", is the dashboard's `notify-settings.json`
+    applied by the feed, so the app needs nothing. For a Wear OS watch: Android bridges a phone's
+    notifications unless they are local-only, so these are not (`planFor(...).localOnly = false`),
+    carry a bridge tag per bot (one per bot on the watch, not duplicates) and a dismissal id (dismissed
+    on one, dismissed on both), use a short content line (`watchText`), and the tap is "Open on
+    phone" (`setContentIntentAvailableOffline(false)`). The "Connected" line is local-only
+    (`CONNECTION_PLAN`). Not tested on a watch. An old feed (no `priority`) means normal.
   - **How.** The app keeps one quiet connection to the address you connected to: a long poll of
     `GET /api/notify/feed` (`src/commands/notify-routes.ts`) with your web view's sign-in
     cookie, which it copies when a page loads (so the service needs no web view). A foreground

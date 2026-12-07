@@ -83,7 +83,7 @@ object NotifyHub {
     /** New messages from the feed: their notifications. */
     internal fun deliver(context: Context, items: List<FeedItem>) = post {
         if (!NotifyPrefs(context).enabled) return@post
-        for (c in inbox.add(items)) MessageNotifier.show(context, c, alert = true)
+        for (c in inbox.add(items)) MessageNotifier.show(context, c, newMessage = true)
     }
 
     /** The page's notify.viewing, and the activity's resume/pause. */

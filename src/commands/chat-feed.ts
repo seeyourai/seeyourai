@@ -19,6 +19,9 @@
 // line, one marked `undelivered`, and the threads that are not a person's (FEED_SKIP_THREADS:
 // `app`, the app talk API's thread, whose users are an application's, not this dashboard's).
 //
+// The owner's per-bot setting (commands/notify-settings.ts: on / urgent only / off) is applied when a
+// page is answered, for every reader; the cursor still moves past what it hides.
+//
 // Everything outside the process is a parameter (the bot list, fs.watch, the timers, the clock),
 // so a test drives it without sleeping.
 
@@ -29,6 +32,7 @@ import { readTail } from '../lib/claude/transcript.ts'
 import { splitMarkers, stripMarkers } from '../lib/channels/chat-markers.ts'
 import { APP_THREAD } from './app-api.ts'
 import { threadsDir } from './chat.ts'
+import { passesMode, priorityOf, readNotifyModes, type MessagePriority, type NotifyMode } from './notify-settings.ts'
 
 /** What a phone shows for one message. */
 export interface FeedItem {
@@ -43,6 +47,8 @@ export interface FeedItem {
   text: string
   /** The first attachment's kind, when the message carries one. */
   attachment?: 'image' | 'file' | 'audio' | 'video'
+  /** What the bot marked it: `low` (silent) or `urgent`. Absent = normal; a reader that does not know it shows it as normal. */
+  priority?: MessagePriority
 }
 
 export interface FeedPage {
@@ -90,6 +96,8 @@ export interface ChatFeedDeps {
   rescanMs?: number
   idleStopMs?: number
   log?: (line: string) => void
+  /** How a bot's messages are let through (commands/notify-settings.ts); asked for each page. Absent: all on. */
+  modes?: () => Record<string, NotifyMode>
 }
 
 export interface ChatFeed {
@@ -117,7 +125,7 @@ const unref = (t: unknown) => (t as { unref?: () => void } | null)?.unref?.()
 /** One "out" line as a feed item (without its seq), or null when it is not a message for the phone. */
 export function feedItemOf(bot: string, thread: string, rec: unknown): Omit<FeedItem, 'seq'> | null {
   if (FEED_SKIP_THREADS.has(thread)) return null
-  const r = rec as { direction?: unknown; kind?: unknown; text?: unknown; id?: unknown; ts?: unknown; undelivered?: unknown } | null
+  const r = rec as { direction?: unknown; kind?: unknown; text?: unknown; id?: unknown; ts?: unknown; undelivered?: unknown; priority?: unknown } | null
   if (!r || typeof r !== 'object' || r.kind !== undefined || r.direction !== 'out') return null
   if (typeof r.text !== 'string' || !r.text.trim() || typeof r.id !== 'string' || !r.id || r.undelivered) return null
   const first = splitMarkers(bot, r.text).find(p => p.kind !== 'text')
@@ -126,6 +134,7 @@ export function feedItemOf(bot: string, thread: string, rec: unknown): Omit<Feed
   return {
     bot, botLabel: bot, thread, id: r.id, ts: typeof r.ts === 'string' ? r.ts : '', text: words,
     ...(first ? { attachment: first.kind as FeedItem['attachment'] } : {}),
+    ...(priorityOf(r.priority) ? { priority: priorityOf(r.priority) } : {}),
   }
 }
 
@@ -282,6 +291,12 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
 
   const cursorNow = () => `${epoch}.${seq}`
 
+  /** What the owner's per-bot settings let through (read again for each page, so a change is at once). */
+  const allowed = (items: FeedItem[]): FeedItem[] => {
+    const modes = d.modes?.() ?? {}
+    return items.filter(i => passesMode(modes[i.bot] ?? 'on', i.priority))
+  }
+
   /** Messages newer than `since` from the end of every thread changed since then. */
   function backfill(since: string): FeedItem[] {
     const sinceMs = Date.parse(since)
@@ -315,7 +330,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
         await ensureStarted()
         const c = parseCursor(q.cursor)
         if (!c || c.epoch !== epoch || c.seq > seq) {
-          return { cursor: cursorNow(), items: q.since ? backfill(q.since) : [], reset: true }
+          return { cursor: cursorNow(), items: q.since ? allowed(backfill(q.since)) : [], reset: true }
         }
         const after = () => ring.filter(i => i.seq > c.seq)
         const gap = () => c.seq < seq && (ring[0]?.seq ?? seq + 1) > c.seq + 1
@@ -345,7 +360,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
           })
           items = after()
         }
-        return { cursor: cursorNow(), items, ...(gap() ? { gap: true } : {}) }
+        return { cursor: cursorNow(), items: allowed(items), ...(gap() ? { gap: true } : {}) }
       } finally {
         readerOut()
       }
@@ -358,5 +373,5 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
 
 /** The daemon's feed: this computer's bots, their thread folders as commands/chat.ts places them. */
 export function chatFeedFor(o: { home: string; bots: () => Promise<string[]> }, extra: Partial<ChatFeedDeps> = {}): ChatFeed {
-  return createChatFeed({ bots: o.bots, dirOf: bot => threadsDir(o.home, bot), ...extra })
+  return createChatFeed({ bots: o.bots, dirOf: bot => threadsDir(o.home, bot), modes: () => readNotifyModes(o.home), ...extra })
 }
