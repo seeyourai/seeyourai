@@ -373,7 +373,23 @@ export async function recordWatchdogStart(ctx: Pick<BotContext, 'stateDir'>, log
   return ok
 }
 
-export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: StartedFrom): Promise<never> {
+/** Re-reads the bot's .env before a launch, so a changed BOT_CMD (or anything else the
+ *  context derives from the file) applies at the next relaunch without a watchdog restart.
+ *  A missing or unreadable file keeps the previous context and says so; never throws.
+ *  The command itself is not logged: it can carry secrets. */
+export async function refreshContext(prev: BotContext, reload: (() => Promise<BotContext>) | undefined, log: Logger): Promise<BotContext> {
+  if (!reload) return prev
+  try {
+    const next = await reload()
+    if (next.botCmd !== prev.botCmd) await log('launch command changed since the last launch; using the new one')
+    return next
+  } catch (e) {
+    await log(`could not re-read the bot's .env (${e instanceof Error ? e.message : String(e)}); keeping the previous settings`).catch(() => {})
+    return prev
+  }
+}
+
+export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: StartedFrom, reload?: () => Promise<BotContext>): Promise<never> {
   // With how it answers permission prompts: what the dashboard compares the declaration with.
   if (started) await recordWatchdogStart(ctx, log, { ...started, permissions: permissionModeOf(ctx.botCmd).mode })
   process.on('SIGTERM', () => {
@@ -387,6 +403,7 @@ export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: St
   let crashes = 0
   const told = new Set<string>()
   for (;;) {
+    ctx = await refreshContext(ctx, reload, log)
     const startedAt = Date.now()
     let switched = false
     const ran = await launchOrWait(ctx, log, fastExits, told, undefined, { onSwitched: () => (switched = true) })
