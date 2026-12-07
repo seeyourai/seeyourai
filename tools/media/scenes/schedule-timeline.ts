@@ -11,8 +11,8 @@ export const scenes: Scene[] = [
     ...base, path: '/activity?view=messages',
     ready: `document.querySelectorAll('.act-row[data-kind="schedule"]').length >= 5 && document.body.innerText.includes('sprinkler-check')`,
   }),
-  shot('schedule-chat-phone', "helperbot's chat with schedule runs as small centred lines: the morning brief once, and the sprinkler check that ran eight times, folded into \"ran 8 times\" (phone)", 'schedule-timeline', {
+  shot('schedule-chat-phone', "helperbot's chat with schedule runs as small centred lines: the morning brief once, and the sprinkler check that ran eight times, folded into one line, \"8 runs since the last message\", with how often it runs and a link to all its runs (phone)", 'schedule-timeline', {
     ...base, path: '/bot/helperbot', storage: {},
-    ready: `document.body.innerText.includes('ran 8 times') && document.body.innerText.includes('Dry until evening')`,
+    ready: `document.body.innerText.includes('8 runs since the last message') && document.body.innerText.includes('Dry until evening')`,
   }),
 ]

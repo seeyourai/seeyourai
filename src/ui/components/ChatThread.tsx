@@ -50,7 +50,7 @@ import { MediaViewer } from './MediaViewer.tsx'
 import { Album, FileBubble, PictureBlock, VideoBlock, labelOf } from './chat-media-parts.tsx'
 import { SOURCE_LABEL } from '../chat-activity.ts'
 import { partiesOf, whoOf } from '../chat-people.ts'
-import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, promptOf, runsLabel, scheduleOf, type Channel, type ChatFilter } from '../chat-timeline.ts'
+import { CHANNEL_TAG, buildTimeline, foldLabel, previewOf, promptOf, runsLine, cadenceOf, scheduleOf, isRemoteBot, type Channel, type ChatFilter } from '../chat-timeline.ts'
 import { copyText } from '../copy-text.ts'
 import { arrivals, firstUnread, jumpCount, showsJump, withDayLines, type MoreState } from '../chat-history.ts'
 import { parseAbout } from '../../lib/channels/task-about.ts'
@@ -59,6 +59,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ArrowDownIcon, LoaderCircleIcon, XIcon } from 'lucide-react'
 import { TaskChip } from './TaskChip.tsx'
+import { Link } from './bot-parts.tsx'
+import { scheduleHref } from '../links.ts'
 import { canvasStore } from '../canvas/store.ts'
 import { parseTap, tapRowText } from '../canvas/phone.ts'
 import { isRefreshMessage } from '../canvas/fresh.ts'
@@ -743,7 +745,7 @@ function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken, onLoa
 /** A background event: one dimmed line (channel, who, the first words, the time); tap for the whole text. */
 function EventRow({ bot, item, you }: { bot: string; item: ChannelItem; you: string }) {
   const [open, setOpen] = useState(false)
-  if (item.source === 'schedule') return <ScheduleRow items={[item]} />
+  if (item.source === 'schedule') return <ScheduleRow bot={bot} items={[item]} />
   const p = partiesOf(item, bot, you)
   return (
     <div className={`chat-event src-${item.source}${open ? ' open' : ''}`}>
@@ -765,25 +767,51 @@ function EventRow({ bot, item, you }: { bot: string; item: ChannelItem; you: str
   )
 }
 
+/** Each bot's schedules' crons, read once per bot for the cadence under a chip (none if it cannot be read). */
+const cronsByBot = new Map<string, Promise<Map<string, string | null>>>()
+function cronsOf(bot: string): Promise<Map<string, string | null>> {
+  let p = cronsByBot.get(bot)
+  if (!p) {
+    p = api.scheduleRuns(1, bot)
+      .then(r => new Map(r.bots.flatMap(b => b.schedules.map(s => [s.name, s.cron] as const))))
+      .catch(() => { cronsByBot.delete(bot); return new Map<string, string | null>() })
+    cronsByBot.set(bot, p)
+  }
+  return p
+}
+
 /**
- * A schedule's run as a small centred line, like a message with a source: "⏰ Schedule · work ran · 8:17".
- * Several in a row (nothing said between) are one line, "ran 12 times". A tap shows what the schedule
- * told the bot (the file's prompt as it was sent) and, for a run of them, each time. Display only.
+ * A schedule's run as a small centred line: "⏰ plant-check · 5 runs since the last message · 10:00 AM–2:00 PM",
+ * then how often it runs and a link to all its runs. Several in a row (nothing said between) are one line,
+ * and the count is only those. A tap shows what the schedule told the bot (the file's prompt as it was sent)
+ * and, for a run of them, each time. Display only.
  */
-function ScheduleRow({ items }: { items: readonly ChannelItem[] }) {
+function ScheduleRow({ bot, items }: { bot: string; items: readonly ChannelItem[] }) {
   const [open, setOpen] = useState(false)
+  const [cadence, setCadence] = useState('')
   const last = items[items.length - 1]!
-  const first = items[0]!
   const many = items.length > 1
-  const span = many && timeOf(first.ts) !== timeOf(last.ts) ? `${timeOf(first.ts)}–${timeOf(last.ts)}` : timeOf(last.ts)
+  const name = scheduleOf(last)
+  const remote = isRemoteBot(bot)
+  useEffect(() => {
+    if (remote) return
+    let live = true
+    void cronsOf(bot).then(m => { if (live) setCadence(cadenceOf(m.get(name))) })
+    return () => { live = false }
+  }, [bot, name, remote])
   return (
     <div className={`chat-event chat-schedule src-schedule${open ? ' open' : ''}`} data-testid="chat-schedule-row">
       <button type="button" className="chat-event-line tiny" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         <span aria-hidden="true">⏰</span>
-        <span className="chat-src">Schedule</span>
-        <span className="chat-event-who">{scheduleOf(last)} {many ? runsLabel(items.length) : 'ran'}</span>
-        <span className="chat-event-time">{span}</span>
+        <span className="chat-event-who">{name} · {runsLine(items.map(i => timeOf(i.ts)))}</span>
       </button>
+      {(cadence || !remote) && (
+        <div className="chat-schedule-more tiny faint">
+          {cadence && <span>{cadence}</span>}
+          {cadence && !remote && ' · '}
+          {!remote && <Link to={scheduleHref(bot, name)} data-testid="chat-schedule-link">All runs ›</Link>}
+        </div>
+      )}
       {open && (
         <div className="chat-event-body small">
           {many && <div className="chat-event-between tiny faint">{items.map(i => timeOf(i.ts)).filter(Boolean).join(', ')}</div>}
@@ -1126,7 +1154,7 @@ export function ChatThread({
           const unread = r.kind === 'bubble' && r.line?.id === unreadId && unreadId !== null
           const row = (() => {
           if (r.kind === 'fold') return <FoldRow key={r.key} bot={bot} items={r.items} you={youLabel} />
-          if (r.kind === 'runs') return <ScheduleRow key={r.key} items={r.items} />
+          if (r.kind === 'runs') return <ScheduleRow key={r.key} bot={bot} items={r.items} />
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
           if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel ?? bot} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} />
           const l = r.line!
