@@ -119,15 +119,16 @@ function A2uiBody({ bot, thread, state }: { bot: string; thread: string; state: 
   }, [ready, sentKey])
 
   return (
-    <>
+    // The surface sits on the page's own background (lighter than the pane's frame), so its tiles and text stand off it.
+    <div className="flex flex-1 flex-col bg-background">
       {problem && <Problem />}
-      <div ref={el} className="canvas-a2ui shrink-0 p-3.5" hidden={!!problem} />
+      <div ref={el} className="canvas-a2ui shrink-0 p-4" hidden={!!problem} />
       {/* Sticky: it stays at the foot of the pane whatever the content's length, where the thumb just was. */}
       <div className={cn('canvas-status sticky bottom-0 mt-auto flex items-center gap-2 border-t border-border px-3.5 text-sm', LAYER, line ? 'min-h-11 py-2' : 'h-0 overflow-hidden border-t-0')} role="status" aria-live="polite">
         {line && view.waiting.length > 0 && <Loader2Icon className="size-4 shrink-0 animate-spin text-brand" aria-hidden="true" />}
         {line && <span className={view.waiting.length ? 'text-foreground' : 'text-muted-foreground'}>{line}</span>}
       </div>
-    </>
+    </div>
   )
 }
 

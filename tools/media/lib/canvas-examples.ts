@@ -1,5 +1,5 @@
-// The two canvases the docs and the built-in skill show a bot how to make, as the exact input of its `canvas`
-// tool, with invented names and numbers. The pictures (stages/home.ts: canvas-work, canvas-throughput) are drawn
+// The canvases the docs and the built-in skill show a bot how to make, as the exact input of its `canvas`
+// tool, with invented names and numbers. The pictures (stages/home.ts: canvas-decision, canvas-work, canvas-throughput) are drawn
 // from these, and tests/canvas-examples.test.ts checks that the same JSON is what docs/CANVAS.md and the
 // skill (.agents/skills/seeyourai/SKILL.md) print, and that the canvas accepts it.
 
@@ -73,5 +73,28 @@ export function throughputInput(t: Throughput = EXAMPLE_THROUGHPUT): { action: '
     action: 'show',
     title: 'Throughput, last 7 days',
     a2ui: [{ version: V, createSurface: { surfaceId: 'pace' } }, { version: V, updateComponents: { surfaceId: 'pace', components } }],
+  }
+}
+
+/** A decision card: the question as the heading, before and after side by side, what Yes does, a link to the change, one main Button and a quieter one. */
+export function decisionInput(): { action: 'show'; title: string; a2ui: Obj[] } {
+  const components: Obj[] = [
+    { id: 'root', component: 'Column', children: ['q', 'sizes', 'what', 'link', 'choices'] },
+    { id: 'q', component: 'Text', variant: 'h2', text: 'Should new releases ship a smaller download?' },
+    { id: 'sizes', component: 'Row', children: ['now', 'after'] },
+    { id: 'now', component: 'Metric', label: 'Today', value: '61 MB', weight: 1 },
+    { id: 'after', component: 'Metric', label: 'With the change', value: '38 MB', delta: '−38%', trend: 'down', deltaTone: 'good', weight: 1 },
+    { id: 'what', component: 'Text', text: 'Yes compresses the next release. First start is about 0.2 s slower.' },
+    { id: 'link', component: 'Link', text: 'See the change (pull request 42)', url: 'https://example.com/pull/42' },
+    { id: 'choices', component: 'Row', children: ['yes', 'no'] },
+    { id: 'yes', component: 'Button', variant: 'primary', child: 'yest', action: { event: { name: 'decide', context: { change: 'compress', answer: 'yes' } } } },
+    { id: 'yest', component: 'Text', text: 'Yes, ship it smaller' },
+    { id: 'no', component: 'Button', child: 'not', action: { event: { name: 'decide', context: { change: 'compress', answer: 'no' } } } },
+    { id: 'not', component: 'Text', text: 'Not now' },
+  ]
+  return {
+    action: 'show',
+    title: 'One decision',
+    a2ui: [{ version: V, createSurface: { surfaceId: 'decide' } }, { version: V, updateComponents: { surfaceId: 'decide', components } }],
   }
 }

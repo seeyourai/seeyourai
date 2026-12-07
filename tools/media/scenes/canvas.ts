@@ -95,7 +95,18 @@ const questionShot = (name: string, about: string, stage: 'canvas-questions-one-
     shootAt: 25_000,
   })
 
+/** The decision card has drawn: its question and both Buttons. */
+const decisionDrawn = `${drawn} && ['Should new releases ship a smaller download?', 'Yes, ship it smaller', 'Not now'].every(t => ${deep}.includes(t))`
+const LIGHT = { 'sya:theme': 'light' }
+const decisionShot = (name: string, about: string, size: [number, number], light: boolean) => shot(name, about, 'canvas-decision', {
+  ...base, path: `/bot/${BOT}`, size, ...(light ? { storage: LIGHT } : {}), ready: `${decisionDrawn}${size[0] < 500 ? ` && ${phoneSheet}` : ''}`,
+})
+
 export const scenes: Scene[] = [
+  decisionShot('canvas-decision-phone', 'A decision card (phone): the question as a heading, the download before and after side by side, what Yes does, a link to the change, and one main button beside a quieter one', PHONE, false),
+  decisionShot('canvas-decision-desktop', 'The same decision card beside the conversation (desktop)', [1280, 800], false),
+  decisionShot('canvas-decision-light-phone', 'The decision card in the light theme (phone)', PHONE, true),
+  decisionShot('canvas-decision-light-desktop', 'The decision card in the light theme, beside the conversation (desktop)', [1280, 800], true),
   questionShot('canvas-questions-one-phone', 'One of three questions answered (phone): its pair of buttons is settled (the answer chosen with a spinner, the other off) and the two other questions can still be answered', 'canvas-questions-one-phone', PHONE, ['Yes, water it'], `Sent: "Yes, water it" · waiting for ${BOT}`, 1, 1, 4),
   questionShot('canvas-questions-two-phone', 'Two of three questions answered, one after the other without waiting (phone): the line counts the answers sent, and the third question is still free', 'canvas-questions-two-phone', PHONE, ['Yes, water it', 'Later'], `2 answers sent · waiting for ${BOT}`, 2, 2, 2),
   questionShot('canvas-questions-one-desktop', 'One of three questions answered, beside the conversation (desktop)', 'canvas-questions-one-desktop', [1280, 800], ['Yes, water it'], `Sent: "Yes, water it" · waiting for ${BOT}`, 1, 1, 4),

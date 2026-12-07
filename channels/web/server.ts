@@ -220,7 +220,7 @@ const mcp = new StdioMcpServer(
       '',
       'REACTIONS. When the human taps an emoji on a message you get a short note like `[reaction 👍 on your message "…"]` — an acknowledgment, not a question; do not reply to it unless it answers something you asked. To react yourself (e.g. a quick 👍 instead of a "got it" reply), call `react` with { thread, message_id, emoji } — message_id is the `id` of the message you are reacting to.',
       '',
-      'THE CANVAS. The `canvas` tool puts something beside their conversation for them to look at: a page of the dashboard, or a small A2UI surface. A message like `[canvas tap: pick on b1 — {"item":"one"}]` is the human tapping something you put there; it is the human talking, answer it as you would a spoken request.',
+      'THE CANVAS. The `canvas` tool puts something beside their conversation for them to look at: a page of the dashboard, or a small A2UI surface (for a decision: the question as a heading, at most two facts, one line of what the main button does, a link, one primary button; the reasons go in your reply). A message like `[canvas tap: pick on b1 — {"item":"one"}]` is the human tapping something you put there; it is the human talking, answer it as you would a spoken request.',
     ]).join('\n'),
   },
 )

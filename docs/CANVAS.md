@@ -34,19 +34,29 @@ tab bar) taken away. Only real pages are accepted: a view can never be a URL, a 
 **`a2ui`**: a list of [A2UI 1.0](https://a2ui.org) messages (`createSurface`,
 `updateComponents`, `updateDataModel`), drawn by the dashboard's own components. There is no
 HTML and no script. The components are `Text`, `Image`, `Row`, `Column`, `List`, `Card`,
-`Tabs`, `Divider`, `Button` and three of our own: `Metric` (a label, a big value, an optional
-small note: a stat tile), `Bars` (`items` of `{label, value, note?}`, up to 40, drawn as bars as
-long as the value is of the largest, or of `max`; `unit` is written after each number; no charting
-library) and `Badge` (`text`, and a `tone`), plus `Item` (a `title`, a `description`, and a
-`badge` with its `tone`: a row for a thing and its state). Tones are `outline`, `brand`, `ok`,
-`info`, `warn`, `attention` and `dashed`. Ids are identifiers: letters, digits and `_`, no dashes. The messages may be up
-to 256 KB; the bot is told plainly when they are not valid, and nothing is stored.
+`Tabs`, `Divider`, `Button` and six of our own:
+
+| component | props | what it is |
+| --- | --- | --- |
+| `Metric` | `label`, `value` (a string), `delta`, `trend` (`up`, `down`, `flat`), `deltaTone` (`good`, `bad`, `neutral`), `note` | a stat tile: a big number, its change with an arrow (green when good news, red when bad; without `deltaTone` up is good) |
+| `Bars` | `items` of `{label, value, note?}` (up to 40), `max`, `unit` | a number per line drawn as a bar, as long as the value is of the largest (or of `max`); no charting library |
+| `Badge` | `text`, `tone` | a small status label |
+| `Item` | `title`, `description`, `badge`, `tone` | a light row for a thing and its state |
+| `Link` | `url` (https only, written out, never a data binding), `text` | a link that opens in a new tab, with no opener and no referrer |
+| `Section` | `title`, `eyebrow`, `description`, `children` | a titled group |
+
+`Text` also takes the heading variants `h1` to `h5` (A2UI 0.9's names; 1.0's basic catalog has
+only `body` and `caption`), and `usageHint` (0.8's name for the same); a bare https address in a
+Text is drawn as a link. A `Card` may have a `title` and a `description`. Tones are `outline`,
+`brand`, `ok`, `info`, `warn`, `attention` and `dashed`. Ids are identifiers: letters, digits
+and `_`, no dashes. The messages may be up to 256 KB; the bot is told plainly when they are not
+valid, and nothing is stored.
 
 An `a2ui` show that has a `createSurface` starts the canvas over. One with only
 `updateComponents` or `updateDataModel` changes what is showing, in place.
 
 Images are `https:` addresses or paths of the dashboard; nothing else (no `data:`, no
-`http:`). There are no links in text, and no function calls.
+`http:`). Links are `https:` only, and open in a new tab; there are no function calls.
 
 ![The same canvas on a phone: a bottom sheet over the conversation](media/canvas-a2ui-phone.webp)
 
@@ -141,6 +151,21 @@ Wide screens show the same call screen: ![The same on a wide screen](media/canva
 
 ![A page of the dashboard as the canvas on a phone](media/canvas-view-phone.webp)
 
+## A decision card
+
+The bot's tool description and the built-in skill give every bot the same rules for a card:
+one heading (the question), at most two short facts (best a before/after pair of Metrics),
+one line of what the main button does, a link to what it is about, and at most three Buttons
+with exactly one primary. The reasons go in the chat, not on the card.
+
+![A decision card on a phone: the question as a heading, before and after, what Yes does, a link, one main button](media/canvas-decision-phone.webp)
+
+```json
+{"action":"show","title":"One decision","a2ui":[{"version":"1.0","createSurface":{"surfaceId":"decide"}},{"version":"1.0","updateComponents":{"surfaceId":"decide","components":[{"id":"root","component":"Column","children":["q","sizes","what","link","choices"]},{"id":"q","component":"Text","variant":"h2","text":"Should new releases ship a smaller download?"},{"id":"sizes","component":"Row","children":["now","after"]},{"id":"now","component":"Metric","label":"Today","value":"61 MB","weight":1},{"id":"after","component":"Metric","label":"With the change","value":"38 MB","delta":"−38%","trend":"down","deltaTone":"good","weight":1},{"id":"what","component":"Text","text":"Yes compresses the next release. First start is about 0.2 s slower."},{"id":"link","component":"Link","text":"See the change (pull request 42)","url":"https://example.com/pull/42"},{"id":"choices","component":"Row","children":["yes","no"]},{"id":"yes","component":"Button","variant":"primary","child":"yest","action":{"event":{"name":"decide","context":{"change":"compress","answer":"yes"}}}},{"id":"yest","component":"Text","text":"Yes, ship it smaller"},{"id":"no","component":"Button","child":"not","action":{"event":{"name":"decide","context":{"change":"compress","answer":"no"}}}},{"id":"not","component":"Text","text":"Not now"}]}}]}
+```
+
+![The same card in the light theme, beside the conversation](media/canvas-decision-light-desktop.webp)
+
 ## Two things worth asking a bot for
 
 Both are the exact input of the `canvas` tool; the data is invented. A bot builds them from its
@@ -195,6 +220,5 @@ when it opens. Both need the same access as the chat.
 ## Not there yet
 
 Pages written by the bot as HTML; a live view of a browser; several, named or saved
-canvases; line or area charts (there are bars); taps inside a framed `view`; a light theme (the dashboard has only the
-dark one); a canvas for a bot on another computer; local-model bots (they have no tool for it
+canvases; line or area charts (there are bars); taps inside a framed `view`; a canvas for a bot on another computer; local-model bots (they have no tool for it
 yet).
