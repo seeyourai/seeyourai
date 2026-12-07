@@ -11,7 +11,7 @@ export interface RunInput {
   model?: string | null
   observedModel?: string
   effort?: string | null
-  effortSetting?: { level: string }
+  effortSetting?: { level: string; source?: string }
 }
 
 export interface RunParts { provider: string; model: string; effort: string }
@@ -43,4 +43,33 @@ export function runLabel(p: RunParts, drop: Drop = 0): string {
     { t: p.effort, dropAt: 1 },
   ]
   return pieces.filter(x => x.t && drop < x.dropAt).map(x => x.t).join(' · ')
+}
+
+/** An observed model older than this is shown muted: the bot may have changed since. */
+export const STALE_MS = 24 * 3_600_000
+
+export interface RunNote {
+  /** "Claude · Opus 5.5 · medium", with "set: " in front of a model that is only declared, not yet seen. */
+  text: string
+  /** The long form: where the model is from, how old it is, where the effort comes from. */
+  title: string
+  /** Declared and not seen, or seen long ago: shown quieter, never as current. */
+  stale: boolean
+}
+
+/** The bot page's line beside its status. null = nothing to say (an older computer, or nothing known). */
+export function runNote(b: RunInput & { observedModelAt?: string }, now = Date.now()): RunNote | null {
+  const parts = runParts(b)
+  if (!parts || (!parts.model && !parts.effort)) return null
+  const seen = !!b.observedModel
+  const age = seen && b.observedModelAt ? now - Date.parse(b.observedModelAt) : 0
+  const old = seen && Number.isFinite(age) && age > STALE_MS
+  const declared = !seen && !b.provider && !!parts.model
+  const text = `${declared ? 'set: ' : ''}${runLabel(parts)}`
+  const how = b.provider ? 'The model this bot declares.'
+    : seen ? (old ? `Last seen ${Math.round(age / 3_600_000)} h ago; it may have changed.` : 'The model its latest turn used.')
+    : parts.model ? 'Not seen yet: this is the model its launch command names.' : ''
+  const src = b.effortSetting?.source
+  const eff = parts.effort ? `Effort is the configured setting${src ? ` (${src})` : ''}, unless changed in the session.` : ''
+  return { text, title: [how, eff].filter(Boolean).join(' '), stale: old || declared }
 }

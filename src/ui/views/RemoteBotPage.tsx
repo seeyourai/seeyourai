@@ -16,6 +16,7 @@ import { BoardTab } from '../components/BoardTab.tsx'
 import { AgendaView } from './AgendaView.tsx'
 import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
 import { ChatSearchButton, useBotChatSearch } from '../components/ChatSearchBar.tsx'
+import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { remoteParts, remoteReachNote, remoteTabNote, remoteTabs, type BotTab } from '../bot-tabs.ts'
 import { oldVersionFor } from '../../lib/bot/started-from.ts'
@@ -36,7 +37,7 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
   tab: BotTab
   /** This computer's bot list has been read (until then nothing is said about the other computer). */
   listed: boolean
-  entry?: Pick<BotBrief, 'bot' | 'running' | 'remote' | 'picture' | 'emoji'> & Partial<Pick<BotBrief, 'startedVersion'>>
+  entry?: Pick<BotBrief, 'bot' | 'running' | 'remote' | 'picture' | 'emoji'> & Partial<Pick<BotBrief, 'startedVersion' | 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'provider'>>
   embed?: boolean
 }) {
   const parts = remoteParts(bot)
@@ -61,6 +62,7 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
           {!down && <BotTabBar bot={bot} tab={tab} tabs={remoteTabs()} end={chat ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />}
         </>
       )}
+      {!down && entry && <div className="mb-3 -mt-1"><BotRuns bot={entry} /></div>}
       {oldText && <div className="small muted mb-3" data-testid="old-version">{oldText}</div>}
       {down ? <div className="note small muted" data-testid="remote-note">{down}</div>
         : elsewhere ? <div className="note small muted" data-testid="remote-note">{elsewhere}</div>

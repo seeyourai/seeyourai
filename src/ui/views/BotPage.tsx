@@ -20,6 +20,7 @@ import { useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../bot-tabs.ts'
 import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
+import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
 import { ChatSearchButton, useBotChatSearch } from '../components/ChatSearchBar.tsx'
@@ -46,7 +47,8 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
   const embed = typeof location !== 'undefined' && isEmbed(location.search)
   // The list registers each bot's picture; the nudge waits for it, so a bot that has one is never asked.
   const list = usePoll(() => api.bots(), 60_000, [bot])
-  const picture = list.data?.bots.find(b => b.bot === bot)?.picture
+  const mine = list.data?.bots.find(b => b.bot === bot)
+  const picture = mine?.picture
   // The Chat tab's filter lives in the tab row, so the page holds it; read only while Chat is open.
   const channels = useChatChannels(tab === 'chat' ? bot : null)
   const chatSearch = useBotChatSearch(bot)
@@ -62,7 +64,8 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
               <>
                 <BotPageTitle bot={bot} name={inv.bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined} />
                 {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
-                <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
+                <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')}
+                  runs={<BotRuns bot={mine} to={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />} />
                 <BotTabBar bot={bot} tab={tab} end={tab === 'chat' ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />
               </>
             )}

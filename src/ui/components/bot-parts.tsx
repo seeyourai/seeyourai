@@ -68,12 +68,13 @@ function statusTag(s: BotState['state']): { word: string; tone: string } {
 }
 
 /** What it is doing, and what to do about it (`instead`: another way to do it). */
-export function BotStatus({ s, instead }: { s: BotState; instead?: ReactNode }) {
+export function BotStatus({ s, instead, runs }: { s: BotState; instead?: ReactNode; /** What it runs on, quiet, after the sentence. */ runs?: ReactNode }) {
   return (
     <div data-testid="bot-status" data-state={s.state}>
-      <div className="row gap-2 items-baseline">
-        <span className={`tag ${statusTag(s.state).tone} flex-none`}>{statusTag(s.state).word}</span>
-        <span className="small wrap">{s.detail}</span>
+      <div className="row gap-x-2 items-baseline flex-wrap">
+        <span className={`tag ${statusTag(s.state).tone} flex-none bot-tag`}>{statusTag(s.state).word}</span>
+        <span className="small wrap bot-detail">{s.detail}</span>
+        {runs}
       </div>
       {instead}
       {!instead && (s.state === 'stuck' || s.state === 'stopped') && s.fix && (

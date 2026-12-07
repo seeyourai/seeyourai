@@ -412,7 +412,11 @@ a.botrow:hover { background: var(--hover); }
 /* On a phone the five chips take the whole row, and the Talk link goes under them. */
 @media (max-width: 639px) { .bot-tabs, .bot-tabs-row { margin-bottom: 8px; } .bot-tabs-end { padding-left: 2px; } }
 /* Below 1024px a bot that is fine says nothing above its tabs: the header's status mark says it. Trouble still shows. */
-@media (max-width: 1023px) { .bot-banner.quiet { display: none; } }
+@media (max-width: 1023px) {
+  .bot-banner.quiet:not(.has-runs) { display: none; }
+  /* Fine and running: the header's mark says so, only the quiet what-it-runs-on line stays. */
+  .bot-banner.quiet .bot-tag, .bot-banner.quiet .bot-detail { display: none; }
+}
 
 /* Home's "waiting on you" rows still use these two (views/HomeView.tsx); they go when Home moves. */
 .bd-meta { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 7px; }
