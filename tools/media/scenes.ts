@@ -18,6 +18,7 @@ import { scenes as chatStatus } from './scenes/chat-status.ts'
 import { scenes as chatTicks } from './scenes/chat-ticks.ts'
 import { scenes as botRuns } from './scenes/bot-runs.ts'
 import { scenes as callSpeed } from './scenes/call-speed.ts'
+import { scenes as chatCode } from './scenes/chat-code.ts'
 import { scenes as chatReply } from './scenes/chat-reply.ts'
 import { scenes as computers } from './scenes/computers.ts'
 import { scenes as demo } from './scenes/demo.ts'
@@ -41,7 +42,7 @@ import { scenes as updateBanner } from './scenes/update-banner.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...remoteTabs, ...botList, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...callSpeed, ...capacity, ...settings, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...remoteTabs, ...botList, ...homeChannels, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...chatCode, ...callSpeed, ...capacity, ...settings, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {

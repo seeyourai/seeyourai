@@ -40,6 +40,8 @@ import { replySnippet } from '../../lib/channels/chat-reply.ts'
 import { splitCode } from '../chat-code.ts'
 import { composerButton, fieldHeight } from '../talk-chat.ts'
 import { LinkedText } from './LinkedText.tsx'
+import { CodeBlock } from './CodeBlock.tsx'
+import { RichText } from './RichText.tsx'
 import { BotStatusRow, Ticks } from './ChatTicks.tsx'
 import { addTransferred, removeStaged, sendPlan, stagedViewerItems, type Staged } from '../chat-staging.ts'
 import { dragDepth, dragHasFiles, filesFromTransfer } from '../chat-transfer.ts'
@@ -69,25 +71,6 @@ import {
   startSend, stateWord, timersWanted, failureText, type Pending,
 } from '../chat-status.ts'
 import { useBotWorking } from '../useBotWorking.ts'
-
-/** A code block in a message: monospace, scrolls sideways, its own Copy (just this block). */
-function CodeBlock({ code, copy, lang }: { code: string; copy: string; lang?: string }) {
-  const [state, setState] = useState<'' | 'copied' | 'failed'>('')
-  useEffect(() => {
-    if (!state) return
-    const t = setTimeout(() => setState(''), 1500)
-    return () => clearTimeout(t)
-  }, [state])
-  return (
-    <div className="chat-code">
-      <pre><code>{code}</code></pre>
-      <button type="button" className="chat-code-copy" aria-label={lang ? `Copy ${lang} code` : 'Copy code'}
-        onClick={e => { e.stopPropagation(); copyText(copy).then(() => setState('copied'), () => setState('failed')) }}>
-        {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy'}
-      </button>
-    </div>
-  )
-}
 
 /** One message body: text runs (code blocks set apart, addresses linked when `links`) and attachments, in order. */
 export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false }: {
@@ -725,7 +708,7 @@ function ChannelTags({ tags }: { tags?: readonly Channel[] }) {
 }
 
 /** One of the operator's own Telegram messages, or the bot's answer to one: a bubble like the thread's, in plain text. */
-function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken, onLoad }: {
+export function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken, onLoad }: {
   bot: string; item: ChannelItem; youLabel: string; botLabel: string
   onOpen: (url: string) => void; onBroken: (url: string) => void; onLoad: () => void
 }) {
@@ -734,7 +717,7 @@ function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken, onLoa
     <div className={`chat-row ${item.direction}`}>
       <div className="chat-col">
         <div className="chat-bubble">
-          {item.text && <div className="chat-text">{item.text}</div>}
+          {item.text && <RichText text={item.text} bot={bot} />}
           {parts.length > 0 && <MediaParts parts={parts} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} />}
           {gone.length > 0 && <div className="chat-other-files tiny faint">{gone.map(m => `📎 ${m.name} ${goneNote(m)}`).join(', ')}</div>}
           {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
@@ -764,7 +747,7 @@ function EventRow({ bot, item, you }: { bot: string; item: ChannelItem; you: str
         <div className="chat-event-body small">
           <div className="chat-event-between tiny faint">{p.from} → {p.to}</div>
           {item.subject && <div className="chat-other-subject">{item.subject}</div>}
-          {item.text && <div className="chat-text">{item.text}</div>}
+          {item.text && <RichText text={item.text} bot={bot} />}
           {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
         </div>
       )}
@@ -820,7 +803,7 @@ function ScheduleRow({ bot, items }: { bot: string; items: readonly ChannelItem[
       {open && (
         <div className="chat-event-body small">
           {many && <div className="chat-event-between tiny faint">{items.map(i => timeOf(i.ts)).filter(Boolean).join(', ')}</div>}
-          {promptOf(last) && <div className="chat-text">{promptOf(last)}</div>}
+          {promptOf(last) && <RichText text={promptOf(last)} bot={bot} />}
         </div>
       )}
     </div>

@@ -11,7 +11,7 @@ import { usePoll, usePathname, navigate, usePersistentSet } from '../hooks.ts'
 import { Empty, ErrorBox, Loading } from '../components/basics.tsx'
 import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { MailComposer } from '../components/MailComposer.tsx'
-import { LinkedText } from '../components/LinkedText.tsx'
+import { RichText } from '../components/RichText.tsx'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -181,7 +181,7 @@ function Conversation({ bot, host, onRead }: { bot: string; host: string | null;
               <div key={m.id} className={`bubble-row ${m.dir}`}>
                 <div className={`bubble ${m.dir}`}>
                   {m.subject && <div className="tiny opacity-80 mb-[3px]">{m.subject}</div>}
-                  <LinkedText text={m.text} links />
+                  <RichText text={m.text} />
                 </div>
                 <span className="bubble-ts">
                   {m.dir === 'out' ? 'you' : qualify(bot, host)} · {clock(m.ts)} · <span className={st.tone}>{st.text}</span>

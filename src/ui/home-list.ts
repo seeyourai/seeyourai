@@ -2,6 +2,7 @@
 // order inside a group, the strip lines for computers that stopped answering, the first-run
 // steps, and the address a phone should open.
 
+import { stripCodeMarks } from './chat-code.ts'
 import type { NeedsYouItem } from './bot-status.ts'
 
 // The shapes it reads are its own (api.ts's BotBrief, BotList, Peer and MachineCheck fit them):
@@ -79,7 +80,7 @@ export function lastOf(b: { lastChat?: { direction: 'in' | 'out'; text: string; 
   const a = b.lastActivity, c = b.lastChat
   const l: HomeLast | undefined = a && (!c || time(a.ts) > time(c.ts)) ? a : c ? { source: 'web', ...c } : undefined
   if (!l) return null
-  const text = l.text || '…'
+  const text = stripCodeMarks(l.text) || '…'
   const who = l.source === 'web' ? (l.direction === 'in' ? 'You: ' : '') : l.who ? (l.direction === 'in' ? `${l.who}: ` : `to ${l.who}: `) : ''
   const tag = CHANNEL_TAG[l.source]
   return { line: `${tag ? `${tag} · ` : ''}${who}${text}`, ts: l.ts }

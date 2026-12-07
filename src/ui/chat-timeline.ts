@@ -14,6 +14,7 @@
 //
 // Pure and import-free, so the tests compile it.
 
+import { stripCodeMarks } from './chat-code.ts'
 import { interleave, type ChannelItem } from './chat-activity.ts'
 
 export type ChatFilter = 'all' | 'us' | 'telegram' | 'mail' | 'schedule'
@@ -240,7 +241,7 @@ const afterTickHeader = (text: string) => {
 
 /** The one line a background row shows: a mail's subject, else the first words of the text (a schedule's instructions). */
 export function previewOf(item: ChannelItem, max = 120): string {
-  const s = norm(item.subject || (item.source === 'schedule' ? afterTickHeader(item.text) : item.text))
+  const s = norm(stripCodeMarks(item.subject || (item.source === 'schedule' ? afterTickHeader(item.text) : item.text)))
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
 

@@ -495,8 +495,8 @@ describe('splitCode (monospace blocks with their own Copy)', () => {
       { kind: 'text', text: 'then tell me.' },
     ])
   })
-  test('an unclosed fence is not a block', () => {
-    expect(splitCode('```\nnot closed')).toEqual([{ kind: 'text', text: '```\nnot closed' }])
+  test('an unclosed fence is a block to the end (a reply still being written)', () => {
+    expect(splitCode('Look:\n```ts\nconst a = 1')).toEqual([{ kind: 'text', text: 'Look:' }, { kind: 'code', code: 'const a = 1', copy: 'const a = 1', lang: 'ts' }])
   })
   test('consecutive `$ ` / `sudo ` lines: one block; Copy drops the `$ ` prompt, keeps sudo', () => {
     expect(splitCode('Do:\n$ cd ~/x\nsudo make install\nDone.')).toEqual([
