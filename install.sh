@@ -170,12 +170,20 @@ for tool in $TOOLS; do
 done
 [ "$MODE" = binary ] || command -v bun >/dev/null 2>&1 || exit 1
 
-# --binary: the release's file for this machine, downloaded beside where it goes and
-# checked against the release's SHA256SUMS. It is put in place further down.
+# --binary: the release's file for this machine (its gzip copy when the release has one,
+# decompressed here), downloaded beside where it goes and checked against the release's
+# SHA256SUMS: the copy against its line, and the binary against its own. It is put in place further down.
 DOWNLOADED=""
 SUMS=""
+sum_of() {   # $1 = a release file: its sha256 in SHA256SUMS, or nothing
+  awk -v f="$1" '$2 == f || $2 == "*" f { print $1 }' "$SUMS" | head -1
+}
+sha256_of() {   # $1 = file
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  else shasum -a 256 "$1" | awk '{print $1}'; fi
+}
 fetch_binary() {
-  local asset base want got
+  local asset base want got gzwant GZ_ONLY=""
   case "$(uname -s) $(uname -m)" in
     "Darwin arm64")              asset=seeyourai-darwin-arm64 ;;
     "Linux x86_64"|"Linux amd64") asset=seeyourai-linux-x64 ;;
@@ -188,15 +196,39 @@ fetch_binary() {
   mkdir -p "$BINDIR"
   DOWNLOADED="$BINDIR/.seeyourai.download.$$"
   SUMS="$DOWNLOADED.sums"
-  trap 'rm -f "$DOWNLOADED" "$SUMS"' EXIT
-  echo "downloading $asset${RELEASE:+ ($RELEASE)} from $base…"
-  curl -fsSL -o "$DOWNLOADED" "$base/$asset" || { echo "install: could not download $base/$asset" >&2; exit 1; }
+  trap 'rm -f "$DOWNLOADED" "$DOWNLOADED.gz" "$SUMS"' EXIT
   curl -fsSL -o "$SUMS" "$base/SHA256SUMS" || { echo "install: could not download $base/SHA256SUMS" >&2; exit 1; }
-  want="$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }' "$SUMS" | head -1)"
-  [ -n "$want" ] || { echo "install: SHA256SUMS has no line for $asset" >&2; exit 1; }
-  if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$DOWNLOADED" | awk '{print $1}')"
-  else got="$(shasum -a 256 "$DOWNLOADED" | awk '{print $1}')"; fi
-  [ "$got" = "$want" ] || { echo "install: $asset does not match SHA256SUMS (got $got, expected $want); nothing was installed" >&2; exit 1; }
+  want="$(sum_of "$asset")"
+  # The release's gzip copy of the binary is about half the download. An older release has
+  # none, and a machine with no gzip takes the binary itself.
+  gzwant="$(sum_of "$asset.gz")"
+  if [ -n "$gzwant" ] && command -v gzip >/dev/null 2>&1; then
+    echo "downloading $asset.gz${RELEASE:+ ($RELEASE)} from $base…"
+    if curl -fsSL -o "$DOWNLOADED.gz" "$base/$asset.gz"; then
+      got="$(sha256_of "$DOWNLOADED.gz")"
+      [ "$got" = "$gzwant" ] || { echo "install: $asset.gz does not match SHA256SUMS (got $got, expected $gzwant); nothing was installed" >&2; exit 1; }
+      gzip -dc "$DOWNLOADED.gz" > "$DOWNLOADED" || { echo "install: could not decompress $asset.gz; nothing was installed" >&2; exit 1; }
+      rm -f "$DOWNLOADED.gz"
+      # Without the binary's own line, the copy's checksum is the check.
+      if [ -z "$want" ]; then want="$gzwant"; GZ_ONLY=1; fi
+    elif [ -n "$want" ]; then
+      echo "note: could not download $base/$asset.gz; downloading $asset instead" >&2
+      gzwant=""
+    else
+      echo "install: could not download $base/$asset.gz" >&2; exit 1
+    fi
+  else
+    gzwant=""
+  fi
+  if [ -z "$gzwant" ]; then
+    echo "downloading $asset${RELEASE:+ ($RELEASE)} from $base…"
+    [ -n "$want" ] || { echo "install: SHA256SUMS has no line for $asset" >&2; exit 1; }
+    curl -fsSL -o "$DOWNLOADED" "$base/$asset" || { echo "install: could not download $base/$asset" >&2; exit 1; }
+  fi
+  if [ -z "$GZ_ONLY" ]; then
+    got="$(sha256_of "$DOWNLOADED")"
+    [ "$got" = "$want" ] || { echo "install: $asset does not match SHA256SUMS (got $got, expected $want); nothing was installed" >&2; exit 1; }
+  fi
   chmod 755 "$DOWNLOADED"
   echo "checksum: ok ($want)"
   # Apple silicon runs nothing unsigned. The release is built on Linux; should its ad-hoc

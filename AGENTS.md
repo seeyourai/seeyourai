@@ -137,7 +137,10 @@ via `git clone` + `git checkout <tag>` (+ `install.sh` to put `seeyourai` on PAT
 No package manager. Tagging is the owner's call.
 
 Pushing the tag runs `.github/workflows/release.yml` (Linux runners only): job `binaries`
-attaches `seeyourai-darwin-arm64`, `seeyourai-linux-x64`, `install.sh` and `SHA256SUMS`;
+attaches `seeyourai-darwin-arm64`, `seeyourai-linux-x64`, a gzip copy of each (`.gz`, under
+half the download; install.sh and `seeyourai update` take it first and fall back to the binary),
+`install.sh` and `SHA256SUMS`. Keep publishing the uncompressed binaries: an installed
+`seeyourai update` from before the copies downloads the binary by name;
 then job `android` attaches the Android app, `seeyourai-android.apk` (the standard debug
 build, signed with the checked-in public key `apps/android/debug.keystore`), and adds its
 line to `SHA256SUMS`. The app's versionName is the release (`2026.12.17`, a beta keeps its

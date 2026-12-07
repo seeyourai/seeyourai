@@ -1,7 +1,7 @@
 // install.sh, run for real against a small fake checkout in a temp dir: stub
 // bun, stub service managers, throwaway HOME. Nothing on this machine changes.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -468,16 +468,106 @@ case "$url" in file://*) cp "\${url#file://}" "$out" ;; *) exit 22 ;; esac`)
     expect(readdirSync(join(home, '.seeyourai/bin'))).toEqual([])
   })
 
+  // SHA256SUMS comes first: it says whether the release has the binary's gzip copy.
+  // The release's gzip copy of the binary (release.yml), and SHA256SUMS with a line for each.
+  const sha = (b: Uint8Array | string) => new Bun.CryptoHasher('sha256').update(b).digest('hex')
+  const withGz = (o: { gz?: Uint8Array; rawLine?: boolean } = {}) => {
+    const raw = readFileSync(join(rel, asset))
+    const gz = o.gz ?? Bun.gzipSync(raw)
+    writeFileSync(join(rel, `${asset}.gz`), gz)
+    writeFileSync(join(rel, 'SHA256SUMS'), `${o.rawLine === false ? '' : `${sha(raw)}  ${asset}\n`}${sha(gz)}  ${asset}.gz\n`)
+    return raw
+  }
+  const installed = () => readFileSync(join(home, '.seeyourai/bin/seeyourai'))
+
+  test.if(supported)('the gzip copy is downloaded instead of the binary, checked, unpacked, and the binary checked too', () => {
+    const raw = withGz()
+    rmSync(join(rel, asset)) // so the binary itself cannot have been what was installed
+    const r = binstall()
+    expect(r.err).toBe('')
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(`downloading ${asset}.gz`)
+    expect(r.out).toContain(`checksum: ok (${sha(raw)})`)
+    expect(installed().equals(raw)).toBe(true)
+    expect(statSync(join(home, '.seeyourai/bin/seeyourai')).mode & 0o777).toBe(0o755)
+    expect(calls()).toContain(`curl file://${rel}/${asset}.gz`)
+    expect(calls()).not.toContain(`curl file://${rel}/${asset}\n`)
+    expect(readdirSync(join(home, '.seeyourai/bin'))).toEqual(['seeyourai'])
+  })
+
+  test.if(supported)('a gzip copy that does not match SHA256SUMS is not installed, and the binary is not tried instead', () => {
+    withGz()
+    writeFileSync(join(rel, `${asset}.gz`), Bun.gzipSync('#!/bin/bash\necho tampered\n'))
+    const r = binstall()
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`${asset}.gz does not match SHA256SUMS`)
+    expect(calls()).not.toContain(`curl file://${rel}/${asset}\n`)
+    expect(readdirSync(join(home, '.seeyourai/bin'))).toEqual([])
+  })
+
+  test.if(supported)('a gzip copy whose binary does not match its own line is not installed', () => {
+    withGz({ gz: Bun.gzipSync('#!/bin/bash\necho something else\n') })
+    const r = binstall()
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`${asset} does not match SHA256SUMS`)
+    expect(readdirSync(join(home, '.seeyourai/bin'))).toEqual([])
+  })
+
+  test.if(supported)('a gzip copy that is not gzip is not installed', () => {
+    withGz({ gz: new TextEncoder().encode('not gzip at all') })
+    const r = binstall()
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`could not decompress ${asset}.gz`)
+    expect(readdirSync(join(home, '.seeyourai/bin'))).toEqual([])
+  })
+
+  test.if(supported)('SHA256SUMS names the copy but the folder lacks it: the binary instead', () => {
+    const raw = withGz()
+    rmSync(join(rel, `${asset}.gz`))
+    const r = binstall()
+    expect(r.code).toBe(0)
+    expect(r.err).toContain(`could not download file://${rel}/${asset}.gz; downloading ${asset} instead`)
+    expect(installed().equals(raw)).toBe(true)
+  })
+
+  test.if(supported)('no gzip on this machine: the binary itself', () => {
+    const raw = withGz()
+    // A PATH with every system tool but gzip.
+    const sys = join(dir, 'sys')
+    mkdirSync(sys)
+    // A Set, not existsSync: a dangling link in /usr/bin (Ubuntu has some) reads as missing.
+    const seen = new Set<string>()
+    for (const d of ['/usr/bin', '/bin']) {
+      for (const n of readdirSync(d)) {
+        if (/^(gzip|gunzip|zcat)$/.test(n) || seen.has(n)) continue
+        seen.add(n)
+        symlinkSync(join(d, n), join(sys, n))
+      }
+    }
+    const r = binstall([], { PATH: `${stubs}:${sys}:/usr/sbin:/sbin` })
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(`downloading ${asset} `)
+    expect(calls()).not.toContain(`${asset}.gz`)
+    expect(installed().equals(raw)).toBe(true)
+  })
+
+  test.if(supported)('a release whose SHA256SUMS has the copy only: its checksum is the check', () => {
+    const raw = withGz({ rawLine: false })
+    const r = binstall()
+    expect(r.code).toBe(0)
+    expect(installed().equals(raw)).toBe(true)
+  })
+
   test.if(supported)('--version downloads that release; without it, the latest', () => {
     expect(binstall(['--version', 'v2026.12.1'], { SEEYOURAI_RELEASE_URL: '' }).code).toBe(1)
-    expect(calls()).toContain(`curl https://github.com/seeyourai/seeyourai/releases/download/v2026.12.1/${asset}`)
+    expect(calls()).toContain('curl https://github.com/seeyourai/seeyourai/releases/download/v2026.12.1/SHA256SUMS')
     expect(binstall([], { SEEYOURAI_RELEASE_URL: '' }).err).toContain('could not download')
-    expect(calls()).toContain(`curl https://github.com/seeyourai/seeyourai/releases/latest/download/${asset}`)
+    expect(calls()).toContain('curl https://github.com/seeyourai/seeyourai/releases/latest/download/SHA256SUMS')
   })
 
   test.if(supported)('--version without its v is the same release; one that is not a release is refused', () => {
     expect(binstall(['--version', '2026.12.1'], { SEEYOURAI_RELEASE_URL: '' }).code).toBe(1)
-    expect(calls()).toContain(`curl https://github.com/seeyourai/seeyourai/releases/download/v2026.12.1/${asset}`)
+    expect(calls()).toContain('curl https://github.com/seeyourai/seeyourai/releases/download/v2026.12.1/SHA256SUMS')
     const bad = binstall(['--version', 'latest'], { SEEYOURAI_RELEASE_URL: '' })
     expect(bad.code).toBe(1)
     expect(bad.err).toContain('--version takes a release, like v2026.12.1 or 2026.12.1')

@@ -36,7 +36,10 @@ Each release has `seeyourai` as one file, for macOS on Apple silicon
 Bun nor a checkout; tmux, git and Claude Code are still needed.
 
 The installer downloads the binary for this machine and the release's `SHA256SUMS`, and
-installs it only if the checksum matches, as `~/.seeyourai/bin/seeyourai` (or `--bindir`).
+installs it only if the checksum matches. It downloads the binary's gzip copy
+(`seeyourai-darwin-arm64.gz`, `seeyourai-linux-x64.gz`, under half the size) when the release
+has one and this machine has `gzip`, checks that against its own line, unpacks it and checks
+the binary too; otherwise the binary itself. It installs it as `~/.seeyourai/bin/seeyourai` (or `--bindir`).
 It adds that directory to your shell's startup file (`SEEYOURAI_NO_PATH=1` leaves the
 file alone and prints the line). Open a new terminal afterwards, or run
 `export PATH="$HOME/.seeyourai/bin:$PATH"`. Then, with no flags, it also installs:
@@ -365,8 +368,9 @@ and the question and the output call it a downgrade. The version you already run
 nothing, unless `--force`. A release that does not exist is an error, and nothing is
 changed. `--check` changes nothing and exits as for a checkout: 10 when there is an update, 0 when up to date (1 when there is no such release).
 
-It downloads the release's file for this machine and its `SHA256SUMS` beside the binary,
-refuses it unless the checksum matches, makes it runnable (on a Mac, signs it ad hoc if
+It downloads the release's file for this machine and its `SHA256SUMS` beside the binary
+(the file's gzip copy when the release has one, unpacked in-process; an older release's binary
+itself), refuses it unless the checksums match (the copy's and the binary's), makes it runnable (on a Mac, signs it ad hoc if
 its signature does not hold, as the installer does), runs `<it> version` and refuses it
 unless it says the release's version, and only then renames it over the binary, in one
 step. Anything that fails before then leaves the old binary as it was. If the dashboard
