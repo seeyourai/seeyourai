@@ -7,6 +7,7 @@
 // and chat.send() prime speech before their first await, which lets Android speak the answer.
 
 import { isMessageId, isReactionEmoji, type ReactionSummary } from '../../../../src/lib/channels/chat-reactions.ts'
+import { turnSpeed, type SpeedRecord, type TurnSpeed } from './call-speed.ts'
 import { elapsed, freshReplies, spokenNote, THREAD, toSdkLine, type ChatLine, type SdkLine, type SpokenMode } from './conversation.ts'
 import {
   NO_VOICE_HOST, readStoredVoice, resolveVoice, sampleName, writeVoicePatch,
@@ -19,7 +20,7 @@ import { HOLD_MAX_MS, type HoldEnd, type LiveDeps, type LiveOptions, type LivePh
 import { createLiveChat, type LiveChatEnd, type LiveNote, type TranscribeOptions, type Transcript } from './live-chat.ts'
 import { createQuestions, GIVE_UP_MS, type Question } from './questions.ts'
 import { createRecorder, MIN_BLOB_BYTES, type RecDrop, type RecorderDeps, type RecPhase } from './recorder.ts'
-import { createSpeaker, type SpeechOutputs } from './speaker.ts'
+import { createSpeaker, type SpeechMarks, type SpeechOutputs } from './speaker.ts'
 import { createTurnNews, type TurnNews, type TurnReason } from './turn-news.ts'
 
 export const SDK_VERSION = 1
@@ -42,6 +43,8 @@ export interface Transport {
   chatImage(bot: string, name: string): Promise<Blob>
   /** An emoji on a message (remove: take it back; omitted: toggle). Answers that message's reactions afterwards. */
   chatReact(bot: string, thread: string, id: string, emoji: string, remove?: boolean): Promise<{ reactions: ReactionSummary[] }>
+  /** Keep how fast a Live turn was answered (call-speed.ts). Optional: without it nothing is kept, only shown. */
+  saveSpeed?(bot: string, rec: SpeedRecord): Promise<unknown>
 }
 
 /** Live talk, for drawing. Codes only: the words are the page's. */
@@ -101,6 +104,11 @@ export interface SdkState {
   voice: VoiceState
   /** While it is on, `phase` above moves with it ('recording' = it is listening). */
   live: LiveState
+  /**
+   * How fast each Live turn on this page was answered (call-speed.ts), by the id of the first line
+   * of its answer. This bot's, since the page opened it; forgotten when the bot changes.
+   */
+  speeds: Readonly<Record<string, TurnSpeed>>
 }
 
 export interface SdkInfo {
@@ -124,6 +132,8 @@ export interface SdkEvents {
   turn: TurnNews
   /** How loud the mic is while recording, ~30 a second; null when the take ends. Draw it directly: it is not state. */
   level: Level | null
+  /** How fast a Live turn was answered (call-speed.ts), once per sent turn. */
+  speed: { bot: string; replyId: string | null; speed: TurnSpeed }
 }
 
 export interface SpeakOptions {
@@ -319,6 +329,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     speaking: false, autoSpeak: true, mic: o.mic,
     voice: resolveVoice(stored, voiceHost),
     live: LIVE_OFF,
+    speeds: {},
   }
   const subs = new Set<() => void>()
   const listeners = new Map<keyof SdkEvents, Set<(d: never) => void>>()
@@ -485,10 +496,11 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     return bot
   }
 
-  const sayWith = (text: string, prefs: VoicePrefs, engine = state.voice.effEngine, onStart?: () => void) => speaker.say(
+  const sayWith = (text: string, prefs: VoicePrefs, engine = state.voice.effEngine, onStart?: () => void, marks?: SpeechMarks) => speaker.say(
     text, engine, prefs,
     () => { onStart?.(); news.step('speaking') },
     (envelope, clock) => news.piece(envelope, clock),
+    marks,
   )
   /** Not an answer, but said when asked to. In live talk only while it listens, or its mic would take it for a person. */
   const sayNow = async (work: (onStart?: () => void) => Promise<unknown>): Promise<boolean> => {
@@ -565,10 +577,20 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       if (!signal.aborted || (!liveChat.on && state.phase === 'idle')) waitFor()
       take()
     },
-    say(l, onStart) {
+    say(l, onStart, marks) {
       const v = state.voice
       if (!state.autoSpeak || v.muted) return Promise.resolve()
-      return sayWith(l.text, { voice: v.voice, pitch: v.pitch, rate: v.rate }, undefined, onStart)
+      return sayWith(l.text, { voice: v.voice, pitch: v.pitch, rate: v.rate }, undefined, onStart, marks)
+    },
+    onSpeed(marks, replyId) {
+      const b = bot
+      if (!b || disposed) return
+      const speed = turnSpeed(marks)
+      if (replyId !== null) commit({ speeds: { ...state.speeds, [replyId]: speed } })
+      emit('speed', { bot: b, replyId, speed })
+      const rec: SpeedRecord = { ...speed, replyId, surface: surface ? 'app-call' : 'browser' }
+      // Kept on the host when it can (a bonus: a call never waits on it, or fails for it).
+      try { void o.transport.saveSpeed?.(b, rec)?.catch(() => { /* */ }) } catch { /* */ }
     },
     aloud: () => state.autoSpeak && !state.voice.muted,
     hush: cut,
@@ -894,7 +916,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       clearGiveUp()
       cut()
       news.end('bot-changed')
-      commit({ bot, replies: [], heard: '', heardTyped: false, status: '', waitStart: null, voice: resolveVoice(stored, voiceHost) })
+      commit({ bot, replies: [], heard: '', heardTyped: false, status: '', waitStart: null, voice: resolveVoice(stored, voiceHost), speeds: {} })
       setPhase('idle')
     },
     setLines(next) {

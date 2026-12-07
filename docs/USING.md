@@ -374,6 +374,22 @@ switching never ends the call. In the Android app, the notification's **Mute** a
 ![On the go, held: listening until you let go](media/talk-call-go-held.webp)
 ![On the go on a small phone, in the app](media/talk-call-go-small.webp)
 
+**How fast it answered.** Each spoken answer gets a small figure under it, in the chat and under
+the caption on the call screen: `2.9 s` is the time you felt, from when you went quiet to the
+first sound of the answer. Tap it to see where that time went: waiting for you to finish (the
+pause the call waits to be sure you are done), turning speech into text, waiting for an earlier
+answer (only when there was one), the bot answering, making its voice, and starting to play; and,
+on a line of its own, the time from the end of your turn (when the call decided you had finished).
+When the moment you went quiet is not known (you let go of the mic, tapped to send, or talked
+past the longest turn), the figure is timed from the end of your turn instead, and the breakdown
+says so. Under that are the last turns' median and slowest tenth (the 90th percentile) of the
+figure, and the same for each version of See Your AI that took them, so a release can be compared
+with the one before. A turn with the voice muted has no figure. The times are kept on the computer the bot runs on, in
+`~/.seeyourai/call-speed/<bot>.jsonl` (times and a message id only, never what was said; cut back
+to the newest 1,000 turns once it passes 512 KB); `GET /api/voice/speed?bot=<bot>` reads them.
+
+![Under each spoken answer, how fast it came; one opened](media/talk-call-speed.webp)
+
 ### Each bot's avatar
 
 On the Talk page each bot's avatar sits small in the conversation's header. Tap it and it

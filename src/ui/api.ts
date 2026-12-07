@@ -21,6 +21,7 @@ import type { Board, BoardAction, Priority } from '../lib/bot/board-model.ts'
 import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
 import { feedUrl } from './board-timeline.ts'
 import type { PromptView } from './permission-card.ts'
+import type { SpeedRecord, SpeedReport } from '../../packages/talk-sdk/src/browser/call-speed.ts'
 export type { ActivityEvent }
 
 export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
@@ -1042,6 +1043,9 @@ export const api = {
     const res = await request('/api/voice/speak', { method: 'POST', json: { text, ...opts }, signal })
     return { clip: await res.blob(), engine: res.headers.get('x-voice-engine'), fellBack: res.headers.has('x-voice-fallback') }
   },
+  /** How fast this bot's Live turns were answered on this host (lib/voice/call-speed-log.ts). */
+  callSpeed: (bot: string) => getJSON<SpeedReport>(`/api/voice/speed?bot=${encodeURIComponent(bot)}`),
+  saveSpeed: (bot: string, rec: SpeedRecord) => postJSON<{ ok: true }>(`/api/voice/speed?bot=${encodeURIComponent(bot)}`, rec),
   // The mail bots have sent each other, as the dashboard's mail log has it.
   mail: () => getJSON<{ messages: MailMessage[] }>('/api/mail'),
   mailSend: (to: string, body: string, opts: { conversationId?: string; subject?: string } = {}) =>

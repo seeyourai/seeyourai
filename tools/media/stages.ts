@@ -57,6 +57,7 @@ export const STAGES = {
   'chat-ticks': { host: 'demo-host', port: 4388, about: 'one bot with a short chat about a garden: ticks on the messages (picked up, reached, waiting) and the working row' },
   'chat-ticks-offline': { module: 'chat-ticks', arg: 'offline', host: 'demo-host', port: 4388, about: 'the same chat while the bot is down: the last two messages were saved and are waiting' },
   'chat-reply': { host: 'demo-host', port: 4388, about: 'one bot with a short chat that has a reply from each side, to start another reply in' },
+  'call-speed': { host: 'demo-host', port: 4388, about: 'one bot with a short spoken chat, and how fast this computer heard each answer: its last turns on two versions' },
   'chat-history': { host: 'demo-host', port: 4388, about: 'one bot whose chat is 148 messages over five days, to scroll back through' },
   capacity: {
     host: 'demo-host', port: 4395, about: 'three bots and their sub-agents, by model and depth, and the plan meter',

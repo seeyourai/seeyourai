@@ -27,8 +27,11 @@ export interface SpeechOutputs {
    * `envelope`: if the host has it, or the promise of one (dom-envelope.ts). Nothing waits for it.
    */
   render(text: string, prefs: VoicePrefs, o: { engine: string | null; signal: AbortSignal }): Promise<RenderedPiece<Blob> & { envelope?: SpeechEnvelope | Promise<SpeechEnvelope | null> }>
-  /** Play a rendered piece; settles when it has ended or stop() was called. */
-  play(clip: Blob): Promise<void>
+  /**
+   * Play a rendered piece; settles when it has ended or stop() was called. `onPlaying`, if the
+   * player can tell: the sound has started (call-speed.ts). Optional both ways.
+   */
+  play(clip: Blob, onPlaying?: () => void): Promise<void>
   /**
    * Optional: how far into `clip` the listener is, in seconds, read from the player itself
    * (audio.currentTime). Negative while `clip` is not the one sounding. A mouth or a meter that
@@ -42,6 +45,13 @@ export interface SpeechOutputs {
 }
 
 export interface SpeakerClock { now?(): number; setTimeout?(fn: () => void, ms: number): unknown; clearTimeout?(t: unknown): void }
+
+/**
+ * When the first sound of one say() got here and when it began (call-speed.ts), once each.
+ * `ready`: its first piece is rendered (the browser voice: when it is asked). `playing`: the player
+ * says it is sounding; a player that cannot tell, and the browser voice, say so as it is started.
+ */
+export interface SpeechMarks { ready?(): void; playing?(): void }
 
 export function createSpeaker(out: SpeechOutputs, clock: SpeakerClock = {}) {
   const now = clock.now ?? Date.now
@@ -74,13 +84,15 @@ export function createSpeaker(out: SpeechOutputs, clock: SpeakerClock = {}) {
     },
     /** `onStart`: the first sound is about to be heard (once; not when it is dropped before that).
      *  `onPiece`: how loud a piece is from this moment on. */
-    say(raw: string, engine: Engine, prefs: VoicePrefs, onStart?: () => void, onPiece?: (e: SpeechEnvelope, clock?: () => number) => void): Promise<void> {
+    say(raw: string, engine: Engine, prefs: VoicePrefs, onStart?: () => void, onPiece?: (e: SpeechEnvelope, clock?: () => number) => void, marks?: SpeechMarks): Promise<void> {
       const text = speakable(raw)
       if (!text) return Promise.resolve()
       const signal = ctl.signal
       const live = () => !signal.aborted
       let started = false
-      const start = () => { if (!started && live()) { started = true; try { onStart?.() } catch { /* */ } } }
+      const start = () => { if (!started && live()) { started = true; try { marks?.ready?.() } catch { /* */ } try { onStart?.() } catch { /* */ } } }
+      let sounding = false
+      const playing = () => { if (!sounding && live()) { sounding = true; try { marks?.playing?.() } catch { /* */ } } }
       set(active + 1)
       chain = chain.then(async () => {
         let rest = text
@@ -111,7 +123,10 @@ export function createSpeaker(out: SpeechOutputs, clock: SpeakerClock = {}) {
               }
               if (r.envelope instanceof Promise) void r.envelope.then(tell).catch(() => { /* it stays unknown */ })
               else if (r.envelope) tell(r.envelope)
-              return out.play(r.clip).finally(() => { over = true })
+              // (A player that cannot tell when it sounds: it is taken to sound as it is started.)
+              const played = out.play(r.clip, playing)
+              if (out.play.length < 2) playing()
+              return played.finally(() => { over = true })
             },
             onStart: start,
             maxGapMs: out.hasBrowser?.() === false ? Infinity : undefined,
@@ -121,6 +136,7 @@ export function createSpeaker(out: SpeechOutputs, clock: SpeakerClock = {}) {
         }
         if (!rest) return
         start()
+        playing()
         if (live()) await out.browser(rest, prefs.pitch, prefs.rate, live).catch(() => { /* */ })
       }).finally(() => { if (live()) set(Math.max(0, active - 1)) })
       return chain

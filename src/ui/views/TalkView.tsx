@@ -37,6 +37,7 @@ import { CanvasSplit, useCallCanvas } from '../canvas/CanvasPane.tsx'
 import { Captions, micBlocked, micOffWords, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
 import { TalkHeader, useModelSub, type TalkBot } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
+import { SpeedFigure, speedOf, useCallSpeed } from '../components/call-speed.tsx'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 import { BotName } from '../components/bot-badges.tsx'
 import { stripMarkers } from '../../lib/channels/chat-markers.ts'
@@ -178,6 +179,12 @@ export function TalkView() {
   const held = useHoldGesture(gesture)
   useMuteKey(sdk, { mute: routeMute })
   const now = useWaitClock(state.waitStart)
+  // How fast each spoken turn was answered (call-speed.tsx): under the bot's line, tap for where the time went.
+  const speedReport = useCallSpeed(sdk, bot)
+  const speedFor = (id: string | undefined, className?: string) => {
+    const sp = speedOf(id, state, speedReport)
+    return sp ? <SpeedFigure speed={sp} report={speedReport} {...(className ? { className } : {})} /> : null
+  }
   // Setting up speech: asked for (chat's mic), or under way, or just over.
   const [settingUp, setSettingUp] = useState(false)
   // The conversation's composer: the person is reading there, so its sends are quiet (nothing
@@ -370,6 +377,7 @@ export function TalkView() {
       // Fill the screen down to the composer (the overlay does its own sizing).
       fit={!full}
       emptyText={`Nothing in ${bot}'s voice thread yet.`}
+      lineFooter={l => (l.direction === 'out' ? speedFor(l.id, 'mt-0.5') : null)}
     />
   ) : null
   const notesEl = (
@@ -409,10 +417,11 @@ export function TalkView() {
     </button>
   ) : null
   const callCanvas = useCallCanvas(screen === 'call' ? bot : null, THREAD)
+  const caption = callCaption(lines, t => stripMarkers(stripSuffix(t)))
   const callEl = screen === 'call' && bot ? (
     <CallScreen sdk={sdk} state={state} bot={bot} name={<BotName bot={bot} />} colors={avatarStyle(bot)}
       avatar={<BotAvatar key={bot} bot={bot} talk={sdk} fallback={<div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>} />}
-      caption={callCaption(lines, t => stripMarkers(stripSuffix(t)))}
+      caption={caption} speed={speedFor(caption?.id, 'w-full')}
       speaker={speaker} onSpeaker={onSpeaker} onChat={() => setChatInCall(true)} notes={notesEl} mic={callMic} onMic={setCallMic} canvas={callCanvas.panel} canvasChip={callCanvas.chip} />
   ) : null
 

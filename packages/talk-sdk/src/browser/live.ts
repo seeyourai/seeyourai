@@ -250,6 +250,10 @@ export interface LiveTurn {
   audible(on: boolean): void
   /** What was said in this turn went out as a message: it was a person, so talking over answers counts from 0 again. */
   sent(): void
+  /** When the turn was decided over (deps.now()): its pause ran out, it was let go, flushed or capped (call-speed.ts). */
+  readonly endedAt: number
+  /** When its speech went quiet, if a pause ended it (turns.ts endedQuietAt); else null (call-speed.ts). */
+  readonly quietAt: number | null
 }
 
 export interface LiveHooks {
@@ -300,7 +304,9 @@ export interface LiveHooks {
 interface Slot { rec: RecorderLike; chunks: Blob[]; at: number; keep: ((b: Blob) => void) | null; /** The data asked for (requestData) and not delivered yet. */ asked: Prep | null }
 interface Prep { ac: AbortController; result: Promise<unknown> | null }
 /** A finished clip waiting for a clap to decide: `go` once none is coming (sent when it is here). */
-interface Held { blob: Blob | null; go: boolean; p: Prep | null }
+interface Held { blob: Blob | null; go: boolean; p: Prep | null; at: When }
+/** When a turn was decided over, and when its speech went quiet (LiveTurn.endedAt, quietAt). */
+interface When { endedAt: number; quietAt: number | null }
 
 const words = (err: unknown): string => {
   const e = err as { name?: unknown; message?: unknown } | null
@@ -536,7 +542,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     set('busy')
   }
 
-  const run = (work: (turn: LiveTurn) => Promise<void>, p: Prep | null) => {
+  const run = (work: (turn: LiveTurn) => Promise<void>, p: Prep | null, at: When = { endedAt: deps.now(), quietAt: null }) => {
     const ac = new AbortController()
     const pc = new AbortController()
     if (p) ac.signal.addEventListener('abort', () => p.ac.abort())
@@ -580,6 +586,8 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
         if (on) { ignoredTold = false; dropBoth() } // (a recorder that heard it: the next one opens at the next reading)
       },
       sent() { if (!ac.signal.aborted) bargeIns = 0 },
+      endedAt: at.endedAt,
+      quietAt: at.quietAt,
     }
     const done = () => {
       behind.delete(ac)
@@ -604,6 +612,7 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     const s = cur!
     const g = gen, ep = epoch
     const p = prep
+    const at: When = { endedAt: deps.now(), quietAt: det.endedQuietAt }
     prep = null // the turn's from here on
     heldEnd = unheard = false
     drop(next)
@@ -615,14 +624,14 @@ export function createLive(deps: LiveDeps, hooks: LiveHooks, options: LiveOption
     det.setOver(false, deps.now())
     handing = true
     if (how === 'lost') { p?.ac.abort(); drop(s); set('busy'); handing = false; if (g === gen && ep === epoch) notCaught(); return }
-    const h: Held = { blob: null, go: how === 'send', p }
+    const h: Held = { blob: null, go: how === 'send', p, at }
     if (how === 'hold') heldClip = h
     set('busy')
     // (If the page stopped or paused it there, the clip is stopped all the same, and dropped.)
     s.keep = b => { if (g === gen && ep === epoch) { h.blob = b; if (h.go) send(h) } else { if (g === gen) handing = false; p?.ac.abort() } }
     s.rec.stop()
   }
-  const send = (h: Held) => { const b = h.blob!; h.blob = null; handing = false; run(t => hooks.onUtterance(b, t), h.p) }
+  const send = (h: Held) => { const b = h.blob!; h.blob = null; handing = false; run(t => hooks.onUtterance(b, t), h.p, h.at) }
   /** No clap came: the held clip goes (now, or when its recorder hands it over). */
   const release = () => { const h = heldClip!; heldClip = null; h.go = true; if (h.blob) send(h) }
   /** A turn not caught: an empty clip, as for a noise (the page's "didn't catch that"). No audio. */

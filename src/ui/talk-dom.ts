@@ -34,6 +34,7 @@ export function apiTransport(): Transport {
     chatSend: (bot, thread, text) => api.chatSend(bot, thread, text),
     chatAttach: (bot, thread, files, caption) => api.chatAttach(bot, thread, files as File[], caption),
     chatReact: (bot, thread, id, emoji, remove) => api.chatReact(bot, thread, id, emoji, remove),
+    saveSpeed: (bot, rec) => api.saveSpeed(bot, rec),
     chatImage: (bot, name) => fetchPicture(`/api/chat/${encodeURIComponent(bot)}/attachments/${encodeURIComponent(name)}`, 'picture'),
   }
 }

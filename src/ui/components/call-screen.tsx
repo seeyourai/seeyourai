@@ -48,6 +48,8 @@ export interface CallScreenProps {
   avatar: ReactNode
   /** The last thing said (talk-chat.ts callCaption). */
   caption: CallCaption | null
+  /** Under the caption: how fast the bot's line in it was answered (call-speed.tsx). */
+  speed?: ReactNode
   /** The call's speaker as the app reports it; null = no Speaker button (a browser, an older app). */
   speaker: SpeakerState | null
   onSpeaker: (on: boolean) => void
@@ -66,7 +68,7 @@ export interface CallScreenProps {
   canvasChip?: ReactNode
 }
 
-export function CallScreen({ sdk, state, bot, name, avatar, caption, speaker, onSpeaker, onChat, notes, colors, mic = 'open', onMic, canvas, canvasChip }: CallScreenProps) {
+export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, speaker, onSpeaker, onChat, notes, colors, mic = 'open', onMic, canvas, canvasChip }: CallScreenProps) {
   const look = useOrbLook(sdk, state)
   const live = state.live
   const go = mic === 'go'
@@ -147,6 +149,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speaker, on
             {hint && <p className={`m-0 text-sm font-semibold ${held ? 'text-warn' : 'text-fg'}`} role="status" data-testid="hold-hint">{hint}</p>}
             {notes}
             {caption && <p className="m-0 w-full text-sm text-dim line-clamp-1 [overflow-wrap:anywhere]">{caption.from === 'me' ? <span className="text-faint">You: </span> : null}{caption.text}</p>}
+            {caption?.from === 'bot' && speed}
           </div>
           {onMic && (
             <div role="radiogroup" aria-label="Microphone" data-testid="call-mic-switch" className="call-mic flex flex-none self-center rounded-[999px] border border-solid border-line bg-surface p-[3px]">
@@ -217,6 +220,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speaker, on
               {caption.from === 'me' ? <span className="text-faint">You: </span> : null}{caption.text}
             </p>
           )}
+          {caption?.from === 'bot' && speed}
         </div>
       </div>
 

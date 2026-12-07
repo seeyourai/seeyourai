@@ -201,6 +201,8 @@ export interface ChatThreadProps {
   replies?: boolean
   /** Bring a message into view: load older history if needed, scroll to it and mark it. Answers false when it cannot be reached (the quote then reads "original message not available"). */
   onJumpTo?: (id: string) => Promise<boolean>
+  /** Something small under a line's bubble (Talk: how fast a spoken turn was answered, under the bot's line). */
+  lineFooter?: (line: ChatLine) => ReactNode
 }
 
 export interface ChatHistory {
@@ -642,7 +644,7 @@ function QuoteHeader({ quote, onTap }: { quote: QuoteView; onTap?: () => void })
 
 /** One message row: the bubble, its reactions, and (when open) the picker. */
 function MessageRow({
-  bot, line, text, reactions, canReact, canReply, quote, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker, onReply, onQuote,
+  bot, line, text, reactions, canReact, canReply, quote, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker, onReply, onQuote, footer,
 }: {
   bot: string; line: ChatLine; text: string; reactions: readonly ReactionSummary[] | undefined; canReact: boolean; picking: boolean; links: boolean
   youLabel: string; botLabel: string
@@ -661,6 +663,8 @@ function MessageRow({
   /** What this message answers (it is a reply), drawn as a header; tapping it goes to the original. */
   quote?: QuoteView
   onQuote?: () => void
+  /** Under the bubble (ChatThreadProps.lineFooter). */
+  footer?: ReactNode
 }) {
   const gestures = useReactGestures(canReact, () => onReact(DEFAULT_REACTION), () => onPicker(true))
   // A message the person sent from a card's page starts with a line naming the card: a chip, not text.
@@ -692,6 +696,7 @@ function MessageRow({
         {canReact && reactions && reactions.length > 0 && (
           <ReactionChips reactions={reactions} youLabel={youLabel} botLabel={botLabel} onToggle={onReact} />
         )}
+        {footer}
         {pending?.state === 'failed' && (
           <div className="chat-failed flex flex-wrap items-center justify-end gap-1" role="alert">
             <span className="chat-err basis-full text-right text-xs">{pending.error ?? 'Not sent'}</span>
@@ -857,7 +862,7 @@ const FIT_MIN_SHARE = 0.6
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
   formatText, youLabel = 'you', botLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
-  reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo,
+  reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
 }: ChatThreadProps) {
   // Your messages not plain yet (chat-status.ts), drawn after the lines until the server's own line arrives.
   const [pending, setPending] = useState<Pending[]>([])
@@ -1168,7 +1173,7 @@ export function ChatThread({
               quote={quoteOf(l)} onQuote={l.replyTo && onJumpTo ? () => goToQuote(l.replyTo!) : undefined}
               youLabel={youLabel} botLabel={botLabel ?? bot} tags={others ? r.channels : undefined}
               pending={pendingOf(l.id)} found={focus?.id === l.id} onRetry={() => retry(l.id)} onDiscard={() => dropPending(l.id)} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
-              onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} />
+              onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} footer={lineFooter?.(l)} />
           )
           })()
           if (!unread) return row

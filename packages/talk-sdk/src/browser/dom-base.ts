@@ -62,7 +62,7 @@ export function createDomSpeech(render: SpeechOutputs['render']): SpeechOutputs 
       try { if ('speechSynthesis' in window) speechSynthesis.cancel() } catch { /* */ }
     },
     render,
-    play(clip) {
+    play(clip, onPlaying) {
       const a = audio()
       const url = URL.createObjectURL(clip)
       return new Promise<void>((resolve, reject) => {
@@ -71,7 +71,8 @@ export function createDomSpeech(render: SpeechOutputs['render']): SpeechOutputs 
         a.onerror = () => reject(new Error('audio error'))
         current = clip
         a.src = url
-        a.play().catch(reject)
+        // (play() resolves once it is actually playing: the moment call-speed.ts counts to.)
+        a.play().then(() => { try { onPlaying?.() } catch { /* */ } }, reject)
       }).finally(() => { URL.revokeObjectURL(url); if (current === clip) current = null })
     },
     clockFor(clip) {
