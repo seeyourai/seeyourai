@@ -15,7 +15,9 @@ import {
   clampRate,
   lengthScaleArgs,
   pitchFilter,
+  CONTEXT_PASS_MAX_MS,
   MAX_AUDIO_BYTES,
+  whisperTimeoutMs,
   MAX_CONTEXT_CHARS,
   MAX_QUEUE,
   readCappedBody,
@@ -119,6 +121,49 @@ describe('transcribe', () => {
     expect(w[w.indexOf('--prompt') + 1]).toContain('alphabot')
     const conv = f.calls[0]!
     expect(conv).toEqual(expect.arrayContaining(['-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le']))
+  })
+
+  /** A runner whose ffmpeg writes a wav `clipMs` long, and which records the time each whisper may take. */
+  function longClip(clipMs: number) {
+    const base = fakeRunner()
+    const limits: number[] = []
+    const run: Runner = async (cmd, o) => {
+      if (cmd[0] === CFG.ffmpeg && !cmd.includes('volumedetect')) {
+        await writeFile(cmd[cmd.length - 1]!, new Uint8Array(44 + clipMs * 32))
+        return ok()
+      }
+      if (cmd[0] === CFG.whisper) limits.push(o.timeoutMs)
+      return base.run(cmd, o)
+    }
+    return { limits, svc: createVoiceService({ ...CFG }, { run, exists: () => true, tmpRoot, log: () => {} }) }
+  }
+
+  test('whisper may run longer on a longer clip, but never past the request hold', async () => {
+    expect(whisperTimeoutMs(5_000)).toBe(90_000)
+    expect(whisperTimeoutMs(60_000)).toBe(90_000)
+    expect(whisperTimeoutMs(300_000)).toBe(135_000)
+    expect(whisperTimeoutMs(900_000)).toBe(220_000) // a 15 minute turn
+    expect(whisperTimeoutMs(Infinity)).toBe(90_000)
+    const l = longClip(900_000)
+    expect(await l.svc.transcribe(audio(), 'audio/webm', { bot: 'alphabot' })).toMatchObject({ text: 'Hello there.', empty: false })
+    expect(l.limits).toEqual([220_000])
+    const short = longClip(4_000)
+    await short.svc.transcribe(audio(), 'audio/webm', { bot: 'alphabot' })
+    expect(short.limits).toEqual([90_000])
+  })
+
+  test('a long clip is heard once: the spelling-help pass is skipped past two minutes', async () => {
+    const run = async (ms: number) => {
+      const l = longClip(ms)
+      await l.svc.transcribe(audio(), 'audio/webm', { vocab: 'caller', context: 'lantern wick', bot: 'alphabot' })
+      return l.limits.length
+    }
+    expect(await run(CONTEXT_PASS_MAX_MS)).toBe(2)
+    expect(await run(CONTEXT_PASS_MAX_MS + 1000)).toBe(1)
+  })
+
+  test('a 15 minute clip at a rich bitrate is under the upload limit', () => {
+    expect(MAX_AUDIO_BYTES).toBeGreaterThan(15 * 60 * (256_000 / 8))
   })
 
   test('silence gate: a clip whose PEAK is below -55 dBFS never reaches whisper', async () => {

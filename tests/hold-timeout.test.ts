@@ -34,7 +34,8 @@ describe('holdSeconds', () => {
   })
 
   test('transcription and speech run longer than 10 s', () => {
-    expect(holdSeconds('POST', u('/api/voice/transcribe?bot=helperbot'))).toBe(130)
+    // A clip of 15 minutes takes whisper up to 220 s: the request is held to Bun's ceiling.
+    expect(holdSeconds('POST', u('/api/voice/transcribe?bot=helperbot'))).toBe(255)
     expect(holdSeconds('POST', u('/api/voice/speak'))).toBe(130)
     expect(holdSeconds('GET', u('/api/voice'))).toBeNull()
   })

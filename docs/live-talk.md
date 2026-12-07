@@ -88,7 +88,7 @@ button is held (`packages/talk-sdk/src/browser/live.ts`, `holdNow` / `releaseNow
   deaf: the last turn is still being answered). While the bot speaks it interrupts it (not
   counted against `maxBargeIns`: it was asked for).
 - While held, the turn detector's `end`, `false`, `cap` and `pause` are ignored: a pause never
-  ends a held turn, and the silence limit does not run. Only `holdMaxMs` (`HOLD_MAX_MS`, 5 min)
+  ends a held turn, and the silence limit does not run. Only `holdMaxMs` (`HOLD_MAX_MS`, 15 min)
   ends it, sent as `cap`.
 - `release()` waits `TAIL_MS` (350 ms, the push-to-talk convention, for the last word), then
   sends what was heard as one clip (`sent`), or nothing if nobody spoke (`empty`). Shorter than
@@ -126,8 +126,12 @@ for a log. Show a sentence for every `why` that the person did not cause.
 
 ### Turns
 
-- A turn cut off at `maxTurnMs` (30 s) is sent as it is, and busy is deaf: **the rest
-  of that sentence is lost.** The third such turn in a row is not sent (`noisy`).
+- A turn is cut off at `maxTurnMs` (`MAX_TURN_MS`, 5 minutes, from its first sound) only if
+  nobody pauses for `pauseMs` in all that time, so a ramble with breaths is one turn. At the
+  cap it is sent as it is with everything said so far, and busy is deaf: **what is said
+  after the cut, while it is being answered, is lost.** The third such turn in a row is not
+  sent (`noisy`). A profile with a shorter `maxRecordMs` (the restricted app profile, 60 s)
+  lowers the cap to that.
 - A sound that stays flat for 3 s becomes the room, however loud, and a flat turn of
   2 s or more is not sent. A quick "no" is never judged for flatness. A noise that
   rises and falls (music, a television) looks like talking.

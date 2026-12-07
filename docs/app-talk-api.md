@@ -184,6 +184,10 @@ own voice input still uses those.) Errors: `415 unsupported_media_type`, `413
 too_large`, `400 bad_context`, `429 voice_busy`, `503 voice_unavailable`, `502
 voice_failed`, `504 voice_timeout`.
 
+A clip may be up to 48 MB (a 15 minute turn is about 14 MB) and is given time to match its
+length: at least 90 s for the decoder, up to 220 s for the longest clips. A clip over two minutes
+is heard once, without the second pass that uses `context` for spelling.
+
 `?early=1`: the clip so far, at a pause that may not be the end (see
 `docs/live-talk.md`). Refused with `429` while anyone is being transcribed, given up
 with `429` as soon as an ordinary clip comes, and stopped when the request is

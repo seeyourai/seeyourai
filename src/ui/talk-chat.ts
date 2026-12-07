@@ -223,7 +223,7 @@ export function goButtonWords(i: { mic: GoMic; livePhase: string }): { main: str
 }
 
 /** The warning starts this long before a held or latched turn is sent by itself (its limit, live.ts holdMaxMs). */
-export const HOLD_WARN_MS = 15_000
+export const HOLD_WARN_MS = 60_000
 
 /**
  * The one hint under the caption in On the go, or null. Nearing the turn's limit (held or latched

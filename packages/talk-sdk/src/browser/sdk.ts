@@ -14,6 +14,7 @@ import {
 } from './prefs.ts'
 import { hasCapability, PROFILES, refusal, SdkRefused, type Capability, type ProfileName, type SdkMethod } from './profiles.ts'
 import type { Level } from './level.ts'
+import { TURN_DEFAULTS } from './turns.ts'
 import { HOLD_MAX_MS, type HoldEnd, type LiveDeps, type LiveOptions, type LivePhase } from './live.ts'
 import { createLiveChat, type LiveChatEnd, type LiveNote, type TranscribeOptions, type Transcript } from './live-chat.ts'
 import { createQuestions, GIVE_UP_MS, type Question } from './questions.ts'
@@ -535,7 +536,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     // Read when live talk starts (a getter), so setLive() reaches the next one.
     get options(): LiveOptions {
       return {
-        ...(profile.maxRecordMs !== null && profile.maxRecordMs < 30_000 ? { maxTurnMs: profile.maxRecordMs } : {}),
+        ...(profile.maxRecordMs !== null && profile.maxRecordMs < TURN_DEFAULTS.maxTurnMs ? { maxTurnMs: profile.maxRecordMs } : {}),
         ...o.live,
         ...liveOver,
       }

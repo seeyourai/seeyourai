@@ -360,7 +360,7 @@ describe('POST /transcribe', () => {
     expect((await call('/bots/alphabot/transcribe', audio('audio/mpeg'))).status).toBe(415)
     expect((await call('/bots/alphabot/transcribe', audio(''))).status).toBe(415)
     const big = await call('/bots/alphabot/transcribe', {
-      method: 'POST', headers: { 'content-type': 'audio/ogg', 'content-length': String(13 * 1024 * 1024) }, body: new Uint8Array(10),
+      method: 'POST', headers: { 'content-type': 'audio/ogg', 'content-length': String(49 * 1024 * 1024) }, body: new Uint8Array(10),
     })
     expect(big.status).toBe(413)
     expect((await j(big)).code).toBe('too_large')

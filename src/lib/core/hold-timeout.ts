@@ -14,8 +14,10 @@ import { MAX_WAIT_MS } from '../../commands/chat.ts'
 export const BUN_MAX_IDLE_S = 255
 /** Beyond the hold itself: time to read the thread, answer, and (remote bots) the peer's own 10 s fetch. */
 export const HOLD_MARGIN_S = 15
-/** ffmpeg (20 s) + whisper (90 s) is the longest a transcription may run. */
-const SPEECH_HOLD_S = 130
+/** ffmpeg (20 s) + whisper (up to 220 s for a 15 minute clip, voice.ts whisperTimeoutMs): Bun's own ceiling. */
+/** Speaking a reply: piper or kokoro, not a long clip. */
+const SPEAK_HOLD_S = 130
+export const SPEECH_HOLD_S = BUN_MAX_IDLE_S
 /** A write to a bot on another computer waits for that computer, up to 60 s. */
 const REMOTE_WRITE_HOLD_S = 70
 
@@ -36,7 +38,7 @@ export function holdSeconds(method: string, url: URL): number | null {
     return null
   }
   // Local speech: whisper and the text-to-speech engines run for tens of seconds.
-  if (m === 'POST' && (p === '/api/voice/transcribe' || p === '/api/voice/speak')) return SPEECH_HOLD_S
+  if (m === 'POST' && (p === '/api/voice/transcribe' || p === '/api/voice/speak')) return p === '/api/voice/speak' ? SPEAK_HOLD_S : SPEECH_HOLD_S
   return null
 }
 

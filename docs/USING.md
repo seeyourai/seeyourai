@@ -360,7 +360,7 @@ one very big mic button, which is both a mute button and push to talk:
 
 Space or Enter on the button work the same way (a quick press turns it on or sends, held is
 hold), and a screen reader gets it as a toggle button that says whether the mic is on. One turn
-can last 5 minutes, tapped or held; near the end it says when it will be sent. The choice is
+can last 15 minutes, tapped or held; in the last minute it says when it will be sent. The choice is
 remembered on this browser (whoever chose the earlier Hold to talk is in On the go), and
 switching never ends the call. In the Android app, the notification's **Mute** and **Unmute**
 (and `M`) do what a tap does: Unmute turns the mic on, Mute sends what you said and turns it off

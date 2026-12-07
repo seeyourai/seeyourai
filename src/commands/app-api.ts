@@ -26,6 +26,7 @@ import { botVoice, type BotVoice } from '../lib/voice/bot-voice.ts'
 import { showsTurn } from '../lib/claude/turn.ts'
 import { capturePane as tmuxCapturePane } from '../lib/system/tmux.ts'
 import { readBotSpeechModel } from '../lib/voice/speech-model.ts'
+import { SPEECH_HOLD_S } from '../lib/core/hold-timeout.ts'
 import { MAX_AUDIO_BYTES, MAX_SPEAK_CHARS, readCappedBody, VoiceError, type SpeakOpts, type VoiceService } from '../lib/voice/voice.ts'
 import { WavError, wavEnvelope } from '../lib/voice/wav-envelope.ts'
 import { speakable } from '../lib/voice/speech-text.ts'
@@ -57,6 +58,7 @@ function talkSdk(): { talk_sdk: string; talk_sdk_sources: string | null } {
 }
 
 /** What a client may ask for that an older host would misread (GET /health). Only ever grows. */
+const ROUTE_TRANSCRIBE_RE = /\/bots\/[^/]+\/transcribe$/
 const FEATURES = ['early-transcribe'] as const
 
 export const APP_API_BASE = '/api/app/v1'
@@ -595,7 +597,11 @@ export function startAppApiListener(opts: AppApiOpts & { port: number }): AppApi
       // Bun closes a connection idle for 10 s by default, which would cut a
       // messages long-poll (up to 25 s) mid-wait.
       idleTimeout: 60,
-      fetch: (req, s) => handle(req, { peerIp: s.requestIP(req)?.address }),
+      fetch: (req, s) => {
+        // A long clip is transcribed for longer than that (voice.ts whisperTimeoutMs).
+        if (req.method === 'POST' && ROUTE_TRANSCRIBE_RE.test(new URL(req.url).pathname)) s.timeout(req, SPEECH_HOLD_S)
+        return handle(req, { peerIp: s.requestIP(req)?.address })
+      },
     })
     const port = server.port ?? opts.port
     log(`listening on http://127.0.0.1:${port}${APP_API_BASE} (loopback only)`)
