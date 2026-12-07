@@ -19,6 +19,22 @@ Docs: https://docs.seeyour.ai
 
 *[Film](https://seeyour.ai/media/film.mp4) (40 s, with music; also [vertical](https://seeyour.ai/media/film-vertical.mp4)). Recorded on a demo setup with made-up bots and scripted replies. [Silent screen tour](https://seeyour.ai/media/tour.mp4).*
 
+## What it looks like
+
+On a phone, the way most people use it. Made-up bots and replies.
+
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="docs/media/home-phone.webp" width="170" alt="Home on a phone: your bots as a list, what needs you at the top"><br><sub>Your bots, and what needs you</sub></td>
+    <td align="center" valign="top"><img src="docs/media/phone-chat.webp" width="170" alt="A chat with a bot on a phone"><br><sub>Chat with a bot</sub></td>
+    <td align="center" valign="top"><img src="docs/media/talk-live-phone.webp" width="170" alt="A call with a bot on a phone, the bot listening"><br><sub>Talk to it, hands free</sub></td>
+    <td align="center" valign="top"><img src="docs/media/canvas-view-phone.webp" width="170" alt="A bot shows its board in a sheet above the chat on a phone"><br><sub>A bot shows you a page while you talk</sub></td>
+    <td align="center" valign="top"><img src="docs/media/board-phone.webp" width="170" alt="A bot's board on a phone: its tasks in the order of the work"><br><sub>What it is working on, in order</sub></td>
+  </tr>
+</table>
+
+[More pictures, for a computer too](docs/GALLERY.md).
+
 ## What you can do
 
 - **Dashboard:** every bot on one page, from a computer or a phone

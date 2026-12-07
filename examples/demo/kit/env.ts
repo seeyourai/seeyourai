@@ -69,7 +69,7 @@ export function makeRoot(m: Mode): void {
 [ "$(cat ${RUN}/mode)" = bare ] || exit 1
 alive() { kill -0 "$(cat ${RUN}/daemon.pid)" 2>/dev/null; }
 case "$1" in
-  load) cd ${ROOT} && { ${STUB}/bun ${COPY}/demo/kit/serve.ts > ${RUN}/daemon.log 2>&1 < /dev/null & } && echo $! > ${RUN}/daemon.pid ;;
+  load|bootstrap|kickstart) case "$*" in *daemon*) ;; *) exit 1 ;; esac; alive && exit 0; cd ${ROOT} && { ${STUB}/bun ${COPY}/demo/kit/serve.ts > ${RUN}/daemon.log 2>&1 < /dev/null & } && echo $! > ${RUN}/daemon.pid ;;
   list) [ "$2" = ai.seeyour.daemon ] && alive ;;
   print) case "$2" in */ai.seeyour.daemon) alive ;; *) exit 1 ;; esac ;;
   *) exit 1 ;;
