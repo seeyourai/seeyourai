@@ -584,10 +584,12 @@ describe('clap clap: the guards that keep a discarded sentence from leaving', ()
     await r.play(scene(TALK_END + 300, [100, speech(1800)], [TALK_END + 150, clap()]))
     expect([at(r), r.said.length]).toEqual(['hearing', 0]) // a clap heard, the turn not ended yet
     r.page.hidden = true
+    const theTurns = r.mic.recorders.length
     await r.play(quiet(1500))
     expect(r.said.map(b => b.size)).toEqual([0])
     expect(r.news).toEqual([])
-    expect([at(r), r.recording]).toEqual(['busy', 0]) // its recorder stopped, not left running
+    // Its recorder stopped, not left running (busy listens on with a new one: live.ts BUSY STILL LISTENS).
+    expect([at(r), r.mic.recorders.slice(0, theTurns).filter(x => x.state === 'recording').length]).toEqual(['busy', 0])
   })
 
   test('a clap cut short in a FALSE start (a noise, not a turn) does not drop the next, real turn', async () => {
@@ -844,7 +846,7 @@ describe('clap clap in createConverse', () => {
     c.on('clap', n => claps2.push(n))
     const play = feeder(clock, () => onDb)
     await c.live.start()
-    await play(scene(1785 + 1200, [100, speech(1800)]))
+    await play(scene(1785 + 1700, [100, speech(1800)]))
     expect(c.getState().phase).toBe('speaking')
     expect(plays).toHaveLength(1)
     expect(renders).toHaveLength(2)
@@ -884,7 +886,7 @@ describe('clap clap in createConverse', () => {
     c.on('turn', n => steps.push(n.step))
     const play = feeder(clock, () => onDb)
     await c.live.start()
-    await play(scene(1785 + 1200, [100, speech(1800)]))
+    await play(scene(1785 + 1700, [100, speech(1800)]))
     expect(c.getState().phase).toBe('thinking') // the answer is here; its first piece is not
     expect(renders).toHaveLength(1)
     await play(scene(2500, [300, claps(2, 300)]))

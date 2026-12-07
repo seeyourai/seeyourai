@@ -508,6 +508,8 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
   }
   /** Why the turn before this one ended. */
   let lastTurn: TurnReason | undefined
+  /** What was shown while busy when they began to talk over it (live talk), to show again if that came to nothing. */
+  let thinking: TalkPhase | null = null
   /** live.start() is under way: a listener may not open the microphone as well. */
   let starting = false
   /** host.setLive(): limits for the next live talk. */
@@ -587,8 +589,13 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         return
       }
       const was = state.live.phase
+      // They talked while it thought (live.ts BUSY STILL LISTENS): what it was doing is shown again
+      // if that came to nothing (`unsent` false: no new line on its way).
+      const back = p === 'busy' && was === 'hearing' && !unsent ? thinking : null
+      thinking = p === 'hearing' && was === 'busy' ? state.phase : null
       if (p === 'opening') setPhase('starting', '')
       else if (p === 'listening' || p === 'hearing') setPhase('recording', '')
+      else if (back) setPhase(back)
       else if (p === 'speaking') setPhase('speaking', '')
       else if (p === 'paused') setPhase('idle', '')
       setLive({ on: true, phase: p, startedAt: state.live.on ? state.live.startedAt : now(), ...(p === 'hearing' ? { note: null, detail: '' } : {}) })
@@ -596,6 +603,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         if (was === 'opening') news.open()
         else { news.step('listening', lastTurn); lastTurn = undefined }
       } else if (p === 'hearing') { lastTurn = undefined; news.step('hearing') }
+      else if (back) news.step(back === 'transcribing' ? 'understanding' : back === 'speaking' ? 'speaking' : 'thinking')
       else if (p === 'paused') { lastTurn = undefined; news.step('paused') }
     },
     onStep(s) {

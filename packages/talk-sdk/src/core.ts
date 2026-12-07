@@ -32,6 +32,7 @@ export { clipEnvelope, loudness } from './browser/dom-envelope.ts'
 export { callClock, callClockWords, startCallTicker, type CallTickerDeps } from './browser/call-clock.ts'
 export { createLevelTracker, rmsDb, type Level, type LevelTracker, type MeterFrame } from './browser/level.ts'
 export { createTurnDetector, type TurnEvent, type TurnOptions } from './browser/turns.ts'
+export { END_PAUSE_DONE_MS, END_PAUSE_MS, END_PAUSE_OPEN_MS, endPauseFor, endpointOf, OPEN_WORDS, type Endpoint } from './browser/endpoint.ts'
 export {
   CLAP_HOLD_MAX_MS, CLAP_HOLD_MS, createLive, CUE_GUARD_MS, HOLD_MAX_MS, MUTED_MAX_MS, PAUSED_MAX_MS,
   type ClapCue, type ClapNews, type HoldEnd, type Live, type LiveClapOptions, type LiveDeps, type LiveEnd, type LiveHooks, type LiveOptions, type LivePhase, type LiveTurn,

@@ -4,6 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { callClock, callClockWords, startCallTicker } from '../packages/talk-sdk/src/browser/call-clock.ts'
 import { createLevelTracker, FLOOR_MIN_DB, LEVEL_EVERY_MS, rmsDb, type Level } from '../packages/talk-sdk/src/browser/level.ts'
+import { END_PAUSE_DONE_MS, END_PAUSE_MS, END_PAUSE_OPEN_MS, endpointOf } from '../packages/talk-sdk/src/browser/endpoint.ts'
 import { createTurnDetector, type TurnEvent, type TurnOptions } from '../packages/talk-sdk/src/browser/turns.ts'
 import { TURN_DEFAULTS } from '../packages/talk-sdk/src/browser/turns.ts'
 import { BUSY_MAX_MS, createLive, HOLD_MAX_MS, MAX_BARGE_INS, MAX_CAPS, MUTED_MAX_MS, OVERLAP_MS, ROLL_MS, ROLL_OVER_MS, type HoldEnd, type LiveEnd, type LivePhase, type LiveTurn } from '../packages/talk-sdk/src/browser/live.ts'
@@ -254,6 +255,9 @@ function rig(o: {
     onMute: (m, d) => o.hooks?.onMute?.(m, d),
     onHold: (h, how) => o.hooks?.onHold?.(h, how),
     onLatch: () => o.hooks?.onLatch?.(),
+    onIgnored: () => o.hooks?.onIgnored?.(),
+    ...(o.hooks?.prepare ? { prepare: o.hooks.prepare } : {}),
+    ...(o.hooks?.endpoint ? { endpoint: o.hooks.endpoint } : {}),
     onUtterance: o.turn ?? ((b, turn) => { said.push(b); return new Promise<void>(done => turns.push({ turn, done })) }),
   }, o.options)
   /** `ms` of sound at `db`. */
@@ -315,19 +319,67 @@ describe('live', () => {
       const used = r.mic.recorders.filter(x => x.stoppedAt > word + 900).sort((a, b) => a.startedAt - b.startedAt)[0]!
       expect(word - used.startedAt).toBeGreaterThanOrEqual(Math.min(quiet, OVERLAP_MS) - 100)
       expect(word - used.startedAt).toBeLessThan(ROLL_MS + OVERLAP_MS + 200) // and no long silence in front
-      expect(alive(r)).toBe(0) // one that was about to take over is gone too
+      // One that was about to take over is gone too: busy listens with a single, new one.
+      expect(alive(r)).toBe(1)
       r.turns[r.turns.length - 1]!.done(); await flush()
     }
     expect(r.said.length).toBe(6)
   })
-  test('busy is deaf: talking while the bot thinks starts nothing', async () => {
-    const r = rig()
+  test('listenWhileBusy false: busy is deaf, talking while the bot thinks starts nothing', async () => {
+    const r = rig({ options: { listenWhileBusy: false } })
     await r.live.start()
     await r.sound(VOICE, 900); await r.sound(ROOM, 1200)
     await r.sound(VOICE, 2000); await r.sound(ROOM, 1500)
     expect(r.said.length).toBe(1)
     expect(alive(r)).toBe(0)
     expect(r.live.phase).toBe('busy')
+  })
+  test('busy still listens: talking while the bot thinks is a new turn, and the earlier one goes on (passed, not aborted)', async () => {
+    const r = rig()
+    await r.live.start()
+    await r.ask()
+    const first = r.lastTurn.turn
+    expect([at(r), alive(r)]).toEqual(['busy', 1])
+    await r.sound(VOICE, 900)
+    expect(at(r)).toBe('hearing')
+    expect([first.signal.aborted, first.passed.aborted]).toEqual([false, false]) // not yet: it may be a cough
+    await r.sound(ROOM, 1200)
+    expect(r.said.length).toBe(2)
+    expect(at(r)).toBe('busy')
+    expect([first.signal.aborted, first.passed.aborted]).toEqual([false, true])
+    expect(await first.floor()).toBe(false) // it reads nothing: the newer turn does
+    first.speaking()
+    expect(at(r)).toBe('busy') // and cannot take the floor
+    r.turns[0]!.done(); await flush()
+    expect(at(r)).toBe('busy') // the newer turn is still under way
+    r.lastTurn.turn.speaking()
+    expect(at(r)).toBe('speaking')
+    r.lastTurn.done(); await flush()
+    expect(at(r)).toBe('listening')
+  })
+  test('busy still listens: a noise while it thinks goes back to busy, and the turn under way keeps the floor', async () => {
+    const r = rig()
+    await r.live.start()
+    await r.ask()
+    const first = r.lastTurn.turn
+    await r.sound(VOICE, 150); await r.sound(ROOM, 1200) // a click: too short to be speech
+    expect([at(r), r.said.length, first.passed.aborted]).toEqual(['busy', 1, false])
+    first.speaking()
+    expect(at(r)).toBe('speaking')
+  })
+  test('floor() waits while somebody is talking, and says yes once they stop and it was a noise', async () => {
+    const r = rig()
+    await r.live.start()
+    await r.ask()
+    const first = r.lastTurn.turn
+    await r.sound(VOICE, 100)
+    const got: { v: boolean | null } = { v: null }
+    void first.floor().then(v => { got.v = v })
+    await flush()
+    expect(at(r)).toBe('hearing')
+    expect(got.v).toBeNull()
+    await r.sound(ROOM, 1200)
+    expect([r.said.length, got.v]).toEqual([1, true])
   })
   test('talking over the answer stops it, aborts that turn, and is heard', async () => {
     const r = rig()
@@ -609,7 +661,10 @@ describe('live', () => {
       const f: ReturnType<typeof rig> = rig({ hooks: { onLevel: () => { if (++seen === n) f.live.flush() } } })
       await f.live.start(); await f.ask()
       expect(f.why).toBeUndefined()
-      expect(f.said.length).toBe(1)
+      // The flushed turn is sent once; what follows it is a turn of its own (busy still listens),
+      // sent at most once, or not at all when it is cut short.
+      expect(f.said.length).toBeGreaterThanOrEqual(1)
+      expect(f.said.length).toBeLessThanOrEqual(f.phases.filter(p => p === 'hearing').length)
     }
   })
   test('stop() from inside the null that ends the level', async () => {
@@ -628,11 +683,17 @@ describe('live', () => {
     expect(r.metering).toBe(true)
   })
   test('flush() from inside onLevel sends one turn, once', async () => {
-    const r: ReturnType<typeof rig> = rig({ hooks: { onLevel: () => r.live.flush() } })
+    const r: ReturnType<typeof rig> = rig({ hooks: { onLevel: () => r.live.flush() }, options: { listenWhileBusy: false } })
     await r.live.start()
     await r.ask()
     expect(r.said.length).toBe(1)
     expect(r.live.phase).toBe('busy')
+    // Listening while busy, every turn after it is flushed too, each once.
+    const b: ReturnType<typeof rig> = rig({ hooks: { onLevel: () => b.live.flush() } })
+    await b.live.start()
+    await b.ask()
+    expect(b.said.length).toBeGreaterThanOrEqual(1)
+    expect(b.said.length).toBeLessThanOrEqual(b.phases.filter(p => p === 'hearing').length)
   })
   test('start() from inside onPhase(off) gives a whole new session', async () => {
     let again = true
@@ -764,8 +825,16 @@ describe('live', () => {
       expect(from - used.startedAt).toBeLessThanOrEqual(ROLL_OVER_MS + OVERLAP_MS + 100)
     }
   })
-  test('no level while busy or off', async () => {
+  test('busy still listens: levels flow while it thinks', async () => {
     const r = rig()
+    await r.live.start(); await r.ask()
+    expect(r.live.phase).toBe('busy')
+    expect(r.levels[r.levels.length - 1]).not.toBeNull()
+    r.live.stop()
+    expect(r.levels[r.levels.length - 1]).toBeNull()
+  })
+  test('listenWhileBusy false: no level while busy or off', async () => {
+    const r = rig({ options: { listenWhileBusy: false } })
     await r.live.start(); await r.ask()
     expect(r.levels[r.levels.length - 1]).toBeNull()
     const n = r.levels.length
@@ -777,6 +846,90 @@ describe('live', () => {
     r.live.stop()
     expect(r.levels[r.levels.length - 1]).toBeNull()
     expect(r.levels.filter(l => l === null).length).toBe(2)
+  })
+
+  // ---- barge-in rules: what is not taken is said, and real words reset the count
+
+  test('over MAX_BARGE_INS, talking over the answer is not taken, and onIgnored says so (once per answer)', async () => {
+    let ignored = 0
+    const r = rig({ hooks: { onIgnored: () => { ignored++ } } })
+    await r.live.start(); await r.ask()
+    for (let i = 0; i < 10; i++) {
+      r.lastTurn.turn.speaking()
+      await r.sound(ROOM, 3000)
+      await r.steps(speech(-20, 3000))
+      if (at(r) === 'speaking') break
+      await r.sound(ROOM, 1200)
+    }
+    expect([at(r), r.said.length, ignored]).toEqual(['speaking', 1 + MAX_BARGE_INS, 1])
+    await r.sound(ROOM, 1200); await r.steps(speech(-20, 3000))
+    expect([at(r), ignored]).toEqual(['speaking', 1]) // the same answer: said once
+  })
+  test('sent() resets the count: a barge-in whose words went out was somebody, not the speaker', async () => {
+    let ignored = 0
+    const r = rig({ hooks: { onIgnored: () => { ignored++ } } })
+    await r.live.start(); await r.ask()
+    for (let i = 0; i < 2 * MAX_BARGE_INS; i++) {
+      r.lastTurn.turn.speaking()
+      await r.sound(ROOM, 3000)
+      await r.steps(speech(-20, 3000))
+      expect(at(r)).toBe('hearing') // taken every time
+      await r.sound(ROOM, 1200)
+      r.lastTurn.turn.sent()
+    }
+    expect([r.said.length, ignored]).toEqual([1 + 2 * MAX_BARGE_INS, 0])
+  })
+  test('hold while busy: a new turn; the earlier one is passed, not aborted', async () => {
+    const r = rig()
+    await r.live.start(); await r.ask()
+    const first = r.lastTurn.turn
+    expect(r.live.hold()).toBe(true)
+    await r.steps(speech(VOICE, 1500))
+    expect(at(r)).toBe('hearing')
+    r.live.release(); await r.sound(ROOM, TAIL_MS + 50)
+    expect([r.said.length, at(r), first.signal.aborted, first.passed.aborted]).toEqual([2, 'busy', false, true])
+  })
+  test('hold while busy, let go at once (a tap): back to busy, the turn under way keeps the floor', async () => {
+    const r = rig()
+    await r.live.start(); await r.ask()
+    const first = r.lastTurn.turn
+    expect(r.live.hold()).toBe(true)
+    r.live.release(); await r.sound(ROOM, TAIL_MS + 50)
+    expect([r.said.length, at(r), first.passed.aborted]).toEqual([1, 'busy', false])
+    first.speaking()
+    expect(at(r)).toBe('speaking')
+  })
+
+  // ---- when a turn ends: the endpoint hook (endpoint.ts)
+
+  test('endpoint: words that end like a sentence end the turn sooner; mid-sentence ones wait; talking on forgets it', async () => {
+    const run = async (words: string, quietMs: number, later = words) => {
+      let n = 0
+      const r = rig({
+        options: { pauseMs: END_PAUSE_MS },
+        hooks: { prepare: async () => (n++ ? later : words), endpoint: w => endpointOf(w as string) },
+      })
+      await r.live.start()
+      await r.steps(speech(VOICE, 1500))
+      await r.sound(ROOM, quietMs)
+      return r
+    }
+    // "Thank you." ends at END_PAUSE_DONE_MS, before the base pause.
+    expect((await run('Thank you.', END_PAUSE_DONE_MS + 100)).said.length).toBe(1)
+    // Unknown words wait for the base pause.
+    expect((await run('hmm hello there', END_PAUSE_DONE_MS + 100)).said.length).toBe(0)
+    expect((await run('hmm hello there', END_PAUSE_MS + 100)).said.length).toBe(1)
+    // "I'm just going to" waits for END_PAUSE_OPEN_MS: a thinking pause does not end it.
+    const open = await run("I'm just going to", END_PAUSE_MS + 300)
+    expect([open.said.length, at(open)]).toEqual([0, 'hearing'])
+    await open.sound(ROOM, END_PAUSE_OPEN_MS - END_PAUSE_MS)
+    expect(open.said.length).toBe(1)
+    // Talking on after an open end: what the words so far say is chosen again ("…the weather.": done).
+    const on = await run('You have a question about', END_PAUSE_MS + 300, 'You have a question about the weather.')
+    await on.steps(speech(VOICE, 800))
+    expect(at(on)).toBe('hearing')
+    await on.sound(ROOM, END_PAUSE_DONE_MS + 100)
+    expect(on.said.length).toBe(1)
   })
 
   // ---- it cannot run for ever on nothing
@@ -837,10 +990,13 @@ describe('live', () => {
     await r.live.start()
     for (let i = 0; i < 7; i++) { await r.steps(speech(-20, 3000)); await r.sound(ROOM, 400) }
     expect(r.said.length).toBe(1) // cut at 20 s and handed over, not lost
-    r.lastTurn?.done(); await flush()
+    await r.sound(ROOM, 1500)
+    expect(r.said.length).toBe(2) // what was said after the cut, while it thought, is not lost either
+    for (const t of r.turns) t.done()
+    await flush()
     await r.sound(ROOM, 1500)
     await r.steps(speech(-20, 2000)); await r.sound(ROOM, 1500)
-    expect(r.said.length).toBe(2) // and it listens on: a pause after the cap starts the count again
+    expect(r.said.length).toBe(3) // and it listens on: a pause after the cap starts the count again
   })
   test('a room that never pauses is not sent for ever', async () => {
     const r = rig({ options: { maxTurnMs: 5000 } })
@@ -1181,12 +1337,12 @@ describe('live: hold to talk inside Live (hold / release)', () => {
     expect(r.said.length).toBe(1)
     expect(r.log).toEqual(['hold', 'mute false', 'let go sent', 'mute true'])
   })
-  test('holding while the bot speaks talks over it (not counted against maxBargeIns); refused while busy', async () => {
-    const r = holdRig({ options: { maxBargeIns: 0 } })
+  test('holding while the bot speaks talks over it (not counted against maxBargeIns); refused while busy if it does not listen then', async () => {
+    const r = holdRig({ options: { maxBargeIns: 0, listenWhileBusy: false } })
     await r.ready()
     r.live.hold(); await r.steps(speech(VOICE, 1500)); r.live.release(); await r.sound(ROOM, TAIL_MS + 50)
     expect(r.live.phase).toBe('busy')
-    expect(r.live.hold()).toBe(false) // BUSY IS DEAF
+    expect(r.live.hold()).toBe(false) // listenWhileBusy false: busy is deaf
     expect(r.live.muted).toBe(true)
     const first = r.lastTurn
     first.turn.speaking()
@@ -1350,8 +1506,8 @@ describe('live: latched (release({ latch }) / latch()): one button, both a mute/
     expect(r.live.latched).toBe(false)
     expect(r.log).toEqual(['hold', 'mute false', 'latched', 'let go dropped', 'mute true discarded'])
   })
-  test('a tap while the bot speaks talks over it and latches; refused while busy (BUSY IS DEAF), latch() too', async () => {
-    const r = latchRig()
+  test('a tap while the bot speaks talks over it and latches; refused while busy if it does not listen then, latch() too', async () => {
+    const r = latchRig({ options: { listenWhileBusy: false } })
     await r.ready()
     r.live.latch(); await r.steps(speech(VOICE, 1500)); r.live.release(); await r.sound(ROOM, TAIL_MS + 50)
     expect(r.live.phase).toBe('busy')
