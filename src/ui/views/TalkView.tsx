@@ -37,6 +37,7 @@ import { CanvasSplit, useCallCanvas } from '../canvas/CanvasPane.tsx'
 import { Captions, micBlocked, micOffWords, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
 import { TalkHeader, useModelSub, type TalkBot } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
+import { useShowCallSpeed } from '../components/CallSpeedRow.tsx'
 import { SpeedFigure, speedOf, useCallSpeed } from '../components/call-speed.tsx'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 import { BotName } from '../components/bot-badges.tsx'
@@ -181,7 +182,9 @@ export function TalkView() {
   const now = useWaitClock(state.waitStart)
   // How fast each spoken turn was answered (call-speed.tsx): under the bot's line, tap for where the time went.
   const speedReport = useCallSpeed(sdk, bot)
+  const [showSpeed] = useShowCallSpeed() // hidden unless this device turned it on (Appearance); timings are kept regardless
   const speedFor = (id: string | undefined, className?: string) => {
+    if (!showSpeed) return null
     const sp = speedOf(id, state, speedReport)
     return sp ? <SpeedFigure speed={sp} report={speedReport} {...(className ? { className } : {})} /> : null
   }

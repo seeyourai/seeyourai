@@ -4,7 +4,8 @@
 
 import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
 
-const base = { motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/talk?bot=helperbot', size: [390, 844] as [number, number] } as const
+// Hidden unless this device turns it on (More): the scene turns it on.
+const base = { storage: { 'sya:call-speed': '1' }, motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/talk?bot=helperbot', size: [390, 844] as [number, number] } as const
 const drawn = `document.body.innerText.includes('light wind') && document.querySelectorAll('.call-speed button').length === 3`
 
 export const scenes: Scene[] = [
