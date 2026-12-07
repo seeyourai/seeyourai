@@ -23,6 +23,7 @@ import { QrCode } from '../components/QrCode.tsx'
 import { PriorityChip } from '../components/BoardTab.tsx'
 import { HomeAppNotice } from '../components/AppNotice.tsx'
 import { HomeNotifyRow } from '../components/NotifyRow.tsx'
+import { HomePushOffer } from '../components/PushRow.tsx'
 import { Disclosure } from '../components/Disclosure.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { FleetBoard } from '../components/HomeBoard.tsx'
@@ -245,6 +246,7 @@ export function HomeView() {
         </section>
       ))}
       <HomeNotifyRow />
+      <HomePushOffer />
       <HomeAppNotice />
       <p className="hint">Tap a bot to chat with it. A bot that needs you is at the top, then those working. Its status dot: green online, red needs you, amber starting, grey stopped or offline; a pulsing ring and “Working” while it is on a task.</p>
     </div>

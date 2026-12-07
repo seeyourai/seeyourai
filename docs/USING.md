@@ -668,6 +668,21 @@ connection back while the phone sits idle, so a message can arrive late. **More*
 notify; for another computer's, connect the app to it. Details:
 [apps/android/README.md](../apps/android/README.md).
 
+**Only what is written to you.** Every notification, in the app and in a browser, is a bot's own
+message to you in one of your chats: its answer, or something it tells you on its own, including
+while it works through a schedule. A schedule firing, mail between bots, your own messages and
+See Your AI's own notices in a chat ("not delivered yet") never notify.
+
+**In a browser (web push).** On a computer or an iPhone, with the dashboard at its https address,
+**More** has **Notify me when a bot writes**: messages arrive even with the page closed, through
+the browser's own push service (the start of the message travels encrypted for your browser
+alone; the push service only sees that something was sent).
+When the dashboard is installed as an app (Chrome's **Install**, or **Add to Home Screen** on an
+iPhone), Home offers **Turn on notifications** once; in a plain browser tab nothing asks you, only
+the switch on More does when you tap it. Once the browser allows notifications for the dashboard,
+that device stays subscribed by itself until you turn it off on **More**. Nothing is shown while
+you are reading that bot's chat or are in a call.
+
 ### Replies you have not seen
 
 While the dashboard is open in a tab you are not looking at, the tab shows how many bot replies wait:

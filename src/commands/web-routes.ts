@@ -28,6 +28,8 @@ import { shortcutTarget } from './bot-shortcut.ts'
 import { chatRoutes } from './chat-routes.ts'
 import { chatFeedFor, type ChatFeed } from './chat-feed.ts'
 import { notifyRoutes } from './notify-routes.ts'
+import { createPush, type PushService } from './push.ts'
+import { pushRoutes } from './push-routes.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
 import { insightRoutes } from './insight-routes.ts'
@@ -96,6 +98,8 @@ export interface DashboardOpts {
   remoteFetch?: (input: string, init?: RequestInit) => Promise<Response>
   /** The phone's message feed (commands/chat-feed.ts), one per server; the daemon passes its own so it can stop it. */
   chatFeed?: ChatFeed
+  /** Web Push (commands/push.ts), one per server; the daemon passes its own so it can start and stop it. */
+  push?: PushService
 }
 
 /** The sign-in page and what it needs, for a router used without the daemon's gate. */
@@ -125,6 +129,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const remote = opts.remote ?? createRemoteServices(opts)
   const roster = botNames(opts)
   const feed = opts.chatFeed ?? localChatFeed(opts)
+  const push = opts.push ?? localPush(opts, feed)
   const harnessDir = opts.harnessDir ?? assets().root()
   // One per server: it keeps the answer rate.
   const permissionRoutes = createPermissionRoutes({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome })
@@ -200,6 +205,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster })) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote })) ??
       (await notifyRoutes(req, url, ctx, { feed, settings: { home: homeOf(opts), bots: async () => (await botRefs(knownBots(opts))).map(r => r.name) } })) ??
+      (await pushRoutes(req, url, ctx, { push })) ??
       (await botAdminRoutes(req, url, ctx, {
         seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: opts.botAdmin,
       })) ??
@@ -219,6 +225,11 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
 /** The message feed over this computer's own bots (as the chat routes find them). It starts with its first reader. */
 export function localChatFeed(o: { botsDir?: string; seeyouraiHome?: string }): ChatFeed {
   return chatFeedFor({ home: homeOf(o), bots: async () => (await botRefs(knownBots(o))).map(r => r.name) })
+}
+
+/** Web Push over this computer's own chat feed; its keys and subscriptions live in <home>/push. */
+export function localPush(o: { seeyouraiHome?: string }, feed: ChatFeed): PushService {
+  return createPush({ dir: join(homeOf(o), 'push'), feed, log: l => console.error(`daemon: ${l}`) })
 }
 
 async function applogRoutes(req: Request, url: URL, _ctx: RouteCtx, o: { seeyouraiHome?: string }): Promise<Response | null> {

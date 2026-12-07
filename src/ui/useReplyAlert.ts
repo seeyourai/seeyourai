@@ -11,6 +11,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { deviceKV, onSeen, seedSeen, totalUnread, unreadByBot } from './chat-seen.ts'
 import { appBadge, baseTitle, iconText, readSoundSetting, risen, soundDue, tabTitle, writeSoundSetting } from './reply-alert.ts'
 import { useBots } from './useBotList.ts'
+import { useAnswerWorker, useAutoPush } from './usePush.ts'
 
 const SOUND_EVENT = 'sya:reply-sound-changed'
 
@@ -113,6 +114,8 @@ function setBadge(count: number): void {
  * Renders nothing.
  */
 export function useReplyAlert(viewing: string | null): void {
+  useAnswerWorker(() => inCall)
+  useAutoPush()
   const list = useBots()
   const prev = useRef<Record<string, number> | null>(null)
   const lastAt = useRef<number | null>(null)

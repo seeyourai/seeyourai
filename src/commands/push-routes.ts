@@ -1,0 +1,37 @@
+// Web Push for the dashboard (commands/push.ts):
+//
+//   GET  /api/push/key                       → { publicKey }   what a browser subscribes with
+//   POST /api/push/subscribe   { subscription }               this device wants replies pushed
+//   POST /api/push/unsubscribe { endpoint }                   this device no longer does
+//
+// For a device with full access, like the chat routes it belongs with. A POST must be JSON (the
+// cheap guard against a cross-site form).
+
+import type { PushService } from './push.ts'
+import { parseSubscription } from './push.ts'
+import { no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+
+export async function pushRoutes(req: Request, url: URL, ctx: RouteCtx, o: { push: PushService }): Promise<Response | null> {
+  if (!url.pathname.startsWith('/api/push/')) return null
+  const refused = requireFull(ctx.access)
+  if (refused) return refused
+  if (url.pathname === '/api/push/key') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    return Response.json({ publicKey: o.push.publicKey() }, nostore)
+  }
+  const isSub = url.pathname === '/api/push/subscribe'
+  if (isSub || url.pathname === '/api/push/unsubscribe') {
+    if (req.method !== 'POST') return no('POST only', 405)
+    if (!(req.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) return no('expected application/json', 415)
+    const body = (await req.json().catch(() => null)) as { subscription?: unknown; endpoint?: unknown } | null
+    if (isSub) {
+      const sub = parseSubscription(body?.subscription)
+      if (!sub) return no('expected a push subscription with an https endpoint', 400)
+      if (!o.push.subscribe(sub)) return no('too many devices are subscribed', 409)
+      return Response.json({ ok: true }, nostore)
+    }
+    if (typeof body?.endpoint !== 'string' || !body.endpoint) return no('endpoint required', 400)
+    return Response.json({ ok: true, removed: o.push.unsubscribe(body.endpoint) }, nostore)
+  }
+  return null
+}
