@@ -8,7 +8,9 @@
 
 import type { CSSProperties } from 'react'
 import { api, compact, money, type Usage } from '../api.ts'
-import { usePoll } from '../hooks.ts'
+import { navigate, usePathname, usePoll } from '../hooks.ts'
+import { CapacityView } from './CapacityView.tsx'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Panel, Stat } from '../components/basics.tsx'
 import { CostTimeline } from '../components/CostTimeline.tsx'
 import { Card, CardContent } from '@/components/ui/card'
@@ -75,7 +77,7 @@ function Ranked({ title, rows }: { title: string; rows: { label: string; value: 
   )
 }
 
-export function UsageView() {
+function SpendTab() {
   const state = usePoll(() => api.usage(), 60_000)
   return (
     <Panel state={state} what="Reading usage">
@@ -120,5 +122,31 @@ export function UsageView() {
         </>
       )}
     </Panel>
+  )
+}
+
+/** The two tabs of the Usage page; the chosen one is in the address (`?tab=agents`), so a reload or a link keeps it. */
+export const USAGE_TABS = [
+  { id: 'spend', label: 'Spend' },
+  { id: 'agents', label: 'Agents and limits' },
+] as const
+export type UsageTab = (typeof USAGE_TABS)[number]['id']
+
+/** The tab an address asks for: Spend unless it says `tab=agents`. */
+export function usageTabOf(path: string): UsageTab {
+  return new URLSearchParams(path.split('?')[1] ?? '').get('tab') === 'agents' ? 'agents' : 'spend'
+}
+
+export function UsageView() {
+  const tab = usageTabOf(usePathname())
+  return (
+    <>
+      <Tabs value={tab} onValueChange={v => navigate(v === 'agents' ? '/usage?tab=agents' : '/usage')} className="mb-3.5">
+        <TabsList aria-label="Usage" className="h-10 max-w-full max-desk:h-11 pointer-coarse:h-11">
+          {USAGE_TABS.map(t => <TabsTrigger key={t.id} value={t.id} className="px-3">{t.label}</TabsTrigger>)}
+        </TabsList>
+      </Tabs>
+      {tab === 'agents' ? <CapacityView /> : <SpendTab />}
+    </>
   )
 }

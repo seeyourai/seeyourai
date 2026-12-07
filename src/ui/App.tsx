@@ -9,7 +9,6 @@ import { AgendaView } from './views/AgendaView.tsx'
 import { ScheduleDetailView } from './views/ScheduleDetailView.tsx'
 import { ActivityView } from './views/ActivityView.tsx'
 import { UsageView } from './views/UsageView.tsx'
-import { CapacityView } from './views/CapacityView.tsx'
 import { MachinesView } from './views/MachinesView.tsx'
 import { TerminalView } from './views/TerminalView.tsx'
 import { GridView } from './views/GridView.tsx'
@@ -135,7 +134,6 @@ function TabView({ tab }: { tab: PageId }) {
     case 'more': return <MoreView />
     case 'machines': return <MachinesView />
     case 'usage': return <UsageView />
-    case 'capacity': return <CapacityView />
     case 'access': return <AccessView />
     case 'links': return <LinksView />
     case 'mail': return <MailView />

@@ -24,7 +24,6 @@ export const PAGES = [
   { id: 'more', path: '/more', label: 'More', dest: 'more' },
   { id: 'machines', path: '/machines', label: 'Computers', dest: 'more' },
   { id: 'usage', path: '/usage', label: 'Usage', dest: 'more' },
-  { id: 'capacity', path: '/capacity', label: 'Capacity', dest: 'more' },
   { id: 'access', path: '/access', label: 'Sign-in & devices', dest: 'more' },
   { id: 'links', path: '/links', label: 'Links', dest: 'more' },
   { id: 'mail', path: '/mail', label: 'Bot Mail', dest: 'more' },
@@ -46,8 +45,7 @@ export function pageAt(path: string): (typeof PAGES)[number] | undefined {
 /** What More lists, in order: each page with one plain line on what it is for. */
 export const MORE_ITEMS: readonly { page: PageId; icon: string; blurb: string }[] = [
   { page: 'machines', icon: '🖥️', blurb: 'This computer and the others on your network, and updates' },
-  { page: 'usage', icon: '📊', blurb: 'What your bots cost, by day and by bot' },
-  { page: 'capacity', icon: '🧮', blurb: 'Agents and sub-agents by model and depth, beside the plan meter' },
+  { page: 'usage', icon: '📊', blurb: 'What your bots cost, the agents they run, and your plan limits' },
   { page: 'access', icon: '🔐', blurb: 'Who can open this dashboard, and the devices you let in' },
   { page: 'links', icon: '🔗', blurb: 'What your bots serve, on this computer and the others' },
   { page: 'mail', icon: '✉️', blurb: 'Write to a bot, and read what your bots send each other' },
