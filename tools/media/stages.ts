@@ -59,6 +59,7 @@ export const STAGES = {
     env: root => ({ HOME: `${root}/home`, SEEYOURAI_HOME: `${root}/home/.seeyourai`, SEEYOURAI_TEST_HOME: `${root}/home/.seeyourai`, CLAUDE_CONFIG_DIR: `${root}/home/.claude` }),
   },
   settings: { host: 'demo-host', port: 4389, about: 'bots in their own colours, and Telegram set up on one, off on another' },
+  'started-from': { module: 'settings', arg: 'started-from', host: 'demo-host', port: 4389, about: 'this computer runs 2026.12.22; betabot started on 2026.12.20 (flagged), alphabot on 2026.12.22' },
 } as const satisfies Record<string, StageDef>
 
 export type StageName = keyof typeof STAGES

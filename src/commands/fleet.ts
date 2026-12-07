@@ -27,6 +27,7 @@ import { observedModel, transcriptModel } from '../lib/claude/observed-model.ts'
 import { deliveryStatus, type DeliveryStatus } from '../lib/channels/delivery.ts'
 import { readDeliveryRecord } from './delivery.ts'
 import { gatherSchedules, type GatherOpts } from './schedules.ts'
+import { readStartedFrom } from '../lib/bot/started-from-file.ts'
 import { gatherUsage } from './usage.ts'
 import { lastChat, type LastChat } from './chat.ts'
 import { formatPicture, parsePicture } from '../lib/bot/picture.ts'
@@ -75,6 +76,13 @@ export interface BotBrief {
   picture: string
   /** It started before the last update, so it runs the old code until it restarts. */
   updateReady?: boolean
+  /** The version its watchdog started from and whether that was the installed binary or a source checkout
+   *  (lib/bot/started-from.ts). Absent: an older watchdog wrote no record, which is never read as a mismatch. */
+  startedVersion?: string
+  startedKind?: 'binary' | 'source'
+  /** Where that binary or checkout is, on this computer. Only for this computer's own signed-in pages: the
+   *  routes drop it for every other caller, and it never goes to another computer. */
+  startedPath?: string
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
   /** Its screen shows a turn under way right now (the busy test of the restart queue and idle-clear,
@@ -200,6 +208,7 @@ async function readBrief(
   } catch {
     // folder bot with no declaration — fine, defaults apply
   }
+  const started = readStartedFrom(join(s.dir, '.watchdog'))
   const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')) })
   const webServer = await hasWebServer(s.dir)
   // Its web messages are typed in, through the web server in .mcp.json: BOT_CMD names no web
@@ -232,6 +241,7 @@ async function readBrief(
       emoji,
       picture,
       ...(updateReady ? { updateReady } : {}),
+      ...(started ? { startedVersion: started.version, startedKind: started.kind, startedPath: started.path } : {}),
       ...(queued ? { restartWhenIdle: queued } : {}),
       ...(working ? { working: true as const } : {}),
       ...withLastChat(home, s.bot, s.dir, projects),

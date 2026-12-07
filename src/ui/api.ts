@@ -64,6 +64,11 @@ export interface FleetBot {
   emoji?: string
   /** Started before the last update: runs the old code until it restarts. */
   updateReady?: boolean
+  /** The version its watchdog started from, and whether a binary or a checkout. Absent from an older watchdog or computer. */
+  startedVersion?: string
+  startedKind?: 'binary' | 'source'
+  /** Where that is on this computer; only on this computer's own bots, for a signed-in device. */
+  startedPath?: string
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
   /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
@@ -160,7 +165,7 @@ export interface Fleet {
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'emoji' | 'lastChat' | 'lastActivity'> &
-  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working'>>
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'startedVersion' | 'startedKind' | 'startedPath'>>
 export interface BotList {
   generatedAt: string
   bots: BotBrief[]
@@ -168,7 +173,7 @@ export interface BotList {
 }
 
 // Cross-host fleet from tailnet peer discovery: each peer is a host with the bots on it.
-export interface PeerBotRef { name: string; status: string }
+export interface PeerBotRef { name: string; status: string; startedVersion?: string; startedKind?: 'binary' | 'source' }
 export interface Peer {
   name: string // the host's short name — the `@host` half of a bot's identity
   ip: string

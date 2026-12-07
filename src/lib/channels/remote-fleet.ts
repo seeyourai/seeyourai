@@ -41,6 +41,9 @@ export interface RemoteFleetBot {
   activeAgents?: number
   /** On a turn right now, as its host saw it; absent from an older host (never a guess). */
   working?: true
+  /** The version its watchdog started from and whether a binary or a checkout; absent from an older host. Never its path. */
+  startedVersion?: string
+  startedKind?: 'binary' | 'source'
   /** Its newest message on any channel, when the host sends it (an older one does not). */
   lastActivity?: LastActivity
   costToday: number
@@ -96,6 +99,8 @@ function pickRemoteDetail(b: Record<string, unknown>): Partial<RemoteFleetBot> {
   const last = parseLastActivity(b.lastActivity)
   if (last) out.lastActivity = last
   if (b.working === true) out.working = true
+  if (typeof b.startedVersion === 'string') out.startedVersion = b.startedVersion
+  if (b.startedKind === 'binary' || b.startedKind === 'source') out.startedKind = b.startedKind
   if (typeof b.activeAgents === 'number') out.activeAgents = b.activeAgents
   if (typeof b.costToday === 'number') out.costToday = b.costToday
   if (typeof b.costMonth === 'number') out.costMonth = b.costMonth

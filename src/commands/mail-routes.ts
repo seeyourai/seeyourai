@@ -5,6 +5,7 @@
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { botRoster, botsDirOf, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { readStartedFrom } from '../lib/bot/started-from-file.ts'
 import { parseBotAddress } from '../lib/channels/mail-address.ts'
 import { bhNetworkInfo, shortHostName } from '../lib/system/system-info.ts'
 import { maskSecrets } from '../lib/claude/telemetry.ts'
@@ -152,7 +153,11 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
           tailscaleIp: net.tailscaleIp,
           port: o.port,
           ...(o.ownUrl?.() ? { url: o.ownUrl() } : {}),
-          bots: known.map(b => ({ name: b.name, status: b.running ? 'RUNNING' : 'stopped' })),
+          bots: known.map(b => {
+            // The version it started from and its kind, for another computer's flag. Never the path.
+            const started = readStartedFrom(join(b.dir, '.watchdog'))
+            return { name: b.name, status: b.running ? 'RUNNING' : 'stopped', ...(started ? { startedVersion: started.version, startedKind: started.kind } : {}) }
+          }),
         },
         nostore,
       )

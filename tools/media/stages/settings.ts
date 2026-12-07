@@ -6,6 +6,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeStartedFrom } from '../../../src/lib/bot/started-from-file.ts'
 import { HOUR, hostStandIns, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const TOKEN = 'TELEGRAM_BOT_TOKEN=123456789:AAHexampleExampleExampleExample00'
@@ -18,7 +19,11 @@ const BOTS = [
   { name: 'helperbot', env: [TELEGRAM, TOKEN] },
 ]
 
-function exampleMachine(root: string, host: string, now: number): void {
+/** arg 'started-from': this computer runs 2026.12.22; betabot started on 2026.12.20 and alphabot on 2026.12.22. */
+const NOW_VERSION = '2026.12.22'
+const STARTED = { alphabot: NOW_VERSION, betabot: '2026.12.20' } as const
+
+function exampleMachine(root: string, host: string, now: number, startedFrom: boolean): void {
   const home = join(root, '.seeyourai')
   const botsDir = join(home, 'bots')
   mkdirSync(botsDir, { recursive: true })
@@ -29,6 +34,9 @@ function exampleMachine(root: string, host: string, now: number): void {
     writeFileSync(join(dir, 'AGENTS.md'), `# ${b.name}\n`)
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'seeyourai', args: ['internal', 'channel', 'web'] } } }))
     writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, ...b.env].join('\n') + '\n')
+    const started = STARTED[b.name as keyof typeof STARTED]
+    if (startedFrom && started) mkdirSync(join(dir, '.watchdog'), { recursive: true })
+    if (startedFrom && started) writeStartedFrom(join(dir, '.watchdog'), { version: started, kind: 'binary', path: join(root, 'bin', 'seeyourai'), at: new Date(now - 3 * HOUR).toISOString() })
   }
   // Who may message alphabot on Telegram: two example ids.
   const tg = join(home, 'channels', 'alphabot', 'telegram')
@@ -54,10 +62,12 @@ esac`)
 }
 
 export async function serve(ctx: StageCtx): Promise<void> {
-  exampleMachine(ctx.root, ctx.host, ctx.now)
+  const startedFrom = ctx.arg === 'started-from'
+  exampleMachine(ctx.root, ctx.host, ctx.now, startedFrom)
   const running = new Set(BOTS.filter(b => b.pane).map(b => b.name))
   await startExample({
     ctx,
+    ...(startedFrom ? { version: NOW_VERSION } : {}),
     hasSession: s => running.has(s),
     botAdmin: {
       telegramFetch: async () => Response.json({ ok: true, result: { id: 123456789, is_bot: true, first_name: 'Example', username: 'example_demo_bot' } }),

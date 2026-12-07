@@ -145,6 +145,9 @@ export async function discover(opts: DiscoverOpts = {}): Promise<DiscoverResult[
 export interface PeerBot {
   name: string
   status: string
+  /** The version its watchdog started from, and a binary or a checkout (absent from an older computer). Never a path. */
+  startedVersion?: string
+  startedKind?: 'binary' | 'source'
 }
 
 export interface PeerIdentity {

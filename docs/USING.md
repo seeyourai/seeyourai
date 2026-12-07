@@ -679,6 +679,18 @@ older release than another shows the same line with a link that opens *its own* 
 computer never updates another. Bots are not restarted: each picks the new code up on its next
 restart (`seeyourai bot restart <bot>`).
 
+Which version does a bot run? Its watchdog writes `started-from.json` in the bot's `.watchdog/`
+folder when it starts: the version, whether it is the installed binary or a source checkout, the
+path of that binary or checkout, and the start time (nothing else). When that version differs
+from the one the computer's dashboard runs now, the bot's **Settings** page says, quietly,
+"Running 2026.12.20; restart to use 2026.12.22" (for a bot on another computer, its page says it
+under the title, compared with that computer's own version). Nothing is said when the versions match,
+or when a bot's watchdog is older than this feature and wrote no record: not knowing is never
+shown as a mismatch. `GET /api/bots`, `/api/fleet` and `/api/identity` (so `/api/peers`) carry
+`startedVersion` and `startedKind` (`binary` or `source`) per bot. The path, `startedPath`, is only
+in `/api/bots` and `/api/fleet` for this computer's own signed-in pages: never in `/api/peers`
+or `/api/identity`, never for another computer asking with `?local=1`, never for a device without full access.
+
 Opt into automatic updates per bot with `SEEYOURAI_AUTO_UPDATE=notify|latest` in its
 declaration (default `off`). On an applied update the watchdog re-execs itself so
 it never runs half-rewritten code.

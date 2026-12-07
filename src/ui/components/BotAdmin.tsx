@@ -9,6 +9,8 @@ import { BotStatus, Command, Link, type useBotState } from './bot-parts.tsx'
 import { BotHelp } from './BotHelp.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from './bot-badges.tsx'
 import { usePoll } from '../hooks.ts'
+import { usePeers } from '../useBotList.ts'
+import { oldVersionFor } from '../../lib/bot/started-from.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -65,6 +67,9 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
   // Whether it runs old code, and whether a restart is queued for when it is idle.
   const brief = usePoll(api.bots, 5_000)
   const mine = brief.data?.bots.find(b => b.bot === bot && !b.remote)
+  // Started on a different version than this computer runs now (nothing said when either is unknown).
+  const peers = usePeers()
+  const oldText = mine ? oldVersionFor(mine, peers.data?.peers.find(p => p.self)?.version) : null
 
   useEffect(() => {
     if (!stoppedAt) return
@@ -129,10 +134,11 @@ export function BotAdmin({ bot, live, onRemoved }: { bot: string; live: LiveBot;
       </div>
       {s?.managed && <div className="small muted wrap mt-2.5">{s.managed}</div>}
 
-      {running && mine && (mine.updateReady || mine.restartWhenIdle) && (
+      {running && mine && (mine.updateReady || mine.restartWhenIdle || oldText) && (
         <div className="mt-3 flex flex-wrap items-center gap-2.5" data-testid="update-ready-card">
           <UpdateReadyTag bot={mine} />
-          <span className="small muted">{OLD_VERSION_TEXT}</span>
+          <span className="small muted" data-testid="old-version">{oldText ?? OLD_VERSION_TEXT}</span>
+          {mine.startedPath && <span className="small faint mono-sm break-all" data-testid="started-from">Started from the {mine.startedKind === 'binary' ? 'installed program' : 'source checkout'} at {mine.startedPath}</span>}
           {mine.restartWhenIdle === 'waiting'
             ? <Button variant="outline" size="sm" onClick={() => queue(true)}>Cancel</Button>
             : !mine.restartWhenIdle && <Button size="sm" onClick={() => queue(false)}>Restart when idle</Button>}

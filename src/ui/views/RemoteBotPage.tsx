@@ -18,6 +18,7 @@ import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
 import { ChatSearchButton, useBotChatSearch } from '../components/ChatSearchBar.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { remoteParts, remoteReachNote, remoteTabNote, remoteTabs, type BotTab } from '../bot-tabs.ts'
+import { oldVersionFor } from '../../lib/bot/started-from.ts'
 import { isEmbed } from '../embed.ts'
 import { ReadOnlyNote } from '../components/basics.tsx'
 
@@ -35,7 +36,7 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
   tab: BotTab
   /** This computer's bot list has been read (until then nothing is said about the other computer). */
   listed: boolean
-  entry?: Pick<BotBrief, 'bot' | 'running' | 'remote' | 'picture' | 'emoji'>
+  entry?: Pick<BotBrief, 'bot' | 'running' | 'remote' | 'picture' | 'emoji'> & Partial<Pick<BotBrief, 'startedVersion'>>
   embed?: boolean
 }) {
   const parts = remoteParts(bot)
@@ -49,6 +50,8 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
   const status = !entry || down ? 'off' : entry.running ? 'online' : 'off'
   const shown = !down && !elsewhere
   const chat = shown && tab === 'chat'
+  // Started on a different version than that computer runs now; quiet, and nothing when either is unknown.
+  const oldText = !down && entry ? oldVersionFor(entry, undefined) : null
   return (
     <>
       {!embed && (
@@ -58,6 +61,7 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
           {!down && <BotTabBar bot={bot} tab={tab} tabs={remoteTabs()} end={chat ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />}
         </>
       )}
+      {oldText && <div className="small muted mb-3" data-testid="old-version">{oldText}</div>}
       {down ? <div className="note small muted" data-testid="remote-note">{down}</div>
         : elsewhere ? <div className="note small muted" data-testid="remote-note">{elsewhere}</div>
         : chat ? <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} filterHere={embed} />

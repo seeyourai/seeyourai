@@ -331,6 +331,20 @@ describe('remote fleet', () => {
     expect(s.seen[0]!.search).toBe('?local=1')
   })
 
+  test('a newer peer\'s started version and kind come through, never a path; an older peer sends none', async () => {
+    const s = startPeer({
+      handler: (_r, u) => (u.pathname === '/api/fleet'
+        ? Response.json({ bots: [
+          { bot: 'weatherbot', running: true, startedVersion: '2026.12.20', startedKind: 'source', startedPath: '/srv/demo/checkout' },
+          { bot: 'oldbot', running: true },
+        ] })
+        : null),
+    })
+    const r = await createRemoteFleet({ peers: async () => [peerFor(s)], log: () => {} }).get()
+    expect(r.bots.map(b => [b.startedVersion, b.startedKind])).toEqual([['2026.12.20', 'source'], [undefined, undefined]])
+    expect(JSON.stringify(r)).not.toContain('/srv/demo')
+  })
+
   test('a newer peer\'s lastActivity comes through, checked; an older peer sends none and the bot has none', async () => {
     const sent = { source: 'telegram', direction: 'in', text: 'Are we out of milk?', ts: '2026-12-04T15:00:00.000Z', who: 'alex' } as const
     const s = startPeer({

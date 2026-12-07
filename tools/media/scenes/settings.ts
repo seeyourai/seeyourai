@@ -78,4 +78,11 @@ export const scenes: Scene[] = [
     name: 'telegram-form-phone', file: 'telegram-form-phone.webp', about: "A bot's Telegram on a phone", stage: 'settings',
     shoot: env => takeShot(env, { path: '/bot/alphabot/settings', size: [390, 3200], scale: 1, motion: 'reduce', ready: telegramReady(`/111111111/.test(document.body.innerText)`), act: tested, clip: TELEGRAM }),
   },
+  {
+    name: 'bot-started-from-phone', file: 'bot-started-from-phone.webp', about: "A bot's Settings on a phone: it started on an older version than this computer runs, so it says so", stage: 'started-from',
+    shoot: env => takeShot(env, {
+      path: '/bot/betabot/settings', size: [390, 1400], scale: 1, motion: 'reduce',
+      ready: `${drawn} && /restart to use 2026\\.12\\.22/.test(document.body.innerText)`, clip: '[data-testid="bot-admin"]',
+    }),
+  },
 ]
