@@ -166,6 +166,10 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                 // A new document while a call is on: the page that owned the call is gone.
                 if (call.state != CallState.Idle) call.endedNatively(EndReason.PAGE_RELOADED)
                 pageProxy = proxy
+            }, onBars = { argb ->
+                // The page's edge colour: behind the system bars, and while the page paints.
+                SystemBars.apply(context, argb)
+                setBackgroundColor(argb)
             })
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
@@ -397,6 +401,7 @@ private fun installBridge(
     url: String,
     dispatcher: BridgeDispatcher,
     onHello: (JavaScriptReplyProxy) -> Unit,
+    onBars: (Int) -> Unit,
 ) {
     val origin = originOf(url) ?: return
     if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
@@ -411,6 +416,7 @@ private fun installBridge(
             if (!isMainFrame) return@addWebMessageListener
             val m = runCatching { JSONObject(message.data ?: "") }.getOrNull() ?: return@addWebMessageListener
             if (m.has("hello")) { onHello(proxy); return@addWebMessageListener }
+            if (m.has("bars")) { parseBarColor(m.optString("bars"))?.let(onBars); return@addWebMessageListener }
             val id = m.opt("id") as? Number ?: return@addWebMessageListener
             val name = m.optString("name", "")
             val args = (m.opt("args") as? JSONObject)?.let(::toMap) ?: emptyMap()

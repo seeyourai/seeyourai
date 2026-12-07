@@ -69,8 +69,12 @@ package com.seeyourai.app
  *                             v4. Where the sound is: once the call is on (if known), and on every
  *                             change, also one made from the notification or by the system.
  *
+ * System bars: the shell itself reads the page's `<meta name="theme-color">` (no call; an older
+ * page works too) and paints the status and navigation bars that colour, icons dark or light to match.
+ *
  * Wire format (JSON strings both ways):
  *   page -> shell  {"hello":1}                          once per document: gives the shell a way back
+ *   script -> shell {"bars":"#f5f5f6"}                   the theme-color, at load and on every change
  *   page -> shell  {"id":7,"name":"call.start","args":{"bot":"mybot"}}
  *   shell -> page  {"id":7,"result":{...}}  or  {"id":7,"error":{"code":"...","message":"..."}}
  *   shell -> page  {"event":"call.ended","data":{"reason":"hangup"}}
@@ -138,6 +142,16 @@ fun bridgeScript(
     }
   });
   N.postMessage(JSON.stringify({ hello: $BRIDGE_VERSION }));
+  // The page's edge colour (its theme-color, which follows Light/Dark live) for the system bars.
+  function bars() {
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m && m.content) N.postMessage(JSON.stringify({ bars: m.content }));
+  }
+  document.addEventListener('DOMContentLoaded', function () {
+    bars();
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) new MutationObserver(bars).observe(m, { attributes: true, attributeFilter: ['content'] });
+  });
 })();
 """.trim()
 }
