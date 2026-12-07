@@ -79,7 +79,10 @@ as an update.
   three). They are the same switch: muting from the notification mutes the page, and the other
   way round. Speaker off goes back to where the sound was (a Bluetooth headset stays the
   headset). Android 14 and up switch with `requestCallEndpointChange`, older versions with
-  `setAudioRoute`. The sound starts where it always did (earpiece, or a connected headset).
+  `setAudioRoute`. A call always starts on the earpiece (or a connected headset), even when the last one ended on the
+  speaker: if Android opens it on the speaker the app moves it before the page hears of it. The
+  page's `call.speaker` is answered once Android has moved the sound (at most 1.5 s), with where it
+  really is.
   The notification's buttons are a third of its width each, so their words stay short and
   fixed (Mute or Unmute, Speaker); the state is in the line under the bot's name ("On speaker",
   "Muted", "On speaker · muted", "On Bluetooth", else "In call") and in the icons (a speaker with

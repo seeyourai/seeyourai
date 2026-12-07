@@ -70,7 +70,11 @@ interface CallPlatform {
  * notification, a headset button, another call, the service killed), and then
  * [onEndedNatively] tells the page.
  */
-class CallController(private val platform: CallPlatform) {
+class CallController(
+    private val platform: CallPlatform,
+    /** Run [run] once after [ms] (the main-thread clock; tests drive it by hand). Without one a reply waits for the route report only. */
+    private val after: (ms: Long, run: () -> Unit) -> Unit = { _, _ -> },
+) {
     var state: CallState = CallState.Idle
         private set
     var bot: String? = null
@@ -96,6 +100,16 @@ class CallController(private val platform: CallPlatform) {
     /** The last route that was not the speaker: where "speaker off" goes back to. */
     private var beforeSpeaker: AudioRoute? = null
 
+    /**
+     * This call's first route report has been dealt with. The platform may open a call on the speaker
+     * because the last call ended there; a call starts on the earpiece (or a headset), so that first
+     * report is corrected once, not shown.
+     */
+    private var routeSettled = false
+
+    /** Page asks for the speaker waiting for the platform's next route report ([speakerThen]). */
+    private val routeWaiters = mutableListOf<Pair<Boolean, () -> Unit>>()
+
     /** Bumped by every start and every end: a late answer from an older start is ignored. */
     private var gen = 0
     private var startDone: ((String?) -> Unit)? = null
@@ -111,6 +125,7 @@ class CallController(private val platform: CallPlatform) {
         this.bot = bot
         audio = CallAudio(pageMutes = pageMutes)
         beforeSpeaker = null
+        routeSettled = false
         val my = ++gen
         startDone = done
         set(CallState.Starting)
@@ -164,8 +179,24 @@ class CallController(private val platform: CallPlatform) {
      */
     fun routeChanged(info: RouteInfo) {
         if (state == CallState.Idle || state == CallState.Ending) return
+        if (!routeSettled) {
+            routeSettled = true
+            // A call starts off the speaker: ask for the earpiece (or headset) and wait for that report.
+            if (info.route == AudioRoute.Speaker) {
+                val home = routeBack(null, info.available)
+                if (home != null && platform.requestRoute(home)) {
+                    update(audio.copy(available = info.available))
+                    return
+                }
+            }
+        }
         if (info.route != AudioRoute.Speaker) beforeSpeaker = info.route
         update(audio.copy(route = info.route, available = info.available))
+        // Whoever waited for the sound to be where they asked is answered now; a report of the old
+        // route (Android refused) leaves them to the timeout.
+        val ready = routeWaiters.filter { it.first == audio.speaker }
+        routeWaiters.removeAll(ready)
+        ready.forEach { it.second() }
     }
 
     /** The page's microphone was muted or unmuted (`call.muted`). False = there is no call. */
@@ -199,6 +230,21 @@ class CallController(private val platform: CallPlatform) {
         return platform.requestRoute(target)
     }
 
+    /**
+     * [speaker], but [done] is told only once the platform has reported the route that followed (or
+     * [timeoutMs] passed), so the page is answered with where the sound IS, not where it was.
+     * [done] false = nothing to switch / refused / the call ended; true = read [audio] now. Once.
+     */
+    fun speakerThen(on: Boolean, timeoutMs: Long = ROUTE_WAIT_MS, done: (Boolean) -> Unit) {
+        if (state != CallState.Active || !audio.speakerAvailable) { done(false); return }
+        if (on == audio.speaker) { done(true); return }
+        if (!speaker(on)) { done(false); return }
+        var told = false
+        val tell = { if (!told) { told = true; done(state == CallState.Active) } }
+        routeWaiters += on to tell
+        after(timeoutMs) { routeWaiters.removeAll { it.second === tell }; tell() }
+    }
+
     /** Speaker in the notification. */
     fun speakerTapped(): Boolean = speaker(!audio.speaker)
 
@@ -218,15 +264,20 @@ class CallController(private val platform: CallPlatform) {
         ringing = false
         audio = CallAudio()
         beforeSpeaker = null
+        val waiting = routeWaiters.toList()
+        routeWaiters.clear()
         set(CallState.Ending)
         platform.stop(reason)
         bot = null
         set(CallState.Idle)
+        waiting.forEach { it.second() }
         pending?.invoke("the call was ended")
         if (tellPage && reason != null) onEndedNatively?.invoke(reason)
     }
 
     companion object {
+        /** How long call.speaker waits for Android to report the new route. */
+        const val ROUTE_WAIT_MS = 1500L
         const val EVENT_AUDIO = "call.audio"
         const val EVENT_MUTE = "call.mute"
     }
