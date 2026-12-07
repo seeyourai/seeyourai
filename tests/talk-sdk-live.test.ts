@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { callClock, callClockWords, startCallTicker } from '../packages/talk-sdk/src/browser/call-clock.ts'
 import { createLevelTracker, FLOOR_MIN_DB, LEVEL_EVERY_MS, rmsDb, type Level } from '../packages/talk-sdk/src/browser/level.ts'
 import { createTurnDetector, type TurnEvent, type TurnOptions } from '../packages/talk-sdk/src/browser/turns.ts'
+import { TURN_DEFAULTS } from '../packages/talk-sdk/src/browser/turns.ts'
 import { BUSY_MAX_MS, createLive, HOLD_MAX_MS, MAX_BARGE_INS, MAX_CAPS, MUTED_MAX_MS, OVERLAP_MS, ROLL_MS, ROLL_OVER_MS, type HoldEnd, type LiveEnd, type LivePhase, type LiveTurn } from '../packages/talk-sdk/src/browser/live.ts'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { MIN_HOLD_MS, RELEASE_MIC_AFTER_MS, TAIL_MS } from '../packages/talk-sdk/src/browser/ptt-timing.ts'
@@ -820,6 +821,27 @@ describe('live', () => {
     expect(r.live.phase).toBe('speaking')
     expect(r.stops).toBe(0)
   })
+  test('Open mic: the turn cap is five minutes, not thirty seconds; a ramble with breaths is one turn', async () => {
+    expect(TURN_DEFAULTS.maxTurnMs).toBe(300_000)
+    const r = rig()
+    await r.live.start()
+    // Two minutes of talk with a breath (400 ms, under the 900 ms pause) every few seconds.
+    for (let i = 0; i < 40; i++) { await r.steps(speech(-20, 3000)); await r.sound(ROOM, 400) }
+    expect(r.said.length).toBe(0)
+    expect(r.live.phase).toBe('hearing')
+    await r.sound(ROOM, 1500) // the pause ends it
+    expect(r.said.length).toBe(1)
+  })
+  test('Open mic: a turn that reaches the cap is sent with what was said (nothing is dropped), and the next turn still works', async () => {
+    const r = rig({ options: { maxTurnMs: 20_000 } })
+    await r.live.start()
+    for (let i = 0; i < 7; i++) { await r.steps(speech(-20, 3000)); await r.sound(ROOM, 400) }
+    expect(r.said.length).toBe(1) // cut at 20 s and handed over, not lost
+    r.lastTurn?.done(); await flush()
+    await r.sound(ROOM, 1500)
+    await r.steps(speech(-20, 2000)); await r.sound(ROOM, 1500)
+    expect(r.said.length).toBe(2) // and it listens on: a pause after the cap starts the count again
+  })
   test('a room that never pauses is not sent for ever', async () => {
     const r = rig({ options: { maxTurnMs: 5000 } })
     await r.live.start()
@@ -1186,6 +1208,18 @@ describe('live: hold to talk inside Live (hold / release)', () => {
     expect(r.log).toEqual(['hold', 'mute false', 'let go cap', 'mute true'])
     expect(r.live.release()).toBe(false) // the finger lifting later: nothing held
     expect(HOLD_MAX_MS).toBeGreaterThanOrEqual(120_000)
+  })
+  test('On the go: a 14 minute ramble with long pauses is not cut; at 15 minutes it is sent by itself, with what was said', async () => {
+    expect(HOLD_MAX_MS).toBe(15 * 60_000)
+    const r = holdRig()
+    await r.ready()
+    r.live.hold()
+    for (let i = 0; i < 14 * 12; i++) { await r.steps(speech(VOICE, 1500)); await r.sound(ROOM, 3500) } // 14 minutes
+    expect(r.said.length).toBe(0)
+    expect(r.live.held).toBe(true)
+    for (let i = 0; i < 12 && r.said.length === 0; i++) { await r.steps(speech(VOICE, 1500)); await r.sound(ROOM, 3500) }
+    expect(r.said.length).toBe(1)
+    expect(r.log).toContain('let go cap')
   })
   test('in Open mic (not muted) a hold works the same and leaves the mic open after', async () => {
     const r = holdRig()

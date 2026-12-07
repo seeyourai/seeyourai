@@ -36,8 +36,14 @@ export interface TurnOptions {
   /** Say 'pause' after this much quiet (less than pauseMs). 0 = never. */
   earlyMs: number
 }
+/**
+ * The longest one open-mic turn may run, from its first sound, when nobody pauses for `pauseMs`.
+ * A ramble with breaths in it never gets near this; it is only a guard for a sound that never
+ * stops. It was 30 s, which cut real talk mid-sentence.
+ */
+export const MAX_TURN_MS = 300_000
 export const TURN_DEFAULTS: TurnOptions = {
-  pauseMs: 900, startMs: 100, overMs: 350, minSpeechMs: 250, maxTurnMs: 30_000, leakMs: 600, overDb: 8, earlyMs: 0,
+  pauseMs: 900, startMs: 100, overMs: 350, minSpeechMs: 250, maxTurnMs: MAX_TURN_MS, leakMs: 600, overDb: 8, earlyMs: 0,
 }
 
 /** Flatter than this between its loud and its quiet tenth (smoothed over ~100 ms, less than a syllable): not speech. */

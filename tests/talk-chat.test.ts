@@ -220,7 +220,7 @@ describe('the call screen\'s microphone: Open mic / On the go', () => {
     expect(goButtonWords({ mic: 'held', livePhase: 'hearing' })).toEqual({ main: 'Mic on', sub: 'Let go to send', label: 'Mic on, let go to send' })
   })
   test('hints: nothing heard, the limit, a refused press, and the warning near the limit (held or latched alike)', () => {
-    const base = { held: false, holdEnd: null, refused: false, livePhase: 'listening', leftMs: null, maxMs: 300_000 }
+    const base = { held: false, holdEnd: null, refused: false, livePhase: 'listening', leftMs: null, maxMs: 900_000 }
     expect(goHint(base)).toBeNull()
     expect(goHint({ ...base, holdEnd: 'tap' })).toBeNull() // a quick tap turns the mic on: not a mistake
     expect(goHint({ ...base, holdEnd: 'empty' })).toBe(GO_WORDS.empty)
@@ -229,9 +229,10 @@ describe('the call screen\'s microphone: Open mic / On the go', () => {
     expect(goHint({ ...base, holdEnd: 'empty', livePhase: 'speaking' })).toBeNull() // the answer has the floor
     expect(goHint({ ...base, refused: true, livePhase: 'busy' })).toBe('Still thinking. Tap again when it answers')
     // On: quiet until HOLD_WARN_MS before the limit, then the seconds left.
-    expect(goHint({ ...base, held: true, leftMs: 60_000 })).toBeNull()
-    expect(goHint({ ...base, held: true, leftMs: HOLD_WARN_MS })).toBe('Sending in 15 s: one turn holds 5 minutes at most')
-    expect(goHint({ ...base, held: true, leftMs: 2_100 })).toBe('Sending in 3 s: one turn holds 5 minutes at most')
+    expect(goHint({ ...base, held: true, leftMs: 5 * 60_000 })).toBeNull() // a long ramble is not nagged
+    expect(goHint({ ...base, held: true, leftMs: HOLD_WARN_MS + 1 })).toBeNull()
+    expect(goHint({ ...base, held: true, leftMs: HOLD_WARN_MS })).toBe('Sending in 60 s: one turn holds 15 minutes at most')
+    expect(goHint({ ...base, held: true, leftMs: 2_100 })).toBe('Sending in 3 s: one turn holds 15 minutes at most')
     expect(goHint({ ...base, held: true, leftMs: -50 })).toContain('Sending in 0 s')
   })
   test('the mic in On the go: muted as the call starts, armed once it reads muted, and an unmute from elsewhere with nothing held is Open mic', () => {

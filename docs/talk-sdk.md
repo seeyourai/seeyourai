@@ -263,7 +263,7 @@ Push to talk without leaving the call. `sdk.live.hold()` opens the mic for one t
 and `sdk.live.release({ send? })` ends that turn **at once**: what was said is sent (after the
 usual 350 ms tail that catches the last word), and the mic goes back to how it was (muted, if it
 was muted). While held there is no pause detection, no silence limit and no turn cap: the turn
-lasts exactly as long as the hold, up to `holdMaxMs` (`HOLD_MAX_MS`, 5 minutes; a `LiveOptions`
+lasts exactly as long as the hold, up to `holdMaxMs` (`HOLD_MAX_MS`, 15 minutes; a `LiveOptions`
 option), where it is sent by itself. Both resolve to whether they did anything: `hold()` is
 refused while Live is off, opening, paused, or still answering the last turn (`busy`); a hold
 while the bot speaks interrupts it. `release({ send: false })` throws the hold away.

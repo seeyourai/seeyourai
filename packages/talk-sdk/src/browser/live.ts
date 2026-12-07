@@ -120,7 +120,7 @@ export const CLAP_HOLD_MAX_MS = 5000
 /** The hold also covers how far apart the meter's readings come (the hold is looked at in them). */
 const HOLD_SLACK_MS = 150
 /** A held turn (hold()) is sent when it has been held this long: the only limit on it, and a generous one. */
-export const HOLD_MAX_MS = 300_000
+export const HOLD_MAX_MS = 900_000
 
 export type LivePhase = 'off' | 'opening' | 'listening' | 'hearing' | 'busy' | 'speaking' | 'paused'
 /**

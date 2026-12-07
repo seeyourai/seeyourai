@@ -103,8 +103,8 @@ export function voiceConfigFromEnv(env: Record<string, string | undefined> = pro
   }
 }
 
-/** ~12 MB is minutes of opus — far more than anyone holds a button for. */
-export const MAX_AUDIO_BYTES = 12 * 1024 * 1024
+/** 48 MB: a 15 minute turn (On the go's limit) is 14 MB at a browser's usual 128 kbps opus, more if it records richer. */
+export const MAX_AUDIO_BYTES = 48 * 1024 * 1024
 /** Below this there is no audio worth decoding (an empty webm header is ~200 B). */
 const MIN_AUDIO_BYTES = 1024
 /** Bounds piper render time; a spoken reply longer than this is not a spoken reply. */
@@ -115,6 +115,14 @@ const UNWARM_MS = 3000
 
 const FFMPEG_TIMEOUT_MS = 20_000
 const WHISPER_TIMEOUT_MS = 90_000
+/** The request that carries a clip is held open this long at most (hold-timeout.ts); whisper must end inside it. */
+const WHISPER_MAX_MS = 220_000
+/** Past this long a clip is heard once: the second, spelling-help pass would double the wait. */
+export const CONTEXT_PASS_MAX_MS = 120_000
+
+/** How long whisper may run on a clip this long: a minute plus a quarter of the clip, never less than 90 s, never past the request's own hold. */
+export const whisperTimeoutMs = (clipMs: number): number =>
+  Math.min(WHISPER_MAX_MS, Math.max(WHISPER_TIMEOUT_MS, 60_000 + Math.round((Number.isFinite(clipMs) ? clipMs : 0) / 4)))
 
 /** The model one transcription uses: the alternate one when asked for, configured AND on
  *  disk, else the normal one, which is logged. */
@@ -717,14 +725,14 @@ export function createVoiceService(cfg: VoiceConfig = voiceConfigFromEnv(), deps
         const w = await step(
           [cfg.whisper, '-m', model, '-f', wav, '-l', 'en', '-nt', '-np', '-sns', '-t', String(cfg.threads),
             ...(prompt ? ['--prompt', prompt] : [])],
-          { timeoutMs: WHISPER_TIMEOUT_MS },
+          { timeoutMs: whisperTimeoutMs(durMs) },
         )
         if (w.code !== 0 || w.timedOut) throw failed('whisper', w, { quiet: !!context })
         return stripAnnotations(sanitizeTranscript(w.stdout))
       }
       let text = await listen(hostPrompt)
       let how = ''
-      if (context && !isNonSpeech(text)) {
+      if (context && !isNonSpeech(text) && !(Number.isFinite(durMs) && durMs > CONTEXT_PASS_MAX_MS)) {
         // Heard something unprompted, so there is speech to spell better. See reconcileContext.
         const picked = reconcileContext(await listen(context), text)
         how = picked === text ? ', context changed nothing' : ', context wording used'
