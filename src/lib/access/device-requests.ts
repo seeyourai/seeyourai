@@ -27,6 +27,7 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { reverse } from 'node:dns/promises'
 import { hostname as osHostname } from 'node:os'
 import { join } from 'node:path'
+import { addDevice, defaultDeviceName, deviceOf, newDeviceId } from './devices.ts'
 import { createSession, digest, timingSafeEqual, updateAuth, toB64Url, type AuthState } from './auth-store.ts'
 import { withMachineLock } from '../system/machine-lock.ts'
 import { normalizeIp } from './peer-access.ts'
@@ -393,9 +394,12 @@ export async function mintDeviceSession(
   const now = opts.now ?? Date.now()
   const who = request.name ? `"${request.name}" — ${request.device}` : request.device
   const label = `${who} (approved, code ${request.code})${opts.shortSignIn ? ' (short sign-in)' : ''}`
+  // The approved device gets its record, and its id, here (lib/access/devices.ts).
+  const deviceId = newDeviceId()
   const token = await createSession(authDirPath, label, {
     allowed: s => (request.decidedAt ?? 0) > s.logoutAllAt,
-    now, ttlMs: opts.ttlMs, meta: { kind: 'device', requestId: request.id, ip: request.ip, hostname: request.hostname, device: request.device },
+    also: s => addDevice(s, { id: deviceId, name: defaultDeviceName(request.name, request.device), device: request.device, createdAt: now }),
+    now, ttlMs: opts.ttlMs, meta: { kind: 'device', method: 'approved device', deviceId, ...(request.name ? { name: request.name } : {}), requestId: request.id, ip: request.ip, hostname: request.hostname, device: request.device },
   })
   return token === null ? null : { token, expiresAt: now + opts.ttlMs }
 }
@@ -416,6 +420,11 @@ export type SessionView = {
   lastSeenAt: number | null
   /** What this browser may do (lib/access/capabilities), defaults filled in. */
   capabilities: Record<Capability, boolean>
+  /** An approved device's id and current display name (lib/access/devices.ts); null for a login, or a device with no record yet. */
+  deviceId: string | null
+  name: string | null
+  /** When the device was approved (its record was made). */
+  approvedAt: number | null
 }
 
 /** Every live session, as the Access page / CLI lists them. Never includes a token or digest. */
@@ -433,17 +442,25 @@ export function listSessions(state: AuthState, seen?: { get(key: string): number
       device: s.device ?? null,
       lastSeenAt: seen?.get(key) ?? null,
       capabilities: capabilitiesOf(s),
+      deviceId: deviceOf(state, s)?.id ?? null,
+      name: deviceOf(state, s)?.name ?? null,
+      approvedAt: deviceOf(state, s)?.createdAt ?? null,
     }) as SessionView)
     .sort((a, b) => b.createdAt - a.createdAt)
 }
 
-/** Revoke the session(s) with this handle. Returns how many were removed. */
+/** Revoke the session(s) with this handle, and an approved device left with no session. Returns how many were removed. */
 export async function revokeSessionByHandle(authDirPath: string, handle: string): Promise<number> {
   let removed = 0
   await updateAuth(authDirPath, s => {
     const keep = Object.entries(s.sessions).filter(([k, v]) => sessionHandle(k, v) !== handle)
     removed = Object.keys(s.sessions).length - keep.length
-    return removed ? { ...s, sessions: Object.fromEntries(keep) } : null
+    if (!removed) return null
+    // A revoked device is a removed device: its record (and so its id) goes too.
+    const still = new Set(keep.map(([, v]) => v.deviceId).filter(Boolean))
+    const gone = Object.entries(s.sessions).filter(([k, v]) => sessionHandle(k, v) === handle && v.deviceId && !still.has(v.deviceId)).map(([, v]) => v.deviceId!)
+    const devices = Object.fromEntries(Object.entries(s.devices ?? {}).filter(([id]) => !gone.includes(id)))
+    return { ...s, sessions: Object.fromEntries(keep), devices }
   })
   return removed
 }

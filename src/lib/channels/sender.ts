@@ -1,0 +1,118 @@
+// WHO a web-channel message came from: the device, the computer's dashboard it came
+// through, and how that device got in. Worked out on the SERVER from the request (its
+// session, its User-Agent, which computer relayed it), never from anything the page
+// says in the message body. Stored on the message line and given to the bot as
+// attributes next to `surface`, so the bot can weigh them above the message text.
+//
+// This only READS who is signed in. It decides nothing about who is let in.
+// Pure: the dashboard page imports it too. Reading the request is sender-request.ts.
+
+/** How a device got in: a closed set, so nothing else can ride in on the envelope. */
+export const AUTH_METHODS = ['passkey', 'password', 'PIN', 'recovery code', 'approved device', 'trusted network', 'this computer'] as const
+export type AuthMethod = (typeof AUTH_METHODS)[number]
+
+export interface Sender {
+  /** "Pixel phone · Chrome on Android": the approved name when there is one, then the browser and system. */
+  device?: string
+  /** The computer whose dashboard it came through: "this computer", or the name of the one that relayed it. */
+  via?: string
+  /** How the device got in. */
+  auth?: AuthMethod
+  /**
+   * The approved device's record id ("dev_" + 26 base32 characters), issued by the server when
+   * the device was approved (lib/access/devices.ts). An identifier, never a credential. Absent =
+   * not an approved device. Relayed from another computer it is qualified with that computer:
+   * "dev_…@<computer>", because it is that computer's id, not one of ours.
+   */
+  device_id?: string
+}
+
+export const THIS_COMPUTER = 'this computer'
+/** The header one computer sends another with a relayed message (a listed computer's calls only). */
+export const SENDER_HEADER = 'x-seeyourai-sender'
+
+export const DEVICE_MAX = 80
+export const VIA_MAX = 60
+
+/** Text from outside, made fit for an envelope attribute and a chip: letters, digits and a few marks. */
+export function plain(v: unknown, max: number): string | undefined {
+  if (typeof v !== 'string') return undefined
+  const s = v.normalize('NFKC').replace(/[^\p{L}\p{N} .,·()'+/_-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, max).trim()
+  return s || undefined
+}
+
+/** An approved device's id: "dev_" and 26 base32 characters (128 random bits). The shape only. */
+export const DEVICE_ID_RE = /^dev_[a-z2-7]{26}$/
+
+/**
+ * A device id, cleaned: a bare one, or (when `qualified` is allowed) one qualified with the
+ * computer it belongs to, "dev_…@<computer>". Anything else is dropped whole.
+ */
+export function parseDeviceId(v: unknown, qualified = true): string | undefined {
+  if (typeof v !== 'string' || v.length > 120) return undefined
+  const at = v.indexOf('@')
+  const id = at < 0 ? v : v.slice(0, at)
+  if (!DEVICE_ID_RE.test(id)) return undefined
+  if (at < 0) return id
+  if (!qualified) return undefined
+  const computer = v.slice(at + 1)
+  return plain(computer, VIA_MAX) === computer ? v : undefined
+}
+
+/** "dev_k3j9q2…", plus "@computer" when it is another one's: for a tooltip. */
+export function shortDeviceId(id: string): string {
+  const at = id.indexOf('@')
+  return `${id.slice(0, 10)}…${at < 0 ? '' : id.slice(at)}`
+}
+
+export function parseAuthMethod(v: unknown): AuthMethod | undefined {
+  return typeof v === 'string' && (AUTH_METHODS as readonly string[]).includes(v) ? (v as AuthMethod) : undefined
+}
+
+/** Whatever shape arrives, a Sender with only clean fields, or undefined when nothing is left. */
+export function parseSender(v: unknown): Sender | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const o = v as Record<string, unknown>
+  const out: Sender = {}
+  const device = plain(o.device, DEVICE_MAX)
+  const via = plain(o.via, VIA_MAX)
+  const auth = parseAuthMethod(o.auth)
+  const deviceId = parseDeviceId(o.device_id)
+  if (device) out.device = device
+  if (via) out.via = via
+  if (auth) out.auth = auth
+  if (deviceId) out.device_id = deviceId
+  return Object.keys(out).length ? out : undefined
+}
+
+/** The header a relaying computer adds. Only the clean fields; the receiver cleans them again. */
+export function senderHeader(s: Sender | undefined): Record<string, string> {
+  const clean = parseSender(s)
+  // Only our own (bare) device id crosses; one already qualified with another computer is not ours to vouch for.
+  const deviceId = parseDeviceId(clean?.device_id, false)
+  return clean ? { [SENDER_HEADER]: encodeURIComponent(JSON.stringify({ device: clean.device, auth: clean.auth, ...(deviceId ? { device_id: deviceId } : {}) })) } : {}
+}
+
+/** What a relaying computer said about the device. Absent or damaged (an older peer sends none) = nothing. */
+export function readSenderHeader(req: Request): Sender | undefined {
+  const raw = req.headers.get(SENDER_HEADER)
+  if (!raw || raw.length > 1000) return undefined
+  try {
+    const parsed: unknown = JSON.parse(decodeURIComponent(raw))
+    const s = parseSender(parsed)
+    // `via` is never taken from the header: it is the computer that signed the call, known here.
+    // A device id must come bare: the caller qualifies it with that computer (sender-request.ts).
+    const deviceId = parseDeviceId((parsed as Record<string, unknown> | null)?.device_id, false)
+    const out: Sender = { ...(s?.device ? { device: s.device } : {}), ...(s?.auth ? { auth: s.auth } : {}), ...(deviceId ? { device_id: deviceId } : {}) }
+    return Object.keys(out).length ? out : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The one short line for the chat: "Pixel phone · Chrome on Android", plus the computer when relayed. */
+export function senderLabel(s: Sender | undefined): string {
+  if (!s) return ''
+  const via = s.via && s.via !== THIS_COMPUTER ? `via ${s.via}` : ''
+  return [s.device, via].filter(Boolean).join(' ')
+}

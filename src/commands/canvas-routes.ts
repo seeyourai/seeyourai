@@ -9,6 +9,8 @@
 
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { parseTap, staleTap } from '../lib/channels/canvas.ts'
+import { senderOf } from '../lib/channels/sender-request.ts'
+import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import { loadCanvas, recordTap } from './canvas.ts'
 import { errorText, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 
@@ -39,7 +41,7 @@ export async function canvasRoutes(req: Request, url: URL, ctx: RouteCtx, o: Can
     if (!parsed.ok) return no(parsed.error, 400)
     const stale = staleTap(canvas, parsed.tap)
     if (stale) return no(stale, 409, { stale: true, epoch: canvas.epoch })
-    const done = await recordTap(home, ref.name, canvas, parsed.tap, new Date((o.now ?? Date.now)()))
+    const done = await recordTap(home, ref.name, canvas, parsed.tap, new Date((o.now ?? Date.now)()), await senderOf(req, ctx, await loadAuth(authDir(o.seeyouraiHome)), authDir(o.seeyouraiHome)))
     return Response.json(done, nostore)
   } catch (err) {
     return no(errorText(err), 500)

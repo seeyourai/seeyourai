@@ -13,6 +13,10 @@
 //                                                  (lib/access/capabilities); a signed-in session only, never
 //                                                  this machine's loopback, so a bot cannot change it.
 //                                                  Terminal off ends that browser's open terminals.
+//     GET  /api/devices/names                    → { names: { <device id>: <display name> } }, for the chat
+//
+//   THE OWNER'S OWN SESSION ONLY (route-kit requireOwnerSession: not this machine, not a bot):
+//     POST /api/devices/rename   { id, name }    → an approved device's display name; its id stays
 //     POST /api/devices/short-signin/add    { ip, label }   the short sign-in list (lib/access/short-signin)
 //     POST /api/devices/short-signin/remove { ip }
 //     POST /api/devices/short-signin/init   {}              start an empty list where there is none
@@ -23,6 +27,7 @@
 // routes also refuse a Host header that only DNS rebinding would produce.
 
 import { digest, loadAuth, signInMode } from '../lib/access/auth-store.ts'
+import { cleanDeviceName, deviceNames, ensureDeviceFor, isDeviceId, renameDevice } from '../lib/access/devices.ts'
 import {
   createDeviceRequestStore,
   DEVICE_SESSION_TTL_MS,
@@ -185,10 +190,18 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     return json({ error: 'untrusted Host header — add this name to SEEYOURAI_DASHBOARD_HOSTS' }, 403)
   }
 
+  if (p === '/api/devices/names') {
+    if (req.method !== 'GET') return json({ error: 'GET only' }, 405)
+    return json({ names: deviceNames(await loadAuth(deps.authDirPath)) })
+  }
+
   if (p === '/api/devices') {
     if (req.method !== 'GET') return json({ error: 'GET only' }, 405)
     const now = Date.now()
     const all = await deps.store.list(now)
+    // A device approved before devices had records gets one now, so the page can name and rename it.
+    const before = await loadAuth(deps.authDirPath)
+    for (const [key, s] of Object.entries(before.sessions)) if (s.kind === 'device' && !s.deviceId && s.expiresAt > now) await ensureDeviceFor(deps.authDirPath, key, now)
     const state = await loadAuth(deps.authDirPath)
     const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
     const sessions = listSessions(state, deps.seen, now)
@@ -218,8 +231,23 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   }
 
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
+  // Renaming is the owner's own hand: a signed-in session, never this machine (a bot) or the network alone.
+  if (p === '/api/devices/rename') {
+    const refused = requireOwnerSession(ctx)
+    if (refused) return refused
+  }
   if (!isJson(req)) return json({ error: 'send JSON' }, 415)
   const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown } | null
+
+  if (p === '/api/devices/rename') {
+    const devId = body?.id
+    if (!isDeviceId(devId)) return json({ error: 'not a device id' }, 400)
+    const name = cleanDeviceName(body?.name)
+    if (!name) return json({ error: 'give it a name: letters, digits and spaces' }, 400)
+    if (!(await renameDevice(deps.authDirPath, devId, name))) return json({ error: 'no such device' }, 404)
+    log(`daemon: DEVICE ${devId} RENAMED by ${ip ?? 'local'}`)
+    return json({ ok: true, id: devId, name })
+  }
 
   // The short sign-in list. Only full access gets here, so a shared device
   // cannot take itself off it unless someone is signed in on it.

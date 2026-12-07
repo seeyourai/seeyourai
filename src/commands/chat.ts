@@ -19,6 +19,7 @@ import { sleep as realSleep } from '../lib/system/proc.ts'
 import { readTail } from '../lib/claude/transcript.ts'
 import { spokenText } from '../lib/talk/talk-journal.ts'
 import { parseSurface, type Surface } from '../lib/channels/surface.ts'
+import { parseSender, type Sender } from '../lib/channels/sender.ts'
 import { PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
 import { validReplyTo } from '../lib/channels/chat-reply.ts'
 import { answerText, cardState, parseDecision } from '../lib/channels/chat-decision.ts'
@@ -36,6 +37,12 @@ export interface ChatMessage {
   from_host?: string
   /** Which surface of the web channel typed it (lib/channels/surface.ts); a hint. Absent = unknown. */
   surface?: Surface
+  /** Who sent it, worked out by the server from the request (lib/channels/sender.ts); never from the message. Absent = not known. */
+  device?: string
+  via?: string
+  auth?: Sender['auth']
+  /** The approved device's id (lib/access/devices.ts), "dev_…" or "dev_…@<computer>" when relayed. Absent = not an approved device. */
+  device_id?: string
   /** Ids of the messages this "out" line answers because the bot never called `reply` (reply-fallback.ts). */
   fallback_for?: string[]
   /** Folded from the thread's reaction lines; absent when there are none. */
@@ -402,10 +409,11 @@ export async function appendMessage(
   fromHost?: string,
   surface?: Surface,
   replyTo?: unknown,
+  sender?: Sender,
 ): Promise<ChatMessage> {
   // Only a message that is in this thread; anything else is dropped without a word.
   const reply = replyTo === undefined || replyTo === null || replyTo === '' ? undefined : validReplyTo(replyTo, await readThread(home, bot, threadId, 0))
-  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}), ...(reply ? { replyTo: reply } : {}) }
+  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}), ...parseSender(sender), ...(reply ? { replyTo: reply } : {}) }
   return appendThreadLine(home, bot, threadId, rec)
 }
 
