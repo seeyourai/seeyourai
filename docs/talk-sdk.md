@@ -243,7 +243,7 @@ so it can be talked over. It resolves `false` (and says nothing) when Live is no
 listening, the person is already talking, or the voice is muted. Nothing is sent to the bot for it
 (no model turn); instead the next spoken question of that call carries one more sentence in its
 note (`spokenNote({ …, opened })`) naming what the page said, so the bot's session knows the person
-already heard it. The dashboard composes the line from the bot's board (`src/ui/call-greeting.ts`).
+already heard it. The dashboard's line is just the bot's name and "What's up?" (`src/ui/call-greeting.ts`).
 Additive: nothing existing changes.
 
 ### Mute the microphone during live talk (unreleased)
