@@ -5,7 +5,7 @@
 // idle. Experimental: docs/ANTIGRAVITY.md says what works and what does not.
 
 import { watch as fsWatch } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
 import { makeLogger, type Logger } from '../lib/core/log.ts'
@@ -15,17 +15,71 @@ import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, sendEnter, sendKeysLiteral, tmuxAvailable } from '../lib/system/tmux.ts'
 import { exitLine, lastWords } from '../lib/bot/last-exit.ts'
 import { noteRunning } from '../lib/bot/provider.ts'
+import { harnessSkillsDir } from '../lib/bot/skills-dir.ts'
 import { launchFastExitsPath } from './notify.ts'
 import { readPending } from './agy-hook.ts'
-import { AGENT_INBOX, AGY_SCREEN_SAYS, AGY_STATE, agyScreenOf, PLUGIN_DIR, START_LINE, START_TRIES, WAKE_LINE, decideStart, decideWake, parseAgyState, renderAgyPlugin, type AgyScreen, type AgyState } from '../lib/harness/antigravity.ts'
+import { AGENT_INBOX, AGY_SCREEN_SAYS, AGY_SKILLS, agyLinksNeeded, AGY_STATE, agyScreenOf, PLUGIN_DIR, START_LINE, START_TRIES, WAKE_LINE, decideStart, decideWake, parseAgyState, renderAgyPlugin, type AgyScreen, type AgyState } from '../lib/harness/antigravity.ts'
 
 /** The channel servers an Antigravity bot replies through (its plugin's mcp_config.json). Telegram is not one yet. */
 export const AGY_CHANNELS = ['mail', 'web'] as const
 
-/** Write the bot's seeyourai plugin; returns the files that changed. The plugin folder ignores itself in git: its paths are this machine's. */
+/** Every file under `dir`, as paths relative to it; none when it is not there. */
+async function filesUnder(dir: string, rel = ''): Promise<string[]> {
+  const entries = await readdir(join(dir, rel), { withFileTypes: true }).catch(() => [])
+  const out: string[] = []
+  for (const e of entries) {
+    const r = rel ? `${rel}/${e.name}` : e.name
+    if (e.isDirectory()) out.push(...(await filesUnder(dir, r)))
+    else if (e.isFile()) out.push(r)
+  }
+  return out
+}
+
+/** The harness skills an Antigravity bot gets (AGY_SKILLS), as plugin files: path in the bot's folder → text. */
+async function agySkillFiles(harnessDir: string): Promise<Record<string, string>> {
+  const root = await harnessSkillsDir(harnessDir)
+  if (!root) return {}
+  const files: Record<string, string> = {}
+  for (const name of AGY_SKILLS) {
+    for (const rel of await filesUnder(join(root, name))) {
+      files[`${PLUGIN_DIR}/skills/${name}/${rel}`] = await readFile(join(root, name, rel), 'utf8')
+    }
+  }
+  return files
+}
+
+/** Make the links agyLinksNeeded names, so agy finds the bot's instructions and its own skills; returns those made. */
+async function provisionAgyLinks(botDir: string, log: Logger): Promise<string[]> {
+  const names = ['CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.agents/skills']
+  const present = new Set<string>()
+  for (const n of names) if (await lstat(join(botDir, n)).catch(() => null)) present.add(n)
+  const claudeSkills = await lstat(join(botDir, '.claude', 'skills')).catch(() => null)
+  const made: string[] = []
+  for (const [link, target] of agyLinksNeeded(n => present.has(n), claudeSkills?.isDirectory() ?? false)) {
+    const path = join(botDir, link)
+    await mkdir(dirname(path), { recursive: true })
+    try {
+      await symlink(target, path)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') continue
+      throw err
+    }
+    made.push(link)
+    await log(link === 'AGENTS.md'
+      ? 'antigravity: agy does not read CLAUDE.md, so AGENTS.md now links to it (Claude Code still reads CLAUDE.md). agy does not follow its @imports'
+      : `antigravity: agy reads skills only from .agents/skills, so it now links to ${target.replace(/^\.\.\//, '')}`)
+  }
+  return made
+}
+
+/** Write the bot's seeyourai plugin (hooks, channel servers, the harness skills); returns the files that changed. The plugin folder ignores itself in git: its paths are this machine's. */
 export async function provisionAgyFolder(ctx: BotContext, log: Logger, launcher: string = launcherOf(ctx.harnessDir)): Promise<string[]> {
   const servers = Object.fromEntries(AGY_CHANNELS.map(name => [name, channelServerSpec(name, ctx.harnessDir)]))
-  const files = { ...renderAgyPlugin({ launcher, botDir: ctx.botDir, servers }), [`${PLUGIN_DIR}/.gitignore`]: '*\n' }
+  const files: Record<string, string> = {
+    ...renderAgyPlugin({ launcher, botDir: ctx.botDir, servers }),
+    ...(await agySkillFiles(ctx.harnessDir)),
+    [`${PLUGIN_DIR}/.gitignore`]: '*\n',
+  }
   const changed: string[] = []
   for (const [rel, text] of Object.entries(files)) {
     const path = join(ctx.botDir, rel)
@@ -34,7 +88,16 @@ export async function provisionAgyFolder(ctx: BotContext, log: Logger, launcher:
     await writeFile(path, text)
     changed.push(rel)
   }
+  // A skill file the harness no longer has: the plugin folder is ours, so it goes.
+  const skillsDir = join(ctx.botDir, PLUGIN_DIR, 'skills')
+  for (const rel of await filesUnder(skillsDir)) {
+    const full = `${PLUGIN_DIR}/skills/${rel}`
+    if (full in files) continue
+    await unlink(join(skillsDir, rel)).catch(() => {})
+    changed.push(full)
+  }
   if (changed.length) await log(`antigravity: wrote ${PLUGIN_DIR} (${changed.map(f => f.slice(PLUGIN_DIR.length + 1)).join(', ')})`)
+  await provisionAgyLinks(ctx.botDir, log)
   return changed
 }
 

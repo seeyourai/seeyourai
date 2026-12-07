@@ -2,11 +2,11 @@
 // hooks answer, the channel servers' hook delivery, when the watchdog wakes it, its plugin folder,
 // what Home says it runs, and a fake agy playing the hook protocol end to end. No real agy runs.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLAUDE_CODE, harnessOf } from '../src/lib/harness/harness.ts'
-import { AGENT_INBOX, AGY_STATE, PLUGIN_DIR, WAKE_EVERY_MS, BUSY_BELIEVED_MS, START_AFTER_MS, START_LINE, START_RETRY_MS, START_TRIES, WAKE_LINE, agyScreenOf, agyWorking, applyAgyEnv, decideAgyHook, decideStart, decideWake, envelope, parseAgyState, renderAgyPlugin, type AgyState, type Pending } from '../src/lib/harness/antigravity.ts'
+import { AGENT_INBOX, AGY_STATE, agyLinksNeeded, PLUGIN_DIR, WAKE_EVERY_MS, BUSY_BELIEVED_MS, START_AFTER_MS, START_LINE, START_RETRY_MS, START_TRIES, WAKE_LINE, agyScreenOf, agyWorking, applyAgyEnv, decideAgyHook, decideStart, decideWake, envelope, parseAgyState, renderAgyPlugin, type AgyState, type Pending } from '../src/lib/harness/antigravity.ts'
 import { agentInboxOf, dropForAgent, pushToAgent } from '../channels/agent-inbox.ts'
 import { readPending, runAgyHook } from '../src/commands/agy-hook.ts'
 import { provisionAgyFolder, runWakeLoop } from '../src/commands/agy-watchdog.ts'
@@ -335,6 +335,71 @@ describe('plugin folder', () => {
     expect(Object.keys(JSON.parse(readFileSync(join(dir, PLUGIN_DIR, 'mcp_config.json'), 'utf8')).mcpServers)).toEqual(['mail', 'web'])
     expect(await provisionAgyFolder(ctx, log, '/opt/sya/bin/seeyourai')).toEqual([])
     expect(lines).toHaveLength(1)
+  })
+  test('the seeyourai skill is copied into the plugin (agy skips links out of the folder), and only that one', async () => {
+    const harness = join(dir, 'harness')
+    mkdirSync(join(harness, '.agents/skills/seeyourai/references'), { recursive: true })
+    mkdirSync(join(harness, '.agents/skills/claude-plan-limits'), { recursive: true })
+    writeFileSync(join(harness, '.agents/skills/seeyourai/SKILL.md'), '---\nname: seeyourai\n---\nhello\n')
+    writeFileSync(join(harness, '.agents/skills/seeyourai/references/restart.md'), 'restart\n')
+    writeFileSync(join(harness, '.agents/skills/claude-plan-limits/SKILL.md'), 'plan\n')
+    const bot = join(dir, 'bot')
+    mkdirSync(bot)
+    const ctx = makeTestCtx('agybot', { botDir: bot, harnessDir: harness })
+    await provisionAgyFolder(ctx, async () => {}, '/opt/sya/bin/seeyourai')
+    const skills = join(bot, PLUGIN_DIR, 'skills')
+    expect(readdirSync(skills)).toEqual(['seeyourai'])
+    expect(lstatSync(join(skills, 'seeyourai/SKILL.md')).isSymbolicLink()).toBe(false)
+    expect(readFileSync(join(skills, 'seeyourai/references/restart.md'), 'utf8')).toBe('restart\n')
+    // A file the harness no longer has goes; a changed one is written again.
+    rmSync(join(harness, '.agents/skills/seeyourai/references/restart.md'))
+    writeFileSync(join(harness, '.agents/skills/seeyourai/SKILL.md'), 'changed\n')
+    expect((await provisionAgyFolder(ctx, async () => {}, '/opt/sya/bin/seeyourai')).sort()).toEqual([`${PLUGIN_DIR}/skills/seeyourai/SKILL.md`, `${PLUGIN_DIR}/skills/seeyourai/references/restart.md`])
+    expect(existsSync(join(skills, 'seeyourai/references/restart.md'))).toBe(false)
+    expect(readFileSync(join(skills, 'seeyourai/SKILL.md'), 'utf8')).toBe('changed\n')
+  })
+})
+
+describe('instructions and skills agy can find', () => {
+  const has = (...names: string[]) => (n: string) => names.includes(n)
+  test('CLAUDE.md alone gets an AGENTS.md link; AGENTS.md or GEMINI.md already there gets nothing', () => {
+    expect(agyLinksNeeded(has('CLAUDE.md'), false)).toEqual([['AGENTS.md', 'CLAUDE.md']])
+    expect(agyLinksNeeded(has('CLAUDE.md', 'AGENTS.md'), false)).toEqual([])
+    expect(agyLinksNeeded(has('CLAUDE.md', 'GEMINI.md'), false)).toEqual([])
+    expect(agyLinksNeeded(has('AGENTS.md'), false)).toEqual([])
+    expect(agyLinksNeeded(has(), false)).toEqual([])
+  })
+  test('a real .claude/skills folder gets an .agents/skills link, unless .agents/skills is there', () => {
+    expect(agyLinksNeeded(has(), true)).toEqual([['.agents/skills', '../.claude/skills']])
+    expect(agyLinksNeeded(has('.agents/skills'), true)).toEqual([])
+  })
+  test('an older bot: AGENTS.md and .agents/skills are linked, CLAUDE.md is untouched, and a second launch changes nothing', async () => {
+    const bot = join(dir, 'bot')
+    mkdirSync(join(bot, '.claude/skills/own'), { recursive: true })
+    writeFileSync(join(bot, 'CLAUDE.md'), 'be helpful\n')
+    const ctx = makeTestCtx('agybot', { botDir: bot, harnessDir: '/opt/sya' })
+    const lines: string[] = []
+    await provisionAgyFolder(ctx, async l => void lines.push(l), '/opt/sya/bin/seeyourai')
+    expect(readlinkSync(join(bot, 'AGENTS.md'))).toBe('CLAUDE.md')
+    expect(readFileSync(join(bot, 'AGENTS.md'), 'utf8')).toBe('be helpful\n')
+    expect(lstatSync(join(bot, 'CLAUDE.md')).isSymbolicLink()).toBe(false)
+    expect(readlinkSync(join(bot, '.agents/skills'))).toBe('../.claude/skills')
+    expect(existsSync(join(bot, '.agents/skills/own'))).toBe(true)
+    expect(lines.filter(l => l.includes('links to'))).toHaveLength(2)
+    lines.length = 0
+    await provisionAgyFolder(ctx, async l => void lines.push(l), '/opt/sya/bin/seeyourai')
+    expect(lines).toEqual([])
+  })
+  test('a new bot (AGENTS.md, .agents/skills) gets no links', async () => {
+    const bot = join(dir, 'bot')
+    mkdirSync(join(bot, '.agents/skills'), { recursive: true })
+    mkdirSync(join(bot, '.claude'))
+    symlinkSync('../.agents/skills', join(bot, '.claude/skills'))
+    writeFileSync(join(bot, 'AGENTS.md'), 'be helpful\n')
+    await provisionAgyFolder(makeTestCtx('agybot', { botDir: bot, harnessDir: '/opt/sya' }), async () => {}, '/opt/sya/bin/seeyourai')
+    expect(lstatSync(join(bot, 'AGENTS.md')).isSymbolicLink()).toBe(false)
+    expect(lstatSync(join(bot, '.agents/skills')).isSymbolicLink()).toBe(false)
+    expect(existsSync(join(bot, 'CLAUDE.md'))).toBe(false)
   })
 })
 

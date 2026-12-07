@@ -60,8 +60,25 @@ In the bot's folder, at each start, a workspace plugin that agy loads by itself:
   plugin.json
   hooks.json        PreInvocation and Stop hooks: `seeyourai internal agy-hook ...`
   mcp_config.json   the mail and web channel servers, so it can reply
+  skills/seeyourai/ the built-in seeyourai skill (how it runs, its board, its canvas)
   .gitignore        the folder holds this computer's paths, so git ignores it
 ```
+
+The skill is a copy, refreshed at each start, not a link: agy skips a skill whose files are
+outside the bot's folder, without a word. The `claude-plan-limits` skill is not copied: it
+reads the Claude plan.
+
+agy reads `AGENTS.md` and `GEMINI.md`, never `CLAUDE.md`, and skills from `.agents/skills/`,
+never `.claude/skills/`. So for a bot made before those were the default:
+
+- instructions only in `CLAUDE.md`: an `AGENTS.md` link to it is made. Claude Code still reads
+  `CLAUDE.md` alone, so the bot runs the same if you switch it back. agy does not follow the
+  `@file` imports in it: put what it must read in the file itself.
+- skills in a real `.claude/skills/` folder and no `.agents/skills`: `.agents/skills` is made a
+  link to it.
+
+A bot made since has `AGENTS.md` and `.agents/skills/` already and gets neither link. Both are
+made only when nothing of that name is there, and they are not removed.
 
 agy is started with `AGY_CLI_DISABLE_AUTO_UPDATE=1`, so it does not update itself under a
 running bot. Update it by hand, then restart the bot.
@@ -102,6 +119,9 @@ times at most.
 | Start, stop, restart, crash alerts | yes |
 | "Working" on Home | yes, from its hooks (busy, idle, or waiting on a background task) |
 | Model on Home | the model agy reports in its hooks, worded as in `agy models`: `gemini-4-hydrogen-medium` shows as Gemini 4 Hydrogen |
+| Its instructions | yes: `AGENTS.md` (or `GEMINI.md`); a `CLAUDE.md` gets an `AGENTS.md` link, above |
+| The built-in seeyourai skill | yes, from its plugin; it says where an Antigravity bot differs |
+| Its own skills | yes, from `.agents/skills/` (a skill linked in from outside its folder is skipped) |
 | Telegram | no |
 | Cost, token use, plan limits | no (agy's terminal transcript has no usage) |
 | Signed-out alert | no |

@@ -14,6 +14,12 @@ pushes its folder, and runs its schedules. Read the reference that fits the requ
 - **Restart this session** (restart / reload / reboot, pick up new skills or
   config, free context): `references/restart.md`
 
+**Which tool runs you.** Most bots run Claude Code. A bot whose `.env` has
+`BOT_HARNESS=antigravity` runs Google's Antigravity CLI (`agy`) instead; the references say
+where that differs. On Antigravity, Claude Code's slash commands, flags, permission modes and
+Telegram do not apply; your instructions are `AGENTS.md` (or `GEMINI.md`), and this skill comes
+from the `seeyourai` plugin in `.agents/plugins/`, written again at every launch.
+
 ## Your board
 
 Every bot has a board on its dashboard page (the Board tab): what you are doing and what you
