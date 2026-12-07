@@ -17,8 +17,8 @@ export interface ListBot extends HomeBot {
   lastChat?: { direction: 'in' | 'out'; text: string; ts: string }
   lastActivity?: HomeLast
 }
-/** What is read of one bot's work (api.ts BotWork): the cards it is on now. */
-export interface WorkRef { bot: string; host?: string; now: readonly { title: string }[] }
+/** What is read of one bot's work (api.ts BotWork): the cards it is on now, and how many are queued. */
+export interface WorkRef { bot: string; host?: string; now: readonly { title: string }[]; counts?: { now: number; queue: number } }
 /** What is read of a card waiting on you (api.ts BoardWaiting). */
 export interface WaitRef { bot: string; host?: string; title: string }
 
@@ -29,6 +29,18 @@ const keyOf = (b: Pick<ListBot, 'bot' | 'remote'>): string => (b.remote ? listKe
 /** Is this bot on a turn right now? Only when its host said so and it is running and answering. */
 const working = (b: Pick<HomeBot, 'working' | 'running' | 'remote'>): boolean =>
   b.working === true && b.running && (!b.remote || b.remote.reachable)
+
+/** What the boards say of one bot (by its list key): the card it is on, how many it is on, how many are queued, how many wait on the person. The row and the call's greeting both read it, so "what is it working on" is worked out once. */
+export function workFacts(key: string, work: readonly WorkRef[] | null | undefined, waiting: readonly WaitRef[] | null | undefined) {
+  const mine = work?.find(w => listKey(w.bot, w.host) === key)
+  return {
+    known: !!mine,
+    nowTitle: mine?.now[0]?.title?.trim() || null,
+    nowCount: mine?.counts?.now ?? mine?.now.length ?? 0,
+    queued: mine?.counts?.queue ?? 0,
+    waiting: (waiting ?? []).filter(w => listKey(w.bot, w.host) === key).length,
+  }
+}
 
 /** What a row knows about its bot. */
 export interface RowFacts {
@@ -47,14 +59,14 @@ export interface RowFacts {
 export function rowFacts(b: ListBot, state: Verdict | null | undefined, work: readonly WorkRef[] | null | undefined, waiting: readonly WaitRef[] | null | undefined): RowFacts {
   const key = keyOf(b)
   const kind = statusOf(b, state)
-  const mine = work?.find(w => listKey(w.bot, w.host) === key)
-  const cards = (waiting ?? []).filter(w => listKey(w.bot, w.host) === key).length
+  const w = workFacts(key, work, waiting)
+  const cards = w.waiting
   return {
     kind,
     working: working(b),
     needsYou: kind === 'needs' || (cards > 0 && kind !== 'offline'),
     waiting: cards,
-    nowTitle: mine?.now[0]?.title?.trim() || null,
+    nowTitle: w.nowTitle,
   }
 }
 

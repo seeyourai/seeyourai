@@ -28,6 +28,7 @@ import {
   useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
 import { usePageSDK } from '../usePageSDK.ts'
+import { composeGreeting, greetStep } from '../call-greeting.ts'
 import { appBridge, createAppCall, type AppCall, type CallSpeaker } from '../app-call.ts'
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
@@ -249,6 +250,30 @@ export function TalkView() {
       void sdk.live.release().catch(() => {}).finally(() => { void sdk.live.mute(false).catch(() => { /* off by now */ }) })
     }
   }, [sdk])
+  // The bot speaks first (call-greeting.ts): once the call listens for the first time, one short spoken
+  // line says who it is, what it is working on and whether it needs you. Decided once per call (by when
+  // its Live went on), so the page rendering again never repeats it; hold-to-talk and a person who is
+  // already talking are skipped. host.greet() speaks it as a bot's reply is spoken, so it is talked over
+  // the same way, and drops itself if the call is no longer listening.
+  const greetedFor = useRef<number | null>(null)
+  const livePhase = state.live.phase
+  const liveStartedAt = state.live.startedAt ?? null
+  useEffect(() => {
+    const step = greetStep({ liveOn, phase: livePhase, startedAt: liveStartedAt, doneFor: greetedFor.current, mode: callMic })
+    if (step === 'none' || step === 'wait') return
+    greetedFor.current = liveStartedAt
+    if (step === 'skip' || !bot) return
+    const call = liveStartedAt
+    void composeGreeting(bot, {
+      work: () => api.boardWork().then(w => [...w.bots, ...(w.remote ?? [])]),
+      waiting: () => api.boardWaiting().then(w => w.waiting),
+      timeout: ms => new Promise<void>(r => setTimeout(r, ms)),
+    }).then(text => {
+      // The call may have ended, or another begun, while the boards were read.
+      if (sdk.getState().live.startedAt !== call) return
+      return host.greet(text)
+    }).catch(() => { /* a greeting is a bonus: never an error on the call */ })
+  }, [sdk, host, bot, liveOn, livePhase, liveStartedAt, callMic])
   const { micMuted, held: liveHeld } = state.live
   useEffect(() => {
     if (!liveOn) { holdArmed.current = false; return }
