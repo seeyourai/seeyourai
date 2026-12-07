@@ -1,0 +1,146 @@
+// The service worker's push handling (src/ui/sw.js): when a reply's notification is shown, and where a
+// tap on it goes. The real file runs against stand-ins for the browser's clients and registration;
+// the worker's wait for a page's answer uses a timer the test fires itself.
+
+import { describe, expect, test } from 'bun:test'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+type Handler = (e: Record<string, unknown>) => void
+interface FakeClient {
+  url: string
+  visibilityState: 'visible' | 'hidden'
+  /** What the page answers to "sya-state?": null = no answer. */
+  answer: { inCall: boolean } | null
+  focused?: boolean
+  navigated?: string
+  postMessage(m: unknown, ports: MessagePort[]): void
+  focus(): Promise<FakeClient>
+  navigate(u: string): Promise<FakeClient>
+}
+const ORIGIN = 'https://demo-host.example.com'
+const client = (url: string, o: Partial<FakeClient> = {}): FakeClient => {
+  const c: FakeClient = {
+    url: ORIGIN + url, visibilityState: 'hidden', answer: { inCall: false },
+    postMessage(_m, ports) { if (c.answer) ports[0]!.postMessage(c.answer) },
+    focus: async () => { c.focused = true; return c },
+    navigate: async u => { c.navigated = u; return c },
+    ...o,
+  }
+  return c
+}
+
+async function worker(clients: FakeClient[]) {
+  const on: Record<string, Handler> = {}
+  const shown: { title: string; opts: Record<string, unknown> }[] = []
+  const opened: string[] = []
+  const timers: (() => void)[] = []
+  const self = {
+    addEventListener: (t: string, f: Handler) => { on[t] = f },
+    skipWaiting() {}, location: { origin: ORIGIN },
+    clients: {
+      claim() {}, matchAll: async () => clients, openWindow: async (u: string) => { opened.push(u) },
+    },
+    registration: { showNotification: async (title: string, opts: Record<string, unknown>) => { shown.push({ title, opts }) } },
+  }
+  const src = await readFile(join(import.meta.dir, '..', 'src', 'ui', 'sw.js'), 'utf8')
+  const fakeTimeout = (fn: () => void) => { timers.push(fn); return timers.length }
+  new Function('self', 'caches', 'fetch', 'setTimeout', 'clearTimeout', src)(self, {}, async () => new Response(''), fakeTimeout, () => {})
+  const push = async (data: unknown, fireTimers = false) => {
+    let done: Promise<unknown> = Promise.resolve()
+    const p = Promise.resolve(on.push!({ data: { json: () => data }, waitUntil: (x: Promise<unknown>) => { done = x } }))
+    await p
+    if (fireTimers) { await new Promise<void>(r => queueMicrotask(r)); for (const t of timers) t() }
+    await done
+  }
+  const click = async (url: string) => {
+    let done: Promise<unknown> = Promise.resolve()
+    let closed = false
+    on.notificationclick!({ notification: { close: () => { closed = true }, data: { url } }, waitUntil: (x: Promise<unknown>) => { done = x } })
+    await done
+    return closed
+  }
+  return { push, click, shown, opened }
+}
+
+const reply = { title: 'helperbot', body: 'The report is ready.', bot: 'helperbot', url: '/talk?bot=helperbot' }
+
+describe('when a push becomes a notification', () => {
+  test('page closed: it shows the bot and the start of the reply, one per bot', async () => {
+    const w = await worker([])
+    await w.push(reply)
+    expect(w.shown).toHaveLength(1)
+    expect(w.shown[0]!.title).toBe('helperbot')
+    expect(w.shown[0]!.opts).toMatchObject({ body: 'The report is ready.', tag: 'bot-helperbot', renotify: true, data: { url: '/talk?bot=helperbot' } })
+  })
+
+  test('a message the bot marked low is shown without a sound', async () => {
+    const w = await worker([])
+    await w.push({ ...reply, priority: 'low' })
+    expect(w.shown[0]!.opts).toMatchObject({ silent: true, renotify: false })
+    await w.push({ ...reply, priority: 'urgent' })
+    expect(w.shown[1]!.opts).toMatchObject({ silent: false, renotify: true })
+  })
+
+  test('a page that is visible and showing that chat means no notification', async () => {
+    const w = await worker([client('/talk?bot=helperbot', { visibilityState: 'visible' })])
+    await w.push(reply)
+    expect(w.shown).toHaveLength(0)
+  })
+
+  test('another chat, another page, or the same chat in a hidden tab still notifies', async () => {
+    for (const c of [client('/talk?bot=otherbot', { visibilityState: 'visible' }), client('/mail', { visibilityState: 'visible' }), client('/talk?bot=helperbot', { visibilityState: 'hidden' })]) {
+      const w = await worker([c])
+      await w.push(reply)
+      expect(w.shown).toHaveLength(1)
+    }
+  })
+
+  test('a call running in any page of this device means no notification', async () => {
+    const w = await worker([client('/talk?bot=otherbot', { answer: { inCall: true } }), client('/')])
+    await w.push(reply)
+    expect(w.shown).toHaveLength(0)
+  })
+
+  test('a page that never answers is taken as not in a call', async () => {
+    const w = await worker([client('/', { answer: null })])
+    await w.push(reply, true)
+    expect(w.shown).toHaveLength(1)
+  })
+
+  test('a push with no readable body still shows something (the browser requires it)', async () => {
+    const w = await worker([])
+    await w.push(null)
+    expect(w.shown[0]!.title).toBe('See Your AI')
+    expect(w.shown[0]!.opts.data).toEqual({ url: '/' })
+  })
+
+  test('a url that leaves the site is not followed', async () => {
+    const w = await worker([])
+    await w.push({ ...reply, url: 'https://elsewhere.example.com/x' })
+    expect(w.shown[0]!.opts.data).toEqual({ url: '/' })
+  })
+})
+
+describe('tapping it', () => {
+  test('an open window is focused and taken to that chat', async () => {
+    const c = client('/mail')
+    const w = await worker([c])
+    expect(await w.click('/talk?bot=helperbot')).toBe(true)
+    expect(c.focused).toBe(true)
+    expect(c.navigated).toBe('/talk?bot=helperbot')
+    expect(w.opened).toEqual([])
+  })
+  test('a window already on that chat is only focused', async () => {
+    const c = client('/talk?bot=helperbot')
+    const w = await worker([c])
+    await w.click('/talk?bot=helperbot')
+    expect(c.focused).toBe(true)
+    expect(c.navigated).toBeUndefined()
+  })
+  test('no window open: one is opened on the chat', async () => {
+    const w = await worker([])
+    await w.click('/talk?bot=helperbot')
+    expect(w.opened).toEqual(['/talk?bot=helperbot'])
+  })
+})

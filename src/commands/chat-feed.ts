@@ -15,9 +15,18 @@
 // thread changed since then (FEED_BACKFILL_BYTES of each, at most FEED_BACKFILL_ITEMS), so a
 // daemon restart or update loses nothing. With neither, it gets no history, only a cursor.
 //
-// Not a message for the phone: anything not "out" (the person's own lines, reactions), an empty
-// line, one marked `undelivered`, and the threads that are not a person's (FEED_SKIP_THREADS:
-// `app`, the app talk API's thread, whose users are an application's, not this dashboard's).
+// ADDRESSED TO THE PERSON, nothing else: every notification (the Android app's and web push,
+// commands/push.ts) comes from this feed, so the rule lives here. An item is a bot's own message to
+// the person in one of their chat threads: a line the bot posted with its `reply` tool (proactive or
+// an answer, whatever woke the bot, a schedule included), or its words the harness posted for it
+// (`fallback_for`, commands/reply-fallback.ts). What never is:
+//   - the person's own lines ("in"), reactions and any other line with a `kind`;
+//   - the harness's own notices in a thread, not the bot talking: `undelivered` (channels/web/server.ts),
+//     `unmatched` and `unsure` (reply-fallback.ts postNotice);
+//   - an empty line, and the threads that are not a person's (FEED_SKIP_THREADS: `app`, the app talk
+//     API's thread, whose users are an application's, not this dashboard's);
+//   - by construction, everything that is not a web chat thread: a schedule's injection and its run
+//     record (the tick log), mail between bots, Telegram, status lines. The feed reads thread files only.
 //
 // The owner's per-bot setting (commands/notify-settings.ts: on / urgent only / off) is applied when a
 // page is answered, for every reader; the cursor still moves past what it hides.
@@ -122,12 +131,17 @@ const realWatch: NonNullable<ChatFeedDeps['watch']> = (dir, onChange) => {
 
 const unref = (t: unknown) => (t as { unref?: () => void } | null)?.unref?.()
 
+/** A line the harness wrote into a thread about a message (no answer yet, could not match one), not the bot talking. */
+export const isHarnessNotice = (r: { undelivered?: unknown; unmatched?: unknown; unsure?: unknown }): boolean =>
+  !!r.undelivered || r.unmatched != null || r.unsure != null
+
 /** One "out" line as a feed item (without its seq), or null when it is not a message for the phone. */
 export function feedItemOf(bot: string, thread: string, rec: unknown): Omit<FeedItem, 'seq'> | null {
   if (FEED_SKIP_THREADS.has(thread)) return null
-  const r = rec as { direction?: unknown; kind?: unknown; text?: unknown; id?: unknown; ts?: unknown; undelivered?: unknown; priority?: unknown } | null
+  const r = rec as { direction?: unknown; kind?: unknown; text?: unknown; id?: unknown; ts?: unknown; undelivered?: unknown; unmatched?: unknown; unsure?: unknown; priority?: unknown } | null
   if (!r || typeof r !== 'object' || r.kind !== undefined || r.direction !== 'out') return null
-  if (typeof r.text !== 'string' || !r.text.trim() || typeof r.id !== 'string' || !r.id || r.undelivered) return null
+  if (typeof r.text !== 'string' || !r.text.trim() || typeof r.id !== 'string' || !r.id) return null
+  if (isHarnessNotice(r)) return null
   const first = splitMarkers(bot, r.text).find(p => p.kind !== 'text')
   let words = stripMarkers(r.text).replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
   if (words.length > FEED_TEXT_CHARS) words = `${words.slice(0, FEED_TEXT_CHARS - 1)}…`

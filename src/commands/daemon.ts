@@ -8,7 +8,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
-import { localChatFeed, webRoute, type DashboardOpts } from './web-routes.ts'
+import { localChatFeed, localPush, webRoute, type DashboardOpts } from './web-routes.ts'
 import { FEED_IDLE_S, NOTIFY_FEED_PATH } from './notify-routes.ts'
 import { createRemoteServices } from './remote-services.ts'
 import { dashboardSpeech } from './voice-routes.ts'
@@ -157,7 +157,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   let ownUrl: string | null = null
   // The phone's message feed: one watcher for every listening phone, stopped with the daemon.
   const chatFeed = opts.chatFeed ?? localChatFeed(opts)
-  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed })
+  // Web Push: reads that feed while any device is subscribed.
+  const push = opts.push ?? localPush(opts, chatFeed)
+  push.start()
+  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -453,6 +456,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       clearInterval(sweepTimer)
       stopJournal?.()
       boardWatch?.stop()
+      push.stop()
       chatFeed.stop()
       stopRegistry?.()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')

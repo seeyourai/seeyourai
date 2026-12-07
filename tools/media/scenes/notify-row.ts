@@ -55,3 +55,26 @@ scenes.push(
     then: `document.querySelectorAll('[data-testid=bot-notify-item]').length === 3`,
   }),
 )
+
+// Web push. The headless browser has notifications blocked, so the page is told it has not been
+// asked yet, as a person's browser would be; `installed` also tells it it runs as an installed app
+// (display-mode: standalone), which is the only place Home offers it.
+const unasked = (installed: boolean) => async (page: Page) => {
+  await page.addInitScript(inst => {
+    Object.defineProperty(Notification, 'permission', { get: () => 'default' })
+    if (!inst) return
+    const real = window.matchMedia.bind(window)
+    window.matchMedia = (q: string) => (q === '(display-mode: standalone)' ? { ...real(q), matches: true, media: q, addEventListener() {}, removeEventListener() {} } as MediaQueryList : real(q))
+  }, installed)
+  await page.reload()
+}
+scenes.push(
+  shot('push-offer-desktop', 'Home in the installed app on a computer: a slim "Get notified when a bot writes to you" row below the bots, with Turn on notifications', 'home-channels', {
+    motion: 'reduce', size: [1100, 760], path: '/', ready: drawn, act: unasked(true),
+    then: `${drawn} && !!document.querySelector('[data-testid=push-offer]')`,
+  }),
+  shot('push-switch-phone', 'More on a phone: the "Notify me when a bot writes" switch below the reply sound, off', 'home-channels', {
+    ...base, path: '/more', fullPage: true, ready: `!!document.querySelector('[data-testid=more]')`, act: unasked(false),
+    then: `!!document.querySelector('[data-testid=push-row][data-support=ok]')`,
+  }),
+)

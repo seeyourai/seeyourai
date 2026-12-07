@@ -59,3 +59,68 @@ self.addEventListener('fetch', event => {
       .catch(() => caches.match(isNavigation ? '/' : req).then(hit => hit || Response.error())),
   )
 })
+
+// ---- Web Push: a bot's reply, when the page is closed or in the background.
+//
+// The daemon pushes { title, body, bot, url, priority? } (commands/push.ts). What is decided HERE, where the
+// truth is: no notification when a page of this device is visible and showing that bot's chat (the
+// person is reading it), or when any page of it says a call is running (the bot is speaking
+// there). A page answers the worker's `sya-state?` question over a message port; one that does not
+// answer within ASK_MS is taken as not in a call.
+const ASK_MS = 400
+
+function askClient(client) {
+  return new Promise(resolve => {
+    const ch = new MessageChannel()
+    const t = setTimeout(() => resolve(null), ASK_MS)
+    ch.port1.onmessage = e => { clearTimeout(t); resolve(e.data || null) }
+    try { client.postMessage({ type: 'sya-state?' }, [ch.port2]) } catch { clearTimeout(t); resolve(null) }
+  })
+}
+
+/** Whether a page is showing this bot's chat (its Talk page, ?bot=<bot>). */
+function showsChat(client, bot) {
+  try {
+    const u = new URL(client.url)
+    return u.pathname === '/talk' && u.searchParams.get('bot') === bot
+  } catch { return false }
+}
+
+async function onPush(event) {
+  let msg = null
+  try { msg = event.data ? event.data.json() : null } catch { msg = null }
+  if (!msg || typeof msg !== 'object') msg = {}
+  const bot = typeof msg.bot === 'string' ? msg.bot : ''
+  const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+  if (bot && wins.some(c => c.visibilityState === 'visible' && showsChat(c, bot))) return
+  const states = await Promise.all(wins.map(askClient))
+  if (states.some(s => s && s.inCall)) return
+  const url = typeof msg.url === 'string' && msg.url.startsWith('/') && !msg.url.startsWith('//') ? msg.url : '/'
+  await self.registration.showNotification(String(msg.title || 'See Your AI'), {
+    body: String(msg.body || 'New reply'),
+    // One per bot: a second reply replaces the first and sounds again.
+    tag: bot ? `bot-${bot}` : 'reply',
+    // A message the bot marked `low` is shown without a sound; any other sounds, a repeat too.
+    renotify: msg.priority !== 'low',
+    silent: msg.priority === 'low',
+    data: { url },
+  })
+}
+
+self.addEventListener('push', event => { event.waitUntil(onPush(event)) })
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close()
+  const url = (event.notification.data && event.notification.data.url) || '/'
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    const open = wins.find(c => c.url.startsWith(self.location.origin))
+    if (open) {
+      const focused = await open.focus()
+      const c = focused || open
+      if (new URL(c.url).pathname + new URL(c.url).search !== url) await c.navigate(url).catch(() => {})
+      return
+    }
+    await self.clients.openWindow(url)
+  })())
+})

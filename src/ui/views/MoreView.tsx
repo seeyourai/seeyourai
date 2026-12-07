@@ -12,6 +12,7 @@ import { MORE_ITEMS, pageOf } from '../nav.ts'
 import { MoreAppNotice } from '../components/AppNotice.tsx'
 import { BotNotifyRow } from '../components/BotNotifyRow.tsx'
 import { MoreNotifyRow } from '../components/NotifyRow.tsx'
+import { PushRow } from '../components/PushRow.tsx'
 import { ReplySoundRow } from '../components/ReplySoundRow.tsx'
 import { SectionStack } from '../components/Section.tsx'
 import { ThemeRow } from '../components/ThemeRow.tsx'
@@ -44,6 +45,7 @@ export function MoreView() {
       </Card>
       <ThemeRow />
       <ReplySoundRow />
+      <PushRow />
       <MoreNotifyRow />
       <BotNotifyRow />
       <MoreAppNotice />
