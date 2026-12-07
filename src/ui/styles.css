@@ -168,7 +168,8 @@ code, pre, .mono { font-family: var(--mono); }
 /* A bot's page: the bot in the header (BotTopbar.tsx). The name and @host stay on one line, cut with "…";
    the brand keeps just its mark (the Menu's panel has the name). */
 .topbar-bot { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; }
-.topbar-bot-name { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-bot-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.topbar-bot-name { flex: 0 1 auto; min-width: 0; margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar:has(.topbar-bot) .wordmark .name, .topbar:has(.topbar-bot) .wordmark .sub { display: none; }
 .nav-current {
   font-size: 15px; font-weight: 600; color: var(--text); min-width: 0;
@@ -413,9 +414,7 @@ a.botrow:hover { background: var(--hover); }
 @media (max-width: 639px) { .bot-tabs, .bot-tabs-row { margin-bottom: 8px; } .bot-tabs-end { padding-left: 2px; } }
 /* Below 1024px a bot that is fine says nothing above its tabs: the header's status mark says it. Trouble still shows. */
 @media (max-width: 1023px) {
-  .bot-banner.quiet:not(.has-runs) { display: none; }
-  /* Fine and running: the header's mark says so, only the quiet what-it-runs-on line stays. */
-  .bot-banner.quiet .bot-tag, .bot-banner.quiet .bot-detail { display: none; }
+  .bot-banner.quiet { display: none; }
 }
 
 /* Home's "waiting on you" rows still use these two (views/HomeView.tsx); they go when Home moves. */
@@ -1099,6 +1098,8 @@ textarea.field { resize: vertical; line-height: 1.5; }
   position: relative; width: 44px; height: 44px; flex: none; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
   background: radial-gradient(circle at 50% 38%, color-mix(in srgb, var(--psdk-from) 28%, white), color-mix(in srgb, var(--psdk-to) 45%, white) 78%);
 }
+.talk-head-dot { position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--bg); background: var(--off); }
+.talk-head-dot.ok { background: var(--ok); }
 .talk-head-face > .bot-avatar { border-radius: 50%; }
 .talk-head-face .bot-avatar-fallback > * { width: 100%; }
 .talk-head-face:focus-visible, .talk-picker-btn:focus-visible, .talk-menu-btn:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }

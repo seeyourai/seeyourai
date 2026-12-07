@@ -62,10 +62,10 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
             {/* In the agent canvas's frame (embed.ts) the tab is the content: the pane's own header says whose it is. */}
             {!embed && (
               <>
-                <BotPageTitle bot={bot} name={inv.bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined} />
+                <BotPageTitle bot={bot} name={inv.bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined}
+                  runs={<BotRuns bot={mine} />} />
                 {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
-                <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')}
-                  runs={<BotRuns bot={mine} to={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />} />
+                <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 <BotTabBar bot={bot} tab={tab} end={tab === 'chat' ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />
               </>
             )}
