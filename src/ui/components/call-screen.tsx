@@ -60,9 +60,13 @@ export interface CallScreenProps {
   /** Open mic or On the go (talk-chat.ts CallMic), and the switch between them. */
   mic?: CallMic
   onMic?: (m: CallMic) => void
+  /** The bot's canvas, when it has one up: it takes the big avatar's place, and the avatar becomes a small circle by the name. */
+  canvas?: ReactNode
+  /** What a hidden canvas leaves (a button to bring it back); it sits above the caption, clear of every control. (With the canvas up, `canvas` is what is drawn.) */
+  canvasChip?: ReactNode
 }
 
-export function CallScreen({ sdk, state, bot, name, avatar, caption, speaker, onSpeaker, onChat, notes, colors, mic = 'open', onMic }: CallScreenProps) {
+export function CallScreen({ sdk, state, bot, name, avatar, caption, speaker, onSpeaker, onChat, notes, colors, mic = 'open', onMic, canvas, canvasChip }: CallScreenProps) {
   const look = useOrbLook(sdk, state)
   const live = state.live
   const go = mic === 'go'
@@ -116,6 +120,70 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speaker, on
     </button>
   )
 
+  // A canvas up: like a shared screen in a video call. The canvas has the room, the bot is a small tile in its
+  // corner, the name and what it is doing are one line on top, and every control is one row at the bottom.
+  if (canvas) {
+    const tileRing = muted ? 'shadow-[0_0_0_3px_var(--warn)] [&>*]:grayscale-[.6]' : on ? 'shadow-[0_0_0_3px_var(--ok)]' : 'shadow-[0_4px_14px_rgb(0_0_0/.45)]'
+    const bar = 'call-end h-14 min-w-[104px] flex-none rounded-[999px] border-0 bg-err px-5 text-[#fff] text-lg font-bold flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2'
+    return (
+      <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${bot}`} data-testid="call-screen"
+        className={`call-screen call-shared box-border fixed inset-0 z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden h-dvh px-3 pt-[max(12px,env(safe-area-inset-top))] pb-[max(12px,env(safe-area-inset-bottom))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
+        style={colors}>
+        <div className="flex w-full max-w-[440px] min-h-0 flex-1 flex-col gap-2">
+          {/* One line: how long, who, and what it is doing. */}
+          <div className="flex w-full flex-none items-baseline justify-center gap-2 text-center text-base">
+            <span className="text-dim [&_.psdk-call-time]:text-dim" aria-live={top === 'calling' ? 'polite' : 'off'}>{top === 'calling' ? CALLING : <CallTimer state={state} />}</span>
+            <h2 className="m-0 min-w-0 truncate text-lg font-semibold">{name ?? bot}</h2>
+            <span className={`truncate ${muted && doing === MUTE_WORDS.muted ? 'text-warn font-semibold' : on ? 'text-ok font-semibold' : 'text-dim'}`} aria-live={go ? 'polite' : 'off'}>{doing}</span>
+          </div>
+          {/* The canvas fills the room; the bot's tile overlaps its corner. */}
+          <div className="relative flex min-h-[160px] w-full flex-1">
+            {canvas}
+            <div className={`call-face absolute right-2 bottom-2 size-16 overflow-hidden rounded-[50%] bg-[radial-gradient(circle_at_50%_30%,color-mix(in_srgb,var(--psdk-from)_14%,white),color-mix(in_srgb,var(--psdk-to)_26%,white)_85%)] ${tileRing}`}>{avatar}</div>
+          </div>
+          <div className="flex w-full flex-none flex-col items-center gap-1 text-center">
+            {!go && <MutedBanner state={state} />}
+            <LiveNews state={state} />
+            {hint && <p className={`m-0 text-sm font-semibold ${held ? 'text-warn' : 'text-fg'}`} role="status" data-testid="hold-hint">{hint}</p>}
+            {notes}
+            {caption && <p className="m-0 w-full text-sm text-dim line-clamp-1 [overflow-wrap:anywhere]">{caption.from === 'me' ? <span className="text-faint">You: </span> : null}{caption.text}</p>}
+          </div>
+          {onMic && (
+            <div role="radiogroup" aria-label="Microphone" data-testid="call-mic-switch" className="call-mic flex flex-none self-center rounded-[999px] border border-solid border-line bg-surface p-[3px]">
+              {(['open', 'go'] as const).map(k => (
+                <button key={k} type="button" role="radio" aria-checked={mic === k} onClick={() => onMic(k)}
+                  className={`h-8 px-4 rounded-[999px] border-0 text-sm font-semibold cursor-pointer focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-info ${mic === k ? 'bg-raised text-fg' : 'bg-transparent text-dim'}`}>
+                  {CALL_MIC_WORDS[k]}
+                </button>
+              ))}
+            </div>
+          )}
+          {/* The controls, one row. On the go: the big mic is a large round button, the biggest thing in it. */}
+          <div className="call-row flex w-full flex-none items-center justify-between gap-2">
+            {controls.bigMic ? (
+              <>
+                {speaker?.available && live.on ? <SpeakerButton state={state} speaker={speaker} onToggle={onSpeaker} round /> : null}
+                <button type="button" data-testid="call-go-mic" aria-pressed={on} aria-label={words.label}
+                  onPointerDown={onPointerDown} onKeyDown={keys.onKeyDown} onKeyUp={keys.onKeyUp} onClick={onClick} onContextMenu={e => e.preventDefault()}
+                  className={`call-go-mic box-border flex size-24 flex-none cursor-pointer select-none touch-none flex-col items-center justify-center gap-0.5 rounded-full [-webkit-touch-callout:none] transition-[background-color,box-shadow,color] duration-150 focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2 ${on ? 'border-0 bg-ok text-[#04210f] shadow-[0_0_0_6px_color-mix(in_srgb,var(--ok)_30%,transparent)]' : 'border-2 border-solid border-line bg-raised text-fg shadow-[0_6px_18px_rgb(0_0_0/.35)]'}`}>
+                  <span className="flex [&_svg]:size-9" aria-hidden="true">{on ? <MicIcon /> : <MicOffIcon />}</span>
+                  <span className="text-xs leading-[1.1] font-bold" aria-hidden="true">{words.main}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {controls.mute && <MuteButton sdk={sdk} state={state} round />}
+                <SpeakerButton state={state} speaker={speaker} onToggle={onSpeaker} round />
+              </>
+            )}
+            {chatBtn}
+            <button type="button" className={bar} onClick={end}>{hangUpIcon}<span>End call</span></button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${bot}`} data-testid="call-screen"
       className={`call-screen box-border fixed inset-0 z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden h-dvh px-5 pt-[max(20px,env(safe-area-inset-top))] pb-[max(20px,env(safe-area-inset-bottom))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
@@ -143,6 +211,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speaker, on
           <LiveNews state={state} />
           {hint && <p className={`m-0 text-[15px] font-semibold ${held ? 'text-warn' : 'text-fg'}`} role="status" data-testid="hold-hint">{hint}</p>}
           {notes}
+          {canvasChip && <div className="w-full">{canvasChip}</div>}
           {caption && (
             <p className={`m-0 w-full text-[15px] leading-[1.4] text-dim [overflow-wrap:anywhere] ${go ? 'line-clamp-1' : 'line-clamp-2'}`}>
               {caption.from === 'me' ? <span className="text-faint">You: </span> : null}{caption.text}

@@ -211,3 +211,19 @@ describe('the call screen', () => {
     expect(log).toEqual(['mic go'])
   })
 })
+
+describe('with a canvas up (a shared screen)', () => {
+  test('the canvas takes the room, the bot is a small tile, and End call, Chat and the mic stay', () => {
+    const { p } = props({ mic: 'go' })
+    const html = draw({ ...p, canvas: h('section', { className: 'canvas-pane' }, 'shared') })
+    expect(html).toContain('canvas-pane')
+    expect(html).toContain('call-shared')
+    expect(html).toContain('face-here')
+    expect(html).toContain('call-end')
+    expect(html).toContain('call-go-mic')
+    expect(html).toContain('aria-label="Chat: the whole conversation"')
+  })
+  test('without one the screen is as it was', () => {
+    expect(draw(props().p)).not.toContain('call-shared')
+  })
+})

@@ -73,17 +73,49 @@ text is stored and sent to the bot unchanged.
 ## On a phone
 
 On a desktop the canvas is a card beside the conversation. On a phone it is a **sheet that slides
-up over the conversation** (or over a call), about three quarters of the screen, its content
-scrolling inside. It does not take the page: the message box and a call's buttons stay usable.
-Buttons are full-width rows at least 44 px high.
+up over the conversation**, about three quarters of the screen, its content scrolling inside. It is
+its own layer: a lighter surface than the chat, an orange line along its top edge, a "Canvas" label
+before the title, and the conversation behind it a little dimmed. The page behind stays usable (the
+dim lets every tap through): the message box is still there.
 
-![Put away: the sheet leaves a chip over the conversation](media/canvas-chat-chip-phone.webp)
+![The sheet: grab bar, Canvas label, Refresh, Hide and Close](media/canvas-a2ui-phone.webp)
 
-The chevron (or Escape) **puts it away**, and a chip, "Showing: *title*", brings it back. A new
-show from the bot (anything that changes the canvas) brings the sheet back up. The choice is kept
-only while the page is open. During a call the chip floats at the top of the call screen.
+The top of the sheet has a grab bar, and the whole title bar is one button that **hides** the
+sheet (so is the "Hide" button, and Escape). "Refresh" is in the same bar; the ✕ closes the canvas
+(it comes back when the bot shows something new). Buttons in the canvas are full-width rows at
+least 44 px high.
+
+![Put away: the sheet leaves a button over the conversation](media/canvas-chat-chip-phone.webp)
+
+Put away, it leaves a button above the conversation, "Show canvas: *title*", that brings it back. A
+new show from the bot (anything that changes the canvas) brings the sheet back up. The choice is
+kept only while the page is open.
+
+### After a tap
+
+A tap is sent to the bot and the page says so at once: the tapped button shows a spinner, **every
+button is off**, and a line stays at the foot of the sheet (not under the scrolled content):
+`Sent: "Confirm the dentist" · waiting for helperbot…`. A second tap in that time sends nothing. It
+ends when the bot changes the canvas. If nothing changes within a minute the line says "No answer
+yet. You can tap again." and the buttons come back.
+
+![Right after a tap: the pressed button, the others off, and the status line](media/canvas-pending-phone.webp)
 
 ![A tap on a phone: the conversation shows what was tapped as a slim line](media/canvas-tap-phone.webp)
+
+### On a call
+
+During a Live call the canvas works like a shared screen: it fills the call screen from the top
+line (timer, name, what the bot is doing) down to the controls, and the bot becomes a small tile in
+its corner. The mic, Speaker, Chat and End call are one row at the bottom, in reach; in On the go the
+big mic is a large round button in that row. Hide gives the big avatar and the full-size mic back
+and leaves the "Show canvas" button above the caption, clear of the call's controls.
+
+![A call with a canvas up](media/canvas-call-phone.webp)
+
+![A call with the canvas hidden](media/canvas-call-hidden-phone.webp)
+
+Wide screens show the same call screen: ![The same on a wide screen](media/canvas-call-desktop.webp)
 
 ![A page of the dashboard as the canvas on a phone](media/canvas-view-phone.webp)
 

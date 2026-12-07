@@ -18,7 +18,7 @@ export function phoneLayer(shown: boolean, rev: number, chatRev: number): Layer 
 }
 
 /** The chip over the chat. */
-export const chipLabel = (title: string | undefined): string => `Showing: ${title?.trim() || 'canvas'}`
+export const chipLabel = (title: string | undefined): string => `Show canvas: ${title?.trim() || 'canvas'}`
 
 /** A message as one short line: markers named, whitespace folded. */
 export function oneLine(text: string): string {

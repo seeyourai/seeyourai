@@ -4,7 +4,8 @@
 //
 //   a desktop    a Card beside the conversation (CanvasSplit), as wide as the conversation
 //   a phone      a sheet that slides up over the conversation (or over a call) and can be put away; put away,
-//                a chip "Showing: <title>" brings it back. The page behind stays usable (a non-modal sheet).
+//                a chip "Show canvas: <title>" brings it back. The page behind stays usable (a non-modal sheet),
+//                a little dimmed (a scrim that lets every tap through).
 //
 // Two kinds of content:
 //   view   a page of this dashboard, in a frame (embed mode, ui/embed.ts). Its address is checked
@@ -14,8 +15,8 @@
 //          shows "could not draw this", never a broken page.
 // A tap on an A2UI Button is POSTed to the canvas action route; the bot hears it as a message.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDownIcon, ChevronUpIcon, RefreshCwIcon, XIcon } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { ChevronDownIcon, ChevronUpIcon, Loader2Icon, RefreshCwIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { checkViewPath, embedSrc } from '../../lib/channels/canvas-view.ts'
 import { validateA2ui } from '../../lib/channels/canvas-a2ui.ts'
@@ -24,9 +25,11 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { cn } from 'cn'
 import type { A2uiAction, A2uiHost } from './a2ui-entry.tsx'
 import { ageLabel, staleMark } from './fresh.ts'
-import { chipLabel } from './phone.ts'
+import { buttonLabel, chipLabel } from './phone.ts'
+import { PENDING_MS, canTap, pendingLine, pendingPhase, startPending, type Pending } from './pending.ts'
 import { useCanvas } from './useCanvas.ts'
 import { useDesk } from './useDesk.ts'
 import { useNow, useRefresh } from './useRefresh.ts'
@@ -42,6 +45,9 @@ function loadRenderer(): Promise<Entry> {
   return renderer
 }
 
+/** The canvas is its own layer, not the chat's colour: the muted surface lifted a little toward the text colour (theme tokens only). */
+const LAYER = 'bg-[color:color-mix(in_oklch,var(--muted),var(--foreground)_6%)]'
+
 const COULD_NOT = 'Could not draw this.'
 const Problem = () => <p className="p-4 text-muted-foreground" role="status">{COULD_NOT}</p>
 
@@ -50,9 +56,10 @@ function A2uiBody({ bot, thread, state }: { bot: string; thread: string; state: 
   const host = useRef<A2uiHost | null>(null)
   const [ready, setReady] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const [sent, setSent] = useState<string | null>(null)
-  const now = useRef({ epoch: state.epoch, bot, thread })
-  now.current = { epoch: state.epoch, bot, thread }
+  const [pending, setPending] = useState<Pending | null>(null)
+  const [, tick] = useState(0)
+  const now = useRef({ epoch: state.epoch, rev: state.rev, bot, thread, messages: state.messages, pending: null as Pending | null })
+  now.current = { epoch: state.epoch, rev: state.rev, bot, thread, messages: state.messages, pending }
 
   useEffect(() => {
     let gone = false
@@ -60,7 +67,11 @@ function A2uiBody({ bot, thread, state }: { bot: string; thread: string; state: 
       if (gone || !el.current) return
       host.current = m.mountA2ui(el.current, (a: A2uiAction) => {
         const n = now.current
-        setSent(a.name)
+        // One tap at a time: a repeat while the bot has not answered sends nothing (the Buttons are off too).
+        if (!canTap(n.pending, n.rev, n.epoch, Date.now())) return
+        const p = startPending(Date.now(), n.rev, n.epoch, a.sourceComponentId, buttonLabel(n.messages, { name: a.name, componentId: a.sourceComponentId }))
+        now.current.pending = p
+        setPending(p)
         api.canvasTap(n.bot, { name: a.name, surfaceId: a.surfaceId, sourceComponentId: a.sourceComponentId, ...(a.context ? { context: a.context } : {}), epoch: n.epoch, thread: n.thread })
           .catch(() => { /* a stale tap (the canvas moved on) or a dropped one: nothing to do */ })
       })
@@ -82,18 +93,28 @@ function A2uiBody({ bot, thread, state }: { bot: string; thread: string; state: 
     }
   }, [ready, state.rev, state.epoch])
 
-  // "Sent" is a short confirmation, not a record: the conversation holds the record.
+  // The wait ends on its own clock (so "No answer yet" shows without any other change), or when the canvas changes.
   useEffect(() => {
-    if (!sent) return
-    const t = setTimeout(() => setSent(null), 1800)
+    if (!pending) return
+    const t = setTimeout(() => tick(n => n + 1), Math.max(0, pending.at + PENDING_MS - Date.now()) + 50)
     return () => clearTimeout(t)
-  }, [sent])
+  }, [pending])
+  const phase = pendingPhase(pending, state.rev, state.epoch, Date.now())
+  const line = pendingLine(phase, pending, bot)
+  useEffect(() => {
+    if (!ready) return
+    host.current?.setPending(phase === 'waiting' && pending ? pending.componentId : null)
+  }, [ready, phase, pending])
 
   return (
     <>
       {problem && <Problem />}
-      <div ref={el} className="canvas-a2ui p-3.5" hidden={!!problem} />
-      <div className="min-h-6 px-3.5 pb-2 text-xs text-ok" role="status" aria-live="polite">{sent ? `Sent: ${sent}` : ''}</div>
+      <div ref={el} className="canvas-a2ui shrink-0 p-3.5" hidden={!!problem} />
+      {/* Sticky: it stays at the foot of the pane whatever the content's length, where the thumb just was. */}
+      <div className={cn('canvas-status sticky bottom-0 mt-auto flex items-center gap-2 border-t border-border px-3.5 text-sm', LAYER, line ? 'min-h-11 py-2' : 'h-0 overflow-hidden border-t-0')} role="status" aria-live="polite">
+        {line && phase === 'waiting' && <Loader2Icon className="size-4 shrink-0 animate-spin text-brand" aria-hidden="true" />}
+        {line && <span className={phase === 'waiting' ? 'text-foreground' : 'text-muted-foreground'}>{line}</span>}
+      </div>
     </>
   )
 }
@@ -123,23 +144,43 @@ function Meta({ bot, canvas }: { bot: string; canvas: CanvasState }) {
   return <>{bot} · {ageLabel(canvas.ts, now) ?? 'a while ago'}</>
 }
 
-/** Under the header: whether this is current (a calm mark once it is old) and Refresh, which asks the bot to redraw it. */
-function FreshBar({ bot, thread, canvas }: { bot: string; thread: string; canvas: CanvasState }) {
+/** The pane's live freshness: the clock, the stale mark, a note while it waits, and Refresh. */
+function useFresh(bot: string, thread: string, canvas: CanvasState) {
   const now = useNow()
-  const { phase, failed, ask } = useRefresh(bot, thread, canvas, now)
+  const refresh = useRefresh(bot, thread, canvas, now)
+  const { phase, failed } = refresh
   const mark = staleMark(canvas.ts, now)
   const note = phase === 'updating' ? 'Updating…' : phase === 'no-update' ? 'No update yet' : failed ? 'Could not ask the bot' : null
+  return { refresh, mark, note }
+}
+type Fresh = ReturnType<typeof useFresh>
+
+function RefreshButton({ refresh, className }: { refresh: Fresh['refresh']; className?: string }) {
+  return (
+    <Button type="button" variant="outline" size="sm" className={className} onClick={refresh.ask} disabled={refresh.phase === 'updating'} aria-label="Refresh the canvas (asks the bot to redraw it)">
+      <RefreshCwIcon className={refresh.phase === 'updating' ? 'animate-spin' : ''} />Refresh
+    </Button>
+  )
+}
+
+/** The stale mark and the wait note; nothing is drawn when there is neither. */
+function FreshNote({ fresh: { mark, note }, children }: { fresh: Fresh; children?: ReactNode }) {
+  if (!mark && !note && !children) return null
   return (
     <div className="canvas-fresh flex min-h-11 items-center gap-2 border-b border-border px-3.5 py-1.5 text-xs">
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
         {mark && <Badge variant="warn" className="h-auto whitespace-normal py-0.5">{mark}</Badge>}
         {note && <span className="text-muted-foreground" role="status" aria-live="polite">{note}</span>}
       </div>
-      <Button type="button" variant="outline" size="sm" onClick={ask} disabled={phase === 'updating'} aria-label="Refresh the canvas (asks the bot to redraw it)">
-        <RefreshCwIcon className={phase === 'updating' ? 'animate-spin' : ''} />Refresh
-      </Button>
+      {children}
     </div>
   )
+}
+
+/** Under a desktop card's header: whether this is current, and Refresh, which asks the bot to redraw it. */
+function FreshBar({ bot, thread, canvas }: { bot: string; thread: string; canvas: CanvasState }) {
+  const fresh = useFresh(bot, thread, canvas)
+  return <FreshNote fresh={fresh}><RefreshButton refresh={fresh.refresh} /></FreshNote>
 }
 
 /** The pane on a desktop: a Card, its content scrolling under a title row. */
@@ -147,16 +188,17 @@ export function CanvasCard({ bot, thread, className }: { bot: string | null; thr
   const { canvas, visible, close } = useCanvas(bot)
   if (!bot || !canvas || !visible) return null
   return (
-    <Card size="sm" className={`canvas-pane min-h-0 gap-0 py-0 ${className ?? ''}`} aria-label={`${bot}'s canvas`}>
+    <Card size="sm" className={cn('canvas-pane min-h-0 gap-0 py-0', LAYER, className)} aria-label={`${bot}'s canvas`}>
+      <div className="h-0.5 shrink-0 bg-brand" aria-hidden="true" />
       <CardHeader className="border-b pt-3">
-        <CardTitle>{canvas.title ?? 'Canvas'}</CardTitle>
+        <CardTitle className="flex items-center gap-2"><Badge variant="brand" className="shrink-0">Canvas</Badge><span className="min-w-0 truncate">{canvas.title ?? 'Canvas'}</span></CardTitle>
         <CardDescription><Meta bot={bot} canvas={canvas} /></CardDescription>
         <CardAction>
           <Button type="button" variant="ghost" size="icon-sm" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
         </CardAction>
       </CardHeader>
       <FreshBar bot={bot} thread={thread} canvas={canvas} />
-      <CardContent className="min-h-0 flex-1 overflow-auto overscroll-contain px-0">
+      <CardContent className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain px-0">
         <Body bot={bot} thread={thread} canvas={canvas} />
       </CardContent>
     </Card>
@@ -166,7 +208,7 @@ export function CanvasCard({ bot, thread, className }: { bot: string | null; thr
 /** The chip a put-away canvas leaves: tap it to bring the sheet back. */
 function Chip({ canvas, onOpen, className }: { canvas: CanvasState; onOpen: () => void; className?: string }) {
   return (
-    <Button type="button" variant="outline" className={`canvas-chip w-full justify-between ${className ?? ''}`} onClick={onOpen} aria-label={`${chipLabel(canvas.title)}. Show it`}>
+    <Button type="button" className={`canvas-chip w-full justify-between ${className ?? ''}`} onClick={onOpen}>
       <span className="min-w-0 truncate">{chipLabel(canvas.title)}</span>
       <ChevronUpIcon aria-hidden="true" />
     </Button>
@@ -174,15 +216,47 @@ function Chip({ canvas, onOpen, className }: { canvas: CanvasState; onOpen: () =
 }
 
 /**
- * The pane on a phone: a bottom sheet over the page. It does not take the page's focus or its taps (so the
- * message box and a call's buttons keep working above it), and it can be put away (the chevron, or Escape),
- * which leaves the chip. A new show from the bot brings it back up.
+ * The phone sheet's content: a grab bar, then the title bar (tap it to put the canvas away; Refresh, Hide and
+ * Close beside it), what the freshness has to say, and the canvas itself.
  */
-export function CanvasSheet({ bot, thread, floating = false }: { bot: string | null; thread: string; floating?: boolean }) {
+function PhoneContent({ bot, thread, canvas, close, showChat, inSheet = true }: { bot: string; thread: string; canvas: CanvasState; close: () => void; showChat: () => void; inSheet?: boolean }) {
+  const fresh = useFresh(bot, thread, canvas)
+  // In the sheet the title and description are the dialog's own (its name); on a call's panel they are plain text.
+  const asTitle = (n: ReactNode) => (inSheet ? <SheetTitle asChild>{n as ReactElement}</SheetTitle> : n)
+  const asDescription = (n: ReactNode) => (inSheet ? <SheetDescription asChild>{n as ReactElement}</SheetDescription> : n)
+  return (
+    <>
+      <SheetHeader className="relative flex-row items-center gap-0.5 border-b p-0 pr-1.5">
+        {inSheet && <div className="pointer-events-none absolute inset-x-0 top-1.5 flex justify-center" aria-hidden="true"><div className="h-1 w-10 rounded-full bg-muted-foreground/50" /></div>}
+        <button type="button" onClick={showChat} aria-label="Put the canvas away" className={cn('flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 rounded-tl-xl border-0 bg-transparent px-4 pb-2 text-left font-[inherit] text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50', inSheet ? 'pt-4' : 'pt-2')}>
+          <span className="flex max-w-full items-center gap-1.5">
+            <Badge variant="brand" className="shrink-0">Canvas</Badge>
+            {asDescription(<span className="truncate text-xs"><Meta bot={bot} canvas={canvas} /></span>)}
+          </span>
+          {asTitle(<span className="max-w-full truncate">{canvas.title ?? 'Canvas'}</span>)}
+        </button>
+        <RefreshButton refresh={fresh.refresh} />
+        <Button type="button" variant="ghost" size="sm" onClick={showChat} aria-label="Hide the canvas" title="Hide (the chip brings it back)"><ChevronDownIcon />Hide</Button>
+        <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
+      </SheetHeader>
+      <FreshNote fresh={fresh} />
+      <div className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain"><Body bot={bot} thread={thread} canvas={canvas} /></div>
+    </>
+  )
+}
+
+/**
+ * The pane on a phone: a bottom sheet over the page. It does not take the page's focus or its taps (so the
+ * message box and a call's buttons keep working above it), and it can be put away (its title bar, Hide, or
+ * Escape), which leaves the chip. A new show from the bot brings it back up.
+ */
+export function CanvasSheet({ bot, thread }: { bot: string | null; thread: string }) {
   const { canvas, visible, layer, close, showChat, showCanvas } = useCanvas(bot)
   if (!bot || !canvas || !visible) return null
   return (
     <>
+      {/* A light dim over the page behind the sheet; it takes no taps (the sheet is not modal). */}
+      {layer === 'canvas' && <div className={'canvas-dim pointer-events-none fixed inset-0 z-40 bg-background/50'} aria-hidden="true" />}
       <Sheet open={layer === 'canvas'} modal={false} onOpenChange={o => { if (o) showCanvas(); else showChat() }}>
         <SheetContent
           side="bottom"
@@ -191,31 +265,35 @@ export function CanvasSheet({ bot, thread, floating = false }: { bot: string | n
           aria-label={`${bot}'s canvas`}
           // The height is forced (`!`): the kit's bottom sheet says `data-[side=bottom]:h-auto`, which outranks a plain
           // `h-[…]`, and a sheet as tall as its content grows off the top of a phone, taking its own header (Close) with it.
-          className="canvas-pane h-[72dvh]! max-h-[72dvh] gap-0 rounded-t-xl border-t pb-[env(safe-area-inset-bottom)] shadow-2xl"
+          className={cn('canvas-pane h-[72dvh]! max-h-[72dvh] gap-0 rounded-t-xl border-t-2 border-t-brand pb-[env(safe-area-inset-bottom)] shadow-2xl', LAYER)}
           onInteractOutside={e => e.preventDefault()}
           onOpenAutoFocus={e => e.preventDefault()}
         >
-          <SheetHeader className="flex-row items-center gap-2 border-b py-2 pr-2 pl-4">
-            <div className="min-w-0 flex-1">
-              <SheetTitle className="truncate">{canvas.title ?? 'Canvas'}</SheetTitle>
-              <SheetDescription className="truncate"><Meta bot={bot} canvas={canvas} /></SheetDescription>
-            </div>
-            <Button type="button" variant="ghost" size="icon" onClick={showChat} aria-label="Put the canvas away" title="Put away (the chip brings it back)"><ChevronDownIcon /></Button>
-            <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
-          </SheetHeader>
-          <FreshBar bot={bot} thread={thread} canvas={canvas} />
-          <div className="min-h-0 flex-1 overflow-auto overscroll-contain"><Body bot={bot} thread={thread} canvas={canvas} /></div>
+          <PhoneContent bot={bot} thread={thread} canvas={canvas} close={close} showChat={showChat} />
         </SheetContent>
       </Sheet>
-      {layer === 'chat' && (floating
-        ? <div className="fixed inset-x-3 top-[max(12px,env(safe-area-inset-top))] z-40"><Chip canvas={canvas} onOpen={showCanvas} className="bg-popover shadow-lg" /></div>
-        : null)}
     </>
   )
 }
 
-/** A call's canvas: the sheet over the call screen, whatever the width, and a floating chip when it is put away. */
-export const CanvasCallSheet = (p: { bot: string | null; thread: string }) => <CanvasSheet {...p} floating />
+/**
+ * A call's canvas: it takes the avatar's place on the call screen (call-screen.tsx), like a shared screen in a
+ * video call, so Mute, the mic, Speaker, End call and Chat stay where they are. `panel` is the canvas;
+ * `chip` is what a hidden canvas leaves, a button that brings it back. Both null with nothing to show.
+ */
+export function useCallCanvas(bot: string | null, thread: string): { panel: ReactNode; chip: ReactNode } {
+  const { canvas, visible, layer, close, showChat, showCanvas } = useCanvas(bot)
+  if (!bot || !canvas || !visible) return { panel: null, chip: null }
+  if (layer === 'chat') return { panel: null, chip: <Chip canvas={canvas} onOpen={showCanvas} /> }
+  return {
+    panel: (
+      <section className={cn('canvas-pane flex size-full min-h-0 flex-col overflow-hidden rounded-xl border-t-2 border-t-brand text-sm text-foreground ring-1 ring-foreground/10', LAYER)} aria-label={`${bot}'s canvas`}>
+        <PhoneContent bot={bot} thread={thread} canvas={canvas} close={close} showChat={showChat} inSheet={false} />
+      </section>
+    ),
+    chip: null,
+  }
+}
 
 /**
  * Wraps the conversation. With a canvas up it is a row on a desktop (the conversation, the canvas as a Card

@@ -95,9 +95,9 @@ describe('the layer through the store', () => {
 
 describe('the chip', () => {
   test('the chip names the canvas', () => {
-    expect(chipLabel('This afternoon')).toBe('Showing: This afternoon')
-    expect(chipLabel(undefined)).toBe('Showing: canvas')
-    expect(chipLabel('  ')).toBe('Showing: canvas')
+    expect(chipLabel('This afternoon')).toBe('Show canvas: This afternoon')
+    expect(chipLabel(undefined)).toBe('Show canvas: canvas')
+    expect(chipLabel('  ')).toBe('Show canvas: canvas')
   })
   test('a picture is named, not shown as its marker', () => {
     expect(oneLine('look [attached image: /x/y.jpg]')).toBe('look 📷 photo')
