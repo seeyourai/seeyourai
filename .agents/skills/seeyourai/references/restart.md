@@ -1,7 +1,7 @@
 # Restart the session (via the watchdog)
 
-This bot runs Claude Code under the seeyourai watchdog. When the `claude`
-process exits, the watchdog commits + pushes local changes, rebases onto origin
+This bot runs Claude Code (or, with `BOT_HARNESS=antigravity`, `agy`) under the
+seeyourai watchdog. When that process exits, the watchdog commits + pushes local changes, rebases onto origin
 (picking up edits from other machines), and relaunches. So a restart = pull
 latest + fresh context.
 
@@ -39,6 +39,9 @@ latest + fresh context.
    `exit` alone only ends the Bash subshell, not the CLI — `kill $PPID` takes
    down the parent so the watchdog loop relaunches.
 
+   On an Antigravity bot the same command ends `agy` (a command's parent is the
+   `agy` process there too), and the watchdog relaunches it the same way.
+
 ## When to use
 
 - User asks to restart / reload / reboot, or says new skills/config were pushed.
@@ -48,5 +51,5 @@ latest + fresh context.
 ## When NOT to use
 
 - Mid-task with unsaved work. Finish or persist first.
-- User only wants to free context — try `/compact` first.
+- User only wants to free context — try `/compact` first (on Claude Code).
 - You're unsure the watchdog is running. If in doubt, ask.

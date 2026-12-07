@@ -183,6 +183,31 @@ export function decideWake(o: { state: AgyState | undefined; pending: number; la
   return o.now - o.lastWakeAt >= WAKE_EVERY_MS
 }
 
+/**
+ * The harness skills an Antigravity bot gets, copied into its plugin's `skills/` at every launch.
+ * Copied, not linked: agy skips a skill whose files are outside the bot's folder (a link out of it,
+ * of the folder or of SKILL.md itself), without a word (checked on 1.5.25). `claude-plan-limits`
+ * reads the Claude plan, so it is not one of them.
+ */
+export const AGY_SKILLS = ['seeyourai'] as const
+
+/**
+ * The links an Antigravity bot's folder needs so agy finds what a Claude Code bot has, as
+ * [link, target] pairs relative to the folder. agy reads AGENTS.md and GEMINI.md, never CLAUDE.md,
+ * and skills from `.agents/skills/`, never `.claude/skills/` (checked on 1.5.25). So:
+ *   - instructions only in CLAUDE.md: AGENTS.md links to it. Claude Code still reads CLAUDE.md
+ *     alone (it reads AGENTS.md only when there is no CLAUDE.md), so a Claude Code bot is unchanged.
+ *   - skills only in a real `.claude/skills/` folder (a bot made before `.agents/skills/`):
+ *     `.agents/skills` links to it.
+ * `has` says which names exist in the folder (a link counts, even a broken one: not ours to write over).
+ */
+export function agyLinksNeeded(has: (rel: string) => boolean, claudeSkillsIsRealDir: boolean): Array<[string, string]> {
+  const out: Array<[string, string]> = []
+  if (has('CLAUDE.md') && !has('AGENTS.md') && !has('GEMINI.md')) out.push(['AGENTS.md', 'CLAUDE.md'])
+  if (claudeSkillsIsRealDir && !has('.agents/skills')) out.push(['.agents/skills', '../.claude/skills'])
+  return out
+}
+
 export interface McpServerEntry { command: string; args: string[]; env?: Record<string, string> }
 
 /** The files of the bot's seeyourai plugin, relative to its folder: hooks, and the channel servers that reply. */
