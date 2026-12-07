@@ -8,6 +8,7 @@
 // NAMING: the product a human looks at is "See Your AI"; the command, the package and
 // the repo are `seeyourai`, so text that tells someone what to RUN says seeyourai.
 
+import { UpdateBanner } from './UpdateBanner.tsx'
 import type { ReactNode } from 'react'
 import type { Route } from '../App.tsx'
 import { botTabHref } from '../bot-tabs.ts'
@@ -125,6 +126,8 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
               </>}
               {signOut && <SignOut onSignOut={signOut} />}
             </header>
+
+            <UpdateBanner />
 
             {route.tab !== 'talk' && <OpenInAppBar />}
 

@@ -32,6 +32,7 @@ import { FIRST_LOOK, PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts
 import { tellAppViewing } from './notify-row.ts'
 import { canvasStore } from './canvas/store.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
+import { freshLines, gapAction, pollDue } from './page-heal.ts'
 
 /** A line we will draw: a message with an id and text. */
 const isLine = (m: unknown): m is ChatLine =>
@@ -73,6 +74,8 @@ export function useChatThread(
     let closed = false
     let ws: WebSocket | null = null
     let backoff = 1000
+    let reopened = false
+    let lastReadAt = 0
     let reconnect: ReturnType<typeof setTimeout> | null = null
     const seen = new Set<string>()
     let held: ChatLine[] = []
@@ -86,7 +89,7 @@ export function useChatThread(
     const ingest = (msgs: ChatLine[]) => {
       if (closed) return
       const good = msgs.filter(isLine).map(m => (m.receipt === undefined ? m : { ...m, receipt: cleanReceipt(m.receipt) }))
-      const fresh = good.filter(m => !seen.has(m.id))
+      const fresh = freshLines(good, seen)
       // Lines already held: their reactions may have moved since.
       const known = new Map<string, ReactionSummary[] | undefined>()
       const knownReceipts = new Map<string, ChatReceipt | undefined>()
@@ -141,7 +144,13 @@ export function useChatThread(
     const connect = () => {
       if (closed) return
       try { ws = new WebSocket(chatSocketUrl(bot, thread, held.length ? held[held.length - 1]!.id : undefined)) } catch { return void scheduleReconnect() }
-      ws.onopen = () => { backoff = 1000; setLive(true); setError(null) }
+      ws.onopen = () => {
+        backoff = 1000; setLive(true); setError(null)
+        // Read the thread again on every reconnect: the socket replays only what came after the newest line
+        // held, and this also covers a line the daemon wrote while it was restarting.
+        if (reopened) fetchAll()
+        reopened = true
+      }
       ws.onmessage = ev => {
         try {
           const p = JSON.parse(String(ev.data)) as { type?: string; message?: ChatLine; id?: string; reactions?: ReactionSummary[]; receipt?: unknown; canvas?: CanvasState }
@@ -174,12 +183,13 @@ export function useChatThread(
     } else connect()
 
     const fetchAll = () => {
+      lastReadAt = Date.now()
       api.chatThread(bot, thread, { limit: FIRST_LOOK })
         .then(d => {
           const got = d.messages ?? []
           // A full look that meets nothing held: more came in than a look holds, so what is held is cut
           // off from it. Start again from the look rather than leave a hole.
-          if (held.length && got.length >= FIRST_LOOK && !got.some(m => seen.has(m.id))) {
+          if (gapAction({ heldCount: held.length, readIds: got.map(m => m.id), seen, readSize: FIRST_LOOK }) === 'restart') {
             seen.clear(); held = []; looked = false; setLines([]); setMore('unknown')
           }
           ingest(got)
@@ -189,12 +199,26 @@ export function useChatThread(
     }
     refreshRef.current = () => { if (!closed) fetchAll() }
     fetchAll() // the first look: it also says whether there is more before it
+    // Down: read every few seconds. "Open": still read now and then, since a socket can be open and dead
+    // (the daemon restarted, or the phone suspended the tab) and never say so.
     const poll = setInterval(() => {
-      if (ws && ws.readyState === WebSocket.OPEN) return
-      fetchAll()
+      if (pollDue({ open: !!ws && ws.readyState === WebSocket.OPEN, lastReadAt, now: Date.now() })) fetchAll()
     }, 4000)
-    const onVisible = () => { if (!document.hidden) { markRead(); fetchAll() } }
+    // A tab that comes back, or a network that returns: read the thread, and do not wait out the backoff.
+    const wake = (renew = false) => {
+      fetchAll()
+      if (ws && renew) ws.close() // onclose reconnects at once (the network came back: the old socket is not to be trusted)
+      else if (!ws) {
+        if (reconnect) { clearTimeout(reconnect); reconnect = null }
+        backoff = 1000
+        connect()
+      }
+    }
+    const onBack = () => wake(true)
+    const onVisible = () => { if (!document.hidden) { markRead(); wake() } }
     document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('online', onBack)
+    window.addEventListener('pageshow', onBack)
 
     return () => {
       closed = true
@@ -202,6 +226,8 @@ export function useChatThread(
       reactRef.current = () => {}
       earlierRef.current = async () => {}
       document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('online', onBack)
+      window.removeEventListener('pageshow', onBack)
       clearInterval(poll)
       if (reconnect) clearTimeout(reconnect)
       if (ws) { ws.onclose = null; ws.close() }
