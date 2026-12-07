@@ -13,6 +13,7 @@ import type { Route } from '../App.tsx'
 import { botTabHref } from '../bot-tabs.ts'
 import { pageOf } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
+import { useReplyAlert } from '../useReplyAlert.ts'
 import { Link } from './bot-parts.tsx'
 import { BotSidebar, sidebarOpenFrom } from './BotSidebar.tsx'
 import { BotTopbar } from './BotTopbar.tsx'
@@ -77,6 +78,12 @@ function MenuButton() {
   return <NavMenu count={needCount} />
 }
 
+/** Nothing drawn: the tab's title, icon and sound for replies that wait (useReplyAlert.ts). */
+function ReplyAlert({ route }: { route: Route }) {
+  useReplyAlert(route.kind === 'bot' && (route.botTab ?? 'chat') === 'chat' ? route.bot ?? null : null)
+  return null
+}
+
 /** The column's open/folded state as this device left it (shadcn's cookie); open when there is none. */
 const openOnLoad = (): boolean => (typeof document === 'undefined' ? true : sidebarOpenFrom(document.cookie))
 
@@ -105,6 +112,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
       <TooltipProvider delayDuration={300}>
         {/* `contents!`: the provider's box is not drawn, so the column and the page are the shell's own two children. */}
         <SidebarProvider defaultOpen={openOnLoad()} className="contents!">
+          <ReplyAlert route={route} />
           <BotSidebar route={route} signOut={signOut && <SignOut onSignOut={signOut} />} />
           <div className="app">
             <header className="topbar">

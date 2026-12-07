@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api.ts'
 import { ChatComposer, ChatThread, type ChatSender } from '../components/ChatThread.tsx'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
+import { setInCall, setTalkBot } from '../useReplyAlert.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
@@ -233,6 +234,9 @@ export function TalkView() {
     } else setExpanded(expandedBefore.current)
   }, [liveOn])
   const screen = talkScreen({ liveOn, chatInCall })
+  // The tab's sound stays quiet during a call, and for the bot whose chat is open here.
+  useEffect(() => { setInCall(liveOn); return () => setInCall(false) }, [liveOn])
+  useEffect(() => { setTalkBot(bot ?? null); return () => setTalkBot(null) }, [bot])
   // The call screen's microphone: Open mic or On the go (remembered on this browser; the earlier
   // Hold to talk's stored value reads as On the go). Switching never ends the call. In On the go the
   // mic stays muted except while the big mic has it on, held or latched (holdMicStep): muted as the

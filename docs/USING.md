@@ -607,6 +607,21 @@ connection back while the phone sits idle, so a message can arrive late. **More*
 notify; for another computer's, connect the app to it. Details:
 [apps/android/README.md](../apps/android/README.md).
 
+### Replies you have not seen
+
+While the dashboard is open in a tab you are not looking at, the tab shows how many bot replies wait:
+a count in front of the title ("(3) See Your AI") and on the tab's icon, and on the app badge where
+your browser or installed app offers one. It is the same unread count as on Home, per device, and
+clears as you read the replies.
+
+**More** has a switch, **Play a sound when a bot replies**, off by default. On, a short quiet sound
+plays when a reply arrives while the page is in the background or you are on another chat, at most
+once every few seconds, and never during a call. It is a choice for this device only. Browsers keep
+sound shut until you have tapped or typed on the page once, so after opening the page, touch it once.
+A page that is closed cannot show any of this; that needs push messages, which this does not use.
+
+![More, with the sound switch on](media/reply-sound-phone.webp)
+
 ## Signing in
 
 Off by default. `seeyourai auth pin`, then `auth require watch` and `auth require on`,
