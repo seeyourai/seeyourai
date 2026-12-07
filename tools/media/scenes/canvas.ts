@@ -47,7 +47,27 @@ const callShot = (name: string, about: string, size: [number, number], hide: boo
   then: ok, maxChanged: CALL_NOISE, shootAt: 40_000, final: ok,
 })
 
+/** Three questions, two Buttons each. */
+const questionsDrawn = `${drawn} && !!document.querySelector('.canvas-pane') && ['Water the herb garden tonight?', 'Order more coffee filters?', 'Move the plumber to Friday?'].every(t => ${deep}.includes(t))`
+const press = (label: string) => async (page: import('playwright-core').Page) => { await page.locator('.canvas-a2ui').getByRole('button', { name: label }).click() }
+/** The Buttons by their words: how many are sent (chosen), off, and free. */
+const buttons = `[...document.querySelectorAll('.canvas-a2ui button')]`
+const counts = (sent: number, off: number, free: number) =>
+  `${buttons}.filter(b => b.dataset.sent !== undefined).length === ${sent} && ${buttons}.filter(b => b.disabled).length === ${off} && ${buttons}.filter(b => b.dataset.sent === undefined && !b.disabled).length === ${free}`
+const questionShot = (name: string, about: string, stage: 'canvas-questions-one-phone' | 'canvas-questions-two-phone' | 'canvas-questions-one-desktop' | 'canvas-questions-two-desktop', size: [number, number], taps: string[], line: string, sent: number, off: number, free: number) =>
+  shot(name, about, stage, {
+    ...base, path: `/bot/${BOT}`, size, ready: `${questionsDrawn}${size[0] < 500 ? ` && ${phoneSheet}` : ''}`,
+    act: async page => { for (const t of taps) await press(t)(page) },
+    then: `(document.querySelector('.canvas-status')?.innerText ?? '').includes(${JSON.stringify(line)}) && ${counts(sent, off, free)}`,
+    // Page time stops before the minute is up, or the picture would show "No answer yet".
+    shootAt: 25_000,
+  })
+
 export const scenes: Scene[] = [
+  questionShot('canvas-questions-one-phone', 'One of three questions answered (phone): its pair of buttons is settled (the answer chosen with a spinner, the other off) and the two other questions can still be answered', 'canvas-questions-one-phone', PHONE, ['Yes, water it'], `Sent: "Yes, water it" · waiting for ${BOT}`, 1, 1, 4),
+  questionShot('canvas-questions-two-phone', 'Two of three questions answered, one after the other without waiting (phone): the line counts the answers sent, and the third question is still free', 'canvas-questions-two-phone', PHONE, ['Yes, water it', 'Later'], `2 answers sent · waiting for ${BOT}`, 2, 2, 2),
+  questionShot('canvas-questions-one-desktop', 'One of three questions answered, beside the conversation (desktop)', 'canvas-questions-one-desktop', [1280, 800], ['Yes, water it'], `Sent: "Yes, water it" · waiting for ${BOT}`, 1, 1, 4),
+  questionShot('canvas-questions-two-desktop', 'Two of three questions answered, beside the conversation (desktop)', 'canvas-questions-two-desktop', [1280, 800], ['Yes, water it', 'Later'], `2 answers sent · waiting for ${BOT}`, 2, 2, 2),
   callShot('canvas-call-phone', "On a Live call the canvas takes the avatar's place, as a shared screen would: the bot is a small circle by its name, and the mic, Speaker, End call and Chat stay in reach (phone)", PHONE, false, panelOnTop),
   callShot('canvas-call-hidden-phone', 'Hide on a call: the big avatar is back, and a Show canvas button waits above the caption, clear of the call buttons (phone)', PHONE, true, chipOnTop),
   callShot('canvas-call-desktop', 'The same call on a wide screen: the canvas in place of the avatar', [1280, 800], false, panelOnTop),

@@ -84,23 +84,30 @@ export const Divider = createComponentImplementation(DividerApi, ({ props }) => 
   <Separator orientation={props.axis === 'vertical' ? 'vertical' : 'horizontal'} />
 ))
 
-/** After a tap: every Button is off until the canvas changes, and the one tapped shows it was pressed (set by the page, a2ui-entry.tsx). */
-export interface TapState { busy: boolean; pressed: string | null }
-export const TapContext = createContext<TapState>({ busy: false, pressed: null })
+/** After taps: the Buttons sent (shown as chosen) and the ones their groups have turned off (set by the page, a2ui-entry.tsx). */
+export interface TapState { sent: ReadonlySet<string>; locked: ReadonlySet<string> }
+export const NO_TAPS: TapState = { sent: new Set(), locked: new Set() }
+export const TapContext = createContext<TapState>(NO_TAPS)
 
 /** A Button in a Column is a full-width row, the way a list of choices reads. */
 export const Tap = createComponentImplementation(ButtonApi, ({ props, buildChild, context }) => {
-  const { busy, pressed } = useContext(TapContext)
-  const mine = pressed !== null && pressed === context.componentModel.id
+  const { sent, locked } = useContext(TapContext)
+  const id = context.componentModel.id
+  const mine = sent.has(id)
+  const off = locked.has(id)
   return (
   <Button
     {...grow(props.weight)}
     type="button"
-    disabled={busy}
+    // A sent Button stays full strength (a heavier border and a spinner say so, not colour alone); one turned off by its group is dimmed.
+    disabled={off}
+    aria-disabled={mine || off || undefined}
     aria-busy={mine || undefined}
+    aria-pressed={mine || undefined}
+    data-sent={mine ? '' : undefined}
     variant={props.variant === 'primary' ? 'default' : props.variant === 'borderless' ? 'ghost' : 'outline'}
-    className="h-auto min-h-11 w-full justify-start py-2 text-left whitespace-normal text-foreground"
-    onClick={() => { if (!busy) void props.action?.() }}
+    className={cn('h-auto min-h-11 w-full justify-start py-2 text-left whitespace-normal text-foreground', mine && 'border-2 border-brand font-semibold transition-none')}
+    onClick={() => { if (!mine && !off) void props.action?.() }}
   >{mine && <Loader2Icon className="animate-spin" aria-hidden="true" />}{props.child ? kid(buildChild, props.child as Child) : null}</Button>
   )
 })

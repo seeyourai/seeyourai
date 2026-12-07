@@ -65,6 +65,15 @@ a surface the bot has since replaced is refused. Pages shown as a `view` report 
 
 ![After a tap: the bot was told, and the conversation shows it as a slim line](media/canvas-tap-desktop.webp)
 
+**Several answers before you redraw.** A tap locks only what it answered: the tapped Button shows as
+sent (a spinner and a heavier border), the other Buttons held by the same Row or Column are turned off,
+and every other Button stays tappable. Each tap is its own message to the bot, in order. A Button
+directly under `root` locks only itself. A new `createSurface` clears all of this; an `updateComponents`
+clears it for the Buttons (or groups) it changed or removed, and the rest keep theirs. After a minute
+with no answer a group can be tapped again. So put the Buttons of one question in their own Row or Column.
+
+![Two of three questions answered, one after the other: the first two groups are settled, the third is free](media/canvas-questions-two-phone.webp)
+
 In the conversation the message the bot reads is shown as a slim line, not a bubble:
 "Tapped: Confirm the dentist" (the Button's own words, when the canvas still has that Button,
 else the event's name, "Tapped: open"). Only the exact message above is shown that way; the
