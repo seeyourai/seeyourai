@@ -34,6 +34,7 @@ import {
   DEFAULT_REACTION, REACTION_PICKER, hasReaction, isDoubleTap, reactionsSig, toggledReactions, type Tap,
 } from '../../lib/channels/chat-reactions.ts'
 import { splitMarkers } from '../../lib/channels/chat-markers.ts'
+import { replySnippet } from '../../lib/channels/chat-reply.ts'
 import { splitCode } from '../chat-code.ts'
 import { composerButton, fieldHeight } from '../talk-chat.ts'
 import { LinkedText } from './LinkedText.tsx'
@@ -53,7 +54,7 @@ import { parseAbout } from '../../lib/channels/task-about.ts'
 import { parseSurface, SURFACE_LABEL } from '../../lib/channels/surface.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { ArrowDownIcon, LoaderCircleIcon } from 'lucide-react'
+import { ArrowDownIcon, LoaderCircleIcon, XIcon } from 'lucide-react'
 import { TaskChip } from './TaskChip.tsx'
 import { canvasStore } from '../canvas/store.ts'
 import { parseTap, tapRowText } from '../canvas/phone.ts'
@@ -171,6 +172,10 @@ export interface ChatThreadProps {
   history?: ChatHistory
   /** A message to show: the view scrolls to it and it is marked (the chat search). `n` changes to scroll to the same one again. */
   focus?: { id: string; n: number } | null
+  /** Reply to a message (a quote): "Reply" in a bubble's menu, a strip above the composer, a quoted header in the bubble. Needs `onJumpTo` for the header to be tappable. Off unless set. */
+  replies?: boolean
+  /** Bring a message into view: load older history if needed, scroll to it and mark it. Answers false when it cannot be reached (the quote then reads "original message not available"). */
+  onJumpTo?: (id: string) => Promise<boolean>
 }
 
 export interface ChatHistory {
@@ -218,6 +223,10 @@ export interface ChatComposerProps {
   mic?: ReactNode
   /** The box's name for a screen reader, when its placeholder is shorter than that. */
   label?: string
+  /** The message the next send answers (its id); the composer sends it with the text or files. */
+  replyTo?: string
+  /** Changes when a reply is started: the box takes focus (the keyboard comes up on a phone). */
+  focusKey?: number
   /** Hand the send to the thread, which draws the message at once and keeps it when the send fails. Without it the composer waits for the send itself and shows an error under the box. */
   outbox?: Outbox
   className?: string
@@ -230,10 +239,10 @@ export interface Outbox {
 
 /** The send path for a web-chat thread: POST …/send (text) and …/attach (files). */
 export function ChatComposer({
-  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox,
+  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, focusKey,
 }: ChatComposerProps) {
-  const sendText = (text: string) => (sender ? sender.text(text) : api.chatSend(bot, thread, text))
-  const sendFiles = (files: File[], caption: string) => (sender ? sender.files(files, caption) : api.chatAttach(bot, thread, files, caption))
+  const sendText = (text: string) => (sender ? sender.text(text) : api.chatSend(bot, thread, text, replyTo))
+  const sendFiles = (files: File[], caption: string) => (sender ? sender.files(files, caption) : api.chatAttach(bot, thread, files, caption, replyTo))
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -382,6 +391,8 @@ export function ChatComposer({
     el.style.overflowY = content > h + 1 ? 'auto' : 'hidden'
   }, [draft, composer, singleLine])
 
+  useEffect(() => { if (focusKey) boxRef.current?.focus({ preventScroll: true }) }, [focusKey])
+
   if (!composer && !attach && !mic) return null
   const ph = placeholder ?? `Message ${bot}`
   const name = label ?? ph
@@ -465,8 +476,8 @@ function ReactionChips({ reactions, youLabel, botLabel, onToggle }: {
 }
 
 /** The small emoji picker over a bubble. Escape or a press outside closes it. */
-function ReactionPicker({ reactions, onPick, onCopy, onClose }: {
-  reactions: readonly ReactionSummary[] | undefined; onPick: (emoji: string) => void; onCopy?: () => void; onClose: () => void
+function ReactionPicker({ reactions, onPick, onCopy, onReply, onClose }: {
+  reactions: readonly ReactionSummary[] | undefined; onPick?: (emoji: string) => void; onCopy?: () => void; onReply?: () => void; onClose: () => void
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const closeRef = useRef(onClose)
@@ -491,7 +502,8 @@ function ReactionPicker({ reactions, onPick, onCopy, onClose }: {
   }, [])
   return (
     <div ref={ref} className="chat-picker" role="menu" aria-label="React" onClick={e => e.stopPropagation()}>
-      {REACTION_PICKER.map(e => (
+      {onReply && <button type="button" role="menuitem" className="chat-picker-reply" onClick={onReply} title="Reply to this message">Reply</button>}
+      {onPick && REACTION_PICKER.map(e => (
         <button key={e} type="button" role="menuitemcheckbox" aria-checked={mine(reactions, e)}
           className={mine(reactions, e) ? 'mine' : ''} onClick={() => onPick(e)}>{e}</button>
       ))}
@@ -552,9 +564,24 @@ function useReactGestures(enabled: boolean, onDoubleTap: () => void, onMenu: () 
   }
 }
 
+/** What a reply answers, as drawn: who wrote it and one line of it. `snippet` null = not held (yet): older than what is loaded. */
+export interface QuoteView { who: string; snippet: string | null; gone: boolean }
+
+/** The quoted header at the top of a reply's bubble. A real button: it goes to the original. */
+function QuoteHeader({ quote, onTap }: { quote: QuoteView; onTap?: () => void }) {
+  const text = quote.gone ? 'Original message not available' : quote.snippet ?? 'Earlier message'
+  return (
+    <button type="button" className={`chat-quote${quote.gone ? ' gone' : ''}`} onClick={onTap} disabled={quote.gone || !onTap}
+      aria-label={quote.gone ? text : `Go to the message this answers: ${quote.who}, ${text}`}>
+      {!quote.gone && <span className="chat-quote-who">{quote.who}</span>}
+      <span className="chat-quote-text">{text}</span>
+    </button>
+  )
+}
+
 /** One message row: the bubble, its reactions, and (when open) the picker. */
 function MessageRow({
-  bot, line, text, reactions, canReact, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker,
+  bot, line, text, reactions, canReact, canReply, quote, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker, onReply, onQuote,
 }: {
   bot: string; line: ChatLine; text: string; reactions: readonly ReactionSummary[] | undefined; canReact: boolean; picking: boolean; links: boolean
   youLabel: string; botLabel: string
@@ -567,6 +594,12 @@ function MessageRow({
   onRetry?: () => void; onDiscard?: () => void
   onOpen: (url: string) => void; onBroken: (url: string) => void; onLoad: () => void
   onReact: (emoji: string) => void; onPicker: (open: boolean) => void
+  /** Reply is in the menu. */
+  canReply?: boolean
+  onReply?: () => void
+  /** What this message answers (it is a reply), drawn as a header; tapping it goes to the original. */
+  quote?: QuoteView
+  onQuote?: () => void
 }) {
   const gestures = useReactGestures(canReact, () => onReact(DEFAULT_REACTION), () => onPicker(true))
   // A message the person sent from a card's page starts with a line naming the card: a chip, not text.
@@ -577,19 +610,21 @@ function MessageRow({
       <div className="chat-col">
         {picking && (
           <ReactionPicker reactions={reactions} onClose={() => onPicker(false)}
-            onPick={e => { onPicker(false); onReact(e) }}
+            onPick={canReact ? e => { onPicker(false); onReact(e) } : undefined}
+            onReply={canReply ? () => { onPicker(false); onReply?.() } : undefined}
             onCopy={text.trim() ? () => { onPicker(false); void copyText(text).catch(() => { /* */ }) } : undefined} />
         )}
         <div className="chat-bubble-wrap">
           <div className={`chat-bubble${pending ? ` ${pending.state}` : ''}`} {...gestures}>
+            {quote && <QuoteHeader quote={quote} onTap={onQuote} />}
             {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} />}
             <div className="chat-meta tiny faint">
               <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}
             </div>
           </div>
-          {canReact && (
-            <button type="button" className="chat-react-btn" aria-label="React" title="React"
+          {(canReact || canReply) && (
+            <button type="button" className="chat-react-btn" aria-label={canReact ? 'React or reply' : 'Reply'} title={canReact ? 'React or reply' : 'Reply'}
               aria-haspopup="menu" aria-expanded={picking} onClick={() => onPicker(!picking)}>☺</button>
           )}
         </div>
@@ -707,7 +742,7 @@ const FIT_MIN_SHARE = 0.6
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
   formatText, youLabel = 'you', botLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
-  reactions: reactionsOn = false, reactor, links = false, others, filter, history, focus,
+  reactions: reactionsOn = false, reactor, links = false, others, filter, history, focus, replies = false, onJumpTo,
 }: ChatThreadProps) {
   // Your messages not plain yet (chat-status.ts), drawn after the lines until the server's own line arrives.
   const [pending, setPending] = useState<Pending[]>([])
@@ -750,6 +785,25 @@ export function ChatThread({
       return changed ? next : cur
     })
   }, [lines])
+  // Reply: the message the next send answers, and the quotes whose original could not be reached.
+  const [replyingTo, setReplyingTo] = useState<ChatLine | null>(null)
+  const [replyFocus, setReplyFocus] = useState(0)
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set())
+  useEffect(() => { setReplyingTo(null); setGone(new Set()) }, [bot, thread])
+  const held = new Map<string, ChatLine>()
+  for (const l of lines) held.set(l.id, l)
+  const nameOf = (l: Pick<ChatLine, 'direction'>) => (l.direction === 'in' ? youLabel : botLabel ?? bot)
+  const quoteOf = (l: ChatLine): QuoteView | undefined => {
+    if (!replies || !l.replyTo) return undefined
+    const t = held.get(l.replyTo)
+    return t
+      ? { who: nameOf(t), snippet: replySnippet(lineText(t)) || '[empty]', gone: false }
+      : { who: '', snippet: null, gone: gone.has(l.replyTo) }
+  }
+  const goToQuote = (id: string) => {
+    if (!onJumpTo) return
+    void onJumpTo(id).then(ok => { if (!ok) setGone(cur => new Set(cur).add(id)) }, () => setGone(cur => new Set(cur).add(id)))
+  }
   const shownReactions = (l: ChatLine) => over[l.id] ?? l.reactions
   const sendReaction: Reactor = reactor ?? ((id, emoji, remove) => api.chatReact(bot, thread, id, emoji, remove))
   const react = (l: ChatLine, emoji: string) => {
@@ -787,6 +841,7 @@ export function ChatThread({
   }
   const outbox: Outbox = {
     begin: m => {
+      setReplyingTo(null) // the run closure already holds what it answers
       const cid = `sending-${++counter.current}-${Date.now().toString(36)}`
       retries.current.set(cid, m.run)
       pinned.current = true
@@ -989,6 +1044,8 @@ export function ChatThread({
           return (
             <MessageRow key={r.key} bot={bot} line={l} text={lineText(l)}
               reactions={shownReactions(l)} canReact={reactionsOn && !pendingOf(l.id)} picking={picker === l.id} links={links}
+              canReply={replies && !readOnly && !pendingOf(l.id) && !!(composer || attach)} onReply={() => { setReplyingTo(l); setReplyFocus(n => n + 1) }}
+              quote={quoteOf(l)} onQuote={l.replyTo && onJumpTo ? () => goToQuote(l.replyTo!) : undefined}
               youLabel={youLabel} botLabel={botLabel ?? bot} tags={others ? r.channels : undefined}
               pending={pendingOf(l.id)} found={focus?.id === l.id} onRetry={() => retry(l.id)} onDiscard={() => dropPending(l.id)} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
               onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} />
@@ -1021,8 +1078,21 @@ export function ChatThread({
           bottom, so a note (a permission prompt, Stop speaking) is never under the composer. */}
       <div className="chat-dock">
       {!readOnly && composerNote && <div className="chat-note-slot">{composerNote}</div>}
+      {replies && !readOnly && replyingTo && (
+        <div className="chat-replying" role="status">
+          <div className="chat-replying-text">
+            <span className="chat-replying-who">Replying to {replyingTo.direction === 'in' ? 'yourself' : nameOf(replyingTo)}</span>
+            <span className="chat-replying-snippet">{replySnippet(lineText(replyingTo)) || '[empty]'}</span>
+          </div>
+          <button type="button" className="chat-replying-x" onClick={() => setReplyingTo(null)} aria-label="Cancel reply" title="Cancel reply">
+            <XIcon aria-hidden="true" />
+          </button>
+        </div>
+      )}
       <ChatComposer
         bot={bot}
+        replyTo={replies && !readOnly ? replyingTo?.id : undefined}
+        focusKey={replyFocus}
         thread={thread}
         composer={composer && !readOnly}
         attach={attach && !readOnly}

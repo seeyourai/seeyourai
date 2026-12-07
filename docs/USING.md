@@ -531,6 +531,24 @@ each hit has `id`, `direction`, `ts` and a short `snippet`.
 ![Searching a chat on a phone](media/chat-search-phone.webp)
 ![The same on a desktop](media/chat-search-desktop.webp)
 
+### Reply to a message
+
+To answer one particular message, tap the small face next to it and choose **Reply**. A strip above the box says who
+you are replying to and shows the start of the message; the cross beside it cancels. Your next message (text or
+files) is sent as a reply: its bubble starts with a quote of the original, and the bot is told which message you
+mean, in a line like `[replying to your earlier message: "Shall I book the 7pm table?"]`, so it needs no lookup.
+
+The bot can reply to a message too (the `reply` tool takes an optional `reply_to` with a message id). Tap the quote at
+the top of a reply to go to the original; older messages are read first if needed. If the original cannot be found, the
+quote reads "Original message not available". This is in the dashboard Chat tab; the Talk pages do not have it yet.
+
+For scripts: `POST /api/chat/<bot>/threads/<thread>/send` takes an optional `replyTo` (a message id from the same
+thread; anything else is ignored), and so does `…/attach` as a form field. A reply is an ordinary message line with a
+`replyTo` field; a computer that is not up to date shows it as a plain message.
+
+![A chat with a reply from each side](media/chat-reply-quoted-phone.webp)
+![Reply chosen: the strip above the box](media/chat-replying-phone.webp)
+
 ## When you send a message, and while the bot works
 
 - **Your message shows at once**, a little dimmed with "Sending...", and turns plain when the dashboard has it. It is never shown twice.

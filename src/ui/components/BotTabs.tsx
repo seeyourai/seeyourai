@@ -62,6 +62,15 @@ export function BotChatTab({ bot, channels, chatSearch, filterHere = false, righ
     })
     return () => { stale = true }
   }, [hitId, search.nudge])
+  // A quoted reply was tapped: bring the original into view and mark it for a moment.
+  const goTo = async (id: string): Promise<boolean> => {
+    const ok = await loadUntil(id)
+    if (!ok) return false
+    const n = Date.now()
+    setFocus({ id, n })
+    setTimeout(() => setFocus(cur => (cur && cur.id === id && cur.n === n ? null : cur)), 2500)
+    return true
+  }
   const chat = (
     <CanvasSplit bot={bot} thread={THREAD}>
       {/* The search button is in the tab row (BotTabBar `end`); only an open search takes a row. In the canvas frame there is no tab row: it sits here with the filter. */}
@@ -88,6 +97,8 @@ export function BotChatTab({ bot, channels, chatSearch, filterHere = false, righ
         focus={focus}
         history={{ more, loading: loadingEarlier, failed: earlierFailed, load: loadEarlier, seenAt }}
         reactions
+        replies
+        onJumpTo={goTo}
         links
         // Down to the bottom of the screen, the composer last (and above a phone's keyboard).
         fit

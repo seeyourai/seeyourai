@@ -8,6 +8,7 @@
 
 import { MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
 import { parseSurface, type Surface } from './surface.ts'
+import { isReplyTo } from './chat-reply.ts'
 import { foldMessages, isReactionEmoji } from './chat-reactions.ts'
 import { normalizeQuery, SEARCH_LIMIT, SNIPPET_CHARS, type SearchHit } from './chat-search.ts'
 import { HOST_CALL } from '../access/host-credential.ts'
@@ -308,11 +309,18 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     const raw = await readCapped(req, PROXY_LIMITS.jsonBytes)
     let text = ''
     let surface: Surface | undefined
-    try { text = String((JSON.parse(new TextDecoder().decode(raw)) as { text?: unknown }).text ?? ''); surface = parseSurface((JSON.parse(new TextDecoder().decode(raw)) as { surface?: unknown }).surface) } catch { throw new ProxyError(400, 'expected JSON { text }') }
+    let replyTo: string | undefined
+    try {
+      const b = JSON.parse(new TextDecoder().decode(raw)) as { text?: unknown; surface?: unknown; replyTo?: unknown }
+      text = String(b.text ?? '')
+      surface = parseSurface(b.surface)
+      // A malformed id is dropped, as the host would; a well-formed one the host checks against its thread.
+      replyTo = isReplyTo(b.replyTo) ? b.replyTo : undefined
+    } catch { throw new ProxyError(400, 'expected JSON { text }') }
     if (!text) throw new ProxyError(400, 'text required')
-    // Re-serialised so only `text` (and a known surface) crosses.
+    // Re-serialised so only `text` (and a known surface, and a well-formed replyTo) crosses.
     const res = await call(peer, addr.bot, ['threads', tid, 'send'], {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(surface ? { text, surface } : { text }), timeout: writeTimeoutMs,
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...(surface ? { surface } : {}), ...(replyTo ? { replyTo } : {}) }), timeout: writeTimeoutMs,
     })
     const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })

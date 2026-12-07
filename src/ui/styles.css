@@ -854,7 +854,10 @@ textarea.field { resize: vertical; line-height: 1.5; }
 /* Touch (a phone, or a touchscreen laptop that also has a trackpad): there may
    be no hover, so the ☺ is always there — small and muted (double-tap = 👍,
    long-press = select text). */
-@media (hover: none), (any-pointer: coarse) { .chat-react-btn { opacity: .75; width: 26px; height: 26px; font-size: 15px; } }
+@media (hover: none), (any-pointer: coarse) {
+  /* A 44px target around the small ☺, with negative margins so the row is no taller or wider for it. */
+  .chat-react-btn { opacity: .75; width: 44px; height: 44px; margin: -9px; font-size: 15px; }
+}
 .chat-reactions { display: flex; flex-wrap: wrap; gap: 4px; }
 .chat-chip {
   display: inline-flex; align-items: center; gap: 3px; min-height: 24px; padding: 1px 8px; border-radius: 999px;
@@ -873,6 +876,8 @@ textarea.field { resize: vertical; line-height: 1.5; }
 }
 .chat-picker button:hover, .chat-picker button:focus-visible { background: var(--surface); }
 .chat-picker button.mine { background: color-mix(in srgb, var(--brand) 22%, var(--raised)); }
+.chat-picker .chat-picker-reply { min-height: 44px; padding: 0 14px; font-size: 14px; font-weight: 600; color: var(--brand); }
+@media (hover: none), (any-pointer: coarse) { .chat-picker .chat-picker-copy { min-height: 44px; } }
 .chat-picker .chat-picker-copy { font-size: 13px; padding: 0 10px; color: var(--text-faint); }
 .chat-text { white-space: pre-wrap; line-height: 1.45; }
 /* A web address in a message: a long one breaks anywhere rather than widening the bubble on a phone. */
@@ -1259,3 +1264,27 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 .chat-hit .chat-bubble { box-shadow: 0 0 0 3px var(--info); animation: chat-hit-pulse 1.4s ease-out; }
 @keyframes chat-hit-pulse { from { box-shadow: 0 0 0 8px color-mix(in srgb, var(--info) 45%, transparent); } to { box-shadow: 0 0 0 3px var(--info); } }
 @media (prefers-reduced-motion: reduce) { .chat-hit .chat-bubble { animation: none; } }
+
+/* Reply to a message: the quoted header in a bubble, and the "Replying to" strip above the composer. */
+.chat-quote {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 0; width: 100%; min-height: 44px; margin: 0 0 6px; padding: 4px 8px;
+  border: 0; border-left: 3px solid var(--brand); border-radius: 6px; background: color-mix(in srgb, currentColor 10%, transparent);
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.chat-quote:disabled { cursor: default; }
+.chat-quote.gone { font-style: italic; opacity: .75; justify-content: center; }
+.chat-quote-who { font-size: 12px; font-weight: 600; opacity: .85; }
+.chat-quote-text { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; opacity: .85; }
+.chat-replying {
+  display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-left: 3px solid var(--brand);
+  background: var(--raised); border-radius: 6px;
+}
+.chat-replying-text { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.chat-replying-who { font-size: 12px; font-weight: 600; color: var(--brand); }
+.chat-replying-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-dim); }
+.chat-replying-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--text-dim); cursor: pointer;
+}
+.chat-replying-x:hover, .chat-replying-x:focus-visible { background: var(--surface); color: var(--text); }
+.chat-replying-x svg { width: 20px; height: 20px; }

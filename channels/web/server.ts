@@ -56,6 +56,7 @@ import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { CANVAS_TOOL, runCanvas } from './canvas.ts'
 import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
 import { parseSurface } from '../../src/lib/channels/surface.ts'
+import { isReplyTo, replyNoteFor, validReplyTo } from '../../src/lib/channels/chat-reply.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
 import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writeWebStore } from '../../src/lib/bot/history.ts'
@@ -145,6 +146,8 @@ const mcp = new StdioMcpServer(
       '',
       `SENDING A PICTURE, VIDEO OR FILE BACK. Pass \`files: ["/abs/path.png", …]\` to \`reply\`: each file is copied into ${ATTACHMENTS_DIR} and shown in the chat: a picture inline, a video (mp4, webm, mov, m4v) as a player, anything else as a download with its own name. Several pictures in one reply show as an album. Only files in that directory are shown.${FILE_LIMIT ? ` ${FILE_LIMIT}` : ''}`,
       '',
+      'REPLIES. A message may start with a line like `[replying to your earlier message: "…"]`: the person tapped Reply on that message, so their text answers it, and the quote is already there, no lookup needed. The line also comes as the `reply_to` attribute (the id of that message). To answer one particular message yourself, pass its `id` as `reply_to` to `reply`.',
+      '',
       'REACTIONS. When the human taps an emoji on a message you get a short note like `[reaction 👍 on your message "…"]` — an acknowledgment, not a question; do not reply to it unless it answers something you asked. To react yourself (e.g. a quick 👍 instead of a "got it" reply), call `react` with { thread, message_id, emoji } — message_id is the `id` of the message you are reacting to.',
       '',
       'THE CANVAS. The `canvas` tool puts something beside their conversation for them to look at: a page of the dashboard, or a small A2UI surface. A message like `[canvas tap: pick on b1 — {"item":"one"}]` is the human tapping something you put there; it is the human talking, answer it as you would a spoken request.',
@@ -162,6 +165,10 @@ const TOOLS = [
       properties: {
         text: { type: 'string', description: 'Message body.' },
         thread: { type: 'string', description: 'Thread id to reply into (the `thread` from the inbound message).' },
+        reply_to: {
+          type: 'string',
+          description: 'Optional `id` of a message in this thread that your text answers. The chat then shows your message with a quote of it. Use it when several questions are open; leave it out for a plain answer.',
+        },
         files: {
           type: 'array',
           items: { type: 'string' },
@@ -263,7 +270,7 @@ mcp.onRequest('tools/call', async req => {
   if (req.params.name === 'react') return react((req.params.arguments || {}) as Record<string, unknown>)
   if (req.params.name === 'canvas') return runCanvas(req.params.arguments, { dir: CHAT_DIR, bot: SELF })
   if (req.params.name !== 'reply') throw new Error(`unknown tool: ${req.params.name}`)
-  const args = (req.params.arguments || {}) as { text?: string; thread?: string; files?: unknown }
+  const args = (req.params.arguments || {}) as { text?: string; thread?: string; files?: unknown; reply_to?: unknown }
   let text = String(args.text ?? '')
   const thread = sanitizeId(String(args.thread ?? 'main'))
   const files = Array.isArray(args.files) ? args.files : []
@@ -277,11 +284,17 @@ mcp.onRequest('tools/call', async req => {
     }
   }
 
+  // `reply_to` must be a message in this thread; anything else is dropped, and the reply still goes.
+  let replyTo: string | undefined
+  if (isReplyTo(args.reply_to)) {
+    try { replyTo = validReplyTo(args.reply_to, parseLines(readFileSync(threadFile(thread), 'utf8')) as never) } catch { /* no thread file yet */ }
+  }
   const id = randomBytes(4).toString('hex')
-  const rec = { direction: 'out', text, ts: new Date().toISOString(), id }
+  const rec = { direction: 'out', text, ts: new Date().toISOString(), id, ...(replyTo ? { replyTo } : {}) }
   await keepLine(threadFile(thread), rec)
   process.stderr.write(`web channel: replied to ${SELF}'s human in thread ${thread} (id ${id})\n`)
-  return { content: [{ type: 'text', text: `sent (thread ${thread}, id ${id})` }] }
+  const dropped = args.reply_to !== undefined && !replyTo ? ` (reply_to ignored: no message '${String(args.reply_to).slice(0, 64)}' in this thread)` : ''
+  return { content: [{ type: 'text', text: `sent (thread ${thread}, id ${id})${dropped}` }] }
 })
 
 // --- inbound: watch the threads dir, push each new "in" line -----------------
@@ -332,7 +345,9 @@ function newInbound(f: string, seen: number): { total: number; items: Inbound[];
     if (rec?.direction !== 'in') continue // "out" lines are our own replies; reaction lines have no direction
     const host = fromHost(rec)
     const surface = parseSurface(rec.surface)
-    items.push({ index: i, content: hostNote(host) + String(rec.text ?? ''), meta: { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}), ...(surface ? { surface } : {}) } })
+    // A reply: the bot is told which message it answers, so it needs no lookup. Parsed only for a reply.
+    const quote = rec.replyTo !== undefined ? replyNoteFor(parseLines(lines.join('\n')), rec) : ''
+    items.push({ index: i, content: hostNote(host) + quote + String(rec.text ?? ''), meta: { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}), ...(surface ? { surface } : {}), ...(quote ? { reply_to: String(rec.replyTo) } : {}) } })
   }
   return { total: lines.length, items, lines }
 }
