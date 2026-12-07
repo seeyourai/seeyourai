@@ -332,11 +332,9 @@ scrolls. From the top:
   **End call**, and **Chat**.
 
 **The bot speaks first.** In Open mic, as soon as the call is listening, the bot says one short
-sentence out loud: who it is, what it is working on, and whether a card is waiting on you. For
-example "Hi, helperbot here. I am working on: Order new soil sensors. Nothing needed from you." or
-"Hi, helperbot here. Nothing in progress right now. Two cards are waiting on you." A bot with no
-cards just says "Hi, helperbot here." It comes straight from its board (the same facts Home shows),
-so it is instant and the bot itself is not asked; it is spoken like any reply, so you can talk over
+line out loud: its name and a prompt to talk,
+for example "Hey, helperbot here. What's up?" Nothing is read first and the bot itself is not
+asked, so it is instant; it is spoken like any reply, so you can talk over
 it, and it is dropped if you start talking first, if the speaker is muted, or in On the go. It is
 said once per call (never again when you return to the call from Chat), and the bot's session is
 told what was said along with your first question.
