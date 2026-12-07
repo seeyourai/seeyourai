@@ -263,7 +263,7 @@ export function CapacityView() {
   const state = usePoll(() => api.capacity(win), win === 'now' ? 10_000 : 30_000, [win])
   return (
     <>
-      <Tabs value={win} onValueChange={v => navigate(`/capacity?window=${v}`)} className="mb-3.5">
+      <Tabs value={win} onValueChange={v => navigate(`/usage?tab=agents&window=${v}`)} className="mb-3.5">
         <TabsList aria-label="Time window" className="h-10 max-w-full max-desk:h-11 pointer-coarse:h-11">
           {WINDOWS.map(w => <TabsTrigger key={w.id} value={w.id} className="px-3">{w.label}</TabsTrigger>)}
         </TabsList>

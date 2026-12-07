@@ -54,11 +54,18 @@ const MOVED: Record<string, string> = { '/fleet': '/', '/agenda': '/schedules', 
  *  or a bookmark keeps its address for good, so an old one is sent on, never dropped:
  *  - `/messages?bot=X`, the old shortcuts' "Message X": Talk with X.
  *  - `/fleet`, the old Home: Home.
+ *  - `/capacity`: Usage, on its Agents and limits tab.
  *  - `/agenda` and `/grid`, the old Schedule and Grid tabs: Schedules, as a list or as a week. */
 export function movedTo(path: string, query: string): string | null {
   if (/^\/messages\/?$/.test(path)) {
     const bot = new URLSearchParams(query).get('bot')
     return bot ? talkHref(bot) : '/talk'
+  }
+  // /capacity, the old page, is the Agents and limits tab of Usage; its ?window= goes along.
+  if (/^\/capacity\/?$/.test(path)) {
+    const q = new URLSearchParams(query)
+    q.delete('tab')
+    return `/usage?${new URLSearchParams({ tab: 'agents', ...Object.fromEntries(q) })}`
   }
   const to = MOVED[path.length > 1 ? path.replace(/\/+$/, '') : path]
   return to ? `${to}${query ? `?${query}` : ''}` : null
