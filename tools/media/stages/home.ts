@@ -10,6 +10,7 @@
 // a short one on researchbot's, and demo-m1's codebot answering with its own (Home's work queue); and
 // their logs of card changes (the Timeline), homebot's empty.
 // arg 'canvas-work' / 'canvas-throughput': the two documented examples (lib/canvas-examples.ts).
+// arg 'canvas-questions': three questions with two Buttons each (answered one after another in the pictures).
 // arg 'canvas-stale': the a2ui canvas, set two hours before the pictures' moment (the stale mark).
 // arg 'canvas-a2ui' / 'canvas-view': the board example, with helperbot's canvas set: a small A2UI surface, or a page of this dashboard (its Board).
 
@@ -358,8 +359,26 @@ function exampleFeed(root: string, now: number): void {
 }
 
 /** What helperbot put on its canvas four minutes before the pictures' moment (channels/web/canvas.ts writes the same file). */
-function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work' | 'throughput' | 'stale'): void {
+function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work' | 'throughput' | 'stale' | 'questions'): void {
   const V = '1.0'
+  // Three questions, a Row of two Buttons under each: answering one must not hold up the others.
+  const question = (n: number, text: string, yes: string, no: string) => [
+    { id: `q${n}`, component: 'Text', text },
+    { id: `r${n}`, component: 'Row', children: [`y${n}`, `n${n}`] },
+    { id: `y${n}`, component: 'Button', child: `ty${n}`, action: { event: { name: 'answer', context: { question: n, answer: 'yes' } } } },
+    { id: `ty${n}`, component: 'Text', text: yes },
+    { id: `n${n}`, component: 'Button', child: `tn${n}`, action: { event: { name: 'answer', context: { question: n, answer: 'no' } } } },
+    { id: `tn${n}`, component: 'Text', text: no },
+  ]
+  const questions = [
+    { version: V, createSurface: { surfaceId: 'quick' } },
+    { version: V, updateComponents: { surfaceId: 'quick', components: [
+      { id: 'root', component: 'Column', children: ['q1', 'r1', 'q2', 'r2', 'q3', 'r3'] },
+      ...question(1, 'Water the herb garden tonight?', 'Yes, water it', 'Not tonight'),
+      ...question(2, 'Order more coffee filters?', 'Yes, order', 'Later'),
+      ...question(3, 'Move the plumber to Friday?', 'Yes, Friday', 'Keep Thursday'),
+    ] } },
+  ]
   const item = (n: number, label: string, id: string) => [
     { id: `b${n}`, component: 'Button', child: `t${n}`, action: { event: { name: 'open', context: { item: id } } } },
     { id: `t${n}`, component: 'Text', text: label },
@@ -374,7 +393,7 @@ function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work'
       ...item(1, 'Pick the plumber', 'plumber'), ...item(2, 'Confirm the dentist', 'dentist'), ...item(3, 'Collect the parcel before five', 'parcel'),
     ] } },
   ]
-  const input = kind === 'a2ui' || kind === 'stale' ? { title: 'This afternoon', a2ui }
+  const input = kind === 'questions' ? { title: 'Three quick questions', a2ui: questions } : kind === 'a2ui' || kind === 'stale' ? { title: 'This afternoon', a2ui }
     : kind === 'work' ? workInput() : kind === 'throughput' ? throughputInput()
     : { title: "Today's board", view: '/bot/helperbot/board' }
   const set = applyShow(emptyCanvas('helperbot'), input, new Date(now - (kind === 'stale' ? 2 * 60 : 4) * MIN))
@@ -441,7 +460,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   if (ctx.arg === 'long-queue') { exampleResearchBoard(ctx.root, ctx.now); exampleLongQueue(ctx.root, ctx.now) }
   if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now); exampleCardChat(ctx.root, ctx.now) }
   if (ctx.arg === 'canvas-view') exampleBoard(ctx.root, ctx.now)
-  if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view' || ctx.arg === 'canvas-work' || ctx.arg === 'canvas-throughput' || ctx.arg === 'canvas-stale') exampleCanvas(ctx.root, ctx.now, ctx.arg.slice('canvas-'.length) as 'a2ui' | 'view' | 'work' | 'throughput' | 'stale')
+  if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view' || ctx.arg === 'canvas-work' || ctx.arg === 'canvas-throughput' || ctx.arg === 'canvas-stale' || ctx.arg === 'canvas-questions') exampleCanvas(ctx.root, ctx.now, ctx.arg.slice('canvas-'.length) as 'a2ui' | 'view' | 'work' | 'throughput' | 'stale' | 'questions')
   const port = ctx.port
   // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.

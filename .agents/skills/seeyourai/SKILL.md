@@ -87,7 +87,9 @@ numbers, a short list to pick from, a page of the dashboard.
   `{label, value, note?}`, `max`, `unit`), `Badge` (`text`, `tone`) and `Item` (`title`,
   `description`, `badge`, `tone`); tones: outline, brand, ok, info, warn, attention, dashed.
   Make the things to tap `Button`s and put the item's id in the action's `context`.
-- A tap arrives as a message from them: `[canvas tap: <name> on <component id> — <context>]`.
+- A tap arrives as a message from them: `[canvas tap: <name> on <component id> — <context>]`. They can
+  answer several questions before you redraw: each tap is its own message, and only the other Buttons in
+  the tapped Button's Row or Column are turned off, so give each question its own Row or Column.
 - Two worth knowing, from `seeyourai board list --all --bot <name>` (or `/api/board/work`).
   **What is everyone working on** (per bot: the card In Progress, the next 3, what waits on them):
 

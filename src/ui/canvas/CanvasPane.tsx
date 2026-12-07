@@ -29,7 +29,7 @@ import { cn } from 'cn'
 import type { A2uiAction, A2uiHost } from './a2ui-entry.tsx'
 import { ageLabel, staleMark } from './fresh.ts'
 import { buttonLabel, chipLabel } from './phone.ts'
-import { PENDING_MS, canTap, pendingLine, pendingPhase, startPending, type Pending } from './pending.ts'
+import { addPending, canTap, nextExpiry, pendingLine, settle, startPending, viewOf, type Pending } from './pending.ts'
 import { useCanvas } from './useCanvas.ts'
 import { useDesk } from './useDesk.ts'
 import { useNow, useRefresh } from './useRefresh.ts'
@@ -56,10 +56,11 @@ function A2uiBody({ bot, thread, state }: { bot: string; thread: string; state: 
   const host = useRef<A2uiHost | null>(null)
   const [ready, setReady] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const [pending, setPending] = useState<Pending | null>(null)
+  const [pending, setPending] = useState<Pending[]>([])
   const [, tick] = useState(0)
-  const now = useRef({ epoch: state.epoch, rev: state.rev, bot, thread, messages: state.messages, pending: null as Pending | null })
+  const now = useRef({ epoch: state.epoch, rev: state.rev, bot, thread, messages: state.messages, pending: [] as Pending[] })
   now.current = { epoch: state.epoch, rev: state.rev, bot, thread, messages: state.messages, pending }
+  const seen = useRef(state.messages)
 
   useEffect(() => {
     let gone = false
@@ -67,11 +68,12 @@ function A2uiBody({ bot, thread, state }: { bot: string; thread: string; state: 
       if (gone || !el.current) return
       host.current = m.mountA2ui(el.current, (a: A2uiAction) => {
         const n = now.current
-        // One tap at a time: a repeat while the bot has not answered sends nothing (the Buttons are off too).
-        if (!canTap(n.pending, n.rev, n.epoch, Date.now())) return
-        const p = startPending(Date.now(), n.rev, n.epoch, a.sourceComponentId, buttonLabel(n.messages, { name: a.name, componentId: a.sourceComponentId }))
-        now.current.pending = p
-        setPending(p)
+        // A tap on a Button already sent, or one its group has turned off, sends nothing (those Buttons are off too).
+        // Any other Button may be tapped while earlier taps wait: each goes to the bot as its own message, at once.
+        if (!canTap(n.pending, n.epoch, a.sourceComponentId, Date.now())) return
+        const p = startPending(Date.now(), n.epoch, a.surfaceId, a.sourceComponentId, buttonLabel(n.messages, { name: a.name, componentId: a.sourceComponentId }), n.messages)
+        now.current.pending = addPending(n.pending, p)
+        setPending(now.current.pending)
         api.canvasTap(n.bot, { name: a.name, surfaceId: a.surfaceId, sourceComponentId: a.sourceComponentId, ...(a.context ? { context: a.context } : {}), epoch: n.epoch, thread: n.thread })
           .catch(() => { /* a stale tap (the canvas moved on) or a dropped one: nothing to do */ })
       })
@@ -93,18 +95,26 @@ function A2uiBody({ bot, thread, state }: { bot: string; thread: string; state: 
     }
   }, [ready, state.rev, state.epoch])
 
-  // The wait ends on its own clock (so "No answer yet" shows without any other change), or when the canvas changes.
+  // A change from the bot ends the waits it touched (a new surface: all of them; an update: the groups it changed).
   useEffect(() => {
-    if (!pending) return
-    const t = setTimeout(() => tick(n => n + 1), Math.max(0, pending.at + PENDING_MS - Date.now()) + 50)
+    const before = seen.current
+    seen.current = state.messages
+    setPending(list => { const kept = settle(list, before, state.messages, state.epoch); return kept.length === list.length ? list : kept })
+  }, [state.rev, state.epoch])
+  // A wait ends on its own clock too (so "No answer yet" shows without any other change).
+  useEffect(() => {
+    const at = nextExpiry(pending, state.epoch, Date.now())
+    if (at === null) return
+    const t = setTimeout(() => tick(n => n + 1), Math.max(0, at - Date.now()) + 50)
     return () => clearTimeout(t)
-  }, [pending])
-  const phase = pendingPhase(pending, state.rev, state.epoch, Date.now())
-  const line = pendingLine(phase, pending, bot)
+  }, [pending, state.epoch])
+  const view = viewOf(pending, state.epoch, Date.now())
+  const line = pendingLine(view, bot)
+  const sentKey = view.sent.join(',') + '|' + view.locked.join(',')
   useEffect(() => {
     if (!ready) return
-    host.current?.setPending(phase === 'waiting' && pending ? pending.componentId : null)
-  }, [ready, phase, pending])
+    host.current?.setPending(view.sent, view.locked)
+  }, [ready, sentKey])
 
   return (
     <>
@@ -112,8 +122,8 @@ function A2uiBody({ bot, thread, state }: { bot: string; thread: string; state: 
       <div ref={el} className="canvas-a2ui shrink-0 p-3.5" hidden={!!problem} />
       {/* Sticky: it stays at the foot of the pane whatever the content's length, where the thumb just was. */}
       <div className={cn('canvas-status sticky bottom-0 mt-auto flex items-center gap-2 border-t border-border px-3.5 text-sm', LAYER, line ? 'min-h-11 py-2' : 'h-0 overflow-hidden border-t-0')} role="status" aria-live="polite">
-        {line && phase === 'waiting' && <Loader2Icon className="size-4 shrink-0 animate-spin text-brand" aria-hidden="true" />}
-        {line && <span className={phase === 'waiting' ? 'text-foreground' : 'text-muted-foreground'}>{line}</span>}
+        {line && view.waiting.length > 0 && <Loader2Icon className="size-4 shrink-0 animate-spin text-brand" aria-hidden="true" />}
+        {line && <span className={view.waiting.length ? 'text-foreground' : 'text-muted-foreground'}>{line}</span>}
       </div>
     </>
   )
