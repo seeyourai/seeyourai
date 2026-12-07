@@ -9,10 +9,15 @@ seeyourai bot config <bot>                 # show it (secrets hidden)
 seeyourai bot config <bot> get BOT_CMD
 seeyourai bot config <bot> set KEY=value
 seeyourai bot config <bot> unset KEY
-seeyourai bot restart <bot>                # settings are read at launch
+seeyourai bot restart <bot>                # from outside the bot's own session
 ```
 
-Restarting ends the bot's session. If the bot is you, follow `restart.md` next to this file.
+The watchdog re-reads the bot's env file (so `BOT_CMD`) before every launch. So after a
+change, ending the bot's session is enough: the next launch uses the new command, and the
+watchdog logs `launch command changed since the last launch`. If the bot is you, follow
+`restart.md` next to this file; `seeyourai bot restart` refuses to run from inside the bot's
+own session. A full `seeyourai bot restart` is still needed to run new watchdog code (after an
+update), and for a few things read only at start, such as the schedules cron entry.
 
 ## Model
 

@@ -136,8 +136,8 @@ unless the bot says otherwise).
 - It saves what a launch would accept, all keys together, and otherwise says why
   not and writes nothing. Other lines and comments stay.
 - It takes effect when you restart the bot from the dashboard or with
-  `seeyourai bot restart <name>`. A restart the bot does itself, or a relaunch after a
-  crash, keeps what it was started with. Until then the harness goes on typing only
+  `seeyourai bot restart <name>`. The watchdog re-reads the bot's env file before
+  each launch, so ending the bot's own session or a relaunch after a crash picks up a changed `BOT_CMD`. Until then the harness goes on typing only
   at its input box, also after a switch to Claude.
 - It does not touch `.mcp.json`. `BOT_CMD` changes only if you tick the box that
   shows the new command. The page lists what else is needed, and what does nothing

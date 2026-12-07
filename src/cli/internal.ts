@@ -100,12 +100,13 @@ async function cmdInternal(args: string[]): Promise<void> {
   const botEnvPath = process.env.BOT_ENV
   // Before its launch command is read: bypass by default becomes auto mode, once (bot-permissions.ts).
   const permSwitch = sub === 'watchdog' && botEnvPath ? await switchDefaultBypassAt(botEnvPath) : null
-  const ctx = await resolveBotContext({
+  const resolveOpts = {
     selfHarnessDir: SELF_HARNESS,
     botEnvPath,
     botDirArg: botEnvPath ? undefined : process.cwd(),
     botNameOverride: process.env.BOT_NAME,
-  })
+  }
+  const ctx = await resolveBotContext(resolveOpts)
   switch (sub) {
     case 'watchdog': {
       const log = makeLogger(ctx.logFile, true)
@@ -114,7 +115,14 @@ async function cmdInternal(args: string[]): Promise<void> {
       if (d?.action === 'warn') await log(`permissions: kept on bypass, auto mode does not work on ${d.on}; the owner decides in Settings → Permissions`)
       // The binary when compiled, else the checkout: what this watchdog's code is, until the bot restarts.
       const binary = isCompiledPath(fileURLToPath(import.meta.url))
-      await runWatchdogLoop(ctx, log, { version: harnessVersion(), kind: binary ? 'binary' : 'source', path: binary ? process.execPath : SELF_HARNESS, at: new Date().toISOString() })
+      // Before each launch: a changed BOT_CMD applies without restarting this watchdog. No file, no refresh.
+      const reload = botEnvPath
+        ? async () => {
+            if (!(await Bun.file(botEnvPath).exists())) throw new Error('the file is missing')
+            return resolveBotContext(resolveOpts)
+          }
+        : undefined
+      await runWatchdogLoop(ctx, log, { version: harnessVersion(), kind: binary ? 'binary' : 'source', path: binary ? process.execPath : SELF_HARNESS, at: new Date().toISOString() }, reload)
       return
     }
     case 'notify-restart':
