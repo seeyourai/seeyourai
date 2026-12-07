@@ -11,7 +11,8 @@ import { api, type BoardFeedPage } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import type { FeedEvent } from '../../lib/bot/board-feed-event.ts'
 import { byLabel, cardHref, detailsOf, groupByDay, joinPages, olderCursor, sentenceOf, statusEvents } from '../board-timeline.ts'
-import { Empty, ErrorBox, Loading } from './basics.tsx'
+import { Empty, ErrorBox, Loading, ReadError, RemoteNote } from './basics.tsx'
+import { isRemoteBot } from '../chat-timeline.ts'
 import { BotName } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
 import { LinkedText } from './LinkedText.tsx'
@@ -113,7 +114,9 @@ export function TimelineView({ bot, statuses, id, version = 0 }: { bot?: string;
   const [error, setError] = useState<string | null>(null)
   useEffect(() => { setOlder(null); setError(null) }, [bot, id, version])
 
-  if (!newest.data) return newest.error ? <ErrorBox error={newest.error} /> : <Loading what="Reading the timeline" />
+  // A bot on another computer: read from there, and a failure is that computer's plain line.
+  const remote = !!bot && isRemoteBot(bot)
+  if (!newest.data) return newest.error ? <ReadError error={newest.error} remote={remote} /> : <Loading what="Reading the timeline" />
   const cursor = olderCursor(newest.data, older)
   const more = async () => {
     if (!cursor) return
@@ -129,7 +132,7 @@ export function TimelineView({ bot, statuses, id, version = 0 }: { bot?: string;
   }
   return (
     <>
-      {newest.error && <ErrorBox error={`${newest.error}. Showing the last good timeline.`} />}
+      {newest.error && (remote ? <RemoteNote>{newest.error} Showing the timeline as it was.</RemoteNote> : <ErrorBox error={`${newest.error}. Showing the last good timeline.`} />)}
       <Timeline events={joinPages(newest.data.events, older?.events ?? [])} now={new Date()} showBot={!bot} statuses={statuses}
         cursor={cursor} onMore={more} busy={busy} error={error} everyLine={!!id} />
       {!bot && <p className="hint">The bots on this computer.</p>}

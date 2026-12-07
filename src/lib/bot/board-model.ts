@@ -74,11 +74,14 @@ export const HUMAN = '@human'
 
 const bare = (a: string) => a.trim().replace(/^@/, '').toLowerCase()
 
-/** An assignee as a chip: the person, the bot whose board it is, or another bot. */
+/**
+ * An assignee as a chip: the person, the bot whose board it is, or another bot. `bot` may be a bot
+ * on another computer (`bot@host`): its board names it without the host.
+ */
 export function assigneeKind(assignee: string, bot: string): 'human' | 'self' | 'other' {
   const a = bare(assignee)
   if (HUMAN_NAMES.includes(a)) return 'human'
-  return a === bot.toLowerCase() ? 'self' : 'other'
+  return a === bot.replace(/@.*$/, '').toLowerCase() ? 'self' : 'other'
 }
 
 export const isHuman = (assignee: string): boolean => HUMAN_NAMES.includes(bare(assignee))

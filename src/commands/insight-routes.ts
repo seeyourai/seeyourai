@@ -20,7 +20,7 @@ import { resolveOperator } from '../lib/channels/operator.ts'
 import { gatherActivity } from './activity.ts'
 import { gatherBriefs, gatherFleet } from './fleet.ts'
 import type { RemoteServices } from './remote-services.ts'
-import { errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
 import { gatherScheduleDetail, gatherScheduleRuns, gatherSchedules } from './schedules.ts'
 import { buildCalendar } from '../lib/bot/schedule-view.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
@@ -40,15 +40,49 @@ const ACTIVITY_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/activity$/
 /** The same for a bot on another host: `<bot>@<host>` (the `@` arrives as %40). */
 const REMOTE_ACTIVITY_RE = /^\/api\/bot\/([^/]+)\/activity$/
 
+/**
+ * The three fleet reads a bot's Schedules and Activity tabs make with `?bot=`. With
+ * `?bot=<bot>@<host>` they are read from that computer (remote-chat-proxy.ts: GET only, full
+ * access only); without, they are this computer's.
+ */
+const BOT_READS = { '/api/calendar': 'calendar', '/api/schedules/runs': 'scheduleRuns', '/api/activity': 'events' } as const
+
+/**
+ * Another computer listed here with `--chat` may make those three reads for ONE bot of this
+ * computer (`?bot=`, lib/access/host-credential.ts), for its own dashboard's read-only tabs.
+ * Anything else a host asks of them is refused here too, not only by the gate.
+ */
+function hostRead(ctx: RouteCtx, url: URL): Response | null {
+  if (ctx.access !== 'host') return null
+  return ctx.host?.chat === true && /^[A-Za-z0-9._-]{1,64}$/.test(url.searchParams.get('bot') ?? '') ? null : no('not allowed from this device', 403)
+}
+
 export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
   const bots = knownBots(o)
   const running = { ...bots, hasSession: o.hasSession }
+  const read = BOT_READS[url.pathname as keyof typeof BOT_READS]
+  if (read) {
+    const addr = remoteBotIn(url.searchParams.get('bot'), { decoded: true })
+    if (addr instanceof Response) return addr
+    if (addr) {
+      const denied = requireFull(ctx.access)
+      if (denied) return denied
+      return o.remote.proxy[read](req, url, addr)
+    }
+    const refused = hostRead(ctx, url)
+    if (refused) return refused
+  }
   if (url.pathname === '/api/schedules' || url.pathname === '/api/calendar') {
     try {
       const data = await gatherSchedules(running)
       if (url.pathname === '/api/calendar') {
         const days = Math.min(30, Math.max(1, Number(url.searchParams.get('days')) || 7))
-        return Response.json(buildCalendar(data, new Date(), days), nostore)
+        // ?bot=: one bot's (another computer's Schedules tab for it). Its instruction text stays
+        // here when another computer asks: that page does not draw it.
+        const bot = url.searchParams.get('bot')
+        const cal = buildCalendar(bot ? data.filter(d => d.bot === bot) : data, new Date(), days)
+        if (ctx.access === 'host') for (const d of cal.days) for (const e of d.events) e.body = ''
+        return Response.json(cal, nostore)
       }
       return Response.json(data, nostore)
     } catch (err) {

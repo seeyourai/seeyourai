@@ -178,10 +178,17 @@ with its last-known bots greyed on Home, never left out. Machines counts **compu
 
 A bot on another computer has its own page here too (`/bot/<bot>@<computer>`, or **Bot page** in
 Talk's ⋮ menu): its picture, Call and Text, and its Chat tab, with its web chat beside what it did
-on Telegram, mail and schedules and the same filter, all read through this computer. Its other tabs
-are not shown yet. That computer must let this one read its chats (`seeyourai auth hosts add <this
-one> --chat` there, when it requires sign-in). If it doesn't, or its seeyourai is older, the Chat tab
-shows the web chat only, with one line saying why; a computer that is not answering says so instead.
+on Telegram, mail and schedules and the same filter, all read through this computer. Its **Board**
+(with each card's page and the Timeline), **Activity** and **Schedules** tabs are there too,
+read-only: they show what that computer has, with no add, drag, Accept, Edit, tick, note, message or
+New schedule, and one line: "Read-only here. Open <computer>'s dashboard to change it." A schedule's
+row does not open its own page. Memory and Settings stay on that computer.
+
+That computer must let this one read them (`seeyourai auth hosts add <this one> --chat` there, when
+it requires sign-in; see [SECURITY](SECURITY.md#sign-in) for what that lets in). If it doesn't, the
+Chat tab shows the web chat only, with one line saying why, and the other tabs say "<computer> does
+not let this computer read this." A computer whose seeyourai is older says "<computer> needs an
+update to show this.", and one that is not answering says "<computer> is not answering."
 
 On the Machines page, each other computer has two buttons:
 

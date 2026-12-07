@@ -1,6 +1,6 @@
 // The page's basic pieces: a number with its label, a titled section, and the states of
 // something loading (an error, a spinner, nothing to show, or a panel that keeps the last good
-// data when a refresh fails).
+// data when a refresh fails), and the plain lines a bot on another computer's tabs show.
 
 import type { ReactNode } from 'react'
 
@@ -30,6 +30,25 @@ export function ErrorBox({ error }: { error: string }) {
   return <div className="err-box">{error}</div>
 }
 
+/**
+ * A failure to read, as a page shows it: an ErrorBox for this computer's own data; for a bot on
+ * another computer (`remote`) one calm line, since the error there is already the plain words the
+ * proxy chose ("<host> needs an update to show this.", lib/channels/remote-reads.ts reachLine).
+ */
+export function ReadError({ error, remote = false }: { error: string; remote?: boolean }) {
+  return remote ? <RemoteNote>{error}</RemoteNote> : <ErrorBox error={error} />
+}
+
+/** One plain line about a bot on another computer: why something is not shown, or that it is read-only here. */
+export function RemoteNote({ children, testid = 'remote-note' }: { children: ReactNode; testid?: string }) {
+  return <div className="note small muted" role="status" data-testid={testid}>{children}</div>
+}
+
+/** The line over a tab of a bot on another computer: it can be looked at here, and changed only there. */
+export function ReadOnlyNote({ host }: { host: string }) {
+  return <RemoteNote testid="read-only-note">Read-only here. Open {host}'s dashboard to change it.</RemoteNote>
+}
+
 export function Loading({ what = 'Loading' }: { what?: string }) {
   return <div className="spin">{what}…</div>
 }
@@ -39,19 +58,21 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 /** Keeps showing stale data when a refresh fails, with the failure above it. */
-export function Panel<T>({ state, children, what }: {
+export function Panel<T>({ state, children, what, remote = false }: {
   state: { data: T | null; error: string | null; loading: boolean }
   children: (data: T) => ReactNode
   what?: string
+  /** Read from another computer: a failure is its plain line (ReadError). */
+  remote?: boolean
 }) {
   if (!state.data) {
-    if (state.error) return <ErrorBox error={state.error} />
+    if (state.error) return <ReadError error={state.error} remote={remote} />
     if (state.loading) return <Loading what={what} />
     return <Empty>Nothing to show.</Empty>
   }
   return (
     <>
-      {state.error && <div className="mb-2.5"><ErrorBox error={`${state.error} — showing the last good data`} /></div>}
+      {state.error && <div className="mb-2.5">{remote ? <RemoteNote>{state.error} Showing what it said last.</RemoteNote> : <ErrorBox error={`${state.error} — showing the last good data`} />}</div>}
       {children(state.data)}
     </>
   )

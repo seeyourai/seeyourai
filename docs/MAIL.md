@@ -121,7 +121,7 @@ it accordingly:
   trust that machine. No UI implies stronger verification than this.
 - **With sign-in required** (`seeyourai auth require on`, see
   [SECURITY](SECURITY.md#sign-in)) only hosts listed with `seeyourai auth hosts add`
-  can deliver, under their listed name; `--chat` lets one use the chats as well. Anything else that may POST (a program on this
+  can deliver, under their listed name; `--chat` lets one use the chats as well, and read (never change) its bots' boards, schedules and activity. Anything else that may POST (a program on this
   machine, a signed-in browser) is stored as `<claimed>@unverified` with
   `unverified: true`: the bot reads a warning with it, and the Machines and Bot Mail tabs
   show it apart. It is never a bare bot name or the operator, and not an address to reply to. Off, as by default: a host that

@@ -1,8 +1,10 @@
 // The PROXY half of remote bots (remote-bots.ts): `/api/chat/<bot>@<host>/…` forwarded to that
 // peer's `/api/chat/<bot>/…`. Routes are a whitelist, path segments are charset-checked, bodies
 // are capped, calls time out, and only the few headers a route needs are forwarded.
-// Beside it, one read-only route for the Chat tab's other channels:
-// `GET /api/bot/<bot>@<host>/activity?limit=` → the peer's `/api/bot/<bot>/activity` (activity()).
+// Beside it, read-only routes: the Chat tab's other channels
+// (`GET /api/bot/<bot>@<host>/activity?limit=` → the peer's `/api/bot/<bot>/activity`, activity()),
+// and the Board, Schedules and Activity tabs (readRemote(): board, boardFeed, calendar,
+// scheduleRuns, events), each a GET to the peer's own route for the bare bot.
 
 import { MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
 import { parseSurface, type Surface } from './surface.ts'
@@ -12,6 +14,7 @@ import { sleep as realSleep } from '../system/proc.ts'
 import { readBodyUpTo } from '../core/read-body.ts'
 import { type Fetch, peerBase, type RemotePeer } from './remote-bots.ts'
 import type { ChannelItem } from '../claude/channel-activity.ts'
+import { reachLine, reachProblem, remoteBoard, remoteCalendar, remoteEvents, remoteFeed, remoteScheduleRuns } from './remote-reads.ts'
 
 /** A thread id we forward: the charset chat.ts sanitizeId() keeps. */
 const THREAD_RE = /^[A-Za-z0-9_-]{1,64}$/
@@ -33,6 +36,17 @@ export const PROXY_LIMITS = {
   /** …/activity?limit=: the most items asked for (the peer's own route caps at the same). */
   activityItems: 300,
 } as const
+
+/** What the read-only tabs relay back at most, per answer: each is read whole, so each is capped. */
+export const REMOTE_READ_BYTES = {
+  board: 8 * 1024 * 1024,
+  feed: 2 * 1024 * 1024,
+  calendar: 2 * 1024 * 1024,
+  runs: 2 * 1024 * 1024,
+  events: 4 * 1024 * 1024,
+} as const
+
+type RemoteAddr = { bot: string; host: string; address: string }
 
 export interface ProxyOpts {
   /** Resolve an address's host to a discovered peer (null = not one we know). */
@@ -65,15 +79,23 @@ const readCapped = (req: Request, max: number): Promise<Uint8Array> =>
   readBodyUpTo(req, max, declared =>
     new ProxyError(413, declared !== null ? `request body is ${declared} bytes; the limit is ${max}` : `request body exceeds the ${max}-byte limit`))
 
-/** A remote's answer to a non-2xx, mapped to something the page can act on. */
-async function mapRemoteFailure(res: Response, where: string): Promise<ProxyError> {
+/** A remote's own words for a non-2xx: its `{error}`, else its text, made printable and short. */
+async function remoteDetail(res: Response): Promise<string> {
   let detail = ''
   try {
-    const t = await res.text()
+    // Only the start is kept, so only the start is read: an error page cannot fill this host's memory.
+    const t = new TextDecoder().decode(await readBodyUpTo(res, 16 * 1024, () => new Error('long')))
     try { detail = String((JSON.parse(t) as { error?: unknown }).error ?? '') } catch { detail = t }
   } catch { /* no body */ }
-  detail = detail.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 300)
-  const s = res.status
+  return detail.replace(/[^\x20-\x7e]/g, ' ').trim().slice(0, 300)
+}
+
+/** A remote's answer to a non-2xx, mapped to something the page can act on. */
+async function mapRemoteFailure(res: Response, where: string): Promise<ProxyError> {
+  return failureOf(res.status, await remoteDetail(res), where)
+}
+
+function failureOf(s: number, detail: string, where: string): ProxyError {
   if (s === 401 || s === 403) {
     return new ProxyError(502, `${where} refused this host (HTTP ${s}) — ${detail || 'it must let this machine in'}`, { remoteStatus: s })
   }
@@ -107,11 +129,14 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     return peer
   }
 
-  /** `api`: the peer's chat API (default), or its per-bot API (only for …/activity). */
-  const call = async (peer: RemotePeer, bot: string, segs: string[], init: RequestInit & { query?: URLSearchParams; timeout?: number; api?: 'chat' | 'bot' } = {}): Promise<Response> => {
-    const path = [encodeURIComponent(bot), ...segs.map(s => encodeURIComponent(s))].join('/')
+  /** `api`: the peer's chat API (default), or its per-bot API (…/activity and the read-only tabs). */
+  const call = (peer: RemotePeer, bot: string, segs: string[], init: RequestInit & { query?: URLSearchParams; timeout?: number; api?: 'chat' | 'bot' } = {}): Promise<Response> =>
+    callPath(peer, `/api/${init.api === 'bot' ? 'bot' : 'chat'}/${[encodeURIComponent(bot), ...segs.map(s => encodeURIComponent(s))].join('/')}`, init)
+
+  /** One call to the peer at `path` (already encoded), with this host's mark and nothing of the caller's. */
+  const callPath = async (peer: RemotePeer, path: string, init: RequestInit & { query?: URLSearchParams; timeout?: number } = {}): Promise<Response> => {
     const qs = init.query && [...init.query.keys()].length ? `?${init.query.toString()}` : ''
-    const url = `${peerBase(peer)}/api/${init.api === 'bot' ? 'bot' : 'chat'}/${path}${qs}`
+    const url = `${peerBase(peer)}${path}${qs}`
     const where = `remote host '${peer.name}'`
     try {
       return await doFetch(url, { method: init.method ?? 'GET', headers: { ...(init.headers as Record<string, string> | undefined), ...HOST_CALL }, body: init.body, signal: AbortSignal.timeout(init.timeout ?? timeoutMs), redirect: 'manual' })
@@ -316,9 +341,111 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     }
   }
 
+  /**
+   * The read-only tabs of a bot on another host: one GET to that host's own route for the bare
+   * bot. The query is checked and made again here (never copied), the answer is size-capped
+   * (REMOTE_READ_BYTES) and cut to what the tab draws (remote-reads.ts). When it cannot be read,
+   * the `error` is the page's own plain line (reachLine) and `reach` says which kind it is.
+   */
+  async function readRemote(req: Request, addr: RemoteAddr, path: string, query: URLSearchParams, cap: number, what: string, shape: (raw: unknown) => unknown): Promise<Response> {
+    try {
+      if (req.method.toUpperCase() !== 'GET') throw new ProxyError(405, 'GET only')
+      const peer = await target(addr.host)
+      const where = `remote host '${peer.name}'`
+      const res = await callPath(peer, path, { query })
+      if (res.status >= 300 && res.status < 400) throw new ProxyError(502, `${where} answered with a redirect, which is not followed`)
+      if (!res.ok) {
+        const detail = await remoteDetail(res)
+        const e = failureOf(res.status, detail, where)
+        e.extra.detail = detail
+        throw e
+      }
+      const bytes = await readBodyUpTo(res, cap, () => new ProxyError(502, `${where} sent a larger ${what} than this host relays (${cap} bytes)`))
+      let body: unknown
+      try { body = JSON.parse(new TextDecoder().decode(bytes)) } catch { throw new ProxyError(502, `${where} sent a response that is not JSON`) }
+      return Response.json(shape(body), { headers: nostore })
+    } catch (err) {
+      if (!(err instanceof ProxyError)) return jsonError(500, err instanceof Error ? err.message : String(err), { remote: addr.address })
+      // A request this host refused itself says so; anything about the other host is one plain line.
+      if (err.status === 400 || err.status === 405) return jsonError(err.status, err.message, { remote: addr.address })
+      const remoteStatus = typeof err.extra.remoteStatus === 'number' ? err.extra.remoteStatus : undefined
+      const reach = reachProblem(err.status, remoteStatus, String(err.extra.detail ?? err.message))
+      return jsonError(err.status, reachLine(reach, addr.bot, addr.host), { remote: addr.address, reach, detail: err.message, ...(remoteStatus ? { remoteStatus } : {}) })
+    }
+  }
+
+  /** A whole number from `min` to `max` in `url`'s `name`, or absent; anything else is a 400. */
+  const whole = (url: URL, name: string, min: number, max: number): number | undefined => {
+    const raw = url.searchParams.get(name)
+    if (raw === null) return undefined
+    if (!/^\d{1,6}$/.test(raw) || Number(raw) < min) throw new ProxyError(400, `${name} must be a whole number from ${min}`)
+    return Math.min(max, Number(raw))
+  }
+  /** Run `f`, answering a bad query with its 400 (before any peer is asked). */
+  const checked = async (addr: RemoteAddr, f: () => Promise<Response>): Promise<Response> => {
+    try {
+      return await f()
+    } catch (err) {
+      if (err instanceof ProxyError) return jsonError(err.status, err.message, { remote: addr.address })
+      throw err
+    }
+  }
+  const botPath = (addr: RemoteAddr, ...segs: string[]) => `/api/bot/${[addr.bot, ...segs].map(encodeURIComponent).join('/')}`
+
+  /** GET /api/bot/<bot>@<host>/board → /api/bot/<bot>/board there: the Board tab and a card's page. */
+  const board = (req: Request, _url: URL, addr: RemoteAddr) =>
+    readRemote(req, addr, botPath(addr, 'board'), new URLSearchParams(), REMOTE_READ_BYTES.board, 'board', raw => remoteBoard(raw, addr.address))
+
+  /** GET /api/bot/<bot>@<host>/board/feed?limit=&before=&id= → the same there: the board Timeline and a card's own lines. */
+  const boardFeed = (req: Request, url: URL, addr: RemoteAddr) => checked(addr, async () => {
+    const q = new URLSearchParams()
+    const limit = whole(url, 'limit', 1, 200)
+    if (limit) q.set('limit', String(limit))
+    const before = url.searchParams.get('before')
+    if (before !== null) {
+      if (!/^[0-9TZ:.+-]{1,40}$/.test(before)) throw new ProxyError(400, 'bad before=')
+      q.set('before', before)
+    }
+    const id = url.searchParams.get('id')
+    if (id !== null) {
+      if (!/^[A-Za-z0-9._-]{1,80}$/.test(id)) throw new ProxyError(400, 'bad id=')
+      q.set('id', id)
+    }
+    return readRemote(req, addr, botPath(addr, 'board', 'feed'), q, REMOTE_READ_BYTES.feed, 'board feed', raw => remoteFeed(raw, addr.address))
+  })
+
+  /** GET /api/calendar?bot=<bot>@<host>&days= → /api/calendar?bot=<bot>&days= there: the Schedules tab's days ahead. */
+  const calendar = (req: Request, url: URL, addr: RemoteAddr) => checked(addr, async () => {
+    const q = new URLSearchParams({ bot: addr.bot })
+    const days = whole(url, 'days', 1, 30)
+    if (days) q.set('days', String(days))
+    return readRemote(req, addr, '/api/calendar', q, REMOTE_READ_BYTES.calendar, 'calendar', raw => remoteCalendar(raw, addr.bot, addr.address))
+  })
+
+  /** GET /api/schedules/runs?bot=<bot>@<host>&days= → the same for the bare bot there: did its schedules run. */
+  const scheduleRuns = (req: Request, url: URL, addr: RemoteAddr) => checked(addr, async () => {
+    const q = new URLSearchParams({ bot: addr.bot })
+    const days = whole(url, 'days', 1, 7)
+    if (days) q.set('days', String(days))
+    return readRemote(req, addr, '/api/schedules/runs', q, REMOTE_READ_BYTES.runs, 'run history', raw => remoteScheduleRuns(raw, addr.bot, addr.address))
+  })
+
+  /** GET /api/activity?bot=<bot>@<host>&limit= → the same for the bare bot there: the Activity tab's list. */
+  const events = (req: Request, url: URL, addr: RemoteAddr) => checked(addr, async () => {
+    const q = new URLSearchParams({ bot: addr.bot })
+    const limit = whole(url, 'limit', 1, 1000)
+    if (limit) q.set('limit', String(limit))
+    return readRemote(req, addr, '/api/activity', q, REMOTE_READ_BYTES.events, 'activity log', raw => remoteEvents(raw, addr.bot, addr.address))
+  })
+
   return {
     handle,
     activity,
+    board,
+    boardFeed,
+    calendar,
+    scheduleRuns,
+    events,
     /** For the remote chat socket: resolve + read, throwing a plain Error on failure. */
     async read(addr: { bot: string; host: string }, tid: string): Promise<ChatMessage[]> {
       if (!THREAD_RE.test(tid)) throw new Error('bad thread id')

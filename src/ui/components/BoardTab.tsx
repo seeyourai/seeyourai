@@ -8,6 +8,8 @@
 // (components/TaskPage.tsx), where it is read and changed. What the person changes is mailed to the bot (the daemon does that).
 // Ideas (Backlog.md's drafts) sit above the lanes: noted, not accepted. Accept puts one last in the queue;
 // a queued task's page can send it back. The default statuses are shown as Queue, Now and Done (laneName).
+// `readOnly` (a bot on another computer, its board read from there): the same lanes, cards and
+// Timeline, and no way to change anything: no add, drag or Accept, and a line saying where to.
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
@@ -25,7 +27,7 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle, ItemActions }
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import { ErrorBox } from './basics.tsx'
+import { ErrorBox, ReadError, RemoteNote } from './basics.tsx'
 import { PriorityChip, WhoChip } from './board-chips.tsx'
 import { Section } from './Section.tsx'
 import { TimelineView } from './Timeline.tsx'
@@ -34,8 +36,9 @@ export { PriorityChip } from './board-chips.tsx'
 
 type Act = (a: BoardAction) => Promise<boolean>
 
-export function BoardTab({ bot }: { bot: string }) {
-  const poll = usePoll(() => api.board(bot), 15_000, [bot])
+export function BoardTab({ bot, readOnly = false }: { bot: string; readOnly?: boolean }) {
+  // Another computer is asked less often: each read is a call across the network.
+  const poll = usePoll(() => api.board(bot), readOnly ? 30_000 : 15_000, [bot])
   // What a change answered, until the next poll brings the files' own word.
   const [mine, setMine] = useState<BotBoard | null>(null)
   useEffect(() => setMine(null), [poll.data])
@@ -46,6 +49,7 @@ export function BoardTab({ bot }: { bot: string }) {
   const onSort = (m: SortMode) => { setSort(m); writeSort(deviceKV, m) }
 
   const act: Act = async a => {
+    if (readOnly) return false // nothing that changes the board is drawn; this is the backstop
     setError(null)
     try {
       setMine(await api.boardChange(bot, a))
@@ -64,7 +68,7 @@ export function BoardTab({ bot }: { bot: string }) {
   useEffect(() => setView('board'), [bot])
   const onTimeline = view === 'timeline'
 
-  if (!board) return poll.error ? <ErrorBox error={poll.error} /> : <div className="spin">Loading the board…</div>
+  if (!board) return poll.error ? <ReadError error={poll.error} remote={readOnly} /> : <div className="spin">Loading the board…</div>
   return (
     <>
       <Tabs value={view} onValueChange={v => setView(v as 'board' | 'timeline')} className="mb-3">
@@ -74,17 +78,21 @@ export function BoardTab({ bot }: { bot: string }) {
         </TabsList>
       </Tabs>
       {error && <ErrorBox error={error} />}
-      {poll.error && !error && <ErrorBox error={`${poll.error}. Showing the last good board.`} />}
+      {poll.error && !error && (readOnly
+        ? <RemoteNote>{poll.error} Showing the board as it was.</RemoteNote>
+        : <ErrorBox error={`${poll.error}. Showing the last good board.`} />)}
       {onTimeline
         ? <TimelineView bot={bot} statuses={board.statuses} />
-        : <BoardView bot={bot} board={board} act={act} onOpen={onOpen} sort={sort} onSort={onSort} />}
+        : <BoardView bot={bot} board={board} act={act} onOpen={onOpen} sort={sort} onSort={onSort} readOnly={readOnly} />}
     </>
   )
 }
 
 /** The lanes and their cards, for a board already read. */
-export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_SORT, onSort = () => {}, now = Date.now() }: {
+export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_SORT, onSort = () => {}, now = Date.now(), readOnly = false }: {
   bot: string; board: Board; act: Act
+  /** Look, do not touch: no add, no drag, no Accept (a bot on another computer). */
+  readOnly?: boolean
   /** What a tap on a card does: open its page. */
   onOpen?: (id: string) => void
   /** How the lanes are ordered, and what changes it. */
@@ -124,17 +132,17 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
             </SelectContent>
           </Select>
         </div>
-        <span className="text-xs text-faint min-w-0">{SORT_INFO[sort].hint}</span>
+        <span className="text-xs text-faint min-w-0">{readOnly ? SORT_INFO[sort].hint.replace(/\. Open a card to move it$/, '') : SORT_INFO[sort].hint}</span>
       </div>
       {!board.tasks.length && (
         <UiCard className="mb-3 border border-dashed border-border px-3.5 py-3 leading-[1.45] ring-0" data-testid="board-empty">
           <b>Nothing on {bot}'s board yet.</b>
           <span className="muted">
-            {' '}As {bot} works it keeps its to-do list here, and anything it needs from you shows up assigned to you. You can add a task too.
+            {' '}As {bot} works it keeps its to-do list here, and anything it needs from you shows up assigned to you.{readOnly ? '' : ' You can add a task too.'}
           </span>
         </UiCard>
       )}
-      <Ideas ideas={ideas} act={act} />
+      <Ideas ideas={ideas} act={act} readOnly={readOnly} />
       <div className="mb-2 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-2 [-webkit-overflow-scrolling:touch] max-desk:overscroll-x-contain" data-testid="board-lanes">
         {board.statuses.map(status => {
           const finished = isDone(status, board.statuses)
@@ -152,15 +160,15 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
               className="min-w-0 flex-[0_0_min(84vw,320px)] snap-start desk:min-w-60 desk:flex-1 desk:snap-align-none"
               data-lane={status}
               onDragOver={e => {
-                if (!drag || !droppable(status)) return
+                if (readOnly || !drag || !droppable(status)) return
                 e.preventDefault()
                 if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.testid === 'lane-cards' || (e.target as HTMLElement).dataset.slot === 'card') setOver({ lane: status, index: others.length })
               }}
-              onDrop={e => { e.preventDefault(); drop(status) }}
+              onDrop={e => { e.preventDefault(); if (!readOnly) drop(status) }}
             >
               <UiCard className={cn('gap-0 py-0', hot && 'ring-2 ring-brand')}>
-              <LaneHead title={laneName(status, board.statuses)} count={cards.length} addLabel={`Add a task to ${laneName(status, board.statuses)}`} onAdd={() => setAdding(adding === status ? null : status)} />
-              {adding === status && (
+              <LaneHead title={laneName(status, board.statuses)} count={cards.length} addLabel={`Add a task to ${laneName(status, board.statuses)}`} onAdd={readOnly ? undefined : () => setAdding(adding === status ? null : status)} />
+              {!readOnly && adding === status && (
                 <AddCard
                   onAdd={async title => { if (await act({ action: 'add', title, status, assignee: [`@${bot}`] })) setAdding(null) }}
                   onCancel={() => setAdding(null)}
@@ -177,6 +185,7 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
                       follow={follow}
                       position={numbered ? i + 1 : undefined}
                       dragging={drag === c.id}
+                      draggable={!readOnly}
                       onOpen={() => onOpen(c.id)}
                       onDragStart={() => setDrag(c.id)}
                       onDragEnd={() => { setDrag(null); setOver(null) }}
@@ -203,7 +212,7 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
 const IDEAS_SHOWN = 3
 
 /** Ideas: what is noted but not asked for. Each has an Accept button; accepted, it is last in the queue. */
-function Ideas({ ideas, act }: { ideas: BoardTask[]; act: Act }) {
+function Ideas({ ideas, act, readOnly = false }: { ideas: BoardTask[]; act: Act; readOnly?: boolean }) {
   const [all, setAll] = useState(false)
   const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
@@ -212,12 +221,12 @@ function Ideas({ ideas, act }: { ideas: BoardTask[]; act: Act }) {
     <Section
       title="Ideas"
       note={<>{ideas.length} · noted, not accepted yet</>}
-      action={<PlusButton label="Note an idea" onClick={() => setAdding(!adding)} />}
+      action={readOnly ? undefined : <PlusButton label="Note an idea" onClick={() => setAdding(!adding)} />}
       testid="board-ideas"
       className="mb-3"
     >
       <UiCard className="gap-0 py-0">
-        {adding && (
+        {!readOnly && adding && (
           <AddCard
             placeholder="An idea, not asked for yet"
             onAdd={async title => { if (await act({ action: 'idea', title })) setAdding(false) }}
@@ -232,9 +241,11 @@ function Ideas({ ideas, act }: { ideas: BoardTask[]; act: Act }) {
                   <ItemTitle className="line-clamp-none text-[13.5px] [overflow-wrap:anywhere]">{i.title}</ItemTitle>
                   {i.description && <ItemDescription className="text-[12.5px]">{i.description}</ItemDescription>}
                 </ItemContent>
-                <ItemActions>
-                  <Button size="sm" disabled={busy === i.id} onClick={() => { setBusy(i.id); void act({ action: 'accept', id: i.id }).then(() => setBusy(null)) }} aria-label={`Accept ${i.title}`}>Accept</Button>
-                </ItemActions>
+                {!readOnly && (
+                  <ItemActions>
+                    <Button size="sm" disabled={busy === i.id} onClick={() => { setBusy(i.id); void act({ action: 'accept', id: i.id }).then(() => setBusy(null)) }} aria-label={`Accept ${i.title}`}>Accept</Button>
+                  </ItemActions>
+                )}
               </Item>
             ))}
             {!all && ideas.length > IDEAS_SHOWN && <MoreButton onClick={() => setAll(true)}>Show all {ideas.length}</MoreButton>}
@@ -246,13 +257,13 @@ function Ideas({ ideas, act }: { ideas: BoardTask[]; act: Act }) {
   )
 }
 
-/** The lane's title row: its name, how many cards, and the + that opens its add form. */
-function LaneHead({ title, count, addLabel, onAdd }: { title: string; count: number; addLabel: string; onAdd: () => void }) {
+/** The lane's title row: its name, how many cards, and the + that opens its add form (none without `onAdd`). */
+function LaneHead({ title, count, addLabel, onAdd }: { title: string; count: number; addLabel: string; onAdd?: () => void }) {
   return (
     <header className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-[13px]">
       <b>{title}</b>
       <span className="font-mono text-[11.5px] text-faint">{count}</span>
-      <span className="ml-auto"><PlusButton label={addLabel} onClick={onAdd} /></span>
+      {onAdd && <span className="ml-auto"><PlusButton label={addLabel} onClick={onAdd} /></span>}
     </header>
   )
 }
@@ -266,8 +277,10 @@ function MoreButton({ onClick, children }: { onClick: () => void; children: Reac
   return <Button variant="outline" size="sm" className="w-full border-dashed text-[12.5px]" onClick={onClick}>{children}</Button>
 }
 
-function BoardCard({ task, bot, now, follow, position, dragging, onOpen, onDragStart, onDragEnd, onOver }: {
+function BoardCard({ task, bot, now, follow, position, dragging, draggable = true, onOpen, onDragStart, onDragEnd, onOver }: {
   task: BoardTask; bot: string; now: number; follow: 'updated' | 'created' | null; dragging: boolean
+  /** It can be dragged to another lane or place (not on a read-only board). */
+  draggable?: boolean
   /** Its place in the queue (1 = next), in the first lane of the Queue; none elsewhere. */
   position?: number
   onOpen: () => void; onDragStart: () => void; onDragEnd: () => void; onOver: (after: boolean) => void
@@ -277,15 +290,16 @@ function BoardCard({ task, bot, now, follow, position, dragging, onOpen, onDragS
     <UiCard
       role="article"
       size="sm"
-      className={cn('shrink-0 cursor-grab gap-0 bg-raised px-3 py-2.5 text-left outline-none ring-border hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-info', dragging && 'opacity-40')}
-      draggable
+      className={cn('shrink-0 gap-0 bg-raised px-3 py-2.5 text-left outline-none ring-border hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-info', draggable ? 'cursor-grab' : 'cursor-pointer', dragging && 'opacity-40')}
+      draggable={draggable}
       data-task={task.id}
       onClick={onOpen}
       onKeyDown={e => { if (e.key === 'Enter') onOpen() }}
       tabIndex={0}
-      onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', task.id); onDragStart() }}
+      onDragStart={e => { if (!draggable) return; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', task.id); onDragStart() }}
       onDragEnd={onDragEnd}
       onDragOver={e => {
+        if (!draggable) return
         e.preventDefault()
         e.stopPropagation()
         const r = e.currentTarget.getBoundingClientRect()

@@ -861,8 +861,9 @@ export const api = {
   capacity: (window: CapacityWindow) => getJSON<Capacity>(`/api/capacity?window=${window}`),
   /** Read the plan meter live, once, and update the cached reading. Full access only. */
   refreshPlan: () => postJSON<PlanMeter>('/api/capacity/plan', {}),
-  calendar: () => getJSON<Calendar>('/api/calendar'),
-  scheduleRuns: (days = 7) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}`),
+  /** `bot`: one bot's; a bot on another computer (`bot@host`) is read from there, through this one. */
+  calendar: (bot?: string) => getJSON<Calendar>(`/api/calendar${bot ? `?bot=${encodeURIComponent(bot)}` : ''}`),
+  scheduleRuns: (days = 7, bot?: string) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}${bot ? `&bot=${encodeURIComponent(bot)}` : ''}`),
   scheduleDetail: (bot: string, name: string) =>
     getJSON<ScheduleDetail>(`/api/schedules/detail?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
   /** One change to a schedule file (commands/schedule-routes.ts); the bot is mailed a line about it. */

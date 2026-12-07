@@ -1,5 +1,6 @@
 // A bot's page: its tab bar, and the two tabs that are new here, Chat and Activity (the Activity
-// page's list, components/ActivityFeed.tsx, under the bot's permission log). The other tabs hold the page's existing panels,
+// page's list, components/ActivityFeed.tsx, under the bot's permission log; read-only for a bot
+// on another computer). The other tabs hold the page's existing panels,
 // moved (views/BotPage.tsx).
 
 import type { ReactNode } from 'react'
@@ -75,11 +76,15 @@ export function BotChatTab({ bot, channels, filterHere = false, rightNow = false
   return rightNow ? <RightNowSplit bot={bot}>{chat}</RightNowSplit> : chat
 }
 
-/** What the bot did: its chat, Telegram, mail, restarts and problems. The Activity page's list, filtered to it. */
-export function BotActivityTab({ bot }: { bot: string }) {
+/**
+ * What the bot did: its chat, Telegram, mail, restarts and problems. The Activity page's list, filtered to it.
+ * `readOnly`: a bot on another computer, its list read from there; its permission prompts are
+ * answered there, so they are not shown here.
+ */
+export function BotActivityTab({ bot, readOnly = false }: { bot: string; readOnly?: boolean }) {
   return (
     <SectionStack>
-      <PermissionLog bot={bot} />
+      {!readOnly && <PermissionLog bot={bot} />}
       <ActivityFeed bot={bot} />
     </SectionStack>
   )

@@ -1,14 +1,14 @@
 // Schedule — did the routines run (the last 7 days, read from the transcripts), then the next
 // seven days of firings, plus the always-on ones. Every schedule named anywhere on the page is a
-// link to its own page (ScheduleDetailView). Above them: a bot filter (not on a bot's own tab), the
-// problems-first order and a filter by name.
+// link to its own page (ScheduleDetailView), except a bot on another computer's (ScheduleLink). Above
+// them: a bot filter (not on a bot's own tab), the problems-first order and a filter by name.
 //
 // Why an always-on section: a day with a routine firing 30 times must not render
 // as "No routines scheduled" just because frequent routines are summarised
 // separately from discrete
 // ones. An empty-looking day must say what is actually running.
 
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { api, clock, describeRunView, lastDayLine, relative, type CalDay, type Calendar, type Recurring, type ScheduleRuns } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
@@ -20,12 +20,26 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScheduleFormModal, startForm, type FormTarget } from '../components/ScheduleForm.tsx'
 import { scheduleHref } from '../links.ts'
+import { isRemoteBot } from '../chat-timeline.ts'
 import { botChips, botStillThere, isProblem, listRows, nameMatches, readPrefs, runsOfBot, visibleRows, writePrefs, type ListFilter, type ListPrefs, type ListRow } from '../schedule-list.ts'
 
 /** This browser's storage; none in a test or a private window (then nothing is remembered). */
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
 
-const Chevron = () => <span className="go" aria-hidden>›</span>
+/** A row's bot, by name: a bot on another computer without its computer (its own tab says which). */
+const botLabel = (bot: string) => bot.replace(/@.*$/, '')
+
+/** The mark that says a row opens a page: none for a bot on another computer (ScheduleLink). */
+const Chevron = ({ bot }: { bot: string }) => (isRemoteBot(bot) ? null : <span className="go" aria-hidden>›</span>)
+
+/**
+ * A row that opens the schedule's own page. A schedule of a bot on another computer has no page
+ * here (its page reads and changes it on that computer), so its row is plain, not a link.
+ */
+function ScheduleLink({ bot, schedule, className, children }: { bot: string; schedule: string; className: string; children: ReactNode }) {
+  if (isRemoteBot(bot)) return <div className={className.replace(/\brow-link\b/, '').trim()}>{children}</div>
+  return <Link to={scheduleHref(bot, schedule)} className={className}>{children}</Link>
+}
 
 function cadence(r: Recurring): string {
   const parts: string[] = []
@@ -44,16 +58,16 @@ export function RecurringCard({ r }: { r: Recurring }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="card">
-      <Link to={scheduleHref(r.bot, r.schedule)} className="row between row-link">
+      <ScheduleLink bot={r.bot} schedule={r.schedule} className="row between row-link">
         <span className="row gap-2 min-w-0">
           <BotPicture bot={r.bot} size="xs" />
           <b className="run-name">{r.schedule}</b>
         </span>
         <span className="row gap-1.5">
           {r.next && <span className="tiny faint mono-sm">{relative(r.next)}</span>}
-          <Chevron />
+          <Chevron bot={r.bot} />
         </span>
-      </Link>
+      </ScheduleLink>
       <div className="small muted mt-1.5">{cadence(r)}</div>
       <div className="tiny faint mono-sm mt-1.5">{r.cron}</div>
 
@@ -96,13 +110,13 @@ export function Day({ day, alwaysOn }: { day: CalDay; alwaysOn: Recurring[] }) {
       ) : (
         <div className="card list mt-2">
           {day.events.map((e, i) => (
-            <Link to={scheduleHref(e.bot, e.schedule)} className="item row-link" key={`${e.iso}-${e.schedule}-${i}`}>
+            <ScheduleLink bot={e.bot} schedule={e.schedule} className="item row-link" key={`${e.iso}-${e.schedule}-${i}`}>
               <span className="when">{clock(e.iso)}</span>
               <BotPicture bot={e.bot} size="xs" />
               <span>{e.schedule}</span>
-              <span className="small faint ml-auto">{e.bot}</span>
-              <Chevron />
-            </Link>
+              <span className="small faint ml-auto">{botLabel(e.bot)}</span>
+              <Chevron bot={e.bot} />
+            </ScheduleLink>
           ))}
         </div>
       )}
@@ -117,15 +131,15 @@ export function NotDone({ items }: { items: NonNullable<Calendar['unfinished']> 
       <div className="h2">Not done</div>
       <div className="card list">
         {items.map(r => (
-          <Link to={scheduleHref(r.bot, r.schedule)} className="item row-link" key={`${r.bot}-${r.schedule}`}>
+          <ScheduleLink bot={r.bot} schedule={r.schedule} className="item row-link" key={`${r.bot}-${r.schedule}`}>
             <span className="when">{clock(r.at)}</span>
             <BotPicture bot={r.bot} size="xs" />
             <span>
               {r.schedule} <span className="small muted">{r.text}</span>
             </span>
-            <span className="small faint ml-auto">{r.bot}</span>
-            <Chevron />
-          </Link>
+            <span className="small faint ml-auto">{botLabel(r.bot)}</span>
+            <Chevron bot={r.bot} />
+          </ScheduleLink>
         ))}
       </div>
     </>
@@ -189,7 +203,7 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
           {rows.map(({ bot, name, last, paused }) => {
             const d = last && describeRunView(last)
             return (
-              <Link to={scheduleHref(bot, name)} className="item run-row row-link" key={`${bot}-${name}`}>
+              <ScheduleLink bot={bot} schedule={name} className="item run-row row-link" key={`${bot}-${name}`}>
                 <BotPicture bot={bot} size="xs" />
                 <div className="min-w-0 flex-1">
                   <div className="row between gap-2">
@@ -197,15 +211,15 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                       <b className="run-name">{name}</b>
                       {paused && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
                     </span>
-                    <span className="small faint">{bot}</span>
+                    <span className="small faint">{botLabel(bot)}</span>
                   </div>
                   <div className={`small run-last ${paused ? 'faint' : d ? (d.tone ? `run-${d.tone}` : '') : 'faint'}`}>
                     {paused ? 'paused: it does not run by itself' : null}
                     {paused ? null : d ? <><span className="run-mark">{d.mark}</span> {d.text}</> : `no runs in the last ${data.days} days`}
                   </div>
                 </div>
-                <Chevron />
-              </Link>
+                <Chevron bot={bot} />
+              </ScheduleLink>
             )
           })}
         </div>
@@ -218,14 +232,20 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
   )
 }
 
-/** `bot`: only that bot's routines (its page's Schedules tab). */
-export function AgendaView({ bot }: { bot?: string } = {}) {
+/**
+ * `bot`: only that bot's routines (its page's Schedules tab). `readOnly`: a bot on another
+ * computer, read from there: no New schedule, rows that do not open a page, and a line saying
+ * where to change them.
+ */
+export function AgendaView({ bot, readOnly = false }: { bot?: string; readOnly?: boolean } = {}) {
   // The bot filter and the order are remembered on this device; the words are not.
   const [prefs, setPrefsState] = useState<ListPrefs>(() => readPrefs(kv))
   const [query, setQuery] = useState('')
   const setPrefs = (p: ListPrefs) => { setPrefsState(p); writePrefs(kv, p) }
-  const cal = usePoll(() => api.calendar(), 30_000)
-  const runs = usePoll(() => api.scheduleRuns(), 60_000)
+  // A bot on another computer is asked for its own only (this computer's list does not have it).
+  const remote = readOnly && !!bot
+  const cal = usePoll(() => api.calendar(remote ? bot : undefined), remote ? 60_000 : 30_000, [remote ? bot : ''])
+  const runs = usePoll(() => api.scheduleRuns(7, remote ? bot : undefined), 60_000, [remote ? bot : ''])
 
   const all = useMemo(() => (runs.data ? listRows(runs.data) : []), [runs.data])
   // A bot's own tab is that bot, whatever was chosen on the all-bots page.
@@ -243,12 +263,16 @@ export function AgendaView({ bot }: { bot?: string } = {}) {
 
   return (
     <>
-      <div className="mb-3 flex items-center justify-end">
-        <Button size="sm" onClick={openNew} disabled={!botNames.length} data-testid="new-schedule">New schedule</Button>
-      </div>
-      <ScheduleFormModal target={form} onClose={() => setForm(null)} onSaved={done => { setForm(null); navigate(scheduleHref(done.bot, done.name)) }} />
+      {!remote && (
+        <>
+          <div className="mb-3 flex items-center justify-end">
+            <Button size="sm" onClick={openNew} disabled={!botNames.length} data-testid="new-schedule">New schedule</Button>
+          </div>
+          <ScheduleFormModal target={form} onClose={() => setForm(null)} onSaved={done => { setForm(null); navigate(scheduleHref(done.bot, done.name)) }} />
+        </>
+      )}
       {mine.length > 0 && <Filters rows={mine} bot={bot} prefs={prefs} query={query} onPrefs={setPrefs} onQuery={setQuery} />}
-      <Panel state={cal} what="Reading schedules">
+      <Panel state={cal} what="Reading schedules" remote={remote}>
         {c0 => {
           const c = calendarWhere(c0, keep)
           return (
