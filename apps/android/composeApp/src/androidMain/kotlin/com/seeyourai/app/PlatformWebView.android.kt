@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.util.Log
 import android.view.ViewGroup
@@ -87,6 +89,7 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                 TelecomCallPlatform(context.applicationContext, micGate::request, askNotifications),
                 AndroidCallPlatform(context.applicationContext, micGate::request, askNotifications),
             ),
+            after = { ms, run -> Handler(Looper.getMainLooper()).postDelayed(run, ms) },
         )
     }
     // Updates from this dashboard (AppUpdater): asked once the first page has loaded (its session

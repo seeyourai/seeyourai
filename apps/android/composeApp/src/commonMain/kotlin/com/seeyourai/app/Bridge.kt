@@ -36,7 +36,7 @@ package com.seeyourai.app
  *                             sends none, and its notification has no Mute).
  *   call.speaker {on}         v4. Sound to the speaker, or back to where it was (earpiece, wired or
  *                             Bluetooth headset). Resolves {speaker, speakerAvailable, route} as it
- *                             is at that moment; rejects "failed" when it cannot switch now.
+ *                             is once Android has moved the sound (or 1.5 s passed); rejects "failed" when it cannot switch now.
  * Updates (capability `update`, AppUpdate.kt; 1 = check only, 2 = the page may also install):
  *   app.checkUpdate {}        Ask the dashboard for a newer build now (the app also asks once a
  *                             page has loaded). Resolves {available, versionName?, versionCode?}.
@@ -200,8 +200,9 @@ class BridgeDispatcher(
                 when {
                     call.state != CallState.Active -> reply(BridgeReply.Err("failed", "no call is on"))
                     !call.audio.speakerAvailable -> reply(BridgeReply.Err("failed", "the speaker cannot be switched now"))
-                    !call.speaker(on) -> reply(BridgeReply.Err("failed", "Android would not switch the sound"))
-                    else -> reply(BridgeReply.Ok(call.audio.toPage()))
+                    else -> call.speakerThen(on) { ok ->
+                        reply(if (ok) BridgeReply.Ok(call.audio.toPage()) else BridgeReply.Err("failed", "Android would not switch the sound"))
+                    }
                 }
             }
             "app.checkUpdate" -> {

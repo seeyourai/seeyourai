@@ -469,9 +469,12 @@ class SpeakerAndMuteTest {
         c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone))
         d.handle("call.speaker", mapOf("on" to "yes")) { reply = it }
         assertEquals("bad-args", (reply as BridgeReply.Err).code)
+        reply = null
         d.handle("call.speaker", mapOf("on" to true)) { reply = it }
-        assertEquals(BridgeReply.Ok(mapOf("speaker" to false, "speakerAvailable" to true, "route" to "earpiece")), reply)
+        assertNull(reply) // asked, not answered: Android has not moved the sound yet
         assertEquals(listOf(AudioRoute.Speaker), p.routeAsks)
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phone))
+        assertEquals(BridgeReply.Ok(mapOf("speaker" to true, "speakerAvailable" to true, "route" to "speaker")), reply)
         d.handle("call.muted", mapOf("muted" to 1)) { reply = it }
         assertEquals("bad-args", (reply as BridgeReply.Err).code)
         d.handle("call.muted", mapOf("muted" to true)) { reply = it }
@@ -493,5 +496,115 @@ class SpeakerAndMuteTest {
             """{"event":"call.audio","data":{"speaker":false,"speakerAvailable":true,"route":"earpiece"}}""",
             eventJson("call.audio", CallAudio(route = AudioRoute.Earpiece, available = setOf(AudioRoute.Earpiece, AudioRoute.Speaker)).toPage()),
         )
+    }
+}
+
+class SpeakerRouteTest {
+    private val phone = setOf(AudioRoute.Earpiece, AudioRoute.Speaker)
+
+    private class Clock {
+        val timers = mutableListOf<Pair<Long, () -> Unit>>()
+        fun after(ms: Long, run: () -> Unit) { timers += ms to run }
+        fun fire() { val t = timers.toList(); timers.clear(); t.forEach { it.second() } }
+    }
+
+    private fun rig(): Triple<FakePlatform, CallController, Clock> {
+        val p = FakePlatform()
+        val clock = Clock()
+        val c = CallController(p, clock::after)
+        c.start("mybot") {}
+        p.answer()
+        return Triple(p, c, clock)
+    }
+
+    @Test fun aCallThatOpensOnTheSpeakerIsMovedToTheEarpieceWithoutTellingThePage() {
+        val (p, c, _) = rig()
+        val events = mutableListOf<Map<String, Any?>>()
+        c.onPageEvent = { _, d -> events += d }
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phone)) // the last call ended on the speaker
+        assertEquals(listOf(AudioRoute.Earpiece), p.routeAsks)
+        assertFalse(c.audio.speaker)
+        assertEquals(emptyList(), events)
+        c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone))
+        assertEquals(listOf<Any?>("earpiece"), events.map { it["route"] })
+        // Only the first report is corrected: a later Speaker is the person's choice.
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phone))
+        assertEquals(1, p.routeAsks.size)
+        assertTrue(c.audio.speaker)
+    }
+
+    @Test fun ifAndroidWillNotMoveItTheSpeakerIsShownAsItIs() {
+        val (p, c, _) = rig()
+        p.routes = false
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phone))
+        assertTrue(c.audio.speaker)
+    }
+
+    @Test fun aNewCallStartsFreshAfterOneThatEndedOnTheSpeaker() {
+        val (p, c, _) = rig()
+        c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone))
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phone))
+        assertTrue(c.audio.speaker)
+        c.end()
+        c.start("mybot") {}
+        p.answer()
+        assertNull(c.audio.route)
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phone))
+        assertEquals(listOf(AudioRoute.Earpiece), p.routeAsks)
+        assertFalse(c.audio.speaker)
+    }
+
+    @Test fun aHeadsetStartIsLeftAlone() {
+        val (p, c, _) = rig()
+        c.routeChanged(RouteInfo(AudioRoute.Bluetooth, phone + AudioRoute.Bluetooth))
+        assertEquals(emptyList(), p.routeAsks)
+        assertEquals(AudioRoute.Bluetooth, c.audio.route)
+    }
+
+    @Test fun speakerRepliesOnlyAfterTheRouteMoved() {
+        val (_, c, clock) = rig()
+        c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone))
+        var got: Boolean? = null
+        var speakerAtReply: Boolean? = null
+        c.speakerThen(true) { got = it; speakerAtReply = c.audio.speaker }
+        assertNull(got)
+        c.routeChanged(RouteInfo(AudioRoute.Speaker, phone))
+        assertEquals(true, got)
+        assertEquals(true, speakerAtReply) // the state as it now is, not before
+        clock.fire() // the timeout later does nothing
+        assertEquals(true, got)
+    }
+
+    @Test fun speakerRepliesWithWhereTheSoundIsWhenAndroidDoesNotMoveIt() {
+        val (_, c, clock) = rig()
+        c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone))
+        var calls = 0
+        var speakerAtReply: Boolean? = null
+        c.speakerThen(true, 1500) { calls++; speakerAtReply = c.audio.speaker }
+        assertEquals(1500L, clock.timers.single().first)
+        c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone)) // Android refused, said so
+        assertEquals(0, calls)
+        clock.fire()
+        assertEquals(1, calls)
+        assertEquals(false, speakerAtReply)
+    }
+
+    @Test fun speakerAlreadySoOrImpossibleAnswersAtOnce() {
+        val (_, c, _) = rig()
+        var got: Boolean? = null
+        c.speakerThen(true) { got = it }
+        assertEquals(false, got) // no route known yet
+        c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone))
+        c.speakerThen(false) { got = it }
+        assertEquals(true, got) // already so
+    }
+
+    @Test fun aCallThatEndsWhileWaitingAnswersNo() {
+        val (_, c, _) = rig()
+        c.routeChanged(RouteInfo(AudioRoute.Earpiece, phone))
+        var got: Boolean? = null
+        c.speakerThen(true) { got = it }
+        c.end()
+        assertEquals(false, got)
     }
 }

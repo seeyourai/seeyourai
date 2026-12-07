@@ -292,8 +292,9 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     action, a headset plugged in or connected). Anything else in it is ignored, and so is one with
     no call on.
   - page to app: `call('call.speaker', { on: boolean })`. The app answers with the same
-    `{speaker, speakerAvailable, route}`, or fails (`failed`) when there is no call or nothing to
-    switch to. Switching off goes back to where the sound was before (a Bluetooth headset, not the
+    `{speaker, speakerAvailable, route}` as it is once Android has moved the sound (the wait is at
+    most 1.5 s; after that, where it is), or fails (`failed`) when there is no call or nothing to
+    switch to. A call always starts off the speaker. Switching off goes back to where the sound was before (a Bluetooth headset, not the
     earpiece).
   - The Speaker button (`SpeakerButton` in the kit, label "Speaker", `aria-pressed`) sits next to
     Mute and is shown only while a call is on and the app says the speaker can be switched. A tap
