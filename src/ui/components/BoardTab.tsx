@@ -11,12 +11,13 @@
 // `readOnly` (a bot on another computer, its board read from there): the same lanes, cards and
 // Timeline, and no way to change anything: no add, drag or Accept, and a line saying where to.
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
 import { isDone, laneName, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
 import { cutLane, dateParts, DEFAULT_SORT, DONE_SHOWN, followedDate, readSort, reorderable, SORT_INFO, SORT_MODES, writeSort, type SortMode } from '../board-sort.ts'
 import { dropIndex, laneCards, moveFor, showsPosition } from '../board-view.ts'
 import { deviceKV } from '../chat-seen.ts'
+import { useTouchDrag } from '../use-touch-drag.ts'
 import { taskHref } from '../bot-tabs.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { Badge } from '@/components/ui/badge'
@@ -118,6 +119,23 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
     setOver(null)
   }
 
+  // The same drag by finger: long-press lifts a card, the drop asks for what the mouse drop asks.
+  const lanesRef = useRef<HTMLDivElement>(null)
+  const boardRef = useRef(board)
+  boardRef.current = board
+  useTouchDrag(lanesRef, !readOnly, {
+    onLift: id => setDrag(id),
+    onTarget: t => setOver(o => (o?.lane === t?.lane && o?.index === t?.index ? o : t)),
+    onDrop: (id, t) => {
+      const b = boardRef.current
+      const move = t ? moveFor(sort, id, b.tasks.find(x => x.id === id)?.status, t.lane, t.index, isDone(t.lane, b.statuses)) : null
+      if (move) void act(move)
+      setDrag(null)
+      setOver(null)
+    },
+    onCancel: () => { setDrag(null); setOver(null) },
+  })
+
   return (
     <div data-testid="board">
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -143,7 +161,7 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
         </UiCard>
       )}
       <Ideas ideas={ideas} act={act} readOnly={readOnly} />
-      <div className="mb-2 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-2 [-webkit-overflow-scrolling:touch] max-desk:overscroll-x-contain" data-testid="board-lanes">
+      <div ref={lanesRef} className="mb-2 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-2 [-webkit-overflow-scrolling:touch] max-desk:overscroll-x-contain" data-testid="board-lanes">
         {board.statuses.map(status => {
           const finished = isDone(status, board.statuses)
           const cards = laneCards(board, status, sort)
@@ -294,7 +312,7 @@ export function BoardCard({ task, bot, now, follow, position, dragging = false, 
     <UiCard
       role="article"
       size="sm"
-      className={cn('shrink-0 gap-0 bg-raised px-3 py-2.5 text-left outline-none ring-border hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-info', draggable ? 'cursor-grab' : 'cursor-pointer', dragging && 'opacity-40', stand && 'ring-2 ring-warn/70')}
+      className={cn('shrink-0 gap-0 bg-raised px-3 py-2.5 text-left outline-none ring-border hover:ring-foreground/25 focus-visible:ring-2 focus-visible:ring-info', draggable ? 'cursor-grab pointer-coarse:select-none pointer-coarse:[-webkit-touch-callout:none]' : 'cursor-pointer', dragging && 'opacity-40', stand && 'ring-2 ring-warn/70')}
       data-waiting={stand ? 'yes' : undefined}
       draggable={draggable}
       data-task={task.id}

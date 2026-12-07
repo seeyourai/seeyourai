@@ -22,6 +22,26 @@ export const scenes: Scene[] = [
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', ready: onBoard,
     final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Queue' && !!document.querySelector('[data-testid="card-position"]')`,
   }),
+  // A card held by a finger: long-pressed, lifted (the copy under the finger, the place it would land marked by a line).
+  // The touch is sent as a real one (Chrome's own input), and the scene ends with the finger still down.
+  shot('board-touch-drag-phone', "The Board on a phone with a card lifted by a long press and dragged up the Queue: the card under the finger, the line where it would land (phone)", 'board', {
+    path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', clock: 'running', ready: onBoard,
+    act: async page => {
+      await page.evaluate(() => { document.querySelector('[data-testid="board-lanes"]')!.scrollIntoView({ block: 'start' }) })
+      const cards = page.locator('[data-lane="To Do"] [data-task]')
+      const from = (await cards.nth(2).boundingBox())!
+      const to = (await cards.nth(0).boundingBox())!
+      const cdp = await page.context().newCDPSession(page)
+      const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) =>
+        cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+      const x = from.x + 40, y = from.y + from.height - 12 // held by its lower edge
+      await touch('touchStart', x, y)
+      await page.waitForSelector('[data-testid="touch-ghost"]') // the long press lifted it
+      for (let i = 1; i <= 8; i++) await touch('touchMove', x + 10, y + ((to.y + to.height + 6 - y) * i) / 8)
+    },
+    then: `!!document.querySelector('[data-testid="touch-ghost"]') && !!document.querySelector('[data-lane="To Do"] .bg-brand')`,
+    final: `document.querySelectorAll('[data-testid="touch-ghost"]').length === 1 && document.querySelectorAll('[data-lane="To Do"] [data-task].opacity-40').length === 1`,
+  }),
   // Ideas: noted by the bot, not accepted yet; each has an Accept button, and accepted it goes last in the queue.
   shot('board-ideas-phone', "The Board's Ideas: two noted ideas, each with an Accept button, above the Queue (phone)", 'board', {
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', ready: `${onBoard} && document.body.innerText.includes('Put a rain sensor')`,

@@ -435,7 +435,7 @@ Talk page.
 Each bot's Board tab shows its `backlog/` folder ([Backlog.md](https://github.com/MrLesk/Backlog.md)'s
 files) as lanes of cards. **To Do** is the queue of accepted work in the order it will be done
 (Backlog.md's own: position, then priority, then id), numbered 1, 2, 3; drag a card, or use **To top**,
-**Up** and **Down** on its page on a phone, to change it. Tapping a card opens its page (below). **Sort** at the top (kept on this device)
+**Up** and **Down** on its page on a phone, to change it. On a phone, press and hold a card for about a third of a second until it lifts, then drag it to another place or lane (the lanes scroll sideways when you hold it near the screen's edge) and let go; a swipe scrolls as usual. Tapping a card opens its page (below). **Sort** at the top (kept on this device)
 swaps the queue for Priority (yours first), Newest, Oldest first or Title, without touching the
 files; each card says when it was updated and created, and **Done** shows its newest 10 with **Show all**.
 
