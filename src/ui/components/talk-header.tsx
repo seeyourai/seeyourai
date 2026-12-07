@@ -203,7 +203,7 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
   return (
     <div className="talk-head" style={bot ? avatarStyle(bot) : undefined}>
       {bot && (
-        <button type="button" className="talk-head-face" onClick={onToggleExpanded}
+        <button type="button" className="talk-head-face avatar-backdrop" onClick={onToggleExpanded}
           aria-label={expanded ? 'Make the buddy small' : 'Make the buddy big'} title={expanded ? 'Make the buddy small' : 'Make the buddy big'}>
           <BotAvatar key={bot} bot={bot} talk={sdk} fallback={<Orb sdk={sdk} state={state} />} />
           {dot !== 'unknown' && <span className={`talk-head-dot ${dot}`} data-testid="talk-head-status" data-status={dot === 'ok' ? 'online' : 'off'} aria-hidden="true" />}

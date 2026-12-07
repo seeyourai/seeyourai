@@ -11,6 +11,7 @@
 
 import { useSyncExternalStore, type CSSProperties } from 'react'
 import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from './ui/avatar.tsx'
+import { avatarColors } from '../avatar/avatar-color.ts'
 import { botPictureOf, picturesVersion, qualify, subscribePictures } from '../bot-identity.ts'
 import { decidePicture, STILL_FRAMES, STILLS_URL, type PictureLook } from '../bot-picture.ts'
 import { PICTURE_INK } from '../../lib/bot/picture.ts'
@@ -43,17 +44,20 @@ const DOT: Record<PictureStatus, string> = {
 }
 
 /** What the picture is made of, without the chrome: the face of the avatar. */
-export function PictureFace({ look, size }: { look: PictureLook; size: PictureSize }) {
+export function PictureFace({ look, size, bot }: { look: PictureLook; size: PictureSize; bot: string }) {
   if (look.kind === 'avatar') {
     const style: CSSProperties = {
       backgroundImage: `url(${STILLS_URL})`,
       backgroundSize: `${STILL_FRAMES * 100}% 100%`,
       backgroundPosition: `${(look.frame / (STILL_FRAMES - 1)) * 100}% 0`,
     }
-    const eyebot = <AvatarFallback className="bg-raised"><span className="size-full rounded-full bg-no-repeat" style={style} data-still={look.frame} /></AvatarFallback>
+    // The same soft circle of the bot's colour as Talk's big avatar (.avatar-backdrop).
+    const c = avatarColors(bot)
+    const back = { '--psdk-from': c.from, '--psdk-to': c.to } as CSSProperties
+    const eyebot = <AvatarFallback className="avatar-backdrop" style={back}><span className="size-full rounded-full bg-no-repeat" style={style} data-still={look.frame} /></AvatarFallback>
     if (!look.own) return eyebot
     // Its own model's still; Eye-bot shows until it loads, and stays if it cannot.
-    return <><AvatarImage src={look.own} alt="" className="bg-raised" data-own-still="" />{eyebot}</>
+    return <><AvatarImage src={look.own} alt="" className="avatar-backdrop" style={back} data-own-still="" />{eyebot}</>
   }
   const style = { background: look.bg, color: PICTURE_INK } as CSSProperties
   return look.kind === 'emoji'
@@ -82,7 +86,7 @@ export function BotPicture({ bot, host, size = 'md', status, picture, emoji, sti
   const look = decidePicture({ bot: qualify(bot, host), picture: picture !== undefined ? picture : known?.picture, emoji: emoji !== undefined ? emoji : known?.emoji, still: still !== undefined ? still : known?.still })
   return (
     <Avatar className={cn(BOX[size], className)} aria-hidden data-testid="bot-picture" data-kind={look.kind} data-own={look.kind === 'avatar' && look.own ? 'yes' : undefined} data-chosen={look.chosen ? 'yes' : 'no'} data-pic-size={size}>
-      <PictureFace look={look} size={size} />
+      <PictureFace look={look} size={size} bot={qualify(bot, host)} />
       {status && <AvatarBadge className={cn(DOT[status], BADGE[size])} data-testid="bot-picture-status" data-status={status} />}
     </Avatar>
   )
