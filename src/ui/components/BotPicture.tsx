@@ -3,12 +3,14 @@
 // still of its avatar, an emoji on a colour, or one or two characters on a colour; until it chooses, its
 // first two letters on a colour from its name. Built on shadcn's Avatar.
 //
-// Never a live 3D canvas: a list of bots would hold one GL context per row. The avatar is a still (a frame
-// of assets/eyebot-stills.webp, made by tools/media/bot-stills.ts). A bot on another computer carries its
-// picture over with its listing; until that is read, it wears its letters.
+// Never a live 3D canvas: a list of bots would hold one GL context per row. The avatar is a still: of the
+// bot's own model when it has one (avatar-still, made by the page from its avatar.vrm: avatar/own-still.ts),
+// else a frame of assets/eyebot-stills.webp (made by tools/media/bot-stills.ts), which also shows until the
+// own still loads and if it cannot. A bot on another computer carries its picture over with its listing
+// (its still is read through this computer); until that is read, it wears its letters.
 
 import { useSyncExternalStore, type CSSProperties } from 'react'
-import { Avatar, AvatarBadge, AvatarFallback } from './ui/avatar.tsx'
+import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from './ui/avatar.tsx'
 import { botPictureOf, picturesVersion, qualify, subscribePictures } from '../bot-identity.ts'
 import { decidePicture, STILL_FRAMES, STILLS_URL, type PictureLook } from '../bot-picture.ts'
 import { PICTURE_INK } from '../../lib/bot/picture.ts'
@@ -48,7 +50,10 @@ export function PictureFace({ look, size }: { look: PictureLook; size: PictureSi
       backgroundSize: `${STILL_FRAMES * 100}% 100%`,
       backgroundPosition: `${(look.frame / (STILL_FRAMES - 1)) * 100}% 0`,
     }
-    return <AvatarFallback className="bg-raised"><span className="size-full rounded-full bg-no-repeat" style={style} data-still={look.frame} /></AvatarFallback>
+    const eyebot = <AvatarFallback className="bg-raised"><span className="size-full rounded-full bg-no-repeat" style={style} data-still={look.frame} /></AvatarFallback>
+    if (!look.own) return eyebot
+    // Its own model's still; Eye-bot shows until it loads, and stays if it cannot.
+    return <><AvatarImage src={look.own} alt="" className="bg-raised" data-own-still="" />{eyebot}</>
   }
   const style = { background: look.bg, color: PICTURE_INK } as CSSProperties
   return look.kind === 'emoji'
@@ -60,21 +65,23 @@ export function PictureFace({ look, size }: { look: PictureLook; size: PictureSi
  * `bot`: the name the page knows it by (`name@host` for a bot on another computer), or `bot` + `host`.
  * `picture` / `emoji` override what the fleet reported (the picker's preview). `status`: the corner mark.
  */
-export function BotPicture({ bot, host, size = 'md', status, picture, emoji, className }: {
+export function BotPicture({ bot, host, size = 'md', status, picture, emoji, still, className }: {
   bot: string
   host?: string | null
   size?: PictureSize
   status?: PictureStatus
   picture?: string | null
   emoji?: string | null
+  /** The version of its own avatar's still; absent = what the fleet reported, null = none (Eye-bot). */
+  still?: string | null
   className?: string
 }) {
   // A saved choice re-draws every picture of the bot at once.
   useSyncExternalStore(subscribePictures, picturesVersion, picturesVersion)
   const known = botPictureOf(qualify(bot, host)) ?? botPictureOf(bot)
-  const look = decidePicture({ bot: qualify(bot, host), picture: picture !== undefined ? picture : known?.picture, emoji: emoji !== undefined ? emoji : known?.emoji })
+  const look = decidePicture({ bot: qualify(bot, host), picture: picture !== undefined ? picture : known?.picture, emoji: emoji !== undefined ? emoji : known?.emoji, still: still !== undefined ? still : known?.still })
   return (
-    <Avatar className={cn(BOX[size], className)} aria-hidden data-testid="bot-picture" data-kind={look.kind} data-chosen={look.chosen ? 'yes' : 'no'} data-pic-size={size}>
+    <Avatar className={cn(BOX[size], className)} aria-hidden data-testid="bot-picture" data-kind={look.kind} data-own={look.kind === 'avatar' && look.own ? 'yes' : undefined} data-chosen={look.chosen ? 'yes' : 'no'} data-pic-size={size}>
       <PictureFace look={look} size={size} />
       {status && <AvatarBadge className={cn(DOT[status], BADGE[size])} data-testid="bot-picture-status" data-status={status} />}
     </Avatar>

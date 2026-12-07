@@ -149,11 +149,14 @@ const CHAT: [methods: string[], re: RegExp][] = [
  */
 const ONE_BOT_READS = new Set(['/api/calendar', '/api/schedules/runs', '/api/activity'])
 const BOT_PARAM = /^[A-Za-z0-9._-]{1,64}$/
+/** The still of a bot's own avatar: the picture the other host's pages draw for it, as public as its listing. */
+const STILL = new RegExp(`^/api/bot/${SEG}/avatar-still$`)
 
 /**
  * The machine routes: exactly what another host's daemon calls (commands/mail,
  * discover, lib/channels/remote-bots). A bot name with an `@` is not one of them, so a
- * listed host cannot use this one to reach a third. 'chat' routes need a host listed
+ * listed host cannot use this one to reach a third. 'describe' routes are what a listed host's
+ * pages show of this one (its bots and their pictures). 'chat' routes need a host listed
  * with `--chat` (gate.ts): its web chats, its bots' activity on their other channels, and, read
  * only, each bot's board, schedules and activity log.
  */
@@ -164,6 +167,7 @@ export function hostRoute(method: string, url: URL): 'mail' | 'describe' | 'chat
   if (p === '/api/links') return method === 'GET' && url.searchParams.get('local') === '1' && !url.searchParams.has('bot') ? 'describe' : null
   if (p === '/api/board/work') return method === 'GET' && url.searchParams.get('local') === '1' ? 'describe' : null
   if (p === '/api/fleet') return method === 'GET' && url.searchParams.get('local') === '1' ? 'describe' : null
+  if (STILL.test(p)) return method === 'GET' ? 'describe' : null
   if (ONE_BOT_READS.has(p)) return method === 'GET' && BOT_PARAM.test(url.searchParams.get('bot') ?? '') ? 'chat' : null
   return CHAT.some(([methods, re]) => methods.includes(method) && re.test(p)) ? 'chat' : null
 }

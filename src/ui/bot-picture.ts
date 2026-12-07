@@ -1,7 +1,9 @@
 // What a bot's picture shows, worked out from its settings: one pure function, so every page
 // draws a bot the same way (components/BotPicture.tsx draws it). No DOM.
 //
-//   a chosen avatar        the still Eye-bot of its colour (assets/eyebot-stills.webp)
+//   a chosen avatar        the still of its own model, when it has one (lib/bot/avatar.ts ownStill), with
+//                          the still Eye-bot of its colour (assets/eyebot-stills.webp) under it until that
+//                          loads, and for good if it cannot; without one, that Eye-bot
 //   a chosen emoji / text  on its chosen colour
 //   nothing chosen         BOT_EMOJI from before pictures existed, if it has one, on a colour from its name;
 //                          else its first two letters on a colour from its name
@@ -27,15 +29,22 @@ export function stillFor(bot: string): number {
   return Math.round(avatarHue(bot) / step) % STILL_FRAMES
 }
 
+/** Where the still of a bot's own avatar is (commands/avatar-routes.ts): `version` makes a new still a new address. A bot on another computer (`name@host`) is read through this one. */
+export const ownStillUrl = (bot: string, version: string): string =>
+  `/api/bot/${encodeURIComponent(bot)}/avatar-still?v=${encodeURIComponent(version)}`
+
 export type PictureLook =
-  | { kind: 'avatar'; frame: number; chosen: true }
+  | { kind: 'avatar'; frame: number; chosen: true; own?: string }
   | { kind: 'emoji'; emoji: string; color: PictureColorId; bg: string; chosen: boolean }
   | { kind: 'text'; text: string; color: PictureColorId; bg: string; chosen: boolean }
 
-/** `picture`: the bot's BOT_PICTURE. `emoji`: its BOT_EMOJI, which pictures replace and which still counts until one is chosen. */
-export function decidePicture(o: { bot: string; picture?: string | null; emoji?: string | null }): PictureLook {
+/**
+ * `picture`: the bot's BOT_PICTURE. `emoji`: its BOT_EMOJI, which pictures replace and which still counts until one is chosen.
+ * `still`: the version of the still of its own avatar, when it has one (the fleet's `avatarStill`).
+ */
+export function decidePicture(o: { bot: string; picture?: string | null; emoji?: string | null; still?: string | null }): PictureLook {
   const p = parsePicture(o.picture)
-  if (p?.kind === 'avatar') return { kind: 'avatar', frame: stillFor(o.bot), chosen: true }
+  if (p?.kind === 'avatar') return { kind: 'avatar', frame: stillFor(o.bot), chosen: true, ...(o.still ? { own: ownStillUrl(o.bot, o.still) } : {}) }
   if (p?.kind === 'emoji') return { kind: 'emoji', emoji: p.emoji, color: p.color, bg: pictureBg(p.color), chosen: true }
   if (p?.kind === 'text') return { kind: 'text', text: p.text, color: p.color, bg: pictureBg(p.color), chosen: true }
   const color = pictureColorOf(o.bot)

@@ -5,7 +5,10 @@
 //   GET  /api/avatar/eyebot.vrm        the default
 //   GET  /api/bot/<name>/avatar        the bot's own, or 404: the page then shows the default
 //   POST /api/bot/<name>/avatar        set it: the .vrm file is the body           (full access)
-//   POST /api/bot/<name>/avatar/reset  use the default again (the file is moved aside) (full access)
+//   POST /api/bot/<name>/avatar/reset  use the default again (the file and its still are moved aside) (full access)
+//   GET  /api/bot/<name>/avatar-still  the still of its own model (a WebP or PNG), or 404: pages then draw Eye-bot
+//   PUT  /api/bot/<name>/avatar-still  keep one: the page draws it from the model and sends it  (full access)
+//   GET  /api/bot/<name>@<host>/avatar-still  a bot on another computer: read from that computer (full access)
 //   GET  /api/avatar/eyebot-stills.webp  Eye-bot as a still, in 24 colours side by side: the small
 //                                      pictures of a bot that chose its avatar (BotPicture)
 //   POST /api/bot/<name>/picture       how the bot is drawn everywhere: { kind: 'avatar' | 'emoji' | 'text' | 'none',
@@ -18,13 +21,17 @@ import { checkPicture, formatPicture } from '../lib/bot/picture.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { configSet, configUnset } from './bots.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
-import { AvatarError, customAvatar, resetAvatar, saveAvatar } from '../lib/bot/avatar.ts'
+import { AvatarError, customAvatar, ownStill, resetAvatar, saveAvatar, saveStill } from '../lib/bot/avatar.ts'
 import { built } from './ui-built.ts'
-import { botFromPath, errorText, knownBots, homeOf, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { botFromPath, errorText, knownBots, homeOf, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
+import type { RemoteChatProxy } from '../lib/channels/remote-chat-proxy.ts'
 
 export const EYEBOT_PATH = '/api/avatar/eyebot.vrm'
 const AVATAR_RE = /^\/api\/bot\/[^/]+\/avatar(\/reset)?$/
 const PICTURE_RE = /^\/api\/bot\/[^/]+\/picture$/
+const STILL_RE = /^\/api\/bot\/([^/]+)\/avatar-still$/
+
+type AvatarOpts = { botsDir?: string; seeyouraiHome?: string; remote?: { proxy: Pick<RemoteChatProxy, 'still'> } }
 
 /** Always asked again (a bot's avatar can change), and a 304 when it has not. */
 function vrm(req: Request, body: Blob | Uint8Array, etag: string): Response {
@@ -63,7 +70,47 @@ async function pictureRoute(req: Request, url: URL, ctx: RouteCtx, o: { botsDir?
   }
 }
 
-export async function avatarRoutes(req: Request, url: URL, ctx: RouteCtx, o: { botsDir?: string; seeyouraiHome?: string }): Promise<Response | null> {
+/**
+ * The still of a bot's own model. A page asks for it with `?v=<version>` (the fleet list's
+ * `avatarStill`), so a new still is a new address; the answer is asked again each time anyway
+ * (no-cache, with a 304), as the model's is.
+ */
+async function stillRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts, raw: string): Promise<Response> {
+  const remote = remoteBotIn(raw)
+  if (remote instanceof Response) return remote
+  if (remote) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return no('GET only', 405)
+    const refused = requireFull(ctx.access)
+    if (refused) return refused
+    if (!o.remote) return no('no other computers are known here', 404)
+    return o.remote.proxy.still(req, url, remote)
+  }
+  let name: string | null
+  try { name = botFromPath(url.pathname, 'avatar-still') } catch { name = null }
+  if (!name || name.startsWith('.')) return no('invalid bot name', 400)
+  const bot = await resolveBotRef(name, { ...knownBots(o), seeyouraiHome: homeOf(o) }).catch(() => null)
+  if (!bot) return no(`unknown bot: ${name}`, 404)
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const still = await ownStill(bot.dir)
+    if (!still) return no(`${name} has no still of its own avatar`, 404)
+    const etag = `"still-${still.version}"`
+    const headers = { 'content-type': still.type, 'cache-control': 'no-cache', etag, 'x-content-type-options': 'nosniff' }
+    if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers })
+    return new Response(req.method === 'HEAD' ? null : Bun.file(still.path), { headers })
+  }
+  if (req.method !== 'PUT') return no('GET or PUT only', 405)
+  const refused = requireFull(ctx.access)
+  if (refused) return refused
+  try {
+    const declared = Number(req.headers.get('content-length'))
+    const still = await saveStill(bot.dir, req.body, Number.isFinite(declared) && req.headers.has('content-length') ? declared : null)
+    return Response.json({ ok: true, version: still.version, type: still.type, size: still.size }, nostore)
+  } catch (e) {
+    return no(errorText(e), e instanceof AvatarError ? e.status : 500)
+  }
+}
+
+export async function avatarRoutes(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts): Promise<Response | null> {
   if (url.pathname === EYEBOT_PATH) {
     if (req.method !== 'GET' && req.method !== 'HEAD') return no('GET only', 405)
     const bytes = await built(EYEBOT_VRM)
@@ -80,6 +127,8 @@ export async function avatarRoutes(req: Request, url: URL, ctx: RouteCtx, o: { b
     return new Response(req.method === 'HEAD' ? null : bytes, { headers: { 'content-type': 'image/webp', 'cache-control': 'no-cache', etag: stillsTag } })
   }
   if (PICTURE_RE.test(url.pathname)) return pictureRoute(req, url, ctx, o)
+  const still = STILL_RE.exec(url.pathname)
+  if (still) return stillRoute(req, url, ctx, o, still[1]!)
   const m = AVATAR_RE.exec(url.pathname)
   if (!m) return null
   const reset = !!m[1]

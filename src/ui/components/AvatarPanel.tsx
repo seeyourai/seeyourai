@@ -1,12 +1,15 @@
 // "Avatar", in the bot's config: what the talk page shows for this bot, and how to change it.
 // The default is Eye-bot in the bot's own colour with its name on the shirt; Upload .vrm puts
 // the bot's own model in its folder (avatar.vrm), and Use default moves that aside again
-// (avatar.vrm.bak). The server checks the file (commands/avatar-routes.ts).
+// (avatar.vrm.bak). The server checks the file (commands/avatar-routes.ts). After an upload the
+// page draws a still of the new model and sends it (avatar/own-still.ts): the picture every other
+// page shows for the bot.
 
 import { useRef, useState } from 'react'
 import { api } from '../api.ts'
 import { ErrorBox } from './basics.tsx'
 import { avatarStyle, BotAvatar, type AvatarShown } from '../avatar/BotAvatar.tsx'
+import { ensureOwnStill } from '../avatar/own-still.ts'
 
 export function AvatarPanel({ bot }: { bot: string }) {
   const [shown, setShown] = useState<AvatarShown | null>(null)
@@ -28,10 +31,13 @@ export function AvatarPanel({ bot }: { bot: string }) {
   }
   const upload = (file: File) => run(async () => {
     const r = await api.setAvatar(bot, file)
-    return `${file.name} (${(r.size / 1024 / 1024).toFixed(1)} MB) is ${bot}'s avatar now.`
+    // Its picture everywhere else: a still of the new model.
+    const still = await ensureOwnStill(bot, { force: true })
+    return `${file.name} (${(r.size / 1024 / 1024).toFixed(1)} MB) is ${bot}'s avatar now.${still ? '' : ' Its picture elsewhere stays Eye-bot: a still of it could not be made here.'}`
   })
   const reset = () => run(async () => {
     const r = await api.resetAvatar(bot)
+    await api.bots().catch(() => null) // its still went aside too: every picture of it redraws as Eye-bot
     return r.moved ? `${bot} wears the default again; its own model is kept as avatar.vrm.bak.` : `${bot} already wears the default.`
   })
 
@@ -50,7 +56,7 @@ export function AvatarPanel({ bot }: { bot: string }) {
                   : <>Loading…</>}
           </div>
           <div className="tiny faint mb-2.5">
-            The talk page shows it. A <code>.vrm</code> (VRM 1.0) of up to 30 MB; it is shown in its own colours, with the bot's name only if it has a <code>NameTag</code> mesh.
+            The talk page shows it, and every other page a still of it when it is the bot's picture. A <code>.vrm</code> (VRM 1.0) of up to 30 MB; it is shown in its own colours, with the bot's name only if it has a <code>NameTag</code> mesh.
           </div>
           <div className="row gap-2">
             <input ref={input} type="file" accept=".vrm,model/gltf-binary" hidden

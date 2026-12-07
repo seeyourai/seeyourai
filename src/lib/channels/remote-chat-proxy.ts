@@ -4,7 +4,8 @@
 // Beside it, read-only routes: the Chat tab's other channels
 // (`GET /api/bot/<bot>@<host>/activity?limit=` → the peer's `/api/bot/<bot>/activity`, activity()),
 // and the Board, Schedules and Activity tabs (readRemote(): board, boardFeed, calendar,
-// scheduleRuns, events), each a GET to the peer's own route for the bare bot.
+// scheduleRuns, events), each a GET to the peer's own route for the bare bot. And the still of a
+// bot's own avatar (`GET /api/bot/<bot>@<host>/avatar-still`, still()), the picture every page draws for it.
 
 import { MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
 import { parseSurface, type Surface } from './surface.ts'
@@ -15,6 +16,7 @@ import { HOST_CALL } from '../access/host-credential.ts'
 import { sleep as realSleep } from '../system/proc.ts'
 import { readBodyUpTo } from '../core/read-body.ts'
 import { type Fetch, peerBase, type RemotePeer } from './remote-bots.ts'
+import { MAX_STILL_BYTES, stillType } from '../bot/avatar.ts'
 import type { ChannelItem } from '../claude/channel-activity.ts'
 import { reachLine, reachProblem, remoteBoard, remoteCalendar, remoteEvents, remoteFeed, remoteScheduleRuns } from './remote-reads.ts'
 
@@ -483,9 +485,43 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     return readRemote(req, addr, '/api/activity', q, REMOTE_READ_BYTES.events, 'activity log', raw => remoteEvents(raw, addr.bot, addr.address))
   })
 
+  /**
+   * GET /api/bot/<bot>@<host>/avatar-still → /api/bot/<bot>/avatar-still there: the still of the
+   * bot's own avatar. Read whole (it is small, and capped at MAX_STILL_BYTES), and passed on only
+   * when its bytes are a WebP or a PNG, as that type, inert here. A host without one (or older,
+   * without the route) answers 404 and the page draws Eye-bot.
+   */
+  async function still(req: Request, _url: URL, addr: RemoteAddr): Promise<Response> {
+    try {
+      const m = req.method.toUpperCase()
+      if (m !== 'GET' && m !== 'HEAD') throw new ProxyError(405, 'GET only')
+      const peer = await target(addr.host)
+      const where = `remote host '${peer.name}'`
+      const res = await callPath(peer, botPath(addr, 'avatar-still'))
+      if (res.status >= 300 && res.status < 400) throw new ProxyError(502, `${where} answered with a redirect, which is not followed`)
+      if (!res.ok) throw await mapRemoteFailure(res, where)
+      const bytes = await readBodyUpTo(res, MAX_STILL_BYTES, () => new ProxyError(502, `${where} sent a still larger than this host relays (${MAX_STILL_BYTES} bytes)`))
+      const type = stillType(bytes)
+      if (!type) throw new ProxyError(502, `${where} sent a still that is not a WebP or PNG picture`)
+      return new Response(m === 'HEAD' ? null : bytes, {
+        headers: {
+          'content-type': type,
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': 'sandbox; default-src \'none\'',
+          // Its address carries its version (?v=), so a new still is asked for anew.
+          'cache-control': 'private, max-age=3600',
+        },
+      })
+    } catch (err) {
+      if (err instanceof ProxyError) return jsonError(err.status, err.message, { remote: addr.address, ...err.extra })
+      return jsonError(500, err instanceof Error ? err.message : String(err), { remote: addr.address })
+    }
+  }
+
   return {
     handle,
     activity,
+    still,
     board,
     boardFeed,
     calendar,
