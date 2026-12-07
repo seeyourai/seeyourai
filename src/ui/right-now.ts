@@ -1,7 +1,7 @@
 // "Right now" on a bot's page: what it is working on, what runs for it, what it finished today and
 // what is next, worked out from what the dashboard already reads (the bot's board, its board feed,
 // and the fleet's sub-agent count). Pure, with no React in it, so the tests compile it; the panel
-// and the phone's one line are components/RightNow.tsx.
+// is components/RightNow.tsx.
 
 import { isDone, type Board } from '../lib/bot/board-model.ts'
 import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
@@ -110,18 +110,6 @@ export function whenText(at: RightNowCard['at'], now: number): string {
   const ago = shortAgo(at.ms, now)
   const tail = ago === 'just now' ? ago : `${ago} ago`
   return at.kind === 'finished' ? tail : `${at.kind} ${tail}`
-}
-
-/**
- * The phone's one line above the chat: what it is on and how many wait. Null when it has neither,
- * so nothing is drawn. "Working on: Order batteries · 3 queued", "Working on: A +1 more", "3 queued".
- */
-export function lineText(r: RightNow): string | null {
-  const parts: string[] = []
-  const [first, ...rest] = r.working
-  if (first) parts.push(`Working on: ${first.title}${rest.length ? ` +${rest.length} more` : ''}`)
-  if (r.queued) parts.push(`${r.queued} queued`)
-  return parts.length ? parts.join(' · ') : null
 }
 
 /** Whether the panel was folded away on this device; anything unreadable is open. */
