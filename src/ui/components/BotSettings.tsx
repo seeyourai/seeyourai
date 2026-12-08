@@ -9,7 +9,7 @@ import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { ChannelChips, LinksSection } from './bot-badges.tsx'
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES, parseBotCmd } from '../botcmd.ts'
-import { ProviderPanel } from './ProviderPanel.tsx'
+import { AgyRunsOn, ProviderPanel } from './ProviderPanel.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
@@ -386,7 +386,9 @@ export function BotConfigPanel({ bot }: { bot: string }) {
       {err && <ErrorBox error={err} />}
       {entries === null ? <Loading what="config" /> : (
         <div className="mt-2.5">
-          <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
+          {entries.some(x => x.key === 'BOT_HARNESS' && /^(antigravity|agy)$/i.test(x.value.trim()))
+            ? <AgyRunsOn />
+            : <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />}
           {groupConfig(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
             const telegram = g.title === TELEGRAM_GROUP
@@ -440,6 +442,18 @@ export function BotConfigPanel({ bot }: { bot: string }) {
   )
 }
 
+/** How an Antigravity bot is reached: its plugin's channel servers drop each message in its inbox, and its hooks hand it over. Nothing in BOT_CMD. */
+export function AgyReach({ channels }: { channels: string[] }) {
+  return (
+    <div data-testid="agy-reach">
+      <div className="chips">{channels.map(c => <span key={c} className="tag">{c}</span>)}</div>
+      <div className="mt-2 text-[11px]">
+        Reached through its seeyourai plugin: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach an Antigravity bot yet.
+      </div>
+    </div>
+  )
+}
+
 // Is it actually on Telegram right now? Observed, from /api/fleet (local host only). Polled
 // slowly: each read spawns a `ps`.
 export function ChannelStatusPanel({ bot }: { bot: string }) {
@@ -457,7 +471,9 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
           {/* `model` is only the --model flag BOT_CMD declares (almost never set, and stale the
               instant a `/model` switch happens in the REPL). observedModel is read off the live
               transcript's newest turn: shown as primary, with the declared flag when it disagrees. */}
-          {me.observedModel ? (
+          {me.harness === 'antigravity' ? (
+            me.observedModel && <Badge variant="outline" className="font-mono" title={me.observedModel}>{agyModel(me.observedModel).model}</Badge>
+          ) : me.observedModel ? (
             <Badge variant="outline" className="font-mono"
               title={`observed on last turn${me.observedModelAt ? ` · ${relative(me.observedModelAt)}` : ''}`}>
               {shortModel(me.observedModel)}
@@ -467,7 +483,7 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
           )}
           {/* Unpinned / disagrees with the declared flag / how old the reading is. Inline, not just
               in the tooltip: there is no hover on a phone. */}
-          {(() => {
+          {me.harness !== 'antigravity' && (() => {
             const notes = modelNotes(me.observedModel, me.model, me.observedModelAt)
             return notes.length ? (
               <span className={NOTE} title="how much to trust the model shown">({notes.join(' · ')})</span>
@@ -499,6 +515,8 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
             ? 'Runs on a local model: web chat is typed into its session. No other channel works.'
             : 'Runs on a local model and its .mcp.json has no web server: nothing reaches it but schedules.'}
         </div>
+      ) : me.harness === 'antigravity' ? (
+        <AgyReach channels={me.channels} />
       ) : states.length === 0 ? (
         <div className="text-[11px] text-warn">
           No channels declared — this bot will start, report healthy, and be unreachable on every surface.

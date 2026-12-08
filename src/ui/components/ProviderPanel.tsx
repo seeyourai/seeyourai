@@ -60,6 +60,17 @@ export const Warn = ({ children }: { children: React.ReactNode }) => (
   <div className="small text-warn mt-2 wrap-anywhere">{children}</div>
 )
 
+/** An Antigravity bot's "Runs on": shown, not chosen. Switching a bot to or from Antigravity is BOT_HARNESS in its .env, below. */
+export function AgyRunsOn() {
+  return (
+    <div data-testid="provider-panel" className="border border-line rounded-[8px] p-3 mb-3">
+      <div className="mono-sm mb-2.5">Runs on</div>
+      <div className="small row gap-1.5 min-h-8" data-testid="runs-on-agy"><b>Antigravity</b><span className="tiny faint">Google’s agy CLI, experimental</span></div>
+      <div className="tiny faint mt-1.5">Chosen by BOT_HARNESS in the keys below. Its model is picked in Model &amp; effort above.</div>
+    </div>
+  )
+}
+
 export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: number; onSaved: () => void }) {
   const [state, setState] = useState<ProviderState | null>(null)
   const [list, setList] = useState<ModelList | null>(null)
