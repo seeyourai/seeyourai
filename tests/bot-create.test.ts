@@ -156,6 +156,7 @@ describe('what comes out', () => {
     expect(existsSync(join(home, 'checkouts', 'pip', '.mcp.json'))).toBe(true)
     const repo = await makeRepo({ 'CLAUDE.md': 'hi', '.mcp.json': '{"mcpServers":{"other":{"command":"o"}}}' })
     rmSync(envFile())
+    rmSync(join(home, 'checkouts', 'pip'), { recursive: true }) // a name whose folder is still there is refused
     await add({ model: 'big', repo })
     expect(readFileSync(join(dir, 'CLAUDE.md'), 'utf8')).toBe('hi')
     expect(Object.keys(JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers)).toEqual(['other', 'web'])

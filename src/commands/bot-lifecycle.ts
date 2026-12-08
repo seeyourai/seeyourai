@@ -30,6 +30,7 @@ import { currentSessionName, hasSession, killSession, newSession, serverPath, tm
 import { missingProgram, missingProgramSays, type ReadyDeps } from './bot-ready.ts'
 import { overSsh } from './ask-daemon.ts'
 import { removeBot } from './bots.ts'
+import { retireBotId } from '../lib/bot/retired-bots.ts'
 import { forgetShortcut, notedShortcut, removeAlias } from './bot-shortcut.ts'
 import { addService, defaultServiceDir, retireService } from './bot-service.ts'
 
@@ -356,6 +357,7 @@ export interface RemoveResult extends LifecycleResult {
 export async function removeDeclaration(botsDir: string, name: string, bindir: string | null): Promise<{ envPath: string; alias: string | null }> {
   const envPath = await removeBot(botsDir, name)
   const home = dirname(botsDir)
+  await retireBotId(home, name) // this ID is never given to a new bot
   const noted = await notedShortcut(home, name)
   const at = noted ? dirname(noted) : bindir
   const alias = at ? await removeAlias(at, name) : null

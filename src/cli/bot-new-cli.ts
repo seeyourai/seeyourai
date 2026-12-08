@@ -17,7 +17,7 @@ export interface NewCliIO {
   say: (line: string) => void
 }
 
-const NEW_USAGE = 'usage: seeyourai bot new [name] [--dir PATH | --repo URL [--dir PATH]] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--yes]'
+const NEW_USAGE = 'usage: seeyourai bot new [name] [--dir PATH | --repo URL [--dir PATH]] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
 
 const FLAG: Record<NewBotField, string> = {
   name: 'name', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', context: '--context', replies: '--replies', consent: '--yes',
@@ -38,7 +38,7 @@ function inUse(dir: string): boolean {
 export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO): Promise<NewBotRequest> {
   const { positionals, values, bools } = parseArgs(args, {
     valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'model', 'context', 'ollama-url', 'replies', 'git-sync'],
-    boolFlags: ['yes', 'service', 'no-alias', 'no-remote-control', 'no-thinking'],
+    boolFlags: ['yes', 'service', 'no-alias', 'no-remote-control', 'no-thinking', 'reuse-retired-id'],
   })
   if (positionals.length > 1) throw new Error(NEW_USAGE)
   const { ask, say } = io

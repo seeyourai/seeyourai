@@ -43,6 +43,13 @@ seeyourai bot stop mybot           # its services are unloaded, its watchdog end
 seeyourai bot remove mybot --stop  # and forget it; its folder stays
 seeyourai doctor                   # what this machine lacks, with the fix; --json
 ```
+A bot's name is its ID for good. `remove` writes it to `retired-bots.json` in the seeyourai
+home, and `bot new`, `bot add`, the dashboard and provisioning refuse that name afterwards
+(and any name whose folder is still in `checkouts/`), so a new bot never inherits the old
+bot's mail, cards, history or settings. Pick another name. To take the old one on purpose,
+at the command line only: `seeyourai bot new mybot --reuse-retired-id`. If the file is
+damaged, making bots stops with a message until it is fixed.
+
 `stop` leaves a service's file in place, so it is back after a reboot, `start` or `restart`; and
 `restart --all` starts stopped bots too. `remove`, with or without `--stop`, unloads what
 launches the bot. A service is found by what it runs (`seeyourai launch mybot`, for this

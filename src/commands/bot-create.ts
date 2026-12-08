@@ -36,6 +36,8 @@ export interface AddOllamaDeps {
   /** Asks the person at the terminal; absent = nobody is there. Rejects when they leave. */
   ask?: (question: string) => Promise<string>
   say: (line: string) => void
+  /** The owner took a removed bot's ID on purpose (`bot new --reuse-retired-id`). */
+  reuseRetired?: boolean
   clone: (repo: string, dir: string) => Promise<boolean>
 }
 
@@ -93,7 +95,7 @@ export async function chooseReplies(ask: NonNullable<AddOllamaDeps['ask']>, say:
 
 /** Returns where it was declared and where it lives. Throws, with nothing left behind, when it would not work. */
 export async function addOllamaBot(name: string, o: AddOllamaOpts, d: AddOllamaDeps): Promise<{ envPath: string; botDir: string }> {
-  const envPath = await assertNewBot(d.botsDir, name)
+  const envPath = await assertNewBot(d.botsDir, name, { reuseRetired: d.reuseRetired })
   const wantedReplies = REPLIES.find(r => r === o.replies)
   if (o.replies !== undefined && !wantedReplies) throw new Error(`--replies is ${REPLIES.join(', ')}, not '${o.replies}'`)
   const endpoint = providerUrl({ BOT_PROVIDER_URL: o.url ?? '' })

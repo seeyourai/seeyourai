@@ -22,6 +22,7 @@ import { aliasBot, noteShortcut } from '../commands/bot-shortcut.ts'
 import { ALIAS_RUN, BOTS_DIR, DAEMON_PORT, defaultBindir, die, lifecycle, managedHere, noteStrayBotFiles, resolveBot, say, SEEYOURAI_HOME, SELF_HARNESS, WATCHDOG_COMMAND, type DaemonStart } from './context.ts'
 import { atTerminal, openPrompt } from './prompt.ts'
 import type { Command } from './command.ts'
+import { readRetired } from '../lib/bot/retired-bots.ts'
 import { newBotRequest } from './bot-new-cli.ts'
 
 const list: Command = {
@@ -50,6 +51,7 @@ const newBot: Command = {
     '  seeyourai bot new [name]             make a bot and start it; asks for what is left out (at a terminal)',
     '                   [--dir PATH | --repo URL [--dir PATH]] [--purpose TEXT | --purpose-file PATH|-] [--yes] [--git-sync on|off] [--service] [--no-alias] [--no-remote-control]',
     '                   [--provider claude|ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking]]',
+    '                   [--reuse-retired-id]   take the name of a bot you removed (its leftovers come back with it)',
     '                                       exit 0 = it can be reached, 1 = nothing was made, 2 = made, but not up (and why)',
   ],
   run: async (args, daemon) => void (await makeBot(args, daemon)),
@@ -61,6 +63,7 @@ export async function makeBot(args: string[], daemon: DaemonStart): Promise<{ na
   try {
     const deps: NewBotDeps = {
       seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS,
+      reuseRetired: args.includes('--reuse-retired-id'),
       shortcut: args.includes('--no-alias') ? null : { bindir: defaultBindir(), runner: ALIAS_RUN },
       say: l => say([l]),
       // Asked once, however often the plan is made. Over SSH on a Mac, the dashboard is asked.
@@ -69,6 +72,7 @@ export async function makeBot(args: string[], daemon: DaemonStart): Promise<{ na
     let signedIn: Promise<MachineCheck> | undefined
     const r = await newBotRequest(args, deps, { ask: prompt?.ask, say: l => say([l]) })
     prompt?.close()
+    if (deps.reuseRetired && readRetired(SEEYOURAI_HOME)[r.name.toLowerCase()]) say([`warning: ${r.name} belonged to a bot you removed. Its mail, cards, history and settings are still on this machine and will show up under the new ${r.name}.`])
     const made = await createBot(r, { ...deps, clone: async (repo, dir) => {
       const stop = new AbortController()
       const quit = () => stop.abort()

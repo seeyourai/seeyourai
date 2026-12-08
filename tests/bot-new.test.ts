@@ -618,3 +618,40 @@ describe('seeyourai bot new', () => {
     expect((await newBotRequest(['scout', '--dir', join(home, 'old'), '--yes'], deps(), io())).where).toBe('existing')
   })
 })
+
+describe('a removed bot\'s ID is never used again', () => {
+  const retire = (name: string, at = '2026-12-01T10:00:00.000Z') => writeFileSync(join(bh, 'retired-bots.json'), JSON.stringify({ bots: { [name]: at } }))
+
+  test('a missing list is empty', async () => {
+    expect((await planBot(req(), deps())).errors.name).toBeUndefined()
+  })
+
+  test('new refuses a retired ID, says when, and suggests another', async () => {
+    retire('scout')
+    const plan = await planBot(req(), deps())
+    expect(plan.errors.name).toContain('2026-12-01')
+    expect(plan.errors.name).toContain('scout2')
+    await expect(createBot(req(), deps())).rejects.toThrow(/removed/)
+    expect(existsSync(join(bh, 'bots', 'scout.env'))).toBe(false)
+    expect((await planBot(req({ name: 'scout2' }), deps())).errors.name).toBeUndefined()
+  })
+
+  test('the retired check ignores letter case', async () => {
+    retire('scout')
+    expect((await planBot(req({ name: 'Scout' }), deps())).errors.name).toContain('removed')
+  })
+
+  test('the escape hatch (deps only, not part of the request) allows it', async () => {
+    retire('scout')
+    expect((await planBot(req(), deps({ reuseRetired: true }))).errors.name).toBeUndefined()
+    // a request body cannot carry it
+    expect((await planBot({ ...req(), reuseRetired: true } as NewBotRequest, deps())).errors.name).toContain('removed')
+  })
+
+  test('a damaged list refuses to create, with a clear error', async () => {
+    writeFileSync(join(bh, 'retired-bots.json'), '{not json')
+    expect((await planBot(req(), deps())).errors.name).toContain('damaged')
+    writeFileSync(join(bh, 'retired-bots.json'), '[]')
+    expect((await planBot(req(), deps())).errors.name).toContain('damaged')
+  })
+})
