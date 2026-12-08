@@ -475,9 +475,9 @@ seeyourai agent rename-id helperbot gardener --dry-run   # list what would chang
 seeyourai agent rename-id helperbot gardener
 ```
 
-Only the username changes: nothing is moved and nothing restarts. The old username keeps arriving (mail to it
-is delivered to the same agent), and a name that any agent has, or had and was removed, cannot be taken
-(`--reuse-retired-id` takes a removed agent's). Each computer also has a permanent ID, made on first run and
+Only the username changes: nothing is moved and nothing restarts. The old username is dropped right away (mail to it
+bounces with a hint, and another agent can take the name); a name that any agent currently has, or had and was removed,
+cannot be taken (`--reuse-retired-id` takes a removed agent's). Each computer also has a permanent ID, made on first run and
 shown as `computerId` in `/api/peers`.
 
 ![The Username setting after Preview](media/bot-username-preview-desktop.webp)

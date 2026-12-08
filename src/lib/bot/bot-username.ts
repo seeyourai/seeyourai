@@ -3,13 +3,13 @@
 // *current name*, the file `bots/<name>.env`, which today is also its folder, mail box and tmux session, does
 // not change. No BOT_USERNAME = the current name, so a bot made before this needs nothing.
 //
-// resolveBot() is the one lookup from whatever someone typed to the bot: its ID, its current name, its
-// username, or a username it had before (bot-forwards.json, old username → ID). The answer is the current name,
-// which is where its mail box and folder are. Mail addressing uses it (commands/mail.ts, the mail channel).
-// Reads the declarations synchronously and has no dependencies on the rest of the harness.
+// resolveBot() is a lookup from whatever someone typed to the bot that holds it NOW: its ID, its current
+// name, or its current username. Dropped usernames are NOT forwarded: they are free at once, and mail to a
+// dropped username bounces with a hint from past-usernames.json (or legacy bot-forwards.json, read-only).
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeFileAtomic } from '../core/atomic-write.ts'
 import { parseEnvFile } from './env-file.ts'
 import { BOT_ID_KEY } from './bot-id.ts'
 import { readForwards } from './bot-forwards.ts'
@@ -17,12 +17,22 @@ import { retiredIdError } from './retired-bots.ts'
 import { BOT_NAME_RE } from './bot-name.ts'
 
 export const USERNAME_KEY = 'BOT_USERNAME'
+export const PAST_USERNAMES_FILE = 'past-usernames.json'
 
 export interface BotNames {
   /** The current name: the declaration's file name. */
   name: string
   id?: string
   username: string
+}
+
+export interface PastUsername {
+  /** Bot's permanent ID (BOT_ID) or its declaration name if it has no BOT_ID. */
+  id: string
+  /** Bot's declaration name when it dropped this username. */
+  name: string
+  /** ISO timestamp when the bot stopped using this username. */
+  until: string
 }
 
 /** Every declared bot's names. */
@@ -40,23 +50,74 @@ export function readBotNames(home: string): BotNames[] {
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
-/** The bot a reference means, or null: its ID, current name, username, or an earlier username. */
+/** The bot a reference means, or null: its ID, current name, or current username. */
 export function resolveBot(home: string, ref: string, bots: BotNames[] = readBotNames(home)): BotNames | null {
   const r = String(ref ?? '').trim()
   if (!r) return null
-  const hit = bots.find(b => b.id === r) ?? bots.find(b => b.name === r) ?? bots.find(b => same(b.name, r)) ?? bots.find(b => same(b.username, r))
-  if (hit) return hit
-  const to = readForwards(home)[r.toLowerCase()]
-  return to ? bots.find(b => b.id === to) ?? bots.find(b => b.name === to) ?? null : null
+  return bots.find(b => b.id === r) ?? bots.find(b => b.name === r) ?? bots.find(b => same(b.name, r)) ?? bots.find(b => same(b.username, r)) ?? null
 }
 
 /** The current name mail for `ref` goes to: itself when no bot is meant (a peer, the dashboard). */
 export const mailboxFor = (home: string, ref: string): string => resolveBot(home, ref)?.name ?? ref
 
+export const pastUsernamesFileOf = (home: string): string => join(home, PAST_USERNAMES_FILE)
+
+/** Old username (lower case) → last holder & when it was dropped. Missing or damaged = empty. */
+export function readPastUsernames(home: string): Record<string, PastUsername> {
+  const f = pastUsernamesFileOf(home)
+  if (!existsSync(f)) return {}
+  try {
+    const raw = (JSON.parse(readFileSync(f, 'utf8')) as { past?: unknown } | null)?.past
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const out: Record<string, PastUsername> = {}
+    for (const [k, v] of Object.entries(raw)) {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue
+      const r = v as Partial<PastUsername>
+      if (typeof r.id === 'string' && r.id && typeof r.name === 'string' && r.name && typeof r.until === 'string') {
+        out[k.toLowerCase()] = { id: r.id, name: r.name, until: r.until }
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/** Record that `old` was dropped by a bot. Read-only for delivery; used only for bounce hints. */
+export async function recordPastUsername(home: string, old: string, entry: PastUsername): Promise<void> {
+  const list = readPastUsernames(home)
+  list[old.toLowerCase()] = entry
+  await writeFileAtomic(pastUsernamesFileOf(home), JSON.stringify({ past: list }, null, 2) + '\n', { mode: 0o600 })
+}
+
+/**
+ * If nobody holds `ref` now, return a bounce hint when it was used before (from past-usernames.json
+ * or legacy bot-forwards.json), or null when unknown or the previous holder no longer exists.
+ */
+export function pastUsernameHint(home: string, ref: string, bots: BotNames[] = readBotNames(home)): string | null {
+  const r = String(ref ?? '').trim()
+  if (!r) return null
+  const low = r.toLowerCase()
+  const past = readPastUsernames(home)[low]
+  if (past) {
+    const bot = bots.find(b => b.id === past.id) ?? bots.find(b => b.name === past.name)
+    if (!bot) return null
+    const id = bot.id ?? bot.name
+    return `No agent is called ${r} now. ${bot.name} (${id}) used it until ${past.until}; send to its ID or its new name ${bot.username}.`
+  }
+  const legacyTo = readForwards(home)[low]
+  if (legacyTo) {
+    const bot = bots.find(b => b.id === legacyTo) ?? bots.find(b => b.name === legacyTo)
+    if (!bot) return null
+    const id = bot.id ?? bot.name
+    return `No agent is called ${r} now. ${bot.name} (${id}) used it before; send to its ID or its new name ${bot.username}.`
+  }
+  return null
+}
+
 /**
  * Why `username` cannot be `bot`'s username, or null. It must be a valid name, free of every bot's ID, current
- * name and username, of the names of removed bots (unless `reuse`), and of an earlier username of another bot.
- * One of this bot's own earlier usernames is free again.
+ * name and current username, and of the names of removed bots (unless `reuse`). Dropped usernames are free at once.
  */
 export function usernameError(home: string, bot: BotNames, username: string, o: { reuse?: boolean } = {}): string | null {
   if (!BOT_NAME_RE.test(username)) return `'${username}' is not a username (letters, digits, '-' and '_', starting with a letter or digit, at most 64)`
@@ -65,8 +126,6 @@ export function usernameError(home: string, bot: BotNames, username: string, o: 
     if (b.name === bot.name) continue
     if (same(b.name, username) || same(b.username, username) || b.id === username) return `${username} is already ${b.name === username ? "a bot's name" : `${b.name}'s username`}`
   }
-  const forwardedTo = readForwards(home)[username.toLowerCase()]
-  if (forwardedTo && forwardedTo !== bot.id && forwardedTo !== bot.name && !o.reuse) return `${username} was another bot's username, and mail to it still goes there. Pick another name (or --reuse-retired-id, which takes it over)`
   if (!o.reuse) {
     const retired = retiredIdError(home, username)
     if (retired) return retired

@@ -89,7 +89,8 @@ async function cmdMessage(args: string[]): Promise<void> {
       `sent to ${addr.bot}@${r.host} (${r.ip}, id ${r.id}, conversation ${r.conversationId})${subj} via mail over HTTP\n`,
     )
   } else {
-    process.stdout.write(`sent to ${addr.bot} (id ${r.id}, conversation ${r.conversationId})${subj} via mail\n`)
+    const note = r.deliveredTo ? ` — delivered to ${r.deliveredTo}` : ''
+    process.stdout.write(`sent to ${addr.bot}${note} (id ${r.id}, conversation ${r.conversationId})${subj} via mail\n`)
   }
 }
 

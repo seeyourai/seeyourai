@@ -146,14 +146,14 @@ async function cmdRename(args: string[]): Promise<void> {
 const RENAME_ID_USAGE = 'usage: seeyourai agent rename-id <agent> <new username> [--dry-run] [--reuse-retired-id]'
 
 // Not `rename` (the display name, what people read): this is what people @ and mail. The bot's ID, folder and
-// session do not change and nothing restarts; the old username keeps working.
+// session do not change and nothing restarts; the old username is dropped and mail to it bounces.
 const renameId: Command = {
   name: 'rename-id',
   botVerb: true,
   help: [
     '  seeyourai agent rename-id <agent> <new username> [--dry-run] [--reuse-retired-id]',
     '                                       change the username (what people @ and mail); its ID, folder and session stay,',
-    '                                       the old username keeps arriving. --dry-run lists what would change',
+    '                                       and the old username is dropped (mail to it bounces). --dry-run lists what would change',
   ],
   run: cmdRenameId,
 }

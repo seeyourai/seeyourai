@@ -6,7 +6,7 @@ import { pair, type Scene } from '../scene-kit.ts'
 const onSettings = `!!document.querySelector('[data-testid="bot-username"]') && !/Loading|Looking…/.test(document.body.innerText)`
 
 export const scenes: Scene[] = [
-  ...pair('bot-username-preview', "A bot's Username setting after Preview: what the change does (the address changes, the old username keeps arriving, its ID, folder and session stay)", 'bots', {
+  ...pair('bot-username-preview', "A bot's Username setting after Preview: what the change does (the address changes, the old username is dropped, its ID, folder and session stay)", 'bots', {
     path: '/bot/helperbot/settings', motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: onSettings,
     act: async page => {
