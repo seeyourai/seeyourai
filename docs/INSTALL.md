@@ -185,7 +185,7 @@ turn the check off for one agent, is under
 **2. Give it a mission.** `AGENTS.md` is loaded in every session. (An older agent's
 `CLAUDE.md` works too; never have both, as Claude Code then reads only `CLAUDE.md`.)
 One sentence is enough to start; [examples/config/AGENTS.md.example](https://github.com/seeyourai/seeyourai/blob/main/examples/config/AGENTS.md.example) is a
-fuller outline, and [examples/bots/samplebot]( P0 ) is a complete example.
+fuller outline, and [examples/bots/samplebot](https://github.com/seeyourai/seeyourai/tree/main/examples/bots/samplebot) is a complete example.
 
 ```bash
 echo 'You are mybot. Keep answers short. Save durable facts to memory/.' > AGENTS.md
