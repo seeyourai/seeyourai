@@ -27,4 +27,12 @@ export const scenes: Scene[] = [
     then: `document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state') === 'collapsed'
       && Math.round(document.querySelector('[data-slot="sidebar-container"]').getBoundingClientRect().width) < 70`,
   }),
+  shot('bot-list-hover-desktop', 'The bot list with the pointer over a row: the needs-you chip steps aside and the ⋯ button shows at the right edge', 'board', {
+    path: '/bot/researchbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    ready: listed,
+    act: async page => {
+      await page.locator('[data-testid="sidebar-bot"]').filter({ hasText: 'needs you' }).first().hover()
+      await page.waitForFunction(`getComputedStyle(document.querySelector('[data-testid="sidebar-bot"]:hover [data-testid="bot-row-more"]')).opacity === '1'`)
+    },
+  }),
 ]
