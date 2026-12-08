@@ -768,6 +768,12 @@ declaration. Only bots on this computer, for now. The prompts are kept in
 
 ![A permission prompt above a bot's chat composer, on a phone](media/chat-permission-prompt-phone.webp)
 
+## Migrations: how to add one
+
+A migration is a one-time change to what an install keeps on disk. `seeyourai update` runs the ones not yet applied after the new version is in place, and `seeyourai migrate [--dry-run]` runs them by hand. Each applied id is recorded in `~/.seeyourai/brain.json`; one that throws stops the run, is not recorded, and is tried again next time.
+
+To add one: create `src/migrations/NNN-short-name.ts` exporting a `Migration` (`id`, `description`, `dryRun(ctx)` that only reports, `run(ctx)` that does the work and can be run again safely), then add it to the end of the list in `src/migrations/index.ts`. Copy and verify; never delete user data. Test it with a temp home, like `tests/migrations.test.ts`.
+
 ## Getting around the dashboard
 
 On a wide screen (1024 px and up) your bots are always down the left, on every page. At the top,
