@@ -34,6 +34,7 @@ import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { exitWhenOrphaned, followDir } from '../follow.ts'
 import { pushToAgent } from '../agent-inbox.ts'
 import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
+import { pastUsernameHint, resolveBot } from '../../src/lib/bot/bot-username.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 // Only stamps presence.host; the receiving daemon qualifies `from` from the tailnet peer.
@@ -54,26 +55,6 @@ const GUARD = loadGuardConfig()
 const guards = makeGuards(GUARD)
 const MAX_HOPS = GUARD.maxHops
 
-// An address is a bot's ID, current name, username (BOT_USERNAME) or an old username (bot-forwards.json); its mail
-// box is under its current name (the declaration's file name). Mirrors lib/bot/bot-username.ts, which this
-// server cannot import. Anything that is no bot of this machine is returned as it was.
-function forwardedBot(ref: string): string {
-  try {
-    const dir = join(HOME_DIR, 'bots')
-    const bots = readdirSync(dir).filter(f => f.endsWith('.env')).map(f => {
-      const text = readFileSync(join(dir, f), 'utf8')
-      const val = (k: string) => (new RegExp(`^${k}=(.*)$`, 'm').exec(text)?.[1] ?? '').trim().replace(/^(['"])(.*)\1$/, '$2')
-      const name = f.slice(0, -4)
-      return { name, id: val('BOT_ID'), username: val('BOT_USERNAME') || name }
-    })
-    const low = ref.toLowerCase()
-    const hit = bots.find(b => b.id === ref) ?? bots.find(b => b.name === ref) ?? bots.find(b => b.name.toLowerCase() === low) ?? bots.find(b => b.username.toLowerCase() === low)
-    if (hit) return hit.name
-    const to = (JSON.parse(readFileSync(join(HOME_DIR, 'bot-forwards.json'), 'utf8')) as { forwards?: Record<string, string> }).forwards?.[low]
-    const via = to ? bots.find(b => b.id === to) ?? bots.find(b => b.name === to) : undefined
-    return via ? via.name : ref
-  } catch { return ref }
-}
 const inboxOf = (bot: string) => join(MAIL_DIR, bot, 'inbox')
 const SELF_INBOX = inboxOf(SELF)
 const SELF_SEEN = join(MAIL_DIR, SELF, 'seen')
@@ -305,9 +286,12 @@ async function deliverMail(rawTo: string, subject: string, body: string, convers
     return await sendRemote(addr.bot, addr.host, subject, body, conversationId, hops, replyTo)
   }
 
-  const dest = forwardedBot(addr.bot)
+  const resolved = resolveBot(HOME_DIR, addr.bot)
+  const dest = resolved?.name ?? addr.bot
   if (dest === SELF) return err("can't send mail to yourself")
   if (!existsSync(join(MAIL_DIR, dest))) {
+    const hint = !resolved ? pastUsernameHint(HOME_DIR, addr.bot) : null
+    if (hint) return err(hint)
     return err(`no such bot here: "${dest}" (its mail channel has never run, so it has no inbox)`)
   }
 
@@ -322,7 +306,9 @@ async function deliverMail(rawTo: string, subject: string, body: string, convers
 
   // Presence: tell the sender which world it's in (live / turn-based / no reader).
   const status = presenceStatus(MAIL_DIR, dest)
-  return ok(`sent to ${dest} (id ${rec.id}, conversation ${conversationId}, hops ${hops})${presenceNote(status, dest)}`)
+  const byName = resolved && addr.bot !== resolved.id
+  const deliveredNote = byName ? ` — delivered to ${resolved.username} (${resolved.id ?? resolved.name})` : ''
+  return ok(`sent to ${dest}${deliveredNote} (id ${rec.id}, conversation ${conversationId}, hops ${hops})${presenceNote(status, dest)}`)
 }
 
 // Drain pending mail on demand and return it, so a bot can check before claiming it got nothing.

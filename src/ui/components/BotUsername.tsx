@@ -2,7 +2,7 @@
 // commands/bot-username.ts). The display name (BotNameField) is only what pages show; the username is an
 // address, so changing it asks first: the new one is previewed (a dry run lists what changes and what does not),
 // then confirmed. Nothing restarts and nothing moves: the ID, folder and session stay, and the old username
-// keeps arriving.
+// is dropped right away (mail to it bounces).
 
 import { useState } from 'react'
 import { api } from '../api.ts'
@@ -36,7 +36,7 @@ export function BotUsername({ bot, username }: { bot: string; username?: string 
       await api.renameUsername(bot, next)
       await api.bots() // every list shows the new username
       reset()
-      setDone(`Its username is now ${next}. Mail to ${current} still arrives.`)
+      setDone(`Its username is now ${next}.`)
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
 
@@ -44,7 +44,7 @@ export function BotUsername({ bot, username }: { bot: string; username?: string 
     <Section title="Username" className="mb-4" testid="bot-username" note="what people @ and mail it">
       <Card className="flex flex-col gap-3 p-4">
         <p className="m-0 text-sm text-muted-foreground">
-          Its username is <code className="mono-sm" data-testid="bot-username-current">{current}</code>. Changing it changes its address; its ID, folder and chat history stay, and the old username keeps arriving.
+          Its username is <code className="mono-sm" data-testid="bot-username-current">{current}</code>. Changing it changes its address; mail to the old username bounces, while its ID, folder and chat history stay.
         </p>
         {!open && <div><Button variant="outline" onClick={() => { setOpen(true); setDone(null) }} data-testid="bot-username-open">Rename (changes its address)…</Button></div>}
         {open && (

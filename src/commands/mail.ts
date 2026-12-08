@@ -13,7 +13,7 @@ import { isMailboxName, UNVERIFIED, type BotAddress } from '../lib/channels/mail
 import { HOST_CALL } from '../lib/access/host-credential.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
-import { mailboxFor } from '../lib/bot/bot-username.ts'
+import { pastUsernameHint, resolveBot, type BotNames } from '../lib/bot/bot-username.ts'
 
 // A mail record is a mail envelope. `text` mirrors `body` for readers still keyed on it.
 // subject/body/via are optional so legacy records parse; read them via bodyOf()/subjectOf().
@@ -132,12 +132,13 @@ export async function deliverRecord(
   seeyouraiHome: string,
   rec: MailRecord,
   opts: { botsDir?: string; requireKnown?: boolean } = {},
-): Promise<void> {
+): Promise<MailRecord> {
   const mailRoot = resolveMailDir(seeyouraiHome)
-  // An address is a bot's ID, name, username or an old username; its mail box is under its current name.
+  // An address is a bot's ID, current name, or current username; its mail box is under its current name.
+  let resolved: BotNames | null = null
   if (isMailboxName(String(rec.to ?? ''))) {
-    const to = mailboxFor(seeyouraiHome, rec.to)
-    if (to !== rec.to) rec = { ...rec, to }
+    resolved = resolveBot(seeyouraiHome, rec.to)
+    if (resolved) rec = { ...rec, to: resolved.name }
   }
 
   // Both become path segments below, and can come from a peer or a locked-down bot.
@@ -148,7 +149,8 @@ export async function deliverRecord(
   // A declared bot is accepted even if its channel never ran; checked only when a bots dir is known.
   if (opts.requireKnown && opts.botsDir) {
     if (!existsSync(join(mailRoot, rec.to)) && !existsSync(join(opts.botsDir, `${rec.to}.env`))) {
-      throw new Error(`unknown bot '${rec.to}' (not declared, no inbox at ${mailRoot}/${rec.to})`)
+      const hint = !resolved ? pastUsernameHint(seeyouraiHome, rec.to) : null
+      throw new Error(hint ?? `unknown bot '${rec.to}' (not declared, no inbox at ${mailRoot}/${rec.to})`)
     }
   }
 
@@ -157,6 +159,7 @@ export async function deliverRecord(
 
   const fname = `${Date.now()}-${rec.id}.json`
   await writeFileAtomic(join(inbox, fname), JSON.stringify(rec))
+  return rec
 }
 
 // Deliver to a bot on this machine.
@@ -166,10 +169,13 @@ export async function messageBot(
   to: string,
   text: string,
   opts: { from?: string; conversationId?: string; subject?: string; hops?: number; inReplyTo?: string; originHost?: string } = {},
-): Promise<{ conversationId: string; id: string }> {
+): Promise<{ conversationId: string; id: string; to: string; deliveredTo?: string }> {
+  const resolved = isMailboxName(to) ? resolveBot(seeyouraiHome, to) : null
   const rec = newRecord(to, text, opts)
   await deliverRecord(seeyouraiHome, rec, { botsDir, requireKnown: true })
-  return { conversationId: rec.conversation_id, id: rec.id }
+  const dest = resolved?.name ?? rec.to
+  const deliveredTo = resolved && to !== resolved.id ? `${resolved.username} (${resolved.id ?? resolved.name})` : undefined
+  return { conversationId: rec.conversation_id, id: rec.id, to: dest, ...(deliveredTo ? { deliveredTo } : {}) }
 }
 
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/
@@ -246,6 +252,10 @@ export interface RouteResult {
   id: string
   /** true if this went out over the tailnet to another host. */
   remote: boolean
+  /** Resolved local mailbox name (local sends only). */
+  to?: string
+  /** Set when addressed by name rather than ID: "<username> (<ID>)". */
+  deliveredTo?: string
   /** The host the message was addressed to (remote only). */
   host?: string
   /** The tailnet IP it resolved to (remote only). */
@@ -274,7 +284,7 @@ export async function routeMessage(
   // rather than a pointless round-trip through our own daemon.
   const isLocal = !addr.host || (!!opts.originHost && addr.host === opts.originHost)
   if (isLocal) {
-    const { conversationId, id } = await messageBot(seeyouraiHome, botsDir, addr.bot, text, {
+    const { conversationId, id, to, deliveredTo } = await messageBot(seeyouraiHome, botsDir, addr.bot, text, {
       from: opts.from,
       conversationId: opts.conversationId,
       subject: opts.subject,
@@ -282,7 +292,7 @@ export async function routeMessage(
       inReplyTo: opts.inReplyTo,
       originHost: opts.originHost,
     })
-    return { conversationId, id, remote: false }
+    return { conversationId, id, remote: false, to, ...(deliveredTo ? { deliveredTo } : {}) }
   }
 
   const stampedFrom = opts.from && opts.originHost ? `${opts.from}@${opts.originHost}` : opts.from
@@ -365,8 +375,7 @@ export async function ingestRemoteRecord(
   if (typeof r.in_reply_to === 'string' && r.in_reply_to) stored.in_reply_to = r.in_reply_to
   if (typeof r.via === 'string' && r.via && !unverified) stored.via = r.via
   if (unverified) stored.unverified = true
-  await deliverRecord(seeyouraiHome, stored, { botsDir: opts.botsDir, requireKnown: !!opts.botsDir })
-  return stored
+  return await deliverRecord(seeyouraiHome, stored, { botsDir: opts.botsDir, requireKnown: !!opts.botsDir })
 }
 
 export interface MailMessage extends MailRecord {

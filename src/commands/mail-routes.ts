@@ -252,7 +252,7 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
       // Record the send in the local outbox; a cross-host send's only other copy is on the remote host.
       await recordOutbound(home, {
         from,
-        to: addr.host ? `${addr.bot}@${addr.host}` : addr.bot,
+        to: addr.host ? `${addr.bot}@${addr.host}` : (res.to ?? addr.bot),
         text: messageBody,
         subject,
         id: res.id,
