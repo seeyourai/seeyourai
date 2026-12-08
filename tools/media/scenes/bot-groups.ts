@@ -25,14 +25,36 @@ export const scenes: Scene[] = [
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),
-  shot('bot-groups-move-phone', 'The "Move to group" menu on a bot\'s row in the phone Menu: one choice per group, and Other bots', 'bot-groups', {
+  shot('bot-groups-move-phone', 'The "Move to group" choices in a bot\'s row menu in the phone Menu (inline, no sub-menu): one per group, and Other bots', 'bot-groups', {
     path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('.menu-btn')`,
     act: async page => {
       await page.locator('.menu-btn').click()
-      await until(page, `document.querySelectorAll('[data-slot="sidebar"][data-mobile="true"] [data-testid="move-bot"]').length > 0 && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the menu open')
-      await page.locator('[data-slot="sidebar"][data-mobile="true"] [data-bot="helperbot"] [data-testid="move-bot"]').click()
-      await until(page, `!!document.querySelector('[data-slot="dropdown-menu-content"]') && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the move menu open')
+      await until(page, `document.querySelectorAll('[data-slot="sidebar"][data-mobile="true"] [data-testid="bot-row-more"]').length > 0 && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the menu open')
+      await page.locator('[data-slot="sidebar"][data-mobile="true"] [data-bot="helperbot"] [data-testid="bot-row-more"]').click()
+      await until(page, `!!document.querySelector('[data-testid="bot-row-menu"]') && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the row menu open')
+    },
+  }),
+  shot('bot-menu-desktop', 'The menu on a bot in the sidebar, opened with a right-click on helperbot: make lead, open in new tab, copy name, Board, Memory, Settings, Notifications, Move to group, Restart', 'bot-groups', {
+    path: '/bot/tripbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: grouped,
+    act: async page => {
+      await page.locator('[data-testid="sidebar-bot"][data-bot="helperbot"] a').click({ button: 'right' })
+      await until(page, `!!document.querySelector('[data-testid="bot-row-menu"]') && document.getAnimations().every(a => a.playState !== 'running')`, true, 'the row menu open')
+    },
+  }),
+  shot('bot-menu-phone', "The same menu on a phone, opened by a long press on a bot's row in the Menu (the ⋯ button opens it too)", 'bot-groups', {
+    path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'fixed', maxChanged: 1000,
+    ready: `${drawn} && !!document.querySelector('.menu-btn')`,
+    act: async page => {
+      await page.locator('.menu-btn').click()
+      await until(page, `document.querySelectorAll('[data-slot="sidebar"][data-mobile="true"] [data-testid="bot-row-more"]').length > 0 && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the menu open')
+      const box = await page.locator('[data-slot="sidebar"][data-mobile="true"] [data-bot="helperbot"] a').boundingBox()
+      if (!box) throw new Error('no row to press')
+      const cdp = await page.context().newCDPSession(page)
+      const at = [{ x: box.x + 90, y: box.y + box.height / 2 }]
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at })
+      await until(page, `!!document.querySelector('[data-testid="bot-row-menu"]') && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the row menu open after a long press')
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     },
   }),
 ]

@@ -24,7 +24,8 @@ import { botLabel } from '../bot-identity.ts'
 export { sidebarOpenFrom }
 import { Link } from './bot-parts.tsx'
 import { BotPicture } from './BotPicture.tsx'
-import { GroupLabel, MoveMenu, NewGroupButton, useBotGroups, type BotGroupsApi } from './BotGroups.tsx'
+import { BotRowMenu } from './BotRowMenu.tsx'
+import { GroupLabel, NewGroupButton, useBotGroups, type BotGroupsApi } from './BotGroups.tsx'
 import { MenuPanel, pageActions } from './NavMenu.tsx'
 import { VersionText } from './DashboardVersion.tsx'
 import { ThemeToggle } from './ThemeRow.tsx'
@@ -49,8 +50,6 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
   const unread = unreadCount(b.lastChat, seenTs)
   const href = switchHref(b, route)
   const current = isOpenBot(b, route)
-  // "Move to group": this computer's bots, once there are groups; the lead stays pinned above them.
-  const movable = !!groups && groups.groups.length > 0 && !b.remote && !isLead(b)
   const label = `${name}${isLead(b) ? ', your lead bot' : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
   const body = (
     <>
@@ -75,14 +74,13 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
     </>
   )
   return (
-    <SidebarMenuItem data-testid="sidebar-bot" data-bot={b.bot}>
-      <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={`${ROW}${movable ? ' pr-10' : ''}`}>
+    <BotRowMenu b={b} name={name} href={href} groups={groups} onPick={onPick}>
+      <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={`${ROW} pr-10`}>
         {href
           ? <Link to={href} current={current} aria-label={label} onClick={onPick}>{body}</Link>
           : <span aria-label={label} aria-disabled title={`${name} cannot be reached now`}>{body}</span>}
       </SidebarMenuButton>
-      {movable && groups && <MoveMenu bot={b.bot} name={name} g={groups} />}
-    </SidebarMenuItem>
+    </BotRowMenu>
   )
 }
 
