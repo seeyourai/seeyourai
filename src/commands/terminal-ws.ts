@@ -49,12 +49,17 @@ const clamp = (n: unknown, lo: number, hi: number, dflt: number) => {
 export const termSize = (cols: unknown, rows: unknown) => ({ cols: clamp(cols, 10, 500, 80), rows: clamp(rows, 4, 200, 24) })
 
 /** The environment of the tmux client: ours, minus what would point it at another server or refuse to nest. */
-function clientEnv(): Record<string, string> {
+export function clientEnv(): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'TMUX' && k !== 'TMUX_PANE') env[k] = v
   env.TERM = 'xterm-256color'
+  // Under launchd there is often no locale; tmux then draws every non-ASCII character as "_".
+  if (!/utf-?8/i.test(`${env.LC_ALL ?? ''}${env.LC_CTYPE ?? ''}${env.LANG ?? ''}`)) env.LANG = 'en_US.UTF-8'
   return env
 }
+
+/** `-u`: tmux treats the client as UTF-8 whatever the locale says. */
+export const attachArgs = (session: string): string[] => ['tmux', '-u', 'attach-session', '-t', `=${session}`]
 
 export type TerminalHub = ReturnType<typeof createTerminalHub>
 
@@ -79,7 +84,7 @@ export function createTerminalHub(o: { log?: (line: string) => void; now?: () =>
       d.openedAt = now()
       log(`daemon: TERMINAL OPENED ${d.bot} for ${d.who} from ${d.ip ?? 'local'}`)
       try {
-        d.proc = Bun.spawn(['tmux', 'attach-session', '-t', `=${d.session}`], {
+        d.proc = Bun.spawn(attachArgs(d.session), {
           env: clientEnv(),
           terminal: {
             cols: d.cols,

@@ -240,6 +240,15 @@ describe('create', () => {
     expect(mcp.web.args).toEqual([join(harness, 'channels', 'web', 'server.ts')])
   })
 
+  test('an existing empty folder: mail and web are approved before the first launch', async () => {
+    const dir = join(home, 'old')
+    mkdirSync(dir)
+    await createBot(req({ where: 'existing', dir }), deps())
+    const settings = JSON.parse(readFileSync(join(dir, '.claude', 'settings.local.json'), 'utf8'))
+    expect(settings.enabledMcpjsonServers).toEqual(['mail', 'web'])
+    expect(settings.enableAllProjectMcpServers).toBeUndefined()
+  })
+
   test('an existing folder with an AGENTS.md: kept, and no CLAUDE.md is written', async () => {
     const dir = join(home, 'old')
     mkdirSync(dir)
