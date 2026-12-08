@@ -88,7 +88,22 @@ describe('the call screen', () => {
 
   test('what I said last is marked as mine; no caption, no line', () => {
     expect(words(draw(props({ caption: { from: 'me', text: 'remind me at four' } }).p))).toContain('You: remind me at four')
-    expect(draw(props({ caption: null }).p)).not.toContain('line-clamp-2')
+    expect(draw(props({ caption: null }).p)).not.toContain('line-clamp')
+  })
+
+  test('Open mic shows a long caption whole, and it can scroll; On the go stays one line', () => {
+    const long = 'The sample run on demo-host finished cleanly. '.repeat(12).trim()
+    const open = draw(props({ caption: { from: 'bot', text: long } }).p)
+    expect(words(open)).toContain(long)
+    expect(open).not.toContain('line-clamp')
+    expect(open).toContain('data-testid="call-caption"')
+    expect(open).toContain('overflow-y-auto')
+    expect(open).toContain('max-h-[40dvh]')
+    const go = draw(props({ mic: 'go', caption: { from: 'bot', text: long }, live: { on: true, phase: 'listening', micMuted: true } }).p)
+    expect(words(go)).toContain(long)
+    expect(go).toMatch(/data-testid="call-caption"[^>]*line-clamp-1/)
+    expect(go).not.toContain('overflow-y-auto')
+    expect(go).not.toContain('max-h-[40dvh]')
   })
 
   test('muted: "Muted" under the name, the banner, and Mute pressed', () => {
