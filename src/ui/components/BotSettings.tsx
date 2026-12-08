@@ -313,6 +313,56 @@ function AgyModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (la
 
 // The bot's .env. Secrets are masked behind Reveal. Edits reach disk at once but take effect
 // on restart, so the panel says so.
+// Skills: the library in the brain, one switch each for this bot, and what the bot has of its own
+// or from the install, read-only. A change applies when the bot next starts.
+export function BotSkillsPanel({ bot }: { bot: string }) {
+  const lib = usePoll(() => api.botSkills(bot), 0, [bot])
+  const inv = usePoll(() => api.inventory(bot), 0, [bot])
+  const [busy, setBusy] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  const [changed, setChanged] = useState(false)
+  const flip = async (skill: string, on: boolean) => {
+    setBusy(skill); setErr(null)
+    try { await api.setBotSkill(bot, skill, on); setChanged(true); lib.reload() }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(null) }
+  }
+  const library = lib.data?.library ?? []
+  const names = new Set(library.map(s => s.name))
+  const others = (inv.data?.skills ?? []).filter(s => !names.has(s.name))
+  return (
+    <Card className={BOX} data-testid="bot-skills">
+      <div className="mb-1 text-sm font-semibold">Skills</div>
+      {lib.error && <ErrorBox error={lib.error} />}
+      {err && <ErrorBox error={err} />}
+      {lib.data && !library.length && <div className={NOTE}>No skills in your library yet. Add one as <span className={MONO}>{lib.data.dir}/&lt;name&gt;/SKILL.md</span>, then switch it on here.</div>}
+      {library.map(s => (
+        <div key={s.name} className="flex min-h-11 items-start gap-2 py-1">
+          <Switch id={`skill-${s.name}`} checked={s.on} disabled={busy === s.name} onCheckedChange={on => void flip(s.name, on)} className="mt-1" />
+          <Label htmlFor={`skill-${s.name}`} className="min-w-0 flex-col items-start gap-0 text-sm font-normal">
+            <span className={MONO}>{s.name}</span>
+            {s.description && <span className={NOTE}>{s.description}</span>}
+          </Label>
+        </div>
+      ))}
+      {changed && <div className={`${NOTE} mt-1`}>Saved. {lib.data?.applies ?? 'Applies when the bot next starts.'}</div>}
+      {others.length > 0 && (
+        <>
+          <Separator className="my-2" />
+          <div className={`${NOTE} mb-1`}>Skills this bot already has: its own, the install's and plugins' (read-only)</div>
+          {others.map(s => (
+            <div key={s.name} className="flex flex-wrap items-center gap-x-2 py-0.5">
+              <span className={MONO}>{s.name}</span>
+              <Badge variant="outline">{s.source === 'project' ? 'in this bot' : s.source === 'plugin' ? 'plugin' : 'all bots'}</Badge>
+              {s.description && <span className={`${NOTE} basis-full`}>{s.description}</span>}
+            </div>
+          ))}
+        </>
+      )}
+    </Card>
+  )
+}
+
 export function BotConfigPanel({ bot }: { bot: string }) {
   const [entries, setEntries] = useState<ConfigEntry[] | null>(null)
   const [err, setErr] = useState<string | null>(null)

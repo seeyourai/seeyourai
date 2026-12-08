@@ -30,6 +30,7 @@ import { configSet, configUnset, isSecretKey } from './bots.ts'
 import { changeTelegramAccess, readTelegramState, setTelegramEnabled, TelegramError, testTelegram } from './bot-telegram.ts'
 import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
+import { skillsRoutes } from './skills-routes.ts'
 import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
 import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, ownerSessionRefusal, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 import { PermissionsError, readPermissionState, setPermissions } from './bot-permissions.ts'
@@ -112,6 +113,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await providerRoutes(req, url, ctx, o)) ??
     (await telegramRoutes(req, url, ctx, o)) ??
     (await permissionModeRoutes(req, url, ctx, o)) ??
+    (await skillsRoutes(req, url, ctx, o)) ??
     // A fleet change the owner approves restarts each bot when it is idle, as "Restart when idle" does.
     (await fleetRequestRoutes(req, url, ctx, {
       ...o,

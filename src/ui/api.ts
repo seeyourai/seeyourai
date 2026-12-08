@@ -425,6 +425,15 @@ export interface ScheduleDetail {
   runs: RunView[]
 }
 
+export interface BotSkills {
+  bot: string
+  /** The library folder, `<brain>/skills`. */
+  dir: string
+  library: { name: string; description: string; on: boolean }[]
+  /** When a change takes effect. */
+  applies: string
+}
+
 export interface ConfigEntry {
   key: string
   value: string   // '' when masked
@@ -976,6 +985,10 @@ export const api = {
   },
   botConfig: (bot: string, reveal = false) =>
     getJSON<BotConfig>(`/api/bot/${encodeURIComponent(bot)}/config${reveal ? '?reveal=1' : ''}`),
+  /** The skills library and which skills this bot has on (commands/skills-routes.ts). */
+  botSkills: (bot: string) => getJSON<BotSkills>(`/api/bot/${encodeURIComponent(bot)}/skills`),
+  setBotSkill: (bot: string, skill: string, on: boolean) =>
+    postJSON<{ ok: true; on: string[]; applies: string }>(`/api/bot/${encodeURIComponent(bot)}/skills`, { skill, on }),
   setConfig: (bot: string, key: string, value: string) =>
     postJSON<{ ok: true; path: string; key: string }>(`/api/bot/${encodeURIComponent(bot)}/config`, { key, value }),
   unsetConfig: (bot: string, key: string) =>

@@ -9,6 +9,7 @@ import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { ensureBotSkillsDir, harnessSkillsDir } from '../lib/bot/skills-dir.ts'
+import { librarySkillsDir, parseSkillList, SKILLS_KEY } from '../lib/bot/library-skills.ts'
 import { hasChannelFlag, isChannelServerSpec, mergeMcpServer, removeMcpServer, telegramServerSpec } from '../lib/channels/channel-setup.ts'
 import { channelsOf } from '../lib/bot/channel-flags.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -30,46 +31,72 @@ async function ensureGitignoreLine(path: string, line: string): Promise<void> {
 // (lib/bot/skills-dir.ts).
 export async function provisionSkills(ctx: BotContext): Promise<void> {
   const src = await harnessSkillsDir(ctx.harnessDir)
-  if (!src) return
-  let names: string[]
-  try {
-    const entries = await readdir(src, { withFileTypes: true })
-    names = entries.filter(e => e.isDirectory()).map(e => e.name)
-  } catch {
-    return
-  }
-
+  const harnessNames = src ? await skillFolders(src) : []
+  const lib = librarySkillsDir(ctx.seeyouraiHome)
+  const libNames = new Set(await skillFolders(lib))
+  // The skills this bot switched on (BOT_SKILLS) that the library has; a harness skill of the same name wins.
+  const wanted = parseSkillList(ctx.raw[SKILLS_KEY]).filter(n => libNames.has(n) && !harnessNames.includes(n))
+  if (!src && !wanted.length && !(await isLinkedSomewhere(ctx.botDir))) return
   const destRoot = await ensureBotSkillsDir(ctx.botDir)
   const giti = join(destRoot, '.gitignore')
 
-  for (const name of names) {
-    const s = join(src, name)
-    const dest = join(destRoot, name)
+  // Links from the library that are no longer switched on (or whose skill is gone).
+  await pruneLibraryLinks(lib, new Set(wanted), destRoot, giti)
 
-    let destExists = false
-    let destIsSymlink = false
-    try {
-      const st = await lstat(dest)
-      destExists = true
-      destIsSymlink = st.isSymbolicLink()
-    } catch {
-      // dest doesn't exist — fine, we'll create it.
-    }
-    if (destExists && !destIsSymlink) continue // bot's own skill wins
-
-    if (destIsSymlink) await unlink(dest).catch(() => {})
-    await symlink(s, dest).catch((err: unknown) => {
-      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err
-    })
-
-    await ensureGitignoreLine(giti, `/${name}`)
-  }
-
-  await pruneRetiredSkillLinks(ctx.harnessDir, destRoot, giti)
+  if (src) for (const name of harnessNames) await linkSkill(join(src, name), destRoot, name, giti)
+  for (const name of wanted) await linkSkill(join(lib, name), destRoot, name, giti)
+  if (src) await pruneRetiredSkillLinks(ctx.harnessDir, destRoot, giti)
 
   if (await Bun.file(giti).exists()) {
     await ensureGitignoreLine(giti, '/.gitignore')
   }
+}
+
+// A bot with a skills folder may still hold library links to take out, even with nothing to add.
+async function isLinkedSomewhere(botDir: string): Promise<boolean> {
+  return (await lstat(join(botDir, '.claude', 'skills')).catch(() => null)) !== null
+}
+
+async function skillFolders(dir: string): Promise<string[]> {
+  try {
+    const out: string[] = []
+    for (const e of await readdir(dir, { withFileTypes: true })) {
+      if (e.isDirectory() || (e.isSymbolicLink() && (await stat(join(dir, e.name)).then(s => s.isDirectory(), () => false)))) out.push(e.name)
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+async function linkSkill(target: string, destRoot: string, name: string, giti: string): Promise<void> {
+  const dest = join(destRoot, name)
+  const st = await lstat(dest).catch(() => null)
+  if (st && !st.isSymbolicLink()) return // bot's own skill wins
+  if (st) await unlink(dest).catch(() => {})
+  await symlink(target, dest).catch((err: unknown) => {
+    if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') throw err
+  })
+  await ensureGitignoreLine(giti, `/${name}`)
+}
+
+// A link that points into the skills library but is not switched on any more: taken out, with
+// its .gitignore line. A bot's own skills, and links to anywhere else, are never touched.
+async function pruneLibraryLinks(lib: string, keep: Set<string>, destRoot: string, giti: string): Promise<void> {
+  const roots = [lib, await realpath(lib).catch(() => lib)].map(r => r.replace(/\/+$/, '') + '/')
+  const gone: string[] = []
+  for (const name of await readdir(destRoot).catch(() => [] as string[])) {
+    if (keep.has(name)) continue
+    const p = join(destRoot, name)
+    if (!(await lstat(p).catch(() => null))?.isSymbolicLink()) continue
+    const target = await readlink(p).catch(() => '')
+    if (!roots.some(r => target.startsWith(r))) continue
+    await unlink(p).catch(() => {})
+    gone.push(`/${name}`)
+  }
+  if (!gone.length) return
+  const lines = (await readFile(giti, 'utf8').catch(() => '')).split('\n')
+  await writeFile(giti, lines.filter(l => !gone.includes(l)).join('\n'))
 }
 
 // A harness skill that was renamed or removed leaves its link behind in every bot, pointing
