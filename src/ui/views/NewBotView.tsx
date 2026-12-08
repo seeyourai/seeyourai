@@ -1,7 +1,7 @@
 // New bot. The checks, the words and the work are the server's (commands/bot-new.ts);
 // this page asks it as you type and shows what it says.
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ComponentProps, type InputHTMLAttributes, type ReactNode } from 'react'
 import { api, ApiError, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
@@ -11,6 +11,15 @@ import { MachinePanel } from '../components/MachinePanel.tsx'
 import { talkHref } from '../links.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, REPLIES, Warn } from '../components/ProviderPanel.tsx'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
+import { Section } from '@/components/Section'
+import { cn } from '@/lib/utils'
 
 export function NewBotView({ made }: { made?: string }) {
   return (
@@ -36,15 +45,43 @@ const WHERE = [
 /** What was settled before the form (setup); the form then asks only for the rest. */
 export interface Settled { provider: 'claude' | 'ollama'; model?: string; context?: string; replies?: string; noThinking?: boolean; remoteControl?: boolean }
 
+/** A labelled field, the standard space under the one before it. */
 export function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: ReactNode; error?: string; children: ReactNode }) {
   return (
-    <div className="nb">
-      <label className="small block mb-[5px]" htmlFor={id}><b>{label}</b>{hint && <span className="faint"> {hint}</span>}</label>
+    <div className="mt-4 first:mt-0">
+      <Label htmlFor={id} className="mb-1.5 flex-wrap gap-x-1 text-xs leading-snug"><span>{label}</span>{hint && <span className="font-normal text-faint">{hint}</span>}</Label>
       {children}
-      {error && <div className="small field-err" role="alert">{error}</div>}
+      {error && <FieldError>{error}</FieldError>}
     </div>
   )
 }
+
+export function FieldError({ children }: { children: ReactNode }) {
+  return <div className="mt-1.5 text-xs wrap-anywhere text-err-text" role="alert">{children}</div>
+}
+
+/** One choice of a few (a native radio, in the brand colour): its words, and under them what it means. */
+export function Pick({ children, hint, className, ...input }: { children: ReactNode; hint?: ReactNode; className?: string } & Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'children'>) {
+  return (
+    <Label className={cn('min-h-11 cursor-pointer items-start gap-2.5 py-2 text-[13px] leading-snug font-normal has-disabled:cursor-default', className)}>
+      <input type="radio" className="mt-0.5 size-4 flex-none accent-brand" {...input} />
+      <span className="min-w-0">{children}{hint && <span className="block text-[11px] text-faint">{hint}</span>}</span>
+    </Label>
+  )
+}
+
+/** An on/off choice: its words and what it means at the left, the switch at the right. */
+export function Toggle({ children, hint, className, ...switchProps }: { children: ReactNode; hint?: ReactNode; className?: string } & Omit<ComponentProps<typeof Switch>, 'children'>) {
+  return (
+    <Label className={cn('min-h-11 cursor-pointer items-start justify-between gap-3 py-2 text-[13px] leading-snug font-normal', className)}>
+      <span className="min-w-0">{children}{hint && <span className="block text-[11px] text-faint">{hint}</span>}</span>
+      <Switch className="mt-0.5" {...switchProps} />
+    </Label>
+  )
+}
+
+/** Radix Select has no empty value: "nothing picked" is this word on the way in and out. */
+const NONE = '__none__'
 
 export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent(name)}` }: { settled?: Settled; madeAt?: (name: string) => string }) {
   const [r, setR] = useState<NewBotRequest>({ ...draft, ...(settled ? { ...settled, where: 'new' as const, repo: '', gitSync: undefined } : {}), consent: false })
@@ -119,26 +156,19 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
 
   const dirField = (
     <Field id="nb-dir" label="Folder" error={shown('dir')}>
-      <input id="nb-dir" className="field wide" value={r.dir} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+      <Input id="nb-dir" value={r.dir} autoCapitalize="off" autoCorrect="off" spellCheck={false}
         placeholder={r.where === 'existing' ? '/full/path/to/the/folder' : `${info?.botsFolder ?? '~/bots'}/${r.name.trim() || '<name>'}`} onChange={e => set({ dir: e.target.value })} />
     </Field>
   )
 
   const replies = (
     <>
-      <div className="mt-4" role="radiogroup" aria-labelledby="nb-replies">
-        <div className="small" id="nb-replies"><b>How it answers</b></div>
-        {REPLIES.map(([v, title, what]) => (
-          <label key={v} className="pick">
-            <input type="radio" name="nb-replies" checked={r.replies === v} onChange={() => set({ replies: v })} />
-            <span>{title}<span className="tiny faint block">{what}</span></span>
-          </label>
-        ))}
-      </div>
-      <label className="pick mt-2">
-        <input type="checkbox" checked={!!r.noThinking} onChange={e => set({ noThinking: e.target.checked })} />
-        <span>Thinking off<span className="tiny faint block">A small model can think for minutes about one line, or never finish.</span></span>
-      </label>
+      <Section title="How it answers" className="mt-4">
+        <div role="radiogroup" aria-label="How it answers">
+          {REPLIES.map(([v, title, what]) => <Pick key={v} name="nb-replies" hint={what} checked={r.replies === v} onChange={() => set({ replies: v })}>{title}</Pick>)}
+        </div>
+      </Section>
+      <Toggle hint="A small model can think for minutes about one line, or never finish." checked={!!r.noThinking} onCheckedChange={on => set({ noThinking: on })}>Thinking off</Toggle>
     </>
   )
   const posted = r.replies !== 'tool' && <Warn>What it wrote last, also about files or tool output, then reaches everyone who can open the chat.</Warn>
@@ -153,74 +183,73 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   return (
     <>
       {!settled && <h1 className="page">New bot{info && <span className="botname-host text-lg"> on {info.host}</span>}</h1>}
-      <div className={settled ? '' : 'card'} data-testid="new-bot">
+      <Card className={cn('gap-0 px-4', settled && 'bg-transparent p-0 ring-0')} data-testid="new-bot">
         <Field id="nb-name" label="Name" error={shown('name')}>
-          <input id="nb-name" className="field wide" value={r.name} maxLength={64} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="scout" onChange={e => set({ name: e.target.value })} />
+          <Input id="nb-name" value={r.name} maxLength={64} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="scout" onChange={e => set({ name: e.target.value })} />
         </Field>
 
         <Field id="nb-purpose" label="What it is for" hint="its AGENTS.md" error={plan?.instructionsFile ? undefined : shown('purpose')}>
           {plan?.instructionsFile
             ? <div className="small muted">That folder has a {plan.instructionsFile}. It is kept as it is.</div>
-            : <textarea id="nb-purpose" className="field wide" rows={5} value={r.purpose} placeholder="Keeps an eye on the build and tells me what broke and why." onChange={e => set({ purpose: e.target.value })} />}
+            : <Textarea id="nb-purpose" rows={5} value={r.purpose} placeholder="Keeps an eye on the build and tells me what broke and why." onChange={e => set({ purpose: e.target.value })} />}
         </Field>
 
         {!settled && <>
-        <div className="mt-4" role="radiogroup" aria-labelledby="nb-where">
-          <div className="small" id="nb-where"><b>Where it lives</b></div>
-          {WHERE.map(([v, title]) => (
-            <label key={v} className="pick">
-              <input type="radio" name="nb-where" checked={r.where === v} onChange={() => set({ where: v, gitSync: undefined })} />{title}
-            </label>
-          ))}
-        </div>
+        <Section title="Where it lives" className="mt-4">
+          <div role="radiogroup" aria-label="Where it lives">
+            {WHERE.map(([v, title]) => <Pick key={v} name="nb-where" checked={r.where === v} onChange={() => set({ where: v, gitSync: undefined })}>{title}</Pick>)}
+          </div>
+        </Section>
         {r.where === 'repo' && (
           <Field id="nb-repo" label="Repository" error={shown('repo')}>
-            <input id="nb-repo" className="field wide" value={r.repo} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://… or git@host:path" onChange={e => set({ repo: e.target.value })} />
+            <Input id="nb-repo" value={r.repo} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://… or git@host:path" onChange={e => set({ repo: e.target.value })} />
           </Field>
         )}
         {r.where === 'existing' && dirField}
         {r.where !== 'new' && (
-          <label className="pick mt-2.5">
-            <input type="checkbox" checked={!!r.gitSync} onChange={e => set({ gitSync: e.target.checked })} />
-            <span>Commit and push everything in this folder every minute<span className="tiny faint block">All of it, not only what the bot changes. Leave it off for a project you work in.</span></span>
-          </label>
+          <Toggle className="mt-2" hint="All of it, not only what the bot changes. Leave it off for a project you work in." checked={!!r.gitSync} onCheckedChange={on => set({ gitSync: on })}>Commit and push everything in this folder every minute</Toggle>
         )}
 
-        <div className="mt-4" role="radiogroup" aria-labelledby="nb-on">
-          <div className="small" id="nb-on"><b>Runs on</b></div>
-          {(['claude', 'ollama'] as const).map(v => (
-            <label key={v} className="pick">
-              <input type="radio" name="nb-on" checked={r.provider === v} onChange={() => set({ provider: v, consent: false })} />
-              {v === 'claude' ? 'Claude' : 'Ollama'} <span className="tiny faint">{v === 'claude' ? 'your login' : 'a local model'}</span>
-            </label>
-          ))}
-        </div>
+        <Section title="Runs on" className="mt-4">
+          <div role="radiogroup" aria-label="Runs on">
+            {(['claude', 'ollama'] as const).map(v => (
+              <Pick key={v} name="nb-on" checked={r.provider === v} onChange={() => set({ provider: v, consent: false })}>
+                {v === 'claude' ? 'Claude' : 'Ollama'} <span className="text-[11px] text-faint">{v === 'claude' ? 'your login' : 'a local model'}</span>
+              </Pick>
+            ))}
+          </div>
+        </Section>
 
         </>}
 
         {ollama && !settled && (
-          <div className="inset">
+          <Card size="sm" className="mt-4 gap-0 bg-raised px-3.5">
             <Field id="nb-model" label="Model" error={shown('model')}>
               <div className="row gap-2">
                 {models.length > 0 ? (
-                  <select id="nb-model" className="field w-full" value={r.model} onChange={e => pickModel(e.target.value)}>
-                    <option value="">Pick a model…</option>
-                    {models.map(m => <option key={m.name} value={m.name}>{modelLabel(m)}</option>)}
-                  </select>
-                ) : <input id="nb-model" className="field w-full" value={r.model} placeholder="model name" onChange={e => set({ model: e.target.value })} />}
-                <button className="btn ghost" onClick={loadModels} disabled={!list} aria-label="Ask Ollama again" title="Ask Ollama again">↻</button>
+                  <Select value={r.model || NONE} onValueChange={v => pickModel(v === NONE ? '' : v)}>
+                    <SelectTrigger id="nb-model" className="w-full min-w-0 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE} className="max-desk:min-h-11 pointer-coarse:min-h-11">Pick a model…</SelectItem>
+                      {models.map(m => <SelectItem key={m.name} value={m.name} className="max-desk:min-h-11 pointer-coarse:min-h-11">{modelLabel(m)}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                ) : <Input id="nb-model" value={r.model} placeholder="model name" onChange={e => set({ model: e.target.value })} />}
+                <Button variant="outline" onClick={loadModels} disabled={!list} aria-label="Ask Ollama again" title="Ask Ollama again">↻</Button>
               </div>
             </Field>
             {!list && <div className="tiny faint mt-1.5">Asking Ollama…</div>}
             {list?.ok && !models.length && <Warn>Ollama runs here, but has no models. Get one that can use tools (ollama.com/search?c=tools): ollama pull &lt;model&gt;</Warn>}
             {list && !list.ok && <Warn>{list.reason}. Start it and press ↻.</Warn>}
             <Field id="nb-context" label="Context" hint="tokens, the model’s num_ctx" error={shown('context')}>
-              <input id="nb-context" className="field w-[140px]" inputMode="numeric" value={r.context} placeholder={String(MIN_CONTEXT)} onChange={e => set({ context: e.target.value })} />
+              <Input id="nb-context" className="w-[140px]" inputMode="numeric" value={r.context} placeholder={String(MIN_CONTEXT)} onChange={e => set({ context: e.target.value })} />
             </Field>
             {r.model && doubts(r.model, r.context ?? '', list).map(d => <Warn key={d}>{d}</Warn>)}
             {replies}
             {givesUp}
-          </div>
+          </Card>
         )}
 
         {ollama && settled && r.replies !== 'tool' && <Warn>It answers in plain text: what it wrote last, also about files or tool output, reaches everyone who can open the chat.</Warn>}
@@ -230,38 +259,31 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
             {ollama && settled && <>{replies}{givesUp}</>}
             {r.where !== 'existing' && dirField}
             {!ollama && (
-              <label className="pick mt-2.5">
-                <input type="checkbox" checked={r.remoteControl} onChange={e => set({ remoteControl: e.target.checked })} />
-                <span>Remote Control<span className="tiny faint block">Also reach it from the Claude app. Needs a Claude subscription login.</span></span>
-              </label>
+              <Toggle className="mt-2" hint="Also reach it from the Claude app. Needs a Claude subscription login." checked={r.remoteControl} onCheckedChange={on => set({ remoteControl: on })}>Remote Control</Toggle>
             )}
-            <label className="pick mt-2.5">
-              <input type="checkbox" checked={r.service} onChange={e => set({ service: e.target.checked })} />
-              <span>Start at login<span className="tiny faint block">Installs a service that also starts it again when it ends.</span></span>
-            </label>
+            <Toggle className="mt-2" hint="Installs a service that also starts it again when it ends." checked={r.service} onCheckedChange={on => set({ service: on })}>Start at login</Toggle>
           </details>
         )}
 
-        <div className="inset" data-testid="will">
+        <Card size="sm" className="mt-4 gap-0 bg-raised px-3.5" data-testid="will">
           <div className="small"><b>What this does</b></div>
           {r.name.trim() && plan && !plan.errors.name
             ? <ol className="small muted wrap mt-1.5 mb-0 mx-0 pl-5">{plan.will.map(w => <li key={w}>{w}</li>)}</ol>
             : <div className="small faint mt-1">Give it a name to see.</div>}
           {plan?.warnings.map(w => <Warn key={w}>{w}</Warn>)}
           {plan?.notSignedIn && r.provider === 'claude' && <SignIn why={plan.notSignedIn} lead="Claude is not signed in on this machine, so it is made but not started yet." />}
-        </div>
+        </Card>
 
-        <label className="pick consent" data-testid="consent">
-          <input type="checkbox" checked={!!r.consent} onChange={e => set({ consent: e.target.checked })} />
-          <span>{info ? info.consent[r.provider] : '…'} <b>I understand.</b></span>
-        </label>
+        <div className="mt-4 rounded-sm border border-warn/40 bg-warn/5 px-3.5" data-testid="consent">
+          <Toggle checked={!!r.consent} onCheckedChange={on => set({ consent: on })}>{info ? info.consent[r.provider] : '…'} <b>I understand.</b></Toggle>
+        </div>
 
         {err && <div className="mt-3.5"><ErrorBox error={`Not made: ${err.text}`} /></div>}
         <div className="row mt-4 flex-wrap">
-          <button className="btn big" disabled={!canSend} onClick={create}>{busy ? 'Making it…' : plan?.notSignedIn && r.provider === 'claude' ? 'Create (start after you sign in)' : 'Create and start'}</button>
-          {!busy && !canSend && plan && <span className="small faint">{wrong.length ? missing(wrong) : 'Tick the box above first.'}</span>}
+          <Button size="lg" data-testid="create" disabled={!canSend} onClick={create}>{busy ? 'Making it…' : plan?.notSignedIn && r.provider === 'claude' ? 'Create (start after you sign in)' : 'Create and start'}</Button>
+          {!busy && !canSend && plan && <span className="small faint">{wrong.length ? missing(wrong) : 'Turn on the switch above first.'}</span>}
         </div>
-      </div>
+      </Card>
     </>
   )
 }
@@ -273,7 +295,7 @@ function SignIn({ why, lead, children }: { why: NotSignedIn; lead: string; child
       <div><b>{lead}</b> <span className="muted">{why.detail}</span></div>
       <div className="mt-1.5">{why.fix.text}<Command>{why.fix.command}</Command></div>
       <div className="row mt-2 flex-wrap">
-        <Link className="btn slim" to={SIGN_IN_PAGE}>Sign in on the setup page</Link>
+        <Button asChild size="sm"><Link to={SIGN_IN_PAGE}>Sign in on the setup page</Link></Button>
         {children}
       </div>
     </div>
@@ -289,7 +311,7 @@ function StartIt({ name, then }: { name: string; then: () => void }) {
     setErr(null)
     try { await api.botAction(name, 'start') } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false); then() }
   }
-  return <><button className="btn slim ghost" disabled={busy} onClick={() => void start()}>{busy ? 'Starting…' : 'I signed in: start it'}</button>{err && <span className="small field-err">{err}</span>}</>
+  return <><Button variant="outline" size="sm" disabled={busy} onClick={() => void start()}>{busy ? 'Starting…' : 'I signed in: start it'}</Button>{err && <FieldError>{err}</FieldError>}</>
 }
 
 const CALLED: Record<string, string> = { name: 'name', purpose: 'what it is for', dir: 'folder', repo: 'repository', model: 'model', context: 'context', replies: 'how it answers' }
@@ -317,9 +339,9 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
   return (
     <>
       {next ? <b>{title}</b> : <h1 className="page">{title}</h1>}
-      <div className={next ? 'nb' : 'card'} data-testid="progress" data-state={failed ? 'failed' : settled ? s.state : 'starting'}>
+      <Card className={cn('gap-0 px-4', next && 'mt-4 bg-transparent p-0 ring-0 first:mt-0')} data-testid="progress" data-state={failed ? 'failed' : settled ? s.state : 'starting'}>
         {error && <ErrorBox error={error} />}
-        {failed && <><ErrorBox error={failed.error} /><p className="small muted">Nothing was left behind.</p><Link className="btn" to={again}>Try again</Link></>}
+        {failed && <><ErrorBox error={failed.error} /><p className="small muted">Nothing was left behind.</p><Button asChild><Link to={again}>Try again</Link></Button></>}
         {gone && <p className="small muted m-0">There is no bot called {name} on this machine. <Link to={again}>New bot</Link></p>}
         {!failed && !gone && (
           !s ? <div className="small muted">Looking…</div>
@@ -334,9 +356,9 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
           : job?.result?.notStarted && <div className="mt-2.5"><ErrorBox error={`It could not be started: ${job.result.notStarted}`} /></div>)}
         {s?.state === 'ready' && settled && !next && (
           <div className="row mt-3.5 flex-wrap">
-            <Link className="btn" to={talkHref(name)}>Talk to it</Link>
-            <Link className="btn ghost" to={`/talk?bot=${enc}`}>Talk</Link>
-            <Link className="btn ghost" to={`/bot/${enc}`}>Its page</Link>
+            <Button asChild><Link to={talkHref(name)}>Talk to it</Link></Button>
+            <Button asChild variant="outline"><Link to={`/talk?bot=${enc}`}>Talk</Link></Button>
+            <Button asChild variant="outline"><Link to={`/bot/${enc}`}>Its page</Link></Button>
           </div>
         )}
         {s && s.state !== 'none' && s.state !== 'ready' && !failed && (
@@ -345,7 +367,7 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
           </div>
         )}
         {s?.dir && <div className="tiny faint mono-sm wrap mt-3">{s.dir}</div>}
-      </div>
+      </Card>
     </>
   )
 }

@@ -43,3 +43,39 @@ test('the sign-in link every page gives opens setup at Log in with Claude', asyn
   const { SIGN_IN_PAGE } = await import('../src/lib/claude/sign-in.ts')
   expect(parseRoute(SIGN_IN_PAGE)).toMatchObject({ kind: 'setup', on: 'claude' })
 })
+
+// The New bot form, rendered to markup: the fields the server's plan and create read are still there under
+// the same ids, the choices carry the same defaults, and the on/off choices are switches that start where
+// the request does. (No DOM in the tests: what a tap sends is the page's state, drawn here.)
+const { createElement } = await import('react')
+const { renderToStaticMarkup } = await import('react-dom/server')
+const { Form } = (await ui('views/NewBotView.tsx')) as { Form: (p: { settled?: object }) => import('react').ReactElement }
+const markup = (settled?: object) => renderToStaticMarkup(createElement(Form, { settled }))
+const switches = (h: string) => [...h.matchAll(/<button[^>]*role="switch"[^>]*>/g)].map(m => m[0])
+
+test('New bot: the same fields, ids and defaults on the shared components', () => {
+  const h = markup()
+  for (const id of ['nb-name', 'nb-purpose']) expect(h).toContain(`id="${id}"`)
+  expect(h).toMatch(/<textarea[^>]*id="nb-purpose"/)
+  expect(h).toMatch(/<input[^>]*id="nb-name"[^>]*maxLength="64"|<input[^>]*maxLength="64"[^>]*id="nb-name"/)
+  // Where it lives: a new folder; runs on: Claude.
+  expect(h).toMatch(/name="nb-where"[^>]*checked=""[^>]*|checked=""[^>]*name="nb-where"/)
+  expect(h.match(/name="nb-where"/g)).toHaveLength(3)
+  expect(h.match(/name="nb-on"/g)).toHaveLength(2)
+  // Create waits for the plan and for the consent switch, which starts off.
+  expect(h).toMatch(/data-testid="create"[^>]*disabled=""|disabled=""[^>]*data-testid="create"/)
+  const sw = switches(h)
+  expect(sw.some(s => /data-state="unchecked"/.test(s) && /role="switch"/.test(s))).toBe(true)
+  // Only Remote Control starts on; consent, Start at login and git sync do not.
+  expect(sw.filter(s => /aria-checked="true"/.test(s))).toHaveLength(1)
+  expect(h).toMatch(/<div[^>]*data-testid="consent"[^>]*>.*?aria-checked="false"/)
+})
+
+test('New bot, in setup: the settled choices are not asked again, and Remote Control starts on', () => {
+  const h = markup({ provider: 'claude', model: '', context: '', remoteControl: true, noThinking: false })
+  expect(h).not.toContain('name="nb-where"')
+  expect(h).not.toContain('name="nb-on"')
+  expect(h).toContain('id="nb-name"')
+  expect(h).toContain('Remote Control')
+  expect(switches(h).filter(s => /aria-checked="true"/.test(s))).toHaveLength(1)
+})

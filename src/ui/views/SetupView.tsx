@@ -1,7 +1,7 @@
 // Setting up a machine: what bots think with, a first bot, a first message. What is
 // done is read off the machine (/api/setup); the address only holds what was chosen.
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type BotScreen, type BotState, type OllamaModel, type SetupLogin, type SetupNow, type SetupOllama, type SetupPull } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
@@ -10,8 +10,15 @@ import { useChatThread } from '../useChatThread.ts'
 import { Command, Link } from '../components/bot-parts.tsx'
 import { SIGN_IN_COMMAND } from '../../lib/claude/sign-in.ts'
 import { botTabHref } from '../bot-tabs.ts'
-import { Form, Progress, type Settled } from './NewBotView.tsx'
+import { Form, FieldError, Pick, Progress, type Settled } from './NewBotView.tsx'
 import { MIN_CONTEXT, modelLabel, Warn } from '../components/ProviderPanel.tsx'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Progress as Bar } from '@/components/ui/progress'
+import { cn } from '@/lib/utils'
 
 type On = 'claude' | 'ollama'
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -26,20 +33,23 @@ const same = (a: string, b: string) => a.replace(/:latest$/, '') === b.replace(/
 const roomy = (m: OllamaModel) => (m.numCtx ?? 0) >= MIN_CONTEXT && m.tools !== false && !m.cloud
 /** Small enough to answer in plain text, and not to think first (docs/OLLAMA.md). */
 const small = (m: OllamaModel | undefined) => (m?.size ?? 0) < 4e9
+/** A big choice you tap: its name, and under it what it means. */
+const CHOICE = 'h-auto w-full flex-col items-start gap-1 px-3.5 py-3.5 text-left whitespace-normal text-foreground bg-raised hover:border-line-strong disabled:opacity-50'
 
 function Step({ n, title, state, summary, change, children }: { n: number; title: string; state: 'done' | 'now' | 'later'; summary?: ReactNode; change?: ReactNode; children?: ReactNode }) {
   return (
-    <section className={`card step ${state}`} data-testid={`step-${n}`} data-state={state} aria-current={state === 'now' ? 'step' : undefined}>
-      <div className="step-head">
-        <span className="step-n" aria-hidden="true">{state === 'done' ? '✓' : n}</span>
+    <Card className={cn('mb-3 gap-0 px-4', state === 'later' && 'opacity-55')} data-testid={`step-${n}`} data-state={state} aria-current={state === 'now' ? 'step' : undefined}>
+      <div className="flex items-center gap-3">
+        <span aria-hidden="true" className={cn('grid size-[26px] flex-none place-items-center rounded-full border border-line text-[13px] font-semibold text-dim',
+          state === 'now' && 'border-transparent bg-linear-to-r from-accent-from to-accent-to text-primary-foreground', state === 'done' && 'border-ok/35 text-ok')}>{state === 'done' ? '✓' : n}</span>
         <div className="wrap flex-1">
           <b>{title}</b>
           {summary && <div className="small muted">{summary}</div>}
         </div>
         {change}
       </div>
-      {state === 'now' && <div className="step-body">{children}</div>}
-    </section>
+      {state === 'now' && <div className="mt-3.5">{children}</div>}
+    </Card>
   )
 }
 
@@ -90,27 +100,29 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
       {!made && data.needs.length > 0 && <Needs needs={data.needs} again={reload} />}
 
       {!made && others.length > 0 && now < 3 && (
-        <div className="card small mb-3" data-testid="have">
+        <Card className="mb-3 gap-0 px-4 text-xs" data-testid="have">
           {others.length === 1 ? 'A bot is' : `${others.length} bots are`} set up here: {others.slice(0, 6).map((b, i) => <span key={b.name}>{i > 0 && ', '}<Link to={at(undefined, undefined, b.name)}>{b.name}</Link></span>)}{others.length > 6 && ' …'}. Go on to make another.
-        </div>
+        </Card>
       )}
 
       <Step n={1} title="How should your bots think?" state={state(1)}
         summary={now > 1 ? (on === 'ollama' ? 'A model on this machine, with Ollama' : on === 'claude' ? 'Claude' : undefined) : undefined}
-        change={now > 1 && !made && <button className="btn ghost slim" onClick={() => { setAnew(true); go() }}>Change</button>}>
-        <button className="choice" onClick={() => go('claude')} disabled={!ready}>
-          <b>Log in with Claude {data.claude.loggedIn === true && <span className="tag ok">signed in</span>}{going === 'claude' && <span className="tag">going on</span>}</b>
-          <span className="small muted">Uses your Claude subscription or Console account. What bots are made for.</span>
-        </button>
-        <button className="choice" onClick={() => go('ollama')} disabled={!ready}>
-          <b>Try it with Ollama <span className="tag warn">experimental</span>{pv?.state === 'running' && <span className="tag">downloading</span>}</b>
-          <span className="small muted">A free model that runs on this machine. No account. Much less able, and slower.</span>
-        </button>
+        change={now > 1 && !made && <Button variant="outline" size="sm" onClick={() => { setAnew(true); go() }}>Change</Button>}>
+        <div className="flex flex-col gap-2.5">
+          <Button variant="outline" className={CHOICE} onClick={() => go('claude')} disabled={!ready}>
+            <b className="flex flex-wrap items-center gap-1.5">Log in with Claude {data.claude.loggedIn === true && <Badge variant="ok">signed in</Badge>}{going === 'claude' && <Badge variant="outline">going on</Badge>}</b>
+            <span className="small text-dim">Uses your Claude subscription or Console account. What bots are made for.</span>
+          </Button>
+          <Button variant="outline" className={CHOICE} onClick={() => go('ollama')} disabled={!ready}>
+            <b className="flex flex-wrap items-center gap-1.5">Try it with Ollama <Badge variant="warn">experimental</Badge>{pv?.state === 'running' && <Badge variant="outline">downloading</Badge>}</b>
+            <span className="small text-dim">A free model that runs on this machine. No account. Much less able, and slower.</span>
+          </Button>
+        </div>
       </Step>
 
       <Step n={2} title={on === 'ollama' ? 'A model' : 'Log in with Claude'} state={state(2)}
         summary={now > 2 ? (on === 'ollama' ? (model ?? 'It has one.') : on === 'claude' && data.claude.loggedIn ? 'This machine is signed in.' : undefined) : undefined}
-        change={now === 3 && on === 'ollama' && <button className="btn ghost slim" onClick={() => go('ollama')}>Change</button>}>
+        change={now === 3 && on === 'ollama' && <Button variant="outline" size="sm" onClick={() => go('ollama')}>Change</Button>}>
         {on === 'claude' && <Claude now={data} view={lv!} set={setLogin} reload={reload} />}
         {on === 'ollama' && <Ollama o={ollama.data} error={ollama.error} pull={pv!} set={setPull} ask={ollama.reload} />}
       </Step>
@@ -128,12 +140,12 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
 
 function Needs({ needs, again }: { needs: SetupNow['needs']; again: () => void }) {
   return (
-    <div className="card mb-3" data-testid="needs">
-      <div className="row between"><b>First, on this machine</b><button className="btn ghost slim" onClick={again}>Check again</button></div>
+    <Card className="mb-3 gap-0 px-4" data-testid="needs">
+      <div className="row between"><b>First, on this machine</b><Button variant="outline" size="sm" onClick={again}>Check again</Button></div>
       {needs.map(c => (
-        <div className="small nb" key={c.id}><b>{c.label}</b> <span className="muted">{c.detail}</span>{c.fix && <div>{c.fix.text}{c.fix.command && <Command>{c.fix.command}</Command>}</div>}</div>
+        <div className="small mt-4" key={c.id}><b>{c.label}</b> <span className="muted">{c.detail}</span>{c.fix && <div>{c.fix.text}{c.fix.command && <Command>{c.fix.command}</Command>}</div>}</div>
       ))}
-    </div>
+    </Card>
   )
 }
 
@@ -155,7 +167,7 @@ function Copy({ text }: { text: string }) {
     setSaid(ok ? 'Copied' : 'Not copied: press and hold the link')
     setTimeout(() => setSaid(''), 2500)
   }
-  return <button className="btn ghost big" onClick={copy}>{said || 'Copy the link'}</button>
+  return <Button variant="outline" size="lg" onClick={copy}>{said || 'Copy the link'}</Button>
 }
 
 /** Nobody likes a clock that jumps: minutes, until the last one. */
@@ -185,7 +197,7 @@ function Claude({ now, view, set, reload }: { now: SetupNow; view: SetupLogin; s
           {ended && view.detail && (view.state === 'cancelled' ? <p className="small muted mt-0">{view.detail}</p> : <div className="mb-3"><ErrorBox error={view.detail} /></div>)}
           {!ended && <p className="small muted mt-0">Opens Claude’s own sign-in page. You sign in there, it shows a code, and you paste the code here. Bots on this machine then use that sign-in.</p>}
           {now.claude.loggedIn === null && <Warn>Claude Code does not say whether it is signed in.</Warn>}
-          <button className="btn big" disabled={sending} onClick={() => act(() => api.setupLogin('start'))}>{ended ? 'Try again' : 'Log in with Claude'}</button>
+          <Button size="lg" disabled={sending} onClick={() => act(() => api.setupLogin('start'))}>{ended ? 'Try again' : 'Log in with Claude'}</Button>
         </>
       )}
       {view.state === 'starting' && <p className="small muted m-0">Asking Claude Code for a sign-in link…</p>}
@@ -193,29 +205,29 @@ function Claude({ now, view, set, reload }: { now: SetupNow; view: SetupLogin; s
         <>
           <div className="small"><b>1.</b> Sign in on Claude’s page.</div>
           <div className="row flex-wrap mt-2 mb-1.5">
-            <a className="btn big" href={view.url} target="_blank" rel="noreferrer noopener">Open Claude’s sign-in page</a>
+            <Button asChild size="lg"><a href={view.url} target="_blank" rel="noreferrer noopener">Open Claude’s sign-in page</a></Button>
             <Copy text={view.url} />
           </div>
           <div className="tiny faint wrap">It goes to {new URL(view.url).host}. Any device will do.</div>
-          <form className="nb" onSubmit={e => { e.preventDefault(); const c = code; setCode(''); void act(() => api.setupCode(c)) }}>
-            <label className="small" htmlFor="su-code"><b>2.</b> Paste the code it shows you.</label>
+          <form className="mt-4" onSubmit={e => { e.preventDefault(); const c = code; setCode(''); void act(() => api.setupCode(c)) }}>
+            <Label htmlFor="su-code" className="text-xs"><b>2.</b> Paste the code it shows you.</Label>
             <div className="row mt-2">
-              <input id="su-code" className="field wide" value={code} onChange={e => setCode(e.target.value)} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="code" />
-              <button className="btn big" disabled={!code.trim() || sending}>Continue</button>
+              <Input id="su-code" value={code} onChange={e => setCode(e.target.value)} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="code" />
+              <Button size="lg" disabled={!code.trim() || sending}>Continue</Button>
             </div>
           </form>
-          {view.problem && <div className="small field-err" role="alert">{view.problem}</div>}
+          {view.problem && <FieldError>{view.problem}</FieldError>}
         </>
       )}
       {view.state === 'checking' && <p className="small muted m-0">Claude Code is checking the code…</p>}
-      {err && <div className="small field-err" role="alert">{err}</div>}
+      {err && <FieldError>{err}</FieldError>}
       {running && (
         <div className="row between small mt-3.5">
           <span className="faint">{view.endsAt ? `Ends by itself in ${left(view.endsAt)}.` : ''}</span>
-          <button className="btn ghost slim" onClick={() => act(() => api.setupLogin('cancel'))}>Cancel</button>
+          <Button variant="outline" size="sm" onClick={() => act(() => api.setupLogin('cancel'))}>Cancel</Button>
         </div>
       )}
-      {ended && <details className="small muted nb"><summary>Or in a terminal on this machine</summary><Command>{SIGN_IN_COMMAND}</Command></details>}
+      {ended && <details className="small muted mt-4"><summary>Or in a terminal on this machine</summary><Command>{SIGN_IN_COMMAND}</Command></details>}
     </div>
   )
 }
@@ -248,7 +260,7 @@ function Ollama({ o, error, pull, set, ask }: { o: SetupOllama | null; error: st
           <li>Not installed? <a className="linkish" href={o.download} target="_blank" rel="noreferrer noopener">Get it from ollama.com/download</a>. Nothing here installs it.</li>
           <li>Installed? Start it: open the Ollama app, or in a terminal<Command>ollama serve</Command></li>
         </ol>
-        <button className="btn ghost" onClick={ask}>Check again</button> <span className="tiny faint">This page keeps looking.</span>
+        <Button variant="outline" onClick={ask}>Check again</Button> <span className="tiny faint">This page keeps looking.</span>
       </div>
     )
   }
@@ -264,12 +276,12 @@ function Ollama({ o, error, pull, set, ask }: { o: SetupOllama | null; error: st
     return (
       <div data-testid="pull" data-state="running">
         <div className="row between small"><b className="wrap">{pull.model}</b><span className="muted">{pull.step}{pct !== null ? ` ${pct}%` : ''}</span></div>
-        <div className="bar my-2" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct ?? undefined}><i className="w-(--w)" style={{ '--w': `${pct ?? 0}%` } as CSSProperties} /></div>
+        <Bar className="my-2" value={pct} aria-label="Download" />
         <div className="row between small">
           <span className="faint">{pull.total ? `${gb(pull.done ?? 0)} of ${gb(pull.total)} GB. ` : ''}It goes on if you leave this page.</span>
-          <button className="btn ghost slim" onClick={() => act(async () => set((await api.setupPullEnd('cancel')).pull))}>Cancel</button>
+          <Button variant="outline" size="sm" onClick={() => act(async () => set((await api.setupPullEnd('cancel')).pull))}>Cancel</Button>
         </div>
-        {err && <div className="small field-err" role="alert">{err}</div>}
+        {err && <FieldError>{err}</FieldError>}
       </div>
     )
   }
@@ -280,25 +292,24 @@ function Ollama({ o, error, pull, set, ask }: { o: SetupOllama | null; error: st
       {o.memory.map(m => <Warn key={m}>{m}</Warn>)}
       {pull.state === 'failed' && <div className="mt-3"><ErrorBox error={`${pull.model}: ${pull.detail ?? 'not downloaded'}`} /></div>}
       {pull.state === 'cancelled' && <div className="small muted mt-3">{pull.model}: {pull.detail}</div>}
-      <div className="nb" role="radiogroup" aria-label="Model">
+      <div className="mt-4 first:mt-0" role="radiogroup" aria-label="Model">
         {!suggestedHere && (
-          <label className="pick"><input type="radio" name="su-model" checked={choice === o.suggested.name} onChange={() => { setPick(o.suggested.name); setErr(null) }} />
-            <span>{o.suggested.name}<span className="tiny faint block">{o.suggested.what}. The smallest that is worth a try.</span></span></label>
+          <Pick name="su-model" hint={`${o.suggested.what}. The smallest that is worth a try.`} checked={choice === o.suggested.name} onChange={() => { setPick(o.suggested.name); setErr(null) }}>{o.suggested.name}</Pick>
         )}
         {all.map(m => (
-          <label className="pick" key={m.name}><input type="radio" name="su-model" disabled={m.tools === false || m.cloud} checked={same(choice, m.name)} onChange={() => { setPick(m.name); setErr(null) }} />
-            <span className="wrap">{modelLabel(m)}<span className="tiny faint block">{m.cloud ? 'Runs on Ollama’s servers, not on this machine, so it is not offered here.' : m.tools === false ? 'Cannot use tools, so it cannot be a bot.' : roomy(m) ? 'Already here, with room for Claude Code.' : 'Already here.'}</span></span></label>
+          <Pick key={m.name} name="su-model" className="wrap" disabled={m.tools === false || m.cloud} checked={same(choice, m.name)} onChange={() => { setPick(m.name); setErr(null) }}
+            hint={m.cloud ? 'Runs on Ollama’s servers, not on this machine, so it is not offered here.' : m.tools === false ? 'Cannot use tools, so it cannot be a bot.' : roomy(m) ? 'Already here, with room for Claude Code.' : 'Already here.'}>{modelLabel(m)}</Pick>
         ))}
-        <label className="pick"><input type="radio" name="su-model" checked={choice === '…'} onChange={() => { setPick('…'); setErr(null) }} /><span>Another one</span></label>
-        {choice === '…' && <input className="field wide" aria-label="Model name" value={other} onChange={e => setOther(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="name:tag, from ollama.com/search?c=tools" />}
+        <Pick name="su-model" checked={choice === '…'} onChange={() => { setPick('…'); setErr(null) }}>Another one</Pick>
+        {choice === '…' && <Input aria-label="Model name" value={other} onChange={e => setOther(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="name:tag, from ollama.com/search?c=tools" />}
       </div>
-      {no && choice === '…' && <div className="small field-err">{no} Choose another.</div>}
+      {no && choice === '…' && <FieldError>{no} Choose another.</FieldError>}
       {here && !no && !roomy(here) && <div className="small muted mt-2">A copy of it with a larger context is made under another name. The model itself stays as it is; the copy shares its files.</div>}
       {err && <div className="mt-3"><ErrorBox error={err} /></div>}
-      <div className="nb">
+      <div className="mt-4">
         {here
-          ? <button className="btn big" disabled={busy || !!no} onClick={() => use(here.name)}>{busy ? 'Getting it ready…' : `Use ${here.name}`}</button>
-          : <button className="btn big" disabled={busy || !wanted} onClick={() => act(async () => set((await api.setupPull(wanted)).pull))}>{same(wanted, o.suggested.name) ? `Download it (${o.suggested.what.replace(' download', '')})` : 'Download it'}</button>}
+          ? <Button size="lg" disabled={busy || !!no} onClick={() => use(here.name)}>{busy ? 'Getting it ready…' : `Use ${here.name}`}</Button>
+          : <Button size="lg" disabled={busy || !wanted} onClick={() => act(async () => set((await api.setupPull(wanted)).pull))}>{same(wanted, o.suggested.name) ? `Download it (${o.suggested.what.replace(' download', '')})` : 'Download it'}</Button>}
       </div>
     </div>
   )
@@ -331,10 +342,10 @@ function NeedsLogin({ s, now, login, set, reload, look }: { s: BotState; now: Se
     try { await api.botAction(s.bot, 'stop'); await api.botAction(s.bot, 'start') } catch (e) { setErr(message(e)) } finally { setBusy(false); look() }
   }
   return (
-    <div className="nb">
+    <div className="mt-4 first:mt-0">
       <Claude now={now} view={login} set={set} reload={reload} />
-      {now.claude.loggedIn === true && <div className="nb"><button className="btn big" disabled={busy} onClick={again}>{busy ? 'Restarting…' : `Restart ${s.bot}`}</button></div>}
-      {err && <div className="nb"><ErrorBox error={err} /></div>}
+      {now.claude.loggedIn === true && <div className="mt-4"><Button size="lg" disabled={busy} onClick={again}>{busy ? 'Restarting…' : `Restart ${s.bot}`}</Button></div>}
+      {err && <div className="mt-4"><ErrorBox error={err} /></div>}
     </div>
   )
 }
@@ -353,6 +364,8 @@ export function readable(text: string, rows: string[]): string {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\s+$/g, '')
 }
 
+const ANSWER = 'h-auto justify-start py-2.5 text-left whitespace-normal text-foreground'
+
 /** Claude Code asks something before it starts: its words, its answers, your tap. */
 function Question({ s, look }: { s: BotState; look: () => void }) {
   const [screen, setScreen] = useState<BotScreen | null>(null)
@@ -370,27 +383,27 @@ function Question({ s, look }: { s: BotState; look: () => void }) {
     setBusy(true); setErr(null)
     try { await api.answerScreen(s.bot, screen.id, choice) } catch (e) { setErr(message(e)) } finally { setBusy(false); void see(); look() }
   }
-  const terminal = <Link className="btn ghost slim" to={`/terminal?bot=${encodeURIComponent(s.bot)}`}>Open its terminal</Link>
-  if (!asked) return <div className="small muted nb">Reading its screen…</div>
+  const terminal = <Button asChild variant="outline" size="sm"><Link to={`/terminal?bot=${encodeURIComponent(s.bot)}`}>Open its terminal</Link></Button>
+  if (!asked) return <div className="small muted mt-4 first:mt-0">Reading its screen…</div>
   if (!screen || (!screen.rows && !screen.enter)) {
     return (
-      <div className="nb">
+      <div className="mt-4 first:mt-0">
         {s.fix && <div className="small muted wrap">{s.fix.text}{s.fix.command && <Command>{s.fix.command}</Command>}</div>}
-        {err && <div className="small field-err" role="alert">{err}</div>}
-        <div className="nb">{terminal}</div>
+        {err && <FieldError>{err}</FieldError>}
+        <div className="mt-4">{terminal}</div>
       </div>
     )
   }
   return (
-    <div className="nb" data-testid="question" data-stuck={screen.stuck}>
+    <div className="mt-4 first:mt-0" data-testid="question" data-stuck={screen.stuck}>
       <div className="small muted">These are Claude Code’s own words, on {s.bot}’s screen. Your tap presses the keys there.</div>
       <div className="term-body ask">{readable(screen.text, screen.rows ?? [])}</div>
-      <div className="answers">
-        {screen.rows?.map(r => <button key={r} className="btn ghost big" disabled={busy} onClick={() => answer(r)}>{r}</button>)}
-        {screen.enter && <button className="btn ghost big" disabled={busy} onClick={() => answer('enter')}>Continue</button>}
+      <div className="flex flex-col gap-2">
+        {screen.rows?.map(r => <Button key={r} variant="outline" size="lg" className={ANSWER} disabled={busy} onClick={() => answer(r)}>{r}</Button>)}
+        {screen.enter && <Button variant="outline" size="lg" className={ANSWER} disabled={busy} onClick={() => answer('enter')}>Continue</Button>}
       </div>
-      {err && <div className="small field-err" role="alert">{err}</div>}
-      <div className="nb">{terminal}</div>
+      {err && <FieldError>{err}</FieldError>}
+      <div className="mt-4">{terminal}</div>
     </div>
   )
 }
@@ -417,7 +430,7 @@ function Chat({ bot }: { bot: string }) {
   const since = sentAt || (waiting ? Date.parse(lines[lines.length - 1]!.ts) : 0)
   const secs = since ? Math.max(0, Math.round((Date.now() - since) / 1000)) : 0
   return (
-    <div className="nb" data-testid="hello" data-answered={answered}>
+    <div className="mt-4 first:mt-0" data-testid="hello" data-answered={answered}>
       {lines.length > 0 && (
         <div className="chat-scroll min-h-0">
           {lines.slice(-30).map(l => <div key={l.id} className={`chat-row ${l.direction}`}><div className="chat-bubble small whitespace-pre-wrap">{l.text}</div></div>)}
@@ -425,17 +438,17 @@ function Chat({ bot }: { bot: string }) {
         </div>
       )}
       <form className="row mt-2.5" onSubmit={e => { e.preventDefault(); void send() }}>
-        <input className="field wide" aria-label={`Message to ${bot}`} value={text} onChange={e => setText(e.target.value)} placeholder={`Message ${bot}`} />
-        <button className="btn big" disabled={!text.trim()}>Send</button>
+        <Input aria-label={`Message to ${bot}`} value={text} onChange={e => setText(e.target.value)} placeholder={`Message ${bot}`} />
+        <Button size="lg" disabled={!text.trim()}>Send</Button>
       </form>
-      {(err || error) && <div className="small field-err" role="alert">{err ?? error}</div>}
+      {(err || error) && <FieldError>{err ?? error}</FieldError>}
       {answered && (
-        <div className="done-row" data-testid="done">
+        <div className="mt-4 border-t border-line pt-3.5" data-testid="done">
           <b>It answers. You are done.</b>
           <div className="row flex-wrap mt-2.5">
-            <Link className="btn" to={`/talk?bot=${encodeURIComponent(bot)}`}>Go on talking</Link>
-            <Link className="btn ghost" to={botTabHref(bot, 'settings')}>Its page</Link>
-            <Link className="btn ghost" to="/">All bots</Link>
+            <Button asChild><Link to={`/talk?bot=${encodeURIComponent(bot)}`}>Go on talking</Link></Button>
+            <Button asChild variant="outline"><Link to={botTabHref(bot, 'settings')}>Its page</Link></Button>
+            <Button asChild variant="outline"><Link to="/">All bots</Link></Button>
           </div>
         </div>
       )}

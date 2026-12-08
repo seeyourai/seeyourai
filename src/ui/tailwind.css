@@ -58,6 +58,7 @@
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-err: var(--err);
+  --color-err-text: var(--err-text);
   --color-info: var(--info);
   /* shadcn/ui's tokens (defined in styles.css's :root, from the palette above). */
   --color-background: var(--background);
