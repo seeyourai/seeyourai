@@ -2,12 +2,14 @@
 // No network and no sleeping: the sender and the chat feed are stand-ins, the keys are made here.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createECDH } from 'node:crypto'
 import { readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as webpush from 'web-push'
 import type { ChatFeed, FeedItem, FeedPage } from '../src/commands/chat-feed.ts'
-import { createPush, createPushStore, loadOrCreateVapid, MAX_SUBSCRIPTIONS, parseSubscription, pushFor, type PushSender, type PushSubscription } from '../src/commands/push.ts'
+import { createPush, createPushStore, loadOrCreateVapid, MAX_SUBSCRIPTIONS, parseSubscription, pushFor, vapidFromEcdh, type PushSender, type PushSubscription } from '../src/commands/push.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { autoSubscribeDue, isInstalled, keyBytes, pushOffer, pushSupport, type PushFacts } from '../src/ui/push-setting.ts'
 import { mkdtemp } from './tmp'
@@ -47,6 +49,39 @@ describe('the key pair', () => {
     expect((await stat(join(dir, 'vapid.json'))).mode & 0o777).toBe(0o600)
     // The pair is a real VAPID pair: the library can sign with it.
     expect(() => webpush.getVapidHeaders('https://push.example.com', 'https://seeyour.ai', a.publicKey, a.privateKey, 'aes128gcm')).not.toThrow()
+  })
+})
+
+describe('keys with a leading zero byte', () => {
+  const zeroLead = Buffer.concat([Buffer.alloc(1), Buffer.alloc(31, 7)])
+  test('a freshly made private key is always 32 bytes, even when Node hands back 31', () => {
+    const e = createECDH('prime256v1')
+    e.setPrivateKey(zeroLead)
+    const k = vapidFromEcdh({ getPublicKey: () => e.getPublicKey(), getPrivateKey: () => zeroLead.subarray(1) })
+    expect(Buffer.from(k.privateKey, 'base64url')).toEqual(zeroLead)
+    expect(() => webpush.getVapidHeaders('https://push.example.com', 'https://seeyour.ai', k.publicKey, k.privateKey, 'aes128gcm')).not.toThrow()
+  })
+  test('an already stored short key is padded on read, still the same key, and the file is fixed', () => {
+    const dir = fresh()
+    const ecdh = createECDH('prime256v1')
+    ecdh.setPrivateKey(zeroLead)
+    const short = zeroLead.subarray(1)
+    const stored = { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: short.toString('base64url') }
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'vapid.json'), JSON.stringify(stored))
+    expect(() => webpush.getVapidHeaders('https://push.example.com', 'https://seeyour.ai', stored.publicKey, stored.privateKey, 'aes128gcm')).toThrow()
+    const got = loadOrCreateVapid(dir)
+    expect(got.publicKey).toBe(stored.publicKey)
+    expect(Buffer.from(got.privateKey, 'base64url')).toEqual(zeroLead)
+    expect(() => webpush.getVapidHeaders('https://push.example.com', 'https://seeyour.ai', got.publicKey, got.privateKey, 'aes128gcm')).not.toThrow()
+    expect(JSON.parse(readFileSync(join(dir, 'vapid.json'), 'utf8')).privateKey).toBe(got.privateKey)
+  })
+  test('a stored pair with a wrong-sized public key is made again', () => {
+    const dir = fresh()
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'vapid.json'), JSON.stringify({ publicKey: 'AAAA', privateKey: 'BBBB' }))
+    const got = loadOrCreateVapid(dir)
+    expect(Buffer.from(got.publicKey, 'base64url').length).toBe(65)
   })
 })
 

@@ -58,19 +58,43 @@ const KEY_MAX = 256
 
 export interface VapidKeys { publicKey: string; privateKey: string }
 
-/** This install's key pair: read, or made and kept the first time. */
 /** A new P-256 pair as VAPID wants it (URL-safe base64: 65-byte public point, 32-byte private scalar). */
 export function newVapidKeys(): VapidKeys {
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
-  return { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: ecdh.getPrivateKey().subarray(0, 32).toString('base64url') }
+  return vapidFromEcdh(ecdh)
 }
+
+/** The pair an ECDH object holds, written with the private scalar padded to its full 32 bytes. */
+export function vapidFromEcdh(e: { getPublicKey(): Uint8Array; getPrivateKey(): Uint8Array }): VapidKeys {
+  return { publicKey: Buffer.from(e.getPublicKey()).toString('base64url'), privateKey: padScalar(e.getPrivateKey()).toString('base64url') }
+}
+
+/** A P-256 private scalar as exactly 32 bytes. Node drops leading zero bytes (about 1 key in 256), which the VAPID signer rejects. */
+function padScalar(b: Uint8Array): Buffer {
+  return Buffer.concat([Buffer.alloc(Math.max(0, 32 - b.length)), b])
+}
+
+/** A stored pair made right, or null if it cannot be. A short private key (the old leading-zero bug) is padded; a wrong-sized public key is unusable. */
+export function repairedVapid(k: Partial<VapidKeys>): VapidKeys | null {
+  if (typeof k.publicKey !== 'string' || typeof k.privateKey !== 'string' || !k.publicKey || !k.privateKey) return null
+  const pub = Buffer.from(k.publicKey, 'base64url')
+  const priv = Buffer.from(k.privateKey, 'base64url')
+  if (pub.length !== 65 || pub[0] !== 4 || priv.length === 0 || priv.length > 32) return null
+  return { publicKey: k.publicKey, privateKey: padScalar(priv).toString('base64url') }
+}
+
+/** This install's key pair: read (and repaired if an old short key), or made and kept the first time. */
 
 export function loadOrCreateVapid(dir: string, make: () => VapidKeys = newVapidKeys): VapidKeys {
   const file = join(dir, 'vapid.json')
   try {
     const k = JSON.parse(readFileSync(file, 'utf8')) as Partial<VapidKeys>
-    if (typeof k.publicKey === 'string' && typeof k.privateKey === 'string' && k.publicKey && k.privateKey) return { publicKey: k.publicKey, privateKey: k.privateKey }
+    const ok = repairedVapid(k)
+    if (ok) {
+      if (ok.privateKey !== k.privateKey) writeFileAtomicSync(file, JSON.stringify(ok), { mode: 0o600 })
+      return ok
+    }
   } catch { /* none yet, or unreadable: made again */ }
   const keys = make()
   mkdirSync(dir, { recursive: true, mode: 0o700 })
