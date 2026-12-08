@@ -3,7 +3,7 @@
 // (the preload strips $TMUX, which would win over TMUX_TMPDIR).
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { rmSync } from 'node:fs'
-import { capturePane, hasSession, killSession, newSession, paneInMode, panePids, pasteBlock, sendEnter, sendKey, sendKeysLiteral, sessionCreated } from '../src/lib/system/tmux.ts'
+import { capturePane, hasSession, killSession, newSession, paneInMode, panePids, pasteBlock, sendEnter, sendKey, sendKeysLiteral, sendTerminalKey, sessionCreated } from '../src/lib/system/tmux.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'
@@ -71,4 +71,10 @@ test.if(hasTmux)('no call reaches a session the name is only a prefix of', async
   expect(await capturePane('foobar')).not.toContain('WRONG')
   expect(await killSession('foo')).toBe(false)
   expect(await hasSession('foobar')).toBe(true)
+})
+
+test.if(hasTmux)('a Terminal-page key reaches the exact session', async () => {
+  expect(await sendTerminalKey('foobar', 'Space')).toBe(true)
+  expect(await sendTerminalKey('foobar', 'Esc')).toBe(true)
+  expect(await sendTerminalKey('nobar', 'Enter')).toBe(false)
 })

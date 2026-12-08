@@ -4,8 +4,9 @@
 import { randomBytes } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
 import { botRoster, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { isTerminalKey } from '../lib/system/terminal-keys.ts'
 import { attachCommand } from '../lib/system/tmux-attach.ts'
-import { capturePane, killSession, listSessions, newSession, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
+import { capturePane, killSession, listSessions, newSession, sendEnter, sendKeysLiteral, sendTerminalKey } from '../lib/system/tmux.ts'
 import { failed, homeOf, knownBots, nostore, type RouteCtx } from './route-kit.ts'
 import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
 
@@ -71,7 +72,13 @@ export async function terminalRoutes(req: Request, url: URL, _ctx: RouteCtx, o: 
       if (action === 'send') {
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
         if (!running) return Response.json({ error: `'${name}' is not running (no tmux session '${session}')` }, { status: 409 })
-        const body = (await req.json().catch(() => ({}))) as { text?: string }
+        const body = (await req.json().catch(() => ({}))) as { text?: string; key?: unknown }
+        // A bare key (Enter, Esc, an arrow...): only a name from the allow-list, never a raw string.
+        if (body.key !== undefined) {
+          if (!isTerminalKey(body.key)) return Response.json({ error: 'unknown key' }, { status: 400 })
+          if (!(await sendTerminalKey(session, body.key))) return Response.json({ error: 'tmux refused the key' }, { status: 502 })
+          return Response.json({ ok: true }, nostore)
+        }
         const text = String(body.text ?? '')
         if (!text) return Response.json({ error: 'text required' }, { status: 400 })
         await sendKeysLiteral(session, text)
