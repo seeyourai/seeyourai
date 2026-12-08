@@ -17,6 +17,9 @@ export interface RouteCtx {
   host?: Admitted['host']
   worker?: Admitted['worker']
   signIn?: boolean
+  /** The access profile and whether Terminal is on, as the gate read them (lib/access/access-profile). */
+  profile?: Admitted['profile']
+  terminal?: Admitted['terminal']
 }
 
 /**
@@ -82,6 +85,26 @@ export function requireOwnerSession(ctx: RouteCtx): Response | null {
   return why === 'sign-in-off'
     ? no('sign-in is off on this computer: turn it on to answer this here', 403, { reason: why })
     : no('only a signed-in session may do this', 403, { reason: why })
+}
+
+/**
+ * For what changes who gets in, in either profile (the profile, Terminal on or off, device
+ * approvals, the short sign-in list): the owner's own hand, which is a browser that signed in
+ * with the PIN, password or a passkey (or that the owner approved). NOT this machine itself
+ * (`loopback`: any local program, a bot included), however much else it may do; not the
+ * network alone (`perimeter`); not another computer; not a request no gate looked at.
+ * Unlike requireOwnerSession, sign-in need not be required here: a session is proof enough.
+ * The two are one rule at two strengths: every request requireOwnerSession lets through, this
+ * lets through too, so the stricter one (turning permission checks off) never admits what this refuses.
+ */
+export function requireOwner(ctx: RouteCtx): Response | null {
+  if (ctx.access === 'full' && ctx.via === 'session') return null
+  return no('only the owner can change this: sign in on this dashboard (with the PIN, password or a passkey) and do it there', 403, { reason: 'owner-only' })
+}
+
+/** Locked asks for the owner where Home asks for full access: the power routes (a shell, launch commands, secrets). */
+export function requirePower(ctx: RouteCtx): Response | null {
+  return requireFull(ctx.access) ?? (ctx.profile === 'locked' ? requireOwner(ctx) : null)
 }
 
 /**

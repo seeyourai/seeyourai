@@ -42,7 +42,7 @@ export async function terminalPermission(req: Request, ctx: RouteCtx, authDirPat
   const state = await loadAuth(authDirPath)
   if ((state as { terminal?: unknown }).terminal === false) return refuse('instance-off')
   if (signInMode(state) !== 'on') return { ok: true, who: 'sign-in off', handle: null }
-  if (ctx.via === 'loopback') return { ok: true, who: 'this computer', handle: null }
+  if (ctx.via === 'loopback' && ctx.profile !== 'locked') return { ok: true, who: 'this computer', handle: null }
   // A session, or a router used without the gate (it checked the session itself).
   if (ctx.via !== undefined && ctx.via !== 'session') return refuse('no-session')
   const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]

@@ -122,10 +122,17 @@ describe('sign-in off: another web page cannot act on the dashboard', () => {
   }, 30_000)
 })
 
+// These tests reach the daemon at 127.0.0.1 and send the Host another caller would. A request
+// at loopback that names another host can only have come through a proxy here, and with sign-in
+// off that is judged by the address the proxy says it came from (lib/access/gate): so these say
+// it came from the tailnet, as Tailscale Serve does.
+const FROM_TAILNET = { 'x-forwarded-for': '100.101.102.103' }
+const fromTailnet = (host: string): Record<string, string> => ({ host, ...FROM_TAILNET })
+
 describe('sign-in off: everything that talks to it today keeps working', () => {
   test('callers with no Origin: mail delivery, phone, CLI, MCP client, sockets', async () => {
     await withDaemon({}, async h => {
-      expect(await raw(h.port, { method: 'POST', path: '/api/mail', headers: { host: '100.101.102.103:4300' }, body: MAIL })).toBe(200)
+      expect(await raw(h.port, { method: 'POST', path: '/api/mail', headers: fromTailnet('100.101.102.103:4300'), body: MAIL })).toBe(200)
       expect((await inbox(h)).length).toBe(1)
       expect(await raw(h.tlsPort, { method: 'POST', path: '/api/applog', tls: true, body: JSON.stringify({ level: 'info', msg: 'hi' }) })).not.toBe(403)
       expect(await ws(h.port, '/ws/chat/homebot/main')).toBe(101)
@@ -156,11 +163,11 @@ describe('sign-in off: everything that talks to it today keeps working', () => {
       'homebot-mac.local:4300', `${hostname()}:4300`, hostname().split('.')[0]!, `${hostname().split('.')[0]}.lan:4300`, 'dash.example.com']
     await withDaemon({ hosts: 'dash.example.com' }, async h => {
       for (const host of names(h.port)) {
-        expect([host, await raw(h.port, { path: '/api/schedules', headers: { host } })]).toEqual([host, 200])
-        expect([host, await raw(h.port, { method: 'POST', path: '/api/mail', headers: { host, origin: `http://${host}` }, body: MAIL })]).toEqual([host, 200])
-        expect([host, await ws(h.port, '/ws/chat/homebot/main', { host, origin: `http://${host}` })]).toEqual([host, 101])
-        expect([host, await raw(h.tlsPort, { method: 'POST', path: '/api/mail', headers: { host, origin: `https://${host}` }, body: MAIL, tls: true })]).toEqual([host, 200])
-        expect([host, await ws(h.tlsPort, '/ws/chat/homebot/main', { host, origin: `https://${host}` }, true)]).toEqual([host, 101])
+        expect([host, await raw(h.port, { path: '/api/schedules', headers: fromTailnet(host) })]).toEqual([host, 200])
+        expect([host, await raw(h.port, { method: 'POST', path: '/api/mail', headers: { ...fromTailnet(host), origin: `http://${host}` }, body: MAIL })]).toEqual([host, 200])
+        expect([host, await ws(h.port, '/ws/chat/homebot/main', { ...fromTailnet(host), origin: `http://${host}` })]).toEqual([host, 101])
+        expect([host, await raw(h.tlsPort, { method: 'POST', path: '/api/mail', headers: { ...fromTailnet(host), origin: `https://${host}` }, body: MAIL, tls: true })]).toEqual([host, 200])
+        expect([host, await ws(h.tlsPort, '/ws/chat/homebot/main', { ...fromTailnet(host), origin: `https://${host}` }, true)]).toEqual([host, 101])
       }
       // No page of ours is on plain http at the TLS port.
       expect(await raw(h.tlsPort, { method: 'POST', path: '/api/mail', headers: { host: 'dash.example.com', origin: 'http://dash.example.com' }, body: MAIL, tls: true })).toBe(403)
@@ -170,11 +177,14 @@ describe('sign-in off: everything that talks to it today keeps working', () => {
 
   test('behind a local proxy: tailscale serve (Host kept or rewritten, forwarded host), and a declared name a proxy rewrote', async () => {
     await withDaemon({ hosts: 'dash.example.com' }, async h => {
-      const post = (headers: Record<string, string>) => raw(h.port, { method: 'POST', path: '/api/mail', headers, body: MAIL })
+      const post = (headers: Record<string, string>) => raw(h.port, { method: 'POST', path: '/api/mail', headers: { ...FROM_TAILNET, ...headers }, body: MAIL })
       const ts = 'host.tail1234.ts.net'
       expect(await post({ host: ts, origin: `https://${ts}`, 'x-forwarded-host': ts, 'x-forwarded-proto': 'https' })).toBe(200)
       expect(await post({ origin: `https://${ts}`, 'x-forwarded-host': ts, 'x-forwarded-proto': 'https' })).toBe(200)
-      expect(await ws(h.port, '/ws/chat/homebot/main', { host: ts, origin: `https://${ts}`, 'x-forwarded-host': ts, 'x-forwarded-proto': 'https' })).toBe(101)
+      expect(await ws(h.port, '/ws/chat/homebot/main', { host: ts, origin: `https://${ts}`, 'x-forwarded-host': ts, 'x-forwarded-proto': 'https', ...FROM_TAILNET })).toBe(101)
+      // The same proxied request that does not say where it came from is not this machine: refused.
+      expect(await raw(h.port, { method: 'POST', path: '/api/mail', headers: { host: ts, origin: `https://${ts}`, 'x-forwarded-host': ts, 'x-forwarded-proto': 'https' }, body: MAIL })).toBe(403)
+      expect(await raw(h.port, { path: '/api/schedules', headers: { host: '192.0.2.7:4300' } })).toBe(403)
       expect(await post({ origin: 'https://dash.example.com' })).toBe(200)
       // …but another app on another port, or on plain http, of the same name is not ours.
       expect(await post({ host: ts, origin: `https://${ts}:8443`, 'x-forwarded-host': ts, 'x-forwarded-proto': 'https' })).toBe(403)

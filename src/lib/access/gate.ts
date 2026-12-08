@@ -12,9 +12,16 @@
 // Worker routes (/api/worker/*, lib/jobs/worker-auth) are decided between the two: past the
 // network, a worker token from its own machine and nothing else, whatever sign-in says. The
 // enrolment call carries no token yet; its route checks the one-time code and the machine.
+//
+// The profile (lib/access/access-profile) comes first: Locked means sign-in is on, the
+// environment's trusted addresses are ignored, and a BROWSER at this machine signs in too (a
+// program here still counts as this machine). With sign-in off, a request that reaches us
+// through a proxy here is judged by the address the proxy saw, never as this machine.
 
-import { checkSession, isConfigured, loadAuth, signInMode, type AuthState } from './auth-store.ts'
+import { accessProfile, checkSession, isConfigured, loadAuth, signInMode, terminalOn, type AccessProfile, type AuthState } from './auth-store.ts'
+import { ignoredWideningNote, looksLikeBrowser, peerAccessFor } from './access-profile.ts'
 import { clientAddress, isDirectLocal } from './caller.ts'
+import { isLoopback } from './request-guard.ts'
 import { hostRoute, isHostCall, type HostVerdict, type HostVerifier } from './host-credential.ts'
 import { isLoginOnlyPeer, type LoginOnlyOpts, type RequestAccess } from './login-only.ts'
 import { judgePeer, refusalResponse, type PeerAccessOpts } from './peer-access.ts'
@@ -30,6 +37,10 @@ export type Admitted = {
   worker?: { name: string }
   /** Sign-in is required here, so `via` is proof and not only an address. */
   signIn: boolean
+  /** The profile in force (lib/access/access-profile). */
+  profile?: AccessProfile
+  /** Whether the Terminal tab is on. */
+  terminal?: boolean
 }
 export type GateResult = { response: Response } | Admitted
 
@@ -96,7 +107,10 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
   /** Sign-in is on: what this caller proved, or the refusal. */
   const signedIn = async (req: Request, url: URL, peer: string | null | undefined, auth: AuthState, session: string | null): Promise<GateResult & { why?: string }> => {
     if (session) return { access: 'full', via: 'session', signIn: true }
-    if (isDirectLocal(req, peer) && d.peerAccess.trustLoopback !== false) return { access: 'full', via: 'loopback', signIn: true }
+    // This machine: a program is let in; in Locked, a browser here signs in like any other.
+    if (isDirectLocal(req, peer) && d.peerAccess.trustLoopback !== false && !(accessProfile(auth) === 'locked' && looksLikeBrowser(req))) {
+      return { access: 'full', via: 'loopback', signIn: true }
+    }
 
     let verdict: HostVerdict = { kind: 'unknown' }
     const route = hostRoute(req.method, url)
@@ -127,37 +141,51 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
   return async (req, url, peer) => {
     const auth = await loadAuth(d.authDirPath)
     const mode = signInMode(auth)
+    const profile = accessProfile(auth)
+    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth) })
     if (auth.damaged) sayDaily('damaged', 'daemon: SIGN-IN: auth.json is damaged, so sign-in counts as required and nobody is signed in. This machine itself is let in. See: seeyourai auth status')
+    const ignored = ignoredWideningNote(auth, d.peerAccess)
+    if (ignored) sayDaily('ignored-widening', ignored)
+    const peerAccess = peerAccessFor(auth, d.peerAccess)
     const token = d.tokenOf(req)
     const session = token && (await checkSession(auth, token, now())) ? token : null
 
+    // With sign-in off, a proxy here (Tailscale Serve or Funnel, a reverse proxy) must not make
+    // its callers this machine: they are judged by the address it saw, or refused without one.
+    const proxied = mode === 'off' && isLoopback(peer) && !isDirectLocal(req, peer)
+    const judged = proxied ? clientAddress(req, peer) : peer
+
     // 1. The network. Login-only FIRST: it wins over everything judgePeer would
     // admit (loopback, tailnet, trusted CIDRs, ALLOW_ANY_PEER).
-    if (isLoginOnlyPeer(peer, d.loginOnly) || !judgePeer(peer, d.peerAccess).trusted) {
-      if (session) { await d.touched?.(session); return { access: 'full', via: 'session', signIn: mode === 'on' } }
+    if (isLoginOnlyPeer(judged, d.loginOnly) || !judgePeer(judged, peerAccess).trusted) {
+      if (session) { await d.touched?.(session); return stamp({ access: 'full', via: 'session', signIn: mode === 'on' }) }
       if (auth.passwordHash !== null || auth.pinHash !== null) {
-        if (onSurface(LOGIN_SURFACE, url.pathname, auth)) return { access: 'login', via: 'login', signIn: mode === 'on' }
+        if (onSurface(LOGIN_SURFACE, url.pathname, auth)) return stamp({ access: 'login', via: 'login', signIn: mode === 'on' })
         // A human loading a page gets sent somewhere they can act; everything
         // else (API calls, scanners, peer daemons) gets the plain refusal.
         if (isNavigation(req)) return { response: toLogin(url) }
       }
-      d.logRefusal(peer, url.pathname)
+      d.logRefusal(judged, url.pathname)
       return { response: refusalResponse() }
     }
 
     // Worker routes: only a worker, from its own machine, and a worker token is good for nothing else.
     if (isWorkerPath(url.pathname)) {
-      if (isEnrollCall(req.method, url.pathname)) return { access: 'worker', via: 'worker', signIn: mode === 'on' }
+      if (isEnrollCall(req.method, url.pathname)) return stamp({ access: 'worker', via: 'worker', signIn: mode === 'on' })
       const worker = (await d.verifyWorker?.(req, peer)) ?? null
       if (!worker) {
         sayDaily(`worker ${clientAddress(req, peer)}`, `daemon: WORKER REFUSED ${clientAddress(req, peer) ?? '<unknown>'} -> ${req.method} ${tidy(url.pathname)}: not an enrolled worker's token from its own machine`)
         return { response: Response.json({ error: 'not an enrolled worker (or it was revoked): seeyourai worker join on that computer' }, { status: 401, headers: { 'cache-control': 'no-store' } }) }
       }
-      return { access: 'worker', via: 'worker', worker: { name: worker.name }, signIn: mode === 'on' }
+      return stamp({ access: 'worker', via: 'worker', worker: { name: worker.name }, signIn: mode === 'on' })
     }
 
-    // 2. Sign-in.
-    if (mode === 'off') return { access: 'full', via: 'perimeter', signIn: false }
+    // 2. Sign-in. Off: the network decides, but a browser that signed in anyway is a session
+    // (what only the owner may do asks for one, route-kit requireOwner).
+    if (mode === 'off') {
+      if (session) { await d.touched?.(session); return stamp({ access: 'full', via: 'session', signIn: false }) }
+      return stamp({ access: 'full', via: 'perimeter', signIn: false })
+    }
     const r = await signedIn(req, url, peer, auth, session)
     if (session) await d.touched?.(session)
     if (r.why) {
@@ -166,7 +194,9 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
       const line = `${who} -> ${req.method} ${tidy(url.pathname)}: ${r.why}`
       sayDaily(`${mode} ${at} ${req.method} ${tidy(url.pathname)}`, mode === 'watch' ? `daemon: SIGN-IN WATCH: would refuse ${line}` : `daemon: SIGN-IN REFUSED ${line}`)
     }
-    if (mode === 'watch') return { access: 'full', via: 'perimeter', signIn: false }
-    return 'response' in r ? { response: r.response } : r
+    if (mode === 'watch') return stamp(session ? { access: 'full', via: 'session', signIn: false } : { access: 'full', via: 'perimeter', signIn: false })
+    if ('response' in r) return { response: r.response }
+    const { why: _, ...admitted } = r
+    return stamp(admitted)
   }
 }

@@ -237,6 +237,8 @@ describe('the routes', () => {
   const call = (route: ReturnType<typeof webRoute>, path: string, init?: RequestInit, ctx?: Parameters<ReturnType<typeof webRoute>>[1]) =>
     route(new Request(ORIGIN + path, init), ctx)
   const json = (body: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  /** A browser the owner signed in: what subscribe and unsubscribe ask for. */
+  const owner = { access: 'full', via: 'session', signIn: true } as Parameters<ReturnType<typeof webRoute>>[1]
   function setup() {
     const { feed } = fakeFeed()
     const dir = fresh()
@@ -249,10 +251,10 @@ describe('the routes', () => {
     const { push, route } = setup()
     const k = (await (await call(route, '/api/push/key'))!.json()) as { publicKey: string }
     expect(k.publicKey).toBe(push.publicKey())
-    const ok = await call(route, '/api/push/subscribe', json({ subscription: sub('a') }))
+    const ok = await call(route, '/api/push/subscribe', json({ subscription: sub('a') }), owner)
     expect(ok!.status).toBe(200)
     expect(push.count()).toBe(1)
-    const gone = await call(route, '/api/push/unsubscribe', json({ endpoint: sub('a').endpoint }))
+    const gone = await call(route, '/api/push/unsubscribe', json({ endpoint: sub('a').endpoint }), owner)
     expect(await gone!.json()).toEqual({ ok: true, removed: true })
     expect(push.count()).toBe(0)
     push.stop()
@@ -260,11 +262,11 @@ describe('the routes', () => {
 
   test('bad input is refused: a plain-http endpoint, no JSON content type, wrong method', async () => {
     const { push, route } = setup()
-    expect((await call(route, '/api/push/subscribe', json({ subscription: { ...sub('a'), endpoint: 'http://x.example.com/y' } })))!.status).toBe(400)
-    expect((await call(route, '/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub('a') }) }))!.status).toBe(415)
+    expect((await call(route, '/api/push/subscribe', json({ subscription: { ...sub('a'), endpoint: 'http://x.example.com/y' } }), owner))!.status).toBe(400)
+    expect((await call(route, '/api/push/subscribe', { method: 'POST', body: JSON.stringify({ subscription: sub('a') }) }, owner))!.status).toBe(415)
     expect((await call(route, '/api/push/subscribe'))!.status).toBe(405)
     expect((await call(route, '/api/push/key', { method: 'POST' }))!.status).toBe(405)
-    expect((await call(route, '/api/push/unsubscribe', json({})))!.status).toBe(400)
+    expect((await call(route, '/api/push/unsubscribe', json({}), owner))!.status).toBe(400)
     expect(push.count()).toBe(0)
   })
 
@@ -278,9 +280,36 @@ describe('the routes', () => {
     expect(push.count()).toBe(0)
   })
 
+  test('subscribe and unsubscribe need a signed-in browser: not a program here (a bot), the network alone, another computer', async () => {
+    const { push, route } = setup()
+    const notOwner = [
+      { access: 'full', via: 'loopback', signIn: true },
+      { access: 'full', via: 'perimeter', signIn: false },
+      { access: 'full', via: 'host', signIn: true },
+      { access: 'full', via: 'loopback', signIn: true, profile: 'locked' },
+      {},
+    ] as Parameters<typeof route>[1][]
+    for (const ctx of notOwner) {
+      const r = await call(route, '/api/push/subscribe', json({ subscription: sub('evil') }), ctx)
+      expect(r!.status).toBe(403)
+      expect(((await r!.json()) as { reason?: string }).reason).toBe('owner-only')
+    }
+    expect(push.count()).toBe(0)
+    // The key is still there for any device with full access (a page asks for it before it subscribes).
+    expect((await call(route, '/api/push/key', undefined, notOwner[0]))!.status).toBe(200)
+    // A bot cannot take the owner's device off either.
+    await call(route, '/api/push/subscribe', json({ subscription: sub('a') }), owner)
+    for (const ctx of notOwner) expect((await call(route, '/api/push/unsubscribe', json({ endpoint: sub('a').endpoint }), ctx))!.status).toBe(403)
+    expect(push.count()).toBe(1)
+    // Signed in with sign-in off (Home): a session is still the owner's.
+    expect((await call(route, '/api/push/unsubscribe', json({ endpoint: sub('a').endpoint }), { access: 'full', via: 'session', signIn: false }))!.status).toBe(200)
+    expect(push.count()).toBe(0)
+    push.stop()
+  })
+
   test('the private key is never in an answer or in what is stored with the subscriptions', async () => {
     const { push, route } = setup()
-    await call(route, '/api/push/subscribe', json({ subscription: sub('a') }))
+    await call(route, '/api/push/subscribe', json({ subscription: sub('a') }), owner)
     const body = await (await call(route, '/api/push/key'))!.text()
     const priv = JSON.parse(await readFile(join(home, `d${n}`, 'push', 'vapid.json'), 'utf8')).privateKey as string
     expect(body).not.toContain(priv)

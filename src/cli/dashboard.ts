@@ -148,6 +148,8 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
   let server
   try {
     server = await startDaemon({ port, botsDir, seeyouraiHome: SEEYOURAI_HOME, hasSession, version: harnessVersion(), harnessDir: SELF_HARNESS, appApiPort: o.appApiPort,
+      // A new install starts Locked; one used before keeps working as it did (lib/access/access-profile).
+      freshInstallProfile: 'locked',
       journalCheck: () => journalTickAll({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, deps: { spawn: spawnJournalWorker } }),
       registryCheck: () => registryCheckin({ seeyouraiHome: SEEYOURAI_HOME, botsDir, hasSession, version: harnessVersion(), port }),
     })

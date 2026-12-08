@@ -4,12 +4,15 @@
 //   POST /api/push/subscribe   { subscription }               this device wants replies pushed
 //   POST /api/push/unsubscribe { endpoint }                   this device no longer does
 //
-// For a device with full access, like the chat routes it belongs with. A POST must be JSON (the
-// cheap guard against a cross-site form).
+// The key: for a device with full access, like the chat routes it belongs with. Subscribe and
+// unsubscribe: a browser the owner signed in (route-kit requireOwner), in either profile. A
+// subscription is an outside address this computer will send the bots' messages to, so a program
+// on this machine (a bot) or the network alone must not be able to add one. A POST must be JSON
+// (the cheap guard against a cross-site form).
 
 import type { PushService } from './push.ts'
 import { parseSubscription } from './push.ts'
-import { no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { no, nostore, requireFull, requireOwner, type RouteCtx } from './route-kit.ts'
 
 export async function pushRoutes(req: Request, url: URL, ctx: RouteCtx, o: { push: PushService }): Promise<Response | null> {
   if (!url.pathname.startsWith('/api/push/')) return null
@@ -22,6 +25,8 @@ export async function pushRoutes(req: Request, url: URL, ctx: RouteCtx, o: { pus
   const isSub = url.pathname === '/api/push/subscribe'
   if (isSub || url.pathname === '/api/push/unsubscribe') {
     if (req.method !== 'POST') return no('POST only', 405)
+    const notOwner = requireOwner(ctx)
+    if (notOwner) return notOwner
     if (!(req.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) return no('expected application/json', 415)
     const body = (await req.json().catch(() => null)) as { subscription?: unknown; endpoint?: unknown } | null
     if (isSub) {

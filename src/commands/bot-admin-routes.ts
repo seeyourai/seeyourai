@@ -36,7 +36,7 @@ import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { skillsRoutes } from './skills-routes.ts'
 import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
-import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, ownerSessionRefusal, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, ownerSessionRefusal, requireFull, requireOwnerSession, requirePower, type RouteCtx } from './route-kit.ts'
 import { PermissionsError, readPermissionState, setPermissions } from './bot-permissions.ts'
 import { permissionModeOf, turnsBypassOn } from '../lib/bot/permission-mode.ts'
 import { chosenBypass, decideDefault, PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
@@ -158,9 +158,16 @@ const idleQueue = (o: BotAdminOpts): RestartQueue => useSharedRestartQueue(() =>
   },
 }))
 
-// Restart, send-command and config: no full-access check of their own (the daemon's
-// gate decides; send-command also asks the device's Terminal switch), and errors answered as the dashboard always has.
+// Restart, send-command and config, with errors answered as the dashboard always has. Each checks
+// for itself as well as the daemon's gate: full access, and for what is a shell or a secret (a
+// launch command written, a token shown) the owner's session in Locked (route-kit requirePower).
+// send-command also asks the device's Terminal switch (terminalPermission).
+const CONTROL_RE = /^\/api\/(bot\/[^/]+\/(restart-when-idle|restart|send-command|config)|bots\/restart-stale-when-idle)$/
 async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  if (CONTROL_RE.test(url.pathname)) {
+    const refused = requireFull(ctx.access)
+    if (refused) return refused
+  }
   // Restart when idle: queue the bot (or take it out with {cancel:true}). The queue restarts them
   // one at a time, each only when its pane is neither busy nor on a prompt (restart-queue.ts).
   // Restart-all: every bot that runs old code.
@@ -255,6 +262,8 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
     if (req.method === 'GET') {
       try {
         const reveal = url.searchParams.get('reveal') === '1'
+        const secretRefused = reveal ? requirePower(ctx) : null
+        if (secretRefused) return secretRefused
         const rec = parseEnvFile(await readFile(f, 'utf8'))
         const entries = Object.entries(rec).map(([key, value]) => {
           const secret = isSecretKey(key) || hideCredentials(value) !== value
@@ -267,6 +276,8 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
       }
     }
     if (req.method === 'POST') {
+      const writeRefused = requirePower(ctx)
+      if (writeRefused) return writeRefused
       try {
         const body = (await req.json().catch(() => null)) as { key?: string; value?: string; unset?: boolean } | null
         const key = body?.key

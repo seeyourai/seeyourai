@@ -33,9 +33,10 @@ import { clientAddress } from '../lib/access/caller.ts'
 import { extendHold } from '../lib/core/hold-timeout.ts'
 import { createRequestGuard, declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
-import { parseTrustedCidrs, peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
+import { parseTrustedCidrs, peerAccessFromEnv } from '../lib/access/peer-access.ts'
+import { ignoredWideningNote, settleAccessProfile, type AccessProfile } from '../lib/access/access-profile.ts'
 import { loginOnlyFromEnv, type LoginOnlyOpts } from '../lib/access/login-only.ts'
-import { authDir, loadAuth, markEnforced, signInMode } from '../lib/access/auth-store.ts'
+import { authDir, loadAuth, markEnforced, signInMode, terminalOn } from '../lib/access/auth-store.ts'
 import { createGate, type Admitted } from '../lib/access/gate.ts'
 import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { createWorkerVerifier } from '../lib/jobs/worker-auth.ts'
@@ -60,8 +61,6 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService'> {
   idleTimeoutS?: number
   /** Told whenever a request is given a longer idle limit (tests; Bun's own timer needs ~5 s to show it). */
   onHold?: (method: string, path: string, seconds: number) => void
-  /** Network perimeter rules; defaults to the environment (see lib/access/peer-access). */
-  peerAccess?: PeerAccessOpts
   /** Addresses held to the sign-in page; defaults to the environment (see lib/access/login-only). */
   loginOnly?: LoginOnlyOpts
   /** Which other host an address is (lib/access/host-credential); default asks the local Tailscale. */
@@ -70,6 +69,12 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService'> {
   tailnet?: Tailnet
   /** How often open jobs are swept for lost, timed-out and revoked workers (ms; default 15 s). */
   jobSweepMs?: number
+  /**
+   * The access profile for a home never used before (lib/access/access-profile); a home used
+   * before keeps 'home'. `seeyourai daemon` passes 'locked'. Unset: nothing is decided here, and
+   * a home with no profile is 'home' (tests, the picture tool).
+   */
+  freshInstallProfile?: AccessProfile
   /** Set false to skip automatic TLS certificate renewal (tests, air-gapped hosts). */
   tlsAutoRenew?: boolean
   /** Works out this computer's https dashboard address; default asks Tailscale (only where a certificate exists). A test passes its own. */
@@ -120,8 +125,8 @@ function refusalLogger(): (ip: string | undefined | null, path: string) => void 
     const also = prev?.suppressed ? ` (+${prev.suppressed} more since)` : ''
     lastLogged.set(key, { at: now, suppressed: 0 })
     process.stderr.write(
-      `daemon: REFUSED ${key} -> ${path}${also} — outside the trusted perimeter ` +
-        `(loopback + tailnet). Add SEEYOURAI_TRUSTED_CIDRS to allow more.\n`,
+      `daemon: REFUSED ${key} -> ${path}${also} — not let in from that address. ` +
+        `Who may get in is the owner's decision, made from a signed-in dashboard (Access page), never on request.\n`,
     )
   }
 }
@@ -149,6 +154,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   if (opts.seeyouraiHome) {
     setBoardsRoot(boardsRootOf(opts.seeyouraiHome))
   }
+  // First, before anything here writes to the home: is it a new install?
+  if (opts.freshInstallProfile) {
+    const p = await settleAccessProfile(opts.seeyouraiHome ?? defaultHarnessHome(), opts.freshInstallProfile)
+    if (p.decided) console.error(`daemon: ACCESS: ${p.profile === 'locked' ? 'a new install, so this computer is LOCKED: every browser signs in, Terminal is off' : 'this home was used before, so it keeps working as it did (the Home profile); the dashboard offers to lock it down'}`)
+  }
+  const peerAccess = opts.peerAccess ?? peerAccessFromEnv()
   // Before the router, so sign-in routes and the gate share one list.
   const loginOnly = opts.loginOnly ?? loginOnlyFromEnv()
   const deviceNotifier = opts.deviceNotifier ?? notifierFromEnv(process.env, {
@@ -196,7 +207,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
             ...(opts.workerService ?? {}),
           })
         : undefined
-  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode, terminals, workerService })
+  const web = webRoute({ ...opts, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode, terminals, workerService })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -215,7 +226,6 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   // Resolved once at startup. Applied at the top of both listeners, above the
   // WebSocket upgrades and /mcp, which are matched before the HTTP router.
-  const peerAccess = opts.peerAccess ?? peerAccessFromEnv()
   const logRefusal = refusalLogger()
 
   const gate = createGate({
@@ -230,8 +240,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   })
 
   // Print what the perimeter resolved to: an entry that does not parse is dropped,
-  // so a device the operator thinks is allowed is silently refused.
-  {
+  // so a device the operator thinks is allowed is silently refused. (Locked ignores them all,
+  // and says so below.)
+  if ((await loadAuth(authDir(opts.seeyouraiHome))).profile !== 'locked') {
     const { cidrs, invalid } = parseTrustedCidrs(peerAccess.extraCidrs)
     if (invalid.length) {
       console.error(
@@ -257,7 +268,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     const auth = await loadAuth(authDir(opts.seeyouraiHome))
     const mode = signInMode(auth)
     // An install from before the marker existed: a missing file must not read as "never set up".
-    if (auth.enforce && !auth.damaged) await markEnforced(authDir(opts.seeyouraiHome), true).catch(err => console.error(`daemon: could not write the sign-in marker: ${err instanceof Error ? err.message : String(err)}`))
+    if ((auth.enforce || auth.profile === 'locked') && !auth.damaged) await markEnforced(authDir(opts.seeyouraiHome), true).catch(err => console.error(`daemon: could not write the sign-in marker: ${err instanceof Error ? err.message : String(err)}`))
+    const ignored = ignoredWideningNote(auth, peerAccess)
+    if (ignored) console.error(ignored)
+    console.error(`daemon: ACCESS: profile ${auth.profile === 'locked' ? 'LOCKED' : 'HOME'}, Terminal ${terminalOn(auth) ? 'on' : 'off'}`)
     if (mode !== 'off') console.error(`daemon: sign-in is ${mode === 'on' ? 'REQUIRED' : 'being WATCHED (nobody is refused)'}; other hosts let in: ${auth.hosts.map(h => h.name).join(', ') || 'none'}`)
   }
 

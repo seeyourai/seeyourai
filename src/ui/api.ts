@@ -1007,6 +1007,8 @@ export interface DevicesState {
 export interface SignInInfo { mode: 'off' | 'watch' | 'on'; pin: boolean; password: boolean; passkeys: number; hosts: { name: string; chat: boolean }[]; damaged?: boolean }
 /** Devices whose sign-ins last 2 hours. Not 'ok' = the list is missing or damaged, and EVERY sign-in is short. */
 export interface ShortSignInInfo { state: 'ok' | 'missing' | 'corrupt'; devices?: { ip: string; label: string }[]; error?: string }
+import type { AccessInfo } from './access-banner.ts'
+export type { AccessInfo }
 export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean }
 
 export const api = {
@@ -1267,6 +1269,9 @@ export const api = {
   },
   devices: () => getJSON<DevicesState>('/api/devices'),
   deviceRequest: (id: string) => getJSON<{ request: DeviceRequestInfo }>(`/api/devices/requests/${encodeURIComponent(id)}`),
+  access: () => getJSON<AccessInfo>('/api/access'),
+  setProfile: (profile: 'locked' | 'home') => postJSON<AccessInfo & { ok: true }>('/api/access/profile', { profile }),
+  setTerminal: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/terminal', { on }),
   deviceApprove: (id: string) => postJSON<{ ok: true }>('/api/devices/approve', { id }),
   deviceDeny: (id: string) => postJSON<{ ok: true }>('/api/devices/deny', { id }),
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),

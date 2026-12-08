@@ -29,23 +29,71 @@ either, so treat that folder as code you run.
 
 **The dashboard is as powerful as a shell.** Anyone with full access to it can type
 into an agent and change its launch command, which means run commands as you. It listens
-on port 4300 on **every network interface** and decides by the caller's address:
+on port 4300 on **every network interface**. Who gets in depends on the computer's
+**profile**, [Locked or Home](#locked-and-home):
 
-| Caller | Default |
-|---|---|
-| the same machine, through `localhost` (any local user) | full access, no password |
-| any Tailscale address, including machines others shared into your tailnet | full access, no password |
-| anyone else, no password set | refused, except `/healthz`, which says only that a dashboard is here, and its version |
-| anyone else, password set | the sign-in page |
+| Caller | Locked (new installs) | Home (installs from before profiles) |
+|---|---|---|
+| a browser on the same machine (`localhost`) | the sign-in page | full access, no password |
+| a program on the same machine (a bot, the CLI, `curl`) | bot-level access, never the owner's switches | full access, never the owner's switches |
+| any Tailscale address, including machines others shared into your tailnet | the sign-in page | full access, no password, unless sign-in is required |
+| another computer you listed (`seeyourai auth hosts add`) | mail, its bot list, and what you allowed it | the same |
+| anyone else | the sign-in page, or refused when nothing to sign in with is set up | the same |
 
-That is a fence made of network addresses, not a lock; [sign-in](#sign-in) is the lock,
-and is off until you switch it on. Traffic is plain HTTP unless
+`/healthz` answers everyone, with only that a dashboard is here and its version. Network
+addresses are a fence, not a lock; [sign-in](#sign-in) is the lock. Traffic is plain HTTP unless
 you set up HTTPS (`seeyourai tls setup`, needs Tailscale). Without Tailscale,
 `seeyourai tls setup --self-signed` gives you HTTPS on your LAN: traffic is encrypted
 on the network, but the device cannot verify the server (browsers warn once, and
 passkeys do not work); Tailscale is better. Requests that come from
 another website's page, or use a host name that is not this machine's, are refused.
 Never forward the port to the internet.
+
+### Locked and Home
+
+A new install is **Locked**: every browser signs in, this machine's own too; the
+trusted-address settings `SEEYOURAI_TRUSTED_CIDRS` and `SEEYOURAI_ALLOW_ANY_PEER` are
+ignored (the dashboard's log says so, naming the setting, never its value); and the
+Terminal tab, a shell as you, is off until you turn it on. Programs on this machine keep
+working as before: bots, schedules and the `seeyourai` command get the bot-level API.
+Before the first browser can sign in, set a PIN on the machine: `seeyourai auth pin`.
+
+A computer that ran seeyourai before is **Home**: it keeps the behaviour it had, so an
+update never locks anyone out. Its dashboard shows a banner saying devices get in without
+signing in (and that this includes Terminal), with **Lock it down**. That asks you to set
+a PIN first if there is none, then to sign in on that browser, then to confirm. You can go
+back on the Access page, or in a terminal:
+
+<img src="media/access-banner-phone.webp" alt="The banner on Home, on a phone" width="260"> <img src="media/access-lock-confirm-phone.webp" alt="The Lock it down confirm" width="260">
+
+```bash
+seeyourai auth profile           # which one, and whether Terminal is on
+seeyourai auth profile locked    # or: home
+seeyourai auth terminal off      # or: on
+```
+
+A new install is told apart from an old one by what earlier runs leave in
+`~/.seeyourai` (the sign-in folder, the daemon's key, bots); the installer itself leaves
+none of it. The choice is kept in `~/.seeyourai/auth/auth.json`.
+
+**Who gets in is the owner's decision, in both profiles.** The profile, Terminal on or
+off, approving, denying and revoking devices, the short sign-in list: on the dashboard
+these need a browser that is **signed in**, and a program on this machine is refused,
+however it asks. That is on purpose: a bot is a program on this machine, and a bot asked
+in chat to "let that other device in for five minutes" must not be able to. In a
+terminal, `seeyourai auth` commands that change any of this, and listing or removing
+another computer, ask for the PIN or password first, and refuse when there is no
+terminal to ask at (a script, a bot's shell). The Terminal routes, writing a bot's
+settings and showing its secrets check for themselves as well, not only at the door: in
+Locked they need the signed-in owner too. Turning push notifications on or off for a
+device (which sends the bots' messages to an address outside this machine) and choosing
+which bots notify you need a signed-in browser in both profiles.
+
+What this does not do: a bot runs as your user, so it can still edit the files in
+`~/.seeyourai` or the daemon's service file directly. Locked takes away the supported
+ways to widen access, and the instructions that pointed bots at them; it is not a
+sandbox (see the top of this page). Bots are also told, in their built-in instructions,
+that access and sign-in belong to their human.
 
 Full access can also make, start, stop and remove agents (New agent, and an agent's page). That
 is no wider than typing into a session or setting a launch command: the same callers,
@@ -114,15 +162,15 @@ environment (the installed plist's `EnvironmentVariables` or the unit's `Environ
 then `seeyourai daemon restart`; without the service, the environment of the command
 that started it):
 `SEEYOURAI_TRUST_LOOPBACK=0` (shared machines), and `SEEYOURAI_LOGIN_ONLY_CIDRS`
-(networks that must sign in). `SEEYOURAI_TRUSTED_CIDRS` and
-`SEEYOURAI_ALLOW_ANY_PEER=1` loosen it.
+(networks that must sign in). In Home, `SEEYOURAI_TRUSTED_CIDRS` and
+`SEEYOURAI_ALLOW_ANY_PEER=1` loosen it; in Locked they are ignored.
 
 ### Sign-in
 
 A PIN, password or passkey lets callers from outside sign in: with a PIN or password set,
-other devices on your LAN get the sign-in page instead of a 403. By itself it asks nothing
-of the trusted addresses. `auth require on` does: then every device signs in, on the
-tailnet too.
+other devices on your LAN get the sign-in page instead of a 403. In Home, by itself it asks
+nothing of the trusted addresses. `auth require on` does: then every device signs in, on the
+tailnet too. Locked always requires it, this machine's browsers included.
 
 ```bash
 seeyourai auth pin               # 6 to 12 digits, asked for twice, not shown
@@ -135,7 +183,8 @@ Each browser enters the PIN once and stays signed in for 90 days (30 with the pa
 or a passkey, 2 hours on a short sign-in device). The answer covers everything on both
 listeners: pages, API, chat sockets, `/mcp`. What still gets in without it:
 
-- **Someone at this machine**, through `localhost`: any program, as any local user. A
+- **Someone at this machine**, through `localhost`: any program, as any local user (in
+  Locked, a browser here signs in too, and a program gets the bot-level API only). A
   proxy here, such as Tailscale Serve, also connects from `127.0.0.1`; its callers are
   recognised by the headers it adds, or by a `Host` that is not `localhost`, and sign
   in. Anything that passes on raw TCP (an ssh forward, `tailscale serve --tcp`, `socat`)
@@ -143,7 +192,9 @@ listeners: pages, API, chat sockets, `/mcp`. What still gets in without it:
   can use it can say `Host: localhost` and is in. So is the user of a proxy that adds no
   header and rewrites `Host`. If you have one, set `SEEYOURAI_TRUST_LOOPBACK=0`: this
   machine then signs in too. `auth require` warns about userspace mode and
-  `tailscale serve --tcp`; it cannot see the others.
+  `tailscale serve --tcp`; it cannot see the others. With sign-in off (Home), a request
+  that reaches `localhost` through such a proxy is judged by the address the proxy says it
+  came from, never as this machine; one that does not say is refused.
 - **Other hosts you list**: `seeyourai auth hosts add NAME`, on each host with the
   other's name. The local Tailscale says which machine is calling; it must be yours and
   on the list. It may deliver mail and ask which agents are here. With `--chat` it may also use
@@ -179,9 +230,11 @@ for a moment; each is out for 15 minutes after five wrong ones.
 A PIN over plain HTTP can be read by others on the same Wi-Fi, and so can the cookie.
 Over Tailscale both are encrypted; on a LAN use HTTPS.
 
-**Forgot the PIN?** On the machine: `seeyourai auth pin` sets a new one,
-`seeyourai auth require off` switches the requirement off, and the dashboard at
-<http://localhost:4300> there needs neither (the PIN is never set over the network).
+**Forgot the PIN?** On the machine, `seeyourai auth pin` sets a new one; like every
+command that changes access it first asks for the PIN, the password or the recovery code,
+any one of them. The PIN is never set over the network. If you have lost all of them, stop
+the dashboard and move both `~/.seeyourai/auth/auth.json` and `~/.seeyourai/auth.enforced`
+away: sign-in then starts over, as Home with nothing set up, and you lock it down again.
 Changing it does not sign browsers out; `seeyourai auth logout-all` does. A chat
 connection that is already open is asked every few seconds whether it would still be let
 in, and is closed when it would not (signed out, revoked, expired, or sign-in turned on).

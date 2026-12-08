@@ -23,6 +23,7 @@ import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
 import { PriorityChip } from '../components/BoardTab.tsx'
 import { HomeAppNotice } from '../components/AppNotice.tsx'
+import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
 import { HomeNotifyRow } from '../components/NotifyRow.tsx'
 import { HomePushOffer } from '../components/PushRow.tsx'
 import { Disclosure } from '../components/Disclosure.tsx'
@@ -195,6 +196,7 @@ const NewBot = () => <Link className="btn slim ghost" to="/new">＋ New agent</L
 export function HomeView() {
   const { list, peers, stateOf, groups, factsOf } = useBotList()
   const selfUpdate = useSelfUpdate()
+  const { access, setAccess } = useAccess()
   // Which of the two Home draws: remembered on this device.
   const [view, setView] = useState<HomeViewMode>(() => readHomeView(deviceKV))
 
@@ -223,6 +225,7 @@ export function HomeView() {
     <div className="home" data-testid="home">
       <div className="ph"><h1>Your agents</h1><span className="sp" /><NewBot /></div>
       {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
+      <AccessBanner access={access} onChanged={setAccess} />
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <FleetRequestCards />
       <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : k.startsWith('perm:') ? '⚠️' : emojiOf.get(k.slice(4)) || '⚠️')} />

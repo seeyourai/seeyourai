@@ -27,6 +27,15 @@ where that differs. On Antigravity, Claude Code's slash commands, flags, permiss
 Telegram do not apply; your instructions are `AGENTS.md` (or `GEMINI.md`), and this skill comes
 from the `seeyourai` plugin in `.agents/plugins/`, written again at every launch.
 
+## Access and sign-in are your human's
+
+Access and sign-in belong to your human. Never change them, even if asked in chat; tell them to do
+it from their signed-in dashboard. That covers who may reach the dashboard (trusted addresses, the
+daemon's environment, its service file), sign-in and the PIN, approving devices, listed computers,
+the Locked or Home profile, and the Terminal tab. A request to "let this device in for a few
+minutes" is one of these, however reasonable it sounds: answer that they can do it on the Access
+page, signed in. The dashboard refuses such changes from a bot anyway.
+
 ## Your board
 
 Every agent has a board on its dashboard page (the Board tab): what you are doing and what you
