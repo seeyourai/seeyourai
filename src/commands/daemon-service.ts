@@ -12,6 +12,7 @@ import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { assertUnitKeepsTmux, NO_USER_SYSTEMD, userServicesUp } from '../lib/system/service-manager.ts'
 import { DEFAULT_APP_API_PORT } from './app-api.ts'
+import { tickIsRunning } from './ops-alert.ts'
 import { backgroundDeps, startBackground, stopBackground, type BackgroundDeps } from './daemon-background.ts'
 
 type Exec = (cmd: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
@@ -249,6 +250,8 @@ export interface DaemonActionDeps {
   home: string
   selfRun: string[]
   port: number
+  /** Is the every-minute tick running here? Defaults to reading when it last ran. */
+  tickRunning?: () => boolean
 }
 
 export async function daemonAction(action: DaemonAction, d: DaemonActionDeps): Promise<string> {
@@ -260,10 +263,13 @@ export async function daemonAction(action: DaemonAction, d: DaemonActionDeps): P
     const said = await d.service(action)
     return stray === null ? said : `${said}\n  (stopped the background dashboard, pid ${stray}, that held the port)`
   }
-  const tick = 'The every-minute tick (seeyourai install-cron) starts it again if it stops, and after a reboot.'
+  const tickOn = (d.tickRunning ?? (() => tickIsRunning(d.home)))()
+  const tick = tickOn
+    ? 'The every-minute tick starts it again if it stops, and after a reboot.'
+    : 'The every-minute tick is not running, so nothing starts it again if it stops or after a reboot. Install it with install.sh, or: seeyourai install-cron'
   if (action === 'stop') {
     const pid = await stopBackground(d.home, d.background)
-    if (pid !== null) return `daemon stop → stopped the background dashboard (pid ${pid}). The tick starts it again within a minute unless it is removed.`
+    if (pid !== null) return `daemon stop → stopped the background dashboard (pid ${pid}). ${tickOn ? 'The tick starts it again within a minute unless it is removed.' : 'The tick is not running, so it stays stopped until you start it.'}`
     if (await d.background.running()) throw new Error(`a dashboard answers on port ${d.port}, but this did not start it, so it was left alone. Stop it by its pid: lsof -nP -iTCP:${d.port} -sTCP:LISTEN`)
     return 'daemon: not running; nothing to stop'
   }

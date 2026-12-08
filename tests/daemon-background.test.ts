@@ -279,12 +279,12 @@ describe('daemonHow', () => {
 })
 
 describe('daemonAction', () => {
-  const action = (how: Awaited<ReturnType<typeof daemonHow>>, f = fake()) => {
+  const action = (how: Awaited<ReturnType<typeof daemonHow>>, f = fake(), tickRunning = true) => {
     const asked: string[] = []
     const d: DaemonActionDeps = {
       how: async () => how,
       service: async a => { asked.push(a); return `daemon ${a} → seeyourai-daemon (systemd --user)` },
-      background: f.deps, home, selfRun: ['/x/seeyourai'], port: 4300,
+      background: f.deps, home, selfRun: ['/x/seeyourai'], port: 4300, tickRunning: () => tickRunning,
     }
     return { d, asked, t: f.t }
   }
@@ -304,12 +304,21 @@ describe('daemonAction', () => {
     expect(t.killed).toEqual([pid])
   })
 
+  test('with no tick installed: it says so and points to the fix, and never claims the tick restarts it', async () => {
+    const { d } = action(bg, fake(), false)
+    const said = await daemonAction('restart', d)
+    expect(said).toContain('The every-minute tick is not running')
+    expect(said).toContain('install.sh')
+    expect(said).toContain('seeyourai install-cron')
+    expect(said).not.toContain('tick starts it again')
+  })
+
   test('with no systemd --user: start runs it in the background and says why and what keeps it up', async () => {
     const { d, asked, t } = action(bg)
     const said = await daemonAction('start', d)
     expect(said).toMatch(/^daemon start → a background process \(pid 1001\) at http:\/\/localhost:4300/)
     expect(said).toContain('no working systemd --user')
-    expect(said).toContain('every-minute tick')
+    expect(said).toContain('The every-minute tick starts it again')
     expect(asked).toEqual([])
     expect(t.spawned).toHaveLength(1)
     // Started again, it is already running.
