@@ -70,6 +70,8 @@ export interface FleetBot {
   emoji?: string
   /** The name people see for it (BOT_DISPLAY_NAME); absent = none, its ID shows. Draw it with botLabel (bot-identity.ts). */
   displayName?: string
+  /** What people @ and mail it; absent = its name. */
+  username?: string
   /** The lead bot: the owner's main one (lib/bot/lead-bot.ts). At most one bot on this computer has it; absent otherwise. */
   lead?: boolean
   /** The lead bot has full scope from the owner: it may ask to change every bot's model, effort and restart (commands/fleet-change.ts). */
@@ -184,7 +186,7 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'username' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions'>>
 /** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
@@ -207,6 +209,8 @@ export interface BotList {
 export interface PeerBotRef { name: string; status: string; startedVersion?: string; startedKind?: 'binary' | 'source' }
 export interface Peer {
   name: string // the host's short name — the `@host` half of a bot's identity
+  /** Its permanent computer ID: never changes when the computer is renamed. Absent on an older daemon. */
+  computerId?: string
   ip: string
   os: string
   online: boolean
@@ -1046,6 +1050,9 @@ export const api = {
   /** Queue every bot that runs old code; they restart one at a time. */
   restartStaleWhenIdle: () => postJSON<{ ok: boolean; queued: string[] }>('/api/bots/restart-stale-when-idle', {}),
   restartBot: (bot: string) => postJSON<{ ok: boolean; code: number; log: string[] }>(`/api/bot/${encodeURIComponent(bot)}/restart`, {}),
+  /** Change the bot's username (commands/bot-username.ts): what people @ and mail. Its ID and folder stay. dryRun lists what changes and changes nothing. */
+  renameUsername: (bot: string, to: string, dryRun = false) =>
+    postJSON<{ ok: true; from: string; to: string; changes: string[] }>(`/api/bot/${encodeURIComponent(bot)}/rename-id`, { to, dryRun }),
   botAction: (bot: string, what: 'start' | 'stop' | 'remove', confirm?: string) =>
     postJSON<ActionResult>(`/api/bot/${encodeURIComponent(bot)}/${what}`, { confirm }),
   // Type a slash command into a bot's live REPL. `queued` = the pane was mid-turn and it runs next.

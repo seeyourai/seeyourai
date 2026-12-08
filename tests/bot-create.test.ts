@@ -78,7 +78,7 @@ describe('what comes out', () => {
 
   test('a declaration launch accepts, with nothing left to do', async () => {
     expect(await add({ model: 'big' })).toEqual({ envPath: envFile(), botDir: dir })
-    expect(env()).toEqual({ BOT_DIR: dir, TMUX_SESSION: 'pip', BOT_CMD: `${GOOD_CMD} ${photos()}`, BOT_PROVIDER: 'ollama', BOT_PROVIDER_URL: url, BOT_PROVIDER_MODEL: 'big:latest', BOT_PROVIDER_CONTEXT: '65536', BOT_PROVIDER_REPLY_FALLBACK: '1' })
+    expect(env()).toEqual({ BOT_ID: expect.stringMatching(/^bot_[0-9a-f]{32}$/), BOT_DIR: dir, TMUX_SESSION: 'pip', BOT_CMD: `${GOOD_CMD} ${photos()}`, BOT_PROVIDER: 'ollama', BOT_PROVIDER_URL: url, BOT_PROVIDER_MODEL: 'big:latest', BOT_PROVIDER_CONTEXT: '65536', BOT_PROVIDER_REPLY_FALLBACK: '1' })
     expect(statSync(envFile()).mode & 0o777).toBe(0o600)
     const { command, args } = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers.web
     expect([command, existsSync(args[0])]).toEqual(['bun', true])
@@ -88,7 +88,7 @@ describe('what comes out', () => {
     expect(said).toEqual([`created ${dir}/.mcp.json`])
     // The rest of the file is the ordinary scaffold.
     const strip = (t: string) => t.split('\n').filter(l => !/^BOT_(CMD|PROVIDER)/.test(l))
-    expect(strip(readFileSync(envFile(), 'utf8'))).toEqual(strip(renderBotEnvScaffold('pip', { dir })))
+    expect(strip(readFileSync(envFile(), 'utf8'))).toEqual(strip(renderBotEnvScaffold('pip', { dir, id: env().BOT_ID })))
   })
 
   test('asks for what was left out, and has no default model', async () => {
@@ -264,10 +264,10 @@ describe('the command', () => {
   test('without --provider nothing is different, and the Ollama flags are refused', async () => {
     const r = await cli('--dir', dir)
     expect(r).toEqual({ code: 0, err: '', out: `created ${envFile()}\nnote: ${dir} does not exist yet; make it before starting the bot:  mkdir -p ${dir}\nnote: pip has no channels, so neither Bot Mail nor Talk reaches it. Bot Mail:  seeyourai mail setup pip   Talk: docs/USING.md#the-talk-tab\n      Both at once, for a folder you have:  seeyourai bot remove pip && seeyourai bot new pip --dir ${dir}\nstart it with:  seeyourai bot run pip\n` })
-    expect(readFileSync(envFile(), 'utf8')).toBe(renderBotEnvScaffold('pip', { dir }))
+    expect(readFileSync(envFile(), 'utf8')).toBe(renderBotEnvScaffold('pip', { dir, id: env().BOT_ID }))
     rmSync(envFile())
     await cli('--dir', dir, '--provider', 'claude')
-    expect(readFileSync(envFile(), 'utf8')).toBe(renderBotEnvScaffold('pip', { dir }))
+    expect(readFileSync(envFile(), 'utf8')).toBe(renderBotEnvScaffold('pip', { dir, id: env().BOT_ID }))
     rmSync(envFile())
     expect((await cli('--model', 'big')).err).toContain('--model is for --provider ollama')
     expect((await cli('--replies', 'text')).err).toContain('--replies is for --provider ollama')

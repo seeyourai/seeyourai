@@ -19,6 +19,7 @@ import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { hiddenIn, notAnswering, readKnownComputers, type KnownComputer } from '../lib/system/known-computers.ts'
 import { ago } from './machine-check.ts'
 import { peerUrlFor } from '../lib/access/peer-url.ts'
+import { COMPUTER_ID_RE } from '../lib/system/computer-id.ts'
 
 /** A candidate host to probe, before we know if it runs seeyourai. */
 export interface PeerNode {
@@ -152,6 +153,8 @@ export interface PeerBot {
 
 export interface PeerIdentity {
   service?: string
+  /** Its permanent computer ID (lib/system/computer-id.ts); absent on an older daemon. */
+  computerId?: string
   version?: string
   os?: string
   hostname?: string
@@ -166,6 +169,8 @@ export interface PeerIdentity {
 /** A discovered instance plus whatever /api/identity told us about it. */
 export interface PeerRecord extends DiscoverResult {
   self?: boolean
+  /** Its permanent computer ID, as it reported it; never changes when the computer is renamed. Absent on an older daemon. */
+  computerId?: string
   hostname?: string
   lanIp?: string
   bots?: PeerBot[]
@@ -238,7 +243,7 @@ export async function discoverPeers(opts: DiscoverOpts = {}): Promise<PeerRecord
       if (!id) return r
       // Held to the name Tailscale gave this very computer (this one's own, for the self entry).
       const url = peerUrlFor(id.url, r.dns)
-      return { ...r, hostname: id.hostname, lanIp: id.lanIp, bots: id.bots, version: id.version ?? r.version, ...(url ? { url } : {}) }
+      return { ...r, ...(typeof id.computerId === 'string' && COMPUTER_ID_RE.test(id.computerId) ? { computerId: id.computerId } : {}), hostname: id.hostname, lanIp: id.lanIp, bots: id.bots, version: id.version ?? r.version, ...(url ? { url } : {}) }
     }),
   )
 }
