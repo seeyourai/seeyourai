@@ -13,6 +13,7 @@ import { isMailboxName, UNVERIFIED, type BotAddress } from '../lib/channels/mail
 import { HOST_CALL } from '../lib/access/host-credential.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
+import { mailboxFor } from '../lib/bot/bot-username.ts'
 
 // A mail record is a mail envelope. `text` mirrors `body` for readers still keyed on it.
 // subject/body/via are optional so legacy records parse; read them via bodyOf()/subjectOf().
@@ -133,6 +134,11 @@ export async function deliverRecord(
   opts: { botsDir?: string; requireKnown?: boolean } = {},
 ): Promise<void> {
   const mailRoot = resolveMailDir(seeyouraiHome)
+  // An address is a bot's ID, name, username or an old username; its mail box is under its current name.
+  if (isMailboxName(String(rec.to ?? ''))) {
+    const to = mailboxFor(seeyouraiHome, rec.to)
+    if (to !== rec.to) rec = { ...rec, to }
+  }
 
   // Both become path segments below, and can come from a peer or a locked-down bot.
   for (const v of [rec.to, rec.id]) {

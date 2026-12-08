@@ -59,7 +59,7 @@ export const commandFor = (word: string): Command | undefined => BY_WORD.get(wor
 /** The help's sections in the order they are read, each with its commands in order. */
 export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonly string[]])[] = [
   ['Getting started', ['setup', 'doctor', 'speech']],
-  ['Bots: seeyourai bot <verb>', ['list', 'new', 'add', 'remove', 'start', 'stop', 'restart', 'run', 'launch', 'attach', 'peek', 'answer', 'logs', 'status', 'info', 'config', 'rename', 'lead', 'provider', 'permissions', 'access', 'alias']],
+  ['Bots: seeyourai bot <verb>', ['list', 'new', 'add', 'remove', 'start', 'stop', 'restart', 'run', 'launch', 'attach', 'peek', 'answer', 'logs', 'status', 'info', 'config', 'rename', 'rename-id', 'lead', 'provider', 'permissions', 'access', 'alias']],
   ['The lead bot: seeyourai fleet <verb>', ['fleet']],
   ['Talking to bots', ['chat', 'message']],
   ['Schedules and journal', ['schedule', 'schedules', 'journal']],

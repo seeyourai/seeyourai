@@ -466,6 +466,22 @@ read the bot list, and other computers see it in theirs.
 
 ![A renamed bot: the list, its page title and the Name field](media/bot-renamed-desktop.webp)
 
+A bot has three names, as in a chat app. Its **ID** (`BOT_ID`, like `bot_` and 32 hex digits) is made when the
+bot is, never changes and is unique everywhere; `seeyourai update` gives older bots one. Its **username** is
+what people @ and mail; it starts as the bot's name and you can change it under **Username** in Settings, or:
+
+```sh
+seeyourai bot rename-id helperbot gardener --dry-run   # list what would change
+seeyourai bot rename-id helperbot gardener
+```
+
+Only the username changes: nothing is moved and nothing restarts. The old username keeps arriving (mail to it
+is delivered to the same bot), and a name that any bot has, or had and was removed, cannot be taken
+(`--reuse-retired-id` takes a removed bot's). Each computer also has a permanent ID, made on first run and
+shown as `computerId` in `/api/peers`.
+
+![The Username setting after Preview](media/bot-username-preview-desktop.webp)
+
 ### Lead bot
 
 One bot can be your **lead bot**: the bot that knows you best, your main point of contact. At

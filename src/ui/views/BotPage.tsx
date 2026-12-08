@@ -15,6 +15,7 @@ import { BotAdmin, BotBanner, BotRemove, Removed } from '../components/BotAdmin.
 import { PICTURE_STATUS } from '../components/BotPicture.tsx'
 import { PictureNudge, PicturePicker } from '../components/PicturePicker.tsx'
 import { BotNameField } from '../components/BotNameField.tsx'
+import { BotUsername } from '../components/BotUsername.tsx'
 import { BotLeadField } from '../components/BotLeadField.tsx'
 import { FleetRequestCards } from '../components/FleetRequests.tsx'
 import { showPictureNudge } from '../bot-picture.ts'
@@ -88,6 +89,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
             {tab === 'settings' && (
               <>
                 <BotNameField key={`name-${bot}`} bot={bot} />
+                <BotUsername key={`username-${bot}`} bot={bot} username={mine?.username} />
                 <BotLeadField key={`lead-${bot}`} bot={bot} />
                 <PicturePicker key={bot} bot={bot} />
                 <BotAdmin key={bot} bot={bot} live={live} />

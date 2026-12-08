@@ -30,6 +30,7 @@ import { scenes as home } from './scenes/home.ts'
 import { scenes as homeChannels } from './scenes/home-channels.ts'
 import { scenes as botGroups } from './scenes/bot-groups.ts'
 import { scenes as leadBot } from './scenes/lead-bot.ts'
+import { scenes as botUsername } from './scenes/bot-username.ts'
 import { scenes as newBot } from './scenes/new-bot.ts'
 import { scenes as notifyRow } from './scenes/notify-row.ts'
 import { scenes as ownAvatar } from './scenes/own-avatar.ts'
@@ -51,7 +52,7 @@ import { scenes as updateBanner } from './scenes/update-banner.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...chatDecision, ...chatCode, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...speechProvider, ...leadBot, ...botGroups, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...chatDecision, ...chatCode, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...speechProvider, ...leadBot, ...botGroups, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull, ...botUsername]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {

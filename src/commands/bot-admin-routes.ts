@@ -17,6 +17,7 @@ import { decideSend } from '../lib/bot/send-command.ts'
 import { authDir } from '../lib/access/auth-store.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
+import { renameUsername, UsernameError } from './bot-username.ts'
 import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
@@ -101,7 +102,7 @@ const jobState = (key: string) => {
 
 let machineCache: { key: string; at: number; checks: Promise<MachineCheck[]> } | undefined
 
-const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove)$/
+const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove|rename-id)$/
 const NEW_RE = /^\/api\/(new-bot|new-bot\/plan|new-bot\/models|machine)$/
 
 export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
@@ -372,7 +373,17 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     }
     const elsewhere = managedElsewhere(bot)
     if (elsewhere && what !== 'start') return no(elsewhere, 409)
-    const body = (await req.json().catch(() => null)) as { confirm?: unknown } | null
+    const body = (await req.json().catch(() => null)) as { confirm?: unknown; to?: unknown; dryRun?: unknown } | null
+    if (what === 'rename-id') {
+      // The username only: instant, nothing restarts. `dryRun` lists what changes, for the page's confirmation.
+      const to = typeof body?.to === 'string' ? body.to.trim() : ''
+      if (!to) return no('send { to } (the new username)', 400)
+      try {
+        return Response.json(await renameUsername(o.seeyouraiHome, name, to, { dryRun: Boolean(body?.dryRun) }), nostore)
+      } catch (e) {
+        return no(errorText(e), e instanceof UsernameError ? e.status : 500)
+      }
+    }
     if (what === 'remove' && body?.confirm !== name) return no(`type its name (${name}) to remove it`, 400)
     return await run(jobKey(name), name, what as What, () =>
       what === 'start' ? startBot(name, life) : what === 'stop' ? stopBot(name, life) : stopAndRemove(name, { ...life, bindir: create.shortcut?.bindir ?? null }), within)

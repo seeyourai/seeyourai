@@ -6,6 +6,7 @@
 // model; seconds on a big machine, so nothing waits on it to draw).
 
 import { displayNameOf } from '../lib/bot/display-name.ts'
+import { USERNAME_KEY } from '../lib/bot/bot-username.ts'
 import { readFile } from 'node:fs/promises'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { join } from 'node:path'
@@ -86,6 +87,8 @@ export interface BotBrief {
   picture: string
   /** BOT_DISPLAY_NAME from the .env: what a person sees for it (lib/bot/display-name.ts). Absent = none, so its ID (`bot`) shows. */
   displayName?: string
+  /** What people @ and mail it (BOT_USERNAME); absent = its name. */
+  username?: string
   /** The version of the still of its own avatar (lib/bot/avatar.ts ownStill), when it has one: pages draw
    *  `/api/bot/<bot>/avatar-still?v=<this>` for its avatar picture instead of Eye-bot. Absent: none (or an older host). */
   avatarStill?: string
@@ -210,6 +213,7 @@ async function readBrief(
   let emoji = ''
   let picture = ''
   let displayName = ''
+  let username = ''
   let providerModel: string | undefined
   let projects: string | undefined = claudeProjectsDir
   let provider: BotBrief['provider']
@@ -222,6 +226,7 @@ async function readBrief(
     const chosen = parsePicture(raw.BOT_PICTURE)
     picture = chosen ? formatPicture(chosen) : ''
     displayName = displayNameOf(raw)
+    username = (raw[USERNAME_KEY] || '').trim()
     if (raw.BOT_PROVIDER) providerModel = raw.BOT_PROVIDER_MODEL
     const p = resolveProvider({ raw, ambient: process.env, seeyouraiHome: home, botName: s.bot, botCmd: raw.BOT_CMD || 'claude' })
     if (p) provider = { name: p.name || 'invalid', ...(p.error ? { error: p.error } : {}) }
@@ -268,6 +273,7 @@ async function readBrief(
       emoji,
       picture,
       ...(displayName ? { displayName } : {}),
+      ...(username && username !== s.bot ? { username } : {}),
       ...(still ? { avatarStill: still.version } : {}),
       ...(updateReady ? { updateReady } : {}),
       ...(started ? { startedVersion: started.version, startedKind: started.kind, startedPath: started.path } : {}),

@@ -54,6 +54,26 @@ const GUARD = loadGuardConfig()
 const guards = makeGuards(GUARD)
 const MAX_HOPS = GUARD.maxHops
 
+// An address is a bot's ID, current name, username (BOT_USERNAME) or an old username (bot-forwards.json); its mail
+// box is under its current name (the declaration's file name). Mirrors lib/bot/bot-username.ts, which this
+// server cannot import. Anything that is no bot of this machine is returned as it was.
+function forwardedBot(ref: string): string {
+  try {
+    const dir = join(HOME_DIR, 'bots')
+    const bots = readdirSync(dir).filter(f => f.endsWith('.env')).map(f => {
+      const text = readFileSync(join(dir, f), 'utf8')
+      const val = (k: string) => (new RegExp(`^${k}=(.*)$`, 'm').exec(text)?.[1] ?? '').trim().replace(/^(['"])(.*)\1$/, '$2')
+      const name = f.slice(0, -4)
+      return { name, id: val('BOT_ID'), username: val('BOT_USERNAME') || name }
+    })
+    const low = ref.toLowerCase()
+    const hit = bots.find(b => b.id === ref) ?? bots.find(b => b.name === ref) ?? bots.find(b => b.name.toLowerCase() === low) ?? bots.find(b => b.username.toLowerCase() === low)
+    if (hit) return hit.name
+    const to = (JSON.parse(readFileSync(join(HOME_DIR, 'bot-forwards.json'), 'utf8')) as { forwards?: Record<string, string> }).forwards?.[low]
+    const via = to ? bots.find(b => b.id === to) ?? bots.find(b => b.name === to) : undefined
+    return via ? via.name : ref
+  } catch { return ref }
+}
 const inboxOf = (bot: string) => join(MAIL_DIR, bot, 'inbox')
 const SELF_INBOX = inboxOf(SELF)
 const SELF_SEEN = join(MAIL_DIR, SELF, 'seen')
@@ -285,7 +305,7 @@ async function deliverMail(rawTo: string, subject: string, body: string, convers
     return await sendRemote(addr.bot, addr.host, subject, body, conversationId, hops, replyTo)
   }
 
-  const dest = addr.bot
+  const dest = forwardedBot(addr.bot)
   if (dest === SELF) return err("can't send mail to yourself")
   if (!existsSync(join(MAIL_DIR, dest))) {
     return err(`no such bot here: "${dest}" (its mail channel has never run, so it has no inbox)`)

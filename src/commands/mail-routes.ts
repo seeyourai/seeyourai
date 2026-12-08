@@ -10,6 +10,7 @@ import { parseBotAddress } from '../lib/channels/mail-address.ts'
 import { bhNetworkInfo, shortHostName } from '../lib/system/system-info.ts'
 import { maskSecrets } from '../lib/claude/telemetry.ts'
 import { discoverPeers } from './discover.ts'
+import { computerIdOf } from '../lib/system/computer-id.ts'
 import {
   gatherMail,
   ingestRemoteRecord,
@@ -148,6 +149,7 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
           service: 'seeyourai',
           version: o.version ?? 'unknown',
           os: process.platform,
+          computerId: computerIdOf(homeOf(o)),
           hostname: net.hostname,
           lanIp: net.lanIp,
           tailscaleIp: net.tailscaleIp,

@@ -24,6 +24,7 @@ import { PROVIDER_USAGE, setProvider, showModels, showProvider } from './provide
 import { cliBypassRefusal, describeMode, PermissionsError, readPermissionState, setPermissions } from '../commands/bot-permissions.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import { RenameError, renameBot } from '../commands/bot-rename.ts'
+import { renameUsername } from '../commands/bot-username.ts'
 import { cliOwnerRefusal, leadNamed, leadBot, LeadError, leadHasFullScope, setLeadBot, setLeadFullScope } from '../lib/bot/lead-bot.ts'
 
 const status: Command = {
@@ -139,6 +140,33 @@ async function cmdRename(args: string[]): Promise<void> {
     say([kept ? `${id} is now shown as "${kept}" (its ID stays ${id}).` : `${id} is shown by its ID again.`])
   } catch (e) {
     die(e instanceof RenameError || e instanceof Error ? e.message : String(e))
+  }
+}
+
+const RENAME_ID_USAGE = 'usage: seeyourai bot rename-id <bot> <new username> [--dry-run] [--reuse-retired-id]'
+
+// Not `rename` (the display name, what people read): this is what people @ and mail. The bot's ID, folder and
+// session do not change and nothing restarts; the old username keeps working.
+const renameId: Command = {
+  name: 'rename-id',
+  botVerb: true,
+  help: [
+    '  seeyourai bot rename-id <bot> <new username> [--dry-run] [--reuse-retired-id]',
+    '                                       change the username (what people @ and mail); its ID, folder and session stay,',
+    '                                       the old username keeps arriving. --dry-run lists what would change',
+  ],
+  run: cmdRenameId,
+}
+
+async function cmdRenameId(args: string[]): Promise<void> {
+  const { positionals, bools } = parseArgs(args, { boolFlags: ['dry-run', 'reuse-retired-id'] })
+  const [bot, to] = positionals
+  if (!bot || !to || positionals.length > 2) die(RENAME_ID_USAGE)
+  try {
+    const r = await renameUsername(SEEYOURAI_HOME, bot, to, { dryRun: bools['dry-run'], reuseRetired: bools['reuse-retired-id'] })
+    say(r.dryRun ? [`Changing ${bot}'s username to ${to} would (nothing was changed):`, ...r.changes.map(c => `  - ${c}`)] : [`${bot}'s username is now ${to}.`, ...r.changes.slice(1)])
+  } catch (e) {
+    die(e instanceof Error ? e.message : String(e))
   }
 }
 
@@ -320,4 +348,4 @@ async function cmdIdleFit(args: string[]): Promise<void> {
   }
 }
 
-export const botConfigCommands: Command[] = [status, info, config, rename, lead, provider, permissions, access, idleFit]
+export const botConfigCommands: Command[] = [status, info, config, rename, renameId, lead, provider, permissions, access, idleFit]

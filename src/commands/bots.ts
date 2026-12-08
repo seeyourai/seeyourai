@@ -2,6 +2,7 @@
 // scaffold, secret masking, the config transforms) is pure and tested alone; the commands
 // are thin IO around it.
 
+import { BOT_ID_KEY, newBotId } from '../lib/bot/bot-id.ts'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -50,6 +51,8 @@ export function renderConfigList(envText: string, opts: { reveal?: boolean } = {
 }
 
 export interface BotEnvScaffoldOpts {
+  /** A fixed BOT_ID (tests); a new one is made when it is left out. */
+  id?: string
   repo?: string
   dir?: string
   harness?: string
@@ -66,6 +69,8 @@ export function renderBotEnvScaffold(name: string, opts: BotEnvScaffoldOpts = {}
   const lines: string[] = []
   lines.push(`# seeyourai declaration for '${name}' — NON-git config (keep secrets here, not in the brain repo)`)
   lines.push('# One KEY=value per line; no comment after a value. All keys: examples/config/bot.env.example')
+  // Its permanent ID (lib/bot/bot-id.ts): never changes, whatever its username becomes.
+  lines.push(`${BOT_ID_KEY}=${opts.id ?? newBotId()}`)
   if (opts.repo) lines.push(`BOT_REPO=${opts.repo}`)
   if (opts.dir) lines.push(`BOT_DIR=${opts.dir}`)
   else lines.push(`# BOT_DIR=   (unset: the clone, checkouts/${name} in the harness's folder)`)
