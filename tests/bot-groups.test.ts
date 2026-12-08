@@ -133,8 +133,9 @@ describe('the list drawn', () => {
     expect(html).toContain('data-testid="sidebar-lead-divider"')
     expect([...html.matchAll(/data-testid="group-name">([^<]+)</g)].map(m => m[1])).toEqual(['Home', 'Projects'])
     expect(html).toContain('Other bots')
-    expect(html).toContain('aria-label="Move helperbot to a group"')
-    expect(html).not.toContain('aria-label="Move gardenbot to a group"')
+    // Every row has the ⋯ that opens its menu (Move to group is in it, bot-menu.test.ts).
+    expect(html).toContain('aria-label="More for helperbot"')
+    expect(html).toContain('aria-label="More for gardenbot"')
     expect(html).toContain('data-testid="group-new"')
   })
 })

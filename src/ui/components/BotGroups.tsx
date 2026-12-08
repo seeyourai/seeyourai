@@ -1,14 +1,13 @@
 // The owner's bot groups in the bot list (ui/bot-groups.ts, lib/bot/bot-groups.ts): the one place that reads
-// and saves them, the label over a group (collapse, rename, delete), "New group", and the "Move to group"
-// menu on a bot's row. Built from shadcn's dropdown, input and sidebar parts.
+// and saves them, the label over a group (collapse, rename, delete), "New group", (a bot's "Move to group" is in its row's menu, BotRowMenu.tsx). Built from shadcn's dropdown, input and sidebar parts.
 
 import { useState } from 'react'
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderPlusIcon } from 'lucide-react'
+import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderPlusIcon } from 'lucide-react'
 import { api } from '../api.ts'
-import { addGroup, type BotGroup, deleteGroup, groupOf, moveBot, OTHER_BOTS, renameGroup, toggleGroup } from '../bot-groups.ts'
+import { addGroup, type BotGroup, deleteGroup, renameGroup, toggleGroup } from '../bot-groups.ts'
 import { useSharedPoll, pollStore } from '../shared-poll.ts'
-import { SidebarGroupAction, SidebarMenuAction } from './ui/sidebar.tsx'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
+import { SidebarGroupAction } from './ui/sidebar.tsx'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
 import { Input } from './ui/input.tsx'
 
 const KEY = 'bot-groups'
@@ -86,31 +85,5 @@ export function GroupLabel({ group, g, count, collapsed }: { group: BotGroup; g:
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
-  )
-}
-
-/** "Move to group" on a bot's row: one choice per group, and back to the bots in none. Only shown once a group exists. */
-export function MoveMenu({ bot, name, g }: { bot: string; name: string; g: BotGroupsApi }) {
-  if (!g.groups.length) return null
-  const here = groupOf(g.groups, bot)?.id ?? null
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <SidebarMenuAction aria-label={`Move ${name} to a group`} data-testid="move-bot" className="top-1/2! right-1.5 size-8 -translate-y-1/2 cursor-pointer border-0 bg-transparent text-dim">
-          <EllipsisIcon aria-hidden />
-        </SidebarMenuAction>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-max min-w-44 whitespace-nowrap">
-        {g.groups.map(x => (
-          <DropdownMenuItem key={x.id} onSelect={() => g.change(c => moveBot(c, bot, x.id))}>
-            {x.id === here ? <CheckIcon aria-hidden /> : <span className="size-4" aria-hidden />}Move to {x.name}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => g.change(c => moveBot(c, bot, null))}>
-          {here === null ? <CheckIcon aria-hidden /> : <span className="size-4" aria-hidden />}{OTHER_BOTS}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
