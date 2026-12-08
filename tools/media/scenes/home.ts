@@ -121,13 +121,13 @@ export const scenes: Scene[] = [
   // The Picture section of Settings, with the Emoji way tried: a fox on teal, the preview at every size (nothing saved).
   ...pair('bot-picture-picker', "A bot's Picture setting: Avatar, Emoji or Letters, the colours, and a preview at every size", 'bots', {
     ...still, path: '/bot/helperbot/settings',
-    ready: `${onTab('Settings')} && !!document.querySelector('[data-testid="picture-picker"] [role="tab"]')`,
+    ready: `${onTab('Settings')} && !!document.querySelector('[data-testid="picture-picker"] [data-testid="way-emoji"]')`,
     act: async page => {
-      await page.getByRole('tab', { name: 'Emoji' }).click()
+      await page.getByRole('radio', { name: 'Emoji' }).click()
       await page.getByRole('button', { name: 'Use 🦊' }).click()
       await page.getByRole('radio', { name: 'Teal' }).click()
     },
-    then: `document.querySelector('[data-testid="picture-preview"] [data-kind="emoji"]')?.textContent?.includes('🦊') && document.querySelector('[role="radio"][aria-checked="true"]')?.getAttribute('data-color') === 'teal'`,
+    then: `document.querySelector('[data-testid="picture-preview"] [data-kind="emoji"]')?.textContent?.includes('🦊') && document.querySelector('[data-testid="picture-picker"] [data-color][aria-checked="true"]')?.getAttribute('data-color') === 'teal'`,
     clip: '[data-testid="picture-picker"]', pad: [10, 10, 10],
   }),
   // A bot that has not chosen a picture: "Give gardenbot a face" above its tabs (gardenbot is stopped, on the fixes machine).
