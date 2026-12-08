@@ -190,6 +190,19 @@ describe('ModelPanel: one model dropdown for every tool', async () => {
     expect(h).toContain('Asking Grok Build which models it has')
     expect(h).not.toContain('>Effort<')
   })
+  test('Ollama: the same dropdown, no System default (launch needs a model)', () => {
+    const h = html({ provider: true, configured: 'demo-model:8b' })
+    expect(h).toContain('aria-label="Model"')
+    expect(h).toContain('Asking Ollama which models it has')
+    expect(h).not.toContain('System default')
+    expect(h).not.toContain('>Effort<')
+  })
+  test('Ollama: x and x:latest are one model, so no extra "(current)" entry', async () => {
+    const { sameOllamaModel } = await import('../src/lib/harness/ollama-models.ts')
+    expect(sameOllamaModel('demo-tiny', 'demo-tiny:latest')).toBe(true)
+    expect(sameOllamaModel('demo-tiny:8b', 'demo-tiny:latest')).toBe(false)
+    expect(html({ provider: true, configured: 'demo-tiny', observed: { model: 'demo-tiny:latest', at: '2026-01-01T00:00:00Z' } })).not.toContain('(current)')
+  })
   test('Antigravity: the same dropdown', () => {
     expect(html({ harness: 'antigravity', configured: 'gemini-4-neon-high' })).toContain('aria-label="Model"')
   })

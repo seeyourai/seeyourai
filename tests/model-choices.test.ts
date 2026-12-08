@@ -89,13 +89,42 @@ describe('GET and POST /api/bot/<name>/model', () => {
     expect(botCmd('helperbot')).toBe('claude --effort high --dangerously-skip-permissions')
   })
 
-  test('a bot on Ollama keeps its own model field: no dropdown data, POST refused', async () => {
-    bot('gardenbot', 'BOT_PROVIDER=ollama\nBOT_CMD="claude --x"\n')
-    const got = await call('gardenbot', { q: '?choices=1' })
-    expect(got.body.provider).toBe(true)
-    expect(got.body.choices).toBeUndefined()
-    expect((await post('gardenbot', 'opus')).status).toBe(400)
-    expect(botCmd('gardenbot')).toBe('claude --x')
+  test('a bot on Ollama: lists the models installed in its Ollama; POST sets BOT_PROVIDER_MODEL, not BOT_CMD; full access only', async () => {
+    const tags = { models: [{ name: 'demo-model:8b', size: 4_700_000_000 }, { name: 'demo-tiny:latest' }, { name: 'bad name' }] }
+    let hits = 0
+    const ollama = Bun.serve({ port: 0, fetch: () => { hits++; return Response.json(tags) } })
+    try {
+      bot('gardenbot', `BOT_PROVIDER=ollama\nBOT_PROVIDER_URL=http://127.0.0.1:${ollama.port}\nBOT_PROVIDER_MODEL=demo-tiny:latest\nBOT_CMD="claude --x"\n`)
+      const plain = await call('gardenbot')
+      expect(plain.body).toMatchObject({ provider: true, configured: 'demo-tiny:latest' })
+      expect(plain.body.choices).toBeUndefined()
+      expect(hits).toBe(0)
+      const asked = await call('gardenbot', { q: '?choices=1' })
+      expect(asked.body.choices.models).toEqual([{ id: 'demo-model:8b', label: 'demo-model:8b (4.7 GB)' }, { id: 'demo-tiny:latest', label: 'demo-tiny:latest' }])
+      await call('gardenbot', { q: '?choices=1&refresh=1' })
+      expect(hits).toBe(1) // kept for a minute
+      expect((await post('gardenbot', 'demo-model:8b', 'login')).status).toBe(403)
+      expect((await post('gardenbot', '')).status).toBe(400)
+      expect((await post('gardenbot', 'two words')).status).toBe(400)
+      const ok = await post('gardenbot', 'demo-model:8b')
+      expect(ok.body).toMatchObject({ ok: true, configured: 'demo-model:8b', restart: true })
+      const env = parseEnvFile(readFileSync(join(dir, 'bots', 'gardenbot.env'), 'utf8'))
+      expect([env.BOT_PROVIDER_MODEL, env.BOT_CMD]).toEqual(['demo-model:8b', 'claude --x'])
+      expect((await call('gardenbot')).body.configured).toBe('demo-model:8b')
+    } finally {
+      await ollama.stop(true)
+    }
+  })
+
+  test('a bot on Ollama: when Ollama does not answer, the error comes back and the model stays', async () => {
+    const dead = Bun.serve({ port: 0, fetch: () => new Response('x') })
+    const port = dead.port
+    await dead.stop(true)
+    bot('gardenbot', `BOT_PROVIDER=ollama\nBOT_PROVIDER_URL=http://127.0.0.1:${port}\nBOT_PROVIDER_MODEL=demo-model:8b\n`)
+    const r = await call('gardenbot', { q: '?choices=1' })
+    expect(r.body.choices.models).toEqual([])
+    expect(r.body.choices.error).toContain(`Ollama is not running at http://127.0.0.1:${port}`)
+    expect(r.body.configured).toBe('demo-model:8b')
   })
 
   test('Grok Build: lists `grok models` when asked; POST sets -m; System default removes it; full access only', async () => {

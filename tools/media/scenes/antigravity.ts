@@ -7,14 +7,14 @@ import { pair, shot, until, type Scene, type SceneEnv } from '../scene-kit.ts'
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 
 /** A bot's Settings on a phone with its Model list open (the one dropdown every tool shares). Its own steps: takeShot's resize after a step would close the list. */
-export async function modelListOf(env: SceneEnv, bot: string): Promise<Uint8Array> {
+export async function modelListOf(env: SceneEnv, bot: string, options = 5): Promise<Uint8Array> {
   const page = await env.page({ url: `${env.url}/bot/${bot}/settings`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
   await until(page, `${drawn} && document.body.innerText.includes('Takes effect at the next restart')`, false, 'the Model panel')
   const pick = page.getByRole('combobox', { name: 'Model' })
   await pick.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 260))
   await pick.focus()
   await page.keyboard.press('ArrowDown')
-  await until(page, `document.querySelectorAll('[role=option]').length >= 5`, false, 'the Model list')
+  await until(page, `document.querySelectorAll('[role=option]').length >= ${options}`, false, 'the Model list')
   await env.settle(page, { network: false })
   return await page.screenshot({ type: 'png' })
 }

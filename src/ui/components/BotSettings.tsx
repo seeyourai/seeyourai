@@ -4,6 +4,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, modelMix, modelNotes, money, relative, shortModel, type BotModelInfo, type ConfigEntry } from '../api.ts'
 import { agyModel } from '../run-label.ts'
+import { sameOllamaModel } from '../../lib/harness/ollama-models.ts'
 import { usePoll } from '../hooks.ts'
 import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { ErrorBox, Loading } from './basics.tsx'
@@ -230,21 +231,7 @@ export function ModelEffortPanel({ bot }: { bot: string }) {
       {note && <span className={NOTE}>{note}</span>}
     </div>
   )
-  if (!m.provider) return <ModelPanel bot={bot} m={m} row={row} />
-  return (
-    <Card className={BOX}>
-      <div className={`${MONO} mb-2`}>Model &amp; effort</div>
-      {row('Running on', m.observed
-        ? <><b title={m.observed.model}>{friendlyModel(m.observed.model)}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>
-        : <span className="text-faint">not seen yet</span>,
-      m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
-      {row('Launch command', m.configured ? friendlyModel(m.configured) : <span className="text-faint">no --model: Claude's default</span>)}
-      {row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
-      <div className={`${NOTE} mt-1.5`}>
-        The model is read from the bot's latest turn. Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.
-      </div>
-    </Card>
-  )
+  return <ModelPanel bot={bot} m={m} row={row} />
 }
 
 // The model chooser, one for every tool: Claude Code's aliases, `agy models` or `grok models`
@@ -255,10 +242,12 @@ const TOOLS = {
   'claude-code': { name: 'Claude Code', title: 'Model & effort', none: 'System default (no --model)', show: (id: string) => friendlyModel(id) },
   antigravity: { name: 'agy', title: 'Model & effort', none: 'System default (agy chooses)', show: (id: string) => agyModel(id).model || id },
   grok: { name: 'Grok Build', title: 'Model', none: 'System default (no -m)', show: (id: string) => id },
+  // A bot on Ollama has no default: launch needs a model.
+  ollama: { name: 'Ollama', title: 'Model', none: null, show: (id: string) => id },
 } as const
 
 export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (label: string, value: ReactNode, note?: string) => ReactNode }) {
-  const tool = TOOLS[m.harness ?? 'claude-code']
+  const tool = TOOLS[m.provider ? 'ollama' : (m.harness ?? 'claude-code')]
   const [choices, setChoices] = useState<NonNullable<BotModelInfo['choices']> | null>(null)
   const [pick, setPick] = useState(m.configured ?? '')
   const [saved, setSaved] = useState(m.configured ?? '')
@@ -271,9 +260,10 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
     return () => { live = false }
   }, [bot])
   const listed = choices?.models ?? []
-  const options = [{ value: '', label: tool.none }, ...listed.map(c => ({ value: c.id, label: c.label }))]
+  const options = [...(tool.none === null ? [] : [{ value: '', label: tool.none }]), ...listed.map(c => ({ value: c.id, label: c.label }))]
+  const same = (a: string, b: string) => (m.provider ? sameOllamaModel(a, b) : a === b)
   for (const id of [m.configured, m.observed?.model]) {
-    if (id && !options.some(o => o.value === id)) options.push({ value: id, label: `${tool.show(id)} (current)` })
+    if (id && !options.some(o => same(o.value, id))) options.push({ value: id, label: `${tool.show(id)} (current)` })
   }
   const save = async () => {
     setBusy(true); setErr(null)
@@ -295,10 +285,10 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
         ? <><b title={m.observed.model}>{tool.show(m.observed.model)}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>
         : <span className="text-faint">not seen yet</span>,
       m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
-      {!m.harness && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
+      {!m.harness && !m.provider && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
       <div className="mt-1 flex flex-wrap items-end gap-2">
-        <Choice label="Model" value={pick} options={options} onChange={setPick} />
-        <Button disabled={busy || pick === saved} onClick={save}>{busy ? '…' : 'Save'}</Button>
+        <Choice label="Model" value={options.find(o => same(o.value, pick))?.value ?? pick} options={options} onChange={setPick} />
+        <Button disabled={busy || same(pick, saved) || (!pick && tool.none === null)} onClick={save}>{busy ? '…' : 'Save'}</Button>
       </div>
       {err && <ErrorBox error={err} />}
       {restartDue && (
@@ -311,7 +301,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
         {choices === null ? `Asking ${tool.name} which models it has…` : choices.error && !listed.length ? `${tool.name} could not list its models here (${choices.error}).` : 'Takes effect at the next restart.'}
         {m.harness === 'grok' && ' Third-party models inside Grok Build are billed separately.'}
         {m.harness === 'antigravity' && ' The effort is part of each model.'}
-        {!m.harness && ' Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.'}
+        {!m.harness && !m.provider && ' Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.'}
       </div>
     </Card>
   )

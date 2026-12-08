@@ -15,7 +15,8 @@ import { mergeRemoteFleet } from '../lib/channels/remote-fleet.ts'
 import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.ts'
 import { gatherTelemetry } from '../lib/claude/telemetry.ts'
 import { ACTIVITY_LIMIT, readChannelActivity } from '../lib/claude/channel-activity.ts'
-import { declaredProjectsRoot } from '../lib/bot/provider.ts'
+import { declaredProjectsRoot, providerUrl } from '../lib/bot/provider.ts'
+import { createOllamaModelCaches, isOllamaModel } from '../lib/harness/ollama-models.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { attachTelegramMedia } from '../lib/channels/telegram-media.ts'
 import { attachmentsDir } from './chat.ts'
@@ -49,11 +50,14 @@ export interface InsightOpts {
   agyModels?: ReturnType<typeof createAgyModelCache>
   /** The models `grok models` lists (tests pass their own). */
   grokModels?: ReturnType<typeof createGrokModelCache>
+  /** The models installed in an Ollama, by its address (tests pass their own). */
+  ollamaModels?: ReturnType<typeof createOllamaModelCaches>
 }
 
 /** One list for the daemon: listing runs agy, so it is kept (lib/harness/agy-models.ts). */
 const agyModels = createAgyModelCache(() => runAgyModels())
 const grokModels = createGrokModelCache(() => runGrokModels())
+const ollamaModels = createOllamaModelCaches()
 /** Claude Code takes aliases it knows itself; no call is made to list them (ui/botcmd.ts). */
 const claudeModels: ModelList = { models: MODEL_CHOICES.map(c => ({ id: c.value, label: c.label })), at: null }
 
@@ -341,7 +345,8 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   // ?choices=1 every bot lists the models it can take: Claude Code its aliases, the others what
   // `agy models` / `grok models` name (run again with &refresh=1, at most once a minute:
   // lib/harness/model-choices.ts). POST {model} sets the flag in its BOT_CMD ('' = the tool's own
-  // default), full access only, applied at its next restart; a bot on a provider is refused.
+  // default), full access only, applied at its next restart. A bot on a provider (Ollama) lists the models installed in its Ollama
+  // (/api/tags) and POST sets BOT_PROVIDER_MODEL, which it reads at launch: also its next restart.
   const modelRoute = MODEL_RE.exec(url.pathname)
   if (modelRoute) {
     if (req.method !== 'GET' && req.method !== 'POST') return no('GET or POST only', 405)
@@ -356,15 +361,20 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const kind = harnessOf(raw).harness.kind
       const wantChoices = url.searchParams.get('choices') === '1'
       const refresh = url.searchParams.get('refresh') === '1'
-      // A bot on a provider (Ollama) keeps its own model field in its Settings: not set here.
+      // A bot on a provider (Ollama) keeps its model in BOT_PROVIDER_MODEL, not in BOT_CMD.
       const provider = kind === 'claude-code' && !!raw.BOT_PROVIDER
       if (req.method === 'POST') {
         // One shape for every tool: {model} sets its flag in BOT_CMD ('' takes it out: the tool's own default).
         const denied = requireFull(ctx.access)
         if (denied) return denied
-        if (provider) return no('this bot runs on a provider: set its model in its provider settings', 400)
         const body = (await req.json().catch(() => null)) as { model?: unknown } | null
         const model = typeof body?.model === 'string' ? body.model.trim() : null
+        if (provider) {
+          // No System default here: launch refuses a provider bot without a model.
+          if (!model || !isOllamaModel(model)) return no('model: the name of a model installed in Ollama', 400)
+          await configSet(botsDir, ref.name, 'BOT_PROVIDER_MODEL', model)
+          return Response.json({ ok: true, configured: model, restart: true }, nostore)
+        }
         if (model === null || (model && !isModelId(model))) return no('model: an id from the list, or "" for the default', 400)
         const launchCmd = botCmd || (kind === 'grok' ? GROK.defaultCmd : kind === 'antigravity' ? ANTIGRAVITY.defaultCmd : '')
         if (!launchCmd) return no('this bot has no launch command (BOT_CMD) to set a model in', 400)
@@ -401,7 +411,15 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const root = declaredProjectsRoot(raw, home, ref.name)
       const observed = await observedModel(ref.dir, root)
       const effort = await readEffort({ botDir: ref.dir, botCmd, env: raw, observedModel: observed?.model ?? null })
-      return Response.json({ bot: ref.name, observed, configured: modelOf(botCmd), effort, ...(provider ? { provider: true } : {}), ...(wantChoices && !provider ? { choices: claudeModels } : {}) }, nostore)
+      if (provider) {
+        // Ollama's own list; an Ollama that does not answer comes back as `error`, the bot keeps its model.
+        const endpoint = providerUrl(raw)
+        const choices = !wantChoices ? undefined
+          : endpoint.error ? { models: [], at: null, error: endpoint.error }
+          : await (o.ollamaModels ?? ollamaModels)(endpoint.url).get(refresh)
+        return Response.json({ bot: ref.name, observed, configured: raw.BOT_PROVIDER_MODEL?.trim() || null, effort, provider: true, ...(choices ? { choices } : {}) }, nostore)
+      }
+      return Response.json({ bot: ref.name, observed, configured: modelOf(botCmd), effort, ...(wantChoices ? { choices: claudeModels } : {}) }, nostore)
     } catch (err) {
       return no(errorText(err), 500)
     }

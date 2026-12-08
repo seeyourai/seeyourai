@@ -174,26 +174,34 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
 
       {on === 'ollama' && (
         <div className="mt-3">
-          <Field id="provider-model" label="Model">
-            <div className="flex gap-2">
-              {list?.ok && models.length > 0 ? (
-                <Select value={known?.name ?? (model || NONE)} onValueChange={v => pickModel(v === NONE ? '' : v)}>
-                  <SelectTrigger id="provider-model" className="w-full min-w-0 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {!model && <SelectItem value={NONE} className="max-desk:min-h-11 pointer-coarse:min-h-11">Pick a model…</SelectItem>}
-                    {model && !known && <SelectItem value={model} className="max-desk:min-h-11 pointer-coarse:min-h-11">{model} (not installed)</SelectItem>}
-                    {models.map(m => <SelectItem key={m.name} value={m.name} className="max-desk:min-h-11 pointer-coarse:min-h-11">{modelLabel(m)}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-              ) : (
-                <Input id="provider-model" value={model} placeholder="model name" autoCapitalize="off" autoCorrect="off" spellCheck={false}
-                  onChange={e => { setModel(e.target.value); setDone(null) }} />
-              )}
-              <Button variant="outline" onClick={loadModels} disabled={!list} title="Ask Ollama again" aria-label="Ask Ollama again">↻</Button>
+          {was === 'ollama' ? (
+            // Already on Ollama: its model is chosen in the Model dropdown above, the one place for every tool.
+            <div className="text-sm" data-testid="provider-model-fixed">
+              <span className="text-faint">Model</span> <b>{model}</b>
+              <span className="mt-0.5 block text-[11px] text-faint">Change it in the Model dropdown above.</span>
             </div>
-          </Field>
+          ) : (
+            <Field id="provider-model" label="Model">
+              <div className="flex gap-2">
+                {list?.ok && models.length > 0 ? (
+                  <Select value={known?.name ?? (model || NONE)} onValueChange={v => pickModel(v === NONE ? '' : v)}>
+                    <SelectTrigger id="provider-model" className="w-full min-w-0 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {!model && <SelectItem value={NONE} className="max-desk:min-h-11 pointer-coarse:min-h-11">Pick a model…</SelectItem>}
+                      {model && !known && <SelectItem value={model} className="max-desk:min-h-11 pointer-coarse:min-h-11">{model} (not installed)</SelectItem>}
+                      {models.map(m => <SelectItem key={m.name} value={m.name} className="max-desk:min-h-11 pointer-coarse:min-h-11">{modelLabel(m)}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input id="provider-model" value={model} placeholder="model name" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                    onChange={e => { setModel(e.target.value); setDone(null) }} />
+                )}
+                <Button variant="outline" onClick={loadModels} disabled={!list} title="Ask Ollama again" aria-label="Ask Ollama again">↻</Button>
+              </div>
+            </Field>
+          )}
           {!list && <div className="mt-1.5 text-[11px] text-faint">Asking Ollama…</div>}
           {list?.ok && <div className="mt-1.5 text-[11px] wrap-anywhere text-faint">{models.length ? `${models.length} installed at ${list.url}` : `Ollama runs at ${list.url}, but has no models. Get one that can use tools (ollama.com/search?c=tools): ollama pull <model>`}</div>}
           {list && !list.ok && <Warn>{list.reason}. Start it and press ↻ to choose from a list.</Warn>}
