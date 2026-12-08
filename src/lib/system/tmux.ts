@@ -4,6 +4,7 @@
 
 import { basename, dirname } from 'node:path'
 import { execCapture, commandExists } from './proc.ts'
+import { TERMINAL_KEYS, type TerminalKey } from './terminal-keys.ts'
 
 export function tmuxAvailable(): boolean {
   return commandExists('tmux')
@@ -95,6 +96,11 @@ export async function sendEnter(target: Target): Promise<boolean> {
 // One named key (no Enter), e.g. to move a dialog's cursor.
 export async function sendKey(session: string, key: 'Up' | 'Down' | 'Enter'): Promise<void> {
   await execCapture(['tmux', 'send-keys', '-t', exactPane(session), key])
+}
+
+// One allow-listed key from the Terminal page (see terminal-keys.ts). False = tmux refused it.
+export async function sendTerminalKey(session: string, key: TerminalKey): Promise<boolean> {
+  return (await execCapture(['tmux', 'send-keys', '-t', exactPane(session), TERMINAL_KEYS[key]])).code === 0
 }
 
 // Monotonic per-process counter so concurrent pastes (several bots' schedules

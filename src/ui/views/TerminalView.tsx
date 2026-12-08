@@ -6,6 +6,8 @@ import { usePoll } from '../hooks.ts'
 import { TerminalRenderer } from '../components/TerminalRenderer.tsx'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { AttachHint } from '../components/AttachHint.tsx'
+import { Button } from '@/components/ui/button'
+import { TERMINAL_KEYS } from '../../lib/system/terminal-keys.ts'
 import { CommandInput } from '../components/CommandInput.tsx'
 
 // Spawn a standalone ad-hoc session — a Claude (or any command) in a fresh tmux
@@ -91,6 +93,18 @@ function SessionList({ sessions, active, onPick, onSpawned, onKill }: {
   )
 }
 
+const KEY_LABELS: Array<[keyof typeof TERMINAL_KEYS, string]> = [['Enter', 'Enter'], ['Esc', 'Esc'], ['Up', '↑'], ['Down', '↓'], ['Space', 'Space'], ['Tab', 'Tab']]
+
+export function KeyButtons({ disabled, onKey }: { disabled: boolean; onKey: (key: string) => void }) {
+  return (
+    <div className="grid grid-cols-3 gap-2 mt-2.5 sm:flex sm:flex-wrap" role="group" aria-label="Send a key">
+      {KEY_LABELS.map(([key, label]) => (
+        <Button key={key} variant="outline" className="min-w-14" data-key={key} disabled={disabled} onClick={() => onKey(key)}>{label}</Button>
+      ))}
+    </div>
+  )
+}
+
 function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
   const pane = usePoll(() => api.termPane(name), 3000, [name])
   // The bot's own command inventory feeds slash-command autocomplete in the
@@ -120,6 +134,19 @@ function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
     try {
       await api.termSend(name, text)
       setDraft('')
+      pane.reload()
+    } catch (e) {
+      setSendErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const sendKey = async (key: string) => {
+    if (sending) return
+    setSending(true); setSendErr(null)
+    try {
+      await api.termKey(name, key)
       pane.reload()
     } catch (e) {
       setSendErr(e instanceof Error ? e.message : String(e))
@@ -163,9 +190,11 @@ function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
           {sending ? 'sending…' : 'Send'}
         </button>
       </div>
+      {/* Bare keys, for a picker or prompt that wants Enter, Esc or an arrow and no text. */}
+      <KeyButtons disabled={!running || sending} onKey={key => void sendKey(key)} />
       {sendErr && <div className="mt-2"><ErrorBox error={sendErr} /></div>}
       <div className="tiny faint mt-2">
-        Keystrokes go to the live tmux session, followed by Enter — the same as typing at the machine.
+        Keystrokes go to the live tmux session, followed by Enter — the same as typing at the machine. The buttons send just that key.
         Start with <span className="mono-sm">/</span> for command autocomplete (↑↓ to pick, Tab to complete).
       </div>
     </div>

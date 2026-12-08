@@ -1046,6 +1046,7 @@ export const api = {
   termSessions: () => getJSON<TermSessions>('/api/terminal/sessions'),
   termPane: (name: string) => getJSON<TermPane>(`/api/terminal/${encodeURIComponent(name)}`),
   termSend: (name: string, text: string) => postJSON<{ ok: true }>(`/api/terminal/${encodeURIComponent(name)}/send`, { text }),
+  termKey: (name: string, key: string) => postJSON<{ ok: true }>(`/api/terminal/${encodeURIComponent(name)}/send`, { key }),
   // Spawn an ad-hoc session; kill only touches adhoc-* sessions.
   termSpawn: (opts: { name?: string; cwd?: string; cmd?: string }) =>
     postJSON<{ ok: true; session: string; cwd: string; cmd: string }>('/api/terminal/spawn', opts),

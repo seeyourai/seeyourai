@@ -3,13 +3,13 @@
 
 import { shot, type Scene } from '../scene-kit.ts'
 
-const ready = `!!document.querySelector('[data-testid="attach-hint"]') && document.body.innerText.includes('Water the tomatoes')`
+const ready = `!!document.querySelector('[data-testid="attach-hint"]') && document.body.innerText.includes('Water the tomatoes') && !!document.querySelector('[data-key="Enter"]:not([disabled])')`
 
 export const scenes: Scene[] = [
-  shot('terminal-attach-phone', 'The Terminal page on a phone: the pane, then "To use this session from a terminal on demo-host" with the tmux command, a Copy button, and how to leave without stopping the bot', 'terminal-attach', {
+  shot('terminal-attach-phone', 'The Terminal page on a phone: the pane, then "To use this session from a terminal on demo-host" with the tmux command, a Copy button, and how to leave without stopping the bot, and under the type-a-line box a row of key buttons (Enter, Esc, up, down, Space, Tab)', 'terminal-attach', {
     path: '/terminal?bot=helperbot', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000, ready,
   }),
-  shot('terminal-attach-desktop', 'The Terminal page on a wide screen: the session list, the pane, and the line with the tmux command to open the same session on demo-host, with Copy', 'terminal-attach', {
+  shot('terminal-attach-desktop', 'The Terminal page on a wide screen: the session list, the pane, the key buttons under the input, and the line with the tmux command to open the same session on demo-host, with Copy', 'terminal-attach', {
     path: '/terminal?bot=helperbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000, ready,
   }),
 ]
