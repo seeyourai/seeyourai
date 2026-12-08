@@ -1,79 +1,104 @@
-// A card's description as Markdown: what is read (markdown.ts) and what is drawn
-// (components/Markdown.tsx). Nothing is HTML, and a link is only ever http, https or mailto.
+// Markdown (components/Markdown.tsx, react-markdown + GFM): a card's description, release notes and a
+// bot's chat messages. Nothing is HTML, and a link is only ever http, https or mailto. A person's own
+// chat messages stay plain text (MessageBody without `markdown`).
 
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { inlines, parseMarkdown, safeHref } from '../src/ui/markdown.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
-const { Markdown } = (await ui('components/Markdown.tsx')) as { Markdown: (p: { text: string }) => ReactElement | null }
+const { Markdown, safeHref } = (await ui('components/Markdown.tsx')) as {
+  Markdown: (p: { text: string; bot?: string; compact?: boolean }) => ReactElement | null
+  safeHref: (u: string) => string
+}
+const { MessageBody } = (await ui('components/ChatThread.tsx')) as { MessageBody: (p: { bot: string; text: string; links?: boolean; markdown?: boolean }) => unknown }
 const draw = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }))
+const chat = (text: string, markdown?: boolean) => renderToStaticMarkup(createElement(MessageBody as never, { bot: 'helperbot', text, links: true, ...(markdown === undefined ? {} : { markdown }) }))
 
-describe('the blocks', () => {
-  test('headings, paragraphs, rules and quotes', () => {
-    const b = parseMarkdown('# Title\n\nFirst line\nsecond line\n\n---\n\n> quoted\n> more')
-    expect(b.map(x => x.t)).toEqual(['heading', 'p', 'hr', 'quote'])
-    expect(b[1]).toEqual({ t: 'p', kids: [{ t: 'text', text: 'First line\nsecond line' }] })
+describe('the elements', () => {
+  test('bold, italic, strikethrough and inline code', () => {
+    const h = draw('a **b** *c* ~~d~~ `e`')
+    expect(h).toContain('<strong>b</strong>')
+    expect(h).toContain('<em>c</em>')
+    expect(h).toContain('<del>d</del>')
+    expect(h).toContain('<code class="chat-inline-code">e</code>')
   })
-  test('bullet, numbered and checkbox lists', () => {
-    const b = parseMarkdown('- one\n- two\n\n1. a\n2) b\n\n- [ ] todo\n- [x] done')
-    expect(b.map(x => (x.t === 'list' ? (x.ordered ? 'ol' : 'ul') : x.t))).toEqual(['ul', 'ol', 'ul'])
-    expect(b[2]).toMatchObject({ items: [{ checked: false }, { checked: true }] })
+  test('headings and a rule', () => {
+    const h = draw('# One\n\n## Two\n\n### Three\n\n---')
+    expect(h).toContain('<h1>One</h1>')
+    expect(h).toContain('<h2>Two</h2>')
+    expect(h).toContain('<h3>Three</h3>')
+    expect(h).toContain('<hr/>')
   })
-  test('a fenced block is code, whatever is inside it; one never closed is not', () => {
-    expect(parseMarkdown('```ts\nconst a = **1**\n```')).toEqual([{ t: 'code', text: 'const a = **1**', lang: 'ts' }])
-    expect(parseMarkdown('```\nunclosed\nstill text').map(x => x.t)).toEqual(['p'])
+  test('bullet, numbered, nested and task lists', () => {
+    const h = draw('- one\n  - inner\n- two\n\n1. a\n2. b\n\n- [ ] todo\n- [x] done')
+    expect(h).toContain('<ul>')
+    expect(h).toContain('<ol>')
+    expect(h).toContain('inner')
+    expect(h).toContain('contains-task-list')
+    expect(h).toContain('aria-label="not done"')
+    expect(h).toContain('aria-label="done"')
   })
-  test('HTML comments on a line of their own are dropped; empty text is nothing', () => {
-    expect(parseMarkdown('<!-- SECTION -->\nHello')).toEqual([{ t: 'p', kids: [{ t: 'text', text: 'Hello' }] }])
-    expect(parseMarkdown('')).toEqual([])
-    expect(parseMarkdown('  \n\n')).toEqual([])
+  test('a quote', () => {
+    expect(draw('> quoted')).toContain('<blockquote>')
+  })
+  test('a fenced block is the chat code block with a Copy button, whatever is inside it', () => {
+    const h = draw('```ts\nconst a = **1**\n```')
+    expect(h).toContain('class="chat-code"')
+    expect(h).toContain('const a = **1**')
+    expect(h).toContain('aria-label="Copy ts code"')
+    expect(h).not.toContain('<strong>')
+  })
+  test('a table is wrapped so it scrolls inside its bubble', () => {
+    const h = draw('| Name | Count |\n| --- | --- |\n| tea | 3 |')
+    expect(h).toContain('<div class="md-table"><table>')
+    expect(h).toContain('<th>Name</th>')
+    expect(h).toContain('<td>tea</td>')
+  })
+  test('empty is nothing', () => {
+    expect(draw('')).toBe('')
+    expect(draw('  \n\n')).toBe('')
   })
 })
 
-describe('inline marks', () => {
-  test('code, bold, italic, links and bare addresses', () => {
-    expect(inlines('a `b` **c** *d* [e](https://x.test/p) f').map(x => x.t)).toEqual(['text', 'code', 'text', 'strong', 'text', 'em', 'text', 'link', 'text'])
-    const bare = inlines('see https://x.test/a.')
-    expect(bare[1]).toMatchObject({ t: 'link', href: 'https://x.test/a' })
-    expect(bare[2]).toEqual({ t: 'text', text: '.' })
-  })
-  test('unfinished marks and snake_case stay text', () => {
-    expect(inlines('2 * 3 and a_b_c and `open')).toEqual([{ t: 'text', text: '2 * 3 and a_b_c and `open' }])
-  })
-  test('only http, https and mailto are links', () => {
-    expect(safeHref('https://a.test/x?y=1')).toBe('https://a.test/x?y=1')
-    expect(safeHref('mailto:a@b.test')).toBe('mailto:a@b.test')
-    for (const bad of ['javascript:alert(1)', 'data:text/html,hi', 'vbscript:x', '//evil.test', 'ftp://a.test', '  JaVaScRiPt:alert(1)']) expect(safeHref(bad)).toBeNull()
-    expect(inlines('[x](javascript:alert(1))').some(p => p.t === 'link')).toBe(false)
-  })
-})
-
-describe('what is drawn', () => {
-  test('markup in the text is text, never markup', () => {
+describe('what is never markup', () => {
+  test('HTML in the text is text, never markup', () => {
     const h = draw('<img src=x onerror=alert(1)> and <script>alert(1)</script>\n\n**<b>bold</b>**')
     expect(h).not.toContain('<img')
     expect(h).not.toContain('<script')
-    expect(h).toContain('&lt;img src=x')
-    expect(h).toContain('<strong>&lt;b&gt;bold&lt;/b&gt;</strong>')
+    expect(h).not.toContain('<b>')
   })
-  test('a link opens in a new tab without leaking the page; a bad one is plain text', () => {
-    const h = draw('[go](https://a.test/x) and [no](javascript:alert(1))')
+  test('a link opens in a new tab without leaking the page; a bad one is not a link', () => {
+    const h = draw('[go](https://a.test/x) and [no](javascript:alert(1)) and [mail](mailto:a@example.com)')
     expect(h).toContain('<a class="chat-link" href="https://a.test/x" target="_blank" rel="noopener noreferrer">go</a>')
+    expect(h).toContain('href="mailto:a@example.com"')
     expect(h).not.toContain('javascript:')
+    expect(h).toContain('no')
+  })
+  test('only http, https and mailto pass', () => {
+    expect(safeHref('https://a.test/x?y=1')).toBe('https://a.test/x?y=1')
+    for (const bad of ['javascript:alert(1)', 'data:text/html,hi', 'vbscript:x', '//evil.test', 'ftp://a.test', '  JaVaScRiPt:alert(1)', '/relative']) expect(safeHref(bad)).toBe('')
   })
   test('a quote in an address cannot break out of the attribute', () => {
     const h = draw('[x](https://a.test/"onmouseover="alert(1))')
     expect(h).not.toContain('"onmouseover')
-    expect(h).toContain('%22onmouseover=%22')
   })
-  test('lists, code and headings come out as their elements; empty is nothing', () => {
-    const h = draw('## Why\n\n- one\n- [x] two\n\n```\ncode here\n```')
-    expect(h).toContain('<h3 class="md-h">Why</h3>')
-    expect(h).toContain('<ul class="md-list"><li>one</li>')
-    expect(h).toContain('class="md-task"')
-    expect(h).toContain('<pre class="md-pre"><code>code here</code></pre>')
-    expect(draw('')).toBe('')
+  test('a bare address is a link', () => {
+    expect(draw('see https://x.test/a now')).toContain('href="https://x.test/a"')
+  })
+})
+
+describe('in the chat', () => {
+  test('a bot message is Markdown, with its attachment marker still an attachment', () => {
+    const h = chat('Done: **three** files\n\n- a\n- b\n\n[attached image: /nowhere/pic.png]', true)
+    expect(h).toContain('<strong>three</strong>')
+    expect(h).toContain('<li>a</li>')
+    expect(h).toContain('md md-chat')
+  })
+  test('the person\'s own message stays plain text', () => {
+    const h = chat('I **really** want `this`', false)
+    expect(h).toContain('**really**')
+    expect(h).not.toContain('<strong>')
+    expect(chat('I **really** want this')).toContain('**really**')
   })
 })

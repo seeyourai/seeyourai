@@ -64,6 +64,7 @@ export const STAGES = {
   'chat-reply': { host: 'demo-host', port: 4388, about: 'one bot with a short chat that has a reply from each side, to start another reply in' },
   'chat-decision': { host: 'demo-host', port: 4388, about: 'one bot that wrote a newsletter piece and asks, in the chat, whether to post it: a decision card with two choices' },
   'chat-code': { host: 'demo-host', port: 4388, about: 'one bot whose reply has inline code and a highlighted TypeScript block' },
+  'chat-markdown': { host: 'demo-host', port: 4388, about: 'one bot whose reply is Markdown: heading, lists, a table, a quote, inline code and a code block' },
   'call-speed': { host: 'demo-host', port: 4388, about: 'one bot with a short spoken chat, and how fast this computer heard each answer: its last turns on two versions' },
   skills: { host: 'demo-host', port: 4388, about: "one bot with a skills library in the brain: one skill on for it, two off, and a skill of its own" },
   'chat-history': { host: 'demo-host', port: 4388, about: 'one bot whose chat is 148 messages over five days, to scroll back through' },

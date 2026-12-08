@@ -1,50 +1,67 @@
-// Markdown drawn as React elements (markdown.ts reads it): never HTML, links only to http, https
-// and mailto addresses, and they open in a new tab. Used for a card's description and notes.
+// Markdown drawn as React elements by react-markdown (+ GFM tables, task lists, strikethrough):
+// never HTML (no rehype-raw, so markup in the text is shown as text), links only to http, https
+// and mailto addresses, opening in a new tab. The one renderer: a card's description and notes,
+// release notes, and a bot's messages in the chat. Fenced code is the chat's CodeBlock (own Copy);
+// `bot` makes a board card id in the text a link to its card.
 
-import type { ReactNode } from 'react'
-import { parseMarkdown, type Block, type Inline } from '../markdown.ts'
+import { Children, isValidElement, type ComponentProps, type ReactNode } from 'react'
+import ReactMarkdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { CodeBlock } from './CodeBlock.tsx'
+import { LinkedText } from './LinkedText.tsx'
 
-function Inlines({ kids }: { kids: Inline[] }): ReactNode {
-  return kids.map((k, i) => {
-    switch (k.t) {
-      case 'text': return k.text
-      case 'code': return <code key={i} className="md-code">{k.text}</code>
-      case 'strong': return <strong key={i}><Inlines kids={k.kids} /></strong>
-      case 'em': return <em key={i}><Inlines kids={k.kids} /></em>
-      case 'link': return <a key={i} className="chat-link" href={k.href} target="_blank" rel="noopener noreferrer"><Inlines kids={k.kids} /></a>
-    }
-  })
+const SAFE_URL = /^(?:https?:|mailto:)/i
+
+/** The address when it is http, https or mailto; nothing otherwise (javascript:, data:, relative ones too). */
+export function safeHref(url: string): string {
+  const u = url.trim()
+  return SAFE_URL.test(u) ? u : ''
 }
 
-function BlockView({ b }: { b: Block }) {
-  switch (b.t) {
-    case 'heading': {
-      const H = (['h3', 'h3', 'h4', 'h5'] as const)[b.level - 1]!
-      return <H className="md-h"><Inlines kids={b.kids} /></H>
+/** Text runs get the chat's card-id links when the bot is known; everything else passes. */
+function withCards(kids: ReactNode, bot: string | undefined): ReactNode {
+  if (!bot) return kids
+  return Children.map(kids, k => (typeof k === 'string' ? <LinkedText text={k} links bot={bot} /> : k))
+}
+
+function codeOf(pre: ReactNode): { code: string; lang?: string } | null {
+  const only = Children.toArray(pre)[0]
+  if (!isValidElement(only)) return null
+  const p = only.props as { className?: string; children?: ReactNode }
+  const code = Children.toArray(p.children).filter(c => typeof c === 'string').join('').replace(/\n$/, '')
+  const lang = /language-([\w+.#-]+)/.exec(p.className ?? '')?.[1]
+  return { code, ...(lang ? { lang } : {}) }
+}
+
+function components(bot: string | undefined): Components {
+  const text = (Tag: 'p' | 'li' | 'td' | 'th' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'blockquote') =>
+    function Block({ node: _n, children, ...rest }: ComponentProps<typeof Tag> & { node?: unknown }) {
+      const T = Tag as 'p'
+      return <T {...(rest as object)}>{withCards(children, bot)}</T>
     }
-    case 'p': return <p className="md-p"><Inlines kids={b.kids} /></p>
-    case 'quote': return <blockquote className="md-quote"><Inlines kids={b.kids} /></blockquote>
-    case 'hr': return <hr className="md-hr" />
-    case 'code': return <pre className="md-pre" data-lang={b.lang}><code>{b.text}</code></pre>
-    case 'list': {
-      const List = b.ordered ? 'ol' : 'ul'
-      return (
-        <List className="md-list">
-          {b.items.map((it, i) => (
-            <li key={i} className={it.checked === undefined ? undefined : 'md-task'}>
-              {it.checked !== undefined && <span className="md-box" aria-label={it.checked ? 'done' : 'not done'}>{it.checked ? '☑' : '☐'}</span>}
-              <Inlines kids={it.kids} />
-            </li>
-          ))}
-        </List>
-      )
-    }
+  return {
+    a: ({ node: _n, href, children }) => href
+      ? <a className="chat-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+      : <>{children}</>,
+    p: text('p'), li: text('li'), td: text('td'), th: text('th'), blockquote: text('blockquote'),
+    h1: text('h1'), h2: text('h2'), h3: text('h3'), h4: text('h4'), h5: text('h5'), h6: text('h6'),
+    pre: ({ node: _n, children }) => {
+      const c = codeOf(children)
+      return c ? <CodeBlock code={c.code} copy={c.code} lang={c.lang} /> : <pre>{children}</pre>
+    },
+    code: ({ node: _n, children }) => <code className="chat-inline-code">{children}</code>,
+    // A wide table scrolls inside its own box; it never widens the page or the bubble.
+    table: ({ node: _n, children }) => <div className="md-table"><table>{children}</table></div>,
+    input: ({ node: _n, checked }) => <span className="md-box" aria-label={checked ? 'done' : 'not done'}>{checked ? '☑' : '☐'}</span>,
   }
 }
 
-/** `text` as Markdown. Nothing when it is empty. */
-export function Markdown({ text, className }: { text: string; className?: string }) {
-  const blocks = parseMarkdown(text)
-  if (!blocks.length) return null
-  return <div className={`md${className ? ` ${className}` : ''}`}>{blocks.map((b, i) => <BlockView key={i} b={b} />)}</div>
+/** `text` as Markdown. Nothing when it is empty. `compact`: the chat bubble's tighter spacing. */
+export function Markdown({ text, className, bot, compact }: { text: string; className?: string; bot?: string; compact?: boolean }) {
+  if (!text.trim()) return null
+  return (
+    <div className={`md${compact ? ' md-chat' : ''}${className ? ` ${className}` : ''}`}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeHref} components={components(bot)}>{text}</ReactMarkdown>
+    </div>
+  )
 }

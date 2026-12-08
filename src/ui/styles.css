@@ -1037,22 +1037,35 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
 .topbar .reach-btn { width: 40px; height: 40px; }
 .topbar .reach-btn svg { width: 16px; height: 16px; }
 
-/* ---------- Markdown (a card's description and notes) ---------- */
-.md { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+/* ---------- Markdown (react-markdown: cards, release notes, a bot's chat messages) ---------- */
+.md { font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
-.md-p { margin: 0 0 10px; white-space: pre-line; }
-.md-h { margin: 16px 0 6px; font-size: 15px; font-weight: 650; color: var(--text); }
-h3.md-h { font-size: 17px; }
-.md-list { margin: 0 0 10px; padding-left: 22px; }
-.md-list li { padding: 2px 0; }
-.md-list .md-task { list-style: none; margin-left: -22px; }
+.md p { margin: 0 0 10px; white-space: pre-line; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 16px 0 6px; font-size: 15px; font-weight: 650; color: var(--text); line-height: 1.3; }
+.md h1, .md h2 { font-size: 17px; }
+.md ul, .md ol { margin: 0 0 10px; padding-left: 22px; }
+.md li { padding: 2px 0; }
+.md li > p { margin: 0; }
+.md li > ul, .md li > ol { margin: 2px 0 0; }
+.md .contains-task-list { list-style: none; padding-left: 0; }
 .md-box { margin-right: 6px; color: var(--text-dim); }
-.md-code { font-family: var(--mono); font-size: .88em; background: var(--raised); border-radius: 4px; padding: 1px 5px; }
-.md-pre { margin: 0 0 10px; padding: 10px 12px; background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; overflow-x: auto; font-size: 12.5px; line-height: 1.45; }
-.md-pre code { font-family: var(--mono); }
-.md-quote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--border); color: var(--text-dim); white-space: pre-line; }
-.md-hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+.md blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid var(--border); color: var(--text-dim); }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+.md .chat-code { margin: 0 0 10px; }
+.md .md-table { max-width: 100%; overflow-x: auto; margin: 0 0 10px; }
+.md table { border-collapse: collapse; font-size: .93em; }
+.md th, .md td { border: 1px solid var(--border); padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: normal; }
+.md th { background: var(--raised); font-weight: 650; }
+.md img { max-width: 100%; }
+/* In a chat bubble: tighter. */
+.md.md-chat { font-size: inherit; line-height: 1.45; }
+.md-chat p, .md-chat ul, .md-chat ol, .md-chat blockquote, .md-chat .chat-code, .md-chat .md-table { margin-bottom: 6px; }
+.md-chat li { padding: 0; }
+.md-chat h1, .md-chat h2, .md-chat h3, .md-chat h4, .md-chat h5, .md-chat h6 { margin: 8px 0 4px; font-size: 1em; color: inherit; }
+.md-chat h1, .md-chat h2 { font-size: 1.1em; }
+.md-chat hr { margin: 8px 0; }
+.bubble.out .md-chat .md-box { color: inherit; }
 .cap-takeaways { display: flex; flex-direction: column; gap: 6px; border-left: 3px solid var(--accent-from); }
 .cap-kids { border-left: 1px solid var(--border); margin-left: 3px; padding-left: 12px; }
 .cap-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; min-width: 0; }
