@@ -60,7 +60,7 @@ export function CardPreview({ bot, id, board, now, onClose }: { bot: string; id:
       ) : (
         <>
           <header className="flex flex-col gap-2 px-1">
-            <Link to={page} className="mono-sm w-fit font-semibold text-foreground no-underline hover:underline" data-testid="card-preview-key" title={`Open ${task.id.toUpperCase()}`}>{task.id.toUpperCase()}</Link>
+            <Link to={page} className="mono-sm w-fit font-semibold text-[var(--info)] no-underline hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded-sm cursor-pointer" data-testid="card-preview-key" title={`Open ${task.id.toUpperCase()}`}>{task.id.toUpperCase()}</Link>
             <h2 className="m-0 text-xl leading-tight font-bold tracking-[-0.01em] [overflow-wrap:anywhere]" data-testid="card-preview-title">{task.title}</h2>
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge variant={STATUS_BADGE[statusTone(task.status, board!.statuses)]} data-testid="card-preview-status">{laneName(task.status, board!.statuses)}</Badge>
@@ -98,10 +98,10 @@ export function CardPreview({ bot, id, board, now, onClose }: { bot: string; id:
                 {links.map(l => {
                   const w = linkWords(l)
                   return (
-                    <Item key={l.url} asChild size="xs" role="listitem">
+                    <Item key={l.url} asChild size="xs" role="listitem" className="cursor-pointer hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
                       <a href={l.url} target="_blank" rel="noopener noreferrer" data-kind={w.kind} data-testid="card-preview-link">
                         <ItemContent className="min-w-0 gap-0">
-                          <ItemTitle className="w-auto font-normal [overflow-wrap:anywhere]">{w.title}</ItemTitle>
+                          <ItemTitle className="w-auto font-normal text-[var(--info)] [overflow-wrap:anywhere] group-hover/item:underline">{w.title}<ExternalLinkIcon className="size-3 shrink-0" aria-hidden="true" data-testid="card-preview-link-icon" /></ItemTitle>
                           <ItemDescription className="text-xs text-faint [overflow-wrap:anywhere]">{w.sub}</ItemDescription>
                         </ItemContent>
                       </a>
