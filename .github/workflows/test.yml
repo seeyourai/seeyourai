@@ -1,5 +1,10 @@
-# Typecheck and the full test suite, on every push to main and every pull request.
-# Linux and macOS, because the harness supports both (launchd vs systemd, BSD vs GNU tools).
+# Typecheck and the tests, on every push to main and every pull request.
+# Linux runs the whole suite. macOS runs only the test files that exercise macOS-specific behaviour
+# (launchd, plists, darwin and process.platform branches, /Library paths, sips), chosen by
+# tools/ci/macos-tests.sh: a grep for those words, so a new test of that kind is picked up with no
+# list to keep. The harness supports both (launchd vs systemd, BSD vs GNU tools), but nearly every
+# test is plain logic that behaves the same on both, and a macOS runner is the slow, dear one.
+# A full macOS run: Actions > Test > Run workflow > full_macos.
 # A change to docs, Markdown or the Android app (apps/android, a Gradle build) only runs nothing.
 name: Test
 
@@ -10,6 +15,11 @@ on:
   pull_request:
     paths-ignore: ['docs/**', '**.md', 'apps/android/**']
   workflow_dispatch:
+    inputs:
+      full_macos:
+        description: Run the whole suite on macOS too (not just the macOS-specific files)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,4 +49,13 @@ jobs:
         run: git config --global user.name ci && git config --global user.email ci@example.com
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun run test
+      - name: Tests
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ] || [ "${{ inputs.full_macos }}" = "true" ]; then
+            bun run test
+          else
+            # The same flags as `bun run test` (package.json), on the macOS-specific files only.
+            files="$(tools/ci/macos-tests.sh)"
+            echo "$files" | wc -l
+            bun test --parallel=4 --timeout=20000 $files
+          fi
