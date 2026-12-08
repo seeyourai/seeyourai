@@ -8,8 +8,10 @@
 import { createRoot, type Root } from 'react-dom/client'
 import { A2uiSurface } from '@a2ui/react'
 import { MessageProcessor } from '@a2ui/web_core'
-import { useEffect, useState } from 'react'
-import { NO_TAPS, TapContext, canvasCatalog, type TapState } from './a2ui-catalog.tsx'
+import { useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { MediaViewer } from '../components/MediaViewer.tsx'
+import { NO_TAPS, OpenImageContext, TapContext, canvasCatalog, type TapState } from './a2ui-catalog.tsx'
 
 /** What a tap on a Button reports (A2UI's action). */
 export interface A2uiAction {
@@ -29,6 +31,17 @@ export interface A2uiHost {
 }
 
 type Proc = InstanceType<typeof MessageProcessor<any>>
+
+/** The chat's full-size viewer, opened on a picture of the canvas; on the page itself so no parent stacking context covers it. */
+function WithViewer({ children }: { children: ReactNode }) {
+  const [shown, setShown] = useState<{ url: string; name: string } | null>(null)
+  return (
+    <OpenImageContext.Provider value={(url, name) => setShown({ url, name })}>
+      {children}
+      {shown && createPortal(<MediaViewer items={[{ url: shown.url, kind: 'image', name: shown.name }]} index={0} onIndex={() => {}} onClose={() => setShown(null)} />, document.body)}
+    </OpenImageContext.Provider>
+  )
+}
 
 function Surfaces({ processor }: { processor: Proc }) {
   const read = () => Array.from(processor.model.surfacesMap.values())
@@ -50,7 +63,7 @@ export function mountA2ui(el: HTMLElement, onAction: (a: A2uiAction) => void): A
   let epoch = -1
   let fed = 0
   let tap: TapState = NO_TAPS
-  const draw = () => { if (proc) root.render(<TapContext.Provider value={tap}><Surfaces processor={proc} /></TapContext.Provider>) }
+  const draw = () => { if (proc) root.render(<WithViewer><TapContext.Provider value={tap}><Surfaces processor={proc} /></TapContext.Provider></WithViewer>) }
   return {
     update(messages, nextEpoch) {
       if (!proc || nextEpoch !== epoch || messages.length < fed) {

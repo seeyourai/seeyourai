@@ -39,7 +39,7 @@ type Build = (id: string, basePath?: string) => ReactNode
 const kid = (build: Build, c: Child): ReactNode => (typeof c === 'string' ? build(c) : build(c.id, c.basePath))
 const kids = (build: Build, list: readonly Child[] | undefined): ReactNode => (list ?? []).map((c, i) => <Slot key={typeof c === 'string' ? `${c}:${i}` : `${c.id}:${c.basePath}`}>{kid(build, c)}</Slot>)
 // A child is drawn inside its own element, so `weight` (flex-grow) can be set on it by the parent, and so it can shrink below its content.
-const Slot = ({ children }: { children: ReactNode }) => <div className="min-w-0 has-[>[data-grow]]:flex-1 has-[>*>[data-slot=card]]:flex-1 has-[>[data-slot=card]]:flex-1">{children}</div>
+export const Slot = ({ children }: { children: ReactNode }) => <div className="flex min-w-0 *:min-w-0 *:flex-1 has-[>[data-grow]]:flex-1 has-[>*>[data-slot=card]]:flex-1 has-[>[data-slot=card]]:flex-1">{children}</div>
 
 const JUSTIFY: Record<string, string> = { start: 'justify-start', center: 'justify-center', end: 'justify-end', spaceBetween: 'justify-between', spaceAround: 'justify-around', spaceEvenly: 'justify-evenly', stretch: 'justify-stretch' }
 const ALIGN: Record<string, string> = { start: 'items-start', center: 'items-center', end: 'items-end', stretch: 'items-stretch' }
@@ -83,13 +83,24 @@ export const Text = createComponentImplementation(TextApi, ({ props }) => {
   )
 })
 
+// The feature sizes fill the card's width and keep the picture's own shape; with a `fit` (cover, contain...) they get a fixed height.
 const IMAGE: Record<string, string> = {
-  icon: 'size-6', avatar: 'size-10 rounded-full', smallFeature: 'h-16 w-16', mediumFeature: 'h-32 w-full max-w-60', largeFeature: 'h-48 w-full', header: 'h-40 w-full',
+  icon: 'size-6', avatar: 'size-10 rounded-full', smallFeature: 'h-16 w-16', mediumFeature: 'w-full', largeFeature: 'w-full', header: 'w-full',
 }
+const IMAGE_HEIGHT: Record<string, string> = { mediumFeature: 'h-32', largeFeature: 'h-48', header: 'h-40' }
 const FIT: Record<string, string> = { contain: 'object-contain', cover: 'object-cover', fill: 'object-fill', none: 'object-none', scaleDown: 'object-scale-down' }
-export const Image = createComponentImplementation(ImageApi, ({ props }) => (
-  <img {...grow(props.weight)} src={props.url} alt={props.description ?? ''} loading="lazy" referrerPolicy="no-referrer" className={cn('rounded-sm', IMAGE[props.variant ?? 'mediumFeature'], FIT[props.fit ?? 'fill'])} />
-))
+/** Opens a picture full size; the page gives it (a2ui-entry.tsx draws the chat's MediaViewer), so this file stays free of the DOM. */
+export const OpenImageContext = createContext<((url: string, name: string) => void) | null>(null)
+/** A picture: tapping it opens the chat's full-size viewer, so a canvas picture zooms like a chat one. */
+export const ZoomImage = ({ src, alt, className, extra }: { src: string; alt: string; className: string; extra?: object }) => {
+  const open = useContext(OpenImageContext)
+  return <img {...extra} src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" className={cn(className, open && 'cursor-zoom-in')} onClick={open ? () => open(src, alt) : undefined} />
+}
+export const Image = createComponentImplementation(ImageApi, ({ props }) => {
+  const variant = props.variant ?? 'mediumFeature'
+  const sized = props.fit && IMAGE_HEIGHT[variant]
+  return <ZoomImage extra={grow(props.weight)} src={props.url} alt={props.description ?? ''} className={cn('rounded-sm', IMAGE[variant], sized ? IMAGE_HEIGHT[variant] : IMAGE_HEIGHT[variant] ? 'h-auto' : '', FIT[props.fit ?? 'fill'])} />
+})
 
 export const Row = createComponentImplementation(RowApi, ({ props, buildChild }) => (
   <div {...grow(props.weight)} className={cn('flex flex-row gap-3', ALIGN[props.align ?? 'stretch'], JUSTIFY[props.justify ?? 'start'])}>{kids(buildChild, props.children as Child[])}</div>
