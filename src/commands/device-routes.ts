@@ -6,6 +6,7 @@
 //
 //   FULL ACCESS ONLY — loopback / tailnet / trusted CIDR, or an admin session:
 //     GET  /api/devices                          → pending + recent requests, live sessions, notifier
+//     GET  /api/devices/requests/:id             → one request's public fields (never secretHash)
 //     POST /api/devices/approve  { id }
 //     POST /api/devices/deny     { id }
 //     POST /api/devices/revoke   { id }          → a session handle (request id, or s-… for a login)
@@ -77,6 +78,8 @@ export type DeviceRouteDeps = {
   tlsDir?: string
   /** Injectable for tests. */
   tlsInfo?: () => Promise<TlsSummary>
+  /** Clock for tests; defaults to Date.now. */
+  now?: () => number
 }
 
 const json = (body: unknown, status = 200, extra?: Headers) => {
@@ -113,6 +116,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   const p = url.pathname
   if (p !== '/api/devices' && !p.startsWith('/api/devices/')) return null
   const log = deps.log ?? ((l: string) => process.stderr.write(l + '\n'))
+  const now = deps.now ?? Date.now
   const ip = normalizeIp(deps.peerIp) || null
 
   // ---- login surface ----------------------------------------------------
@@ -128,7 +132,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
       name: n.name,
       device: summarizeUserAgent(req.headers.get('user-agent')),
       shortSignIn: await shortSignInFor(deps.authDirPath, ip),
-    })
+    }, now())
     if (out.kind === 'limited') {
       log(`daemon: DEVICE REQUEST refused from ${ip} — ${out.scope === 'ip' ? 'this address' : 'everyone'} hit the hourly limit`)
       return tooMany(out.retryAfterSec, 'too many access requests — try again later')
@@ -152,14 +156,14 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   if (p === '/api/devices/status') {
     if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
     if (!isJson(req)) return json({ error: 'send JSON' }, 415)
-    const poll = deps.polls.check(ip)
+    const poll = deps.polls.check(ip, now())
     if (!poll.ok) return tooMany(poll.retryAfterSec, 'checking too often — slow down')
-    const t = deps.throttle.check(ip)
+    const t = deps.throttle.check(ip, now())
     if (t.locked) return tooMany(t.retryAfterSec, 'too many wrong attempts — wait and ask again')
     const body = (await req.json().catch(() => null)) as { id?: unknown; secret?: unknown } | null
     const id = typeof body?.id === 'string' ? body.id : ''
     const secret = typeof body?.secret === 'string' ? body.secret : ''
-    const c = await deps.store.claim(id, secret)
+    const c = await deps.store.claim(id, secret, now())
     if (c.kind === 'not-found') {
       const f = deps.throttle.fail(ip, 'device')
       return json({ error: 'no such request', ...(f.locked ? { retryAfterSec: f.retryAfterSec } : {}) }, 404)
@@ -174,7 +178,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     // networks: there the owner looked at this one device and said yes.)
     const shortSignIn = !!c.request.shortSignIn || (await shortSignInFor(deps.authDirPath, ip)) !== null
     const ttlMs = shortSignIn ? SHORT_SESSION_TTL_MS : DEVICE_SESSION_TTL_MS
-    const minted = await mintDeviceSession(deps.authDirPath, c.request, { shortSignIn, ttlMs })
+    const minted = await mintDeviceSession(deps.authDirPath, c.request, { shortSignIn, ttlMs, now: now() })
     if (!minted) return json({ status: 'denied' })
     const { token, expiresAt } = minted
     log(`daemon: DEVICE ${c.request.code} signed in from ${ip} — ${shortSignIn ? '2 h (short sign-in)' : '90 day'} session`)
@@ -200,22 +204,31 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     return json({ names: deviceNames(await loadAuth(deps.authDirPath)) })
   }
 
+  if (p.startsWith('/api/devices/requests/')) {
+    if (req.method !== 'GET') return json({ error: 'GET only' }, 405)
+    const id = p.slice('/api/devices/requests/'.length)
+    if (!ID_RE.test(id)) return json({ error: 'not a request id' }, 400)
+    const reqItem = (await deps.store.list(now())).find(r => r.id === id)
+    if (!reqItem) return json({ error: 'no such request' }, 404)
+    return json({ request: reqItem })
+  }
+
   if (p === '/api/devices') {
     if (req.method !== 'GET') return json({ error: 'GET only' }, 405)
-    const now = Date.now()
-    const all = await deps.store.list(now)
+    const t = now()
+    const all = await deps.store.list(t)
     // A device approved before devices had records gets one now, so the page can name and rename it.
     const before = await loadAuth(deps.authDirPath)
-    for (const [key, s] of Object.entries(before.sessions)) if (s.kind === 'device' && !s.deviceId && s.expiresAt > now) await ensureDeviceFor(deps.authDirPath, key, now)
+    for (const [key, s] of Object.entries(before.sessions)) if (s.kind === 'device' && !s.deviceId && s.expiresAt > t) await ensureDeviceFor(deps.authDirPath, key, t)
     const state = await loadAuth(deps.authDirPath)
     const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
-    const sessions = listSessions(state, deps.seen, now)
+    const sessions = listSessions(state, deps.seen, t)
     // Which session is the caller's own, so the page can say "this browser".
     let mine: string | null = null
     if (token) {
       const key = await digest(token)
       const s = state.sessions[key]
-      if (s && s.expiresAt > now) mine = sessionHandle(key, s)
+      if (s && s.expiresAt > t) mine = sessionHandle(key, s)
     }
     const tls = deps.tlsInfo
       ? await deps.tlsInfo().catch(() => undefined)
@@ -277,7 +290,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   if (p === '/api/devices/approve' || p === '/api/devices/deny') {
     if (!ID_RE.test(id)) return json({ error: 'not a request id' }, 400)
     const verdict = p.endsWith('/approve') ? 'approved' : 'denied'
-    const d = await deps.store.decide(id, verdict)
+    const d = await deps.store.decide(id, verdict, now())
     if (d.kind === 'not-found') return json({ error: 'no such request' }, 404)
     if (d.kind === 'expired') return json({ error: 'that request has expired' }, 410)
     if (d.kind === 'already') return json({ error: `already ${d.status}`, status: d.status }, 409)

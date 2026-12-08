@@ -195,6 +195,16 @@ that never required sign-in is just "not set up".)
 Passkeys (`seeyourai auth enroll`) need the HTTPS name. A lost password is reset with
 `seeyourai auth password` on the machine.
 
+**QR pairing (`/approve`).** When sign-in is on, the sign-in page shows a QR code
+("Approve from your phone") built in the browser from the page's own origin and the
+request's public id (`/approve?id=…`). The browser's 32-byte secret stays in that
+browser's `localStorage` and is never in the QR code. Scanning the code only opens
+`/approve`, which requires a signed-in full-access session (otherwise it redirects through
+`/login?next=…` and back) and displays the requesting browser's sanitized name, browser
+summary, address and short code. Scanning never approves; only tapping **Approve**
+(`POST /api/devices/approve`, same-origin JSON, full access) lets that one browser claim
+its session once. Codes expire in 15 minutes and are single-use.
+
 **Terminal, per device.** The Terminal page types into agents and opens a full terminal (a
 tmux client in a PTY on this computer) from the browser. Each approved device has a
 **Terminal** switch on Sign-in & devices, on unless you turn it off; turning it off, or

@@ -23,6 +23,7 @@ import { AppearanceView } from './views/AppearanceView.tsx'
 import { BotPage } from './views/BotPage.tsx'
 import { TaskPage } from './components/TaskPage.tsx'
 import { AccessView } from './views/AccessView.tsx'
+import { ApproveView } from './views/ApproveView.tsx'
 import { AppLayout } from './components/AppLayout.tsx'
 import { botTabOf, TASK_PARAM, taskHref, type BotTab } from './bot-tabs.ts'
 import { movedTo } from './links.ts'
@@ -32,7 +33,7 @@ import { isEmbed } from './embed.ts'
 
 export interface Route {
   /** `moved`: an old address, sent on to `to`. */
-  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule'
+  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule' | 'approve'
   /** The page (nav.ts PAGES). A bot's page and New bot are under Home. */
   tab: PageId
   to?: string
@@ -49,6 +50,8 @@ export interface Route {
   /** Setup: what was chosen. Whether it is done is read off the machine. */
   on?: string
   model?: string
+  /** Pairing approval (/approve?id=<requestId>). */
+  requestId?: string
 }
 
 export function parseRoute(pathname: string): Route {
@@ -74,6 +77,7 @@ export function parseRoute(pathname: string): Route {
   // `made` = a bot made here a moment ago, whose start is being watched.
   if (/^\/new\/?$/.test(p)) return { kind: 'new', tab: 'home', bot: query.get('made') ?? undefined }
   if (/^\/setup\/?$/.test(p)) return { kind: 'setup', tab: 'setup', on: query.get('on') ?? undefined, model: query.get('model') ?? undefined, bot: query.get('bot') ?? undefined }
+  if (/^\/approve\/?$/.test(p)) return { kind: 'approve', tab: 'access', requestId: query.get('id') ?? undefined }
   const to = movedTo(p, rawQuery ?? '')
   if (to) return { kind: 'moved', tab: 'home', to }
   // Anything else is Home, marked `unknown`: dashboard-links.test.ts checks that no link in the
@@ -121,6 +125,7 @@ export function App() {
         : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
         : route.kind === 'new' ? <NewBotView made={route.bot} />
         : route.kind === 'setup' ? <SetupView on={route.on} model={route.model} bot={route.bot} />
+        : route.kind === 'approve' ? <ApproveView requestId={route.requestId} />
         : route.kind === 'moved' ? null
         : <TabView tab={route.tab} />}
     </AppLayout>

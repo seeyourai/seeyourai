@@ -1216,6 +1216,7 @@ export const api = {
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/attach`, { method: 'POST', body: form })
   },
   devices: () => getJSON<DevicesState>('/api/devices'),
+  deviceRequest: (id: string) => getJSON<{ request: DeviceRequestInfo }>(`/api/devices/requests/${encodeURIComponent(id)}`),
   deviceApprove: (id: string) => postJSON<{ ok: true }>('/api/devices/approve', { id }),
   deviceDeny: (id: string) => postJSON<{ ok: true }>('/api/devices/deny', { id }),
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),

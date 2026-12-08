@@ -63,6 +63,7 @@ export const EMBEDDED_PATHS: readonly string[] = [
   'src/ui/styles.css',
   'src/ui/sw.js',
   'src/ui/icon.svg',
+  'src/ui/qr.ts',
   'src/ui/assets/eyebot-stills.webp', // the small pictures of a bot's avatar (EYEBOT_STILLS)
   'packages/talk-sdk/src/react/ui.css',
   'channels/telegram/UPSTREAM.md', // doctor compares Claude Code's copy of the plugin with our base

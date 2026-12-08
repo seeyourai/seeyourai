@@ -38,4 +38,39 @@ export const scenes: Scene[] = [
     clip: { js: `[...document.querySelectorAll('[data-device-id]')][0].closest('[data-slot=card]') ?? document.querySelector('[data-device-id]').parentElement` },
     pad: [34, 0, 16],
   }),
+  shot('login-qr-desktop', 'Locked sign-in page on a laptop with the Approve from your phone QR code and short code', 'computers', {
+    path: '/login', size: [1280, 800], motion: 'reduce',
+    answer: {
+      '**/auth/state': { authenticated: false, configured: true, hasPin: true, hasPassword: true, passkeyCapable: false, passkeys: 0 },
+      '**/api/devices/request': { id: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', code: 'K7P2', secret: 'example-secret-never-in-qr-0123456789abcdef', expiresAt: NOW + 15 * 60_000, notified: false },
+      '**/api/devices/status': { status: 'pending', expiresAt: NOW + 15 * 60_000 },
+    },
+    ready: `!!document.querySelector('#waitQr svg path') && document.querySelector('#waitCode')?.textContent === 'K7P2'`,
+  }),
+  shot('approve-phone', 'Phone approve page for QR pairing showing requesting browser details and Approve / Deny buttons', 'computers', {
+    path: '/approve?id=a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', size: [390, 844], motion: 'reduce',
+    answer: {
+      '**/api/devices/requests/a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4': {
+        request: {
+          id: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', code: 'K7P2', ip: '192.0.2.44', hostname: 'demo-laptop.lan',
+          device: 'Chrome on macOS', name: "Alex's laptop", shortSignIn: null,
+          createdAt: NOW - 2 * 60_000, expiresAt: NOW + 13 * 60_000, status: 'pending', decidedAt: null, claimedAt: null,
+        },
+      },
+    },
+    ready: `${drawn} && /Approve sign-in\\?/.test(document.body.innerText)`,
+  }),
+  shot('approve-expired-phone', 'Phone approve page when the QR pairing code has expired', 'computers', {
+    path: '/approve?id=b1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', size: [390, 844], motion: 'reduce',
+    answer: {
+      '**/api/devices/requests/b1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4': {
+        request: {
+          id: 'b1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', code: 'W9M4', ip: '192.0.2.44', hostname: 'demo-laptop.lan',
+          device: 'Chrome on macOS', name: "Alex's laptop", shortSignIn: null,
+          createdAt: NOW - 20 * 60_000, expiresAt: NOW - 5 * 60_000, status: 'expired', decidedAt: null, claimedAt: null,
+        },
+      },
+    },
+    ready: `${drawn} && /Code expired/.test(document.body.innerText)`,
+  }),
 ]
