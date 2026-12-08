@@ -74,6 +74,7 @@ export const STAGES = {
     env: root => ({ HOME: `${root}/home`, SEEYOURAI_HOME: `${root}/home/.seeyourai`, SEEYOURAI_TEST_HOME: `${root}/home/.seeyourai`, CLAUDE_CONFIG_DIR: `${root}/home/.claude` }),
   },
   'bot-groups': { host: 'demo-host', port: 4390, about: 'gardenbot is the lead; groups Home (helperbot) and Projects (tripbot); kitebot in none, under Other bots' },
+  boards: { host: 'demo-host', port: 4389, about: 'the shared default board (TASK, helperbot and tripbot) and a board "garden" (GARD) that gardenbot works on' },
   'lead-bot': { host: 'demo-host', port: 4389, about: 'gardenbot is the lead bot, helperbot is shown as "Garden helper" (letters GH), tripbot is plain' },
   'terminal-attach': { host: 'demo-host', port: 4389, about: 'helperbot running with a short pane, and the command to open its tmux session on this computer' },
   'terminal-full': { host: 'demo-host', port: 4389, about: 'helperbot stopped at a question with a picker, for the full terminal; sign-in off, so every device has it' },

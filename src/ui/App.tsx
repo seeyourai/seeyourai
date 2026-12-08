@@ -15,6 +15,7 @@ import { GridView } from './views/GridView.tsx'
 import { InsightsView } from './views/InsightsView.tsx'
 import { TalkView } from './views/TalkView.tsx'
 import { LinksView } from './views/LinksView.tsx'
+import { BoardsView } from './views/BoardsView.tsx'
 import { SetupView } from './views/SetupView.tsx'
 import { NewBotView } from './views/NewBotView.tsx'
 import { NotificationsView } from './views/NotificationsView.tsx'
@@ -136,6 +137,7 @@ function TabView({ tab }: { tab: PageId }) {
     case 'machines': return <MachinesView />
     case 'usage': return <UsageView />
     case 'access': return <AccessView />
+    case 'boards': return <BoardsView />
     case 'links': return <LinksView />
     case 'insights': return <InsightsView />
     case 'terminal': return <TerminalView />

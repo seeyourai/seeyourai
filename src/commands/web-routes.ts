@@ -24,6 +24,7 @@ import { botLeadRoutes } from './bot-lead.ts'
 import { botGroupsRoutes } from './bot-groups.ts'
 import { botNameRoutes } from './bot-rename.ts'
 import { boardRoutes } from './board-routes.ts'
+import { boardsRoutes } from './boards-routes.ts'
 import { canvasRoutes } from './canvas-routes.ts'
 import { createPermissionRoutes } from './permission-routes.ts'
 import { botAdminRoutes, type BotAdminDeps } from './bot-admin-routes.ts'
@@ -224,6 +225,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
       (await permissionRoutes(req, url, ctx)) ??
       (await boardRoutes(req, url, ctx, { ...opts, remote })) ??
+      (await boardsRoutes(req, url, ctx, opts)) ??
       (await scheduleRoutes(req, url, ctx, { ...opts, harnessDir })) ??
       (await canvasRoutes(req, url, ctx, opts)) ??
       (await terminalRoutes(req, url, ctx, opts)) ??

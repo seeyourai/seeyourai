@@ -2,6 +2,8 @@
 // Backlog.md project (config.yml, tasks/, drafts/), the same shape a bot's own backlog/ has.
 //
 // Which folder is a bot's board (boardDir), in this order, so nothing already written is ever hidden:
+//   0. the space the owner chose for it (`seeyourai boards use <bot> <space>`, kept in <boards root>/bot-spaces.json,
+//      a plain {"bots": {"<bot>": "<space>"}} file that lives with the boards, so it travels with them);
 //   1. its own space, <boards root>/<bot id>/, once `seeyourai boards move` has copied it there;
 //   2. its old per-bot backlog/ folder, for a bot not moved yet;
 //   3. a bot with no board at all joins the install's default space, <boards root>/default/ (prefix TASK),
@@ -10,7 +12,7 @@
 //
 // The brain root is core/brain-root.ts. It can be an existing git repo; committing it is a later step, not done here.
 
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { brainRoot } from '../core/brain-root.ts'
@@ -38,10 +40,27 @@ export const isBoardFolder = (dir: string) => existsSync(join(dir, 'config.yml')
 /** True when the install keeps its boards in spaces (the boards folder is there). */
 export const spacesActive = () => root !== null && existsSync(root)
 
+/** The file in the boards folder that says which space a bot works in. */
+export const BOT_SPACES_FILE = 'bot-spaces.json'
+/** What a space may be called: it is a folder name, so no slashes, no dots first. */
+export const SPACE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/
+
+/** The spaces the owner chose, by bot name; empty when none or when the file is unreadable. */
+export function readBotSpaces(boardsRoot: string): Record<string, string> {
+  try {
+    const bots = (JSON.parse(readFileSync(join(boardsRoot, BOT_SPACES_FILE), 'utf8')) as { bots?: unknown }).bots
+    const out: Record<string, string> = {}
+    if (bots && typeof bots === 'object') for (const [k, v] of Object.entries(bots)) if (typeof v === 'string' && SPACE_RE.test(v)) out[k] = v
+    return out
+  } catch { return {} }
+}
+
 /** The folder of a bot's board (see the top of this file). */
 export function boardDir(botDir: string): string {
   const old = join(botDir, BOARD_FOLDER)
   if (!root || !existsSync(root)) return old
+  const chosen = readBotSpaces(root)[botIdOf(botDir)]
+  if (chosen === DEFAULT_SPACE || (chosen && isBoardFolder(join(root, chosen)))) return join(root, chosen)
   const own = join(root, botIdOf(botDir))
   if (isBoardFolder(own)) return own
   if (existsSync(old)) return old
@@ -62,12 +81,12 @@ export async function listSpaces(): Promise<{ space: string; dir: string }[]> {
 }
 
 /** Every other board folder on the install: the spaces, and the folder of each bot the roster has told us of. */
-export function otherBoardDirs(botDir: string): string[] {
-  const own = boardDir(botDir)
+export function otherBoardDirs(botDir: string | null): string[] {
+  const own = botDir === null ? null : boardDir(botDir)
   const all = new Set<string>()
   if (root) for (const e of safeList(root)) { const d = join(root, e); if (isBoardFolder(d)) all.add(d) }
   for (const d of names.keys()) { const b = boardDir(d); if (isBoardFolder(b)) all.add(b) }
-  all.delete(own)
+  if (own) all.delete(own)
   return [...all]
 }
 
@@ -75,7 +94,7 @@ export function otherBoardDirs(botDir: string): string[] {
  * The reason `prefix` cannot be used by the board at `ownDir`, with a free prefix to use instead; null when it is free.
  * `prefixesOf` reads a board folder's prefix and its earlier ones (lower case).
  */
-export function prefixClash(prefix: string, botDir: string, prefixesOf: (dir: string) => string[]): string | null {
+export function prefixClash(prefix: string, botDir: string | null, prefixesOf: (dir: string) => string[]): string | null {
   const want = prefix.toLowerCase()
   const used = new Map<string, string>()
   for (const d of otherBoardDirs(botDir)) for (const p of prefixesOf(d)) if (!used.has(p)) used.set(p, d)
