@@ -10,6 +10,8 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { ErrorBox, Loading } from './basics.tsx'
 import { Section } from './Section.tsx'
+import { WhatsNew } from './WhatsNew.tsx'
+import { comparable } from '../update-home.ts'
 
 const OUTCOME: Record<NonNullable<HarnessUpdateRun['outcome']>, { text: string; tone: 'ok' | 'warn' | 'err' }> = {
   'updated': { text: 'Updated', tone: 'ok' },
@@ -115,7 +117,10 @@ export function HarnessCard({ info, error, waiting, down, finished, starting, on
         {!waiting && info?.binary && info.available && (
           <div className="mt-2.5" data-testid="harness-release">
             <b className="small">{info.downgrade ? `Older release: ${info.target} (installing it is a downgrade)` : `New release: ${info.target}`}</b>
-            <div className="mt-2"><Button disabled={starting} onClick={onUpdate}>{info.downgrade ? 'Downgrade' : 'Update'}</Button></div>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <Button disabled={starting} onClick={onUpdate}>{info.downgrade ? 'Downgrade' : 'Update'}</Button>
+              {!info.downgrade && comparable(info.version) && comparable(info.latest) && <WhatsNew from={info.version} to={info.latest} />}
+            </div>
           </div>
         )}
         {!waiting && !info?.binary && info?.available && (

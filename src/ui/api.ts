@@ -546,6 +546,8 @@ export interface HarnessUpdateRun {
   log: string[]
   childLog?: string[]
 }
+/** One release an update would bring (GET /api/harness/releases). `notes` is Markdown, null = not known. */
+export interface ReleaseNoteInfo { version: string; date: string | null; notes: string | null; url: string }
 export interface HarnessUpdateInfo {
   dir: string
   version: string | null
@@ -1044,6 +1046,8 @@ export const api = {
   createBot: (r: NewBotRequest) => postJSON<ActionResult>('/api/new-bot', r),
   machine: () => getJSON<{ ok: boolean; checks: MachineCheck[] }>('/api/machine'),
   harnessUpdate: (refresh = false) => getJSON<HarnessUpdateInfo>(`/api/harness/update${refresh ? '?refresh=1' : ''}`),
+  /** The releases between two versions, newest first: what an update would bring. */
+  harnessReleases: (from: string, to: string) => getJSON<{ releases: ReleaseNoteInfo[]; notes: boolean }>(`/api/harness/releases?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),
   // A checkout: the commit the page showed. A binary install: the release tag it showed.
   startHarnessUpdate: (to: { expect: string } | { version: string }) => postJSON<{ ok: true; id: string }>('/api/harness/update', to),
   setup: () => getJSON<SetupNow>('/api/setup'),
