@@ -159,6 +159,8 @@ export async function startExample(o: ExampleOpts): Promise<void> {
       machine: o.machine ?? noMachine(root),
       ...o.botAdmin,
     },
+    // The example machine has no real install to check: its update check answers "up to date".
+    harnessUpdate: { plan: async (dir: string) => ({ kind: 'plan', plan: { dir, branch: 'main', target: 'origin/main', oldSha: 'a'.repeat(40), newSha: 'a'.repeat(40), commits: [], ahead: 0, behind: 0, upToDate: true, depsChanged: false, move: { kind: 'ff', branch: 'main' } } }) },
     ...o.extra,
   } as unknown as Parameters<typeof startDaemon>[0])
 }

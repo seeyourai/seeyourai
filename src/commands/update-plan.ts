@@ -70,7 +70,7 @@ export async function whyNotClean(dir: string, oldSha: string, newSha?: string, 
   if (dirty.code !== 0) return `git diff failed: ${firstLine(dirty)}`
   if (dirty.stdout) {
     const files = list(dirty)
-    return `${dir} has uncommitted changes to ${plural(files.length, 'tracked file')} (${some(files)}). Commit or discard them first.`
+    return `This checkout has uncommitted changes to ${plural(files.length, 'tracked file')} (${some(files)}). Commit or discard them first.`
   }
   if (!newSha || newSha === oldSha) return null
   const added = await read('diff', '-z', '--name-only', '--no-renames', '--diff-filter=A', oldSha, newSha, '--')
@@ -97,12 +97,12 @@ export async function planUpdate(dir: string, o: { ref?: string; fetch?: boolean
   const { read: git, write } = gitIn(dir, exec)
   const blocked = (reason: string, more: { branch?: string | null; sha?: string } = {}): PlanResult => ({ kind: 'blocked', reason, ...more })
 
-  if ((await git('rev-parse', '--show-toplevel')).code !== 0) return blocked(`${dir} is not a git checkout, so it cannot be updated here. Update it the way it was installed.`)
+  if ((await git('rev-parse', '--show-toplevel')).code !== 0) return blocked('This copy has no git history, so it cannot be updated from here. Update it the way it was installed.')
   const sup = await git('rev-parse', '--show-superproject-working-tree')
   if (sup.code === 0 && sup.stdout) return { kind: 'vendored', superproject: sup.stdout }
 
   const head = await git('rev-parse', 'HEAD')
-  if (head.code !== 0) return blocked(`${dir} has no commit checked out`)
+  if (head.code !== 0) return blocked('This checkout has no commit checked out')
   const oldSha = head.stdout
   const sym = await git('symbolic-ref', '--quiet', '--short', 'HEAD')
   const branch = sym.code === 0 && sym.stdout ? sym.stdout : null
@@ -116,7 +116,7 @@ export async function planUpdate(dir: string, o: { ref?: string; fetch?: boolean
   const remoteOf = branch ? await git('config', '--get', `branch.${branch}.remote`) : null
   const remote = remoteOf?.code === 0 && remoteOf.stdout && remoteOf.stdout !== '.' ? remoteOf.stdout : 'origin'
   const remotes = await git('remote')
-  if (!remotes.stdout.split('\n').includes(remote)) return blocked(`${dir} has no git remote '${remote}' to update from`, at)
+  if (!remotes.stdout.split('\n').includes(remote)) return blocked(`This checkout has no git remote '${remote}' to update from`, at)
 
   if (o.fetch !== false) {
     const f = await write('fetch', '--quiet', '--tags', remote)
