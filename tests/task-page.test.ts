@@ -104,7 +104,7 @@ describe('the page', () => {
     expect(h).toContain('TASK-7')
     expect(h).toContain('>Queue</span>') // the board's word for To Do
     expect(h).toContain('data-priority="medium"')
-    expect(h).toContain('<h3 class="md-h">Plan</h3>')
+    expect(h).toContain('<h2>Plan</h2>')
     expect(h).toContain('<strong>one</strong>')
     expect(h).toContain('href="https://x.test/s"')
     // not an always-open form: no textarea for the description, no title box until tapped

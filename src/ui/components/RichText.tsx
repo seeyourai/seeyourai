@@ -4,9 +4,11 @@
 
 import { splitCode } from '../chat-code.ts'
 import { CodeBlock } from './CodeBlock.tsx'
+import { Markdown } from './Markdown.tsx'
 import { LinkedText } from './LinkedText.tsx'
 
-export function RichText({ text, bot }: { text: string; bot?: string }) {
+export function RichText({ text, bot, markdown = false }: { text: string; bot?: string; markdown?: boolean }) {
+  if (markdown) return <Markdown text={text} bot={bot} compact />
   return (
     <>
       {splitCode(text).map((c, i) => c.kind === 'code'

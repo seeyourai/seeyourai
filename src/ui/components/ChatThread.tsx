@@ -43,6 +43,7 @@ import { composerButton, fieldHeight } from '../talk-chat.ts'
 import { LinkedText } from './LinkedText.tsx'
 import { CodeBlock } from './CodeBlock.tsx'
 import { RichText } from './RichText.tsx'
+import { Markdown } from './Markdown.tsx'
 import { BotStatusRow, Ticks } from './ChatTicks.tsx'
 import { addTransferred, removeStaged, sendPlan, stagedViewerItems, type Staged } from '../chat-staging.ts'
 import { dragDepth, dragHasFiles, filesFromTransfer } from '../chat-transfer.ts'
@@ -80,7 +81,7 @@ import {
 import { useBotWorking } from '../useBotWorking.ts'
 
 /** One message body: text runs (code blocks set apart, addresses linked when `links`) and attachments, in order. */
-export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false }: {
+export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false, markdown = false }: {
   bot: string; text: string
   /** A picture or video was tapped: its address. */
   onOpen?: (url: string) => void; onLoad?: () => void
@@ -88,6 +89,8 @@ export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false
   onBroken?: (url: string) => void
   /** Show http(s) addresses as links (off: plain text). */
   links?: boolean
+  /** Draw the text as Markdown (a bot's message). Off: plain text (the person's own). */
+  markdown?: boolean
 }) {
   const blocks = groupParts(splitMarkers(bot, text))
   const media = { onOpen, onLoad, onBroken }
@@ -96,6 +99,7 @@ export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false
       {blocks.map((b, i) => {
         if (b.kind === 'album') return <Album key={i} images={b.images} {...media} />
         const p = b.part
+        if (p.kind === 'text' && markdown) return <Markdown key={i} text={p.text} bot={bot} compact />
         if (p.kind === 'text') {
           return splitCode(p.text).map((c, j) => c.kind === 'code'
             ? <CodeBlock key={`${i}.${j}`} code={c.code} copy={c.copy} lang={c.lang} />
@@ -683,7 +687,7 @@ function MessageRow({
           <div className={`chat-bubble${pending ? ` ${pending.state}` : ''}`} {...gestures}>
             {quote && <QuoteHeader quote={quote} onTap={onQuote} />}
             {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
-            {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} />}
+            {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} markdown={line.direction === 'out'} />}
             <div className="chat-meta tiny faint">
               <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
             </div>
@@ -749,7 +753,7 @@ export function TelegramBubble({ bot, item, youLabel, botLabel, onOpen, onBroken
     <div className={`chat-row ${item.direction}`}>
       <div className="chat-col">
         <div className="chat-bubble">
-          {item.text && <RichText text={item.text} bot={bot} />}
+          {item.text && <RichText text={item.text} bot={bot} markdown={item.direction === 'out'} />}
           {parts.length > 0 && <MediaParts parts={parts} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} />}
           {gone.length > 0 && <div className="chat-other-files tiny faint">{gone.map(m => `📎 ${m.name} ${goneNote(m)}`).join(', ')}</div>}
           {item.files && <div className="chat-other-files tiny faint">📎 {item.files.join(', ')}</div>}
