@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createElement, type ReactElement } from 'react'
+import { createElement, type FunctionComponent, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { detailsHref, talkHref } from '../src/ui/links.ts'
@@ -21,6 +21,9 @@ const { parseRoute, destOf } = (await ui('App.tsx')) as { parseRoute(p: string):
 const { NotificationsView } = (await ui('views/NotificationsView.tsx')) as { NotificationsView: () => null }
 const { App } = (await ui('App.tsx')) as { App: () => null }
 const { AppLayout } = (await ui('components/AppLayout.tsx')) as { AppLayout: (p: { route: Route; signOut: (() => void) | null; children?: unknown }) => null }
+const { Button } = (await ui('components/ui/button.tsx')) as { Button: FunctionComponent<any> }
+const { SidebarProvider } = (await ui('components/ui/sidebar.tsx')) as { SidebarProvider: FunctionComponent<any> }
+const { NavMenu } = (await ui('components/NavMenu.tsx')) as { NavMenu: FunctionComponent<{ count?: number }> }
 const { MenuPanel, pageActions } = (await ui('components/NavMenu.tsx')) as {
   MenuPanel: (p: { items: ReturnType<typeof menuItems>; id: string; onPick?: () => void; actions: { back(): void; forward(): void; reload(): void } }) => ReactElement
   pageActions: { back(): void; forward(): void; reload(): void }
@@ -278,14 +281,16 @@ describe('the phone menu', () => {
   test('draws one plain "Other" label, not a link, with no nested group, above the Other rows', () => {
     const html = renderToStaticMarkup(createElement(MenuPanel, { items: at('/'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))
     expect(html.split('menu-label').length - 1).toBe(1)
-    expect(html).toContain(`<div class="menu-label" role="presentation">${OTHER_LABEL}</div>`)
+    expect(html).toMatch(new RegExp(`<div class="menu-label[^"]*" role="presentation">${OTHER_LABEL}</div>`))
     expect(html).not.toContain('>More<')
     expect(html).not.toContain('menu-i sub')
     expect(html.indexOf('Schedules')).toBeLessThan(html.indexOf('menu-label'))
     expect(html.indexOf('menu-label')).toBeLessThan(html.indexOf('Notifications'))
     // Every row has the same class, so the same indent.
-    const rows = [...html.matchAll(/<a class="(menu-i[^"]*)"/g)].map(m => m[1]!.replace(' on', ''))
-    expect(new Set(rows)).toEqual(new Set(['menu-i']))
+    const rows = [...html.matchAll(/<a [^>]*?class="([^"]*)"/g)].map(m => m[1]!.replace(' on', ''))
+    expect(rows.length).toBeGreaterThan(5)
+    expect(new Set(rows).size).toBe(1)
+    expect([...rows][0]).toContain('menu-i')
   })
 
   test('draws every row as a link, the current one marked, and a count on its row', () => {
@@ -299,8 +304,21 @@ describe('the phone menu', () => {
     expect(html.split('menu-badge').length - 1).toBe(1)
     // Back, Forward and Reload close it, and are the only rows that are not links (their own tests are below).
     expect(html.endsWith('Reload</span></button></nav>')).toBe(true)
+    // The count is a shared Badge.
+    expect(html).toMatch(/data-slot="badge" data-variant="count" class="[^"]*menu-badge[^"]*" aria-label="4 waiting"/)
     expect(html.split('<button').length - 1).toBe(3)
     expect(renderToStaticMarkup(createElement(MenuPanel, { items: at('/'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))).not.toContain('menu-badge')
+  })
+})
+
+describe('the Menu button in the header', () => {
+  const draw = (count: number) => renderToStaticMarkup(createElement(SidebarProvider, null, createElement(NavMenu, { count })))
+  test('is a shared Button, closed, with the count in a shared Badge only when bots need you', () => {
+    const html = draw(3)
+    expect(html).toMatch(/<button data-slot="button"[^>]*class="[^"]*menu-btn[^"]*"[^>]*aria-label="Menu" aria-expanded="false" aria-haspopup="dialog"/)
+    expect(html).toMatch(/data-slot="badge" data-variant="count" class="[^"]*menu-badge on-btn[^"]*" aria-label="3 need you"/)
+    expect(draw(1)).toContain('aria-label="1 needs you"')
+    expect(draw(0)).not.toContain('menu-badge')
   })
 })
 
@@ -311,7 +329,7 @@ describe('Back, Forward and Reload', () => {
     if (Array.isArray(node)) { for (const n of node) buttons(n, out); return out }
     const e = node as El
     if (!e || typeof e !== 'object') return out
-    if (e.type === 'button') out.push(e)
+    if (e.type === Button) out.push(e)
     return buttons(e.props?.children, out)
   }
   const none = { back() {}, forward() {}, reload() {} }
@@ -319,7 +337,9 @@ describe('Back, Forward and Reload', () => {
   test('are the last three rows, in that order, each a button', () => {
     const html = renderToStaticMarkup(createElement(MenuPanel, { items: menuItems({ kind: 'tab', tab: 'home' }), id: 'm', actions: none }))
     expect(html.split('<button').length - 1).toBe(3)
-    expect(html).toMatch(/Back<\/span><\/button><button[^>]*><span[^>]*>→<\/span><span class="l">Forward<\/span><\/button><button[^>]*><span[^>]*>↻<\/span><span class="l">Reload<\/span><\/button><\/nav>$/)
+    expect(html).toMatch(/>Back<\/span><\/button><button[^>]*><span[^>]*>→<\/span><span class="l[^"]*">Forward<\/span><\/button><button[^>]*><span[^>]*>↻<\/span><span class="l[^"]*">Reload<\/span><\/button><\/nav>$/)
+    // Shared Buttons, 44px rows, still carrying the marker class.
+    expect(html.split('data-slot="button"').length - 1).toBe(html.split('menu-i ').length - 1)
     // The places and pages above them are links.
     expect(html.lastIndexOf('</a>')).toBeLessThan(html.indexOf('<button'))
   })

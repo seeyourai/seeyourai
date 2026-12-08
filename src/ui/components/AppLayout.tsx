@@ -22,6 +22,7 @@ import { BotTopbar } from './BotTopbar.tsx'
 import { NavMenu } from './NavMenu.tsx'
 import { OpenInAppBar } from './OpenInApp.tsx'
 import { Wordmark } from './Wordmark.tsx'
+import { Button } from './ui/button.tsx'
 import { SidebarProvider } from './ui/sidebar.tsx'
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs.tsx'
 import { TooltipProvider } from './ui/tooltip.tsx'
@@ -64,7 +65,7 @@ function PageHead({ route }: { route: Route }) {
 }
 
 function SignOut({ onSignOut }: { onSignOut: () => void }) {
-  return <button className="btn ghost slim nav-signout" onClick={onSignOut} title="Sign out of this shared device">🔒 Sign out</button>
+  return <Button variant="outline" size="sm" className="nav-signout" onClick={onSignOut} title="Sign out of this shared device">🔒 Sign out</Button>
 }
 
 /** The Menu button, with how many bots need you (the same shared read as the list). */
