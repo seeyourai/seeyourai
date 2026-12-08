@@ -51,6 +51,15 @@ describe('BotAdmin, BotRemove and Removed', async () => {
     expect(at('BotRemove')).toBeGreaterThan(at('BotConfigPanel'))
     expect(at('BotRemove')).toBeGreaterThan(at('ChannelStatusPanel'))
   })
+  test('the Settings sections have keys of their own: two siblings sharing a key leave sections behind on a bot switch', async () => {
+    // Seen on a phone: Settings of bot A, then Settings of bot B, then B's Chat left A's Picture and
+    // "This bot" sections above the tab row. React drops all but one child of a repeated key.
+    const src = await Bun.file(new URL('../src/ui/views/BotPage.tsx', import.meta.url)).text()
+    const settings = src.slice(src.indexOf("{tab === 'settings' && ("))
+    const keys = [...settings.matchAll(/<\w+ key=\{([^}]+)\}/g)].map(m => m[1])
+    expect(keys.length).toBeGreaterThan(5)
+    expect(new Set(keys).size).toBe(keys.length)
+  })
   test('removed: what was done, and the way back', () => {
     const h = renderToStaticMarkup(createElement(Removed, { bot: 'helperbot', did: ['Its declaration is deleted.'] }))
     expect(h).toContain('helperbot is removed')
