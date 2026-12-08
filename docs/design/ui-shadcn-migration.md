@@ -65,8 +65,11 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    ✅ **The Work timeline** (done: `Timeline.tsx`, which the Board's Timeline tab and the card page also show): a `Card` of
    `Item`s per day, the "by" tag a `Badge`, Details and Load older `Button`s. The `.tl-*` rules are gone; `tl-row`,
    `is-status`, `tl-expand`, `tl-details` and `tl-bot` stay as marker class names the media scenes look for.
-3. **Schedules** (`ScheduleDetailView.tsx`, `AgendaView.tsx`, `GridView.tsx`): medium, ~40 classes and
-   their rules; `Tabs` for the day/week switch.
+3. ✅ **Schedules** (done: `ScheduleDetailView.tsx`, `AgendaView.tsx`, `GridView.tsx`, and the List/Week switch in
+   `AppLayout.tsx`): the switch is `Tabs`, the filters `Button` chips with a `Switch` and an `Input`, the rows `Item`s in a
+   `Card`, a schedule's facts a `PropertyList`, the headings `Section`s. The `.sd-*`, `.run-*` rules, `.row-link`, `.item`,
+   `.sched-*` and `.view-switch` are gone; `sd`, `run-row`, `run-name`, `run-mark`, `run-ok`/`run-warn`/`run-err`,
+   `row-link` and `go` stay as marker class names the tests and media scenes look for.
 4. **Home** (`HomeView.tsx`, `WorkSections.tsx`, `HomeUpdate.tsx`, `Disclosure.tsx`): medium, ~60 classes;
    the most seen page, so after the patterns are settled on the smaller ones.
 5. **A bot's page** (`BotPage.tsx`, `BotTabs.tsx`, `BotAdmin.tsx`, the settings panels): large, ~130

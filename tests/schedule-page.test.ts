@@ -157,7 +157,7 @@ describe('every place a schedule is listed links to its page', () => {
     const shown = visibleRows(rows, { ...NO_FILTER, problemsFirst: true })
     const html = render(createElement(agenda.RunHistory!, { data: runs, rows: shown }))
     expect(hrefs(html)).toEqual(shown.map(r => scheduleHref(r.bot, r.name)))
-    expect(html.match(/class="go"/g)).toHaveLength(6)
+    expect(html.match(/class="go /g)).toHaveLength(6)
     expect(html).toContain('error: Login expired')
   })
 
@@ -196,7 +196,7 @@ describe('the filters', () => {
 
   test('the chosen bot is marked, and the order switch says it is on', () => {
     const html = render(createElement(agenda.Filters!, { ...props, prefs: { bot: 'helperbot', problemsFirst: true } }))
-    expect(html).toMatch(/class="chip on"[^>]*aria-pressed="true"[^>]*>[^]*?helperbot/)
+    expect(html).toMatch(/aria-pressed="true"[^>]*>[^]*?helperbot/)
     expect(html).toContain('aria-checked="true"')
   })
 
@@ -255,6 +255,17 @@ describe("a schedule's page", () => {
     const h = html()
     for (const w of ['error: Login expired · Please run /login', 'took 1m 36s', 'missed · was due', 'run-err', 'run-ok', 'run-warn', 'Last 24 h: 1 of 2 ran']) expect(h).toContain(w)
     expect(html({ ...detail, runs: [] })).toContain('Nothing was due, and nothing ran')
+  })
+
+  test('is built from the shared components: sections, property rows and cards, none of the old classes', () => {
+    const h = html()
+    expect(h).toContain('data-slot="section-title"')
+    expect(h).toContain('data-slot="property-list"')
+    expect(h).toContain('data-slot="property"')
+    expect(h).toContain('data-slot="item"')
+    for (const old of ['class="card"', 'class="h2"', 'sd-facts', 'class="item ']) expect(h).not.toContain(old)
+    // `sd` stays as the marker class the media scenes look for.
+    expect(h).toContain('sd ')
   })
 
   test('says where the file is, and has no button but Copy (nothing here changes a schedule)', () => {

@@ -249,15 +249,11 @@ button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; 
   .split > .split-main { width: 100%; }
 }
 
-/* Above a page: where it sits (More's pages), or which view (Schedules: List or Week). */
+/* Above a page: where it sits (More's pages). */
 .page-crumb { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 13px; color: var(--text-faint); }
 .page-crumb a { color: var(--text-dim); }
 .page-crumb a:hover { color: var(--text); }
 .page-crumb [aria-current] { color: var(--text); font-weight: 600; }
-.view-switch { display: inline-flex; gap: 2px; padding: 2px; margin: 0 0 14px; border: 1px solid var(--border); border-radius: 999px; }
-.view-switch a { padding: 4px 14px; border-radius: 999px; font-size: 13px; color: var(--text-dim); }
-.view-switch a:hover { color: var(--text); }
-.view-switch a.on { background: var(--raised); color: var(--text); }
 
 /* Setup has the header at every width, with the brand and no Menu. */
 .shell.bare .topbar { display: flex; margin: -22px -24px 16px; padding: 6px 24px; }
@@ -276,7 +272,6 @@ button.menu-i { width: 100%; border: 0; background: transparent; font: inherit; 
   /* The descriptor beside the name is desktop chrome; on a phone the current view earns the space. */
   .wordmark .sub { display: none; }
   /* The week grid is for a wide screen; a phone has the list (/schedules/week still opens). */
-  .view-switch { display: none; }
   /* Talk (the chat) is exactly as tall as the visible screen: the page does not scroll, the message list does.
      dvh (vh first, for a browser without it) follows the address bar as it collapses; ChatThread's `fit` sizes
      the list to what is left. The column scrolls only if something taller than the screen is open in it. */
@@ -492,51 +487,7 @@ a.botrow:hover { background: var(--hover); }
 /* ---------- tables / rows ---------- */
 
 .list { display: flex; flex-direction: column; }
-.item {
-  display: flex; align-items: center; gap: 10px;
-  padding: 9px 2px; border-bottom: 1px solid var(--border-soft);
-}
-.item:last-child { border-bottom: 0; }
-.item .when { font-family: var(--mono); font-size: 12px; color: var(--text-faint); width: 84px; flex: none; }
-.run-row { align-items: flex-start; }
-.run-row .dot { margin-top: 5px; }
-.run-row [data-slot=avatar] { margin-top: 1px; }
-.run-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.run-last { margin-top: 2px; overflow-wrap: anywhere; }
-.run-mark { display: inline-block; width: 1em; text-align: center; font-weight: 700; }
-.run-ok { color: var(--ok); }
-.run-warn { color: var(--warn); }
-.run-err { color: var(--err); }
-/* A row that opens a schedule (views/AgendaView.tsx): the whole row is the link, with a chevron. */
-.row-link { color: inherit; }
-.item.row-link, a.row-link.row { border-radius: 6px; }
-.row-link:hover { background: var(--raised); }
-.row-link .go { margin-left: 6px; color: var(--text-faint); font-size: 18px; line-height: 1; flex: none; }
-.row-link:hover .go { color: var(--text); }
-.run-row.row-link { padding-left: 6px; padding-right: 6px; align-items: center; }
-.run-row.row-link .dot, .run-row.row-link [data-slot=avatar] { align-self: flex-start; }
-.card a.row-link.row { margin: -6px; padding: 6px; }
-/* The filters above the list: the bot, problems first, words in the name. */
-.sched-filters { display: flex; flex-direction: column; gap: 8px; margin: 0 0 4px; }
 button.chip { font: inherit; font-size: 12px; }
-.field.sched-search { font-family: inherit; flex: 1 1 160px; min-width: 0; max-width: 280px; padding: 5px 11px; font-family: inherit; font-size: 12px; border-radius: 999px; }
-
-/* One schedule's page (views/ScheduleDetailView.tsx). */
-.sd { max-width: 820px; }
-.sd-on { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
-.sd-on a { color: var(--info); }
-.sd-facts { margin: 0; display: flex; flex-direction: column; gap: 10px; }
-.sd-facts > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; align-items: baseline; }
-.sd-facts dt { color: var(--text-faint); font-size: 12px; }
-.sd-facts dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
-/* The prompt flows with the page: a long one scrolls the page, not a small box. */
-.sd-run .when { width: 92px; white-space: nowrap; }
-.sd-run-text { min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 560px) {
-  .sd-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .sd-run { align-items: flex-start; }
-  .sd-run .when { width: 92px; white-space: nowrap; }
-}
 
 .bar { height: 6px; border-radius: 999px; background: var(--raised); overflow: hidden; }
 .bar > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent-from), var(--accent-to)); }
