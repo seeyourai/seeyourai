@@ -79,3 +79,46 @@ test('New bot, in setup: the settled choices are not asked again, and Remote Con
   expect(h).toContain('Remote Control')
   expect(switches(h).filter(s => /aria-checked="true"/.test(s))).toHaveLength(1)
 })
+
+// Speech setup and "Runs on", on the shared components: the same words, buttons and values as before, none of the
+// old classes. (No DOM: the parts that take their state as props are drawn to markup; the rest is read as source.)
+const { Missing, Working, ByHand } = (await ui('components/SpeechSetup.tsx')) as Record<'Missing' | 'Working' | 'ByHand', (p: Record<string, unknown>) => import('react').ReactElement>
+const status = (more: object = {}) => ({
+  host: 'demo-host', running: false,
+  plan: { ready: false, can: true, parts: [{ id: 'model', label: 'speech model', state: 'setup', path: '', detail: '' }], will: ['Download the model.'], download: { bytes: 488_000_000 }, manual: [{ text: 'Install it:', command: 'brew install whisper-cpp' }] },
+  ...more,
+})
+
+test('Speech setup: what is missing, the one button with its size, and what it will do', () => {
+  const h = renderToStaticMarkup(createElement(Missing, { s: status(), busy: false, onStart: () => {} }))
+  expect(h).toContain('Set up speech')
+  expect(h).toContain('the speech model')
+  expect(h).toContain('Download the model.')
+  expect(h).toMatch(/<button[^>]*data-slot="button"[^>]*>Set up speech on this machine \(about 500 MB\)<\/button>/)
+  expect(h).not.toMatch(/disabled=""/)
+  expect(renderToStaticMarkup(createElement(Missing, { s: status(), busy: true, onStart: () => {} }))).toMatch(/<button[^>]*disabled=""/)
+})
+
+test('Speech setup, by hand: the commands, and no button to press', () => {
+  const h = renderToStaticMarkup(createElement(ByHand, { s: status({ plan: { ...status().plan, can: false } }) }))
+  expect(h).toContain('brew install whisper-cpp')
+  expect(h).not.toContain('<button')
+})
+
+test('Speech setup, working: a progress bar at the real fraction, and Stop', () => {
+  const h = renderToStaticMarkup(createElement(Working, { s: status({ running: true, progress: { step: 'model', text: 'Downloading', done: 100e6, total: 400e6 } }), busy: false, onStop: () => {} }))
+  expect(h).toContain('Downloading: 100 of 400 MB')
+  expect(h).toMatch(/role="progressbar"[^>]*aria-valuenow="25"|aria-valuenow="25"[^>]*role="progressbar"/)
+  expect(h).toContain('>Stop</button>')
+  const idle = renderToStaticMarkup(createElement(Working, { s: status({ running: true }), busy: false, onStop: () => {} }))
+  expect(idle).toContain('Starting')
+  expect(renderToStaticMarkup(createElement(Working, { s: status({ running: true, elsewhere: true }), busy: false, onStop: () => {} }))).not.toContain('>Stop<')
+})
+
+test('Speech setup and Runs on use no old-style form or button classes', async () => {
+  for (const f of ['SpeechSetup', 'ProviderPanel']) {
+    const src = await Bun.file(new URL(`../src/ui/components/${f}.tsx`, import.meta.url)).text()
+    expect(src).not.toMatch(/className="[^"]*\b(btn|field|bar|card|choice|field-err)\b/)
+    expect(src).not.toMatch(/<(button|select|input|label)[ >]/)
+  }
+})

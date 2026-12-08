@@ -5,6 +5,15 @@ import { useEffect, useState } from 'react'
 import { api, type ModelList, type OllamaModel, type ProviderState } from '../api.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { contextOnPick } from '../provider-pick.ts'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Section } from '@/components/Section'
+import { Field, Pick, Toggle } from './form-parts.tsx'
+
+/** Radix Select has no empty value: "nothing picked" is this word on the way in and out. */
+export const NONE = '__none__'
 
 /** Smallest context worth running Claude Code in. */
 export const MIN_CONTEXT = 32768
@@ -57,17 +66,18 @@ export function doubts(model: string, context: string, list: ModelList | null): 
 }
 
 export const Warn = ({ children }: { children: React.ReactNode }) => (
-  <div className="small text-warn mt-2 wrap-anywhere">{children}</div>
+  <div className="mt-2 text-xs wrap-anywhere text-warn">{children}</div>
 )
 
 /** An Antigravity bot's "Runs on": shown, not chosen. Switching a bot to or from Antigravity is BOT_HARNESS in its .env, below. */
 export function AgyRunsOn() {
   return (
-    <div data-testid="provider-panel" className="border border-line rounded-[8px] p-3 mb-3">
-      <div className="mono-sm mb-2.5">Runs on</div>
-      <div className="small row gap-1.5 min-h-8" data-testid="runs-on-agy"><b>Antigravity</b><span className="tiny faint">Google’s agy CLI, experimental</span></div>
-      <div className="tiny faint mt-1.5">Chosen by BOT_HARNESS in the keys below. Its model is picked in Model &amp; effort above.</div>
-    </div>
+    <Card size="sm" className="mb-3 gap-0 px-3.5" data-testid="provider-panel">
+      <Section title="Runs on">
+        <div className="flex min-h-8 items-center gap-1.5 text-[13px]" data-testid="runs-on-agy"><b>Antigravity</b><span className="text-[11px] text-faint">Google’s agy CLI, experimental</span></div>
+        <div className="text-[11px] text-faint">Chosen by BOT_HARNESS in the keys below. Its model is picked in Model &amp; effort above.</div>
+      </Section>
+    </Card>
   )
 }
 
@@ -130,118 +140,112 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
 
   const models = list?.ok ? list.models : []
   const known = models.find(m => same(m.name, model))
+  const cmdChoice = (text: string) => (
+    <Toggle className="mt-2.5" checked={applyCmd} onCheckedChange={v => { setApplyCmd(v); setDone(null) }}
+      hint={<span className="mono-sm mt-1 block wrap-anywhere text-foreground">{text}</span>}>
+      Also change BOT_CMD to
+    </Toggle>
+  )
   return (
-    <div data-testid="provider-panel" className="border border-line rounded-[8px] p-3 mb-3">
-      <div className="mono-sm mb-2.5">Runs on</div>
-      <div className="row gap-4 flex-wrap" role="radiogroup" aria-label="Runs on">
-        {(['claude', 'ollama'] as const).map(v => (
-          <label key={v} className="small row gap-1.5 cursor-pointer min-h-8">
-            <input type="radio" name={`provider-${bot}`} value={v} checked={on === v} disabled={busy}
-              onChange={() => { setOn(v); setApplyCmd(false); setErr(null); setDone(null) }} />
-            {v === 'claude' ? 'Claude' : 'Ollama'}
-            <span className="tiny faint">{v === 'claude' ? 'your login' : 'a local model'}</span>
-          </label>
-        ))}
-      </div>
+    <Card size="sm" className="mb-3 gap-0 px-3.5" data-testid="provider-panel">
+      <Section title="Runs on">
+        <div className="flex flex-wrap gap-x-4" role="radiogroup" aria-label="Runs on">
+          {(['claude', 'ollama'] as const).map(v => (
+            <Pick key={v} name={`provider-${bot}`} value={v} checked={on === v} disabled={busy}
+              onChange={() => { setOn(v); setApplyCmd(false); setErr(null); setDone(null) }}>
+              {v === 'claude' ? 'Claude' : 'Ollama'} <span className="text-[11px] text-faint">{v === 'claude' ? 'your login' : 'a local model'}</span>
+            </Pick>
+          ))}
+        </div>
+      </Section>
       {state.refused && <Warn>As saved, this bot will not launch: {state.refused}</Warn>}
 
       {on === 'ollama' && (
-        <div className="mt-2.5">
-          <label className="small muted block mb-1" htmlFor="provider-model">Model</label>
-          <div className="row gap-2">
-            {list?.ok && models.length > 0 ? (
-              <select id="provider-model" className="field min-w-0 w-full"
-                value={known?.name ?? model} onChange={e => pickModel(e.target.value)}>
-                {!model && <option value="">Pick a model…</option>}
-                {model && !known && <option value={model}>{model} (not installed)</option>}
-                {models.map(m => <option key={m.name} value={m.name}>{modelLabel(m)}</option>)}
-              </select>
-            ) : (
-              <input id="provider-model" className="field w-full" value={model} placeholder="model name"
-                onChange={e => { setModel(e.target.value); setDone(null) }} />
-            )}
-            <button className="btn ghost" onClick={loadModels} disabled={!list} title="Ask Ollama again" aria-label="Ask Ollama again">↻</button>
-          </div>
-          {!list && <div className="tiny faint mt-1.5">Asking Ollama…</div>}
-          {list?.ok && <div className="tiny faint mt-1.5 wrap-anywhere">{models.length ? `${models.length} installed at ${list.url}` : `Ollama runs at ${list.url}, but has no models. Get one that can use tools (ollama.com/search?c=tools): ollama pull <model>`}</div>}
+        <div className="mt-3">
+          <Field id="provider-model" label="Model">
+            <div className="flex gap-2">
+              {list?.ok && models.length > 0 ? (
+                <Select value={known?.name ?? (model || NONE)} onValueChange={v => pickModel(v === NONE ? '' : v)}>
+                  <SelectTrigger id="provider-model" className="w-full min-w-0 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {!model && <SelectItem value={NONE} className="max-desk:min-h-11 pointer-coarse:min-h-11">Pick a model…</SelectItem>}
+                    {model && !known && <SelectItem value={model} className="max-desk:min-h-11 pointer-coarse:min-h-11">{model} (not installed)</SelectItem>}
+                    {models.map(m => <SelectItem key={m.name} value={m.name} className="max-desk:min-h-11 pointer-coarse:min-h-11">{modelLabel(m)}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input id="provider-model" value={model} placeholder="model name" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                  onChange={e => { setModel(e.target.value); setDone(null) }} />
+              )}
+              <Button variant="outline" onClick={loadModels} disabled={!list} title="Ask Ollama again" aria-label="Ask Ollama again">↻</Button>
+            </div>
+          </Field>
+          {!list && <div className="mt-1.5 text-[11px] text-faint">Asking Ollama…</div>}
+          {list?.ok && <div className="mt-1.5 text-[11px] wrap-anywhere text-faint">{models.length ? `${models.length} installed at ${list.url}` : `Ollama runs at ${list.url}, but has no models. Get one that can use tools (ollama.com/search?c=tools): ollama pull <model>`}</div>}
           {list && !list.ok && <Warn>{list.reason}. Start it and press ↻ to choose from a list.</Warn>}
 
-          <label className="small muted block mt-2.5 mb-1 mx-0" htmlFor="provider-context">
-            Context <span className="tiny faint">tokens, the model’s num_ctx</span>
-          </label>
-          <input id="provider-context" className="field w-[140px] flex-none" inputMode="numeric" value={context}
-            placeholder={String(MIN_CONTEXT)} onChange={e => { setContext(e.target.value); setDone(null) }} />
+          <div className="mt-4">
+            <Field id="provider-context" label="Context" hint="tokens, the model’s num_ctx">
+              <Input id="provider-context" className="w-[140px] flex-none" inputMode="numeric" value={context}
+                placeholder={String(MIN_CONTEXT)} onChange={e => { setContext(e.target.value); setDone(null) }} />
+            </Field>
+          </div>
           {model && doubts(model, context, list).map(d => <Warn key={d}>{d}</Warn>)}
 
-          <div className="small muted mt-3" id={`replies-${bot}`}>How it answers</div>
-          <div role="radiogroup" aria-labelledby={`replies-${bot}`}>
-            {REPLIES.map(([v, title, what]) => (
-              <label key={v} className="small row gap-2 mt-1.5 cursor-pointer items-start">
-                <input type="radio" name={`replies-${bot}`} value={v} checked={replies === v} disabled={busy} onChange={() => { setReplies(v); setApplyCmd(false); setDone(null); setErr(null) }} />
-                <span>{title}<span className="tiny faint block">{what}</span></span>
-              </label>
-            ))}
-          </div>
+          <Section title="How it answers" className="mt-4">
+            <div role="radiogroup" aria-label="How it answers">
+              {REPLIES.map(([v, title, what]) => (
+                <Pick key={v} name={`replies-${bot}`} value={v} checked={replies === v} disabled={busy} hint={what}
+                  onChange={() => { setReplies(v); setApplyCmd(false); setDone(null); setErr(null) }}>{title}</Pick>
+              ))}
+            </div>
+          </Section>
           {replies && replies !== 'tool' && <Warn>What it wrote last, also about files or tool output, then reaches everyone who can open the chat.</Warn>}
           {replies === 'text' && cmd && <Warn>Needs the BOT_CMD change below.</Warn>}
 
-          <div className="small muted mt-3">An Ollama bot gives up</div>
-          <ul className="small mt-1 mb-0 mx-0 pl-[18px]">{GIVES_UP.map(g => <li key={g}>{g}</li>)}</ul>
+          <Section title="An Ollama bot gives up" className="mt-4">
+            <ul className="m-0 list-disc pl-[18px] text-xs">{GIVES_UP.map(g => <li key={g}>{g}</li>)}</ul>
+          </Section>
 
           {(state.blocker || state.notes.length > 0 || cmd) && (
-            <div className="border-t border-line mt-3 pt-2.5">
-              <div className="small muted">Also needed for this bot</div>
+            <Section title="Also needed for this bot" className="mt-4 border-t border-line pt-3">
               {state.blocker && <Warn><b>Launch would refuse it:</b> {state.blocker}</Warn>}
-              {state.notes.length > 0 && <ul className="small mt-1.5 mb-0 mx-0 pl-[18px] wrap-anywhere">{state.notes.map(n => <li key={n}>{n}</li>)}</ul>}
-              {cmd && (
-                <label className="small row gap-2 mt-2.5 cursor-pointer items-start">
-                  <input type="checkbox" checked={applyCmd} onChange={e => { setApplyCmd(e.target.checked); setDone(null) }} />
-                  <span className="min-w-0">
-                    Also change BOT_CMD to
-                    <span className="mono-sm block wrap-anywhere mt-1">{cmd}</span>
-                  </span>
-                </label>
-              )}
+              {state.notes.length > 0 && <ul className="m-0 list-disc pl-[18px] text-xs wrap-anywhere">{state.notes.map(n => <li key={n}>{n}</li>)}</ul>}
+              {cmd && cmdChoice(cmd)}
               {state.mcpSnippet && (
                 <>
-                  <div className="small mt-2.5">For the bot’s .mcp.json (add it by hand, next to what is there):</div>
-                  <pre className="mono-sm whitespace-pre-wrap wrap-anywhere mt-1 mb-0 mx-0">{state.mcpSnippet}</pre>
+                  <div className="mt-2.5 text-xs">For the bot’s .mcp.json (add it by hand, next to what is there):</div>
+                  <pre className="mono-sm m-0 mt-1 whitespace-pre-wrap wrap-anywhere">{state.mcpSnippet}</pre>
                 </>
               )}
-            </div>
+            </Section>
           )}
         </div>
       )}
 
       {on === 'claude' && was === 'ollama' && (
-        <div className="small mt-2.5">
+        <div className="mt-3 text-xs">
           Back to Claude: it runs on your login again, and the provider keys leave the .env.
-          <ul className="mt-1 mb-0 mx-0 pl-[18px] wrap-anywhere">
+          <ul className="m-0 mt-1 list-disc pl-[18px] wrap-anywhere">
             <li>BOT_CMD stays as it is. Channels or flags taken out for Ollama do not come back: set them below.</li>
             <li>Its Ollama conversations stay in {state.configDir}; the Claude session will not see them.</li>
           </ul>
           {state.mute && (
             <div data-testid="provider-mute">
               <Warn><b>It will not be able to answer in web chat:</b> BOT_CMD takes its reply tool away (--disallowedTools), and on Claude nothing posts its text instead.{state.mute.cmd ? '' : ' Take mcp__web__reply and mcp__web__react out of that list below.'}</Warn>
-              {state.mute.cmd && (
-                <label className="small row gap-2 mt-2.5 cursor-pointer items-start">
-                  <input type="checkbox" checked={applyCmd} onChange={e => { setApplyCmd(e.target.checked); setDone(null) }} />
-                  <span className="min-w-0">
-                    Also change BOT_CMD to
-                    <span className="mono-sm block wrap-anywhere mt-1">{state.mute.cmd}</span>
-                  </span>
-                </label>
-              )}
+              {state.mute.cmd && cmdChoice(state.mute.cmd)}
             </div>
           )}
         </div>
       )}
 
       {err && <div className="mt-2.5"><ErrorBox error={`Not saved: ${err}`} /></div>}
-      <div className="row gap-3 mt-3 flex-wrap">
-        <button className="btn" disabled={busy || !changed || (on === 'ollama' && (!model.trim() || !replies))} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
-        <span className="tiny faint">{done ?? 'Takes effect when it is restarted from here or with seeyourai bot restart. Until then, also after a crash or a restart by the bot itself, it stays on what it runs on now.'}</span>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button disabled={busy || !changed || (on === 'ollama' && (!model.trim() || !replies))} onClick={save}>{busy ? 'Saving…' : 'Save'}</Button>
+        <span className="text-[11px] text-faint">{done ?? 'Takes effect when it is restarted from here or with seeyourai bot restart. Until then, also after a crash or a restart by the bot itself, it stays on what it runs on now.'}</span>
       </div>
-    </div>
+    </Card>
   )
 }

@@ -1,7 +1,7 @@
 // New bot. The checks, the words and the work are the server's (commands/bot-new.ts);
 // this page asks it as you type and shows what it says.
 
-import { useEffect, useRef, useState, type ComponentProps, type InputHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, ApiError, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
@@ -10,15 +10,14 @@ import { SIGN_IN_PAGE } from '../../lib/claude/sign-in.ts'
 import { MachinePanel } from '../components/MachinePanel.tsx'
 import { talkHref } from '../links.ts'
 import { botTabHref } from '../bot-tabs.ts'
-import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, REPLIES, Warn } from '../components/ProviderPanel.tsx'
+import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, NONE, REPLIES, Warn } from '../components/ProviderPanel.tsx'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Section } from '@/components/Section'
+import { Field, FieldError, Pick, Toggle } from '../components/form-parts.tsx'
 import { cn } from '@/lib/utils'
 
 export function NewBotView({ made }: { made?: string }) {
@@ -44,44 +43,6 @@ const WHERE = [
 
 /** What was settled before the form (setup); the form then asks only for the rest. */
 export interface Settled { provider: 'claude' | 'ollama'; model?: string; context?: string; replies?: string; noThinking?: boolean; remoteControl?: boolean }
-
-/** A labelled field, the standard space under the one before it. */
-export function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: ReactNode; error?: string; children: ReactNode }) {
-  return (
-    <div className="mt-4 first:mt-0">
-      <Label htmlFor={id} className="mb-1.5 flex-wrap gap-x-1 text-xs leading-snug"><span>{label}</span>{hint && <span className="font-normal text-faint">{hint}</span>}</Label>
-      {children}
-      {error && <FieldError>{error}</FieldError>}
-    </div>
-  )
-}
-
-export function FieldError({ children }: { children: ReactNode }) {
-  return <div className="mt-1.5 text-xs wrap-anywhere text-err-text" role="alert">{children}</div>
-}
-
-/** One choice of a few (a native radio, in the brand colour): its words, and under them what it means. */
-export function Pick({ children, hint, className, ...input }: { children: ReactNode; hint?: ReactNode; className?: string } & Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'children'>) {
-  return (
-    <Label className={cn('min-h-11 cursor-pointer items-start gap-2.5 py-2 text-[13px] leading-snug font-normal has-disabled:cursor-default', className)}>
-      <input type="radio" className="mt-0.5 size-4 flex-none accent-brand" {...input} />
-      <span className="min-w-0">{children}{hint && <span className="block text-[11px] text-faint">{hint}</span>}</span>
-    </Label>
-  )
-}
-
-/** An on/off choice: its words and what it means at the left, the switch at the right. */
-export function Toggle({ children, hint, className, ...switchProps }: { children: ReactNode; hint?: ReactNode; className?: string } & Omit<ComponentProps<typeof Switch>, 'children'>) {
-  return (
-    <Label className={cn('min-h-11 cursor-pointer items-start justify-between gap-3 py-2 text-[13px] leading-snug font-normal', className)}>
-      <span className="min-w-0">{children}{hint && <span className="block text-[11px] text-faint">{hint}</span>}</span>
-      <Switch className="mt-0.5" {...switchProps} />
-    </Label>
-  )
-}
-
-/** Radix Select has no empty value: "nothing picked" is this word on the way in and out. */
-const NONE = '__none__'
 
 export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent(name)}` }: { settled?: Settled; madeAt?: (name: string) => string }) {
   const [r, setR] = useState<NewBotRequest>({ ...draft, ...(settled ? { ...settled, where: 'new' as const, repo: '', gitSync: undefined } : {}), consent: false })
