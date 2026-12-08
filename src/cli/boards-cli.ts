@@ -1,0 +1,30 @@
+// `seeyourai boards move`: the boards of this computer's bots into one boards folder. See commands/boards-move.ts.
+
+import { moveBoards } from '../commands/boards-move.ts'
+import { SEEYOURAI_HOME } from './context.ts'
+import type { Command } from './command.ts'
+
+const boards: Command = {
+  name: 'boards',
+  startsDaemon: false,
+  help: [
+    '  seeyourai boards move [--dry-run] [--bot NAME]   copy each bot\'s backlog/ into the install\'s boards folder (a space per bot), check every file, and leave the old folder as it was',
+    '     The folder is <brain root>/boards; the brain root is SEEYOURAI_BRAIN_ROOT or BRAIN_ROOT in ~/.seeyourai/config, else ~/.seeyourai/brain.',
+  ],
+  run: async args => {
+    const [verb, ...rest] = args
+    if (verb !== 'move') { process.stderr.write('usage: seeyourai boards move [--dry-run] [--bot NAME]\n'); process.exitCode = 2; return }
+    let bot: string | undefined
+    let dryRun = false
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === '--dry-run') dryRun = true
+      else if (rest[i] === '--bot' && rest[i + 1]) bot = rest[++i]
+      else { process.stderr.write(`seeyourai boards: unknown argument '${rest[i]}'\n`); process.exitCode = 2; return }
+    }
+    const r = await moveBoards({ home: SEEYOURAI_HOME, dryRun, bot })
+    process.stdout.write(`${r.text}\n`)
+    if (r.code) process.exitCode = r.code
+  },
+}
+
+export const boardsCommands: readonly Command[] = [boards]

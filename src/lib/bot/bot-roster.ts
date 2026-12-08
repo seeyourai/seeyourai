@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { parseEnvFile, type EnvRecord } from './env-file.ts'
 import { INSTRUCTIONS_FILES } from './instructions-file.ts'
 import { expandTilde, isDir } from '../core/paths.ts'
+import { noteBot } from './board-spaces.ts'
 import { deliveryOf } from './schedule-runs.ts'
 
 // --- one declaration ----------------------------------------------------------
@@ -144,6 +145,7 @@ export async function botRefs(opts: Omit<RosterOpts, 'hasSession'>): Promise<Bot
     }
   }
 
+  for (const r of refs.values()) noteBot(r.dir, r.name)
   return [...refs.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 

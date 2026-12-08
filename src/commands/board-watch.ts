@@ -19,9 +19,10 @@
 
 import { watch as fsWatch } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import { BOARD_DIR, reconcileBoard } from '../lib/bot/board.ts'
+import { boardDir } from '../lib/bot/board-spaces.ts'
 
 export interface WatchHandle { close(): void }
 
@@ -82,9 +83,10 @@ export function startBoardWatch(deps: BoardWatchDeps): BoardWatch {
 
   /** The folders to watch for a bot and, for each, whether a change of this name matters. */
   const targets = (b: Bot): { path: string; matters: (name: string | null) => boolean; child?: Record<string, string> }[] => {
-    const board = join(b.dir, BOARD_DIR)
+    const board = boardDir(b.dir)
     return [
-      { path: b.dir, matters: n => n === null || n === BOARD_DIR, child: { [BOARD_DIR]: board } },
+      ...(dirname(board) === b.dir ? [] : [{ path: dirname(board), matters: (n: string | null) => n === null || n === basename(board), child: { [basename(board)]: board } }]),
+      { path: b.dir, matters: n => n === null || n === BOARD_DIR, child: { [BOARD_DIR]: join(b.dir, BOARD_DIR) } },
       { path: board, matters: n => n === null || !TEMP(n), child: { tasks: join(board, 'tasks'), drafts: join(board, 'drafts') } },
       { path: join(board, 'tasks'), matters: n => n === null || (n.endsWith('.md') && !TEMP(n)) },
       { path: join(board, 'drafts'), matters: n => n === null || (n.endsWith('.md') && !TEMP(n)) },

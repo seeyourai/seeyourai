@@ -20,8 +20,9 @@ import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { prefixProblem, splitId } from './board-model.ts'
+import { boardDir, prefixClash } from './board-spaces.ts'
 import { renameIndexIds } from './board-feed.ts'
-import { BOARD_DIR, BoardError, DEFAULT_CONFIG, parseDoc, parseTask, readConfig, readConfigFile, serial, writeDoc } from './board.ts'
+import { BoardError, prefixesIn, DEFAULT_CONFIG, parseDoc, parseTask, readConfig, readConfigFile, serial, writeDoc } from './board.ts'
 
 const CARD_FOLDERS = ['tasks', 'completed', 'archive/tasks'] as const
 const IDEA_FOLDERS = ['drafts', 'archive/drafts'] as const
@@ -81,7 +82,7 @@ function rewriteIds(raw: string, olds: string[], to: string): string | null {
 }
 
 async function folderFiles(botDir: string, folder: string): Promise<{ file: string; raw: string }[]> {
-  const dir = join(botDir, BOARD_DIR, folder)
+  const dir = join(boardDir(botDir), folder)
   const names = (await readdir(dir).catch(() => [] as string[])).filter(n => n.endsWith('.md') && !n.startsWith('.')).sort().slice(0, MAX_FILES)
   const out: { file: string; raw: string }[] = []
   for (const file of names) {
@@ -115,7 +116,9 @@ export function renameBoardPrefix(botDir: string, want: string, o: { dryRun?: bo
     const bad = prefixProblem(want)
     if (bad) throw new BoardError(bad)
     const to = want.toUpperCase()
-    if (!(await stat(join(botDir, BOARD_DIR)).catch(() => null))) throw new BoardError('this bot has no board yet (no backlog/ folder)', 404)
+    const clash = prefixClash(to, botDir, prefixesIn)
+    if (clash) throw new BoardError(clash, 409)
+    if (!(await stat(boardDir(botDir)).catch(() => null))) throw new BoardError('this bot has no board yet (no backlog/ folder)', 404)
     const configText = await readConfigFile(botDir)
     const cfg = readConfig(configText)
     // Every prefix the board's cards may carry now, except the one it is going to.
@@ -162,12 +165,12 @@ export function renameBoardPrefix(botDir: string, want: string, o: { dryRun?: bo
     if (unchanged || o.dryRun) return result
     await o.afterPlan?.()
 
-    const confName = (await stat(join(botDir, BOARD_DIR, 'config.yml')).catch(() => null)) || !(await stat(join(botDir, BOARD_DIR, 'config.yaml')).catch(() => null)) ? 'config.yml' : 'config.yaml'
-    await writeFileAtomic(join(botDir, BOARD_DIR, confName), configWith(configText, to, aliases))
+    const confName = (await stat(join(boardDir(botDir), 'config.yml')).catch(() => null)) || !(await stat(join(boardDir(botDir), 'config.yaml')).catch(() => null)) ? 'config.yml' : 'config.yaml'
+    await writeFileAtomic(join(boardDir(botDir), confName), configWith(configText, to, aliases))
     for (const e of touched) {
-      const from = join(botDir, BOARD_DIR, e.folder, e.file)
+      const from = join(boardDir(botDir), e.folder, e.file)
       if ((await readFile(from, 'utf8').catch(() => null)) !== e.raw) throw new BoardError(`${e.folder}/${e.file} changed while the prefix was being renamed; run the command again to finish`, 409)
-      await writeFileAtomic(join(botDir, BOARD_DIR, e.folder, e.newFile), e.next)
+      await writeFileAtomic(join(boardDir(botDir), e.folder, e.newFile), e.next)
       if (e.newFile !== e.file) await rm(from, { force: true })
     }
     const map = (id: string) => {

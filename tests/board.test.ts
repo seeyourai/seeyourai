@@ -111,7 +111,9 @@ describe('changing the board', () => {
       const a = await changeBoard(dir, { action: 'add', title: 'Book the plumber', description: 'Before Friday.', assignee: ['@human'], labels: ['home'] }, NOW)
       expect(a.summary).toBe('added TASK-1 "Book the plumber" to To Do, assigned to @human')
       expect(await files(dir)).toEqual(['task-1 - Book-the-plumber.md'])
-      expect(await text(dir, 'task-1 - Book-the-plumber.md')).toBe([
+      const written = await text(dir, 'task-1 - Book-the-plumber.md')
+      expect(written).toMatch(/^uid: task_[0-9a-f]{32}$/m) // the card's permanent id, next to the key
+      expect(written.replace(/^uid: .*\n/m, '')).toBe([
         '---', 'id: TASK-1', 'title: Book the plumber', 'status: To Do', 'assignee:', "  - '@human'", "created_date: '2026-12-05 10:30'",
         'labels:', '  - home', 'dependencies: []', 'ordinal: 1000', '---', '', '## Description', '',
         '<!-- SECTION:DESCRIPTION:BEGIN -->', 'Before Friday.', '<!-- SECTION:DESCRIPTION:END -->', '',

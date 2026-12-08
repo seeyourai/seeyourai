@@ -3,7 +3,7 @@
 // and then logged in the bot's feed (lib/bot/board-feed.ts) as made by the bot. Editing a card
 // file by hand still works, and is logged too, by the compare that makes the feed.
 //
-//   list [--all]                         the cards, grouped by status, furthest along first
+//   list [--all] [--mine]                         the cards, grouped by status, furthest along first
 //   show <id>                            one card in full
 //   add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L]
 //   (add, start, done and move may take --why "<reason>", for add: who asked, in their words; --reason is the same flag.
@@ -31,6 +31,8 @@ import { botRefs, resolveBotRef, type BotRef } from '../lib/bot/bot-roster.ts'
 import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, defaultPrefix, isDone, loadBoard, resolveCardId, type Board, type BoardAction, type BoardTask } from '../lib/bot/board.ts'
 import type { FeedLimits } from '../lib/bot/board-feed.ts'
 import { gatherSummary, summaryJson, summaryText, type RemoteWork } from './board-summary.ts'
+import { loadSpaces } from '../lib/bot/board-all.ts'
+import { boardFor, boardsRootOf, setBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { renameBoardPrefix, type PrefixResult } from '../lib/bot/board-prefix.ts'
 
 export interface BoardCliDeps {
@@ -184,6 +186,7 @@ export async function runBoard(args: string[], d: BoardCliDeps): Promise<BoardCl
 }
 
 async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
+  setBoardsRoot(boardsRootOf(d.home))
   const verb = args[0]
   if (!verb || !VERBS.includes(verb)) throw new CliError(`${verb ? `unknown verb '${verb}'. ` : ''}usage: seeyourai board ${VERBS.join('|')} (seeyourai board --help)`)
   const rest = args.slice(1)
@@ -195,7 +198,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   }
   const edits = verb === 'edit'
   const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
-    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
+    ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all', 'mine'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
   const bot = await boardBot(one(p, 'bot'), d)
   const board = await loadBoard(bot.dir, bot.name)
   const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed }))
@@ -204,9 +207,14 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   const extra = (n: number) => { if (p.pos.length > n) throw new CliError(`too many arguments for '${verb}'`) }
 
   switch (verb) {
-    case 'list':
+    case 'list': {
       extra(0)
-      return listText(board, p.flags.has('all'))
+      if (!p.flags.has('mine')) return listText(board, p.flags.has('all'))
+      // My work: this bot's cards in every space (its own board's, and any space's cards assigned to it).
+      const refs = await botRefs({ seeyouraiHome: d.home, includeDeclared: true })
+      const mine = boardFor(bot.name, await loadSpaces(refs), new Set(refs.map(r => r.name.toLowerCase())))
+      return listText(mine, p.flags.has('all'))
+    }
     case 'show':
       extra(1)
       return showText(cardIn(board, p.pos[0], { ideas: true }))

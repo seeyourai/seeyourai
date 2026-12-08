@@ -6,7 +6,8 @@
 
 import { readFile } from 'node:fs/promises'
 import { botEnvPath, botRefs, botsDirOf } from '../lib/bot/bot-roster.ts'
-import { isDone, loadBoard, waitingOnHuman } from '../lib/bot/board.ts'
+import { loadSpaces } from '../lib/bot/board-all.ts'
+import { isDone, waitingOnHuman, type Board } from '../lib/bot/board.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { displayNameOf, labelOf } from '../lib/bot/display-name.ts'
 import type { PeerBotWork, PeerHostStatus } from '../lib/bot/board-work.ts'
@@ -56,7 +57,7 @@ async function labelFor(home: string, id: string): Promise<string> {
 export async function gatherSummary(d: SummaryDeps): Promise<Summary> {
   const since = d.now().getTime() - DAY_MS
   const refs = await botRefs({ seeyouraiHome: d.home, includeDeclared: true })
-  const boards = await Promise.all(refs.map(async r => ({ bot: r.name, board: await loadBoard(r.dir, r.name).catch(() => null) })))
+  const boards = (await loadSpaces(refs).catch(() => [] as Awaited<ReturnType<typeof loadSpaces>>)).map(s => ({ bot: s.label, board: s.board as Board | null }))
   const live = boards.flatMap(b => (b.board ? [{ bot: b.bot, board: b.board }] : []))
   const waitingBy = new Map<string, SummaryCard[]>()
   for (const w of waitingOnHuman(live)) {

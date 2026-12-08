@@ -14,9 +14,11 @@
 // Reads only backlog/: no transcripts. Import-free of the DOM, so the dashboard page shares
 // the pure parts (assigneeKind, isDone).
 
+import { readFileSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
+import { boardDir, inDefaultSpace, prefixClash, spacesActive } from './board-spaces.ts'
 import { MAX_LINKS, cleanLabel, linksFrom, normalizeLinkUrl } from './board-links.ts'
 import { readFeed, reconcileFeed, type CardSnapshot, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedLimits } from './board-feed.ts'
 
@@ -101,7 +103,7 @@ function readList(e: Entry | undefined): string[] {
 const readScalar = (e: Entry | undefined): string => (e ? scalar(e.lines[0]!.slice(e.key.length + 1)) : '')
 
 /** Backlog.md's own order of keys: a new key goes before the first existing key that comes after it. */
-const KEY_ORDER = ['id', 'title', 'status', 'assignee', 'reporter', 'created_date', 'updated_date', 'due_date', 'labels', 'milestone',
+const KEY_ORDER = ['id', 'uid', 'title', 'status', 'assignee', 'reporter', 'created_date', 'updated_date', 'due_date', 'labels', 'milestone',
   'dependencies', 'references', 'link_labels', 'documentation', 'modified_files', 'parent_task_id', 'subtasks', 'priority', 'type', 'project', 'ordinal', 'onStatusChange']
 
 /** A string as js-yaml (Backlog.md's writer) would: plain when that is safe, else 'single quoted'. */
@@ -293,6 +295,7 @@ function setLinks(d: Doc, links: BoardLink[]): void {
 export function newTaskFile(t: { id: string; title: string; status: string; assignee: string[]; labels: string[]; ordinal?: number; description: string; priority?: string; links?: BoardLink[] }, now: Date): string {
   const d: Doc = { entries: [], body: '', crlf: false }
   setScalar(d, 'id', t.id)
+  setEntry(d, 'uid', [`uid: ${newUid()}`]) // permanent: the key (PREFIX-N) can change, this never does
   setScalar(d, 'title', t.title)
   setScalar(d, 'status', t.status)
   setList(d, 'assignee', t.assignee)
@@ -304,6 +307,17 @@ export function newTaskFile(t: { id: string; title: string; status: string; assi
   setScalar(d, 'ordinal', t.ordinal)
   d.body = t.description.trim() ? setSection('', 'Description', 'DESCRIPTION', t.description) : ''
   d.body = `\n${d.body.replace(/^\n+/, '')}`
+  return writeDoc(d)
+}
+
+/** A card's permanent id: `task_` and 32 lower-case hex characters (a random UUID without its dashes). */
+export const newUid = () => `task_${crypto.randomUUID().replace(/-/g, '')}`
+
+/** A card file with a permanent `uid` added when it has none (every other byte as it was); null when it has one or is not a card. */
+export function withUid(raw: string, uid: string = newUid()): string | null {
+  const d = parseDoc(raw)
+  if (!d || d.entries.some(e => e.key === 'uid')) return null
+  setEntry(d, 'uid', [`uid: ${uid}`])
   return writeDoc(d)
 }
 
@@ -400,8 +414,8 @@ export function readConfig(text: string | null, fresh?: string): BoardConfig {
 
 // ---------------------------------------------------------------- the folder
 
-export const tasksDir = (botDir: string) => join(botDir, BOARD_DIR, 'tasks')
-export const draftsDir = (botDir: string) => join(botDir, BOARD_DIR, 'drafts')
+export const tasksDir = (botDir: string) => join(boardDir(botDir), 'tasks')
+export const draftsDir = (botDir: string) => join(boardDir(botDir), 'drafts')
 const cap = (s: string, n: number) => s.slice(0, n)
 
 interface Loaded { file: string; raw: string; task: BoardTask; mtimeMs: number }
@@ -420,9 +434,20 @@ async function readTasks(botDir: string, dir = tasksDir(botDir)): Promise<Loaded
   return out
 }
 
+/** The prefix of the board in a folder and the ones it had before (lower case), read now; none when it has no config. */
+export function prefixesIn(dir: string): string[] {
+  for (const n of ['config.yml', 'config.yaml']) {
+    try {
+      const cfg = readConfig(readFileSync(join(dir, n), 'utf8'))
+      return [cfg.prefix.toLowerCase(), ...cfg.aliases]
+    } catch { /* not there */ }
+  }
+  return []
+}
+
 export async function readConfigFile(botDir: string): Promise<string | null> {
   for (const n of ['config.yml', 'config.yaml']) {
-    const t = await readFile(join(botDir, BOARD_DIR, n), 'utf8').catch(() => null)
+    const t = await readFile(join(boardDir(botDir), n), 'utf8').catch(() => null)
     if (t !== null) return t
   }
   return null
@@ -439,9 +464,9 @@ export function toBoard(exists: boolean, cfg: BoardConfig, tasks: BoardTask[], i
 /** The board of a bot: what is in backlog/, or the empty one when there is none. `bot` (its name) says what prefix a board with no config yet will start with. */
 export async function loadBoard(botDir: string, bot?: string): Promise<Board> {
   const loaded = await readTasks(botDir)
-  const cfg = readConfig(await readConfigFile(botDir), loaded.length === 0 && bot ? defaultPrefix(bot) : undefined)
+  const cfg = readConfig(await readConfigFile(botDir), loaded.length === 0 && bot && !inDefaultSpace(botDir) ? defaultPrefix(bot) : undefined)
   const drafts = await readTasks(botDir, draftsDir(botDir))
-  const exists = loaded.length > 0 || !!(await stat(join(botDir, BOARD_DIR)).catch(() => null))
+  const exists = loaded.length > 0 || !!(await stat(boardDir(botDir)).catch(() => null))
   return toBoard(exists, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
 }
 
@@ -523,7 +548,7 @@ export interface ChangeOpts {
 async function nextNumber(botDir: string, folders: string[], ids: string[]): Promise<number> {
   const seen = ids.map(i => idParts(i)[0] ?? 0)
   for (const f of folders) {
-    for (const n of await readdir(join(botDir, BOARD_DIR, f)).catch(() => [] as string[])) {
+    for (const n of await readdir(join(boardDir(botDir), f)).catch(() => [] as string[])) {
       const m = /^[A-Za-z]\w*-(\d+)(?:\.\d+)* - /.exec(n)
       if (m) seen.push(Number(m[1]))
     }
@@ -568,7 +593,7 @@ export interface ReconcileOpts {
 /** Compare the cards with the index and log the difference (lib/bot/board-feed.ts); not serialized: callers hold the folder's turn. */
 async function reconcileNow(botDir: string, bot: string, o: ReconcileOpts, loaded?: Loaded[], loadedDrafts?: Loaded[]): Promise<FeedEvent[]> {
   const tasksOk = await stat(tasksDir(botDir)).then(s => s.isDirectory(), () => false)
-  const boardThere = o.seed || (await stat(join(botDir, BOARD_DIR)).catch(() => null))
+  const boardThere = o.seed || (await stat(boardDir(botDir)).catch(() => null))
   if (!tasksOk && !boardThere) return []
   const drafts: DraftSnapshot[] = (loadedDrafts ?? await readTasks(botDir, draftsDir(botDir))).map(l => ({ id: l.task.id, title: l.task.title, mtimeMs: l.mtimeMs }))
   // No cards folder: compare the drafts only. A folder that is only missing for now is not a board whose cards were all removed.
@@ -587,7 +612,7 @@ export function reconcileBoard(botDir: string, bot: string, o: ReconcileOpts): P
 /** A bot's feed, newest first: the cards on disk are compared with the index first, so a change made by hand is in it, then the tail is read. */
 export function loadFeed(botDir: string, bot: string, now: Date, o: { limit?: number; before?: string; id?: string; feed?: FeedLimits } = {}): Promise<FeedEvent[]> {
   return serial(botDir, async () => {
-    if (await stat(join(botDir, BOARD_DIR)).catch(() => null)) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed }))
+    if (await stat(boardDir(botDir)).catch(() => null)) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed }))
     // Lines written before a rename carry the old prefix: one card's lines are found under every prefix it has had.
     if (o.id) {
       const cfg = readConfig(await readConfigFile(botDir))
@@ -602,7 +627,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
   const configText = await readConfigFile(botDir)
   const loaded = await readTasks(botDir)
   // A board with no config and no cards starts with the prefix its bot's name gives (defaultPrefix); one with cards keeps Backlog.md's default.
-  const cfg = readConfig(configText, loaded.length === 0 && o.bot ? defaultPrefix(o.bot) : undefined)
+  const cfg = readConfig(configText, loaded.length === 0 && o.bot && !inDefaultSpace(botDir) ? defaultPrefix(o.bot) : undefined)
   const drafts = await readTasks(botDir, draftsDir(botDir))
   const board = toBoard(true, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
   const bot = o.bot ?? basename(botDir)
@@ -652,8 +677,12 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       if (priority && !(PRIORITIES as readonly string[]).includes(priority)) throw new BoardError('priority must be none, low, medium or high')
       const links = linksOf([], act.links)
       const raw = newTaskFile({ id, title, status, assignee, labels: clean(act.labels, 20, 40), links, ordinal: last + ORDINAL_STEP, description: cap(`${why ? `Why: ${why}\n\n` : ''}${String(act.description ?? '')}`.trim(), 20_000), priority: priority === 'none' ? '' : priority }, now)
+      if (!(await readConfigFile(botDir)) && spacesActive()) { // an install with spaces: a new board must not reuse a prefix
+        const clash = prefixClash(cfg.prefix, botDir, prefixesIn)
+        if (clash) throw new BoardError(`${clash}. Rename the other board's prefix first (seeyourai board prefix NEW --bot <its bot>)`, 409)
+      }
       await mkdir(dir, { recursive: true })
-      if (!(await readConfigFile(botDir))) await writeFileAtomic(join(botDir, BOARD_DIR, 'config.yml'), DEFAULT_CONFIG(cfg))
+      if (!(await readConfigFile(botDir))) await writeFileAtomic(join(boardDir(botDir), 'config.yml'), DEFAULT_CONFIG(cfg))
       await write(fileName(id, title), raw)
       summary = `added ${id} "${title}" to ${status}${assignee.length ? `, assigned to ${assignee.join(', ')}` : ''}`
       break

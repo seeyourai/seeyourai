@@ -17,7 +17,7 @@
 import { botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { BoardError, changeBoard, loadBoard, loadFeed, priorityOf, waitingOnHuman, type BoardAction } from '../lib/bot/board.ts'
 import { mergeFeeds, type FeedEvent } from '../lib/bot/board-feed.ts'
-import { workOf } from '../lib/bot/board-work.ts'
+import { loadSpaces, workByBot } from '../lib/bot/board-all.ts'
 import { messageBot } from './mail.ts'
 import type { RemoteServices } from './remote-services.ts'
 import { errorText, homeOf, knownBots, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
@@ -48,7 +48,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     if (denied) return denied
     if (req.method !== 'GET') return no('GET only', 405)
     try {
-      const boards = await Promise.all((await botRefs(bots)).map(async r => ({ bot: r.name, board: await loadBoard(r.dir, r.name) })))
+      const boards = (await loadSpaces(await botRefs(bots))).map(s => ({ bot: s.label, board: s.board }))
       const waiting = waitingOnHuman(boards).map(({ bot, task, blocks }) => ({ bot, id: task.id, title: task.title, status: task.status, priority: priorityOf(task.priority), blocks, updated: task.updated || task.created }))
       return Response.json({ waiting }, nostore)
     } catch (err) {
@@ -62,7 +62,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     if (denied) return denied
     if (req.method !== 'GET') return no('GET only', 405)
     try {
-      const mine = await Promise.all((await botRefs(bots)).map(async r => workOf(r.name, await loadBoard(r.dir, r.name))))
+      const mine = await workByBot(await botRefs(bots))
       // Only the person's own page asks the other computers, and never when a peer is asking.
       const peer = url.searchParams.get('local') === '1' || !o.remote ? null : await o.remote.work.get()
       return Response.json({ bots: mine, ...(peer ? { remote: peer.bots, hosts: peer.hosts } : {}) }, nostore)

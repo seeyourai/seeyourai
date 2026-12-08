@@ -45,6 +45,7 @@ import { createSeenTracker } from '../lib/access/device-requests.ts'
 import { notifierFromEnv } from '../lib/access/device-notifier.ts'
 import { peerDashboardUrl } from '../lib/access/peer-url.ts'
 import { ALARM_WHEN_DAYS_LEFT, ensureCert, publicDashboardUrl, renewalLogLine } from '../lib/access/tls-cert.ts'
+import { boardsRootOf, setBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { boardWatchFor, startBoardWatch, type BoardWatchDeps } from './board-watch.ts'
 import type { ServerWebSocket } from 'bun'
 
@@ -141,6 +142,10 @@ const quietErrors = {
 const badRequest = () => new Response('bad request', { status: 400 })
 
 export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
+  // Boards live in spaces under the brain root (lib/bot/board-spaces.ts); the folder exists only after `seeyourai boards move` (or the owner makes it); until then boards are read as before.
+  if (opts.seeyouraiHome) {
+    setBoardsRoot(boardsRootOf(opts.seeyouraiHome))
+  }
   // Before the router, so sign-in routes and the gate share one list.
   const loginOnly = opts.loginOnly ?? loginOnlyFromEnv()
   const deviceNotifier = opts.deviceNotifier ?? notifierFromEnv(process.env, {
