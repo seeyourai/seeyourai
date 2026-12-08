@@ -3,7 +3,7 @@
 <!-- {% raw %} The docs site runs Liquid: this keeps {{placeholders}} as written. -->
 
 A small HTTP API that lets a **separate application server on the same
-machine** put its users in conversation with specific bots, by text and by
+machine** put its users in conversation with specific agents, by text and by
 voice. The app owns its own users, profiles and PINs; the harness
 knows none of that. **The harness trusts exactly one thing: the bearer token.**
 
@@ -33,20 +33,20 @@ Tokens: `src/lib/access/app-tokens.ts`. Envelope math: `src/lib/voice/wav-envelo
 ## Tokens
 
 ```bash
-seeyourai app create <name> --bots <bot>[,<bot>…]   # prints the token ONCE
-seeyourai app list                                    # names, dates, bots — never tokens
+seeyourai app create <name> --bots <agent>[,<agent>…]   # prints the token ONCE
+seeyourai app list                                    # names, dates, agents — never tokens
 seeyourai app revoke <name>                           # stops working on the next request
 ```
 
 - A token looks like `bhapp_<43 chars>`. Only its SHA-256 digest is stored, in
   `<harness home>/auth/apps.json` (mode 0600). A lost token is replaced
   (revoke + create), not recovered.
-- Each token carries a **bot allowlist**, enforced server-side: any other bot
-  is `403 forbidden`. Remote `bot@host` addresses are not allowed in v1.
+- Each token carries a **agent allowlist**, enforced server-side: any other agent
+  is `403 forbidden`. Remote `agent@host` addresses are not allowed in v1.
 - The file is re-read per request — create/revoke need no daemon restart.
 - Send it as `Authorization: Bearer <token>`. Missing or unknown → `401
   unauthorized` (with `WWW-Authenticate: Bearer`) on every path, so an
-  unauthenticated caller learns nothing about which bots or paths exist.
+  unauthenticated caller learns nothing about which agents or paths exist.
 
 ## Errors
 
@@ -56,12 +56,12 @@ accompanies every `503` and `429`.
 
 ## Routes
 
-Base: `http://127.0.0.1:4302/api/app/v1`. `<bot>` is a local bot name in the
+Base: `http://127.0.0.1:4302/api/app/v1`. `<bot>` is a local agent name in the
 token's list.
 
 ### `GET /health`
 
-The token's bots only, never the whole fleet.
+The token's agents only, never the whole fleet.
 
 ```jsonc
 {
@@ -80,23 +80,23 @@ The token's bots only, never the whole fleet.
 | --- | --- |
 | `awake` | ready to take a message right now |
 | `busy` | mid-turn (it is thinking/working); a message still queues behind the turn |
-| `running` | its session exists at all (an idle-stopped bot keeps its session: asleep is not down) |
+| `running` | its session exists at all (an idle-stopped agent keeps its session: asleep is not down) |
 | `waking` | being woken; ready in seconds |
 | `state` | `awake` · `sleeping` · `asleep` · `waking` · `stopped` (no session) |
-| `exists: false` | in the token's list but no such bot on this host |
+| `exists: false` | in the token's list but no such agent on this host |
 | `talk_sdk` (top level) | the host's version: its release tag without the "v" (`2026.12.1`, `2026.12.2-beta.1`), or `<last tag>-dev+<sha>` off a release. The `@seeyourai/talk-sdk` it ships is that version: `talk-sdk check` warns when it is newer than the app's |
 | `talk_sdk_sources` (top level) | the sha256 of the host's talk SDK sources (what a build's `dist/build.json` calls `sources`): `talk-sdk check` fails an app whose tarball of the same version was built from other sources |
 
-**While any of the token's bots is waking, `/health` answers `503` with
-`Retry-After: 5`** — and the same per-bot body, so a client watching several
-bots can see which one is not ready.
+**While any of the token's agents is waking, `/health` answers `503` with
+`Retry-After: 5`** — and the same per-agent body, so a client watching several
+agents can see which one is not ready.
 
 Sleep state comes from an idle-stop watchdog's record,
 `<BOT_DIR>/.watchdog/idle-state.json` (`{"state": "awake"|"sleeping"|"asleep"|"waking", …}`).
 A missing, unreadable or unknown record means `awake` — hosts without idle-stop
 behave exactly as before.
 
-### `POST /bots/<bot>/messages`
+### `POST /bots/<agent>/messages`
 
 ```jsonc
 // request (Content-Type: application/json, body ≤ 64 KiB)
@@ -106,33 +106,33 @@ behave exactly as before.
 | outcome | status | body |
 | --- | --- | --- |
 | delivered (or queued behind a busy turn) | `200` | `{ "id": "<line id>", "busy": false }` |
-| bot asleep / falling asleep — accepted, and the line wakes it | `202` | `{ "id": "…", "busy": false, "waking": true }` |
+| agent asleep / falling asleep — accepted, and the line wakes it | `202` | `{ "id": "…", "busy": false, "waking": true }` |
 | repeat of an `idempotency_key` with the same text | `200` | `{ "id": "<the original id>", "busy": …, "duplicate": true }` |
 | same key, different text | `409` | `idempotency_conflict` |
-| bot waking | `503` + `Retry-After: 5` | `bot_waking` — retry with the **same** key |
-| bot not running | `503` + `Retry-After: 30` | `bot_not_running` — an operator has to start it |
+| agent waking | `503` + `Retry-After: 5` | `bot_waking` — retry with the **same** key |
+| agent not running | `503` + `Retry-After: 30` | `bot_not_running` — an operator has to start it |
 | empty / not a string / bad key / bad JSON | `400` | `bad_request` |
 | a line that is an `[attached …: …]` marker | `400` | `attachment_marker` (no images in v1; it would name a host file) |
 | `text` over 4000 characters | `413` | `too_large` |
 
-- The message is appended as a user line to the bot's own web-chat thread
-  **`app`** (`<harness home>/channels/<bot>/web/threads/app.jsonl`), and the
-  bot's web channel delivers it into its normal session. It therefore appears
+- The message is appended as a user line to the agent's own web-chat thread
+  **`app`** (`<harness home>/channels/<agent>/web/threads/app.jsonl`), and the
+  agent's web channel delivers it into its normal session. It therefore appears
   in transcripts, digests and the dashboard's Talk tab exactly like any web
-  chat, and whatever restrictions the bot runs under apply unchanged. The API
+  chat, and whatever restrictions the agent runs under apply unchanged. The API
   never calls a model itself.
 - **Busy is not an error.** The message queues behind the current turn; `busy`
   is reported so a UI can say "thinking…".
 - **Idempotency:** a key (1–200 printable ASCII) is remembered for 10 minutes
-  (up to 1000 keys), per app and per bot. A duplicate is **never delivered a
+  (up to 1000 keys), per app and per agent. A duplicate is **never delivered a
   second time**; concurrent requests with one key send once. A send that failed
   releases its key so the retry really retries. The cache is in memory — a
   daemon restart forgets it.
-- Asleep → `202`: refusing would leave the bot asleep forever, because the
+- Asleep → `202`: refusing would leave the agent asleep forever, because the
   pending line on the thread is itself the wake trigger. Expect the reply to
   take longer (the session is resumed first).
 
-### `GET /bots/<bot>/messages`
+### `GET /bots/<agent>/messages`
 
 Long-poll, not SSE.
 
@@ -140,13 +140,13 @@ Long-poll, not SSE.
 | --- | --- |
 | *(no `after`)* | the **last 30 lines** of the `app` thread, oldest first |
 | `after=<id>` | every line after that id (at most 200; page forward with the last id) |
-| `after=<id>&waitMs=<n>` | held until a **bot** line lands after `<id>`, or `n` ms pass (capped at 25000); a timeout is `200 { "lines": [] }`, not an error |
+| `after=<id>&waitMs=<n>` | held until a **agent** line lands after `<id>`, or `n` ms pass (capped at 25000); a timeout is `200 { "lines": [] }`, not an error |
 
 ```jsonc
 {
   "lines": [
     { "id": "…", "role": "user", "text": "what's on today?", "ts": "2026-…Z" },
-    { "id": "…", "role": "bot",  "text": "Here is **the** plan: https://…",
+    { "id": "…", "role": "agent",  "text": "Here is **the** plan: https://…",
       "speech": "Here is the plan: a link", "ts": "…",
       "attachments": [{ "kind": "image", "name": "abc123.png" }] }
   ]
@@ -154,19 +154,19 @@ Long-poll, not SSE.
 ```
 
 - `role` is `user` (anything written into the thread, by any app or the
-  dashboard) or `bot`.
+  dashboard) or `agent`.
 - `text` has attachment marker lines removed; `attachments` lists them by kind
   and name only. **No images in v1** — they are not downloadable through this
-  API. A marker that does not point into the bot's own attachments dir is not
+  API. A marker that does not point into the agent's own attachments dir is not
   an attachment and stays in `text` verbatim.
-- `speech` (bot lines only): the text as it should be read aloud — markdown,
+- `speech` (agent lines only): the text as it should be read aloud — markdown,
   code, links and markers removed. Feed it to `/speak`.
 - `after` that is not in the recent history → `404 unknown_after`: read again
   without `after` to resync.
 - The usual loop: `POST` → take its `id` → `GET ?after=<id>&waitMs=25000` until
-  a bot line arrives → `after=<last id>` for the next round.
+  an agent line arrives → `after=<last id>` for the next round.
 
-### `POST /bots/<bot>/transcribe`
+### `POST /bots/<agent>/transcribe`
 
 Raw audio in the body; `Content-Type` one of `audio/webm`, `audio/ogg`,
 `audio/wav` (`audio/x-wav`, `audio/wave`), `audio/mp4` (`audio/m4a`,
@@ -177,9 +177,9 @@ Raw audio in the body; `Content-Type` one of `audio/webm`, `audio/ogg`,
 { "text": "", "empty": true, "reason": "silence" }   // or "nothing-heard", "too-short"
 ```
 
-The host's local speech-to-text. It does not need the bot to be awake, and
+The host's local speech-to-text. It does not need the agent to be awake, and
 nothing but the caller's own `context` (below) is put in front of the decoder:
-no bot name, no host roster and no `SEEYOURAI_VOICE_PROMPT`. (The dashboard's
+no agent name, no host roster and no `SEEYOURAI_VOICE_PROMPT`. (The dashboard's
 own voice input still uses those.) Errors: `415 unsupported_media_type`, `413
 too_large`, `400 bad_context`, `429 voice_busy`, `503 voice_unavailable`, `502
 voice_failed`, `504 voice_timeout`.
@@ -221,7 +221,7 @@ X-Speech-Context: teapot%2C%20spout%2C%20handle%2C%20lid
 - **Untrusted.** It is reduced to one line, loses control, format and bracket
   characters and any leading punctuation (so it can't be read as a flag), and
   becomes the value of whisper's `--prompt` in an argument list, with no shell.
-  It is never logged by the harness, stored, or sent to the bot. Like any
+  It is never logged by the harness, stored, or sent to the agent. Like any
   argument, it is visible to processes of the same host while whisper runs.
 - **It cannot invent speech.** Given a hint and no speech, whisper recites the
   hint or makes up something in its spirit. A recited "it has a spout" is the
@@ -237,12 +237,12 @@ X-Speech-Context: teapot%2C%20spout%2C%20handle%2C%20lid
   whisper turns into words *without* a hint still comes through, as it does with
   no context.
 
-#### Which model hears a bot
+#### Which model hears an agent
 
 Two per host: the normal one (`SEEYOURAI_WHISPER_MODEL`) and an optional
 alternate, normally larger and slower (`SEEYOURAI_WHISPER_MODEL_ALT` in the
-daemon's environment). A bot uses the alternate when its declaration
-(`<harness home>/bots/<bot>.env`) says:
+daemon's environment). An agent uses the alternate when its declaration
+(`<harness home>/bots/<agent>.env`) says:
 
 ```bash
 SPEECH_MODEL=alt     # or `default`; nothing else is accepted, and never a path
@@ -251,28 +251,28 @@ SPEECH_MODEL=alt     # or `default`; nothing else is accepted, and never a path
 It is read per request (no restart), applies to the dashboard's voice input too,
 and changes the model choice **only**: no network access, permission or tool
 depends on it. An unknown value means `default` and is logged. No alternate configured, or its
-file missing, means the normal model. For a provisioned bot:
+file missing, means the normal model. For a provisioned agent:
 
 ```bash
 seeyourai provision add    --app <app> --external-id <uuid> --template <file> --speech-model alt …
 seeyourai provision update --app <app> --external-id <uuid> --speech-model default|alt [--dry-run]
 ```
 
-`update` changes that one key in the bot's `.env` (atomic rename, mode 0600) and
-refuses any bot `provision add` did not make.
+`update` changes that one key in the agent's `.env` (atomic rename, mode 0600) and
+refuses any agent `provision add` did not make.
 
-### `POST /bots/<bot>/speak`
+### `POST /bots/<agent>/speak`
 
 ```jsonc
 { "text": "Good morning", "voice": "optional-installed-voice-id", "engine": "piper" }   // voice, engine: optional
 ```
 
-- Default: `200 audio/wav` in the **bot's own voice** (its `memory/page.json`
+- Default: `200 audio/wav` in the **agent's own voice** (its `memory/page.json`
   `voice` section — name, pitch, rate), falling back to the host default. An
-  explicit `voice` is used as given, without the bot's pitch/rate. Headers:
+  explicit `voice` is used as given, without the agent's pitch/rate. Headers:
   `X-Voice-Engine`, and `X-Voice-Fallback` when the engine fell back.
 - `"engine": "piper"` does not try Kokoro: the host's fallback voice, with the
-  bot's own pitch and rate. Any other value is ignored.
+  agent's own pitch and rate. Any other value is ignored.
 - **`?envelope=1`** → JSON instead, for animating a speaking face without
   decoding the audio twice:
 
@@ -292,7 +292,7 @@ refuses any bot `provision add` did not make.
   mouth). `ceil(duration / 20 ms)` values; the last window may be partial.
 - Text over 2000 characters → `413`; empty → `400`; unknown voice → `400`;
   engine errors as for transcribe.
-- Like transcribe, it uses the host's engines and does not need the bot awake.
+- Like transcribe, it uses the host's engines and does not need the agent awake.
 
 #### Sooner: a reply in pieces
 
@@ -329,53 +329,53 @@ if (left.length) sayAnotherWay(left.join(' '))   // [] = all said, or aborted
 - Text limit and errors are per piece. Aborting drops the queue and the fetch; a
   render already running on the host finishes there.
 
-## Provisioned bots: one locked-down bot per app user
+## Provisioned agents: one locked-down agent per app user
 
-An app can ask the operator for one bot per user. What such a bot is for is the
-app's business: the app supplies its `CLAUDE.md`. The harness names the bot,
+An app can ask the operator for one agent per user. What such an agent is for is the
+app's business: the app supplies its `CLAUDE.md`. The harness names the agent,
 locks it down and registers it.
 
 ```bash
 seeyourai provision add    --app <app> --external-id <uuid> --template <CLAUDE.md template>
                              [--prefix <p>] [--name "<display name>"] [--about <text> | --about-file <path>|-]
-                             [--approver-bot <bot>] [--speech-model default|alt]
+                             [--approver-bot <agent>] [--speech-model default|alt]
                              [--talk-journal THREADS|off] [--talk-journal-guidance PATH]
                              [--otel-endpoint URL] [--json] [--dry-run] [--no-start]
 seeyourai provision update --app <app> --external-id <uuid> [--name …] [--about … | --about-file …]
                              [--speech-model …] [--talk-journal …] [--talk-journal-guidance …] [--json] [--dry-run]
 seeyourai provision list   [--app <app>] [--json]
-seeyourai provision remove (--bot <bot> | --app <app> --external-id <uuid>) [--json] [--dry-run]
-seeyourai app add-bot <app> <bot>        # widen an app's bot list (token unchanged, never reprinted)
-seeyourai app remove-bot <app> <bot>     # narrow it
+seeyourai provision remove (--bot <agent> | --app <app> --external-id <uuid>) [--json] [--dry-run]
+seeyourai app add-bot <app> <agent>        # widen an app's agent list (token unchanged, never reprinted)
+seeyourai app remove-bot <app> <agent>     # narrow it
 ```
 
 - **Name:** `<prefix>-` + the first 8 hex of the external id (a UUID v4; anything
   else is refused). The prefix is the app's name unless `--prefix` says otherwise.
   If that name is taken, it lengthens to 12, 16, … 32 hex. It never overwrites.
-  The app and the full id are stored in the bot's `.env` (`PROVISIONED=1`,
+  The app and the full id are stored in the agent's `.env` (`PROVISIONED=1`,
   `PROVISIONED_APP`, `PROVISIONED_EXTERNAL_ID`), so re-running `add` for the same
   user prints the same name and fills in any file a crashed earlier run left
   missing. The app must already have a token (`app create`).
-- **Where:** `BOT_DIR=~/.seeyourai/provisioned/<bot>/` (mode 0700), outside any
+- **Where:** `BOT_DIR=~/.seeyourai/provisioned/<agent>/` (mode 0700), outside any
   git repo, with `GIT_SYNC=off`, so a user's chats are never pushed anywhere.
-- **What it writes:** `bots/<bot>.env`, `bots/<bot>.settings.json` and
-  `bots/<bot>.claude-template.md` (outside the bot's folder, so the bot cannot
+- **What it writes:** `bots/<agent>.env`, `bots/<agent>.settings.json` and
+  `bots/<agent>.claude-template.md` (outside the agent's folder, so the agent cannot
   edit them), and `CLAUDE.md`, `memory/MEMORY.md`, `.mcp.json` and `.watchdog/`
-  in `BOT_DIR`. On macOS it also writes `~/Library/LaunchAgents/bot.<bot>.plist`,
+  in `BOT_DIR`. On macOS it also writes `~/Library/LaunchAgents/bot.<agent>.plist`,
   then `launchctl bootstrap`s it (skipped by `--no-start`, or when it is already
   loaded). `--dry-run` prints every file and action and writes nothing.
 - **Lockdown (CLI, not just prompt):** `claude --restricted --tools
   Read,Write,Edit,Glob,Grep --strict-mcp-config` with only `mail` + `web`,
   external settings (`dontAsk`; allow = read its own folder + write its own
-  `memory/`; denies cover Bash/Web/Agent/Skill, the approver bot's folder,
-  `~/.claude`, the harness home's other entries, every *other* provisioned bot's
+  `memory/`; denies cover Bash/Web/Agent/Skill, the approver agent's folder,
+  `~/.claude`, the harness home's other entries, every *other* provisioned agent's
   folder and `provisioned/.removed`). It runs with no
   `--dangerously-skip-permissions`, `--remote-control`, Telegram or browser.
   `--add-dir BOT_DIR` plus `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` is
-  what makes `--restricted` load `CLAUDE.md`. (That is why a provisioned bot keeps
-  `CLAUDE.md` while other new bots get `AGENTS.md`: an `AGENTS.md` is not loaded this
+  what makes `--restricted` load `CLAUDE.md`. (That is why a provisioned agent keeps
+  `CLAUDE.md` while other new agents get `AGENTS.md`: an `AGENTS.md` is not loaded this
   way.) Permission rules have no negation,
-  so adding a bot re-writes every other provisioned bot's deny list to name the
+  so adding an agent re-writes every other provisioned agent's deny list to name the
   new folder.
 - **Template:** a text file of at most 64 KiB, read once and copied. The harness
   fills `{{DISPLAY_NAME}}`, `{{APP}}`, `{{BOT}}` and `{{APPROVER_BOT}}` (the last
@@ -397,26 +397,26 @@ seeyourai app remove-bot <app> <bot>     # narrow it
   in the file. With no about, the two markers are still written with nothing
   between them. `provision update --about …` rewrites only what is between the
   markers (same text twice is a no-op; `--about ''` clears it) and takes effect on
-  the bot's next session. `add` for a user who already has a bot leaves its name
+  the agent's next session. `add` for a user who already has an agent leaves its name
   and about alone. `--about-file` (or `-` for stdin) keeps the text off the shell
   command line entirely, which is the safe way to pass text from a web form.
-- **Approver bot (optional):** a bot on this host, not itself provisioned, that
-  the template can name for escalations. The new bot cannot read its folder.
+- **Approver agent (optional):** an agent on this host, not itself provisioned, that
+  the template can name for escalations. The new agent cannot read its folder.
 - **Talk journal:** on by default; see [talk-journal.md](talk-journal.md).
 - **Telemetry:** `--otel-endpoint http://host:4317`, or `PROVISION_OTEL_ENDPOINT=`
   in `<harness home>/config`. With neither, no telemetry is configured.
-- **Remove** unloads the LaunchAgent, kills the tmux session, takes the bot off
+- **Remove** unloads the LaunchAgent, kills the tmux session, takes the agent off
   every app token, and **moves** the folder to
-  `provisioned/.removed/<bot>-<UTC stamp>/`. Its `.env`, settings, plist, web
+  `provisioned/.removed/<agent>-<UTC stamp>/`. Its `.env`, settings, plist, web
   threads, mailbox and schedule runs go under that folder's `.harness/`. Nothing is deleted. It
-  refuses any bot that `provision add` did not make.
-- `send_mail` cannot be limited by recipient, so the approver bot (and every
-  peer) must treat mail from a provisioned bot as its user speaking.
+  refuses any agent that `provision add` did not make.
+- `send_mail` cannot be limited by recipient, so the approver agent (and every
+  peer) must treat mail from a provisioned agent as its user speaking.
 
 ### Provisioning requests (app → host)
 
 The harness does not listen for these. The app sends them to whoever operates the
-host (for example as a message to an operator bot), and the operator runs the
+host (for example as a message to an operator agent), and the operator runs the
 matching command. The message format is between the app and the operator. Every
 field is **untrusted**: check its shape, and that the external id is a UUID v4,
 before running anything, and report anything off-shape instead of running it.
@@ -427,8 +427,8 @@ before running anything, and report anything off-shape instead of running it.
 | changed | `provision update --app <app> --external-id <uuid> --about-file <file holding the about>` |
 | removed | `provision remove --app <app> --external-id <uuid>` |
 
-- `add` is idempotent: a repeat names the same bot and changes nothing. It prints
-  `{"app":…,"external_id":…,"bot":…,"bot_dir":…}`; the app needs `bot`, to map its
+- `add` is idempotent: a repeat names the same agent and changes nothing. It prints
+  `{"app":…,"external_id":…,"bot":…,"bot_dir":…}`; the app needs `agent`, to map its
   user to it.
 - A display name that fails the name rule makes `add` fail with nothing written;
   the app should ask for a plainer name.
@@ -438,13 +438,13 @@ before running anything, and report anything off-shape instead of running it.
 
 - No images or file transfer, in either direction.
 - No SSE or WebSocket — long-poll only.
-- No remote bots (`bot@host`) and no remote callers.
-- No user identity: every app user shares the bot's one `app` thread. If an app
+- No remote agents (`agent@host`) and no remote callers.
+- No user identity: every app user shares the agent's one `app` thread. If an app
   needs per-user separation, it owns that (and says who is speaking in the text).
 
 ### v2 / future
 
-- Per-user thread key (e.g. `app:<user>`) so two app users sharing one bot don't
-  mix histories in the bot's context; v1 assumes one user per bot.
+- Per-user thread key (e.g. `app:<user>`) so two app users sharing one agent don't
+  mix histories in the agent's context; v1 assumes one user per agent.
 
 <!-- {% endraw %} -->

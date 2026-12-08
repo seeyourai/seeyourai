@@ -2,14 +2,14 @@
 
 <!-- {% raw %} The docs site runs Liquid: this keeps {{placeholders}} as written. -->
 
-Bots that clear their context when idle (`IDLE_CLEAR_MINUTES`) forget what was
+Agents that clear their context when idle (`IDLE_CLEAR_MINUTES`) forget what was
 just talked about. With the talk journal on, the **harness** keeps short notes of
 the gist of finished web-chat conversations in `<BOT_DIR>/memory/talk-journal.md`.
-The bot does not do it, so it works for bots that are locked down, and for bots
+The agent does not do it, so it works for agents that are locked down, and for agents
 that chat with people who never log in.
 
 Every note is also kept for good in `<BOT_DIR>/memory/talk-log/YYYY-MM.md`. That
-log is not loaded into context; the bot can search it when someone asks about
+log is not loaded into context; the agent can search it when someone asks about
 something older.
 
 The notes are meant to be what a good friend would still remember a week later:
@@ -27,24 +27,24 @@ went. Three more lists go with them:
 **The journal needs the daemon running** (`./install.sh --with-daemon`): the daemon
 does the per-minute check, not the cron tick. See [Sign-in](#sign-in).
 
-Off by default, except for bots made by `provision add` (see [New bots](#new-bots)).
-A bot without `TALK_JOURNAL=on` behaves exactly as before.
+Off by default, except for agents made by `provision add` (see [New agents](#new-agents)).
+An agent without `TALK_JOURNAL=on` behaves exactly as before.
 
 Once a day, what is new in the log is also gathered by topic into long-term memory:
 see [Short-term and long-term](#short-term-and-long-term).
 
-How it relates to the bot's own memory: the journal holds conversation gist; the
-bot's own notes hold facts it chose to save.
+How it relates to the agent's own memory: the journal holds conversation gist; the
+agent's own notes hold facts it chose to save.
 
 ## Turn it on
 
 ```sh
-seeyourai bot config mybot set TALK_JOURNAL_THREADS='voice=Talk page,app'
-seeyourai bot config mybot set TALK_JOURNAL=on
+seeyourai agent config mybot set TALK_JOURNAL_THREADS='voice=Talk page,app'
+seeyourai agent config mybot set TALK_JOURNAL=on
 seeyourai journal mybot --dry-run        # counts and sizes only; no model call
 ```
 
-Then add these lines to the bot's `memory/MEMORY.md` yourself (the harness never
+Then add these lines to the agent's `memory/MEMORY.md` yourself (the harness never
 edits that file):
 
 ```
@@ -53,7 +53,7 @@ edits that file):
 @talk-topics.md
 ```
 
-`journal <bot> --dry-run` names the lines that are missing. (Without the daily pass the
+`journal <agent> --dry-run` names the lines that are missing. (Without the daily pass the
 last one is not needed.)
 
 | `.env` key | Default | Meaning |
@@ -67,22 +67,22 @@ last one is not needed.)
 | `TALK_JOURNAL_DAILY_AT` | 03:30 | local time after which it runs |
 | `TALK_JOURNAL_DAILY_MODEL` | `TALK_JOURNAL_MODEL` | named tier for the daily pass |
 
-Optional guidance per bot: `~/.seeyourai/bots/<bot>.journal.md`, for example
+Optional guidance per agent: `~/.seeyourai/bots/<agent>.journal.md`, for example
 "Leave out anything about X". It is appended to the prompt. It lives outside the
-bot's folder, so a bot cannot change it. If it exists but cannot be read, nothing
+agent's folder, so an agent cannot change it. If it exists but cannot be read, nothing
 is summarised.
 
-## New bots
+## New agents
 
-`seeyourai provision add` turns it on for the bot it makes, for the web thread
+`seeyourai provision add` turns it on for the agent it makes, for the web thread
 `app`, and puts the three import lines (and one line saying what they are) in the
-new bot's `memory/MEMORY.md`.
+new agent's `memory/MEMORY.md`.
 
 | Flag | On `add` | On `update` |
 | --- | --- | --- |
 | `--talk-journal "app,voice=Talk page"` | these threads instead of `app` | turns it on, or changes the threads |
 | `--talk-journal off` | not at all | turns it off; notes already written are kept |
-| `--talk-journal-guidance FILE` | copied to `bots/<bot>.journal.md` (0600) | replaces that copy; `''` removes it |
+| `--talk-journal-guidance FILE` | copied to `bots/<agent>.journal.md` (0600) | replaces that copy; `''` removes it |
 
 The file is read once, when the command runs. It must be a regular UTF-8 file of
 at most 8,000 characters, with no `{{placeholder}}`: nothing is filled in.
@@ -91,8 +91,8 @@ Threads use the `TALK_JOURNAL_THREADS` syntax, checked more strictly: one bad pa
 refuses the whole flag. A label names the place, in plain letters and digits, and
 cannot be the display name. No text from the app reaches the `.env`.
 
-A bot that exists is never changed unless a flag is passed to `provision update`.
-`update` does not edit the bot's `MEMORY.md`; it says so when the import lines are
+An agent that exists is never changed unless a flag is passed to `provision update`.
+`update` does not edit the agent's `MEMORY.md`; it says so when the import lines are
 missing. `provision list` shows the journaled threads, or `off`. `provision remove`
 takes the guidance and the journal's state along.
 
@@ -100,7 +100,7 @@ takes the guidance and the journal's state along.
 
 | Command | Does |
 | --- | --- |
-| `seeyourai journal <bot>` | runs what is due now, ignoring retry backoff |
+| `seeyourai journal <agent>` | runs what is due now, ignoring retry backoff |
 | `… --dry-run` | counts and sizes; no model call, no transcript text |
 | `… --since YYYY-MM-DD` | backfill older conversations (newest 20 per run; rerun for more). Turning it on never backfills by itself |
 | `… --show` | prints the journal, the already-said list and the topics |
@@ -118,7 +118,7 @@ seeyourai journal mybot --rebuild --since 2026-01-01 --confirm-calls 35 # the nu
 ```
 
 - The journal, the already-said list, the log, the topics and a copy of the state are **moved** to
-  `~/.seeyourai/journal/archive/<bot>-<time>/`. Nothing is ever deleted, there
+  `~/.seeyourai/journal/archive/<agent>-<time>/`. Nothing is ever deleted, there
   either: removing an archive is up to you.
 - Then every conversation since the date is summarised again, oldest first, with no
   limit of 20. The position stays where it is: what is new is still the worker's job.
@@ -129,7 +129,7 @@ seeyourai journal mybot --rebuild --since 2026-01-01 --confirm-calls 35 # the nu
   stays removed.
 - It refuses, with nothing changed, while another summary is running, when a file is not
   the harness's own, or when there are more calls to make than you confirmed. It holds the
-  lock until it is done, so other bots' summaries wait.
+  lock until it is done, so other agents' summaries wait.
 - If it fails before anything is written, the old files are put back. If it fails later,
   what is written is complete in itself; it prints the archive's path and the `--since`
   command that carries on.
@@ -147,7 +147,7 @@ seeyourai journal mybot --rebuild --since 2026-01-01 --confirm-calls 35 # the nu
 4. It writes the **log**, then the **journal**, then the **already-said list** (each an atomic replace), **then**
    advances its position. If it dies in between, the next run finishes the other two
    from the log without another model call, and the entry's id in the log shows the
-   work is done. If the position (`~/.seeyourai/journal/<bot>.json`) is lost, it
+   work is done. If the position (`~/.seeyourai/journal/<agent>.json`) is lost, it
    is recovered from the ids in the log.
 5. Failures lose nothing: retry with backoff (2 minutes up to 6 hours; when nobody
    is signed in, 15 minutes at most), a log line
@@ -167,7 +167,7 @@ Before a file gets too big to be read back whole it rolls to
 removed from it by the harness. The whole log is read when a summary is due.
 
 Reads and writes go through `MemoryStore` (`src/lib/bot/memory-store.ts`), which takes a
-bot and a relative path. It refuses a file too big to read whole instead of
+agent and a relative path. It refuses a file too big to read whole instead of
 returning part of it. `BOT_DIR` does not have to be a git repository.
 
 ## What is known, and what is open
@@ -198,8 +198,8 @@ it. In order of what matters most:
 
 | Kind | Is |
 | --- | --- |
-| `asked` | a personal question the bot asked, with the answer in a few words |
-| `shared` | a fact, tip, suggestion, recommendation or anecdote the bot gave |
+| `asked` | a personal question the agent asked, with the answer in a few words |
+| `shared` | a fact, tip, suggestion, recommendation or anecdote the agent gave |
 | `activity` | a riddle, joke, quiz question or story: the answer, and a few key words |
 
 Hard cap 12 KB, oldest first out. Activities have at most a third of it, and go first when
@@ -262,11 +262,11 @@ between is finished by the next run without another call. Failing is as with sum
 (backoff, one alert, a chunk with 4 unusable answers is skipped loudly), is counted apart,
 and never holds up a conversation. If the state is lost, the index says how far it had got.
 
-**Not the same as the bot tidying its own memory** (a scheduled "dreaming" session, see the
-memory-consolidation skill). There the bot itself, with its tools, rewrites notes it chose
-to keep, and judges what to prune. Here the bot takes no part: the harness does it, from
+**Not the same as the agent tidying its own memory** (a scheduled "dreaming" session, see the
+memory-consolidation skill). There the agent itself, with its tools, rewrites notes it chose
+to keep, and judges what to prune. Here the agent takes no part: the harness does it, from
 conversations only, with a model that can touch nothing, into files only it writes, and
-nothing is pruned. It neither reads nor changes the bot's own notes, and that pass should
+nothing is pruned. It neither reads nor changes the agent's own notes, and that pass should
 leave these files alone.
 
 ## Removing an entry
@@ -291,12 +291,12 @@ edit all of them. A rebuild's archive has it too.
 
 ## Trust model
 
-Anyone who can chat with the bot can try to write into its memory through the
+Anyone who can chat with the agent can try to write into its memory through the
 summary. So:
 
 - **The model call can do nothing.** No tools, no MCP servers, no settings, hooks,
   CLAUDE.md, skills or saved session, an empty folder as its working directory, and
-  an environment built from an allowlist (no channel tokens, no bot identity). The
+  an environment built from an allowlist (no channel tokens, no agent identity). The
   answer is thrown away unless the run's own init record says zero tools and zero
   MCP servers.
 - **The transcript is data.** It goes over stdin inside a fence with a random name;
@@ -313,18 +313,18 @@ summary. So:
 
 Only the prompt enforces these, so treat them as best effort: what is worth noting, leaving out full
 names, leaving out guidance topics, saying "said that", and being true. Text that
-is false but harmless-looking can still get in. Never let a bot act on a journal
+is false but harmless-looking can still get in. Never let an agent act on a journal
 line as permission.
 
 ## Limits
 
-- A bot that can write its own `memory/` can edit or delete these files; they are
+- An agent that can write its own `memory/` can edit or delete these files; they are
   cleaned at the next write, not before. If it damages a log file's header, or makes
   it too big to read whole, the journal stops with an alert instead of rewriting it.
-- These files are not write-protected from the bot: a bot made by `provision add` may write
+- These files are not write-protected from the agent: an agent made by `provision add` may write
   its whole `memory/` folder. Their header, and cleaning on every read, are what there is.
-  The state (with any answer still being written) is outside the bot's folder.
-- If the bot's folder is synced (`GIT_SYNC`), the journal, the topics and the log are committed and
+  The state (with any answer still being written) is outside the agent's folder.
+- If the agent's folder is synced (`GIT_SYNC`), the journal, the topics and the log are committed and
   pushed with it, and stay in that history even after you remove an entry.
 - The pattern filters are written for English. They can drop an innocent line.
 - The summary sends the conversation to the model provider again.

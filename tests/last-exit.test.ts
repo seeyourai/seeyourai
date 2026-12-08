@@ -53,7 +53,7 @@ describe('the crash-loop alert', () => {
     const a = crashLoopAlert('helperbot', CRASH_ALERT_AT, 'Error: bad flag --x')!
     expect(a).toContain('helperbot')
     expect(a).toContain('It said: "Error: bad flag --x".')
-    expect(a).toContain('seeyourai bot restart helperbot')
+    expect(a).toContain('seeyourai agent restart helperbot')
     expect(a).not.toContain('claude auth login')
   })
   test('not signed in: the one sign-in instruction', () => {
@@ -62,6 +62,6 @@ describe('the crash-loop alert', () => {
     expect(a).toContain('claude auth login')
   })
   test('nothing on its screen: where to look instead', () => {
-    expect(crashLoopAlert('helperbot', CRASH_ALERT_AT, null)).toContain('seeyourai bot logs helperbot')
+    expect(crashLoopAlert('helperbot', CRASH_ALERT_AT, null)).toContain('seeyourai agent logs helperbot')
   })
 })

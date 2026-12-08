@@ -377,7 +377,7 @@ export function TalkView() {
   const notesEl = (
     <>
       {callNote && <div className="talk-note warn">{callNote}</div>}
-      {!listed && list.error && <div className="talk-note warn">Couldn't list the bots: {list.error}</div>}
+      {!listed && list.error && <div className="talk-note warn">Couldn't list the agents: {list.error}</div>}
       {botInfo && !botInfo.running && (
         <div className="talk-note warn">{botInfo.bot} isn't running. Your message will wait in its "voice" thread until it's back.</div>
       )}
@@ -428,7 +428,7 @@ export function TalkView() {
       {/* One wrapper either way, so the thread (a half-typed message, a staged
           picture, a recording) survives going in and out of full screen. */}
       <div ref={fullRef} className={`${full ? 'talk-full' : 'talk-body'} ${expanded ? 'is-expanded' : 'is-thread'}`} role={full ? 'dialog' : undefined}
-        aria-label={full ? `Talk with ${bot ?? 'a bot'}` : undefined}>
+        aria-label={full ? `Talk with ${bot ?? 'an agent'}` : undefined}>
         {full && returnEl}
         {full && headerEl}
         {full && notesEl}

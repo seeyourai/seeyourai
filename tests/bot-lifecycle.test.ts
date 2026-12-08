@@ -164,7 +164,7 @@ describe('start', () => {
   test('a missing folder says so, and how to get it', async () => {
     const dir = declare('one', 'BOT_REPO=https://example.com/x.git\n')
     rmSync(dir, { recursive: true })
-    await expect(startBot('one', deps())).rejects.toThrow('seeyourai bot run one')
+    await expect(startBot('one', deps())).rejects.toThrow('seeyourai agent run one')
   })
 
   test('a supervised bot goes through its service: loaded again after a stop', async () => {

@@ -807,13 +807,13 @@ describe('provision remove', () => {
 
   test('THE GUARD: refuses any bot not marked provisioned — even one in the right place with the right name', async () => {
     // a hand-built bot
-    await expect(provisionRemove({ bot: 'approverbot' }, deps)).rejects.toThrow(/not a provisioned bot/)
+    await expect(provisionRemove({ bot: 'approverbot' }, deps)).rejects.toThrow(/not a provisioned agent/)
     // a hand-built bot with a provisioned-looking name AND a dir under provisioned/: still refused, no marker
     const sneaky = 'acme-deadbeef'
     const dir = join(deps.seeyouraiHome, 'provisioned', sneaky)
     await mkdir(dir, { recursive: true })
     await writeFile(join(deps.botsDir, `${sneaky}.env`), `BOT_DIR=${dir}\nTMUX_SESSION=${sneaky}\nPROVISIONED_APP=acme\nPROVISIONED_EXTERNAL_ID=${ID2}\n`)
-    await expect(provisionRemove({ bot: sneaky }, deps)).rejects.toThrow(/not a provisioned bot/)
+    await expect(provisionRemove({ bot: sneaky }, deps)).rejects.toThrow(/not a provisioned agent/)
     // marked, but its BOT_DIR points at someone else's folder: refused
     const elsewhere = 'acme-cafef00d'
     await writeFile(join(deps.botsDir, `${elsewhere}.env`), `BOT_DIR=${join(root, 'brains', 'approverbot')}\nPROVISIONED=1\nPROVISIONED_APP=acme\nPROVISIONED_EXTERNAL_ID=${ID2}\n`)

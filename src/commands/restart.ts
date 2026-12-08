@@ -63,7 +63,7 @@ export async function resolveService(botName: string, who?: ForHome & { serviceD
 // its session would only stop it, so the watchdog is started here.
 async function startUnsupervised(ctx: BotContext, opts: RestartOpts, log: Logger): Promise<void> {
   if (!opts.watchdogCommand) {
-    await log('start it again with: seeyourai bot run ' + ctx.botName)
+    await log('start it again with: seeyourai agent run ' + ctx.botName)
     return
   }
   await log('starting its session again directly')
@@ -209,7 +209,7 @@ export async function restartFleet(
     if (inSession && inSession === ctx.tmuxSession) {
       await log(
         `SKIPPING '${ctx.botName}' — this command is running inside its own tmux session and would kill itself. ` +
-          `Restart it separately from a plain terminal: seeyourai bot restart ${ctx.botName}`,
+          `Restart it separately from a plain terminal: seeyourai agent restart ${ctx.botName}`,
       )
       results.push({ name: ctx.botName, status: 'skipped-self' })
       continue

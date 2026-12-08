@@ -104,7 +104,7 @@ async function real(p: string): Promise<string> {
 export async function boardBot(flag: string | undefined, d: Pick<BoardCliDeps, 'home' | 'env' | 'cwd'>): Promise<BotRef> {
   const roster = { seeyouraiHome: d.home, includeDeclared: true as const }
   if (flag) {
-    return (await resolveBotRef(flag, roster)) ?? (() => { throw new CliError(`unknown bot '${flag}' (seeyourai bot list)`) })()
+    return (await resolveBotRef(flag, roster)) ?? (() => { throw new CliError(`unknown agent '${flag}' (seeyourai agent list)`) })()
   }
   if (d.env.BOT_NAME && d.env.BOT_DIR) return { name: d.env.BOT_NAME, dir: d.env.BOT_DIR, session: d.env.BOT_NAME }
   const here = await real(d.cwd)

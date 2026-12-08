@@ -1,6 +1,6 @@
 # Sync — the repo is the brain
 
-The bot's repo *is* its memory. The harness keeps it in sync with the remote
+The agent's repo *is* its memory. The harness keeps it in sync with the remote
 automatically, so the brain is continuously backed up and (optionally) shared
 across machines.
 
@@ -14,8 +14,8 @@ across machines.
   `origin/<branch>`, then push, before relaunching the agent — so each launch
   starts from the latest.
 
-Both operate on **BOT_DIR** (the bot's folder), never on the harness checkout, and
-both are skipped when BOT_DIR isn't a git repo or `GIT_SYNC=off` (what `seeyourai bot new`
+Both operate on **BOT_DIR** (the agent's folder), never on the harness checkout, and
+both are skipped when BOT_DIR isn't a git repo or `GIT_SYNC=off` (what `seeyourai agent new`
 sets in an existing folder or a clone, unless asked). Without an `origin`, changes are
 committed and nothing is pushed; an `origin` that was there and is gone is a failed push
 (removed on purpose: delete `.watchdog/HAD_REMOTE`). The tick half
@@ -23,24 +23,24 @@ needs the tick (`seeyourai install-cron`; the one-line install sets it up).
 
 ## Keep the conversations too (opt-in)
 
-Off by default. With `HISTORY_TO_REPO=on` in the bot's `.env`, the bot's channels write its
+Off by default. With `HISTORY_TO_REPO=on` in the agent's `.env`, the agent's channels write its
 conversations straight into `<BOT_DIR>/history/`, and autosync commits and pushes them with
-the rest of the bot's folder. They are stored there, not copied there: the Chat view reads
-the bot's threads from the same files.
+the rest of the agent's folder. They are stored there, not copied there: the Chat view reads
+the agent's threads from the same files.
 
 ```
-seeyourai bot config mybot set HISTORY_TO_REPO=on
-seeyourai bot restart mybot
+seeyourai agent config mybot set HISTORY_TO_REPO=on
+seeyourai agent restart mybot
 ```
 
-It takes effect when the bot restarts (all its channels together). On that restart the bot's
+It takes effect when the agent restarts (all its channels together). On that restart the agent's
 existing chat threads are brought into `history/web/` once, so the Chat view keeps them;
 the old folder is left as it was. Turned off again, the Chat view goes back to that old
 folder, without what was said while it was on (that stays in `history/`).
 
 ```
 history/web/<thread>.jsonl          chat and Talk threads, the Chat view's own files
-history/mail/<conversation>.jsonl   mail the bot sent and was delivered
+history/mail/<conversation>.jsonl   mail the agent sent and was delivered
 history/telegram/<chat_id>.jsonl    Telegram messages in and out
 history/attachments/<sha256>.<ext>  photos and files, each content once
 ```
@@ -50,26 +50,26 @@ One JSON object per line. Each channel keeps its own shape: web lines are the Ch
 `subject`, `body`, `conversation_id`, …), and Telegram lines are Telegram's own message
 (`message_id`, `chat`, `from`, `date`, `text` or `caption`, `reply_to_message`, `photo` /
 `document` / … metadata, and `edit_date` for an edit), written by the Telegram channel as
-messages arrive and as the bot sends or edits them.
+messages arrive and as the agent sends or edits them.
 
 A line that carried files lists them as `attachments`: name, size, `sha256` and, when it was
 copied, `file` (its path under `history/`). The same bytes sent twice are one file. A file over
-10 MB is not copied; its line keeps the name, size and sha256 only. A Telegram document the bot
+10 MB is not copied; its line keeps the name, size and sha256 only. A Telegram document the agent
 never downloaded is not copied either (its Telegram metadata is on the line).
 
 Every text field of every line goes through a secret scan before it is written, with no off
 switch: the values of every `.env` key named like `*TOKEN*`, `*SECRET*`, `*PASSWORD*` or `*KEY*`,
-in this bot's `.env`, in every other bot's and in the host `config` (so a bot cannot be handed
-another bot's key), become `[secret: OPENAI_API_KEY]`, naming the variable so the bot knows
+in this agent's `.env`, in every other agent's and in the host `config` (so an agent cannot be handed
+another agent's key), become `[secret: OPENAI_API_KEY]`, naming the variable so the agent knows
 which one to use from its environment; common token formats become `[redacted: GitHub token]`
 and the like, `NAME=value` secrets keep `NAME=[redacted]`, and passwords in URLs and
 private-key blocks are masked too. A line that changed is marked `"redacted": true`. Because
-the web store is these files, a secret pasted into the Chat view reaches the bot masked too: give a bot its secrets in its
+the web store is these files, a secret pasted into the Chat view reaches the agent masked too: give an agent its secrets in its
 `.env`, not in chat.
 
 **Pictures and files cannot be scanned.** A screenshot of a password, a photo of a card or a
 PDF with an account number goes into the repo as it is, and the text scan is a pattern list,
-not a guarantee. Keep the repo private, and **leave `HISTORY_TO_REPO` off for any bot whose
+not a guarantee. Keep the repo private, and **leave `HISTORY_TO_REPO` off for any agent whose
 chats must not be in git.**
 
 Writes hold the same repo lock autosync commits under, and a line is appended whole or not at
@@ -80,7 +80,7 @@ not pushed.
 
 ## Single instance = essentially no conflicts
 
-If you run **one** bot instance (the norm), there's a single writer, so pushes
+If you run **one** agent instance (the norm), there's a single writer, so pushes
 almost never collide and the rebase path rarely triggers. The conflict machinery
 below is a safety net for the occasional **second writer** — e.g. a backup/cloud
 session you start when the main box is offline (see below).
@@ -119,7 +119,7 @@ any backup machine also needs the key to read anything.
 
 | File | Meaning |
 |---|---|
-| `harness.log` | the bot's log: watchdog, sync and schedule lines (`seeyourai bot logs <bot>`) |
+| `harness.log` | the agent's log: watchdog, sync and schedule lines (`seeyourai agent logs <agent>`) |
 | `PUSH_FAILED` | commits are not reaching the remote |
 | `HAD_REMOTE`, `NO_REMOTE` | it has had an `origin`; it never had one, and the log said so |
 | `RECONCILE_NEEDED` | a conflict was flagged for the agent to resolve |

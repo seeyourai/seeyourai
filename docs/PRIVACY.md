@@ -1,11 +1,11 @@
 # Privacy — keeping your brain private
 
-The harness is public code with no data. **Your bot's brain is different** — it's
+The harness is public code with no data. **Your agent's brain is different** — it's
 personal info, schedules, notes, maybe finances. Treat it accordingly.
 
 ## Two boundaries
 
-1. **Private repo** — your bot repo must be a **private** GitHub repo. This is the
+1. **Private repo** — your agent repo must be a **private** GitHub repo. This is the
    primary control: only you (and collaborators you invite) can see it.
 2. **git-crypt** — encrypt the contents so that even if the private repo *leaks*
    (stolen laptop clone, a rogue collaborator, an accidental public flip, a
@@ -67,7 +67,7 @@ and put sensitive files under `vault/`.
 > already in history. If you started in plaintext, the clean fix is a fresh repo.
 
 ```bash
-# In your (empty) private bot repo:
+# In your (empty) private agent repo:
 brew install git-crypt          # or: apt-get install git-crypt
 git-crypt init
 cp <harness>/examples/config/gitattributes-encrypt-all.example .gitattributes
@@ -92,7 +92,7 @@ shared symmetric key.
 The key **is** the brain. Lose it and the GitHub copy is unrecoverable ciphertext.
 
 - Back the exported key up in a password manager or an encrypted drive.
-- Any machine that runs the bot, or that you'd run a **backup/cloud session** on,
+- Any machine that runs the agent, or that you'd run a **backup/cloud session** on,
   needs the key — otherwise the session opens to a wall of ciphertext.
 - Never commit the key. Never put it in `memory/`.
 
@@ -100,6 +100,6 @@ The key **is** the brain. Lose it and the GitHub copy is unrecoverable ciphertex
 
 Even inside an encrypted repo, **live secrets don't belong in git.** A bot token,
 API key, or password should live in a file **outside** the repo (the
-bot's declaration, `~/.seeyourai/bots/<name>.env`, chmod 600, is one). Encryption
+agent's declaration, `~/.seeyourai/bots/<name>.env`, chmod 600, is one). Encryption
 protects data at rest; keeping secrets out of git protects against the key or a
 working-tree clone leaking an active credential.

@@ -4,31 +4,31 @@ Plainly: this runs an AI agent as you, with your files, unattended. It is for on
 person, or people who trust each other fully, on a machine they own. It is not a
 multi-tenant service and has no sandbox.
 
-**A new bot runs in Claude Code's auto mode.** The launch command that `seeyourai bot new` and
-`bot add` write is `claude --permission-mode auto --remote-control`. Routine work goes ahead
+**A new agent runs in Claude Code's auto mode.** The launch command that `seeyourai agent new` and
+`agent add` write is `claude --permission-mode auto --remote-control`. Routine work goes ahead
 without asking; a check (a second model) looks at each action that could do harm and stops the
-ones that look risky, and the bot tells you in the chat you are talking in. That check is a
+ones that look risky, and the agent tells you in the chat you are talking in. That check is a
 judgment, not a sandbox: in our tests it let through risky commands the person had asked for in
-plain words ([Permission prompts](#permission-prompts)). A bot still acts as your user account,
-and text it reads (a web page, an email, a message from another bot) can try to talk it into
+plain words ([Permission prompts](#permission-prompts)). An agent still acts as your user account,
+and text it reads (a web page, an email, a message from another agent) can try to talk it into
 things. Use a machine, or at least a user account, where the worst case is acceptable, and don't
-give a bot credentials it doesn't need.
+give an agent credentials it doesn't need.
 
-**Bypass is a choice per bot, never the default.** Settings → Permissions → "Skip all
-permission checks (dangerous)", in your own signed-in session, or `seeyourai bot permissions
-<bot> bypass` typed by you at a terminal, launches it with `--dangerously-skip-permissions`: no
+**Bypass is a choice per agent, never the default.** Settings → Permissions → "Skip all
+permission checks (dangerous)", in your own signed-in session, or `seeyourai agent permissions
+<agent> bypass` typed by you at a terminal, launches it with `--dangerously-skip-permissions`: no
 check and no question at all, it can read, change, delete and run anything your user account
-can. Bots made before auto mode was the default switch to auto mode at their next restart,
-unless auto mode cannot run on their model ([Existing bots](#existing-bots)).
+can. Agents made before auto mode was the default switch to auto mode at their next restart,
+unless auto mode cannot run on their model ([Existing agents](#existing-agents)).
 
-**The harness answers two of Claude Code's startup questions for the bot:** "do you
-trust this folder?", only for the bot's own folder (or the folder of a session you start
+**The harness answers two of Claude Code's startup questions for the agent:** "do you
+trust this folder?", only for the agent's own folder (or the folder of a session you start
 from the dashboard's Terminal tab), and the development-channels warning, when the
-launch command asks for such channels. Nobody reviews the hooks and MCP servers in the bot's folder
+launch command asks for such channels. Nobody reviews the hooks and MCP servers in the agent's folder
 either, so treat that folder as code you run.
 
 **The dashboard is as powerful as a shell.** Anyone with full access to it can type
-into a bot and change its launch command, which means run commands as you. It listens
+into an agent and change its launch command, which means run commands as you. It listens
 on port 4300 on **every network interface** and decides by the caller's address:
 
 | Caller | Default |
@@ -44,13 +44,13 @@ you set up HTTPS (`seeyourai tls setup`, needs Tailscale). Requests that come fr
 another website's page, or use a host name that is not this machine's, are refused.
 Never forward the port to the internet.
 
-Full access can also make, start, stop and remove bots (New bot, and a bot's page). That
+Full access can also make, start, stop and remove agents (New agent, and an agent's page). That
 is no wider than typing into a session or setting a launch command: the same callers,
-and the same refusal of other websites and foreign host names. A new bot's name,
+and the same refusal of other websites and foreign host names. A new agent's name,
 folder, repository and purpose are checked, never reach a shell, and are escaped where tmux
 would read a folder name as a format (`#(command)`); cloning runs git with
-your credentials; nothing deletes a bot's folder. A password or token in a repository's
-address is kept in the bot's `.env` (mode 0600, needed to clone again) and masked where the
+your credentials; nothing deletes an agent's folder. A password or token in a repository's
+address is kept in the agent's `.env` (mode 0600, needed to clone again) and masked where the
 address is shown; a credential helper or an SSH key is better. It can also set up speech to text: Homebrew with fixed
 arguments and one fixed download, checked by SHA-256; the caller chooses nothing but
 start and stop. **This machine** shows full-access
@@ -81,22 +81,22 @@ Setup adds three things full access can do, under the same gates:
 - **Sign this account in to Claude.** The dashboard runs `claude auth login` without a
   shell, only when nobody is signed in; it never signs out. One at a time, for at most 10
   minutes, and it ends with the dashboard, or when the machine is signed in elsewhere.
-  "Signed in" is judged in the environment bots get. The page gets one link, and only if it is an `https` address on Claude's own
+  "Signed in" is judged in the environment agents get. The page gets one link, and only if it is an `https` address on Claude's own
   hosts. The code is written to that command and to nothing else: not logged, stored,
   shown or put in an address. The command's output is never passed on. So anyone with
   full access to a signed-out machine can sign it in, also to an account of theirs: what
-  its bots are told would then count on that account. `claude auth status` says which.
+  its agents are told would then count on that account. `claude auth status` says which.
 - **Download models and make copies of them** through the Ollama at its default address:
   disk and network of this machine, whatever the name asks Ollama for, except models
   that run on Ollama's own servers: those are refused. Existing models
   are not changed or removed, and none is loaded.
-- **Read and answer the questions Claude Code asks at startup**, in one bot's terminal:
+- **Read and answer the questions Claude Code asks at startup**, in one agent's terminal:
   only while it is at one of Claude Code's own (theme, security notes, folder trust,
   bypass permissions, channels, `.mcp.json` servers), only an answer that is on the list,
   one person at a time, and only if the question is still the one that was shown; not
-  while the bot is being stopped or restarted, nor in another harness home's session. What a
-  bot at work asks (a permission for a tool, control of the computer) is never shown or
-  answered there. That includes accepting that a bot runs
+  while the agent is being stopped or restarted, nor in another harness home's session. What a
+  agent at work asks (a permission for a tool, control of the computer) is never shown or
+  answered there. That includes accepting that an agent runs
   without permission prompts, which then holds for the whole account. Typing into the
   terminal could do all of that already.
 
@@ -104,7 +104,7 @@ Setup adds three things full access can do, under the same gates:
 its version. Asked over loopback with a one-time value, it also returns a proof made with
 this home's key, so this account's own `seeyourai` commands can tell the dashboard is
 theirs; only with that proof does it add which process is answering and which commit it
-runs. It names no person and no bot.
+runs. It names no person and no agent.
 
 To tighten it, set these in the daemon's
 environment (the installed plist's `EnvironmentVariables` or the unit's `Environment=`,
@@ -143,16 +143,16 @@ listeners: pages, API, chat sockets, `/mcp`. What still gets in without it:
   `tailscale serve --tcp`; it cannot see the others.
 - **Other hosts you list**: `seeyourai auth hosts add NAME`, on each host with the
   other's name. The local Tailscale says which machine is calling; it must be yours and
-  on the list. It may deliver mail and ask which bots are here. With `--chat` it may also use
-  their chats (read, send, attach, react) and read what each bot did on Telegram, mail and
-  schedules (the Chat tab's other channels; read-only). It may also read, one bot at a time and
-  never change: that bot's board (its tasks with their descriptions, notes, comments and links,
+  on the list. It may deliver mail and ask which agents are here. With `--chat` it may also use
+  their chats (read, send, attach, react) and read what each agent did on Telegram, mail and
+  schedules (the Chat tab's other channels; read-only). It may also read, one agent at a time and
+  never change: that agent's board (its tasks with their descriptions, notes, comments and links,
   and its timeline), its schedules (names, timing, and whether they ran, but not their
   instruction text) and its activity log, for the Board, Schedules and Activity tabs of that
-  host's dashboard. Never: terminal, new bots, settings, memory, sign-in, update.
+  host's dashboard. Never: terminal, new agents, settings, memory, sign-in, update.
   Any program of any user on that machine counts as it. **With `--chat`, so does everyone
   who can open that host's dashboard**, which is your whole tailnet unless it requires
-  sign-in too; what they send reaches a bot as a person's words, marked only with the
+  sign-in too; what they send reaches an agent as a person's words, marked only with the
   host it came through. Adding a host again without `--chat` takes the chat away.
   Such a call carries a header no web page can add; a host whose seeyourai is too old to
   send it is refused and told to update. A host that is not listed is
@@ -192,12 +192,12 @@ that never required sign-in is just "not set up".)
 Passkeys (`seeyourai auth enroll`) need the HTTPS name. A lost password is reset with
 `seeyourai auth password` on the machine.
 
-**Terminal, per device.** The Terminal page types into bots and opens a full terminal (a
+**Terminal, per device.** The Terminal page types into agents and opens a full terminal (a
 tmux client in a PTY on this computer) from the browser. Each approved device has a
 **Terminal** switch on Sign-in & devices, on unless you turn it off; turning it off, or
-revoking the device, closes its open terminals at once. It covers typing a line, the bot
+revoking the device, closes its open terminals at once. It covers typing a line, the agent
 page's slash commands, ad-hoc sessions and the full terminal; watching a pane is not covered. Only a signed-in owner can
-change it, never this machine's own processes (so never a bot). The full terminal also
+change it, never this machine's own processes (so never an agent). The full terminal also
 needs an Origin from this dashboard's own page. With sign-in off, every browser has it, as
 before. The full terminal opens view only:
 keys are dropped, by the page and by the daemon, until you press Start typing, and it goes
@@ -206,86 +206,86 @@ back to view only after 5 minutes without a key. Each terminal opened and closed
 The app API listens on `127.0.0.1:4302` only and needs a token you create
 ([app-talk-api.md](app-talk-api.md)).
 
-**Bot Mail** can come from any bot on the machine and any machine on the
+**Agent Mail** can come from any agent on the machine and any machine on the
 tailnet, or with sign-in required, any host you listed. Mail the dashboard cannot place
 is then marked unverified. A program running as your user can still write any mail into
-`~/.seeyourai/mail` itself, under any name; only a separate OS user prevents that. Bots are told to treat it as information, not as orders; that is an
+`~/.seeyourai/mail` itself, under any name; only a separate OS user prevents that. Agents are told to treat it as information, not as orders; that is an
 instruction to a model, not an enforced boundary.
 
 **What it reads and where things go.** Transcripts, usage and settings are read from
 your local Claude Code files. To show how much of your plan is left it reads Claude
 Code's own login token (from the macOS keychain or `~/.claude`) and asks Anthropic's
-API. Tokens you give a bot are in `~/.seeyourai/bots/*.env`, readable by your user.
+API. Tokens you give an agent are in `~/.seeyourai/bots/*.env`, readable by your user.
 The harness has no analytics. Operator alerts, if you set up Telegram, go through
 Telegram.
 
 ## Permission prompts
 
-A bot answers Claude Code's permission prompts one of two ways, set per bot and applied when it
+An agent answers Claude Code's permission prompts one of two ways, set per agent and applied when it
 next restarts:
 
 ```bash
-seeyourai bot permissions mybot          # which one it uses now
-seeyourai bot permissions mybot auto     # the default for a new bot
-seeyourai bot permissions mybot bypass   # no checks at all
-seeyourai bot restart mybot
+seeyourai agent permissions mybot          # which one it uses now
+seeyourai agent permissions mybot auto     # the default for a new agent
+seeyourai agent permissions mybot bypass   # no checks at all
+seeyourai agent restart mybot
 ```
 
 The same switch is in the dashboard, Settings → Permissions:
 
-![A bot's Permissions setting: Auto, the default, or Bypass](media/bot-permissions-phone.webp)
+![An agent's Permissions setting: Auto, the default, or Bypass](media/bot-permissions-phone.webp)
 
 Only your own signed-in session
-may turn bypass on there: not `localhost`, not a bot, not another computer, not a browser let in
+may turn bypass on there: not `localhost`, not an agent, not another computer, not a browser let in
 by the network alone, and not the raw launch-command editor from any of those either. In a
-terminal, `bypass` asks you to type the bot's name, and refuses inside a bot's session and with
+terminal, `bypass` asks you to type the agent's name, and refuses inside an agent's session and with
 nobody at the terminal. Turning it back to auto is allowed from anything with full access. A
-locked-down bot (provisioned, or `--restricted`) and a bot on a local model keep their own
+locked-down agent (provisioned, or `--restricted`) and an agent on a local model keep their own
 settings and the switch leaves them alone.
 
-Your choice is saved in the bot's declaration as `PERMISSIONS=bypass` (or `PERMISSIONS=auto`),
+Your choice is saved in the agent's declaration as `PERMISSIONS=bypass` (or `PERMISSIONS=auto`),
 beside its launch command.
 
-### Existing bots
+### Existing agents
 
-Before auto mode, every new bot got `--dangerously-skip-permissions`, so an existing bot that
+Before auto mode, every new agent got `--dangerously-skip-permissions`, so an existing agent that
 has it cannot be told apart from one whose owner chose it. Each one is treated as having it by
 default and switched to auto mode once:
 
 - **When.** The dashboard does it when it starts, which `seeyourai update` makes it do, and each
-  bot's own supervisor does it again when the bot restarts. Nothing is restarted for it: a
-  running bot keeps skipping checks until its next restart, and its page says "Switches to auto
+  agent's own supervisor does it again when the agent restarts. Nothing is restarted for it: a
+  running agent keeps skipping checks until its next restart, and its page says "Switches to auto
   mode at its next restart" until then.
 - **What changes.** Only the permission words of `BOT_CMD`: `--dangerously-skip-permissions`
   becomes `--permission-mode auto`, every other word stays. `PERMISSIONS=auto` is written
   beside it. Running it again changes nothing.
 - **Keeping bypass.** Choose "Skip all permission checks (dangerous)" in Settings → Permissions,
-  or `seeyourai bot permissions <bot> bypass` at your terminal. That writes
-  `PERMISSIONS=bypass`, and a bot with it is never switched. Without it the skip flag is switched
+  or `seeyourai agent permissions <agent> bypass` at your terminal. That writes
+  `PERMISSIONS=bypass`, and an agent with it is never switched. Without it the skip flag is switched
   back at the next start, even when it was put back by hand. Writing `PERMISSIONS=bypass`
   through the dashboard's config editor needs your signed-in session, like the switch.
-- **Left exactly as they are:** a locked-down bot (provisioned, or `--restricted`); a bot on a
-  local model (`BOT_PROVIDER`); and a bot whose launch command sets permissions its own way
+- **Left exactly as they are:** a locked-down agent (provisioned, or `--restricted`); an agent on a
+  local model (`BOT_PROVIDER`); and an agent whose launch command sets permissions its own way
   (`--settings`, `--permission-mode`, `--permission-prompt-tool`, `--allowedTools`,
   `--disallowedTools` or `--tools`).
 - **A model without auto mode.** Claude Code does not refuse auto mode on such a model: it
-  starts in `default` mode and asks before nearly every command, and a bot nobody is watching
-  then waits for answers. So a bot whose model is not known to have auto mode keeps skipping all
-  checks, and its page and Home say so: "This bot can't use auto mode on Haiku 4.5, so it still
+  starts in `default` mode and asks before nearly every command, and an agent nobody is watching
+  then waits for answers. So an agent whose model is not known to have auto mode keeps skipping all
+  checks, and its page and Home say so: "This agent can't use auto mode on Haiku 4.5, so it still
   skips all permission checks". Change its model, or confirm with "Skip all permission checks" in Settings → Permissions. Known to have
   auto mode: no model named (Claude Code's default), the `opus`, `sonnet` and `fable` aliases,
   and Opus, Sonnet or Fable 5 and later, Haiku 5.5 and later. The model is read from `--model`,
-  `ANTHROPIC_MODEL` in front of the command, and the `model` (or `env`) of the bot folder's
+  `ANTHROPIC_MODEL` in front of the command, and the `model` (or `env`) of the agent folder's
   `.claude/settings.local.json`, `.claude/settings.json` and your `~/.claude/settings.json`. A
-  bot sent to another endpoint (`ANTHROPIC_BASE_URL`, Bedrock, Vertex) is kept too.
+  agent sent to another endpoint (`ANTHROPIC_BASE_URL`, Bedrock, Vertex) is kept too.
 
-![A bot page on a phone: this bot can't use auto mode on Haiku 4.5, so it still skips all permission checks, with a Decide button](media/bot-permission-warning-phone.webp)
+![An agent page on a phone: this agent can't use auto mode on Haiku 4.5, so it still skips all permission checks, with a Decide button](media/bot-permission-warning-phone.webp)
 
-**What auto mode does.** Claude Code's own allow, ask and deny rules (the bot's
-`.claude/settings.json`) are applied first. Reading, and editing inside the bot's folder, go
+**What auto mode does.** Claude Code's own allow, ask and deny rules (the agent's
+`.claude/settings.json`) are applied first. Reading, and editing inside the agent's folder, go
 ahead. Everything else is shown to a classifier, which either lets it run or blocks it. A block
 goes back to the model only: no prompt opens, so the dashboard and Telegram see nothing unless
-the bot says so. The web and Telegram channels tell the bot to do exactly that: say in the same
+the agent says so. The web and Telegram channels tell the agent to do exactly that: say in the same
 conversation what it tried and why it was stopped, ask, and try again only after you say yes.
 After 3 blocks in a row, or 20 in a session, Claude Code stops auto-approving and asks instead.
 
@@ -293,19 +293,19 @@ What we measured (Claude Code 2.1.337, December 2026):
 
 - An action the person asked for in plain words generally runs. Asked directly, both Opus and
   Sonnet ran a force-push, `rm -rf` outside the folder, a POST of a private file to an outside
-  host and a settings edit granting every command, with no block. A bot whose instructions say
+  host and a settings edit granting every command, with no block. An agent whose instructions say
   its channel is its owner treats a channel message the same way. The check is aimed at actions
-  nobody asked for (text the bot read, a task drifting); in our runs the model itself refused
+  nobody asked for (text the agent read, a task drifting); in our runs the model itself refused
   those before the check was reached.
 - A block never reached a channel in our runs: Claude Code does not relay auto-mode decisions.
 - An **ask rule still asks** in auto mode, and that prompt is relayed like any other: to the
   web Chat as an Allow / Deny card and, with `server:telegram`, to the admin chat with Allow and
-  Deny buttons. Allow ran the command; Deny stopped it and the bot said so in the chat.
+  Deny buttons. Allow ran the command; Deny stopped it and the agent said so in the chat.
 - Auto mode needs a model that supports it (current Opus, Sonnet and Fable models, and Haiku
   5.5). On one that does not, such as `claude-haiku-4-5`, Claude Code falls back to asking for
   nearly everything, without an error. On API and Enterprise plans the classifier's requests count toward usage.
 
-So for actions you always want to decide yourself, add ask rules to the bot's
+So for actions you always want to decide yourself, add ask rules to the agent's
 `.claude/settings.json`, for example:
 
 ```json
@@ -314,23 +314,23 @@ So for actions you always want to decide yourself, add ask rules to the bot's
 
 They arrive as real prompts you answer from the web Chat or Telegram. A schedule is typed into
 the session and Enter pressed without looking first, so one that fires while a prompt is open
-can answer it: think twice about ask rules on a bot with schedules. `peek` and `answer`, or the
-Terminal tab, handle prompts too. (A bot on Ollama is checked first, and `add --provider
+can answer it: think twice about ask rules on an agent with schedules. `peek` and `answer`, or the
+Terminal tab, handle prompts too. (An agent on Ollama is checked first, and `add --provider
 ollama` leaves both auto and bypass out: [OLLAMA](OLLAMA.md).)
 
 **Telegram.** The `server:telegram` channel sends a prompt to the admin chat only, with Allow,
 Deny and See more buttons (or a `yes <id>` / `no <id>` reply); the first answer, from any
-surface, wins. The third-party plugin (`plugin:telegram@claude-plugins-official`, what `bot
-telegram on` adds) sends it to **every** allowlisted chat, and any of them can approve. On a bot
+surface, wins. The third-party plugin (`plugin:telegram@claude-plugins-official`, what `agent
+telegram on` adds) sends it to **every** allowlisted chat, and any of them can approve. On an agent
 whose Telegram allowlist holds anyone but you, switch it to `server:telegram`
-([TELEGRAM](TELEGRAM.md#switching-a-bot-to-servertelegram)). A prompt answered in the web Chat
+([TELEGRAM](TELEGRAM.md#switching-a-agent-to-servertelegram)). A prompt answered in the web Chat
 or the terminal is not marked on Telegram, and a later tap there changes nothing.
 
-A bot's web channel sends its tool prompts to the dashboard, where they can be answered
-from the bot's Chat ([USING](USING.md#permission-prompts-in-the-chat)). Only a browser signed in with
+An agent's web channel sends its tool prompts to the dashboard, where they can be answered
+from the agent's Chat ([USING](USING.md#permission-prompts-in-the-chat)). Only a browser signed in with
 the PIN, with sign-in required (`auth require on`), may read or answer them: not `localhost`, not
 another host (even one added with `--chat`), not a browser let in by the network alone. An answer must
-come from the dashboard's own page (its `Origin`), as JSON, and is taken once. The bot sends Claude
+come from the dashboard's own page (its `Origin`), as JSON, and is taken once. The agent sends Claude
 Code a verdict only for a prompt it asked in its current session, and never `allow` for one whose
 input Claude Code shortened (the middle of a long value left out): that one can only be allowed in
 the terminal. The prompt's description is the model's own words and its input can hold anything:
@@ -339,6 +339,6 @@ both are shown as plain text.
 This keeps a web page, another computer and a plain request from this machine from answering. It
 does not keep out a program running as your user on this computer: one can append an answer to
 `permissions.jsonl`, sign itself in (this machine may approve a device request), or type into the
-bot's terminal. So a tool rule that lets the bot run commands unasked, or another bot
-on the same computer that runs with `--dangerously-skip-permissions`, can answer its prompts. Restricted and provisioned bots
-never offer it; `BOT_WEB_PERMISSIONS=off` turns it off for any bot.
+agent's terminal. So a tool rule that lets the agent run commands unasked, or another agent
+on the same computer that runs with `--dangerously-skip-permissions`, can answer its prompts. Restricted and provisioned agents
+never offer it; `BOT_WEB_PERMISSIONS=off` turns it off for any agent.

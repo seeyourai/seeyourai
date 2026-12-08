@@ -248,8 +248,8 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
           })}
         </ItemGroup>
         <div className="text-[11px] text-faint">
-          Missed: it was due but never reached the bot, so the bot or its computer was probably off.
-          No reply: it reached the bot, which never answered.
+          Missed: it was due but never reached the agent, so the agent or its computer was probably off.
+          No reply: it reached the agent, which never answered.
         </div>
       </Card>
     </Section>

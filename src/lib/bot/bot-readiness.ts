@@ -82,7 +82,7 @@ export const asksForTool = (plain: string): boolean => {
 export function classify(o: Observed): Readiness {
 
   const stuck = (kind: StuckKind, detail: string, fix: Readiness['fix']): Readiness => ({ state: 'stuck', stuck: kind, detail, fix })
-  const answer = (text: string) => ({ text, command: `seeyourai bot attach ${o.bot}` })
+  const answer = (text: string) => ({ text, command: `seeyourai agent attach ${o.bot}` })
   const pane = o.pane ?? ''
   const plain = pane.replace(ESC, '')
   const lines = plain.split('\n').filter(l => l.trim())
@@ -111,7 +111,7 @@ export function classify(o: Observed): Readiness {
     if (BYPASS.test(plain) && /Yes, I accept|No, exit/.test(plain)) {
       return stuck('bypass', 'Claude Code asks you to accept that this bot runs without permission prompts. That is yours to answer, once per machine.', {
         text: 'Open its terminal, read the warning, and choose "Yes, I accept".',
-        command: `seeyourai bot attach ${o.bot}`,
+        command: `seeyourai agent attach ${o.bot}`,
       })
     }
     if (trustDialogHint(plain)) {
@@ -130,7 +130,7 @@ export function classify(o: Observed): Readiness {
 
   const { codes: exits, said: logged } = exitsIn(o.log)
   if (exits.at(-1) === '127' && box === 'absent') {
-    return stuck('claude-missing', 'Its launch command could not be found.', { text: 'Install Claude Code, then restart the bot.', command: `seeyourai bot restart ${o.bot}` })
+    return stuck('claude-missing', 'Its launch command could not be found.', { text: 'Install Claude Code, then restart the agent.', command: `seeyourai agent restart ${o.bot}` })
   }
   if (exits.length >= 2 && box === 'absent') {
     // Its words as it ended: in the log line, else still on the screen between launches.
@@ -138,8 +138,8 @@ export function classify(o: Observed): Readiness {
     if (said && SAYS_NOT_SIGNED_IN.test(said)) return notLoggedIn(o.bot)
     const keeps = `Claude Code keeps exiting (${exits.length} times, last with code ${exits.at(-1)}).`
     return said
-      ? stuck('exits', `${keeps} ${quoted(said)}`, { text: 'Fix what it says, then restart it.', command: `seeyourai bot restart ${o.bot}` })
-      : stuck('exits', `${keeps} It left nothing on its screen.`, { text: 'Its log may say why.', command: `seeyourai bot logs ${o.bot}` })
+      ? stuck('exits', `${keeps} ${quoted(said)}`, { text: 'Fix what it says, then restart it.', command: `seeyourai agent restart ${o.bot}` })
+      : stuck('exits', `${keeps} It left nothing on its screen.`, { text: 'Its log may say why.', command: `seeyourai agent logs ${o.bot}` })
   }
 
   const up = box !== 'absent' || showsTurn(plain)
@@ -149,13 +149,13 @@ export function classify(o: Observed): Readiness {
     const unknown = down.every(c => c.health === 'unknown')
     const names = down.map(c => c.name).join(' and ')
     if (age !== null && age < CHANNELS_AFTER_SEC) return { state: 'starting', detail: `Claude Code is up; waiting for ${names}.` }
-    if (unknown) return stuck('channels', `It is running, but whether ${names} is connected could not be checked.`, { text: 'Look again in a moment.', command: `seeyourai bot status ${o.bot}` })
+    if (unknown) return stuck('channels', `It is running, but whether ${names} is connected could not be checked.`, { text: 'Look again in a moment.', command: `seeyourai agent status ${o.bot}` })
     return stuck('channels', `It is running, but ${names} is not connected, so messages there do not reach it.`, {
-      text: 'Restart it; if that does not help, its /mcp screen says why.', command: `seeyourai bot restart ${o.bot}`,
+      text: 'Restart it; if that does not help, its /mcp screen says why.', command: `seeyourai agent restart ${o.bot}`,
     })
   }
   if (!/launching:/.test(o.log) && (age === null || age < SLOW_AFTER_SEC)) {
-    return { state: 'starting', detail: /launch gate: waiting/.test(o.log) ? 'Waiting its turn: bots start 15 seconds apart.' : 'Its session is starting.' }
+    return { state: 'starting', detail: /launch gate: waiting/.test(o.log) ? 'Waiting its turn: agents start 15 seconds apart.' : 'Its session is starting.' }
   }
   if (age === null || age < SLOW_AFTER_SEC) return { state: 'starting', detail: 'Claude Code is starting.' }
   return stuck('slow', 'Its session is running, but Claude Code\'s prompt is not on its screen.', answer('Open its terminal to see what it shows.'))
@@ -174,12 +174,12 @@ export function classifyOtherTool(o: Pick<Observed, 'bot' | 'sessionUp' | 'missi
   if (!o.sessionUp) return { state: 'stopped', detail: 'It is not running.' }
   // One of the tool's own screens that waits for a person (lib/harness/antigravity.ts agyScreenOf): nothing reaches it until it is answered.
   if (o.ownScreen) {
-    return { state: 'stuck', stuck: o.ownScreen.kind, detail: `${o.ownScreen.says} Messages wait until you answer it; seeyourai does not.`, fix: { text: 'Open its terminal and answer it.', command: `seeyourai bot attach ${o.bot}` } }
+    return { state: 'stuck', stuck: o.ownScreen.kind, detail: `${o.ownScreen.says} Messages wait until you answer it; seeyourai does not.`, fix: { text: 'Open its terminal and answer it.', command: `seeyourai agent attach ${o.bot}` } }
   }
   const { codes: exits, said } = exitsIn(o.log)
   if (exits.length >= 2) {
     const keeps = `${o.label} keeps exiting (${exits.length} times, last with code ${exits.at(-1)}).`
-    return { state: 'stuck', stuck: 'exits', detail: said ? `${keeps} ${quoted(said)}` : keeps, fix: { text: 'Open its terminal to see what it shows.', command: `seeyourai bot attach ${o.bot}` } }
+    return { state: 'stuck', stuck: 'exits', detail: said ? `${keeps} ${quoted(said)}` : keeps, fix: { text: 'Open its terminal to see what it shows.', command: `seeyourai agent attach ${o.bot}` } }
   }
   return { state: 'ready', detail: `It is running. Of ${o.label}'s screen, only its own trust, terms and sign-in questions are read: if messages get no answer, open its terminal.` }
 }
@@ -189,7 +189,7 @@ function notLoggedIn(bot: string): Readiness {
     state: 'stuck',
     stuck: 'login',
     detail: 'Claude Code is not logged in.',
-    fix: signInFix(`Then restart it: seeyourai bot restart ${bot}`),
+    fix: signInFix(`Then restart it: seeyourai agent restart ${bot}`),
   }
 }
 

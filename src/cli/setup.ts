@@ -24,7 +24,7 @@ const setup: Command = {
   name: 'setup',
   startsDaemon: false,
   help: [
-    '  seeyourai setup                      set up this machine: sign in to Claude or get a model from Ollama, then make a first bot',
+    '  seeyourai setup                      set up this machine: sign in to Claude or get a model from Ollama, then make a first agent',
     '                                       (nobody at the terminal: says what is missing, exit 1). The same in the dashboard: /setup',
   ],
   async run(args, given) {
@@ -64,7 +64,7 @@ const setup: Command = {
     if (!made) return
     const { name } = made
     for (let { ready } = made; !ready;) {
-      await askHere(`When that is done, or answered in its terminal (seeyourai bot attach ${name}), press Enter to look again: `)
+      await askHere(`When that is done, or answered in its terminal (seeyourai agent attach ${name}), press Enter to look again: `)
       process.exitCode = 0
       ready = await reportReady((await declaredBot(SEEYOURAI_HOME, name))!)
     }
@@ -76,7 +76,7 @@ const setup: Command = {
       const answer = replyAfter(await waitForReply(SEEYOURAI_HOME, name, SAY_IN, { after: sent.id, waitMs: MAX_WAIT_MS }), sent.id)
       if (answer) return say([`${name}: ${answer.text}`])
     }
-    say([`No answer in five minutes. It may still come: http://localhost:${DAEMON_PORT}/talk?bot=${name}. Its terminal:  seeyourai bot attach ${name}`])
+    say([`No answer in five minutes. It may still come: http://localhost:${DAEMON_PORT}/talk?bot=${name}. Its terminal:  seeyourai agent attach ${name}`])
     process.exitCode = 2
   },
 }
@@ -84,7 +84,7 @@ const setup: Command = {
 const doctor: Command = {
   name: 'doctor',
   startsDaemon: false,
-  help: ['  seeyourai doctor [--json]            is this machine ready for bots? a fix for each thing that is not (exit 1)'],
+  help: ['  seeyourai doctor [--json]            is this machine ready for agents? a fix for each thing that is not (exit 1)'],
   async run(args) {
     const { bools } = parseArgs(args, { boolFlags: ['json'] })
     const checks = await machineChecks({ seeyouraiHome: SEEYOURAI_HOME, port: DAEMON_PORT, shell: true, askDaemon: () => daemonMachine(DAEMON_PORT, SEEYOURAI_HOME) })

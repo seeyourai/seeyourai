@@ -370,7 +370,7 @@ describe('the welcome', () => {
   test('all good: two ticks, then make a bot', () => {
     const s = welcomeSteps(all())
     expect(s.map(x => [x.id, x.state])).toEqual([['machine', 'done'], ['login', 'done'], ['bot', 'now'], ['hello', 'later']])
-    expect(s.map(x => x.title)).toEqual(['This computer is ready', 'Logged in to Claude', 'Make your first bot', 'Say hello'])
+    expect(s.map(x => x.title)).toEqual(['This computer is ready', 'Logged in to Claude', 'Make your first agent', 'Say hello'])
   })
   test('a required check failing names it; a warning or an optional one does not stop it', () => {
     const s = welcomeSteps(all({ tmux: 'fail', cron: 'fail', claude: 'warn' }))

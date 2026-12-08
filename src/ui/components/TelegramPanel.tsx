@@ -61,7 +61,7 @@ export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, o
     await load()
   })
   const removeToken = () => {
-    const warn = st?.enabled ? ' Telegram is on: the bot will not reach Telegram after its next restart.' : ''
+    const warn = st?.enabled ? ' Telegram is on: the agent will not reach Telegram after its next restart.' : ''
     if (!window.confirm(`Remove ${bot}'s Telegram bot token?${warn}`)) return
     void act('token', async () => { await onRemoveToken(); await load() })
   }
@@ -84,11 +84,11 @@ export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, o
         <input type="checkbox" checked={st.enabled} disabled={busy !== null || st.localModel}
           onChange={e => void toggle(e.target.checked)} />
         <b>Telegram {st.enabled ? 'on' : 'off'}</b>
-        <span className="tiny faint">loads the Telegram channel in BOT_CMD — takes effect at the bot’s next restart</span>
+        <span className="tiny faint">loads the Telegram channel in BOT_CMD — takes effect at the agent’s next restart</span>
       </label>
       {st.localModel && (
         <div className="tiny text-warn mt-1">
-          Telegram is off for this bot: it runs on a local model, and Claude Code turns channel plugins off for those. Switch it to Claude to use Telegram. Web chat works.
+          Telegram is off for this agent: it runs on a local model, and Claude Code turns channel plugins off for those. Switch it to Claude to use Telegram. Web chat works.
         </div>
       )}
       {!st.localModel && !st.enabled && !st.hasToken && (
@@ -122,10 +122,10 @@ export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, o
       )}
       {shared.length > 0 && (
         <div className="small mt-1.5 text-warn">
-          ⚠ Also used by {shared.join(', ')} — only one bot can listen on a token at a time.
+          ⚠ Also used by {shared.join(', ')} — only one agent can listen on a token at a time.
         </div>
       )}
-      <div className="tiny faint mt-1">The test asks Telegram who the token is (getMe). It never reads messages, so a running bot is not disturbed.</div>
+      <div className="tiny faint mt-1">The test asks Telegram who the token is (getMe). It never reads messages, so a running agent is not disturbed.</div>
 
       <div className="small muted mt-3.5 mb-1">Who can message it</div>
       <select className="field max-w-full" value={st.access.dmPolicy} disabled={busy !== null}
@@ -149,7 +149,7 @@ export function TelegramPanel({ bot, token, edits, onSaveToken, onRemoveToken, o
       </div>
       {st.access.pending > 0 && (
         <div className="tiny mt-1.5">
-          {st.access.pending} waiting to pair — approve with <code>seeyourai bot access {bot} pair &lt;code&gt;</code>.
+          {st.access.pending} waiting to pair — approve with <code>seeyourai agent access {bot} pair &lt;code&gt;</code>.
         </div>
       )}
       <div className="tiny faint mt-1.5">

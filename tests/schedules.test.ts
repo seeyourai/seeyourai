@@ -154,6 +154,6 @@ describe('formatSchedulesText', () => {
   })
 
   test('friendly message when there are no bots', () => {
-    expect(formatSchedulesText([])).toContain('no bots found')
+    expect(formatSchedulesText([])).toContain('no agents found')
   })
 })

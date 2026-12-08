@@ -233,7 +233,7 @@ export function outageMessage(who: Who, o: Pick<Outage, 'kind' | 'start' | 'text
     return (
       `🔴 ${who.botName}: Claude LOGIN EXPIRED since ${since}. Every message and scheduled task is failing.\n` +
       `${last}\n` +
-      `Fix: ${SIGN_IN_LINE}; then restart each bot (seeyourai bot restart ${who.botName}). All bots share one login, so the others are probably down too.`
+      `Fix: ${SIGN_IN_LINE}; then restart each agent (seeyourai agent restart ${who.botName}). All agents share one login, so the others are probably down too.`
     )
   }
   if (o.kind === 'rate_limit') {

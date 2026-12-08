@@ -66,20 +66,20 @@ test('ready only with its prompt on screen and every channel running', () => {
       expect(r).toMatchObject({ state: 'stuck', stuck: 'exits' })
       expect(r.detail).toBe('Claude Code keeps exiting (2 times, last with code 1). It said: "Error: unknown option --bogus".')
       expect(r.detail).not.toContain('older reason')
-      expect(r.fix).toEqual({ text: 'Fix what it says, then restart it.', command: 'seeyourai bot restart scout' })
+      expect(r.fix).toEqual({ text: 'Fix what it says, then restart it.', command: 'seeyourai agent restart scout' })
     })
     test('not logged in, as it exits: the sign-in verdict, with the one instruction', () => {
       const r = at({ pane: '', log: twice('Not logged in · Please run /login') })
       expect(r).toMatchObject({ state: 'stuck', stuck: 'login' })
       expect(r.fix?.command).toBe('claude auth login')
-      expect(r.fix?.text).toContain('seeyourai bot restart scout')
+      expect(r.fix?.text).toContain('seeyourai agent restart scout')
     })
     test('nothing logged: what is still on its screen; nothing there either: say so', () => {
       expect(at({ pane: 'Error: boom', log: twice(null) }).detail).toContain('It said: "Error: boom".')
       const r = at({ pane: '', log: twice(null) })
       expect(r.detail).toContain('It left nothing on its screen.')
       expect(r.detail).not.toContain('say why')
-      expect(r.fix?.command).toBe('seeyourai bot logs scout')
+      expect(r.fix?.command).toBe('seeyourai agent logs scout')
     })
   })
 

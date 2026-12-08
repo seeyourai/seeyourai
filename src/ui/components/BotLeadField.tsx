@@ -38,27 +38,27 @@ export function BotLeadField({ bot }: { bot: string }) {
   const set = (on: boolean) => run(() => api.setLead(bot, on))
 
   return (
-    <Section title="Lead bot" className="mb-4" testid="bot-lead-field" note="your main bot">
+    <Section title="Lead agent" className="mb-4" testid="bot-lead-field" note="your main agent">
       <Card className="flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center gap-3">
           <p className="m-0 min-w-0 flex-1 basis-56 text-sm" data-testid="bot-lead-state">
             {lead
-              ? <><StarIcon className="mr-1 inline size-4 align-text-bottom text-warn" fill="currentColor" aria-hidden />This is your lead bot.</>
-              : other ? `${otherLabel} is your lead bot now. Making ${label} the lead replaces it.` : 'No lead bot yet.'}
+              ? <><StarIcon className="mr-1 inline size-4 align-text-bottom text-warn" fill="currentColor" aria-hidden />This is your lead agent.</>
+              : other ? `${otherLabel} is your lead agent now. Making ${label} the lead replaces it.` : 'No lead agent yet.'}
           </p>
           {lead
             ? <Button type="button" variant="outline" disabled={busy} onClick={() => void set(false)} data-testid="bot-lead-stop">{busy ? 'Saving…' : 'Stop'}</Button>
-            : <Button type="button" disabled={busy || !mine} onClick={() => void set(true)} data-testid="bot-lead-make">{busy ? 'Saving…' : 'Make this your lead bot'}</Button>}
+            : <Button type="button" disabled={busy || !mine} onClick={() => void set(true)} data-testid="bot-lead-make">{busy ? 'Saving…' : 'Make this your lead agent'}</Button>}
         </div>
-        <p className="m-0 text-xs text-muted-foreground">The bot that knows you best: pinned first, with a star. You can still talk to any bot directly.</p>
+        <p className="m-0 text-xs text-muted-foreground">The agent that knows you best: pinned first, with a star. You can still talk to any agent directly.</p>
         {lead && (
           <div className="flex flex-col gap-1.5 border-t border-border pt-3" data-testid="bot-lead-scope">
             <div className="flex items-center gap-2.5">
               <Switch id="lead-full-scope" checked={full} disabled={busy} onCheckedChange={on => void run(() => api.setLeadFullScope(bot, on))} />
-              <Label htmlFor="lead-full-scope" className="text-sm font-normal">Let your lead bot change settings for all bots</Label>
+              <Label htmlFor="lead-full-scope" className="text-sm font-normal">Let your lead agent change settings for all agents</Label>
             </div>
             <p className="m-0 text-xs text-muted-foreground">
-              Model, effort and restart, for every bot on this computer. Each change waits for your OK. Never permissions, sign-in, removing bots or other computers.
+              Model, effort and restart, for every agent on this computer. Each change waits for your OK. Never permissions, sign-in, removing agents or other computers.
             </p>
           </div>
         )}

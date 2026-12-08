@@ -294,7 +294,7 @@ describe('decide (pure)', () => {
     expect(rl).not.toContain('LOGIN EXPIRED')
     const auth = outageMessage(who, { kind: 'authentication_failed', start: mtIso(11, 11, 0), text: 'Login expired' })
     expect(auth).toContain('claude auth login') // the one sign-in instruction (lib/claude/sign-in.ts)
-    expect(auth).toContain('seeyourai bot restart testbot')
+    expect(auth).toContain('seeyourai agent restart testbot')
     expect(auth).toContain('others are probably down too')
     const other = outageMessage(who, { kind: 'overloaded', start: mtIso(11, 11, 0), text: 'x'.repeat(200) })
     expect(other).toContain('API error (overloaded)')

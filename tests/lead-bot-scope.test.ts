@@ -113,7 +113,7 @@ describe('the grant', () => {
     for (const env of <Record<string, string>[]>[{ BOT_NAME: 'gardenbot', BOT_DIR: join(root, 'brains', 'gardenbot') }, {}]) {
       const r = await cli(['bot', 'lead', 'gardenbot', '--full-scope'], env)
       expect(r.code).not.toBe(0)
-      expect(r.out.toLowerCase()).toContain('only you can give the lead bot full scope')
+      expect(r.out.toLowerCase()).toContain('only you can give the lead agent full scope')
     }
     expect(leadHasFullScope(root, bots)).toBe(false)
     await setLeadFullScope(root, bots, true)

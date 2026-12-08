@@ -842,7 +842,7 @@ describe('updating', () => {
     const said = f.out.join('\n')
     expect(said).toContain('Updated:')
     expect(said).toContain('alpha')
-    expect(said).toContain('seeyourai bot restart <bot>')
+    expect(said).toContain('seeyourai agent restart <agent>')
     expect(await readFile(updateFiles(home).history, 'utf8')).toContain('result=updated')
     expect(await readFile(updateFiles(home).output, 'utf8')).toContain('Updated:')
   })

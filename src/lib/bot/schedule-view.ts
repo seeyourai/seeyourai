@@ -29,7 +29,7 @@ export interface BotSchedules {
 
 // Terminal rendering (default, non-JSON). Compact one-line-per-schedule table.
 export function formatSchedulesText(data: BotSchedules[], now = new Date()): string {
-  if (!data.length) return 'no bots found (pass --bots-dir DIR or declare bots with `seeyourai bot add`)'
+  if (!data.length) return 'no agents found (pass --bots-dir DIR or declare agents with `seeyourai agent add`)'
   const lines: string[] = []
   for (const bot of data) {
     lines.push(`${bot.running ? '●' : '○'} ${bot.bot}   ${bot.dir}`)

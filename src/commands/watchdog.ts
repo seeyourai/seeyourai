@@ -207,7 +207,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   if (tmuxAvailable()) {
     void autoAcceptStartupPrompts(ctx, fileLog, tmuxStartupPane(ctx.tmuxSession, { alive: () => running, stateDir: providerStateDir(ctx.seeyouraiHome, ctx.botName) }), {
       onUnanswered: async prompt => {
-        const text = `⚠️ ${ctx.botName} is waiting on a question on its screen and cannot be reached until someone answers it: ${prompt.summary} Open its terminal: seeyourai bot attach ${ctx.botName}`
+        const text = `⚠️ ${ctx.botName} is waiting on a question on its screen and cannot be reached until someone answers it: ${prompt.summary} Open its terminal: seeyourai agent attach ${ctx.botName}`
         await fileLog(`auto_accept: ${text}\n${prompt.quote}`)
         await (o.tell ?? (t => notify(ctx, t)))(text).catch(() => false)
       },
@@ -271,7 +271,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
           `within ${Math.round(CHANNEL_WAIT_MS / 1000)}s of launch, across ${afterRestarts} restart attempts. ` +
           `${diagnosis} ` +
           `GIVING UP on channel restarts: the agent is LEFT RUNNING and fine everywhere else, but it is OFF on ` +
-          `${missing.map(c => c.name).join(', ')} until a human fixes it. Check: seeyourai bot status ${ctx.botName}`,
+          `${missing.map(c => c.name).join(', ')} until a human fixes it. Check: seeyourai agent status ${ctx.botName}`,
       ).catch(() => {})
     },
     onRecovered: async afterRestarts => {
@@ -343,8 +343,8 @@ export async function launchOrWait(ctx: BotContext, log: Logger, fastExits: numb
     const why = e instanceof Error ? e.message : String(e)
     if (told.has(why)) return false
     told.add(why)
-    await log(`${why} (trying again; after a change to the .env: seeyourai bot restart ${ctx.botName})`)
-    await tell(ctx, `🛑 ${why}. Fix it, then: seeyourai bot restart ${ctx.botName}`).catch(() => {})
+    await log(`${why} (trying again; after a change to the .env: seeyourai agent restart ${ctx.botName})`)
+    await tell(ctx, `🛑 ${why}. Fix it, then: seeyourai agent restart ${ctx.botName}`).catch(() => {})
     return false
   }
 }

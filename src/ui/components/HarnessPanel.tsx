@@ -61,7 +61,7 @@ export function HarnessPanel() {
     const to = info?.binary ? (info.target ? { version: info.target } : null) : info?.newSha ? { expect: info.newSha } : null
     if (!info || !to) return
     const what = 'version' in to ? `${info.downgrade ? `Downgrade from ${info.version} to` : 'Update to'} ${to.version}` : `Update the harness to ${to.expect.slice(0, 7)}`
-    if (!confirm(`${what}? The dashboard restarts (this page waits for it). Bots keep running and pick it up on their next restart.`)) return
+    if (!confirm(`${what}? The dashboard restarts (this page waits for it). Agents keep running and pick it up on their next restart.`)) return
     setStarting(true); setFinished(null)
     try {
       const r = await api.startHarnessUpdate(to)

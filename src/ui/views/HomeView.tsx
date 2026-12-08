@@ -116,7 +116,7 @@ function StaleBots({ bots, onDone }: { bots: BotBrief[]; onDone: () => void }) {
     <div className="attn warn" data-testid="stale-bots">
       <span className="attn-ic" aria-hidden>⬆️</span>
       <span className="t">
-        <b>{stale.length ? `${stale.length} bot${stale.length === 1 ? '' : 's'} can update` : 'Restarting to update'}</b>
+        <b>{stale.length ? `${stale.length} agent${stale.length === 1 ? '' : 's'} can update` : 'Restarting to update'}</b>
         <span className="small muted">
           {OLD_VERSION_TEXT}{queued ? ` ${queued} waiting until idle, one at a time.` : ' They restart one at a time, each when it is idle.'}
         </span>
@@ -190,7 +190,7 @@ export function WaitingList({ items, peers, open }: { items: (BoardWaiting & { h
   )
 }
 
-const NewBot = () => <Link className="btn slim ghost" to="/new">＋ New bot</Link>
+const NewBot = () => <Link className="btn slim ghost" to="/new">＋ New agent</Link>
 
 export function HomeView() {
   const { list, peers, stateOf, groups, factsOf } = useBotList()
@@ -201,8 +201,8 @@ export function HomeView() {
   if (!list.data) {
     return (
       <>
-        <div className="ph"><h1>Your bots</h1><span className="sp" /><NewBot /></div>
-        {list.error ? <ErrorBox error={list.error} /> : <Loading what="Loading your bots" />}
+        <div className="ph"><h1>Your agents</h1><span className="sp" /><NewBot /></div>
+        {list.error ? <ErrorBox error={list.error} /> : <Loading what="Loading your agents" />}
       </>
     )
   }
@@ -221,7 +221,7 @@ export function HomeView() {
 
   return (
     <div className="home" data-testid="home">
-      <div className="ph"><h1>Your bots</h1><span className="sp" /><NewBot /></div>
+      <div className="ph"><h1>Your agents</h1><span className="sp" /><NewBot /></div>
       {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <FleetRequestCards />
@@ -247,14 +247,14 @@ export function HomeView() {
           <div className={g.reachable ? 'botlist' : 'botlist opacity-55'}>
             {g.bots.length
               ? g.bots.map(b => <BotRow key={b.bot} b={b} state={stateOf.get(b.bot)} facts={factsOf(b)} seenTs={seen[b.bot]} now={now} />)
-              : <div className="botrow empty-row"><span className="muted small">No bots on this computer yet.</span><span className="sp" /><NewBot /></div>}
+              : <div className="botrow empty-row"><span className="muted small">No agents on this computer yet.</span><span className="sp" /><NewBot /></div>}
           </div>
         </section>
       ))}
       <HomeNotifyRow />
       <HomePushOffer />
       <HomeAppNotice />
-      <p className="hint">Tap a bot to chat with it. A bot that needs you is at the top, then those working. Its status dot: green online, red needs you, amber starting, grey stopped or offline; a pulsing ring and “Working” while it is on a task.</p>
+      <p className="hint">Tap an agent to chat with it. An agent that needs you is at the top, then those working. Its status dot: green online, red needs you, amber starting, grey stopped or offline; a pulsing ring and “Working” while it is on a task.</p>
     </div>
   )
 }
@@ -271,7 +271,7 @@ function Welcome({ peers }: { peers: Peer[] | null }) {
     <div className="welcome" data-testid="first-run">
       <div className="ph"><h1>Welcome 👋</h1></div>
       <p className="muted">
-        A bot is an assistant that keeps running on this computer, remembers what you tell it, and answers you here,
+        An agent is an assistant that keeps running on this computer, remembers what you tell it, and answers you here,
         in the phone app or on Telegram.
       </p>
       <div className="card">
@@ -282,10 +282,10 @@ function Welcome({ peers }: { peers: Peer[] | null }) {
           </div>
         ))}
         {notReady && <Link className="btn welcome-go" to="/setup" data-testid="setup-link">Set up this machine</Link>}
-        <Link className={`btn big welcome-go ${notReady ? 'ghost' : ''}`} to="/new">Make my first bot</Link>
+        <Link className={`btn big welcome-go ${notReady ? 'ghost' : ''}`} to="/new">Make my first agent</Link>
       </div>
       <PhoneCard self={peers?.find(p => p.self) ?? null} />
-      <p className="hint text-center">Already have bots? This screen only shows when there are none.</p>
+      <p className="hint text-center">Already have agents? This screen only shows when there are none.</p>
     </div>
   )
 }

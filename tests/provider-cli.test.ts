@@ -45,7 +45,7 @@ test('refuses until BOT_CMD suits, writes nothing, and --fix-cmd does it', async
   expect(await readFile(env, 'utf8')).toBe(before)
   const yes = await run('scout', 'ollama', '--model', 'qwen3.5:2b', '--context', '65536', '--fix-cmd')
   expect(yes.err).toBe('')
-  expect(yes.out).toContain('seeyourai bot restart scout')
+  expect(yes.out).toContain('seeyourai agent restart scout')
   expect(yes.out).toContain('BOT_CMD is now:')
   expect(yes.out).toContain(`BOT_CMD was: ${CMD}`)
   expect(yes.out).toContain('does not bring back')

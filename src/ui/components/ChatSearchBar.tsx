@@ -13,7 +13,7 @@ type Search = ReturnType<typeof useChatSearch>
 
 /** What the bar says under or beside the field for a state that is not a plain count. */
 export function searchNote(status: Search['status'], typed: string): string | null {
-  if (status === 'unavailable') return 'Search is not available for this bot yet.'
+  if (status === 'unavailable') return 'Search is not available for this agent yet.'
   if (status === 'failed') return 'Search did not work. Try again.'
   if (status === 'idle' && typed.trim().length > 0) return 'Type at least 2 letters.'
   return null

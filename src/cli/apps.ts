@@ -16,9 +16,9 @@ const app: Command = {
   name: 'app',
   startsDaemon: false,
   help: [
-    '  seeyourai app create NAME --bots BOT[,BOT…]   token for the loopback app talk API (printed once)',
+    '  seeyourai app create NAME --bots AGENT[,AGENT…]   token for the loopback app talk API (printed once)',
     '  seeyourai app list | revoke NAME     list / revoke app tokens (see docs/app-talk-api.md)',
-    "  seeyourai app add-bot|remove-bot APP BOT   widen / narrow an app's bot list (token unchanged)",
+    "  seeyourai app add-bot|remove-bot APP AGENT   widen / narrow an app's agent list (token unchanged)",
   ],
   run: cmdApp,
 }
@@ -68,12 +68,12 @@ const provision: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai provision add --app APP --external-id UUID --template PATH [--prefix P] [--name NAME] [--about TEXT | --about-file PATH|-] [--approver-bot BOT] [--speech-model default|alt] [--talk-journal THREADS|off] [--talk-journal-guidance PATH] [--json] [--dry-run] [--no-start]',
-    '                                       one locked-down bot per app user, in ~/.seeyourai/provisioned/ (docs/app-talk-api.md);',
+    '                                       one locked-down agent per app user, in ~/.seeyourai/provisioned/ (docs/app-talk-api.md);',
     "                                       the talk journal is on for thread 'app' unless --talk-journal says otherwise (docs/talk-journal.md)",
     '  seeyourai provision update --app APP --external-id UUID [--name NAME] [--about TEXT | --about-file PATH|-] [--speech-model default|alt] [--talk-journal THREADS|off] [--talk-journal-guidance PATH] [--json] [--dry-run]',
     "                                       rewrite the display name and/or about ('' clears; next session), or the speech model (next clip),",
     "                                       or the talk journal and its guidance ('' clears)",
-    '  seeyourai provision list [--app APP] [--json]   provisioned bots: app, external id, approver, tokens, running?',
+    '  seeyourai provision list [--app APP] [--json]   provisioned agents: app, external id, approver, tokens, running?',
     '  seeyourai provision remove (--bot BOT | --app APP --external-id UUID) [--json] [--dry-run]',
     '                                       unload + move to provisioned/.removed/ (never deletes)',
   ],

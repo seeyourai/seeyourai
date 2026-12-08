@@ -11,7 +11,7 @@ export const scenes: Scene[] = [
   // The page's bot list answered empty, as on a machine where no bot is made yet.
   shot('talk-no-bot', 'Talk with no bot yet: it asks for one', 'fixes', {
     ...talk, path: '/talk', size: [390, 760], answer: { '**/api/bots': { bots: [] }, '**/api/fleet': { bots: [] } },
-    ready: `document.querySelector('.talk-picker-name')?.textContent === 'Pick a bot'`,
+    ready: `document.querySelector('.talk-picker-name')?.textContent === 'Pick an agent'`,
   }),
   // Over plain http there is no microphone: the buttons are off, with one line on why.
   shot('talk-mic-off', 'Talk over plain http: no microphone, and a line on why', 'fixes', {

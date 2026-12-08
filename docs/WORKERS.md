@@ -3,15 +3,15 @@
 *Experimental.*
 
 A **worker** is another computer of yours, on the same tailnet, that runs one-off jobs for this
-one. The computer your bots live on is the **primary**. A bot on the primary hands a job to a
+one. The computer your agents live on is the **primary**. An agent on the primary hands a job to a
 worker ("build this branch and run the tests"). The worker runs it and sends the output back, and
-the bot reads it.
+the agent reads it.
 
 - The worker **dials out** to the primary and asks for work. Nothing on the worker has to be
   reachable from anywhere.
 - It runs **one job at a time**. Each job is a fresh one-off `claude -p` in its own empty folder,
   `<home>/jobs/<id>`, which is deleted when the job ends.
-- A worker has no bots, no memory and no board of its own. It can't message anyone, and it
+- A worker has no agents, no memory and no board of its own. It can't message anyone, and it
   can't start work by itself.
 
 ## Before you start
@@ -54,7 +54,7 @@ is refused.
 
 ## Hand it a job
 
-On the primary (a bot does the same from its session):
+On the primary (an agent does the same from its session):
 
 ```sh
 seeyourai job run --on worker-box "run the test suite in ./app and report failures"
@@ -84,7 +84,7 @@ seeyourai job list [--card SYA-12]
 criteria. As the job runs, the primary adds **notes** to that card: "Started on worker-box", what
 the job says it is doing (joined into one note at most once a minute), any links it produced
 (a pull request, say), and one closing note. Every note is signed by the job. The closing note
-**proposes** the card is done. Only the bot or you move the card. A job never changes a card's
+**proposes** the card is done. Only the agent or you move the card. A job never changes a card's
 status or assignee, and the worker never touches the board.
 
 ## What a job can and cannot do
@@ -98,7 +98,7 @@ A job **can**:
 A job **cannot**:
 
 - write anywhere outside its own folder,
-- read the worker's seeyourai home, its bots' folders, or the usual secret places (`~/.ssh`,
+- read the worker's seeyourai home, its agents' folders, or the usual secret places (`~/.ssh`,
   `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`),
 - see the worker's environment, apart from a short list it needs to run (`HOME`, `PATH`, the
   locale, proxy settings, Claude Code's login). In particular, no bot tokens, no `SEEYOURAI_*`
@@ -108,7 +108,7 @@ A job **cannot**:
 - ask anyone for permission (anything not allowed is refused), use the web tools (WebFetch, WebSearch), or keep a session.
 
 When a job ends, its folder is deleted, and only that exact folder. The worker refuses to delete
-a symlink, anything outside `<home>/jobs`, or anything that is or holds a bot's folder.
+a symlink, anything outside `<home>/jobs`, or anything that is or holds an agent's folder.
 
 ## Stopping and revoking
 

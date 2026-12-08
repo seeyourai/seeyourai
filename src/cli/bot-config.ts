@@ -30,7 +30,7 @@ import { cliOwnerRefusal, leadNamed, leadBot, LeadError, leadHasFullScope, setLe
 const status: Command = {
   name: 'status',
   botVerb: true,
-  help: ['  seeyourai bot status [bot] [--json]  per-bot, per-channel connection state (declared vs actually connected)'],
+  help: ['  seeyourai agent status [agent] [--json]  per-agent, per-channel connection state (declared vs actually connected)'],
   run: cmdStatus,
 }
 
@@ -62,7 +62,7 @@ async function cmdStatus(args: string[]): Promise<void> {
 const info: Command = {
   name: 'info',
   botVerb: true,
-  help: ['  seeyourai bot info [bot]             show system + network info, and one/all bot configs'],
+  help: ['  seeyourai agent info [agent]         show system + network info, and one/all agent configs'],
   run: cmdInfo,
 }
 
@@ -73,12 +73,12 @@ async function cmdInfo(args: string[]): Promise<void> {
 const config: Command = {
   name: 'config',
   botVerb: true,
-  help: ['  seeyourai bot config <bot> [list|get KEY|set KEY=VAL|unset KEY]'],
+  help: ['  seeyourai agent config <agent> [list|get KEY|set KEY=VAL|unset KEY]'],
   run: cmdConfig,
 }
 
 async function cmdConfig(args: string[]): Promise<void> {
-  const name = args[0] ?? die('usage: seeyourai bot config <bot> [list|get KEY|set KEY=VAL|unset KEY]')
+  const name = args[0] ?? die('usage: seeyourai agent config <agent> [list|get KEY|set KEY=VAL|unset KEY]')
   const sub = args[1] ?? 'list'
   switch (sub) {
     case 'list':
@@ -86,12 +86,12 @@ async function cmdConfig(args: string[]): Promise<void> {
       process.stdout.write((await configList(BOTS_DIR, name, { reveal: args.includes('--reveal') })) + '\n')
       return
     case 'get': {
-      const key = args[2] ?? die('usage: seeyourai bot config <bot> get KEY')
+      const key = args[2] ?? die('usage: seeyourai agent config <agent> get KEY')
       process.stdout.write((await configGet(BOTS_DIR, name, key)) + '\n')
       return
     }
     case 'set': {
-      const kv = args[2] ?? die('usage: seeyourai bot config <bot> set KEY=VALUE')
+      const kv = args[2] ?? die('usage: seeyourai agent config <agent> set KEY=VALUE')
       const eq = kv.indexOf('=')
       if (eq === -1) die('set needs KEY=VALUE')
       await configSet(BOTS_DIR, name, kv.slice(0, eq), kv.slice(eq + 1))
@@ -109,7 +109,7 @@ async function cmdConfig(args: string[]): Promise<void> {
     }
     case 'unset':
     case 'rm': {
-      const key = args[2] ?? die('usage: seeyourai bot config <bot> unset KEY')
+      const key = args[2] ?? die('usage: seeyourai agent config <agent> unset KEY')
       await configUnset(BOTS_DIR, name, key)
       process.stdout.write(`unset ${key} in ${join(BOTS_DIR, name)}.env\n`)
       return
@@ -119,13 +119,13 @@ async function cmdConfig(args: string[]): Promise<void> {
   }
 }
 
-const RENAME_USAGE = 'usage: seeyourai bot rename <bot> "<New name>"   (or "" to show its ID again)'
+const RENAME_USAGE = 'usage: seeyourai agent rename <agent> "<New name>"   (or "" to show its ID again)'
 
 const rename: Command = {
   name: 'rename',
   botVerb: true,
   help: [
-    '  seeyourai bot rename <bot> "<New name>"',
+    '  seeyourai agent rename <agent> "<New name>"',
     '                                       the name people see for it (BOT_DISPLAY_NAME); its ID, folder and mail',
     '                                       address stay the same, nothing restarts; "" shows the ID again',
   ],
@@ -143,7 +143,7 @@ async function cmdRename(args: string[]): Promise<void> {
   }
 }
 
-const RENAME_ID_USAGE = 'usage: seeyourai bot rename-id <bot> <new username> [--dry-run] [--reuse-retired-id]'
+const RENAME_ID_USAGE = 'usage: seeyourai agent rename-id <agent> <new username> [--dry-run] [--reuse-retired-id]'
 
 // Not `rename` (the display name, what people read): this is what people @ and mail. The bot's ID, folder and
 // session do not change and nothing restarts; the old username keeps working.
@@ -151,7 +151,7 @@ const renameId: Command = {
   name: 'rename-id',
   botVerb: true,
   help: [
-    '  seeyourai bot rename-id <bot> <new username> [--dry-run] [--reuse-retired-id]',
+    '  seeyourai agent rename-id <agent> <new username> [--dry-run] [--reuse-retired-id]',
     '                                       change the username (what people @ and mail); its ID, folder and session stay,',
     '                                       the old username keeps arriving. --dry-run lists what would change',
   ],
@@ -170,17 +170,17 @@ async function cmdRenameId(args: string[]): Promise<void> {
   }
 }
 
-const LEAD_USAGE = 'usage: seeyourai bot lead [<bot> | --clear]   or   seeyourai bot lead <bot> --full-scope | --no-full-scope'
+const LEAD_USAGE = 'usage: seeyourai agent lead [<agent> | --clear]   or   seeyourai agent lead <agent> --full-scope | --no-full-scope'
 
 const lead: Command = {
   name: 'lead',
   botVerb: true,
   help: [
-    '  seeyourai bot lead [<bot> | --clear]',
-    '                                       your main bot: pinned first on the dashboard; one at most, never a gate.',
+    '  seeyourai agent lead [<agent> | --clear]',
+    '                                       your main agent: pinned first on the dashboard; one at most, never a gate.',
     '                                       No argument shows it; --clear removes it',
-    '  seeyourai bot lead <bot> --full-scope | --no-full-scope',
-    '                                       let the lead bot ask to change every bot\'s model, effort and restart',
+    '  seeyourai agent lead <agent> --full-scope | --no-full-scope',
+    '                                       let the lead agent ask to change every agent\'s model, effort and restart',
     '                                       (each change waits for your OK); only you, at your own terminal',
   ],
   run: cmdLead,
@@ -194,28 +194,28 @@ async function cmdLead(args: string[]): Promise<void> {
     if (flags[0] === '--clear') {
       if (words.length) die(LEAD_USAGE)
       await setLeadBot(SEEYOURAI_HOME, BOTS_DIR, null)
-      say(['No lead bot now.'])
+      say(['No lead agent now.'])
     } else if (flags[0] === '--full-scope' || flags[0] === '--no-full-scope') {
       const id = words[0] ?? die(LEAD_USAGE)
-      if (leadBot(SEEYOURAI_HOME, BOTS_DIR) !== id) die(`${id} is not your lead bot. Choose it first: seeyourai bot lead ${id}`)
+      if (leadBot(SEEYOURAI_HOME, BOTS_DIR) !== id) die(`${id} is not your lead agent. Choose it first: seeyourai agent lead ${id}`)
       if (flags[0] === '--no-full-scope') {
         await setLeadFullScope(SEEYOURAI_HOME, BOTS_DIR, false)
         return say([`${id} no longer has full scope: it may change only itself.`])
       }
-      const refused = cliOwnerRefusal(process.env, atTerminal(), 'give the lead bot full scope')
+      const refused = cliOwnerRefusal(process.env, atTerminal(), 'give the lead agent full scope')
       if (refused) die(refused)
-      const typed = await askOnce(`${id} will be able to ask to change the model, effort and restart of every bot on this computer; each change waits for your OK. Type ${id} to give it full scope: `).catch(() => '')
+      const typed = await askOnce(`${id} will be able to ask to change the model, effort and restart of every agent on this computer; each change waits for your OK. Type ${id} to give it full scope: `).catch(() => '')
       if (typed.trim() !== id) die('Not changed.')
       await setLeadFullScope(SEEYOURAI_HOME, BOTS_DIR, true)
       say([`${id} has full scope. Its fleet changes wait for your OK on the dashboard, or: seeyourai fleet requests`])
     } else if (words[0]) {
       await setLeadBot(SEEYOURAI_HOME, BOTS_DIR, words[0])
-      say([`${words[0]} is now your lead bot.`])
+      say([`${words[0]} is now your lead agent.`])
     } else {
       const now = leadBot(SEEYOURAI_HOME, BOTS_DIR)
       const named = leadNamed(SEEYOURAI_HOME)
-      const scope = now && leadHasFullScope(SEEYOURAI_HOME, BOTS_DIR) ? ' It has full scope: it may ask to change every bot\'s model, effort and restart, on your OK.' : ''
-      say([now ? `Your lead bot is ${now}.${scope}` : named ? `No lead bot: ${named} no longer exists. Pick one with: seeyourai bot lead <bot>` : 'No lead bot. Pick one with: seeyourai bot lead <bot>'])
+      const scope = now && leadHasFullScope(SEEYOURAI_HOME, BOTS_DIR) ? ' It has full scope: it may ask to change every agent\'s model, effort and restart, on your OK.' : ''
+      say([now ? `Your lead agent is ${now}.${scope}` : named ? `No lead agent: ${named} no longer exists. Pick one with: seeyourai agent lead <agent>` : 'No lead agent. Pick one with: seeyourai agent lead <agent>'])
     }
   } catch (e) {
     die(e instanceof LeadError || e instanceof Error ? e.message : String(e))
@@ -226,9 +226,9 @@ const provider: Command = {
   name: 'provider',
   botVerb: true,
   help: [
-    '  seeyourai bot provider <bot> [claude | ollama [--model NAME] [--context N] [--replies tool|fallback|text]] [--fix-cmd]',
+    '  seeyourai agent provider <agent> [claude | ollama [--model NAME] [--context N] [--replies tool|fallback|text]] [--fix-cmd]',
     '                                       what it runs on, and changing that (what is left out stays; --fix-cmd also changes BOT_CMD to suit)',
-    '  seeyourai bot provider <bot> models  the models it could use',
+    '  seeyourai agent provider <agent> models  the models it could use',
   ],
   run: cmdProvider,
 }
@@ -257,12 +257,12 @@ async function cmdProvider(args: string[]): Promise<void> {
 const access: Command = {
   name: 'access',
   botVerb: true,
-  help: ['  seeyourai bot access <bot> [list|pair <code>|deny <code>|add <id>|remove <id>|policy <mode>]'],
+  help: ['  seeyourai agent access <agent> [list|pair <code>|deny <code>|add <id>|remove <id>|policy <mode>]'],
   run: cmdAccess,
 }
 
 async function cmdAccess(args: string[]): Promise<void> {
-  const name = args[0] ?? die('usage: seeyourai bot access <bot> [list|pair|deny|add|remove|policy]')
+  const name = args[0] ?? die('usage: seeyourai agent access <agent> [list|pair|deny|add|remove|policy]')
   const sub = (args[1] ?? 'list') as AccessSub
   const arg = args[2] ?? ''
   if (sub !== 'list' && !arg) die(`access ${sub} needs an argument`)
@@ -271,16 +271,16 @@ async function cmdAccess(args: string[]): Promise<void> {
   process.stdout.write((await accessBot(accessFile, sub, arg)) + '\n')
 }
 
-const PERMISSIONS_USAGE = 'usage: seeyourai bot permissions <bot> [auto|bypass]'
+const PERMISSIONS_USAGE = 'usage: seeyourai agent permissions <agent> [auto|bypass]'
 
 const permissions: Command = {
   name: 'permissions',
   botVerb: true,
   help: [
-    '  seeyourai bot permissions <bot> [auto|bypass]',
+    '  seeyourai agent permissions <agent> [auto|bypass]',
     '                                       how it answers permission prompts: auto (the default: risky actions are checked)',
-    '                                       or bypass (--dangerously-skip-permissions: nothing is checked; you type the bot\'s',
-    '                                       name to confirm, and a bot cannot); applies on its next restart',
+    '                                       or bypass (--dangerously-skip-permissions: nothing is checked; you type the agent\'s',
+    '                                       name to confirm, and an agent cannot); applies on its next restart',
   ],
   run: cmdPermissions,
 }
@@ -306,7 +306,7 @@ async function cmdPermissions(args: string[]): Promise<void> {
     if (!r.changed) return say([`${name} is already set to ${to}.`])
     say([
       `${name}: ${describeMode({ mode: to })}.`,
-      `Saved in ${join(BOTS_DIR, name)}.env; it applies when ${name} next restarts: seeyourai bot restart ${name}`,
+      `Saved in ${join(BOTS_DIR, name)}.env; it applies when ${name} next restarts: seeyourai agent restart ${name}`,
       ...(to === 'bypass' ? ['Recorded as your choice (PERMISSIONS=bypass), so it stays on bypass after updates.'] : []),
     ])
   } catch (e) {
@@ -325,7 +325,7 @@ async function cmdIdleFit(args: string[]): Promise<void> {
   const { positionals, bools } = parseArgs(args, { boolFlags: ['apply', 'all'] })
   const names = bools.all
     ? (await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)).map(e => e.name)
-    : [positionals[0] ?? die('usage: seeyourai idle-fit <bot>|--all [--apply]')]
+    : [positionals[0] ?? die('usage: seeyourai idle-fit <agent>|--all [--apply]')]
 
   for (const name of names) {
     const ctx = await resolveBot(name)

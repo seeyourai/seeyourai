@@ -125,11 +125,11 @@ test('seeyourai bot lead: shows, sets, clears; a bad bot fails', async () => {
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited])
     return { code, out: stdout + stderr }
   }
-  expect((await cli()).out).toContain('No lead bot')
+  expect((await cli()).out).toContain('No lead agent')
   const set = await cli('gardenbot')
   expect(set.code).toBe(0)
   expect(leadBot(root, bots)).toBe('gardenbot')
-  expect((await cli()).out).toContain('Your lead bot is gardenbot')
+  expect((await cli()).out).toContain('Your lead agent is gardenbot')
   const bad = await cli('nobot')
   expect(bad.code).not.toBe(0)
   expect(bad.out).toContain('unknown bot')

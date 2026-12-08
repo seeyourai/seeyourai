@@ -70,7 +70,7 @@ export function ListSplit({ sidebar, children, wide }: { sidebar: ReactNode; chi
       </ResizablePanel>
       <ResizableHandle
         disabled={folded}
-        aria-label="Resize the bot list"
+        aria-label="Resize the agent list"
         title={folded ? undefined : 'Drag to resize; double-click for the default width'}
         className={`z-20 -mx-px w-0 bg-transparent after:w-2 hover:bg-border data-[resize-handle-state=drag]:bg-ring ${folded ? 'hidden' : ''}`}
         onDoubleClick={() => setWidth(resetWidth(deviceKV, LIST_WIDTH))}

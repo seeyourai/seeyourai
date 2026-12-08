@@ -66,7 +66,7 @@ export interface NotifyView {
   battery: string | null
 }
 
-export const OFFER_TITLE = 'Get notified when a bot writes'
+export const OFFER_TITLE = 'Get notified when an agent writes'
 export const OFFER_LINE = 'The app keeps a quiet connection to your own computer. Nothing goes through anyone else.'
 
 /** What the row says on Notifications (null = nothing), and on Home (only the offer and a pause; null when dismissed). */

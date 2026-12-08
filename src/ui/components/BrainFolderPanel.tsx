@@ -51,7 +51,7 @@ export function BrainFolderCard({ info, error, editing, busy, onEdit, onSave }: 
   const [create, setCreate] = useState(false)
   return (
     <div id="brain-folder" data-testid="brain-folder">
-      <Section title="Brain folder" note="where new bots, boards and skills go">
+      <Section title="Brain folder" note="where new agents, boards and skills go">
         <Card className="flex flex-col gap-2.5 p-4">
           {error && <ErrorBox error={error} />}
           {!info && !error && <Loading what="Looking" />}
@@ -68,9 +68,9 @@ export function BrainFolderCard({ info, error, editing, busy, onEdit, onSave }: 
                 </div>
               )}
               <div className="small muted" data-testid="brain-contents">
-                {plural(info.contents.bots, 'bot', 'bots')} · {plural(info.contents.boards, 'board', 'boards')} · {plural(info.contents.skills, 'skill', 'skills')}
+                {plural(info.contents.bots, 'agent', 'agents')} · {plural(info.contents.boards, 'board', 'boards')} · {plural(info.contents.skills, 'skill', 'skills')}
               </div>
-              {!info.exists && <p className="small m-0 text-warn" data-testid="brain-warn-missing">New bots would go into a folder that does not exist yet.</p>}
+              {!info.exists && <p className="small m-0 text-warn" data-testid="brain-warn-missing">New agents would go into a folder that does not exist yet.</p>}
               {info.exists && !info.isGitRepo && <p className="small m-0 text-warn" data-testid="brain-warn-git">Not a git repo: nothing here is backed up or synced.</p>}
               {info.source === 'env' && <p className="tiny faint m-0">Set by the SEEYOURAI_BRAIN_ROOT environment variable, which wins over any setting here.</p>}
               {info.canChange && info.source !== 'env' && !editing && (
@@ -80,7 +80,7 @@ export function BrainFolderCard({ info, error, editing, busy, onEdit, onSave }: 
                 <form className="flex flex-col gap-2" onSubmit={e => { e.preventDefault(); onSave(path, create) }} data-testid="brain-form">
                   <Input value={path} onChange={e => setPath(e.target.value)} aria-label="Brain folder path" placeholder="~/brain" autoFocus />
                   <label className="small flex items-center gap-2"><input type="checkbox" checked={create} onChange={e => setCreate(e.target.checked)} /> Create the folder if it is missing</label>
-                  <p className="tiny faint m-0">Changing this does not move anything: new bots, boards and skills go to the new folder.</p>
+                  <p className="tiny faint m-0">Changing this does not move anything: new agents, boards and skills go to the new folder.</p>
                   <div className="flex gap-2">
                     <Button type="submit" size="sm" disabled={busy || !path.trim()}>{busy ? 'Saving…' : 'Save'}</Button>
                     <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => onEdit(false)}>Cancel</Button>

@@ -10,7 +10,7 @@ import { readDeclared } from '../lib/bot/bot-roster.ts'
 export interface SkillsCliDeps { home: string; env: Readonly<Record<string, string | undefined>> }
 
 const USAGE = 'usage: seeyourai skills list | on <skill> <bot> | off <skill> <bot>'
-export const APPLIES = 'It applies when the bot next starts (seeyourai bot restart <bot>): skills are linked into its folder at launch, and /clear does not do that.'
+export const APPLIES = 'It applies when the agent next starts (seeyourai agent restart <agent>): skills are linked into its folder at launch, and /clear does not do that.'
 
 /** Every bot's switched-on skills, by bot name. */
 export async function skillsByBot(home: string): Promise<Map<string, string[]>> {

@@ -60,9 +60,9 @@ export const CRASH_ALERT_AT = 3
 /** The crash-loop alert, or null when this exit is not the one to tell. */
 export function crashLoopAlert(bot: string, fastExits: number, said: string | null): string | null {
   if (fastExits !== CRASH_ALERT_AT) return null
-  const words = said ? quoted(said) : `Nothing was left on its screen; its log: seeyourai bot logs ${bot}`
+  const words = said ? quoted(said) : `Nothing was left on its screen; its log: seeyourai agent logs ${bot}`
   const fix = said && SAYS_NOT_SIGNED_IN.test(said)
-    ? `Claude is not signed in. To sign in, ${SIGN_IN_LINE}; then: seeyourai bot restart ${bot}`
-    : `Fix what it says, then: seeyourai bot restart ${bot}`
+    ? `Claude is not signed in. To sign in, ${SIGN_IN_LINE}; then: seeyourai agent restart ${bot}`
+    : `Fix what it says, then: seeyourai agent restart ${bot}`
   return `🛑 ${bot}: Claude Code keeps exiting (${fastExits} times in a row, each within a minute of starting). ${words}\nIt is started again after a growing pause. ${fix}`
 }

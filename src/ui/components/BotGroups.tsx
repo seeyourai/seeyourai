@@ -81,7 +81,7 @@ export function GroupLabel({ group, g, count, collapsed }: { group: BotGroup; g:
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={() => { setName(group.name); setEditing(true) }}>Rename</DropdownMenuItem>
-          <DropdownMenuItem variant="destructive" onSelect={() => g.change(c => deleteGroup(c, group.id))}>Delete group (bots stay)</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" onSelect={() => g.change(c => deleteGroup(c, group.id))}>Delete group (agents stay)</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

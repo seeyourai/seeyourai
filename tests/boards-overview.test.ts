@@ -47,7 +47,7 @@ describe('the overview', () => {
   })
   test('draws 2 boards and 1 old bot board with counts and bots; Manage holds the forms', () => {
     const html = renderToStaticMarkup(createElement(BoardsPanel, { data, onMake: async () => {}, onUse: async () => {} }))
-    for (const w of ['data-testid="board-default"', 'data-testid="board-code"', 'data-testid="board-bot:tripbot"', '3 to do · 1 in progress', '2 need you', 'Bots: helperbot, researchbot', 'Bots: tripbot', 'its own list, not moved yet', '>Manage<']) expect(html).toContain(w)
+    for (const w of ['data-testid="board-default"', 'data-testid="board-code"', 'data-testid="board-bot:tripbot"', '3 to do · 1 in progress', '2 need you', 'Agents: helperbot, researchbot', 'Agents: tripbot', 'its own list, not moved yet', '>Manage<']) expect(html).toContain(w)
     expect(html).not.toContain('Make the board')
     expect(renderToStaticMarkup(createElement(BoardsPanel, { data, manage: true, onMake: async () => {}, onUse: async () => {} }))).toContain('Make the board')
   })

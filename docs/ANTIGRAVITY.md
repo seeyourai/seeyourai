@@ -1,59 +1,59 @@
-# Running a bot on Antigravity (experimental)
+# Running an agent on Antigravity (experimental)
 
-One bot can run Google's [Antigravity CLI](https://antigravity.google) (`agy`) in its session
-instead of Claude Code. It is one line in that bot's `.env`; every other bot is unaffected.
+One agent can run Google's [Antigravity CLI](https://antigravity.google) (`agy`) in its session
+instead of Claude Code. It is one line in that agent's `.env`; every other agent is unaffected.
 
 **Experimental.** Web chat and mail reach it and it can answer; much of what the dashboard
-shows for a Claude Code bot is not there yet (see [What works](#what-works)). Try it on a test
-bot first.
+shows for a Claude Code agent is not there yet (see [What works](#what-works)). Try it on a test
+agent first.
 
 Checked with agy 1.1.19 (2026-12-06) and, end to end on a signed-in account, agy 1.5.25 (2026-12-07).
 
 ## Before you start
 
-On the computer that will run the bot, once, in a terminal:
+On the computer that will run the agent, once, in a terminal:
 
 1. Install agy and run `agy` by itself.
 2. Sign in with your Google account when it asks. agy uses that account's plan.
 3. On the **Terms of Service & Data Use** screen, the box that lets Google collect your
    interactions is **ticked already**. Untick it if you do not want that, then accept.
-4. Run `agy` once more from inside the bot's folder and say yes when it asks whether to
+4. Run `agy` once more from inside the agent's folder and say yes when it asks whether to
    trust that folder: agy only loads a folder's plugins and hooks once it is trusted.
 
 seeyourai never signs in, accepts terms or trusts a folder for you. If one of these steps
-is missing, the bot waits on agy's own screen: the watchdog types nothing while it shows (a
-line typed there would answer it), and the bot's status says what it waits on. Answer it in
-its terminal; the bot starts its first turn a few seconds later.
+is missing, the agent waits on agy's own screen: the watchdog types nothing while it shows (a
+line typed there would answer it), and the agent's status says what it waits on. Answer it in
+its terminal; the agent starts its first turn a few seconds later.
 
-## Turn it on for a bot
+## Turn it on for an agent
 
-In the bot's `.env`:
+In the agent's `.env`:
 
 ```sh
 BOT_HARNESS=antigravity
 ```
 
-Then restart the bot (`seeyourai bot restart <name>`). Unset, `claude` or `claude-code` means
-Claude Code, as before. Any other value is refused: the bot is not started and the log says
+Then restart the agent (`seeyourai agent restart <name>`). Unset, `claude` or `claude-code` means
+Claude Code, as before. Any other value is refused: the agent is not started and the log says
 why. `BOT_PROVIDER` (a local model for Claude Code, [OLLAMA.md](OLLAMA.md)) cannot be combined
 with it.
 
-With no `BOT_CMD`, the bot runs `agy --dangerously-skip-permissions`: like Claude Code bots,
+With no `BOT_CMD`, the agent runs `agy --dangerously-skip-permissions`: like Claude Code agents,
 it does not stop to ask before each tool. Set `BOT_CMD` to change that. Claude Code's auto
 mode does not apply to it: Settings → Permissions and the switch to auto mode leave its
 `BOT_CMD` as it is.
 
-To pick its model, open the bot's Settings: Model & effort lists the models `agy models`
+To pick its model, open the agent's Settings: Model & effort lists the models `agy models`
 names on this computer (listing them makes no model call; the list is read again when the page
-opens, at most once a minute). Saving writes `--model <id>` into the bot's `BOT_CMD`; it applies
-when the bot restarts. The effort is part of each model's name. If agy cannot be run there, the
-list holds only the bot's current model.
+opens, at most once a minute). Saving writes `--model <id>` into the agent's `BOT_CMD`; it applies
+when the agent restarts. The effort is part of each model's name. If agy cannot be run there, the
+list holds only the agent's current model.
 
-![A bot's Settings on a phone: Model & effort for researchbot, running on Gemini 4 Hydrogen, with the Model list open on agy's default and four Gemini 4 models.](media/settings-antigravity-model-phone.webp)
+![An agent's Settings on a phone: Model & effort for researchbot, running on Gemini 4 Hydrogen, with the Model list open on agy's default and four Gemini 4 models.](media/settings-antigravity-model-phone.webp)
 
 ## What seeyourai sets up
 
-In the bot's folder, at each start, a workspace plugin that agy loads by itself:
+In the agent's folder, at each start, a workspace plugin that agy loads by itself:
 
 ```
 .agents/plugins/seeyourai/
@@ -65,31 +65,31 @@ In the bot's folder, at each start, a workspace plugin that agy loads by itself:
 ```
 
 The skill is a copy, refreshed at each start, not a link: agy skips a skill whose files are
-outside the bot's folder, without a word. The `claude-plan-limits` skill is not copied: it
+outside the agent's folder, without a word. The `claude-plan-limits` skill is not copied: it
 reads the Claude plan.
 
 agy reads `AGENTS.md` and `GEMINI.md`, never `CLAUDE.md`, and skills from `.agents/skills/`,
-never `.claude/skills/`. So for a bot made before those were the default:
+never `.claude/skills/`. So for an agent made before those were the default:
 
 - instructions only in `CLAUDE.md`: an `AGENTS.md` link to it is made. Claude Code still reads
-  `CLAUDE.md` alone, so the bot runs the same if you switch it back. agy does not follow the
+  `CLAUDE.md` alone, so the agent runs the same if you switch it back. agy does not follow the
   `@file` imports in it: put what it must read in the file itself.
 - skills in a real `.claude/skills/` folder and no `.agents/skills`: `.agents/skills` is made a
   link to it.
 
-A bot made since has `AGENTS.md` and `.agents/skills/` already and gets neither link. Both are
+An agent made since has `AGENTS.md` and `.agents/skills/` already and gets neither link. Both are
 made only when nothing of that name is there, and they are not removed.
 
 agy is started with `AGY_CLI_DISABLE_AUTO_UPDATE=1`, so it does not update itself under a
-running bot. Update it by hand, then restart the bot.
+running agent. Update it by hand, then restart the agent.
 
 ## How a message reaches it
 
 agy has no channel notifications, so the mail and web servers write each message to a file
-in the bot's `.watchdog/agent-inbox/` instead. agy's own hooks hand them over:
+in the agent's `.watchdog/agent-inbox/` instead. agy's own hooks hand them over:
 
 - **Before each model call** (PreInvocation), every waiting message is added as a user
-  message, in the same `<channel ...>` envelope a Claude Code bot gets.
+  message, in the same `<channel ...>` envelope a Claude Code agent gets.
 - **When it is about to stop** (Stop), a message that arrived meanwhile keeps it going.
 
 A message that arrives while it is idle needs a turn. To start one, the watchdog types one
@@ -107,22 +107,22 @@ asks for nothing but the word `ready`. That is one short model call per launch. 
 not drawn its input yet and the line was lost, it types it again after 20 seconds, three
 times at most.
 
-Settings → Model starts with **Runs on**: Claude Code, Antigravity, Grok Build and Ollama, the ones this computer has (the others are greyed, with why). Picking one lists its models; the warning under the button says what the bot loses, and Switch writes `BOT_HARNESS`, the launch command and the model together, applied at the next restart. What it had before stays in the `.env` as `# was <tool>:` comment lines, so switching back brings its model back.
+Settings → Model starts with **Runs on**: Claude Code, Antigravity, Grok Build and Ollama, the ones this computer has (the others are greyed, with why). Picking one lists its models; the warning under the button says what the agent loses, and Switch writes `BOT_HARNESS`, the launch command and the model together, applied at the next restart. What it had before stays in the `.env` as `# was <tool>:` comment lines, so switching back brings its model back.
 
 ## What works
 
 ![Home on a phone: researchbot runs on Antigravity and is working; its line reads "Antigravity · Gemini 4 Hydrogen". helperbot beside it runs Claude Code.](media/home-antigravity-phone.webp)
 
-| | Antigravity bot |
+| | Antigravity agent |
 |---|---|
 | Web chat and Talk | yes, through the hooks above |
-| Mail from other bots | yes |
+| Mail from other agents | yes |
 | Schedules | yes, typed into its terminal. The Schedule page does not show the run yet: it reads Claude Code transcripts |
 | Start, stop, restart, crash alerts | yes |
 | "Working" on Home | yes, from its hooks (busy, idle, or waiting on a background task) |
 | Model on Home | the model agy reports in its hooks, worded as in `agy models`: `gemini-4-hydrogen-medium` shows as Gemini 4 Hydrogen |
 | Its instructions | yes: `AGENTS.md` (or `GEMINI.md`); a `CLAUDE.md` gets an `AGENTS.md` link, above |
-| The built-in seeyourai skill | yes, from its plugin; it says where an Antigravity bot differs |
+| The built-in seeyourai skill | yes, from its plugin; it says where an Antigravity agent differs |
 | Its own skills | yes, from `.agents/skills/` (a skill linked in from outside its folder is skipped) |
 | Telegram | no |
 | Cost, token use, plan limits | no (agy's terminal transcript has no usage) |
@@ -151,6 +151,6 @@ reports is still its own (`gemini-...`), not the local model's.
   not handed over. Check `.watchdog/agy-state.json`: `idle` with a recent time means the hooks
   run. No file at all means agy never ran a hook: is the folder trusted, and is
   `.agents/plugins/seeyourai/` there?
-- **The bot stops at a trust, sign-in or terms screen.** Its status says which. Answer it
-  in its terminal (`seeyourai bot attach <name>`), or do the steps in
-  [Before you start](#before-you-start) in a terminal and restart the bot.
+- **The agent stops at a trust, sign-in or terms screen.** Its status says which. Answer it
+  in its terminal (`seeyourai agent attach <name>`), or do the steps in
+  [Before you start](#before-you-start) in a terminal and restart the agent.

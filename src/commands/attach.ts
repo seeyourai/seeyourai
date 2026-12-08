@@ -15,7 +15,7 @@ export class NoPromptError extends Error {}
 
 function notRunning(ctx: BotContext, withStartHint: boolean): NotRunningError {
   const base = `${ctx.botName} isn't running — no tmux session '${ctx.tmuxSession}'.`
-  return new NotRunningError(withStartHint ? `${base}\nStart it:  seeyourai bot run ${ctx.botName}` : base)
+  return new NotRunningError(withStartHint ? `${base}\nStart it:  seeyourai agent run ${ctx.botName}` : base)
 }
 
 // Attach to the bot's live session. Attach-only: if it isn't running, fail with a

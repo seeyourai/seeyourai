@@ -85,7 +85,7 @@ function reason(e: FeedEvent): { why?: string } {
 
 /** Who made the change, as a short word; nothing when it is not known. */
 export function byLabel(by: FeedBy | undefined): { word: string; title: string } | null {
-  if (by === 'bot') return { word: 'bot', title: 'Changed by the bot' }
+  if (by === 'bot') return { word: 'agent', title: 'Changed by the agent' }
   if (by === 'person') return { word: 'you', title: 'Changed from the dashboard' }
   return null
 }

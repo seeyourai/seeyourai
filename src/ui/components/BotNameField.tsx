@@ -39,7 +39,7 @@ export function BotNameField({ bot }: { bot: string }) {
   }
 
   return (
-    <Section title="Name" className="mb-4" testid="bot-name-field" note="what every page calls this bot">
+    <Section title="Name" className="mb-4" testid="bot-name-field" note="what every page calls this agent">
       <Card className="flex flex-col gap-3 p-4">
         <form className="flex flex-col gap-2" onSubmit={e => { e.preventDefault(); if (changed && next !== null) void save(next) }}>
           <Label htmlFor="bot-display-name">Name</Label>

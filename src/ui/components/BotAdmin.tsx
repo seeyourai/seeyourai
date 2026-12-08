@@ -133,7 +133,7 @@ export function BotAdmin({ bot, live }: { bot: string; live: LiveBot }) {
       {back && <div className="mb-2.5"><ErrorBox error={`Something started ${bot} again${s?.service ? ` (its ${s.service.manager} service is ${s.service.id})` : ''}.`} /></div>}
 
       <div className="mb-3 flex flex-wrap items-baseline gap-2">
-        <h2 className="text-base font-semibold">This bot</h2>
+        <h2 className="text-base font-semibold">This agent</h2>
         <span className="text-sm text-muted-foreground" data-testid="bot-state-word">{stateWord(s?.state)}</span>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -228,7 +228,7 @@ export function Removed({ bot, did }: { bot: string; did: string[] }) {
     <Card className="gap-0 p-4" data-testid="removed">
       <b>{bot} is removed</b>
       <ul className="small muted wrap mt-2 mb-3.5 mx-0 pl-[18px]">{did.map(d => <li key={d}>{d}</li>)}</ul>
-      <Button asChild className="self-start"><Link to="/">All bots</Link></Button>
+      <Button asChild className="self-start"><Link to="/">All agents</Link></Button>
     </Card>
   )
 }

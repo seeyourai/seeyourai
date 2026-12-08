@@ -40,7 +40,7 @@ export async function mailSetup(
   const harnessDir = env.SEEYOURAI_DIR ? expandTilde(env.SEEYOURAI_DIR) : selfHarnessDir
   const botDir = expandTilde(env.BOT_DIR || join(dirname(botsDir), 'checkouts', bot))
   if (!existsSync(botDir)) {
-    throw new Error(`${bot}: ${botDir} does not exist yet` + (env.BOT_REPO ? ` — clone it first:  seeyourai bot run ${bot}` : ''))
+    throw new Error(`${bot}: ${botDir} does not exist yet` + (env.BOT_REPO ? ` — clone it first:  seeyourai agent run ${bot}` : ''))
   }
   const missing = missingChannelServer('mail', harnessDir)
   if (missing) throw new Error(`${bot}: ${missing}`)
@@ -84,7 +84,7 @@ export function formatMailSetup(r: MailSetupReport): string {
   }
   lines.push(`  BOT_CMD    ${r.cmdChanged ? 'added channel flag ✅' : 'already loads the channel ✓'}`)
   if (r.cmdChanged) lines.push(`             → ${r.newCmd}`)
-  if (r.needsRestart) lines.push(`  → applies at the next start. If ${r.bot} is running (this drops any unsubmitted draft in its session): seeyourai bot restart ${r.bot}`)
+  if (r.needsRestart) lines.push(`  → applies at the next start. If ${r.bot} is running (this drops any unsubmitted draft in its session): seeyourai agent restart ${r.bot}`)
   else lines.push(`  → already provisioned; nothing to restart.`)
   return lines.join('\n')
 }

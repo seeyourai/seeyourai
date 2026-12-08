@@ -12,7 +12,7 @@ renderer that draws any [VRM 1.0](https://github.com/vrm-c/vrm-specification) mo
 <script type="module" src="assets/buddy/demo.js"></script>
 
 The default model is the standard itself: its 19 bones and a face made only of VRM presets. Pick
-**Eye-bot** for a sample character, or **Your own .vrm** to try any VRM file (1.0 or 0.x). A link
+**Eye-agent** for a sample character, or **Your own .vrm** to try any VRM file (1.0 or 0.x). A link
 can pick one too: `buddy-sdk.html?model=eyebot`, or `?model=` and the URL of a `.vrm`.
 
 For models to try, [opensourceavatars.com](https://www.opensourceavatars.com/en) lists thousands of

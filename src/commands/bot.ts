@@ -40,7 +40,7 @@ export async function attachOrStart(ctx: BotContext, watchdogCommand: string[], 
   }
   // Nothing to attach to: say what is true instead of failing.
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    process.stdout.write(`${ctx.botName} is started (session '${ctx.tmuxSession}'). There is no terminal here to attach; from one:  seeyourai bot attach ${ctx.botName}\n`)
+    process.stdout.write(`${ctx.botName} is started (session '${ctx.tmuxSession}'). There is no terminal here to attach; from one:  seeyourai agent attach ${ctx.botName}\n`)
     return 0
   }
   return attach(ctx.tmuxSession)

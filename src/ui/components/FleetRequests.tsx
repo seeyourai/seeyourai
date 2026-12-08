@@ -21,8 +21,8 @@ export function requestTitle(r: Pick<FleetRequestView, 'action' | 'value' | 'res
 
 /** What Approve does, in one line. */
 export function approveSays(r: Pick<FleetRequestView, 'action' | 'restart'>): string {
-  if (r.action === 'restart' || r.restart) return 'Approve restarts each bot when it is idle.'
-  return 'Approve saves it; each bot uses it from its next restart.'
+  if (r.action === 'restart' || r.restart) return 'Approve restarts each agent when it is idle.'
+  return 'Approve saves it; each agent uses it from its next restart.'
 }
 
 export function FleetRequestCards({ from }: { from?: string }) {

@@ -230,7 +230,7 @@ describe("a schedule's page", () => {
 
   test('says when it runs in words, the raw cron, the next times, and how it is delivered', () => {
     const h = html()
-    for (const w of ['at 09:00 daily', '0 9 * * *', 'in 19h', 'in 1d', 'Typed when the bot is idle, and followed to the end.']) expect(h).toContain(w)
+    for (const w of ['at 09:00 daily', '0 9 * * *', 'in 19h', 'in 1d', 'Typed when the agent is idle, and followed to the end.']) expect(h).toContain(w)
   })
 
   test('shows the options the file has, and says which ones do nothing', () => {

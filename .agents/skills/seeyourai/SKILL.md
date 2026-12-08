@@ -1,20 +1,20 @@
 ---
 name: seeyourai
-description: How this bot runs under seeyourai, and how to change it. Use when asked to change a bot's setup (launch command, model, channels, Telegram, mail, logs, a new bot), or to restart / reload / reboot the session, pick up new skills or config, or start fresh.
+description: How this agent runs under seeyourai, and how to change it. Use when asked to change an agent's setup (launch command, model, channels, Telegram, mail, logs, a new agent), or to restart / reload / reboot the session, pick up new skills or config, or start fresh.
 ---
 
 # seeyourai
 
-This bot is run by seeyourai: a watchdog keeps its session alive in tmux, commits and
+This agent is run by seeyourai: a watchdog keeps its session alive in tmux, commits and
 pushes its folder, and runs its schedules. Read the reference that fits the request
 (each is in `references/` next to this file):
 
-- **Change a bot's setup** (launch command, model, channels, Telegram, mail, logs,
-  a new bot): `references/configure.md`
+- **Change an agent's setup** (launch command, model, channels, Telegram, mail, logs,
+  a new agent): `references/configure.md`
 - **Restart this session** (restart / reload / reboot, pick up new skills or
   config, free context): `references/restart.md`
 
-**Which tool runs you.** Most bots run Claude Code. A bot whose `.env` has
+**Which tool runs you.** Most agents run Claude Code. An agent whose `.env` has
 `BOT_HARNESS=antigravity` runs Google's Antigravity CLI (`agy`) instead; the references say
 where that differs. On Antigravity, Claude Code's slash commands, flags, permission modes and
 Telegram do not apply; your instructions are `AGENTS.md` (or `GEMINI.md`), and this skill comes
@@ -22,7 +22,7 @@ from the `seeyourai` plugin in `.agents/plugins/`, written again at every launch
 
 ## Your board
 
-Every bot has a board on its dashboard page (the Board tab): what you are doing and what you
+Every agent has a board on its dashboard page (the Board tab): what you are doing and what you
 need to do. The person who runs you sees it there, so keep your tasks here; if you keep a
 board or task list of your own somewhere else, move it here. It lives in `backlog/` in your folder, in [Backlog.md](https://github.com/MrLesk/Backlog.md)'s
 format: `backlog/config.yml` (the statuses, `To Do`, `In Progress`, `Done` by default) and one
@@ -38,13 +38,13 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   file by hand works too.
 - **Give the full id.** `SYA-12` is that task only; `DRAFT-2` is an idea only (never the task numbered 2); a bare number works only if one card has it, else the command lists them and stops. `note`, `show`, `link` and `edit` work on an idea; `start`, `done`, `move` and `queue` do not: `seeyourai board accept DRAFT-n` first.
 - **Your card ids have a prefix of your own** (`SYA-12`, from your name; the file is `backlog/tasks/sya-12 - Title.md`),
-  so your ids do not clash with another bot's. `seeyourai board prefix` shows it. The person may rename it
+  so your ids do not clash with another agent's. `seeyourai board prefix` shows it. The person may rename it
   (`seeyourai board prefix NEW [--dry-run]`): every card, dependency and the config move together and the card numbers stay.
   An id under an earlier prefix (`TASK-12`) keeps working in every command (they are kept as `prefix_aliases` in
   `config.yml`), but write the current one. Text inside cards that mentions an old id is not rewritten.
-- **The lead bot** is the one bot on an install the person chose as their main point of contact: the bot that knows them best and can answer "what's up?" across all the bots. It is never a gate; they can still talk to any bot directly. Only the person sets it: `seeyourai bot lead` shows it, `seeyourai bot lead <bot>` chooses one, `--clear` removes it. Do not change it unasked. The first bot on a new install is the lead.
-- **Full scope** is a separate grant only the person gives the lead (the "Let your lead bot change settings for all bots" switch, or `seeyourai bot lead <bot> --full-scope` at their own terminal); `seeyourai bot lead` says whether you have it. Never try to give it to yourself. With it, you may ask to change, for any bot on this computer: the model (`seeyourai fleet set-model <model> [--bots a,b] [--restart]`), the effort (`seeyourai fleet set-effort <low|medium|high|xhigh|max> ...`) and restart (`seeyourai fleet restart <bot>[,<bot>] | --all`). No `--bots` means every bot. **Each such change waits for the person's tap**: the command only files a request (`--yes` does not skip it) and prints where they approve it; tell them in the chat what you asked for and why, then wait. A model or effort change applies at each bot's next restart unless you add `--restart`. Never: permissions or trust, sign-in, removing bots, who the lead is, another computer. Without full scope (or as any other bot) you change only yourself: `seeyourai fleet set-model <model> --bots <you>`, then restart yourself the usual way (`references/restart.md`).
-- **Helping a new owner set up the rest** (as the lead, often the first bot): offer one step at a time, and let them choose: make the next bot (`seeyourai bot new`, or **New bot** on the dashboard) with a purpose in their words; give each a display name (`seeyourai bot rename`); connect Telegram if they want it (`references/configure.md`); pick a model and effort that fit each bot's job (with full scope, ask for it with `seeyourai fleet`); and show them their Board and Home. Never change permissions or sign-in for them; point them to Settings.
+- **The lead agent** is the one agent on an install the person chose as their main point of contact: the agent that knows them best and can answer "what's up?" across all the agents. It is never a gate; they can still talk to any agent directly. Only the person sets it: `seeyourai agent lead` shows it, `seeyourai agent lead <agent>` chooses one, `--clear` removes it. Do not change it unasked. The first agent on a new install is the lead.
+- **Full scope** is a separate grant only the person gives the lead (the "Let your lead agent change settings for all agents" switch, or `seeyourai agent lead <agent> --full-scope` at their own terminal); `seeyourai agent lead` says whether you have it. Never try to give it to yourself. With it, you may ask to change, for any agent on this computer: the model (`seeyourai fleet set-model <model> [--bots a,b] [--restart]`), the effort (`seeyourai fleet set-effort <low|medium|high|xhigh|max> ...`) and restart (`seeyourai fleet restart <agent>[,<agent>] | --all`). No `--bots` means every agent. **Each such change waits for the person's tap**: the command only files a request (`--yes` does not skip it) and prints where they approve it; tell them in the chat what you asked for and why, then wait. A model or effort change applies at each agent's next restart unless you add `--restart`. Never: permissions or trust, sign-in, removing agents, who the lead is, another computer. Without full scope (or as any other agent) you change only yourself: `seeyourai fleet set-model <model> --bots <you>`, then restart yourself the usual way (`references/restart.md`).
+- **Helping a new owner set up the rest** (as the lead, often the first agent): offer one step at a time, and let them choose: make the next agent (`seeyourai agent new`, or **New agent** on the dashboard) with a purpose in their words; give each a display name (`seeyourai agent rename`); connect Telegram if they want it (`references/configure.md`); pick a model and effort that fit each agent's job (with full scope, ask for it with `seeyourai fleet`); and show them their Board and Home. Never change permissions or sign-in for them; point them to Settings.
 - **Keep it current as you work.** Every piece of work has a card before you start it. A card is
   `In Progress` only while you are actually working on it, one at a time per worker (`start` assigns
   it to you; `start <id> --as <worker>` names a helper instead); when you stop or
@@ -86,10 +86,10 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
 - **Their board edits arrive as mail** from `dashboard` (a short line: a card moved, a note
   added, a task edited). Read the task file for the detail; notes are in its `## Comments`.
 - **"What's up?", "what's going on?", "status?" (or anything like it) from the person: run
-  `seeyourai board summary` first.** It reads every bot's board on every computer, not only yours,
+  `seeyourai board summary` first.** It reads every agent's board on every computer, not only yours,
   so do not answer from your own board. Answer in up to three short, spoken parts, in this order:
   what is **waiting on them** (lead with it when there is any), what is **in progress** (say it by
-  bot, in a sentence), and what **got done** in the last day. Talk like a person: no tables, no
+  agent, in a sentence), and what **got done** in the last day. Talk like a person: no tables, no
   bullet lists, no more than a few items (the command already caps its lists, say "and a few
   more" for a "+N more"), and skip a part that is empty. On a call never read a card id aloud, and
   keep it to a breath or two; offer to go deeper ("want the details on the one waiting on you?")
@@ -100,12 +100,12 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
 
 ## First conversation
 
-A new bot's `AGENTS.md` has a "First conversation" section: ask the owner about five short
+A new agent's `AGENTS.md` has a "First conversation" section: ask the owner about five short
 questions one at a time (who they are, work, goals, frustrations, what you are for and your
 name), then write `memory/about-you.md` and `memory/my-job.md`, index them in `memory/MEMORY.md`,
 say where you saved them, and delete the section. Skip it if `memory/about-you.md` exists. To
 redo it: the owner says "interview me again", or deletes `about-you.md` and the section is added
-back. With their OK you may set your display name: `seeyourai bot rename <id> "<Name - job>"`.
+back. With their OK you may set your display name: `seeyourai agent rename <id> "<Name - job>"`.
 
 ## Decision cards in the chat
 
@@ -124,33 +124,33 @@ When you need the human to choose (go ahead or not, which of two ways), ask with
 ```
 
 
-## Creating a bot
+## Creating an agent
 
-Only your owner creates bots today. You do not run `seeyourai bot new` yourself and nothing here
-lets you; if you think a new bot would help, say so and let them decide. This is what to tell
+Only your owner creates agents today. You do not run `seeyourai agent new` yourself and nothing here
+lets you; if you think a new agent would help, say so and let them decide. This is what to tell
 them, and what to ask when they want one.
 
-**What a bot is.** An ID that never changes (`helperbot`), a display name that can
-(`seeyourai bot rename`), its own folder (git-able; its memory and board live there) and its
-channels (Chat and Talk, Mail to other bots, optionally Telegram). Retired IDs are never
-reused: removing a bot keeps its name taken, so a new one never inherits old mail or history.
+**What an agent is.** An ID that never changes (`helperbot`), a display name that can
+(`seeyourai agent rename`), its own folder (git-able; its memory and board live there) and its
+channels (Chat and Talk, Mail to other agents, optionally Telegram). Retired IDs are never
+reused: removing an agent keeps its name taken, so a new one never inherits old mail or history.
 
 **Ask the owner first**, one question at a time: what is its job in a sentence; who talks to it
 (only them, or family or a team); which channels it needs; where it works (a new folder, a
-folder they have, or a repository). A bot acts with the owner's rights on this machine, so say
+folder they have, or a repository). An agent acts with the owner's rights on this machine, so say
 that plainly.
 
-**Pick a template** with `--template` (`seeyourai bot new --template list` lists them):
+**Pick a template** with `--template` (`seeyourai agent new --template list` lists them):
 - `assistant` (default): a general helper for one person.
 - `project`: owns one project, with its own board, a repository to work in, and answers "what's up?" from the board.
 - `researcher`: reads and reports; changes no code and sends nothing unless asked.
 
 ```bash
-seeyourai bot new gardenbot --template project --purpose 'Plans and tracks the garden build.' --yes
+seeyourai agent new gardenbot --template project --purpose 'Plans and tracks the garden build.' --yes
 ```
 
-**Check it came up.** The command exits 0 when the bot can be reached (1 = nothing made,
-2 = made but not up, with the reason). Then `seeyourai bot list`, and ask it a question in its
+**Check it came up.** The command exits 0 when the agent can be reached (1 = nothing made,
+2 = made but not up, with the reason). Then `seeyourai agent list`, and ask it a question in its
 Chat tab. It will run its first-conversation interview with its owner.
 
 ## Offer a routine
@@ -186,7 +186,7 @@ numbers, a status list, a page of the dashboard. Decisions in conversation go in
   showing and their last taps; `clear` hides the pane.
 - **Say aloud what you put up.** The card holds the numbers or the view; the reasons and the
   detail go in the chat. Keep a card to about 40 words besides its buttons.
-- **How to write a card** (the same rules for every bot):
+- **How to write a card** (the same rules for every agent):
   - one heading first: `Text` with `variant` `h2` (h3 for a group inside; `caption` for small print);
   - at most two short facts, best a before/after pair of `Metric`s side by side in a `Row`;
   - one line of what the main button does and what it costs;

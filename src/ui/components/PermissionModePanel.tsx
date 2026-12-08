@@ -15,7 +15,7 @@ const CHOICES = [
   {
     mode: 'auto' as const,
     title: 'Auto (recommended)',
-    note: 'Routine work goes ahead. A check stops actions that look risky, and the bot asks you in chat or on Telegram before trying again.',
+    note: 'Routine work goes ahead. A check stops actions that look risky, and the agent asks you in chat or on Telegram before trying again.',
   },
   {
     mode: 'bypass' as const,
@@ -83,10 +83,10 @@ export function PermissionModePanel({ bot, edits, onChanged }: {
               {st.bypassRefusal === 'sign-in-off'
                 ? 'Bypass can only be turned on from a signed-in session, and sign-in is off on this computer.'
                 : 'Bypass can only be turned on from your own signed-in session.'}{' '}
-              Or in a terminal: <code>seeyourai bot permissions {bot} bypass</code>
+              Or in a terminal: <code>seeyourai agent permissions {bot} bypass</code>
             </div>
           )}
-          <div className={NOTE}>Takes effect when the bot next restarts.</div>
+          <div className={NOTE}>Takes effect when the agent next restarts.</div>
         </>
       )}
     </Card>

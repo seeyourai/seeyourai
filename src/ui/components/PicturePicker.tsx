@@ -110,7 +110,7 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
   )
 
   return (
-    <Section title="Picture" className="mb-4" testid="picture-picker" note="how every page draws this bot">
+    <Section title="Picture" className="mb-4" testid="picture-picker" note="how every page draws this agent">
       <Card className="flex flex-col gap-4 p-4">
         <RadioGroup value={way} onValueChange={v => setWay(v as Way)} aria-label="Kind of picture" data-testid="picture-ways" className="grid-cols-3 gap-2">
           {WAYS.map(w => {

@@ -1,83 +1,83 @@
 # Using seeyourai
 
 seeyourai (these docs also call it "the harness") is a command you install once; each
-bot is its own folder that it runs. Installing and a first bot are in the [README](https://github.com/seeyourai/seeyourai/blob/main/README.md). This
+agent is its own folder that it runs. Installing and a first agent are in the [README](https://github.com/seeyourai/seeyourai/blob/main/README.md). This
 page is the reference for the rest.
 
 Everything machine-local lives under `~/.seeyourai/` (`SEEYOURAI_HOME` moves it):
 ```
 ~/.seeyourai/
   bin/seeyourai          the command (the binary, or a link into the checkout you installed from)
-  bin/<bot>              join shortcuts made by `add`
-  bots/<name>.env        bot declarations (non-git config)
-  config                 machine-wide settings, e.g. TELEGRAM_ADMIN_CHAT_ID; `BRAIN_ROOT=~/agents` moves your brain folder (env `SEEYOURAI_BRAIN_ROOT` overrides): a new bot's folder is `<brain>/bots/<its ID>`. The Computers page has a Brain folder card: where it is, whether it exists and is a git repo, what is in it, and a Change button (it moves nothing)
-  checkouts/<name>/      cloned bot brains (when BOT_DIR isn't set)
+  bin/<agent>              join shortcuts made by `add`
+  bots/<name>.env        agent declarations (non-git config)
+  config                 machine-wide settings, e.g. TELEGRAM_ADMIN_CHAT_ID; `BRAIN_ROOT=~/agents` moves your brain folder (env `SEEYOURAI_BRAIN_ROOT` overrides): a new agent's folder is `<brain>/bots/<its ID>`. The Computers page has a Brain folder card: where it is, whether it exists and is a git repo, what is in it, and a Change button (it moves nothing)
+  checkouts/<name>/      cloned agent brains (when BOT_DIR isn't set)
   channels/ mail/ auth/  chat threads and channel state, mailboxes, dashboard login
 ```
 
-## Create a bot
+## Create an agent
 
-**New bot** in the dashboard, or:
+**New agent** in the dashboard, or:
 
 ```bash
-seeyourai bot new mybot                                          # at a terminal: asks the rest
-seeyourai bot new mybot --purpose 'Keeps the notes tidy.' --yes  # ~/bots/mybot
-seeyourai bot new mybot --dir ~/notes --purpose-file - --yes < mission.txt
-seeyourai bot new mybot --repo git@github.com:you/mybot-brain.git --git-sync on --yes
+seeyourai agent new mybot                                          # at a terminal: asks the rest
+seeyourai agent new mybot --purpose 'Keeps the notes tidy.' --yes  # ~/bots/mybot
+seeyourai agent new mybot --dir ~/notes --purpose-file - --yes < mission.txt
+seeyourai agent new mybot --repo git@github.com:you/mybot-brain.git --git-sync on --yes
 ```
 `--template NAME` picks a starting point: `assistant` (the default, a general helper),
 `project` (owns one project, with a repository to work in and the "what's up?" habit) or
 `researcher` (reads and reports, changes no code). A template adds a section to the new
 `AGENTS.md` and a few starter notes in `memory/`; it does not change the model or what the
-bot may do. `seeyourai bot new --template list` lists them; an unknown name is refused with the list.
+agent may do. `seeyourai agent new --template list` lists them; an unknown name is refused with the list.
 
-It writes the declaration and the channels for Bot Mail and Talk, starts the bot in
+It writes the declaration and the channels for Agent Mail and Talk, starts the agent in
 the background, and waits until it can be reached. Exit 0 = it can, 1 = nothing was made,
-2 = made, but not up (it says why). A folder that another bot uses, or that is inside the
+2 = made, but not up (it says why). A folder that another agent uses, or that is inside the
 harness checkout, is refused; an `AGENTS.md` or `CLAUDE.md` that is there is kept,
-and a new bot gets `AGENTS.md`.
+and a new agent gets `AGENTS.md`.
 
 In an existing folder or a cloned repository nothing is committed unless you say so
 (`--git-sync on`, or the box in the form): then everything in the folder is committed and
 pushed every minute. In a new folder that happens once it is in a git repository, as for
-every bot; `--git-sync off` prevents it. Both are `GIT_SYNC` in the bot's config.
+every agent; `--git-sync off` prevents it. Both are `GIT_SYNC` in the agent's config.
 
 Then, on its dashboard page or here:
 ```bash
-seeyourai bot start mybot          # in the background; waits like new, exit 2 = not up
-seeyourai bot stop mybot           # its services are unloaded, its watchdog ends; exit 2 = it came back
-seeyourai bot remove mybot --stop  # and forget it; its folder stays
+seeyourai agent start mybot          # in the background; waits like new, exit 2 = not up
+seeyourai agent stop mybot           # its services are unloaded, its watchdog ends; exit 2 = it came back
+seeyourai agent remove mybot --stop  # and forget it; its folder stays
 seeyourai doctor                   # what this machine lacks, with the fix; --json
 ```
-A bot's name is its ID for good. `remove` writes it to `retired-bots.json` in the seeyourai
-home, and `bot new`, `bot add`, the dashboard and provisioning refuse that name afterwards
-(and any name whose folder is still in `checkouts/`), so a new bot never inherits the old
-bot's mail, cards, history or settings. Pick another name. To take the old one on purpose,
-at the command line only: `seeyourai bot new mybot --reuse-retired-id`. If the file is
-damaged, making bots stops with a message until it is fixed.
+An agent's name is its ID for good. `remove` writes it to `retired-agents.json` in the seeyourai
+home, and `agent new`, `agent add`, the dashboard and provisioning refuse that name afterwards
+(and any name whose folder is still in `checkouts/`), so a new agent never inherits the old
+agent's mail, cards, history or settings. Pick another name. To take the old one on purpose,
+at the command line only: `seeyourai agent new mybot --reuse-retired-id`. If the file is
+damaged, making agents stops with a message until it is fixed.
 
 `stop` leaves a service's file in place, so it is back after a reboot, `start` or `restart`; and
-`restart --all` starts stopped bots too. `remove`, with or without `--stop`, unloads what
-launches the bot. A service is found by what it runs (`seeyourai launch mybot`, for this
+`restart --all` starts stopped agents too. `remove`, with or without `--stop`, unloads what
+launches the agent. A service is found by what it runs (`seeyourai launch mybot`, for this
 `SEEYOURAI_HOME`); when that is not clear, nothing is done, and a session another home
-started is left alone. One thing is done to a bot at a
-time, from the dashboard or a terminal. Bots made for an app's users can't be stopped or
+started is left alone. One thing is done to an agent at a
+time, from the dashboard or a terminal. Agents made for an app's users can't be stopped or
 removed here, only with `seeyourai provision remove`.
 
-`remove` renames the bot's service file to `<file>.removed` (one that `new` wrote is
+`remove` renames the agent's service file to `<file>.removed` (one that `new` wrote is
 deleted); to use it again after `add`, put it back and load it. `stop` watches for 12
-seconds and exits 2 if the bot is running again by then.
+seconds and exits 2 if the agent is running again by then.
 
-To only declare a bot:
+To only declare an agent:
 
 ```bash
-seeyourai bot add mybot --repo git@github.com:you/mybot-brain.git
+seeyourai agent add mybot --repo git@github.com:you/mybot-brain.git
 ```
 This scaffolds `~/.seeyourai/bots/mybot.env` and a `mybot` shortcut on PATH
 (`--no-alias` skips it). Edit the file to set the launch command, model, channel
 config, etc. Then:
 ```bash
-seeyourai bot run mybot        # clones the brain (if missing) + attaches/starts
+seeyourai agent run mybot        # clones the brain (if missing) + attaches/starts
 ```
 
 To run it on a local model instead of your Claude login, add `--provider ollama`:
@@ -87,28 +87,28 @@ Cloning uses your own git credentials, and so do the automatic commits: set
 `git config --global user.name` and `user.email` first. Without them git either refuses
 (the commit is skipped) or invents them from your account and computer name.
 
-A brain repo has: `AGENTS.md` (mission/voice/rules — the bot's identity, loaded
-every session; an older bot's `CLAUDE.md` works the same), `memory/` (facts + personas),
+A brain repo has: `AGENTS.md` (mission/voice/rules — the agent's identity, loaded
+every session; an older agent's `CLAUDE.md` works the same), `memory/` (facts + personas),
 `schedules/*.md`, `.agents/skills/`.
 Start from [`examples/config/AGENTS.md.example`](https://github.com/seeyourai/seeyourai/blob/main/examples/config/AGENTS.md.example).
 
-### Your bot's first conversation
+### Your agent's first conversation
 
-A new bot starts knowing only its purpose. Its `AGENTS.md` has a "First conversation"
+A new agent starts knowing only its purpose. Its `AGENTS.md` has a "First conversation"
 section: in its first chat with you it asks about five short questions, one at a time (who
-you are, your work, your goals, what eats your week, what the bot should be for and be
+you are, your work, your goals, what eats your week, what the agent should be for and be
 called). You can skip any. It saves the answers as plain files, `memory/about-you.md` and
 `memory/my-job.md`, tells you where, and then deletes the section so it never asks again.
-It never runs for a bot whose folder already has `memory/about-you.md`, and a folder that
+It never runs for an agent whose folder already has `memory/about-you.md`, and a folder that
 already has its own instructions is left as it is. To do it again, say "interview me again",
 or delete `about-you.md` and add the section back.
 
-### Non-git bots
+### Non-git agents
 
 A brain doesn't have to be a git repo. Use `--dir` (a folder that already exists)
-instead of `--repo`: the bot runs from it and the harness skips git sync. If that
+instead of `--repo`: the agent runs from it and the harness skips git sync. If that
 folder sits inside some other git repo, set `GIT_SYNC=off`, or the harness will
-commit and push the bot's folder there.
+commit and push the agent's folder there.
 
 A git folder with no `origin` is committed and not pushed; the log says so once.
 
@@ -119,33 +119,33 @@ Common fields (see [`examples/config/bot.env.example`](https://github.com/seeyou
 
 | Field | Meaning |
 |---|---|
-| `BOT_REPO` | git URL to clone the brain from (omit for a non-git bot) |
+| `BOT_REPO` | git URL to clone the brain from (omit for a non-git agent) |
 | `BOT_DIR` | brain checkout path (default `~/.seeyourai/checkouts/<name>`) |
 | `BOT_CMD` | launch command, on one line; `--model` and `--effort` go here (below) |
-| `BOT_DISPLAY_NAME` | the name pages show for the bot (default = its ID, the name it was created with); [below](#renaming-a-bot) |
-| `TMUX_SESSION` | session name (default = bot name) |
-| `SEEYOURAI_DIR` | run a *specific* harness for this bot (a dev checkout) |
+| `BOT_DISPLAY_NAME` | the name pages show for the agent (default = its ID, the name it was created with); [below](#renaming-a-agent) |
+| `TMUX_SESSION` | session name (default = agent name) |
+| `SEEYOURAI_DIR` | run a *specific* harness for this agent (a dev checkout) |
 | `SEEYOURAI_VERSION` | pin the harness to a tag |
-| `EXTRA_PATH` | extra directories for this bot's PATH |
+| `EXTRA_PATH` | extra directories for this agent's PATH |
 | `NOTIFY_CMD` | a command run with each operator alert, instead of Telegram |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | see [TELEGRAM.md](TELEGRAM.md) |
-| `PLAN_LIMIT_CONTEXT` | `session` (default) / `on` / `off`: tell the bot how much of the Claude plan is left |
+| `PLAN_LIMIT_CONTEXT` | `session` (default) / `on` / `off`: tell the agent how much of the Claude plan is left |
 | `GIT_SYNC` | `auto` (default) or `off` |
 | `BOT_DELIVERY` | `auto` (default) / `channels` / `typed`: how messages reach the session ([below](#when-your-organization-turns-channels-off)) |
 | `SEEYOURAI_AUTO_UPDATE` | `off` (default) / `notify` / `latest` |
 
-### Reasoning effort per bot
+### Reasoning effort per agent
 
 `--effort low|medium|high|xhigh|max` in `BOT_CMD` sets how much thinking each
-turn is allowed to spend. It is the other half of what a bot costs: the model
+turn is allowed to spend. It is the other half of what an agent costs: the model
 sets the price per token, effort sets how many thinking tokens are burned
 reaching the same answer.
 
-Left unset, a bot inherits whatever the interactive session default is — which
-is invisible and unrecorded, so a bot whose every turn says "nothing to report"
+Left unset, an agent inherits whatever the interactive session default is — which
+is invisible and unrecorded, so an agent whose every turn says "nothing to report"
 can quietly run at the same effort as one debugging a live failure.
 
-Set it per bot, not fleet-wide:
+Set it per agent, not fleet-wide:
 
 | effort | for |
 |---|---|
@@ -157,51 +157,51 @@ Set it per bot, not fleet-wide:
 BOT_CMD='claude --permission-mode auto --model sonnet --effort low'
 ```
 
-Turning it down on a bot that judges or debugs degrades output slowly and
+Turning it down on an agent that judges or debugs degrades output slowly and
 without any error to notice — that is the failure mode to avoid, not the spend.
-Each bot's Settings tab shows the effort in force, and
-`session-default` where none is set. A change takes effect at the bot's next
+Each agent's Settings tab shows the effort in force, and
+`session-default` where none is set. A change takes effect at the agent's next
 restart, since `BOT_CMD` is read when the watchdog relaunches the agent.
 
-### Which harness a bot runs
+### Which harness an agent runs
 
-By default a bot uses the installed harness. To dogfood a source you develop, or
-pin a version per bot:
+By default an agent uses the installed harness. To dogfood a source you develop, or
+pin a version per agent:
 ```
-SEEYOURAI_DIR=~/dev/seeyourai       # this bot runs your live source checkout
+SEEYOURAI_DIR=~/dev/seeyourai       # this agent runs your live source checkout
 SEEYOURAI_VERSION=<tag>             # …and pin it to a git tag
 ```
-The CLI just dispatches — it delegates the actual run to whichever harness the bot
-selected, so version skew between the installed CLI and a bot's harness is fine.
+The CLI just dispatches — it delegates the actual run to whichever harness the agent
+selected, so version skew between the installed CLI and an agent's harness is fine.
 
-## Multiple bots on one machine
+## Multiple agents on one machine
 
-Fully supported — e.g. a personal bot and a dev bot. Each bot needs a distinct
-`TMUX_SESSION` (auto, = its name), its **own channel token** (two bots sharing one
+Fully supported — e.g. a personal agent and a dev agent. Each agent needs a distinct
+`TMUX_SESSION` (auto, = its name), its **own channel token** (two agents sharing one
 Telegram token → 409s), and its own service. They share one signed-in Chrome if
-several use `--chrome` (browser-heavy bots serialize).
+several use `--chrome` (browser-heavy agents serialize).
 
 ```bash
-seeyourai bot add mybot     --repo …
-seeyourai bot add devbot    --repo …  --harness ~/dev/seeyourai
-seeyourai bot list
-seeyourai bot restart devbot
+seeyourai agent add mybot     --repo …
+seeyourai agent add devbot    --repo …  --harness ~/dev/seeyourai
+seeyourai agent list
+seeyourai agent restart devbot
 ```
 
 Scheduling is machine-wide: one tick (`seeyourai tick`, installed by the one-line install,
 or from a checkout by `./install.sh --with-tick` or `seeyourai install-cron`) walks every
-declared bot each minute and fires its due schedules. On macOS it is a LaunchAgent, on
-Linux a crontab line. Adding/removing bots never touches it.
+declared agent each minute and fires its due schedules. On macOS it is a LaunchAgent, on
+Linux a crontab line. Adding/removing agents never touches it.
 
-## Bots on more than one computer
+## Agents on more than one computer
 
 Install seeyourai on each computer on your tailnet; each dashboard finds the others by
 itself. It also remembers every computer it has seen (`~/.seeyourai/computers.json`), so one
 that is switched off or has dropped off the tailnet is shown as **Offline · last seen 3h ago**
-with its last-known bots greyed on Home, never left out. Machines counts **computers online
+with its last-known agents greyed on Home, never left out. Machines counts **computers online
 2 / 3**, and `seeyourai discover` lists the offline ones too.
 
-A bot on another computer has its own page here too (`/bot/<bot>@<computer>`, or **Bot page** in
+An agent on another computer has its own page here too (`/bot/<bot>@<computer>`, or **Agent page** in
 Talk's ⋮ menu): its picture, Call and Text, and its Chat tab, with its web chat beside what it did
 on Telegram, mail and schedules and the same filter, all read through this computer. Its **Board**
 (with each card's page and the Timeline), **Activity** and **Schedules** tabs are there too,
@@ -220,8 +220,8 @@ On the Machines page, each other computer has two buttons:
 - **Forget this computer** (offline ones): for a computer retired for good. It is taken off
   the list, but if it is ever seen on the tailnet again, it is listed again.
 - **Hide**: for a computer this dashboard should leave alone, say a separate setup that should
-  not know about this one. A hidden computer is not contacted at all: no checks, no bots on
-  Home, no chat, and mail to one of its bots (`bot@that-computer`) fails with an
+  not know about this one. A hidden computer is not contacted at all: no checks, no agents on
+  Home, no chat, and mail to one of its agents (`agent@that-computer`) fails with an
   error saying it is hidden. It can't send you mail either: its mail is refused while it is
   hidden. Hiding is one-way: the hidden computer isn't told, it only sees its calls refused.
   It stays hidden after a restart and when it comes back online.
@@ -234,27 +234,27 @@ On the Machines page, each other computer has two buttons:
 
 ## When your organization turns channels off
 
-Messages reach a bot over Claude Code's *channels*: the web Talk tab, mail,
+Messages reach an agent over Claude Code's *channels*: the web Talk tab, mail,
 Telegram. An organization can turn channels off for its members (managed
 settings, `channelsEnabled`). Claude Code then still starts the channel servers
-and their tools still work, but it drops every message they push: the bot is up
+and their tools still work, but it drops every message they push: the agent is up
 and hears nothing.
 
 The watchdog checks this after every launch, in Claude Code's own MCP logs
 (`~/Library/Caches/claude-cli-nodejs/` on macOS, `~/.cache/claude-cli-nodejs/` on
 Linux). With `BOT_DELIVERY=auto`, the default:
 
-- If channels are off, it records that in the bot's `.watchdog/channel-delivery.json`
-  and relaunches the bot once with **typed delivery**: web messages and due
+- If channels are off, it records that in the agent's `.watchdog/channel-delivery.json`
+  and relaunches the agent once with **typed delivery**: web messages and due
   schedules are typed into its terminal, at Claude Code's input box.
 - It stays typed while the record stands. Channels are tried again after a
-  Claude Code update, or after 24 hours. Delete the file and restart the bot to
+  Claude Code update, or after 24 hours. Delete the file and restart the agent to
   try at once.
 - A mistake in the launch command (a server missing from the channel flags, a
   plugin your organization doesn't allow) is reported as an error, never papered
   over with typed delivery.
 
-`seeyourai doctor`, `seeyourai bot status` and the dashboard's channel chips say
+`seeyourai doctor`, `seeyourai agent status` and the dashboard's channel chips say
 which it is, for example:
 
 ```
@@ -266,34 +266,34 @@ fall back (then channels being off is reported as messages lost).
 
 What typed delivery gives up:
 
-- **A busy bot waits.** A message is typed only when the input box is empty and
-  on screen, so it waits while the bot works or a dialog is open.
-- **It needs the bot's tmux pane.** A bot started some other way gets nothing typed.
-- **Bot Mail is not typed in**: a peer's words would carry your authority. The bot is
+- **A busy agent waits.** A message is typed only when the input box is empty and
+  on screen, so it waits while the agent works or a dialog is open.
+- **It needs the agent's tmux pane.** An agent started some other way gets nothing typed.
+- **Agent Mail is not typed in**: a peer's words would carry your authority. The agent is
   told, in a line of the harness's own, how many mails wait, and reads them with
   `incoming_mail`.
 - **Telegram** (a plugin) can't be typed. Use the Talk tab.
 
 ## Always-on service
 
-A per-bot service just runs `seeyourai bot launch <bot>` — it's addressed entirely
+A per-agent service just runs `seeyourai agent launch <agent>` — it's addressed entirely
 through the CLI, never an internal script path, so the service files never change
-if the harness is reimplemented. `seeyourai bot new --service` (Start at login, in the
+if the harness is reimplemented. `seeyourai agent new --service` (Start at login, in the
 dashboard) writes and loads one; `remove` deletes it, or renames it (`.removed`) if it was changed.
 By hand:
 
 - **macOS** — copy [`src/templates/services/macos/ai.seeyour.bot.plist.example`](https://github.com/seeyourai/seeyourai/blob/main/src/templates/services/macos/ai.seeyour.bot.plist.example)
-  to `~/Library/LaunchAgents/ai.seeyour.bot.<bot>.plist`, replace BOTNAME, then
+  to `~/Library/LaunchAgents/ai.seeyour.agent.<agent>.plist`, replace BOTNAME, then
   `launchctl load -w` it.
 - **Linux** — copy [`src/templates/services/linux/seeyourai.service.example`](https://github.com/seeyourai/seeyourai/blob/main/src/templates/services/linux/seeyourai.service.example)
-  to `~/.config/systemd/user/seeyourai-<bot>.service`; see [LINUX.md](LINUX.md).
+  to `~/.config/systemd/user/seeyourai-<agent>.service`; see [LINUX.md](LINUX.md).
 
 The templates run `~/.seeyourai/bin/seeyourai`. If you installed with `--bindir`
 or `SEEYOURAI_HOME`, put your launcher's path there and add `SEEYOURAI_HOME` to the
 service's environment, as the template's comment says; `./install.sh` prints both.
 
-Without one, a bot started with `seeyourai bot start` or `run` keeps running in tmux until the
-machine restarts, and you start it again by hand. `seeyourai bot restart <bot>` works
+Without one, an agent started with `seeyourai agent start` or `run` keeps running in tmux until the
+machine restarts, and you start it again by hand. `seeyourai agent restart <agent>` works
 either way.
 
 Cron, launchd and systemd all start with a minimal PATH. The service templates set
@@ -301,16 +301,16 @@ one with Homebrew's folders in it. The launcher adds the usual places for `bun` 
 `tmux` (`/opt/homebrew/bin`, `/usr/local/bin`, `~/.bun/bin`); the binary, which needs
 no bun, adds `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. `EXTRA_PATH` in
 the declaration is added for `claude` and `tmux`. If a log says `exec: bun: not found` or
-`tmux not found on PATH`, that is what to look at; `seeyourai doctor` names a bot
+`tmux not found on PATH`, that is what to look at; `seeyourai doctor` names an agent
 service that cannot find tmux.
 
 ## The Talk tab
 
-Talk (and the threaded chat in it) reaches a bot through the **web** channel. New bot and
-`seeyourai bot new` set it up. For a bot made with `add`, do it by hand, after
+Talk (and the threaded chat in it) reaches an agent through the **web** channel. New agent and
+`seeyourai agent new` set it up. For an agent made with `add`, do it by hand, after
 `mail setup`:
 
-1. In the bot's `.mcp.json`, next to `mail`, add (with the path of your checkout):
+1. In the agent's `.mcp.json`, next to `mail`, add (with the path of your checkout):
    ```json
    "web": { "command": "bun", "args": ["/path/to/seeyourai/channels/web/server.ts"] }
    ```
@@ -321,13 +321,13 @@ Talk (and the threaded chat in it) reaches a bot through the **web** channel. Ne
 2. Add `server:web` right after `server:mail` in `BOT_CMD`, keeping the rest of
    the line. Print it, then set the new one:
    ```bash
-   seeyourai bot config mybot get BOT_CMD
-   seeyourai bot config mybot set "BOT_CMD=claude --permission-mode auto --remote-control --dangerously-load-development-channels server:mail server:web"
-   seeyourai bot restart mybot
+   seeyourai agent config mybot get BOT_CMD
+   seeyourai agent config mybot set "BOT_CMD=claude --permission-mode auto --remote-control --dangerously-load-development-channels server:mail server:web"
+   seeyourai agent restart mybot
    ```
 
 Voice needs `ffmpeg`, `whisper-cli` (whisper.cpp) and a model file on the machine that
-serves the page, whichever machine the bot is on. Where they are missing, the microphone
+serves the page, whichever machine the agent is on. Where they are missing, the microphone
 offers to set them up; `seeyourai speech setup` does the same
 ([what it does](INSTALL.md#speech)), and `seeyourai speech` says what is missing. The
 programs are looked for in `/opt/homebrew/bin` (Apple Silicon), `/usr/local/bin`, on Linux
@@ -345,7 +345,7 @@ call screen, on a phone and on a computer alike, as a phone's own call does. Not
 scrolls. From the top:
 
 - **Calling…** while the microphone opens, then how long the call has been going (`4:12`).
-- The bot's name, large, and what it is doing under it in a quiet line (Listening, I hear you,
+- The agent's name, large, and what it is doing under it in a quiet line (Listening, I hear you,
   Thinking…, Speaking; **Muted** while muted).
 - Its avatar, as big as the room allows (on a short screen it is what gets smaller).
 - The last thing said, in one or two lines (yours start with "You:"), and any notice: why a
@@ -356,12 +356,12 @@ scrolls. From the top:
 - In On the go: one very big mic button, then one row of **Speaker** (in the app), a smaller red
   **End call**, and **Chat**.
 
-**The bot speaks first.** In Open mic, as soon as the call is listening, the bot says one short
+**The agent speaks first.** In Open mic, as soon as the call is listening, the agent says one short
 line out loud: its name and a prompt to talk,
-for example "Hey, helperbot here. What's up?" Nothing is read first and the bot itself is not
+for example "Hey, helperbot here. What's up?" Nothing is read first and the agent itself is not
 asked, so it is instant; it is spoken like any reply, so you can talk over
 it, and it is dropped if you start talking first, if the speaker is muted, or in On the go. It is
-said once per call (never again when you return to the call from Chat), and the bot's session is
+said once per call (never again when you return to the call from Chat), and the agent's session is
 told what was said along with your first question.
 
 **Chat** shows the whole conversation without ending the call (type, read, look at pictures);
@@ -378,7 +378,7 @@ one very big mic button, which is both a mute button and push to talk:
   the mic goes off and what you said is sent at once.
 - **Hold** it: it listens only while you hold ("Let go to send"); let go and it is sent at once.
 - Off, it is calm and says "Mic off · tap to talk" ("Tap or hold to talk" under the name). Tapping
-  while the bot speaks interrupts it; while it is still thinking, a tap is refused ("Still
+  while the agent speaks interrupts it; while it is still thinking, a tap is refused ("Still
   thinking. Tap again when it answers").
 
 Space or Enter on the button work the same way (a quick press turns it on or sends, held is
@@ -390,7 +390,7 @@ switching never ends the call. In the Android app, the notification's **Mute** a
 (never throws it away).
 
 ![The call screen, listening](media/talk-live-phone.webp)
-![The call screen while the bot speaks](media/talk-call-speaking.webp)
+![The call screen while the agent speaks](media/talk-call-speaking.webp)
 ![The call screen, Open mic, with the switch](media/talk-call-open-mic.webp)
 ![The call screen, On the go: the mic off](media/talk-call-go.webp)
 ![On the go, tapped: the mic on until the next tap sends](media/talk-call-go-latched.webp)
@@ -402,151 +402,151 @@ call speed** on **Appearance** (a choice for this device only) and each spoken a
 the caption on the call screen: `2.9 s` is the time you felt, from when you went quiet to the
 first sound of the answer. Tap it to see where that time went: waiting for you to finish (the
 pause the call waits to be sure you are done), turning speech into text, waiting for an earlier
-answer (only when there was one), the bot answering, making its voice, and starting to play; and,
+answer (only when there was one), the agent answering, making its voice, and starting to play; and,
 on a line of its own, the time from the end of your turn (when the call decided you had finished).
 When the moment you went quiet is not known (you let go of the mic, tapped to send, or talked
 past the longest turn), the figure is timed from the end of your turn instead, and the breakdown
 says so. Under that are the last turns' median and slowest tenth (the 90th percentile) of the
 figure, and the same for each version of See Your AI that took them, so a release can be compared
-with the one before. A turn with the voice muted has no figure. The times are kept, switch or no switch, on the computer the bot runs on, in
-`~/.seeyourai/call-speed/<bot>.jsonl` (times and a message id only, never what was said; cut back
-to the newest 1,000 turns once it passes 512 KB); `GET /api/voice/speed?bot=<bot>` reads them.
+with the one before. A turn with the voice muted has no figure. The times are kept, switch or no switch, on the computer the agent runs on, in
+`~/.seeyourai/call-speed/<agent>.jsonl` (times and a message id only, never what was said; cut back
+to the newest 1,000 turns once it passes 512 KB); `GET /api/voice/speed?bot=<agent>` reads them.
 
 ![Under each spoken answer, how fast it came; one opened](media/talk-call-speed.webp)
 
-### Each bot's avatar
+### Each agent's avatar
 
-On the Talk page each bot's avatar sits small in the conversation's header. Tap it and it
+On the Talk page each agent's avatar sits small in the conversation's header. Tap it and it
 grows into a card, with the conversation folded to its last lines under it; its corner button
 makes it small again. (During a call it is on the call screen instead.) In the card, tap it for a hop and
 drag it sideways to turn it. It listens while you talk and moves its mouth with the answer. Until it is drawn, or
 where the browser has no WebGL, it is the orb.
 
-- **The default** is Eye-bot (`examples/buddies/eyebot/`, built into seeyourai), with the
-  bot's name printed on its shirt.
-- **Its colour comes from the bot's name**: the name is hashed to a hue on the colour wheel,
-  and Eye-bot's orange-to-pink is turned to that hue at the same lightness, so the eye and the
+- **The default** is Eye-agent (`examples/buddies/eyebot/`, built into seeyourai), with the
+  agent's name printed on its shirt.
+- **Its colour comes from the agent's name**: the name is hashed to a hue on the colour wheel,
+  and Eye-agent's orange-to-pink is turned to that hue at the same lightness, so the eye and the
   name stay readable in every colour. The same name gets the same colour on every device, with
   nothing to set: `alphabot`, `betabot` and `gammabot` come out purple, yellow-green and
   coral. The card and the hold-to-talk bar are tinted to match.
-- **A bot's own model**: put a VRM 1.0 file at `avatar.vrm` in the bot's folder, or use
-  **Add your own (.vrm)** in the avatar grid under **Picture** on the bot's Settings tab. It is shown in its own colours, and
-  the bot's name is printed only if the model has a mesh named `NameTag`. Up to 30 MB; a file
+- **An agent's own model**: put a VRM 1.0 file at `avatar.vrm` in the agent's folder, or use
+  **Add your own (.vrm)** in the avatar grid under **Picture** on the agent's Settings tab. It is shown in its own colours, and
+  the agent's name is printed only if the model has a mesh named `NameTag`. Up to 30 MB; a file
   that is not a glTF binary is refused, and one that does not load shows the default.
 - **Back to the default**: **Remove your own model** (it asks first) moves the file aside to `avatar.vrm.bak` (it is
   never deleted), or move it yourself.
 
-![Three example bots, each in its own colour](media/avatar-bots.webp)
+![Three example agents, each in its own colour](media/avatar-agents.webp)
 
-![The Picture section in a bot's Settings, with the avatars to choose from](media/avatar-bot-page.webp)
+![The Picture section in an agent's Settings, with the avatars to choose from](media/avatar-agent-page.webp)
 
-The mic in the Bot Mail compose box uses the same local transcription (hold it and talk):
+The mic in the Agent Mail compose box uses the same local transcription (hold it and talk):
 the words are added to the box and never sent by themselves. No page uses the browser's own
 speech recognition, which would upload the audio.
 
-### Renaming a bot
+### Renaming an agent
 
-A bot's **ID** is the name it was created with. Its folder, its declaration, its mail address,
-its logs and its Board cards all use it, and it never changes. What every page shows (the bot
-list, the bot's page, Chat, Home, Activity, the Board's chips, the canvas, the call screen and
+An agent's **ID** is the name it was created with. Its folder, its declaration, its mail address,
+its logs and its Board cards all use it, and it never changes. What every page shows (the agent
+list, the agent's page, Chat, Home, Activity, the Board's chips, the canvas, the call screen and
 notifications) is its **display name**, which you can change at any time. With none set, the
 ID shows. Where it helps, the ID is shown quietly beside the display name.
 
-Change it under **Name** at the top of the bot's **Settings** tab (**Use <ID>** goes back to
+Change it under **Name** at the top of the agent's **Settings** tab (**Use <ID>** goes back to
 the ID), or from a terminal:
 
 ```sh
-seeyourai bot rename helperbot "Garden helper"
-seeyourai bot rename helperbot ""        # back to the ID
+seeyourai agent rename helperbot "Garden helper"
+seeyourai agent rename helperbot ""        # back to the ID
 ```
 
 Either way it is one line in the declaration, `BOT_DISPLAY_NAME='Garden helper'`, at most 60
 characters. Nothing moves and nothing restarts; pages show the new name the next time they
-read the bot list, and other computers see it in theirs.
+read the agent list, and other computers see it in theirs.
 
 ![A renamed bot: the list, its page title and the Name field](media/bot-renamed-desktop.webp)
 
-A bot has three names, as in a chat app. Its **ID** (`BOT_ID`, like `bot_` and 32 hex digits) is made when the
-bot is, never changes and is unique everywhere; `seeyourai update` gives older bots one. Its **username** is
-what people @ and mail; it starts as the bot's name and you can change it under **Username** in Settings, or:
+An agent has three names, as in a chat app. Its **ID** (`BOT_ID`, like `bot_` and 32 hex digits) is made when the
+agent is, never changes and is unique everywhere; `seeyourai update` gives older agents one. Its **username** is
+what people @ and mail; it starts as the agent's name and you can change it under **Username** in Settings, or:
 
 ```sh
-seeyourai bot rename-id helperbot gardener --dry-run   # list what would change
-seeyourai bot rename-id helperbot gardener
+seeyourai agent rename-id helperbot gardener --dry-run   # list what would change
+seeyourai agent rename-id helperbot gardener
 ```
 
 Only the username changes: nothing is moved and nothing restarts. The old username keeps arriving (mail to it
-is delivered to the same bot), and a name that any bot has, or had and was removed, cannot be taken
-(`--reuse-retired-id` takes a removed bot's). Each computer also has a permanent ID, made on first run and
+is delivered to the same agent), and a name that any agent has, or had and was removed, cannot be taken
+(`--reuse-retired-id` takes a removed agent's). Each computer also has a permanent ID, made on first run and
 shown as `computerId` in `/api/peers`.
 
 ![The Username setting after Preview](media/bot-username-preview-desktop.webp)
 
-### Lead bot
+### Lead agent
 
-One bot can be your **lead bot**: the bot that knows you best, your main point of contact. At
+One agent can be your **lead agent**: the agent that knows you best, your main point of contact. At
 most one per install, you choose it and can change it any time. It is never a gate: every other
-bot can still be talked to directly. The lead bot is pinned alone at the top of the bot list
+agent can still be talked to directly. The lead agent is pinned alone at the top of the agent list
 (the sidebar, and the phone's Menu) with a star on its picture and a divider under it, and
 Home lists it first.
 
-Choose it under **Lead bot** on the bot's **Settings** tab (**Make this your lead bot**, or
+Choose it under **Lead agent** on the agent's **Settings** tab (**Make this your lead agent**, or
 **Stop** when it already is), or from a terminal:
 
 ```sh
-seeyourai bot lead gardenbot     # make it the lead (replaces any other)
-seeyourai bot lead               # show the lead
-seeyourai bot lead --clear       # no lead bot
+seeyourai agent lead gardenbot     # make it the lead (replaces any other)
+seeyourai agent lead               # show the lead
+seeyourai agent lead --clear       # no lead agent
 ```
 
 It is one line in the install's config, `LEAD_BOT=gardenbot` in `~/.seeyourai/config`. With
-none set, or if that bot is later removed, there is no lead and everything works as before.
-Only a device with full access can change it. The first bot you make on a new install becomes
+none set, or if that agent is later removed, there is no lead and everything works as before.
+Only a device with full access can change it. The first agent you make on a new install becomes
 the lead (without full scope), so you start with one agent that can help you set up the rest.
 
-#### Full scope: the lead bot changes settings for all bots
+#### Full scope: the lead agent changes settings for all agents
 
-You can let the lead bot change settings for every bot on this computer. This is a separate
-choice from making it the lead, and only you make it: the **Let your lead bot change settings
-for all bots** switch under **Lead bot** (signed in on your dashboard), or at your own terminal:
+You can let the lead agent change settings for every agent on this computer. This is a separate
+choice from making it the lead, and only you make it: the **Let your lead agent change settings
+for all agents** switch under **Lead agent** (signed in on your dashboard), or at your own terminal:
 
 ```sh
-seeyourai bot lead gardenbot --full-scope      # asks you to type the bot's name
-seeyourai bot lead gardenbot --no-full-scope   # take it away
+seeyourai agent lead gardenbot --full-scope      # asks you to type the agent's name
+seeyourai agent lead gardenbot --no-full-scope   # take it away
 ```
 
-What a lead bot with full scope can do, and nothing more:
+What a lead agent with full scope can do, and nothing more:
 
-- set the **model** of any bot on this computer,
-- set the **effort** level of any bot on this computer,
-- **restart** any bot on this computer.
+- set the **model** of any agent on this computer,
+- set the **effort** level of any agent on this computer,
+- **restart** any agent on this computer.
 
-Every one of those changes waits for your OK. The bot asks with `seeyourai fleet`; you get a card
-on Home and on the lead bot's page saying what it wants to change and for which bots, with
+Every one of those changes waits for your OK. The agent asks with `seeyourai fleet`; you get a card
+on Home and on the lead agent's page saying what it wants to change and for which agents, with
 **Approve** and **Decline**. Nothing changes until you approve. A model or effort change applies
-when each bot next restarts (or at once, when the bot asked with `--restart`; then each bot
-restarts when it is idle). Every applied change is in **Activity**, on each bot it touched: what
+when each agent next restarts (or at once, when the agent asked with `--restart`; then each agent
+restarts when it is idle). Every applied change is in **Activity**, on each agent it touched: what
 changed, who asked, and that you approved it.
 
-What it can never do: change permissions or what a bot is trusted with, sign-in, remove a bot,
-choose who the lead is, or change another computer's bots. A bot without full scope (and every
-bot that is not the lead) may change only its own model and effort.
+What it can never do: change permissions or what an agent is trusted with, sign-in, remove an agent,
+choose who the lead is, or change another computer's agents. An agent without full scope (and every
+agent that is not the lead) may change only its own model and effort.
 
 Rules that keep it yours:
 
 - Only a signed-in session on your dashboard turns full scope on or approves a change. This
-  computer on its own does not count, since every bot runs here too; with sign-in off, approve at
+  computer on its own does not count, since every agent runs here too; with sign-in off, approve at
   your terminal with `seeyourai fleet approve <id>`.
-- The terminal commands refuse inside a bot's session, and need you there to confirm.
-- Choosing another lead takes full scope away. It never moves to another bot; give it again if
+- The terminal commands refuse inside an agent's session, and need you there to confirm.
+- Choosing another lead takes full scope away. It never moves to another agent; give it again if
   you want it.
-- It is one line beside the lead, `LEAD_BOT_FULL_SCOPE=gardenbot`, and holds only while that bot
+- It is one line beside the lead, `LEAD_BOT_FULL_SCOPE=gardenbot`, and holds only while that agent
   is the lead.
-- It is a guardrail, not a sandbox: a bot that runs with permission checks off (bypass) runs as
+- It is a guardrail, not a sandbox: an agent that runs with permission checks off (bypass) runs as
   you and could edit files directly. Auto mode stops that kind of edit.
 
 ```sh
-seeyourai fleet set-model sonnet [--bots helperbot,tripbot] [--restart]   # every bot when no --bots
+seeyourai fleet set-model sonnet [--bots helperbot,tripbot] [--restart]   # every agent when no --bots
 seeyourai fleet set-effort high [--bots helperbot] [--restart]
 seeyourai fleet restart helperbot,tripbot        # or --all
 seeyourai fleet requests                         # what is waiting for your OK
@@ -555,61 +555,61 @@ seeyourai fleet approve <id>    |   seeyourai fleet decline <id>
 
 Run by you at your terminal, `seeyourai fleet` applies at once after a yes (or with `--yes`).
 
-![The full-scope switch on a phone](media/lead-bot-scope-phone.webp)
+![The full-scope switch on a phone](media/lead-agent-scope-phone.webp)
 
-![A fleet change waiting for your OK, on a phone](media/lead-bot-request-phone.webp)
+![A fleet change waiting for your OK, on a phone](media/lead-agent-request-phone.webp)
 
-![The lead bot pinned with a star, and the Lead bot control](media/lead-bot-desktop.webp)
+![The lead agent pinned with a star, and the Lead agent control](media/lead-agent-desktop.webp)
 
-![The lead bot control on a phone](media/lead-bot-settings-phone.webp)
+![The lead agent control on a phone](media/lead-agent-settings-phone.webp)
 
-A bot with no picture chosen wears two letters on a colour: the first letters of its display
+An agent with no picture chosen wears two letters on a colour: the first letters of its display
 name's first two words ("Garden helper" is GH), or the first two letters of its ID when it has
 no display name.
 
-### Bot groups
+### Agent groups
 
-With many bots, make **groups** (sections) in the bot list, in the sidebar and the phone's Menu.
-Tap the folder button beside **Bots** to make one and name it, tap a group's name to collapse or
-expand it (the list remembers), and use its **...** menu to rename it or delete it (its bots go
-back to **Other bots**; a bot is never deleted). To put a bot in a group, use the **...** on its
-row, **Move to** a group. Bots in no group show under **Other bots**, so nothing disappears, and
-the lead bot stays pinned above all groups. Bots from other computers are listed as before.
+With many agents, make **groups** (sections) in the agent list, in the sidebar and the phone's Menu.
+Tap the folder button beside **Agents** to make one and name it, tap a group's name to collapse or
+expand it (the list remembers), and use its **...** menu to rename it or delete it (its agents go
+back to **Other agents**; an agent is never deleted). To put an agent in a group, use the **...** on its
+row, **Move to** a group. Agents in no group show under **Other agents**, so nothing disappears, and
+the lead agent stays pinned above all groups. Agents from other computers are listed as before.
 
-![The bot list with groups: the lead pinned, Home, Projects and Other bots](media/bot-groups-desktop.webp)
+![The agent list with groups: the lead pinned, Home, Projects and Other agents](media/bot-groups-desktop.webp)
 
-The groups are one small file in the install's home, `bot-groups.json` (groups with their bot
+The groups are one small file in the install's home, `agent-groups.json` (groups with their agent
 IDs). A missing or damaged file means no groups. Only a device with full access can change them.
 
-### Bot picture
+### Agent picture
 
-Every page that lists or names a bot (Home, the bot's page, Chat, Mail, Activity, the Board's
+Every page that lists or names an agent (Home, the agent's page, Chat, Mail, Activity, the Board's
 assignee chip, the Talk header) draws it with one small picture. Choose it under **Picture** at
-the top of the bot's **Settings** tab, in one of three ways, each with a live preview at
+the top of the agent's **Settings** tab, in one of three ways, each with a live preview at
 every size:
 
-- **Avatar**: pick from a grid of avatars: Eye-bot (in the colour worked out from the name), the bot's own model marked **Your own** when it has one, and **Add your own (.vrm)**. The Talk page shows the same one; the other pages show a still of it.
+- **Avatar**: pick from a grid of avatars: Eye-agent (in the colour worked out from the name), the agent's own model marked **Your own** when it has one, and **Add your own (.vrm)**. The Talk page shows the same one; the other pages show a still of it.
 - **Emoji**: one emoji on a background colour of your choice.
 - **Letters**: one or two letters or digits on a background colour.
 
 The colour is one of ten, picked to keep the letters readable. **Use the default** puts it back
 to what you get with nothing chosen: the first two letters of the name, on a colour from the
-name. A bot with no picture yet shows a card, **Give the bot a face**, at the top of its page;
-**Choose** opens the picker, and the cross puts the card away for that bot on that device.
+name. An agent with no picture yet shows a card, **Give the agent a face**, at the top of its page;
+**Choose** opens the picker, and the cross puts the card away for that agent on that device.
 
-The choice is one line in the bot's declaration, `BOT_PICTURE=avatar`, `BOT_PICTURE=emoji:🦊:teal`
-or `BOT_PICTURE=text:GB:rose`, so it travels with the bot's other settings and other computers
-see it in the bot list. The older `BOT_EMOJI` still shows until a picture is chosen. The
-Avatar still is the same for every bot (Eye-bot); a bot's own `avatar.vrm` shows only on the
+The choice is one line in the agent's declaration, `BOT_PICTURE=avatar`, `BOT_PICTURE=emoji:🦊:teal`
+or `BOT_PICTURE=text:GB:rose`, so it travels with the agent's other settings and other computers
+see it in the agent list. The older `BOT_EMOJI` still shows until a picture is chosen. The
+Avatar still is the same for every agent (Eye-agent); an agent's own `avatar.vrm` shows only on the
 Talk page.
 
-![The Picture setting in a bot's Settings tab](media/bot-picture-picker-desktop.webp)
+![The Picture setting in an agent's Settings tab](media/bot-picture-picker-desktop.webp)
 
-![A bot with no picture yet: the nudge above its tabs](media/bot-picture-nudge-desktop.webp)
+![An agent with no picture yet: the nudge above its tabs](media/bot-picture-nudge-desktop.webp)
 
 ## The Board tab
 
-Each bot's Board tab shows its `backlog/` folder ([Backlog.md](https://github.com/MrLesk/Backlog.md)'s
+Each agent's Board tab shows its `backlog/` folder ([Backlog.md](https://github.com/MrLesk/Backlog.md)'s
 files) as lanes of cards. **To Do** is the queue of accepted work in the order it will be done
 (Backlog.md's own: position, then priority, then id), numbered 1, 2, 3; drag a card, or use **To top**,
 **Up** and **Down** on its page on a phone, to change it. On a phone, press and hold a card for about a third of a second until it lifts, then drag it to another place or lane (the lanes scroll sideways when you hold it near the screen's edge) and let go; a swipe scrolls as usual. Tapping a card opens its page (below). **Sort** at the top (kept on this device)
@@ -619,9 +619,9 @@ files; each card says when it was updated and created, and **Done** shows its ne
 **Timeline**, the switch above the lanes, is what changed on the board, newest first and grouped by day:
 a card added, started, finished or moved, a note, a change of priority or place in the queue, an idea
 accepted. Each line says in plain words what happened and has the card's title as a link to the
-card's page; under it is why, when whoever made the change said, and `bot` or `you` says who made it. It lists
+card's page; under it is why, when whoever made the change said, and `agent` or `you` says who made it. It lists
 the status changes, the lines that tell where things stand; tap **Details** on one to see the other
-lines for that card since it last changed status and, on its newest status line, any since (notes, edits, the reasons). A card with no status change loaded has no line to open, so its notes and edits are on the card's own page. **Load older** goes further back. The same list for every bot on this computer is what
+lines for that card since it last changed status and, on its newest status line, any since (notes, edits, the reasons). A card with no status change loaded has no line to open, so its notes and edits are on the card's own page. **Load older** goes further back. The same list for every agent on this computer is what
 **Activity** opens on (its **Work** view; **Messages & system** is next to it), and Home's
 **Working on now** has a **Timeline** link to it.
 
@@ -635,7 +635,7 @@ them is that card's own feed, newest first, with **Add a note…** at its end; t
 Send back to ideas. **Links** (under the description on a phone, under the properties on a wide screen) lists the pages
 attached to the card: a GitHub pull request shows as "Pull request #92" with its `owner/repo` under it, an issue or commit
 the same way, anything else by its name or its host; each opens in a new tab. **Add link** takes an address (http or https
-only) and an optional name; **Edit** adds a remove to each. A bot attaches its pull request with
+only) and an optional name; **Edit** adds a remove to each. An agent attaches its pull request with
 `seeyourai board link <id> <url> [--label "text"]` (`add` and `done` take `--link <url>` too). The links are the card's
 `references:` list in Backlog.md's own format, plain addresses, so other Backlog.md tools read them; a name is kept beside
 them in `link_labels:`. Web addresses in a note are links too. On a wide screen the description and feed sit left and the properties right.
@@ -643,34 +643,34 @@ An old `?task=` address still works and goes to the card's page.
 
 **Which card an id means.** On the command line an id is read exactly, with no guessing. `HELP-2` (any case, or an earlier prefix of the board) is that task and nothing else. `DRAFT-2` is an idea and only an idea. A bare number (`2`) works only when one card has it; if a task and an idea both do, the command stops and lists them. An id that is not on the board is an error, never the nearest card. `show`, `note`, `link` and `edit` work on an idea (its file is changed in `backlog/drafts/`); `start`, `done`, `move` and `queue` refuse one and say to run `seeyourai board accept DRAFT-n` first.
 
-**Card ids and their prefix.** Each bot's cards are numbered with a short prefix made from the bot's name (`HELP-1`, `RSRCH-4`), so two bots never both have a `TASK-88`. A board made before this keeps `TASK` until you rename it. `seeyourai board prefix` shows the prefix and the one the name suggests; `seeyourai board prefix SYA --dry-run` lists what a rename would change, and `seeyourai board prefix SYA` does it: the config (`task_prefix` in `backlog/config.yml`), every card file name and `id:` (live, done, archived), and the ids other cards name in `dependencies`, `references`, `subtasks` and `parent_task_id`. Card numbers do not change (`TASK-88` becomes `SYA-88`). A prefix is a letter first, then letters and digits, 2 to 8 in all, and not `DRAFT`. The old prefix is kept as `prefix_aliases` in the same config (an extra key that Backlog.md does not read), so an old id in a bot's command, the API or a card's address (`/bot/<name>/task/TASK-88`) still opens the card; the page then shows the address with the new id. Words inside descriptions, notes and comments that say `TASK-88` are history and are not rewritten, and the feed keeps its old lines and finds a card's lines under every prefix it had. Run a rename when the bot is not working on its board: a bot that edits a card during the rename stops it (run it again to finish).
+**Card ids and their prefix.** Each agent's cards are numbered with a short prefix made from the agent's name (`HELP-1`, `RSRCH-4`), so two agents never both have a `TASK-88`. A board made before this keeps `TASK` until you rename it. `seeyourai board prefix` shows the prefix and the one the name suggests; `seeyourai board prefix SYA --dry-run` lists what a rename would change, and `seeyourai board prefix SYA` does it: the config (`task_prefix` in `backlog/config.yml`), every card file name and `id:` (live, done, archived), and the ids other cards name in `dependencies`, `references`, `subtasks` and `parent_task_id`. Card numbers do not change (`TASK-88` becomes `SYA-88`). A prefix is a letter first, then letters and digits, 2 to 8 in all, and not `DRAFT`. The old prefix is kept as `prefix_aliases` in the same config (an extra key that Backlog.md does not read), so an old id in an agent's command, the API or a card's address (`/bot/<name>/task/TASK-88`) still opens the card; the page then shows the address with the new id. Words inside descriptions, notes and comments that say `TASK-88` are history and are not rewritten, and the feed keeps its old lines and finds a card's lines under every prefix it had. Run a rename when the agent is not working on its board: an agent that edits a card during the rename stops it (run it again to finish).
 
-**Home's status dot** is green for online, red for needs you, amber for starting, grey for stopped or offline. While a bot is on a task right now (its screen shows a turn under way, the same test that keeps a restart or a clean-up from interrupting it), its dot has a ring that pulses and its row says **Working**; the computer's header adds a count ("2 working"). With reduced motion on, the ring stands still. It follows Home's own refresh (every 15 seconds), and a bot on another computer shows it only when that computer's seeyourai is new enough to say so.
+**Home's status dot** is green for online, red for needs you, amber for starting, grey for stopped or offline. While an agent is on a task right now (its screen shows a turn under way, the same test that keeps a restart or a clean-up from interrupting it), its dot has a ring that pulses and its row says **Working**; the computer's header adds a count ("2 working"). With reduced motion on, the ring stands still. It follows Home's own refresh (every 15 seconds), and an agent on another computer shows it only when that computer's seeyourai is new enough to say so.
 
-**Home as a board.** Under the page title, a **List | Board** switch (remembered on this device) changes how Home shows the work. **Board** is one board for every bot: **Now** (in progress), **Queue** (to do) and **Done** (finished lately), side by side on a wide screen and swiping on a phone, like a bot's own Board tab. Each card is the Board tab's card with the bot's picture and name over the title (and "on" its computer, only when that is another computer); tap it to open the card's page. A card assigned to you has an outline and "needs input", and comes first in its lane, high priority first. In the Queue every bot's next card comes before any bot's second, so one long queue does not bury the others; Done is newest first. Each lane shows its first few cards (**Show more** opens what was read), and its number is the bots' own count. Chips above the lanes narrow the board to one bot (**All** goes back). The board holds what **Waiting on you** and **Working on now** say, so those two are not drawn in this view; the bot list below stays. A computer that does not answer, or runs an older version, is named in one quiet line and its cards are left out (an older one's cards come without priority and without Done). The board reads `GET /api/board/work`, which now also carries each card's priority, whether it waits on you, and each bot's newest ten finished cards. Nothing on this board changes a card: open it to do that.
+**Home as a board.** Under the page title, a **List | Board** switch (remembered on this device) changes how Home shows the work. **Board** is one board for every agent: **Now** (in progress), **Queue** (to do) and **Done** (finished lately), side by side on a wide screen and swiping on a phone, like an agent's own Board tab. Each card is the Board tab's card with the agent's picture and name over the title (and "on" its computer, only when that is another computer); tap it to open the card's page. A card assigned to you has an outline and "needs input", and comes first in its lane, high priority first. In the Queue every agent's next card comes before any agent's second, so one long queue does not bury the others; Done is newest first. Each lane shows its first few cards (**Show more** opens what was read), and its number is the agents' own count. Chips above the lanes narrow the board to one agent (**All** goes back). The board holds what **Waiting on you** and **Working on now** say, so those two are not drawn in this view; the agent list below stays. A computer that does not answer, or runs an older version, is named in one quiet line and its cards are left out (an older one's cards come without priority and without Done). The board reads `GET /api/board/work`, which now also carries each card's priority, whether it waits on you, and each agent's newest ten finished cards. Nothing on this board changes a card: open it to do that.
 
-**Home** shows, first, **Waiting on you** as one line with a count (it is left out when nothing waits); tap it to open one block per bot (the bot with the most urgent card first, and inside a block the high priority cards first). Under it is what each bot is **working on now**, always open: one block per bot, headed by its mark (its emoji, or its first letter on its colour when it has none) and name, with Call and Text beside it, then its cards in progress, and last a **Queued** line with that bot's count. Tap it to open that bot's numbered queue right there (a bot with queued work but nothing in progress still has its block; one with nothing queued has no Queued line). Waiting on you and each Queued line start closed on every visit, and stay as you left them while you go to a card and come back. Every line is a link to its
-card, and the **same two lists sit at the top of that bot's own page** (there the queue is always open). The bot's name opens its page,
+**Home** shows, first, **Waiting on you** as one line with a count (it is left out when nothing waits); tap it to open one block per agent (the agent with the most urgent card first, and inside a block the high priority cards first). Under it is what each agent is **working on now**, always open: one block per agent, headed by its mark (its emoji, or its first letter on its colour when it has none) and name, with Call and Text beside it, then its cards in progress, and last a **Queued** line with that agent's count. Tap it to open that agent's numbered queue right there (an agent with queued work but nothing in progress still has its block; one with nothing queued has no Queued line). Waiting on you and each Queued line start closed on every visit, and stay as you left them while you go to a card and come back. Every line is a link to its
+card, and the **same two lists sit at the top of that agent's own page** (there the queue is always open). The agent's name opens its page,
 and beside it are **Call** (opens Talk and starts the call in the same tap; if Live cannot start there, for want of a microphone or a secure address, Talk just opens) and **Text** (its chat),
-shown only for a bot that can be reached. While a call (Live talk) is on, Talk is the call screen ([A call](#a-call-the-call-screen)), which shows how long it has been going (`4:12`, `1:02:09` from an hour on), whether you are muted or not. In the Android app a **Speaker** button sits next to Mute on it (when the phone can switch), and the call notification has **Mute** and **Speaker** beside Hang up. A bot on another computer links to that computer's own
+shown only for an agent that can be reached. While a call (Live talk) is on, Talk is the call screen ([A call](#a-call-the-call-screen)), which shows how long it has been going (`4:12`, `1:02:09` from an hour on), whether you are muted or not. In the Android app a **Speaker** button sits next to Mute on it (when the phone can switch), and the call notification has **Mute** and **Speaker** beside Hang up. An agent on another computer links to that computer's own
 dashboard at the same path, using the address `Computers` already knows; when there is none, the line
 stays text.
 
-**Asking "what's up?".** Ask any bot, in a chat or on a call, "what's up?" (or "what's going on?", "status?") and it answers from every bot's board, on every computer, not only its own: what is waiting on you first, then what each bot has in progress, then what got done in the last day, in a few spoken sentences. It reads this with `seeyourai board summary`, which you can run yourself: plain text (no card ids, each list capped at five with "+N more"), or `--json` for a script (counts, the first five cards of each list with their ids, and any computer it could not reach). Another computer's bots come through this computer's dashboard, so it needs to be running for them to appear; a computer that does not answer is named in one line and the rest still shows. A bot on another computer shows what is in progress and finished; "waiting on you" there covers its In Progress and To Do cards that are assigned to you.
+**Asking "what's up?".** Ask any agent, in a chat or on a call, "what's up?" (or "what's going on?", "status?") and it answers from every agent's board, on every computer, not only its own: what is waiting on you first, then what each agent has in progress, then what got done in the last day, in a few spoken sentences. It reads this with `seeyourai board summary`, which you can run yourself: plain text (no card ids, each list capped at five with "+N more"), or `--json` for a script (counts, the first five cards of each list with their ids, and any computer it could not reach). Another computer's agents come through this computer's dashboard, so it needs to be running for them to appear; a computer that does not answer is named in one line and the rest still shows. An agent on another computer shows what is in progress and finished; "waiting on you" there covers its In Progress and To Do cards that are assigned to you.
 
 ## The Schedules page
 
-A schedule is a file, `schedules/<name>.md` in a bot's folder: a `cron:` line, the prompt as the body, and
-`enabled: false` to pause it. The Schedules page (signed in, for the bots on this computer) manages them
-without editing files: **New schedule** (pick the bot, a title, the time from simple choices with the
+A schedule is a file, `schedules/<name>.md` in an agent's folder: a `cron:` line, the prompt as the body, and
+`enabled: false` to pause it. The Schedules page (signed in, for the agents on this computer) manages them
+without editing files: **New schedule** (pick the agent, a title, the time from simple choices with the
 next three runs shown, or a raw cron line under **Advanced**, and the prompt), and on a schedule's page
-**Edit**, **Run now** (the bot must be running), a **Pause / Resume** switch and **Delete** (the file moves
-to `schedules/.trash/`, it is not erased). Each change mails the bot one short line, so it knows. Details:
+**Edit**, **Run now** (the agent must be running), a **Pause / Resume** switch and **Delete** (the file moves
+to `schedules/.trash/`, it is not erased). Each change mails the agent one short line, so it knows. Details:
 [SCHEDULES.md](SCHEDULES.md).
 
 ## Reading back through a chat
 
-A bot's **Chat** opens on the newest messages. It behaves like a messenger:
+An agent's **Chat** opens on the newest messages. It behaves like a messenger:
 
 - **Older messages.** Scroll to the top, or tap **Load earlier messages**, and the page before it is read and put in
   front without the view moving. At the very start it says "Start of the conversation".
@@ -678,7 +678,7 @@ A bot's **Chat** opens on the newest messages. It behaves like a messenger:
 - **Jump to the newest.** Once you have scrolled up more than a screen, a round arrow button appears at the bottom right
   of the list. It shows how many messages came in while you were up there, and takes you to the newest. On a phone it
   sits above the canvas strip, never over it.
-- **New messages.** If the chat opens with messages from the bot that this device has not seen yet, a thin "New messages"
+- **New messages.** If the chat opens with messages from the agent that this device has not seen yet, a thin "New messages"
   line sits above the first one. It goes when you scroll down to the end. (This device's own last visit is the measure;
   for a chat you were scrolled up in, it is the messages that came in meanwhile.)
 - At the bottom, new messages keep the view pinned to the bottom. Scrolled up, they never pull the view away.
@@ -694,14 +694,14 @@ parameters the answer is what it was: the newest 500 messages. The live socket s
 
 ### Search in a chat
 
-Tap the magnifying glass at the end of the tab row, beside the channel filter, and type. Closed, it takes no room above the chat; open, its field takes one row. After a short pause the dashboard looks through that bot's web chat
+Tap the magnifying glass at the end of the tab row, beside the channel filter, and type. Closed, it takes no room above the chat; open, its field takes one row. After a short pause the dashboard looks through that agent's web chat
 (not its other channels) for what you typed, ignoring capital letters. It needs 2 letters at least, and what you type is
 plain words, not a pattern. It shows "1 of 12", and the newest match is marked with a blue ring. The up arrow goes to an
 older match and the down arrow to a newer one; Enter does the same as up, and Shift+Enter as down. If the match is far
 back, older messages are read until it is on the screen. **Esc** or the cross closes the search and leaves the view
 where it is; the round arrow takes you back to the newest. A picture or file is found by the name it was sent with.
-The search shows the 50 newest matches, with a plus after the number when there are more. For a bot on another
-computer, that computer must be up to date; if it is not, the page says search is not available for that bot yet.
+The search shows the 50 newest matches, with a plus after the number when there are more. For an agent on another
+computer, that computer must be up to date; if it is not, the page says search is not available for that agent yet.
 
 For scripts: `GET /api/chat/<bot>/threads/<thread>/search?q=<words>&limit=<n>` answers `{ hits, more }`, newest first;
 each hit has `id`, `direction`, `ts` and a short `snippet`.
@@ -714,10 +714,10 @@ each hit has `id`, `direction`, `ts` and a short `snippet`.
 
 To answer one particular message, tap the small face next to it and choose **Reply**. A strip above the box says who
 you are replying to and shows the start of the message; the cross beside it cancels. Your next message (text or
-files) is sent as a reply: its bubble starts with a quote of the original, and the bot is told which message you
+files) is sent as a reply: its bubble starts with a quote of the original, and the agent is told which message you
 mean, in a line like `[replying to your earlier message: "Shall I book the 7pm table?"]`, so it needs no lookup.
 
-The bot can reply to a message too (the `reply` tool takes an optional `reply_to` with a message id). Tap the quote at
+The agent can reply to a message too (the `reply` tool takes an optional `reply_to` with a message id). Tap the quote at
 the top of a reply to go to the original; older messages are read first if needed. If the original cannot be found, the
 quote reads "Original message not available". This is in the dashboard Chat tab; the Talk pages do not have it yet.
 
@@ -728,40 +728,40 @@ thread; anything else is ignored), and so does `…/attach` as a form field. A r
 ![A chat with a reply from each side](media/chat-reply-quoted-phone.webp)
 ![Reply chosen: the strip above the box](media/chat-replying-phone.webp)
 
-## When you send a message, and while the bot works
+## When you send a message, and while the agent works
 
 - **Your message shows at once**, a little dimmed with "Sending...", and turns plain when the dashboard has it. It is never shown twice.
 - **If it does not go** (the network is down, or the computer did not answer), it stays in the chat as "Not sent" with
   your text kept. Tap **Retry** to send it again, or **Delete** to give it up.
-- **Ticks on your messages.** Small, in the line under each of your messages. A **clock** with "waiting for <bot>":
-  the message is saved and has not been handed to the bot yet (it is down or starting; it is delivered when it is
-  back). **One tick**: it reached the bot, meaning the web channel put it into the bot's session. **Two ticks**: the bot
+- **Ticks on your messages.** Small, in the line under each of your messages. A **clock** with "waiting for <agent>":
+  the message is saved and has not been handed to the agent yet (it is down or starting; it is delivered when it is
+  back). **One tick**: it reached the agent, meaning the web channel put it into the agent's session. **Two ticks**: the agent
   picked it up, meaning the message entered its conversation (read from its Claude Code transcript), or it replied to
   it or reacted. Tap the ticks to read it in words, with the time ("Reached helperbot 8:18. helperbot started on it
-  8:19"). One tick does not mean the bot has finished, and two ticks do not promise a reply: a bot that is busy
-  takes a new message up when its current turn allows. A message from before a bot's web channel was updated shows two ticks only if
-  the bot answered it, and none otherwise; bots on a computer that is not up to date show no ticks.
-- **Is the bot active?** A quiet row with the bot's picture and three dots sits at the end of the chat whenever the bot
+  8:19"). One tick does not mean the agent has finished, and two ticks do not promise a reply: an agent that is busy
+  takes a new message up when its current turn allows. A message from before an agent's web channel was updated shows two ticks only if
+  the agent answered it, and none otherwise; agents on a computer that is not up to date show no ticks.
+- **Is the agent active?** A quiet row with the agent's picture and three dots sits at the end of the chat whenever the agent
   is on a turn, whether or not it is about your message: "helperbot is working...". It says "waiting for permission"
   while one of its prompts waits for you, and "helperbot is offline" when it is not running. Idle, it shows nothing.
-  It follows the same "working" word the bot list shows, which the dashboard reads about every 15 seconds, so for the
+  It follows the same "working" word the agent list shows, which the dashboard reads about every 15 seconds, so for the
   first 20 seconds after you send, the row shows even if that word has not caught up yet.
 - Not here yet: replies appearing piece by piece, editing a sent message.
 
-![Ticks on your messages and the bot working](media/chat-ticks-working-phone.webp)
-![The bot is offline: a message waits](media/chat-ticks-offline-phone.webp)
-![Your message went and the bot is working](media/chat-working-phone.webp)
+![Ticks on your messages and the agent working](media/chat-ticks-working-phone.webp)
+![The agent is offline: a message waits](media/chat-ticks-offline-phone.webp)
+![Your message went and the agent is working](media/chat-working-phone.webp)
 ![A message that was not sent, with Retry](media/chat-not-sent-phone.webp)
 
 ## Permission prompts in the chat
 
-A bot that runs without `--dangerously-skip-permissions` (see [SECURITY](SECURITY.md#permission-prompts))
+An agent that runs without `--dangerously-skip-permissions` (see [SECURITY](SECURITY.md#permission-prompts))
 stops when it wants to use a tool its rules do not allow yet; in auto mode, the default, that is
 mostly a tool an `ask` rule names, since the auto-mode check blocks instead of asking. (When it
-blocks something, the bot says so in the chat and asks; say yes and it tries again.) Its web channel passes that question
+blocks something, the agent says so in the chat and asks; say yes and it tries again.) Its web channel passes that question
 to the dashboard ([Claude Code's permission relay](https://code.claude.com/docs/en/channels-reference#relay-permission-prompts)),
 and its **Chat** shows it as a card above the composer: "helperbot wants to use Bash", the command or
-file in a monospace block, **Says:** the bot's own words for why (written by the model, so not
+file in a monospace block, **Says:** the agent's own words for why (written by the model, so not
 proof of anything), **See more** for the rest of what it sent, then **Deny** and **Allow**. When not all of
 what you would allow is on the card (a long command, a file's new content), **Allow** waits until you
 have opened **See more**. When Claude Code left part of the input out because it was long, it cannot
@@ -771,18 +771,18 @@ no formatting, and characters that hide or reverse text show as ⍰.
 
 The terminal, Telegram and any other channel that relays prompts keep working; the first answer
 from any of them wins. An answer given elsewhere is not seen by the dashboard yet: the card stays until
-the bot restarts, and answering it then does nothing. A card left over when the bot restarts says
-"Bot restarted". The **Activity** tab of a bot's page has a **Permission log** with the last 20
+the agent restarts, and answering it then does nothing. A card left over when the agent restarts says
+"Agent restarted". The **Activity** tab of an agent's page has a **Permission log** with the last 20
 prompts, what was answered, by which signed-in browser and when.
 
 Only a browser signed in with the PIN can see or answer prompts, so this needs
 [sign-in](#signing-in) on (`auth require on`); without it the log says so and no card is shown. A
 request from this machine's own `localhost`, another host, or a page on another site is refused.
-It is off for restricted and provisioned bots, and for any bot with `BOT_WEB_PERMISSIONS=off` in its
-declaration. Only bots on this computer, for now. The prompts are kept in
-`~/.seeyourai/channels/<bot>/web/permissions.jsonl` (readable by your user only), never in a chat.
+It is off for restricted and provisioned agents, and for any agent with `BOT_WEB_PERMISSIONS=off` in its
+declaration. Only agents on this computer, for now. The prompts are kept in
+`~/.seeyourai/channels/<agent>/web/permissions.jsonl` (readable by your user only), never in a chat.
 
-![A permission prompt above a bot's chat composer, on a phone](media/chat-permission-prompt-phone.webp)
+![A permission prompt above an agent's chat composer, on a phone](media/chat-permission-prompt-phone.webp)
 
 ## Migrations: how to add one
 
@@ -792,17 +792,17 @@ To add one: create `src/migrations/NNN-short-name.ts` exporting a `Migration` (`
 
 ## Getting around the dashboard
 
-On a wide screen (1024 px and up) your bots are always down the left, on every page. At the top,
-**Everything** leads to Home and says how many bots need you ("2 need you"). Then one row per bot,
+On a wide screen (1024 px and up) your agents are always down the left, on every page. At the top,
+**Everything** leads to Home and says how many agents need you ("2 need you"). Then one row per agent,
 grouped by computer when you have more than one: its picture with a status mark, its name, one short
 line (the card it is working on, else its newest message), an unread count, and a filled **needs you**
-when it is stuck or a card on its board is waiting on you. Bots that need you come first, then those
-working, then the rest. The bot whose page is open is marked; picking another keeps the tab you are on
-(Board to Board). Under the bots are **Activity** and **Schedules**, then a plain **Other** label with every other page (Notifications, Computers, Usage, Links, Bot Mail and the rest) at the same level. The button beside the name
+when it is stuck or a card on its board is waiting on you. Agents that need you come first, then those
+working, then the rest. The agent whose page is open is marked; picking another keeps the tab you are on
+(Board to Board). Under the agents are **Activity** and **Schedules**, then a plain **Other** label with every other page (Notifications, Computers, Usage, Links, Agent Mail and the rest) at the same level. The button beside the name
 folds the column to pictures only (Ctrl or Cmd+B does too), and this device remembers it.
 
 On a narrower screen or a phone there is no column and no bar along the bottom, on any page: the
-**Menu** button at the top left of the header opens the same list of bots as a panel, with Activity, Schedules, the **Other** label and every page under it (Notifications, Computers, Usage, Links, Bot Mail and the rest), and **Back**, **Forward** and
+**Menu** button at the top left of the header opens the same list of agents as a panel, with Activity, Schedules, the **Other** label and every page under it (Notifications, Computers, Usage, Links, Agent Mail and the rest), and **Back**, **Forward** and
 **Reload** last (an app around the dashboard has no browser buttons of its own). Home's rows say the
 same things in the same order. When this computer offers an Android build (`<seeyourai home>/android/`: a binary install
 fetches each release's app there when it updates; see
@@ -810,7 +810,7 @@ fetches each release's app there when it updates; see
 stays at the top as the page scrolls, so the Menu is always there. The **See Your AI** name in the
 header (and at the top of the column) also leads back to Home.
 
-![The bot list down the left of a wide screen](media/bot-list-desktop.webp)
+![The agent list down the left of a wide screen](media/bot-list-desktop.webp)
 
 ### Notifications on your phone
 
@@ -818,28 +818,28 @@ header (and at the top of the column) also leads back to Home.
 
 ![The Open in app bar on Home in a phone browser](media/open-in-app-phone.webp)
 
-In the Android app (0.5.0 and up), Home offers **Get notified when a bot writes** with **Turn on**
-(× hides the offer; **Notifications** always has it). Turned on, a bot's message in web chat shows on your
-phone like a text: one conversation per bot, **Reply** right from the notification, **Mark as
-read**, and a tap opens that bot's chat. While you have that chat open nothing is notified for it,
+In the Android app (0.5.0 and up), Home offers **Get notified when an agent writes** with **Turn on**
+(× hides the offer; **Notifications** always has it). Turned on, an agent's message in web chat shows on your
+phone like a text: one conversation per agent, **Reply** right from the notification, **Mark as
+read**, and a tap opens that agent's chat. While you have that chat open nothing is notified for it,
 and opening it clears its notification. **Notifications** then says where it stands ("On · connected to
 <computer>") with **Turn off**.
 
 ![Home in the Android app, offering message notifications](media/notify-offer-phone.webp)
 ![Notifications with message notifications on](media/notify-on-phone.webp)
 
-**Per bot, and what matters.** **Notifications** lists this computer's bots under **Bots that notify you**, one
+**Per agent, and what matters.** **Notifications** lists this computer's agents under **Agents that notify you**, one
 choice each: **All messages** (the default), **Urgent only** or **Off**. It holds on every device, the app and web
-push alike; **Urgent only** lets through just the messages the bot marks urgent. The bot sets that
+push alike; **Urgent only** lets through just the messages the agent marks urgent. The agent sets that
 itself (`priority` on its reply: `urgent` when you must see it now, `low` for what can wait); you
 change the setting only from your own signed-in session. In Android's own notification settings
-each bot also has its own channel under **Bots** (and an "(urgent)" one you can let through Do Not
-Disturb), so sound and Do Not Disturb can be set per bot there too.
+each agent also has its own channel under **Agents** (and an "(urgent)" one you can let through Do Not
+Disturb), so sound and Do Not Disturb can be set per agent there too.
 
-![Notifications: a switch for each bot, one on for urgent only, one off](media/notify-per-bot-phone.webp)
+![Notifications: a switch for each agent, one on for urgent only, one off](media/notify-per-agent-phone.webp)
 
 **On a watch.** Android passes these notifications to a paired Wear OS watch by itself: one
-conversation per bot with a short line, Reply and Mark as read, and a tap on the watch opens the chat
+conversation per agent with a short line, Reply and Mark as read, and a tap on the watch opens the chat
 on the phone. A message marked low is silent and does not buzz the watch. The "Connected to
 <computer>" line stays on the phone. (Written to the platform's rules; not yet tried on a real watch.)
 
@@ -850,33 +850,33 @@ is involved. Android shows a silent "Connected to <computer>" line while it list
 
 **The honest limit:** to save battery, Android (and some phone makers more so) can hold that
 connection back while the phone sits idle, so a message can arrive late. **Notifications** offers
-**Allow** to let the app run unrestricted, if you want them right away. Only this computer's bots
+**Allow** to let the app run unrestricted, if you want them right away. Only this computer's agents
 notify; for another computer's, connect the app to it. Details:
 [apps/android/README.md](../apps/android/README.md).
 
-**Only what is written to you.** Every notification, in the app and in a browser, is a bot's own
+**Only what is written to you.** Every notification, in the app and in a browser, is an agent's own
 message to you in one of your chats: its answer, or something it tells you on its own, including
-while it works through a schedule. A schedule firing, mail between bots, your own messages and
+while it works through a schedule. A schedule firing, mail between agents, your own messages and
 See Your AI's own notices in a chat ("not delivered yet") never notify.
 
 **In a browser (web push).** On a computer or an iPhone, with the dashboard at its https address,
-**Notifications** (in the **Other** menu) has **Notify me when a bot writes**: messages arrive even with the page closed, through
+**Notifications** (in the **Other** menu) has **Notify me when an agent writes**: messages arrive even with the page closed, through
 the browser's own push service (the start of the message travels encrypted for your browser
 alone; the push service only sees that something was sent).
 When the dashboard is installed as an app (Chrome's **Install**, or **Add to Home Screen** on an
 iPhone), Home offers **Turn on notifications** once; in a plain browser tab nothing asks you, only
 the switch on Notifications does when you tap it. Once the browser allows notifications for the dashboard,
 that device stays subscribed by itself until you turn it off on **Notifications**. Nothing is shown while
-you are reading that bot's chat or are in a call.
+you are reading that agent's chat or are in a call.
 
 ### Replies you have not seen
 
-While the dashboard is open in a tab you are not looking at, the tab shows how many bot replies wait:
+While the dashboard is open in a tab you are not looking at, the tab shows how many agent replies wait:
 a count in front of the title ("(3) See Your AI") and on the tab's icon, and on the app badge where
 your browser or installed app offers one. It is the same unread count as on Home, per device, and
 clears as you read the replies.
 
-**Notifications** has a switch, **Play a sound when a bot replies**, off by default. On, a short quiet sound
+**Notifications** has a switch, **Play a sound when an agent replies**, off by default. On, a short quiet sound
 plays when a reply arrives while the page is in the background or you are on another chat, at most
 once every few seconds, and never during a call. It is a choice for this device only. Browsers keep
 sound shut until you have tapped or typed on the page once, so after opening the page, touch it once.
@@ -896,12 +896,12 @@ signed-in browsers. Details: [SECURITY](SECURITY.md#sign-in).
 ## Skills
 
 Skills live in `.agents/skills/`; `.claude/skills` is a symlink to it, because Claude
-Code reads skills only from `.claude/skills` today. An older bot's real `.claude/skills/`
+Code reads skills only from `.claude/skills` today. An older agent's real `.claude/skills/`
 folder keeps working.
 
-Harness-provided skills (e.g. `restart`) are symlinked into each bot's
-`.claude/skills/` at launch (and gitignored), so a bot gets them **plus** its own
-skills. A bot's own real skill of the same name always wins.
+Harness-provided skills (e.g. `restart`) are symlinked into each agent's
+`.claude/skills/` at launch (and gitignored), so an agent gets them **plus** its own
+skills. An agent's own real skill of the same name always wins.
 
 ## Updating the harness
 
@@ -920,27 +920,27 @@ heading gets a line, "Update available: 2026.12.14 → 2026.12.15", with an **Up
 (tap it, then tap **Update now?**; there is no pop-up). The page says "Updating…" while the
 dashboard restarts, waits for it to come back, says "Updated to …" and reloads the page by itself. A computer on an
 older release than another shows the same line with a link that opens *its own* dashboard: one
-computer never updates another. Bots are not restarted: each picks the new code up on its next
-restart (`seeyourai bot restart <bot>`).
+computer never updates another. Agents are not restarted: each picks the new code up on its next
+restart (`seeyourai agent restart <agent>`).
 
-Which version does a bot run? Its watchdog writes `started-from.json` in the bot's `.watchdog/`
+Which version does an agent run? Its watchdog writes `started-from.json` in the agent's `.watchdog/`
 folder when it starts: the version, whether it is the installed binary or a source checkout, the
 path of that binary or checkout, and the start time (nothing else). When that version differs
-from the one the computer's dashboard runs now, the bot's **Settings** page says, quietly,
-"Running 2026.12.20; restart to use 2026.12.22" (for a bot on another computer, its page says it
+from the one the computer's dashboard runs now, the agent's **Settings** page says, quietly,
+"Running 2026.12.20; restart to use 2026.12.22" (for an agent on another computer, its page says it
 under the title, compared with that computer's own version). Nothing is said when the versions match,
-or when a bot's watchdog is older than this feature and wrote no record: not knowing is never
+or when an agent's watchdog is older than this feature and wrote no record: not knowing is never
 shown as a mismatch. `GET /api/bots`, `/api/fleet` and `/api/identity` (so `/api/peers`) carry
-`startedVersion` and `startedKind` (`binary` or `source`) per bot. The path, `startedPath`, is only
+`startedVersion` and `startedKind` (`binary` or `source`) per agent. The path, `startedPath`, is only
 in `/api/bots` and `/api/fleet` for this computer's own signed-in pages: never in `/api/peers`
 or `/api/identity`, never for another computer asking with `?local=1`, never for a device without full access.
 
-Opt into automatic updates per bot with `SEEYOURAI_AUTO_UPDATE=notify|latest` in its
+Opt into automatic updates per agent with `SEEYOURAI_AUTO_UPDATE=notify|latest` in its
 declaration (default `off`). On an applied update the watchdog re-execs itself so
 it never runs half-rewritten code.
 
-## Advanced: pin a version inside a bot's repo
+## Advanced: pin a version inside an agent's repo
 
-To make one bot self-contained, add seeyourai to its repo as a git submodule at
-`.harness/` and set `SEEYOURAI_DIR=<bot>/.harness`. Update it by bumping the submodule and
-committing. Most bots don't need this: they use the shared install and their own `.env`.
+To make one agent self-contained, add seeyourai to its repo as a git submodule at
+`.harness/` and set `SEEYOURAI_DIR=<agent>/.harness`. Update it by bumping the submodule and
+committing. Most agents don't need this: they use the shared install and their own `.env`.

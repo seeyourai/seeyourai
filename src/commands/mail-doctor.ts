@@ -67,7 +67,7 @@ export function classifyProbe(o: {
    * undefined = could not be determined, and must never fail a bot. */
   foreignReader?: boolean
 }): { verdict: DoctorVerdict; detail: string } {
-  if (!o.running) return { verdict: 'not-running', detail: 'no live session — start it with `seeyourai bot run <bot>`' }
+  if (!o.running) return { verdict: 'not-running', detail: 'no live session — start it with `seeyourai agent run <agent>`' }
 
   // 1) Definitive: the probe reached the agent's context (seen in the transcript).
   if (o.injected) return { verdict: 'ok', detail: 'real-time delivery PROVEN — the probe reached the live session (recorded in its transcript)' }
@@ -100,7 +100,7 @@ export function classifyProbe(o: {
   // 4) Channel configured — is it actually alive and consuming?
   if (!o.drained) {
     return o.presenceFresh
-      ? { verdict: 'not-draining', detail: 'channel configured and a reader heartbeat is fresh, but the probe never left the inbox — it is NOT draining. Reader may be wedged; check `seeyourai bot peek`.' }
+      ? { verdict: 'not-draining', detail: 'channel configured and a reader heartbeat is fresh, but the probe never left the inbox — it is NOT draining. Reader may be wedged; check `seeyourai agent peek`.' }
       : { verdict: 'no-reader', detail: 'channel configured but no live reader (stale/absent heartbeat, probe not drained) — mail would pile up. Is the session actually running the channel?' }
   }
 
@@ -112,7 +112,7 @@ export function classifyProbe(o: {
   // 5) Drained, a channel, idle, but not seen in the window: inconclusive.
   return {
     verdict: 'unconfirmed',
-    detail: 'channel loaded and probe drained (a live reader consumed it), but not seen in the session within the window — inconclusive (transcript unreadable, or the agent is between turns). Check with `seeyourai bot peek <bot>`.',
+    detail: 'channel loaded and probe drained (a live reader consumed it), but not seen in the session within the window — inconclusive (transcript unreadable, or the agent is between turns). Check with `seeyourai agent peek <agent>`.',
   }
 }
 

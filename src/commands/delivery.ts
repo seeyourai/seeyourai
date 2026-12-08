@@ -160,7 +160,7 @@ async function act(ctx: BotContext, o: CheckOpts, check: ChannelCheck): Promise<
 
   if (check.outcome === 'config-error') {
     await log(`delivery: CHANNEL ERROR in the launch command: ${check.server}: ${check.reason}. Not falling back: fix BOT_CMD or the plugin set-up, then restart the bot`)
-    if (isNew) await o.tell(`🛑 ${ctx.botName}: channel ${check.server} gets no messages: ${check.reason}. Fix it, then: seeyourai bot restart ${ctx.botName}`)
+    if (isNew) await o.tell(`🛑 ${ctx.botName}: channel ${check.server} gets no messages: ${check.reason}. Fix it, then: seeyourai agent restart ${ctx.botName}`)
     return 'config-error'
   }
 
@@ -177,7 +177,7 @@ async function act(ctx: BotContext, o: CheckOpts, check: ChannelCheck): Promise<
     const back = returnUndelivered(ctx, o.snapshot)
     if (back) await log(`delivery: ${back} pushed during that launch will be delivered again`)
   }
-  await o.tell(`⚠️ ${ctx.botName}: ${why}. Switched to typed delivery: messages are typed into its session. See: seeyourai bot status ${ctx.botName}`)
+  await o.tell(`⚠️ ${ctx.botName}: ${why}. Switched to typed delivery: messages are typed into its session. See: seeyourai agent status ${ctx.botName}`)
   return 'switched'
 }
 

@@ -93,7 +93,7 @@ describe('the reason', () => {
 
 describe('who made it', () => {
   test('the bot, the person, and nothing when unknown', () => {
-    expect(byLabel('bot')?.word).toBe('bot')
+    expect(byLabel('bot')?.word).toBe('agent')
     expect(byLabel('person')?.word).toBe('you')
     expect(byLabel('unknown')).toBeNull()
     expect(byLabel(undefined)).toBeNull()
@@ -345,7 +345,7 @@ describe('what the list draws', () => {
   test('a note shows its text', () => expect(draw({ everyLine: true })).toContain('Out of stock until Friday.'))
   test('who made it: the bot and you are marked; unknown is not printed', () => {
     const html = draw({ everyLine: true })
-    expect(html).toContain('title="Changed by the bot">bot<')
+    expect(html).toContain('title="Changed by the agent">agent<')
     expect(html).toContain('title="Changed from the dashboard">you<')
     expect(html).not.toContain('unknown')
     expect(html.match(/data-slot="badge"/g)?.length).toBe(2)

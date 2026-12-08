@@ -171,9 +171,9 @@ export const runWhen = (iso: string): string =>
 
 /** How a bot's schedules reach it (SCHEDULE_DELIVERY, docs/SCHEDULES.md), in words. */
 export const DELIVERY_WORDS: Record<'type' | 'tracked' | 'channel', string> = {
-  type: 'Typed into the bot\'s session at once. Nothing is known about it after that.',
-  tracked: 'Typed when the bot is idle, and followed to the end.',
-  channel: 'Sent as a channel message when the bot is idle, and followed to the end.',
+  type: 'Typed into the agent\'s session at once. Nothing is known about it after that.',
+  tracked: 'Typed when the agent is idle, and followed to the end.',
+  channel: 'Sent as a channel message when the agent is idle, and followed to the end.',
 }
 
 /** "Last 24 h: 4 of 5 ran", not counting what is still running. */

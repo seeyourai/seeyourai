@@ -54,7 +54,7 @@ function BotChips({ bots, only, onPick }: { bots: BoardBot[]; only: string | nul
   const label = (b: BoardBot) => nameOf(qualify(b.bot, b.host), b.bot)
   return (
     <div className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1 [-webkit-overflow-scrolling:touch]" role="group" aria-label="Show the cards of" data-testid="board-bots">
-      <Chip on={only === null} onClick={() => onPick(null)} label="All bots">All</Chip>
+      <Chip on={only === null} onClick={() => onPick(null)} label="All agents">All</Chip>
       {bots.map(b => (
         <Chip key={b.key} on={only === b.key} onClick={() => onPick(only === b.key ? null : b.key)} label={`${label(b)}${b.host ? ` on ${b.host}` : ''}, ${b.count} card${b.count === 1 ? '' : 's'}${b.waiting ? `, ${b.waiting} waiting on you` : ''}`}>
           <BotPicture bot={b.bot} host={b.host} size="xs" />{label(b)}
@@ -90,7 +90,7 @@ export function HomeBoardView({ work, peers, now = Date.now(), only: initialOnly
       {!cards.length && (
         <UiCard className="mb-3 border border-dashed border-border px-3.5 py-3 leading-[1.45] ring-0" data-testid="home-board-empty">
           <b>Nothing on any board yet.</b>
-          <span className="muted"> As your bots work, what they are doing, what is queued and what they finished is shown here.</span>
+          <span className="muted"> As your agents work, what they are doing, what is queued and what they finished is shown here.</span>
         </UiCard>
       )}
       <div className="mb-2 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-2 [-webkit-overflow-scrolling:touch] max-desk:overscroll-x-contain" data-testid="home-board-lanes">
@@ -104,7 +104,7 @@ export function HomeBoardView({ work, peers, now = Date.now(), only: initialOnly
                     owner={<Owner c={c} />} onOpen={() => go(c)} />
                 ))}
                 {l.hidden > 0 && <MoreButton onClick={() => setOpen(new Set([...open, l.lane]))}>Show {l.hidden} more</MoreButton>}
-                {open.has(l.lane) && l.total > l.shown.length && <p className="m-0 text-center text-[12px] text-faint">{l.total - l.shown.length} more on the bots' own boards.</p>}
+                {open.has(l.lane) && l.total > l.shown.length && <p className="m-0 text-center text-[12px] text-faint">{l.total - l.shown.length} more on the agents' own boards.</p>}
                 {!l.shown.length && <div className="py-[18px] text-center text-[12.5px] text-faint">Nothing here</div>}
               </div>
             </UiCard>

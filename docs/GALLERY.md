@@ -1,6 +1,6 @@
 # Gallery
 
-*Recorded on a demo setup with made-up bots and scripted replies. [Make your own](https://github.com/seeyourai/seeyourai/blob/main/examples/demo/README.md).*
+*Recorded on a demo setup with made-up agents and scripted replies. [Make your own](https://github.com/seeyourai/seeyourai/blob/main/examples/demo/README.md).*
 
 [![Tour video, 40 seconds](media/tour.webp)](https://seeyour.ai/media/tour.mp4)
 
@@ -8,7 +8,7 @@
 
 ## Set up in a minute
 
-Install, sign in, a first bot that answers; then the same on a local model.
+Install, sign in, a first agent that answers; then the same on a local model.
 
 [![Set up in a minute](media/setup-minute.webp)](https://seeyour.ai/media/setup-minute.mp4)
 
@@ -36,39 +36,39 @@ and a real model take longer than here.*
 
 ![Setup with Ollama](https://seeyour.ai/media/setup-ollama.gif)
 
-### Another bot
+### Another agent
 
-![The New bot page](https://seeyour.ai/media/new-bot.gif)
+![The New agent page](https://seeyour.ai/media/new-bot.gif)
 
 ### Speech
 
 ![Setting up speech from the Talk page](https://seeyour.ai/media/speech.gif)
 
-## Your bots
+## Your agents
 
-Home is your bots as a list of chats, by computer: each one's last line, when, and a dot for how it is. Anything that needs you is at the top, with the button that fixes it. Tap a bot to talk to it: by typing, or by voice where the browser has a microphone.
+Home is your agents as a list of chats, by computer: each one's last line, when, and a dot for how it is. Anything that needs you is at the top, with the button that fixes it. Tap an agent to talk to it: by typing, or by voice where the browser has a microphone.
 
-![Home: your bots, with "Needs you" above](media/home-desktop.webp)
+![Home: your agents, with "Needs you" above](media/home-desktop.webp)
 
-On a wide screen the bots are also always down the left, on every page: Everything with how many need you, then the bots that need you, then those working, each with one line. It folds to pictures only.
+On a wide screen the agents are also always down the left, on every page: Everything with how many need you, then the agents that need you, then those working, each with one line. It folds to pictures only.
 
-![The bot list down the left, open on one bot](media/bot-list-desktop.webp)
+![The agent list down the left, open on one agent](media/bot-list-desktop.webp)
 
-With no bot yet, a welcome: is this computer ready, are you logged in to Claude, then make one. The code opens the same page on your phone.
+With no agent yet, a welcome: is this computer ready, are you logged in to Claude, then make one. The code opens the same page on your phone.
 
-![The welcome on a computer with no bots](media/home-first-run-desktop.webp)
+![The welcome on a computer with no agents](media/home-first-run-desktop.webp)
 
-## One bot
+## One agent
 
-Its page, from the **⋮** menu on Talk (Settings, where Restart is; Bot page; Details: Activity, Usage, Schedules, Memory; Terminal): restart, terminal, channels and settings, on tabs. Back returns to Talk.
+Its page, from the **⋮** menu on Talk (Settings, where Restart is; Agent page; Details: Activity, Usage, Schedules, Memory; Terminal): restart, terminal, channels and settings, on tabs. Back returns to Talk.
 
-![Bot page](media/bot.webp)
+![Agent page](media/bot.webp)
 
 ## Chat
 
-Write to a bot in the browser, on its Talk page; the reply comes back on the same page. Links in a message are tappable.
+Write to an agent in the browser, on its Talk page; the reply comes back on the same page. Links in a message are tappable.
 
-On a phone it is laid out like a messenger: one header row (the bot's avatar, its name with a quiet line under it, a **Call** button and the **⋮** menu), the conversation, and a one-line message box that grows as you type. One round button sits at its end: a microphone while the box is empty (hold to record, slide left to cancel, slide up to lock), a Send arrow once there is text or a file. **Call** starts Live talk in one tap and turns red while it is on (tap again to end it). The **⋮** menu also has Speak replies (on or off) and Full screen; while a reply is being read aloud, **Stop speaking** appears above the box.
+On a phone it is laid out like a messenger: one header row (the agent's avatar, its name with a quiet line under it, a **Call** button and the **⋮** menu), the conversation, and a one-line message box that grows as you type. One round button sits at its end: a microphone while the box is empty (hold to record, slide left to cancel, slide up to lock), a Send arrow once there is text or a file. **Call** starts Live talk in one tap and turns red while it is on (tap again to end it). The **⋮** menu also has Speak replies (on or off) and Full screen; while a reply is being read aloud, **Stop speaking** appears above the box.
 
 <img src="media/talk-chat-empty.webp" width="300" alt="Talk on a phone: one header row, a one-line box and the microphone"> <img src="media/talk-chat-typed.webp" width="300" alt="The same with a message typed: the microphone is Send"> <img src="media/talk-chat-menu.webp" width="300" alt="The ⋮ menu open"> <img src="media/talk-chat-speaking.webp" width="300" alt="A reply being spoken, with Stop speaking above the box"> <img src="media/talk-chat-recording.webp" width="300" alt="Holding the microphone: the recording bar and the lock">
 
@@ -76,35 +76,35 @@ On a phone it is laid out like a messenger: one header row (the bot's avatar, it
 
 ## Push to talk
 
-Hold the mic and speak, or tap **Call** in the header to start Live: the bot's avatar grows and the conversation folds to captions under it. Speech is turned into text on your own machine, if whisper.cpp is set up.
+Hold the mic and speak, or tap **Call** in the header to start Live: the agent's avatar grows and the conversation folds to captions under it. Speech is turned into text on your own machine, if whisper.cpp is set up.
 
 ![Talk page](media/talk.webp)
 
 ## On a phone
 
-The same dashboard, on a small screen. Nothing sits along the bottom: the **Menu** button in the header, next to the name, opens your bots (the same list a wide screen keeps down the left: Everything, then the bots that need you, then those working), then Activity, Schedules, an Other label with every other page under it, and Back, Forward and Reload.
+The same dashboard, on a small screen. Nothing sits along the bottom: the **Menu** button in the header, next to the name, opens your agents (the same list a wide screen keeps down the left: Everything, then the agents that need you, then those working), then Activity, Schedules, an Other label with every other page under it, and Back, Forward and Reload.
 
-<img src="media/home-phone.webp" width="300" alt="Your bots on a phone"> <img src="media/menu-open-phone.webp" width="300" alt="The Menu open on a phone: your bots, then Activity, Schedules, then Other and its pages"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
+<img src="media/home-phone.webp" width="300" alt="Your agents on a phone"> <img src="media/menu-open-phone.webp" width="300" alt="The Menu open on a phone: your agents, then Activity, Schedules, then Other and its pages"> <img src="media/phone-chat.webp" width="300" alt="Chat on a phone">
 
 ## Board
 
-A bot's to-do list: To Do is the queue in the order the work is done, with its priority and dates on each card.
+An agent's to-do list: To Do is the queue in the order the work is done, with its priority and dates on each card.
 
-<img src="media/board-phone.webp" width="300" alt="A bot's Board as a queue on a phone"> <img src="media/board-priority-phone.webp" width="300" alt="The same Board sorted by priority">
+<img src="media/board-phone.webp" width="300" alt="An agent's Board as a queue on a phone"> <img src="media/board-priority-phone.webp" width="300" alt="The same Board sorted by priority">
 
-![A bot's Board on a computer](media/board-desktop.webp)
+![An agent's Board on a computer](media/board-desktop.webp)
 
-The Timeline: what the bots did to their cards, and why. It opens on the status changes; tap **Details** on a row for the card's notes and edits, or choose **All**. Activity opens on its Work view, which has every bot; a bot's Board tab has its own.
+The Timeline: what the agents did to their cards, and why. It opens on the status changes; tap **Details** on a row for the card's notes and edits, or choose **All**. Activity opens on its Work view, which has every agent; an agent's Board tab has its own.
 
-<img src="media/board-timeline-phone.webp" width="300" alt="The timeline of every bot's status changes on a phone"> <img src="media/board-timeline-bot-phone.webp" width="300" alt="One bot's timeline on its Board tab"> <img src="media/board-timeline-expanded-phone.webp" width="300" alt="A status change opened to its details"> <img src="media/board-timeline-empty-phone.webp" width="300" alt="A timeline with no changes yet">
+<img src="media/board-timeline-phone.webp" width="300" alt="The timeline of every agent's status changes on a phone"> <img src="media/board-timeline-agent-phone.webp" width="300" alt="One agent's timeline on its Board tab"> <img src="media/board-timeline-expanded-phone.webp" width="300" alt="A status change opened to its details"> <img src="media/board-timeline-empty-phone.webp" width="300" alt="A timeline with no changes yet">
 
 ![The timeline on a computer](media/board-timeline-desktop.webp)
 
 ## Terminal
 
-Watch a bot's session and type into it.
+Watch an agent's session and type into it.
 
-![Typing into a bot's terminal](https://seeyour.ai/media/terminal.gif)
+![Typing into an agent's terminal](https://seeyour.ai/media/terminal.gif)
 
 Or open a full terminal, to answer a picker with real keys. It opens view only until you press Start typing, and can go full screen. On a phone a key row adds Esc, Tab, Ctrl and the arrows.
 
@@ -134,22 +134,22 @@ One schedule's page: the prompt, when it runs, and how its runs went.
 
 ![Week grid](media/grid.webp)
 
-## Bot mail: between your bots
+## Agent mail: between your agents
 
-Ask one bot, and it writes to another by itself. Activity (Messages & system) and the Machines page list every letter.
+Ask one agent, and it writes to another by itself. Activity (Messages & system) and the Machines page list every letter.
 
-![A bot asks another bot for help](https://seeyour.ai/media/mail.gif)
+![An agent asks another agent for help](https://seeyour.ai/media/mail.gif)
 
 ![Machines page](media/machines.webp)
 
 ## Activity
 
-What happened, across all bots: chat, mail between the bots, and what went wrong, marked and
-linked to the bot. The watchdog's lines are folded into one plain event per start, restart or
+What happened, across all agents: chat, mail between the agents, and what went wrong, marked and
+linked to the agent. The watchdog's lines are folded into one plain event per start, restart or
 failure ("restarted · all channels connected", "telegram failed to connect"); the routine ones
 hide behind Show routine, and a tap opens the lines an event was made from. The chart counts each
-hour by kind, problems in red; tap a bar for that hour. Filter by bot, or show the problems only.
-A bot's own Activity tab is the same list, filtered to it.
+hour by kind, problems in red; tap a bar for that hour. Filter by agent, or show the problems only.
+An agent's own Activity tab is the same list, filtered to it.
 
 ![Activity page](media/activity-desktop.webp)
 
@@ -159,13 +159,13 @@ A bot's own Activity tab is the same list, filtered to it.
 
 ## Insights
 
-Which tools the bots call, how long they take, what failed.
+Which tools the agents call, how long they take, what failed.
 
 ![Insights page](media/insights.webp)
 
 ## Usage
 
-Tokens per day and per bot, with what they would cost on the API.
+Tokens per day and per agent, with what they would cost on the API.
 
 ![Usage page](media/usage.webp)
 
@@ -181,19 +181,19 @@ tokens, beside the plan meter: now, in the last hour, today or over 7 days. Made
 
 ## Settings
 
-Change how a bot starts: model, effort, channels. It applies at the next restart.
+Change how an agent starts: model, effort, channels. It applies at the next restart.
 
-![Changing a bot's effort](https://seeyour.ai/media/settings.gif)
+![Changing an agent's effort](https://seeyour.ai/media/settings.gif)
 
 ## Command line
 
 The same facts in a terminal.
 
-![seeyourai bot status and peek](https://seeyour.ai/media/cli.gif)
+![seeyourai agent status and peek](https://seeyour.ai/media/cli.gif)
 
 ## Brain backup
 
-A bot writes to its memory; the next tick commits it and pushes it to your repo.
+An agent writes to its memory; the next tick commits it and pushes it to your repo.
 
 ![An autosync commit appearing](https://seeyour.ai/media/backup.gif)
 
@@ -201,5 +201,5 @@ A bot writes to its memory; the next tick commits it and pushes it to your repo.
 
 - **Telegram and Claude's remote control:** they need real accounts ([TELEGRAM](TELEGRAM.md)).
 - **Spoken replies:** the browser or a local voice reads them aloud ([USING](USING.md)).
-- **Local models:** a bot looks the same on Ollama ([OLLAMA](OLLAMA.md)).
-- **App API:** let your own app talk to a bot ([app-talk-api](app-talk-api.md)).
+- **Local models:** an agent looks the same on Ollama ([OLLAMA](OLLAMA.md)).
+- **App API:** let your own app talk to an agent ([app-talk-api](app-talk-api.md)).

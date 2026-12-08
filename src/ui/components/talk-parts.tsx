@@ -97,7 +97,7 @@ export function OwnerStage({ sdk, state, avail, onPointerDown, gesture, now, set
 /** The card's tag: what it is doing, in words for a face rather than a button. */
 const CARD_WORDS = { ...ORB_WORDS, idle: 'Ready to talk', error: 'Something went wrong' }
 /** With no bot picked there is no one to be ready for. */
-const NO_BOT_WORDS = { ...CARD_WORDS, idle: 'Pick a bot' }
+const NO_BOT_WORDS = { ...CARD_WORDS, idle: 'Pick an agent' }
 /** While the microphone is muted nothing is "listened" to. */
 const MUTED_WORDS = { ...CARD_WORDS, listening: MUTE_WORDS.muted, hearing: MUTE_WORDS.muted }
 
@@ -142,7 +142,7 @@ function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, on
   const line = muted && !state.status && !state.live.note ? MUTE_WORDS.mutedLine : state.status
     || (on ? (state.live.note ? <LiveNews state={state} /> : 'Just talk, I am listening.')
       : state.live.end ? <LiveNews state={state} />
-        : phase === 'idle' ? `Hold the button (or the space bar) and talk to ${bot || 'your bot'}, or tap Live.` : '')
+        : phase === 'idle' ? `Hold the button (or the space bar) and talk to ${bot || 'your agent'}, or tap Live.` : '')
   const orb = <div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>
   return (
     <div className={`talk-card-stage${on ? ' is-live' : ''}${muted ? ' is-muted' : ''}`} style={bot ? avatarStyle(bot) : undefined}>
@@ -162,7 +162,7 @@ function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, on
       </div>
       {/* One slot, always as high as the bar, so nothing moves when the bar comes and goes. */}
       <div className="talk-card-line" aria-live={barOn ? 'off' : 'polite'}>
-        {barOn ? <RecordingBar gesture={gesture} /> : noBot ? 'Pick a bot at the top to talk to.' : micOff ? `${micOffWords()}.` : line}
+        {barOn ? <RecordingBar gesture={gesture} /> : noBot ? 'Pick an agent at the top to talk to.' : micOff ? `${micOffWords()}.` : line}
       </div>
       <div className={`talk-card-bar ${phase}${on ? ' live' : ''}`}>
         {micOff ? (
@@ -170,7 +170,7 @@ function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, on
             <span>Mic is off: how to fix</span>
           </button>
         ) : (
-          <HoldButton sdk={sdk} state={state} onPointerDown={onPointerDown} disabled={disabled || noBot} why={noBot ? 'Pick a bot' : undefined}>
+          <HoldButton sdk={sdk} state={state} onPointerDown={onPointerDown} disabled={disabled || noBot} why={noBot ? 'Pick an agent' : undefined}>
             <span>{bar}</span>
           </HoldButton>
         )}

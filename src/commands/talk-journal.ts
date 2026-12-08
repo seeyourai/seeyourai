@@ -532,7 +532,7 @@ export async function journalCommand(ctx: BotContext, log: Logger, deps: Journal
   for (const w of cfg.warnings) say(`WARNING: ${w}`)
   const missing = cfg.enabled ? await missingImports(store, bot, cfg.daily) : []
   if (missing.length) out += enableHint(bot, ctx.botDir, missing)
-  if (!cfg.enabled) say(`Enable: seeyourai bot config ${bot} set TALK_JOURNAL_THREADS=<thread,thread> && seeyourai bot config ${bot} set TALK_JOURNAL=on`)
+  if (!cfg.enabled) say(`Enable: seeyourai agent config ${bot} set TALK_JOURNAL_THREADS=<thread,thread> && seeyourai agent config ${bot} set TALK_JOURNAL=on`)
   if (cfg.errors.length) return { text: out, ok: false }
 
   const quietMs = cfg.quietMinutes * 60_000

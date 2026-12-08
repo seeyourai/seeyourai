@@ -103,7 +103,7 @@ describe('BOT_DELIVERY=auto', () => {
     expect(first.switched).toBe(true)
     expect(readDeliveryRecord(ctx.stateDir)).toMatchObject({ outcome: 'unavailable', kind: 'policy', server: 'web', claudeVersion: '2.1.335', reason: 'channels not enabled by org policy (set channelsEnabled: true in managed settings)' })
     expect(first.file).toContain('delivery: channels unavailable (policy)')
-    expect(first.told).toEqual(['⚠️ pip: channels off for your organization (set channelsEnabled: true in managed settings). Switched to typed delivery: messages are typed into its session. See: seeyourai bot status pip'])
+    expect(first.told).toEqual(['⚠️ pip: channels off for your organization (set channelsEnabled: true in managed settings). Switched to typed delivery: messages are typed into its session. See: seeyourai agent status pip'])
     // What it pushed into the void is back, to be typed.
     expect(readFileSync(join(web, '.server-state.json'), 'utf8')).toBe('{"processed":{"main":3}}')
     expect(readdirSync(inbox)).toEqual([`${Date.parse('2026-12-03T14:00:00.000Z')}-m1.json`])
@@ -147,7 +147,7 @@ describe('BOT_DELIVERY=auto', () => {
     expect(r.switched).toBe(false)
     expect(readDeliveryRecord(ctx.stateDir)).toMatchObject({ outcome: 'config-error', kind: 'session' })
     expect(r.file).toContain('delivery: CHANNEL ERROR in the launch command: web: server web not in --channels list for this session')
-    expect(r.told).toEqual(['🛑 pip: channel web gets no messages: server web not in --channels list for this session. Fix it, then: seeyourai bot restart pip'])
+    expect(r.told).toEqual(['🛑 pip: channel web gets no messages: server web not in --channels list for this session. Fix it, then: seeyourai agent restart pip'])
     // The next launch is on channels again, and says it once.
     const again = await launch(ctx)
     expect(again.env.BOT_CHANNEL_DELIVERY).toBeUndefined()

@@ -205,7 +205,7 @@ describe('a bad declaration never launches', () => {
     const seen = new Set<string>()
     const ran: boolean[] = []
     for (let i = 0; i < 3; i++) ran.push(await launchOrWait(ctx, noLog, i, seen, async (_, text) => void told.push(text)))
-    expect(told).toEqual([expect.stringMatching(/BOT_PROVIDER_MODEL is required.*seeyourai bot restart pip/)])
+    expect(told).toEqual([expect.stringMatching(/BOT_PROVIDER_MODEL is required.*seeyourai agent restart pip/)])
     expect(ran).toEqual([false, false, false]) // no agent ran: not counted as Claude Code exiting
   })
 

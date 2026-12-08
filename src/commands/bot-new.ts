@@ -127,8 +127,8 @@ export class NewBotError extends Error {
 
 /** Said before a bot is made, in both front ends. */
 export const CONSENT = {
-  claude: 'This bot runs as you on this machine, in Claude Code\'s auto mode: routine work goes ahead without asking, and a check stops actions that look risky. What it does, it does with your account\'s rights. Turning permission checks off is a separate choice, per bot, in its Settings.',
-  ollama: 'This bot runs as you on this machine. Claude Code asks before most actions and waits for your answer in its terminal; what you allow, it can do with your account\'s rights.',
+  claude: 'This agent runs as you on this machine, in Claude Code\'s auto mode: routine work goes ahead without asking, and a check stops actions that look risky. What it does, it does with your account\'s rights. Turning permission checks off is a separate choice, per agent, in its Settings.',
+  ollama: 'This agent runs as you on this machine. Claude Code asks before most actions and waits for your answer in its terminal; what you allow, it can do with your account\'s rights.',
 } as const
 
 const CONTROL = /[\x00-\x1f\x7f]/
@@ -391,7 +391,7 @@ Then save what you learned as plain files: \`memory/about-you.md\` (who they are
 and frustrations) and \`memory/my-job.md\` (your name and job), each with a one-line entry in
 \`memory/MEMORY.md\`. Tell your owner in a sentence or two what you saved and where, so they can read
 or fix it. If they agreed to a new name for you, you may run
-\`seeyourai bot rename <id> "<Name - job>"\`.
+\`seeyourai agent rename <id> "<Name - job>"\`.
 
 When you are done, delete this "First conversation" section from this file so you never ask again.
 To do it again, they can say "interview me again".

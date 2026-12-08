@@ -7,7 +7,7 @@ import type { BotGroup } from '../lib/bot/bot-groups-shape.ts'
 export type { BotGroup }
 
 /** The label over the bots in no group, once there are groups. */
-export const OTHER_BOTS = 'Other bots'
+export const OTHER_BOTS = 'Other agents'
 
 /** One section as drawn: a group (with its id) or the ungrouped bots (`group` null). */
 export interface GroupSection<B> { group: BotGroup | null; bots: B[] }

@@ -25,9 +25,9 @@ export function BotNotifyRow() {
       <Item className="rounded-none px-4 py-2.5">
         <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>🔔</ItemMedia>
         <ItemContent className="min-w-0 gap-0.5">
-          <ItemTitle className="text-sm font-normal">Bots that notify you</ItemTitle>
+          <ItemTitle className="text-sm font-normal">Agents that notify you</ItemTitle>
           <ItemDescription className="line-clamp-none text-[12.5px]" role={error ? 'alert' : undefined}>
-            {error ?? 'Pick what each bot may notify you about, on every device. Urgent only lets through just what the bot marks urgent.'}
+            {error ?? 'Pick what each agent may notify you about, on every device. Urgent only lets through just what the agent marks urgent.'}
           </ItemDescription>
         </ItemContent>
       </Item>

@@ -225,7 +225,7 @@ async function start(name: string, deps: StartDeps, viaDaemon: boolean): Promise
   }
   if (services.length > 1 && !services[0]!.loaded) throw new Error(`several services launch ${name} (${services.map(s => s.file).join(', ')}). Keep one of them.`)
   if (!existsSync(bot.dir)) {
-    throw new Error(`its folder does not exist: ${bot.dir}` + (bot.raw.BOT_REPO ? `. Clone it with: seeyourai bot run ${name}` : ''))
+    throw new Error(`its folder does not exist: ${bot.dir}` + (bot.raw.BOT_REPO ? `. Clone it with: seeyourai agent run ${name}` : ''))
   }
   const ctx = await resolveBotContext({
     selfHarnessDir: bot.raw.SEEYOURAI_DIR ? expandTilde(bot.raw.SEEYOURAI_DIR) : deps.harnessDir,
@@ -259,7 +259,7 @@ async function start(name: string, deps: StartDeps, viaDaemon: boolean): Promise
   let sshNote: string | null = null
   if (d.platform === 'darwin' && overSsh(deps.env ?? process.env) && !(await d.tmuxServer())) {
     if (viaDaemon && deps.askDaemon) return { ok: false, did }
-    sshNote = `It was started from an SSH session, where macOS keeps the login keychain shut, so it may come up signed out. If it does: seeyourai bot stop ${name}, then start it from the dashboard or at the machine.`
+    sshNote = `It was started from an SSH session, where macOS keeps the login keychain shut, so it may come up signed out. If it does: seeyourai agent stop ${name}, then start it from the dashboard or at the machine.`
   }
   // Right after the last session ended the tmux server is exiting, and a session
   // asked for at that moment can fail.

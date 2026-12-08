@@ -88,7 +88,7 @@ export async function resolveBot(name: string): Promise<BotContext> {
   }
   const botEnvPath = join(BOTS_DIR, `${name}.env`)
   if (!(await Bun.file(botEnvPath).exists())) {
-    throw new Error(`unknown bot '${name}' (no ${botEnvPath}). Add it: seeyourai bot add ${name} --repo <url>`)
+    throw new Error(`unknown agent '${name}' (no ${botEnvPath}). Add it: seeyourai agent add ${name} --repo <url>`)
   }
   const declared = parseEnvFile(await Bun.file(botEnvPath).text())
   const botDir = declaredBotDir(SEEYOURAI_HOME, name, declared)
@@ -125,7 +125,7 @@ export async function noteStrayBotFiles(ctx: BotContext): Promise<void> {
 
 /** A declared bot that this machine runs, or stop and say why not. */
 export async function managedHere(name: string): Promise<DeclaredBot> {
-  const bot = (await declaredBot(SEEYOURAI_HOME, name)) ?? die(`no such bot: ${name} (seeyourai bot list)`)
+  const bot = (await declaredBot(SEEYOURAI_HOME, name)) ?? die(`no such agent: ${name} (seeyourai agent list)`)
   const why = managedElsewhere(bot)
   if (why) die(why)
   return bot

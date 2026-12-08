@@ -63,9 +63,9 @@ export const commandFor = (word: string): Command | undefined => BY_WORD.get(wor
 /** The help's sections in the order they are read, each with its commands in order. */
 export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonly string[]])[] = [
   ['Getting started', ['setup', 'doctor', 'speech']],
-  ['Bots: seeyourai bot <verb>', ['list', 'new', 'add', 'remove', 'start', 'stop', 'restart', 'run', 'launch', 'attach', 'peek', 'answer', 'logs', 'status', 'info', 'config', 'rename', 'rename-id', 'lead', 'provider', 'permissions', 'access', 'alias']],
-  ['The lead bot: seeyourai fleet <verb>', ['fleet']],
-  ['Talking to bots', ['chat', 'message']],
+  ['Agents: seeyourai agent <verb>', ['list', 'new', 'add', 'remove', 'start', 'stop', 'restart', 'run', 'launch', 'attach', 'peek', 'answer', 'logs', 'status', 'info', 'config', 'rename', 'rename-id', 'lead', 'provider', 'permissions', 'access', 'alias']],
+  ['The lead agent: seeyourai fleet <verb>', ['fleet']],
+  ['Talking to agents', ['chat', 'message']],
   ['Schedules and journal', ['schedule', 'schedules', 'journal']],
   ['The board: seeyourai board <verb>', ['board', 'boards']],
   ['Skills library: seeyourai skills <verb>', ['skills']],
@@ -86,7 +86,7 @@ const listed = HELP_SECTIONS.flatMap(([, names]) => names.map(n => commandFor(n)
 /** The verbs of the `bot` noun, in the order help lists them. Each is also a flat command. */
 export const BOT_VERBS: readonly string[] = listed.filter(c => c.botVerb).map(c => c.name)
 
-const HEAD = `seeyourai — manage and drive bots on this machine
+const HEAD = `seeyourai — manage and drive agents on this machine
 
 Usage: seeyourai <noun> <verb> [args]   or   seeyourai <command> [args]
        seeyourai <noun> --help, seeyourai <noun> <verb> --help: the part about that
@@ -100,13 +100,13 @@ const sectionsText = (keep: (name: string) => boolean): string =>
     .map(([title, names]) => [title, ...names.flatMap(n => commandFor(n)!.help!)].join('\n') + '\n')
     .join('\n')
 
-const FOOT = `Bots are declared in ${BOTS_DIR}/<name>.env (non-git config home).
+const FOOT = `Agents are declared in ${BOTS_DIR}/<name>.env (non-git config home).
 `
 
 /** All of it: `seeyourai --help all`. */
 const usageText = (): string =>
   HEAD + sectionsText(() => true) + `
-${FOOT}The older spellings still work: \`seeyourai restart <bot>\` is \`seeyourai bot restart <bot>\`.
+${FOOT}The older spellings still work: \`seeyourai bot <verb>\` and \`seeyourai restart <agent>\` are \`seeyourai agent restart <agent>\`.
 `
 
 /** What `seeyourai` and `seeyourai --help` print: the first commands, and where the rest is. */
@@ -166,7 +166,7 @@ export async function main(argv: string[]): Promise<void> {
       }
     }
 
-    if (!cmd) die(`unknown command '${verb}' (setup/bot/chat/schedules/mail/dashboard/daemon/auth/app/update/version); see --help`)
+    if (!cmd) die(`unknown command '${verb}' (setup/agent/chat/schedules/mail/dashboard/daemon/auth/app/update/version); see --help`)
     await cmd.run(args, daemon)
   } catch (err) {
     fail(err, path)

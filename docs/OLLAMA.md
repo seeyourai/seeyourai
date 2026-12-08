@@ -1,18 +1,18 @@
-# Running a bot on Ollama
+# Running an agent on Ollama
 
-One bot can run Claude Code on a local model served by
+One agent can run Claude Code on a local model served by
 [Ollama](https://ollama.com) (which speaks the Anthropic API) instead of on your
-Claude login. It is a declaration in that bot's `.env`; every other bot is
+Claude login. It is a declaration in that agent's `.env`; every other agent is
 unaffected.
 
 **Experimental.** Small models often fail at tools: they forget them, call them
-wrongly, or call them over and over. Try a bot on harmless work first.
+wrongly, or call them over and over. Try an agent on harmless work first.
 
 Checked with Claude Code 2.1.333, Ollama 0.40.19, 2026-12-01.
 
 ## Set it up on the dashboard
 
-**Set up this machine** (`/setup`, from the welcome on the Bots page) does all of it, as does `seeyourai setup`
+**Set up this machine** (`/setup`, from the welcome on the Agents page) does all of it, as does `seeyourai setup`
 in a terminal:
 
 - Ollama must be [installed](https://ollama.com/download) and running; nothing here
@@ -26,8 +26,8 @@ in a terminal:
   replaced, and a copy made before is used again.
 - A model under 4 GB starts with text replies and thinking off, a larger one with
   `fallback`. Both can be changed under Advanced. Remote Control is off.
-- No model is loaded until the bot starts. The page warns when little memory is free or
-  other bots run: a model that does not fit slows the whole machine, or worse.
+- No model is loaded until the agent starts. The page warns when little memory is free or
+  other agents run: a model that does not fit slows the whole machine, or worse.
 
 A 2B model's first answer can take minutes.
 
@@ -49,35 +49,35 @@ A 2B model's first answer can take minutes.
    ```
 
    Context costs memory on top of the weights, and the model stays loaded between
-   turns. Check `ollama ps` after the first message, and leave room for the bots
+   turns. Check `ollama ps` after the first message, and leave room for the agents
    already running on the machine. 32768 is a practical minimum.
 
-2. **Create the bot**:
+2. **Create the agent**:
 
    ```bash
-   seeyourai bot add mybot --dir ~/bots/mybot --provider ollama
+   seeyourai agent add mybot --dir ~/bots/mybot --provider ollama
    ```
 
    It lists the models Ollama has and asks which, takes the context from the model's
-   `num_ctx`, and asks how the bot should answer (below). Without a terminal, say it
+   `num_ctx`, and asks how the agent should answer (below). Without a terminal, say it
    all: `--model NAME [--context N] [--ollama-url URL] [--replies tool|fallback|text]`
    (without `--replies`: `fallback`). It writes the `.env` and adds the web channel to the
-   bot's `.mcp.json`, so the bot is ready to run. With `--repo` it clones first. It checks what a launch checks, and if the
-   bot would not work it says why and creates nothing.
+   agent's `.mcp.json`, so the agent is ready to run. With `--repo` it clones first. It checks what a launch checks, and if the
+   agent would not work it says why and creates nothing.
 
-3. `seeyourai bot run mybot`, then talk to it from the dashboard's Talk tab.
+3. `seeyourai agent run mybot`, then talk to it from the dashboard's Talk tab.
 
-`seeyourai bot new --provider ollama` does the same and starts the bot, `--no-thinking`
-included. To switch one that exists: its page (below), or `seeyourai bot provider mybot ollama
---model NAME [--context N] [--fix-cmd]` and `seeyourai bot provider mybot claude`, then a restart.
-`seeyourai bot provider mybot models` lists what it could use.
+`seeyourai agent new --provider ollama` does the same and starts the agent, `--no-thinking`
+included. To switch one that exists: its page (below), or `seeyourai agent provider mybot ollama
+--model NAME [--context N] [--fix-cmd]` and `seeyourai agent provider mybot claude`, then a restart.
+`seeyourai agent provider mybot models` lists what it could use.
 
 Claude Code loads MCP tools on demand. If the model never finds `reply`, start
 `BOT_CMD` with `ENABLE_TOOL_SEARCH=false claude …` to put every tool in the prompt
 (a longer prompt), and trim the built-in ones with `--tools`.
 
 **Thinking off (optional).** A small model can spend minutes thinking about one
-message. Setup, New bot and `new --no-thinking` can turn it off. By hand, start `BOT_CMD` like this:
+message. Setup, New agent and `new --no-thinking` can turn it off. By hand, start `BOT_CMD` like this:
 
 ```bash
 BOT_CMD='CLAUDE_CODE_EXTRA_BODY={\"thinking\":{\"type\":\"disabled\"}} claude --strict-mcp-config …'
@@ -100,7 +100,7 @@ BOT_CMD='claude --strict-mcp-config --mcp-config .mcp.json --allowedTools mcp__w
 
 | key | |
 | --- | --- |
-| `BOT_PROVIDER` | `ollama`. Absent: an ordinary bot. |
+| `BOT_PROVIDER` | `ollama`. Absent: an ordinary agent. |
 | `BOT_PROVIDER_MODEL` | Required. Used for every model tier. |
 | `BOT_PROVIDER_CONTEXT` | The model's `num_ctx`. Without it Claude Code assumes 1M and never compacts in time. |
 | `BOT_PROVIDER_URL` | Default `http://127.0.0.1:11434`. |
@@ -109,7 +109,7 @@ BOT_CMD='claude --strict-mcp-config --mcp-config .mcp.json --allowedTools mcp__w
 | `BOT_PROVIDER_REPLY_FALLBACK` | `1` posts a turn's final text when the model answered without `reply` (below); `0` turns that off. Without the line it is on. |
 | `BOT_TURN_LOOKS_RUNNING_MS` | How long a turn that only looks running is watched before it counts as over (below), in ms. Default 1800000 (30 min); 300000 (5 min) to 86400000 (24 h). Read at launch. |
 
-In the bot folder's `.mcp.json`:
+In the agent folder's `.mcp.json`:
 
 ```json
 { "mcpServers": { "web": { "command": "bun", "args": ["<harness>/channels/web/server.ts"] } } }
@@ -118,59 +118,59 @@ In the bot folder's `.mcp.json`:
 `--strict-mcp-config --mcp-config .mcp.json` skips the "New MCP server found"
 dialog a fresh config dir would stop at. `--allowedTools` lets it reply without
 a permission prompt per message, and read the pictures and files sent in chat, which
-lie outside its folder (`add` and the bot's page write that rule for you, unless the
+lie outside its folder (`add` and the agent's page write that rule for you, unless the
 path has a space or quote in it; `--add-dir` instead stops at a trust dialog). Leave out `--channels` and
 `--dangerously-load-development-channels`: they do nothing here.
 
-## Change it on the bot's page
+## Change it on the agent's page
 
-Config → **Runs on** switches a bot between Claude and Ollama. For Ollama it lists
+Config → **Runs on** switches an agent between Claude and Ollama. For Ollama it lists
 the models installed at `BOT_PROVIDER_URL` (or the default address; nothing else is
 ever asked), fills in the context from the model's `num_ctx`, warns when that is
-missing or under 32768, and asks how the bot should answer (preselected: `fallback`,
-unless the bot says otherwise).
+missing or under 32768, and asks how the agent should answer (preselected: `fallback`,
+unless the agent says otherwise).
 
 - A model that has no `num_ctx` keeps the context that was there; only emptying the
   field takes `BOT_PROVIDER_CONTEXT` out. That key tells Claude Code the size; Ollama
   takes it from the model, so such a model still runs on Ollama's default.
 - It saves what a launch would accept, all keys together, and otherwise says why
   not and writes nothing. Other lines and comments stay.
-- It takes effect when you restart the bot from the dashboard or with
-  `seeyourai bot restart <name>`. The watchdog re-reads the bot's env file before
-  each launch, so ending the bot's own session or a relaunch after a crash picks up a changed `BOT_CMD`. Until then the harness goes on typing only
+- It takes effect when you restart the agent from the dashboard or with
+  `seeyourai agent restart <name>`. The watchdog re-reads the agent's env file before
+  each launch, so ending the agent's own session or a relaunch after a crash picks up a changed `BOT_CMD`. Until then the harness goes on typing only
   at its input box, also after a switch to Claude.
 - It does not touch `.mcp.json`. `BOT_CMD` changes only if you tick the box that
   shows the new command. The page lists what else is needed, and what does nothing
   on Ollama.
 - Back to Claude removes every key in the table above, and the "thinking off" that
   setup puts in front of `BOT_CMD` for a small model. Channel flags taken out of
-  `BOT_CMD` do not come back by themselves, and the bot's Ollama conversations stay
+  `BOT_CMD` do not come back by themselves, and the agent's Ollama conversations stay
   in its own config dir.
-- A bot with text replies would be mute in web chat on Claude: `BOT_CMD` still takes
+- An agent with text replies would be mute in web chat on Claude: `BOT_CMD` still takes
   its reply tool away. The page warns, and a tick takes exactly those two tools off the
   list. It allows nothing: without bypass, add `--allowedTools mcp__web__reply` or every
   reply waits for a permission prompt.
 
-Home (the list of your bots) marks these bots **Ollama**, in red when the declaration would not
+Home (the list of your agents) marks these agents **Ollama**, in red when the declaration would not
 launch.
 
 ## What doesn't work
 
 - **Channel notifications.** Claude Code turns them off on other endpoints. The
   harness doesn't try to get around that. The **web** channel types each message
-  into the bot's own tmux session instead, like a schedule (below).
+  into the agent's own tmux session instead, like a schedule (below).
 - **Telegram** (a plugin channel) and **Remote Control**. The launch leaves the
   Telegram channel out, even when `BOT_CMD` names it, so no poller takes the
-  bot's messages; `BOT_CMD` keeps it for a switch back to Claude.
-- **Bot Mail is pull-only.** Peer mail is never typed into the session: typed
+  agent's messages; `BOT_CMD` keeps it for a switch back to Claude.
+- **Agent Mail is pull-only.** Peer mail is never typed into the session: typed
   input carries your authority, and a peer doesn't have it. When mail arrives the
-  harness types a line of its own saying how many wait, and the bot reads them
+  harness types a line of its own saying how many wait, and the agent reads them
   with `incoming_mail`. This is [typed delivery](USING.md#when-your-organization-turns-channels-off),
-  which a provider bot always uses (`BOT_DELIVERY` doesn't apply).
+  which a provider agent always uses (`BOT_DELIVERY` doesn't apply).
 - **Plan usage and cost.** It spends none of your plan, so it gets no plan-usage
   hook, and the usage pages don't count it.
 - **The talk journal** (opt-in, `TALK_JOURNAL`) still uses your Claude login. Leave
-  it off if this bot's conversations should stay local.
+  it off if this agent's conversations should stay local.
 
 ## How a web message arrives
 
@@ -198,8 +198,8 @@ so it never decides who may do what) and is left out when unknown.
 - The harness never clears the box. While it holds anything but the harness's own text
   (a person's, or a paste Claude Code rewrote), nothing is typed: web messages wait and
   say so in their thread after a minute, schedules are skipped and logged. Send or clear
-  that text, or restart the bot.
-- If the text left the box and nobody saw how, the bot's transcripts decide. If Enter
+  that text, or restart the agent.
+- If the text left the box and nobody saw how, the agent's transcripts decide. If Enter
   had been pressed and they don't have it, its thread is told that it may not have
   arrived, and it is not typed again; an answer that comes after all is still posted. If
   Enter had not been pressed, it is pasted again.
@@ -217,8 +217,8 @@ so it never decides who may do what) and is left out when unknown.
   **Any message of two or more lines, or longer than about 700 characters, arrives
   wrapped** like that.
 
-The usual reason for a wait is a permission prompt: `seeyourai bot peek <name>`,
-`seeyourai bot answer <name> <choice>`. This bot's schedules pass the same check, but
+The usual reason for a wait is a permission prompt: `seeyourai agent peek <name>`,
+`seeyourai agent answer <name> <choice>`. This agent's schedules pass the same check, but
 are skipped (and logged) rather than retried. A schedule's path to an image that exists
 is typed in backticks at the end of a line, since Claude Code would attach the picture.
 
@@ -230,7 +230,7 @@ message only when the turn before it has ended and its answer is posted.
 
 - Hooks say when: `UserPromptSubmit` opens a turn, `Stop` and `StopFailure` close it
   (`turn.json` in `<SEEYOURAI_HOME>/providers/<name>/`). The harness adds them to
-  the bot's own settings at launch, so a running bot gets this with its next restart.
+  the agent's own settings at launch, so a running agent gets this with its next restart.
 - An interrupted turn runs no hook. It counts as over when the screen has not changed
   for 20 seconds and shows no running turn, or after 15 minutes without a sign of
   life. Its message then gets a notice, once there is something else to type. So does
@@ -251,13 +251,13 @@ message only when the turn before it has ended and its answer is posted.
   ended: its text is then posted nowhere, unless all are in one thread. That is kept over
   a launch, for `--continue` and `--resume`: after a crash the first answer may be withheld.
 - A message that Claude Code has queued behind a turn stays open when that turn ends.
-- Only the bot's own session ends a turn. A `claude` the bot starts itself runs the same
-  hooks and is ignored by its transcript, except one that resumes the bot's conversation,
+- Only the agent's own session ends a turn. A `claude` the agent starts itself runs the same
+  hooks and is ignored by its transcript, except one that resumes the agent's conversation,
   or whose whole prompt is a web message's envelope. A turn ended by Esc, after which
-  the bot goes on in a new session (`/clear`), ends at the first Stop of that session.
+  the agent goes on in a new session (`/clear`), ends at the first Stop of that session.
 - Waiting is not a fault: the thread hears of it only after 10 minutes.
 - A schedule that comes due during a turn waits too, and goes in at the first minute
-  that finds the bot idle (also after a restart). After an hour it is dropped, and logged.
+  that finds the agent idle (also after a restart). After an hour it is dropped, and logged.
 - What a person types at the terminal, and reports of background tasks, can still join
   a message's turn. That message gets a notice instead of an answer.
 
@@ -272,19 +272,19 @@ message only when the turn before it has ended and its answer is posted.
 Text replies are `--disallowedTools mcp__web__reply,mcp__web__react` in `BOT_CMD`
 (in place of `--allowedTools`) together with `BOT_PROVIDER_REPLY_FALLBACK=1`. The web
 channel then offers no tools and tells the model to answer in plain text. What that
-costs: no pictures or reactions from the bot, one answer per turn, and everything the
+costs: no pictures or reactions from the agent, one answer per turn, and everything the
 next section says about the fallback.
 
 ## When the model forgets to reply
 
 Only the `reply` tool reaches the thread, and small models often just answer in
-their session. Unless `BOT_PROVIDER_REPLY_FALLBACK=0` (`tool`), a Stop hook in the bot's own
+their session. Unless `BOT_PROVIDER_REPLY_FALLBACK=0` (`tool`), a Stop hook in the agent's own
 `CLAUDE_CONFIG_DIR` (`settings.json`; the harness adds and removes it at launch)
 posts the turn's final text to the thread of the web message the turn left unanswered.
 
 - **Transcript text then reaches the web thread**, including whatever the model
   wrote about files or tool output in its last message. Anyone who can open the
-  bot's threads can read it.
+  agent's threads can read it.
 - Only when every prompt of the turn was a web message and all of them, answered or not,
   are in one thread. If the turn also took in something typed, a schedule, a background
   task's report, or messages from two threads, each unanswered message gets a notice in
@@ -301,7 +301,7 @@ posts the turn's final text to the thread of the web message the turn left unans
 - The thread comes from the envelope the harness typed, and the message must really
   be in that thread's file. Message text can't name another thread.
 - The record is an ordinary `out` line plus `"fallback_for": ["<message id>"]`, cut
-  at 8000 characters. Posts and failures are in the bot's `.watchdog/harness.log`.
+  at 8000 characters. Posts and failures are in the agent's `.watchdog/harness.log`.
 - It needs Claude Code to run the hook: `disableAllHooks` stops the launch, and
   flags in `BOT_CMD` that skip user settings turn it off unnoticed.
 
@@ -316,14 +316,14 @@ posts the turn's final text to the thread of the web message the turn left unans
   appends `--permission-mode default` unless `BOT_CMD` picks a mode, and refuses
   auto mode and skipping permissions without `BOT_PROVIDER_ALLOW_BYPASS=1`. Small
   models follow instructions hidden in what they read more readily than large ones;
-  allow bypass only for a bot whose account has nothing to lose. (Its first launch
+  allow bypass only for an agent whose account has nothing to lose. (Its first launch
   then stops at Claude Code's own warning; attach once and accept it.)
 - **`BOT_CMD` is one plain `VAR=value … claude flags`**, so that what is checked is
   what runs: no shell, redirection, variable other than `$HOME`, or `--settings`.
-- **`reply` sends files only from the bot's own folder**, nothing under a dot-name,
+- **`reply` sends files only from the agent's own folder**, nothing under a dot-name,
   since it is usually allowed without a prompt. `BOT_PROVIDER_ALLOW_BYPASS=1` lifts it.
 - **Project settings, hooks and MCP servers still apply.** Only the endpoint
-  changes, not what the bot's folder can run.
+  changes, not what the agent's folder can run.
 - **Ollama has no login.** Anyone who can reach its port can use it, so keep it on
   loopback or a private network. A plain `http` URL to
   another machine sends every prompt in the clear.

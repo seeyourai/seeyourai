@@ -20,17 +20,17 @@ import { chatSend, chatShow, chatThreads } from './chat-cli.ts'
 const chat: Command = {
   name: 'chat',
   help: [
-    "  seeyourai chat <bot> [\"text\"] [--thread ID] [--wait SECONDS] [--limit N]   talk to it as in the dashboard's Talk tab and print its answer (exit 2 = none yet); without text: the last messages",
+    "  seeyourai chat <agent> [\"text\"] [--thread ID] [--wait SECONDS] [--limit N]   talk to it as in the dashboard's Talk tab and print its answer (exit 2 = none yet); without text: the last messages",
     '                                       --file PATH sends a picture or file with it',
-    '  seeyourai chat <bot> --threads       its conversations',
+    '  seeyourai chat <agent> --threads     its conversations',
   ],
   run: cmdChat,
 }
 
 async function cmdChat(args: string[]): Promise<void> {
   const { positionals, values, bools } = parseArgs(args, { valueFlags: ['thread', 'wait', 'limit', 'file'], boolFlags: ['threads'] })
-  const name = positionals[0] ?? die('usage: seeyourai chat <bot> ["text"] [--file PATH] [--thread ID] [--wait SECONDS] [--limit N] | <bot> --threads')
-  const bot = (await declaredBot(SEEYOURAI_HOME, name)) ?? die(`no such bot here: ${name} (seeyourai bot list). For a bot on another machine use its dashboard, or seeyourai message`)
+  const name = positionals[0] ?? die('usage: seeyourai chat <agent> ["text"] [--file PATH] [--thread ID] [--wait SECONDS] [--limit N] | <agent> --threads')
+  const bot = (await declaredBot(SEEYOURAI_HOME, name)) ?? die(`no such agent here: ${name} (seeyourai agent list). For an agent on another machine use its dashboard, or seeyourai message`)
   const d = { seeyouraiHome: SEEYOURAI_HOME, say: (l: string) => say([l]) }
   const thread = values.thread ?? SAY_IN
   const text = positionals.slice(1).join(' ').trim()
@@ -40,7 +40,7 @@ async function cmdChat(args: string[]): Promise<void> {
   if (bools.threads) return chatThreads(d, name)
   if (!text && values.file === undefined) return chatShow(d, name, thread, limit)
   if (!hasWebServer(bot.dir)) die(`${name} has no web chat channel (.mcp.json in ${bot.dir}), so it would not get this`)
-  if (!(await hasSession(bot.session))) die(`${name} is not running: seeyourai bot start ${name}`)
+  if (!(await hasSession(bot.session))) die(`${name} is not running: seeyourai agent start ${name}`)
   if (await chatSend(d, name, thread, text, wait * 1000, values.file === undefined ? undefined : expandTilde(values.file))) return
   say([`Sent. No answer ${wait ? `in ${wait} seconds` : 'waited for'}; it may still come: seeyourai chat ${name}${values.thread ? ` --thread ${sanitizeId(thread)}` : ''}`])
   if (wait) process.exitCode = 2
@@ -48,14 +48,14 @@ async function cmdChat(args: string[]): Promise<void> {
 
 const message: Command = {
   name: 'message',
-  help: ['  seeyourai message <bot>[@host] "<body>"   send mail to a bot [--subject S]; @host or --host HOST delivers to a peer daemon [--from REGISTERED] [--conversation ID] [--port N]'],
+  help: ['  seeyourai message <agent>[@host] "<body>"   send mail to an agent [--subject S]; @host or --host HOST delivers to a peer daemon [--from REGISTERED] [--conversation ID] [--port N]'],
   run: cmdMessage,
 }
 
 async function cmdMessage(args: string[]): Promise<void> {
   const { positionals, values } = parseArgs(args, { valueFlags: ['from', 'conversation', 'host', 'port', 'subject'] })
   if (positionals.length < 2) {
-    die('usage: seeyourai message <bot>[@host] "<body>" [--subject S] [--host HOST] [--from NAME] [--conversation ID] [--port N]')
+    die('usage: seeyourai message <agent>[@host] "<body>" [--subject S] [--host HOST] [--from NAME] [--conversation ID] [--port N]')
   }
   const [to, text] = positionals as [string, string]
 
@@ -137,8 +137,8 @@ const mail: Command = {
   name: 'mail',
   startsDaemon: false,
   help: [
-    '  seeyourai mail doctor [bot]          self-test real-time mail delivery per bot (probe → transcript, with real latency)',
-    '  seeyourai mail setup <bot>           give a bot the mail channel (.mcp.json + BOT_CMD flag), idempotent',
+    '  seeyourai mail doctor [agent]        self-test real-time mail delivery per agent (probe → transcript, with real latency)',
+    '  seeyourai mail setup <agent>         give an agent the mail channel (.mcp.json + BOT_CMD flag), idempotent',
     '  seeyourai mail log [--bot NAME] [--conversation ID] [--limit N]   audit mail traffic',
   ],
   run: cmdMail,
@@ -151,7 +151,7 @@ async function cmdMail(args: string[]): Promise<void> {
     const { positionals } = parseArgs(args.slice(1), {})
     process.stdout.write('probing real-time mail delivery (injects one inert MAIL-PROBE per live session, confirmed from the session transcript)…\n\n')
     const results = await mailDoctor(SEEYOURAI_HOME, BOTS_DIR, { bot: positionals[0] })
-    process.stdout.write((results.length ? formatDoctor(results) : 'no bots declared') + '\n')
+    process.stdout.write((results.length ? formatDoctor(results) : 'no agents declared') + '\n')
     // Exit nonzero if any bot genuinely can't receive, so it's scriptable.
     const broken = results.some(
       r => r.verdict === 'not-draining' || r.verdict === 'no-reader' || r.verdict === 'swallowed' || r.verdict === 'foreign-reader',
@@ -162,7 +162,7 @@ async function cmdMail(args: string[]): Promise<void> {
   if (sub === 'setup') {
     const { positionals } = parseArgs(args.slice(1), {})
     const bot = positionals[0]
-    if (!bot) die('mail setup: needs a bot name (seeyourai mail setup <bot>)')
+    if (!bot) die('mail setup: needs an agent name (seeyourai mail setup <agent>)')
     const report = await mailSetup(BOTS_DIR, bot!, SELF_HARNESS)
     process.stdout.write(formatMailSetup(report) + '\n')
     return

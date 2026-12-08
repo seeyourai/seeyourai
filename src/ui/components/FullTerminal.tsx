@@ -150,7 +150,7 @@ function FullTerminal({ name }: { name: string }) {
       state: 'closed',
       why: e.code === 4403 ? (e.reason || 'Terminal was turned off for this device.')
         : e.code === 4401 ? 'Signed out.'
-        : e.reason || (e.code === 1006 ? 'Could not connect: the bot may have stopped, or this device is not allowed.' : 'Closed.'),
+        : e.reason || (e.code === 1006 ? 'Could not connect: the agent may have stopped, or this device is not allowed.' : 'Closed.'),
     })
     const typed = t.onData(d => {
       if (ctrl.current) { sticky(false); send(withCtrl(d)) } else send(d)
@@ -219,7 +219,7 @@ function FullTerminal({ name }: { name: string }) {
       <div className={`row between gap-2 flex-wrap ${full ? '' : 'mb-2'}`}>
         <span className="tiny faint row gap-1.5">
           <span className={`dot ${status.state === 'open' ? 'ok' : 'off'}`} />
-          {status.state === 'open' ? (typing ? 'typing into the session · closing this only detaches' : 'view only · closing this only detaches, the bot keeps running')
+          {status.state === 'open' ? (typing ? 'typing into the session · closing this only detaches' : 'view only · closing this only detaches, the agent keeps running')
             : status.state === 'closed' ? status.why : 'connecting…'}
         </span>
         <span className="row gap-2">
@@ -243,7 +243,7 @@ function FullTerminal({ name }: { name: string }) {
           <div className="term-viewonly absolute inset-x-0 bottom-0 flex justify-center p-3 bg-[linear-gradient(to_top,rgb(0_0_0/0.8),transparent)]">
             <Card className="gap-2 px-4 py-3 max-w-sm w-full text-center">
               <p className="small"><strong>Tap to type into {name}'s session</strong></p>
-              <p className="tiny faint">Keys go straight to the bot, as if you were at its terminal. It goes back to view only after {Math.round(TYPING_IDLE_MS / 60_000)} minutes without a key.</p>
+              <p className="tiny faint">Keys go straight to the agent, as if you were at its terminal. It goes back to view only after {Math.round(TYPING_IDLE_MS / 60_000)} minutes without a key.</p>
               <Button className="term-start" onClick={() => setMode(true)}>Start typing</Button>
             </Card>
           </div>

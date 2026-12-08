@@ -24,7 +24,7 @@ const HEALTH_MARK: Record<ChannelHealth, string> = { connected: '✓', 'not-conn
 function DeliveryChip({ delivery }: { delivery?: FleetBot['delivery'] }) {
   if (!delivery || (delivery.mode === 'channels' && !delivery.error)) return null
   return (
-    <span className={`tag ${delivery.error ? 'err' : 'warn'}`} data-testid="delivery" title="seeyourai bot status shows the same">
+    <span className={`tag ${delivery.error ? 'err' : 'warn'}`} data-testid="delivery" title="seeyourai agent status shows the same">
       {delivery.text}
     </span>
   )
@@ -63,7 +63,7 @@ export function ChannelChips({ states, declared, delivery, running = true }: {
           {HEALTH_MARK[c.health]} {c.name}
         </span>
       ) : (
-        <span key={c.spec} className="tag" title={`${c.name}: off while the bot is stopped`}>{c.name}</span>
+        <span key={c.spec} className="tag" title={`${c.name}: off while the agent is stopped`}>{c.name}</span>
       ))}
       {extras.map(d => (
         <span key={d} className="tag" title="capability flag — not a channel, so it has no connection state">
@@ -160,7 +160,7 @@ export function LinksSection({ data }: { data: BotLinks }) {
         <div key={p} className="err-box small mb-2.5">{p}</div>
       ))}
       {data.links.length === 0 && data.problems.length === 0 && (
-        <Empty>This bot's links file declares nothing.</Empty>
+        <Empty>This agent's links file declares nothing.</Empty>
       )}
       {[...groups].map(([name, links]) => (
         <div key={name}>

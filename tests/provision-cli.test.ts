@@ -146,6 +146,6 @@ describe('provision CLI', () => {
     expect(unknown.stderr).toContain('no provisioned bot')
     const remove = await cli(['provision', 'remove', '--bot', 'approverbot'])
     expect(remove.code).not.toBe(0)
-    expect(remove.stderr).toContain('not a provisioned bot')
+    expect(remove.stderr).toContain('not a provisioned agent')
   })
 })

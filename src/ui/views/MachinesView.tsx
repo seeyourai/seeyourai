@@ -67,7 +67,7 @@ function useComputerAction(done: () => void) {
 const FORGET_ASK = (name: string) =>
   `Forget ${name}? Do this for a computer that is gone for good. If it is seen on the tailnet again, it is listed again (hide it to keep it out).`
 const HIDE_ASK = (name: string) =>
-  `Hide ${name}? This dashboard stops contacting it: no checks, no bots, no chat or mail to it, until you unhide it under Hidden. It stays hidden after a restart and when it comes back online.`
+  `Hide ${name}? This dashboard stops contacting it: no checks, no agents, no chat or mail to it, until you unhide it under Hidden. It stays hidden after a restart and when it comes back online.`
 
 // One computer: online, or offline with when it was last seen and its last-known bots
 // greyed. Any other computer can be hidden; an offline one can also be forgotten.
@@ -142,7 +142,7 @@ export function MachinesView() {
     <SectionStack>
       <div className="grid cols4 pairs" data-testid="network-stats">
         <Count c={stats.computers} k="computers online" />
-        <Count c={stats.bots} k="bots online" />
+        <Count c={stats.bots} k="agents online" />
       </div>
       <HarnessPanel />
       <BrainFolderPanel />

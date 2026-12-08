@@ -229,10 +229,10 @@ export function welcomeSteps(checks: readonly HomeCheck[] | null): WelcomeStep[]
     {
       id: 'login',
       title: 'Logged in to Claude',
-      detail: signedIn === 'failed' ? (login?.detail || 'Not logged in yet.') : 'Bots use your Claude plan.',
+      detail: signedIn === 'failed' ? (login?.detail || 'Not logged in yet.') : 'Agents use your Claude plan.',
       state: signedIn,
     },
-    { id: 'bot', title: 'Make your first bot', detail: 'A name and what it is for. Takes a minute.', state: ready ? 'now' : 'later' },
+    { id: 'bot', title: 'Make your first agent', detail: 'A name and what it is for. Takes a minute.', state: ready ? 'now' : 'later' },
     { id: 'hello', title: 'Say hello', detail: 'You land in its chat as soon as it starts.', state: 'later' },
   ]
 }

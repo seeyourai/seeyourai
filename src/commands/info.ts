@@ -65,7 +65,7 @@ export async function infoReport(seeyouraiHome: string, selfHarnessDir: string, 
     lines.push('  (none configured)')
   }
   lines.push('')
-  lines.push('  Manage via: seeyourai bot launch <botname>')
+  lines.push('  Manage via: seeyourai agent launch <agentname>')
   lines.push('')
 
   return lines.join('\n')

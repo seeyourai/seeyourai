@@ -11,7 +11,7 @@ import type { Command } from './command.ts'
 
 const usage: Command = {
   name: 'usage',
-  help: ['  seeyourai usage [--json]             per-bot token usage + equivalent API cost (from Claude Code logs)'],
+  help: ['  seeyourai usage [--json]             per-agent token usage + equivalent API cost (from Claude Code logs)'],
   run: cmdUsage,
 }
 
@@ -27,8 +27,8 @@ const limits: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai limits [--json] [--fresh] [--advice]   how much of the Claude plan is left (5h / 7d / per-model windows)',
-    '        (--advice adds the model-facing steer; a bot asks for this itself via its claude-plan-limits skill)',
-    '        (bots are told it at session start by default; PLAN_LIMIT_CONTEXT=off|session|on per bot changes that)',
+    '        (--advice adds the model-facing steer; an agent asks for this itself via its claude-plan-limits skill)',
+    '        (agents are told it at session start by default; PLAN_LIMIT_CONTEXT=off|session|on per agent changes that)',
   ],
   run: cmdLimits,
 }

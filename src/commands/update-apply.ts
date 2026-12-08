@@ -377,7 +377,7 @@ export function botsLines(bots: string[]): string[] {
   if (!bots.length) return []
   return [
     `Running on the old code until their next restart: ${bots.join(', ')}.`,
-    'Each picks the new code up when it next restarts, or now with: seeyourai bot restart <bot>',
+    'Each picks the new code up when it next restarts, or now with: seeyourai agent restart <agent>',
   ]
 }
 

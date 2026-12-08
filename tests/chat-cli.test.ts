@@ -68,7 +68,7 @@ test('the command refuses what nobody would read', async () => {
     const p = Bun.spawn(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'chat', ...args], { env: { ...process.env, SEEYOURAI_HOME: home, TMUX_TMPDIR: sock }, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore' })
     return { out: await new Response(p.stdout).text(), err: await new Response(p.stderr).text(), code: await p.exited }
   }
-  expect((await cli('nobody', 'hi')).err).toContain('no such bot here')
+  expect((await cli('nobody', 'hi')).err).toContain('no such agent here')
   const dir = join(home, 'brain')
   await mkdir(join(home, 'bots'), { recursive: true })
   await mkdir(dir)
