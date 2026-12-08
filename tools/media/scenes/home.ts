@@ -60,6 +60,76 @@ export const scenes: Scene[] = [
       await page.evaluate(() => window.scrollTo(0, 0))
     },
   }),
+  // iPhone standalone with the software keyboard open: visualViewport shrinks to 520px and pans
+  // offsetTop = 324px. The shell stays pinned to both so the top bar remains below the status bar
+  // and the composer sits directly on the keyboard without scrolling the document.
+  shot('chat-keyboard-phone', 'Bot chat on an iPhone with the keyboard open: top bar stays visible below the status bar and composer sits at the bottom', 'bots', {
+    ...still, path: '/bot/helperbot', size: [390, 844], clock: 'paused', maxChanged: COMPOSER_NOISE,
+    ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('textarea.chat-input')`,
+    act: async (page: Page) => {
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, left: 0, bottom: 34, right: 0 } })
+      await until(page, `parseFloat(getComputedStyle(document.querySelector('.topbar')).paddingTop) >= 59`, false, 'top safe-area inset applied')
+      await page.locator('textarea.chat-input').focus()
+      // 1. Verify iOS panned visualViewport (offsetTop = 324, height = 520 on an 844px layout viewport).
+      await page.evaluate(() => {
+        const listeners: Record<string, Set<EventListenerOrEventListenerObject>> = { resize: new Set(), scroll: new Set() }
+        const state = { width: 390, height: 520, offsetTop: 324, offsetLeft: 0, pageTop: 324, pageLeft: 0, scale: 1 }
+        const vv = {
+          get width() { return state.width },
+          get height() { return state.height },
+          get offsetTop() { return state.offsetTop },
+          get offsetLeft() { return state.offsetLeft },
+          get pageTop() { return state.pageTop },
+          get pageLeft() { return state.pageLeft },
+          get scale() { return state.scale },
+          addEventListener(type: string, fn: EventListenerOrEventListenerObject) { listeners[type]?.add(fn) },
+          removeEventListener(type: string, fn: EventListenerOrEventListenerObject) { listeners[type]?.delete(fn) },
+          dispatchEvent(ev: Event) {
+            for (const fn of listeners[ev.type] ?? []) {
+              if (typeof fn === 'function') fn.call(vv, ev)
+              else fn.handleEvent(ev)
+            }
+            return true
+          },
+        }
+        ;(window as unknown as { __setVvState?: (h: number, top: number) => void }).__setVvState = (h: number, top: number) => {
+          state.height = h
+          state.offsetTop = top
+          state.pageTop = top
+          vv.dispatchEvent(new Event('resize'))
+          vv.dispatchEvent(new Event('scroll'))
+          window.dispatchEvent(new Event('resize'))
+        }
+        Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => vv })
+        window.dispatchEvent(new Event('resize'))
+      })
+      // Re-mount effect by triggering resize on the new visualViewport.
+      await page.evaluate(() => (window as unknown as { __setVvState: (h: number, top: number) => void }).__setVvState(520, 324))
+      await until(page, `getComputedStyle(document.documentElement).getPropertyValue('--vv-top').trim() === '324px' && getComputedStyle(document.documentElement).getPropertyValue('--vvh').trim() === '520px'`, false, 'panned visualViewport applied')
+      const panned = await page.evaluate(() => {
+        const shell = document.querySelector('.shell.chat-shell')?.getBoundingClientRect()
+        const bar = document.querySelector('.topbar')?.getBoundingClientRect()
+        const menu = document.querySelector('.topbar .menu-btn')?.getBoundingClientRect()
+        const composer = document.querySelector('.chat-composer')?.getBoundingClientRect()
+        return { scrollY: window.scrollY, shell, bar, menu, composer }
+      })
+      if (panned.scrollY !== 0) throw new Error(`document scrolled: scrollY=${panned.scrollY}`)
+      if (!panned.shell || Math.round(panned.shell.top) !== 324 || Math.round(panned.shell.height) !== 520) {
+        throw new Error(`chat-shell not pinned to visualViewport: ${JSON.stringify(panned.shell)}`)
+      }
+      if (!panned.bar || Math.round(panned.bar.top) !== 324 || !panned.menu || panned.menu.top < 324 + 59) {
+        throw new Error(`topbar not visible below safe-area inset when panned: ${JSON.stringify(panned)}`)
+      }
+      if (!panned.composer || panned.composer.bottom > 844 || 844 - panned.composer.bottom > 40) {
+        throw new Error(`composer not at bottom of visualViewport: ${JSON.stringify(panned.composer)}`)
+      }
+      // 2. Frame the visible 390x520 area for the screenshot so the picture shows the exact screen above the keyboard.
+      await page.setViewportSize({ width: 390, height: 520 })
+      await page.evaluate(() => (window as unknown as { __setVvState: (h: number, top: number) => void }).__setVvState(520, 0))
+      await until(page, `getComputedStyle(document.documentElement).getPropertyValue('--vv-top').trim() === '0px' && getComputedStyle(document.documentElement).getPropertyValue('--vvh').trim() === '520px'`, false, 'visible keyboard viewport framed')
+    },
+  }),
   // The phone's Menu open on Home (the picture of Home as it is shut is home-phone): the bot list as a
   // sheet (Everything, the bots, homebot that needs you first, researchbot working next), then the places,
   // the Other section (one label, every page at the same level, Notifications first), then Back, Forward and Reload. The scene also tries what a finger and a keyboard do,
