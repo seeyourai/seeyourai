@@ -3,6 +3,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { canNotify, enableOutcome, notifyRow, OFFER_TITLE, readNotifyStatus, tellAppViewing, type NotifyStatus } from '../src/ui/notify-row.ts'
+import { NOTIFY_CHOICES, notifyChoiceLabel } from '../src/ui/notify-choice.ts'
 
 const app = (notify?: number) => ({ seeyourai: { shellVersion: '0.5.0', capabilities: { call: 4, update: 2, ...(notify ? { notify } : {}) }, call() {}, on() {} } })
 const st = (o: Partial<NotifyStatus> = {}): NotifyStatus => ({ enabled: false, permission: 'granted', state: 'off', computer: 'demo-host', batteryLimited: false, ...o })
@@ -85,5 +86,17 @@ describe('what the app says', () => {
     expect(calls).toEqual([['notify.viewing', { bot: 'helperbot' }], ['notify.viewing', { bot: null }]])
     const old = { seeyourai: { capabilities: { call: 4 }, on() {}, call: () => { throw new Error('must not be called') } } }
     tellAppViewing('helperbot', old)
+  })
+})
+
+describe('the per-bot notification choice', () => {
+  test('three choices, All messages first (the default)', () => {
+    expect(NOTIFY_CHOICES.map(c => [c.mode, c.label])).toEqual([['on', 'All messages'], ['urgent', 'Urgent only'], ['off', 'Off']])
+  })
+  test('the old stored values map onto it; a missing or odd one reads as All messages', () => {
+    expect(notifyChoiceLabel('on')).toBe('All messages')
+    expect(notifyChoiceLabel('urgent')).toBe('Urgent only')
+    expect(notifyChoiceLabel('off')).toBe('Off')
+    for (const odd of [undefined, null, '', 'loud', 1]) expect(notifyChoiceLabel(odd)).toBe('All messages')
   })
 })

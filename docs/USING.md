@@ -806,8 +806,8 @@ and opening it clears its notification. **Notifications** then says where it sta
 ![Home in the Android app, offering message notifications](media/notify-offer-phone.webp)
 ![Notifications with message notifications on](media/notify-on-phone.webp)
 
-**Per bot, and what matters.** **Notifications** lists this computer's bots under **Bots that notify you**, a
-switch each (on by default). Turn one off and it stops notifying on every device, the app and web
+**Per bot, and what matters.** **Notifications** lists this computer's bots under **Bots that notify you**, one
+choice each: **All messages** (the default), **Urgent only** or **Off**. It holds on every device, the app and web
 push alike; **Urgent only** lets through just the messages the bot marks urgent. The bot sets that
 itself (`priority` on its reply: `urgent` when you must see it now, `low` for what can wait); you
 change the setting only from your own signed-in session. In Android's own notification settings

@@ -47,12 +47,27 @@ scenes.push(
   }),
 )
 
-// Which bots notify: one switch each on Notifications, one bot narrowed to urgent only, one off. The phone
+// Which bots notify: one choice each on Notifications: All messages, Urgent only, Off. The phone
 // app's own message notifications row (above it) is the same page in the app.
 scenes.push(
-  shot('notify-per-bot-phone', 'Notifications on a phone: "Bots that notify you", a switch for each bot, gardenbot on for urgent only, notesbot off', 'home-channels', {
+  shot('notify-per-bot-phone', 'Notifications on a phone: "Bots that notify you", one choice for each bot: helperbot All messages, gardenbot Urgent only, notesbot Off', 'home-channels', {
     ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: inApp(on),
     then: `document.querySelectorAll('[data-testid=bot-notify-item]').length === 3`,
+  }),
+  shot('notify-per-bot-desktop', 'Notifications on a computer: one choice for each bot, helperbot All messages, gardenbot Urgent only, notesbot Off', 'home-channels', {
+    motion: 'reduce', size: [1100, 760], path: '/notifications', ready: `!!document.querySelector('[data-testid=notifications]')`,
+    then: `document.querySelectorAll('[data-testid=bot-notify-item]').length === 3`,
+  }),
+  shot('notify-per-bot-open-phone', 'Notifications on a phone: the three choices open for gardenbot, Urgent only ticked', 'home-channels', {
+    ...base, path: '/notifications', ready: `!!document.querySelector('[data-testid=notifications]')`,
+    act: async page => {
+      await inApp(on)(page)
+      // The scene kit re-measures with a resize event, which closes a select: keep it from reaching the page.
+      await page.evaluate(() => window.addEventListener('resize', e => e.stopImmediatePropagation(), true))
+      await page.locator('[data-testid=bot-notify-choice]').first().scrollIntoViewIfNeeded()
+      await page.locator('[data-testid=bot-notify-choice]').first().click()
+    },
+    then: `[...document.querySelectorAll('[role=option]')].map(o => o.textContent).join('|') === 'All messages|Urgent only|Off' && document.getAnimations().every(a => a.playState !== 'running')`,
   }),
 )
 

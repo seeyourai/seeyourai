@@ -5,7 +5,7 @@
 // owner's own signed-in session; older lines and files (no priority, no settings) mean normal / on.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createChatFeed, feedItemOf, type ChatFeed } from '../src/commands/chat-feed.ts'
@@ -155,6 +155,13 @@ describe(`GET and POST ${NOTIFY_SETTINGS_PATH}`, () => {
     expect(r.status).toBe(200)
     expect(((await r.json()) as { bots: { bot: string; mode: string }[] }).bots.find(b => b.bot === 'notesbot')!.mode).toBe('urgent')
     expect(JSON.parse(readFileSync(notifySettingsPath(home), 'utf8'))).toEqual({ bots: { notesbot: 'urgent' } })
+  })
+  test('a fresh install and a newly created bot start on All messages (on); a file with an explicit on reads the same', async () => {
+    expect(existsSync(notifySettingsPath(home))).toBe(false)
+    const fresh = (await (await call(owner))!.json()) as { bots: { mode: string }[] }
+    expect(fresh.bots.every(b => b.mode === 'on')).toBe(true)
+    writeFileSync(notifySettingsPath(home), JSON.stringify({ bots: { helperbot: 'on', notesbot: 'off' } }))
+    expect(readNotifyModes(home)).toEqual({ notesbot: 'off' })
   })
   test('reading needs full access; writing needs the owner’s own signed-in session', async () => {
     expect((await call({ access: 'login' }))!.status).toBe(403)
