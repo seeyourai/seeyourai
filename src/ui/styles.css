@@ -243,19 +243,19 @@ code, pre, .mono { font-family: var(--mono); }
 .page-crumb [aria-current] { color: var(--text); font-weight: 600; }
 
 /* Setup has the header at every width, with the brand and no Menu. */
-.shell.bare .topbar { display: flex; margin: -22px -24px 16px; padding: 6px 24px; }
+.shell.bare .topbar { display: flex; margin: -22px -24px 16px; padding: max(6px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) 6px max(24px, env(safe-area-inset-left)); }
 
 /* Below 1024px there is no column of bots: the header (with its Menu, which opens the same list) takes its
    place (hooks/use-mobile.ts has the same number). Stays in view as the page scrolls: the Menu is always one
    tap away. Above the page, under what pops over it (a modal is 60, the viewer 200, full-screen Talk 100). */
 @media (max-width: 1023px) {
-  .topbar { display: flex; position: sticky; top: 0; z-index: 25; background: var(--bg); margin: -22px -24px 16px; padding: 6px 24px; }
+  .topbar { display: flex; position: sticky; top: 0; z-index: 25; background: var(--bg); margin: -22px -24px 16px; padding: max(6px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) 6px max(24px, env(safe-area-inset-left)); }
 }
 
 /* The phone breakpoint; there is no bar at the bottom. */
 @media (max-width: 859px) {
   .app { padding: 0 14px calc(24px + env(safe-area-inset-bottom)); }
-  .topbar, .shell.bare .topbar { margin: 0 -14px 12px; padding: 6px 14px; }
+  .topbar, .shell.bare .topbar { margin: 0 -14px 12px; padding: max(6px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 6px max(14px, env(safe-area-inset-left)); }
   /* The descriptor beside the name is desktop chrome; on a phone the current view earns the space. */
   .wordmark .sub { display: none; }
   /* The week grid is for a wide screen; a phone has the list (/schedules/week still opens). */

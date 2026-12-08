@@ -20,6 +20,46 @@ export const scenes: Scene[] = [
       && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')
       && document.querySelectorAll('[data-testid="working"]').length === 2 && document.querySelectorAll('[data-testid="host-working"]').length === 2`,
   }),
+  // iPhone standalone (Add to Home Screen): simulated 59px top safe-area inset + display-mode: standalone.
+  // The topbar stays visible below the inset, and the page content starts below the topbar.
+  shot('home-standalone-phone', 'Home on an iPhone in standalone mode: top bar clears the top safe-area inset', 'bots', {
+    ...still, path: '/', size: [390, 844],
+    storage: { 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
+    ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && !!document.querySelector('.topbar')`,
+    act: async (page: Page) => {
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 59, left: 0, bottom: 34, right: 0 } })
+      const measure = () => page.evaluate(() => {
+        const bar = document.querySelector('.topbar')?.getBoundingClientRect()
+        const menu = document.querySelector('.topbar .menu-btn')?.getBoundingClientRect()
+        const mark = document.querySelector('.topbar .wordmark')?.getBoundingClientRect()
+        const h1 = document.querySelector('.app h1')?.getBoundingClientRect()
+        return {
+          bar: bar && { top: bar.top, left: bar.left, right: bar.right, bottom: bar.bottom, height: bar.height },
+          menu: menu && { top: menu.top, bottom: menu.bottom },
+          mark: mark && { top: mark.top, bottom: mark.bottom },
+          h1: h1 && { top: h1.top },
+        }
+      })
+      await until(page, `parseFloat(getComputedStyle(document.querySelector('.topbar')).paddingTop) >= 59`, false, 'top safe-area inset applied')
+      const atTop = await measure()
+      if (!atTop.bar || atTop.bar.top < 0 || atTop.bar.left < 0 || atTop.bar.right > 390 || atTop.bar.bottom > 844) {
+        throw new Error(`topbar outside viewport: ${JSON.stringify(atTop.bar)}`)
+      }
+      if (!atTop.menu || atTop.menu.top < 59 || !atTop.mark || atTop.mark.top < 59) {
+        throw new Error(`topbar controls sit inside 59px safe-area inset: ${JSON.stringify(atTop)}`)
+      }
+      if (!atTop.h1 || atTop.h1.top < atTop.bar.bottom) {
+        throw new Error(`page heading overlaps topbar: ${JSON.stringify(atTop)}`)
+      }
+      await page.evaluate(() => window.scrollTo(0, 200))
+      const scrolled = await measure()
+      if (!scrolled.bar || Math.abs(scrolled.bar.top) > 1 || !scrolled.menu || scrolled.menu.top < 59) {
+        throw new Error(`topbar did not stay pinned below inset while scrolled: ${JSON.stringify(scrolled)}`)
+      }
+      await page.evaluate(() => window.scrollTo(0, 0))
+    },
+  }),
   // The phone's Menu open on Home (the picture of Home as it is shut is home-phone): the bot list as a
   // sheet (Everything, the bots, homebot that needs you first, researchbot working next), then the places,
   // the Other section (one label, every page at the same level, Notifications first), then Back, Forward and Reload. The scene also tries what a finger and a keyboard do,

@@ -168,6 +168,10 @@ describe('no bottom tab bar', () => {
     const css = readFileSync(join(import.meta.dir, '../src/ui/styles.css'), 'utf8')
     expect(css).not.toMatch(/^footer\s*\{/m)
     expect(css).toMatch(/\.shell\.talk-shell\s*\{[^}]*height:\s*100dvh;[^}]*overflow:\s*hidden/)
+    // Standalone / notched iPhone: every visible .topbar rule clears env(safe-area-inset-top).
+    expect(css).toMatch(/\.shell\.bare \.topbar\s*\{[^}]*padding:\s*max\(6px,\s*env\(safe-area-inset-top\)\)/)
+    expect(css).toMatch(/@media \(max-width:\s*1023px\)\s*\{\s*\.topbar\s*\{[^}]*padding:\s*max\(6px,\s*env\(safe-area-inset-top\)\)/)
+    expect(css).toMatch(/@media \(max-width:\s*859px\)\s*\{[\s\S]*?\.topbar,\s*\.shell\.bare \.topbar\s*\{[^}]*padding:\s*max\(6px,\s*env\(safe-area-inset-top\)\)/)
   })
 
   test('every route has the one header, with the one Menu button (closed to begin with) and the brand', () => {
