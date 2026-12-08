@@ -298,11 +298,11 @@ const draw = (o: Partial<Props> = {}) => renderToStaticMarkup(createElement(Time
 describe('what the list draws', () => {
   test('a real list, with the days as headings and the times as <time> with a full stamp', () => {
     const html = draw({ everyLine: true })
-    expect(html).toContain('<ol class="tl-list">')
-    expect(html.match(/<li /g)?.length).toBe(3)
-    expect(html).toContain('<h3 class="tl-day-h">Today</h3>')
-    expect(html).toContain('<h3 class="tl-day-h">Yesterday</h3>')
-    expect(html).toMatch(/<time datetime="[^"]+" title="[^"]*2026[^"]*">/i)
+    expect(html.match(/role="list"/g)?.length).toBe(2) // one list a day
+    expect(html.match(/role="listitem"/g)?.length).toBe(3)
+    expect(html).toMatch(/<h3 [^>]*>Today<\/h3>/)
+    expect(html).toMatch(/<h3 [^>]*>Yesterday<\/h3>/)
+    expect(html).toMatch(/<time [^>]*datetime="[^"]+" title="[^"]*2026[^"]*">/i)
   })
   test('each title is a link to its card on its bot\'s board; a title is text, never markup', () => {
     const html = draw({ everyLine: true })
@@ -323,7 +323,7 @@ describe('what the list draws', () => {
   test('in Status changes a row with lines to open has a closed button; one with none has no button', () => {
     const extra = ev('note', { ts: local(6, 18), bot: 'alphabot', id: 'task-3', title: 'Water the ferns', text: 'Bought the fertiliser.' })
     const html = draw({ events: [...SAMPLE, extra] })
-    expect(html.match(/<button[^>]*class="tl-expand"/g)?.length).toBe(2) // the finished line (note before it) and the started one (note after it)
+    expect(html.match(/<button[^>]*class="[^"]*\btl-expand\b/g)?.length).toBe(2) // the finished line (note before it) and the started one (note after it)
     expect(html).toContain('aria-expanded="false"')
     expect(html.match(/Details \(1\)/g)?.length).toBe(2)
     expect(html).not.toContain('Bought the fertiliser') // closed until tapped
@@ -332,7 +332,7 @@ describe('what the list draws', () => {
   test('on one card\'s page every line is listed and there are no buttons', () => {
     const extra = ev('note', { ts: local(6, 18), bot: 'alphabot', id: 'task-3', title: 'Water the ferns', text: 'Bought the fertiliser.' })
     const html = draw({ everyLine: true, events: [...SAMPLE, extra] })
-    expect(html.match(/<li /g)?.length).toBe(4)
+    expect(html.match(/role="listitem"/g)?.length).toBe(4)
     expect(html).toContain('Bought the fertiliser')
     expect(html).not.toContain('tl-expand')
   })
@@ -345,19 +345,19 @@ describe('what the list draws', () => {
   test('a note shows its text', () => expect(draw({ everyLine: true })).toContain('Out of stock until Friday.'))
   test('who made it: the bot and you are marked; unknown is not printed', () => {
     const html = draw({ everyLine: true })
-    expect(html).toContain('tl-by" title="Changed by the bot">bot<')
-    expect(html).toContain('tl-by" title="Changed from the dashboard">you<')
+    expect(html).toContain('title="Changed by the bot">bot<')
+    expect(html).toContain('title="Changed from the dashboard">you<')
     expect(html).not.toContain('unknown')
-    expect(html.match(/class="tl-by"/g)?.length).toBe(2)
+    expect(html.match(/data-slot="badge"/g)?.length).toBe(2)
   })
   test('a status change is marked as the strong kind', () => {
     const html = draw({ everyLine: true })
-    expect(html.match(/tl-row is-status/g)?.length).toBe(2)
-    expect(html.match(/<li class="tl-row"/g)?.length).toBe(1)
+    expect(html.match(/\bis-status\b/g)?.length).toBe(2)
+    expect(html.match(/\btl-row\b/g)?.length).toBe(3)
   })
   test('only the status changes are listed', () => {
     const html = draw()
-    expect(html.match(/<li /g)?.length).toBe(2)
+    expect(html.match(/role="listitem"/g)?.length).toBe(2)
     expect(html).not.toContain('Out of stock')
   })
   test('with no status change loaded it says so, and offers older ones if there are some', () => {
@@ -378,7 +378,7 @@ describe('what the list draws', () => {
   test('with nothing yet: one sentence', () => {
     const html = draw({ events: [] })
     expect(html).toContain(EMPTY_TEXT)
-    expect(html).not.toContain('<li')
+    expect(html).not.toContain('listitem')
     expect(html).not.toContain('Status changes')
     expect(EMPTY_TEXT.split('. ').length).toBe(1)
   })

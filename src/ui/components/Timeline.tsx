@@ -16,6 +16,14 @@ import { isRemoteBot } from '../chat-timeline.ts'
 import { BotName } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
 import { LinkedText } from './LinkedText.tsx'
+import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Item, ItemGroup } from '@/components/ui/item'
+
+/** A line's reason or note: set in under the line it belongs to. */
+const QUOTE = 'm-0 mt-1 border-l-2 border-border pl-2.5 text-[13px] leading-snug text-dim [overflow-wrap:anywhere]'
 
 /** Lines asked for at a time: the most the feed gives in one answer, so a night of work shows without "Load older". */
 const PAGE = 200
@@ -30,30 +38,38 @@ export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEve
   const listId = useId()
   const by = byLabel(e.by)
   return (
-    <li className={`tl-row${s.strong ? ' is-status' : ''}`} data-kind={e.kind} data-tone={s.tone}>
-      <div className="tl-meta">
-        <time dateTime={e.ts} title={stamp(e.ts)}>{clockOf(e.ts)}</time>
-        {showBot && <span className="tl-bot"><BotName bot={e.bot} picture /></span>}
-        {by && <span className="tl-by" title={by.title}>{by.word}</span>}
+    // `tl-row`, `is-status`, `tl-expand`, `tl-details` and `tl-bot` carry no rules: the media scenes look for them.
+    <Item role="listitem" size="xs" data-kind={e.kind} data-tone={s.tone}
+      className={cn(
+        'tl-row flex-col items-stretch gap-0.5 rounded-none border-x-0 border-t-0 border-b-line-soft px-3 pt-2.5 pb-2.5 last:border-b-0',
+        s.strong && 'is-status shadow-[inset_3px_0_0_var(--border)]',
+        s.strong && s.tone === 'done' && 'shadow-[inset_3px_0_0_var(--ok)]',
+        s.strong && s.tone === 'start' && 'shadow-[inset_3px_0_0_var(--info)]',
+      )}>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-faint tabular-nums">
+        <time className="whitespace-nowrap" dateTime={e.ts} title={stamp(e.ts)}>{clockOf(e.ts)}</time>
+        {showBot && <span className="tl-bot min-w-0 font-mono text-dim"><BotName bot={e.bot} picture /></span>}
+        {by && <Badge variant="outline" className="ml-auto text-dim" title={by.title}>{by.word}</Badge>}
       </div>
-      <div className="tl-line">
-        {s.lead}<Link className="tl-card" to={cardHref(e)}>{e.title}</Link>{s.tail}
+      <div className={cn('text-[13px] leading-snug text-dim [overflow-wrap:anywhere]', s.strong && 'text-[15px] font-semibold text-foreground', s.strong && s.tone === 'done' && 'text-ok')}>
+        {s.lead}<Link className="text-foreground underline decoration-border underline-offset-3 hover:decoration-dim" to={cardHref(e)}>{e.title}</Link>{s.tail}
       </div>
-      {s.text && <blockquote className="tl-quote"><LinkedText text={s.text} links /></blockquote>}
-      {s.why && <blockquote className="tl-quote tl-why">{s.why}</blockquote>}
+      {s.text && <blockquote className={QUOTE}><LinkedText text={s.text} links /></blockquote>}
+      {s.why && <blockquote className={cn(QUOTE, "before:text-faint before:content-['Why:_']")}>{s.why}</blockquote>}
       {details.length > 0 && (
         <>
-          <button type="button" className="tl-expand" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>
+          <Button type="button" variant="ghost" size="sm" className="tl-expand -mx-1 -mb-1.5 mt-0.5 w-fit gap-1.5 px-1 text-[12.5px] hover:bg-transparent aria-expanded:bg-transparent" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>
+            <span aria-hidden className={cn('inline-block text-[11px] transition-transform motion-reduce:transition-none', open && 'rotate-90')}>&#9656;</span>
             {open ? 'Hide details' : `Details (${details.length})`}
-          </button>
+          </Button>
           {open && (
-            <ol className="tl-details" id={listId} aria-label="Details">
+            <ItemGroup className="tl-details mt-2 mb-0.5 gap-0 border-l-2 border-border pl-2.5" id={listId} aria-label="Details">
               {details.map((d, i) => <TimelineRow key={`${d.ts}/${d.kind}/${i}`} e={d} showBot={false} statuses={statuses} />)}
-            </ol>
+            </ItemGroup>
           )}
         </>
       )}
-    </li>
+    </Item>
   )
 }
 
@@ -81,24 +97,26 @@ export function Timeline({ events, now, showBot, statuses, cursor, onMore, busy 
   const shown = everyLine ? [...events] : statusEvents(events)
   const groups = groupByDay(shown, now)
   return (
-    <div className="tl" data-testid="timeline">
+    <div className="tl min-[860px]:max-w-[760px]" data-testid="timeline">
       {events.length === 0 ? (
         <Empty><span data-testid="timeline-empty">{EMPTY_TEXT}</span></Empty>
       ) : groups.length === 0 ? (
         <Empty>No status changes in what is loaded yet.</Empty>
       ) : (
         groups.map(g => (
-          <section key={g.key} className="tl-day" aria-label={g.label}>
-            <h3 className="tl-day-h">{g.label}</h3>
-            <ol className="tl-list">
-              {g.events.map((e, i) => <TimelineRow key={`${e.ts}/${e.bot}/${e.id}/${e.kind}/${i}`} e={e} showBot={showBot} statuses={statuses}
-                details={everyLine ? undefined : detailsOf(events, e)} />)}
-            </ol>
+          <section key={g.key} className="mb-1.5" aria-label={g.label}>
+            <h3 className="mt-[18px] mr-0.5 mb-1.5 ml-0.5 text-[11px] font-semibold tracking-[.09em] text-faint uppercase">{g.label}</h3>
+            <Card className="gap-0 py-0">
+              <ItemGroup className="gap-0">
+                {g.events.map((e, i) => <TimelineRow key={`${e.ts}/${e.bot}/${e.id}/${e.kind}/${i}`} e={e} showBot={showBot} statuses={statuses}
+                  details={everyLine ? undefined : detailsOf(events, e)} />)}
+              </ItemGroup>
+            </Card>
           </section>
         ))
       )}
       {error && <ErrorBox error={error} />}
-      {cursor && <button type="button" className="tl-more" disabled={busy} onClick={onMore}>{busy ? 'Loading…' : 'Load older'}</button>}
+      {cursor && <Button type="button" variant="outline" className="mt-3.5 w-full border-dashed bg-transparent" disabled={busy} onClick={onMore}>{busy ? 'Loading…' : 'Load older'}</Button>}
     </div>
   )
 }
