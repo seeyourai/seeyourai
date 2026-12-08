@@ -37,6 +37,18 @@ export const parseRanFrontmatter = (text: string): string | null => parseFrontma
 /** The `missed:` field of the FIRST `---`-delimited frontmatter block, unquoted; null if there is none. */
 export const parseMissedFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'missed')
 
+/** The `starts:` field of the FIRST `---`-delimited frontmatter block, unquoted; null if there is none. */
+export const parseStartsFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'starts')
+
+/** The `ends:` field of the FIRST `---`-delimited frontmatter block, unquoted; null if there is none. */
+export const parseEndsFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'ends')
+
+/** The `count:` field of the FIRST `---`-delimited frontmatter block, unquoted; null if there is none. */
+export const parseCountFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'count')
+
+/** The `runs:` field of the FIRST `---`-delimited frontmatter block, unquoted; null if there is none. */
+export const parseRunsFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'runs')
+
 /** Does the frontmatter say `enabled: false`: a paused schedule. Absent, or anything else, is on. */
 export function isPaused(text: string): boolean {
   return parseFrontmatterKey(text, 'enabled')?.trim().toLowerCase() === 'false'

@@ -224,9 +224,9 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
         </div>
         {rows.length === 0 && <div className="text-xs text-faint">No schedule matches.</div>}
         <ItemGroup className="-mx-4 w-auto gap-0">
-          {rows.map(({ bot, name, last, paused, at, ran, missed, invalid, human }) => {
+          {rows.map(({ bot, name, last, paused, at, ran, missed, ended, invalid, human }) => {
             const d = last && describeRunView(last)
-            const tone = invalid || missed ? RUN_TONE.err : ran ? RUN_TONE.ok : paused || !d ? 'text-faint' : d.tone && RUN_TONE[d.tone]
+            const tone = invalid || missed ? RUN_TONE.err : ran ? RUN_TONE.ok : paused || ended || !d ? 'text-faint' : d.tone && RUN_TONE[d.tone]
             return (
               <ScheduleLink bot={bot} schedule={name} className="run-row flex-nowrap rounded-none border-x-0 border-t-0 border-b-line-soft px-4 last:border-b-0" key={`${bot}-${name}`}>
                 <BotPicture bot={bot} size="xs" />
@@ -237,6 +237,7 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                       {paused && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
                       {!paused && ran && <Badge variant="outline" data-testid="done-badge">done</Badge>}
                       {!paused && missed && <Badge variant="destructive" data-testid="missed-badge">missed</Badge>}
+                      {!paused && ended && <Badge variant="outline" data-testid="ended-badge">ended</Badge>}
                       {!paused && at && !ran && !missed && <Badge variant="outline" data-testid="once-badge">once</Badge>}
                     </span>
                     <span className="text-xs text-faint">{botLabel(bot)}</span>
@@ -246,9 +247,10 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                       : invalid ? <><span className="run-mark inline-block w-[1em] text-center font-bold">✕</span> {invalid}</>
                         : ran ? <><span className="run-mark inline-block w-[1em] text-center font-bold">✓</span> done · {human ?? at}</>
                           : missed ? <><span className="run-mark inline-block w-[1em] text-center font-bold">○</span> missed · {human ?? at}</>
-                            : d ? <><span className="run-mark inline-block w-[1em] text-center font-bold">{d.mark}</span> {d.text}</>
-                              : at && human ? human
-                                : `no runs in the last ${data.days} days`}
+                            : ended ? <><span className="run-mark inline-block w-[1em] text-center font-bold">·</span> Ended{human ? ` · ${human}` : ''}</>
+                              : d ? <><span className="run-mark inline-block w-[1em] text-center font-bold">{d.mark}</span> {d.text}</>
+                                : at && human ? human
+                                  : `no runs in the last ${data.days} days`}
                   </div>
                 </div>
                 <Chevron bot={bot} />

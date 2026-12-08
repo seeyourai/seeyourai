@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement as h, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { blankForm, formCron, formFromCron, formProblem, promptSize, setAdvanced } from '../src/ui/schedule-form.ts'
+import { blankForm, formCron, formFromCron, formProblem, promptSize, setCustomKind, setRepeat } from '../src/ui/schedule-form.ts'
 import { listRows } from '../src/ui/schedule-list.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
@@ -17,36 +17,43 @@ const NOW = new Date(2026, 11, 7, 10, 0)
 
 describe('the form state', () => {
   test('each simple choice makes its cron line and its words', () => {
-    const f = blankForm('helperbot')
-    expect(formCron(f)).toEqual({ cron: '0 9 * * *', words: 'Every day at 09:00' })
-    expect(formCron({ ...f, kind: 'weekdays', time: '07:30' })).toEqual({ cron: '30 7 * * 1-5', words: 'Every weekday at 07:30' })
-    expect(formCron({ ...f, kind: 'minutes', every: 10 })).toEqual({ cron: '*/10 * * * *', words: 'Every 10 minutes' })
-    expect(formCron({ ...f, kind: 'hourly', minute: 45 })).toEqual({ cron: '45 * * * *', words: 'Every hour at :45' })
-    expect(formCron({ ...f, kind: 'weekly', days: [6, 1], time: '18:05' })).toEqual({ cron: '5 18 * * 1,6', words: 'Every Monday and Saturday at 18:05' })
+    const f = blankForm('helperbot', NOW)
+    expect(formCron(f, NOW)).toEqual({ cron: '0 9 * * *', words: 'Every day at 09:00' })
+    expect(formCron({ ...f, repeat: 'weekdays', time: '07:30' }, NOW)).toEqual({ cron: '30 7 * * 1-5', words: 'Every weekday at 07:30' })
+    expect(formCron({ ...f, repeat: 'weekly', starts: '2026-12-08', time: '08:00' }, NOW)).toEqual({ cron: '0 8 * * 2', words: 'Every Tuesday at 08:00' })
+    expect(formCron({ ...f, repeat: 'monthly', starts: '2026-12-15', time: '09:30' }, NOW)).toEqual({ cron: '30 9 15 * *', words: 'Monthly on day 15 at 09:30' })
+    expect(formCron({ ...f, repeat: 'custom', customKind: 'minutes', every: 10 }, NOW)).toEqual({ cron: '*/10 * * * *', words: 'Every 10 minutes' })
+    expect(formCron({ ...f, repeat: 'custom', customKind: 'hourly', minute: 45 }, NOW)).toEqual({ cron: '45 * * * *', words: 'Every hour at :45' })
+    expect(formCron({ ...f, repeat: 'custom', customKind: 'everyDays', everyDays: 3, time: '10:00' }, NOW)).toEqual({ cron: '0 10 */3 * *', words: 'Every 3 days at 10:00' })
+    expect(formCron({ ...f, repeat: 'custom', customKind: 'weekly', days: [6, 1], time: '18:05' }, NOW)).toEqual({ cron: '5 18 * * 1,6', words: 'Every Monday and Saturday at 18:05' })
   })
   test('a time left empty, or no day chosen, is a problem and not a line', () => {
-    const f = blankForm('helperbot')
-    expect(formCron({ ...f, time: '' })).toHaveProperty('problem')
-    expect(formCron({ ...f, kind: 'weekly', days: [] })).toEqual({ problem: 'Pick at least one day.' })
+    const f = blankForm('helperbot', NOW)
+    expect(formCron({ ...f, time: '' }, NOW)).toHaveProperty('problem')
+    expect(formCron({ ...f, repeat: 'custom', customKind: 'weekly', days: [] }, NOW)).toEqual({ problem: 'Pick at least one day.' })
   })
-  test('Advanced: the typed line is what is saved, checked, and spaces are tidied', () => {
-    const f = { ...blankForm('helperbot'), advanced: true, cron: '  */20   9-17 * * 1-5 ' }
-    expect(formCron(f)).toEqual({ cron: '*/20 9-17 * * 1-5', words: '*/20 9-17 * * 1-5' })
-    expect(formCron({ ...f, cron: '61 * * * *' })).toHaveProperty('problem')
+  test('Custom cron: the typed line is what is saved, checked, and spaces are tidied', () => {
+    const f = { ...blankForm('helperbot', NOW), repeat: 'custom' as const, customKind: 'cron' as const, cron: '  */20   9-17 * * 1-5 ' }
+    expect(formCron(f, NOW)).toEqual({ cron: '*/20 9-17 * * 1-5', words: '*/20 9-17 * * 1-5' })
+    expect(formCron({ ...f, cron: '61 * * * *' }, NOW)).toHaveProperty('problem')
   })
-  test('the switch keeps the line the simple choices make, and goes back only when the line is one', () => {
-    const f = { ...blankForm('helperbot'), kind: 'weekdays' as const, time: '07:30' }
-    const on = setAdvanced(f, true)
-    expect(on).toMatchObject({ advanced: true, cron: '30 7 * * 1-5' })
-    expect(setAdvanced({ ...on, cron: '30 7 * * 1-5' }, false)).toMatchObject({ advanced: false, kind: 'weekdays', time: '07:30' })
-    expect(setAdvanced({ ...on, cron: '*/7 * * * *' }, false)).toMatchObject({ advanced: false, kind: 'weekdays' })
+  test('switching to Custom cron keeps the line, and switching back restores the structured control when it fits', () => {
+    const f = { ...blankForm('helperbot', NOW), repeat: 'weekdays' as const, time: '07:30' }
+    const custom = setRepeat(f, 'custom', NOW)
+    expect(custom).toMatchObject({ repeat: 'custom', cron: '30 7 * * 1-5' })
+    const raw = setCustomKind({ ...custom, customKind: 'weekly' }, 'cron', NOW)
+    expect(raw).toMatchObject({ repeat: 'custom', customKind: 'cron', cron: '30 7 * * 1-5' })
+    expect(setCustomKind({ ...raw, cron: '5 18 * * 1,6' }, 'weekly', NOW)).toMatchObject({ repeat: 'custom', customKind: 'weekly', days: [1, 6], time: '18:05' })
+    expect(setCustomKind({ ...raw, cron: '*/7 * * * *' }, 'weekly', NOW)).toMatchObject({ repeat: 'custom', customKind: 'weekly' })
   })
-  test('an existing cron fills the form: a simple choice, or Advanced', () => {
-    const base = blankForm('helperbot')
-    expect(formFromCron(base, '0 8 * * 1,3')).toMatchObject({ advanced: false, kind: 'weekly', days: [1, 3], time: '08:00' })
-    expect(formFromCron(base, '*/5 * * * *')).toMatchObject({ kind: 'minutes', every: 5 })
-    expect(formFromCron(base, '0 9 1 * *')).toMatchObject({ advanced: true, cron: '0 9 1 * *' })
-    expect(formFromCron(base, null)).toMatchObject({ advanced: true, cron: '' })
+  test('an existing cron fills the form: a preset or Custom', () => {
+    const base = blankForm('helperbot', NOW)
+    expect(formFromCron(base, '0 8 * * 1,3')).toMatchObject({ repeat: 'custom', customKind: 'weekly', days: [1, 3], time: '08:00' })
+    expect(formFromCron(base, '*/5 * * * *')).toMatchObject({ repeat: 'custom', customKind: 'minutes', every: 5 })
+    expect(formFromCron(base, '0 9 * * 2', { starts: '2026-12-08' })).toMatchObject({ repeat: 'weekly', starts: '2026-12-08', time: '09:00' })
+    expect(formFromCron(base, '0 9 15 * *', { starts: '2026-12-15' })).toMatchObject({ repeat: 'monthly', starts: '2026-12-15', time: '09:00' })
+    expect(formFromCron(base, '0 9 1 * *')).toMatchObject({ repeat: 'custom', customKind: 'cron', cron: '0 9 1 * *' })
+    expect(formFromCron(base, null)).toMatchObject({ repeat: 'custom', customKind: 'cron', cron: '' })
   })
   test('what stops a save, in the order the form reads', () => {
     const ok = { ...blankForm('helperbot'), title: 'Brief', prompt: 'Do it.' }
@@ -70,26 +77,27 @@ describe('the markup', () => {
   const fields = (value: object, mode = 'create', pv: unknown = preview) => draw(h(ScheduleFields, { value: { ...blankForm('helperbot'), ...value }, onChange() {}, mode, bots: ['helperbot', 'researchbot'], preview: pv }))
 
   test('a new schedule: bot, title, when, prompt, and the plain-words preview with the next three times and the zone', () => {
-    const m = fields({ kind: 'weekdays', time: '07:30', prompt: 'Hello' })
-    for (const part of ['data-testid="sf-bot"', 'id="sf-title"', 'data-testid="sf-kind"', 'id="sf-time"', 'id="sf-prompt"', 'data-testid="sf-advanced"']) expect(m).toContain(part)
+    const m = fields({ repeat: 'weekdays', time: '07:30', prompt: 'Hello' })
+    for (const part of ['data-testid="sf-bot"', 'id="sf-title"', 'data-testid="sf-repeat"', 'data-testid="sf-starts"', 'id="sf-time"', 'data-testid="sf-ends-mode"', 'id="sf-prompt"']) expect(m).toContain(part)
     expect(m).toContain('Every weekday at 07:30')
     expect(m).toContain('Next: Tue, Dec 8, 07:30 · Wed, Dec 9, 07:30 · Thu, Dec 10, 07:30')
     expect(m).toContain('(Europe/Example)')
     expect(m).toContain('0.0 KB of 15.0 KB')
     expect(m).not.toContain('id="sf-cron"')
     // shadcn's parts, not hand-made ones
-    for (const slot of ['data-slot="select-trigger"', 'data-slot="switch"', 'data-slot="textarea"', 'data-slot="input"', 'data-slot="label"']) expect(m).toContain(slot)
+    for (const slot of ['data-slot="select-trigger"', 'data-slot="textarea"', 'data-slot="input"', 'data-slot="label"']) expect(m).toContain(slot)
   })
-  test('the choice shows its own field: minutes, hourly, days of the week', () => {
-    expect(fields({ kind: 'minutes' })).toContain('id="sf-every"')
-    expect(fields({ kind: 'hourly' })).toContain('id="sf-minute"')
-    const w = fields({ kind: 'weekly', days: [1, 3] })
+  test('the custom choice shows its own field: minutes, hourly, every N days, days of the week', () => {
+    expect(fields({ repeat: 'custom', customKind: 'minutes' })).toContain('id="sf-every"')
+    expect(fields({ repeat: 'custom', customKind: 'hourly' })).toContain('id="sf-minute"')
+    expect(fields({ repeat: 'custom', customKind: 'everyDays' })).toContain('id="sf-every-days"')
+    const w = fields({ repeat: 'custom', customKind: 'weekly', days: [1, 3] })
     expect(w).toContain('aria-label="Days"')
     expect(w.match(/aria-pressed="true"/g)).toHaveLength(2)
     expect(w.match(/aria-pressed="false"/g)).toHaveLength(5)
   })
-  test('Advanced reveals the cron field and hides the simple ones', () => {
-    const m = fields({ advanced: true, cron: '*/5 * * * *' })
+  test('Custom cron reveals the cron field and hides the time-of-day field', () => {
+    const m = fields({ repeat: 'custom', customKind: 'cron', cron: '*/5 * * * *' })
     expect(m).toContain('id="sf-cron"')
     expect(m).toContain('value="*/5 * * * *"')
     expect(m).not.toContain('id="sf-time"')

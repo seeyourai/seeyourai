@@ -3,9 +3,9 @@
 // never reached it), alpha two.
 
 import type { Page } from 'playwright-core'
-import { shot, type Scene } from '../scene-kit.ts'
+import { shot, until, type Scene, type SceneEnv } from '../scene-kit.ts'
 
-const ROWS = 9
+const ROWS = 10
 const READY = `document.querySelectorAll('.run-row').length === ${ROWS} && !!document.querySelector('.runs-summary')`
 /** What the list remembers (src/ui/schedule-list.ts PREFS_KEY): one bot, problems first. */
 const LIST_PREFS = { 'sya:schedules-list': JSON.stringify({ bot: 'helperbot', problemsFirst: true }) }
@@ -16,20 +16,34 @@ async function fillNewSchedule(page: Page): Promise<void> {
   await page.click('[data-testid=new-schedule]')
   await page.waitForSelector('[data-testid=schedule-form]')
   await page.fill('#sf-title', 'Water the plants')
-  await page.click('[data-testid=sf-kind]')
-  await page.getByRole('option', { name: 'Every weekday' }).click()
+  await page.click('[data-testid=sf-repeat]')
+  await page.getByRole('option', { name: 'Every weekday (Mon–Fri)' }).click()
   await page.fill('#sf-time', '07:30')
   await page.fill('#sf-prompt', 'Remind me to water the plants on the balcony, and say if the forecast is dry for the week.')
 }
-/** The New schedule form switched to Once, with a date and time. */
+/** The New schedule form switched to Does not repeat, with a date and time. */
 async function fillOnceSchedule(page: Page): Promise<void> {
   await page.click('[data-testid=new-schedule]')
   await page.waitForSelector('[data-testid=schedule-form]')
   await page.fill('#sf-title', 'Dentist appointment')
-  await page.click('[data-testid=sf-mode-once]')
-  await page.waitForSelector('#sf-date')
+  await page.click('[data-testid=sf-repeat]')
+  await page.getByRole('option', { name: 'Does not repeat' }).click()
+  await page.waitForSelector('#sf-starts')
+  const cur = await page.inputValue('#sf-starts')
+  const d = new Date(`${cur}T12:00:00`)
+  d.setDate(d.getDate() + 2)
+  await page.fill('#sf-starts', d.toISOString().slice(0, 10))
   await page.fill('#sf-time', '08:00')
   await page.fill('#sf-prompt', 'Remind Alex about the dentist appointment.')
+}
+/** Open `/schedules` on a phone, run `act` to open a Select, wait for `[role=listbox]`, and screenshot without firing `resize`. */
+async function openSelectShot(env: SceneEnv, act: (page: Page) => Promise<void>): Promise<Uint8Array> {
+  const page = await env.page({ url: `${env.url}/schedules`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
+  await until(page, READY, true, 'schedules list')
+  await act(page)
+  await until(page, `!!document.querySelector('[role=listbox]')`, true, 'select open')
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))))
+  return await page.screenshot({ type: 'png' })
 }
 const FORM_READY = `!!document.querySelector('[data-testid=sf-preview]') && document.querySelector('[data-testid=sf-preview]').innerText.includes('Every weekday at 07:30') && document.querySelector('[data-testid=sf-preview]').innerText.includes('Next:')`
 const ONCE_READY = `!!document.querySelector('[data-testid=sf-preview]') && document.querySelector('[data-testid=sf-preview]').innerText.includes('once,')`
@@ -39,14 +53,14 @@ export const scenes: Scene[] = [
   shot('schedule-runs', 'Schedules: did each schedule run today, and why not', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [1340, 900], ready: READY, clip: '[data-slot=card]:has(.runs-summary)', pad: [40, 12, 12] }),
   shot('schedule-runs-phone', 'Did they run, on a phone', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [390, 844], ready: READY }),
   shot('schedule-list-desktop', 'Schedules: one bot, problems first (desktop)', 'schedule-runs', {
-    motion: 'reduce', path: '/schedules', size: [1100, 620], storage: LIST_PREFS,
-    ready: `document.querySelectorAll('.run-row').length === 7 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]')`,
+    motion: 'reduce', path: '/schedules', size: [1100, 660], storage: LIST_PREFS,
+    ready: `document.querySelectorAll('.run-row').length === 8 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]')`,
     final: `[...document.querySelectorAll('.run-name')].map(e => e.textContent).slice(0, 3).join() === 'inbox-digest,nightly-backup,tidy-notes'`,
     trim: true,
   }),
   shot('schedule-list-phone', 'Schedules: one bot, problems first (phone)', 'schedule-runs', {
     motion: 'reduce', path: '/schedules', size: [390, 844], storage: LIST_PREFS,
-    ready: `document.querySelectorAll('.run-row').length === 7 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]')`,
+    ready: `document.querySelectorAll('.run-row').length === 8 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]') && !!document.querySelector('[data-testid=ended-badge]')`,
     trim: true,
   }),
   shot('schedule-detail-desktop', "One schedule's page: prompt, timing and runs (desktop)", 'schedule-runs', {
@@ -63,10 +77,32 @@ export const scenes: Scene[] = [
     motion: 'reduce', path: '/schedules', size: [390, 844], ready: READY, act: fillNewSchedule, then: FORM_READY,
     final: `!!document.querySelector('[data-testid=sf-save]')`,
   }),
-  shot('schedule-once-phone', 'New schedule: Once mode with date and time picker (phone)', 'schedule-runs', {
+  shot('schedule-once-phone', 'New schedule: Does not repeat with date and time picker (phone)', 'schedule-runs', {
     motion: 'reduce', path: '/schedules', size: [390, 844], ready: READY, act: fillOnceSchedule, then: ONCE_READY,
     final: `!!document.querySelector('[data-testid=sf-save]')`,
   }),
+  {
+    name: 'schedule-repeat-open-phone',
+    file: 'schedule-repeat-open-phone.webp',
+    about: 'New schedule: Repeat select options (phone)',
+    stage: 'schedule-runs',
+    shoot: env => openSelectShot(env, async page => {
+      await page.click('[data-testid=new-schedule]')
+      await page.waitForSelector('[data-testid=schedule-form]')
+      await page.fill('#sf-title', 'Water the plants')
+      await page.click('[data-testid=sf-repeat]')
+    }),
+  },
+  {
+    name: 'schedule-ends-phone',
+    file: 'schedule-ends-phone.webp',
+    about: 'New schedule: Ends options (phone)',
+    stage: 'schedule-runs',
+    shoot: env => openSelectShot(env, async page => {
+      await fillNewSchedule(page)
+      await page.click('[data-testid=sf-ends-mode]')
+    }),
+  },
   shot('schedule-actions-desktop', "A paused schedule's page: edit, run now, resume, delete (desktop)", 'schedule-runs', {
     motion: 'reduce', path: '/schedules/helperbot/photo-sort', size: [1100, 700], ready: PAUSED_DETAIL, clip: '.sd > [data-slot=card]', pad: [12, 12, 12],
   }),

@@ -175,6 +175,7 @@ the tomatoes"), offer ONCE to make it a routine, at the end of that same reply, 
   A typed answer ("make it 7:30") works as well.
 - **Yes:** make the schedule the normal way and say the time back:
   `seeyourai schedules add <you> --title "Weather check" --cron "0 8 * * 1-5" --prompt "Check the weather and tell Alex."`
+  For bounded routines, add `--starts YYYY-MM-DD`, `--ends YYYY-MM-DD` (inclusive), and/or `--count N` (whichever comes first).
   Write the prompt as the instruction you will be given later, with no need for this conversation.
   It refuses a bad cron or a taken name; fix and retry. Then confirm in plain words: "Done: weekdays
   at 8:00. You can pause or remove it in the Schedules tab."

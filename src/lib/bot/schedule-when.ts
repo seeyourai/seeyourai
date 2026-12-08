@@ -19,11 +19,15 @@ export type When =
   | { kind: 'weekdays'; hour: number; minute: number }
   /** days: 0 = Sunday … 6 = Saturday, sorted, at least one. */
   | { kind: 'weekly'; days: number[]; hour: number; minute: number }
+  /** every: 2..31 days of the month (`*\/N`). */
+  | { kind: 'everyDays'; every: number; hour: number; minute: number }
+  /** day: 1..31 day of the month. */
+  | { kind: 'monthly'; day: number; hour: number; minute: number }
 
 /** The "every N minutes" choices: the ones that divide the hour, so the gaps are even. */
 export const MINUTE_STEPS = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30] as const
 
-const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 export const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -41,6 +45,12 @@ export function whenProblem(w: When): string | null {
     case 'weekly':
       if (!isInt(w.hour, 0, 23) || !isInt(w.minute, 0, 59)) return 'The time must be a real time of day.'
       return w.days.length > 0 && w.days.every(d => isInt(d, 0, 6)) ? null : 'Pick at least one day.'
+    case 'everyDays':
+      if (!isInt(w.hour, 0, 23) || !isInt(w.minute, 0, 59)) return 'The time must be a real time of day.'
+      return isInt(w.every, 2, 31) ? null : 'Every N days must be between 2 and 31.'
+    case 'monthly':
+      if (!isInt(w.hour, 0, 23) || !isInt(w.minute, 0, 59)) return 'The time must be a real time of day.'
+      return isInt(w.day, 1, 31) ? null : 'Day of month must be 1 to 31.'
   }
 }
 
@@ -59,6 +69,8 @@ export function whenToCron(w: When): string {
       if (days.join() === '1,2,3,4,5') return `${w.minute} ${w.hour} * * 1-5`
       return `${w.minute} ${w.hour} * * ${days.join(',')}`
     }
+    case 'everyDays': return `${w.minute} ${w.hour} */${w.every} * *`
+    case 'monthly': return `${w.minute} ${w.hour} ${w.day} * *`
   }
 }
 
@@ -69,7 +81,19 @@ export function cronToWhen(cron: string): When | null {
   const f = cron.trim().split(/\s+/)
   if (f.length !== 5) return null
   const [min, hour, dom, mon, dow] = f as [string, string, string, string, string]
-  if (dom !== '*' || mon !== '*') return null
+  if (mon !== '*') return null
+  if (dom !== '*') {
+    if (dow !== '*' || !NUM.test(min) || !isInt(Number(min), 0, 59) || !NUM.test(hour) || !isInt(Number(hour), 0, 23)) return null
+    const minute = Number(min), h = Number(hour)
+    if (NUM.test(dom) && isInt(Number(dom), 1, 31)) return { kind: 'monthly', day: Number(dom), hour: h, minute }
+    const domStep = /^\*\/(\d{1,2})$/.exec(dom)
+    if (domStep) {
+      const every = Number(domStep[1])
+      if (every === 1) return { kind: 'daily', hour: h, minute }
+      if (isInt(every, 2, 31)) return { kind: 'everyDays', every, hour: h, minute }
+    }
+    return null
+  }
   if (min === '*' && hour === '*' && dow === '*') return { kind: 'minutes', every: 1 }
   const step = /^\*\/(\d{1,2})$/.exec(min)
   if (step && hour === '*' && dow === '*') {
@@ -103,6 +127,8 @@ export function whenWords(w: When): string {
       const list = names.length === 1 ? `${names[0]}` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
       return `Every ${list} at ${clock(w.hour, w.minute)}`
     }
+    case 'everyDays': return `Every ${w.every} days at ${clock(w.hour, w.minute)}`
+    case 'monthly': return `Monthly on day ${w.day} at ${clock(w.hour, w.minute)}`
   }
 }
 
@@ -212,22 +238,133 @@ export function onceWords(d: Date): string {
   return `once, ${DAY_SHORT[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} ${h12}:${m} ${ampm}`
 }
 
+// --- repeating `starts:` / `ends:` / `count:` / `runs:` helpers ----------------------------
+
+const DATE_YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+/** Local `YYYY-MM-DD` for a `Date`. */
+export function localDateKey(d: Date): string {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+/** Parse a `YYYY-MM-DD` calendar date in local time; null if malformed or impossible (e.g. Feb 30). */
+export function parseLocalDate(raw: string): { year: number; month: number; day: number; date: Date } | null {
+  const m = DATE_YMD_RE.exec(raw.trim())
+  if (!m) return null
+  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3])
+  if (!validCalendarDate(year, month, day, 0, 0, 0)) return null
+  const date = new Date(year, month - 1, day, 0, 0, 0, 0)
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+    ? { year, month, day, date }
+    : null
+}
+
+/** Parse a positive integer (`>= 1`) for `count:`, or null. */
+export function parseCountValue(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null
+  if (typeof raw === 'number') return Number.isInteger(raw) && raw >= 1 ? raw : null
+  const s = raw.trim()
+  if (!/^\d+$/.test(s)) return null
+  const n = Number(s)
+  return Number.isSafeInteger(n) && n >= 1 ? n : null
+}
+
+/** Parse a non-negative integer (`>= 0`) for `runs:`, or null. */
+export function parseRunsValue(raw: string | number | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null
+  if (typeof raw === 'number') return Number.isInteger(raw) && raw >= 0 ? raw : null
+  const s = raw.trim()
+  if (!/^\d+$/.test(s)) return null
+  const n = Number(s)
+  return Number.isSafeInteger(n) && n >= 0 ? n : null
+}
+
+/** Why `starts:` / `ends:` / `count:` cannot be saved, or null. Both `ends` and `count` together is allowed. */
+export function boundsProblem(o: { starts?: string | null; ends?: string | null; count?: number | null }): string | null {
+  let startKey: string | null = null
+  if (o.starts !== undefined && o.starts !== null && o.starts.trim() !== '') {
+    if (!parseLocalDate(o.starts)) return 'Start date must be a valid date (YYYY-MM-DD).'
+    startKey = o.starts.trim()
+  }
+  let endKey: string | null = null
+  if (o.ends !== undefined && o.ends !== null && o.ends.trim() !== '') {
+    if (!parseLocalDate(o.ends)) return 'End date must be a valid date (YYYY-MM-DD).'
+    endKey = o.ends.trim()
+  }
+  if (startKey && endKey && endKey < startKey) return 'End date cannot be before start date.'
+  if (o.count !== undefined && o.count !== null) {
+    if (!Number.isInteger(o.count) || o.count < 1) return 'Run count must be at least 1.'
+  }
+  return null
+}
+
+function shortDateWords(ymd: string): string {
+  const p = parseLocalDate(ymd)
+  return p ? `${MONTH_SHORT[p.month - 1]} ${p.day}` : ymd
+}
+
+/** ", from Dec 10 until Jan 31, 5 times" (or any subset). */
+export function boundsWords(o: { starts?: string | null; ends?: string | null; count?: number | null }): string {
+  const parts: string[] = []
+  if (o.starts && o.ends) parts.push(`from ${shortDateWords(o.starts)} until ${shortDateWords(o.ends)}`)
+  else if (o.starts) parts.push(`from ${shortDateWords(o.starts)}`)
+  else if (o.ends) parts.push(`until ${shortDateWords(o.ends)}`)
+  if (o.count !== undefined && o.count !== null) parts.push(o.count === 1 ? '1 time' : `${o.count} times`)
+  return parts.length ? `, ${parts.join(', ')}` : ''
+}
+
+/** Whether a repeating schedule has ended (end date passed or run count reached). */
+export function isScheduleEnded(o: { ends?: string | null; count?: number | null; runs?: number | null }, now: Date): boolean {
+  if (o.ends && localDateKey(now) > o.ends) return true
+  if (o.count !== null && o.count !== undefined && (o.runs ?? 0) >= o.count) return true
+  return false
+}
+
+/** Next `count` cron fire times respecting `starts`, `ends` (inclusive), and `limit`/`runs`. */
+export function boundedNextRuns(
+  cron: string,
+  now: Date,
+  count: number,
+  o: { starts?: string | null; ends?: string | null; limit?: number | null; runs?: number | null } = {},
+): Date[] {
+  if (count <= 0 || isScheduleEnded({ ends: o.ends, count: o.limit, runs: o.runs }, now)) return []
+  const remaining = o.limit !== null && o.limit !== undefined ? Math.max(0, o.limit - (o.runs ?? 0)) : count
+  const want = Math.min(count, remaining)
+  if (want <= 0) return []
+  let from = now
+  if (o.starts) {
+    const sd = parseLocalDate(o.starts)
+    if (sd && sd.date.getTime() > now.getTime()) from = new Date(sd.date.getTime() - 60_000)
+  }
+  const raw = nextRuns(cron, from, want)
+  return o.ends ? raw.filter(d => localDateKey(d) <= o.ends!) : raw
+}
+
 export interface TriggerSummary {
   cron: string | null
   at: string | null
   ran: string | null
   missed: string | null
+  starts?: string | null
+  ends?: string | null
+  count?: number | null
+  runs?: number | null
+  ended?: boolean
   invalid: string | null
   human: string
   next: string[]
 }
 
-/** Summarize a schedule's `cron:` / `at:` / `ran:` / `missed:` frontmatter for list and detail views. */
+/** Summarize a schedule's `cron:` / `at:` / `starts:` / `ends:` / `count:` / `runs:` / `ran:` / `missed:` frontmatter. */
 export function describeTrigger(i: {
   cron: string | null
   at: string | null
   ran: string | null
   missed: string | null
+  starts?: string | null
+  ends?: string | null
+  count?: number | null
+  runs?: number | null
   paused: boolean
   now: Date
   nextCount: number
@@ -267,14 +404,28 @@ export function describeTrigger(i: {
     }
   }
   if (i.cron) {
+    const badBounds = boundsProblem({ starts: i.starts, ends: i.ends, count: i.count })
+    const starts = i.starts?.trim() || null
+    const ends = i.ends?.trim() || null
+    const count = i.count ?? null
+    const runs = i.runs ?? null
+    const ended = !badBounds && isScheduleEnded({ ends, count, runs }, i.now)
+    const suffix = badBounds ? '' : boundsWords({ starts, ends, count })
     return {
       cron: i.cron,
       at: null,
       ran: null,
       missed: null,
-      invalid: null,
-      human: describeCron(i.cron),
-      next: !i.paused && i.nextCount > 0 ? nextRuns(i.cron, i.now, i.nextCount).map(d => d.toISOString()) : [],
+      ...(starts ? { starts } : {}),
+      ...(ends ? { ends } : {}),
+      ...(count !== null ? { count } : {}),
+      ...(runs !== null ? { runs } : {}),
+      ...(ended ? { ended: true } : {}),
+      invalid: badBounds,
+      human: `${describeCron(i.cron)}${suffix}`,
+      next: !badBounds && !ended && !i.paused && i.nextCount > 0
+        ? boundedNextRuns(i.cron, i.now, i.nextCount, { starts, ends, limit: count, runs }).map(d => d.toISOString())
+        : [],
     }
   }
   return {

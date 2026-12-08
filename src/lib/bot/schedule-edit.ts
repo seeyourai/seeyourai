@@ -86,10 +86,23 @@ export function setPrompt(text: string, prompt: string): string {
   return s.open + s.lines.join('') + (/\n$/.test(s.close) ? s.close : s.close + eol) + body
 }
 
-/** A new file: the cron or one-time `at`, the prompt, nothing else. */
-export function newFile(when: string | { cron: string } | { at: string }, prompt: string): string {
-  const line = typeof when === 'string' ? `cron: "${when}"` : 'cron' in when ? `cron: "${when.cron}"` : `at: "${when.at}"`
-  return `---\n${line}\n---\n${prompt.replace(/\r\n/g, '\n').replace(/\s+$/, '')}\n`
+/** A new file: the cron (with optional starts/ends/count) or one-time `at`, the prompt, nothing else. */
+export function newFile(
+  when: string | { cron: string; starts?: string; ends?: string; count?: number } | { at: string },
+  prompt: string,
+): string {
+  const lines: string[] = []
+  if (typeof when === 'string') {
+    lines.push(`cron: "${when}"`)
+  } else if ('cron' in when) {
+    lines.push(`cron: "${when.cron}"`)
+    if (when.starts) lines.push(`starts: "${when.starts}"`)
+    if (when.ends) lines.push(`ends: "${when.ends}"`)
+    if (when.count !== undefined) lines.push(`count: ${when.count}`)
+  } else {
+    lines.push(`at: "${when.at}"`)
+  }
+  return `---\n${lines.join('\n')}\n---\n${prompt.replace(/\r\n/g, '\n').replace(/\s+$/, '')}\n`
 }
 
 // --- the folder ---------------------------------------------------------------------------
@@ -136,7 +149,10 @@ async function existing(botDir: string, name: string): Promise<{ path: string; m
 }
 
 /** A new schedule. The name comes from the title; an existing one of that name is never overwritten. */
-export async function createSchedule(botDir: string, o: { title: string; cron?: string; at?: string; prompt: string }): Promise<{ name: string }> {
+export async function createSchedule(
+  botDir: string,
+  o: { title: string; cron?: string; at?: string; starts?: string; ends?: string; count?: number; prompt: string },
+): Promise<{ name: string }> {
   const title = o.title.trim()
   if (!title) throw new ScheduleError('Give the schedule a title.')
   if (title.length > MAX_TITLE_CHARS) throw new ScheduleError(`The title is over ${MAX_TITLE_CHARS} characters.`)
@@ -148,7 +164,9 @@ export async function createSchedule(botDir: string, o: { title: string; cron?: 
   await mkdir(dir, { recursive: true })
   const path = join(dir, `${name}.md`)
   const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`
-  const when = o.cron ? { cron: o.cron } : { at: o.at! }
+  const when = o.cron
+    ? { cron: o.cron, ...(o.starts ? { starts: o.starts } : {}), ...(o.ends ? { ends: o.ends } : {}), ...(o.count !== undefined ? { count: o.count } : {}) }
+    : { at: o.at! }
   await writeFile(tmp, newFile(when, o.prompt), { mode: 0o644 })
   try {
     // A hard link fails if the name is taken, which a rename would not: nothing is overwritten.
@@ -162,8 +180,12 @@ export async function createSchedule(botDir: string, o: { title: string; cron?: 
   return { name }
 }
 
-/** The time and/or the prompt of an existing schedule; whatever is not given stays as it is. */
-export async function updateSchedule(botDir: string, name: string, o: { cron?: string; at?: string; prompt?: string }): Promise<void> {
+/** The time, bounds, and/or the prompt of an existing schedule; whatever is not given stays as it is. */
+export async function updateSchedule(
+  botDir: string,
+  name: string,
+  o: { cron?: string; at?: string; starts?: string | null; ends?: string | null; count?: number | null; prompt?: string },
+): Promise<void> {
   if (o.cron !== undefined && o.at !== undefined) throw new ScheduleError('Give either a cron line or a one-time date, not both.')
   if (o.prompt !== undefined) {
     const bad = promptProblem(o.prompt)
@@ -182,6 +204,18 @@ export async function updateSchedule(botDir: string, name: string, o: { cron?: s
       text = setKey(text, 'cron', null)
       text = setKey(text, 'ran', null)
       text = setKey(text, 'missed', null)
+      text = setKey(text, 'starts', null)
+      text = setKey(text, 'ends', null)
+      text = setKey(text, 'count', null)
+      text = setKey(text, 'runs', null)
+    }
+    if (o.at === undefined) {
+      if (o.starts !== undefined) text = setKey(text, 'starts', o.starts ? `"${o.starts}"` : null)
+      if (o.ends !== undefined) text = setKey(text, 'ends', o.ends ? `"${o.ends}"` : null)
+      if (o.count !== undefined) {
+        text = setKey(text, 'count', o.count !== null ? String(o.count) : null)
+        if (o.count === null) text = setKey(text, 'runs', null)
+      }
     }
     if (o.prompt !== undefined) text = setPrompt(text, o.prompt)
     await writeAtomic(path, text, mode)
@@ -194,6 +228,15 @@ export async function markOneTime(botDir: string, name: string, key: 'ran' | 'mi
   await exclusive(path, async () => {
     const text = await readFile(path, 'utf8')
     await writeAtomic(path, setKey(text, key, `"${iso}"`), mode)
+  })
+}
+
+/** Stamp `runs:` on a repeating schedule with a `count:` limit so it stops after N runs. */
+export async function markCronRun(botDir: string, name: string, runs: number): Promise<void> {
+  const { path, mode } = await existing(botDir, name)
+  await exclusive(path, async () => {
+    const text = await readFile(path, 'utf8')
+    await writeAtomic(path, setKey(text, 'runs', String(runs)), mode)
   })
 }
 

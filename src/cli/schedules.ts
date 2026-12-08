@@ -45,7 +45,7 @@ const schedules: Command = {
   name: 'schedules',
   help: [
     "  seeyourai schedules [--bots-dir DIR] [--json]   [whole computer] list every agent's cron schedules, and the last run of those that are followed",
-    '  seeyourai schedules add <agent> (<name> | --title T) (--cron "M H D Mo W" | --at "YYYY-MM-DD HH:MM") --prompt P   [this agent\'s folder] make a schedule (a file in the agent\'s schedules/); refuses a taken name',
+    '  seeyourai schedules add <agent> (<name> | --title T) (--cron "M H D Mo W" [--starts D] [--ends D] [--count N] | --at "YYYY-MM-DD HH:MM") --prompt P   [this agent\'s folder] make a schedule (a file in the agent\'s schedules/); refuses a taken name',
     '  seeyourai schedules remove <agent> <name>   [this agent\'s folder] move a schedule to schedules/.trash/ (kept, not erased)',
     '  seeyourai schedules tracked <agent> on|off   [this agent\'s config] rewrites <agent>.env outside its folder; follow its typed schedules in its transcript (no restart needed)',
     '  seeyourai schedules channel <agent> on|off   [this agent\'s config] rewrites <agent>.env outside its folder and .mcp.json; send schedules by channel when idle and follow them; needs a restart',
@@ -69,7 +69,7 @@ async function cmdSchedules(args: string[]): Promise<void> {
     return
   }
   if (verb === 'add' || verb === 'remove') {
-    const { positionals, values } = parseArgs(args.slice(1), { valueFlags: ['title', 'cron', 'at', 'prompt'] })
+    const { positionals, values } = parseArgs(args.slice(1), { valueFlags: ['title', 'cron', 'at', 'starts', 'ends', 'count', 'prompt'] })
     const bot = positionals[0]
     if (!bot) die(`usage: seeyourai schedules ${verb} <agent> ...`)
     const ctx = await resolveBot(bot)

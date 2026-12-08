@@ -14,10 +14,9 @@
 
 import { resolveBotContext } from '../lib/bot/config.ts'
 import { botEnvPath, botsDirOf, resolveBotRef, type BotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
-import { nextRuns } from '../lib/bot/cron.ts'
 import { createSchedule, readSource, ScheduleError, setPaused, trashSchedule, updateSchedule } from '../lib/bot/schedule-edit.ts'
-import { parseAtFrontmatter, parseCronFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
-import { atProblem, cronProblem, cronWords, normalizeAt, onceWords, parseAtDate } from '../lib/bot/schedule-when.ts'
+import { parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
+import { atProblem, boundedNextRuns, boundsProblem, boundsWords, cronProblem, cronWords, normalizeAt, onceWords, parseAtDate, parseCountValue, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { messageBot } from './mail.ts'
 import { runSchedule } from './run-schedule.ts'
@@ -38,9 +37,13 @@ export interface ScheduleRouteOpts {
 export type ScheduleChange = 'created' | 'changed' | 'paused' | 'resumed' | 'removed' | 'ran'
 
 /** The one line the bot is told. */
-export function scheduleNotice(change: ScheduleChange, name: string, o: { cron?: string | null; at?: string | null; what?: string } = {}): string {
+export function scheduleNotice(
+  change: ScheduleChange,
+  name: string,
+  o: { cron?: string | null; at?: string | null; starts?: string | null; ends?: string | null; count?: number | null; what?: string } = {},
+): string {
   const atDate = o.at ? parseAtDate(o.at) : null
-  const when = o.cron ? cronWords(o.cron) : atDate ? onceWords(atDate) : ''
+  const when = o.cron ? `${cronWords(o.cron)}${boundsWords({ starts: o.starts, ends: o.ends, count: o.count })}` : atDate ? onceWords(atDate) : ''
   switch (change) {
     case 'created': return `The human added a schedule "${name}"${when ? `: ${when}` : ''}. The file is schedules/${name}.md.`
     case 'changed': return `The human changed your schedule "${name}" (${o.what ?? 'it'})${when ? `; it now runs: ${when}` : ''}. The file is schedules/${name}.md.`
@@ -94,10 +97,23 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       const cron = (cronParam ?? '').trim()
       const bad = cronProblem(cron, now)
       if (bad) return no(bad, 400)
+      const starts = url.searchParams.get('starts')?.trim() || null
+      const ends = url.searchParams.get('ends')?.trim() || null
+      const countParam = url.searchParams.get('count')
+      let count: number | null = null
+      if (countParam !== null && countParam.trim() !== '') {
+        count = parseCountValue(countParam)
+        if (count === null) return no('Run count must be at least 1.', 400)
+      }
+      const badBounds = boundsProblem({ starts, ends, count })
+      if (badBounds) return no(badBounds, 400)
       return Response.json({
         cron,
-        human: cronWords(cron),
-        next: nextRuns(cron, now, 3).map(d => ({ iso: d.toISOString(), label: label.format(d) })),
+        ...(starts ? { starts } : {}),
+        ...(ends ? { ends } : {}),
+        ...(count !== null ? { count } : {}),
+        human: `${cronWords(cron)}${boundsWords({ starts, ends, count })}`,
+        next: boundedNextRuns(cron, now, 3, { starts, ends, limit: count }).map(d => ({ iso: d.toISOString(), label: label.format(d) })),
         zone,
       }, nostore)
     }
@@ -109,7 +125,22 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       const name = url.searchParams.get('name') ?? ''
       const { text, size } = await readSource(ref.dir, name)
       const at = parseAtFrontmatter(text)
-      return Response.json({ bot: ref.name, name, cron: parseCronFrontmatter(text), ...(at ? { at } : {}), prompt: scheduleBody(text), size }, nostore)
+      const starts = parseStartsFrontmatter(text)
+      const ends = parseEndsFrontmatter(text)
+      const count = parseCountValue(parseCountFrontmatter(text))
+      const runs = parseRunsValue(parseRunsFrontmatter(text))
+      return Response.json({
+        bot: ref.name,
+        name,
+        cron: parseCronFrontmatter(text),
+        ...(at ? { at } : {}),
+        ...(starts ? { starts } : {}),
+        ...(ends ? { ends } : {}),
+        ...(count !== null ? { count } : {}),
+        ...(runs !== null ? { runs } : {}),
+        prompt: scheduleBody(text),
+        size,
+      }, nostore)
     }
 
     if (req.method !== 'POST') return no('POST only', 405)
@@ -138,18 +169,71 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
     let what: string | undefined
     let nowCron: string | null = cron ?? null
     let nowAt: string | null = at ?? null
+    let nowStarts: string | null = null
+    let nowEnds: string | null = null
+    let nowCount: number | null = null
+
+    const hasStarts = 'starts' in body
+    const hasEnds = 'ends' in body
+    const hasCount = 'count' in body
+    const startsIn = hasStarts ? (body.starts === null ? null : str(body.starts)?.trim() || null) : undefined
+    const endsIn = hasEnds ? (body.ends === null ? null : str(body.ends)?.trim() || null) : undefined
+    let countIn: number | null | undefined
+    if (hasCount) {
+      if (body.count === null) countIn = null
+      else {
+        const parsed = parseCountValue(typeof body.count === 'number' || typeof body.count === 'string' ? body.count : NaN)
+        if (parsed === null) return no('Run count must be at least 1.', 400)
+        countIn = parsed
+      }
+    }
+
     switch (action) {
-      case 'create':
+      case 'create': {
         if (cron === undefined && at === undefined) return no('A schedule needs a time.', 400)
-        name = (await createSchedule(ref.dir, { title: str(body.title) ?? '', ...(cron !== undefined ? { cron } : { at }), prompt: str(body.prompt) ?? '' })).name
+        if (at !== undefined && (startsIn || endsIn || countIn !== undefined && countIn !== null)) {
+          return no('Start date, end date, and run count only apply to repeating schedules.', 400)
+        }
+        const badBounds = boundsProblem({ starts: startsIn, ends: endsIn, count: countIn })
+        if (badBounds) return no(badBounds, 400)
+        name = (await createSchedule(ref.dir, {
+          title: str(body.title) ?? '',
+          ...(cron !== undefined
+            ? { cron, ...(startsIn ? { starts: startsIn } : {}), ...(endsIn ? { ends: endsIn } : {}), ...(countIn !== undefined && countIn !== null ? { count: countIn } : {}) }
+            : { at: at! }),
+          prompt: str(body.prompt) ?? '',
+        })).name
+        nowStarts = startsIn ?? null
+        nowEnds = endsIn ?? null
+        nowCount = countIn ?? null
         change = 'created'
         break
+      }
       case 'update': {
         const prompt = str(body.prompt)
-        if (cron === undefined && at === undefined && prompt === undefined) return no('Nothing to change.', 400)
-        await updateSchedule(ref.dir, name, { cron, at, prompt })
+        if (cron === undefined && at === undefined && prompt === undefined && startsIn === undefined && endsIn === undefined && countIn === undefined) {
+          return no('Nothing to change.', 400)
+        }
+        if (at !== undefined && (startsIn || endsIn || (countIn !== undefined && countIn !== null))) {
+          return no('Start date, end date, and run count only apply to repeating schedules.', 400)
+        }
+        const existingSrc = (await readSource(ref.dir, name)).text
+        const mergedStarts = at !== undefined ? null : (startsIn !== undefined ? startsIn : parseStartsFrontmatter(existingSrc))
+        const mergedEnds = at !== undefined ? null : (endsIn !== undefined ? endsIn : parseEndsFrontmatter(existingSrc))
+        const mergedCount = at !== undefined ? null : (countIn !== undefined ? countIn : parseCountValue(parseCountFrontmatter(existingSrc)))
+        const badBounds = boundsProblem({ starts: mergedStarts, ends: mergedEnds, count: mergedCount })
+        if (badBounds) return no(badBounds, 400)
+        await updateSchedule(ref.dir, name, { cron, at, starts: startsIn, ends: endsIn, count: countIn, prompt })
+        if (cron === undefined && at === undefined) {
+          nowCron = parseCronFrontmatter(existingSrc)
+          nowAt = parseAtFrontmatter(existingSrc)
+        }
+        nowStarts = mergedStarts
+        nowEnds = mergedEnds
+        nowCount = mergedCount
         change = 'changed'
-        what = [(cron !== undefined || at !== undefined) && 'its time', prompt !== undefined && 'its prompt'].filter(Boolean).join(' and ')
+        const timeChanged = cron !== undefined || at !== undefined || startsIn !== undefined || endsIn !== undefined || countIn !== undefined
+        what = [timeChanged && 'its time', prompt !== undefined && 'its prompt'].filter(Boolean).join(' and ')
         break
       }
       case 'pause':
@@ -159,6 +243,9 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         const src = (await readSource(ref.dir, name)).text
         nowCron = parseCronFrontmatter(src)
         nowAt = parseAtFrontmatter(src)
+        nowStarts = parseStartsFrontmatter(src)
+        nowEnds = parseEndsFrontmatter(src)
+        nowCount = parseCountValue(parseCountFrontmatter(src))
         break
       }
       case 'delete':
@@ -173,7 +260,7 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         change = 'ran'
     }
 
-    const text = scheduleNotice(change, name, { cron: nowCron, at: nowAt, what })
+    const text = scheduleNotice(change, name, { cron: nowCron, at: nowAt, starts: nowStarts, ends: nowEnds, count: nowCount, what })
     const tell = o.tell ?? (async (b: string, t: string) => { await messageBot(homeOf(o), botsDirOf(homeOf(o)), b, t, { from: 'dashboard', subject: 'Schedule update' }) })
     const mailed = await tell(ref.name, text).then(() => true, () => false) // the change is made either way
     return Response.json({ ok: true, bot: ref.name, name, change, mailed, ...(change === 'removed' ? { kept: `schedules/.trash/` } : {}) }, nostore)

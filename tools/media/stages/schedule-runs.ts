@@ -103,14 +103,20 @@ function exampleMachine(root: string, host: string, now: number): void {
   inTwoDays.setHours(8, 0, 0, 0)
   const yesterday = new Date(now - DAY)
   yesterday.setHours(9, 30, 0, 0)
+  const twoWeeksAgo = new Date(now - 14 * DAY)
+  const twoDaysAgo = new Date(now - 2 * DAY)
   writeBot(root, botsDir, now, {
     name: 'helperbot',
-    crons: { 'morning-brief': daily(now, 4, 0), 'inbox-digest': daily(now, 2, 30), 'tidy-notes': daily(now, 1, 15), 'nightly-backup': daily(now, 7, 0), 'photo-sort': daily(now, 9, 15) },
+    crons: { 'morning-brief': daily(now, 4, 0), 'inbox-digest': daily(now, 2, 30), 'tidy-notes': daily(now, 1, 15), 'nightly-backup': daily(now, 7, 0), 'photo-sort': daily(now, 9, 15), 'holiday-lights': daily(now, 6, 0) },
     once: {
       'dentist-reminder': { at: localIso(inTwoDays.getTime()), body: 'Remind Alex about the dentist appointment.\n' },
       'renew-passport': { at: localIso(yesterday.getTime()), ran: new Date(yesterday.getTime() + 1500).toISOString(), body: 'Check if the passport renewal form was mailed.\n' },
     },
-    files: { 'tidy-notes': { head: 'ack: required\n', body: TIDY_PROMPT }, 'photo-sort': { head: 'enabled: false\n', body: 'Sort the photos from the camera folder into one folder per month.\n' } },
+    files: {
+      'tidy-notes': { head: 'ack: required\n', body: TIDY_PROMPT },
+      'photo-sort': { head: 'enabled: false\n', body: 'Sort the photos from the camera folder into one folder per month.\n' },
+      'holiday-lights': { head: `starts: "${localIso(twoWeeksAgo.getTime()).slice(0, 10)}"\nends: "${localIso(twoDaysAgo.getTime()).slice(0, 10)}"\n`, body: 'Check the outdoor lights timer.\n' },
+    },
     today: { ran: ['morning-brief'], noReply: ['inbox-digest'], error: ['tidy-notes'] },
   })
   writeBot(root, botsDir, now, {

@@ -10,8 +10,8 @@
 
 import { frontmatter } from './inspect.ts'
 import { maskSecrets } from '../core/mask-secrets.ts'
-import { isPaused, parseAtFrontmatter, parseCronFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, scheduleBody } from './schedule-file.ts'
-import { describeTrigger } from './schedule-when.ts'
+import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, scheduleBody } from './schedule-file.ts'
+import { describeTrigger, parseCountValue, parseRunsValue } from './schedule-when.ts'
 import type { ScheduleHistory, RunView, Tally } from './schedule-history.ts'
 import type { Delivery, LastRun } from './schedule-runs.ts'
 
@@ -63,6 +63,11 @@ export interface ScheduleDetail {
   at?: string | null
   ran?: string | null
   missed?: string | null
+  starts?: string | null
+  ends?: string | null
+  count?: number | null
+  runCount?: number | null
+  ended?: boolean
   invalid?: string | null
   /** `enabled: false` in the file: paused, it does not run by itself. */
   paused: boolean
@@ -115,7 +120,7 @@ const KNOWN: Record<string, (value: string) => { label: string; text: string }> 
   }),
 }
 
-const TRIGGER_KEYS = new Set(['cron', 'at', 'ran', 'missed'])
+const TRIGGER_KEYS = new Set(['cron', 'at', 'ran', 'missed', 'starts', 'ends', 'count', 'runs'])
 
 /** The lines of the frontmatter other than `cron`/`at`/`ran`/`missed`, each in plain words. */
 export function settingsOf(fm: Record<string, string>): ScheduleSetting[] {
@@ -146,11 +151,16 @@ export interface DetailInput {
 /** The detail of one schedule. Nothing in it that came from the file is unmasked. */
 export function buildScheduleDetail(i: DetailInput): ScheduleDetail {
   const paused = isPaused(i.text)
+  const countRaw = parseCountFrontmatter(i.text)
   const t = describeTrigger({
     cron: parseCronFrontmatter(i.text),
     at: parseAtFrontmatter(i.text),
     ran: parseRanFrontmatter(i.text),
     missed: parseMissedFrontmatter(i.text),
+    starts: parseStartsFrontmatter(i.text),
+    ends: parseEndsFrontmatter(i.text),
+    count: countRaw === null ? null : (parseCountValue(countRaw) ?? Number.NaN),
+    runs: parseRunsValue(parseRunsFrontmatter(i.text)),
     paused,
     now: i.now,
     nextCount: NEXT_COUNT,
@@ -170,6 +180,11 @@ export function buildScheduleDetail(i: DetailInput): ScheduleDetail {
     ...(t.at ? { at: t.at } : {}),
     ...(t.ran ? { ran: t.ran } : {}),
     ...(t.missed ? { missed: t.missed } : {}),
+    ...(t.starts ? { starts: t.starts } : {}),
+    ...(t.ends ? { ends: t.ends } : {}),
+    ...(t.count !== undefined && t.count !== null ? { count: t.count } : {}),
+    ...(t.runs !== undefined && t.runs !== null ? { runCount: t.runs } : {}),
+    ...(t.ended ? { ended: true } : {}),
     ...(t.invalid ? { invalid: t.invalid } : {}),
     paused,
     human: t.human,

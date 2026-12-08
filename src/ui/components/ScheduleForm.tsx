@@ -1,21 +1,36 @@
 // The schedule form: make a new schedule, or change one's time and prompt (the page's "New schedule"
 // button, and Edit on a schedule's page). A Sheet from the bottom on a phone, a Dialog on a desktop;
-// the fields are the same in both. The time is a few simple choices (every N minutes, hourly,
-// daily, weekdays, chosen days), put in words as you pick ("Every weekday at 07:30") with the next
-// three times on the computer's own clock; Advanced shows the raw cron line instead. Saves through
-// POST /api/schedules/change, which mails the bot a line about it. Built from components/ui.
+// the fields are the same in both. Uses a Google Calendar-style Repeat select (Does not repeat,
+// Daily, Every weekday, Weekly on <day>, Monthly on day <N>, Custom…), Starts date, Ends (Never /
+// On date / After N times), and a plain-words preview with the next three times on the computer's
+// own clock. Saves through POST /api/schedules/change, which mails the bot a line about it.
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type ScheduleChanged, type SchedulePreview } from '../api.ts'
 import { DAY_SHORT } from '../../lib/bot/schedule-when.ts'
-import { blankForm, formFromCron, formProblem, formTarget, KIND_LABELS, MINUTE_STEPS, promptSize, setAdvanced, type FormState, type Kind } from '../schedule-form.ts'
+import {
+  CUSTOM_LABELS,
+  MINUTE_STEPS,
+  blankForm,
+  formFromCron,
+  formProblem,
+  formTarget,
+  promptSize,
+  repeatLabels,
+  setCustomKind,
+  setEndsMode,
+  setRepeat,
+  type CustomKind,
+  type EndsMode,
+  type FormState,
+  type RepeatPreset,
+} from '../schedule-form.ts'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ErrorBox } from './basics.tsx'
 
@@ -32,6 +47,9 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor?: st
   )
 }
 
+const PRESETS: RepeatPreset[] = ['once', 'daily', 'weekdays', 'weekly', 'monthly', 'custom']
+const CUSTOM_KINDS: CustomKind[] = ['weekly', 'everyDays', 'minutes', 'hourly', 'cron']
+
 /** The fields, drawn from a state and told of each change; no fetching, so it renders the same on the server. */
 export function ScheduleFields({ value, onChange, mode, bots, preview }: {
   value: FormState
@@ -42,7 +60,15 @@ export function ScheduleFields({ value, onChange, mode, bots, preview }: {
 }) {
   const set = (patch: Partial<FormState>) => onChange({ ...value, ...patch })
   const size = promptSize(value.prompt)
-  const kinds = Object.keys(KIND_LABELS) as Kind[]
+  const labels = repeatLabels(value.starts)
+  const showTime =
+    value.repeat === 'once' ||
+    value.repeat === 'daily' ||
+    value.repeat === 'weekdays' ||
+    value.repeat === 'weekly' ||
+    value.repeat === 'monthly' ||
+    (value.repeat === 'custom' && (value.customKind === 'weekly' || value.customKind === 'everyDays'))
+
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="schedule-form">
       {mode === 'create' && (
@@ -60,42 +86,34 @@ export function ScheduleFields({ value, onChange, mode, bots, preview }: {
       )}
 
       <div className="flex min-w-0 flex-col gap-3" data-testid="sf-when">
-        <div className="grid grid-cols-2 gap-1.5" role="tablist" aria-label="Schedule type" data-testid="sf-mode">
-          <Button type="button" size="sm" role="tab" variant={value.mode === 'repeating' ? 'default' : 'outline'} aria-selected={value.mode === 'repeating'} data-testid="sf-mode-repeating" onClick={() => set({ mode: 'repeating' })}>Repeating</Button>
-          <Button type="button" size="sm" role="tab" variant={value.mode === 'once' ? 'default' : 'outline'} aria-selected={value.mode === 'once'} data-testid="sf-mode-once" onClick={() => set({ mode: 'once' })}>Once</Button>
-        </div>
-
-        {value.mode === 'once' ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Date" htmlFor="sf-date">
-              <Input id="sf-date" type="date" value={value.date} onChange={e => set({ date: e.target.value })} />
-            </Field>
+        <div className={showTime ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : 'grid grid-cols-1 gap-3'}>
+          <Field label={value.repeat === 'once' ? 'Date' : 'Starts'} htmlFor="sf-starts">
+            <Input id="sf-starts" type="date" value={value.starts} onChange={e => set({ starts: e.target.value })} data-testid="sf-starts" />
+          </Field>
+          {showTime && (
             <Field label="Time" htmlFor="sf-time">
               <Input id="sf-time" type="time" value={value.time} onChange={e => set({ time: e.target.value })} />
             </Field>
-          </div>
-        ) : (
-          <>
-            <Field label="When" htmlFor="sf-kind">
-              <Select value={value.kind} onValueChange={kind => set({ kind: kind as Kind })} disabled={value.advanced}>
-                <SelectTrigger id="sf-kind" className="w-full" data-testid="sf-kind"><SelectValue /></SelectTrigger>
-                <SelectContent>{kinds.map(k => <SelectItem key={k} value={k}>{KIND_LABELS[k]}</SelectItem>)}</SelectContent>
+          )}
+        </div>
+
+        <Field label="Repeat" htmlFor="sf-repeat">
+          <Select value={value.repeat} onValueChange={r => onChange(setRepeat(value, r as RepeatPreset))}>
+            <SelectTrigger id="sf-repeat" className="w-full" data-testid="sf-repeat"><SelectValue /></SelectTrigger>
+            <SelectContent>{PRESETS.map(p => <SelectItem key={p} value={p}>{labels[p]}</SelectItem>)}</SelectContent>
+          </Select>
+        </Field>
+
+        {value.repeat === 'custom' && (
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-border p-3" data-testid="sf-custom">
+            <Field label="Schedule pattern" htmlFor="sf-custom-kind">
+              <Select value={value.customKind} onValueChange={k => onChange(setCustomKind(value, k as CustomKind))}>
+                <SelectTrigger id="sf-custom-kind" className="w-full" data-testid="sf-custom-kind"><SelectValue /></SelectTrigger>
+                <SelectContent>{CUSTOM_KINDS.map(k => <SelectItem key={k} value={k}>{CUSTOM_LABELS[k]}</SelectItem>)}</SelectContent>
               </Select>
             </Field>
-            {!value.advanced && value.kind === 'minutes' && (
-              <Field label="Every" htmlFor="sf-every">
-                <Select value={String(value.every)} onValueChange={v => set({ every: Number(v) })}>
-                  <SelectTrigger id="sf-every" className="w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent>{MINUTE_STEPS.map(n => <SelectItem key={n} value={String(n)}>{n === 1 ? 'minute' : `${n} minutes`}</SelectItem>)}</SelectContent>
-                </Select>
-              </Field>
-            )}
-            {!value.advanced && value.kind === 'hourly' && (
-              <Field label="Minutes past the hour" htmlFor="sf-minute">
-                <Input id="sf-minute" type="number" inputMode="numeric" min={0} max={59} value={value.minute} onChange={e => set({ minute: Math.max(0, Math.min(59, Math.floor(Number(e.target.value)) || 0)) })} />
-              </Field>
-            )}
-            {!value.advanced && value.kind === 'weekly' && (
+
+            {value.customKind === 'weekly' && (
               <Field label="On" hint="Tap the days it should run.">
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="Days">
                   {[1, 2, 3, 4, 5, 6, 0].map(d => {
@@ -108,22 +126,71 @@ export function ScheduleFields({ value, onChange, mode, bots, preview }: {
                 </div>
               </Field>
             )}
-            {!value.advanced && (value.kind === 'daily' || value.kind === 'weekdays' || value.kind === 'weekly') && (
-              <Field label="At" htmlFor="sf-time">
-                <Input id="sf-time" type="time" value={value.time} onChange={e => set({ time: e.target.value })} />
+
+            {value.customKind === 'everyDays' && (
+              <Field label="Every" htmlFor="sf-every-days" hint="Runs on days 1, 1+N, 1+2N… of the month.">
+                <div className="flex items-center gap-2">
+                  <Input id="sf-every-days" type="number" inputMode="numeric" min={2} max={31} value={value.everyDays} className="w-24"
+                    onChange={e => set({ everyDays: Math.max(2, Math.min(31, Math.floor(Number(e.target.value)) || 2)) })} />
+                  <span className="text-sm text-muted-foreground">days</span>
+                </div>
               </Field>
             )}
 
-            <div className="flex items-center justify-between gap-3 min-h-11">
-              <Label htmlFor="sf-advanced">Advanced: type a cron line</Label>
-              <Switch id="sf-advanced" checked={value.advanced} onCheckedChange={on => onChange(setAdvanced(value, on))} data-testid="sf-advanced" />
-            </div>
-            {value.advanced && (
+            {value.customKind === 'minutes' && (
+              <Field label="Every" htmlFor="sf-every">
+                <Select value={String(value.every)} onValueChange={v => set({ every: Number(v) })}>
+                  <SelectTrigger id="sf-every" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>{MINUTE_STEPS.map(n => <SelectItem key={n} value={String(n)}>{n === 1 ? 'minute' : `${n} minutes`}</SelectItem>)}</SelectContent>
+                </Select>
+              </Field>
+            )}
+
+            {value.customKind === 'hourly' && (
+              <Field label="Minutes past the hour" htmlFor="sf-minute">
+                <Input id="sf-minute" type="number" inputMode="numeric" min={0} max={59} value={value.minute}
+                  onChange={e => set({ minute: Math.max(0, Math.min(59, Math.floor(Number(e.target.value)) || 0)) })} />
+              </Field>
+            )}
+
+            {value.customKind === 'cron' && (
               <Field label="Cron" htmlFor="sf-cron" hint="Five parts: minute, hour, day of month, month, day of week. “*/10 9-17 * * 1-5” is every 10 minutes from 9 to 5 on weekdays.">
                 <Input id="sf-cron" className="font-mono" value={value.cron} spellCheck={false} autoCapitalize="none" onChange={e => set({ cron: e.target.value })} />
               </Field>
             )}
-          </>
+          </div>
+        )}
+
+        {value.repeat !== 'once' && (
+          <div className="flex min-w-0 flex-col gap-3">
+            <Field label="Ends" htmlFor="sf-ends-mode">
+              <Select value={value.endsMode} onValueChange={m => onChange(setEndsMode(value, m as EndsMode))}>
+                <SelectTrigger id="sf-ends-mode" className="w-full" data-testid="sf-ends-mode"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="never">Never</SelectItem>
+                  <SelectItem value="on">On date</SelectItem>
+                  <SelectItem value="after">After N times</SelectItem>
+                  {value.endsMode === 'both' && <SelectItem value="both">On date or after N times</SelectItem>}
+                </SelectContent>
+              </Select>
+            </Field>
+
+            {(value.endsMode === 'on' || value.endsMode === 'both') && (
+              <Field label="End date" htmlFor="sf-ends">
+                <Input id="sf-ends" type="date" value={value.ends} onChange={e => set({ ends: e.target.value })} data-testid="sf-ends" />
+              </Field>
+            )}
+
+            {(value.endsMode === 'after' || value.endsMode === 'both') && (
+              <Field label="Stop after" htmlFor="sf-count">
+                <div className="flex items-center gap-2">
+                  <Input id="sf-count" type="number" inputMode="numeric" min={1} value={value.count} className="w-28"
+                    onChange={e => set({ count: Math.max(1, Math.floor(Number(e.target.value)) || 1) })} data-testid="sf-count" />
+                  <span className="text-sm text-muted-foreground">times</span>
+                </div>
+              </Field>
+            )}
+          </div>
         )}
 
         <div className="rounded-lg bg-muted/50 p-3 text-sm" data-testid="sf-preview" aria-live="polite">
@@ -132,7 +199,9 @@ export function ScheduleFields({ value, onChange, mode, bots, preview }: {
           ) : preview ? (
             <>
               <div className="font-semibold">{preview.words}</div>
-              {value.mode === 'repeating' && <div className="mt-1 text-muted-foreground">Next: {preview.next.map(n => n.label).join(' · ')}</div>}
+              {value.repeat !== 'once' && preview.next.length > 0 && (
+                <div className="mt-1 text-muted-foreground">Next: {preview.next.map(n => n.label).join(' · ')}</div>
+              )}
               <div className="mt-1 text-xs text-muted-foreground">Times are on the clock of the computer this dashboard runs on ({preview.zone}).</div>
             </>
           ) : <span className="text-muted-foreground">Working out the times…</span>}
@@ -161,9 +230,11 @@ function useIsPhone(): boolean {
 }
 
 /** The daemon's reading of the line as it is typed (a short wait, so a fast typist asks once). */
-function usePreview(when: { cron: string } | { at: string } | null): PreviewState {
+function usePreview(when: { cron: string; starts?: string; ends?: string; count?: number } | { at: string } | null): PreviewState {
   const [state, setState] = useState<PreviewState>(null)
-  const key = when ? ('cron' in when ? `c:${when.cron}` : `a:${when.at}`) : ''
+  const key = when
+    ? ('cron' in when ? `c:${when.cron}|s:${when.starts ?? ''}|e:${when.ends ?? ''}|n:${when.count ?? ''}` : `a:${when.at}`)
+    : ''
   useEffect(() => {
     if (!when) { setState(null); return }
     let live = true
@@ -186,9 +257,12 @@ export interface FormTarget {
   name?: string
   /** What the form starts with (the bot, and for an edit the file as written). */
   initial: FormState
-  /** Edit: the cron line or `at` the file has, so a save sends a time only when it changed. */
+  /** Edit: the cron line, `at`, or bounds the file has, so a save sends a field only when it changed. */
   initialCron?: string
   initialAt?: string
+  initialStarts?: string | null
+  initialEnds?: string | null
+  initialCount?: number | null
 }
 
 /** Where the form's blank state comes from: the first bot, or the one asked for. */
@@ -204,7 +278,11 @@ export function ScheduleFormModal({ target, onClose, onSaved }: { target: FormTa
   useEffect(() => { if (target) { setValue(target.initial); setError(null); setBusy(false) } }, [target])
   const line = formTarget(value)
   const preview = usePreview(
-    !target || 'problem' in line ? null : 'cron' in line ? { cron: line.cron } : { at: line.at },
+    !target || 'problem' in line
+      ? null
+      : 'cron' in line
+        ? { cron: line.cron, ...(line.starts ? { starts: line.starts } : {}), ...(line.ends ? { ends: line.ends } : {}), ...(line.count !== undefined ? { count: line.count } : {}) }
+        : { at: line.at },
   )
   const edit = target?.mode === 'edit'
   const title = edit ? `Edit ${target?.name}` : 'New schedule'
@@ -220,13 +298,28 @@ export function ScheduleFormModal({ target, onClose, onSaved }: { target: FormTa
     setError(null)
     try {
       const timePatch = 'cron' in c
-        ? (c.cron !== target.initialCron ? { cron: c.cron } : {})
+        ? {
+            ...(c.cron !== target.initialCron ? { cron: c.cron } : {}),
+            ...((c.starts ?? null) !== (target.initialStarts ?? null) ? { starts: c.starts ?? null } : {}),
+            ...((c.ends ?? null) !== (target.initialEnds ?? null) ? { ends: c.ends ?? null } : {}),
+            ...((c.count ?? null) !== (target.initialCount ?? null) ? { count: c.count ?? null } : {}),
+          }
         : (c.at !== target.initialAt ? { at: c.at } : {})
       const done = await api.scheduleChange(
         target.mode === 'create'
-          ? { bot: value.bot, action: 'create', title: value.title.trim(), ...('cron' in c ? { cron: c.cron } : { at: c.at }), prompt: value.prompt }
+          ? {
+              bot: value.bot,
+              action: 'create',
+              title: value.title.trim(),
+              ...('cron' in c
+                ? { cron: c.cron, ...(c.starts ? { starts: c.starts } : {}), ...(c.ends ? { ends: c.ends } : {}), ...(c.count !== undefined ? { count: c.count } : {}) }
+                : { at: c.at }),
+              prompt: value.prompt,
+            }
           : {
-              bot: value.bot, action: 'update', name: target.name!,
+              bot: value.bot,
+              action: 'update',
+              name: target.name!,
               ...timePatch,
               ...(value.prompt !== target.initial.prompt ? { prompt: value.prompt } : {}),
             },
@@ -239,12 +332,10 @@ export function ScheduleFormModal({ target, onClose, onSaved }: { target: FormTa
   }
 
   const body = (
-    <>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 desk:px-0">
-        {target && <ScheduleFields value={value} onChange={setValue} mode={target.mode} bots={target.bots} preview={preview} />}
-        {error && <div className="mt-3" data-testid="sf-error"><ErrorBox error={error} /></div>}
-      </div>
-    </>
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 desk:px-0">
+      {target && <ScheduleFields value={value} onChange={setValue} mode={target.mode} bots={target.bots} preview={preview} />}
+      {error && <div className="mt-3" data-testid="sf-error"><ErrorBox error={error} /></div>}
+    </div>
   )
   const actions = (
     <>

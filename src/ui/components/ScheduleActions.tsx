@@ -45,7 +45,14 @@ export function ScheduleActions({ d, onChanged, onRemoved }: { d: ScheduleDetail
     try {
       const src = await api.scheduleSource(d.bot, d.name)
       setForm({
-        mode: 'edit', bots: [d.bot], name: d.name, initialCron: src.cron ?? '', initialAt: src.at ?? '',
+        mode: 'edit',
+        bots: [d.bot],
+        name: d.name,
+        initialCron: src.cron ?? '',
+        initialAt: src.at ?? '',
+        initialStarts: src.starts ?? null,
+        initialEnds: src.ends ?? null,
+        initialCount: src.count ?? null,
         initial: formFromSource({ ...blankForm(d.bot), title: d.name, prompt: src.prompt }, src),
       })
     } catch (e) {

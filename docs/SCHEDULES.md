@@ -45,7 +45,7 @@ runs one now.
 An agent (or you, from a shell) can make and drop a schedule without editing files:
 
 ```sh
-seeyourai schedules add helperbot --title "Water the tomatoes" --cron "0 8 * * 1-5" --prompt "Remind Alex to water the tomatoes."
+seeyourai schedules add helperbot --title "Water the tomatoes" --cron "0 8 * * 1-5" --starts 2026-12-10 --ends 2027-01-31 --prompt "Remind Alex to water the tomatoes."
 seeyourai schedules add helperbot dentist --at "2026-12-10 08:00" --prompt "Remind Alex about the dentist appointment."
 seeyourai schedules remove helperbot water-the-tomatoes   # moved to schedules/.trash/, not erased
 ```
@@ -68,7 +68,28 @@ Remind Alex about the dentist appointment.
 - `at:` accepts a local ISO-like date-time (`2026-12-10T08:00` or `2026-12-10 08:00`) in the computer's time zone, or one with an explicit offset / `Z`.
 - At or after that time, the tick fires it once through the same delivery path as cron schedules and stamps `ran: <iso>` in the file. It never fires again and shows as **done** (kept for history; delete it whenever you like).
 - If the computer was off or asleep when it came due: the next tick still fires it if it is late by at most 12 hours; past that grace window, the tick stamps `missed: <iso>` and alerts you the same way other schedule failures are reported.
-- In the dashboard's **New schedule** form, switch between **Repeating** and **Once** (date + time picker).
+- In the dashboard's **New schedule** form, pick **Does not repeat** in the **Repeat** menu (date + time picker).
+
+## Start, end, and run count (`starts:`, `ends:`, `count:`)
+
+A repeating `cron:` schedule can also bound when it runs:
+
+```markdown
+---
+cron: "0 8 * * 1-5"
+starts: "2026-12-10"
+ends: "2027-01-31"
+count: 20
+---
+Remind Alex to water the tomatoes.
+```
+
+- `starts:` (`YYYY-MM-DD`, optional): does not fire before this local date.
+- `ends:` (`YYYY-MM-DD`, optional): does not fire after this local date (inclusive).
+- `count:` (integer `>= 1`, optional): stops after N runs. Each time it fires, the tick stamps `runs: <n>` in the file before handing it over.
+- Both `ends:` and `count:` may be set together; whichever comes first ends the schedule.
+- Once the end date has passed or `runs` reaches `count`, the schedule never fires again and shows as **Ended** (the file is kept for history).
+- In the CLI: `seeyourai schedules add <agent> --title "..." --cron "..." --starts D --ends D --count N --prompt "..."`.
 
 ## Did they run?
 
@@ -120,9 +141,10 @@ the computer the dashboard runs on (an agent on another computer shows no action
 
 - **New schedule** (a button on the Schedules page): pick the agent, give a title (it makes the file
   name: `Morning brief` is `schedules/morning-brief.md`, and an existing file is never overwritten),
-  pick when from simple choices (every few minutes, every hour, every day, every weekday, chosen
-  days), and write the prompt. It says the time in words with the next three run times, on the
-  computer's clock. **Advanced** shows the raw cron line instead. The prompt stays under 15 KB (it warns from 12 KB).
+  pick **Starts** (defaults to today), **Time**, **Repeat** (**Does not repeat**, **Daily**, **Every weekday (Mon–Fri)**,
+  **Weekly on \<weekday\>**, **Monthly on day \<N\>**, or **Custom…** for chosen days, every N days, every few minutes,
+  every hour, or a raw cron expression), and **Ends** (**Never**, **On date**, or **After N times**), then write the prompt.
+  It says the time in words with the next three run times, on the computer's clock. The prompt stays under 15 KB (it warns from 12 KB).
 - On a schedule's page: **Edit**, **Run now** (the agent must be running), a **Pause / Resume** switch,
   and **Delete** in the ⋯ menu. Delete moves the file to `schedules/.trash/` in the agent's folder; it is not erased.
 - **Paused** is `enabled: false` in the file's frontmatter. The tick skips it, it has no next run, and the list marks it
