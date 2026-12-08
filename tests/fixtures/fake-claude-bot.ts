@@ -20,6 +20,7 @@
 //                  to fake-mcp-<name>.log: a channel's notifications show there
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { escapeCwd } from '../../src/lib/claude/transcript.ts'
 
 if (process.argv.includes('--version')) {
   console.log('0.0.0 (fake)')
@@ -46,7 +47,7 @@ if (process.env.FAKE_CLAUDE_CACHE) {
   const servers = argv.filter(a => a.startsWith('server:')).map(a => a.slice('server:'.length))
   const outcome = existsSync('fake-channels') ? readFileSync('fake-channels', 'utf8').trim() : ''
   const started = new Date().toISOString().replace(/[:.]/g, '-')
-  const slug = process.cwd().replace(/[^a-zA-Z0-9]/g, '-')
+  const slug = escapeCwd(process.cwd())
   for (const server of servers) {
     const dir = join(process.env.FAKE_CLAUDE_CACHE, slug, `mcp-logs-${server}`)
     mkdirSync(dir, { recursive: true })

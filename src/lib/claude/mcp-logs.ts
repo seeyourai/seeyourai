@@ -25,7 +25,7 @@ export function cwdSlugs(dir: string): string[] {
   try {
     real = realpathSync(dir)
   } catch { /* not there: the literal path */ }
-  return [...new Set([real, dir].flatMap(d => [d.replace(/[^a-zA-Z0-9]/g, '-'), escapeCwd(d)]))]
+  return [...new Set([real, dir].map(escapeCwd))]
 }
 
 /** Does `logDir` (an `mcp-logs-…` folder) belong to this channel? A plugin names its own server. */

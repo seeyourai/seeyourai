@@ -10,9 +10,11 @@ import { escapeCwd, transcriptDir, activeTranscript, fileSize, scanInjection } f
 import { mkdtemp } from './tmp'
 
 describe('escapeCwd', () => {
-  test("replaces '/' and '.' with '-' (Claude Code's project-dir scheme)", () => {
-    expect(escapeCwd('/Users/you/Development/demo-project')).toBe('-Users-you-Development-demo-project')
-    expect(escapeCwd('/Users/you/.worktrees/bot')).toBe('-Users-you--worktrees-bot')
+  test('replaces every non-alphanumeric character with "-" (Claude Code project-dir scheme)', () => {
+    expect(escapeCwd('/home/demo/Development/demo-project')).toBe('-home-demo-Development-demo-project')
+    expect(escapeCwd('/home/demo/.worktrees/bot')).toBe('-home-demo--worktrees-bot')
+    expect(escapeCwd('/home/demo/agents/my_agent')).toBe('-home-demo-agents-my-agent')
+    expect(escapeCwd('/home/demo/My Agents/bot@home+1.0_dev')).toBe('-home-demo-My-Agents-bot-home-1-0-dev')
   })
 })
 
@@ -45,6 +47,15 @@ describe('locating + scanning a transcript', () => {
     const drifted = 'extra' + escapeCwd(CWD)
     await mkdir(join(root, drifted), { recursive: true })
     expect(transcriptDir(CWD, root)).toBe(join(root, drifted))
+  })
+
+  test('transcriptDir and activeTranscript find paths with _, space, @, +, . and mixed case', async () => {
+    const special = '/home/demo/My Agents/my_agent@home+1.0'
+    const dir = join(root, '-home-demo-My-Agents-my-agent-home-1-0')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 's.jsonl'), 'x\n')
+    expect(transcriptDir(special, root)).toBe(dir)
+    expect(activeTranscript(special, root)).toBe(join(dir, 's.jsonl'))
   })
 
   test('activeTranscript picks the most recently modified .jsonl', async () => {

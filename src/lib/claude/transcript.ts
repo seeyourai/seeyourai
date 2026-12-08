@@ -2,8 +2,9 @@
 // message is a `type:"user"` line whose content is the literal `<channel source="mail" …
 // id="<nonce>" …>` envelope, with an ISO `timestamp`. The pane races the agent's own output.
 //
-// ~/.claude/projects/<escaped-cwd>/<sessionId>.jsonl, with '/' and '.' of the cwd replaced by
-// '-'. That is a Claude Code internal: a missing transcript is "unknown", never a failure.
+// ~/.claude/projects/<escaped-cwd>/<sessionId>.jsonl, with every non-alphanumeric
+// character of the cwd replaced by '-'. That is a Claude Code internal: a missing transcript is
+// "unknown", never a failure.
 
 import { openSync, readSync, closeSync, statSync, readdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,7 +16,7 @@ export function projectsRoot(): string {
 
 // The escaped-cwd directory name Claude Code uses for a given absolute cwd.
 export function escapeCwd(absDir: string): string {
-  return absDir.replace(/[/.]/g, '-')
+  return absDir.replace(/[^a-zA-Z0-9]/g, '-')
 }
 
 // Locate the transcript dir for a cwd, tolerant of escaping drift: exact escape

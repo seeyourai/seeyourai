@@ -9,6 +9,7 @@ import { defaultClaudeProjects } from '../lib/core/harness-home.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { breakTotal, costParts, zeroBreak, type CostBreakdown } from '../lib/claude/pricing.ts'
 import { hasAny, TranscriptCache, type TranscriptFold } from '../lib/claude/transcript-cache.ts'
+import { escapeCwd } from '../lib/claude/transcript.ts'
 
 // Re-exported for callers of this module; pricing itself is in lib/claude/pricing.ts.
 export type { CostBreakdown }
@@ -113,8 +114,8 @@ function formatWeekLabel(weekStart: Date): string {
 }
 
 // Claude Code encodes a session's cwd into the project dir name by replacing
-// every "/" and "." with "-". Same transform lets us map a bot's dir → its dir.
-export const encodeProjectDir = (dir: string) => dir.replace(/[/.]/g, '-')
+// every non-alphanumeric character with "-". Same transform lets us map a bot's dir → its dir.
+export { escapeCwd as encodeProjectDir }
 
 const zero = (): UsageTokens => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0 })
 const addBreak = (into: CostBreakdown, b: CostBreakdown) => {
@@ -239,7 +240,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
   const weekStart = startOfWeek(now)
   const base = expandTilde(opts.claudeProjectsDir ?? defaultClaudeProjects())
   const byEncoded = new Map<string, string>() // encoded dir → bot name
-  for (const b of opts.bots ?? []) byEncoded.set(encodeProjectDir(b.dir), b.name)
+  for (const b of opts.bots ?? []) byEncoded.set(escapeCwd(b.dir), b.name)
 
   let dirs: string[] = []
   try {

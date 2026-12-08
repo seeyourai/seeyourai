@@ -400,3 +400,17 @@ describe('gatherUsage · incremental reads', () => {
 test('under the test sandbox nothing reads the transcripts of whoever runs the tests', () => {
   expect(defaultClaudeProjects()).toStartWith(process.env.SEEYOURAI_TEST_HOME!)
 })
+
+test('matches a bot path with _, space, @, +, . and mixed case', async () => {
+  const dir = '/home/demo/My Agents/my_agent@home+1.0'
+  await writeProject('-home-demo-My-Agents-my-agent-home-1-0', 's.jsonl', [
+    line({ id: 'm1', model: 'claude-opus-5', ts: '2026-07-09T10:00:00Z', output: 1_000_000 }),
+  ])
+  const u = await gatherUsage({
+    claudeProjectsDir: base,
+    now: new Date('2026-07-09T12:00:00Z'),
+    bots: [{ name: 'my_agent', dir }],
+  })
+  expect(u.projects).toHaveLength(1)
+  expect(u.projects[0]!.bot).toBe('my_agent')
+})

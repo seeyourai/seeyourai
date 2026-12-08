@@ -211,6 +211,19 @@ describe('gatherTelemetry · incremental reads', () => {
     expect((await at(168, 61)).summary.totalCalls).toBe(2)
     expect(opens).toBe(3)
   })
+
+  test('matches a bot path with _, space, @, +, . and mixed case', async () => {
+    const dir = '/home/demo/My Agents/my_agent@home+1.0'
+    const p = join(base, '-home-demo-My-Agents-my-agent-home-1-0')
+    await mkdir(p, { recursive: true })
+    await writeFile(
+      join(p, 's.jsonl'),
+      assistant({ ts: ts(10), id: 'm1', tools: [{ id: 'tu1', name: 'Bash', input: { command: 'ls' } }] }) + '\n',
+    )
+    const t = await gatherTelemetry({ claudeProjectsDir: base, bots: [{ name: 'my_agent', dir }], now: NOW, sinceHours: 24 })
+    expect(t.events).toHaveLength(1)
+    expect(t.events[0]!.bot).toBe('my_agent')
+  })
 })
 
 describe('maskSecrets', () => {

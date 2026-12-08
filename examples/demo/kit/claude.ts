@@ -5,6 +5,7 @@ import { existsSync, readFileSync, appendFileSync, mkdirSync, writeFileSync } fr
 import { join, basename } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { TESTED_CLAUDE } from '../../../src/lib/claude/claude-version.ts'
+import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 const argv = process.argv.slice(2)
 if (argv.includes('--version') || argv.includes('-v')) { console.log(`${TESTED_CLAUDE} (Claude Code)`); process.exit(0) }
 const D = process.env.SEEYOURAI_DEMO_DIR ?? '/tmp/demo'
@@ -42,7 +43,7 @@ const sleep = (n: number) => new Promise(r => setTimeout(r, n))
 
 // ---- transcript
 const sid = randomUUID()
-const tdir = join(CONFIG, 'projects', cwd.replace(/[/.]/g, '-')); mkdirSync(tdir, { recursive: true })
+const tdir = join(CONFIG, 'projects', escapeCwd(cwd)); mkdirSync(tdir, { recursive: true })
 const tfile = join(tdir, sid + '.jsonl')
 const rec = (o: object) => appendFileSync(tfile, JSON.stringify({ sessionId: sid, timestamp: new Date().toISOString(), cwd, ...o }) + '\n')
 const usage = () => ({ input_tokens: 40, output_tokens: 180 + Math.floor(Math.random() * 200), cache_read_input_tokens: 30000 + Math.floor(Math.random() * 9000), cache_creation_input_tokens: 900 })
