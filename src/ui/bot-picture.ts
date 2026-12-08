@@ -9,7 +9,7 @@
 //                          else its first two letters on a colour from its name
 
 import { avatarHue, EYEBOT_HUE } from './avatar/avatar-color.ts'
-import { initialsOf, parsePicture, pictureBg, pictureColorOf, type PictureColorId } from '../lib/bot/picture.ts'
+import { initialsOfName, parsePicture, pictureBg, pictureColorOf, type PictureColorId } from '../lib/bot/picture.ts'
 
 /** The stills are Eye-bot turned round the colour wheel in this many steps (tools/media/bot-stills.ts makes them). */
 export const STILL_FRAMES = 24
@@ -41,8 +41,9 @@ export type PictureLook =
 /**
  * `picture`: the bot's BOT_PICTURE. `emoji`: its BOT_EMOJI, which pictures replace and which still counts until one is chosen.
  * `still`: the version of the still of its own avatar, when it has one (the fleet's `avatarStill`).
+ * `displayName`: the name people see for it; its letters come from that, not from its ID (the colour stays the ID's, so a rename does not change it).
  */
-export function decidePicture(o: { bot: string; picture?: string | null; emoji?: string | null; still?: string | null }): PictureLook {
+export function decidePicture(o: { bot: string; picture?: string | null; emoji?: string | null; still?: string | null; displayName?: string | null }): PictureLook {
   const p = parsePicture(o.picture)
   if (p?.kind === 'avatar') return { kind: 'avatar', frame: stillFor(o.bot), chosen: true, ...(o.still ? { own: ownStillUrl(o.bot, o.still) } : {}) }
   if (p?.kind === 'emoji') return { kind: 'emoji', emoji: p.emoji, color: p.color, bg: pictureBg(p.color), chosen: true }
@@ -50,7 +51,7 @@ export function decidePicture(o: { bot: string; picture?: string | null; emoji?:
   const color = pictureColorOf(o.bot)
   const legacy = o.emoji?.trim()
   if (legacy) return { kind: 'emoji', emoji: legacy, color, bg: pictureBg(color), chosen: false }
-  return { kind: 'text', text: initialsOf(o.bot), color, bg: pictureBg(color), chosen: false }
+  return { kind: 'text', text: initialsOfName(o.bot, o.displayName), color, bg: pictureBg(color), chosen: false }
 }
 
 /** The "Give <bot> a face" nudge on a bot's page: once its list is read, while nothing is chosen and it has not been put away. */

@@ -69,6 +69,8 @@ export interface FleetBot {
   emoji?: string
   /** The name people see for it (BOT_DISPLAY_NAME); absent = none, its ID shows. Draw it with botLabel (bot-identity.ts). */
   displayName?: string
+  /** The lead bot: the owner's main one (lib/bot/lead-bot.ts). At most one bot on this computer has it; absent otherwise. */
+  lead?: boolean
   /** Started before the last update: runs the old code until it restarts. */
   updateReady?: boolean
   /** The version its watchdog started from, and whether a binary or a checkout. Absent from an older watchdog or computer. */
@@ -177,7 +179,7 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'lastChat' | 'lastActivity'> &
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'lead' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions'>>
 export interface BotList {
   generatedAt: string
@@ -956,6 +958,9 @@ export const api = {
   /** The name every page shows for the bot (BOT_DISPLAY_NAME; commands/bot-rename.ts); '' = its ID again. Its ID, folder and mail address stay. */
   setDisplayName: (bot: string, name: string) =>
     postJSON<{ ok: true; bot: string; displayName: string }>(`/api/bot/${encodeURIComponent(bot)}/display-name`, { name }),
+  /** Make this the lead bot (`lead: true`, replacing any other) or stop it being one; answers the lead bot now (commands/bot-lead.ts). */
+  setLead: (bot: string, lead: boolean) =>
+    postJSON<{ ok: true; bot: string; lead: string | null }>(`/api/bot/${encodeURIComponent(bot)}/lead`, { lead }),
   permissionMode: (bot: string) => getJSON<PermissionModeState>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`),
   setPermissionMode: (bot: string, mode: 'auto' | 'bypass') =>
     postJSON<PermissionModeState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`, { mode }),

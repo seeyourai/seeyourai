@@ -13,7 +13,7 @@ import { useEffect, type ReactNode } from 'react'
 import { LayoutGridIcon, PlusIcon } from 'lucide-react'
 import type { BotBrief } from '../api.ts'
 import { usePathname } from '../hooks.ts'
-import { isOpenBot, listSections, sidebarOpenFrom, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
+import { isLead, isOpenBot, listSections, pinLead, sidebarOpenFrom, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
@@ -30,7 +30,7 @@ import { Wordmark } from './Wordmark.tsx'
 import { Badge } from './ui/badge.tsx'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, SidebarTrigger, useSidebar,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, SidebarSeparator, SidebarTrigger, useSidebar,
 } from './ui/sidebar.tsx'
 
 /** The page shown, as the list needs it (App.tsx Route). */
@@ -47,11 +47,11 @@ function BotItem({ b, f, route, seenTs, onPick }: { b: BotBrief; f: RowFacts; ro
   const unread = unreadCount(b.lastChat, seenTs)
   const href = switchHref(b, route)
   const current = isOpenBot(b, route)
-  const label = `${name}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
+  const label = `${name}${isLead(b) ? ', your lead bot' : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
   const body = (
     <>
       <span className="relative flex-none">
-        <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" status={rowMark(f)} />
+        <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" status={rowMark(f)} lead={isLead(b)} />
         {/* Folded to pictures, the count or the needs-you is a dot on the picture. */}
         {(f.needsYou || unread > 0) && <span aria-hidden className={`absolute -top-0.5 -right-0.5 hidden size-2.5 rounded-full ring-2 ring-sidebar group-data-[collapsible=icon]:block ${f.needsYou ? 'bg-warn' : 'bg-brand'}`} />}
       </span>
@@ -121,6 +121,8 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
   const seen = list.data ? seedSeen(deviceKV, list.data.bots) : {}
   const home = route.kind === 'tab' && route.tab === 'home'
   const need = needYouText(needCount)
+  // The lead bot stands alone above the rest, with a divider under it.
+  const pinned = pinLead(groups)
 
   return (
     <Sidebar collapsible="icon" aria-label="Bots">
@@ -150,7 +152,17 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
-        {listSections(groups).map(sec => (
+        {pinned.lead && (
+          <>
+            <SidebarGroup className="pb-0" data-testid="sidebar-lead">
+              <SidebarMenu aria-label="Lead bot">
+                <BotItem b={pinned.lead} f={factsOf(pinned.lead)} route={route} seenTs={seen[pinned.lead.bot]} onPick={close} />
+              </SidebarMenu>
+            </SidebarGroup>
+            <SidebarSeparator className="mx-3 w-auto" data-testid="sidebar-lead-divider" />
+          </>
+        )}
+        {listSections(pinned.groups).map(sec => (
           <SidebarGroup key={sec.host ?? 'all'} data-testid="sidebar-section">
             <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">{sec.host ? `Bots · ${sec.host}` : 'Bots'}</SidebarGroupLabel>
             {sec.host === null || sec.host === groups[0]?.host

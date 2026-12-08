@@ -42,6 +42,7 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   (`seeyourai board prefix NEW [--dry-run]`): every card, dependency and the config move together and the card numbers stay.
   An id under an earlier prefix (`TASK-12`) keeps working in every command (they are kept as `prefix_aliases` in
   `config.yml`), but write the current one. Text inside cards that mentions an old id is not rewritten.
+- **The lead bot** is the one bot on an install the person chose as their main point of contact: the bot that knows them best and can answer "what's up?" across all the bots. It is never a gate; they can still talk to any bot directly. Only the person sets it: `seeyourai bot lead` shows it, `seeyourai bot lead <bot>` chooses one, `--clear` removes it. Do not change it unasked.
 - **Keep it current as you work.** Every piece of work has a card before you start it. A card is
   `In Progress` only while you are actually working on it, one at a time per worker (`start` assigns
   it to you; `start <id> --as <worker>` names a helper instead); when you stop or

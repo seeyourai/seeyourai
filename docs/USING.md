@@ -453,6 +453,35 @@ read the bot list, and other computers see it in theirs.
 
 ![A renamed bot: the list, its page title and the Name field](media/bot-renamed-desktop.webp)
 
+### Lead bot
+
+One bot can be your **lead bot**: the bot that knows you best, your main point of contact. At
+most one per install, you choose it and can change it any time. It is never a gate: every other
+bot can still be talked to directly. The lead bot is pinned alone at the top of the bot list
+(the sidebar, and the phone's Menu) with a star on its picture and a divider under it, and
+Home lists it first.
+
+Choose it under **Lead bot** on the bot's **Settings** tab (**Make this your lead bot**, or
+**Stop** when it already is), or from a terminal:
+
+```sh
+seeyourai bot lead gardenbot     # make it the lead (replaces any other)
+seeyourai bot lead               # show the lead
+seeyourai bot lead --clear       # no lead bot
+```
+
+It is one line in the install's config, `LEAD_BOT=gardenbot` in `~/.seeyourai/config`. With
+none set, or if that bot is later removed, there is no lead and everything works as before.
+Only a device with full access can change it.
+
+![The lead bot pinned with a star, and the Lead bot control](media/lead-bot-desktop.webp)
+
+![The lead bot control on a phone](media/lead-bot-settings-phone.webp)
+
+A bot with no picture chosen wears two letters on a colour: the first letters of its display
+name's first two words ("Garden helper" is GH), or the first two letters of its ID when it has
+no display name.
+
 ### Bot picture
 
 Every page that lists or names a bot (Home, the bot's page, Chat, Mail, Activity, the Board's

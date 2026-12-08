@@ -36,7 +36,7 @@ import { Badge } from '../components/ui/badge.tsx'
 import { cardUrl, type PeerAddr } from '../work-links.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
-import { rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
+import { isLead, rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, permissionItems, phoneUrl, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
 import { useBoardWaiting, useBotList } from '../useBotList.ts'
@@ -60,7 +60,7 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
   const runsTitle = parts ? `${runLabel(parts)}${parts.effort ? ' (effort is the configured setting)' : ''}` : ''
   const inner = (
     <>
-      <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" status={rowMark(f)} />
+      <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" status={rowMark(f)} lead={isLead(b)} />
       <span className="t">
         <span className="n">
           <span className="botrow-name" title={name !== id ? id : undefined}>{name}</span>

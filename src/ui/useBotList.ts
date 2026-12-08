@@ -4,7 +4,7 @@
 // What a row says and the order is bot-list.ts.
 
 import { api, type BotBrief, type BotState } from './api.ts'
-import { listOrder, needYouCount, rowFacts, type RowFacts } from './bot-list.ts'
+import { leadFirst, listOrder, needYouCount, rowFacts, type RowFacts } from './bot-list.ts'
 import { homeGroups, withRemembered, type HomeGroup } from './home-list.ts'
 import { useSharedPoll } from './shared-poll.ts'
 
@@ -40,7 +40,7 @@ export function useBotList() {
       ({ bot: `${bot}@${host}`, running: false, channels: [], remote: { host, bot, reachable: false, source: 'last-known', seenAt } }))
     : null
   const groups: HomeGroup<BotBrief>[] = listed
-    ? homeGroups(listed, peers.data?.peers).map(g => ({ ...g, bots: listOrder(g.bots, factsOf) }))
+    ? homeGroups(listed, peers.data?.peers).map(g => ({ ...g, bots: leadFirst(listOrder(g.bots, factsOf)) }))
     : []
   const needCount = needYouCount(groups.flatMap(g => g.bots.map(factsOf)))
   return { list, peers, states, work, waiting, stateOf, groups, factsOf, needCount }

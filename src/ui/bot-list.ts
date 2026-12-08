@@ -13,6 +13,8 @@ import { lastOf, type HomeBot, type HomeGroup, type HomeLast } from './home-list
 
 /** What is read of a bot (api.ts BotBrief). */
 export interface ListBot extends HomeBot {
+  /** The lead bot (see isLead). */
+  lead?: boolean
   remote?: { host: string; bot: string; reachable: boolean; seenAt: string }
   lastChat?: { direction: 'in' | 'out'; text: string; ts: string }
   lastActivity?: HomeLast
@@ -21,6 +23,27 @@ export interface ListBot extends HomeBot {
 export interface WorkRef { bot: string; host?: string; now: readonly { title: string }[]; counts?: { now: number; queue: number } }
 /** What is read of a card waiting on you (api.ts BoardWaiting). */
 export interface WaitRef { bot: string; host?: string; title: string }
+
+/** The lead bot: this computer's bot the owner chose as the main one (lib/bot/lead-bot.ts, `lead` on its row). A bot on another computer never is. */
+export const isLead = (b: { lead?: boolean; remote?: unknown }): boolean => b.lead === true && !b.remote
+
+/** Inside a group, the lead bot first, the others in the order they were. Home's rows: the lead is the bot shown first. */
+export function leadFirst<B extends { lead?: boolean; remote?: unknown }>(bots: readonly B[]): B[] {
+  const i = bots.findIndex(isLead)
+  return i <= 0 ? [...bots] : [bots[i]!, ...bots.slice(0, i), ...bots.slice(i + 1)]
+}
+
+/** The lead bot taken out of the groups (it is drawn alone above them), and the groups without it. At most one lead: the first found. */
+export function pinLead<G extends { bots: { lead?: boolean; remote?: unknown }[] }>(groups: readonly G[]): { lead: G['bots'][number] | null; groups: G[] } {
+  let lead: G['bots'][number] | null = null
+  const rest = groups.map(g => {
+    const mine = lead ? undefined : g.bots.find(isLead)
+    if (!mine) return g
+    lead = mine
+    return { ...g, bots: g.bots.filter(b => b !== mine) }
+  })
+  return { lead, groups: rest }
+}
 
 /** A bot's one name across the lists: `name` here, `name@host` on another computer. */
 export const listKey = (bot: string, host?: string): string => (host ? `${bot}@${host}` : bot)

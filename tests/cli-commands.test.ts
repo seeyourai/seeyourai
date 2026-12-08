@@ -36,7 +36,7 @@ describe('the command table', () => {
       'list', 'new', 'add', 'remove',
       'start', 'stop', 'restart', 'run', 'launch',
       'attach', 'peek', 'answer', 'logs',
-      'status', 'info', 'config', 'rename',
+      'status', 'info', 'config', 'rename', 'lead',
       'provider', 'permissions', 'access', 'alias',
     ])
   })
