@@ -48,10 +48,17 @@ export interface JobCard {
   closed: boolean
 }
 
+export const JOB_HARNESSES = ['claude', 'antigravity', 'grok', 'ollama'] as const
+export type JobHarness = (typeof JOB_HARNESSES)[number]
+
 export interface Job {
   id: string
   worker: string
   prompt: string
+  repo?: string
+  ref?: string
+  harness?: JobHarness
+  model?: string
   status: JobStatus
   createdAt: number
   claimedAt?: number
@@ -86,12 +93,30 @@ export type Step<T = Job> = { ok: true; job: T } | { ok: false; error: string; s
 const bad = (error: string, status = 409): { ok: false; error: string; status: number } => ({ ok: false, error, status })
 
 /** A queued job. */
-export function newJob(o: { id: string; worker: string; prompt: string; timeoutSec?: number; askedBy?: string; card?: { bot: string; id: string } }, now: number): Job {
+export function newJob(
+  o: {
+    id: string
+    worker: string
+    prompt: string
+    repo?: string
+    ref?: string
+    harness?: JobHarness
+    model?: string
+    timeoutSec?: number
+    askedBy?: string
+    card?: { bot: string; id: string }
+  },
+  now: number,
+): Job {
   const t = Math.round(o.timeoutSec ?? DEFAULT_TIMEOUT_S)
   return {
     id: o.id, worker: o.worker, prompt: o.prompt, status: 'queued', createdAt: now,
     timeoutSec: Math.min(MAX_TIMEOUT_S, Math.max(10, Number.isFinite(t) ? t : DEFAULT_TIMEOUT_S)),
     seq: 0, events: 0, eventBytes: 0,
+    ...(o.repo ? { repo: o.repo } : {}),
+    ...(o.ref ? { ref: o.ref } : {}),
+    ...(o.harness ? { harness: o.harness } : {}),
+    ...(o.model ? { model: o.model } : {}),
     ...(o.askedBy ? { askedBy: o.askedBy } : {}),
     ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false } } : {}),
   }

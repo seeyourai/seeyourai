@@ -17,7 +17,7 @@ import { loadWorkers } from './worker-tokens.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import {
   claim, finish, isFinal, JOB_ID_RE, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents,
-  type Job, type JobEvent, type Step,
+  type Job, type JobEvent, type JobHarness, type Step,
 } from './job-store.ts'
 
 export interface JobServiceOpts {
@@ -30,7 +30,17 @@ export interface JobServiceOpts {
 }
 
 export interface JobService {
-  create(o: { worker: string; prompt: string; timeoutSec?: number; askedBy?: string; card?: { bot: string; id: string } }): Promise<Step>
+  create(o: {
+    worker: string
+    prompt: string
+    repo?: string
+    ref?: string
+    harness?: JobHarness
+    model?: string
+    timeoutSec?: number
+    askedBy?: string
+    card?: { bot: string; id: string }
+  }): Promise<Step>
   get(id: string): Promise<Job | null>
   list(o?: { card?: string; worker?: string }): Promise<Job[]>
   /** Events from number `after` on, waiting up to `waitMs` for one (or for the job to end). */

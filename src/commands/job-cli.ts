@@ -76,13 +76,23 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   const api = await client(d)
   switch (verb) {
     case 'run': {
-      const f = flags(rest, ['on', 'card', 'bot', 'timeout'], ['detach'])
+      const f = flags(rest, ['on', 'card', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model'], ['detach'])
       const on = f.v.on ?? (() => { throw new Stop('which worker? --on <name> (seeyourai worker list)') })()
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
+      if (f.v.ref && !f.v.repo) throw new Stop('--ref requires --repo <url>')
       let bot = f.v.bot ?? d.env.BOT_NAME
       if (f.v.card && !bot) bot = (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
-      const r = await api('POST', '/api/jobs', { on, prompt, ...(f.v.card ? { card: f.v.card } : {}), ...(bot ? { bot } : {}), ...(f.v.timeout ? { timeoutSec: parseTimeout(f.v.timeout) } : {}) })
+      const r = await api('POST', '/api/jobs', {
+        on, prompt,
+        ...(f.v.card ? { card: f.v.card } : {}),
+        ...(bot ? { bot } : {}),
+        ...(f.v.timeout ? { timeoutSec: parseTimeout(f.v.timeout) } : {}),
+        ...(f.v.repo ? { repo: f.v.repo } : {}),
+        ...(f.v.ref ? { ref: f.v.ref } : {}),
+        ...(f.v.harness ? { harness: f.v.harness } : {}),
+        ...(f.v.model ? { model: f.v.model } : {}),
+      })
       const job = r.job as Job
       if (f.b.has('detach')) {
         d.write(`${job.id}\n`)
