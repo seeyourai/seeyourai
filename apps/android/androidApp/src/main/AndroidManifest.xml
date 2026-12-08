@@ -56,6 +56,17 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+        <!-- A picture the camera is asked to take (the web chat's attach menu): saved in the cache and
+             shared with the camera app for that one file (PlatformWebView.cameraIntent). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         <!-- The install session's outcome (AppUpdater). Not exported: only Android's own
              PendingIntent, made by the app, reaches it. -->
         <receiver android:name=".AppUpdater$Result" android:exported="false" />
