@@ -33,7 +33,7 @@ import { Wordmark } from './Wordmark.tsx'
 import { Badge } from './ui/badge.tsx'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, SidebarSeparator, SidebarTrigger, useSidebar,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator, SidebarTrigger, useSidebar,
 } from './ui/sidebar.tsx'
 
 /** The page shown, as the list needs it (App.tsx Route). */
@@ -227,7 +227,6 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
       <SidebarFooter className={`gap-0 p-0${!isMobile && signOut ? ' border-t border-sidebar-border' : ''}`}>
         {!isMobile && signOut && <div className="p-2">{signOut}</div>}
       </SidebarFooter>
-      <SidebarRail />
     </Sidebar>
   )
 }

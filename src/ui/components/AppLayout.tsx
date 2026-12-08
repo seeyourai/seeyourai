@@ -19,6 +19,7 @@ import { useReplyAlert } from '../useReplyAlert.ts'
 import { Link } from './bot-parts.tsx'
 import { BotSidebar, sidebarOpenFrom } from './BotSidebar.tsx'
 import { BotTopbar } from './BotTopbar.tsx'
+import { ListSplit } from './ListSplit.tsx'
 import { NavMenu } from './NavMenu.tsx'
 import { OpenInAppBar } from './OpenInApp.tsx'
 import { Wordmark } from './Wordmark.tsx'
@@ -126,7 +127,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
         {/* `contents!`: the provider's box is not drawn, so the column and the page are the shell's own two children. */}
         <SidebarProvider defaultOpen={openOnLoad()} className="contents!">
           <ReplyAlert route={route} />
-          <BotSidebar route={route} signOut={signOut && <SignOut onSignOut={signOut} />} />
+          <ListSplit sidebar={<BotSidebar route={route} signOut={signOut && <SignOut onSignOut={signOut} />} />}>
           <div className="app">
             <header className="topbar">
               <MenuButton />
@@ -147,6 +148,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
 
             {children}
           </div>
+          </ListSplit>
         </SidebarProvider>
       </TooltipProvider>
     </div>
