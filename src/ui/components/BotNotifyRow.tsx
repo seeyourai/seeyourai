@@ -1,13 +1,14 @@
-// More: which bots may notify you, one switch each, on by default. Kept on this computer (the
-// daemon's notify-settings.json), so it holds for the phone app and for web push alike. A bot that
-// is on can be narrowed to "Urgent only": just the messages the bot marks urgent. Changing it needs
+// More: which bots may notify you, one choice each, All messages by default. Kept on this computer (the
+// daemon's notify-settings.json), so it holds for the phone app and for web push alike. The choice is All messages, Urgent only (just what
+// the bot marks urgent) or Off. Changing it needs
 // your own signed-in session; anything else says so in one line.
 
 import { botLabel } from '../bot-identity.ts'
 import { useState } from 'react'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemSeparator, ItemTitle } from '@/components/ui/item'
-import { Switch } from '@/components/ui/switch'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { NOTIFY_CHOICES } from '../notify-choice.ts'
 import { api, type NotifyMode } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 
@@ -26,7 +27,7 @@ export function BotNotifyRow() {
         <ItemContent className="min-w-0 gap-0.5">
           <ItemTitle className="text-sm font-normal">Bots that notify you</ItemTitle>
           <ItemDescription className="line-clamp-none text-[12.5px]" role={error ? 'alert' : undefined}>
-            {error ?? 'Turn a bot off to stop its notifications on every device. Urgent only lets through just what the bot marks urgent.'}
+            {error ?? 'Pick what each bot may notify you about, on every device. Urgent only lets through just what the bot marks urgent.'}
           </ItemDescription>
         </ItemContent>
       </Item>
@@ -36,17 +37,15 @@ export function BotNotifyRow() {
           <Item className="min-h-11 rounded-none px-4 py-2" data-testid="bot-notify-item" data-bot={bot} data-mode={mode}>
             <ItemContent className="min-w-0 gap-0.5">
               <ItemTitle className="text-sm font-normal" title={botLabel(bot) !== bot ? bot : undefined}>{botLabel(bot)}</ItemTitle>
-              {mode !== 'off' && (
-                <label className="flex items-center gap-1.5 text-[12.5px] text-dim">
-                  <input
-                    type="checkbox" checked={mode === 'urgent'} onChange={e => set(bot, e.target.checked ? 'urgent' : 'on')}
-                    aria-label={`${botLabel(bot)}: urgent only`}
-                  />
-                  Urgent only
-                </label>
-              )}
             </ItemContent>
-            <Switch checked={mode !== 'off'} onCheckedChange={on => set(bot, on ? 'on' : 'off')} aria-label={`Notify me when ${botLabel(bot)} writes`} />
+            <Select value={mode} onValueChange={m => set(bot, m as NotifyMode)}>
+              <SelectTrigger size="sm" className="w-[9.5rem] shrink-0" data-testid="bot-notify-choice" aria-label={`Notifications from ${botLabel(bot)}`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {NOTIFY_CHOICES.map(c => <SelectItem key={c.mode} value={c.mode}>{c.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </Item>
         </div>
       ))}
