@@ -189,11 +189,12 @@ describe('make', () => {
   test('makes it, starts it, and leaves whether it is up to /state', async () => {
     const base = await up()
     const r = await call(`${base}/api/new-bot`, NEW)
-    expect(r).toMatchObject({ status: 200, body: { made: { name: 'scout', dir: join(home, 'bots', 'scout') } } })
+    expect(r).toMatchObject({ status: 200, body: { made: { name: 'scout' } } })
+    expect(r.body.made.dir).toMatch(/\/brain\/bots\/bot_[0-9a-f]{32}$/)
     expect(r.body.ready).toBeUndefined()
     expect(sessions.has('scout')).toBe(true)
     expect(statSync(join(bh, 'bots', 'scout.env')).mode & 0o777).toBe(0o600)
-    expect(readFileSync(join(home, 'bots', 'scout', 'AGENTS.md'), 'utf8')).toContain('Keeps the notes.')
+    expect(readFileSync(join(r.body.made.dir, 'AGENTS.md'), 'utf8')).toContain('Keeps the notes.')
     expect((await call(`${base}/api/bot/scout/state`)).body).toMatchObject({ bot: 'scout', job: { what: 'create', running: false } })
   })
 
@@ -274,7 +275,7 @@ describe('make', () => {
   test('the folder it would use is named by the host, and no personal path leaks', async () => {
     const base = await up()
     const r = (await call(`${base}/api/new-bot`)).body
-    expect(r.botsFolder).toBe('~/bots')
+    expect(r.botsFolder).toBe('~/.seeyourai/brain/bots')
     expect(r.consent.claude).toContain('auto mode')
   })
 })

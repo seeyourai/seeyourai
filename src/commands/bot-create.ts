@@ -126,7 +126,7 @@ export async function addOllamaBot(name: string, o: AddOllamaOpts, d: AddOllamaD
   const replies: Replies = wantedReplies ?? (d.ask ? await chooseReplies(d.ask, d.say) : DEFAULT_REPLIES)
 
   const dir = o.dir && !o.dir.startsWith('~') ? resolve(o.dir) : o.dir
-  let env = renderBotEnvScaffold(name, { repo: o.repo, dir, gitSync: o.gitSync, harness: o.harness && harnessDir })
+  let env = renderBotEnvScaffold(name, { id: o.id, repo: o.repo, dir, gitSync: o.gitSync, harness: o.harness && harnessDir })
   const cmd = suggestProviderCmd(parseEnvFile(env).BOT_CMD ?? 'claude', false, replies, attachmentsRule(d.seeyouraiHome, name))
   if (!cmd) throw new Error('no launch command for this bot') // the scaffold's is a plain claude command
   const keys: Record<string, string> = {

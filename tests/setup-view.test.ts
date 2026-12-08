@@ -60,7 +60,11 @@ test('New bot: the same fields, ids and defaults on the shared components', () =
   expect(h).toMatch(/<input[^>]*id="nb-name"[^>]*maxLength="64"|<input[^>]*maxLength="64"[^>]*id="nb-name"/)
   // Where it lives: a new folder; runs on: Claude.
   expect(h).toMatch(/name="nb-where"[^>]*checked=""[^>]*|checked=""[^>]*name="nb-where"/)
-  expect(h.match(/name="nb-where"/g)).toHaveLength(3)
+  // Two choices, a new folder or a clone: no "folder I already have" and no folder field; the path is generated.
+  expect(h.match(/name="nb-where"/g)).toHaveLength(2)
+  expect(h).not.toContain('already have')
+  expect(h).not.toContain('id="nb-dir"')
+  expect(h).toContain('your brain folder')
   expect(h.match(/name="nb-on"/g)).toHaveLength(2)
   // Create waits for the plan and for the consent switch, which starts off.
   expect(h).toMatch(/data-testid="create"[^>]*disabled=""|disabled=""[^>]*data-testid="create"/)

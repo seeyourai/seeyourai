@@ -10,7 +10,7 @@ Everything machine-local lives under `~/.seeyourai/` (`SEEYOURAI_HOME` moves it)
   bin/seeyourai          the command (the binary, or a link into the checkout you installed from)
   bin/<bot>              join shortcuts made by `add`
   bots/<name>.env        bot declarations (non-git config)
-  config                 machine-wide settings, e.g. TELEGRAM_ADMIN_CHAT_ID
+  config                 machine-wide settings, e.g. TELEGRAM_ADMIN_CHAT_ID; `BRAIN_ROOT=~/agents` moves your brain folder (env `SEEYOURAI_BRAIN_ROOT` overrides): a new bot's folder is `<brain>/bots/<its ID>`
   checkouts/<name>/      cloned bot brains (when BOT_DIR isn't set)
   channels/ mail/ auth/  chat threads and channel state, mailboxes, dashboard login
 ```
