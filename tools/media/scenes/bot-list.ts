@@ -1,7 +1,7 @@
 // The bot list down the left of a wide screen (components/BotSidebar.tsx), on the board machine
 // (stages.ts `board`): Everything with how many bots need you, then the bots by computer, a bot that
 // needs you first (researchbot, open, and helperbot have cards for you, homebot can't hear Telegram),
-// then those working (codebot on demo-m1), each with one line: the card it is on, else its last message.
+// then those working (codebot on demo-mac), each with one line: the card it is on, else its last message.
 // Open, on researchbot's page (its row is the current one), and folded to pictures only.
 // The phone's Menu opening the same list is menu-open-phone (scenes/home.ts).
 

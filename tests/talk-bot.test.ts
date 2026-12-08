@@ -14,7 +14,7 @@ describe('chooseTalkBot', () => {
 
   test('before the list arrives, the remembered bot is talked to at once', () => {
     expect(chooseTalkBot({ query: null, stored: 'b', bots: null })).toEqual({ bot: 'b', ask: false })
-    expect(chooseTalkBot({ query: null, stored: 'helperbot@demo-m1', bots: null })).toEqual({ bot: 'helperbot@demo-m1', ask: false })
+    expect(chooseTalkBot({ query: null, stored: 'helperbot@demo-mac', bots: null })).toEqual({ bot: 'helperbot@demo-mac', ask: false })
   })
 
   test('first visit: nothing until the list, then the picker opens', () => {

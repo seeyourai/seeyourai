@@ -1,7 +1,7 @@
 // A computer that has gone offline. Three computers: demo-host (this one, helperbot and
-// notesbot), demo-m1 (online) and demo-linux, seen 3h 5m ago and not answering now, and a
+// notesbot), demo-mac (online) and demo-linux, seen 3h 5m ago and not answering now, and a
 // fourth, demo-lab, hidden. Discovery is a stub (findComputers) that answers with demo-host and
-// demo-m1; demo-linux and the hidden demo-lab are in the home's computers.json from earlier.
+// demo-mac; demo-linux and the hidden demo-lab are in the home's computers.json from earlier.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -28,14 +28,14 @@ function exampleMachine(root: string, host: string, now: number): void {
   bot('helperbot')
   bot('notesbot')
 
-  // Seen before: demo-m1 a minute ago (it still answers), demo-linux 3h 5m ago (it does not),
+  // Seen before: demo-mac a minute ago (it still answers), demo-linux 3h 5m ago (it does not),
   // and demo-lab, hidden two days ago.
   const seen = (ago: number) => new Date(now - ago).toISOString()
   writeFileSync(join(home, 'computers.json'), JSON.stringify({
     computers: [
       { name: 'demo-linux', hostname: 'demo-linux', ip: IP.linux, port: 4300, os: 'linux', version: '2026.12.1', lastSeen: seen(LINUX_SEEN),
         bots: [{ name: 'buildbot', status: 'RUNNING' }, { name: 'testbot', status: 'stopped' }] },
-      { name: 'demo-m1', hostname: 'demo-m1', ip: IP.m1, port: 4300, os: 'macOS', version: '2026.12.1', lastSeen: seen(MIN),
+      { name: 'demo-mac', hostname: 'demo-mac', ip: IP.m1, port: 4300, os: 'macOS', version: '2026.12.1', lastSeen: seen(MIN),
         bots: [{ name: 'researchbot', status: 'RUNNING' }] },
       { name: 'demo-lab', hostname: 'demo-lab', ip: IP.lab, port: 4300, os: 'linux', version: '2026.12.1', lastSeen: seen(2 * 24 * 60 * MIN),
         bots: [{ name: 'labbot', status: 'RUNNING' }], hidden: true },
@@ -64,11 +64,11 @@ esac`)
 export async function serve(ctx: StageCtx): Promise<void> {
   exampleMachine(ctx.root, ctx.host, ctx.now)
   const host = ctx.host
-  // Discovery, stubbed: this computer and demo-m1 answer; demo-linux does not.
+  // Discovery, stubbed: this computer and demo-mac answer; demo-linux does not.
   const findComputers = async () => [
     { name: host, hostname: host, ip: IP.host, os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: 'example', rttMs: 1,
       bots: [{ name: 'helperbot', status: 'RUNNING' }, { name: 'notesbot', status: 'RUNNING' }] },
-    { name: 'demo-m1', hostname: 'demo-m1', ip: IP.m1, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
+    { name: 'demo-mac', hostname: 'demo-mac', ip: IP.m1, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
       bots: [{ name: 'researchbot', status: 'RUNNING' }] },
   ]
   // The harness this page reports on: a folder of the example machine, not this checkout.

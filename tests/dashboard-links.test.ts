@@ -106,12 +106,12 @@ describe("tapping a bot, and Talk's way out to its page", () => {
     expect(href).toBe('/talk?bot=a%26b')
     expect(parseRoute(href)).toEqual({ kind: 'tab', tab: 'talk' })
     expect(new URLSearchParams(href.split('?')[1]).get('bot')).toBe('a&b')
-    expect(talkHref('codebot@demo-m1')).toBe('/talk?bot=codebot%40demo-m1')
+    expect(talkHref('codebot@demo-mac')).toBe('/talk?bot=codebot%40demo-mac')
   })
   test("the bot's name opens its page on Settings; a bot on another computer has none here", () => {
     expect(detailsHref('helperbot')).toBe('/bot/helperbot/settings')
     expect(parseRoute(detailsHref('helperbot')!)).toMatchObject({ kind: 'bot', bot: 'helperbot', botTab: 'settings' })
-    expect(detailsHref('codebot@demo-m1')).toBeNull()
+    expect(detailsHref('codebot@demo-mac')).toBeNull()
   })
   test('the ⓘ menu: Settings first, then Activity, Usage, Schedules, Memory, each a real page', () => {
     const items = detailsMenu('helperbot')
@@ -119,7 +119,7 @@ describe("tapping a bot, and Talk's way out to its page", () => {
     expect(items.map(i => i.href)).toEqual(['/bot/helperbot/settings', '/bot/helperbot/activity', '/usage', '/bot/helperbot/schedules', '/bot/helperbot/memory'])
     for (const i of items) expect(parseRoute(i.href).unknown).toBeUndefined()
     expect(parseRoute(items[1]!.href)).toMatchObject({ kind: 'bot', botTab: 'activity' })
-    expect(detailsMenu('codebot@demo-m1')).toEqual([])
+    expect(detailsMenu('codebot@demo-mac')).toEqual([])
   })
 })
 

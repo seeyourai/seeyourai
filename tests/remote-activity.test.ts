@@ -90,9 +90,9 @@ describe('remote activity proxy', () => {
     expect(unknown.status).toBe(404)
     expect(((await unknown.json()) as { error: string }).error).toContain("no reachable seeyourai host named 'nobody'")
     // Not a peer that is offline or is this very machine either.
-    const offline = proxyWith(pe.fetch, [{ ...PEER, reachable: false }, { ...PEER, name: 'demo-m1', self: true }])
+    const offline = proxyWith(pe.fetch, [{ ...PEER, reachable: false }, { ...PEER, name: 'demo-mac', self: true }])
     expect((await ask(offline)).status).toBe(404)
-    expect((await ask(offline, '', undefined, { bot: 'helperbot', host: 'demo-m1', address: 'helperbot@demo-m1' })).status).toBe(404)
+    expect((await ask(offline, '', undefined, { bot: 'helperbot', host: 'demo-mac', address: 'helperbot@demo-mac' })).status).toBe(404)
     expect(pe.seen.length).toBe(0)
   })
 
@@ -166,7 +166,7 @@ describe('dashboard route', () => {
     const web = await setup(pe.fetch)
     const path = 'http://h/api/bot/helperbot%40demo-host/activity'
     expect((await web(new Request(path), { access: 'login', via: 'login', signIn: true }))!.status).toBe(403)
-    expect((await web(new Request(path), { access: 'host', via: 'host', host: { name: 'demo-m1', aliases: [], chat: true }, signIn: true }))!.status).toBe(403)
+    expect((await web(new Request(path), { access: 'host', via: 'host', host: { name: 'demo-mac', aliases: [], chat: true }, signIn: true }))!.status).toBe(403)
     // Used without the daemon's gate, sign-in on and no session: refused before any route.
     await saveAuth(authDir(home), { ...(await loadAuth(authDir(home))), enforce: true, pinHash: 'x' })
     const signedOut = (await web(new Request(path)))!
@@ -190,12 +190,12 @@ describe('dashboard route', () => {
     await mkdir(dir, { recursive: true })
     await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${dir}\n`)
     const path = 'http://h/api/bot/helperbot/activity?limit=10'
-    const chatHost = (await web(new Request(path), { access: 'host', via: 'host', host: { name: 'demo-m1', aliases: [], chat: true }, signIn: true }))!
+    const chatHost = (await web(new Request(path), { access: 'host', via: 'host', host: { name: 'demo-mac', aliases: [], chat: true }, signIn: true }))!
     expect(chatHost.status).toBe(200)
     expect(((await chatHost.json()) as { bot: string; items: unknown[] })).toEqual({ bot: 'helperbot', items: [] })
-    expect((await web(new Request(path), { access: 'host', via: 'host', host: { name: 'demo-m1', aliases: [] }, signIn: true }))!.status).toBe(403)
+    expect((await web(new Request(path), { access: 'host', via: 'host', host: { name: 'demo-mac', aliases: [] }, signIn: true }))!.status).toBe(403)
     expect((await web(new Request(path), { access: 'login', via: 'login', signIn: true }))!.status).toBe(403)
-    expect((await web(new Request(path, { method: 'POST' }), { access: 'host', via: 'host', host: { name: 'demo-m1', aliases: [], chat: true }, signIn: true }))!.status).toBe(405)
+    expect((await web(new Request(path, { method: 'POST' }), { access: 'host', via: 'host', host: { name: 'demo-mac', aliases: [], chat: true }, signIn: true }))!.status).toBe(405)
   })
 })
 

@@ -19,8 +19,8 @@ import { mkdtemp } from './tmp'
 const PEER: RemotePeer = { name: 'demo-host', ip: '127.0.0.1', port: 4300, reachable: true, self: false }
 const ADDR = { bot: 'helperbot', host: 'demo-host', address: 'helperbot@demo-host' }
 const FULL: RouteCtx = { access: 'full', via: 'session', signIn: true }
-const CHAT_HOST: RouteCtx = { access: 'host', via: 'host', host: { name: 'demo-m1', aliases: [], chat: true }, signIn: true }
-const MAIL_HOST: RouteCtx = { access: 'host', via: 'host', host: { name: 'demo-m1', aliases: [] }, signIn: true }
+const CHAT_HOST: RouteCtx = { access: 'host', via: 'host', host: { name: 'demo-mac', aliases: [], chat: true }, signIn: true }
+const MAIL_HOST: RouteCtx = { access: 'host', via: 'host', host: { name: 'demo-mac', aliases: [] }, signIn: true }
 const LOGIN: RouteCtx = { access: 'login', via: 'login', signIn: true }
 
 const TASK = { id: 'TASK-1', title: 'Water the plants', status: 'To Do', assignee: ['@helperbot'], labels: ['home'], dependencies: [], created: '2026-01-02', updated: '2026-01-02', description: 'Every morning', links: [{ url: 'https://example.com/plants' }, { url: 'javascript:alert(1)' }] }

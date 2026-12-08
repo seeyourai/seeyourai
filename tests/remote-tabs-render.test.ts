@@ -23,7 +23,7 @@ const agenda = (await ui('views/AgendaView.tsx')) as {
   RunHistory: (p: { data: ScheduleRuns; rows: ReturnType<typeof listRows> }) => ReactElement
 }
 
-const REMOTE = 'helperbot@demo-m1'
+const REMOTE = 'helperbot@demo-mac'
 const NOW = new Date(2026, 0, 2, 10, 0).getTime()
 const STATUSES = ['To Do', 'In Progress', 'Done']
 const task = (id: string, status: string, over: Partial<BoardTask> = {}): BoardTask =>

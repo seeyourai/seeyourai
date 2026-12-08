@@ -26,7 +26,7 @@ const research = work('researchbot', {
   queue: [q('T-2', 'Compare quotes', { position: 1 }), q('T-3', 'Approve budget', { waiting: true, priority: 'low', position: 2 })],
   counts: { now: 1, queue: 2 },
 })
-const code = work('codebot', { host: 'demo-m1', now: [q('T-1', 'Fix the login test')], queue: [q('T-2', 'Update the image')], counts: { now: 1, queue: 1 } })
+const code = work('codebot', { host: 'demo-mac', now: [q('T-1', 'Fix the login test')], queue: [q('T-2', 'Update the image')], counts: { now: 1, queue: 1 } })
 
 describe('the order', () => {
   const cards = cardsOf([helper, research, code])
@@ -69,10 +69,10 @@ describe('caps, counts and the filter', () => {
   })
   test('the chips: bots with cards, in order, with how many wait on the person; a bot with none is left out', () => {
     const chips = botsOnBoard(cardsOf([helper, work('quietbot'), research, code]))
-    expect(chips.map(c => [c.bot, c.host, c.count, c.waiting])).toEqual([['helperbot', undefined, 6, 1], ['researchbot', undefined, 3, 1], ['codebot', 'demo-m1', 2, 0]])
+    expect(chips.map(c => [c.bot, c.host, c.count, c.waiting])).toEqual([['helperbot', undefined, 6, 1], ['researchbot', undefined, 3, 1], ['codebot', 'demo-mac', 2, 0]])
   })
   test('a computer that did not answer is named quietly', () => {
-    expect(hostNotes([{ host: 'demo-linux', reachable: false, error: 'did not answer in time' }, { host: 'old-box', reachable: false, error: 'does not share its work queue (older version?)' }, { host: 'demo-m1', reachable: true }]))
+    expect(hostNotes([{ host: 'demo-linux', reachable: false, error: 'did not answer in time' }, { host: 'old-box', reachable: false, error: 'does not share its work queue (older version?)' }, { host: 'demo-mac', reachable: true }]))
       .toEqual(['demo-linux did not answer, so its cards are not shown.', 'old-box is on an older version, so its cards are not shown.'])
     expect(hostNotes(undefined)).toEqual([])
   })
@@ -87,7 +87,7 @@ describe('caps, counts and the filter', () => {
 })
 
 describe('as drawn', () => {
-  const peers = [{ name: 'demo-host', ip: '10.0.0.1', port: 4300, self: true }, { name: 'demo-m1', ip: '10.0.0.7', port: 4300 }]
+  const peers = [{ name: 'demo-host', ip: '10.0.0.1', port: 4300, self: true }, { name: 'demo-mac', ip: '10.0.0.7', port: 4300 }]
   const html = (w: object, only?: string | null) => renderToStaticMarkup(createElement(HomeBoardView, { work: w, peers, now: Date.parse('2026-12-06T12:00:00Z'), only }))
   const board = { bots: [helper, research], remote: [code], hosts: [{ host: 'demo-linux', reachable: false, error: 'did not answer in time' }] }
 
@@ -96,7 +96,7 @@ describe('as drawn', () => {
     expect(['now', 'queue', 'done'].every(l => h.includes(`data-lane="${l}"`))).toBe(true)
     expect(h.match(/data-testid="card-bot"/g)).toHaveLength(11)
     expect(h.match(/data-waiting="yes"/g)).toHaveLength(2)
-    expect(h).toContain('on demo-m1')
+    expect(h).toContain('on demo-mac')
     expect(h).not.toContain('on demo-host')
     expect(h).toContain('2</b> waiting on you')
     expect(h).toContain('demo-linux did not answer')

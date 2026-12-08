@@ -146,15 +146,15 @@ describe('the list, by computer', () => {
     local('homebot', { running: false }),
     local('helperbot', { lastChat: chat('out', 5) }),
     remote('buildbot', 'demo-linux', false, 90),
-    remote('codebot', 'demo-m1', true),
+    remote('codebot', 'demo-mac', true),
     remote('webbot', 'demo-alpha', false, 30),
   ]
-  const peers = [peer('demo-host', { self: true }), peer('demo-m1')]
+  const peers = [peer('demo-host', { self: true }), peer('demo-mac')]
 
   test('this computer first, then computers that answer, then those that do not, each by name', () => {
     const g = homeGroups({ bots }, peers)
     expect(g.map(x => [x.host, x.self, x.reachable])).toEqual([
-      ['demo-host', true, true], ['demo-m1', false, true], ['demo-alpha', false, false], ['demo-linux', false, false],
+      ['demo-host', true, true], ['demo-mac', false, true], ['demo-alpha', false, false], ['demo-linux', false, false],
     ])
   })
   test('inside a group: the newest conversation first, then running bots, then by name', () => {
@@ -163,7 +163,7 @@ describe('the list, by computer', () => {
     expect(tie).toEqual(['mbot', 'zbot', 'abot'])
   })
   test('before discovery answers, this computer is "this computer"; it is listed even with no bots', () => {
-    const g = homeGroups({ bots: [remote('codebot', 'demo-m1', true)] }, null)
+    const g = homeGroups({ bots: [remote('codebot', 'demo-mac', true)] }, null)
     expect(g[0]).toMatchObject({ host: 'this computer', self: true, bots: [] })
     expect(g).toHaveLength(2)
   })
@@ -196,7 +196,7 @@ describe('the list, by computer', () => {
   })
   test('first run is no bot on any computer', () => {
     expect(isFirstRun({ bots: [] })).toBe(true)
-    expect(isFirstRun({ bots: [remote('codebot', 'demo-m1', true)] })).toBe(false)
+    expect(isFirstRun({ bots: [remote('codebot', 'demo-mac', true)] })).toBe(false)
   })
 })
 
@@ -217,7 +217,7 @@ describe('one status vocabulary', () => {
     expect(statusOf(local('a'))).toBe('online')
     expect(statusOf(local('a', { running: false }))).toBe('stopped')
     expect(statusOf(remote('b', 'demo-linux', false), state('b', 'ready'))).toBe('offline')
-    expect(statusOf(remote('b', 'demo-m1', true, 0, { running: false }))).toBe('stopped')
+    expect(statusOf(remote('b', 'demo-mac', true, 0, { running: false }))).toBe('stopped')
   })
 })
 
@@ -250,7 +250,7 @@ describe('"Needs you"', () => {
     expect(items.map(i => i.title)).toEqual(['alphabot keeps stopping', "homebot can't hear Telegram"])
   })
   test('a computer that stopped answering: a warning, since when, whose chats wait, See → Machines', () => {
-    const g = homeGroups({ bots: [remote('buildbot', 'demo-linux', false, 90), remote('codebot', 'demo-m1', true)] }, [peer('demo-host', { self: true })])
+    const g = homeGroups({ bots: [remote('buildbot', 'demo-linux', false, 90), remote('codebot', 'demo-mac', true)] }, [peer('demo-host', { self: true })])
     const items = offlineItems(g, () => '01:12')
     expect(items).toEqual([{
       key: 'host:demo-linux', tone: 'warn', title: 'demo-linux is offline',
@@ -271,7 +271,7 @@ describe('a row', () => {
     expect(parseRoute(rowHref(local('helperbot')).href!)).toMatchObject({ kind: 'tab', tab: 'talk' })
     // No ?mode: Talk is one view.
     expect(new URLSearchParams(rowHref(local('helperbot')).href!.split('?')[1]).has('mode')).toBe(false)
-    expect(rowHref(remote('codebot', 'demo-m1', true))).toEqual({ href: '/talk?bot=codebot%40demo-m1' })
+    expect(rowHref(remote('codebot', 'demo-mac', true))).toEqual({ href: '/talk?bot=codebot%40demo-mac' })
     const off = rowHref(remote('buildbot', 'demo-linux', false))
     expect(off.href).toBeUndefined()
     expect(off.why).toContain('demo-linux is not answering')
@@ -301,7 +301,7 @@ describe('a row', () => {
   })
   test('no chat yet, or a bot elsewhere: a line that says so', () => {
     expect(lastLine(local('a'))).toBe('No messages yet. Say hello.')
-    expect(lastLine(remote('codebot', 'demo-m1', true))).toBe('On demo-m1. Tap to chat.')
+    expect(lastLine(remote('codebot', 'demo-mac', true))).toBe('On demo-mac. Tap to chat.')
     expect(lastLine(remote('buildbot', 'demo-linux', false))).toBe('On demo-linux, which is not answering.')
     const h = html({ b: remote('buildbot', 'demo-linux', false) })
     expect(hrefs(h)).toEqual([])
@@ -344,7 +344,7 @@ describe('unread replies, per device', () => {
     const seen = seedSeen(kv, [local('homebot', { lastChat: first })])
     expect(unreadCount(first, seen.homebot)).toBe(1)
     // A bot on another computer never carries its chat here: having none is not "no chat yet".
-    expect(seedSeen(memoryKV(), [remote('awaybot', 'demo-m1', true)])).toEqual({})
+    expect(seedSeen(memoryKV(), [remote('awaybot', 'demo-mac', true)])).toEqual({})
   })
   test('seeing the chat moves the mark forward, never back; junk storage reads as nothing', () => {
     const kv = memoryKV({ [SEEN_KEY]: JSON.stringify({ helperbot: iso(5) }) })
@@ -402,8 +402,8 @@ describe('the welcome', () => {
 
 describe('the boxes that moved to Machines', () => {
   test('computers online and bots online, all computers counted; a bot on an offline computer is not online', () => {
-    const s = networkStats([peer('demo-host', { self: true }), peer('demo-m1'), peer('demo-linux', { reachable: false })],
-      [local('a'), local('b', { running: false }), remote('codebot', 'demo-m1', true), remote('buildbot', 'demo-linux', false)])
+    const s = networkStats([peer('demo-host', { self: true }), peer('demo-mac'), peer('demo-linux', { reachable: false })],
+      [local('a'), local('b', { running: false }), remote('codebot', 'demo-mac', true), remote('buildbot', 'demo-linux', false)])
     expect(s).toEqual({ computers: { up: 2, of: 3 }, bots: { up: 2, of: 4 } })
     expect(networkStats(null, null)).toEqual({ computers: null, bots: null })
   })
@@ -532,12 +532,12 @@ describe('"Waiting on you"', () => {
     expect(g.map(x => x.bot)).toEqual(['high2', 'high1', 'high3', 'med', 'low', 'none'])
   })
   test('groupWaiting: a bot on another computer is its own block, even with the same name', () => {
-    const g = groupWaiting([item('same', 'a', '', { priority: 'low' }), item('same', 'b', '', { priority: 'high', host: 'demo-m1' }), item('same', 'c', '', { priority: 'low' })])
-    expect(ids(g)).toEqual(['same@demo-m1: b', 'same: a,c'])
+    const g = groupWaiting([item('same', 'a', '', { priority: 'low' }), item('same', 'b', '', { priority: 'high', host: 'demo-mac' }), item('same', 'c', '', { priority: 'low' })])
+    expect(ids(g)).toEqual(['same@demo-mac: b', 'same: a,c'])
   })
   test('a bot elsewhere shows "on <computer>" and links to that computer', () => {
-    const html = renderToStaticMarkup(createElement(WaitingList, { open: true, items: [item('farbot', 'x1', 'Far job', { host: 'demo-m1' })], peers: [{ name: 'demo-m1', ip: '10.0.0.7', port: 4300 }] }))
-    expect(html).toContain('on demo-m1')
+    const html = renderToStaticMarkup(createElement(WaitingList, { open: true, items: [item('farbot', 'x1', 'Far job', { host: 'demo-mac' })], peers: [{ name: 'demo-mac', ip: '10.0.0.7', port: 4300 }] }))
+    expect(html).toContain('on demo-mac')
     expect(hrefsOf(html)).toContain('http://10.0.0.7:4300/bot/farbot/task/x1')
   })
 })
@@ -588,24 +588,24 @@ describe('"Working on now" and "Queue"', () => {
     expect(h).toContain('class="reach-btn"')
   })
   test("another computer's bot is named with the computer; with its address known, its lines go to that computer's dashboard", () => {
-    const peers = [{ name: 'demo-m1', ip: '10.0.0.7', port: 4300 }]
-    const h = html([bot('farbot', ['Remote job'], [], { host: 'demo-m1' })], { peers })
-    expect(h).toContain('on demo-m1')
+    const peers = [{ name: 'demo-mac', ip: '10.0.0.7', port: 4300 }]
+    const h = html([bot('farbot', ['Remote job'], [], { host: 'demo-mac' })], { peers })
+    expect(h).toContain('on demo-mac')
     expect(hrefs(h)).toContain('http://10.0.0.7:4300/bot/farbot/task/N0')
     expect(hrefs(h)).toContain('http://10.0.0.7:4300/bot/farbot/board')
     // Talk and chat for it go through THIS dashboard, as bot@host.
-    expect(hrefs(h)).toContain('/talk?bot=farbot%40demo-m1')
+    expect(hrefs(h)).toContain('/talk?bot=farbot%40demo-mac')
   })
   test("another computer's bot with no known address: text, never a made-up link", () => {
-    const h = html([bot('farbot', ['Remote job'], [], { host: 'demo-m1' })])
-    expect(h).toContain('on demo-m1')
+    const h = html([bot('farbot', ['Remote job'], [], { host: 'demo-mac' })])
+    expect(h).toContain('on demo-mac')
     expect(hrefs(h).some(x => x.startsWith('http'))).toBe(false)
     expect(hrefs(h).some(x => x.includes('/task/'))).toBe(false)
     expect(h).toContain('Remote job')
   })
   test('a computer that is not answering has no Call or Text', () => {
-    const peers = [{ name: 'demo-m1', ip: '10.0.0.7', port: 4300, reachable: false }]
-    const h = html([bot('farbot', ['Remote job'], [], { host: 'demo-m1' })], { peers })
+    const peers = [{ name: 'demo-mac', ip: '10.0.0.7', port: 4300, reachable: false }]
+    const h = html([bot('farbot', ['Remote job'], [], { host: 'demo-mac' })], { peers })
     expect(h).not.toContain('class="reach"')
   })
   test('more than shown says how many more; a title is text, not markup', () => {

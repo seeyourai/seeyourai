@@ -1,6 +1,6 @@
 // Home's last line on every channel (stages/home-channels.ts). On demo-host: helperbot's last word
 // was a Telegram message, gardenbot's a mail, notesbot's a web chat. One other computer,
-// demo-m1, with buildbot (its host sends its last line, a Telegram reply) and oldbot (an older
+// demo-mac, with buildbot (its host sends its last line, a Telegram reply) and oldbot (an older
 // build that sends none: Home keeps "Tap to chat"), "discovered" and answered in-process.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 import { HOUR, hostStandIns, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
-const PEER = 'demo-m1'
+const PEER = 'demo-mac'
 const PEER_IP = '100.64.0.2'
 const BOTS = [
   { name: 'helperbot', pane: 1000, running: true },
@@ -78,7 +78,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
     hasSession: s => running.has(s),
     capture: () => ['> What is on the list for this afternoon?', '', '⏺ Three things: water the tomatoes, reply to the plumber, and pick up the parcel.', '', '────────────────────────────────────────────', '❯ ', '────────────────────────────────────────────'].join('\n'),
     remotePeers: async () => [peer],
-    // demo-m1's own fleet (only ever asked here, in-process): buildbot's host sends its last
+    // demo-mac's own fleet (only ever asked here, in-process): buildbot's host sends its last
     // line on any channel, oldbot's is an older build that does not.
     remoteFetch: async (u: string) => new URL(u).pathname === '/api/fleet'
       ? Response.json({ bots: [
