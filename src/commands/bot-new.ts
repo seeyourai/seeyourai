@@ -2,6 +2,7 @@
 // one implementation behind `seeyourai bot new` and the dashboard's New bot page.
 // Starting it and waiting for it are commands/bot-lifecycle.ts and bot-ready.ts.
 
+import { retiredIdError } from '../lib/bot/retired-bots.ts'
 import { accessSync, constants, existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
@@ -68,6 +69,8 @@ export interface NewBotDeps {
   /** "Logged in to Claude" (machine-check's loginCheck). Not signed in: the bot is made but
    *  not started. Absent: not asked. */
   signedIn?: () => Promise<MachineCheck | null>
+  /** `bot new --reuse-retired-id`: the owner, at the command line, takes a removed bot's ID. Never set from the API. */
+  reuseRetired?: boolean
 }
 
 /** Why a new bot was not started. */
@@ -113,6 +116,14 @@ const PURPOSE_MAX = 16_000
 const RESERVED = new Set(['seeyourai', 'dashboard'])
 
 // --- checks --------------------------------------------------------------------
+
+async function retiredProblem(home: string, name: string): Promise<string | null> {
+  try {
+    return retiredIdError(home, name)
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e)
+  }
+}
 
 export function nameError(name: string): string | null {
   if (!name) return 'Give it a name.'
@@ -183,8 +194,10 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   const others = await otherBots(d.seeyouraiHome)
   const envPath = botEnvPath(botsDirOf(d.seeyouraiHome), name)
 
+  let retiredNo: string | null = null
   const badName = nameError(name)
   if (badName) errors.name = badName
+  else if ((retiredNo = d.reuseRetired ? null : await retiredProblem(d.seeyouraiHome, name))) errors.name = retiredNo
   else if (existsSync(envPath) || others.some(o => o.name.toLowerCase() === name.toLowerCase())) errors.name = `There is already a bot called ${name}.`
   else if (others.some(o => o.session === name) || (await (d.hasSession ?? hasSession)(name).catch(() => false))) errors.name = `A terminal session called ${name} already exists on this machine.`
 
@@ -431,7 +444,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   if (ollama) {
     await addOllamaBot(name, {
       repo, dir, gitSync: gitSyncFor(r), model: r.model, context: r.context || undefined, url: r.ollamaUrl, replies: r.replies, noThinking: r.noThinking, agentsMd: agentsMd ?? '',
-    }, { botsDir, seeyouraiHome: d.seeyouraiHome, harnessDir: d.harnessDir, say, clone }).catch(e => {
+    }, { botsDir, seeyouraiHome: d.seeyouraiHome, harnessDir: d.harnessDir, say, clone, reuseRetired: d.reuseRetired }).catch(e => {
       throw e instanceof NewBotError ? e : new NewBotError(e instanceof Error ? e.message : String(e), 400)
     })
   } else {

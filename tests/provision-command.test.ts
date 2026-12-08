@@ -705,6 +705,25 @@ describe('the talk journal', () => {
   })
 })
 
+describe('provision remove retires the bot ID', () => {
+  test('the ID goes on the retired list, and a new user is never given it', async () => {
+    const r = await add()
+    await provisionRemove({ bot: BOT }, deps)
+    const list = JSON.parse(await readFile(join(deps.seeyouraiHome, 'retired-bots.json'), 'utf8')).bots
+    expect(Object.keys(list)).toEqual([BOT])
+    // the same user again gets a different name, never the retired one
+    const again = await add()
+    expect(r.bot).toBe(BOT)
+    expect(again.bot).not.toBe(BOT)
+  })
+
+  test('a dry run retires nothing', async () => {
+    await add()
+    await provisionRemove({ bot: BOT, dryRun: true }, deps)
+    expect(await exists(join(deps.seeyouraiHome, 'retired-bots.json'))).toBe(false)
+  })
+})
+
 describe('provision list', () => {
   test('lists only provisioned bots, filterable by app', async () => {
     await createAppToken(auth(), 'other', ['approverbot'])
@@ -756,8 +775,10 @@ describe('provision remove', () => {
       expect(await exists(join(deps.seeyouraiHome, 'scheduler', r.bot))).toBe(false)
       expect(await provisionList(deps)).toEqual([])
 
-      // the user can come back later as a fresh bot with the same name
-      expect((await add()).bot).toBe(BOT)
+      // the user can come back later as a fresh bot, but never under the retired name
+      const back = (await add()).bot
+      expect(back).not.toBe(BOT)
+      expect(back.startsWith(BOT)).toBe(true)
     })
   }
 

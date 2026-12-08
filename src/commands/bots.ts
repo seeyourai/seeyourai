@@ -3,7 +3,9 @@
 // are thin IO around it.
 
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { retiredIdError } from '../lib/bot/retired-bots.ts'
 import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
 import { ensureChannelFlag } from '../lib/channels/channel-setup.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
@@ -126,8 +128,15 @@ export function assertBotName(name: string): void {
 }
 
 /** Where a new bot's declaration goes; throws on a bad name or one that is taken. */
-export async function assertNewBot(botsDir: string, name: string): Promise<string> {
+export async function assertNewBot(botsDir: string, name: string, o: { reuseRetired?: boolean } = {}): Promise<string> {
   assertBotName(name)
+  const home = dirname(botsDir)
+  if (!o.reuseRetired) {
+    const used = retiredIdError(home, name) // throws when the list is damaged
+    if (used) throw new Error(used)
+    const left = join(home, 'checkouts', name)
+    if (existsSync(left)) throw new Error(`${left} is still on disk from an earlier bot called ${name}; a new bot of that name would inherit it. Pick another name, like ${name}2.`)
+  }
   const f = botEnvPath(botsDir, name)
   if (await Bun.file(f).exists()) {
     throw new Error(`${f} already exists (edit it, or 'seeyourai bot remove ${name}' first)`)

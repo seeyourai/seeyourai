@@ -32,6 +32,7 @@ import { expandTilde, isDir } from '../lib/core/paths.ts'
 import { readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import type { ExecResult } from '../lib/system/proc.ts'
 import { authDir } from '../lib/access/auth-store.ts'
+import { retireBotId, readRetired } from '../lib/bot/retired-bots.ts'
 import { addBotToApp, APP_NAME_RE, appsForBot, loadAppTokens, removeBotFromApp } from '../lib/access/app-tokens.ts'
 import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
 import {
@@ -315,6 +316,7 @@ export async function provisionAdd(opts: ProvisionAddOpts, deps: ProvisionDeps):
   const warnings: string[] = []
   const declared = await declaredBots(deps.botsDir)
   const provisionedDir = provisionedDirOf(deps.seeyouraiHome)
+  const retired = readRetired(deps.seeyouraiHome) // throws if the list is damaged: no guessing
 
   // Name: the bot this (app, external id) already has, else the shortest free candidate.
   let bot: string | null = null
@@ -328,6 +330,7 @@ export async function provisionAdd(opts: ProvisionAddOpts, deps: ProvisionDeps):
     for (const cand of botNameCandidates(prefix, externalId)) {
       // Taken = any declaration (provisioned or not), or a leftover dir/plist we didn't make for this user.
       if (declared.has(cand)) continue
+      if (retired[cand.toLowerCase()]) continue
       if (await exists(join(provisionedDir, cand))) continue
       if (await exists(join(deps.launchAgentsDir, `bot.${cand}.plist`))) continue
       bot = cand
@@ -789,6 +792,7 @@ export async function provisionRemove(
     await mkdir(dirname(dest), { recursive: true, mode: 0o700 })
     // The brain dir first (it becomes `dest`), then the harness-side files into it.
     for (const [s, d] of present) await moveSafe(s, d)
+    await retireBotId(deps.seeyouraiHome, bot, deps.now()) // this ID is never given to a new bot
   })
   return result
 }
