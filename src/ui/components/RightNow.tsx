@@ -11,7 +11,7 @@
 // is open, its board feed (when each card was started, 30 s) and the fleet's sub-agent count (60 s).
 
 import { botLabel } from '../bot-identity.ts'
-import { useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { CheckIcon, ChevronRightIcon, LoaderCircleIcon, PanelRightCloseIcon, PanelRightOpenIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import type { Board } from '../../lib/bot/board-model.ts'
@@ -22,6 +22,8 @@ import { useDesk } from '../canvas/useDesk.ts'
 import { useNow } from '../canvas/useRefresh.ts'
 import { hasAnything, readCollapsed, rightNowOf, whenText, writeCollapsed, type RightNow, type RightNowCard } from '../right-now.ts'
 import { Link } from './bot-parts.tsx'
+import { holdFocus, previewCard, setPaneBot, usePreview } from '../card-preview.ts'
+import { CardPreviewPane } from './CardPreview.tsx'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -57,11 +59,11 @@ function Section({ title, count, testid, children }: { title: string; count?: st
 }
 
 /** One card as a row: its title, a link to its page, and when. */
-function Row({ c, now, icon }: { c: RightNowCard; now: number; icon?: ReactNode }) {
+function Row({ bot, c, now, icon }: { bot: string; c: RightNowCard; now: number; icon?: ReactNode }) {
   const when = whenText(c.at, now)
   return (
     <Item asChild size="xs" role="listitem">
-      <Link to={c.href} data-testid="right-now-card">
+      <Link to={c.href} data-testid="right-now-card" onMouseDown={e => holdFocus(e, bot)} onClick={e => previewCard(e, bot, c.id)}>
         {icon && <ItemMedia>{icon}</ItemMedia>}
         <ItemContent className="min-w-0">
           <ItemTitle className="line-clamp-2 font-normal">{c.title}</ItemTitle>
@@ -98,7 +100,7 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
         <Section title="Working on" testid="right-now-working">
           {data.working.map(c => (
             <Card key={c.id} size="sm" className="gap-1.5 px-3 transition-colors has-[a:hover]:bg-muted">
-              <Link to={c.href} className="flex flex-col gap-1.5 text-inherit no-underline" data-testid="right-now-card">
+              <Link to={c.href} className="flex flex-col gap-1.5 text-inherit no-underline" data-testid="right-now-card" onMouseDown={e => holdFocus(e, bot)} onClick={e => previewCard(e, bot, c.id)}>
                 <span className="flex items-center gap-2">
                   <Badge variant="brand">Now</Badge>
                   <span className="font-mono text-xs text-faint">{c.id}</span>
@@ -127,7 +129,7 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
       {data.finished.length > 0 && (
         <Section title="Just finished" count={`${data.finishedCount} today`} testid="right-now-finished">
           <ItemGroup className="gap-0">
-            {data.finished.map(c => <Row key={c.id} c={c} now={now} icon={<CheckIcon className="size-4 text-ok" aria-hidden="true" />} />)}
+            {data.finished.map(c => <Row key={c.id} bot={bot} c={c} now={now} icon={<CheckIcon className="size-4 text-ok" aria-hidden="true" />} />)}
           </ItemGroup>
         </Section>
       )}
@@ -137,7 +139,7 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
             {data.next.map((c, i) => (
               <li key={c.id}>
                 <Item asChild size="xs">
-                  <Link to={c.href} data-testid="right-now-card">
+                  <Link to={c.href} data-testid="right-now-card" onMouseDown={e => holdFocus(e, bot)} onClick={e => previewCard(e, bot, c.id)}>
                     <ItemMedia className="w-4 justify-end text-xs text-faint">{i + 1}</ItemMedia>
                     <ItemContent className="min-w-0"><ItemTitle className="line-clamp-2 font-normal">{c.title}</ItemTitle></ItemContent>
                   </Link>
@@ -186,13 +188,19 @@ export function RightNowSplit({ bot, children, full = false }: { bot: string; ch
   // The canvas wins the right side; nothing is drawn in its place.
   const canvasBeside = !!canvas && visible && desk
   const panel = work && wide && !canvasBeside
+  // Card links in the chat and in the list open in this pane only while it is open: folded, or with a phone-width screen, they go to the card's page.
+  const open = panel && !collapsed
+  useEffect(() => { setPaneBot(open ? bot : null); return () => setPaneBot(null) }, [open, bot])
+  const previewId = usePreview(bot)
   return (
     <>
       <div className={panel ? `flex items-stretch gap-3.5${full ? ' min-h-0 flex-1' : ''}` : 'contents'}>
         <div className={panel ? `flex min-w-0 flex-1 flex-col${full ? ' min-h-0' : ''}` : 'contents'}>{children}</div>
         {panel && (collapsed
           ? <RightNowPanel bot={bot} data={basic} now={now} collapsed onToggle={toggle} />
-          : <OpenPanel bot={bot} board={board.data!} onToggle={toggle} />)}
+          : previewId
+            ? <div className="relative w-75 flex-none self-stretch"><CardPreviewPane bot={bot} id={previewId} board={board.data!} now={now} /></div>
+            : <OpenPanel bot={bot} board={board.data!} onToggle={toggle} />)}
       </div>
     </>
   )

@@ -9,21 +9,26 @@ import { splitInlineCode } from '../chat-code.ts'
 import { splitCardIds, type CardIds } from '../card-ids.ts'
 import { taskHref } from '../bot-tabs.ts'
 import { Link } from './bot-parts.tsx'
+import { holdFocus, previewCard } from '../card-preview.ts'
 import { useBotBoard } from '../useBotBoard.ts'
+import { useWide } from './RightNow.tsx'
+import { CardHover } from './CardHover.tsx'
 
-function render(text: string, cards: CardIds | undefined, bot: string | undefined): ReactNode[] {
+function render(text: string, cards: CardIds | undefined, bot: string | undefined, peek = false): ReactNode[] {
   // `inline code` is set apart first, so an address or card id inside it stays plain code.
   return splitInlineCode(text).flatMap<ReactNode>((c, k) => c.kind === 'code'
     ? [<code key={`c${k}`} className="chat-inline-code">{c.code}</code>]
-    : renderLinks(c.text, cards, bot, `${k}.`))
+    : renderLinks(c.text, cards, bot, `${k}.`, peek))
 }
 
-function renderLinks(text: string, cards: CardIds | undefined, bot: string | undefined, at: string): ReactNode[] {
+function renderLinks(text: string, cards: CardIds | undefined, bot: string | undefined, at: string, peek: boolean): ReactNode[] {
   return splitLinks(text).map((p, i) => {
     if (p.kind === 'link') return <a key={at + i} className="chat-link" href={p.href} target="_blank" rel="noopener noreferrer">{p.text}</a>
     if (!cards || !bot) return p.text
     return splitCardIds(p.text, cards).map((c, j) => c.kind === 'card'
-      ? <Link key={`${at}${i}.${j}`} className="chat-link" to={taskHref(bot, c.id)}>{c.text}</Link>
+      ? (peek
+        ? <CardHover key={`${at}${i}.${j}`} bot={bot} id={c.id}><Link className="chat-link" to={taskHref(bot, c.id)} onMouseDown={e => holdFocus(e, bot)} onClick={e => previewCard(e, bot, c.id)}>{c.text}</Link></CardHover>
+        : <Link key={`${at}${i}.${j}`} className="chat-link" to={taskHref(bot, c.id)} onMouseDown={e => holdFocus(e, bot)} onClick={e => previewCard(e, bot, c.id)}>{c.text}</Link>)
       : c.text)
   })
 }
@@ -34,7 +39,8 @@ function WithCards({ text, bot }: { text: string; bot: string }) {
   const cards = useMemo<CardIds | undefined>(() => board?.exists && board.prefix
     ? { prefix: board.prefix, aliases: board.prefixAliases ?? [], ids: board.tasks.map(t => t.id) }
     : undefined, [board])
-  return <>{render(text, cards, bot)}</>
+  const wide = useWide()
+  return <>{render(text, cards, bot, wide)}</>
 }
 
 /**

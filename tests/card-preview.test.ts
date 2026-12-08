@@ -1,0 +1,68 @@
+// A card as a preview in the side pane: what the preview shows, and when a click on a card link opens it
+// (only with a pane showing for that bot, never for a click meant for a new tab). Server-rendered markup.
+
+import { describe, expect, test } from 'bun:test'
+import { createElement, type ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { BoardTask } from '../src/lib/bot/board-model.ts'
+
+const ui = (f: string) => import(`../src/ui/${f}`)
+type Ev = { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; button: number; preventDefault: () => void }
+const cp = (await ui('card-preview.ts')) as {
+  setPaneBot(b: string | null): void; previewCard(e: Ev, bot: string | undefined, id: string): void; previewOf(bot: string): string | null; closePreview(): void
+}
+const { CardPreview, noteWhen } = (await ui('components/CardPreview.tsx')) as {
+  CardPreview: (p: { bot: string; id: string; board: unknown; now: number; onClose: () => void }) => ReactElement
+  noteWhen(created: string, now: number): string
+}
+
+const NOW = new Date(2026, 11, 2, 14, 53).getTime()
+const task: BoardTask = {
+  id: 'HELP-12', title: 'Order soil sensor batteries', status: 'In Progress', assignee: ['@helperbot'], labels: ['garden'], dependencies: [],
+  created: '2026-12-01 09:00', updated: '2026-12-02 12:00', priority: 'high', description: 'Two **AA**, from the usual shop.', notes: '',
+  comments: [1, 2, 3, 4].map(n => ({ author: '@helperbot', created: `2026-12-02 1${n}:00`, body: `note ${n}` })),
+  links: [{ url: 'https://github.com/example-org/example-repo/pull/92' }],
+}
+const board = { statuses: ['To Do', 'In Progress', 'Done'], tasks: [task], prefix: 'HELP' }
+const draw = (id: string, b: typeof board | null = board) => renderToStaticMarkup(createElement(CardPreview, { bot: 'helperbot', id, board: b, now: NOW, onClose: () => {} }))
+const click = (o: Partial<{ metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; button: number }> = {}) => {
+  const e = { metaKey: false, ctrlKey: false, shiftKey: false, button: 0, ...o, stopped: false, preventDefault() { this.stopped = true } }
+  return e
+}
+
+describe('the preview', () => {
+  test('shows key, title, status, who, priority, labels, markdown description, the newest three notes, links, updated', () => {
+    const h = draw('HELP-12')
+    for (const s of ['HELP-12', 'Order soil sensor batteries', 'Now', 'helperbot', 'high', 'garden', '<strong>AA</strong>', 'Pull request #92', 'Updated']) expect(h).toContain(s)
+    expect(h).toContain('note 4'); expect(h).toContain('note 2'); expect(h).not.toContain('note 1')
+    expect(h.indexOf('note 4')).toBeLessThan(h.indexOf('note 2'))
+    expect(h).toContain('href="https://github.com/example-org/example-repo/pull/92"'); expect(h).toContain('target="_blank"')
+  })
+  test('Open full goes to the card page, and a card that is gone says so', () => {
+    expect(draw('help-12')).toContain('href="/bot/helperbot/task/HELP-12"')
+    expect(draw('HELP-12')).toMatch(/card-preview-key[^>]*>HELP-12</)
+    expect(draw('HELP-99')).toContain('is not on')
+    expect(draw('HELP-12', null)).toContain('card-preview-missing')
+  })
+  test('a note time is "ago" within a day', () => expect(noteWhen('2026-12-02 14:00', NOW)).toBe('53 min ago'))
+})
+
+describe('opening it from a link', () => {
+  test('nothing opens without a pane for that bot', () => {
+    cp.setPaneBot(null)
+    const e = click(); cp.previewCard(e, 'helperbot', 'HELP-12')
+    expect(e.stopped).toBe(false); expect(cp.previewOf('helperbot')).toBeNull()
+  })
+  test('with a pane, a plain click opens it and is stopped; a new-tab click is left alone', () => {
+    cp.setPaneBot('helperbot')
+    for (const m of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }]) {
+      const e = click(m); cp.previewCard(e, 'helperbot', 'HELP-12'); expect(e.stopped).toBe(false)
+    }
+    expect(cp.previewOf('helperbot')).toBeNull()
+    const e = click(); cp.previewCard(e, 'helperbot', 'HELP-12')
+    expect(e.stopped).toBe(true); expect(cp.previewOf('helperbot')).toBe('HELP-12')
+    const other = click(); cp.previewCard(other, 'gardenbot', 'HELP-1'); expect(other.stopped).toBe(false)
+    cp.closePreview(); expect(cp.previewOf('helperbot')).toBeNull()
+    cp.setPaneBot(null)
+  })
+})

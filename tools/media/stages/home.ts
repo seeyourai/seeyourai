@@ -19,7 +19,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 import { aboutMessage } from '../../../src/lib/channels/task-about.ts'
-import { newTaskFile, patchTaskFile } from '../../../src/lib/bot/board.ts'
+import { newTaskFile, patchTaskFile, stamp } from '../../../src/lib/bot/board.ts'
 import { toEvent, type FeedBy, type FeedKind } from '../../../src/lib/bot/board-feed.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
 import { applyShow, emptyCanvas, CANVAS_FILE } from '../../../src/lib/channels/canvas.ts'
@@ -305,6 +305,24 @@ function exampleCardChat(root: string, now: number): void {
   appendFileSync(join(dir, 'voice.jsonl'), rows.map(([direction, text, ago], i) => JSON.stringify({ id: `card-${i}`, direction, text, ts: new Date(now - ago).toISOString() })).join('\n') + '\n')
 }
 
+/** arg 'card-preview': helperbot's chat names two of its cards, and one of them has notes, for the pane's card preview. */
+function exampleCardLinksChat(root: string, now: number): void {
+  const board = join(root, 'bots', 'helperbot', 'backlog', 'tasks')
+  const file = join(board, 'task-2 - Order new soil sensor batteries.md')
+  let raw = readFileSync(file, 'utf8')
+  raw = patchTaskFile(raw, { comment: { author: '@helperbot', created: stamp(new Date(now - 3 * HOUR)), body: 'Found the right size: two AA, alkaline.' } }, new Date(now - 3 * HOUR))
+  raw = patchTaskFile(raw, { comment: { author: '@human', created: stamp(new Date(now - 100 * MIN)), body: 'Get the rechargeable ones if they are close in price.' } }, new Date(now - 100 * MIN))
+  raw = patchTaskFile(raw, { comment: { author: '@helperbot', created: stamp(new Date(now - 2 * HOUR)), body: 'Rechargeable pack is 4 pounds more. Adding it to the order.' } }, new Date(now - 2 * HOUR))
+  writeFileSync(file, raw)
+  const dir = join(root, '.seeyourai', 'channels', 'helperbot', 'web', 'threads')
+  mkdirSync(dir, { recursive: true })
+  const rows: [string, string, number][] = [
+    ['in', 'What is going on with the batteries?', 6 * MIN],
+    ['out', 'I am on it as TASK-2: the order is ready to place. TASK-3 is waiting on you, the plumber quotes are in.', 5 * MIN],
+  ]
+  appendFileSync(join(dir, 'voice.jsonl'), rows.map(([direction, text, ago], i) => JSON.stringify({ id: `links-${i}`, direction, text, ts: new Date(now - ago).toISOString() })).join('\n') + '\n')
+}
+
 /** researchbot with a long queue: fourteen more To Do cards after its first two, to show the page stays usable when the queue is long. */
 function exampleLongQueue(root: string, now: number): void {
   const dir = join(root, 'bots', 'researchbot', 'backlog', 'tasks')
@@ -459,7 +477,8 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const bots = empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
   if (ctx.arg === 'long-queue') { exampleResearchBoard(ctx.root, ctx.now); exampleLongQueue(ctx.root, ctx.now) }
-  if (ctx.arg === 'board') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now); exampleCardChat(ctx.root, ctx.now) }
+  if (ctx.arg === 'board' || ctx.arg === 'card-preview') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now); exampleCardChat(ctx.root, ctx.now) }
+  if (ctx.arg === 'card-preview') { exampleCardLinksChat(ctx.root, ctx.now); appendFileSync(join(ctx.root, '.seeyourai', 'config'), 'LEAD_BOT=helperbot\n') }
   if (ctx.arg === 'canvas-view') exampleBoard(ctx.root, ctx.now)
   if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view' || ctx.arg === 'canvas-work' || ctx.arg === 'canvas-throughput' || ctx.arg === 'canvas-stale' || ctx.arg === 'canvas-questions' || ctx.arg === 'canvas-decision') exampleCanvas(ctx.root, ctx.now, ctx.arg.slice('canvas-'.length) as 'a2ui' | 'view' | 'work' | 'throughput' | 'stale' | 'questions' | 'decision')
   const port = ctx.port
