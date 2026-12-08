@@ -147,5 +147,7 @@ describe('pictures and rows', () => {
     const slot = renderToStaticMarkup(createElement(Slot, null, 'x'))
     expect(slot).toContain('flex')
     expect(slot).toContain('*:flex-1')
+    // The renderer wraps each tile in a display:contents element, so the tile (a grandchild) must grow too, or tiles shrink to their content.
+    expect(slot).toContain('*:*:flex-1')
   })
 })
