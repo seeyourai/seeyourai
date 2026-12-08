@@ -314,32 +314,39 @@ const OWN_MCP_SERVERS = ['mail', 'web', 'scheduler', 'telegram']
 // enableAllProjectMcpServers; a name the user put in disabledMcpjsonServers stays off, and every
 // other key is kept. Unreadable JSON in either file is left as it is.
 export async function provisionMcpApproval(ctx: BotContext): Promise<void> {
+  await approveOwnMcpServers(ctx.botDir)
+}
+
+// Also done when the bot is made, before its first launch. Only the bot's own folder is written.
+export async function approveOwnMcpServers(botDir: string): Promise<void> {
   let servers: Record<string, unknown>
   try {
-    servers = JSON.parse(await readFile(join(ctx.botDir, '.mcp.json'), 'utf8'))?.mcpServers ?? {}
+    servers = JSON.parse(await readFile(join(botDir, '.mcp.json'), 'utf8'))?.mcpServers ?? {}
   } catch {
     return
   }
-  const file = join(ctx.botDir, '.claude', 'settings.local.json')
-  let settings: Record<string, unknown> = {}
-  const raw = await readFile(file, 'utf8').catch(() => null)
-  if (raw !== null && raw.trim()) {
-    try {
-      const parsed = JSON.parse(raw)
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
-      settings = parsed as Record<string, unknown>
-    } catch {
-      return
+  for (const dir of [botDir]) {
+    const file = join(dir, '.claude', 'settings.local.json')
+    let settings: Record<string, unknown> = {}
+    const raw = await readFile(file, 'utf8').catch(() => null)
+    if (raw !== null && raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw)
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+        settings = parsed as Record<string, unknown>
+      } catch {
+        continue
+      }
     }
+    const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+    const enabled = names(settings.enabledMcpjsonServers)
+    const disabled = names(settings.disabledMcpjsonServers)
+    const add = OWN_MCP_SERVERS.filter(n => isChannelServerSpec(servers[n], n) && !enabled.includes(n) && !disabled.includes(n))
+    if (!add.length) continue
+    await mkdir(join(dir, '.claude'), { recursive: true })
+    await writeFileAtomic(file, JSON.stringify({ ...settings, enabledMcpjsonServers: [...enabled, ...add] }, null, 2) + '\n')
+    await ensureGitignoreLine(join(dir, '.claude', '.gitignore'), '/settings.local.json')
   }
-  const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
-  const enabled = names(settings.enabledMcpjsonServers)
-  const disabled = names(settings.disabledMcpjsonServers)
-  const add = OWN_MCP_SERVERS.filter(n => isChannelServerSpec(servers[n], n) && !enabled.includes(n) && !disabled.includes(n))
-  if (!add.length) return
-  await mkdir(join(ctx.botDir, '.claude'), { recursive: true })
-  await writeFileAtomic(file, JSON.stringify({ ...settings, enabledMcpjsonServers: [...enabled, ...add] }, null, 2) + '\n')
-  await ensureGitignoreLine(join(ctx.botDir, '.claude', '.gitignore'), '/settings.local.json')
 }
 
 // Skills + hooks. A bot launched with `--restricted` ignores project settings and has no

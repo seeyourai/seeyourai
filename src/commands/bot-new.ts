@@ -17,6 +17,7 @@ import { mailServerSpec, missingChannelServer } from '../lib/channels/channel-se
 import { execGroup } from '../lib/system/proc.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { hasSession } from '../lib/system/tmux.ts'
+import { approveOwnMcpServers } from './bot-folder.ts'
 import { addOllamaBot, assertWritable, mcpWith, placeBot } from './bot-create.ts'
 import { INSTRUCTIONS_FILE, instructionsFileIn } from '../lib/bot/instructions-file.ts'
 import { REPLIES, webServerSpec } from './bot-provider.ts'
@@ -470,6 +471,8 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
         return { ...mcp, said: mcp.before === null ? 'created' : 'added the channels to' }
       },
     })
+    // Before the first launch, so Claude Code does not stop at "new MCP servers found".
+    await approveOwnMcpServers(dir).catch(() => {})
   }
 
   // The first bot on an install is the lead (lib/bot/lead-bot.ts) unless one was chosen: the agent that helps
