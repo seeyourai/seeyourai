@@ -1,0 +1,193 @@
+// Jobs on worker computers (docs/WORKERS.md): two families of routes, never mixed.
+//
+// WORKER routes, /api/worker/*: what an enrolled worker calls, admitted by the gate on its token
+// and its machine (lib/jobs/worker-auth.ts), and nothing else is open to it.
+//   POST /api/worker/enroll {code, name?}                        → {token, name}
+//   GET  /api/worker/next?wait=25                                → 204, or {job: {id, prompt, timeoutSec, jobKey}}
+//   POST /api/worker/jobs/<id>/events  (x-job-key) {seq, events} → {cancel}   (also the heartbeat)
+//   POST /api/worker/jobs/<id>/finish  (x-job-key) {status, result, exitCode}
+//
+// THIS computer's routes, for its own bots (loopback) and its signed-in owner; never a worker
+// token, never another host:
+//   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=]  GET /api/jobs/<id>
+//   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
+//   GET  /api/workers   and, for a signed-in session only (a bot must not grant trust):
+//   POST /api/workers/invite {name}                        POST /api/workers/<name>/revoke
+
+import { authDir } from '../lib/access/auth-store.ts'
+import type { NodeIdentifier } from '../lib/access/host-credential.ts'
+import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
+import { cardBrief } from '../lib/jobs/job-card.ts'
+import type { JobService } from '../lib/jobs/job-files.ts'
+import { DEFAULT_TIMEOUT_S, JOB_ID_RE, type Job } from '../lib/jobs/job-store.ts'
+import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
+import { consumeInvite, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
+import { inviteWorker } from '../lib/jobs/worker-invite.ts'
+import { homeOf, knownBots, no, nostore, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+
+export interface JobRouteOpts {
+  botsDir?: string
+  seeyouraiHome?: string
+  jobs: JobService
+  /** Which machine a tailnet address is (lib/access/host-credential), for enrolment. */
+  identify: NodeIdentifier
+  /** Is that computer hidden here (remote-services.ts)? Then its calls are refused. */
+  hidden?: (ref: { name?: string; ip?: string }) => { name: string } | undefined
+}
+
+/** The longest a long poll is held, in seconds. */
+export const MAX_WAIT_S = 25
+
+const waitOf = (url: URL) => Math.max(0, Math.min(MAX_WAIT_S, Number(url.searchParams.get('wait')) || 0)) * 1000
+
+/** A job as this computer's own callers see it (no key hash). */
+export function jobView(j: Job): Omit<Job, 'jobKeyHash'> {
+  const { jobKeyHash: _k, ...rest } = j
+  return rest
+}
+
+async function body(req: Request): Promise<Record<string, unknown> | null> {
+  const b = await req.json().catch(() => null)
+  return b && typeof b === 'object' && !Array.isArray(b) ? (b as Record<string, unknown>) : null
+}
+
+export async function jobRoutes(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts): Promise<Response | null> {
+  const p = url.pathname
+  if (isWorkerPath(p)) return (await workerSide(req, url, ctx, o)) ?? no('not found', 404)
+  // A worker token is good for its own routes only.
+  if (ctx.via === 'worker' || ctx.access === 'worker') return no('a worker may only call /api/worker/*', 403)
+  if (p === '/api/jobs' || p.startsWith('/api/jobs/') || p === '/api/workers' || p.startsWith('/api/workers/')) return primarySide(req, url, ctx, o)
+  return null
+}
+
+// ---------------------------------------------------------------- the worker's side
+
+async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts): Promise<Response | null> {
+  const p = url.pathname
+  if (ctx.access !== undefined && ctx.via !== 'worker') return no('worker routes take a worker token', 401)
+  if (p === `${WORKER_API}enroll`) {
+    if (req.method !== 'POST') return no('POST only', 405)
+    const b = await body(req)
+    const code = typeof b?.code === 'string' ? b.code : ''
+    if (!code) return no('send {code}', 400)
+    const who = await o.identify(ctx.peerIp)
+    if (!who || who.node.nodeId === who.me.nodeId) return no("Tailscale does not say this is one of the owner's own untagged computers", 403)
+    if (o.hidden?.({ name: who.node.name }) || o.hidden?.({ ip: ctx.peerIp ?? '' })) return no('this computer is hidden here, so it cannot join', 403)
+    if (typeof b?.name === 'string' && b.name.trim().toLowerCase() !== who.node.name) return no(`this computer is '${who.node.name}' to Tailscale, not '${b.name}'`, 403)
+    const r = await consumeInvite(authDir(o.seeyouraiHome), code, { name: who.node.name, nodeId: who.node.nodeId })
+    if (!r.ok) return no(r.error, 403)
+    return Response.json({ token: r.token, name: r.worker.name }, nostore)
+  }
+  const worker = ctx.worker?.name
+  if (!worker) return no('not an enrolled worker', 401)
+  if (o.hidden?.({ name: worker }) || o.hidden?.({ ip: ctx.peerIp ?? '' })) return no('this computer is hidden here, so it takes no work from here', 403)
+  if (p === `${WORKER_API}next`) {
+    if (req.method !== 'GET') return no('GET only', 405)
+    const got = await o.jobs.claimNext(worker, waitOf(url))
+    if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+    return Response.json({ job: { id: got.job.id, prompt: got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey } }, nostore)
+  }
+  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish)$/.exec(p)
+  if (!m || !JOB_ID_RE.test(m[1]!)) return null
+  if (req.method !== 'POST') return no('POST only', 405)
+  const b = (await body(req)) ?? {}
+  const key = req.headers.get('x-job-key')
+  if (m[2] === 'events') {
+    const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
+    return r.ok ? Response.json({ cancel: r.job.cancel }, nostore) : no(r.error, r.status)
+  }
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode })
+  return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
+}
+
+// ---------------------------------------------------------------- this computer's side
+
+async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts): Promise<Response | null> {
+  const denied = requireFull(ctx.access)
+  if (denied) return denied
+  if (ctx.via === 'host') return no('not for another computer', 403)
+  const p = url.pathname
+  const aDir = authDir(o.seeyouraiHome)
+
+  if (p === '/api/workers') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    const f = await loadWorkers(aDir)
+    const open = await o.jobs.list()
+    return Response.json({
+      workers: f.workers.map(w => ({ name: w.name, createdAt: w.createdAt, job: open.find(j => j.worker === w.name && (j.status === 'claimed' || j.status === 'running'))?.id ?? null })),
+      invites: f.invites.filter(i => i.expiresAt > Date.now()).map(i => ({ name: i.name, expiresAt: i.expiresAt })),
+    }, nostore)
+  }
+  if (p === '/api/workers/invite') {
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const b = await body(req)
+    const r = await inviteWorker({ authDirPath: aDir, name: typeof b?.name === 'string' ? b.name : '' })
+    return r.ok ? Response.json(r, nostore) : no(r.error, 409)
+  }
+  const rv = /^\/api\/workers\/([^/]+)\/revoke$/.exec(p)
+  if (rv) {
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const name = decodeURIComponent(rv[1]!)
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    const gone = await revokeWorker(aDir, name)
+    await o.jobs.sweepAll()
+    return gone ? Response.json({ ok: true }, nostore) : no(`no worker called '${name}'`, 404)
+  }
+
+  if (p === '/api/jobs') {
+    if (req.method === 'GET') {
+      const jobs = await o.jobs.list({ card: url.searchParams.get('card') ?? undefined, worker: url.searchParams.get('worker') ?? undefined })
+      return Response.json({ jobs: jobs.map(jobView) }, nostore)
+    }
+    if (req.method !== 'POST') return no('GET or POST', 405)
+    return createJob(req, o)
+  }
+  const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel))?$/.exec(p)
+  if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
+  const id = m[1]!
+  if (!m[2]) {
+    if (req.method !== 'GET') return no('GET only', 405)
+    const j = await o.jobs.get(id)
+    return j ? Response.json({ job: jobView(j) }, nostore) : no('no such job', 404)
+  }
+  if (m[2] === 'events') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    const r = await o.jobs.events(id, Number(url.searchParams.get('after')) || 0, waitOf(url))
+    return r ? Response.json({ job: jobView(r.job), events: r.events, next: r.next }, nostore) : no('no such job', 404)
+  }
+  if (req.method !== 'POST') return no('POST only', 405)
+  const j = await o.jobs.cancel(id)
+  return j ? Response.json({ job: jobView(j) }, nostore) : no('no such job', 404)
+}
+
+async function createJob(req: Request, o: JobRouteOpts): Promise<Response> {
+  const b = await body(req)
+  if (!b) return no('expected a JSON body', 400)
+  const worker = typeof b.on === 'string' ? b.on.trim().toLowerCase() : ''
+  if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}', 400)
+  const extra = typeof b.prompt === 'string' ? b.prompt : ''
+  const timeoutSec = typeof b.timeoutSec === 'number' ? b.timeoutSec : DEFAULT_TIMEOUT_S
+  const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
+  let prompt = extra
+  let card: { bot: string; id: string } | undefined
+  if (b.card !== undefined) {
+    if (typeof b.card !== 'string' || !b.card.trim()) return no('card must be a card id', 400)
+    // The card must be on a board the asking bot may write: its own.
+    if (!askedBy) return no('a job from a card needs the asking bot: send {bot}', 400)
+    const ref = await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
+    if (!ref) return no(`no bot called '${askedBy}' on this computer`, 404)
+    const board = await loadBoard(ref.dir, ref.name)
+    const pick = resolveCardId(board.tasks, board.ideas ?? [], b.card, board.prefix, board.prefixAliases)
+    if ('error' in pick) return no(pick.error, 404)
+    if (pick.idea) return no(`${pick.card.id} is an idea, not in the queue yet`, 400)
+    card = { bot: ref.name, id: pick.card.id }
+    prompt = cardBrief(pick.card, extra)
+  }
+  const r = await o.jobs.create({ worker, prompt, timeoutSec, ...(askedBy ? { askedBy } : {}), ...(card ? { card } : {}) })
+  return r.ok ? Response.json({ job: jobView(r.job) }, { status: 201, ...nostore }) : no(r.error, r.status)
+}

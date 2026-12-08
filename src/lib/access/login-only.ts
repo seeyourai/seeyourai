@@ -9,8 +9,9 @@ import { inCidr, parseTrustedCidrs } from './peer-access.ts'
 /**
  * How the daemon admitted a request. Absent = trusted / not gated (direct webRoute use).
  * 'host' = another listed host, on a machine route (lib/access/gate): never more than that route.
+ * 'worker' = an enrolled worker computer, on /api/worker/* (lib/jobs/worker-auth): nothing else.
  */
-export type RequestAccess = 'full' | 'login' | 'host'
+export type RequestAccess = 'full' | 'login' | 'host' | 'worker'
 
 export type LoginOnlyOpts = {
   /** Parsed SEEYOURAI_LOGIN_ONLY_CIDRS. Empty = off. */

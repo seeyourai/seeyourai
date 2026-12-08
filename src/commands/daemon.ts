@@ -8,7 +8,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
-import { localChatFeed, localPush, webRoute, type DashboardOpts } from './web-routes.ts'
+import { localChatFeed, localJobs, localPush, webRoute, type DashboardOpts } from './web-routes.ts'
 import { FEED_IDLE_S, NOTIFY_FEED_PATH } from './notify-routes.ts'
 import { createRemoteServices } from './remote-services.ts'
 import { dashboardSpeech } from './voice-routes.ts'
@@ -33,7 +33,8 @@ import { parseTrustedCidrs, peerAccessFromEnv, type PeerAccessOpts } from '../li
 import { loginOnlyFromEnv, type LoginOnlyOpts } from '../lib/access/login-only.ts'
 import { authDir, loadAuth, markEnforced, signInMode } from '../lib/access/auth-store.ts'
 import { createGate } from '../lib/access/gate.ts'
-import { createHostVerifier, type HostVerifier } from '../lib/access/host-credential.ts'
+import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
+import { createWorkerVerifier } from '../lib/jobs/worker-auth.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { checkShortSignIn } from '../lib/access/short-signin.ts'
 import { createSeenTracker } from '../lib/access/device-requests.ts'
@@ -59,6 +60,10 @@ export interface DaemonOpts extends DashboardOpts {
   loginOnly?: LoginOnlyOpts
   /** Which other host an address is (lib/access/host-credential); default asks the local Tailscale. */
   verifyHost?: HostVerifier
+  /** The tailnet that says which machine a worker is (lib/jobs/worker-auth); default the local Tailscale. */
+  tailnet?: Tailnet
+  /** How often open jobs are swept for lost, timed-out and revoked workers (ms; default 15 s). */
+  jobSweepMs?: number
   /** Set false to skip automatic TLS certificate renewal (tests, air-gapped hosts). */
   tlsAutoRenew?: boolean
   /** Works out this computer's https dashboard address; default asks Tailscale (only where a certificate exists). A test passes its own. */
@@ -160,7 +165,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // Web Push: reads that feed while any device is subscribed.
   const push = opts.push ?? localPush(opts, chatFeed)
   push.start()
-  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push })
+  // Jobs on worker computers: one service, swept on a timer so a lost worker's job ends.
+  const jobs = opts.jobs ?? localJobs(opts)
+  const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
+  const jobTimer = setInterval(() => { void jobs.sweepAll().catch(e => console.error(`daemon: jobs: sweep failed: ${e instanceof Error ? e.message : String(e)}`)) }, opts.jobSweepMs ?? 15_000)
+  jobTimer.unref?.()
+  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -186,7 +196,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     authDirPath: authDir(opts.seeyouraiHome),
     peerAccess,
     loginOnly,
-    verifyHost: opts.verifyHost ?? createHostVerifier(),
+    verifyHost: opts.verifyHost ?? createHostVerifier(opts.tailnet ?? localTailnet),
+    verifyWorker: createWorkerVerifier(authDir(opts.seeyouraiHome), identifyNode),
     tokenOf: req => parseCookies(req.headers.get('cookie'))[SESSION_COOKIE],
     touched: token => deviceSeen.touch(token),
     logRefusal,
@@ -454,6 +465,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     stop: () => {
       clearInterval(renewTimer)
       clearInterval(sweepTimer)
+      clearInterval(jobTimer)
       stopJournal?.()
       boardWatch?.stop()
       push.stop()

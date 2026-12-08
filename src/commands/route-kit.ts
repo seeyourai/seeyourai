@@ -15,6 +15,7 @@ export interface RouteCtx {
   /** What let it in, the host it is when that was the reason, and whether sign-in is required (lib/access/gate). */
   via?: Admitted['via']
   host?: Admitted['host']
+  worker?: Admitted['worker']
   signIn?: boolean
 }
 

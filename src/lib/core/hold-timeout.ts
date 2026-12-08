@@ -37,6 +37,11 @@ export function holdSeconds(method: string, url: URL): number | null {
     if (m !== 'GET' && bot.includes('@')) return REMOTE_WRITE_HOLD_S
     return null
   }
+  // A worker waiting for work, and `job run` waiting for a job's events (commands/job-routes.ts, at most 25 s).
+  if (m === 'GET' && (p === '/api/worker/next' || /^\/api\/jobs\/[^/]+\/events$/.test(p))) {
+    const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait')) || 0))
+    return wait > 0 ? cap(wait + HOLD_MARGIN_S) : null
+  }
   // Local speech: whisper and the text-to-speech engines run for tens of seconds.
   if (m === 'POST' && (p === '/api/voice/transcribe' || p === '/api/voice/speak')) return p === '/api/voice/speak' ? SPEAK_HOLD_S : SPEECH_HOLD_S
   return null
