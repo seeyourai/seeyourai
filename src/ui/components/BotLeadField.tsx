@@ -1,7 +1,9 @@
 // "Lead bot" in a bot's Settings: make this bot your main one, or stop it being (lib/bot/lead-bot.ts,
 // commands/bot-lead.ts). One at most on an install, so making this one the lead replaces another. The lead is
 // pinned first on the dashboard with a star; it is never a gate, every bot can still be talked to directly.
-// One decision, one button.
+// One decision, one button. The lead alone also shows the full-scope switch: the owner letting it ASK to change
+// every bot's model, effort and restart (commands/fleet-change.ts); each change still waits for their OK, and
+// only a signed-in session may turn it on (commands/bot-lead.ts).
 
 import { useState } from 'react'
 import { StarIcon } from 'lucide-react'
@@ -13,6 +15,8 @@ import { ErrorBox } from './basics.tsx'
 import { Section } from './Section.tsx'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 
 export function BotLeadField({ bot }: { bot: string }) {
   const bots = useBots()
@@ -25,11 +29,13 @@ export function BotLeadField({ bot }: { bot: string }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  const set = async (on: boolean) => {
+  const full = lead && !!mine?.leadFullScope
+  const run = async (f: () => Promise<unknown>) => {
     setBusy(true); setErr(null)
-    try { await api.setLead(bot, on); bots.reload() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+    try { await f(); bots.reload() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
+  const set = (on: boolean) => run(() => api.setLead(bot, on))
 
   return (
     <Section title="Lead bot" className="mb-4" testid="bot-lead-field" note="your main bot">
@@ -45,6 +51,17 @@ export function BotLeadField({ bot }: { bot: string }) {
             : <Button type="button" disabled={busy || !mine} onClick={() => void set(true)} data-testid="bot-lead-make">{busy ? 'Saving…' : 'Make this your lead bot'}</Button>}
         </div>
         <p className="m-0 text-xs text-muted-foreground">The bot that knows you best: pinned first, with a star. You can still talk to any bot directly.</p>
+        {lead && (
+          <div className="flex flex-col gap-1.5 border-t border-border pt-3" data-testid="bot-lead-scope">
+            <div className="flex items-center gap-2.5">
+              <Switch id="lead-full-scope" checked={full} disabled={busy} onCheckedChange={on => void run(() => api.setLeadFullScope(bot, on))} />
+              <Label htmlFor="lead-full-scope" className="text-sm font-normal">Let your lead bot change settings for all bots</Label>
+            </div>
+            <p className="m-0 text-xs text-muted-foreground">
+              Model, effort and restart, for every bot on this computer. Each change waits for your OK. Never permissions, sign-in, removing bots or other computers.
+            </p>
+          </div>
+        )}
         {err && <ErrorBox error={err} />}
       </Card>
     </Section>

@@ -1,5 +1,7 @@
 // The lead bot: three bots on demo-host, all running. gardenbot is the lead (LEAD_BOT in the install's
 // config), helperbot has the display name "Garden helper" and wears its letters (GH), tripbot is plain.
+// arg 'scope': gardenbot also has full scope (LEAD_BOT_FULL_SCOPE), and has asked to change the model of
+// Garden helper and tripbot to sonnet: a request waiting for the owner's OK (commands/fleet-change.ts).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,11 +14,18 @@ const BOTS = [
   { name: 'tripbot', extra: [], line: 'Two ferry times fit your Saturday.' },
 ]
 
-function exampleMachine(root: string, host: string, now: number): void {
+function exampleMachine(root: string, host: string, now: number, scope: boolean): void {
   const home = join(root, '.seeyourai')
   const botsDir = join(home, 'bots')
   mkdirSync(botsDir, { recursive: true })
-  writeFileSync(join(home, 'config'), 'LEAD_BOT=gardenbot\n')
+  writeFileSync(join(home, 'config'), `LEAD_BOT=gardenbot\n${scope ? 'LEAD_BOT_FULL_SCOPE=gardenbot\n' : ''}`)
+  if (scope) {
+    mkdirSync(join(home, 'fleet-requests'), { recursive: true })
+    const id = 'fr-20261207145200-a1b2c3'
+    writeFileSync(join(home, 'fleet-requests', `${id}.json`), JSON.stringify({
+      id, createdAt: new Date(now - 3 * MIN).toISOString(), askedBy: 'gardenbot', action: 'set-model', value: 'sonnet', restart: true, bots: ['helperbot', 'tripbot'], status: 'pending',
+    }))
+  }
   BOTS.forEach((b, i) => {
     const dir = join(root, 'bots', b.name)
     mkdirSync(dir, { recursive: true })
@@ -33,6 +42,6 @@ function exampleMachine(root: string, host: string, now: number): void {
 }
 
 export async function serve(ctx: StageCtx): Promise<void> {
-  exampleMachine(ctx.root, ctx.host, ctx.now)
+  exampleMachine(ctx.root, ctx.host, ctx.now, ctx.arg === 'scope')
   await startExample({ ctx, hasSession: () => true })
 }

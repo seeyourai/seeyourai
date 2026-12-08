@@ -6,6 +6,8 @@
 //   - system : the tail of each bot's watchdog log (.watchdog/harness.log) — launches,
 //              restarts, crashes, channel failures, git sync, auto-accepted prompts,
 //              schedule injections — and its auth watch (.watchdog/auth-health.json)
+//   - fleet  : a model / effort / restart change the lead bot asked for and the owner answered
+//              (commands/fleet-change.ts), shown as a system line on each bot it touched
 // Merged and sorted newest-first so you can watch the fleet live. An event that is
 // something going wrong carries `problem`, a short label; its text says what happened.
 
@@ -17,6 +19,7 @@ import { oneLine } from '../lib/core/one-line.ts'
 import { readTail } from '../lib/claude/transcript.ts'
 import { listThreads, readThread } from './chat.ts'
 import { bodyOf, gatherMail, subjectOf } from './mail.ts'
+import { fleetChangeEvents } from './fleet-change.ts'
 
 /** Where an event came from. A new source adds its kind here, and its look in the dashboard's
  *  src/ui/activity-rows.ts (an unknown kind still shows, under its own name). */
@@ -302,6 +305,7 @@ export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
     ...bots.map(async b => systemEvents(b.dir, b.name)),
     ...bots.map(b => authEvents(b.dir, b.name)),
     scheduleEvents(home, all.map(b => ({ name: b.name, dir: b.dir })), opts.bot),
+    fleetChangeEvents(home, opts.bot).filter(e => local.has(e.bot)),
   ])
   let events = parts.flat().filter(e => e.ts)
   if (cutoff) events = events.filter(e => new Date(e.ts).getTime() >= cutoff)
