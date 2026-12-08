@@ -5,9 +5,10 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
-  isOpenBot, lastLine, listOrder, listSections, needYouCount, needYouText, rowFacts, rowLine, rowMark, rowWord,
+  hostTag, isOpenBot, lastLine, listOrder, oneList, needYouCount, needYouText, rowFacts, rowLine, rowMark, rowWord,
   sidebarOpenFrom, switchHref, type ListBot, type RowFacts,
 } from '../src/ui/bot-list.ts'
+import { stripMarkdown } from '../src/ui/chat-code.ts'
 import { homeGroups } from '../src/ui/home-list.ts'
 import type { Verdict } from '../src/ui/bot-status.ts'
 
@@ -91,6 +92,15 @@ describe('the one line, the word and the mark', () => {
   })
 })
 
+describe('the preview line', () => {
+  test('is plain text: Markdown syntax is taken off', () => {
+    expect(stripMarkdown('## Garden plan for May\n\nHere is **the** plan: _water_ at [six](https://example.com/x)')).toBe('Garden plan for May Here is the plan: water at six')
+    expect(stripMarkdown('- one\n- two\n1. three\n> quoted `code`')).toBe('one two three quoted code')
+    expect(stripMarkdown('```ts\nlet a = 1\n```\nsnake_case_name stays')).toBe('let a = 1 snake_case_name stays')
+    expect(lastLine(bot('a', { lastChat: { direction: 'out', text: '# Hi\n**done**', ts: iso(1) } }))).toBe('Hi done')
+  })
+})
+
 describe('the order', () => {
   test('needs you first, then working, then the rest as given; stable inside each', () => {
     const f: Record<string, RowFacts> = {
@@ -99,15 +109,23 @@ describe('the order', () => {
     expect(listOrder(['a', 'b', 'c', 'd', 'e', 'g'], k => f[k]!)).toEqual(['c', 'g', 'b', 'e', 'a', 'd'])
   })
 
-  test('sections: one, unnamed, for one computer; one per computer with bots when there are more', () => {
-    const here = [bot('helperbot'), bot('researchbot')]
-    const one = homeGroups({ bots: here }, [{ name: 'demo-host', self: true }])
-    expect(listSections(one)).toEqual([{ host: null, bots: one[0]!.bots }])
-    const away = bot('codebot@demo-mac', { remote: { host: 'demo-mac', bot: 'codebot', reachable: true, seenAt: iso(1) } })
-    const two = homeGroups({ bots: [...here, away] }, [{ name: 'demo-host', self: true }])
-    expect(listSections(two).map(s => [s.host, s.bots.length])).toEqual([['demo-host', 2], ['demo-mac', 1]])
-    // A computer with no bots is not a section of its own.
-    expect(listSections(homeGroups({ bots: [away] }, [{ name: 'demo-host', self: true }])).map(s => s.host)).toEqual([null])
+  test('one list across computers: same order for all, an offline computer sinks, the lead first, a tag only for bots elsewhere', () => {
+    const away = (name: string, host: string, reachable: boolean, o: Partial<ListBot> = {}) =>
+      bot(`${name}@${host}`, { remote: { host, bot: name, reachable, seenAt: iso(5) }, ...o })
+    const chat = (min: number) => ({ lastChat: { direction: 'out' as const, text: 'x', ts: iso(min) } })
+    const list = [
+      bot('helperbot', chat(50)), bot('gardenbot', { ...chat(10), lead: true }),
+      away('codebot', 'demo-mac', true, chat(1)), away('buildbot', 'demo-linux', true, chat(20)), away('oldbot', 'demo-linux', false, chat(2)),
+    ]
+    const groups = homeGroups({ bots: list }, [{ name: 'demo-host', self: true }])
+    const names = (f: (b: ListBot) => RowFacts) => oneList(groups, f).map(b => b.bot)
+    // The lead first; then newest conversation across computers; the computer not answering last.
+    expect(names(() => facts())).toEqual(['gardenbot', 'codebot@demo-mac', 'buildbot@demo-linux', 'helperbot', 'oldbot@demo-linux'])
+    // Needs you outranks the computer it is on.
+    expect(oneList(groups, b => facts({ needsYou: b.bot === 'buildbot@demo-linux' })).map(b => b.bot)[1]).toBe('buildbot@demo-linux')
+    expect(hostTag(list[0]!)).toBeNull()
+    expect(hostTag(list[2]!)).toBe('demo-mac')
+    expect(hostTag(list[4]!)).toBe('demo-linux (offline)')
   })
 })
 
@@ -230,6 +248,24 @@ describe('the column, drawn', () => {
     // Activity, Schedules and the Other section's pages, each its own row, so nothing is out of reach; and the fold button is named.
     for (const href of ['/activity', '/schedules', '/notifications', '/usage']) expect(html).toContain(`href="${href}"`)
     expect(html).toContain('aria-label="Show pictures only"')
+  })
+
+  test('bots on other computers join the one list: no heading per computer, a muted tag only on those rows, an offline one dimmed', () => {
+    prime()
+    const remote = (name: string, host: string, reachable: boolean, min: number) => ({
+      bot: `${name}@${host}`, running: reachable, channels: [], remote: { host, bot: name, reachable, source: 'live', seenAt: iso(1) },
+      lastChat: { direction: 'out', text: 'Hello', ts: iso(min), replies: 1 },
+    })
+    pollStore.prime('bots', { bots: [...bots, remote('codebot', 'demo-mac', true, 3), remote('buildbot', 'demo-linux', false, 40)] })
+    const html = draw('/bot/researchbot')
+    expect(html).not.toContain('Bots · ')
+    expect(html).not.toMatch(/>demo-(mac|linux)</)
+    expect([...html.matchAll(/data-testid="sidebar-section"/g)].length).toBe(1)
+    expect([...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1]))
+      .toEqual(['gardenbot', 'helperbot', 'researchbot', 'codebot@demo-mac', 'buildbot@demo-linux'])
+    const tags = [...html.matchAll(/data-testid="sidebar-host"[^>]*>([^<]*(?:<!-- -->[^<]*)*)</g)].map(m => m[1]!.replace(/<!-- -->/g, ''))
+    expect(tags).toEqual(['· demo-mac', '· demo-linux (offline)'])
+    expect(html).toContain('opacity-60')
   })
 
   test('on Home, Everything is the current row; Setup and the canvas frame have no column', () => {

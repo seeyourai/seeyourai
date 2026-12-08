@@ -9,7 +9,7 @@
 import { botChat } from './bot-chat.ts'
 import { BOT_STATUS, statusOf, type BotStatusKind, type Verdict } from './bot-status.ts'
 import { botTabHref, type BotTab } from './bot-tabs.ts'
-import { lastOf, type HomeBot, type HomeGroup, type HomeLast } from './home-list.ts'
+import { byConversation, lastOf, type HomeBot, type HomeGroup, type HomeLast } from './home-list.ts'
 
 /** What is read of a bot (api.ts BotBrief). */
 export interface ListBot extends HomeBot {
@@ -148,11 +148,17 @@ export function switchHref(b: Pick<ListBot, 'bot' | 'remote'>, route: ListRoute)
 export const isOpenBot = (b: Pick<ListBot, 'bot' | 'remote'>, route: ListRoute): boolean =>
   !b.remote && (route.kind === 'bot' || route.kind === 'task') && route.bot === b.bot
 
-/** The column's sections: one per computer when there is more than one with bots, else one, unnamed. */
-export function listSections<B extends HomeBot>(groups: readonly HomeGroup<B>[]): { host: string | null; bots: B[] }[] {
-  const withBots = groups.filter(g => g.bots.length)
-  if (withBots.length <= 1) return [{ host: null, bots: withBots[0]?.bots ?? [] }]
-  return withBots.map(g => ({ host: g.host, bots: g.bots }))
+/** The ONE list of bots, whichever computer they are on: needs you first, then working, then the rest in Home's order (newest
+ *  conversation first); a bot on a computer that is not answering sinks below those that do (order kept); the lead bot first. */
+export function oneList<B extends HomeBot>(groups: readonly HomeGroup<B>[], factsOf: (b: B) => RowFacts): B[] {
+  const ordered = listOrder(groups.flatMap(g => g.bots).sort(byConversation), factsOf)
+  const away = (b: B): boolean => !!b.remote && !b.remote.reachable
+  return leadFirst([...ordered.filter(b => !away(b)), ...ordered.filter(away)])
+}
+
+/** The small muted tag after a name: the computer a bot is on, and "offline" when it is not answering. Nothing for this computer's own bots. */
+export function hostTag(b: { remote?: { host: string; reachable: boolean } }): string | null {
+  return b.remote ? (b.remote.reachable ? b.remote.host : `${b.remote.host} (offline)`) : null
 }
 
 /** The cookie shadcn's Sidebar keeps its open/folded state in (components/ui/sidebar.tsx). */
