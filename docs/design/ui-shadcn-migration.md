@@ -58,6 +58,11 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    page): small, ~300 lines of TSX, ~45 rules.
 2. ✅ **More** (done: `MoreView.tsx`, and the app row in `AppNotice.tsx`; of its small pages only Access, for its buttons and fields; Links, Computers, Capacity, Usage and Insights are still to do) and the small pages it lists (Links, Machines, Access, Capacity,
    Usage, Insights): small each; mostly `Card`, `Section`, `PropertyList`, `Badge`.
+   ✅ **Activity** (done: `ActivityView.tsx` and `ActivityFeed.tsx`, which is also a bot's Activity tab): the Work/Messages
+   switch is `Tabs`, the chart a `Card`, the rows `Item`s in a `Card` with `Badge` tags, the bot picker a `Select`,
+   "Problems only" and "Show routine" `Switch`es, the kinds `Button`s. The `.act-*` rules and `.tl-switch`/`.tl-seg` are gone;
+   `act-row`, `act-text`, `act-bar` and `is-problem` stay as marker class names the media scenes look for.
+   The timeline's own rows (`Timeline.tsx`, `.tl-*`) are still to do.
 3. **Schedules** (`ScheduleDetailView.tsx`, `AgendaView.tsx`, `GridView.tsx`): medium, ~40 classes and
    their rules; `Tabs` for the day/week switch.
 4. **Home** (`HomeView.tsx`, `WorkSections.tsx`, `HomeUpdate.tsx`, `Disclosure.tsx`): medium, ~60 classes;
@@ -93,8 +98,7 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
   plain CSS with no Tailwind (a test checks).
 - **The terminal renderer** (`TerminalRenderer.tsx`, `.term-*`): a screen of a terminal, not a page.
 - **Markdown** (`Markdown.tsx`, `.md-*`): typography for rendered text, not components.
-- **The timeline's rows** (`Timeline.tsx`, `.tl-*`) stay until Home and Activity move, since three
-  pages show them.
+- **The timeline's rows** (`Timeline.tsx`, `.tl-*`) stay until Home moves, since the Board, Activity's Work view and Home show them.
 
 ## The rule from here
 

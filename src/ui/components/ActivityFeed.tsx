@@ -17,6 +17,21 @@ import { Empty, Loading, ReadError } from './basics.tsx'
 import { isRemoteBot } from '../chat-timeline.ts'
 import { BotName, useHostMap } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
+import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Item, ItemGroup } from '@/components/ui/item'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { SectionStack } from './Section.tsx'
+import { Switch } from '@/components/ui/switch'
+
+/** The "All bots" choice of the bot picker (a Select item cannot be an empty string). */
+const ALL_BOTS = '*'
+
+/** A filter chip: a pill, thumb-sized on a phone; the one chosen (`aria-pressed`) is raised. */
+const CHIP = 'h-7.5 gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-normal text-muted-foreground aria-pressed:border-line-strong aria-pressed:bg-muted aria-pressed:text-foreground max-desk:h-11'
 
 /** The stacks from the bottom: problems first, so a red one is never lost on top of the rest. */
 const BOTTOM_UP = ['problem', 'system', 'mail', 'chat'].map(k => STACKS.find(s => s.key === k)!)
@@ -43,17 +58,17 @@ export function ActivityChart({ events, now, hour, onHour }: {
   }
 
   return (
-    <div className="card act-chart" data-testid="activity-chart">
-      <div className="act-chart-head">
-        <span className="tiny faint">Messages and events per hour, last 24 hours</span>
-        <span className="act-legend">
+    <Card size="sm" className="shrink-0 px-3" data-testid="activity-chart">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3.5 gap-y-1.5">
+        <span className="text-[11px] text-faint">Messages and events per hour, last 24 hours</span>
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
           {STACKS.map(s => (
-            <span key={s.key} className="act-legend-i"><span className="act-swatch bg-(--c)" style={{ '--c': s.tone } as CSSProperties} />{s.label}</span>
+            <span key={s.key} className="inline-flex items-center gap-1.5"><span className="inline-block size-2.5 rounded-xs bg-(--c)" style={{ '--c': s.tone } as CSSProperties} />{s.label}</span>
           ))}
-          <span className="tiny faint mono-sm">busiest {max}/h</span>
+          <span className="font-mono text-[11px] text-faint">busiest {max}/h</span>
         </span>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" role="group" aria-label="Events per hour over the last 24 hours">
+      <svg className="block overflow-visible" viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" role="group" aria-label="Events per hour over the last 24 hours">
         {buckets.map((b, i) => {
           const x = i * (bw + gap)
           const picked = hour === b.start
@@ -61,7 +76,7 @@ export function ActivityChart({ events, now, hour, onHour }: {
           let y = H
           const scale = (H - 6) / max
           return (
-            <g key={b.start} className={`act-bar${picked ? ' on' : ''}`} opacity={dim ? 0.35 : 1}
+            <g key={b.start} className="act-bar cursor-pointer outline-none [&:focus-visible>rect:first-of-type]:fill-raised" opacity={dim ? 0.35 : 1}
               role="button" tabIndex={0} aria-label={says(b)} aria-pressed={picked}
               onClick={() => onHour(picked ? null : b.start)}
               onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onHour(picked ? null : b.start) } }}>
@@ -79,13 +94,13 @@ export function ActivityChart({ events, now, hour, onHour }: {
           )
         })}
       </svg>
-      <div className="act-axis" aria-hidden>
+      <div className="relative h-4 text-[11px] text-faint" aria-hidden>
         {buckets.map((_, i) => {
           const t = hourTick(buckets, i)
-          return t ? <span key={i} className="left-(--l)" style={{ '--l': `${pct(i)}%` } as CSSProperties}>{t}</span> : null
+          return t ? <span key={i} className="absolute left-(--l) -translate-x-1/2 whitespace-nowrap last:-translate-x-full" style={{ '--l': `${pct(i)}%` } as CSSProperties}>{t}</span> : null
         })}
       </div>
-    </div>
+    </Card>
   )
 }
 
@@ -100,39 +115,43 @@ export function ActivityFilters({ events, filter, onChange, scoped }: {
   const bots = activityBots(events)
   const n = chipCounts(events, filter)
   return (
-    <div className="chips act-filters">
+    <div className="flex flex-wrap items-center gap-1.5">
       {!scoped && (
-        <select className="chip act-bot-pick" aria-label="Bot" value={filter.bot ?? ''} onChange={e => onChange({ ...filter, bot: e.target.value || null })}>
-          <option value="">All bots</option>
-          {bots.map(b => <option key={b} value={b}>{b}</option>)}
-        </select>
+        <Select value={filter.bot ?? ALL_BOTS} onValueChange={v => onChange({ ...filter, bot: v === ALL_BOTS ? null : v })}>
+          <SelectTrigger aria-label="Bot" className={cn(CHIP, 'gap-1.5 pr-2')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" align="start" sideOffset={4}>
+            <SelectItem value={ALL_BOTS} className="max-desk:min-h-11 pointer-coarse:min-h-11">All bots</SelectItem>
+            {bots.map(b => <SelectItem key={b} value={b} className="max-desk:min-h-11 pointer-coarse:min-h-11">{b}</SelectItem>)}
+          </SelectContent>
+        </Select>
       )}
       {filter.hour !== null && (
-        <span className="chip on act-hour" data-testid="hour-filter">
+        <Badge variant="outline" className="h-7.5 gap-1 border-line-strong bg-muted pr-1 pl-3 text-xs text-foreground" data-testid="hour-filter">
           {hourRange(filter.hour)}
-          <button type="button" className="act-hour-x" aria-label="Show every hour" onClick={() => onChange({ ...filter, hour: null })}>×</button>
-        </span>
+          <Button type="button" variant="ghost" size="icon-xs" className="rounded-full" aria-label="Show every hour" onClick={() => onChange({ ...filter, hour: null })}>×</Button>
+        </Badge>
       )}
-      <span className={`chip ${filter.problemsOnly ? 'on act-problems-on' : ''}`} role="switch" aria-checked={filter.problemsOnly}
-        data-testid="problems-only" onClick={() => onChange({ ...filter, problemsOnly: !filter.problemsOnly })}>
-        <span className={`dot ${n.problems ? 'bg-err' : 'bg-line'}`} />
-        Problems only <span className="faint">{n.problems}</span>
-      </span>
-      <span className={`chip ${filter.kind === null ? 'on' : ''}`} onClick={() => onChange({ ...filter, kind: null })}>
-        all <span className="faint">{n.all}</span>
-      </span>
+      <Label className={cn(CHIP, 'cursor-pointer', filter.problemsOnly && 'border-err/45')}>
+        <Switch size="sm" checked={filter.problemsOnly} data-testid="problems-only" onCheckedChange={on => onChange({ ...filter, problemsOnly: on })} />
+        <span className={cn('size-1.5 rounded-full', n.problems ? 'bg-err' : 'bg-line')} />
+        Problems only <span className="text-faint">{n.problems}</span>
+      </Label>
+      <Button type="button" variant="outline" className={CHIP} aria-pressed={filter.kind === null} onClick={() => onChange({ ...filter, kind: null })}>
+        all <span className="text-faint">{n.all}</span>
+      </Button>
       {n.kinds.map(([k, c]) => (
-        <span key={k} className={`chip ${filter.kind === k ? 'on' : ''}`} onClick={() => onChange({ ...filter, kind: k })}>
-          <span className="dot bg-(--c)" style={{ '--c': kindLook(k).tone } as CSSProperties} />
-          {kindLook(k).label} <span className="faint">{c}</span>
-        </span>
+        <Button key={k} type="button" variant="outline" className={CHIP} aria-pressed={filter.kind === k} onClick={() => onChange({ ...filter, kind: k })}>
+          <span className="size-1.5 rounded-full bg-(--c)" style={{ '--c': kindLook(k).tone } as CSSProperties} />
+          {kindLook(k).label} <span className="text-faint">{c}</span>
+        </Button>
       ))}
       {n.routine > 0 && (
-        <span className={`chip ${filter.showRoutine ? 'on' : ''}`} role="switch" aria-checked={filter.showRoutine}
-          data-testid="show-routine" title="Starts and restarts that came up fine"
-          onClick={() => onChange({ ...filter, showRoutine: !filter.showRoutine })}>
-          Show routine <span className="faint">{n.routine}</span>
-        </span>
+        <Label className={cn(CHIP, 'cursor-pointer')} title="Starts and restarts that came up fine">
+          <Switch size="sm" checked={filter.showRoutine} data-testid="show-routine" onCheckedChange={on => onChange({ ...filter, showRoutine: on })} />
+          Show routine <span className="text-faint">{n.routine}</span>
+        </Label>
       )}
     </div>
   )
@@ -158,42 +177,54 @@ export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null
     return n
   })
   return (
-    <div className="card act-list">
-      {events.map((e, i) => {
-        const r = activityRow(e, i, { now, scopedTo })
-        const who = <BotName bot={r.bot} host={hostOf(r.bot)} picture />
-        return (
-          <div className={`act-row${r.problem ? ' is-problem' : ''}`} key={r.key} data-kind={e.kind}>
-            <span className="act-when" title={r.full}>{r.time}</span>
-            <span className="act-who">
-              {r.href ? <Link to={r.href}>{who}</Link> : who}
-              {r.to && <><span className="faint">→</span><BotName bot={r.to} host={hostOf(r.to)} picture /></>}
-            </span>
-            <span className="act-tags">
-              <span className="tag text-(--c)" style={{ '--c': r.kind.tone } as CSSProperties}>{r.kind.label}</span>
-              {r.state && !r.problem && <span className="tag warn">{r.state}</span>}
-              {r.problem && <span className="tag err">{r.problem}</span>}
-            </span>
-            <span className="act-ago" title={r.full}>{r.ago}</span>
-            <div className={`act-text${open.has(r.key) ? ' open' : ''}`} onClick={() => toggle(r.key)}
-              {...(e.lines ? { role: 'button', 'aria-expanded': open.has(r.key) } : {})}>
-              {r.subject && <b>{r.subject} · </b>}{r.text}
-              {e.lines && <span className="act-more"> · {open.has(r.key) ? 'hide' : e.lines.length === 1 ? '1 line' : `${e.lines.length} lines`}</span>}
-              {r.open && r.href && <> <Link className="act-open" to={r.href}>{r.open}</Link></>}
-            </div>
-            {e.lines && open.has(r.key) && (
-              <div className="act-lines" data-testid="act-lines">
-                {e.lines.map((l, j) => (
-                  <div key={j} className={l.problem ? 'is-problem' : undefined}>
-                    <span className="act-line-when">{clock(l.ts)}</span> {l.text}
-                  </div>
-                ))}
+    <Card className="gap-0 py-1">
+      <ItemGroup className="gap-0 desk:grid desk:grid-cols-[76px_max-content_max-content_minmax(0,1fr)_max-content] desk:gap-x-2.5">
+        {events.map((e, i) => {
+          const r = activityRow(e, i, { now, scopedTo })
+          const who = <BotName bot={r.bot} host={hostOf(r.bot)} picture />
+          const isOpen = open.has(r.key)
+          return (
+            <Item key={r.key} role="listitem" size="xs" data-kind={e.kind}
+              className={cn(
+                'act-row items-baseline gap-x-2.5 gap-y-1 rounded-none border-x-0 border-t-0 border-b-line-soft text-[13px] last:border-b-0 desk:col-span-full desk:grid desk:grid-cols-subgrid',
+                r.problem && 'is-problem bg-err/5 shadow-[inset_2px_0_0_var(--err)]',
+              )}>
+              <span className="font-mono text-xs text-faint" title={r.full}>{r.time}</span>
+              <span className="inline-flex flex-wrap items-baseline gap-x-1.5 desk:flex-nowrap desk:whitespace-nowrap [&_.botname]:flex-wrap [&_.botname-name]:overflow-visible max-desk:[&_.botname-name]:whitespace-nowrap">
+                {r.href ? <Link to={r.href}>{who}</Link> : who}
+                {r.to && <><span className="text-faint">→</span><BotName bot={r.to} host={hostOf(r.to)} picture /></>}
+              </span>
+              <span className="inline-flex gap-1.5 max-desk:ml-auto">
+                <Badge variant="outline" className="text-(--c)" style={{ '--c': r.kind.tone } as CSSProperties}>{r.kind.label}</Badge>
+                {r.state && !r.problem && <Badge variant="warn">{r.state}</Badge>}
+                {r.problem && <Badge variant="destructive">{r.problem}</Badge>}
+              </span>
+              <div className={cn(
+                'act-text min-w-0 cursor-pointer truncate text-dim max-desk:basis-full max-desk:line-clamp-3 max-desk:whitespace-normal max-desk:[overflow-wrap:anywhere]',
+                r.problem && 'whitespace-normal text-foreground [overflow-wrap:anywhere]',
+                isOpen && 'block whitespace-pre-wrap [overflow-wrap:anywhere] max-desk:line-clamp-none',
+              )}
+                onClick={() => toggle(r.key)}
+                {...(e.lines ? { role: 'button', 'aria-expanded': isOpen } : {})}>
+                {r.subject && <b>{r.subject} · </b>}{r.text}
+                {e.lines && <span className="whitespace-nowrap text-xs text-faint"> · {isOpen ? 'hide' : e.lines.length === 1 ? '1 line' : `${e.lines.length} lines`}</span>}
+                {r.open && r.href && <> <Link className="whitespace-nowrap text-info" to={r.href}>{r.open}</Link></>}
               </div>
-            )}
-          </div>
-        )
-      })}
-    </div>
+              <span className="whitespace-nowrap text-[11px] text-faint max-desk:hidden" title={r.full}>{r.ago}</span>
+              {e.lines && isOpen && (
+                <div className="col-span-full mt-1.5 mb-0.5 basis-full rounded-lg bg-raised px-2.5 py-2 font-mono text-[11.5px] leading-normal break-words whitespace-pre-wrap text-dim" data-testid="act-lines">
+                  {e.lines.map((l, j) => (
+                    <div key={j} className={l.problem ? 'text-err' : undefined}>
+                      <span className="text-faint">{clock(l.ts)}</span> {l.text}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Item>
+          )
+        })}
+      </ItemGroup>
+    </Card>
   )
 }
 
@@ -222,7 +253,7 @@ export function ActivityFeed({ bot }: { bot?: string }) {
   const charted = filterActivity(events, { ...filter, kind: null, problemsOnly: false, hour: null })
 
   return (
-    <>
+    <SectionStack>
       {state.error && <ReadError error={state.error} remote={remote} />}
       {!bot && <ActivityChart events={charted} now={now} hour={filter.hour} onHour={h => setFilter({ ...filter, hour: h })} />}
       <ActivityFilters events={events} filter={filter} onChange={setFilter} scoped={!!bot} />
@@ -233,6 +264,6 @@ export function ActivityFeed({ bot }: { bot?: string }) {
       ) : (
         <ActivityRows events={shown} now={now} scopedTo={bot ?? null} hostOf={hostOf} />
       )}
-    </>
+    </SectionStack>
   )
 }

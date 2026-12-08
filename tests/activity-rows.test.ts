@@ -127,8 +127,8 @@ describe('the rows, drawn', () => {
   })
 
   test('a failure is marked, says its error, and links to the bot', () => {
-    expect(html.match(/act-row is-problem/g)).toHaveLength(2)
-    expect(html).toContain('<span class="tag err">Channel gave up</span>')
+    expect(html.match(/class="[^"]*\bact-row\b[^"]*\bis-problem\b/g)).toHaveLength(2)
+    expect(html).toContain('>Channel gave up</span>')
     expect(html).toContain('href="/bot/homebot"')
   })
 
@@ -154,5 +154,16 @@ describe('the page with no bot picked: each bot\'s newest Telegram line', () => 
       ['gardenbot', 'telegram', 'gardenbot → Yes, I added it.'],
       ['weatherbot@demo-host', 'telegram', 'someone → Rain later'],
     ])
+  })
+})
+
+describe('the list is built from the shared components', () => {
+  test('rows are Items in a Card, tags are Badges, and no hand-made act- styles remain', () => {
+    const html = renderToStaticMarkup(createElement(ActivityRows, { events: EVENTS, now: NOW }))
+    expect(html).toContain('data-slot="card"')
+    expect(html).toContain('data-slot="item"')
+    expect(html).toContain('data-slot="badge"')
+    expect(html).not.toContain('class="card act-list"')
+    expect(html).not.toContain('class="tag')
   })
 })
