@@ -19,6 +19,7 @@ import { tickAll } from '../commands/tick.ts'
 import { journalCommand, journalTokenPath, journalWorker, type JournalRunDeps } from '../commands/talk-journal.ts'
 import { registerTick } from '../commands/register-cron.ts'
 import { opsAlert, checkTickLiveness, stampTick } from '../commands/ops-alert.ts'
+import { addScheduleCommand, removeScheduleCommand } from '../commands/schedule-add.ts'
 import { gatherSchedules } from '../commands/schedules.ts'
 import { formatSchedulesText } from '../lib/bot/schedule-view.ts'
 import { BOTS_DIR, die, pathIsDir, resolveBot, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN, SELF_SCRIPT, SELF_SHELL } from './context.ts'
@@ -44,6 +45,8 @@ const schedules: Command = {
   name: 'schedules',
   help: [
     "  seeyourai schedules [--bots-dir DIR] [--json]   list every bot's cron schedules, and the last run of those that are followed",
+    '  seeyourai schedules add <bot> --title T --cron "M H D Mo W" --prompt P   make a schedule (a file in the bot\'s schedules/); refuses a taken name',
+    '  seeyourai schedules remove <bot> <name>   move a schedule to schedules/.trash/ (kept, not erased)',
     '  seeyourai schedules tracked <bot> on|off   follow its typed schedules: read in its transcript if each one was done (docs/SCHEDULES.md)',
     '  seeyourai schedules channel <bot> on|off   the same, and send them by channel instead of typing them; needs a restart',
   ],
@@ -58,6 +61,17 @@ async function cmdSchedules(args: string[]): Promise<void> {
     if (!bot || (to !== 'on' && to !== 'off') || more.length) die(`usage: seeyourai schedules ${verb} <bot> on|off`)
     const lines = await setScheduleDelivery(BOTS_DIR, bot, to === 'on' ? verb : 'type', SELF_HARNESS).catch(e => die(e instanceof Error ? e.message : String(e)))
     process.stdout.write(lines.join('\n') + '\n')
+    return
+  }
+  if (verb === 'add' || verb === 'remove') {
+    const { positionals, values } = parseArgs(args.slice(1), { valueFlags: ['title', 'cron', 'prompt'] })
+    const bot = positionals[0]
+    if (!bot) die(`usage: seeyourai schedules ${verb} <bot> ...`)
+    const ctx = await resolveBot(bot)
+    const line = verb === 'add'
+      ? await addScheduleCommand(ctx.botDir, values).catch(e => die(e instanceof Error ? e.message : String(e)))
+      : await removeScheduleCommand(ctx.botDir, positionals[1] ?? die('usage: seeyourai schedules remove <bot> <name>')).catch(e => die(e instanceof Error ? e.message : String(e)))
+    process.stdout.write(line + '\n')
     return
   }
   const { values, bools } = parseArgs(args, { valueFlags: ['bots-dir'], boolFlags: ['json'] })

@@ -153,6 +153,27 @@ seeyourai bot new gardenbot --template project --purpose 'Plans and tracks the g
 2 = made but not up, with the reason). Then `seeyourai bot list`, and ask it a question in its
 Chat tab. It will run its first-conversation interview with its owner.
 
+## Offer a routine
+
+When you have just done something for your owner that is the kind of thing they would want again
+(a daily or weekly ask: "check the weather and tell me", "summarise my board", "remind me to water
+the tomatoes"), offer ONCE to make it a routine, at the end of that same reply, with a decision card.
+
+- **When:** the ask was repeatable and you did it. Not for a one-off ("find a gift for Alex's
+  birthday"). Not twice for the same kind of ask: if they said no, or a schedule for it exists
+  (`seeyourai schedules`), stay quiet. Never as a message of its own and never during quiet hours;
+  the offer rides in the reply to what they asked.
+- **The card:** `ask` with one question, "Run this for you every weekday morning?", and choices that say
+  what they do: `A. Yes, every weekday at 8`, `B. Yes, weekly (Mondays at 8)`, `C. No thanks`. Recommend A.
+  A typed answer ("make it 7:30") works as well.
+- **Yes:** make the schedule the normal way and say the time back:
+  `seeyourai schedules add <you> --title "Weather check" --cron "0 8 * * 1-5" --prompt "Check the weather and tell Alex."`
+  Write the prompt as the instruction you will be given later, with no need for this conversation.
+  It refuses a bad cron or a taken name; fix and retry. Then confirm in plain words: "Done: weekdays
+  at 8:00. You can pause or remove it in the Schedules tab."
+- **No:** say nothing more, and do not offer that kind of ask again.
+- **Remove it** if they ask: `seeyourai schedules remove <you> <name>` (moved to `schedules/.trash/`, not erased).
+
 ## Your canvas
 
 On the web channel you have a `canvas` tool: a pane beside the human's conversation that you
