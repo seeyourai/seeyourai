@@ -115,9 +115,11 @@ export interface BotModelInfo {
   /** `--model` in the launch command; null = none, so Claude's default. */
   configured: string | null
   effort: { level: string; source: string }
-  /** An Antigravity or Grok Build bot (BOT_HARNESS): the model comes from its hooks; only Antigravity's can be chosen here. */
+  /** An Antigravity or Grok Build bot (BOT_HARNESS): the model comes from its hooks. */
   harness?: 'antigravity' | 'grok'
-  /** With ?choices=1: the models `agy models` lists (lib/harness/agy-models.ts); error when agy could not be run. */
+  /** A bot on a provider (Ollama): its model is set in its provider settings, not by the dropdown. */
+  provider?: boolean
+  /** With ?choices=1: the models its tool lists (lib/harness/model-choices.ts); error when the tool could not be run. */
   choices?: { models: { id: string; label: string }[]; at: string | null; error?: string }
 }
 

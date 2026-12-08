@@ -39,7 +39,7 @@ import { createLastActivityCache, newestActivity, readNewestChannelItem, type La
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
 import { AGY_CHANNELS } from './agy-watchdog.ts'
-import { GROK_CHANNELS, GROK_STATE } from '../lib/harness/grok.ts'
+import { GROK_CHANNELS, GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
 import { AGY_STATE, agyWorking, parseAgyState } from '../lib/harness/antigravity.ts'
 import { readFileSync } from 'node:fs'
 
@@ -261,7 +261,7 @@ async function readBrief(
       dir: s.dir,
       running: s.running,
       session,
-      model: providerModel || modelOf(botCmd) || 'system-default',
+      model: providerModel || (tool === 'grok' ? grokModelOf(botCmd) : modelOf(botCmd)) || 'system-default',
       effort: effortOf(botCmd) ?? 'session-default',
       ...(agy ? agy.model : provider ? {} : cachedModel(s, projects, botCmd, raw)),
       ...(agy && (tool === 'antigravity' || tool === 'grok') ? { harness: tool } : {}),

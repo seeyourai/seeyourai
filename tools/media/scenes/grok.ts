@@ -1,6 +1,7 @@
 // Home and Settings with a bot on Grok Build (stages/grok.ts): its run line names Grok Build and
 // the model grok reported, never Claude; Settings' Runs on says so, with no Claude or Ollama choice.
 
+import { modelListOf } from './antigravity.ts'
 import { shot, until, type Scene, type SceneEnv } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
@@ -20,4 +21,6 @@ export const scenes: Scene[] = [
     ready: `${drawn} && document.body.innerText.includes('Grok Build') && document.body.innerText.includes('scoutbot')`,
   }),
   { name: 'settings-grok-phone', file: 'settings-grok-phone.webp', about: "Settings: scoutbot's Runs on says Grok Build, with its model and how it is reached (phone)", stage: 'grok', shoot: runsOn },
+  { name: 'settings-grok-model-phone', file: 'settings-grok-model-phone.webp', about: "Settings: scoutbot's Model dropdown lists what `grok models` names, System default first (phone)", stage: 'grok', shoot: env => modelListOf(env, 'scoutbot') },
+  { name: 'settings-claude-model-phone', file: 'settings-claude-model-phone.webp', about: "Settings: helperbot's Model & effort dropdown lists Claude Code's model aliases, System default first (phone)", stage: 'grok', shoot: env => modelListOf(env, 'helperbot') },
 ]

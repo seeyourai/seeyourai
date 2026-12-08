@@ -168,3 +168,29 @@ describe('a Grok Build bot on the Settings tab', async () => {
     expect(otherToolIn([{ key: 'BOT_HARNESS', value: '' }])).toBeNull()
   })
 })
+
+describe('ModelPanel: one model dropdown for every tool', async () => {
+  const ui = (f: string) => import(`../src/ui/${f}`)
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { ModelPanel } = (await ui('components/BotSettings.tsx')) as {
+    ModelPanel: (p: { bot: string; m: object; row: (l: string, v: unknown, n?: string) => unknown }) => import('react').ReactElement
+  }
+  const row = (label: string, value: unknown) => createElement('div', { key: label }, label, value as never)
+  const html = (m: object) => renderToStaticMarkup(createElement(ModelPanel, { bot: 'helperbot', m: { bot: 'helperbot', observed: null, configured: null, effort: { level: 'medium', source: 'settings' }, ...m }, row }))
+
+  test('Claude Code: Model dropdown, the effort row kept', () => {
+    const h = html({})
+    expect(h).toContain('aria-label="Model"')
+    expect(h).toContain('Asking Claude Code which models it has')
+    expect(h).toContain('Effort')
+  })
+  test('Grok Build: Model dropdown, no effort row', () => {
+    const h = html({ harness: 'grok' })
+    expect(h).toContain('Asking Grok Build which models it has')
+    expect(h).not.toContain('>Effort<')
+  })
+  test('Antigravity: the same dropdown', () => {
+    expect(html({ harness: 'antigravity', configured: 'gemini-4-neon-high' })).toContain('aria-label="Model"')
+  })
+})
