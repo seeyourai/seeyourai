@@ -12,7 +12,7 @@ const still = { motion: 'reduce' } as const
 
 export const scenes: Scene[] = [
   // Every bot as a chat, by computer; "Needs you" above (homebot is deaf, demo-linux is offline).
-  // This device saw helperbot's chat before its last reply: one unread. researchbot (here) and codebot (on demo-m1) are on a task: their dots ring, their rows say Working, and each computer's header counts one.
+  // This device saw helperbot's chat before its last reply: one unread. researchbot (here) and codebot (on demo-mac) are on a task: their dots ring, their rows say Working, and each computer's header counts one.
   ...pair('home', 'Home: every bot as a chat, by computer, and what needs you', 'bots', {
     ...still, path: '/',
     storage: { 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
@@ -74,6 +74,17 @@ export const scenes: Scene[] = [
   ...pair('home-first-run', 'Home on a computer with no bot yet: the welcome', 'no-bots', {
     ...still, path: '/',
     ready: `${drawn} && !!document.querySelector('[data-testid="first-run"]') && !document.querySelector('[data-state="checking"]') && !!document.querySelector('.qr')`,
+  }),
+  // The Dim theme (a softer dark, chosen in Appearance or with the top-of-list toggle) on Home and a bot's Chat.
+  ...pair('dim-home', 'Home in the Dim theme: the same page as home, on the softer dark', 'bots', {
+    ...still, path: '/', storage: { 'sya:theme': 'dim', 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
+    ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && document.body.innerText.includes("homebot can't hear Telegram")
+      && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')
+      && document.querySelectorAll('[data-testid="working"]').length === 2 && document.querySelectorAll('[data-testid="host-working"]').length === 2`,
+  }),
+  shot('dim-chat-phone', "A bot's Chat tab in the Dim theme (phone)", 'bots', {
+    ...still, path: '/bot/helperbot', size: [390, 844], clock: 'paused', maxChanged: COMPOSER_NOISE, storage: { 'sya:theme': 'dim' },
+    ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-event')`,
   }),
   // A bot's page, on each of its tabs: the status above them, then the tab.
   ...pair('bot-tabs-chat', "A bot's Chat tab: the web and Telegram as chat, mail and schedules in the background", 'bots', {

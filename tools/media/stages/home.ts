@@ -2,12 +2,12 @@
 // schedules; a voice thread and a transcript with Telegram, mail and schedule traffic),
 // researchbot (mail and web; it crashed once, last night; on a turn right now) and homebot (Telegram declared but not
 // running: it "needs you", and its watchdog log shows the relaunches that did not bring Telegram
-// back). They mail each other. Two other computers are discovered: demo-m1, which answers and has
+// back). They mail each other. Two other computers are discovered: demo-mac, which answers and has
 // codebot (on a task right now, as its host says), and demo-linux, which answered once (buildbot) and then stopped.
 //
 // arg 'empty': a computer with no bot yet and every required machine check passing, for the welcome.
 // arg 'board': the same machine, with a to-do list on helperbot's Board, two things on it for you,
-// a short one on researchbot's, and demo-m1's codebot answering with its own (Home's work queue); and
+// a short one on researchbot's, and demo-mac's codebot answering with its own (Home's work queue); and
 // their logs of card changes (the Timeline), homebot's empty.
 // arg 'canvas-work' / 'canvas-throughput': the two documented examples (lib/canvas-examples.ts).
 // arg 'canvas-decision': one decision card (a question, two numbers, what the tap does, a link, two Buttons).
@@ -54,7 +54,7 @@ const WORKING_SCREEN = [
 
 const TELEGRAM = 'plugin:telegram@claude-plugins-official'
 interface BotSpec { name: string; pane: number; emoji: string; picture?: string; cmd: string; procs: ('telegram' | 'mail' | 'web')[]; token?: string }
-// One of each way a bot is drawn (lib/bot/picture.ts); codebot, on demo-m1, has chosen nothing and wears its letters.
+// One of each way a bot is drawn (lib/bot/picture.ts); codebot, on demo-mac, has chosen nothing and wears its letters.
 const BOTS: BotSpec[] = [
   { name: 'helperbot', pane: 1000, emoji: '🧭', picture: 'avatar', cmd: `claude --permission-mode auto --channels ${TELEGRAM} --dangerously-load-development-channels server:mail server:web`, procs: ['telegram', 'mail', 'web'], token: '123456789:AAHexampleExampleExampleExample00' },
   { name: 'researchbot', pane: 2000, emoji: '🔎', picture: 'emoji:🔎:sky', cmd: 'claude --dangerously-load-development-channels server:mail server:web', procs: ['mail', 'web'] },
@@ -196,7 +196,7 @@ esac`)
     ...b.procs.map((c, i) => [b.pane + 2 + i, b.pane + 1, proc[c]] as const),
   ]), now - 7 * HOUR)
   hostStandIns(sh, host, {
-    a: { HostName: 'demo-m1', DNSName: 'demo-m1.example.', TailscaleIPs: [PEER_IP], OS: 'macOS', Online: true },
+    a: { HostName: 'demo-mac', DNSName: 'demo-mac.example.', TailscaleIPs: [PEER_IP], OS: 'macOS', Online: true },
     b: { HostName: 'demo-linux', DNSName: 'demo-linux.example.', TailscaleIPs: [OFF_IP], OS: 'linux', Online: false },
   })
 }
@@ -423,7 +423,7 @@ function exampleCanvas(root: string, now: number, kind: 'a2ui' | 'view' | 'work'
 }
 
 /**
- * What demo-m1 answers for codebot's read-only tabs on this computer (arg 'remote-tabs'): its own
+ * What demo-mac answers for codebot's read-only tabs on this computer (arg 'remote-tabs'): its own
  * board, the calendar and run history for codebot alone, as that computer's own routes would.
  */
 const REMOTE_READS: Record<string, (now: number) => unknown> = {
@@ -482,23 +482,23 @@ export async function serve(ctx: StageCtx): Promise<void> {
   if (ctx.arg === 'canvas-view') exampleBoard(ctx.root, ctx.now)
   if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view' || ctx.arg === 'canvas-work' || ctx.arg === 'canvas-throughput' || ctx.arg === 'canvas-stale' || ctx.arg === 'canvas-questions' || ctx.arg === 'canvas-decision') exampleCanvas(ctx.root, ctx.now, ctx.arg.slice('canvas-'.length) as 'a2ui' | 'view' | 'work' | 'throughput' | 'stale' | 'questions' | 'decision')
   const port = ctx.port
-  // Two other computers: demo-m1 answers (codebot); demo-linux answers once (buildbot), at the
+  // Two other computers: demo-mac answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.
   let linuxUp = !empty
-  const peerBots: Record<string, { name: string; status: string }[]> = { 'demo-m1': [{ name: 'codebot', status: 'RUNNING' }], 'demo-linux': [{ name: 'buildbot', status: 'RUNNING' }] }
-  const peerOf = (ip: string) => (ip === PEER_IP ? 'demo-m1' : ip === OFF_IP && linuxUp ? 'demo-linux' : null)
+  const peerBots: Record<string, { name: string; status: string }[]> = { 'demo-mac': [{ name: 'codebot', status: 'RUNNING' }], 'demo-linux': [{ name: 'buildbot', status: 'RUNNING' }] }
+  const peerOf = (ip: string) => (ip === PEER_IP ? 'demo-mac' : ip === OFF_IP && linuxUp ? 'demo-linux' : null)
   const peers = () => empty ? [] : [
-    { name: 'demo-m1', ip: PEER_IP, port, hostname: 'demo-m1', reachable: true, self: false, version: 'example', os: 'macOS', bots: peerBots['demo-m1'] },
+    { name: 'demo-mac', ip: PEER_IP, port, hostname: 'demo-mac', reachable: true, self: false, version: 'example', os: 'macOS', bots: peerBots['demo-mac'] },
     { name: 'demo-linux', ip: OFF_IP, port, hostname: 'demo-linux', reachable: linuxUp, self: false, version: linuxUp ? 'example' : '', os: 'linux', bots: linuxUp ? peerBots['demo-linux'] : [] },
   ]
   // What another computer's dashboard answers (only ever asked here, in-process).
   const fromPeer = (host: string, path: string): Response => path === '/healthz' ? Response.json({ service: 'seeyourai', version: 'example' })
-    : path === '/api/identity' ? Response.json({ service: 'seeyourai', version: 'example', os: host === 'demo-m1' ? 'darwin' : 'linux', hostname: host, port, bots: peerBots[host] })
+    : path === '/api/identity' ? Response.json({ service: 'seeyourai', version: 'example', os: host === 'demo-mac' ? 'darwin' : 'linux', hostname: host, port, bots: peerBots[host] })
     : path === '/api/fleet' ? Response.json({ bots: peerBots[host]!.map(b => ({ bot: b.name, running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }], ...(b.name === 'codebot' ? { working: true } : {}) })) })
-    : ctx.arg === 'remote-tabs' && host === 'demo-m1' && REMOTE_READS[path] ? Response.json(REMOTE_READS[path]!(ctx.now))
-    : path === '/api/board/work' && ctx.arg === 'board' && host === 'demo-m1' ? Response.json({ bots: [{ bot: 'codebot', now: [{ id: 'task-1', title: 'Fix the flaky login test', priority: 'high' }], queue: [{ id: 'task-2', title: 'Update the build image' }, { id: 'task-3', title: 'Choose the release date', priority: 'medium', waiting: true }, { id: 'task-4', title: 'Write the release notes' }], done: [{ id: 'task-5', title: 'Pin the base image', updated: new Date(ctx.now - 3 * HOUR).toISOString() }, { id: 'task-6', title: 'Speed up the build cache', updated: new Date(ctx.now - 30 * HOUR).toISOString() }], counts: { now: 1, queue: 3, done: 2 } }] })
+    : ctx.arg === 'remote-tabs' && host === 'demo-mac' && REMOTE_READS[path] ? Response.json(REMOTE_READS[path]!(ctx.now))
+    : path === '/api/board/work' && ctx.arg === 'board' && host === 'demo-mac' ? Response.json({ bots: [{ bot: 'codebot', now: [{ id: 'task-1', title: 'Fix the flaky login test', priority: 'high' }], queue: [{ id: 'task-2', title: 'Update the build image' }, { id: 'task-3', title: 'Choose the release date', priority: 'medium', waiting: true }, { id: 'task-4', title: 'Write the release notes' }], done: [{ id: 'task-5', title: 'Pin the base image', updated: new Date(ctx.now - 3 * HOUR).toISOString() }, { id: 'task-6', title: 'Speed up the build cache', updated: new Date(ctx.now - 30 * HOUR).toISOString() }], counts: { now: 1, queue: 3, done: 2 } }] })
     : new Response('not here', { status: 404 })
-  fence(url => (url.hostname === PEER_IP ? fromPeer('demo-m1', url.pathname) : undefined))
+  fence(url => (url.hostname === PEER_IP ? fromPeer('demo-mac', url.pathname) : undefined))
   await startExample({
     ctx,
     hasSession: s => bots.some(b => b.name === s),

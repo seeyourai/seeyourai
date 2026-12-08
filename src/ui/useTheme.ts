@@ -3,7 +3,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react'
 import { deviceKV } from './chat-seen.ts'
-import { applyTheme, oppositeTheme, readChoice, resolveTheme, writeChoice, type Theme, type ThemeChoice } from './theme.ts'
+import { applyTheme, nextTheme, readChoice, resolveTheme, writeChoice, type Theme, type ThemeChoice } from './theme.ts'
 
 const EVENT = 'sya:theme-changed'
 const LIGHT_QUERY = '(prefers-color-scheme: light)'
@@ -23,7 +23,7 @@ export interface ThemeState {
   /** What is showing now. */
   theme: Theme
   setChoice(c: ThemeChoice): void
-  /** The quick toggle: light if dark is showing, dark if light is. It sets an explicit choice. */
+  /** The quick toggle: the next of Dark, Dim, Light. It sets an explicit choice. */
   toggle(): void
 }
 
@@ -33,5 +33,5 @@ export function useTheme(): ThemeState {
   const theme = resolveTheme(choice, dark)
   useEffect(() => { applyTheme(document, theme) }, [theme])
   const setChoice = (c: ThemeChoice): void => { writeChoice(deviceKV, c); window.dispatchEvent(new Event(EVENT)) }
-  return { choice, theme, setChoice, toggle: () => setChoice(oppositeTheme(theme)) }
+  return { choice, theme, setChoice, toggle: () => setChoice(nextTheme(theme)) }
 }

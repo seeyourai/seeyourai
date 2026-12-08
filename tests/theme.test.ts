@@ -5,13 +5,13 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assets } from '../src/lib/core/assets.ts'
 import { staticRoutes } from '../src/commands/static-routes.ts'
-import { applyTheme, oppositeTheme, parseChoice, readChoice, resolveTheme, THEME_BOOT_SCRIPT, THEME_KEY, writeChoice } from '../src/ui/theme.ts'
+import { applyTheme, nextTheme, parseChoice, readChoice, resolveTheme, THEME_BOOT_SCRIPT, THEME_KEY, writeChoice } from '../src/ui/theme.ts'
 
 test('Dark is the default, and an unknown stored value is the default too', () => {
   expect(parseChoice(null)).toBe('dark')
   expect(parseChoice('')).toBe('dark')
   expect(parseChoice('purple')).toBe('dark')
-  for (const c of ['system', 'light', 'dark'] as const) expect(parseChoice(c)).toBe(c)
+  for (const c of ['system', 'light', 'dark', 'dim'] as const) expect(parseChoice(c)).toBe(c)
 })
 
 test('System follows the device; Light and Dark do not', () => {
@@ -19,11 +19,13 @@ test('System follows the device; Light and Dark do not', () => {
   expect(resolveTheme('system', false)).toBe('light')
   expect(resolveTheme('light', true)).toBe('light')
   expect(resolveTheme('dark', false)).toBe('dark')
+  expect(resolveTheme('dim', false)).toBe('dim')
 })
 
-test('the quick toggle goes to the other theme', () => {
-  expect(oppositeTheme('dark')).toBe('light')
-  expect(oppositeTheme('light')).toBe('dark')
+test('the quick toggle cycles Dark, Dim, Light', () => {
+  expect(nextTheme('dark')).toBe('dim')
+  expect(nextTheme('dim')).toBe('light')
+  expect(nextTheme('light')).toBe('dark')
 })
 
 test('the choice is stored under one key', () => {
@@ -33,6 +35,9 @@ test('the choice is stored under one key', () => {
   writeChoice(kv, 'system')
   expect(m.get(THEME_KEY)).toBe('system')
   expect(readChoice(kv)).toBe('system')
+  writeChoice(kv, 'dim')
+  expect(m.get(THEME_KEY)).toBe('dim')
+  expect(readChoice(kv)).toBe('dim')
 })
 
 function fakeDoc() {
@@ -41,7 +46,7 @@ function fakeDoc() {
   return {
     classes, meta,
     doc: {
-      documentElement: { classList: { remove: (...c: string[]) => c.forEach(x => classes.delete(x)), add: (c: string) => void classes.add(c) }, style: { colorScheme: '' } },
+      documentElement: { classList: { remove: (...c: string[]) => c.forEach(x => classes.delete(x)), add: (...c: string[]) => c.forEach(x => classes.add(x)) }, style: { colorScheme: '' } },
       querySelector: () => meta,
     },
   }
@@ -56,6 +61,11 @@ test('applyTheme leaves exactly one theme class and colours the browser chrome',
   applyTheme(f.doc, 'dark')
   expect([...f.classes]).toEqual(['dark'])
   expect(f.meta.content).not.toBe(light)
+  applyTheme(f.doc, 'dim') // Dim keeps `dark` (every dark rule applies) and adds `dim`
+  expect([...f.classes].sort()).toEqual(['dark', 'dim'])
+  expect(f.doc.documentElement.style.colorScheme).toBe('dark')
+  applyTheme(f.doc, 'dark')
+  expect([...f.classes]).toEqual(['dark'])
 })
 
 /** Run the boot script against a stand-in page, with a stored choice and a system setting. */
@@ -73,6 +83,7 @@ test('the boot script picks the theme before first paint: Dark by default, Syste
   expect(boot('light', false)).toEqual(['light'])
   expect(boot('system', true)).toEqual(['light'])
   expect(boot('system', false)).toEqual(['dark'])
+  expect(boot('dim', false)).toEqual(['dark', 'dim'])
   expect(boot('garbage', true)).toEqual(['dark'])
   expect(boot('light', false, true)).toEqual(['dark']) // storage blocked: the default
 })
@@ -96,6 +107,8 @@ test('styles.css has a dark palette (also the bare :root) and a light one with t
   for (const n of light) expect(dark.has(n)).toBe(true)
   // … and the surfaces and text are all restated.
   for (const n of ['--bg', '--surface', '--raised', '--border', '--text', '--text-dim', '--code-bg', '--hover']) expect(light.has(n)).toBe(true)
+  // Dim only overrides names the dark palette has.
+  for (const n of names(block('.dim'))) expect(dark.has(n)).toBe(true)
 })
 
 test('no dashboard source hard-codes a dark surface or light text colour', () => {
@@ -118,7 +131,7 @@ test('More offers System, Light and Dark, and the bot list has the quick toggle'
   // Imported by a computed name: browser files, outside this tsconfig's libs (as tests/nav.test.ts does).
   const { ThemeRow, ThemeToggle } = (await import(`../src/ui/${'components/ThemeRow.tsx'}`)) as { ThemeRow: () => null; ThemeToggle: () => null }
   const row = renderToStaticMarkup(createElement(ThemeRow))
-  for (const c of ['system', 'light', 'dark']) expect(row).toContain(`data-theme-choice="${c}"`)
+  for (const c of ['system', 'light', 'dark', 'dim']) expect(row).toContain(`data-theme-choice="${c}"`)
   expect(row).toContain('data-choice="dark"') // Dark until chosen
-  expect(renderToStaticMarkup(createElement(ThemeToggle))).toContain('Switch to light mode')
+  expect(renderToStaticMarkup(createElement(ThemeToggle))).toContain('Switch to dim mode')
 })
