@@ -45,7 +45,7 @@ import { checkShortSignIn } from '../lib/access/short-signin.ts'
 import { createSeenTracker } from '../lib/access/device-requests.ts'
 import { notifierFromEnv } from '../lib/access/device-notifier.ts'
 import { peerDashboardUrl } from '../lib/access/peer-url.ts'
-import { ALARM_WHEN_DAYS_LEFT, ensureCert, publicDashboardUrl, renewalLogLine } from '../lib/access/tls-cert.ts'
+import { ALARM_WHEN_DAYS_LEFT, ensureCert, publicDashboardUrl, renewalLogLine, RENEW_WHEN_DAYS_LEFT } from '../lib/access/tls-cert.ts'
 import { boardsRootOf, setBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { boardWatchFor, startBoardWatch, type BoardWatchDeps } from './board-watch.ts'
 import type { ServerWebSocket } from 'bun'
@@ -448,6 +448,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const hasCertOnDisk = await Bun.file(join(tlsDir, 'cert.pem')).exists()
   const autoRenew = opts.tlsAutoRenew ?? hasCertOnDisk
 
+  let warnedSelfSignedExpiry = false
   const refreshCert = async (reason: 'startup' | 'daily') => {
     if (!autoRenew) return
     const r = await ensureCert({ tlsDir }).catch(err => ({
@@ -455,11 +456,15 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       state: { daysLeft: null, notAfter: null, missing: false },
       note: `renewal errored: ${err instanceof Error ? err.message : String(err)}`,
     }))
+    const isSelfSigned = r.note.startsWith('self-signed cert ')
+    const selfSignedNearExpiry = isSelfSigned && (r.state.daysLeft ?? 99) <= RENEW_WHEN_DAYS_LEFT
     // Startup always reports once, so a healthy path is distinguishable from
-    // renewal not being wired in. The daily check reports only notable results.
-    const notable =
-      r.renewed || r.note.includes('FAILED') || r.note.includes('errored') || (r.state.daysLeft ?? 99) <= ALARM_WHEN_DAYS_LEFT
+    // renewal not being wired in. For self-signed certs, near-expiry logs once.
+    const notable = isSelfSigned
+      ? selfSignedNearExpiry && !warnedSelfSignedExpiry
+      : r.renewed || r.note.includes('FAILED') || r.note.includes('errored') || (r.state.daysLeft ?? 99) <= ALARM_WHEN_DAYS_LEFT
     if (reason === 'startup' || notable) {
+      if (selfSignedNearExpiry) warnedSelfSignedExpiry = true
       process.stderr.write(`${renewalLogLine(r)} (${reason})\n`)
     }
     if (r.renewed) await startTls()

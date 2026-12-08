@@ -40,7 +40,10 @@ on port 4300 on **every network interface** and decides by the caller's address:
 
 That is a fence made of network addresses, not a lock; [sign-in](#sign-in) is the lock,
 and is off until you switch it on. Traffic is plain HTTP unless
-you set up HTTPS (`seeyourai tls setup`, needs Tailscale). Requests that come from
+you set up HTTPS (`seeyourai tls setup`, needs Tailscale). Without Tailscale,
+`seeyourai tls setup --self-signed` gives you HTTPS on your LAN: traffic is encrypted
+on the network, but the device cannot verify the server (browsers warn once, and
+passkeys do not work); Tailscale is better. Requests that come from
 another website's page, or use a host name that is not this machine's, are refused.
 Never forward the port to the internet.
 

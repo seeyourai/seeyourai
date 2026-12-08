@@ -112,3 +112,35 @@ describe('tls status', () => {
     expect(out).toContain('perimeter')
   })
 })
+
+describe('tls setup --self-signed', () => {
+  test('prints URLs, browser warning, passkey caveat, and daemon restart', async () => {
+    const h = await home()
+    const now = new Date('2026-12-08T00:00:00Z')
+    const r = await tlsSetup(
+      { selfSigned: true },
+      { seeyouraiHome: h, now, lanIps: ['192.0.2.10'], hostname: 'demo-host' },
+    )
+    expect(r.ok).toBe(true)
+    expect(r.text).toContain('https://192.0.2.10:4301')
+    expect(r.text).toContain('https://demo-host.local:4301')
+    expect(r.text).toContain('not private')
+    expect(r.text).toContain('Passkeys')
+    expect(r.text).toContain('seeyourai daemon restart')
+  })
+
+  test('tlsStatus reports self-signed expiry and warns when LAN IP changes', async () => {
+    const h = await home()
+    const now = new Date('2026-12-08T00:00:00Z')
+    await tlsSetup({ selfSigned: true }, { seeyouraiHome: h, now, lanIps: ['192.0.2.10'], hostname: 'demo-host' })
+
+    const statusOk = await tlsStatus({ seeyouraiHome: h, now, lanIps: ['192.0.2.10'], hostname: 'demo-host' })
+    expect(statusOk).toContain('self-signed')
+    expect(statusOk).toContain('2027-12-08')
+    expect(statusOk).not.toContain('LAN IP changed')
+
+    const statusMoved = await tlsStatus({ seeyouraiHome: h, now, lanIps: ['192.0.2.99'], hostname: 'demo-host' })
+    expect(statusMoved).toContain('LAN IP changed')
+    expect(statusMoved).toContain('192.0.2.99')
+  })
+})
