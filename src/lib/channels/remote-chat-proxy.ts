@@ -9,6 +9,7 @@
 
 import { MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
 import { parseSurface, type Surface } from './surface.ts'
+import { senderHeader, type Sender } from './sender.ts'
 import { isReplyTo } from './chat-reply.ts'
 import { foldMessages, isReactionEmoji } from './chat-reactions.ts'
 import { normalizeQuery, SEARCH_LIMIT, SNIPPET_CHARS, type SearchHit } from './chat-search.ts'
@@ -198,7 +199,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     return messages
   }
 
-  async function handle(req: Request, url: URL, addr: { bot: string; host: string; address: string }, rest: string): Promise<Response> {
+  async function handle(req: Request, url: URL, addr: { bot: string; host: string; address: string }, rest: string, sender?: Sender): Promise<Response> {
     try {
       const m = req.method.toUpperCase()
       const segs = rest === '' ? [] : rest.split('/').map(s => {
@@ -249,8 +250,8 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
           return Response.json({ bot: addr.address, host: peer.name, thread: tid, messages }, { headers: nostore })
         }
         // `return await`: a rejection must land in THIS try, not escape it.
-        if (op === 'send') return await send(peer, addr, tid, req)
-        if (op === 'attach') return await attach(peer, addr, tid, req)
+        if (op === 'send') return await send(peer, addr, tid, req, sender)
+        if (op === 'attach') return await attach(peer, addr, tid, req, sender)
         if (op === 'react') return await react(peer, addr, tid, req)
         if (op === 'answer') return await answer(peer, addr, tid, req)
         if (op === 'search') {
@@ -300,7 +301,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
         if (m !== 'GET') throw new ProxyError(405, 'GET only')
         return Response.json({ bot: addr.address, host: peer.name, thread: 'main', messages: await readThread(peer, addr.bot, 'main') }, { headers: nostore })
       }
-      if (segs.length === 1 && segs[0] === 'send') return await send(peer, addr, 'main', req)
+      if (segs.length === 1 && segs[0] === 'send') return await send(peer, addr, 'main', req, sender)
       throw new ProxyError(404, `unknown chat path '${rest}'`)
     } catch (err) {
       if (err instanceof ProxyError) return jsonError(err.status, err.message, { remote: addr.address, ...err.extra })
@@ -308,7 +309,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     }
   }
 
-  async function send(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request): Promise<Response> {
+  async function send(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request, sender?: Sender): Promise<Response> {
     if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
     const raw = await readCapped(req, PROXY_LIMITS.jsonBytes)
     let text = ''
@@ -324,7 +325,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     if (!text) throw new ProxyError(400, 'text required')
     // Re-serialised so only `text` (and a known surface, and a well-formed replyTo) crosses.
     const res = await call(peer, addr.bot, ['threads', tid, 'send'], {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, ...(surface ? { surface } : {}), ...(replyTo ? { replyTo } : {}) }), timeout: writeTimeoutMs,
+      method: 'POST', headers: { 'content-type': 'application/json', ...senderHeader(sender) }, body: JSON.stringify({ text, ...(surface ? { surface } : {}), ...(replyTo ? { replyTo } : {}) }), timeout: writeTimeoutMs,
     })
     const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
@@ -364,13 +365,13 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
   }
 
-  async function attach(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request): Promise<Response> {
+  async function attach(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request, sender?: Sender): Promise<Response> {
     if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
     const ct = req.headers.get('content-type') ?? ''
     if (!/^multipart\/form-data;\s*boundary=[^\s;]{1,200}$/i.test(ct.trim())) throw new ProxyError(400, 'expected multipart/form-data with a `file` part')
     const raw = await readCapped(req, PROXY_LIMITS.attachBytes)
     const res = await call(peer, addr.bot, ['threads', tid, 'attach'], {
-      method: 'POST', headers: { 'content-type': ct.trim() }, body: raw, timeout: writeTimeoutMs,
+      method: 'POST', headers: { 'content-type': ct.trim(), ...senderHeader(sender) }, body: raw, timeout: writeTimeoutMs,
     })
     const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })

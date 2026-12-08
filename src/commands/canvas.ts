@@ -4,6 +4,7 @@
 // `canvas-taps.json`, only here, so no file has two writers. Both are in the bot's web folder,
 // next to its threads (commands/chat.ts chatDir), and survive a restart of either process.
 
+import type { Sender } from '../lib/channels/sender.ts'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -55,7 +56,7 @@ export type TapResult =
  * and neither stored nor told. The bot is told as the person: an ordinary message in `thread`
  * (formatTap), so it needs no new way to hear.
  */
-export function recordTap(home: string, bot: string, canvas: CanvasState, input: TapInput, now: Date): Promise<TapResult> {
+export function recordTap(home: string, bot: string, canvas: CanvasState, input: TapInput, now: Date, sender?: Sender): Promise<TapResult> {
   return inTurn(bot, async () => {
     const taps = await loadTaps(home, bot)
     const tap: Tap = { name: input.name, surfaceId: input.surfaceId, sourceComponentId: input.sourceComponentId, context: input.context, ts: now.toISOString(), epoch: canvas.epoch }
@@ -64,7 +65,7 @@ export function recordTap(home: string, bot: string, canvas: CanvasState, input:
     await writeFileAtomic(join(chatDir(home, bot), CANVAS_TAPS_FILE), JSON.stringify({ v: 1, taps: pushTap(taps, tap) }))
     const thread = sanitizeId(input.thread ?? DEFAULT_TAP_THREAD)
     const text = formatTap(tap)
-    const rec = await appendMessage(home, bot, thread, 'in', text)
+    const rec = await appendMessage(home, bot, thread, 'in', text, undefined, undefined, undefined, sender)
     return { ok: true, dropped: false, id: rec.id, thread, text }
   })
 }

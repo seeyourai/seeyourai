@@ -58,6 +58,8 @@ import { copyText } from '../copy-text.ts'
 import { arrivals, firstUnread, jumpCount, showsJump, withDayLines, type MoreState } from '../chat-history.ts'
 import { parseAbout } from '../../lib/channels/task-about.ts'
 import { parseSurface, SURFACE_LABEL } from '../../lib/channels/surface.ts'
+import { parseSender, shortDeviceId, THIS_COMPUTER } from '../../lib/channels/sender.ts'
+import { deviceDisplay, useDeviceNames } from '../device-names.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -683,7 +685,7 @@ function MessageRow({
             {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} />}
             <div className="chat-meta tiny faint">
-              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
+              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
             </div>
           </div>
           {(canReact || canReply) && (
@@ -714,6 +716,21 @@ export function SurfaceBadge({ surface }: { surface?: unknown }) {
   const s = parseSurface(surface)
   if (!s) return null
   return <Badge variant="dashed" className="mr-1 h-4 px-1.5 text-[10px]" data-surface={s}>{SURFACE_LABEL[s]}</Badge>
+}
+
+/**
+ * The device a message came from, as the server worked it out: "Demo phone · Chrome on Android".
+ * The name is the device's CURRENT display name, looked up by its id when drawn (device-names.ts),
+ * so a rename shows on old messages; a removed device keeps the label the message stored. The
+ * tooltip adds the computer, how it signed in and the device's short id. `names` is for tests.
+ */
+export function DeviceBadge({ device, via, auth, deviceId, names }: { device?: unknown; via?: unknown; auth?: unknown; deviceId?: unknown; names?: Record<string, string> | null }) {
+  const live = useDeviceNames()
+  const s = parseSender({ device, via, auth, device_id: deviceId })
+  if (!s?.device) return null
+  const shown = deviceDisplay(s.device, s.device_id, names !== undefined ? names : live)
+  const more = [s.via && s.via !== THIS_COMPUTER ? `through ${s.via}` : '', s.auth ? `signed in: ${s.auth}` : '', s.device_id ? `device ${shortDeviceId(s.device_id)}${shown.removed ? ' (removed device)' : ''}` : ''].filter(Boolean).join(' · ')
+  return <Badge variant="dashed" className="mr-1 h-4 max-w-[11rem] truncate px-1.5 text-[10px]" data-device={shown.label} title={more ? `${shown.label} · ${more}` : shown.label}>{shown.label}</Badge>
 }
 
 /** Where a message was, as small tags: "Web", "Telegram", or both. Nothing when the chat shows one channel. */

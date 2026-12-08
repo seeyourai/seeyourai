@@ -26,6 +26,7 @@ import { scenes as chatReply } from './scenes/chat-reply.ts'
 import { scenes as chatDecision } from './scenes/chat-decision.ts'
 import { scenes as computers } from './scenes/computers.ts'
 import { scenes as demo } from './scenes/demo.ts'
+import { scenes as devices } from './scenes/devices.ts'
 import { scenes as fixes } from './scenes/fixes.ts'
 import { scenes as home } from './scenes/home.ts'
 import { scenes as homeChannels } from './scenes/home-channels.ts'
@@ -54,7 +55,7 @@ import { scenes as whatsNew } from './scenes/whats-new.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...chatDecision, ...chatCode, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...speechProvider, ...leadBot, ...botGroups, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull, ...botUsername, ...skills, ...whatsNew]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...chatDecision, ...chatCode, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...speechProvider, ...leadBot, ...botGroups, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull, ...botUsername, ...skills, ...whatsNew, ...devices]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {

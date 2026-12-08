@@ -48,6 +48,26 @@ export type SessionRecord = {
    * from the devices page, by a signed-in session.
    */
   terminal?: boolean
+  /** The name an approved device was given (kind 'device'). */
+  name?: string
+  /** How it signed in: passkey, password, PIN, recovery code or approved device. Says who it is; decides nothing. */
+  method?: string
+  /** The approved device this session belongs to (`devices` below; kind 'device'). Names it; lets nothing in. */
+  deviceId?: string
+}
+
+/**
+ * An approved device (lib/access/devices.ts). Its `id` is issued here by the server, at random,
+ * and is the device's identity in messages: it does not change when the device is renamed, and
+ * it is not a credential (nothing accepts it to let anyone in). Removing the record removes the id.
+ */
+export type DeviceRecord = {
+  id: string
+  /** The name it was approved under; may change, the id does not. */
+  name: string
+  /** "Chrome on Android", from the fixed vocabulary of summarizeUserAgent. */
+  device: string
+  createdAt: number
 }
 
 export type AuthState = {
@@ -59,6 +79,8 @@ export type AuthState = {
   recoveryHash: string | null
   /** SHA-256 digests of live session tokens → metadata. */
   sessions: Record<string, SessionRecord>
+  /** Approved devices, by their id. */
+  devices: Record<string, DeviceRecord>
   /** One-time enrollment codes, hashed, with expiry. */
   enrollments: Record<string, { expiresAt: number }>
   /**
@@ -97,6 +119,7 @@ const EMPTY: AuthState = {
   passwordHash: null,
   recoveryHash: null,
   sessions: {},
+  devices: {},
   enrollments: {},
   enforce: false,
   watch: false,
@@ -145,6 +168,7 @@ const bool = (v: unknown) => typeof v === 'boolean'
 const looksLikeState = fits({
   credentials: opt(listOf({ id: text, publicKeySpki: text, algorithm: num, label: text })),
   sessions: opt(mapOf({ createdAt: num, expiresAt: num, label: text, terminal: opt(bool) })),
+  devices: opt(mapOf({ id: text, name: text, device: text, createdAt: num })),
   enrollments: opt(mapOf({ expiresAt: num })),
   hosts: opt(listOf({ name: text, nodeId: text, addedAt: num, chat: opt(bool) })),
   passwordHash: opt(hash), recoveryHash: opt(hash), pinHash: opt(hash),
@@ -322,12 +346,12 @@ export async function revokeSession(dir: string, token: string): Promise<void> {
   })
 }
 
-/** Drop every session, and whatever was on its way to becoming one. Returns how many sessions there were. */
+/** Drop every session, and whatever was on its way to becoming one (and every approved device with them). Returns how many sessions there were. */
 export async function revokeAllSessions(dir: string, now = Date.now()): Promise<number> {
   let n = 0
   await updateAuth(dir, s => {
     n = Object.keys(s.sessions).length
-    return { ...s, sessions: {}, enrollments: {}, logoutAllAt: now }
+    return { ...s, sessions: {}, devices: {}, enrollments: {}, logoutAllAt: now }
   })
   return n
 }

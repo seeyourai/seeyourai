@@ -142,8 +142,8 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
   const shortSignIn = (await shortSignInFor(dir, ip, deps.loginOnlyCidrs)) !== null
   // Every login mints one of these. From a shared device it is short-lived.
   const ttlMs = shortSignIn ? SHORT_SESSION_TTL_MS : SESSION_TTL_MS
-  const mint = (label: string, o: Pick<NonNullable<Parameters<typeof createSession>[2]>, 'allowed' | 'also'>) =>
-    createSession(dir, shortSignIn ? `${label} (short sign-in)` : label, { ttlMs, ...o })
+  const mint = (label: string, method: string, o: Pick<NonNullable<Parameters<typeof createSession>[2]>, 'allowed' | 'also'>) =>
+    createSession(dir, shortSignIn ? `${label} (short sign-in)` : label, { ttlMs, meta: { method }, ...o })
   const loginCookie = (token: string) => sessionCookie(token, secure, Math.floor(ttlMs / 1000))
 
   if (url.pathname === '/auth/state' && req.method === 'GET') {
@@ -237,7 +237,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     }
     // Sign the new device in: it just proved possession.
     let passkeys = 0
-    const token = await mint(cred.label, {
+    const token = await mint(cred.label, 'passkey', {
       // Whoever began this may have been signed out since.
       allowed: s => begun.madeAt > s.logoutAllAt && (!begun.session || (s.sessions[begun.session]?.expiresAt ?? 0) > Date.now()),
       also: s => {
@@ -290,7 +290,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     })
     if (!result.ok) return json({ error: result.reason }, 403)
 
-    const token = await mint(cred.label, {
+    const token = await mint(cred.label, 'passkey', {
       // Still there, the same key, and not used in between (its counter only goes up).
       allowed: s => s.credentials.some(c => c.id === cred.id && c.publicKeySpki === cred.publicKeySpki && c.signCount === cred.signCount),
       also: s => ({
@@ -319,7 +319,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     const ttl = shortSignIn ? SHORT_SESSION_TTL_MS : PIN_SESSION_TTL_MS
     const device = summarizeUserAgent(req.headers.get('user-agent'))
     const token = await createSession(dir, shortSignIn ? 'PIN (short sign-in)' : `PIN · ${device}`, {
-      ttlMs: ttl, meta: { device, ...(ip ? { ip } : {}) }, allowed: s => s.pinHash === state.pinHash,
+      ttlMs: ttl, meta: { device, method: 'PIN', ...(ip ? { ip } : {}) }, allowed: s => s.pinHash === state.pinHash,
     })
     if (!token) return json({ error: 'the PIN was just changed, try again' }, 403)
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie(token, secure, Math.floor(ttl / 1000)) })
@@ -339,7 +339,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       if (r.kind === 'locked') return lockedOut(r.retryAfterSec)
       return json({ error: 'incorrect', ...(r.retryAfterSec ? { retryAfterSec: r.retryAfterSec } : {}) }, 403)
     }
-    const token = await mint(viaRecovery ? 'recovery code' : 'password', {
+    const token = await mint(viaRecovery ? 'recovery code' : 'password', viaRecovery ? 'recovery code' : 'password', {
       allowed: s => (viaRecovery ? s.recoveryHash === state.recoveryHash : s.passwordHash === state.passwordHash),
     })
     if (!token) return json({ error: 'it was just changed, try again' }, 403)

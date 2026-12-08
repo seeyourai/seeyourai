@@ -22,6 +22,8 @@ import {
   type StoredAttachment,
 } from './chat.ts'
 import { parseSurface } from '../lib/channels/surface.ts'
+import { senderOf } from '../lib/channels/sender-request.ts'
+import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import type { RemoteServices } from './remote-services.ts'
 import { failed, homeOf, knownBots, no, nostore, type RouteCtx } from './route-kit.ts'
 
@@ -52,6 +54,8 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
     const home = homeOf(o)
     // Not typed on this machine's dashboard: kept with the message (lib/access/gate).
     const fromHost = ctx.via === 'host' ? ctx.host?.name : undefined
+    // Who is typing: the device, the computer it came through, how it got in. From the request, never the body.
+    const senderFor = async () => senderOf(req, ctx, await loadAuth(authDir(o.seeyouraiHome)), authDir(o.seeyouraiHome))
     // `<bot>@<host>`: proxied to that host's chat API (lib/channels/remote-bots).
     {
       let addr: ReturnType<typeof parseRemoteBot>
@@ -61,7 +65,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         return no(err instanceof RemoteAddressError ? err.message : String(err), 400)
       }
       if (addr) {
-        return o.remote.proxy.handle(req, url, addr, rest)
+        return o.remote.proxy.handle(req, url, addr, rest, req.method === 'POST' ? await senderFor() : undefined)
       }
     }
     try {
@@ -72,7 +76,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         const body = (await req.json().catch(() => ({}))) as { text?: string; surface?: unknown; replyTo?: unknown }
         const text = String(body.text ?? '')
         if (!text) return Response.json({ error: 'text required' }, { status: 400 })
-        const rec = await appendMessage(home, botName, thread, 'in', text, fromHost, parseSurface(body.surface), body.replyTo)
+        const rec = await appendMessage(home, botName, thread, 'in', text, fromHost, parseSurface(body.surface), body.replyTo, await senderFor())
         return Response.json({ ok: true, id: rec.id, thread }, nostore)
       }
 
@@ -113,7 +117,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
             }),
           )
         }
-        const rec = await appendMessage(home, botName, thread, 'in', attachmentMessage(caption, saved), fromHost, parseSurface(form.get('surface')), form.get('replyTo'))
+        const rec = await appendMessage(home, botName, thread, 'in', attachmentMessage(caption, saved), fromHost, parseSurface(form.get('surface')), form.get('replyTo'), await senderFor())
         return Response.json(
           { ok: true, id: rec.id, thread, attachments: saved.map(a => ({ id: a.id, name: a.name, size: a.size, contentType: a.contentType })) },
           nostore,

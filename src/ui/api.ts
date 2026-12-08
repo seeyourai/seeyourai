@@ -814,6 +814,12 @@ export interface ChatLine {
   from_host?: string
   /** Which surface it was typed on (lib/channels/surface.ts). Absent = unknown. */
   surface?: Surface
+  /** Who sent it, as the server worked it out (lib/channels/sender.ts). Absent = not known. */
+  device?: string
+  via?: string
+  auth?: string
+  /** The approved device's id; absent = not an approved device. */
+  device_id?: string
   /** The id of the message this one answers (lib/channels/chat-reply.ts). */
   replyTo?: string
   /** Has the bot got it: queued, reached it, or picked up (lib/channels/chat-receipts.ts). Absent = the host does not say. */
@@ -890,6 +896,8 @@ export interface SessionInfo {
   ip: string | null; hostname: string | null; device: string | null; lastSeenAt: number | null
   /** What this browser may do (lib/access/capabilities), defaults filled in. Absent from an older daemon. */
   capabilities?: Record<string, boolean>
+  /** An approved device's id and current display name; absent or null for a login. */
+  deviceId?: string | null; name?: string | null; approvedAt?: number | null
 }
 export interface DevicesState {
   notifier: { kind: string; describe: string }
@@ -1138,6 +1146,8 @@ export const api = {
   deviceDeny: (id: string) => postJSON<{ ok: true }>('/api/devices/deny', { id }),
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),
   deviceCapability: (id: string, name: string, on: boolean) => postJSON<{ ok: true }>('/api/devices/capability', { id, name, on }),
+  deviceRename: (id: string, name: string) => postJSON<{ ok: true; id: string; name: string }>('/api/devices/rename', { id, name }),
+  deviceNames: () => getJSON<{ names: Record<string, string> }>('/api/devices/names'),
   shortSignInAdd: (ip: string, label: string) => postJSON<{ ok: true }>('/api/devices/short-signin/add', { ip, label }),
   shortSignInRemove: (ip: string) => postJSON<{ ok: true }>('/api/devices/short-signin/remove', { ip }),
   shortSignInInit: () => postJSON<{ ok: true }>('/api/devices/short-signin/init', {}),

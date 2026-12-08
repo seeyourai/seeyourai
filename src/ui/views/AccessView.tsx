@@ -2,6 +2,8 @@
 //
 //   - device requests: browsers that asked the owner for access from /login;
 //     approve or deny, and the signed-in sessions, with Revoke.
+//   - approved devices: each by its display name (Edit renames it; the id never changes), its
+//     short id, when it was approved and when it was last seen.
 //   - short sign-in devices: addresses whose sign-ins last 2 hours.
 //
 // Reached only with full access (loopback / tailnet / trusted, or a session).
@@ -17,6 +19,8 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { ErrorBox, Loading } from '../components/basics.tsx'
+import { refreshDeviceNames } from '../device-names.ts'
+import { shortDeviceId } from '../../lib/channels/sender.ts'
 import { Section } from '../components/Section.tsx'
 
 const IPV4_RE = /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/
@@ -30,6 +34,9 @@ export function AccessView() {
 
 const safeDate = (ms: unknown): string => {
   try { return typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toLocaleString() : '' } catch { return '' }
+}
+const safeDay = (ms: unknown): string => {
+  try { return typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '' } catch { return '' }
 }
 const ago = (ms: unknown, now = Date.now()): string => {
   if (typeof ms !== 'number' || !Number.isFinite(ms)) return ''
@@ -99,7 +106,9 @@ function DevicesPanel() {
       <Section title="Approved devices">
         <Card className="gap-2 px-4">
           {d && devices.length === 0 && <p className="muted small">None yet.</p>}
-          {devices.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this device'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this device'))} />)}
+          {devices.map(s => typeof s.deviceId === 'string' && s.deviceId
+            ? <DeviceRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.name ?? s.label ?? 'this device'))} onRenamed={() => { st.reload(); void refreshDeviceNames() }} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.name ?? s.label ?? 'this device'))} />
+            : <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this device'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this device'))} />)}
           {logins.length > 0 && <p className="tiny faint mt-3">PIN / password / passkey sign-ins</p>}
           {logins.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this session'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this session'))} />)}
           {sessions.length > 0 && (
@@ -118,9 +127,74 @@ function DevicesPanel() {
 /** What the devices page calls each capability the server lists (lib/access/capabilities). */
 const CAPABILITY_LABEL: Record<string, string> = { terminal: 'Terminal' }
 
-function SessionRow({ s, mine, busy, onRevoke, onCapability }: { s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onCapability: (name: string, on: boolean) => void }) {
+/**
+ * An approved device: its display name with Edit (renames it; the id stays), then its short id,
+ * when it was approved and when it was last seen. Renaming needs the owner's own signed-in
+ * session; the server says so when it is not.
+ */
+export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, rename = api.deviceRename }: {
+  s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onRenamed: () => void; onCapability?: (name: string, on: boolean) => void
+  rename?: (id: string, name: string) => Promise<unknown>
+}) {
+  const id = String(s.deviceId ?? '')
   const caps = s.capabilities && typeof s.capabilities === 'object' ? Object.entries(s.capabilities).filter(([, v]) => typeof v === 'boolean') : []
+  const name = String(s.name ?? s.device ?? 'Device')
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(name)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const save = async () => {
+    const next = draft.trim()
+    if (!next || next === name) { setEditing(false); return }
+    setSaving(true); setError(null)
+    try {
+      await rename(id, next)
+      setEditing(false)
+      onRenamed()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally { setSaving(false) }
+  }
+  return (
+    <div className="access-row" data-device-id={id}>
+      <span className="small flex-[1_1_240px]">
+        {editing ? (
+          <form className="flex items-center gap-2" onSubmit={e => { e.preventDefault(); void save() }}>
+            <Input aria-label="Device name" className="h-7 max-w-[16rem]" maxLength={40} value={draft} autoFocus onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') { setEditing(false); setDraft(name) } }} />
+            <Button type="submit" size="sm" disabled={saving}>Save</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setEditing(false); setDraft(name) }}>Cancel</Button>
+          </form>
+        ) : (
+          <>
+            <strong>{name}</strong>{mine ? ' · this browser' : ''}
+            <Button variant="link" size="sm" className="ml-1 h-auto p-0 text-xs" onClick={() => { setDraft(name); setEditing(true) }}>Edit</Button>
+          </>
+        )}
+        <br />
+        <span className="muted">
+          <span className="font-[ui-monospace,monospace] faint" title={id}>{shortDeviceId(id)}</span>
+          {s.device ? ` · ${String(s.device)}` : ''}
+          {s.approvedAt ? ` · approved ${safeDay(s.approvedAt)}` : ''}
+          {s.lastSeenAt ? ` · seen ${ago(s.lastSeenAt)}` : ''}
+        </span>
+        {error && <><br /><span className="access-err">{error}</span></>}
+      </span>
+      {onCapability && caps.map(([cap, on]) => (
+        <label key={cap} className="row gap-1.5 small flex-none cursor-pointer">
+          <Switch checked={on} disabled={busy} onCheckedChange={v => onCapability(cap, v)} aria-label={`${CAPABILITY_LABEL[cap] ?? cap} for ${name}`} />
+          <span className="pl-1">{CAPABILITY_LABEL[cap] ?? cap}</span>
+        </label>
+      ))}
+      <Button variant="outline" size="sm" disabled={busy} onClick={onRevoke}>Revoke</Button>
+    </div>
+  )
+}
+
+
+
+function SessionRow({ s, mine, busy, onRevoke, onCapability }: { s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onCapability: (name: string, on: boolean) => void }) {
   const where = [s.ip ? String(s.ip) : '', s.hostname ? `(${String(s.hostname)})` : ''].filter(Boolean).join(' ')
+  const caps = s.capabilities && typeof s.capabilities === 'object' ? Object.entries(s.capabilities).filter((e): e is [string, boolean] => typeof e[1] === 'boolean') : []
   return (
     <div className="access-row">
       <span className="small flex-[1_1_240px]">
