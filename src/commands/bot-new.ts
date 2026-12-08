@@ -356,8 +356,11 @@ Save durable facts to \`memory/\`, one fact per file, with one line each in
 
 ## Your board
 
-Keep track of what you are doing and what is next on your board: one Markdown file per task in
-\`backlog/tasks/\`, in the Backlog.md format. It shows on your page in the dashboard (the Board
+Keep track of what you are doing and what is next on your board: one Markdown file per task, in
+the Backlog.md format. Unless you were given a board of your own, you share the install's board
+(the \`default\` space in the brain's \`boards/\` folder) with other bots, so leave their cards alone
+unless you are asked. \`seeyourai board\` always finds your board; do not make a \`backlog/\` folder
+yourself. It shows on your page in the dashboard (the Board
 tab), so use it instead of a task list of your own. Prefer \`seeyourai board\` for changing cards (\`list\`,
 \`add\`, \`start\`, \`note\`, \`done\`, \`move\`, \`edit\`): every change shows in the board's feed. Give
 every piece of work a card before you start it. A card is In Progress only while you are working on it.
