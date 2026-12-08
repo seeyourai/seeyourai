@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { findTemplate, TEMPLATES, templateList, templateNames } from '../src/lib/bot/bot-templates.ts'
 import { cleanPurpose, cloneQuietly, createBot, hideCredentials, nameError, NewBotError, planBot, repoError, renderAgentsMd, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
 import { renderConfigList } from '../src/commands/bots.ts'
 import { newBotRequest } from '../src/cli/bot-new-cli.ts'
@@ -149,6 +150,54 @@ describe('the request', () => {
     const p = await planBot(req(), deps())
     expect(p.instructionsFile).toBeNull()
     expect(p.will).toContain('Write AGENTS.md there, from what you said')
+  })
+})
+
+describe('templates', () => {
+  test('the default template is today\'s AGENTS.md, byte for byte', async () => {
+    const dir = join(home, 'bots', 'scout')
+    await createBot(req({ template: 'assistant' }), deps())
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.'))
+    expect(existsSync(join(dir, 'memory'))).toBe(false)
+  })
+
+  test('each template renders', () => {
+    for (const t of TEMPLATES) {
+      const md = renderAgentsMd('helperbot', 'Does a job.', t)
+      expect(md).toContain('## First conversation')
+      expect(md).toContain('## Memory')
+      if (t.section) expect(md).toContain(t.section.split('\n')[0]!)
+    }
+    expect(renderAgentsMd('helperbot', 'x', findTemplate('project') as never)).toContain('what\'s up?')
+    expect(renderAgentsMd('helperbot', 'x', findTemplate('researcher') as never)).toContain('do not change code')
+  })
+
+  test('a template writes its starter files and its section into a new bot', async () => {
+    await createBot(req({ template: 'project' }), deps())
+    const dir = join(home, 'bots', 'scout')
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('## How you work on your project')
+    expect(readFileSync(join(dir, 'memory', 'MEMORY.md'), 'utf8')).toContain('project.md')
+    expect(existsSync(join(dir, 'memory', 'project.md'))).toBe(true)
+  })
+
+  test('a folder that has its own instructions is left alone', async () => {
+    mkdirSync(join(home, 'old'))
+    writeFileSync(join(home, 'old', 'AGENTS.md'), 'mine')
+    await createBot(req({ where: 'existing', dir: join(home, 'old'), template: 'project' }), deps())
+    expect(readFileSync(join(home, 'old', 'AGENTS.md'), 'utf8')).toBe('mine')
+    expect(existsSync(join(home, 'old', 'memory'))).toBe(false)
+  })
+
+  test('an unknown template is refused, naming the valid ones', async () => {
+    const p = await planBot(req({ template: 'wizard' }), deps())
+    expect(p.errors.template).toBe("There is no template called 'wizard'. The templates are: assistant, project, researcher.")
+    await expect(createBot(req({ template: 'wizard' }), deps())).rejects.toThrow(/assistant, project, researcher/)
+    expect(existsSync(join(home, 'bots', 'scout'))).toBe(false)
+  })
+
+  test('the list names every template', () => {
+    const out = templateList().join('\n')
+    for (const n of templateNames()) expect(out).toContain(n)
   })
 })
 

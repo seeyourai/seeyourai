@@ -24,6 +24,7 @@ import { atTerminal, openPrompt } from './prompt.ts'
 import type { Command } from './command.ts'
 import { readRetired } from '../lib/bot/retired-bots.ts'
 import { newBotRequest } from './bot-new-cli.ts'
+import { templateList } from '../lib/bot/bot-templates.ts'
 
 const list: Command = {
   name: 'list',
@@ -49,12 +50,20 @@ const newBot: Command = {
   botVerb: true,
   help: [
     '  seeyourai bot new [name]             make a bot and start it; asks for what is left out (at a terminal)',
-    '                   [--dir PATH | --repo URL [--dir PATH]] [--purpose TEXT | --purpose-file PATH|-] [--yes] [--git-sync on|off] [--service] [--no-alias] [--no-remote-control]',
+    '                   [--dir PATH | --repo URL [--dir PATH]] [--template NAME|list] [--purpose TEXT | --purpose-file PATH|-] [--yes] [--git-sync on|off] [--service] [--no-alias] [--no-remote-control]',
     '                   [--provider claude|ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking]]',
     '                   [--reuse-retired-id]   take the name of a bot you removed (its leftovers come back with it)',
     '                                       exit 0 = it can be reached, 1 = nothing was made, 2 = made, but not up (and why)',
   ],
-  run: async (args, daemon) => void (await makeBot(args, daemon)),
+  run: async (args, daemon) => {
+    const at = args.indexOf('--template')
+    if (at >= 0 && args[at + 1] === 'list') return printTemplates()
+    await makeBot(args, daemon)
+  },
+}
+
+function printTemplates(): void {
+  say(['templates for `bot new --template NAME` (none given = assistant):', ...templateList()])
 }
 
 /** null = it was made but not started. */

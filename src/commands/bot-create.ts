@@ -26,6 +26,8 @@ export interface AddOllamaOpts extends BotEnvScaffoldOpts {
   noThinking?: boolean
   /** Written as AGENTS.md unless the folder has an AGENTS.md or a CLAUDE.md. */
   agentsMd?: string
+  /** Starter files written with it (template), never over a file that is there. */
+  files?: Record<string, string>
 }
 
 export interface AddOllamaDeps {
@@ -146,7 +148,7 @@ export async function addOllamaBot(name: string, o: AddOllamaOpts, d: AddOllamaD
   const botDir = declaredBotDir(d.seeyouraiHome, name, raw)
   if (o.agentsMd !== undefined) assertWritable(raw, { BOT_DIR: dir, BOT_REPO: o.repo })
   await placeBot({
-    botDir, envPath, env, repo: o.repo, agentsMd: o.agentsMd, say: d.say, clone: d.clone,
+    botDir, envPath, env, repo: o.repo, agentsMd: o.agentsMd, files: o.files, say: d.say, clone: d.clone,
     check: folder => {
       const why = launchRefusal(raw, { envPath, bot: name, seeyouraiHome: d.seeyouraiHome, harnessDir }, folder)
       if (why) throw new Error(`a bot like this would not launch: ${why}`)
@@ -169,6 +171,8 @@ export interface PlaceBotOpts {
   repo?: string
   /** Written as AGENTS.md unless the folder has an AGENTS.md or a CLAUDE.md. */
   agentsMd?: string
+  /** Starter files, written only when AGENTS.md is (a folder with its own instructions is left alone), and only where nothing is. */
+  files?: Record<string, string>
   say: (line: string) => void
   clone: (repo: string, dir: string) => Promise<boolean>
   /** Throws when a bot in this folder would not work; else the .mcp.json it needs. */
@@ -185,6 +189,7 @@ export async function placeBot(o: PlaceBotOpts): Promise<void> {
   let placed = false
   let mcpBefore: string | null | undefined
   let wroteAgentsMd = false
+  const wroteFiles: string[] = []
   let forget = () => {}
   try {
     if (!exists && o.repo) {
@@ -208,6 +213,13 @@ export async function placeBot(o: PlaceBotOpts): Promise<void> {
     if (o.agentsMd !== undefined && !instructionsFileIn(botDir)) {
       writeFileSync(join(botDir, INSTRUCTIONS_FILE), o.agentsMd, { flag: 'wx' })
       wroteAgentsMd = true
+      for (const [rel, text] of Object.entries(o.files ?? {})) {
+        const f = join(botDir, rel)
+        if (existsSync(f)) continue
+        mkdirSync(dirname(f), { recursive: true })
+        writeFileSync(f, text, { flag: 'wx' })
+        wroteFiles.push(f)
+      }
     }
     const mcpFile = join(botDir, '.mcp.json')
     if (mcp.changed) {
@@ -224,6 +236,8 @@ export async function placeBot(o: PlaceBotOpts): Promise<void> {
       if (mcpBefore === null) rmSync(join(botDir, '.mcp.json'), { force: true })
       else if (mcpBefore !== undefined) writeFileSync(join(botDir, '.mcp.json'), mcpBefore)
       if (wroteAgentsMd) rmSync(join(botDir, INSTRUCTIONS_FILE), { force: true })
+      for (const f of wroteFiles) rmSync(f, { force: true })
+      for (const f of wroteFiles) try { rmdirSync(dirname(f)) } catch { /* not empty */ }
     }
     dropEmpty(made)
     throw e
