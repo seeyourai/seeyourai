@@ -222,10 +222,10 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
             <MenuPanel items={menuItems(route).filter(i => i.id !== 'bots')} id="sidebar-menu" onPick={close} actions={pageActions} />
           </SidebarGroup>
         )}
+        <SidebarGroup className="pt-0"><VersionText /></SidebarGroup>
       </SidebarContent>
       <SidebarFooter className={`gap-0 p-0${!isMobile && signOut ? ' border-t border-sidebar-border' : ''}`}>
         {!isMobile && signOut && <div className="p-2">{signOut}</div>}
-        <VersionText />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

@@ -1,8 +1,9 @@
 // The version of the dashboard this page came from, as the daemon reports it on /healthz (the same
 // string `seeyourai --version` shows; UpdateBanner reads the same answer). One read per page load, shared.
-// VersionText: small muted text at the foot of the menu. AboutRow: a row on the Appearance page.
+// VersionText: a small muted release link at the end of the menu list. AboutRow: a row on the Appearance page.
 
 import { useEffect, useState } from 'react'
+import { ExternalLinkIcon } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { healthVersion, versionLabel } from '../page-heal.ts'
@@ -25,12 +26,29 @@ export function useDashboardVersion(): string | null {
   return v
 }
 
-/** The foot of the left menu. Nothing until the version is known. */
+const RELEASES = 'https://github.com/seeyourai/seeyourai/releases'
+
+/** Where a version's release notes live: its tag page, or the releases list for a dev/test build (a +suffix or no number). */
+export function releaseUrl(version: string): string {
+  const v = version.replace(/^v/, '')
+  return /^\d+(\.\d+)*$/.test(v) ? `${RELEASES}/tag/v${v}` : RELEASES
+}
+
+/** The last item of the left menu's list: "seeyourai v2026.12.30", a link to that release. Nothing until the version is known. */
 export function VersionText({ version }: { version?: string | null }) {
   const read = useDashboardVersion()
   const v = version ?? read
   if (!v) return null
-  return <p className="m-0 px-3 py-2 text-[11.5px] text-faint select-text group-data-[collapsible=icon]:hidden" data-testid="menu-version">{versionLabel(v)}</p>
+  return (
+    <a
+      href={releaseUrl(v)} target="_blank" rel="noopener noreferrer" title="Open this release on GitHub"
+      className="flex items-center gap-3 rounded-md p-2 text-[11.5px] text-faint no-underline hover:text-[var(--info)] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-ring group-data-[collapsible=icon]:hidden"
+      data-testid="menu-version"
+    >
+      <span aria-hidden className="flex w-10 flex-none justify-center"><ExternalLinkIcon className="size-3" /></span>
+      <span>seeyourai {versionLabel(v)}</span>
+    </a>
+  )
 }
 
 export function AboutRow({ version }: { version?: string | null }) {
