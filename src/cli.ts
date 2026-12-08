@@ -21,6 +21,7 @@ import { authCommands } from './cli/auth.ts'
 import { appCommands } from './cli/apps.ts'
 import { planCommands } from './cli/plan.ts'
 import { machineCommands } from './cli/machine.ts'
+import { workerCommands } from './cli/workers.ts'
 import { internalCommands } from './cli/internal.ts'
 
 const help: Command = {
@@ -45,6 +46,7 @@ export const COMMANDS: readonly Command[] = [
   ...appCommands,
   ...planCommands,
   ...machineCommands,
+  ...workerCommands,
   ...internalCommands,
   help,
 ]
@@ -66,6 +68,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Dashboard and daemon', ['dashboard', 'daemon', 'tls']],
   ['Sign-in and operator', ['auth', 'admin']],
   ['Apps', ['app', 'provision']],
+  ['Worker computers and jobs', ['worker', 'job']],
   ['Usage and plan', ['usage', 'limits']],
   ['This machine', ['spawn-session', 'spawn-worktree', 'tick', 'install-cron', 'update', 'uninstall', 'version']],
 ]

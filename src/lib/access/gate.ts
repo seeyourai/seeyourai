@@ -8,19 +8,26 @@
 //        - someone at this machine (lib/access/caller);
 //        - another listed host, on the machine routes (lib/access/host-credential).
 //      Watch: decided as if on, said in the log, and nobody is refused.
+//
+// Worker routes (/api/worker/*, lib/jobs/worker-auth) are decided between the two: past the
+// network, a worker token from its own machine and nothing else, whatever sign-in says. The
+// enrolment call carries no token yet; its route checks the one-time code and the machine.
 
 import { checkSession, isConfigured, loadAuth, signInMode, type AuthState } from './auth-store.ts'
 import { clientAddress, isDirectLocal } from './caller.ts'
 import { hostRoute, isHostCall, type HostVerdict, type HostVerifier } from './host-credential.ts'
 import { isLoginOnlyPeer, type LoginOnlyOpts, type RequestAccess } from './login-only.ts'
 import { judgePeer, refusalResponse, type PeerAccessOpts } from './peer-access.ts'
+import { isEnrollCall, isWorkerPath, type WorkerVerifier } from '../jobs/worker-auth.ts'
 
 export type Admitted = {
   access: RequestAccess
   /** What let it in. 'perimeter' = the network alone (sign-in is not required). */
-  via: 'loopback' | 'session' | 'host' | 'perimeter' | 'login'
+  via: 'loopback' | 'session' | 'host' | 'perimeter' | 'login' | 'worker'
   /** Set with via 'host': the name it is listed under, and what else it may call itself. */
   host?: { name: string; aliases: string[]; /** It may read this machine's chats (`auth hosts add --chat`). */ chat?: boolean }
+  /** Set with via 'worker' (except on the enrolment call): the enrolled worker calling. */
+  worker?: { name: string }
   /** Sign-in is required here, so `via` is proof and not only an address. */
   signIn: boolean
 }
@@ -31,6 +38,8 @@ export type GateDeps = {
   peerAccess: PeerAccessOpts
   loginOnly: Pick<LoginOnlyOpts, 'cidrs'>
   verifyHost: HostVerifier
+  /** Which enrolled worker a /api/worker/* call is from (token + machine); absent = none can be. */
+  verifyWorker?: WorkerVerifier
   /** The session token a request carries, if any. */
   tokenOf: (req: Request) => string | undefined
   /** A session was used (Access page: last seen). */
@@ -134,6 +143,17 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
       }
       d.logRefusal(peer, url.pathname)
       return { response: refusalResponse() }
+    }
+
+    // Worker routes: only a worker, from its own machine, and a worker token is good for nothing else.
+    if (isWorkerPath(url.pathname)) {
+      if (isEnrollCall(req.method, url.pathname)) return { access: 'worker', via: 'worker', signIn: mode === 'on' }
+      const worker = (await d.verifyWorker?.(req, peer)) ?? null
+      if (!worker) {
+        sayDaily(`worker ${clientAddress(req, peer)}`, `daemon: WORKER REFUSED ${clientAddress(req, peer) ?? '<unknown>'} -> ${req.method} ${tidy(url.pathname)}: not an enrolled worker's token from its own machine`)
+        return { response: Response.json({ error: 'not an enrolled worker (or it was revoked): seeyourai worker join on that computer' }, { status: 401, headers: { 'cache-control': 'no-store' } }) }
+      }
+      return { access: 'worker', via: 'worker', worker: { name: worker.name }, signIn: mode === 'on' }
     }
 
     // 2. Sign-in.

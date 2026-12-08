@@ -48,6 +48,10 @@ import { terminalRoutes } from './terminal-routes.ts'
 import { updateRoutes, type UpdateRouteDeps } from './update-routes.ts'
 import { botNames, dashboardSpeech, voiceRoutes } from './voice-routes.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
+import { createNodeIdentifier, type NodeIdentifier } from '../lib/access/host-credential.ts'
+import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { createJobService, type JobService } from '../lib/jobs/job-files.ts'
+import { jobRoutes } from './job-routes.ts'
 
 export interface DashboardOpts {
   port: number
@@ -103,6 +107,10 @@ export interface DashboardOpts {
   chatFeed?: ChatFeed
   /** Web Push (commands/push.ts), one per server; the daemon passes its own so it can start and stop it. */
   push?: PushService
+  /** Jobs on worker computers (lib/jobs/job-files.ts), one per server; the daemon passes its own so it can sweep them. */
+  jobs?: JobService
+  /** Which machine a tailnet address is (lib/access/host-credential); injectable so tests never ask Tailscale. */
+  identifyNode?: NodeIdentifier
 }
 
 /** The sign-in page and what it needs, for a router used without the daemon's gate. */
@@ -136,6 +144,8 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const harnessDir = opts.harnessDir ?? assets().root()
   // One per server: it keeps the answer rate.
   const permissionRoutes = createPermissionRoutes({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome })
+  const jobs = opts.jobs ?? localJobs(opts)
+  const identify = opts.identifyNode ?? createNodeIdentifier()
   return async (req, ctx = {}) => {
     const url = new URL(req.url)
 
@@ -176,6 +186,12 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     if (!ctx.access && signInMode(authState) === 'on' && !isLoginAsset(url.pathname)) {
       const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
       if (!(await checkSession(authState, token ?? null))) return Response.json({ error: 'sign-in is required', login: '/login' }, { status: 401 })
+    }
+    // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
+    // goes no further than this.
+    {
+      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs })
+      if (r) return r
     }
     // Device approval: request/status (login surface) and the owner's side.
     {
@@ -231,6 +247,15 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
 /** The message feed over this computer's own bots (as the chat routes find them). It starts with its first reader. */
 export function localChatFeed(o: { botsDir?: string; seeyouraiHome?: string }): ChatFeed {
   return chatFeedFor({ home: homeOf(o), bots: async () => (await botRefs(knownBots(o))).map(r => r.name) })
+}
+
+/** Jobs handed to this computer's workers, kept in <home>/jobs; their cards are on this computer's bots' boards. */
+export function localJobs(o: { botsDir?: string; seeyouraiHome?: string }): JobService {
+  const home = homeOf(o)
+  return createJobService({
+    home, authDirPath: authDir(o.seeyouraiHome),
+    botDir: async bot => (await resolveBotRef(bot, knownBots(o)))?.dir ?? null,
+  })
 }
 
 /** Web Push over this computer's own chat feed; its keys and subscriptions live in <home>/push. */

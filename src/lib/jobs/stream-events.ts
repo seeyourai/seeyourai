@@ -1,0 +1,48 @@
+// Claude Code's `--output-format stream-json` lines, as a job's typed events (job-store.ts).
+// Pure: one line in, what it means out. The model's words become `progress` (they go on the card,
+// joined and rate-limited); tool calls become `tool` (shown in the stream, never on the card);
+// the final `result` record is the job's answer.
+
+import type { JobEvent } from './job-store.ts'
+
+export type StreamLine =
+  | { kind: 'events'; events: JobEvent[] }
+  | { kind: 'result'; ok: boolean; text: string; events: JobEvent[] }
+  | { kind: 'none' }
+
+const MAX_TEXT = 6000
+const cut = (s: string) => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s)
+
+/** Web addresses in an answer, as card links (at most three; http and https only). */
+export function linksIn(text: string): JobEvent[] {
+  const out: JobEvent[] = []
+  for (const m of text.matchAll(/https?:\/\/[^\s<>()"'`\]]+/g)) {
+    const url = m[0].replace(/[.,;:!?]+$/, '')
+    if (!out.some(e => e.type === 'link' && e.url === url)) out.push({ type: 'link', url })
+    if (out.length >= 3) break
+  }
+  return out
+}
+
+export function parseStreamLine(line: string): StreamLine {
+  let o: Record<string, unknown>
+  try { o = JSON.parse(line) as Record<string, unknown> } catch { return { kind: 'none' } }
+  if (!o || typeof o !== 'object') return { kind: 'none' }
+  if (o.type === 'assistant') {
+    const content = (o.message as { content?: unknown } | undefined)?.content
+    const events: JobEvent[] = []
+    for (const c of Array.isArray(content) ? content : []) {
+      const b = c as Record<string, unknown>
+      if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) events.push({ type: 'progress', text: cut(b.text) })
+      if (b.type === 'tool_use' && typeof b.name === 'string') events.push({ type: 'tool', text: b.name.slice(0, 80) })
+    }
+    return events.length ? { kind: 'events', events } : { kind: 'none' }
+  }
+  if (o.type === 'result') {
+    const text = typeof o.result === 'string' ? o.result : ''
+    const ok = o.is_error !== true && o.subtype === 'success'
+    const events: JobEvent[] = ok ? linksIn(text) : [{ type: 'error', text: cut(`claude reported ${String(o.subtype)}: ${text}`) }]
+    return { kind: 'result', ok, text, events }
+  }
+  return { kind: 'none' }
+}

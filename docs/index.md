@@ -34,6 +34,7 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 - [Using seeyourai](USING.md): settings, several bots, the Talk tab
 - [Schedules](SCHEDULES.md): prompts that run on a cron line
 - [Sync](SYNC.md): the brain is a git repo, committed and pushed as it changes
+- [Workers](WORKERS.md): another of your computers runs one-off jobs for this one (experimental)
 - [Ollama](OLLAMA.md): run a bot on a local model instead of your Claude plan (experimental)
 - [Antigravity](ANTIGRAVITY.md): run a bot on Google's Antigravity CLI instead of Claude Code (experimental)
 

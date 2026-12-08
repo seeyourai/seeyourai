@@ -43,7 +43,7 @@ describe('the command table', () => {
 
   test('which commands leave the dashboard service alone', () => {
     const leave = COMMANDS.flatMap(c => [c.name, ...(c.aliases ?? [])]).filter(w => !healsDaemon(w, []))
-    expect(leave.sort()).toEqual(['update', 'app', 'provision', 'version', '-v', '--version', '-h', '--help', 'help', 'inbox', 'admin', 'attach', 'tmux', 'peek', 'answer', 'mail', 'limits', 'daemon', 'journal', 'board', 'fleet', 'stop', 'doctor', 'setup', 'speech', 'dashboard', 'install-cron', 'uninstall'].sort())
+    expect(leave.sort()).toEqual(['update', 'app', 'provision', 'version', '-v', '--version', '-h', '--help', 'help', 'inbox', 'admin', 'attach', 'tmux', 'peek', 'answer', 'mail', 'limits', 'daemon', 'journal', 'board', 'fleet', 'stop', 'doctor', 'setup', 'speech', 'dashboard', 'install-cron', 'uninstall', 'worker', 'job'].sort())
     for (const sub of ['daemon', 'journal', 'inject', 'reply-fallback']) expect(healsDaemon('internal', [sub])).toBe(false)
     for (const sub of ['watchdog', 'notify-restart', 'limits-context']) expect(healsDaemon('internal', [sub])).toBe(true)
   })

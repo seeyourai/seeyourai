@@ -33,6 +33,8 @@ const label = (v: unknown): string => {
   const s = str(v).split('.')[0]!.toLowerCase()
   return /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(s) ? s : ''
 }
+/** A machine name as Tailscale's short name: lower case, one DNS label; '' when it is not one. */
+export const hostLabel = (v: unknown): string => label(v)
 const bare = (a: unknown): string => str(a).split('/')[0]!
 
 /** `tailscale whois --json <ip>`. */
@@ -87,15 +89,18 @@ const sameOwner = (a: TailnetNode, b: TailnetNode) => !a.tagged && !b.tagged && 
 
 export type HostVerifier = (ip: string | null | undefined, listed: readonly ListedHost[]) => Promise<HostVerdict>
 
+/** Who holds a tailnet address, beside this machine's own node; null when not the same owner's, or Tailscale cannot say. */
+export type NodeIdentifier = (ip: string | null | undefined) => Promise<{ node: TailnetNode; me: TailnetNode } | null>
+
 /** Answers are kept for a minute: an address can move to another machine, but not that often. */
-export function createHostVerifier(net: Tailnet = localTailnet, o: { ttlMs?: number; now?: () => number } = {}): HostVerifier {
+export function createNodeIdentifier(net: Tailnet = localTailnet, o: { ttlMs?: number; now?: () => number } = {}): NodeIdentifier {
   const ttl = o.ttlMs ?? 60_000
   const now = o.now ?? Date.now
   const nodes = new Map<string, { at: number; node: Promise<TailnetNode | null> }>()
   let self: { at: number; node: Promise<TailnetNode | null> } | null = null
-  return async (rawIp, listed) => {
+  return async rawIp => {
     const ip = normalizeIp(rawIp)
-    if (!ip || !isIP(ip)) return { kind: 'unknown' }
+    if (!ip || !isIP(ip)) return null
     const t = now()
     let hit = nodes.get(ip)
     if (!hit || t - hit.at > ttl) {
@@ -105,7 +110,17 @@ export function createHostVerifier(net: Tailnet = localTailnet, o: { ttlMs?: num
     if (!self || t - self.at > ttl) self = { at: t, node: net.status().then(s => s?.self ?? null, () => null) }
     const [node, me] = await Promise.all([hit.node, self.node])
     // The address must be one that node holds, not one it merely routes for.
-    if (!node || !me || !node.ips.includes(ip) || !sameOwner(node, me)) return { kind: 'unknown' }
+    if (!node || !me || !node.ips.includes(ip) || !sameOwner(node, me)) return null
+    return { node, me }
+  }
+}
+
+export function createHostVerifier(net: Tailnet = localTailnet, o: { ttlMs?: number; now?: () => number } = {}): HostVerifier {
+  const identify = createNodeIdentifier(net, o)
+  return async (rawIp, listed) => {
+    const who = await identify(rawIp)
+    if (!who) return { kind: 'unknown' }
+    const { node, me } = who
     if (node.nodeId === me.nodeId) return { kind: 'self', name: me.name || UNVERIFIED }
     const entry = listed.find(h => h.nodeId === node.nodeId && label(h.name) && label(h.name) !== UNVERIFIED)
     if (!entry) return { kind: 'unlisted', name: node.name }

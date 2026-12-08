@@ -1,0 +1,85 @@
+// A job's events as changes to the card it came from. Pure, and mechanical: no model decides
+// what lands on the card, and nothing here can move, finish or edit it. Only two board actions
+// are ever made, `note` and `link`, on the job's own card. The card's status stays the asking
+// bot's call (or the owner's): a job only proposes "done", in its closing note.
+//
+// Restart-safe: the job file keeps how many events are on the card (`card.written`), so after a
+// restart only the events not written yet are planned again, and nothing is written twice.
+
+import type { BoardAction } from '../bot/board-model.ts'
+import { isFinal, type Job, type JobCard, type JobEvent } from './job-store.ts'
+
+/** At most one note a minute from a job's progress; what comes in between is joined into the next. */
+export const NOTE_EVERY_MS = 60_000
+const NOTE_MAX = 3000
+const RESULT_LINES = 8
+
+export interface CardPlan {
+  actions: BoardAction[]
+  /** The card's state once these actions are written. */
+  card: JobCard
+}
+
+/** Who a job's notes are signed by: `job j-abc on worker-box`. */
+export const jobAuthor = (job: Pick<Job, 'id' | 'worker'>): string => `job ${job.id} on ${job.worker}`
+
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
+
+/** The first lines of a result, for the closing note. */
+export function firstLines(text: string, n = RESULT_LINES): string {
+  const lines = text.split('\n').map(l => l.trimEnd()).filter(l => l.trim())
+  const head = lines.slice(0, n).join('\n')
+  return (lines.length > n ? `${head}\n…` : head).slice(0, NOTE_MAX)
+}
+
+/**
+ * What to write on the card now. `events` are all of the job's events (index = number);
+ * `job.card.written` says how many are on already. A rate-limited note waits (written stays
+ * where it is) until a minute has passed, or the job ends, and then goes on joined.
+ */
+export function planCard(job: Job, events: readonly JobEvent[], now: number): CardPlan | null {
+  const card = job.card
+  if (!card || card.closed) return null
+  const actions: BoardAction[] = []
+  const next: JobCard = { ...card }
+  const id = card.id
+
+  if (!next.started && job.status !== 'queued' && !(isFinal(job.status) && job.claimedAt === undefined)) {
+    actions.push({ action: 'note', id, text: `Started on ${job.worker}, job ${job.id}.` })
+    next.started = true
+  }
+
+  const final = isFinal(job.status)
+  const pending = events.slice(card.written)
+  const texts = pending.filter((e): e is Extract<JobEvent, { type: 'progress' | 'note' }> => e.type === 'progress' || e.type === 'note').map(e => oneLine(e.text)).filter(Boolean)
+  const mayNote = final || now - card.noteAt >= NOTE_EVERY_MS
+  if (pending.length && (mayNote || !texts.length)) {
+    if (texts.length) {
+      const joined = texts.join('\n')
+      actions.push({ action: 'note', id, text: joined.length > NOTE_MAX ? `${joined.slice(0, NOTE_MAX)}…` : joined })
+      next.noteAt = now
+    }
+    for (const e of pending) if (e.type === 'link') actions.push({ action: 'link', id, url: e.url, label: e.label ?? `job ${job.id}` })
+    next.written = events.length
+  }
+
+  if (final) {
+    const head = job.status === 'done' ? `Job ${job.id} on ${job.worker} finished; it proposes this card is done (check before moving it).`
+      : job.status === 'cancelled' ? `Job ${job.id} on ${job.worker} was cancelled${job.reason && job.reason !== 'cancelled' ? ` (${job.reason})` : ''}.`
+      : `Job ${job.id} on ${job.worker} failed${job.reason ? ` (${job.reason})` : ''}.`
+    const result = job.result ? `\n\n${firstLines(job.result)}` : ''
+    actions.push({ action: 'note', id, text: `${head}${result}\n\nFull log: seeyourai job logs ${job.id}` })
+    next.closed = true
+    next.written = events.length
+  }
+  return actions.length || next.written !== card.written || next.closed !== card.closed ? { actions, card: next } : null
+}
+
+/** The brief a job from a card is sent: the card as read on this computer, then anything the bot added. */
+export function cardBrief(task: { id: string; title: string; description: string; acceptance?: { text: string; checked: boolean }[] }, extra: string): string {
+  const parts = [`Task ${task.id}: ${task.title}`]
+  if (task.description.trim()) parts.push(`Description:\n${task.description.trim()}`)
+  if (task.acceptance?.length) parts.push(`Acceptance criteria:\n${task.acceptance.map(c => `- [${c.checked ? 'x' : ' '}] ${c.text}`).join('\n')}`)
+  if (extra.trim()) parts.push(extra.trim())
+  return parts.join('\n\n')
+}

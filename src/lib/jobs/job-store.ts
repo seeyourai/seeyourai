@@ -1,0 +1,203 @@
+// A JOB's life, as pure functions: no files, no clock of its own, so every transition is testable.
+//
+//   queued → claimed → running → done | failed | cancelled
+//
+// "Running" = the worker has sent its first events. Cancel works in any state: a queued job
+// ends at once; a claimed or running one is told on its next heartbeat reply and ends when the
+// worker reports back (or is lost). The files and the waiting are in job-files.ts.
+
+export type JobStatus = 'queued' | 'claimed' | 'running' | 'done' | 'failed' | 'cancelled'
+export const FINAL: readonly JobStatus[] = ['done', 'failed', 'cancelled']
+export const isFinal = (s: JobStatus): boolean => FINAL.includes(s)
+
+/** No heartbeat for this long: the worker is lost. */
+export const HEARTBEAT_LOST_MS = 60_000
+export const DEFAULT_TIMEOUT_S = 30 * 60
+export const MAX_TIMEOUT_S = 2 * 60 * 60
+/** After a timeout cancel, how long the worker has to report before the job is failed anyway. */
+export const CANCEL_GRACE_MS = 60_000
+/** Per job, all events together (bytes of JSON). */
+export const MAX_JOB_EVENT_BYTES = 1024 * 1024
+/** One event (bytes of JSON). */
+export const MAX_EVENT_BYTES = 8 * 1024
+export const MAX_PROMPT_BYTES = 64 * 1024
+export const MAX_RESULT_BYTES = 64 * 1024
+
+export const JOB_ID_RE = /^j-[a-z0-9]{6,32}$/
+
+/** What a worker may send. Anything else is dropped: a worker never names a board action. */
+export type JobEvent =
+  | { type: 'text'; text: string }
+  | { type: 'tool'; text: string }
+  | { type: 'progress'; text: string }
+  | { type: 'note'; text: string }
+  | { type: 'link'; url: string; label?: string }
+  | { type: 'error'; text: string }
+
+export const EVENT_TYPES = ['text', 'tool', 'progress', 'note', 'link', 'error'] as const
+
+/** The card a job came from, and how far its events have been written onto it (job-card.ts). */
+export interface JobCard {
+  bot: string
+  id: string
+  /** Events [0, written) are on the card (or were deliberately left off). */
+  written: number
+  /** When the last note went on (ms), for the one-a-minute limit. */
+  noteAt: number
+  started: boolean
+  closed: boolean
+}
+
+export interface Job {
+  id: string
+  worker: string
+  prompt: string
+  status: JobStatus
+  createdAt: number
+  claimedAt?: number
+  startedAt?: number
+  endedAt?: number
+  /** Last time the worker was heard from about this job. */
+  beatAt?: number
+  timeoutSec: number
+  /** SHA-256 of the per-job key the worker presents on its events; dropped when the job ends. */
+  jobKeyHash?: string
+  /** The highest event batch number taken; a batch at or below it is a repeat. */
+  seq: number
+  /** How many events are stored. */
+  events: number
+  eventBytes: number
+  /** Some events were dropped for size. */
+  truncated?: boolean
+  cancelRequested?: boolean
+  /** When the cancel was asked. */
+  cancelAt?: number
+  /** Why it failed or was cancelled, in a few words. */
+  reason?: string
+  result?: string
+  exitCode?: number | null
+  /** The bot that asked, if a bot did. */
+  askedBy?: string
+  card?: JobCard
+}
+
+export type Step<T = Job> = { ok: true; job: T } | { ok: false; error: string; status: number }
+
+const bad = (error: string, status = 409): { ok: false; error: string; status: number } => ({ ok: false, error, status })
+
+/** A queued job. */
+export function newJob(o: { id: string; worker: string; prompt: string; timeoutSec?: number; askedBy?: string; card?: { bot: string; id: string } }, now: number): Job {
+  const t = Math.round(o.timeoutSec ?? DEFAULT_TIMEOUT_S)
+  return {
+    id: o.id, worker: o.worker, prompt: o.prompt, status: 'queued', createdAt: now,
+    timeoutSec: Math.min(MAX_TIMEOUT_S, Math.max(10, Number.isFinite(t) ? t : DEFAULT_TIMEOUT_S)),
+    seq: 0, events: 0, eventBytes: 0,
+    ...(o.askedBy ? { askedBy: o.askedBy } : {}),
+    ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false } } : {}),
+  }
+}
+
+/** The worker takes it. Only a queued job of its own. */
+export function claim(job: Job, worker: string, jobKeyHash: string, now: number): Step {
+  if (job.worker !== worker) return bad('not your job', 404)
+  if (job.status !== 'queued') return bad(`the job is ${job.status}`)
+  return { ok: true, job: { ...job, status: 'claimed', claimedAt: now, beatAt: now, jobKeyHash } }
+}
+
+/** One event as stored, or null to drop it: unknown types, empty text, a link that is not http(s), over the size cap. */
+export function cleanEvent(raw: unknown): JobEvent | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const type = r.type
+  let ev: JobEvent | null = null
+  if (type === 'link') {
+    const url = typeof r.url === 'string' ? r.url.trim() : ''
+    if (!/^https?:\/\/[^\s]{1,2000}$/i.test(url)) return null
+    try { if (!['http:', 'https:'].includes(new URL(url).protocol)) return null } catch { return null }
+    const label = typeof r.label === 'string' ? r.label.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+    ev = { type, url, ...(label ? { label } : {}) }
+  } else if (typeof type === 'string' && (EVENT_TYPES as readonly string[]).includes(type)) {
+    const text = typeof r.text === 'string' ? r.text : ''
+    if (!text.trim()) return null
+    ev = { type: type as Exclude<JobEvent['type'], 'link'>, text } as JobEvent
+  }
+  if (!ev) return null
+  return Buffer.byteLength(JSON.stringify(ev)) > MAX_EVENT_BYTES ? null : ev
+}
+
+/**
+ * A batch of events (also the heartbeat). A batch number at or below the last taken is a repeat:
+ * its events are dropped, but it still counts as a heartbeat. Returns the events to store and
+ * whether the worker should stop.
+ */
+export function takeEvents(job: Job, worker: string, seq: number, raw: unknown[], now: number): Step<{ job: Job; take: JobEvent[]; cancel: boolean }> {
+  if (job.worker !== worker) return bad('not your job', 404)
+  if (isFinal(job.status)) return { ok: true, job: { job, take: [], cancel: true } }
+  if (job.status === 'queued') return bad('the job was not claimed')
+  const beat = { ...job, beatAt: now }
+  if (!Number.isInteger(seq) || seq < 1) return bad('seq must be a whole number from 1', 400)
+  if (seq <= job.seq) return { ok: true, job: { job: beat, take: [], cancel: !!job.cancelRequested } }
+  const take: JobEvent[] = []
+  let bytes = job.eventBytes
+  let truncated = job.truncated
+  for (const r of raw.slice(0, 1000)) {
+    const ev = cleanEvent(r)
+    if (!ev) { if (r) truncated = true; continue }
+    const n = Buffer.byteLength(JSON.stringify(ev)) + 1
+    if (bytes + n > MAX_JOB_EVENT_BYTES) { truncated = true; continue }
+    bytes += n
+    take.push(ev)
+  }
+  const next: Job = {
+    ...beat, seq, events: job.events + take.length, eventBytes: bytes,
+    ...(truncated ? { truncated: true } : {}),
+    ...(job.status === 'claimed' ? { status: 'running' as const, startedAt: now } : {}),
+  }
+  return { ok: true, job: { job: next, take, cancel: !!job.cancelRequested } }
+}
+
+/** Stop it: a queued job ends now; a claimed or running one is told on its next heartbeat reply. */
+export function requestCancel(job: Job, now: number, reason = 'cancelled'): Job {
+  if (isFinal(job.status)) return job
+  if (job.status === 'queued') return end(job, 'cancelled', now, reason)
+  return job.cancelRequested ? job : { ...job, cancelRequested: true, reason, cancelAt: now }
+}
+
+function end(job: Job, status: JobStatus, now: number, reason?: string, more: Partial<Job> = {}): Job {
+  const { jobKeyHash: _gone, ...rest } = job
+  return { ...rest, ...more, status, endedAt: now, ...(reason ? { reason } : {}) }
+}
+
+/** The worker reports the end. Asked to stop, anything short of done counts as cancelled. */
+export function finish(job: Job, worker: string, o: { status?: unknown; result?: unknown; exitCode?: unknown }, now: number): Step {
+  if (job.worker !== worker) return bad('not your job', 404)
+  if (isFinal(job.status)) return bad(`the job is already ${job.status}`)
+  if (job.status === 'queued') return bad('the job was not claimed')
+  const said = o.status === 'done' || o.status === 'failed' || o.status === 'cancelled' ? o.status : 'failed'
+  const status: JobStatus = job.cancelRequested && said !== 'done' ? 'cancelled' : said
+  const result = typeof o.result === 'string' ? o.result.slice(0, MAX_RESULT_BYTES) : ''
+  const exitCode = typeof o.exitCode === 'number' && Number.isInteger(o.exitCode) ? o.exitCode : null
+  return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? (said === 'failed' ? 'the job failed' : 'cancelled')), { result, exitCode }) }
+}
+
+/**
+ * What time alone does to a job: its worker was revoked; no heartbeat for a minute (lost);
+ * past its timeout (cancelled, and failed if the worker does not report within a minute); asked
+ * to stop and silent about it for a minute (ended anyway).
+ */
+export function sweep(job: Job, now: number, workerEnrolled: boolean): Job {
+  if (isFinal(job.status)) return job
+  if (!workerEnrolled) return end(job, 'failed', now, 'worker revoked')
+  if (job.status === 'queued') return job
+  if (now - (job.beatAt ?? job.claimedAt ?? now) > HEARTBEAT_LOST_MS) return end(job, 'failed', now, 'worker lost')
+  // Asked to stop and it has not said it did: end it anyway.
+  if (job.cancelRequested && job.cancelAt !== undefined && now - job.cancelAt > CANCEL_GRACE_MS) {
+    return end(job, job.reason?.startsWith('timed out') ? 'failed' : 'cancelled', now, job.reason ?? 'cancelled')
+  }
+  const started = job.claimedAt ?? job.createdAt
+  if (now - started > job.timeoutSec * 1000) return requestCancel(job, now, `timed out after ${job.timeoutSec}s`)
+  return job
+}
+
+/** Exit code for `job run`: 0 done, 130 cancelled, 1 anything else. */
+export const exitCodeFor = (s: JobStatus): number => (s === 'done' ? 0 : s === 'cancelled' ? 130 : 1)
