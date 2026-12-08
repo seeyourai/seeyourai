@@ -12,6 +12,8 @@ import {
   attachmentPath,
   attachmentResponse,
   createThread,
+  deleteMessage,
+  editMessage,
   listThreads,
   ReactionError,
   readThread,
@@ -43,6 +45,8 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
   //   GET  /api/chat/<bot>/threads/<tid>/search?q=&limit=  messages that contain q, newest first ({ hits, more })
   //   POST /api/chat/<bot>/threads/<tid>/send   send ({ text })
   //   POST /api/chat/<bot>/threads/<tid>/attach multipart: file[] + optional text
+  //   POST /api/chat/<bot>/threads/<tid>/edit   edit ({ id, text })
+  //   POST /api/chat/<bot>/threads/<tid>/delete delete ({ id })
   //   POST /api/chat/<bot>/threads/<tid>/answer a tap on a decision card ({ card, choice })
   //   GET  /api/chat/<bot>/attachments/<id>     serve a stored attachment
   //   GET  /api/chat/<bot> and POST /api/chat/<bot>/send   aliases for the "main" thread
@@ -146,6 +150,32 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         }
       }
 
+      // Edit one of the person's own messages ({ id, text }).
+      const editInto = async (thread: string): Promise<Response> => {
+        if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+        const body = (await req.json().catch(() => ({}))) as { id?: unknown; text?: unknown }
+        try {
+          const r = await editMessage(home, botName, thread, { id: String(body.id ?? ''), text: String(body.text ?? ''), fromHost })
+          return Response.json({ ok: true, thread, ...r }, nostore)
+        } catch (err) {
+          if (err instanceof ReactionError) return Response.json({ error: err.message }, { status: err.status })
+          throw err
+        }
+      }
+
+      // Delete (tombstone) one of the person's own messages ({ id }).
+      const deleteInto = async (thread: string): Promise<Response> => {
+        if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+        const body = (await req.json().catch(() => ({}))) as { id?: unknown }
+        try {
+          const r = await deleteMessage(home, botName, thread, { id: String(body.id ?? ''), fromHost })
+          return Response.json({ ok: true, thread, ...r }, nostore)
+        } catch (err) {
+          if (err instanceof ReactionError) return Response.json({ error: err.message }, { status: err.status })
+          throw err
+        }
+      }
+
       // A tap on a decision card ({ card, choice }): the person's answer, appended once (answerCard() in chat.ts).
       const answerInto = async (thread: string): Promise<Response> => {
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
@@ -174,12 +204,14 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         return attachmentResponse(abs, req.headers.get('range'))
       }
 
-      const tMatch = rest.match(/^threads\/([^/]+)(?:\/(send|attach|react|answer|search))?$/)
+      const tMatch = rest.match(/^threads\/([^/]+)(?:\/(send|attach|react|edit|delete|answer|search))?$/)
       if (tMatch) {
         const tid = decodeURIComponent(tMatch[1]!)
         if (tMatch[2] === 'send') return sendInto(tid)
         if (tMatch[2] === 'attach') return attachInto(tid)
         if (tMatch[2] === 'react') return reactInto(tid)
+        if (tMatch[2] === 'edit') return editInto(tid)
+        if (tMatch[2] === 'delete') return deleteInto(tid)
         if (tMatch[2] === 'answer') return answerInto(tid)
         if (tMatch[2] === 'search') {
           if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })

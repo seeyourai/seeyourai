@@ -15,6 +15,7 @@ import {
   foldThread, hasReaction, isMessageId, isMessageLine, isReactionEmoji, reactionLine,
   type ReactionBy, type ReactionSummary,
 } from '../lib/channels/chat-reactions.ts'
+import { deleteLine, editLine, isDeleteLine, isEditLine } from '../lib/channels/chat-edits.ts'
 import { sleep as realSleep } from '../lib/system/proc.ts'
 import { readTail } from '../lib/claude/transcript.ts'
 import { spokenText } from '../lib/talk/talk-journal.ts'
@@ -57,6 +58,8 @@ export interface ChatMessage {
   decision?: unknown
   /** The person's tap on a decision card: the choice's index, on an "in" line that replies to the card. */
   choice?: number
+  /** Timestamp of the latest edit, when the person edited their message. Absent = never edited. */
+  edited?: string
 }
 export interface ThreadInfo {
   id: string
@@ -267,17 +270,23 @@ export async function searchThread(
     return { hits, more: false }
   }
   // Whole lines, newest first. True once one more hit than the page holds is found.
+  const deleted = new Set<string>()
+  const edited = new Map<string, string>()
   const scan = (lines: Buffer[]): boolean => {
     for (let i = lines.length - 1; i >= 0; i--) {
       const raw = lines[i]!
       if (!raw.length) continue
       let rec: unknown
       try { rec = JSON.parse(raw.toString('utf8')) } catch { continue }
+      if (isDeleteLine(rec)) { deleted.add(rec.target); continue }
+      if (isEditLine(rec)) { if (!edited.has(rec.target)) edited.set(rec.target, rec.text); continue }
       if (!isMessageLine(rec)) continue
       const m = rec as unknown as ChatMessage
-      if (typeof m.id !== 'string' || !m.id || matchIndex(m.text, q) < 0) continue
+      if (typeof m.id !== 'string' || !m.id || deleted.has(m.id)) continue
+      const text = m.direction === 'in' && edited.has(m.id) ? edited.get(m.id)! : m.text
+      if (matchIndex(text, q) < 0) continue
       if (hits.length >= limit) return true
-      hits.push({ id: m.id, direction: m.direction, ts: String(m.ts ?? ''), snippet: snippetOf(m.text, q) })
+      hits.push({ id: m.id, direction: m.direction, ts: String(m.ts ?? ''), snippet: snippetOf(text, q) })
     }
     return false
   }
@@ -346,18 +355,24 @@ function lastIn(text: string, truncated: boolean): LastChat | null {
   const lines = text.split('\n')
   if (truncated) lines.shift() // starts mid-line
   let last: LastChat | null = null
+  const deleted = new Set<string>()
+  const edited = new Map<string, string>()
   for (let i = lines.length - 1; i >= 0; i--) {
     const l = lines[i]!.trim()
     if (!l) continue
-    let m: Partial<ChatMessage> & { kind?: string }
+    let m: Partial<ChatMessage> & { kind?: string; target?: unknown }
     try {
       m = JSON.parse(l)
     } catch {
       continue
     }
+    if (isDeleteLine(m)) { deleted.add(m.target); continue }
+    if (isEditLine(m)) { if (!edited.has(m.target)) edited.set(m.target, m.text); continue }
     if (m.kind || (m.direction !== 'in' && m.direction !== 'out') || typeof m.text !== 'string') continue
+    if (typeof m.id === 'string' && deleted.has(m.id)) continue
+    const msgText = m.direction === 'in' && typeof m.id === 'string' && edited.has(m.id) ? edited.get(m.id)! : m.text
     if (!last) {
-      const words = spokenText(m.direction, m.text).replace(/\s+/g, ' ').trim()
+      const words = spokenText(m.direction, msgText).replace(/\s+/g, ' ').trim()
       last = {
         direction: m.direction,
         text: words.length > LAST_CHAT_CHARS ? `${words.slice(0, LAST_CHAT_CHARS - 1)}…` : words,
@@ -445,6 +460,55 @@ export async function appendReaction(
   await appendThreadLine(home, bot, threadId, { ...reactionLine(r.target, r.emoji, r.by, remove), ...(r.fromHost ? { from_host: r.fromHost } : {}) })
   const after = (await readThread(home, bot, threadId, 0)).find(m => m.id === r.target)
   return { target: r.target, emoji: r.emoji, on: !remove, reactions: after?.reactions ?? [] }
+}
+
+/**
+ * Edit one of the person's own ("in") messages by appending an edit line that keeps `previousText`.
+ * Refuses the bot's messages (403) and unknown ids (404).
+ */
+export function editMessage(
+  home: string,
+  bot: string,
+  threadId: string,
+  e: { id: string; text: string; fromHost?: string; now?: () => Date },
+): Promise<{ id: string; text: string; edited: string; noChange?: boolean }> {
+  const thread = sanitizeId(threadId)
+  return oneAtATime(`${bot}/${thread}`, async () => {
+    if (!isMessageId(e.id)) throw new ReactionError('bad message id')
+    const text = String(e.text ?? '').trim()
+    if (!text) throw new ReactionError('text required')
+    const msgs = await readThread(home, bot, thread, 0)
+    const target = msgs.find(m => m.id === e.id)
+    if (!target) throw new ReactionError(`no message '${e.id}' in thread '${thread}'`, 404)
+    if (target.direction !== 'in') throw new ReactionError('only your own messages can be edited', 403)
+    if (target.text === text) return { id: target.id, text: target.text, edited: target.edited ?? '', noChange: true }
+    const ts = (e.now ?? (() => new Date()))().toISOString()
+    await appendThreadLine(home, bot, thread, { ...editLine(target.id, text, target.text, ts), ...(e.fromHost ? { from_host: e.fromHost } : {}) })
+    return { id: target.id, text, edited: ts }
+  })
+}
+
+/**
+ * Delete (tombstone) one of the person's own ("in") messages by appending a delete line.
+ * The original record stays on disk; folded reads omit it. Refuses the bot's messages (403) and unknown ids (404).
+ */
+export function deleteMessage(
+  home: string,
+  bot: string,
+  threadId: string,
+  d: { id: string; fromHost?: string; now?: () => Date },
+): Promise<{ id: string }> {
+  const thread = sanitizeId(threadId)
+  return oneAtATime(`${bot}/${thread}`, async () => {
+    if (!isMessageId(d.id)) throw new ReactionError('bad message id')
+    const msgs = await readThread(home, bot, thread, 0)
+    const target = msgs.find(m => m.id === d.id)
+    if (!target) throw new ReactionError(`no message '${d.id}' in thread '${thread}'`, 404)
+    if (target.direction !== 'in') throw new ReactionError('only your own messages can be deleted', 403)
+    const ts = (d.now ?? (() => new Date()))().toISOString()
+    await appendThreadLine(home, bot, thread, { ...deleteLine(target.id, ts), ...(d.fromHost ? { from_host: d.fromHost } : {}) })
+    return { id: target.id }
+  })
 }
 
 // One answer at a time per thread: it reads the thread, checks the card is still open, and appends.

@@ -883,6 +883,8 @@ export interface ChatLine {
   decision?: unknown
   /** The person's tap on a decision card (the choice's index), on an "in" line replying to the card. */
   choice?: number
+  /** Timestamp of the latest edit, when the person edited their message. Absent = never edited. */
+  edited?: string
 }
 export interface VoiceAvailability {
   /** early: the host knows `?early=1`. Absent = it does not, and would queue such a clip like any other: do not send one. */
@@ -1200,6 +1202,14 @@ export const api = {
     postJSON<{ ok: true; target: string; emoji: string; on: boolean; reactions: ReactionSummary[] }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/react`,
       remove === undefined ? { target, emoji } : { target, emoji, remove }),
+  // Edit one of the person's own messages.
+  chatEdit: (bot: string, thread: string, id: string, text: string) =>
+    postJSON<{ ok: true; thread: string; id: string; text: string; edited: string }>(
+      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/edit`, { id, text }),
+  // Delete (tombstone) one of the person's own messages.
+  chatDelete: (bot: string, thread: string, id: string) =>
+    postJSON<{ ok: true; thread: string; id: string }>(
+      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/delete`, { id }),
   // A tap on a decision card: the person's answer, appended once (409 when the card is already answered).
   chatAnswer: (bot: string, thread: string, card: string, choice: number) =>
     postJSON<{ ok: true; id: string; thread: string }>(

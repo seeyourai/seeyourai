@@ -244,7 +244,7 @@ describe('chat proxy', () => {
     const unknown = await p.handle(new Request(url.href), url, { bot: 'weatherbot', host: 'nobody', address: 'weatherbot@nobody' }, 'threads')
     expect(unknown.status).toBe(404)
     expect(((await unknown.json()) as { error: string }).error).toContain("no reachable seeyourai host named 'nobody'")
-    for (const rest of ['threads/..', 'threads/a%2F..%2Fb', 'threads/a b', 'threads/voice/delete', 'config', 'threads/voice/send/x', '..%2F..%2Fapi%2Fbot%2Fx%2Fconfig']) {
+    for (const rest of ['threads/..', 'threads/a%2F..%2Fb', 'threads/a b', 'threads/voice/purge', 'config', 'threads/voice/send/x', '..%2F..%2Fapi%2Fbot%2Fx%2Fconfig']) {
       const r = await call(p, `/api/chat/weatherbot%40otherhost/${rest}`, undefined, rest)
       expect([400, 404]).toContain(r.status)
     }

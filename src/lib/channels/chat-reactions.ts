@@ -11,6 +11,8 @@
 // channels/web/reactions.ts re-implements what it needs: keep REACTION_KIND and the emoji rule
 // in sync.
 
+import { isDeleteLine, isEditLine, type DeleteLine, type EditLine } from './chat-edits.ts'
+
 export const REACTION_KIND = 'reaction'
 
 /** The picker, in order. Double-tapping a message gives the first one. */
@@ -43,6 +45,7 @@ export interface FoldableMessage {
   ts: string
   id: string
   reactions?: ReactionSummary[]
+  edited?: string
 }
 
 const MAX_EMOJI_CHARS = 16
@@ -91,8 +94,12 @@ export function reactionLine(target: string, emoji: string, by: ReactionBy, remo
 export function foldThread<M extends FoldableMessage = FoldableMessage>(records: readonly unknown[]): M[] {
   const messages: M[] = []
   const reactions: ReactionLine[] = []
+  const edits: EditLine[] = []
+  const deletes: DeleteLine[] = []
   for (const rec of records) {
     if (isReactionLine(rec)) reactions.push(rec)
+    else if (isEditLine(rec)) edits.push(rec)
+    else if (isDeleteLine(rec)) deletes.push(rec)
     else if (isMessageLine(rec)) {
       const m = { ...(rec as unknown as M) }
       // A line from a newer writer (or a proxied, already-folded one) may carry
@@ -102,13 +109,25 @@ export function foldThread<M extends FoldableMessage = FoldableMessage>(records:
       messages.push(m)
     }
   }
-  if (!reactions.length) return messages
   const byId = new Map<string, M>()
   for (const m of messages) if (typeof m.id === 'string') byId.set(m.id, m)
+  for (const e of edits) {
+    const m = byId.get(e.target)
+    if (!m || m.direction !== 'in') continue
+    m.text = e.text
+    m.edited = typeof e.ts === 'string' && e.ts ? e.ts : '1'
+  }
+  const deletedIds = new Set<string>()
+  for (const d of deletes) {
+    const m = byId.get(d.target)
+    if (m && m.direction === 'in') deletedIds.add(d.target)
+  }
+  const kept = deletedIds.size ? messages.filter(m => !deletedIds.has(m.id)) : messages
+  if (!reactions.length) return kept
   // target → emoji (first-seen order) → who has it on
   const state = new Map<string, Map<string, Set<ReactionBy>>>()
   for (const r of reactions) {
-    if (!byId.has(r.target)) continue
+    if (!byId.has(r.target) || deletedIds.has(r.target)) continue
     let per = state.get(r.target)
     if (!per) state.set(r.target, (per = new Map()))
     let who = per.get(r.emoji)
@@ -121,14 +140,14 @@ export function foldThread<M extends FoldableMessage = FoldableMessage>(records:
     for (const [emoji, who] of per) if (who.size) summary.push({ emoji, by: (['human', 'bot'] as const).filter(b => who.has(b)) })
     if (summary.length) byId.get(target)!.reactions = summary
   }
-  return messages
+  return kept
 }
 
 /** foldThread for lines that an older peer may hand back raw, or that are folded already. */
 export function foldMessages<M extends FoldableMessage = FoldableMessage>(lines: readonly unknown[]): M[] {
-  const hasRaw = lines.some(isReactionLine)
+  const hasRaw = lines.some(l => isReactionLine(l) || isEditLine(l) || isDeleteLine(l))
   if (hasRaw) return foldThread<M>(lines)
-  // Already folded (or no reactions at all): keep each message's own summary.
+  // Already folded (or no reactions/edits/deletes at all): keep each message's own summary.
   return lines.filter(isMessageLine).map(l => l as unknown as M)
 }
 

@@ -64,6 +64,7 @@ import { parseSender, shortDeviceId, THIS_COMPUTER } from '../../lib/channels/se
 import { deviceDisplay, useDeviceNames } from '../device-names.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ArrowDownIcon, LoaderCircleIcon, XIcon } from 'lucide-react'
@@ -247,7 +248,13 @@ export interface ChatComposerProps {
   label?: string
   /** The message the next send answers (its id); the composer sends it with the text or files. */
   replyTo?: string
-  /** Changes when a reply is started: the box takes focus (the keyboard comes up on a phone). */
+  /** When editing an existing message: its id and current text. */
+  editing?: { id: string; text: string } | null
+  /** Save an edit; rejects on failure so the composer shows the error. */
+  onSaveEdit?: (id: string, text: string) => Promise<void>
+  /** Cancel editing. */
+  onCancelEdit?: () => void
+  /** Changes when a reply or edit is started: the box takes focus (the keyboard comes up on a phone). */
   focusKey?: number
   /** Hand the send to the thread, which draws the message at once and keeps it when the send fails. Without it the composer waits for the send itself and shows an error under the box. */
   outbox?: Outbox
@@ -268,7 +275,7 @@ const FIELD = 'min-h-11 flex-1 resize-none overflow-y-hidden rounded-[22px] bord
 const STAGED_X = 'absolute top-0.5 right-0.5 size-6 min-h-6 min-w-6 max-desk:min-h-6 max-desk:min-w-6 pointer-coarse:min-h-6 pointer-coarse:min-w-6 rounded-full bg-[rgba(0,0,0,.7)] p-0 text-base leading-6 text-[#fff] hover:bg-[rgba(0,0,0,.7)] hover:text-[#fff]'
 
 export function ChatComposer({
-  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, focusKey,
+  bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, editing, onSaveEdit, onCancelEdit, focusKey,
 }: ChatComposerProps) {
   const sendText = (text: string) => (sender ? sender.text(text) : api.chatSend(bot, thread, text, replyTo))
   const sendFiles = (files: File[], caption: string) => (sender ? sender.files(files, caption) : api.chatAttach(bot, thread, files, caption, replyTo))
@@ -277,7 +284,20 @@ export function ChatComposer({
   const draftKey = `${bot}\u0000${thread}`
   const [shownKey, setShownKey] = useState(draftKey)
   if (shownKey !== draftKey) { setShownKey(draftKey); setDraftState(chatDrafts.get(bot, thread)) }
-  const setDraft = (text: string) => { setDraftState(text); chatDrafts.set(bot, thread, text) }
+  const setDraft = (text: string) => { setDraftState(text); if (!editing) chatDrafts.set(bot, thread, text) }
+  const preEditDraftRef = useRef('')
+  const prevEditingIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    const nextId = editing?.id ?? null
+    const prevId = prevEditingIdRef.current
+    if (nextId && nextId !== prevId) {
+      if (!prevId) preEditDraftRef.current = chatDrafts.get(bot, thread)
+      setDraftState(editing!.text)
+    } else if (!nextId && prevId) {
+      setDraftState(preEditDraftRef.current)
+    }
+    prevEditingIdRef.current = nextId
+  }, [editing, bot, thread])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
   // Staged files go out with the caption as one message. Thumbnails are object URLs, revoked on exit.
@@ -368,6 +388,26 @@ export function ChatComposer({
   const send = async (ev?: FormEvent) => {
     ev?.preventDefault()
     if (busy) return
+    if (editing && onSaveEdit) {
+      const nextText = draft.trim()
+      if (!nextText) return
+      const box = boxRef.current
+      const refocus = shouldRefocusAfterSend({
+        boxHadFocus: !!box && document.activeElement === box,
+        finePointer: typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches,
+      })
+      setBusy(true); setErr(null)
+      try {
+        await onSaveEdit(editing.id, nextText)
+        preEditDraftRef.current = ''
+        setDraftState('')
+        chatDrafts.set(bot, thread, '')
+      } catch (e) { fail(e) } finally {
+        setBusy(false)
+        if (refocus) boxRef.current?.focus({ preventScroll: true })
+      }
+      return
+    }
     const plan = sendPlan(draft, attach ? staged : [])
     if (plan.kind === 'none') return
     try { onBeforeSend?.() } catch { /* */ }
@@ -417,11 +457,12 @@ export function ChatComposer({
     }
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+    if (e.key === 'Escape' && editing && onCancelEdit) { e.preventDefault(); onCancelEdit(); return }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
   }
   const keepBoxFocused = (e: ReactMouseEvent) => e.preventDefault()
-  const canSend = !!draft.trim() || (attach && staged.length > 0)
-  const button = composerButton({ text: draft, staged: attach ? staged.length : 0, mic: !!mic })
+  const canSend = !!draft.trim() || (!editing && attach && staged.length > 0)
+  const button = editing ? 'send' : composerButton({ text: draft, staged: attach ? staged.length : 0, mic: !!mic })
 
   // The box is one line tall and grows with what is typed, up to five lines (then it scrolls).
   const boxRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null)
@@ -543,8 +584,8 @@ function ReactionChips({ reactions, youLabel, botLabel, onToggle }: {
 }
 
 /** The small emoji picker over a bubble. Escape or a press outside closes it. */
-function ReactionPicker({ reactions, onPick, onCopy, onReply, onClose }: {
-  reactions: readonly ReactionSummary[] | undefined; onPick?: (emoji: string) => void; onCopy?: () => void; onReply?: () => void; onClose: () => void
+function ReactionPicker({ reactions, onPick, onCopy, onReply, onEdit, onDelete, onClose }: {
+  reactions: readonly ReactionSummary[] | undefined; onPick?: (emoji: string) => void; onCopy?: () => void; onReply?: () => void; onEdit?: () => void; onDelete?: () => void; onClose: () => void
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const closeRef = useRef(onClose)
@@ -568,13 +609,15 @@ function ReactionPicker({ reactions, onPick, onCopy, onReply, onClose }: {
     return () => { clearTimeout(t); removeEventListener('keydown', onKey); removeEventListener('pointerdown', onDown) }
   }, [])
   return (
-    <div ref={ref} className="chat-picker" role="menu" aria-label="React" onClick={e => e.stopPropagation()}>
+    <div ref={ref} className="chat-picker" role="menu" aria-label="Message actions" onClick={e => e.stopPropagation()}>
       {onReply && <button type="button" role="menuitem" className="chat-picker-reply" onClick={onReply} title="Reply to this message">Reply</button>}
+      {onEdit && <button type="button" role="menuitem" className="chat-picker-edit" onClick={onEdit} title="Edit this message">Edit</button>}
       {onPick && REACTION_PICKER.map(e => (
         <button key={e} type="button" role="menuitemcheckbox" aria-checked={mine(reactions, e)}
           className={mine(reactions, e) ? 'mine' : ''} onClick={() => onPick(e)}>{e}</button>
       ))}
       {onCopy && <button type="button" role="menuitem" className="chat-picker-copy" onClick={onCopy} title="Copy the text">Copy</button>}
+      {onDelete && <button type="button" role="menuitem" className="chat-picker-delete" onClick={onDelete} title="Delete this message">Delete</button>}
     </div>
   )
 }
@@ -590,31 +633,62 @@ function selectionInside(el: Element): boolean {
 }
 
 /**
- * Bubble gestures: double-tap/double-click = 👍, right-click = picker.
- * Single taps and touch long-press (text selection) are left alone, and taps on
- * a picture, link, player or button never count towards a double-tap.
+ * Bubble gestures: double-tap/double-click = 👍, right-click or touch long-press = menu.
+ * Single taps are left alone, and taps on a picture, link, player or button never count.
  */
-function useReactGestures(enabled: boolean, onDoubleTap: () => void, onMenu: () => void) {
+function useReactGestures(canReact: boolean, canMenu: boolean, onDoubleTap: () => void, onMenu: () => void) {
   const lastTap = useRef<Tap | null>(null)
   // Pointer kind of the last press, for contextmenu events that do not say.
   const lastPointer = useRef('')
-  if (!enabled) return {}
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const longPressOrigin = useRef<{ x: number; y: number } | null>(null)
+  const longPressed = useRef(false)
+  const clearLongPress = () => {
+    if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null }
+    longPressOrigin.current = null
+  }
+  useEffect(() => clearLongPress, [])
+  if (!canReact && !canMenu) return {}
   return {
-    onPointerDown: (e: ReactPointerEvent) => { lastPointer.current = e.pointerType },
+    onPointerDown: (e: ReactPointerEvent) => {
+      lastPointer.current = e.pointerType
+      longPressed.current = false
+      clearLongPress()
+      if (!canMenu || e.pointerType !== 'touch' || ownGesture(e.target)) return
+      const el = e.currentTarget
+      longPressOrigin.current = { x: e.clientX, y: e.clientY }
+      longPressTimer.current = setTimeout(() => {
+        longPressTimer.current = null
+        if (selectionInside(el)) return
+        longPressed.current = true
+        try { getSelection()?.removeAllRanges() } catch { /* */ }
+        onMenu()
+      }, 500)
+    },
+    onPointerMove: (e: ReactPointerEvent) => {
+      const o = longPressOrigin.current
+      if (o && Math.hypot(e.clientX - o.x, e.clientY - o.y) > 10) clearLongPress()
+    },
+    onPointerUp: clearLongPress,
+    onPointerCancel: clearLongPress,
     // Inside our double-click window, stop the second press selecting a word, which would read as "selecting text".
     onMouseDown: (e: ReactMouseEvent) => {
-      if (e.detail >= 2 && !ownGesture(e.target) && isDoubleTap(lastTap.current, { t: performance.now(), x: e.clientX, y: e.clientY })) e.preventDefault()
+      if (canReact && e.detail >= 2 && !ownGesture(e.target) && isDoubleTap(lastTap.current, { t: performance.now(), x: e.clientX, y: e.clientY })) e.preventDefault()
     },
     onContextMenu: (e: ReactMouseEvent) => {
-      // Leave the browser's menu for touch long-press, picture/link/player/button targets, and selected text in this bubble.
+      // Leave the browser's menu for touch long-press (unless our menu just opened), picture/link/player/button targets, and selected text in this bubble.
       const pt = (e.nativeEvent as Partial<PointerEvent>).pointerType || lastPointer.current
-      if (pt === 'touch' || pt === 'pen') return
-      if (ownGesture(e.target) || selectionInside(e.currentTarget)) return
+      if (pt === 'touch' || pt === 'pen') {
+        if (longPressed.current) { e.preventDefault(); longPressed.current = false }
+        return
+      }
+      if (!canMenu || ownGesture(e.target) || selectionInside(e.currentTarget)) return
       e.preventDefault()
       lastTap.current = null
       onMenu()
     },
     onClick: (e: ReactMouseEvent) => {
+      if (!canReact) return
       // Own-gesture targets handle themselves and also break a double-tap in progress.
       if (ownGesture(e.target)) { lastTap.current = null; return }
       const tap = { t: performance.now(), x: e.clientX, y: e.clientY }
@@ -648,7 +722,7 @@ function QuoteHeader({ quote, onTap }: { quote: QuoteView; onTap?: () => void })
 
 /** One message row: the bubble, its reactions, and (when open) the picker. */
 function MessageRow({
-  bot, line, text, reactions, canReact, canReply, quote, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker, onReply, onQuote, footer,
+  bot, line, text, reactions, canReact, canReply, canEdit, canDelete, quote, picking, links, youLabel, botLabel, tags, pending, found, onRetry, onDiscard, onOpen, onBroken, onLoad, onReact, onPicker, onReply, onEdit, onDelete, onQuote, footer,
 }: {
   bot: string; line: ChatLine; text: string; reactions: readonly ReactionSummary[] | undefined; canReact: boolean; picking: boolean; links: boolean
   youLabel: string; botLabel: string
@@ -664,13 +738,19 @@ function MessageRow({
   /** Reply is in the menu. */
   canReply?: boolean
   onReply?: () => void
+  /** Edit / Delete are in the menu (your own messages only). */
+  canEdit?: boolean
+  canDelete?: boolean
+  onEdit?: () => void
+  onDelete?: () => void
   /** What this message answers (it is a reply), drawn as a header; tapping it goes to the original. */
   quote?: QuoteView
   onQuote?: () => void
   /** Under the bubble (ChatThreadProps.lineFooter). */
   footer?: ReactNode
 }) {
-  const gestures = useReactGestures(canReact, () => onReact(DEFAULT_REACTION), () => onPicker(true))
+  const canMenu = !!(canReact || canReply || canEdit || canDelete)
+  const gestures = useReactGestures(canReact, canMenu, () => onReact(DEFAULT_REACTION), () => onPicker(true))
   // A message the person sent from a card's page starts with a line naming the card: a chip, not text.
   const about = line.direction === 'in' ? parseAbout(text) : null
   return (
@@ -681,6 +761,8 @@ function MessageRow({
           <ReactionPicker reactions={reactions} onClose={() => onPicker(false)}
             onPick={canReact ? e => { onPicker(false); onReact(e) } : undefined}
             onReply={canReply ? () => { onPicker(false); onReply?.() } : undefined}
+            onEdit={canEdit ? () => { onPicker(false); onEdit?.() } : undefined}
+            onDelete={canDelete ? () => { onPicker(false); onDelete?.() } : undefined}
             onCopy={text.trim() ? () => { onPicker(false); void copyText(text).catch(() => { /* */ }) } : undefined} />
         )}
         <div className="chat-bubble-wrap">
@@ -689,11 +771,11 @@ function MessageRow({
             {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} markdown={line.direction === 'out'} />}
             <div className="chat-meta tiny faint">
-              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
+              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.edited ? <span className="chat-edited"> · edited</span> : null}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
             </div>
           </div>
-          {(canReact || canReply) && (
-            <button type="button" className="chat-react-btn" aria-label={canReact ? 'React or reply' : 'Reply'} title={canReact ? 'React or reply' : 'Reply'}
+          {canMenu && (
+            <button type="button" className="chat-react-btn" aria-label={canReact ? 'Message actions' : 'Reply'} title={canReact ? 'Message actions' : 'Reply'}
               aria-haspopup="menu" aria-expanded={picking} onClick={() => onPicker(!picking)}>☺</button>
           )}
         </div>
@@ -893,9 +975,38 @@ export function ChatThread({
   const linesRef = useRef(lines)
   linesRef.current = lines
   useEffect(() => { setPending(cur => resolvePending(cur, lines)) }, [lines])
-  const shown: ChatLine[] = pending.length
-    ? [...lines, ...pending.map(p => pendingLine(p, lines[lines.length - 1]?.ts) as ChatLine)]
+  // Optimistic edits/deletes until the lines catch up; dropped once the line says the same.
+  const [editedOver, setEditedOver] = useState<Record<string, { text: string; edited: string }>>({})
+  const [deletedOver, setDeletedOver] = useState<ReadonlySet<string>>(() => new Set())
+  useEffect(() => {
+    setEditedOver(cur => {
+      let changed = false
+      const next: Record<string, { text: string; edited: string }> = {}
+      for (const [id, e] of Object.entries(cur)) {
+        const l = lines.find(x => x.id === id)
+        if (l && l.text === e.text && l.edited === e.edited) { changed = true; continue }
+        next[id] = e
+      }
+      return changed ? next : cur
+    })
+    setDeletedOver(cur => {
+      if (!cur.size) return cur
+      const ids = new Set(lines.map(x => x.id))
+      let changed = false
+      const next = new Set<string>()
+      for (const id of cur) {
+        if (ids.has(id)) next.add(id)
+        else changed = true
+      }
+      return changed ? next : cur
+    })
+  }, [lines])
+  const effectiveLines = (deletedOver.size || Object.keys(editedOver).length)
+    ? lines.filter(l => !deletedOver.has(l.id)).map(l => (editedOver[l.id] ? { ...l, ...editedOver[l.id]! } : l))
     : lines
+  const shown: ChatLine[] = pending.length
+    ? [...effectiveLines, ...pending.map(p => pendingLine(p, effectiveLines[effectiveLines.length - 1]?.ts) as ChatLine)]
+    : effectiveLines
   const pendingOf = (id: string) => pending.find(p => p.cid === id)
   const rows = buildTimeline(shown, others ?? [], { filter, showSchedules })
   // A tap row names the Button tapped, from the canvas as it is now: redrawn when the canvas changes.
@@ -931,11 +1042,41 @@ export function ChatThread({
       return changed ? next : cur
     })
   }, [lines])
-  // Reply: the message the next send answers, and the quotes whose original could not be reached.
+  // Reply & edit/delete: the message the next send answers or edits, and delete confirmation.
   const [replyingTo, setReplyingTo] = useState<ChatLine | null>(null)
+  const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<ChatLine | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
   const [replyFocus, setReplyFocus] = useState(0)
   const [gone, setGone] = useState<ReadonlySet<string>>(new Set())
-  useEffect(() => { setReplyingTo(null); setGone(new Set()) }, [bot, thread])
+  useEffect(() => {
+    setReplyingTo(null); setEditing(null); setConfirmDelete(null)
+    setEditedOver({}); setDeletedOver(new Set()); setGone(new Set())
+  }, [bot, thread])
+  const saveEdit = async (id: string, text: string) => {
+    const r = await api.chatEdit(bot, thread, id, text)
+    setEditedOver(cur => ({ ...cur, [id]: { text: r.text, edited: r.edited || new Date().toISOString() } }))
+    setEditing(null)
+    onSent?.(id, r.text)
+  }
+  const runDelete = async () => {
+    if (!confirmDelete || deleteBusy) return
+    const id = confirmDelete.id
+    setDeleteBusy(true); setReactErr(null)
+    try {
+      await api.chatDelete(bot, thread, id)
+      setDeletedOver(cur => new Set([...cur, id]))
+      if (editing?.id === id) setEditing(null)
+      if (replyingTo?.id === id) setReplyingTo(null)
+      setConfirmDelete(null)
+      onSent?.(id, '')
+    } catch (e) {
+      setReactErr(e instanceof Error ? e.message : String(e))
+      setConfirmDelete(null)
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
   const held = new Map<string, ChatLine>()
   for (const l of lines) held.set(l.id, l)
   const nameOf = (l: Pick<ChatLine, 'direction'>) => (l.direction === 'in' ? youLabel : botLabel)
@@ -1235,10 +1376,13 @@ export function ChatThread({
           const tap = l.direction === 'in' ? parseTap(lineText(l)) : null
           if (tap) return <TapRow key={r.key} text={tapRowText(tap, canvasMessages)} ts={l.ts} />
           if (l.direction === 'in' && isRefreshMessage(lineText(l))) return <TapRow key={r.key} text="Asked for a refresh" ts={l.ts} />
+          const canOwn = l.direction === 'in' && !readOnly && !pendingOf(l.id) && composer
           return (
             <MessageRow key={r.key} bot={bot} line={l} text={lineText(l)}
               reactions={shownReactions(l)} canReact={reactionsOn && !pendingOf(l.id)} picking={picker === l.id} links={links}
-              canReply={replies && !readOnly && !pendingOf(l.id) && !!(composer || attach)} onReply={() => { setReplyingTo(l); setReplyFocus(n => n + 1) }}
+              canReply={replies && !readOnly && !pendingOf(l.id) && !!(composer || attach)} onReply={() => { setEditing(null); setReplyingTo(l); setReplyFocus(n => n + 1) }}
+              canEdit={canOwn} onEdit={() => { setReplyingTo(null); setEditing({ id: l.id, text: lineText(l) }); setReplyFocus(n => n + 1) }}
+              canDelete={canOwn} onDelete={() => setConfirmDelete(l)}
               quote={quoteOf(l)} onQuote={l.replyTo && onJumpTo ? () => goToQuote(l.replyTo!) : undefined}
               youLabel={youLabel} botLabel={botLabel} tags={others ? r.channels : undefined}
               pending={pendingOf(l.id)} found={focus?.id === l.id} onRetry={() => retry(l.id)} onDiscard={() => dropPending(l.id)} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
@@ -1272,7 +1416,18 @@ export function ChatThread({
           bottom, so a note (a permission prompt, Stop speaking) is never under the composer. */}
       <div className="chat-dock">
       {!readOnly && composerNote && <div className="chat-note-slot">{composerNote}</div>}
-      {replies && !readOnly && replyingTo && (
+      {!readOnly && editing && (
+        <div className="chat-replying chat-editing" role="status">
+          <div className="chat-replying-text">
+            <span className="chat-replying-who">Editing message</span>
+            <span className="chat-replying-snippet">{replySnippet(editing.text) || '[empty]'}</span>
+          </div>
+          <Button type="button" variant="ghost" size="icon-lg" className={`chat-replying-x ${ROUND} size-11 min-w-11 [&_svg]:size-5`} onClick={() => setEditing(null)} aria-label="Cancel edit" title="Cancel edit">
+            <XIcon aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+      {replies && !readOnly && !editing && replyingTo && (
         <div className="chat-replying" role="status">
           <div className="chat-replying-text">
             <span className="chat-replying-who">Replying to {replyingTo.direction === 'in' ? 'yourself' : nameOf(replyingTo)}</span>
@@ -1285,11 +1440,14 @@ export function ChatThread({
       )}
       <ChatComposer
         bot={bot}
-        replyTo={replies && !readOnly ? replyingTo?.id : undefined}
+        replyTo={replies && !readOnly && !editing ? replyingTo?.id : undefined}
+        editing={!readOnly ? editing : null}
+        onSaveEdit={saveEdit}
+        onCancelEdit={() => setEditing(null)}
         focusKey={replyFocus}
         thread={thread}
         composer={composer && !readOnly}
-        attach={attach && !readOnly}
+        attach={attach && !readOnly && !editing}
         placeholder={openCard(shown) ? ANSWER_HINT : 'Message'}
         label={`Message ${botLabel}`}
         onSent={(id, text) => { pinned.current = true; markRead(); onSent?.(id, text) }}
@@ -1302,6 +1460,23 @@ export function ChatThread({
       </div>
       <MediaViewer items={media} index={viewIndex >= 0 ? viewIndex : null} onIndex={i => setViewing(media[i]?.url ?? null)}
         onClose={() => setViewing(null)} over={viewerOver} />
+      <Dialog open={!!confirmDelete} onOpenChange={o => { if (!o && !deleteBusy) setConfirmDelete(null) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete this message?</DialogTitle>
+            <DialogDescription>
+              It is removed from the chat, and {botLabel} is told you deleted it.
+              {confirmDelete && replySnippet(lineText(confirmDelete)) ? ` “${replySnippet(lineText(confirmDelete))}”` : ''}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={deleteBusy} onClick={() => setConfirmDelete(null)}>Cancel</Button>
+            <Button type="button" variant="destructive" disabled={deleteBusy} onClick={() => void runDelete()}>
+              {deleteBusy ? 'Deleting…' : 'Delete'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

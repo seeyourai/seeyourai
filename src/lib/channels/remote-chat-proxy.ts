@@ -129,6 +129,8 @@ function cleanHits(raw: unknown): SearchHit[] {
  *   GET  threads/<tid>          read (?after=&waitMs= long-poll, emulated for older peers)
  *   POST threads/<tid>/send     send { text }  POST threads/<tid>/attach  multipart
  *   POST threads/<tid>/react    react { target, emoji, remove? }
+ *   POST threads/<tid>/edit     edit { id, text }
+ *   POST threads/<tid>/delete   delete { id }
  *   POST threads/<tid>/answer   a tap on a decision card { card, choice }
  *   GET  threads/<tid>/search   ?q=&limit= (an older peer answers 404: the page says search is not there yet)
  *   GET  attachments/<id>       a stored file (Range passes through)
@@ -253,6 +255,8 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
         if (op === 'send') return await send(peer, addr, tid, req, sender)
         if (op === 'attach') return await attach(peer, addr, tid, req, sender)
         if (op === 'react') return await react(peer, addr, tid, req)
+        if (op === 'edit') return await editMsg(peer, addr, tid, req)
+        if (op === 'delete') return await deleteMsg(peer, addr, tid, req)
         if (op === 'answer') return await answer(peer, addr, tid, req)
         if (op === 'search') {
           if (m !== 'GET') throw new ProxyError(405, 'GET only')
@@ -344,6 +348,34 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     if (b.remove !== undefined) out.remove = b.remove
     const res = await call(peer, addr.bot, ['threads', tid, 'react'], {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(out), timeout: writeTimeoutMs,
+    })
+    const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
+    return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
+  }
+
+  async function editMsg(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request): Promise<Response> {
+    if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
+    const raw = await readCapped(req, PROXY_LIMITS.jsonBytes)
+    let b: { id?: unknown; text?: unknown }
+    try { b = JSON.parse(new TextDecoder().decode(raw)) as typeof b } catch { throw new ProxyError(400, 'expected JSON { id, text }') }
+    if (typeof b?.id !== 'string' || !MSG_ID_RE.test(b.id)) throw new ProxyError(400, 'bad message id')
+    const text = String(b.text ?? '').trim()
+    if (!text) throw new ProxyError(400, 'text required')
+    const res = await call(peer, addr.bot, ['threads', tid, 'edit'], {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: b.id, text }), timeout: writeTimeoutMs,
+    })
+    const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
+    return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
+  }
+
+  async function deleteMsg(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request): Promise<Response> {
+    if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
+    const raw = await readCapped(req, 4096)
+    let b: { id?: unknown }
+    try { b = JSON.parse(new TextDecoder().decode(raw)) as typeof b } catch { throw new ProxyError(400, 'expected JSON { id }') }
+    if (typeof b?.id !== 'string' || !MSG_ID_RE.test(b.id)) throw new ProxyError(400, 'bad message id')
+    const res = await call(peer, addr.bot, ['threads', tid, 'delete'], {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: b.id }), timeout: writeTimeoutMs,
     })
     const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })

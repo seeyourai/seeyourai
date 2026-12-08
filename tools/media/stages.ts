@@ -65,6 +65,7 @@ export const STAGES = {
   'chat-ticks': { host: 'demo-host', port: 4388, about: 'one bot with a short chat about a garden: ticks on the messages (picked up, reached, waiting) and the working row' },
   'chat-ticks-offline': { module: 'chat-ticks', arg: 'offline', host: 'demo-host', port: 4388, about: 'the same chat while the bot is down: the last two messages were saved and are waiting' },
   'chat-reply': { host: 'demo-host', port: 4388, about: 'one bot with a short chat that has a reply from each side, to start another reply in' },
+  'chat-edit': { host: 'demo-host', port: 4388, about: 'one bot with a short chat that has an edited message from Alex' },
   'chat-decision': { host: 'demo-host', port: 4388, about: 'one bot that wrote a newsletter piece and asks, in the chat, whether to post it: a decision card with two choices' },
   'chat-code': { host: 'demo-host', port: 4388, about: 'one bot whose reply has inline code and a highlighted TypeScript block' },
   'chat-markdown': { host: 'demo-host', port: 4388, about: 'one bot whose reply is Markdown: heading, lists, a table, a quote, inline code and a code block' },

@@ -23,6 +23,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, chatSocketUrl, type ChatLine } from './api.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import { isMessageLine, withReactions } from '../lib/channels/chat-reactions.ts'
+import { withEdits, withoutDeleted } from '../lib/channels/chat-edits.ts'
 import { cleanReceipt, withReceipts, type ChatReceipt } from '../lib/channels/chat-receipts.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { deviceKV, markSeen, readSeen } from './chat-seen.ts'
@@ -87,20 +88,26 @@ export function useChatThread(
     let newest = ''
     const markRead = () => { if (thread === THREAD && newest && !document.hidden) markSeen(deviceKV, bot, newest) }
 
-    const ingest = (msgs: ChatLine[]) => {
+    const ingest = (msgs: ChatLine[], deletedInLook?: ReadonlySet<string>) => {
       if (closed) return
       const good = msgs.filter(isLine).map(m => (m.receipt === undefined ? m : { ...m, receipt: cleanReceipt(m.receipt) }))
       const fresh = freshLines(good, seen)
-      // Lines already held: their reactions may have moved since.
+      // Lines already held: their reactions, receipts, or edited text may have moved since.
       const known = new Map<string, ReactionSummary[] | undefined>()
       const knownReceipts = new Map<string, ChatReceipt | undefined>()
-      for (const m of good) if (seen.has(m.id)) { known.set(m.id, m.reactions); knownReceipts.set(m.id, m.receipt) }
+      const knownEdits = new Map<string, { text: string; edited?: string }>()
+      for (const m of good) if (seen.has(m.id)) {
+        known.set(m.id, m.reactions)
+        knownReceipts.set(m.id, m.receipt)
+        knownEdits.set(m.id, { text: m.text, edited: m.edited })
+      }
       for (const m of fresh) seen.add(m.id)
       for (const m of fresh) if (Date.parse(m.ts) > Date.parse(newest || '0')) newest = m.ts
       if (fresh.length) markRead()
-      if (!fresh.length && !known.size) return
+      if (!fresh.length && !known.size && !deletedInLook?.size) return
       setLines(prev => {
-        const updated = known.size ? withReceipts(withReactions(prev, known), knownReceipts) : prev
+        let updated = known.size ? withEdits(withReceipts(withReactions(prev, known), knownReceipts), knownEdits) : prev
+        if (deletedInLook?.size) updated = withoutDeleted(updated, deletedInLook)
         held = fresh.length ? [...updated, ...fresh] : updated
         return held
       })
@@ -154,7 +161,7 @@ export function useChatThread(
       }
       ws.onmessage = ev => {
         try {
-          const p = JSON.parse(String(ev.data)) as { type?: string; message?: ChatLine; id?: string; reactions?: ReactionSummary[]; receipt?: unknown; canvas?: CanvasState }
+          const p = JSON.parse(String(ev.data)) as { type?: string; message?: ChatLine; id?: string; text?: string; edited?: string; reactions?: ReactionSummary[]; receipt?: unknown; canvas?: CanvasState }
           if (p.type === 'message' && p.message) ingest([p.message])
           else if (p.type === 'canvas' && p.canvas) canvasStore.publish(bot, p.canvas) // the agent canvas rides this socket
           else if (p.type === 'receipt' && typeof p.id === 'string') {
@@ -164,6 +171,15 @@ export function useChatThread(
             const id = p.id
             const rs = Array.isArray(p.reactions) ? p.reactions : []
             setLines(prev => (held = withReactions(prev, new Map([[id, rs]]))))
+          } else if (p.type === 'edit' && typeof p.id === 'string' && typeof p.text === 'string') {
+            const id = p.id
+            const text = p.text
+            const edited = typeof p.edited === 'string' ? p.edited : undefined
+            setLines(prev => (held = withEdits(prev, new Map([[id, { text, edited }]]))))
+          } else if (p.type === 'delete' && typeof p.id === 'string') {
+            const id = p.id
+            seen.delete(id)
+            setLines(prev => (held = withoutDeleted(prev, new Set([id]))))
           }
         } catch { /* not ours — the poll is the backstop */ }
       }
@@ -193,7 +209,17 @@ export function useChatThread(
           if (gapAction({ heldCount: held.length, readIds: got.map(m => m.id), seen, readSize: FIRST_LOOK }) === 'restart') {
             seen.clear(); held = []; looked = false; setLines([]); setMore('unknown')
           }
-          ingest(got)
+          // Any held message within the fetched tail window that disappeared was deleted.
+          const gotIds = new Set(got.map(m => m.id))
+          const oldestGotIdx = got.length ? held.findIndex(m => gotIds.has(m.id)) : -1
+          const deletedInLook = new Set<string>()
+          if (oldestGotIdx >= 0) {
+            for (let i = oldestGotIdx; i < held.length; i++) {
+              const id = held[i]!.id
+              if (!gotIds.has(id)) { deletedInLook.add(id); seen.delete(id) }
+            }
+          }
+          ingest(got, deletedInLook)
           if (!looked && !closed) { looked = true; if (!paging) { const st = moreAfterLook(d.hasMore, (d.messages ?? []).length, FIRST_LOOK); start = start || st === 'start'; setMore(m => (m === 'unknown' ? st : m)) } }
         })
         .catch(() => { /* the next poll tries again */ })

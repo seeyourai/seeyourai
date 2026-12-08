@@ -64,6 +64,7 @@ import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { CANVAS_TOOL, runCanvas } from './canvas.ts'
 import { ASK_TOOL, runAsk } from './ask.ts'
 import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
+import { applyEditsToRecords, deleteNote, editNote, isDelete, isEdit } from './edits.ts'
 import { parseSurface } from '../../src/lib/channels/surface.ts'
 import { parseSender } from '../../src/lib/channels/sender.ts'
 import { isReplyTo, replyNoteFor, validReplyTo } from '../../src/lib/channels/chat-reply.ts'
@@ -212,6 +213,7 @@ const mcp = new StdioMcpServer(
       'A message may carry a line like `[attached image: /abs/path.jpg]` (or `[attached file: /abs/path.pdf | report.pdf | 20480 bytes]`: the path is what comes before the first ` | `, then the name the person gave it and its size): the file is ALREADY on this host at that path. Read it.',
       '',
       'A note like `[reaction 👍 on your message "…"]` is an acknowledgment, not a question.',
+      'A note like `[edited their earlier message <id>: "…"]` updates what they said earlier; `[deleted their earlier message <id>]` means they withdrew it.',
       '',
       BLOCKED_NOTE,
     ] : [
@@ -233,6 +235,10 @@ const mcp = new StdioMcpServer(
       'PRIORITY. `reply` takes an optional `priority`: `urgent` only when the person must see it now (it reaches their phone and watch with a heads-up), `low` for what can wait; leave it out otherwise.',
       '',
       'REACTIONS. When the human taps an emoji on a message you get a short note like `[reaction 👍 on your message "…"]` — an acknowledgment, not a question; do not reply to it unless it answers something you asked. To react yourself (e.g. a quick 👍 instead of a "got it" reply), call `react` with { thread, message_id, emoji } — message_id is the `id` of the message you are reacting to.',
+      '',
+      'EDITS. When the human edits a message you get a short note like `[edited their earlier message <id>: "…"]` with `reply_to` set to its `id`: treat it as their updated message.',
+      '',
+      'DELETES. When the human deletes a message you get a short note like `[deleted their earlier message <id>]`: they withdrew that message.',
       '',
       'DECISIONS. To ask the human to choose (yes or no, which option, go ahead or not), use the `ask` tool: a card INSIDE the conversation with the question and up to 3 lettered choices (A, B, C), plus a "Something else" that lets them type. Give the reasons in a `reply` first. Their tap arrives as a message replying to the card, like `[card answer: A. Yes, post it]`; a typed message answers it too.',
       '',
@@ -438,13 +444,23 @@ function newInbound(f: string, seen: number): { total: number; items: Inbound[];
       items.push({ index: i, content: note.text, meta: { id: `reaction-${note.target}-${i}`, ts: note.ts, thread: tid, kind: 'reaction', reaction_to: note.target } })
       continue
     }
-    if (rec?.direction !== 'in') continue // "out" lines are our own replies; reaction lines have no direction
+    if (isEdit(rec)) {
+      const host = fromHost(rec)
+      items.push({ index: i, content: hostNote(host) + editNote(rec.target, rec.text), meta: { id: `edit-${rec.target}-${i}`, ts: String(rec.ts ?? ''), thread: tid, kind: 'edit', reply_to: rec.target, ...(host ? { from_host: host } : {}) } })
+      continue
+    }
+    if (isDelete(rec)) {
+      const host = fromHost(rec)
+      items.push({ index: i, content: hostNote(host) + deleteNote(rec.target), meta: { id: `delete-${rec.target}-${i}`, ts: String(rec.ts ?? ''), thread: tid, kind: 'delete', reply_to: rec.target, ...(host ? { from_host: host } : {}) } })
+      continue
+    }
+    if (rec?.direction !== 'in') continue // "out" lines are our own replies; reaction/edit/delete lines have no direction
     const host = fromHost(rec)
     const surface = parseSurface(rec.surface)
     // Who sent it, as the server worked it out when the line was stored (lib/channels/sender.ts); cleaned again here.
     const sender = parseSender({ device: rec.device, via: rec.via, auth: rec.auth, device_id: rec.device_id })
     // A reply: the bot is told which message it answers, so it needs no lookup. Parsed only for a reply.
-    const quote = rec.replyTo !== undefined ? replyNoteFor(parseLines(lines.join('\n')), rec) : ''
+    const quote = rec.replyTo !== undefined ? replyNoteFor(applyEditsToRecords(parseLines(lines.join('\n'))), rec) : ''
     items.push({ index: i, content: hostNote(host) + quote + String(rec.text ?? ''), meta: { id: String(rec.id ?? ''), ts: String(rec.ts ?? ''), thread: tid, ...(host ? { from_host: host } : {}), ...(surface ? { surface } : {}), ...(sender?.device ? { device: sender.device } : {}), ...(sender?.via ? { via: sender.via } : {}), ...(sender?.auth ? { auth: sender.auth } : {}), ...(sender?.device_id ? { device_id: sender.device_id } : {}), ...(quote ? { reply_to: String(rec.replyTo) } : {}) } })
   }
   return { total: lines.length, items, lines }
@@ -483,7 +499,7 @@ function notifyAll(): void {
     const got = newInbound(f, state.processed[tid] ?? 0)
     if (!got) continue
     for (const { content, meta } of got.items) {
-      const what = `${meta.kind === 'reaction' ? 'reaction' : 'inbound'} id=${meta.id || '?'} thread=${tid}`
+      const what = `${meta.kind ?? 'inbound'} id=${meta.id || '?'} thread=${tid}`
       process.stderr.write(`web channel: delivering ${what} to ${SELF}\n`)
       // A notification for Claude Code; a file in the agent inbox for a hook-delivered tool (../agent-inbox.ts).
       pushToAgent(mcp, 'web', { content, meta })

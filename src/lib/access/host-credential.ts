@@ -148,7 +148,7 @@ const SEG = '[A-Za-z0-9._-]+'
 const CHAT: [methods: string[], re: RegExp][] = [
   [['GET', 'POST'], new RegExp(`^/api/chat/${SEG}/threads$`)],
   [['GET'], new RegExp(`^/api/chat/${SEG}/threads/${SEG}$`)],
-  [['POST'], new RegExp(`^/api/chat/${SEG}/threads/${SEG}/(send|attach|react)$`)],
+  [['POST'], new RegExp(`^/api/chat/${SEG}/threads/${SEG}/(send|attach|react|edit|delete)$`)],
   [['GET'], new RegExp(`^/api/chat/${SEG}/attachments/${SEG}$`)],
   // What the bot did on Telegram, mail and schedules (read-only), for the other host's Chat tab.
   [['GET'], new RegExp(`^/api/bot/${SEG}/activity$`)],
