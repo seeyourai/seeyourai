@@ -48,6 +48,7 @@ import { BotStatusRow, Ticks } from './ChatTicks.tsx'
 import { addTransferred, removeStaged, sendPlan, stagedViewerItems, type Staged } from '../chat-staging.ts'
 import { dragDepth, dragHasFiles, filesFromTransfer } from '../chat-transfer.ts'
 import { goneNote, groupParts, mediaOf, mediaParts, mediaSequence } from '../chat-media.ts'
+import { AttachMenu } from './AttachMenu.tsx'
 import { extLabel, fileIcon, safeDownloadName } from '../chat-files.ts'
 import { bytes } from '../format.ts'
 import { MediaViewer } from './MediaViewer.tsx'
@@ -286,7 +287,6 @@ export function ChatComposer({
   const stagedRef = useRef(staged)
   stagedRef.current = staged
   useEffect(() => () => { for (const x of stagedRef.current) if (x.url) URL.revokeObjectURL(x.url) }, [])
-  const fileRef = useRef<HTMLInputElement | null>(null)
   // Tapping a staged picture or video opens the same full-size viewer the sent ones use (it steps between them).
   const [viewKey, setViewKey] = useState<string | null>(null)
   const stagedMedia = stagedViewerItems(staged)
@@ -307,7 +307,6 @@ export function ChatComposer({
   }
   const stage = (files: FileList | null) => {
     if (files && files.length) stageFiles({ files: [...files], folders: [] })
-    if (fileRef.current) fileRef.current.value = ''
   }
   const unstage = (key: string) => {
     const r = removeStaged(staged, key)
@@ -483,11 +482,12 @@ export function ChatComposer({
       <form className={`chat-composer${singleLine ? ' single' : ''}${className ? ` ${className}` : ''}`} onSubmit={send}>
         {attach && (
           <>
-            <input ref={fileRef} type="file" multiple hidden onChange={e => stage(e.target.files)} />
-            <Button type="button" variant="ghost" size="icon-lg" className={`chat-attach ${ROUND}`} disabled={busy} onClick={() => fileRef.current?.click()}
+            <AttachMenu disabled={busy} onFiles={stage}>
+            <Button type="button" variant="ghost" size="icon-lg" className={`chat-attach ${ROUND}`} disabled={busy}
               aria-label="Attach a file or picture" title="Attach a file or picture">
               <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9" /></svg>
             </Button>
+            </AttachMenu>
           </>
         )}
         {composer && (singleLine

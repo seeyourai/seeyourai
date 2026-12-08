@@ -136,8 +136,19 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
 
     // File chooser for <input type=file> (image upload).
     var fileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
-    val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        fileCallback?.onReceiveValue(uris.toTypedArray())
+    /** Where the camera is saving the picture just asked for (a file in the cache, shared by FileProvider). */
+    var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val camera = cameraUri
+        cameraUri = null
+        val picked = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        val out: Array<Uri>? = when {
+            result.resultCode != android.app.Activity.RESULT_OK -> null // cancelled
+            !picked.isNullOrEmpty() -> picked
+            camera != null && cameraPictureTaken(context, camera) -> arrayOf(camera) // the camera answers with no data
+            else -> null
+        }
+        fileCallback?.onReceiveValue(out)
         fileCallback = null
     }
 
@@ -267,11 +278,23 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                 ): Boolean {
                     fileCallback?.onReceiveValue(null)
                     fileCallback = callback
-                    val type = params.acceptTypes.firstOrNull { it.isNotBlank() } ?: "image/*"
+                    val wantsPicture = params.acceptTypes.none { it.isNotBlank() } ||
+                        params.acceptTypes.any { it.startsWith("image/") || it == "*/*" }
                     return try {
-                        fileLauncher.launch(type); true
+                        val camera = if (wantsPicture) cameraIntent(view.context) else null
+                        cameraUri = camera?.second
+                        val intent = if (params.isCaptureEnabled && camera != null) {
+                            camera.first // capture="…": straight to the camera
+                        } else {
+                            // The document / photo picker, with the camera offered beside it.
+                            Intent.createChooser(params.createIntent(), null).also { chooser ->
+                                if (camera != null) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera.first))
+                            }
+                        }
+                        fileLauncher.launch(intent); true
                     } catch (e: Exception) {
-                        fileCallback = null; false
+                        Log.w(TAG, "could not open the file chooser: ${e.message}")
+                        cameraUri = null; fileCallback = null; false
                     }
                 }
             }
@@ -471,3 +494,21 @@ private fun openOutside(context: android.content.Context, link: String) {
 }
 
 private const val TAG = "seeyourai"
+
+/** The camera's intent, and the cache file (shared through FileProvider) it will save the picture to; null if there is no file to give it. */
+private fun cameraIntent(context: android.content.Context): Pair<Intent, Uri>? = try {
+    val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
+    val file = java.io.File.createTempFile("photo_", ".jpg", dir)
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    val intent = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+        .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+        .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    intent to uri
+} catch (e: Exception) {
+    Log.w(TAG, "no camera file: ${e.message}")
+    null
+}
+
+/** True if the camera wrote something to [uri] (an empty file means it was not used). */
+private fun cameraPictureTaken(context: android.content.Context, uri: Uri): Boolean =
+    try { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length > 0 } ?: false } catch (e: Exception) { false }

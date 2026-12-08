@@ -20,7 +20,7 @@ describe('the composer', () => {
   test('the message box is the shared Textarea and the paperclip is a shared Button', () => {
     const html = composer()
     expect(html).toMatch(/<textarea[^>]*data-slot="textarea"[^>]*class="[^"]*\bchat-input\b/)
-    expect(html).toMatch(/<button[^>]*data-slot="button"[^>]*class="[^"]*\bchat-attach\b/)
+    expect(html).toMatch(/<button[^>]*data-variant="ghost"[^>]*class="[^"]*\bchat-attach\b/)
     expect(html).toContain('aria-label="Attach a file or picture"')
     expect(html).toContain('aria-label="Message helperbot"')
   })

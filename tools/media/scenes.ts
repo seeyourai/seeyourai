@@ -24,6 +24,7 @@ import { scenes as callSpeed } from './scenes/call-speed.ts'
 import { scenes as dashboardVersion } from './scenes/dashboard-version.ts'
 import { scenes as chatCode } from './scenes/chat-code.ts'
 import { scenes as chatMarkdown } from './scenes/chat-markdown.ts'
+import { scenes as chatAttach } from './scenes/chat-attach.ts'
 import { scenes as chatReply } from './scenes/chat-reply.ts'
 import { scenes as chatDecision } from './scenes/chat-decision.ts'
 import { scenes as computers } from './scenes/computers.ts'
@@ -58,7 +59,7 @@ import { scenes as whatsNew } from './scenes/whats-new.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...grok, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...chatDecision, ...chatCode, ...chatMarkdown, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...speechProvider, ...leadBot, ...boards, ...botGroups, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull, ...botUsername, ...skills, ...whatsNew, ...devices]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...grok, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatAttach, ...chatReply, ...chatDecision, ...chatCode, ...chatMarkdown, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...speechProvider, ...leadBot, ...boards, ...botGroups, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull, ...botUsername, ...skills, ...whatsNew, ...devices]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {
