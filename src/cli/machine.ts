@@ -12,6 +12,8 @@ import { botsOnThisHarness, bunInstall, checkNewCode, updateVendored } from '../
 import { RUN_ID_RE, SHA_RE } from '../commands/update-state.ts'
 import { launchedHow } from '../commands/update-job.ts'
 import { daemonControl } from '../commands/update-daemon.ts'
+import { MIGRATIONS } from '../migrations/index.ts'
+import { describeResults, runMigrations } from '../lib/core/migrations.ts'
 import { spawnSession } from '../commands/spawn-session.ts'
 import { spawnWorktree } from '../commands/spawn-worktree.ts'
 import { botServices, stopAndRetire } from '../commands/bot-lifecycle.ts'
@@ -19,7 +21,7 @@ import { backgroundDeps } from '../commands/daemon-background.ts'
 import { declaredBotsHere, execRaw, realFs, uninstall } from '../commands/uninstall.ts'
 import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { userServicesUp } from '../lib/system/service-manager.ts'
-import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
+import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
 
@@ -119,18 +121,19 @@ async function cmdUpdate(args: string[]): Promise<void> {
   if (binary) {
     if (positionals.length) die(`update: this is a binary install; name a release with --version (not '${positionals[0]}')`)
     if (values.expect !== undefined) die('update: --expect is for a checkout; a binary install takes --version')
-    process.exitCode = await runBinaryUpdate(
+    const code = await runBinaryUpdate(
       { ...frame, dir: binary, binary, current: harnessVersion(), tag, force: bools.force },
       {
         daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS, binary }), runningBots, out,
         app: async (rel, v, x) => describeAppOffer(await offerReleaseApp(rel, v, SEEYOURAI_HOME, x), v),
       },
     )
+    process.exitCode = code === 0 && !bools.check ? await migrateAfterUpdate([binary], out) || code : code
     return
   }
   if (values.expect !== undefined && !SHA_RE.test(values.expect)) die('update: --expect takes a commit sha')
   const ref = bools.latest ? 'latest' : tag ?? positionals[0]
-  process.exitCode = await runUpdate(
+  const code = await runUpdate(
     { ...frame, dir: SELF_HARNESS, ref, force: bools.force, expect: values.expect },
     {
       install: dir => bunInstall(dir),
@@ -142,6 +145,35 @@ async function cmdUpdate(args: string[]): Promise<void> {
       log: out,
     },
   )
+  process.exitCode = code === 0 && !bools.check ? await migrateAfterUpdate(SELF_RUN, out) || code : code
+}
+
+/** After an update, the NEW code runs the migrations: a fresh process of the swapped binary or checkout. */
+async function migrateAfterUpdate(run: readonly string[], out: (l: string) => void): Promise<number> {
+  const p = Bun.spawn([...run, 'migrate'], { stdout: 'inherit', stderr: 'inherit', env: process.env })
+  const code = await p.exited
+  if (code !== 0) out('The update itself is done; the migrations did not finish. Run `seeyourai migrate` to see why and try again.')
+  return code
+}
+
+const migrate: Command = {
+  name: 'migrate',
+  startsDaemon: false,
+  help: [
+    '  seeyourai migrate [--dry-run]       apply the numbered migrations this install has not had yet',
+    '                                       (`seeyourai update` runs this after the new version is in',
+    '                                       place). Each is recorded in ~/.seeyourai/brain.json once done;',
+    '                                       one that fails stops the run and is tried again next time.',
+    '                                       Never deletes your data. --dry-run: say what each would do.',
+  ],
+  run: async args => {
+    const { positionals, bools } = parseArgs(args, { boolFlags: ['dry-run'] })
+    if (positionals.length) die('usage: seeyourai migrate [--dry-run]')
+    const dry = !!bools['dry-run']
+    const { lines, code } = describeResults(await runMigrations(MIGRATIONS, { home: SEEYOURAI_HOME, version: harnessVersion() }, { dry }).catch(e => { die(e instanceof Error ? e.message : String(e)) }), dry)
+    for (const l of lines) process.stdout.write(l + '\n')
+    process.exitCode = code
+  },
 }
 
 const version: Command = {
@@ -198,4 +230,4 @@ async function cmdUninstall(args: string[]): Promise<void> {
   )
 }
 
-export const machineCommands: Command[] = [spawnSessionCmd, spawnWorktreeCmd, update, uninstallCmd, version]
+export const machineCommands: Command[] = [spawnSessionCmd, spawnWorktreeCmd, update, migrate, uninstallCmd, version]
