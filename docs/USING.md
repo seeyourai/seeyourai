@@ -79,6 +79,17 @@ every session; an older bot's `CLAUDE.md` works the same), `memory/` (facts + pe
 `schedules/*.md`, `.agents/skills/`.
 Start from [`examples/config/AGENTS.md.example`](https://github.com/seeyourai/seeyourai/blob/main/examples/config/AGENTS.md.example).
 
+### Your bot's first conversation
+
+A new bot starts knowing only its purpose. Its `AGENTS.md` has a "First conversation"
+section: in its first chat with you it asks about five short questions, one at a time (who
+you are, your work, your goals, what eats your week, what the bot should be for and be
+called). You can skip any. It saves the answers as plain files, `memory/about-you.md` and
+`memory/my-job.md`, tells you where, and then deletes the section so it never asks again.
+It never runs for a bot whose folder already has `memory/about-you.md`, and a folder that
+already has its own instructions is left as it is. To do it again, say "interview me again",
+or delete `about-you.md` and add the section back.
+
 ### Non-git bots
 
 A brain doesn't have to be a git repo. Use `--dir` (a folder that already exists)
