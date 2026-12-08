@@ -88,3 +88,6 @@ export function peerUpdateLine(
   if (semverOrder(peer.version, newest) >= 0) return null
   return { text: `Update available: ${peer.version.split('+')[0]} → ${newest}`, href: dashboardUrl(peer.name, '/', peers) }
 }
+
+/** "What's new" with the count once known: "What's new (3 versions)". */
+export const whatsNewLabel = (n: number | null): string => (n === null ? "What's new" : `What's new (${n} version${n === 1 ? '' : 's'})`)

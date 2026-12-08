@@ -107,6 +107,9 @@ describe('other computers', () => {
     const html = renderToStaticMarkup(createElement(PeerUpdate as never, { peer: { ...peers[1]!, reachable: true }, newest: '2026.12.15', peers }))
     expect(html).toContain('href="http://100.64.0.3:4300/"')
     expect(html).toContain('Update available: 2026.12.14 → 2026.12.15')
-    expect(html).not.toContain('<button')
+    // The one button reads the notes; nothing here updates the other computer.
+    expect(html.match(/<button/g)).toHaveLength(1)
+    expect(html).toContain('data-testid="whats-new"')
+    expect(html).not.toMatch(/>Update(<| now)/)
   })
 })

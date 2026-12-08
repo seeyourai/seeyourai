@@ -46,6 +46,7 @@ import { staticRoutes } from './static-routes.ts'
 import { scheduleRoutes } from './schedule-routes.ts'
 import { terminalRoutes } from './terminal-routes.ts'
 import { updateRoutes, type UpdateRouteDeps } from './update-routes.ts'
+import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-routes.ts'
 import { botNames, dashboardSpeech, voiceRoutes } from './voice-routes.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
 import { createNodeIdentifier, type NodeIdentifier } from '../lib/access/host-credential.ts'
@@ -97,6 +98,8 @@ export interface DashboardOpts {
   setup?: SetupDeps
   /** The Update button's plan and spawn (commands/update-routes.ts); injectable for tests. */
   harnessUpdate?: UpdateRouteDeps
+  /** Where "What's new" reads the releases (tests give a stub). */
+  releaseNotes?: ReleaseNotesDeps
   /** What setting up speech to text touches; injectable so tests install nothing. */
   speech?: SpeechDeps
   /** The daemon's own, so that it can end a run when it stops. */
@@ -240,6 +243,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await updateRoutes(req, url, ctx, {
         harnessDir, seeyouraiHome: homeOf(opts), port: opts.port, runner: shortcutTarget(homeOf(opts), harnessDir).runner, deps: opts.harnessUpdate,
       })) ??
+      (await releaseNotesRoutes(req, url, ctx, { deps: opts.releaseNotes })) ??
       (await speechRoutes(req, url, ctx, speech)) ??
       (await applogRoutes(req, url, ctx, opts)) ??
       (await staticRoutes(req, url, ctx, opts))

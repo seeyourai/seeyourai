@@ -101,7 +101,7 @@ export async function githubToken(env: Record<string, string | undefined> = proc
 }
 
 /** What GitHub's API wants of every request; the token, when there is one. */
-const apiHeaders = (token: string | null, accept: string): Record<string, string> => ({
+export const apiHeaders = (token: string | null, accept: string): Record<string, string> => ({
   accept,
   'user-agent': 'seeyourai-update',
   'x-github-api-version': '2022-11-28',
