@@ -95,3 +95,13 @@ export function stripCodeMarks(text: string): string {
   const kept = String(text ?? '').split('\n').filter(l => !FENCE_RE.test(l)).join('\n')
   return splitInlineCode(kept).map(p => (p.kind === 'code' ? p.code : p.text)).join('')
 }
+
+/** `text` as plain words for a one-line preview: code marks, headings, emphasis, quote and list markers, and link syntax (kept: the link text) taken off. */
+export function stripMarkdown(text: string): string {
+  return stripCodeMarks(text).split('\n')
+    .map(l => l.replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/, '').replace(/^\s*[-*_]{3,}\s*$/, ''))
+    .join('\n')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*(.+?)\*\*/g, '$1').replace(/(?<![\w])__(.+?)__(?![\w])/g, '$1').replace(/\*(?=\S)(.+?)(?<=\S)\*/g, '$1').replace(/(?<![\w])_(?=\S)(.+?)(?<=\S)_(?![\w])/g, '$1').replace(/~~(.+?)~~/g, '$1')
+    .replace(/\s*\n\s*/g, ' ').trim()
+}

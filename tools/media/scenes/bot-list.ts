@@ -15,6 +15,11 @@ const listed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-bot
   && !!document.querySelector('[data-testid="sidebar-bot"] a[aria-current="page"]')
   && !!document.querySelector('.bot-tab.on') && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
 
+/** The list holds bots from other computers, each tagged, and no per-computer heading. */
+const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-host"]').length >= 2
+  && !document.querySelector('[data-testid="sidebar-section"]')?.textContent.includes('Bots ·')
+  && [...document.querySelectorAll('[data-testid="sidebar-host"]')].some(e => e.textContent.includes('offline'))`
+
 export const scenes: Scene[] = [
   shot('bot-list-desktop', 'The bot list down the left of a wide screen: Everything with "3 need you", the bots that need you first, then those working, each with one line; the open bot marked', 'board', {
     path: '/bot/researchbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
@@ -33,6 +38,20 @@ export const scenes: Scene[] = [
     act: async page => {
       await page.locator('[data-testid="sidebar-bot"]').filter({ hasText: 'needs you' }).first().hover()
       await page.waitForFunction(`getComputedStyle(document.querySelector('[data-testid="sidebar-bot"]:hover [data-testid="bot-row-more"]')).opacity === '1'`)
+    },
+  }),
+  // ONE list for every computer: demo-mac's codebot answers, demo-linux's buildbot is offline (dimmed, below); no heading per computer, a muted tag after the name of a bot elsewhere.
+  shot('bot-list-one-desktop', 'The one bot list on a wide screen: this computer\'s bots and those on other computers together, no heading per computer, a small muted tag (demo-mac) after the name of a bot elsewhere, and the one on the offline computer dimmed (demo-linux (offline))', 'bots', {
+    path: '/', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    ready: oneListed,
+  }),
+  shot('bot-list-one-phone', "The phone's Menu open: the same one bot list, tags after the names of bots on other computers, the offline one dimmed", 'bots', {
+    path: '/', size: [390, 844], motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    ready: `${drawn} && !!document.querySelector('.menu-btn')`,
+    act: async page => {
+      await page.locator('.menu-btn').click()
+      await page.waitForFunction(`!!document.querySelector('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-host"]') && document.getAnimations().every(a => a.playState !== 'running')`)
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),
 ]

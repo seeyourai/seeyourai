@@ -2,7 +2,7 @@
 // order inside a group, the strip lines for computers that stopped answering, the first-run
 // steps, and the address a phone should open.
 
-import { stripCodeMarks } from './chat-code.ts'
+import { stripMarkdown } from './chat-code.ts'
 import type { NeedsYouItem } from './bot-status.ts'
 import type { PermissionSummary } from '../lib/bot/permission-label.ts'
 import { labelOf } from '../lib/bot/display-name.ts'
@@ -84,7 +84,7 @@ export function lastOf(b: { lastChat?: { direction: 'in' | 'out'; text: string; 
   const a = b.lastActivity, c = b.lastChat
   const l: HomeLast | undefined = a && (!c || time(a.ts) > time(c.ts)) ? a : c ? { source: 'web', ...c } : undefined
   if (!l) return null
-  const text = stripCodeMarks(l.text) || '…'
+  const text = stripMarkdown(l.text) || '…'
   const who = l.source === 'web' ? (l.direction === 'in' ? 'You: ' : '') : l.who ? (l.direction === 'in' ? `${l.who}: ` : `to ${l.who}: `) : ''
   const tag = CHANNEL_TAG[l.source]
   return { line: `${tag ? `${tag} · ` : ''}${who}${text}`, ts: l.ts }
