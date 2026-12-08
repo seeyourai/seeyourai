@@ -21,6 +21,7 @@ import { spokenText } from '../lib/talk/talk-journal.ts'
 import { parseSurface, type Surface } from '../lib/channels/surface.ts'
 import { PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
 import { validReplyTo } from '../lib/channels/chat-reply.ts'
+import { answerText, cardState, parseDecision } from '../lib/channels/chat-decision.ts'
 import { markerLine } from '../lib/channels/chat-markers.ts'
 import { matchIndex, normalizeQuery, SEARCH_LIMIT, snippetOf, type SearchResult } from '../lib/channels/chat-search.ts'
 import { applyReceipts, foldReceiptLines, RECEIPTS_FILE, type ChatReceipt, type ReceiptStore } from '../lib/channels/chat-receipts.ts'
@@ -45,6 +46,10 @@ export interface ChatMessage {
   receipt?: ChatReceipt
   /** Set on the harness's own "has not received this yet" notice, which is not the bot answering. */
   undelivered?: string
+  /** A decision card the bot asked with its `ask` tool (lib/channels/chat-decision.ts): on an "out" line. */
+  decision?: unknown
+  /** The person's tap on a decision card: the choice's index, on an "in" line that replies to the card. */
+  choice?: number
 }
 export interface ThreadInfo {
   id: string
@@ -432,6 +437,42 @@ export async function appendReaction(
   await appendThreadLine(home, bot, threadId, { ...reactionLine(r.target, r.emoji, r.by, remove), ...(r.fromHost ? { from_host: r.fromHost } : {}) })
   const after = (await readThread(home, bot, threadId, 0)).find(m => m.id === r.target)
   return { target: r.target, emoji: r.emoji, on: !remove, reactions: after?.reactions ?? [] }
+}
+
+// One answer at a time per thread: it reads the thread, checks the card is still open, and appends.
+const answering = new Map<string, Promise<unknown>>()
+function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const run = (answering.get(key) ?? Promise.resolve()).then(fn, fn)
+  const tail = run.catch(() => {})
+  answering.set(key, tail)
+  void tail.then(() => { if (answering.get(key) === tail) answering.delete(key) })
+  return run
+}
+
+/**
+ * The person tapped choice `choice` on the decision card `card`: appended as their own message,
+ * replying to the card, so the bot hears it like anything they say (lib/channels/chat-decision.ts).
+ * A card already answered (a tap, or anything they said after it) takes no second answer: 409.
+ */
+export function answerCard(
+  home: string, bot: string, threadId: string, a: { card: unknown; choice: unknown; fromHost?: string; surface?: Surface },
+): Promise<ChatMessage> {
+  const thread = sanitizeId(threadId)
+  return oneAtATime(`${bot}/${thread}`, async () => {
+    if (!isMessageId(a.card)) throw new ReactionError('card must be the id of a decision card')
+    const msgs = await readThread(home, bot, thread, 0)
+    const line = msgs.find(m => m.id === a.card)
+    const d = line && line.direction === 'out' ? parseDecision(line.decision) : null
+    if (!line || !d) throw new ReactionError(`no decision card '${a.card}' in thread '${thread}'`, 404)
+    const i = a.choice
+    if (typeof i !== 'number' || !Number.isInteger(i) || i < 0 || i >= d.choices.length) throw new ReactionError(`choice must be 0-${d.choices.length - 1}`)
+    if (cardState(msgs, line.id).answered) throw new ReactionError('that card is already answered', 409)
+    const rec: ChatMessage = {
+      direction: 'in', text: answerText(d, i), ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), replyTo: line.id, choice: i,
+      ...(a.fromHost ? { from_host: a.fromHost } : {}), ...(parseSurface(a.surface) ? { surface: parseSurface(a.surface) } : {}),
+    }
+    return appendThreadLine(home, bot, thread, rec)
+  })
 }
 
 // Long-poll: hold a read open until the bot answers.

@@ -7,6 +7,7 @@ import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.
 import {
   appendMessage,
   appendReaction,
+  answerCard,
   attachmentMessage,
   attachmentPath,
   attachmentResponse,
@@ -40,6 +41,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
   //   GET  /api/chat/<bot>/threads/<tid>/search?q=&limit=  messages that contain q, newest first ({ hits, more })
   //   POST /api/chat/<bot>/threads/<tid>/send   send ({ text })
   //   POST /api/chat/<bot>/threads/<tid>/attach multipart: file[] + optional text
+  //   POST /api/chat/<bot>/threads/<tid>/answer a tap on a decision card ({ card, choice })
   //   GET  /api/chat/<bot>/attachments/<id>     serve a stored attachment
   //   GET  /api/chat/<bot> and POST /api/chat/<bot>/send   aliases for the "main" thread
   const chatMatch = url.pathname.match(/^\/api\/chat\/([^/]+)(?:\/(.*))?$/)
@@ -140,6 +142,19 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         }
       }
 
+      // A tap on a decision card ({ card, choice }): the person's answer, appended once (answerCard() in chat.ts).
+      const answerInto = async (thread: string): Promise<Response> => {
+        if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+        const body = (await req.json().catch(() => ({}))) as { card?: unknown; choice?: unknown; surface?: unknown }
+        try {
+          const rec = await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface) })
+          return Response.json({ ok: true, id: rec.id, thread }, nostore)
+        } catch (err) {
+          if (err instanceof ReactionError) return Response.json({ error: err.message }, { status: err.status })
+          throw err
+        }
+      }
+
       if (rest === 'threads') {
         if (req.method === 'POST') {
           const body = (await req.json().catch(() => ({}))) as { id?: string }
@@ -155,12 +170,13 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         return attachmentResponse(abs, req.headers.get('range'))
       }
 
-      const tMatch = rest.match(/^threads\/([^/]+)(?:\/(send|attach|react|search))?$/)
+      const tMatch = rest.match(/^threads\/([^/]+)(?:\/(send|attach|react|answer|search))?$/)
       if (tMatch) {
         const tid = decodeURIComponent(tMatch[1]!)
         if (tMatch[2] === 'send') return sendInto(tid)
         if (tMatch[2] === 'attach') return attachInto(tid)
         if (tMatch[2] === 'react') return reactInto(tid)
+        if (tMatch[2] === 'answer') return answerInto(tid)
         if (tMatch[2] === 'search') {
           if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
           const found = await searchThread(home, botName, tid, {

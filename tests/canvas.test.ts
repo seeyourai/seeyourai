@@ -446,7 +446,7 @@ describe('over stdio, as Claude Code runs it', () => {
     try {
       await s.handshake()
       const tools = ((await s.call('tools/list')) as { tools: { name: string; description: string }[] }).tools
-      expect(tools.map(t => t.name)).toEqual(['reply', 'react', 'canvas'])
+      expect(tools.map(t => t.name)).toEqual(['reply', 'react', 'ask', 'canvas'])
       const canvas = tools.find(t => t.name === 'canvas')!
       // The description teaches: say it aloud, glanceable, identifiers, prefer a view.
       expect(canvas.description.split('\n').length).toBeLessThanOrEqual(10)

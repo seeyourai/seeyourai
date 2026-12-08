@@ -14,6 +14,7 @@ import type { EnvRecord } from '../bot/env-file.ts'
 import { addNewest, relation } from './similar.ts'
 import { cleanLabel, sanitizeLine } from './talk-clean.ts'
 import { MAX_ACTIVITY_CHARS, MAX_TOLD_CHARS, parseToldLine, TOLD_KINDS, toldKey, type Told, unanswered } from './talk-told.ts'
+import { answerWords } from '../channels/chat-decision.ts'
 
 /** The journal's path inside the bot's memory folder. */
 export const JOURNAL_FILE = 'talk-journal.md'
@@ -177,6 +178,9 @@ function dropHeader(text: string): string {
 export function spokenText(direction: 'in' | 'out', raw: string): string {
   let t = raw.replace(/\r\n?/g, '\n')
   if (direction === 'in') t = dropHeader(t.replace(SPOKEN_SUFFIX_RE, '').trimStart())
+  // A tap on a decision card says the choice, not the bracketed form the bot is sent.
+  const picked = direction === 'in' ? answerWords(t.trim()) : null
+  if (picked) return picked
   return t
     .split('\n')
     .map(l => {

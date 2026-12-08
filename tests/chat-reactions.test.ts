@@ -445,7 +445,7 @@ describe('web channel server, run for real (stdio MCP)', () => {
     try {
       await s.handshake()
       const tools = ((await s.call('tools/list')) as { tools: { name: string }[] }).tools.map(t => t.name)
-      expect(tools).toEqual(['reply', 'react', 'canvas'])
+      expect(tools).toEqual(['reply', 'react', 'ask', 'canvas'])
       const tool = (name: string, args: object) => s.call('tools/call', { name, arguments: args }) as Promise<{ isError?: boolean }>
 
       // The bot reacts to the human's question.

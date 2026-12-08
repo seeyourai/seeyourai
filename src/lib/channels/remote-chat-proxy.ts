@@ -128,6 +128,7 @@ function cleanHits(raw: unknown): SearchHit[] {
  *   GET  threads/<tid>          read (?after=&waitMs= long-poll, emulated for older peers)
  *   POST threads/<tid>/send     send { text }  POST threads/<tid>/attach  multipart
  *   POST threads/<tid>/react    react { target, emoji, remove? }
+ *   POST threads/<tid>/answer   a tap on a decision card { card, choice }
  *   GET  threads/<tid>/search   ?q=&limit= (an older peer answers 404: the page says search is not there yet)
  *   GET  attachments/<id>       a stored file (Range passes through)
  *   GET  ''  / POST send        the "main" thread aliases
@@ -251,6 +252,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
         if (op === 'send') return await send(peer, addr, tid, req)
         if (op === 'attach') return await attach(peer, addr, tid, req)
         if (op === 'react') return await react(peer, addr, tid, req)
+        if (op === 'answer') return await answer(peer, addr, tid, req)
         if (op === 'search') {
           if (m !== 'GET') throw new ProxyError(405, 'GET only')
           const q = normalizeQuery(url.searchParams.get('q'))
@@ -341,6 +343,22 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     if (b.remove !== undefined) out.remove = b.remove
     const res = await call(peer, addr.bot, ['threads', tid, 'react'], {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(out), timeout: writeTimeoutMs,
+    })
+    const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
+    return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
+  }
+
+  async function answer(peer: RemotePeer, addr: { bot: string; address: string }, tid: string, req: Request): Promise<Response> {
+    if (req.method.toUpperCase() !== 'POST') throw new ProxyError(405, 'POST only')
+    const raw = await readCapped(req, 4096)
+    let b: { card?: unknown; choice?: unknown; surface?: unknown }
+    try { b = JSON.parse(new TextDecoder().decode(raw)) as typeof b } catch { throw new ProxyError(400, 'expected JSON { card, choice }') }
+    if (typeof b?.card !== 'string' || !MSG_ID_RE.test(b.card)) throw new ProxyError(400, 'bad card message id')
+    if (typeof b.choice !== 'number' || !Number.isInteger(b.choice) || b.choice < 0 || b.choice > 9) throw new ProxyError(400, 'choice must be a small whole number')
+    const surface = parseSurface(b.surface)
+    // Re-serialised: only these fields cross.
+    const res = await call(peer, addr.bot, ['threads', tid, 'answer'], {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ card: b.card, choice: b.choice, ...(surface ? { surface } : {}) }), timeout: writeTimeoutMs,
     })
     const body = await json<Record<string, unknown>>(res, `remote host '${peer.name}'`)
     return Response.json({ ...body, bot: addr.address, host: peer.name }, { headers: nostore })
