@@ -25,7 +25,7 @@ const FORM_READY = `!!document.querySelector('[data-testid=sf-preview]') && docu
 const PAUSED_DETAIL = `!!document.querySelector('[data-testid=schedule-actions]') && !!document.querySelector('[data-testid=paused-badge]')`
 
 export const scenes: Scene[] = [
-  shot('schedule-runs', 'Schedules: did each schedule run today, and why not', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [1340, 900], ready: READY, clip: '.card:has(.runs-summary)', pad: [40, 12, 12] }),
+  shot('schedule-runs', 'Schedules: did each schedule run today, and why not', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [1340, 900], ready: READY, clip: '[data-slot=card]:has(.runs-summary)', pad: [40, 12, 12] }),
   shot('schedule-runs-phone', 'Did they run, on a phone', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [390, 844], ready: READY }),
   shot('schedule-list-desktop', 'Schedules: one bot, problems first (desktop)', 'schedule-runs', {
     motion: 'reduce', path: '/schedules', size: [1100, 540], storage: LIST_PREFS,
@@ -53,7 +53,7 @@ export const scenes: Scene[] = [
     final: `!!document.querySelector('[data-testid=sf-save]')`,
   }),
   shot('schedule-actions-desktop', "A paused schedule's page: edit, run now, resume, delete (desktop)", 'schedule-runs', {
-    motion: 'reduce', path: '/schedules/helperbot/photo-sort', size: [1100, 700], ready: PAUSED_DETAIL, clip: '.sd > .card', pad: [12, 12, 12],
+    motion: 'reduce', path: '/schedules/helperbot/photo-sort', size: [1100, 700], ready: PAUSED_DETAIL, clip: '.sd > [data-slot=card]', pad: [12, 12, 12],
   }),
   shot('schedule-actions-phone', "A paused schedule's page: edit, run now, resume, delete (phone)", 'schedule-runs', {
     motion: 'reduce', path: '/schedules/helperbot/photo-sort', size: [390, 844], ready: PAUSED_DETAIL, trim: true,

@@ -12,6 +12,7 @@ import { UpdateBanner } from './UpdateBanner.tsx'
 import { useEffect, type ReactNode } from 'react'
 import type { Route } from '../App.tsx'
 import { botTabHref } from '../bot-tabs.ts'
+import { navigate } from '../hooks.ts'
 import { pageOf } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
 import { useReplyAlert } from '../useReplyAlert.ts'
@@ -22,6 +23,7 @@ import { NavMenu } from './NavMenu.tsx'
 import { OpenInAppBar } from './OpenInApp.tsx'
 import { Wordmark } from './Wordmark.tsx'
 import { SidebarProvider } from './ui/sidebar.tsx'
+import { Tabs, TabsList, TabsTrigger } from './ui/tabs.tsx'
 import { TooltipProvider } from './ui/tooltip.tsx'
 
 // Where the header says you are: the page, or the bot's name on its page.
@@ -50,11 +52,12 @@ function PageHead({ route }: { route: Route }) {
   const page = pageOf(route.tab)
   if (page.dest === 'schedules') {
     return (
-      <nav className="view-switch" aria-label="Schedules as">
-        {(['schedules', 'week'] as const).map(id => (
-          <Link key={id} className={route.tab === id ? 'on' : ''} to={pageOf(id).path} current={route.tab === id}>{id === 'week' ? 'Week' : 'List'}</Link>
-        ))}
-      </nav>
+      // The week grid is for a wide screen; a phone has the list (/schedules/week still opens).
+      <Tabs value={route.tab} onValueChange={v => navigate(pageOf(v as 'schedules' | 'week').path)} className="mb-3.5 max-desk:hidden">
+        <TabsList aria-label="Schedules as" className="h-10">
+          {(['schedules', 'week'] as const).map(id => <TabsTrigger key={id} value={id} className="px-4">{id === 'week' ? 'Week' : 'List'}</TabsTrigger>)}
+        </TabsList>
+      </Tabs>
     )
   }
   return null

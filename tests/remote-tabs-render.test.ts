@@ -115,7 +115,7 @@ describe('the Schedules tab of a bot on another computer', () => {
     const html = parts(REMOTE)
     for (const words of ['plant-check', 'morning-brief', '0 8 * * *', 'no reply', '6 of 7 ran']) expect(html).toContain(words)
     expect(html).not.toContain('href=')
-    expect(html).not.toContain('class="go"')
+    expect(html).not.toContain('class="go ')
     expect(html).not.toContain('row-link')
   })
   test('a local bot\'s rows are links, as before', () => {

@@ -7,6 +7,9 @@ import { api, clock, type CalDay, type CalEvent } from '../api.ts'
 import { botColor } from '../bot-identity.ts'
 import { usePoll } from '../hooks.ts'
 import { Panel } from '../components/basics.tsx'
+import { Badge } from '@/components/ui/badge'
+import { Section } from '../components/Section.tsx'
+import { cn } from '@/lib/utils'
 
 const HOUR_PX = 44
 const BLOCK_PX = 26
@@ -52,11 +55,11 @@ function DayColumn({ day, startHour, endHour, recurringCount }: {
 
   return (
     <div className="flex-1 min-w-[116px]">
-      <div className="row between mb-1.5 px-0.5">
-        <span className={isToday ? 'small font-bold text-fg' : 'small font-normal text-dim'}>
+      <div className="mb-1.5 flex items-center justify-between px-0.5">
+        <span className={cn('text-xs', isToday ? 'font-bold text-fg' : 'font-normal text-dim')}>
           {day.weekday} {day.day}
         </span>
-        {recurringCount > 0 && <span className="tag" title="always-on routines firing this day">{recurringCount}∞</span>}
+        {recurringCount > 0 && <Badge variant="outline" title="always-on routines firing this day">{recurringCount}∞</Badge>}
       </div>
       <div
         className={`relative h-(--h) border border-line rounded-ctl ${isToday ? 'bg-[color-mix(in_srgb,var(--brand)_5%,transparent)]' : 'bg-surface'}`}
@@ -76,7 +79,7 @@ function DayColumn({ day, startHour, endHour, recurringCount }: {
               className="absolute top-(--t) left-(--l) w-(--w) h-[26px] bg-raised border-l-3 border-l-(color:--c) rounded-[4px] py-0.5 px-[5px] overflow-hidden text-[10.5px] leading-[1.15] cursor-default"
               style={{ '--t': `${Math.max(0, p.top)}px`, '--l': `calc(${p.lane * w}% + 2px)`, '--w': `calc(${w}% - 4px)`, '--c': botColor(p.ev.bot) } as CSSProperties}
             >
-              <div className="mono-sm faint text-[9px]">{clock(p.ev.iso)}</div>
+              <div className="font-mono text-[9px] text-faint">{clock(p.ev.iso)}</div>
               <div className="overflow-hidden text-ellipsis whitespace-nowrap">{p.ev.schedule}</div>
             </div>
           )
@@ -98,10 +101,9 @@ export function GridView() {
         const recurringByDay = (key: string) => cal.recurring.filter(r => r.daysActive.includes(key)).length
 
         return (
-          <>
-            <div className="h2">This week</div>
+          <Section title="This week">
             <div className="overflow-x-auto">
-              <div className="row gap-1.5 items-start min-w-[760px]">
+              <div className="flex min-w-[760px] items-start gap-1.5">
                 {/* hour gutter */}
                 <div className="flex-none w-10 pt-6.5">
                   {Array.from({ length: endHour - startHour }, (_, i) => (
@@ -115,11 +117,11 @@ export function GridView() {
                 ))}
               </div>
             </div>
-            <div className="tiny faint mt-2.5">
+            <div className="mt-0.5 text-[11px] text-faint">
               Discrete firings are placed at their time. The <b>N∞</b> chip counts always-on routines
               firing throughout that day — see Schedule for their cadence.
             </div>
-          </>
+          </Section>
         )
       }}
     </Panel>
