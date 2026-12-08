@@ -117,7 +117,7 @@ export interface BotModelInfo {
   effort: { level: string; source: string }
   /** An Antigravity or Grok Build bot (BOT_HARNESS): the model comes from its hooks. */
   harness?: 'antigravity' | 'grok'
-  /** A bot on a provider (Ollama): its model is set in its provider settings, not by the dropdown. */
+  /** A bot on a provider (Ollama): `configured` is its BOT_PROVIDER_MODEL, and the list is what its Ollama has installed. */
   provider?: boolean
   /** With ?choices=1: the models its tool lists (lib/harness/model-choices.ts); error when the tool could not be run. */
   choices?: { models: { id: string; label: string }[]; at: string | null; error?: string }

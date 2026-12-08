@@ -22,5 +22,6 @@ export const scenes: Scene[] = [
   }),
   { name: 'settings-grok-phone', file: 'settings-grok-phone.webp', about: "Settings: scoutbot's Runs on says Grok Build, with its model and how it is reached (phone)", stage: 'grok', shoot: runsOn },
   { name: 'settings-grok-model-phone', file: 'settings-grok-model-phone.webp', about: "Settings: scoutbot's Model dropdown lists what `grok models` names, System default first (phone)", stage: 'grok', shoot: env => modelListOf(env, 'scoutbot') },
+  { name: 'settings-ollama-model-phone', file: 'settings-ollama-model-phone.webp', about: "Settings: gardenbot's Model dropdown lists the models installed in its Ollama, with sizes and no System default (phone)", stage: 'ollama', shoot: env => modelListOf(env, 'gardenbot', 3) },
   { name: 'settings-claude-model-phone', file: 'settings-claude-model-phone.webp', about: "Settings: helperbot's Model & effort dropdown lists Claude Code's model aliases, System default first (phone)", stage: 'grok', shoot: env => modelListOf(env, 'helperbot') },
 ]
