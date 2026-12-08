@@ -68,6 +68,7 @@ export const STAGES = {
     // tools/capacity/stage.ts keeps its home one folder down.
     env: root => ({ HOME: `${root}/home`, SEEYOURAI_HOME: `${root}/home/.seeyourai`, SEEYOURAI_TEST_HOME: `${root}/home/.seeyourai`, CLAUDE_CONFIG_DIR: `${root}/home/.claude` }),
   },
+  'bot-groups': { host: 'demo-host', port: 4390, about: 'gardenbot is the lead; groups Home (helperbot) and Projects (tripbot); kitebot in none, under Other bots' },
   'lead-bot': { host: 'demo-host', port: 4389, about: 'gardenbot is the lead bot, helperbot is shown as "Garden helper" (letters GH), tripbot is plain' },
   'terminal-attach': { host: 'demo-host', port: 4389, about: 'helperbot running with a short pane, and the command to open its tmux session on this computer' },
   'lead-bot-scope': { module: 'lead-bot', arg: 'scope', host: 'demo-host', port: 4390, about: 'gardenbot is the lead bot with full scope, and has asked to change the model of Garden helper and tripbot to sonnet' },

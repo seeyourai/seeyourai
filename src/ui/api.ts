@@ -21,6 +21,7 @@ import type { Board, BoardAction, Priority } from '../lib/bot/board-model.ts'
 import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
 import { feedUrl } from './board-timeline.ts'
 import type { PromptView } from './permission-card.ts'
+import type { BotGroup } from '../lib/bot/bot-groups-shape.ts'
 import type { SpeedRecord, SpeedReport } from '../../packages/talk-sdk/src/browser/call-speed.ts'
 import type { PermissionModeName, PermissionSummary } from '../lib/bot/permission-label.ts'
 export type { ActivityEvent }
@@ -977,6 +978,10 @@ export const api = {
   /** The name every page shows for the bot (BOT_DISPLAY_NAME; commands/bot-rename.ts); '' = its ID again. Its ID, folder and mail address stay. */
   setDisplayName: (bot: string, name: string) =>
     postJSON<{ ok: true; bot: string; displayName: string }>(`/api/bot/${encodeURIComponent(bot)}/display-name`, { name }),
+  /** The owner's bot groups (commands/bot-groups.ts): none = []. */
+  botGroups: () => getJSON<{ groups: BotGroup[] }>('/api/bot-groups'),
+  /** Replace the bot groups (full access); answers what was saved. */
+  setBotGroups: (groups: BotGroup[]) => requestJSON<{ groups: BotGroup[] }>('/api/bot-groups', { method: 'PUT', json: { groups } }),
   /** Make this the lead bot (`lead: true`, replacing any other) or stop it being one; answers the lead bot now (commands/bot-lead.ts). */
   setLead: (bot: string, lead: boolean) =>
     postJSON<{ ok: true; bot: string; lead: string | null; fullScope: boolean }>(`/api/bot/${encodeURIComponent(bot)}/lead`, { lead }),
