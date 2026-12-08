@@ -30,7 +30,7 @@ import { PermissionNotice } from '../components/PermissionNotice.tsx'
 import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
 import { ChatSearchButton, useBotChatSearch } from '../components/ChatSearchBar.tsx'
 import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
-import { BotConfigPanel, BotLinksPanel, ChannelStatusPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
+import { BotConfigPanel, BotLinksPanel, BotSkillsPanel, ChannelStatusPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
 import { AgendaView } from './AgendaView.tsx'
 
 export { TerminalLink }
@@ -97,6 +97,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 <BotLinksPanel bot={bot} />
                 <ModelEffortPanel bot={bot} />
                 <ChannelStatusPanel key={life} bot={bot} />
+                <BotSkillsPanel key={`skills-${bot}`} bot={bot} />
                 <BotConfigPanel bot={bot} />
                 <div className="mt-4.5 text-xs text-faint">
                   Folder <span className="font-mono text-xs break-all">{inv.dir}</span>
