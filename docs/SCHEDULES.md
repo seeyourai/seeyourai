@@ -42,6 +42,17 @@ Keep bodies short and link to files in the brain for detail.
 `seeyourai schedules` lists what is declared (a paused one says so); `seeyourai schedule <bot> <name>`
 runs one now.
 
+A bot (or you, from a shell) can make and drop a schedule without editing files:
+
+```sh
+seeyourai schedules add helperbot --title "Water the tomatoes" --cron "0 8 * * 1-5" --prompt "Remind Alex to water the tomatoes."
+seeyourai schedules remove helperbot water-the-tomatoes   # moved to schedules/.trash/, not erased
+```
+
+`add` checks the cron line, makes the name from the title and never overwrites a file of that name. It is
+what a bot uses when it offers to [make something a routine](https://github.com/seeyourai/seeyourai/blob/main/.agents/skills/seeyourai/SKILL.md)
+and the owner says yes; the schedule then shows in the dashboard's Schedules tab.
+
 ## Did they run?
 
 The dashboard's Schedule page shows each schedule's last run, and above them a line
