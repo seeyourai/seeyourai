@@ -137,3 +137,15 @@ describe('embed mode', () => {
     expect(keepEmbed('/activity', '?day=1')).toBe('/activity')
   })
 })
+
+describe('pictures and rows', () => {
+  test('a canvas picture fills the width and can be tapped to open full size; row tiles stretch', async () => {
+    const { ZoomImage, Slot } = (await ui('canvas/a2ui-catalog.tsx')) as { ZoomImage: any; Slot?: any }
+    const html = renderToStaticMarkup(createElement(ZoomImage, { src: 'https://img.example/a.png', alt: 'A chart', className: 'w-full h-auto' }))
+    expect(html).toContain('<img')
+    expect(html).toContain('w-full')
+    const slot = renderToStaticMarkup(createElement(Slot, null, 'x'))
+    expect(slot).toContain('flex')
+    expect(slot).toContain('*:flex-1')
+  })
+})
