@@ -88,9 +88,16 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    `components/form-parts.tsx`. The `.nb`, `.pick`, `.inset`, `.consent`, `.step*`, `.done-row`, `.answers`,
    `.field.wide`, `.field-err`, `.choice`, `.talk-explainer`, `.speech-*` (but the chat's sticky `.speech-do`) and
    `.bar.busy` rules are gone; `.field` stays for the Telegram panel.
-7. **Chat** (`ChatThread.tsx`, `chat-media-parts.tsx`, `MediaViewer.tsx`): large, ~740 lines and the
-   most hand-tuned CSS (bubbles, the composer, the viewer); last, and only the controls (buttons,
-   menus, the composer's fields), not the bubbles.
+7. 🟡 **Chat controls** (done: the composer in `ChatThread.tsx`, and `MediaViewer.tsx`): the message box is `Textarea` (or
+   `Input` for the one-line Talk box, `field-sizing-fixed` because the composer sets the height itself), the paperclip, Send
+   and "Cancel reply" round `Button`s (44px), the remove (x) on a staged file a small `Button`, the viewer's Save, Close
+   and arrows `Button`s (Save is `Button asChild` over the download link) in the viewer's own white-on-dark look. The
+   `.chat-input`, `.chat-send`, `.chat-attach`, `.chat-staged-x`, `.chat-replying-x`, `.chat-viewer-btn` and
+   `.chat-viewer-nav` rules are gone; those names stay as marker class names the media scenes look for, and `.chat-composer
+   .psdk-mini` (the talk kit's microphone) keeps its round size. **Still hand-made, by design:** the reaction picker (an inline
+   row over a bubble with its own press-outside handling, not a menu), the reaction chips, the react button, the quote header,
+   the event/fold lines and the album/video overlay buttons in `chat-media-parts.tsx`; they are the bubbles' own and move with
+   a later pass. Not moved: the bubbles and message layout.
 8. **The app shell** (`AppLayout.tsx`, `NavMenu.tsx`): the phone Menu becomes a `Sheet`; after the pages,
    since every picture shows it.
 
