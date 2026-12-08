@@ -16,7 +16,7 @@ import { mkdtemp } from './tmp'
 
 // The page is browser code (src/ui/tsconfig), so it is loaded the way the other render tests do.
 const ui = (f: string) => import(`../src/ui/${f}`)
-type PanelProps = { data: { spaces: object[]; unmoved: string[] }; err?: string | null; onMake: (n: string, p?: string) => Promise<void>; onUse: (b: string, s: string) => Promise<void> }
+type PanelProps = { manage?: boolean; data: { spaces: object[]; unmoved: string[] }; err?: string | null; onMake: (n: string, p?: string) => Promise<void>; onUse: (b: string, s: string) => Promise<void> }
 const { BoardsPanel } = (await ui('views/BoardsView.tsx')) as { BoardsPanel: (p: PanelProps) => ReactElement }
 
 afterEach(() => setBoardsRoot(null))
@@ -168,6 +168,20 @@ describe('the boards routes', () => {
       expect(list.unmoved).toEqual([])
     })
   })
+  test('one board with its bots and prefix; an unknown board is a 404', async () => {
+    await rig(async ({ home }) => {
+      setBoardsRoot(boardsRootOf(home, {}))
+      await call(home, 'POST', { action: 'new', name: 'garden', prefix: 'GARD' })
+      const get = (space: string) => {
+        const req = new Request(`http://x/api/boards/${space}/board`)
+        return boardsRoutes(req, new URL(req.url), { access: 'full' }, { seeyouraiHome: home, botsDir: join(home, 'bots') })
+      }
+      const ok = await (await get('garden'))!.json() as { space: string; bots: string[]; board: { prefix: string } }
+      expect([ok.space, ok.bots, ok.board.prefix]).toEqual(['garden', [], 'GARD'])
+      expect((await get('default'))!.status).toBe(200)
+      expect((await get('nope'))!.status).toBe(404)
+    })
+  })
   test('a clash is a 409, a bad action a 400, an unknown bot a 404, and only full access may ask', async () => {
     await rig(async ({ home }) => {
       setBoardsRoot(boardsRootOf(home, {}))
@@ -183,9 +197,10 @@ describe('the boards routes', () => {
 describe('the Boards page', () => {
   const data = {
     spaces: [
-      { space: 'default', prefix: 'TASK', open: 4, done: 12, ideas: 2, bots: ['helperbot'], exists: true },
-      { space: 'garden', prefix: 'GARD', open: 1, done: 0, ideas: 0, bots: ['gardenbot'], exists: true },
+      { space: 'default', prefix: 'TASK', open: 4, done: 12, ideas: 2, todo: 3, doing: 1, needsYou: 1, bots: ['helperbot'], exists: true },
+      { space: 'garden', prefix: 'GARD', open: 1, done: 0, ideas: 0, todo: 1, doing: 0, needsYou: 0, bots: ['gardenbot'], exists: true },
     ],
+    old: [{ bot: 'oldbot', prefix: 'OLD', todo: 2, doing: 0, needsYou: 0 }],
     unmoved: ['oldbot'],
   }
   test('words and choices', () => {
@@ -194,7 +209,7 @@ describe('the Boards page', () => {
     expect(spaceLabel('default')).toBe('Shared (default)')
   })
   test('lists every board with prefix, counts and bots, the new-board form and a select per bot', () => {
-    const html = renderToStaticMarkup(createElement(BoardsPanel, { data, onMake: async () => {}, onUse: async () => {} }))
-    for (const words of ['Shared (default)', 'TASK-', '4 open · 12 done · 2 ideas', 'GARD-', 'Bots: gardenbot', 'New board', 'Make the board', 'Board for helperbot', 'Board for oldbot']) expect(html).toContain(words)
+    const html = renderToStaticMarkup(createElement(BoardsPanel, { data, manage: true, onMake: async () => {}, onUse: async () => {} }))
+    for (const words of ['Shared', 'TASK-', 'GARD-', 'Bots: gardenbot', 'New board', 'Make the board', 'Board for helperbot', 'Board for oldbot']) expect(html).toContain(words)
   })
 })

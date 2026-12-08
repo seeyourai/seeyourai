@@ -3,17 +3,30 @@
 // (`default` = the shared one). Nothing is deleted or moved. Full access only: card counts and bot names are the owner's.
 
 import { botRefs } from '../lib/bot/bot-roster.ts'
-import { BoardError } from '../lib/bot/board.ts'
+import { BoardError, loadBoard } from '../lib/bot/board.ts'
+import { boardDir, DEFAULT_SPACE, getBoardsRoot, isBoardFolder, SPACE_RE } from '../lib/bot/board-spaces.ts'
+import { join } from 'node:path'
 import { listBoards, newSpace, useSpace } from '../lib/bot/board-manage.ts'
 import { errorText, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
 
 export async function boardsRoutes(req: Request, url: URL, ctx: RouteCtx, o: { botsDir?: string; seeyouraiHome?: string }): Promise<Response | null> {
-  if (url.pathname !== '/api/boards') return null
+  const one = /^\/api\/boards\/([^/]+)\/board$/.exec(url.pathname)
+  if (url.pathname !== '/api/boards' && !one) return null
   const denied = requireFull(ctx.access)
   if (denied) return denied
   if (req.method !== 'GET' && req.method !== 'POST') return no('GET or POST only', 405)
   try {
     const refs = await botRefs(knownBots(o))
+    if (one) {
+      if (req.method !== 'GET') return no('GET only', 405)
+      const space = decodeURIComponent(one[1]!)
+      const root = getBoardsRoot()
+      if (!root || !SPACE_RE.test(space) || (space !== DEFAULT_SPACE && !isBoardFolder(join(root, space)))) return no('no such board', 404)
+      const on = refs.filter(r => boardDir(r.dir) === join(root, space))
+      // A board no bot works on is read through a path that names it (lib/bot/board-spaces.ts boardDir, step 1).
+      const board = await loadBoard(on[0]?.dir ?? join(root, '..', space), on[0]?.name ?? space)
+      return Response.json({ space, bots: on.map(r => r.name), board }, nostore)
+    }
     if (req.method === 'GET') return Response.json(await listBoards(refs), nostore)
     const b = (await req.json().catch(() => null)) as { action?: unknown; name?: unknown; prefix?: unknown; bot?: unknown; space?: unknown } | null
     const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')

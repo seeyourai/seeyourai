@@ -268,6 +268,18 @@ describe('the column, drawn', () => {
     expect(html).toContain('opacity-60')
   })
 
+  test('Boards sits right under Everything and above the bots, and is not in Other', () => {
+    prime()
+    const html = draw('/boards')
+    const at = (m: string) => html.indexOf(m)
+    expect(at('data-testid="sidebar-everything"')).toBeGreaterThan(-1)
+    expect(at('data-testid="sidebar-boards"')).toBeGreaterThan(at('data-testid="sidebar-everything"'))
+    expect(at('data-testid="sidebar-bot"')).toBeGreaterThan(at('data-testid="sidebar-boards"'))
+    expect(html).toMatch(/aria-current="page"[^>]*data-testid="sidebar-boards"|data-testid="sidebar-boards"[^>]*aria-current="page"/)
+    // The pages below the bots no longer list it.
+    expect(html.slice(at('data-testid="sidebar-places"'))).not.toContain('href="/boards"')
+  })
+
   test('on Home, Everything is the current row; Setup and the canvas frame have no column', () => {
     prime()
     const home = draw('/')
