@@ -6,6 +6,8 @@
 import { readFile } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
+import { brainRoot } from '../lib/core/brain-root.ts'
+import { tildeify } from '../lib/core/paths.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import { BotBusyError, botBusy } from '../lib/bot/bot-lock.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
@@ -337,7 +339,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     }
     if (newPath === 'new-bot' && req.method === 'GET') {
       const home = create.home ?? homedir()
-      return Response.json({ host: (d.hostName ?? hostname)().split('.')[0], user: userInfo().username, botsFolder: join(home, 'bots').replace(home, '~'), consent: CONSENT, replies: REPLIES, minContext: MIN_CONTEXT }, nostore)
+      return Response.json({ host: (d.hostName ?? hostname)().split('.')[0], user: userInfo().username, botsFolder: tildeify(join(brainRoot(create.seeyouraiHome), 'bots'), home), consent: CONSENT, replies: REPLIES, minContext: MIN_CONTEXT }, nostore)
     }
     if (newPath) {
       const body = request(await req.json().catch(() => null))
@@ -520,6 +522,8 @@ function request(v: unknown): NewBotRequest | null {
   return {
     name: str('name') ?? '', where: (str('where') ?? '') as NewBotRequest['where'],
     ...(str('template') !== undefined ? { template: str('template') } : {}),
+    ...(str('displayName') !== undefined ? { displayName: str('displayName') } : {}),
+    ...(str('id') !== undefined ? { id: str('id') } : {}),
     purpose: str('purpose'), dir: str('dir'), repo: str('repo'),
     provider: provider === 'ollama' ? 'ollama' : 'claude',
     model: str('model'), context: str('context'), replies: str('replies'),

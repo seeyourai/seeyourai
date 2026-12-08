@@ -10,13 +10,13 @@ const FILL = `(() => {
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v)
     el.dispatchEvent(new Event('input', { bubbles: true }))
   }
-  type('nb-name', 'helperbot')
+  type('nb-display', "Helper's Bot") // the username fills itself in: helpers-bot
   type('nb-purpose', 'Keeps the notes in this folder tidy and answers questions about them.')
   const consent = document.querySelector('[data-testid=consent] [role=switch]')
   if (consent.getAttribute('aria-checked') !== 'true') consent.click()
 })()`
 const READY = `!!document.getElementById('nb-name') && !!document.querySelector('[data-testid=machine]') && document.querySelector('[data-testid=machine]').innerText.includes('Logged in to Claude')`
-const DONE = `document.querySelector('[data-testid=will]').innerText.includes('helperbot') && /Create/.test([...document.querySelectorAll('[data-testid=create]')].map(b => b.innerText).join(' ')) && !document.querySelector('[data-testid=create]').disabled`
+const DONE = `document.querySelector('[data-testid=will]').innerText.includes('helpers-bot') && /Create/.test([...document.querySelectorAll('[data-testid=create]')].map(b => b.innerText).join(' ')) && !document.querySelector('[data-testid=create]').disabled`
 const form = { motion: 'reduce', path: '/new', size: [900, 1500], ready: READY, act: FILL, then: DONE, trim: true } as const
 
 // Setup, with what the machine says made up (it is a page of a live check): every check passes, nobody is

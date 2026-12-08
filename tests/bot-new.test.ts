@@ -45,7 +45,10 @@ const deps = (over: Partial<NewBotDeps> = {}): NewBotDeps => ({
   ready: { which: () => '/usr/bin/claude', path: async () => null },
   ...over,
 })
-const req = (over: Partial<NewBotRequest> = {}): NewBotRequest => ({ name: 'scout', purpose: 'Keeps the notes tidy.', where: 'new', consent: true, ...over })
+const ID = `bot_${'ab12'.repeat(8)}`
+/** Where a new bot goes by default: <brain>/bots/<its ID>. */
+const newDir = () => join(bh, 'brain', 'bots', ID)
+const req = (over: Partial<NewBotRequest> = {}): NewBotRequest => ({ id: ID, name: 'scout', purpose: 'Keeps the notes tidy.', where: 'new', consent: true, ...over })
 const envOf = (name = 'scout') => parseEnvFile(readFileSync(join(bh, 'bots', `${name}.env`), 'utf8'))
 const renderEnvKeys = (r: { envPath: string }) => Object.keys(parseEnvFile(readFileSync(r.envPath, 'utf8')))
 /** Everything under the test's folder. */
@@ -154,9 +157,22 @@ describe('the request', () => {
   })
 })
 
+describe('the display name', () => {
+  test('is saved at creation where Settings > Name keeps it; a bad one stops the plan', async () => {
+    expect((await planBot(req({ displayName: 'x'.repeat(61) }), deps())).errors.displayName).toBeString()
+    await createBot(req({ displayName: "Scout's Notes" }), deps())
+    expect(envOf().BOT_DISPLAY_NAME).toBe("Scout's Notes")
+  })
+
+  test('none given: no display name is kept, its username shows', async () => {
+    await createBot(req(), deps())
+    expect(envOf().BOT_DISPLAY_NAME).toBeUndefined()
+  })
+})
+
 describe('templates', () => {
   test('the default template is today\'s AGENTS.md, byte for byte', async () => {
-    const dir = join(home, 'bots', 'scout')
+    const dir = newDir()
     await createBot(req({ template: 'assistant' }), deps())
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.'))
     expect(existsSync(join(dir, 'memory'))).toBe(false)
@@ -175,7 +191,7 @@ describe('templates', () => {
 
   test('a template writes its starter files and its section into a new bot', async () => {
     await createBot(req({ template: 'project' }), deps())
-    const dir = join(home, 'bots', 'scout')
+    const dir = newDir()
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('## How you work on your project')
     expect(readFileSync(join(dir, 'memory', 'MEMORY.md'), 'utf8')).toContain('project.md')
     expect(existsSync(join(dir, 'memory', 'project.md'))).toBe(true)
@@ -193,7 +209,7 @@ describe('templates', () => {
     const p = await planBot(req({ template: 'wizard' }), deps())
     expect(p.errors.template).toBe("There is no template called 'wizard'. The templates are: assistant, project, researcher.")
     await expect(createBot(req({ template: 'wizard' }), deps())).rejects.toThrow(/assistant, project, researcher/)
-    expect(existsSync(join(home, 'bots', 'scout'))).toBe(false)
+    expect(existsSync(newDir())).toBe(false)
   })
 
   test('the list names every template', () => {
@@ -205,7 +221,7 @@ describe('templates', () => {
 describe('create', () => {
   test('a Claude bot: folder, channels, declaration, shortcut', async () => {
     const r = await createBot(req(), deps())
-    const dir = join(home, 'bots', 'scout')
+    const dir = newDir()
     expect(r).toEqual({ name: 'scout', dir, envPath: join(bh, 'bots', 'scout.env'), shortcut: { link: join(bin, 'scout') }, warnings: [] })
     expect(envOf().BOT_DIR).toBe(dir)
     expect(envOf().BOT_CMD).toBe('claude --permission-mode auto --no-chrome --remote-control --dangerously-load-development-channels server:mail server:web')
@@ -656,7 +672,7 @@ describe('seeyourai bot new', () => {
     const r = await newBotRequest([], deps(), o)
     expect(r).toMatchObject({ name: 'scout', where: 'new', purpose: 'Keeps notes.', provider: 'claude', consent: true })
     expect(o.said.join('\n')).toContain('auto mode')
-    expect(o.said.join('\n')).toContain(`Make the folder ${join(home, 'bots', 'scout')}`)
+    expect(o.said.join('\n')).toMatch(/Make the folder .*\/brain\/bots\/bot_[0-9a-f]{32}/)
   })
 
   test('a service: asked for or a flag, and in what it will do', async () => {

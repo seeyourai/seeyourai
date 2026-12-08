@@ -2,6 +2,7 @@
 // this page asks it as you type and shows what it says.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { usernameFromName } from '../../lib/bot/display-name.ts'
 import { api, ApiError, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
@@ -37,7 +38,6 @@ let draft = EMPTY
 
 const WHERE = [
   ['new', 'A new folder'],
-  ['existing', 'A folder I already have'],
   ['repo', 'A git repository to clone'],
 ] as const
 
@@ -46,6 +46,9 @@ export interface Settled { provider: 'claude' | 'ollama'; model?: string; contex
 
 export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent(name)}` }: { settled?: Settled; madeAt?: (name: string) => string }) {
   const [r, setR] = useState<NewBotRequest>({ ...draft, ...(settled ? { ...settled, where: 'new' as const, repo: '', gitSync: undefined } : {}), consent: false })
+  /** Once the username is edited by hand it is no longer filled in from the name. */
+  const [userEdited, setUserEdited] = useState(false)
+  const [id] = useState(() => `bot_${crypto.randomUUID().replaceAll('-', '')}`) // the shape of lib/bot/bot-id.ts, which needs node:crypto
   const [info, setInfo] = useState<NewBotInfo | null>(null)
   const [plan, setPlan] = useState<NewBotPlan | null>(null)
   /** What `plan` is about: a field typed in since is not called wrong for what it was. */
@@ -70,7 +73,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   useEffect(() => {
     const n = ++asked.current
     const t = setTimeout(() => {
-      api.newBotPlan(r).then(p => { if (n === asked.current) { setPlan(p); setPlanned(r) } }, e => { if (n === asked.current) setErr({ text: e instanceof Error ? e.message : String(e) }) })
+      api.newBotPlan({ ...r, id }).then(p => { if (n === asked.current) { setPlan(p); setPlanned(r) } }, e => { if (n === asked.current) setErr({ text: e instanceof Error ? e.message : String(e) }) })
     }, 250)
     return () => clearTimeout(t)
   }, [r])
@@ -101,7 +104,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
     setBusy(true); setErr(null)
     const name = r.name.trim()
     try {
-      await api.createBot(r)
+      await api.createBot({ ...r, id })
       navigate(madeAt(name))
     } catch (e) {
       const status = e instanceof ApiError ? e.status : 0
@@ -114,13 +117,6 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
       setBusy(false)
     }
   }
-
-  const dirField = (
-    <Field id="nb-dir" label="Folder" error={shown('dir')}>
-      <Input id="nb-dir" value={r.dir} autoCapitalize="off" autoCorrect="off" spellCheck={false}
-        placeholder={r.where === 'existing' ? '/full/path/to/the/folder' : `${info?.botsFolder ?? '~/bots'}/${r.name.trim() || '<name>'}`} onChange={e => set({ dir: e.target.value })} />
-    </Field>
-  )
 
   const replies = (
     <>
@@ -145,8 +141,12 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
     <>
       {!settled && <h1 className="page">New bot{info && <span className="botname-host text-lg"> on {info.host}</span>}</h1>}
       <Card className={cn('gap-0 px-4', settled && 'bg-transparent p-0 ring-0')} data-testid="new-bot">
-        <Field id="nb-name" label="Name" error={shown('name')}>
-          <Input id="nb-name" value={r.name} maxLength={64} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="scout" onChange={e => set({ name: e.target.value })} />
+        <Field id="nb-display" label="Name" hint="what people see; you can change it later in Settings" error={shown('displayName')}>
+          <Input id="nb-display" value={r.displayName ?? ''} maxLength={60} placeholder="Helper's Bot"
+            onChange={e => set({ displayName: e.target.value, ...(userEdited ? {} : { name: usernameFromName(e.target.value) }) })} />
+        </Field>
+        <Field id="nb-name" label="Username" hint="its handle for @ and mail; filled in from the name" error={shown('name')}>
+          <Input id="nb-name" value={r.name} maxLength={64} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="helpers-bot" onChange={e => { setUserEdited(true); set({ name: e.target.value }) }} />
         </Field>
 
         <Field id="nb-purpose" label="What it is for" hint="its AGENTS.md" error={plan?.instructionsFile ? undefined : shown('purpose')}>
@@ -161,12 +161,12 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
             {WHERE.map(([v, title]) => <Pick key={v} name="nb-where" checked={r.where === v} onChange={() => set({ where: v, gitSync: undefined })}>{title}</Pick>)}
           </div>
         </Section>
+        <div className="small muted mt-1" data-testid="where-path">{r.where === 'repo' ? 'Cloned into' : 'In'} your brain folder: {info?.botsFolder ?? '~/brain/bots'}/bot_… (its ID)</div>
         {r.where === 'repo' && (
           <Field id="nb-repo" label="Repository" error={shown('repo')}>
             <Input id="nb-repo" value={r.repo} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://… or git@host:path" onChange={e => set({ repo: e.target.value })} />
           </Field>
         )}
-        {r.where === 'existing' && dirField}
         {r.where !== 'new' && (
           <Toggle className="mt-2" hint="All of it, not only what the bot changes. Leave it off for a project you work in." checked={!!r.gitSync} onCheckedChange={on => set({ gitSync: on })}>Commit and push everything in this folder every minute</Toggle>
         )}
@@ -214,11 +214,10 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         )}
 
         {ollama && settled && r.replies !== 'tool' && <Warn>It answers in plain text: what it wrote last, also about files or tool output, reaches everyone who can open the chat.</Warn>}
-        {(r.where !== 'existing' || !ollama) && (
-          <details className="mt-4" open={(r.where !== 'existing' && !!shown('dir')) || undefined}>
+        {(
+          <details className="mt-4">
             <summary className="small muted">Advanced</summary>
             {ollama && settled && <>{replies}{givesUp}</>}
-            {r.where !== 'existing' && dirField}
             {!ollama && (
               <Toggle className="mt-2" hint="Also reach it from the Claude app. Needs a Claude subscription login." checked={r.remoteControl} onCheckedChange={on => set({ remoteControl: on })}>Remote Control</Toggle>
             )}
@@ -275,7 +274,7 @@ function StartIt({ name, then }: { name: string; then: () => void }) {
   return <><Button variant="outline" size="sm" disabled={busy} onClick={() => void start()}>{busy ? 'Starting…' : 'I signed in: start it'}</Button>{err && <FieldError>{err}</FieldError>}</>
 }
 
-const CALLED: Record<string, string> = { name: 'name', purpose: 'what it is for', dir: 'folder', repo: 'repository', model: 'model', context: 'context', replies: 'how it answers' }
+const CALLED: Record<string, string> = { name: 'username', displayName: 'name', purpose: 'what it is for', dir: 'folder', repo: 'repository', model: 'model', context: 'context', replies: 'how it answers' }
 const missing = (wrong: [string, string][]) => `Still to settle: ${wrong.map(([f]) => CALLED[f] ?? f).join(', ')}.`
 
 /** Made (or being made): what it is really doing, until it can be reached. In setup, `next` is what to do about it. */

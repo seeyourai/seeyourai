@@ -478,6 +478,10 @@ export interface ProviderChoice {
 
 export interface NewBotRequest {
   name: string
+  /** What people see for it; absent = its username. */
+  displayName?: string
+  /** Its permanent ID, made by the page once so the plan and the bot agree. */
+  id?: string
   purpose: string
   where: 'new' | 'existing' | 'repo'
   dir?: string

@@ -3,9 +3,12 @@
 
 import { SIGN_IN_LINE } from '../lib/claude/sign-in.ts'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { parseArgs } from '../lib/core/args.ts'
-import { expandTilde } from '../lib/core/paths.ts'
+import { expandTilde, tildeify } from '../lib/core/paths.ts'
+import { newBotId } from '../lib/bot/bot-id.ts'
+import { brainRoot } from '../lib/core/brain-root.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
 import { chooseModel, chooseReplies } from '../commands/bot-create.ts'
 import { listModels } from '../commands/bot-provider.ts'
@@ -18,10 +21,10 @@ export interface NewCliIO {
   say: (line: string) => void
 }
 
-const NEW_USAGE = 'usage: seeyourai bot new [name] [--dir PATH | --repo URL [--dir PATH]] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
+const NEW_USAGE = 'usage: seeyourai bot new [name] [--dir PATH | --repo URL [--dir PATH]] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
 
 const FLAG: Record<NewBotField, string> = {
-  name: 'name', template: '--template', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', context: '--context', replies: '--replies', consent: '--yes',
+  name: 'name', displayName: '--display-name', template: '--template', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', context: '--context', replies: '--replies', consent: '--yes',
 }
 
 /** Typed at a prompt, a path is relative to where you are. */
@@ -38,7 +41,7 @@ function inUse(dir: string): boolean {
 
 export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO): Promise<NewBotRequest> {
   const { positionals, values, bools } = parseArgs(args, {
-    valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'model', 'context', 'ollama-url', 'replies', 'git-sync', 'template'],
+    valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'model', 'context', 'ollama-url', 'replies', 'git-sync', 'template', 'display-name'],
     boolFlags: ['yes', 'service', 'no-alias', 'no-remote-control', 'no-thinking', 'reuse-retired-id'],
   })
   if (positionals.length > 1) throw new Error(NEW_USAGE)
@@ -55,7 +58,9 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
   if (sync !== undefined && sync !== 'on' && sync !== 'off') throw new Error(`--git-sync is on or off, not '${sync}'`)
 
   const r: NewBotRequest = {
+    id: newBotId(),
     name: positionals[0] ?? '',
+    ...(values['display-name'] !== undefined ? { displayName: values['display-name'] } : {}),
     purpose: values['purpose-file'] !== undefined ? readFileSync(values['purpose-file'] === '-' ? 0 : expandTilde(values['purpose-file']), 'utf8') : values.purpose,
     where: values.repo !== undefined ? 'repo' : values.dir !== undefined && inUse(expandTilde(values.dir)) ? 'existing' : 'new',
     dir: fullPath(values.dir),
@@ -92,7 +97,7 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
     await need('name', 'Name? ', v => { r.name = v }, r.name !== '')
     if (values.dir === undefined && values.repo === undefined) {
       say('Where does it live?')
-      say(`  1) A new folder, ~/bots/${r.name}  (Enter)`)
+      say(`  1) A new folder in your brain, ${tildeify(join(brainRoot(d.seeyouraiHome), 'bots', r.id ?? ''), d.home ?? homedir())}  (Enter)`)
       say('  2) A folder you have')
       say('  3) A git repository, cloned')
       const kinds: Record<string, Where> = { '': 'new', 1: 'new', 2: 'existing', 3: 'repo' }

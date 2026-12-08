@@ -25,6 +25,14 @@ export function checkDisplayName(raw: unknown): DisplayNameCheck {
   return { ok: true, name }
 }
 
+/**
+ * The username a display name suggests: lowercase, apostrophes dropped, anything else outside a-z 0-9 _ -
+ * turned into "-" (runs joined, ends trimmed), at most 64 characters. "Helper's Bot" gives "helpers-bot".
+ */
+export function usernameFromName(display: string): string {
+  return display.toLowerCase().replace(/['\u2019]/g, '').replace(/[^a-z0-9_-]+/g, '-').replace(/-{2,}/g, '-').replace(/^[^a-z0-9]+/, '').replace(/-+$/, '').slice(0, 64).replace(/-+$/, '')
+}
+
 /** The display name a declaration holds, or '' when it has none (or one that does not check out, hand-edited). */
 export function displayNameOf(env: Record<string, string | undefined>): string {
   const r = checkDisplayName(env[DISPLAY_NAME_KEY] ?? null)

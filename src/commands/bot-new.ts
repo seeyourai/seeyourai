@@ -2,6 +2,9 @@
 // one implementation behind `seeyourai bot new` and the dashboard's New bot page.
 // Starting it and waiting for it are commands/bot-lifecycle.ts and bot-ready.ts.
 
+import { checkDisplayName } from '../lib/bot/display-name.ts'
+import { renameBot } from './bot-rename.ts'
+import { BOT_ID_RE, newBotId } from '../lib/bot/bot-id.ts'
 import { retiredIdError } from '../lib/bot/retired-bots.ts'
 import { leadNamed, setLeadBot } from '../lib/bot/lead-bot.ts'
 import { declaredBots } from './fleet-change.ts'
@@ -13,6 +16,7 @@ import { declaredBotDir } from '../lib/bot/config.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { expandTilde } from '../lib/core/paths.ts'
+import { brainRoot } from '../lib/core/brain-root.ts'
 import { mailServerSpec, missingChannelServer } from '../lib/channels/channel-setup.ts'
 import { execGroup } from '../lib/system/proc.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
@@ -32,11 +36,16 @@ import { findTemplate, type BotTemplate } from '../lib/bot/bot-templates.ts'
 export type Where = 'new' | 'existing' | 'repo'
 
 export interface NewBotRequest {
+  /** Its username: the handle it is declared, mailed and started by. */
   name: string
+  /** What people see for it (lib/bot/display-name.ts); absent = its username. */
+  displayName?: string
   /** Becomes AGENTS.md, unless the folder has an AGENTS.md or a CLAUDE.md. */
   purpose?: string
   where: Where
-  /** Default ~/bots/<name>. */
+  /** Its permanent ID (lib/bot/bot-id.ts). Absent = made here. A new folder is named after it. */
+  id?: string
+  /** Default <brain>/bots/<its ID> (lib/core/brain-root.ts); the page never sends one, `seeyourai bot new --dir` may. */
   dir?: string
   repo?: string
   /** A starting point (lib/bot/bot-templates.ts); absent = assistant. */
@@ -88,10 +97,12 @@ export interface NotSignedIn {
   fix: { text: string; command: string }
 }
 
-export type NewBotField = 'name' | 'template' | 'purpose' | 'dir' | 'repo' | 'model' | 'context' | 'replies' | 'consent'
+export type NewBotField = 'name' | 'displayName' | 'template' | 'purpose' | 'dir' | 'repo' | 'model' | 'context' | 'replies' | 'consent'
 
 export interface NewBotPlan {
   name: string
+  /** Its permanent ID: what a new folder is named after. */
+  id: string
   dir: string
   errors: Partial<Record<NewBotField, string>>
   warnings: string[]
@@ -197,6 +208,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   const errors: NewBotPlan['errors'] = {}
   const warnings: string[] = []
   const name = oneLine(r.name ?? '')
+  const id = r.id && BOT_ID_RE.test(r.id) ? r.id : newBotId()
   const others = await otherBots(d.seeyouraiHome)
   const envPath = botEnvPath(botsDirOf(d.seeyouraiHome), name)
 
@@ -207,9 +219,12 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   else if (existsSync(envPath) || others.some(o => o.name.toLowerCase() === name.toLowerCase())) errors.name = `There is already a bot called ${name}.`
   else if (others.some(o => o.session === name) || (await (d.hasSession ?? hasSession)(name).catch(() => false))) errors.name = `A terminal session called ${name} already exists on this machine.`
 
+  const shownName = checkDisplayName(r.displayName ?? null)
+  if (!shownName.ok) errors.displayName = shownName.error
+
   // --- folder
   const typed = oneLine(r.dir ?? '')
-  const asked = expandTilde(typed || `~/bots/${name || 'mybot'}`, home)
+  const asked = expandTilde(typed || join(brainRoot(d.seeyouraiHome), 'bots', id), home)
   const dir = isAbsolute(asked) ? resolve(asked) : asked
   let instructionsFile: string | null = null
   const folder = (): string | null => {
@@ -218,7 +233,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
     const real = realish(dir)
     if (sameFile(real, home)) return 'Give it a folder of its own, not your home folder.'
     if (within(real, d.harnessDir)) return `That is inside the seeyourai program (${d.harnessDir}). A bot's folder must be somewhere else.`
-    if (within(real, d.seeyouraiHome)) return `That is inside ${d.seeyouraiHome}, where seeyourai keeps its own files.`
+    if (within(real, d.seeyouraiHome) && !within(real, realish(brainRoot(d.seeyouraiHome)))) return `That is inside ${d.seeyouraiHome}, where seeyourai keeps its own files.`
     if (within(realish(d.harnessDir), real) || within(realish(d.seeyouraiHome), real)) return 'That folder contains seeyourai itself. Choose a folder that is only the bot\'s.'
     const used = others.find(o => sameFile(realish(o.dir), real))
     if (used) return `${used.name} already lives there.`
@@ -291,7 +306,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   if (service) will.push(`Write ${service}, so it starts at login`)
   const notSignedIn = ollama ? null : await signedOut(d)
   will.push(notSignedIn ? 'Not start it yet: Claude is not signed in on this machine. Start it once you have signed in' : 'Start it, and wait until it can be reached')
-  return { name, dir, errors, warnings, will, instructionsFile, ...(notSignedIn ? { notSignedIn } : {}) }
+  return { name, id, dir, errors, warnings, will, instructionsFile, ...(notSignedIn ? { notSignedIn } : {}) }
 }
 
 /** Only a plain "not signed in" holds a bot back; not knowing does not. */
@@ -437,7 +452,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const ollama = r.provider === 'ollama'
   if (r.consent !== true) throw new NewBotError(`${CONSENT[ollama ? 'ollama' : 'claude']} Say yes to that first.`, 400, 'consent')
 
-  const { name, dir } = plan
+  const { name, id, dir } = plan
   const repo = r.where === 'repo' ? expandTilde(oneLine(r.repo ?? ''), d.home ?? homedir()) : undefined
   const clone = d.clone ?? cloneQuietly
   const purpose = cleanPurpose(r.purpose ?? '')
@@ -456,12 +471,12 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
 
   if (ollama) {
     await addOllamaBot(name, {
-      repo, dir, gitSync: gitSyncFor(r), model: r.model, context: r.context || undefined, url: r.ollamaUrl, replies: r.replies, noThinking: r.noThinking, agentsMd: agentsMd ?? '', files,
+      id, repo, dir, gitSync: gitSyncFor(r), model: r.model, context: r.context || undefined, url: r.ollamaUrl, replies: r.replies, noThinking: r.noThinking, agentsMd: agentsMd ?? '', files,
     }, { botsDir, seeyouraiHome: d.seeyouraiHome, harnessDir: d.harnessDir, say, clone, reuseRetired: d.reuseRetired }).catch(e => {
       throw e instanceof NewBotError ? e : new NewBotError(e instanceof Error ? e.message : String(e), 400)
     })
   } else {
-    const env = renderBotEnvScaffold(name, { repo, dir, gitSync: gitSyncFor(r), remoteControl: r.remoteControl, channels: ['mail', 'web'] })
+    const env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: gitSyncFor(r), remoteControl: r.remoteControl, channels: ['mail', 'web'] })
     const raw = parseEnvFile(env)
     assertWritable(raw, { BOT_DIR: dir, BOT_REPO: repo })
     await placeBot({
@@ -474,6 +489,9 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
     // Before the first launch, so Claude Code does not stop at "new MCP servers found".
     await approveOwnMcpServers(dir).catch(() => {})
   }
+
+  // Its display name goes where Settings > Name keeps it (commands/bot-rename.ts).
+  if (r.displayName?.trim()) await renameBot(botsDir, name, r.displayName).catch(e => say(`warning: its display name was not saved: ${e instanceof Error ? e.message : e}`))
 
   // The first bot on an install is the lead (lib/bot/lead-bot.ts) unless one was chosen: the agent that helps
   // set up the rest. Never with full scope; that stays the owner's to give.
