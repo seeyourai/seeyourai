@@ -343,39 +343,39 @@ works whether or not the message box has focus: hold it to record and release to
 quickly (under 300 ms) to toggle recording on until the next `Ctrl+Space` or `Enter` sends.
 `Esc` cancels and discards.
 
-### A call: the call screen
+### A call: on the chat
 
-Start Live talk (the **Call** button in Talk's header, or **Call** on Home) and Talk becomes a
-call screen, on a phone and on a computer alike, as a phone's own call does. Nothing on it
-scrolls. From the top:
+Start Live talk (the **Call** button in Talk's header, or **Call** on Home) and the conversation
+stays on screen, on a phone and on a computer. What you say and what the agent says fill in as
+messages, and the message box still sends. The thread stays as wide as the chat with no
+call. At the top, above the messages:
 
-- **Calling…** while the microphone opens, then how long the call has been going (`4:12`).
-- The agent's name, large, and what it is doing under it in a quiet line (Listening, I hear you,
-  Thinking…, Speaking; **Muted** while muted).
-- Its avatar, as big as the room allows (on a short screen it is what gets smaller).
-- The last thing said, in one or two lines (yours start with "You:"), and any notice: why a
-  call could not start, the muted banner, what came of the last thing said.
-- A quiet switch: **Open mic** / **On the go** (below).
-- In Open mic: one row of round buttons, **Mute**, **Speaker** (only in the Android app, when the
-  phone can switch the sound), and **Chat**; then **End call**, wide and red, at the bottom.
-- In On the go: one very big mic button, then one row of **Speaker** (in the app), a smaller red
-  **End call**, and **Chat**.
+- The agent's avatar, talking, in a circle at the top centre, larger than the one in the header.
+  Under it, a small pill with its name, how long the call has been going (`4:12`, or **Calling…**
+  while the microphone opens), and what it is doing (Listening, I hear you, Thinking…, Speaking;
+  **Muted** while muted).
+- A small vertical pill in that same band, on the right (on the tile's corner when the avatar is
+  expanded): **End call** (red), **Mute**, **Speaker** (only in the
+  Android app, when the phone can switch the sound), expand or shrink, and a menu for **Open mic**
+  / **On the go**. It does not take a column beside the messages.
+- **Expand** makes the avatar a large tile: about the top 45% of a phone, and a panel beside the
+  chat on a wide screen. **Shrink** returns to the circle. The choice is remembered on this browser.
+  Scrolled up, the thread's round arrow jumps to the newest message.
 
 **The agent speaks first.** In Open mic, as soon as the call is listening, the agent says one short
 line out loud: its name and a prompt to talk,
 for example "Hey, helperbot here. What's up?" Nothing is read first and the agent itself is not
 asked, so it is instant; it is spoken like any reply, so you can talk over
 it, and it is dropped if you start talking first, if the speaker is muted, or in On the go. It is
-said once per call (never again when you return to the call from Chat), and the agent's session is
+said once per call, and the agent's session is
 told what was said along with your first question.
 
-**Chat** shows the whole conversation without ending the call (type, read, look at pictures);
-a green **Return to call** bar, with the call's time, sits on top and leads back. **End call**
-ends Live, and Talk is exactly as it was before the call. `M` mutes and unmutes as before.
+**End call** ends Live, and Talk is exactly as it was before the call. `M` mutes and unmutes as before.
 
-**Open mic or On the go.** Open mic is the call as it always was: it listens all the time and
-sends when you pause. **On the go** (after Google Meet's screen of that name: few, very large
-controls) keeps the same call going, but the microphone is off until you turn it on with the
+**Open mic or On the go.** Open mic is the call above: it listens all the time and
+sends when you pause. **On the go** is the one full-screen page left. It is a few very large
+controls for when you are not reading the thread (walking, or the screen about to go off). The
+same call keeps going, but the microphone is off until you turn it on with the
 one very big mic button, which is both a mute button and push to talk:
 
 - **Tap** it: the mic is on (the button goes green, "Mic on · tap to send"; under the name,
@@ -390,21 +390,25 @@ Space or Enter on the button work the same way (a quick press turns it on or sen
 hold), and a screen reader gets it as a toggle button that says whether the mic is on. One turn
 can last 15 minutes, tapped or held; in the last minute it says when it will be sent. The choice is
 remembered on this browser (whoever chose the earlier Hold to talk is in On the go), and
-switching never ends the call. In the Android app, the notification's **Mute** and **Unmute**
+switching never ends the call. **Chat** on that page shows this conversation without ending the
+call; a green **Return to call** bar, with the call's time, leads back to the big mic. In the
+Android app, the notification's **Mute** and **Unmute**
 (and `M`) do what a tap does: Unmute turns the mic on, Mute sends what you said and turns it off
 (never throws it away).
 
-![The call screen, listening](media/talk-live-phone.webp)
-![The call screen while the agent speaks](media/talk-call-speaking.webp)
-![The call screen, Open mic, with the switch](media/talk-call-open-mic.webp)
-![The call screen, On the go: the mic off](media/talk-call-go.webp)
+![A call on the chat, the avatar a circle (phone)](media/talk-call-chat-phone.webp)
+![The same call expanded (phone)](media/talk-call-chat-expanded-phone.webp)
+![A call on a wide screen](media/talk-call-chat-desktop.webp)
+![A call on the chat while the agent speaks](media/talk-call-speaking.webp)
+![Open mic, in the pill's menu](media/talk-call-open-mic.webp)
+![On the go: the mic off](media/talk-call-go.webp)
 ![On the go, tapped: the mic on until the next tap sends](media/talk-call-go-latched.webp)
 ![On the go, held: listening until you let go](media/talk-call-go-held.webp)
 ![On the go on a small phone, in the app](media/talk-call-go-small.webp)
 
 **How fast it answered.** Hidden by default: it is not needed in every conversation. Turn on **Show
 call speed** on **Appearance** (a choice for this device only) and each spoken answer gets a small figure under it, in the chat and under
-the caption on the call screen: `2.9 s` is the time you felt, from when you went quiet to the
+the caption on the On the go page: `2.9 s` is the time you felt, from when you went quiet to the
 first sound of the answer. Tap it to see where that time went: waiting for you to finish (the
 pause the call waits to be sure you are done), turning speech into text, waiting for an earlier
 answer (only when there was one), the agent answering, making its voice, and starting to play; and,
@@ -423,7 +427,7 @@ to the newest 1,000 turns once it passes 512 KB); `GET /api/voice/speed?bot=<age
 
 On the Talk page each agent's avatar sits small in the conversation's header. Tap it and it
 grows into a card, with the conversation folded to its last lines under it; its corner button
-makes it small again. (During a call it is on the call screen instead.) In the card, tap it for a hop and
+makes it small again. During a call it sits in a band above the messages (or fills the tile when you expand it); On the go shows it on that page. In the card, tap it for a hop and
 drag it sideways to turn it. It listens while you talk and moves its mouth with the answer. Until it is drawn, or
 where the browser has no WebGL, it is the orb.
 
@@ -453,7 +457,7 @@ speech recognition, which would upload the audio.
 
 An agent's **ID** is the name it was created with. Its folder, its declaration, its mail address,
 its logs and its Board cards all use it, and it never changes. What every page shows (the agent
-list, the agent's page, Chat, Home, Activity, the Board's chips, the canvas, the call screen and
+list, the agent's page, Chat, Home, Activity, the Board's chips, the canvas, a call and
 notifications) is its **display name**, which you can change at any time. With none set, the
 ID shows. Where it helps, the ID is shown quietly beside the display name.
 
@@ -657,7 +661,7 @@ An old `?task=` address still works and goes to the card's page.
 **Home** shows, first, **Waiting on you** as one line with a count (it is left out when nothing waits); tap it to open one block per agent (the agent with the most urgent card first, and inside a block the high priority cards first). Under it is what each agent is **working on now**, always open: one block per agent, headed by its mark (its emoji, or its first letter on its colour when it has none) and name, with Call and Text beside it, then its cards in progress, and last a **Queued** line with that agent's count. Tap it to open that agent's numbered queue right there (an agent with queued work but nothing in progress still has its block; one with nothing queued has no Queued line). Waiting on you and each Queued line start closed on every visit, and stay as you left them while you go to a card and come back. Every line is a link to its
 card, and the **same two lists sit at the top of that agent's own page** (there the queue is always open). The agent's name opens its page,
 and beside it are **Call** (opens Talk and starts the call in the same tap; if Live cannot start there, for want of a microphone or a secure address, Talk just opens) and **Text** (its chat),
-shown only for an agent that can be reached. While a call (Live talk) is on, Talk is the call screen ([A call](#a-call-the-call-screen)), which shows how long it has been going (`4:12`, `1:02:09` from an hour on), whether you are muted or not. In the Android app a **Speaker** button sits next to Mute on it (when the phone can switch), and the call notification has **Mute** and **Speaker** beside Hang up. An agent on another computer links to that computer's own
+shown only for an agent that can be reached. While a call (Live talk) is on, Talk is that conversation ([A call](#a-call-on-the-chat)), with the avatar at the top and how long it has been going (`4:12`, `1:02:09` from an hour on), and whether you are muted or not. In the Android app a **Speaker** button sits in the pill (when the phone can switch), and the call notification has **Mute** and **Speaker** beside Hang up. An agent on another computer links to that computer's own
 dashboard at the same path, using the address `Computers` already knows; when there is none, the line
 stays text.
 

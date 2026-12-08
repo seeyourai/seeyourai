@@ -2,7 +2,7 @@
 // header's quiet line, the ⋮ menu, when "Stop speaking" shows, and the message box's height.
 
 import { describe, expect, test } from 'bun:test'
-import { autoCallFailed, autoCallStep, callButton, CALL_MIC_WORDS, CALLING, callCaption, captionAtEnd, callControls, callStatus, callTop, talkScreen, composerButton, fieldHeight, GO_WORDS, goButtonWords, goHint, goMic, goMuteStep, headerStatus, HOLD_WARN_MS, holdMicStep, routeCallMute, MAX_FIELD_LINES, readCallMic, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
+import { autoCallFailed, autoCallStep, callButton, CALL_LAYOUT_KEY, CALL_MIC_WORDS, CALLING, callCaption, callPlace, captionAtEnd, callControls, callStatus, callTop, talkScreen, composerButton, fieldHeight, GO_WORDS, goButtonWords, goHint, goMic, goMuteStep, headerStatus, HOLD_WARN_MS, holdMicStep, readCallLayout, routeCallMute, MAX_FIELD_LINES, readCallMic, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
 
 describe('composerButton: the microphone or Send', () => {
   test('empty and nothing attached: the microphone', () => {
@@ -154,11 +154,25 @@ describe('autoCallStep: Call from Home starts Live once', () => {
 })
 
 describe('the call screen: when, its top line, its caption', () => {
-  test('the call screen while Live is on, the page while it is off or Chat is open', () => {
-    expect(talkScreen({ liveOn: true, chatInCall: false })).toBe('call')
-    expect(talkScreen({ liveOn: true, chatInCall: true })).toBe('page')
+  test('Open mic is the chat; the full-screen page is only On the go, until its Chat button', () => {
+    expect(callPlace({ liveOn: true, mode: 'open', chatInCall: false })).toBe('chat')
+    expect(callPlace({ liveOn: true, mode: 'go', chatInCall: true })).toBe('chat')
+    expect(callPlace({ liveOn: true, mode: 'go', chatInCall: false })).toBe('go')
+    expect(callPlace({ liveOn: false, mode: 'open', chatInCall: false })).toBe('page')
+    expect(callPlace({ liveOn: false, mode: 'go', chatInCall: false })).toBe('page')
+    // (talkScreen is the full-screen page: On the go only. Open mic, the default, is not it.)
+    expect(talkScreen({ liveOn: true, chatInCall: false })).toBe('page')
+    expect(talkScreen({ liveOn: true, chatInCall: false, mode: 'go' })).toBe('call')
+    expect(talkScreen({ liveOn: true, chatInCall: true, mode: 'go' })).toBe('page')
     expect(talkScreen({ liveOn: false, chatInCall: false })).toBe('page')
-    expect(talkScreen({ liveOn: false, chatInCall: true })).toBe('page')
+  })
+  test('the avatar is a circle unless this browser stored the tile, and the key is its own', () => {
+    expect(readCallLayout(null)).toBe('circle')
+    expect(readCallLayout(undefined)).toBe('circle')
+    expect(readCallLayout('circle')).toBe('circle')
+    expect(readCallLayout('nope')).toBe('circle')
+    expect(readCallLayout('tile')).toBe('tile')
+    expect(CALL_LAYOUT_KEY).toBe('sya:talk-call-layout')
   })
   test('"Calling…" while Live opens, then the running time', () => {
     expect(callTop('opening')).toBe('calling')

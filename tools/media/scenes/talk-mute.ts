@@ -1,7 +1,7 @@
-// The call screen of Live talk (muted, the bot speaking, in the Android app with its Speaker, and
-// its microphone switch: Open mic, and On the go off, latched by a tap, held, and on a short phone),
-// and the recording bar of a hold to talk (Telegram style): slide to cancel, slide up to lock. All
-// on a phone, on the example machine's Talk page.
+// Live talk on a phone, on the example machine's Talk page: a call on the chat (muted, the bot
+// speaking, in the Android app with its Speaker, and the pill's microphone switch), On the go
+// (off, latched by a tap, held, and on a short phone), and the recording bar of a hold to talk
+// (Telegram style): slide to cancel, slide up to lock.
 //
 // The holds are a real mouse on the real button (the stage's fake microphone is the mic), with the
 // page's clock paused: the timer is the page's clock, so it reads the same every run. The clock
@@ -34,8 +34,8 @@ const ANSWER = 'Done. I will ping you at 4:00.'
 const SAY_AT = START + 5_000
 // (The call screen's timer counts page time from START and shootAt is fixed, so it reads the same in every run.)
 
-/** Live has heard the microphone open and is listening: not before, or the clock moves first. */
-const LISTENING = `document.querySelector('.call-screen')?.textContent.includes('Listening')`
+/** Open mic has heard the microphone open and is listening, on the chat: not before, or the clock moves first. */
+const LISTENING = `document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Listening')`
 
 const startLive = async (page: Page) => {
   await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
@@ -73,20 +73,20 @@ const holdStart = async (page: Page) => {
 const HOLD_SHOOT_AT = START + 2_000
 
 export const scenes: Scene[] = [
-  // Muted, on the call screen: the Mute circle filled and saying Unmute, "Muted" under the name and on the banner, the avatar ringed.
+  // Muted, on the chat: the Mute circle filled and saying Unmute, "Muted" under the name and on the banner, the avatar ringed.
   shot('talk-live-muted', 'Live talk muted: nothing it hears counts, and it says so', 'bots', {
     ...base, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       await startLive(page)
       await until(page, LISTENING, true, 'the call listening')
-      await until(page, `!!document.querySelector('.call-row .psdk-mute')`, true, 'the mute button')
-      await page.evaluate(() => (document.querySelector('.call-row .psdk-mute') as HTMLElement).click())
+      await until(page, `!!document.querySelector('.call-pill .psdk-mute')`, true, 'the mute button')
+      await page.evaluate(() => (document.querySelector('.call-pill .psdk-mute') as HTMLElement).click())
     },
-    then: `!!document.querySelector('.call-row .psdk-mute[aria-pressed="true"]') && !!document.querySelector('.call-screen .psdk-muted-banner')`,
-    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `!!document.querySelector('.call-screen.is-muted')`,
+    then: `!!document.querySelector('.call-pill .psdk-mute[aria-pressed="true"]') && !!document.querySelector('.call-in-chat .psdk-muted-banner')`,
+    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `!!document.querySelector('.call-in-chat.is-muted')`,
   }),
-  // The bot answering on the call screen: "Speaking" under the name, its answer as the caption.
-  shot('talk-call-speaking', 'The call screen while the bot speaks: its answer as one quiet caption', 'bots', {
+  // The bot answering on the chat: "Speaking" under the name, its answer in the thread.
+  shot('talk-call-speaking', 'A call on the chat while the bot speaks: its answer in the thread', 'bots', {
     ...base, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       await startLive(page)
@@ -95,20 +95,20 @@ export const scenes: Scene[] = [
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + SAY_AT)
       await speak(page, ANSWER)
     },
-    then: `document.querySelector('.call-screen')?.textContent.includes('Speaking')`,
-    maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000, final: `document.querySelector('.call-screen')?.textContent.includes('Speaking')`,
+    then: `document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Speaking') && document.body.innerText.includes(${JSON.stringify(ANSWER)})`,
+    maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000, final: `document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Speaking')`,
   }),
-  // In the Android app (a stand-in bridge at call capability 4): Speaker between Mute and Chat, switched on.
-  shot('talk-call-speaker', 'The call screen in the Android app: Mute, Speaker (on) and Chat', 'bots', {
+  // In the Android app (a stand-in bridge at call capability 4): Speaker in the pill, switched on.
+  shot('talk-call-speaker', 'A call on the chat in the Android app: Mute, Speaker (on) and End call in the pill', 'bots', {
     ...base, ready: chatReady, init: `${MIC_STANDIN};${APP_BRIDGE}`,
     act: async page => {
       await startLive(page)
       await until(page, LISTENING, true, 'the call listening')
-      await until(page, `!!document.querySelector('.call-row .psdk-speaker')`, true, 'the speaker button')
-      await page.evaluate(() => (document.querySelector('.call-row .psdk-speaker') as HTMLElement).click())
+      await until(page, `!!document.querySelector('.call-pill .psdk-speaker')`, true, 'the speaker button')
+      await page.evaluate(() => (document.querySelector('.call-pill .psdk-speaker') as HTMLElement).click())
     },
-    then: `!!document.querySelector('.call-row .psdk-speaker[aria-pressed="true"]')`,
-    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `document.querySelectorAll('.call-row button').length === 3`,
+    then: `!!document.querySelector('.call-pill .psdk-speaker[aria-pressed="true"]')`,
+    maxChanged: LIVE_NOISE, shootAt: 40_000, final: `!!document.querySelector('.call-pill .psdk-speaker[aria-pressed="true"]') && !!document.querySelector('.call-pill .psdk-mute') && !!document.querySelector('[data-testid="call-hangup"]')`,
   }),
   // Holding: the red dot, the running time, "Slide to cancel", and the lock above the button.
   shot('talk-hold-recording', 'Hold to talk: the recording bar with its timer, and the lock above the button', 'bots', {
@@ -140,14 +140,15 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('.psdk-recbar.locked .psdk-recbar-btn.send')`,
     maxChanged: HOLD_NOISE, shootAt: HOLD_SHOOT_AT, final: `document.querySelector('.psdk-recbar-time')?.textContent === '0:03'`,
   }),
-  // The call screen's microphone switch, Open mic chosen: the round Mute as before.
-  shot('talk-call-open-mic', 'The call screen, Open mic: the microphone switch above Mute, Chat and End call', 'bots', {
+  // The pill's menu, Open mic chosen: the switch, and Mute in the pill.
+  shot('talk-call-open-mic', 'A call on the chat, Open mic: the pill\'s menu has the microphone switch', 'bots', {
     ...base, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       await startLive(page)
       await until(page, LISTENING, true, 'the call listening')
+      await page.locator('summary[aria-label="Call options"]').click()
     },
-    then: `!!document.querySelector('.call-mic [aria-checked="true"]') && !!document.querySelector('.call-row .psdk-mute')`,
+    then: `!!document.querySelector('.call-options[open] .call-mic [aria-checked="true"]') && !!document.querySelector('.call-pill .psdk-mute')`,
     maxChanged: LIVE_NOISE, shootAt: 40_000, final: `document.querySelector('.call-mic [aria-checked="true"]')?.textContent === 'Open mic'`,
   }),
   // On the go, mic off: no Mute, the very big mic calm and saying "Mic off · tap to talk", Speaker-less row of End call and Chat.
@@ -197,9 +198,10 @@ export const scenes: Scene[] = [
     // Nothing below the screen's bottom edge, and nothing scrolls.
     final: `(() => { const s = document.querySelector('.call-screen'); const r = document.querySelector('.call-row')?.getBoundingClientRect(); return !!s && !!r && r.bottom <= innerHeight && s.scrollHeight <= s.clientHeight })()`,
   }),
-  // Open mic, the whole reply: more than two lines, the newest words in view, End call still on the screen.
-  // The reply is the thread's last line (lib/long-reply.ts, written by the talk-caption stage), spoken so the screen says Speaking.
-  ...pair('talk-call-caption', 'Open mic on a call: the whole reply, not two lines', 'talk-caption', {
+  // Open mic, the whole reply in the thread: not cut to two lines. The newest words stay in the list,
+  // End call stays on the screen, and the avatar is the circle. The reply is the thread's last line
+  // (lib/long-reply.ts, written by the talk-caption stage), spoken so the page says Speaking.
+  ...pair('talk-call-caption', 'Open mic on a call: the whole reply in the thread, not two lines', 'talk-caption', {
     motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, ready: chatReady, init: MIC_STANDIN,
     maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000,
     act: async page => {
@@ -208,27 +210,24 @@ export const scenes: Scene[] = [
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + SAY_AT)
       await speak(page, LONG_CALL_REPLY)
     },
-    then: `document.querySelector('.call-screen')?.textContent.includes('Speaking') && document.querySelector('[data-testid="call-caption"]')?.textContent.includes('finds a dry bed')`,
-    // The reply is all on screen (no clamp, no scroll needed), and End call, the buttons and the avatar do not overlap.
+    then: `document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Speaking') && [...document.querySelectorAll('.chat-bubble')].some(e => (e.textContent || '').includes('finds a dry bed'))`,
     final: `(() => {
-      const s = document.querySelector('.call-screen')
-      const cap = document.querySelector('[data-testid="call-caption"]')
-      const end = document.querySelector('.call-end')?.getBoundingClientRect()
-      const row = document.querySelector('.call-row')?.getBoundingClientRect()
-      const mic = document.querySelector('.call-mic')?.getBoundingClientRect()
+      const root = document.querySelector('[data-testid="call-in-chat"]')
+      const cap = [...document.querySelectorAll('.chat-bubble')].find(e => (e.textContent || '').includes('finds a dry bed'))
+      const end = document.querySelector('[data-testid="call-hangup"]')?.getBoundingClientRect()
+      const box = document.querySelector('.chat-composer')?.getBoundingClientRect()
       const face = document.querySelector('.call-face')?.getBoundingClientRect()
-      if (!s || !cap || !end || !row || !mic || !face) return false
+      const sc = document.querySelector('.chat-scroll')?.getBoundingClientRect()
+      if (!root || !cap || !end || !box || !face || !sc) return false
       const cr = cap.getBoundingClientRect()
       const text = cap.textContent || ''
-      const inView = (b) => b.top >= -1 && b.bottom <= innerHeight + 1
-      return text.includes('The sample run on demo-host') && text.includes('finds a dry bed')
-        && !cap.querySelector('[class*="line-clamp"]') && !String(cap.className).includes('line-clamp')
-        && cr.height > 80
-        && cap.scrollHeight <= cap.clientHeight + 2
-        && s.scrollHeight <= s.clientHeight + 1
-        && inView(cr) && inView(mic) && inView(row) && inView(end)
-        && cr.bottom <= mic.top + 1 && mic.bottom <= row.top + 1 && row.bottom <= end.top + 1
-        && face.height >= 40 && face.bottom <= cr.top + 1
+      const inView = (b) => b.top >= -1 && b.bottom <= innerHeight + 1 && b.height > 0
+      return root.dataset.layout === 'circle'
+        && text.includes('The sample run on demo-host') && text.includes('finds a dry bed')
+        && !String(cap.className).includes('line-clamp')
+        && cr.bottom <= sc.bottom + 2 && cr.bottom > sc.top
+        && inView(end) && inView(box) && inView(face)
+        && face.width >= 100
     })()`,
   }),
 ]

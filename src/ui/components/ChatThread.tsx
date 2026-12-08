@@ -181,6 +181,11 @@ export interface ChatThreadProps {
   className?: string
   /** Size the list so the whole thread, composer included, ends at the screen bottom and follows the keyboard. */
   fit?: boolean
+  /**
+   * The smallest share of the screen `fit` will give the list (default 0.6). 0 lets whatever is
+   * left be the height, for a call whose avatar already takes the top of the screen.
+   */
+  fitMinShare?: number
   /** Emoji reactions: double-tap to 👍, a picker, chips under the bubble. Off unless set. */
   reactions?: boolean
   /** How a reaction is sent (default: straight to the chat API). The talk pages pass their talk SDK's. */
@@ -1001,7 +1006,7 @@ const FIT_MIN_SHARE = 0.6
 
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
-  formatText, youLabel = 'you', botLabel: givenLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
+  formatText, youLabel = 'you', botLabel: givenLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
 }: ChatThreadProps) {
   // The bot's display name (BOT_DISPLAY_NAME) unless the page names it itself; else its address.
@@ -1391,7 +1396,8 @@ export function ChatThread({
       })
       const r = sc.getBoundingClientRect()
       const below = root.getBoundingClientRect().bottom - r.bottom
-      const h = Math.max(FIT_MIN_PX, Math.floor(box.height * FIT_MIN_SHARE), Math.floor((box.top + box.height) - r.top - below - 8))
+      // fitMinShare 0 (a call whose avatar already takes the top) drops the 60% floor so the list uses what is left.
+      const h = Math.max(FIT_MIN_PX, Math.floor(box.height * (fitMinShare ?? FIT_MIN_SHARE)), Math.floor((box.top + box.height) - r.top - below - 8))
       const px = `${h}px`
       if (sc.style.height !== px) { sc.style.height = px; sc.style.maxHeight = 'none' }
       if (pinned.current) sc.scrollTop = sc.scrollHeight
@@ -1412,7 +1418,7 @@ export function ChatThread({
       window.visualViewport?.removeEventListener('scroll', schedule)
       sc.style.height = ''; sc.style.maxHeight = ''
     }
-  }, [fit])
+  }, [fit, fitMinShare])
 
   // In flex-filled chat-shell (`!fit`), keep pinned to the latest messages when the list shrinks (e.g. keyboard opens).
   useLayoutEffect(() => {

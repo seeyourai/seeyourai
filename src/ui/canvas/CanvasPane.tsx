@@ -183,7 +183,7 @@ type Fresh = ReturnType<typeof useFresh>
 function RefreshButton({ refresh, className }: { refresh: Fresh['refresh']; className?: string }) {
   return (
     <Button type="button" variant="outline" size="sm" className={className} onClick={refresh.ask} disabled={refresh.phase === 'updating'} aria-label="Refresh the canvas (asks the bot to redraw it)">
-      <RefreshCwIcon className={refresh.phase === 'updating' ? 'animate-spin' : ''} />Refresh
+      <RefreshCwIcon className={refresh.phase === 'updating' ? 'animate-spin' : ''} /><span className="call-canvas-word">Refresh</span>
     </Button>
   )
 }
@@ -245,20 +245,21 @@ function CallContent({ bot, thread, canvas, close, showChat }: { bot: string; th
   const fresh = useFresh(bot, thread, canvas)
   return (
     <>
-      <div className="relative flex flex-row items-center gap-0.5 border-b p-0 pr-1.5">
+      {/* On a phone the tile's padding (styles.css) keeps these buttons clear of the call pill. */}
+      <div className="call-canvas-bar relative box-border flex flex-row items-center gap-0.5 border-b py-0 desk:pr-1.5">
         <button type="button" onClick={showChat} aria-label="Put the canvas away" className="flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 rounded-tl-xl border-0 bg-transparent px-4 pb-2 pt-2 text-left font-[inherit] text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
           <span className="flex max-w-full items-center gap-1.5">
             <Badge variant="brand" className="shrink-0">Canvas</Badge>
-            <span className="truncate text-xs text-muted-foreground"><Meta bot={bot} canvas={canvas} /></span>
+            <span className="call-canvas-meta truncate text-xs text-muted-foreground"><Meta bot={bot} canvas={canvas} /></span>
           </span>
           <span className="max-w-full truncate">{canvas.title ?? 'Canvas'}</span>
         </button>
         <RefreshButton refresh={fresh.refresh} />
-        <Button type="button" variant="ghost" size="sm" onClick={showChat} aria-label="Hide the canvas" title="Hide (the chip brings it back)"><ChevronDownIcon />Hide</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={showChat} aria-label="Hide the canvas" title="Hide (the chip brings it back)"><ChevronDownIcon /><span className="call-canvas-word">Hide</span></Button>
         <Button type="button" variant="ghost" size="icon" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the bot shows something new)"><XIcon /></Button>
       </div>
       <FreshNote fresh={fresh} />
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-contain"><Body bot={bot} thread={thread} canvas={canvas} /></div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-contain"><Body bot={bot} thread={thread} canvas={canvas} /></div>
     </>
   )
 }
@@ -420,6 +421,7 @@ export function useCallCanvas(bot: string | null, thread: string): { panel: Reac
   if (layer === 'chat') return { panel: null, chip: <Chip canvas={canvas} onOpen={showCanvas} /> }
   return {
     panel: (
+      // Padding that clears the pill and the small avatar is in styles.css (.call-stage .canvas-pane).
       <section className={cn('canvas-pane flex size-full min-h-0 flex-col overflow-hidden rounded-xl border-t-2 border-t-brand text-sm text-foreground ring-1 ring-foreground/10', LAYER)} aria-label={`${botLabel(bot ?? '')}'s canvas`}>
         <CallContent bot={bot} thread={thread} canvas={canvas} close={close} showChat={showChat} />
       </section>
@@ -437,7 +439,8 @@ export function useCallCanvas(bot: string | null, thread: string): { panel: Reac
 export function CanvasSplit({ bot, thread, full = false, call = false, children }: { bot: string | null; thread: string; full?: boolean; call?: boolean; children: ReactNode }) {
   const { canvas, visible } = useCanvas(bot)
   const desk = useDesk()
-  // On a call the canvas is CanvasCallSheet's, over the call screen.
+  // On the go the canvas is the call page's (call-screen.tsx). Expanded on the chat, it takes the
+  // avatar's tile. Otherwise a call is the chat, and the canvas sits where it does for any thread.
   const up = !!bot && !!canvas && visible && !call
   const beside = up && desk
   // One group either way, so the conversation's elements are the same with or without the pane. Beside: a drag handle

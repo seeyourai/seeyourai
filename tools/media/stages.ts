@@ -72,7 +72,7 @@ export const STAGES = {
   'chat-code': { host: 'demo-host', port: 4388, about: 'one bot whose reply has inline code and a highlighted TypeScript block' },
   'chat-markdown': { host: 'demo-host', port: 4388, about: 'one bot whose reply is Markdown: heading, lists, a table, a quote, inline code and a code block' },
   'call-speed': { host: 'demo-host', port: 4388, about: 'one bot with a short spoken chat, and how fast this computer heard each answer: its last turns on two versions' },
-  'talk-caption': { module: 'home', arg: 'long-caption', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's last reply is a long summary of a sample run, so the call screen can show the whole of it" },
+  'talk-caption': { module: 'home', arg: 'long-caption', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's last reply is a long summary of a sample run, so a call on the chat can show the whole of it" },
   skills: { host: 'demo-host', port: 4388, about: "one bot with a skills library in the brain: one skill on for it, two off, and a skill of its own" },
   'chat-history': { host: 'demo-host', port: 4388, about: 'one bot whose chat is 148 messages over five days, to scroll back through' },
   capacity: {

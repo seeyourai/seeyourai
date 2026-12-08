@@ -14,7 +14,7 @@
 // arg 'canvas-questions': three questions with two Buttons each (answered one after another in the pictures).
 // arg 'canvas-stale': the a2ui canvas, set two hours before the pictures' moment (the stale mark).
 // arg 'canvas-a2ui' / 'canvas-view': the board example, with helperbot's canvas set: a small A2UI surface, or a page of this dashboard (its Board).
-// arg 'long-caption': helperbot's last web reply is a long summary of a sample run, so the call screen can show the whole of it.
+// arg 'long-caption': helperbot's last web reply is a long summary of a sample run, so a call on the chat can show the whole of it.
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

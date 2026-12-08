@@ -141,17 +141,18 @@ a minute the line says "No answer yet. You can tap again." and the button comes 
 
 ### On a call
 
-During a Live call the canvas works like a shared screen (it is not the bottom sheet: the call screen keeps its own panel, with Hide and the chip, as before): it fills the call screen from the top
-line (timer, name, what the agent is doing) down to the controls, and the agent becomes a small tile in
-its corner. The mic, Speaker, Chat and End call are one row at the bottom, in reach; in On the go the
-big mic is a large round button in that row. Hide gives the big avatar and the full-size mic back
-and leaves the "Show canvas" button above the caption, clear of the call's controls.
+During a Live call the canvas stays with the conversation. While the avatar is the circle, it is the
+same sheet on a phone, or the card beside the thread on a wide screen. Expand the avatar and the canvas
+takes that tile, like a shared screen: the agent becomes a small circle in the corner, and Hide leaves
+a Show canvas button on the tile. Hang up, mute and expand stay in the pill. On the go, the canvas is
+that page's own panel (not the sheet), from under the top line down to the controls, and Hide gives the
+big avatar back with the Show canvas button clear of those controls.
 
 ![A call with a canvas up](media/canvas-call-phone.webp)
 
 ![A call with the canvas hidden](media/canvas-call-hidden-phone.webp)
 
-Wide screens show the same call screen: ![The same on a wide screen](media/canvas-call-desktop.webp)
+Wide screens show the same tile beside the chat: ![The same on a wide screen](media/canvas-call-desktop.webp)
 
 ![A page of the dashboard as the canvas on a phone](media/canvas-view-phone.webp)
 

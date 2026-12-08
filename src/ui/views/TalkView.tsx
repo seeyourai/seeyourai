@@ -5,9 +5,12 @@
 // folds it back. Audio is transcribed on this host, the text goes to the bot over the web chat
 // channel (thread "voice"), and when expanded the answer is read aloud.
 //
-// While Live is on the page is a CALL SCREEN instead (components/call-screen.tsx), as a phone's: the
-// page under it stays as it was (inert), its Chat button shows the conversation without ending the
-// call (a "Return to call" bar on top leads back), and when Live ends the page is what it was.
+// While Live is on, the page IS the chat (components/call-in-chat.tsx): the bubbles keep filling in,
+// the composer still sends, the avatar sits in a band at the top, and a small pill in that band
+// hangs up, mutes and expands. On the go is the one full-screen page left (components/call-screen.tsx):
+// one very large mic for when you are not reading the thread. Its Chat button shows this chat without
+// ending the call (a "Return to call" bar leads back to the big mic), and when Live ends the page is
+// what it was.
 //
 // The engine is the talk SDK (packages/talk-sdk), profile 'owner'; this file is the owner's LAYOUT.
 //
@@ -25,7 +28,7 @@ import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conv
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { detailsHref, wantsCall, withoutCall } from '../links.ts'
-import { autoCallStep, callCaption, talkScreen } from '../talk-chat.ts'
+import { autoCallStep, CALL_LAYOUT_KEY, callCaption, callPlace, readCallLayout, type CallLayout, type CallMic } from '../talk-chat.ts'
 import { useCallSession } from '../CallSession.tsx'
 import {
   CallTimer, LiveNews, LiveSign, MuteButton, Orb, SpeakerButton, useWaitClock,
@@ -38,6 +41,7 @@ import { CanvasSplit, useCallCanvas } from '../canvas/CanvasPane.tsx'
 import { Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
 import { TalkHeader, useModelSub } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
+import { CallInChat } from '../components/call-in-chat.tsx'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 import { BotName } from '../components/bot-badges.tsx'
 import { stripMarkers } from '../../lib/channels/chat-markers.ts'
@@ -46,7 +50,7 @@ import { stripMarkers } from '../../lib/channels/chat-markers.ts'
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
 /** history.state marker of the full-screen entry (see TalkView). */
 const FULL_KEY = 'syaTalkFull'
-/** The call screen's own history entry (see BACK on the call screen below). */
+/** The call's own history entry (see BACK below). */
 const CALL_KEY = 'syaTalkCall'
 
 
@@ -260,9 +264,8 @@ export function TalkView() {
     navigate(withoutCall(location.pathname + location.search), { replace: true, state: history.state ?? undefined })
     if (step === 'start') void sdk.live.start().catch(onCallFailure)
   }, [marker, bot, queryBot, state.bot, avail, listed, sdk, liveOn, blocked, onCallFailure])
-  // Live is the call screen. Under it the page shows the conversation (what the call screen's Chat
-  // opens), and when Live ends it is put back as it was: the buddy big or small (an edge, so a tap
-  // in between is kept).
+  // Live on the chat folds the buddy (an edge, so a tap in between is kept) and, when it ends, puts
+  // the buddy back as it was. On the go's Chat button is the only time the thread is looked away to.
   const [chatInCall, setChatInCall] = useState(false)
   const wasLive = useRef(liveOn)
   const expandedBefore = useRef(expanded)
@@ -274,38 +277,63 @@ export function TalkView() {
       setExpanded(e => { expandedBefore.current = e; return false })
     } else setExpanded(expandedBefore.current)
   }, [liveOn])
-  const screen = talkScreen({ liveOn, chatInCall })
+  // Open mic is the chat. Switching to it (the pill, or an unmute that leaves On the go) drops
+  // "Return to call": there is no second page to return to.
+  useEffect(() => { if (callMic === 'open') setChatInCall(false) }, [callMic])
+  const chooseMic = useCallback((m: CallMic) => {
+    setChatInCall(false) // Open mic is the chat; On the go is its own page. Neither returns to the other.
+    setCallMic(m)
+  }, [setCallMic])
+  // Circle or the large tile, remembered on this browser. Switching never ends the call.
+  const [callLayout, setCallLayoutState] = useState<CallLayout>(() => readCallLayout(kv.get(CALL_LAYOUT_KEY)))
+  const setCallLayout = useCallback((l: CallLayout) => {
+    setCallLayoutState(l)
+    kv.set(CALL_LAYOUT_KEY, l)
+  }, [])
+  // `go` is the full-screen big mic. Everything else live is the chat.
+  const place = callPlace({ liveOn, mode: callMic, chatInCall })
+  const inChat = place === 'chat'
+  const fullScreen = place === 'go'
   // The tab's sound stays quiet during a call, and for the bot whose chat is open here.
   useEffect(() => { setTalkBot(bot ?? null); return () => setTalkBot(null) }, [bot])
-  // The page behind the call screen does not scroll.
+  // The page behind the On the go screen does not scroll. The chat call scrolls its own thread.
   useEffect(() => {
-    if (screen !== 'call') return
+    if (!fullScreen) return
     const root = document.documentElement
     root.classList.add('overflow-hidden')
     return () => root.classList.remove('overflow-hidden')
-  }, [screen])
-  // BACK on the call screen (Android's gesture) never hangs up: as full screen does, the call
-  // screen holds ONE history entry (marked CALL_KEY), and Back takes it and only looks away, to
-  // the conversation (Chat), with Live going on. Leaving the call screen any other way pops its own.
-  // (Escape does nothing there: full screen's Escape skips it, and End call is the only way out.)
+  }, [fullScreen])
+  // BACK never hangs up. The call holds ONE history entry (marked CALL_KEY). Back from the On the go
+  // page opens the chat (Live goes on). Back from the chat shrinks an expanded avatar. Once it is a
+  // circle, that Back is spent and the next one can leave. Hanging up pops the entry. Expanding after
+  // it was spent pushes it again, so Back shrinks instead of leaving.
+  const placeNow = useRef(place)
+  placeNow.current = place
+  const layoutNow = useRef(callLayout)
+  layoutNow.current = callLayout
+  const liveNow = useRef(liveOn)
+  liveNow.current = liveOn
+  const markedCall = () => !!(history.state as Record<string, unknown> | null)?.[CALL_KEY]
+  const pushCall = () => {
+    if (markedCall()) return
+    history.pushState({ ...(history.state as object | null ?? {}), [CALL_KEY]: true }, '', location.href)
+  }
   useEffect(() => {
-    const marked = !!(history.state as Record<string, unknown> | null)?.[CALL_KEY]
-    if (screen === 'call' && !marked) {
-      history.pushState({ ...(history.state as object | null ?? {}), [CALL_KEY]: true }, '', location.href)
-    } else if (screen !== 'call' && marked) {
-      history.back()
-    }
-  }, [screen])
-  const screenNow = useRef(screen)
-  screenNow.current = screen
+    if (liveOn) pushCall()
+    else if (markedCall()) history.back()
+  }, [liveOn])
+  useEffect(() => {
+    if (liveOn && callLayout === 'tile') pushCall()
+  }, [liveOn, callLayout])
   useEffect(() => {
     const onPop = () => {
-      const marked = !!(history.state as Record<string, unknown> | null)?.[CALL_KEY]
-      if (!marked && screenNow.current === 'call') setChatInCall(true)
+      if (markedCall() || !liveNow.current) return
+      if (placeNow.current === 'go') setChatInCall(true)
+      else if (layoutNow.current === 'tile') setCallLayout('circle')
     }
     addEventListener('popstate', onPop)
     return () => removeEventListener('popstate', onPop)
-  }, [])
+  }, [setCallLayout])
   // Back from the call screen's Chat: the way back to the call has focus.
   const returnRef = useRef<HTMLButtonElement | null>(null)
   useEffect(() => { if (liveOn && chatInCall) returnRef.current?.focus() }, [liveOn, chatInCall])
@@ -315,12 +343,13 @@ export function TalkView() {
     setup={!micOn && (settingUp || why === 'no-whisper') ? setupEl : undefined} onMinimize={() => setExpanded(false)} details={details}
     speaker={speaker} onSpeaker={onSpeaker} />
   // The composer's round button while nothing is typed: the same hold-to-talk as the big button
-  // (the Send arrow takes its place once there is text, ChatComposer). During Live it is the mic's mute,
-  // with the call's speaker beside it when the app can switch it.
-  const miniMic = liveOn ? <><SpeakerButton small state={state} speaker={speaker} onToggle={onSpeaker} /><MuteButton small sdk={sdk} state={state} /></> : mic
+  // (the Send arrow takes its place once there is text, ChatComposer). On the chat call, Mute and
+  // Speaker are the pill's, so the box stays a message box. On the go's chat (Return to call) the
+  // Mute stays: unmuting there is Open mic (holdMicStep).
+  const miniMic = liveOn ? (inChat && callMic === 'open' ? null : <><SpeakerButton small state={state} speaker={speaker} onToggle={onSpeaker} /><MuteButton small sdk={sdk} state={state} /></>) : mic
   // Just above the composer: the Live sign, the recording bar, or what the page has to say. (What
   // the bot is doing is in the header, and a spoken reply has its own Stop speaking.)
-  const miniStatus = liveOn ? <><LiveSign sdk={sdk} state={state} /><LiveNews state={state} /></>
+  const miniStatus = liveOn ? <>{inChat && callMic === 'open' ? null : <LiveSign sdk={sdk} state={state} />}<LiveNews state={state} /></>
     : permNote ? <div className="psdk-mini-status" role="status">{permNote}</div>
     : voiceNote(hotkeyHintText) ?? (state.live.end ? <div className="psdk-mini-status"><LiveNews state={state} /></div> : null)
   // The mic-on sign stays in view over a full-screen picture.
@@ -351,8 +380,10 @@ export function TalkView() {
         </>
       )}
       viewerOver={viewerSign}
-      // Fill the screen down to the composer (the overlay does its own sizing).
+      // Fill the screen down to the composer (the overlay does its own sizing). During a call the
+      // avatar already takes the top, so the list uses whatever height is left (no 60% floor).
       fit={!full}
+      fitMinShare={inChat ? 0 : undefined}
       emptyText={`Nothing in ${bot}'s voice thread yet.`}
       lineFooter={l => (l.direction === 'out' ? speedFor(l.id, 'mt-0.5') : null)}
     />
@@ -390,25 +421,56 @@ export function TalkView() {
       liveBlocked={blocked} expanded={expanded} onToggleExpanded={() => setExpanded(e => !e)} full={full} onToggleFull={full ? exitFull : enterFull} />
   )
 
-  // In a call, looking at the conversation: one bar on top leads back to the call screen (a phone's "return to call").
-  const returnEl = liveOn && chatInCall ? (
+  // On the go, looking at the chat: one bar leads back to the big mic. Open mic has no second page.
+  const returnEl = fullScreen || !chatInCall ? null : (
     <button ref={returnRef} type="button" data-testid="return-to-call" onClick={() => setChatInCall(false)}
       className="flex-none w-full min-h-11 px-4 rounded-[999px] border-0 bg-ok text-(--on-ok) text-lg font-semibold flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2">
       <span>Return to call</span><CallTimer state={state} className="text-(--on-ok)" />
     </button>
-  ) : null
-  const callCanvas = useCallCanvas(screen === 'call' ? bot : null, THREAD)
+  )
+  const callCanvas = useCallCanvas(liveOn ? bot : null, THREAD)
+  // Expanded, a canvas takes the tile (a shared screen) and the split stays out of the way. Shrunk, the
+  // split draws it as it does on any chat: a sheet on a phone, a card beside the thread on a wide screen.
+  const canvasInStage = inChat && callLayout === 'tile' && !!(callCanvas.panel || callCanvas.chip)
   const caption = callCaption(lines, t => stripMarkers(stripSuffix(t)))
-  const callEl = screen === 'call' && bot ? (
+  const avatarEl = bot ? <BotAvatar key={bot} bot={bot} talk={sdk} fallback={<div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>} /> : null
+  const callEl = fullScreen && bot ? (
     <CallScreen sdk={sdk} state={state} bot={bot} name={<BotName bot={bot} />} colors={avatarStyle(bot)}
-      avatar={<BotAvatar key={bot} bot={bot} talk={sdk} fallback={<div className="talk-card-orb"><Orb sdk={sdk} state={state} /></div>} />}
+      avatar={avatarEl}
       caption={caption} speed={speedFor(caption?.id, 'w-full')}
-      speaker={speaker} onSpeaker={onSpeaker} onChat={() => setChatInCall(true)} notes={notesEl} mic={callMic} onMic={setCallMic} canvas={callCanvas.panel} canvasChip={callCanvas.chip} />
+      speaker={speaker} onSpeaker={onSpeaker} onChat={() => setChatInCall(true)} notes={notesEl} mic={callMic} onMic={chooseMic} canvas={callCanvas.panel} canvasChip={callCanvas.chip} />
   ) : null
+  const threadEl = inChat && bot && avatarEl ? (
+    <CallInChat sdk={sdk} state={state} bot={bot} name={<BotName bot={bot} />} colors={avatarStyle(bot)}
+      avatar={avatarEl} speaker={speaker} onSpeaker={onSpeaker} mic={callMic} onMic={chooseMic}
+      layout={callLayout} onLayout={setCallLayout}
+      canvas={canvasInStage ? callCanvas.panel : undefined} canvasChip={canvasInStage ? callCanvas.chip : undefined}>
+      {chatEl}
+    </CallInChat>
+  ) : !expanded ? chatEl : (
+    <>
+      {stageEl}
+      <Captions lines={lines} bot={bot} onOpen={() => setExpanded(false)} />
+      <StopSpeaking sdk={sdk} state={state} />
+      {bot && (
+        <ChatComposer
+          className="talk-type"
+          bot={bot}
+          thread={THREAD}
+          composer
+          singleLine
+          placeholder={`Or type to ${bot}`}
+          sender={askSender}
+        />
+      )}
+      <VoicePanel sdk={sdk} state={state} live={live} />
+      <PrivacyNote state={state} />
+    </>
+  )
 
   return (
     <>
-    <div className="talk" inert={screen === 'call'}>
+    <div className={`talk${inChat ? ' is-call' : ''}`} inert={fullScreen || undefined}>
       {!full && returnEl}
       {!full && headerEl}
       {!full && notesEl}
@@ -419,28 +481,9 @@ export function TalkView() {
         {full && returnEl}
         {full && headerEl}
         {full && notesEl}
-        <CanvasSplit bot={bot} thread={THREAD} full={full} call={screen === 'call'}>
+        <CanvasSplit bot={bot} thread={THREAD} full={full} call={fullScreen || canvasInStage}>
           <div className="talk-main">
-            {!expanded ? chatEl : (
-              <>
-                {stageEl}
-                <Captions lines={lines} bot={bot} onOpen={() => setExpanded(false)} />
-                <StopSpeaking sdk={sdk} state={state} />
-                {bot && (
-                  <ChatComposer
-                    className="talk-type"
-                    bot={bot}
-                    thread={THREAD}
-                    composer
-                    singleLine
-                    placeholder={`Or type to ${bot}`}
-                    sender={askSender}
-                  />
-                )}
-                <VoicePanel sdk={sdk} state={state} live={live} />
-                <PrivacyNote state={state} />
-              </>
-            )}
+            {threadEl}
           </div>
         </CanvasSplit>
         {/* Below the part that scrolls, so it is on screen for as long as the mic is on. (The conversation has it at its composer.) */}
