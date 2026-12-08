@@ -31,6 +31,7 @@ import { createSession, digest, timingSafeEqual, updateAuth, toB64Url, type Auth
 import { withMachineLock } from '../system/machine-lock.ts'
 import { normalizeIp } from './peer-access.ts'
 import { cleanLabel } from './short-signin.ts'
+import { capabilitiesOf, type Capability } from './capabilities.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 
 /** A request is open for this long. */
@@ -413,6 +414,8 @@ export type SessionView = {
   hostname: string | null
   device: string | null
   lastSeenAt: number | null
+  /** What this browser may do (lib/access/capabilities), defaults filled in. */
+  capabilities: Record<Capability, boolean>
 }
 
 /** Every live session, as the Access page / CLI lists them. Never includes a token or digest. */
@@ -429,6 +432,7 @@ export function listSessions(state: AuthState, seen?: { get(key: string): number
       hostname: s.hostname ?? null,
       device: s.device ?? null,
       lastSeenAt: seen?.get(key) ?? null,
+      capabilities: capabilitiesOf(s),
     }) as SessionView)
     .sort((a, b) => b.createdAt - a.createdAt)
 }
@@ -442,6 +446,23 @@ export async function revokeSessionByHandle(authDirPath: string, handle: string)
     return removed ? { ...s, sessions: Object.fromEntries(keep) } : null
   })
   return removed
+}
+
+/**
+ * Set one capability for the session(s) with this handle. Returns how many there were (0 = no such
+ * session). Stored either way, so changing a default keeps the owner's choices.
+ */
+export async function setCapabilityByHandle(authDirPath: string, handle: string, name: Capability, on: boolean, now = Date.now()): Promise<number> {
+  let found = 0
+  await updateAuth(authDirPath, s => {
+    const sessions = Object.fromEntries(Object.entries(s.sessions).map(([k, v]) => {
+      if (sessionHandle(k, v) !== handle || v.expiresAt <= now) return [k, v]
+      found++
+      return [k, { ...v, [name]: on }]
+    }))
+    return found ? { ...s, sessions } : null
+  })
+  return found
 }
 
 /** The same for an approval not collected yet: no session, but it would become one. */

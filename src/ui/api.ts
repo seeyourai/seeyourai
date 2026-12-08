@@ -855,6 +855,14 @@ export function chatSocketUrl(bot: string, thread: string, after?: string): stri
   return `${scheme}://${location.host}/ws/chat/${encodeURIComponent(bot)}/${encodeURIComponent(thread)}${after ? `?after=${encodeURIComponent(after)}` : ''}`
 }
 
+/** ws(s)://<this origin>/ws/terminal/<bot>: the full terminal (commands/terminal-ws), opened at this size. */
+export function terminalSocketUrl(bot: string, cols: number, rows: number): string {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${scheme}://${location.host}/ws/terminal/${encodeURIComponent(bot)}?cols=${cols}&rows=${rows}`
+}
+/** May this browser use the terminal (commands/terminal-access), and if not, why. */
+export type TermAccess = { allowed: true } | { allowed: false; reason: 'no-session' | 'device-off'; error: string }
+
 /** Device approval (GET /api/devices). */
 export interface DeviceRequestInfo {
   id: string; code: string; ip: string; hostname: string | null; device: string; name: string
@@ -865,6 +873,8 @@ export interface DeviceRequestInfo {
 export interface SessionInfo {
   id: string; kind: 'device' | 'login'; label: string; createdAt: number; expiresAt: number
   ip: string | null; hostname: string | null; device: string | null; lastSeenAt: number | null
+  /** What this browser may do (lib/access/capabilities), defaults filled in. Absent from an older daemon. */
+  capabilities?: Record<string, boolean>
 }
 export interface DevicesState {
   notifier: { kind: string; describe: string }
@@ -1051,6 +1061,7 @@ export const api = {
   termSpawn: (opts: { name?: string; cwd?: string; cmd?: string }) =>
     postJSON<{ ok: true; session: string; cwd: string; cmd: string }>('/api/terminal/spawn', opts),
   termKill: (name: string) => postJSON<{ ok: true }>(`/api/terminal/${encodeURIComponent(name)}/kill`, {}),
+  termAccess: () => getJSON<TermAccess>('/api/terminal-access'),
 
   // Inbox: read is /api/inbox; send uses /api/mailgraph/send as the operator identity.
   inboxThreads: () => getJSON<InboxSummary>('/api/inbox'),
@@ -1102,6 +1113,7 @@ export const api = {
   deviceApprove: (id: string) => postJSON<{ ok: true }>('/api/devices/approve', { id }),
   deviceDeny: (id: string) => postJSON<{ ok: true }>('/api/devices/deny', { id }),
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),
+  deviceCapability: (id: string, name: string, on: boolean) => postJSON<{ ok: true }>('/api/devices/capability', { id, name, on }),
   shortSignInAdd: (ip: string, label: string) => postJSON<{ ok: true }>('/api/devices/short-signin/add', { ip, label }),
   shortSignInRemove: (ip: string) => postJSON<{ ok: true }>('/api/devices/short-signin/remove', { ip }),
   shortSignInInit: () => postJSON<{ ok: true }>('/api/devices/short-signin/init', {}),

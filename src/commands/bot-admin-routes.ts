@@ -14,6 +14,8 @@ import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { DEFAULT_OLLAMA_URL } from '../lib/bot/provider.ts'
 import { decideSend } from '../lib/bot/send-command.ts'
+import { authDir } from '../lib/access/auth-store.ts'
+import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
 import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
@@ -148,7 +150,7 @@ const idleQueue = (o: BotAdminOpts): RestartQueue => useSharedRestartQueue(() =>
 }))
 
 // Restart, send-command and config: no full-access check of their own (the daemon's
-// gate decides), and errors answered as the dashboard always has.
+// gate decides; send-command also asks the device's Terminal switch), and errors answered as the dashboard always has.
 async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
   // Restart when idle: queue the bot (or take it out with {cancel:true}). The queue restarts them
   // one at a time, each only when its pane is neither busy nor on a prompt (restart-queue.ts).
@@ -205,6 +207,9 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
     const name = botFromPath(url.pathname, 'send-command')
     if (!name) return Response.json({ error: 'invalid bot name' }, { status: 400 })
+    // It types into the bot's REPL, so it follows the device's Terminal switch (commands/terminal-access).
+    const allowed = await terminalPermission(req, ctx, authDir(homeOf(o)))
+    if (!allowed.ok) return terminalRefusalResponse(allowed)
     try {
       const body = (await req.json().catch(() => ({}))) as { command?: string }
       const running = await o.hasSession(name)

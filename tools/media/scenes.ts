@@ -46,11 +46,12 @@ import { scenes as talkMute } from './scenes/talk-mute.ts'
 import { scenes as talkOpen } from './scenes/talk-open.ts'
 import { scenes as talkWide } from './scenes/talk-wide.ts'
 import { scenes as terminalAttach } from './scenes/terminal-attach.ts'
+import { scenes as terminalFull } from './scenes/terminal-full.ts'
 import { scenes as updateBanner } from './scenes/update-banner.ts'
 
 export type { Scene } from './scene-kit.ts'
 
-export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...chatDecision, ...chatCode, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...speechProvider, ...leadBot, ...botGroups, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach]
+export const scenes: Scene[] = [...demo, ...home, ...board, ...rightNow, ...cardPreview, ...remoteTabs, ...botList, ...homeChannels, ...antigravity, ...brokenBot, ...computers, ...fixes, ...newBot, ...scheduleRuns, ...scheduleTimeline, ...talkOpen, ...talkChat, ...canvas, ...talkMute, ...talkWide, ...chatMedia, ...chatHistory, ...chatStatus, ...chatTicks, ...botRuns, ...chatReply, ...chatDecision, ...chatCode, ...callSpeed, ...dashboardVersion, ...capacity, ...settings, ...speechProvider, ...leadBot, ...botGroups, ...ownAvatar, ...permissions, ...buddy, ...appNotice, ...notifyRow, ...updateBanner, ...terminalAttach, ...terminalFull]
 
 /** In docs/media, not made by a scene: why, and what makes it. */
 export const SKIPPED: Record<string, string> = {

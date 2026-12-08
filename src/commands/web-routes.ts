@@ -111,6 +111,8 @@ export interface DashboardOpts {
   jobs?: JobService
   /** Which machine a tailnet address is (lib/access/host-credential); injectable so tests never ask Tailscale. */
   identifyNode?: NodeIdentifier
+  /** The daemon's open full terminals (commands/terminal-ws), so a switch turned off ends them at once. */
+  terminals?: { closeHandle(handle: string, why: string): number }
 }
 
 /** The sign-in page and what it needs, for a router used without the daemon's gate. */
@@ -206,6 +208,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
         polls: devicePolls,
         resolveHostname: opts.resolveHostname,
         extraHosts,
+        terminals: opts.terminals,
       })
       if (r) return r
     }

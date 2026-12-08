@@ -15,6 +15,7 @@ import { usePoll } from '../hooks.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Section } from '../components/Section.tsx'
 
@@ -40,6 +41,17 @@ function DevicesPanel() {
   const st = usePoll(() => api.devices(), 5000)
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null)
+  // One of a session's capabilities (lib/access/capabilities), e.g. its Terminal switch.
+  const setCapability = async (id: string, name: string, on: boolean, label: string) => {
+    setBusy(id); setNote(null)
+    try {
+      await api.deviceCapability(id, name, on)
+      setNote({ ok: true, text: `${CAPABILITY_LABEL[name] ?? name} ${on ? 'on' : 'off'} for ${label}` })
+      st.reload()
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) })
+    } finally { setBusy(null) }
+  }
   const act = async (id: string, what: 'approve' | 'deny' | 'revoke', label: string) => {
     if (what === 'revoke' && !confirm(`Revoke ${label}? That browser will have to sign in (or ask) again.`)) return
     setBusy(id); setNote(null)
@@ -87,9 +99,15 @@ function DevicesPanel() {
       <Section title="Approved devices">
         <Card className="gap-2 px-4">
           {d && devices.length === 0 && <p className="muted small">None yet.</p>}
-          {devices.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this device'))} />)}
+          {devices.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this device'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this device'))} />)}
           {logins.length > 0 && <p className="tiny faint mt-3">PIN / password / passkey sign-ins</p>}
-          {logins.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this session'))} />)}
+          {logins.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this session'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this session'))} />)}
+          {sessions.length > 0 && (
+            <p className="tiny faint mt-2">
+              Terminal: types into bots and opens a shell on this computer from that browser. Turning it off closes its open terminals at once.
+              {d?.signIn?.mode !== 'on' ? ' These switches count only while sign-in is required; with it off, every device here has the terminal.' : ''}
+            </p>
+          )}
         </Card>
       </Section>
       {d?.shortSignIn && <ShortSignInPanel list={d.shortSignIn} reload={st.reload} />}
@@ -97,7 +115,11 @@ function DevicesPanel() {
   )
 }
 
-function SessionRow({ s, mine, busy, onRevoke }: { s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void }) {
+/** What the devices page calls each capability the server lists (lib/access/capabilities). */
+const CAPABILITY_LABEL: Record<string, string> = { terminal: 'Terminal' }
+
+function SessionRow({ s, mine, busy, onRevoke, onCapability }: { s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onCapability: (name: string, on: boolean) => void }) {
+  const caps = s.capabilities && typeof s.capabilities === 'object' ? Object.entries(s.capabilities).filter(([, v]) => typeof v === 'boolean') : []
   const where = [s.ip ? String(s.ip) : '', s.hostname ? `(${String(s.hostname)})` : ''].filter(Boolean).join(' ')
   return (
     <div className="access-row">
@@ -108,6 +130,12 @@ function SessionRow({ s, mine, busy, onRevoke }: { s: SessionInfo; mine: boolean
           {where ? `${where} · ` : ''}since {safeDate(s.createdAt)} · {s.lastSeenAt ? `seen ${ago(s.lastSeenAt)} · ` : ''}expires {safeDate(s.expiresAt)}
         </span>
       </span>
+      {caps.map(([name, on]) => (
+        <label key={name} className="row gap-1.5 small flex-none cursor-pointer">
+          <Switch checked={on} disabled={busy} onCheckedChange={v => onCapability(name, v)} aria-label={`${CAPABILITY_LABEL[name] ?? name} for ${String(s.label ?? 'this session')}`} />
+          <span className="pl-1">{CAPABILITY_LABEL[name] ?? name}</span>
+        </label>
+      ))}
       <Button variant="outline" size="sm" disabled={busy} onClick={onRevoke}>Revoke</Button>
     </div>
   )

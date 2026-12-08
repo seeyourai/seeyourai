@@ -72,6 +72,7 @@ export const STAGES = {
   'bot-groups': { host: 'demo-host', port: 4390, about: 'gardenbot is the lead; groups Home (helperbot) and Projects (tripbot); kitebot in none, under Other bots' },
   'lead-bot': { host: 'demo-host', port: 4389, about: 'gardenbot is the lead bot, helperbot is shown as "Garden helper" (letters GH), tripbot is plain' },
   'terminal-attach': { host: 'demo-host', port: 4389, about: 'helperbot running with a short pane, and the command to open its tmux session on this computer' },
+  'terminal-full': { host: 'demo-host', port: 4389, about: 'helperbot stopped at a question with a picker, for the full terminal; sign-in off, so every device has it' },
   'lead-bot-scope': { module: 'lead-bot', arg: 'scope', host: 'demo-host', port: 4390, about: 'gardenbot is the lead bot with full scope, and has asked to change the model of Garden helper and tripbot to sonnet' },
   settings: { host: 'demo-host', port: 4389, about: 'bots in their own colours, and Telegram set up on one, off on another' },
   'own-avatar': { module: 'settings', arg: 'own-avatar', host: 'demo-host', port: 4389, about: 'four bots with a picture each; helperbot wears a model of its own (the skeleton buddy), alphabot Eye-bot' },

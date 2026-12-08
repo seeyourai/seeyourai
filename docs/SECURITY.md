@@ -192,6 +192,17 @@ that never required sign-in is just "not set up".)
 Passkeys (`seeyourai auth enroll`) need the HTTPS name. A lost password is reset with
 `seeyourai auth password` on the machine.
 
+**Terminal, per device.** The Terminal page types into bots and opens a full terminal (a
+tmux client in a PTY on this computer) from the browser. Each approved device has a
+**Terminal** switch on Sign-in & devices, on unless you turn it off; turning it off, or
+revoking the device, closes its open terminals at once. It covers typing a line, the bot
+page's slash commands, ad-hoc sessions and the full terminal; watching a pane is not covered. Only a signed-in owner can
+change it, never this machine's own processes (so never a bot). The full terminal also
+needs an Origin from this dashboard's own page. With sign-in off, every browser has it, as
+before. The full terminal opens view only:
+keys are dropped, by the page and by the daemon, until you press Start typing, and it goes
+back to view only after 5 minutes without a key. Each terminal opened and closed is logged.
+
 The app API listens on `127.0.0.1:4302` only and needs a token you create
 ([app-talk-api.md](app-talk-api.md)).
 
