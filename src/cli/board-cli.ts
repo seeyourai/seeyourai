@@ -2,14 +2,30 @@
 // The verbs and the rules are in commands/board-cli.ts.
 
 import { runBoard } from '../commands/board-cli.ts'
+import { daemonOwner } from '../lib/access/daemon-proof.ts'
+import type { RemoteWork } from '../commands/board-summary.ts'
 import { SEEYOURAI_HOME } from './context.ts'
+import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
 import type { Command } from './command.ts'
+
+/** The other computers' work, asked of this computer's own dashboard; null when it cannot be asked. */
+async function remoteWork(): Promise<RemoteWork | null> {
+  if ((await daemonOwner(DEFAULT_PORT, SEEYOURAI_HOME)) !== 'ours') return null
+  try {
+    const res = await fetch(`http://localhost:${DEFAULT_PORT}/api/board/work`, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
+    const b = (await res.json()) as { remote?: RemoteWork['bots']; hosts?: RemoteWork['hosts'] }
+    return res.status === 200 ? { bots: b.remote ?? [], hosts: b.hosts ?? [] } : null
+  } catch {
+    return null
+  }
+}
 
 const board: Command = {
   name: 'board',
   startsDaemon: false,
   help: [
     '  seeyourai board list [--all] [--bot NAME]   the cards by status, furthest along first (--all: with the done ones)',
+    '  seeyourai board summary [--json]            what is going on across every bot and computer: in progress, done in the last 24 hours, waiting on you',
     '  seeyourai board show <id>                   one card in full',
     '  seeyourai board add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L] [--link URL]   a new card (--link repeats)',
     '  seeyourai board start <id> [--as WORKER]    move a card to In Progress and assign it to you (or WORKER): only the one you are working on',
@@ -27,7 +43,7 @@ const board: Command = {
     '     The bot is --bot NAME, else the one whose session this is, else the one whose folder you are in.',
   ],
   run: async args => {
-    const r = await runBoard(args, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), now: () => new Date() })
+    const r = await runBoard(args, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), now: () => new Date(), remote: remoteWork })
     process.stdout.write(`${r.text}\n`)
     if (r.code) process.exitCode = r.code
   },

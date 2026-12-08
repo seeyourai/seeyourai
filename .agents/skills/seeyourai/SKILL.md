@@ -82,6 +82,16 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   or it is a decision worth keeping; the message itself was not saved on the card.
 - **Their board edits arrive as mail** from `dashboard` (a short line: a card moved, a note
   added, a task edited). Read the task file for the detail; notes are in its `## Comments`.
+- **"What's up?", "what's going on?", "status?" (or anything like it) from the person: run
+  `seeyourai board summary` first.** It reads every bot's board on every computer, not only yours,
+  so do not answer from your own board. Answer in up to three short, spoken parts, in this order:
+  what is **waiting on them** (lead with it when there is any), what is **in progress** (say it by
+  bot, in a sentence), and what **got done** in the last day. Talk like a person: no tables, no
+  bullet lists, no more than a few items (the command already caps its lists, say "and a few
+  more" for a "+N more"), and skip a part that is empty. On a call never read a card id aloud, and
+  keep it to a breath or two; offer to go deeper ("want the details on the one waiting on you?")
+  instead of reading everything out. If it says a computer could not be reached, say so in one
+  clause. `--json` gives the same with card ids when you need to open one.
 - If the `backlog` CLI is installed you may use it too. Whatever you use, keep the layout and keys as above so
   all of them can read the cards.
 
