@@ -949,6 +949,7 @@ describe('worker background service: join, status, stop, start, leave, daemon re
       expect(r1.status).toBe(200)
       expect(await r1.json()).toMatchObject({ running: true, paused: false, joined: { name: 'worker-box' } })
       d1.stop()
+      await svc1.stop()
 
       // Simulate daemon restart / reboot: a fresh daemon starts the loop again.
       const svc2 = createWorkerService({ home: workerHome, tailnet: workerNet, waitS: 0, log: () => {} })
@@ -965,6 +966,7 @@ describe('worker background service: join, status, stop, start, leave, daemon re
       await fetch(`http://127.0.0.1:${d2.port}/api/worker-service/stop`, { method: 'POST' })
       await setWorkerPaused(workerHome, true)
       d2.stop()
+      await svc2.stop()
 
       const svc3 = createWorkerService({ home: workerHome, tailnet: workerNet, waitS: 0, log: () => {} })
       const d3 = await startDaemon({
@@ -976,6 +978,7 @@ describe('worker background service: join, status, stop, start, leave, daemon re
       const r3 = await fetch(`http://127.0.0.1:${d3.port}/api/worker-service`)
       expect(await r3.json()).toMatchObject({ running: false, paused: true })
       d3.stop()
+      await svc3.stop()
     } finally {
       primary.stop()
     }

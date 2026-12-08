@@ -520,7 +520,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   })
 
   const port = server.port ?? opts.port
-  void workerService?.startIfReady()
+  // Awaited so the loop is running when startDaemon returns; a failure here must not stop the dashboard.
+  await workerService?.startIfReady().catch(err => console.error('worker service did not start:', err))
   return {
     port,
     url: `http://localhost:${port}`,

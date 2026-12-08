@@ -112,8 +112,6 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
   }
 
   const startIfReady = async () => {
-    const primary = await loadPrimary(o.home)
-    if (!primary || (await isWorkerPaused(o.home))) return
     await start()
   }
 
