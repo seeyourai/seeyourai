@@ -11,7 +11,10 @@ import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
 import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { cronMatches } from '../lib/bot/cron.ts'
-import { isPaused, parseCronFrontmatter } from '../lib/bot/schedule-file.ts'
+import { markOneTime } from '../lib/bot/schedule-edit.ts'
+import { isPaused, parseAtFrontmatter, parseCronFrontmatter, parseMissedFrontmatter, parseRanFrontmatter } from '../lib/bot/schedule-file.ts'
+import { onceWords, parseAtDate } from '../lib/bot/schedule-when.ts'
+import { opsAlert } from './ops-alert.ts'
 import { reconcileCheck } from './reconcile-check.ts'
 import { runSchedule, runWaitingSchedules } from './run-schedule.ts'
 import { advanceRuns, alertsSent, runInFlight } from './schedule-channel.ts'
@@ -20,9 +23,18 @@ import { idleClear, noteActive } from './idle-clear.ts'
 import { authHealthCheck } from './auth-health-check.ts'
 import { typedMailNotice } from './typed-mail-notice.ts'
 
+/** How late a one-time schedule may still fire (e.g. after sleep) before being marked missed. */
+export const ONE_TIME_GRACE_MS = 12 * 60 * 60_000
+
 export async function tickOne(
   ctx: BotContext,
-  deps: { autosync: () => Promise<void>; log: Logger },
+  deps: {
+    autosync: () => Promise<void>
+    log: Logger
+    alert?: (message: string) => Promise<boolean>
+    run?: (ctx: BotContext, name: string, log: Logger) => Promise<boolean>
+    graceMs?: number
+  },
   now = new Date(),
 ): Promise<void> {
   const { autosync, log } = deps
@@ -90,21 +102,62 @@ export async function tickOne(
     return
   }
 
-  const due: string[] = []
+  const graceMs = deps.graceMs ?? ONE_TIME_GRACE_MS
+  const runFn = deps.run ?? ((c, n, l) => runSchedule(c, n, l))
+  const alertFn = deps.alert ?? (msg => opsAlert(ctx.seeyouraiHome, ctx.harnessDir, msg, { dedupKey: `schedules_${ctx.botName}`, cooldownMs: 0, log }))
+
+  const due: { name: string; oneTime: boolean }[] = []
   for (const f of files) {
     const text = await Bun.file(join(ctx.schedulesDir, f)).text()
+    if (isPaused(text)) continue
     const cron = parseCronFrontmatter(text)
-    if (!cron || isPaused(text)) continue
-    if (cronMatches(cron, now)) {
-      const name = basename(f, '.md')
-      await log(`firing: ${name} (${cron}) for ${ctx.botName}`)
-      due.push(name)
+    const atRaw = parseAtFrontmatter(text)
+    const name = basename(f, '.md')
+    if (cron && atRaw) {
+      await log(`schedule ${name} skipped: has both cron and at`)
+      continue
+    }
+    if (cron) {
+      if (cronMatches(cron, now)) {
+        await log(`firing: ${name} (${cron}) for ${ctx.botName}`)
+        due.push({ name, oneTime: false })
+      }
+      continue
+    }
+    if (atRaw) {
+      if (parseRanFrontmatter(text) || parseMissedFrontmatter(text)) continue
+      const atDate = parseAtDate(atRaw)
+      if (!atDate) {
+        await log(`schedule ${name} skipped: invalid at (${atRaw})`)
+        continue
+      }
+      const lateMs = now.getTime() - atDate.getTime()
+      if (lateMs < 0) continue
+      if (lateMs <= graceMs) {
+        await log(`firing: ${name} (once at ${atRaw}) for ${ctx.botName}`)
+        due.push({ name, oneTime: true })
+      } else {
+        await markOneTime(ctx.botDir, name, 'missed', now.toISOString())
+        const msg = `⚠️ ${ctx.botName}: schedule "${name}" missed (was due ${onceWords(atDate)})`
+        await log(`schedule ${name} MISSED: was due ${atRaw}`)
+        await alertFn(msg)
+      }
     }
   }
 
+  // A one-time schedule is stamped `ran` BEFORE it is handed over: it must happen at most once, so a run
+  // that fails is reported, never retried on the next tick (that would fire it every minute for 12 hours).
+  for (const d of due) if (d.oneTime) await markOneTime(ctx.botDir, d.name, 'ran', now.toISOString())
+
   // One schedule does not wait on another, but the tick waits for all of them.
-  const ran = await Promise.allSettled(due.map(name => runSchedule(ctx, name, log)))
-  for (const [i, r] of ran.entries()) if (r.status === 'rejected') await log(`schedule ${due[i]} FAILED: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`)
+  const ran = await Promise.allSettled(due.map(d => runFn(ctx, d.name, log)))
+  for (const [i, r] of ran.entries()) {
+    const d = due[i]!
+    if (r.status === 'rejected') {
+      await log(`schedule ${d.name} FAILED: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`)
+      if (d.oneTime) await alertFn(`⚠️ ${ctx.botName}: one-time schedule "${d.name}" failed to run and will not run again`)
+    }
+  }
 
   // Opt-in idle cleanup (IDLE_CLEAR_MINUTES in the bot's .env). Runs AFTER
   // dispatch on purpose: a schedule firing this minute counts as activity, so

@@ -46,12 +46,29 @@ An agent (or you, from a shell) can make and drop a schedule without editing fil
 
 ```sh
 seeyourai schedules add helperbot --title "Water the tomatoes" --cron "0 8 * * 1-5" --prompt "Remind Alex to water the tomatoes."
+seeyourai schedules add helperbot dentist --at "2026-12-10 08:00" --prompt "Remind Alex about the dentist appointment."
 seeyourai schedules remove helperbot water-the-tomatoes   # moved to schedules/.trash/, not erased
 ```
 
-`add` checks the cron line, makes the name from the title and never overwrites a file of that name. It is
+`add` checks the cron line or `at` date-time (refusing a past `at`), makes the name from the title (or positional name) and never overwrites a file of that name. It is
 what an agent uses when it offers to [make something a routine](https://github.com/seeyourai/seeyourai/blob/main/.agents/skills/seeyourai/SKILL.md)
-and the owner says yes; the schedule then shows in the dashboard's Schedules tab.
+and the owner says yes, or when asked for a one-time reminder; the schedule then shows in the dashboard's Schedules tab.
+
+## One-time schedules (`at:`)
+
+A schedule can have `at:` instead of `cron:` (never both) to run once:
+
+```markdown
+---
+at: "2026-12-10T08:00"
+---
+Remind Alex about the dentist appointment.
+```
+
+- `at:` accepts a local ISO-like date-time (`2026-12-10T08:00` or `2026-12-10 08:00`) in the computer's time zone, or one with an explicit offset / `Z`.
+- At or after that time, the tick fires it once through the same delivery path as cron schedules and stamps `ran: <iso>` in the file. It never fires again and shows as **done** (kept for history; delete it whenever you like).
+- If the computer was off or asleep when it came due: the next tick still fires it if it is late by at most 12 hours; past that grace window, the tick stamps `missed: <iso>` and alerts you the same way other schedule failures are reported.
+- In the dashboard's **New schedule** form, switch between **Repeating** and **Once** (date + time picker).
 
 ## Did they run?
 

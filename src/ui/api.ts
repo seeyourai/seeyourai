@@ -382,6 +382,10 @@ export interface Calendar {
 export interface ScheduleRunHistory {
   name: string
   cron: string | null
+  at?: string | null
+  ran?: string | null
+  missed?: string | null
+  invalid?: string | null
   human: string
   /** `enabled: false`: it does not run by itself. An older daemon sends none. */
   paused?: boolean
@@ -399,12 +403,12 @@ export interface ScheduleRuns {
 
 /** POST /api/schedules/change (commands/schedule-routes.ts). */
 export type ScheduleChange =
-  | { bot: string; action: 'create'; title: string; cron: string; prompt: string }
-  | { bot: string; action: 'update'; name: string; cron?: string; prompt?: string }
+  | { bot: string; action: 'create'; title: string; cron?: string; at?: string; prompt: string }
+  | { bot: string; action: 'update'; name: string; cron?: string; at?: string; prompt?: string }
   | { bot: string; action: 'pause' | 'resume' | 'delete' | 'run'; name: string }
 export interface ScheduleChanged { ok: true; bot: string; name: string; change: string; mailed: boolean; kept?: string }
-export interface ScheduleSource { bot: string; name: string; cron: string | null; prompt: string; size: number }
-export interface SchedulePreview { cron: string; human: string; next: { iso: string; label: string }[]; zone: string }
+export interface ScheduleSource { bot: string; name: string; cron: string | null; at?: string | null; prompt: string; size: number }
+export interface SchedulePreview { cron?: string; at?: string; human: string; next: { iso: string; label: string }[]; zone: string }
 
 /** GET /api/schedules/detail: one schedule in full (lib/bot/schedule-detail.ts). */
 export interface ScheduleSetting {
@@ -424,6 +428,10 @@ export interface ScheduleDetail {
   /** The prompt's first line, when the prompt says more. */
   lead: string | null
   cron: string | null
+  at?: string | null
+  ran?: string | null
+  missed?: string | null
+  invalid?: string | null
   /** An older daemon sends none (then it is not paused). */
   paused?: boolean
   human: string
@@ -1052,7 +1060,8 @@ export const api = {
   scheduleSource: (bot: string, name: string) =>
     getJSON<ScheduleSource>(`/api/schedules/source?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
   /** A cron line in words and its next three times, on the computer's own clock. */
-  schedulePreview: (cron: string) => getJSON<SchedulePreview>(`/api/schedules/preview?cron=${encodeURIComponent(cron)}`),
+  schedulePreview: (when: { cron: string } | { at: string }) =>
+    getJSON<SchedulePreview>(`/api/schedules/preview?${'cron' in when ? `cron=${encodeURIComponent(when.cron)}` : `at=${encodeURIComponent(when.at)}`}`),
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
   files: (bot: string, path: string) =>
     getJSON<Browse>(`/api/bot-files?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(path)}`),

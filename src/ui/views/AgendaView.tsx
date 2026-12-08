@@ -28,7 +28,7 @@ import { Section, SectionStack } from '../components/Section.tsx'
 import { ScheduleFormModal, startForm, type FormTarget } from '../components/ScheduleForm.tsx'
 import { scheduleHref } from '../links.ts'
 import { isRemoteBot } from '../chat-timeline.ts'
-import { botChips, botStillThere, isProblem, listRows, nameMatches, readPrefs, runsOfBot, visibleRows, writePrefs, type ListFilter, type ListPrefs, type ListRow } from '../schedule-list.ts'
+import { botChips, botStillThere, listRows, nameMatches, readPrefs, rowIsProblem, runsOfBot, visibleRows, writePrefs, type ListFilter, type ListPrefs, type ListRow } from '../schedule-list.ts'
 
 /** This browser's storage; none in a test or a private window (then nothing is remembered). */
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
@@ -183,7 +183,7 @@ export function Filters({ rows, bot, prefs, query, onPrefs, onQuery }: {
 }) {
   const chips = botChips(rows)
   const chosen = botStillThere(prefs.bot, rows)
-  const problems = rows.filter(r => isProblem(r.last) && (bot ?? chosen ?? r.bot) === r.bot).length
+  const problems = rows.filter(r => rowIsProblem(r) && (bot ?? chosen ?? r.bot) === r.bot).length
   return (
     <div className="flex flex-col gap-2" data-testid="schedule-filters">
       {!bot && chips.length > 1 && (
@@ -224,8 +224,9 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
         </div>
         {rows.length === 0 && <div className="text-xs text-faint">No schedule matches.</div>}
         <ItemGroup className="-mx-4 w-auto gap-0">
-          {rows.map(({ bot, name, last, paused }) => {
+          {rows.map(({ bot, name, last, paused, at, ran, missed, invalid, human }) => {
             const d = last && describeRunView(last)
+            const tone = invalid || missed ? RUN_TONE.err : ran ? RUN_TONE.ok : paused || !d ? 'text-faint' : d.tone && RUN_TONE[d.tone]
             return (
               <ScheduleLink bot={bot} schedule={name} className="run-row flex-nowrap rounded-none border-x-0 border-t-0 border-b-line-soft px-4 last:border-b-0" key={`${bot}-${name}`}>
                 <BotPicture bot={bot} size="xs" />
@@ -234,12 +235,20 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                     <span className="flex min-w-0 items-center gap-2">
                       <b className="run-name truncate">{name}</b>
                       {paused && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
+                      {!paused && ran && <Badge variant="outline" data-testid="done-badge">done</Badge>}
+                      {!paused && missed && <Badge variant="destructive" data-testid="missed-badge">missed</Badge>}
+                      {!paused && at && !ran && !missed && <Badge variant="outline" data-testid="once-badge">once</Badge>}
                     </span>
                     <span className="text-xs text-faint">{botLabel(bot)}</span>
                   </div>
-                  <div className={cn('run-last mt-0.5 text-xs [overflow-wrap:anywhere]', paused || !d ? 'text-faint' : d.tone && RUN_TONE[d.tone])}>
-                    {paused ? 'paused: it does not run by itself' : null}
-                    {paused ? null : d ? <><span className="run-mark inline-block w-[1em] text-center font-bold">{d.mark}</span> {d.text}</> : `no runs in the last ${data.days} days`}
+                  <div className={cn('run-last mt-0.5 text-xs [overflow-wrap:anywhere]', tone)}>
+                    {paused ? 'paused: it does not run by itself'
+                      : invalid ? <><span className="run-mark inline-block w-[1em] text-center font-bold">✕</span> {invalid}</>
+                        : ran ? <><span className="run-mark inline-block w-[1em] text-center font-bold">✓</span> done · {human ?? at}</>
+                          : missed ? <><span className="run-mark inline-block w-[1em] text-center font-bold">○</span> missed · {human ?? at}</>
+                            : d ? <><span className="run-mark inline-block w-[1em] text-center font-bold">{d.mark}</span> {d.text}</>
+                              : at && human ? human
+                                : `no runs in the last ${data.days} days`}
                   </div>
                 </div>
                 <Chevron bot={bot} />

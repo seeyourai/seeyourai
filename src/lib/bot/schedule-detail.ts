@@ -8,10 +8,10 @@
 // the page shows the prompt's first line as a lead instead. Any other line is shown as it is, and
 // said to be unused.
 
-import { describeCron, nextRuns } from './cron.ts'
 import { frontmatter } from './inspect.ts'
 import { maskSecrets } from '../core/mask-secrets.ts'
-import { isPaused, parseCronFrontmatter, scheduleBody } from './schedule-file.ts'
+import { isPaused, parseAtFrontmatter, parseCronFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, scheduleBody } from './schedule-file.ts'
+import { describeTrigger } from './schedule-when.ts'
 import type { ScheduleHistory, RunView, Tally } from './schedule-history.ts'
 import type { Delivery, LastRun } from './schedule-runs.ts'
 
@@ -60,6 +60,10 @@ export interface ScheduleDetail {
   /** The prompt's first line, when the prompt says more than that. */
   lead: string | null
   cron: string | null
+  at?: string | null
+  ran?: string | null
+  missed?: string | null
+  invalid?: string | null
   /** `enabled: false` in the file: paused, it does not run by itself. */
   paused: boolean
   human: string
@@ -111,11 +115,13 @@ const KNOWN: Record<string, (value: string) => { label: string; text: string }> 
   }),
 }
 
-/** The lines of the frontmatter other than `cron`, each in plain words. */
+const TRIGGER_KEYS = new Set(['cron', 'at', 'ran', 'missed'])
+
+/** The lines of the frontmatter other than `cron`/`at`/`ran`/`missed`, each in plain words. */
 export function settingsOf(fm: Record<string, string>): ScheduleSetting[] {
   const out: ScheduleSetting[] = []
   for (const [key, value] of Object.entries(fm)) {
-    if (key === 'cron') continue
+    if (TRIGGER_KEYS.has(key)) continue
     const known = KNOWN[key]
     out.push(known ? { key, used: true, ...known(value) } : { key, label: key, text: value, used: false })
   }
@@ -139,8 +145,16 @@ export interface DetailInput {
 
 /** The detail of one schedule. Nothing in it that came from the file is unmasked. */
 export function buildScheduleDetail(i: DetailInput): ScheduleDetail {
-  const cron = parseCronFrontmatter(i.text)
   const paused = isPaused(i.text)
+  const t = describeTrigger({
+    cron: parseCronFrontmatter(i.text),
+    at: parseAtFrontmatter(i.text),
+    ran: parseRanFrontmatter(i.text),
+    missed: parseMissedFrontmatter(i.text),
+    paused,
+    now: i.now,
+    nextCount: NEXT_COUNT,
+  })
   const masked = maskSecrets(i.text)
   const body = scheduleBody(masked)
   const prompt = clipBytes(body, MAX_PROMPT_BYTES)
@@ -152,10 +166,14 @@ export function buildScheduleDetail(i: DetailInput): ScheduleDetail {
     name: i.name,
     file: scheduleFileOf(i.name),
     lead: lead && lead !== body.trim() ? lead : null,
-    cron,
+    cron: t.cron,
+    ...(t.at ? { at: t.at } : {}),
+    ...(t.ran ? { ran: t.ran } : {}),
+    ...(t.missed ? { missed: t.missed } : {}),
+    ...(t.invalid ? { invalid: t.invalid } : {}),
     paused,
-    human: cron ? describeCron(cron) : '(no cron — manual only)',
-    next: cron && !paused ? nextRuns(cron, i.now, NEXT_COUNT).map(d => d.toISOString()) : [],
+    human: t.human,
+    next: t.next,
     delivery: i.delivery,
     settings: settingsOf(frontmatter(masked)),
     prompt: prompt.text,

@@ -12,20 +12,53 @@ export interface ListRow {
   name: string
   last: RunView | null
   paused?: boolean
+  at?: string | null
+  ran?: string | null
+  missed?: string | null
+  invalid?: string | null
+  human?: string
 }
 
 /** The part of GET /api/schedules/runs read here (api.ts ScheduleRuns has it). */
 interface RunsShape {
   lastDay: RunTally
-  bots: { bot: string; schedules: { name: string; last: RunView | null; lastDay: RunTally; paused?: boolean }[] }[]
+  bots: {
+    bot: string
+    schedules: {
+      name: string
+      last: RunView | null
+      lastDay: RunTally
+      paused?: boolean
+      at?: string | null
+      ran?: string | null
+      missed?: string | null
+      invalid?: string | null
+      human?: string
+    }[]
+  }[]
 }
 
 /** What went wrong in the newest run or slot: missed, an error, or no reply. Still running is not. */
 export const isProblem = (r: Pick<RunView, 'outcome'> | null): boolean => r?.outcome === 'missed' || r?.outcome === 'error' || r?.outcome === 'no-reply'
 
+/** Whether a schedule row has a problem (bad run, missed one-time, or invalid file). */
+export const rowIsProblem = (r: Pick<ListRow, 'last' | 'missed' | 'invalid'>): boolean => isProblem(r.last) || !!r.missed || !!r.invalid
+
 /** Every schedule of every bot, bots in the order given and each bot's schedules in theirs. */
 export function listRows(data: RunsShape): ListRow[] {
-  return data.bots.flatMap(b => b.schedules.map(s => ({ bot: b.bot, name: s.name, last: s.last, ...(s.paused ? { paused: true } : {}) })))
+  return data.bots.flatMap(b =>
+    b.schedules.map(s => ({
+      bot: b.bot,
+      name: s.name,
+      last: s.last,
+      ...(s.paused ? { paused: true } : {}),
+      ...(s.at ? { at: s.at } : {}),
+      ...(s.ran ? { ran: s.ran } : {}),
+      ...(s.missed ? { missed: s.missed } : {}),
+      ...(s.invalid ? { invalid: s.invalid } : {}),
+      ...(s.human ? { human: s.human } : {}),
+    })),
+  )
 }
 
 export interface ListFilter {
@@ -49,7 +82,7 @@ export function nameMatches(name: string, query: string): boolean {
 /** The rows a filter keeps, in order. The sort is stable: a tie keeps the order the rows came in. */
 export function visibleRows(rows: readonly ListRow[], f: ListFilter): ListRow[] {
   const kept = rows.filter(r => (!f.bot || r.bot === f.bot) && nameMatches(r.name, f.query))
-  return f.problemsFirst ? [...kept.filter(r => isProblem(r.last)), ...kept.filter(r => !isProblem(r.last))] : kept
+  return f.problemsFirst ? [...kept.filter(r => rowIsProblem(r)), ...kept.filter(r => !rowIsProblem(r))] : kept
 }
 
 /** The bots in the list, with how many schedules each has and how many of them are problems. */
@@ -58,7 +91,7 @@ export function botChips(rows: readonly ListRow[]): { bot: string; count: number
   for (const r of rows) {
     const c = out.get(r.bot) ?? { bot: r.bot, count: 0, problems: 0 }
     c.count++
-    if (isProblem(r.last)) c.problems++
+    if (rowIsProblem(r)) c.problems++
     out.set(r.bot, c)
   }
   return [...out.values()]

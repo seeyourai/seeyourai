@@ -8,9 +8,17 @@ export interface ScheduleInfo {
   /** schedule id = the file's basename without .md (what `schedule <bot> <name>` takes) */
   name: string
   cron: string | null
-  /** plain-English description of the cron, or "(no cron — manual only)" */
+  /** One-time schedule target (`at:` in frontmatter), if any. */
+  at?: string | null
+  /** ISO timestamp when a one-time schedule ran, if done. */
+  ran?: string | null
+  /** ISO timestamp when a one-time schedule was marked missed (past grace window). */
+  missed?: string | null
+  /** Validation error when the file has both `cron:` and `at:` or a malformed `at:`. */
+  invalid?: string | null
+  /** plain-English description of the cron or one-time schedule, or "(no cron — manual only)" */
   human: string
-  /** ISO timestamps of the next fire times (empty if no/!cron) */
+  /** ISO timestamps of the next fire times (empty if no/!cron or done/missed) */
   next: string[]
   /** the schedule's instruction body (frontmatter stripped) — what the run does */
   body: string
@@ -37,9 +45,19 @@ export function formatSchedulesText(data: BotSchedules[], now = new Date()): str
       lines.push('    (no schedules)')
     } else {
       for (const s of bot.schedules) {
-        const cron = (s.cron ?? '—').padEnd(16)
-        const next = s.next[0] ? `next ${relativeTime(new Date(s.next[0]), now)}` : ''
-        lines.push(`    ${s.name.padEnd(20)} ${cron} ${s.human}${s.paused ? '  ·  paused' : next ? `  ·  ${next}` : ''}`)
+        const whenCol = (s.cron ?? (s.at ? 'once' : '—')).padEnd(16)
+        const status = s.invalid
+          ? `invalid: ${s.invalid}`
+          : s.ran
+            ? 'done'
+            : s.missed
+              ? 'missed'
+              : s.paused
+                ? 'paused'
+                : s.next[0]
+                  ? `next ${relativeTime(new Date(s.next[0]), now)}`
+                  : ''
+        lines.push(`    ${s.name.padEnd(20)} ${whenCol} ${s.human}${status ? `  ·  ${status}` : ''}`)
         if (s.lastRun) lines.push(`        last run ${formatRun(s.lastRun)}`)
       }
     }
@@ -189,7 +207,19 @@ export function buildCalendar(bots: BotSchedules[], from: Date, days = 7): Calen
 
   for (const bot of bots) {
     for (const s of bot.schedules) {
-      if (!s.cron || s.paused) continue
+      if (s.paused || s.invalid) continue
+      if (s.at && !s.ran && !s.missed && s.next[0]) {
+        const t = new Date(s.next[0])
+        if (t.getTime() >= from.getTime() && t.getTime() < until.getTime()) {
+          const ev: CalendarEvent = { iso: t.toISOString(), bot: bot.bot, schedule: s.name, cron: 'once', human: s.human, body: s.body }
+          const key = localKey(t)
+          const arr = byDay.get(key)
+          if (arr) arr.push(ev)
+          else byDay.set(key, [ev])
+        }
+        continue
+      }
+      if (!s.cron) continue
       const cron = s.cron
       const firstDayFires = runsBetween(cron, from, next24, FREQUENT_PER_DAY + 1)
       if (firstDayFires.length > FREQUENT_PER_DAY) {
