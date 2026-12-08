@@ -4,6 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, write
 import { dirname, join } from 'node:path'
 import { COPY, HOME, REPO, ROOT, sh, demoEnv } from './env.ts'
 import { copyFolderSync } from '../../../src/lib/bot/copy-folder.ts'
+import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 
 const SEED = join(REPO, 'examples/demo/seed')
 const json = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T
@@ -72,7 +73,7 @@ export async function seed(): Promise<void> {
     }
 
     // Claude Code transcripts: what usage, cost and insights are read from
-    const tdir = join(ROOT, '.claude/projects', dir.replace(/[/.]/g, '-'))
+    const tdir = join(ROOT, '.claude/projects', escapeCwd(dir))
     mkdirSync(tdir, { recursive: true })
     const tools = Object.entries(usage.tools)
     for (let day = usage.days - 1; day >= 0; day--) {

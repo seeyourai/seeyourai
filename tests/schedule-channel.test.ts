@@ -11,6 +11,7 @@ import { describeRun, lastRuns, lastTurn, readRuns, readStore, scanRun, schedule
 import { ACK_MS, ALERT_MS, DROP_MS, RUN_MS, SEEN_MS, STUCK_MS, WAIT_MS, advanceRuns, alertsSent, followsRuns, queueRun, runInFlight, type RunDeps } from '../src/commands/schedule-channel.ts'
 import { channelRefusal, setScheduleDelivery, unfollowed } from '../src/commands/schedule-delivery.ts'
 import { readScreen, type Screen } from '../src/lib/claude/turn.ts'
+import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import { buildSchedulePrompt, runSchedule } from '../src/commands/run-schedule.ts'
 import { gatherSchedules } from '../src/commands/schedules.ts'
 import { buildCalendar, formatSchedulesText } from '../src/lib/bot/schedule-view.ts'
@@ -1111,7 +1112,7 @@ describe('typed instead', () => {
 
 /** With a transcript folder of this bot where Claude Code has them by default. */
 async function withProjects(ctx: BotContext, fn: () => Promise<void>) {
-  mkdirSync(join(home, 'config', 'projects', ctx.botDir.replace(/[^a-zA-Z0-9]/g, '-')), { recursive: true })
+  mkdirSync(join(home, 'config', 'projects', escapeCwd(ctx.botDir)), { recursive: true })
   const was = process.env.CLAUDE_CONFIG_DIR
   process.env.CLAUDE_CONFIG_DIR = join(home, 'config')
   try {
@@ -1424,7 +1425,7 @@ describe('tracked: typed, and followed', () => {
     const provider = { name: 'ollama', configDir: join(home, 'providers', 'pip', 'claude') } as never
     const b = bot({ raw: { SCHEDULE_DELIVERY: 'channel' }, provider, stateDir: join(home, 'pip', '.watchdog') })
     delete b.deps.transcripts
-    const projects = join(home, 'providers', 'pip', 'claude', 'projects', b.ctx.botDir.replace(/[^a-zA-Z0-9]/g, '-'))
+    const projects = join(home, 'providers', 'pip', 'claude', 'projects', escapeCwd(b.ctx.botDir))
     mkdirSync(projects, { recursive: true })
     writeFileSync(join(home, 'providers', 'pip', 'running'), '')
     await b.queue()
@@ -1486,11 +1487,11 @@ test('the transcripts of a session are where its tmux server says, not the tick'
   await execCapture(['tmux', 'new-session', '-d', '-s', b.ctx.tmuxSession, '-e', `CLAUDE_CONFIG_DIR=${there}`, 'sleep 60'])
   try {
     process.env.CLAUDE_CONFIG_DIR = join(home, 'of-the-tick')
-    for (const root of [there, join(home, 'of-the-tick')]) mkdirSync(join(root, 'projects', b.ctx.botDir.replace(/[^a-zA-Z0-9]/g, '-')), { recursive: true })
+    for (const root of [there, join(home, 'of-the-tick')]) mkdirSync(join(root, 'projects', escapeCwd(b.ctx.botDir)), { recursive: true })
     const { id } = await b.queue()
     await b.tick(0)
     b.claim()
-    put(join(there, 'projects', b.ctx.botDir.replace(/[^a-zA-Z0-9]/g, '-'), 's.jsonl'), idleArrival(id, b.now), says('end_turn', b.now))
+    put(join(there, 'projects', escapeCwd(b.ctx.botDir), 's.jsonl'), idleArrival(id, b.now), says('end_turn', b.now))
     expect((await b.tick()).state).toBe('processed')
   } finally {
     if (was === undefined) delete process.env.CLAUDE_CONFIG_DIR

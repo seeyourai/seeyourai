@@ -7,6 +7,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { copyFolderSync } from '../../../src/lib/bot/copy-folder.ts'
+import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 import { ago } from './clock.ts'
 
 export const REPO = resolve(import.meta.dir, '../../..')
@@ -98,7 +99,7 @@ export function buildExampleHome(root: string, now: number): ExampleHome {
     }
 
     // Claude Code transcripts, one session a day: tool calls with token counts.
-    const tdir = join(projects, dir.replace(/[/.]/g, '-'))
+    const tdir = join(projects, escapeCwd(dir))
     mkdirSync(tdir, { recursive: true })
     const tools = Object.entries(usage.tools)
     for (let day = usage.days - 1; day >= 0; day--) {

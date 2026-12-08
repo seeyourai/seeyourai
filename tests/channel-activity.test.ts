@@ -311,6 +311,19 @@ describe('GET /api/bot/<name>/activity', () => {
     const r = (await route(new Request('http://localhost/api/bot/helperbot/activity'), { access: 'host' }))!
     expect(r.status).toBe(403)
   })
+
+  test('finds transcripts for a bot path with _, space, @, +, . and mixed case', () => {
+    const special = '/home/demo/My Agents/my_agent@home+1.0'
+    const dir = join(projects(), '-home-demo-My-Agents-my-agent-home-1-0')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 's.jsonl'), [
+      userRec(tg(1, 'hello', 1), 1),
+      userRec(mail('m1', 'check in', 2), 2),
+      userRec(sched('r1', 3), 3),
+    ].join('\n') + '\n')
+    const act = readChannelActivity(special, { root: projects() })
+    expect(act.items.map(i => i.source)).toEqual(['telegram', 'mail', 'schedule'])
+  })
 })
 
 // ---- the page: set in among the thread

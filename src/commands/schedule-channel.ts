@@ -104,7 +104,7 @@ function realDeps(ctx: BotContext, log: Logger): Required<RunDeps> {
       // Claude Code names the folder after the resolved path. Only exact names: in
       // another bot's transcripts a run is never found, and would count as lost.
       const real = existsSync(ctx.botDir) ? realpathSync(ctx.botDir) : ctx.botDir
-      const names = [real, ctx.botDir].flatMap(d => [d.replace(/[^a-zA-Z0-9]/g, '-'), escapeCwd(d)])
+      const names = [...new Set([real, ctx.botDir].map(escapeCwd))]
       const root = providerProjectsRoot(ctx.provider) ?? (await sessionProjects(ctx.tmuxSession))
       return names.map(n => join(root, n)).find(d => existsSync(d)) ?? null
     },

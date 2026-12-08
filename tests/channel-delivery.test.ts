@@ -128,6 +128,7 @@ describe('finding a launch’s MCP logs', () => {
   })
   test('names', () => {
     expect(cwdSlugs('/no/such/.bot-harness/x')).toContain('-no-such--bot-harness-x')
+    expect(cwdSlugs('/home/demo/My Agents/my_agent@home+1.0')).toEqual(['-home-demo-My-Agents-my-agent-home-1-0'])
     expect(logStartedAt('2026-12-03T16-03-57-481Z.jsonl')).toBe(Date.parse('2026-12-03T16:03:57.481Z'))
     expect(logStartedAt('notes.txt')).toBeNaN()
     expect(logDirIsChannel('mcp-logs-web', { kind: 'server', name: 'web' })).toBe(true)
