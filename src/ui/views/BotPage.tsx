@@ -91,8 +91,8 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 <BotNameField key={`name-${bot}`} bot={bot} />
                 <BotUsername key={`username-${bot}`} bot={bot} username={mine?.username} />
                 <BotLeadField key={`lead-${bot}`} bot={bot} />
-                <PicturePicker key={bot} bot={bot} />
-                <BotAdmin key={bot} bot={bot} live={live} />
+                <PicturePicker key={`picture-${bot}`} bot={bot} />
+                <BotAdmin key={`admin-${bot}`} bot={bot} live={live} />
                 <TerminalLink bot={bot} />
                 <BotLinksPanel bot={bot} />
                 <ModelEffortPanel bot={bot} />
@@ -102,7 +102,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 <div className="mt-4.5 text-xs text-faint">
                   Folder <span className="font-mono text-xs break-all">{inv.dir}</span>
                 </div>
-                <BotRemove key={bot} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
+                <BotRemove key={`remove-${bot}`} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
               </>
             )}
           </>
