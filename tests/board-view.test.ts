@@ -102,7 +102,9 @@ describe('the tab', () => {
       task('TASK-3', 'In Progress', { title: 'Ask the other bot', assignee: ['@researchbot'] }),
     ]))
     expect(html).not.toContain('board-empty')
-    expect(html).toMatch(/data-who="human" title="Assigned to you: it waits for your input">needs input<\/span>/)
+    // A card waiting on you shows one "Needs you" chip in place of the @human assignee chip.
+    expect(html).toMatch(/data-testid="needs-you-chip"[^>]*>Needs you<\/span>/)
+    expect(html).not.toContain('data-who="human"')
     expect(html).toMatch(/data-who="self" title="Assigned to helperbot">helperbot<\/span>/)
     expect(html).toMatch(/data-who="other" title="Assigned to @researchbot">researchbot<\/span>/)
     expect(html).toMatch(/data-variant="dashed"[^>]*>home<\/span>/)

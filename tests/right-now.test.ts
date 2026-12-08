@@ -165,3 +165,27 @@ describe('the Chat tab fills the window', () => {
     expect(isChatShell({ kind: 'home' })).toBe(false)
   })
 })
+
+describe('Needs you tag', () => {
+  test('isWaitingOnYou: assigned to the person, or labelled needs-you', async () => {
+    const { isWaitingOnYou } = await import('../src/lib/bot/board-model.ts')
+    expect(isWaitingOnYou({ assignee: ['@human'], labels: [] })).toBe(true)
+    expect(isWaitingOnYou({ assignee: ['@helperbot'], labels: ['Needs-You'] })).toBe(true)
+    expect(isWaitingOnYou({ assignee: ['@helperbot'], labels: ['bug'] })).toBe(false)
+    expect(isWaitingOnYou({ assignee: [] })).toBe(false)
+  })
+
+  test('the panel tags waiting cards in Working on and Up next, in the same order', () => {
+    const b = board([
+      task('task-2', 'Pick a plan', 'In Progress', { assignee: ['@human'] }),
+      task('task-3', 'Order batteries', 'To Do', { labels: ['needs-you'] }),
+      task('task-4', 'Water plants', 'To Do'),
+    ])
+    const data = rn.rightNowOf('helperbot', b, NOW)
+    expect(data.working[0]!.waiting).toBe(true)
+    expect(data.next.map(c => c.waiting)).toEqual([true, undefined])
+    const h = panel(data)
+    expect(h.match(/data-testid="needs-you-chip"/g)).toHaveLength(2)
+    expect(h.indexOf('Order batteries')).toBeLessThan(h.indexOf('Water plants'))
+  })
+})

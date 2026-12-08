@@ -13,7 +13,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
-import { isDone, laneName, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
+import { assigneeKind, isDone, isWaitingOnYou, laneName, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
 import { cutLane, dateParts, DEFAULT_SORT, DONE_SHOWN, followedDate, readSort, reorderable, SORT_INFO, SORT_MODES, writeSort, type SortMode } from '../board-sort.ts'
 import { dropIndex, laneCards, moveFor, showsPosition } from '../board-view.ts'
 import { deviceKV } from '../chat-seen.ts'
@@ -29,7 +29,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { ErrorBox, ReadError, RemoteNote } from './basics.tsx'
-import { PriorityChip, WhoChip } from './board-chips.tsx'
+import { NeedsYouChip, PriorityChip, WhoChip } from './board-chips.tsx'
 import { Section } from './Section.tsx'
 import { TimelineView } from './Timeline.tsx'
 
@@ -333,7 +333,8 @@ export function BoardCard({ task, bot, now, follow, position, dragging = false, 
       <div className="text-[13.5px] leading-[1.35] [overflow-wrap:anywhere]">{position !== undefined && <span className="inline-block min-w-5 mr-[7px] px-[5px] border border-line rounded-full bg-surface text-dim font-mono font-semibold text-[11px] leading-[18px] text-center align-[1px]" title={`${position === 1 ? 'Next up' : `Number ${position} in the queue`}`} data-testid="card-position">{position}</span>}{task.title}</div>
       <div className="mt-[7px] flex flex-wrap items-center gap-[5px] empty:hidden">
         <PriorityChip priority={task.priority} />
-        {task.assignee.map(a => <WhoChip key={a} assignee={a} bot={bot} />)}
+        {isWaitingOnYou(task) && <NeedsYouChip />}
+        {task.assignee.filter(a => !(isWaitingOnYou(task) && assigneeKind(a, bot) === 'human')).map(a => <WhoChip key={a} assignee={a} bot={bot} />)}
         {task.labels.map(l => <Badge key={l} variant="dashed">{l}</Badge>)}
         {task.comments.length > 0 && <span className="text-[11px] text-faint" title={`${task.comments.length} note${task.comments.length === 1 ? '' : 's'}`}>💬 {task.comments.length}</span>}
       </div>

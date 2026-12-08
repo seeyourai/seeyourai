@@ -7,7 +7,7 @@
 import { useEffect } from 'react'
 import { ArrowLeftIcon, ExternalLinkIcon } from 'lucide-react'
 import { botLabel } from '../bot-identity.ts'
-import { assigneeKind, findCard, laneName, type Board, type BoardTask } from '../../lib/bot/board-model.ts'
+import { assigneeKind, findCard, isWaitingOnYou, laneName, type Board, type BoardTask } from '../../lib/bot/board-model.ts'
 import { linkWords } from '../../lib/bot/board-links.ts'
 import { taskHref } from '../bot-tabs.ts'
 import { fullDate, parseTaskDate, shortDate } from '../board-sort.ts'
@@ -21,7 +21,7 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/comp
 import { Link } from './bot-parts.tsx'
 import { Markdown } from './Markdown.tsx'
 import { RichText } from './RichText.tsx'
-import { PriorityChip, WHO_BADGE } from './board-chips.tsx'
+import { NeedsYouChip, PriorityChip, WHO_BADGE } from './board-chips.tsx'
 import { STATUS_BADGE } from './TaskPage.tsx'
 
 /** How many of the newest notes the preview shows. */
@@ -65,6 +65,7 @@ export function CardPreview({ bot, id, board, now, onClose }: { bot: string; id:
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge variant={STATUS_BADGE[statusTone(task.status, board!.statuses)]} data-testid="card-preview-status">{laneName(task.status, board!.statuses)}</Badge>
               <PriorityChip priority={task.priority} />
+              {isWaitingOnYou(task) && <NeedsYouChip />}
               <Badge variant={WHO_BADGE[task.assignee.length ? assigneeKind(task.assignee[0]!, bot) : 'other']} data-testid="card-preview-assignee">{assigneeWords(task, bot)}</Badge>
               {task.labels.map(l => <Badge key={l} variant="dashed">{l}</Badge>)}
             </div>

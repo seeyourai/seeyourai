@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { boardRoutes, type BoardOpts } from '../src/commands/board-routes.ts'
 import { changeBoard } from '../src/lib/bot/board.ts'
-import { createPeerWork, MAX_DONE, MAX_TITLES, parsePeerWork } from '../src/lib/bot/board-work.ts'
+import { workOf, createPeerWork, MAX_DONE, MAX_TITLES, parsePeerWork } from '../src/lib/bot/board-work.ts'
 import { hostRoute } from '../src/lib/access/host-credential.ts'
 import { mkdtemp } from './tmp'
 
@@ -181,5 +181,13 @@ describe('other computers', () => {
     expect(old!.counts).toEqual({ now: 1, queue: 0 })
     // A bot with only finished cards still arrives (the Board view's Done lane).
     expect(parsePeerWork({ bots: [{ bot: 'idlebot', now: [], queue: [], done: [{ id: 'T-9', title: 'Z' }], counts: { now: 0, queue: 0, done: 1 } }] }, 'h')!.map(x => x.bot)).toEqual(['idlebot'])
+  })
+})
+
+describe('a card labelled needs-you', () => {
+  test('is waiting on you in the work read, like one assigned to the person', () => {
+    const t = (id: string, o: object) => ({ id, title: id, status: 'To Do', assignee: ['@helperbot'], labels: [] as string[], dependencies: [], created: '', updated: '', description: '', notes: '', comments: [], ...o })
+    const w = workOf('helperbot', { exists: true, statuses: ['To Do', 'In Progress', 'Done'], defaultStatus: 'To Do', doneStatus: 'Done', tasks: [t('T-1', { labels: ['needs-you'] }), t('T-2', {}), t('T-3', { assignee: ['@human'] })] })
+    expect(w.queue.map(q => q.waiting)).toEqual([true, undefined, true])
   })
 })

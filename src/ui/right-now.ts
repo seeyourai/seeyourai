@@ -3,7 +3,7 @@
 // and the fleet's sub-agent count). Pure, with no React in it, so the tests compile it; the panel
 // is components/RightNow.tsx.
 
-import { isDone, type Board } from '../lib/bot/board-model.ts'
+import { isDone, isWaitingOnYou, type Board } from '../lib/bot/board-model.ts'
 import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
 import { updatedAt } from './board-sort.ts'
 import { botTabHref, taskHref } from './bot-tabs.ts'
@@ -19,6 +19,8 @@ export interface RightNowCard {
   title: string
   /** The card's page. */
   href: string
+  /** The card waits on the person (assigned to them, or labelled needs-you). */
+  waiting?: true
   /** When: started (from the board feed), else last updated, else finished (Done). Absent: not a date. */
   at?: { kind: 'started' | 'updated' | 'finished'; ms: number }
 }
@@ -66,7 +68,7 @@ export function rightNowOf(bot: string, board: Board | null, now: number, o: { f
   const boardHref = botTabHref(bot, 'board')
   const empty: RightNow = { working: [], running: 0, finished: [], finishedCount: 0, next: [], queued: 0, boardHref }
   if (!board) return { ...empty, running: Math.max(0, o.agents ?? 0) }
-  const card = (t: Board['tasks'][number], at?: RightNowCard['at']): RightNowCard => ({ id: t.id, title: t.title, href: taskHref(bot, t.id), ...(at ? { at } : {}) })
+  const card = (t: Board['tasks'][number], at?: RightNowCard['at']): RightNowCard => ({ id: t.id, title: t.title, href: taskHref(bot, t.id), ...(isWaitingOnYou(t) ? { waiting: true as const } : {}), ...(at ? { at } : {}) })
   const started = startedAt(o.feed)
   const working = board.tasks.filter(t => lane(t.status) === 'in progress').map(t => {
     const s = started.get(t.id)

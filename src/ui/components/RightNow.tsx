@@ -25,6 +25,7 @@ import { Link } from './bot-parts.tsx'
 import { holdFocus, previewCard, setPaneBot, usePreview } from '../card-preview.ts'
 import { CardPreviewPane } from './CardPreview.tsx'
 import { Badge } from '@/components/ui/badge'
+import { NeedsYouChip } from './board-chips.tsx'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item'
@@ -68,6 +69,7 @@ function Row({ bot, c, now, icon }: { bot: string; c: RightNowCard; now: number;
         <ItemContent className="min-w-0">
           <ItemTitle className="line-clamp-2 font-normal">{c.title}</ItemTitle>
         </ItemContent>
+        {c.waiting && <NeedsYouChip className="shrink-0" />}
         {when && <ItemActions className="text-xs whitespace-nowrap text-muted-foreground">{when.replace(/ ago$/, '')}</ItemActions>}
       </Link>
     </Item>
@@ -103,6 +105,7 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
               <Link to={c.href} className="flex flex-col gap-1.5 text-inherit no-underline" data-testid="right-now-card" onMouseDown={e => holdFocus(e, bot)} onClick={e => previewCard(e, bot, c.id)}>
                 <span className="flex items-center gap-2">
                   <Badge variant="brand">Now</Badge>
+                  {c.waiting && <NeedsYouChip />}
                   <span className="font-mono text-xs text-faint">{c.id}</span>
                   <ChevronRightIcon className="ml-auto size-4 text-muted-foreground" aria-hidden="true" />
                 </span>
@@ -142,6 +145,7 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
                   <Link to={c.href} data-testid="right-now-card" onMouseDown={e => holdFocus(e, bot)} onClick={e => previewCard(e, bot, c.id)}>
                     <ItemMedia className="w-4 justify-end text-xs text-faint">{i + 1}</ItemMedia>
                     <ItemContent className="min-w-0"><ItemTitle className="line-clamp-2 font-normal">{c.title}</ItemTitle></ItemContent>
+                    {c.waiting && <NeedsYouChip className="shrink-0" />}
                   </Link>
                 </Item>
               </li>
