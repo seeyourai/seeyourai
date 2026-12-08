@@ -19,6 +19,7 @@ import type { ServerWebSocket } from 'bun'
 import { defaultHome, readThread, threadPath, type ChatMessage } from './chat.ts'
 import { FIRST_LOOK } from '../lib/channels/chat-page.ts'
 import { reactionsSig } from '../lib/channels/chat-reactions.ts'
+import { editSig } from '../lib/channels/chat-edits.ts'
 import { receiptSig, RECEIPTS_FILE } from '../lib/channels/chat-receipts.ts'
 import { CANVAS_FILE } from '../lib/channels/canvas.ts'
 import { canvasPath, loadCanvas } from './canvas.ts'
@@ -53,25 +54,39 @@ export function makeChatSocketData(bot: string, thread: string, home?: string, r
 /** The frames for a fresh read of a thread, given what this client was sent: each new message,
  *  then a `reactions` frame for every OLD one whose reactions changed. Updates `reacted`.
  *  `replayFrom`: messages before this index are not sent (the history on open, see FIRST_LOOK). */
-/** What a client was last told of a message that can change after it is sent: its reactions, then its receipt. */
-const sigOf = (m: ChatMessage): string => `${reactionsSig(m)}\u0001${receiptSig(m)}`
+/** What a client was last told of a message that can change after it is sent: its reactions, its receipt, and its edited text. */
+const sigOf = (m: ChatMessage): string => `${reactionsSig(m)}\u0001${receiptSig(m)}\u0001${editSig(m)}`
 
 export function framesFor(msgs: readonly ChatMessage[], sent: number, reacted: Map<string, string>, replayFrom = 0): { frames: string[]; sent: number } {
   const frames: string[] = []
-  if (msgs.length < sent) sent = msgs.length // file shrank/rotated — resync
-  for (let i = 0; i < sent; i++) {
-    const m = msgs[i]!
-    const sig = sigOf(m)
-    const was = reacted.get(m.id) ?? '\u0001'
-    if (was !== sig) {
-      reacted.set(m.id, sig)
-      const [wasReactions, wasReceipt] = was.split('\u0001')
-      if (wasReactions !== reactionsSig(m)) frames.push(JSON.stringify({ type: 'reactions', id: m.id, reactions: m.reactions ?? [] }))
-      if (wasReceipt !== receiptSig(m)) frames.push(JSON.stringify({ type: 'receipt', id: m.id, receipt: m.receipt ?? null }))
+  const currentIds = new Set(msgs.map(m => m.id))
+  const byId = reacted.size > 0
+  if (byId) {
+    for (const id of [...reacted.keys()]) {
+      if (!currentIds.has(id)) {
+        reacted.delete(id)
+        frames.push(JSON.stringify({ type: 'delete', id }))
+      }
     }
   }
-  for (let i = sent; i < msgs.length; i++) {
+  if (msgs.length < sent) sent = msgs.length // file shrank/rotated — resync
+  for (let i = 0; i < msgs.length; i++) {
     const m = msgs[i]!
+    if (byId ? reacted.has(m.id) : i < sent) {
+      const sig = sigOf(m)
+      const was = reacted.get(m.id) ?? `\u0001\u0001${editSig(m)}`
+      if (was !== sig) {
+        reacted.set(m.id, sig)
+        const parts = was.split('\u0001')
+        const wasReactions = parts[0] ?? ''
+        const wasReceipt = parts[1] ?? ''
+        const wasEdit = parts.slice(2).join('\u0001')
+        if (wasReactions !== reactionsSig(m)) frames.push(JSON.stringify({ type: 'reactions', id: m.id, reactions: m.reactions ?? [] }))
+        if (wasReceipt !== receiptSig(m)) frames.push(JSON.stringify({ type: 'receipt', id: m.id, receipt: m.receipt ?? null }))
+        if (wasEdit !== editSig(m)) frames.push(JSON.stringify({ type: 'edit', id: m.id, text: m.text, ...(m.edited ? { edited: m.edited } : {}) }))
+      }
+      continue
+    }
     // Older than the replay: the page asks for those in pages (GET …?before=); they count as sent.
     if (i < replayFrom) {
       reacted.set(m.id, sigOf(m))
@@ -181,17 +196,26 @@ export function remoteChatWebSocketHandler(
     try {
       const msgs = await read({ bot: d.bot, host: d.host }, d.thread)
       d.failures = 0
+      const currentIds = new Set(msgs.filter(m => m?.id).map(m => m.id))
+      for (const id of [...d.sent.keys()]) {
+        if (!currentIds.has(id)) {
+          d.sent.delete(id)
+          try { ws.send(JSON.stringify({ type: 'delete', id })) } catch { /* closing */ }
+        }
+      }
       for (const m of msgs) {
         if (!m?.id) continue
         const sig = sigOf(m)
         const was = d.sent.get(m.id)
         if (was === sig) continue
         d.sent.set(m.id, sig)
+        const parts = was === undefined ? [] : was.split('\u0001')
         const frames = was === undefined
           ? [{ type: 'message', message: m }]
           : [
-              ...(was.split('\u0001')[0] !== reactionsSig(m) ? [{ type: 'reactions', id: m.id, reactions: m.reactions ?? [] }] : []),
-              ...(was.split('\u0001')[1] !== receiptSig(m) ? [{ type: 'receipt', id: m.id, receipt: m.receipt ?? null }] : []),
+              ...(parts[0] !== reactionsSig(m) ? [{ type: 'reactions', id: m.id, reactions: m.reactions ?? [] }] : []),
+              ...(parts[1] !== receiptSig(m) ? [{ type: 'receipt', id: m.id, receipt: m.receipt ?? null }] : []),
+              ...(parts.slice(2).join('\u0001') !== editSig(m) ? [{ type: 'edit', id: m.id, text: m.text, ...(m.edited ? { edited: m.edited } : {}) }] : []),
             ]
         for (const frame of frames) try { ws.send(JSON.stringify(frame)) } catch { /* closing */ }
       }
