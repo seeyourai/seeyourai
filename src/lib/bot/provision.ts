@@ -352,7 +352,7 @@ export function renderRestrictedBotCmd(p: ProvisionPaths): string {
   const base = [
     'claude --restricted',
     '--tools Read,Write,Edit,Glob,Grep',
-    '--strict-mcp-config',
+    '--strict-mcp-config --no-chrome',
     `--mcp-config ${p.mcpPath}`,
     `--settings ${p.settingsPath}`,
     `--add-dir ${p.botDir}`,

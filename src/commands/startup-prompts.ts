@@ -8,7 +8,7 @@ import type { BotContext } from '../lib/bot/config.ts'
 import { sleep } from '../lib/system/proc.ts'
 import { capturePane, hasSession, sendKey } from '../lib/system/tmux.ts'
 import { TrustAccepter } from '../lib/bot/trust-dialog.ts'
-import { analyzePrompt, type PromptInfo } from '../lib/bot/prompt-detect.ts'
+import { analyzePrompt, safeAnswerKeys, type PromptInfo } from '../lib/bot/prompt-detect.ts'
 import { withInputLock } from './inject.ts'
 
 // Startup prompts the harness answers so a bot launches unattended. The trust dialog is
@@ -23,6 +23,8 @@ export interface StartupPrompt {
   matches: (pane: string) => boolean
   /** Log a miss if it never appears: the bot may be stuck. */
   warnIfMissing: (target: StartupTarget) => boolean
+  /** The keys that answer it; default a bare Enter. Null = no safe answer readable: press nothing. */
+  answer?: (pane: string) => Array<'Down' | 'Enter'> | null
 }
 
 export const STARTUP_PROMPTS: StartupPrompt[] = [
@@ -31,6 +33,15 @@ export const STARTUP_PROMPTS: StartupPrompt[] = [
     name: 'development-channels',
     matches: p => p.includes('WARNING: Loading development channels') && p.includes('Enter to confirm'),
     warnIfMissing: t => t.botCmd.includes('--dangerously-load-development-channels'),
+  },
+  {
+    // Claude Code offers to use the person's own Chrome ("Claude in Chrome"). Bots use the headless
+    // browser tools, so the answer is always No — never a grant. New bots also launch with
+    // --no-chrome, which stops it being asked; this covers a bot launched without it.
+    name: 'browser-connect',
+    matches: p => analyzePrompt(p).kind === 'browser-connect' && safeAnswerKeys(p) !== null,
+    answer: safeAnswerKeys,
+    warnIfMissing: () => false,
   },
 ]
 
@@ -101,7 +112,7 @@ export async function autoAcceptStartupPrompts(
         if (accepted.has(prompt.name)) continue
         const open = prompt.matches(pane)
         if (open && !pressed.has(prompt.name)) {
-          await press('Enter')
+          for (const key of prompt.answer?.(pane) ?? ['Enter']) await press(key)
           pressed.add(prompt.name)
         } else if (!open && pressed.has(prompt.name)) {
           accepted.add(prompt.name)
