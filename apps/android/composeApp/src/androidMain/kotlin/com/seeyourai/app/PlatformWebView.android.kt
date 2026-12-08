@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.util.Log
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
@@ -140,6 +141,10 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         fileCallback = null
     }
 
+    // A page video taken full screen (onShowCustomView below); back leaves it before it goes back a page.
+    val fullscreen = remember { FullscreenVideo(context) }
+    var inFullscreen by remember { mutableStateOf(false) }
+
     val webView = remember {
         // Debug builds: let chrome://inspect attach (adb), to look at the page.
         if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
@@ -204,6 +209,16 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                // The video's full-screen button (and requestFullscreen): without these two the web
+                // view hides the button, so a clip could only be watched inside its message.
+                override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                    fullscreen.show(view, callback)
+                    inFullscreen = fullscreen.isShowing
+                }
+                override fun onHideCustomView() {
+                    fullscreen.exit()
+                    inFullscreen = false
+                }
                 // A new-window link (target="_blank", window.open): the same decision as a plain tap.
                 // The web view hands over a blank window that then reports its first address; the
                 // dashboard's own pages load here in the app, others go to the browser.
@@ -351,7 +366,9 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         }
     }
 
-    BackHandler(enabled = canGoBack) { webView.goBack() }
+    BackHandler(enabled = inFullscreen) { fullscreen.exit(); inFullscreen = false }
+    DisposableEffect(fullscreen) { onDispose { fullscreen.exit() } }
+    BackHandler(enabled = canGoBack && !inFullscreen) { webView.goBack() }
 
     // No overlay of our own: it covered the page's buttons. Reload and Change
     // server are launcher shortcuts (long-press the app icon); see MainActivity.
