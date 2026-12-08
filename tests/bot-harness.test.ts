@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
-import type { HarnessProbe, HarnessState } from '../src/commands/bot-harness.ts'
+import { applyHarnessToEnv, type HarnessProbe, type HarnessState } from '../src/commands/bot-harness.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { mkdtempSync } from './tmp'
 
@@ -173,5 +173,12 @@ describe('refusals', () => {
 
   test('an unknown bot', async () => {
     expect((await call('/api/bot/nobody/harness')).status).toBe(404)
+  })
+
+  test('applyHarnessToEnv with remember: false leaves no Claude launch line behind', () => {
+    const { text } = applyHarnessToEnv(`BOT_ID=bot_1\nBOT_CMD='${CLAUDE_CMD}'\n`, 'antigravity', { remember: false })
+    expect(parseEnvFile(text)).toMatchObject({ BOT_ID: 'bot_1', BOT_HARNESS: 'antigravity', BOT_CMD: 'agy --dangerously-skip-permissions' })
+    expect(text).not.toContain('claude')
+    expect(text).not.toContain('# was')
   })
 })

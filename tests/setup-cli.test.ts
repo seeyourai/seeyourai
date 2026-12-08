@@ -2,7 +2,7 @@
 // where nobody is at the terminal.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MachineCheck } from '../src/commands/machine-check.ts'
@@ -179,4 +179,44 @@ test('every link to Talk is one the app knows', async () => {
   const bad: string[] = []
   for await (const f of new Bun.Glob('**/*.{ts,tsx}').scan(root)) if (/[`'"}]\/talk\/\$\{/.test(await Bun.file(join(root, f)).text())) bad.push(f)
   expect(bad).toEqual([])
+})
+
+describe('brain folder', () => {
+  let home: string
+  let user: string
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(join(tmpdir(), 'syai-setup-brain-')))
+    user = join(home, 'user')
+    mkdirSync(user, { recursive: true })
+    signed = true
+  })
+  afterEach(() => rmSync(home, { recursive: true, force: true }))
+
+  test('Enter accepts the default folder, creates it, and saves BRAIN_ROOT', async () => {
+    expect(await run(['', ''], { brain: { home, env: {}, userHome: user } })).toEqual(['--provider', 'claude'])
+    expect(existsSync(join(home, 'brain'))).toBe(true)
+    expect(readFileSync(join(home, 'config'), 'utf8')).toContain(`BRAIN_ROOT=${join(home, 'brain')}`)
+    expect(text()).toContain('Where should your brain live?')
+  })
+
+  test('choice 2 sets a custom folder', async () => {
+    expect(await run(['2', '~/my-brain', ''], { brain: { home, env: {}, userHome: user } })).toEqual(['--provider', 'claude'])
+    expect(existsSync(join(user, 'my-brain'))).toBe(true)
+    expect(readFileSync(join(home, 'config'), 'utf8')).toContain(`BRAIN_ROOT=${join(user, 'my-brain')}`)
+  })
+
+  test('choice 3 clones an existing brain git repo into a folder', async () => {
+    const cloned: { repo: string; dir: string }[] = []
+    expect(await run(['3', 'https://github.com/example/brain.git', '~/cloned-brain', ''], {
+      brain: { home, env: {}, userHome: user, clone: async (repo, dir) => { cloned.push({ repo, dir }); mkdirSync(dir, { recursive: true }); return true } },
+    })).toEqual(['--provider', 'claude'])
+    expect(cloned).toEqual([{ repo: 'https://github.com/example/brain.git', dir: join(user, 'cloned-brain') }])
+    expect(readFileSync(join(home, 'config'), 'utf8')).toContain(`BRAIN_ROOT=${join(user, 'cloned-brain')}`)
+  })
+
+  test('already configured: does not ask again', async () => {
+    writeFileSync(join(home, 'config'), `BRAIN_ROOT=${join(user, 'existing')}\n`)
+    expect(await run([''], { brain: { home, env: {}, userHome: user } })).toEqual(['--provider', 'claude'])
+    expect(text()).not.toContain('Where should your brain live?')
+  })
 })

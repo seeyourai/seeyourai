@@ -2,7 +2,7 @@
 // done is read off the machine (/api/setup); the address only holds what was chosen.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, type BotScreen, type BotState, type OllamaModel, type SetupLogin, type SetupNow, type SetupOllama, type SetupPull } from '../api.ts'
+import { api, type BotScreen, type BotState, type BrainFolderInfo, type OllamaModel, type SetupLogin, type SetupNow, type SetupOllama, type SetupPull } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
@@ -71,6 +71,7 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
   const has = data?.bots.find(b => b.name === bot)
   // "Change": the question again, whatever is going on.
   const [anew, setAnew] = useState(false)
+  const [changeBrain, setChangeBrain] = useState(false)
   useEffect(() => { if (asked) setAnew(false) }, [asked])
   const on: On | undefined = asked === 'claude' || asked === 'ollama' ? asked : has?.provider ?? (anew ? undefined : going)
 
@@ -87,7 +88,10 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
   const made = !!bot
   const others = data.bots.filter(b => b.name !== bot)
   const ready = !data.needs.length
-  const now = made ? 4 : !ready || !on ? 1 : !thinks ? 2 : 3
+  const brain = data.brain
+  const brainDone = !brain || brain.source !== 'default' || data.bots.length > 0
+  const askBrain = ready && ((!brainDone && !asked && !going) || changeBrain)
+  const now = made ? 5 : !ready || askBrain ? 1 : !on ? 2 : !thinks ? 3 : 4
   const state = (n: number) => (n < now ? 'done' as const : n === now ? 'now' as const : 'later' as const)
 
   return (
@@ -100,15 +104,23 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
 
       {!made && data.needs.length > 0 && <Needs needs={data.needs} again={reload} />}
 
-      {!made && others.length > 0 && now < 3 && (
+      {!made && others.length > 0 && now < 4 && (
         <Card className="mb-3 gap-0 px-4 text-xs" data-testid="have">
           {others.length === 1 ? 'An agent is' : `${others.length} agents are`} set up here: {others.slice(0, 6).map((b, i) => <span key={b.name}>{i > 0 && ', '}<Link to={at(undefined, undefined, b.name)}>{b.name}</Link></span>)}{others.length > 6 && ' …'}. Go on to make another.
         </Card>
       )}
 
-      <Step n={1} title="How should your agents think?" state={state(1)}
-        summary={now > 1 ? (on === 'ollama' ? 'A model on this machine, with Ollama' : on === 'claude' ? 'Claude' : undefined) : undefined}
-        change={now > 1 && !made && <Button variant="outline" size="sm" onClick={() => { setAnew(true); go() }}>Change</Button>}>
+      {brain && (
+        <Step n={1} title="Where should your brain live?" state={state(1)}
+          summary={now > 1 ? <>{brain.path}{brain.remote ? ` · ${brain.remote}` : ''}</> : undefined}
+          change={now > 1 && !made && brain.source !== 'env' && <Button variant="outline" size="sm" onClick={() => setChangeBrain(true)}>Change</Button>}>
+          <BrainStep brain={brain} onDone={() => { setChangeBrain(false); reload() }} onCancel={changeBrain ? () => setChangeBrain(false) : undefined} />
+        </Step>
+      )}
+
+      <Step n={brain ? 2 : 1} title="How should your agents think?" state={state(2)}
+        summary={now > 2 ? (on === 'ollama' ? 'A model on this machine, with Ollama' : on === 'claude' ? 'Claude' : undefined) : undefined}
+        change={now > 2 && !made && <Button variant="outline" size="sm" onClick={() => { setAnew(true); go() }}>Change</Button>}>
         <div className="flex flex-col gap-2.5">
           <Button variant="outline" className={CHOICE} onClick={() => go('claude')} disabled={!ready}>
             <b className="flex flex-wrap items-center gap-1.5">Log in with Claude {data.claude.loggedIn === true && <Badge variant="ok">signed in</Badge>}{going === 'claude' && <Badge variant="outline">going on</Badge>}</b>
@@ -121,21 +133,86 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
         </div>
       </Step>
 
-      <Step n={2} title={on === 'ollama' ? 'A model' : 'Log in with Claude'} state={state(2)}
-        summary={now > 2 ? (on === 'ollama' ? (model ?? 'It has one.') : on === 'claude' && data.claude.loggedIn ? 'This machine is signed in.' : undefined) : undefined}
-        change={now === 3 && on === 'ollama' && <Button variant="outline" size="sm" onClick={() => go('ollama')}>Change</Button>}>
+      <Step n={brain ? 3 : 2} title={on === 'ollama' ? 'A model' : 'Log in with Claude'} state={state(3)}
+        summary={now > 3 ? (on === 'ollama' ? (model ?? 'It has one.') : on === 'claude' && data.claude.loggedIn ? 'This machine is signed in.' : undefined) : undefined}
+        change={now === 4 && on === 'ollama' && <Button variant="outline" size="sm" onClick={() => go('ollama')}>Change</Button>}>
         {on === 'claude' && <Claude now={data} view={lv!} set={setLogin} reload={reload} />}
         {on === 'ollama' && <Ollama o={ollama.data} error={ollama.error} pull={pv!} set={setPull} ask={ollama.reload} />}
       </Step>
 
-      <Step n={3} title="Your first agent" state={state(3)} summary={made ? bot : undefined}>
+      <Step n={brain ? 4 : 3} title="Your first agent" state={state(4)} summary={made ? bot : undefined}>
         {on && thinks && <FirstBot key={`${on} ${model}`} on={on} model={found} />}
       </Step>
 
-      <Step n={4} title="Say hello" state={state(4)} summary={now < 4 ? 'Once it runs, right here.' : undefined}>
+      <Step n={brain ? 5 : 4} title="Say hello" state={state(5)} summary={now < 5 ? 'Once it runs, right here.' : undefined}>
         {bot && <Hello key={bot} bot={bot} now={data} login={lv!} set={setLogin} reload={reload} back={at(on, model)} />}
       </Step>
     </div>
+  )
+}
+
+function BrainStep({ brain, onDone, onCancel }: { brain: BrainFolderInfo; onDone: () => void; onCancel?: () => void }) {
+  const [mode, setMode] = useState<'default' | 'folder' | 'clone'>('default')
+  const [customPath, setCustomPath] = useState(brain.path)
+  const [repo, setRepo] = useState('')
+  const [clonePath, setClonePath] = useState(brain.path)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const submit = async () => {
+    if (busy) return
+    setBusy(true); setErr(null)
+    try {
+      const target = mode === 'default' ? brain.path : mode === 'folder' ? customPath.trim() : clonePath.trim() || brain.path
+      await api.setBrainFolder(target, mode !== 'clone', mode === 'clone' ? repo.trim() : undefined)
+      onDone()
+    } catch (e) {
+      setErr(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const canSubmit = !busy && (mode === 'default' || (mode === 'folder' && !!customPath.trim()) || (mode === 'clone' && !!repo.trim() && !!(clonePath.trim() || brain.path)))
+  return (
+    <form data-testid="brain-step" onSubmit={e => { e.preventDefault(); void submit() }}>
+      <div role="radiogroup" aria-label="Brain folder">
+        <Pick name="su-brain" checked={mode === 'default'} hint="Default folder — where your agents, boards and skills will live." onChange={() => { setMode('default'); setErr(null) }}>
+          <code className="break-all">{brain.path}</code>
+        </Pick>
+        <Pick name="su-brain" checked={mode === 'folder'} hint="Pick an existing folder or a new path on this machine." onChange={() => { setMode('folder'); setErr(null) }}>
+          A different folder
+        </Pick>
+        <Pick name="su-brain" checked={mode === 'clone'} hint="Clone an existing brain git repository into a folder." onChange={() => { setMode('clone'); setErr(null) }}>
+          Clone an existing brain repository
+        </Pick>
+      </div>
+      {mode === 'folder' && (
+        <div className="mt-2.5">
+          <Label htmlFor="su-brain-path" className="text-xs">Folder</Label>
+          <Input id="su-brain-path" className="mt-1" value={customPath} onChange={e => setCustomPath(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="~/brain" />
+        </div>
+      )}
+      {mode === 'clone' && (
+        <div className="mt-2.5 flex flex-col gap-2.5">
+          <div>
+            <Label htmlFor="su-brain-repo" className="text-xs">Repository</Label>
+            <Input id="su-brain-repo" className="mt-1" value={repo} onChange={e => setRepo(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://… or git@host:path" />
+          </div>
+          <div>
+            <Label htmlFor="su-brain-clone-path" className="text-xs">Into folder</Label>
+            <Input id="su-brain-clone-path" className="mt-1" value={clonePath} onChange={e => setClonePath(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder={brain.path} />
+          </div>
+        </div>
+      )}
+      {err && <div className="mt-3"><ErrorBox error={err} /></div>}
+      <div className="row mt-4 flex-wrap">
+        <Button type="submit" size="lg" disabled={!canSubmit} data-testid="brain-continue">
+          {busy ? (mode === 'clone' ? 'Cloning…' : 'Saving…') : mode === 'clone' ? 'Clone and use this folder' : 'Use this folder'}
+        </Button>
+        {onCancel && <Button type="button" variant="outline" size="lg" disabled={busy} onClick={onCancel}>Cancel</Button>}
+      </div>
+    </form>
   )
 }
 

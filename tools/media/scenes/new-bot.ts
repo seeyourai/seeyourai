@@ -15,7 +15,7 @@ const FILL = `(() => {
   const consent = document.querySelector('[data-testid=consent] [role=switch]')
   if (consent.getAttribute('aria-checked') !== 'true') consent.click()
 })()`
-const READY = `!!document.getElementById('nb-name') && !!document.querySelector('[data-testid=machine]') && document.querySelector('[data-testid=machine]').innerText.includes('Logged in to Claude')`
+const READY = `!!document.getElementById('nb-name') && document.querySelectorAll('input[name="nb-on"]').length >= 2 && !!document.querySelector('[data-testid=machine]') && document.querySelector('[data-testid=machine]').innerText.includes('Logged in to Claude')`
 const DONE = `document.querySelector('[data-testid=will]').innerText.includes('helpers-bot') && /Create/.test([...document.querySelectorAll('[data-testid=create]')].map(b => b.innerText).join(' ')) && !document.querySelector('[data-testid=create]').disabled`
 const form = { motion: 'reduce', path: '/new', size: [900, 1500], ready: READY, act: FILL, then: DONE, trim: true } as const
 
@@ -29,12 +29,23 @@ const SETUP_NOW = {
 }
 const SETUP = { motion: 'reduce', answer: { '**/api/setup': SETUP_NOW }, ready: `!!document.querySelector('[data-testid=login][data-state=waiting]')`, trim: true } as const
 
+const SETUP_BRAIN_NOW = {
+  host: 'demo-host', bots: [], needs: [],
+  claude: { installed: true, loggedIn: false },
+  login: { state: 'idle' },
+  pull: { state: 'idle' },
+  brain: { path: '~/.seeyourai/brain', source: 'default', exists: false, isGitRepo: false, remote: null, contents: { bots: 0, boards: 0, skills: 0 }, canChange: true },
+}
+const SETUP_BRAIN = { motion: 'reduce', answer: { '**/api/setup': SETUP_BRAIN_NOW }, ready: `!!document.querySelector('[data-testid=brain-step]')`, trim: true } as const
+
 export const scenes: Scene[] = [
   // Not signed in: it is made but not started, and the page says why and how to sign in.
   shot('new-bot-not-signed-in', 'New bot, not signed in to Claude: what happens and how to sign in', 'new-bot-signed-out', { ...form, size: [900, 1500] }),
   shot('new-bot-signed-in', 'New bot, signed in to Claude', 'new-bot-signed-in', { ...form, size: [900, 1500] }),
   shot('new-bot-not-signed-in-phone', 'New bot on a phone, not signed in to Claude', 'new-bot-signed-out', { ...form, size: [390, 1900] }),
   shot('new-bot-signed-in-phone', 'New bot on a phone, signed in to Claude', 'new-bot-signed-in', { ...form, size: [390, 1900] }),
+  shot('setup-brain-phone', 'Setup on a phone: where should your brain live', 'new-bot-signed-out', { ...SETUP_BRAIN, path: '/setup', size: [390, 720] }),
+  shot('setup-brain-desktop', 'Setup on a computer: where should your brain live', 'new-bot-signed-out', { ...SETUP_BRAIN, path: '/setup', size: [900, 900] }),
   shot('setup-login-phone', 'Setup on a phone: the steps, and Log in with Claude', 'new-bot-signed-out', { ...SETUP, path: '/setup?on=claude', size: [390, 720] }),
   shot('setup-login-desktop', 'Setup on a computer: the steps, and Log in with Claude', 'new-bot-signed-out', { ...SETUP, path: '/setup?on=claude', size: [900, 900] }),
 ]

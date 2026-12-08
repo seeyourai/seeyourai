@@ -5,6 +5,7 @@
 
 import { hostname } from 'node:os'
 import { declaredBots } from '../lib/bot/bot-roster.ts'
+import { describeBrainFolder } from '../lib/core/brain-folder.ts'
 import { providerStateDir } from '../lib/bot/provider.ts'
 import { botBusy } from '../lib/bot/bot-lock.ts'
 import { assertSessionOurs, type OurHome } from '../lib/system/session-owner.ts'
@@ -84,7 +85,7 @@ export async function setupRoutes(req: Request, url: URL, ctx: RouteCtx, o: Setu
           view = login.state()
         }
         const note = login.keychainNote()
-        return ok({ host: hostname().split('.')[0], bots, needs, claude: { ...auth, ...(note ? { note } : {}) }, login: view, pull: pull.state() })
+        return ok({ host: hostname().split('.')[0], bots, needs, claude: { ...auth, ...(note ? { note } : {}) }, login: view, pull: pull.state(), brain: describeBrainFolder(o.seeyouraiHome) })
       }
       case 'ollama': {
         const bots = await declaredBots(o.seeyouraiHome, o.hasSession)

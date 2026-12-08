@@ -484,6 +484,7 @@ export interface OllamaModel {
 export type ModelList = { ok: true; url: string; models: OllamaModel[] } | { ok: false; url?: string; reason: string }
 export interface ProviderChoice {
   provider: 'claude' | 'ollama'
+  harness?: 'claude-code' | 'antigravity' | 'grok'
   model?: string
   context?: string
   replies?: string
@@ -502,6 +503,7 @@ export interface NewBotRequest {
   dir?: string
   repo?: string
   provider: 'claude' | 'ollama'
+  harness?: 'claude-code' | 'antigravity' | 'grok'
   model?: string
   context?: string
   replies?: string
@@ -523,7 +525,13 @@ export interface BrainFolderInfo {
   /** This device has full access, so may change it. */
   canChange: boolean
 }
-export interface NewBotInfo { host: string; user: string; botsFolder: string; consent: { claude: string; ollama: string } }
+export interface NewBotInfo {
+  host: string
+  user: string
+  botsFolder: string
+  consent: { claude: string; ollama: string; antigravity?: string; grok?: string }
+  harnesses?: BotHarnessState['harnesses']
+}
 /** Claude is not signed in on this machine (commands/bot-new.ts): a new bot is made, not started. */
 export interface NotSignedIn { detail: string; fix: { text: string; command: string } }
 export interface NewBotPlan { name: string; dir: string; errors: Record<string, string>; warnings: string[]; will: string[]; instructionsFile: string | null; notSignedIn?: NotSignedIn }
@@ -612,6 +620,7 @@ export interface SetupNow {
   claude: { installed: boolean; loggedIn: boolean | null; note?: string }
   login: SetupLogin
   pull: SetupPull
+  brain?: BrainFolderInfo
 }
 export interface SetupLogin { state: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'failed' | 'cancelled' | 'timeout'; url?: string; problem?: string; detail?: string; endsAt?: number }
 export interface SetupPull { state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; model?: string; step?: string; done?: number; total?: number; detail?: string }
@@ -1113,7 +1122,7 @@ export const api = {
   createBot: (r: NewBotRequest) => postJSON<ActionResult>('/api/new-bot', r),
   machine: () => getJSON<{ ok: boolean; checks: MachineCheck[] }>('/api/machine'),
   brainFolder: () => getJSON<BrainFolderInfo>('/api/brain-folder'),
-  setBrainFolder: (path: string, create = false) => postJSON<BrainFolderInfo>('/api/brain-folder', { path, create }),
+  setBrainFolder: (path: string, create = false, repo?: string) => postJSON<BrainFolderInfo>('/api/brain-folder', { path, create, ...(repo ? { repo } : {}) }),
   harnessUpdate: (refresh = false) => getJSON<HarnessUpdateInfo>(`/api/harness/update${refresh ? '?refresh=1' : ''}`),
   /** The releases between two versions, newest first: what an update would bring. */
   harnessReleases: (from: string, to: string) => getJSON<{ releases: ReleaseNoteInfo[]; notes: boolean }>(`/api/harness/releases?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),

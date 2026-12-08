@@ -13,7 +13,8 @@ import { providerUrl } from '../lib/bot/provider.ts'
 import { chooseModel, chooseReplies } from '../commands/bot-create.ts'
 import { listModels } from '../commands/bot-provider.ts'
 import { findTemplate } from '../lib/bot/bot-templates.ts'
-import { CONSENT, planBot, type NewBotDeps, type NewBotField, type NewBotRequest, type Where } from '../commands/bot-new.ts'
+import { CONSENT, planBot, runsOnOf, type NewBotDeps, type NewBotField, type NewBotRequest, type Where } from '../commands/bot-new.ts'
+import { readHarnessState, realProbe } from '../commands/bot-harness.ts'
 
 export interface NewCliIO {
   /** Absent = nobody is there. Rejects when they leave. */
@@ -21,7 +22,7 @@ export interface NewCliIO {
   say: (line: string) => void
 }
 
-const NEW_USAGE = 'usage: seeyourai agent new [name] [--dir PATH | --repo URL [--dir PATH]] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
+const NEW_USAGE = 'usage: seeyourai agent new [name] [--dir PATH] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|antigravity|grok|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
 
 const FLAG: Record<NewBotField, string> = {
   name: 'name', displayName: '--display-name', template: '--template', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', context: '--context', replies: '--replies', consent: '--yes',
@@ -41,12 +42,21 @@ function inUse(dir: string): boolean {
 
 export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO): Promise<NewBotRequest> {
   const { positionals, values, bools } = parseArgs(args, {
-    valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'model', 'context', 'ollama-url', 'replies', 'git-sync', 'template', 'display-name'],
+    valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'harness', 'model', 'context', 'ollama-url', 'replies', 'git-sync', 'template', 'display-name'],
     boolFlags: ['yes', 'service', 'no-alias', 'no-remote-control', 'no-thinking', 'reuse-retired-id'],
   })
   if (positionals.length > 1) throw new Error(NEW_USAGE)
   const { ask, say } = io
-  if (values.provider !== undefined && values.provider !== 'claude' && values.provider !== 'ollama') throw new Error(`unknown --provider '${values.provider}' (claude or ollama)`)
+  const rawProvider = values.provider
+  if (rawProvider !== undefined && !['claude', 'claude-code', 'antigravity', 'grok', 'ollama'].includes(rawProvider)) {
+    throw new Error(`unknown --provider '${rawProvider}' (claude, antigravity, grok or ollama)`)
+  }
+  const rawHarness = values.harness
+  if (rawHarness !== undefined && !['claude-code', 'antigravity', 'grok'].includes(rawHarness)) {
+    throw new Error(`unknown --harness '${rawHarness}' (claude-code, antigravity or grok)`)
+  }
+  const provider: NewBotRequest['provider'] | undefined = rawProvider === 'ollama' ? 'ollama' : (rawProvider !== undefined || rawHarness !== undefined) ? 'claude' : undefined
+  const harness: NewBotRequest['harness'] = rawHarness as NewBotRequest['harness'] ?? (rawProvider === 'antigravity' || rawProvider === 'grok' || rawProvider === 'claude-code' ? rawProvider : undefined)
   if (values.purpose !== undefined && values['purpose-file'] !== undefined) throw new Error('--purpose or --purpose-file, not both')
   if (values['purpose-file'] === '-' && process.stdin.isTTY) throw new Error('--purpose-file - reads what is piped in')
 
@@ -66,7 +76,8 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
     dir: fullPath(values.dir),
     repo: values.repo,
     ...(values.template !== undefined ? { template: values.template } : {}),
-    provider: values.provider as NewBotRequest['provider'],
+    provider,
+    ...(harness ? { harness } : {}),
     model: values.model,
     context: values.context,
     ollamaUrl: values['ollama-url'],
@@ -99,25 +110,32 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
       say('Where does it live?')
       say(`  1) A new folder in your brain, ${tildeify(join(brainRoot(d.seeyouraiHome), 'bots', r.id ?? ''), d.home ?? homedir())}  (Enter)`)
       say('  2) A folder you have')
-      say('  3) A git repository, cloned')
-      const kinds: Record<string, Where> = { '': 'new', 1: 'new', 2: 'existing', 3: 'repo' }
+      const kinds: Record<string, Where> = { '': 'new', 1: 'new', 2: 'existing' }
       let w: Where | undefined
-      while (!w) w = kinds[(await ask('Which one? (1, 2 or 3) ')).trim()]
+      while (!w) w = kinds[(await ask('Which one? (1 or 2) ')).trim()]
       r.where = w
       if (w === 'existing') await need('dir', 'Which folder? ', v => { r.dir = fullPath(v) }, false)
-      if (w === 'repo') await need('repo', 'Repository? ', v => { r.repo = v }, false)
     }
     const dirError = await problem('dir')
     if (dirError) throw new Error(`${(await planBot(r, d)).dir}: ${dirError}`)
     if (r.repo !== undefined) await need('repo', '', () => {}, true)
     if (r.purpose === undefined && !(await planBot(r, d)).instructionsFile) await need('purpose', `What is it for? ${r.where === 'repo' ? '(Enter: the repository says) ' : ''}`, v => { r.purpose = v }, false)
     if (r.provider === undefined && r.model === undefined) {
-      say('What does it run on?')
-      say('  1) Claude  (Enter)')
-      say('  2) A model on Ollama')
-      let p: NewBotRequest['provider']
-      while (!p) p = ({ '': 'claude', 1: 'claude', 2: 'ollama' } as const)[(await ask('Which one? (1 or 2) ')).trim()]
-      r.provider = p
+      const hs = await readHarnessState('', d.probe ?? realProbe)
+      const choices = hs.harnesses.filter(h => h.id === 'claude-code' || h.available)
+      say('Runs on?')
+      choices.forEach((h, i) => say(`  ${i + 1}) ${h.label}${i === 0 ? '  (Enter)' : ''}`))
+      let picked: (typeof choices)[number] | undefined
+      const prompt = choices.length === 1 ? 'Which one? (Enter for 1) ' : `Which one? (1-${choices.length}) `
+      while (!picked) {
+        const raw = (await ask(prompt)).trim()
+        picked = raw === '' ? choices[0] : /^\d+$/.test(raw) ? choices[Number(raw) - 1] : undefined
+      }
+      if (picked.id === 'ollama') r.provider = 'ollama'
+      else {
+        r.provider = 'claude'
+        if (picked.id !== 'claude-code') r.harness = picked.id
+      }
     }
   }
   if (r.provider === undefined) r.provider = r.model !== undefined ? 'ollama' : 'claude'
@@ -144,7 +162,8 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
   for (const w of plan.warnings) say(`warning: ${w}`)
   if (plan.notSignedIn) say(`not signed in: ${plan.notSignedIn.detail} To sign in, ${SIGN_IN_LINE}.`)
   say('')
-  say(CONSENT[r.provider])
+  const runsOn = runsOnOf(r)
+  say(CONSENT[runsOn === 'claude-code' ? 'claude' : runsOn])
   if (!r.consent) {
     if (!ask) throw new Error('nothing was created: say yes to that with --yes')
     r.consent = /^y(es)?$/i.test((await ask(`Create ${r.name}${plan.notSignedIn ? ' (start after you sign in)' : ''}? (y/N) `)).trim())

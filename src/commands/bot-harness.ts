@@ -166,39 +166,34 @@ function withModel(id: RunsOn, cmd: string, model: string): string {
 }
 
 /**
- * Switch what a bot runs on. Synchronous from read to write, and undone if the last step (Ollama's
- * own checks) refuses. Applies at the next restart.
+ * Apply the harness choice (`BOT_HARNESS`, `BOT_CMD`, provider keys) to a `.env` string.
+ * When `remember` is true (default, for switching an existing agent), what the agent had before
+ * is kept as `# was <tool>: ...` lines; when false (creating a new agent), no old launch line
+ * is left behind.
  */
-export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: HarnessProbe): Promise<{ changed: boolean; current: RunsOn; model: string | null; notes: string[] }> {
-  const to = RUNS_ON.find(id => id === c.harness)
-  if (!to) throw new HarnessError(`harness: one of ${RUNS_ON.join(', ')}`)
-  if (c.model !== undefined && typeof c.model !== 'string') throw new HarnessError('model must be text')
-  const asked = typeof c.model === 'string' ? c.model.trim() : undefined
-  if (asked && !(to === 'ollama' ? isOllamaModel(asked) : isModelId(asked))) throw new HarnessError(to === 'ollama' ? 'model: the name of a model installed in Ollama' : 'model: an id from the list, or "" for the default')
-
-  const file = realpathSync(p.envPath)
-  const before = readFileSync(file, 'utf8')
+export function applyHarnessToEnv(
+  before: string,
+  to: RunsOn,
+  opts: { model?: string; remember?: boolean } = {},
+): { text: string; notes: string[]; wasProvider: EnvRecord } {
   const raw = parseEnvFile(before)
   const from = currentOf(raw)
-  const state = await readHarnessState(before, probe)
-  const info = state.harnesses.find(h => h.id === to)!
-  if (!info.available) throw new HarnessError(info.reason ?? `${LABEL[to]} is not available on this computer`, 409)
-  if (to === from && asked === undefined) return { changed: false, current: to, model: null, notes: [] }
-
+  const rememberPrev = opts.remember !== false
+  const asked = opts.model?.trim()
   const notes: string[] = []
   let text = before
   // BOT_CMD is Claude Code's for both Claude Code and Ollama bots; Antigravity and Grok Build have their own.
   const cmdOwner = (id: RunsOn): RunsOn => (id === 'ollama' ? 'claude-code' : id)
   const savedCmd = raw.BOT_CMD ?? null
-  if (to !== from) {
+  if (rememberPrev && to !== from) {
     text = remember(text, cmdOwner(from), { BOT_CMD: savedCmd })
     if (from === 'ollama') text = remember(text, 'ollama', Object.fromEntries(['BOT_PROVIDER', ...PROVIDER_KEYS].map(k => [k, raw[k]])))
   }
-  const was = recall(before, cmdOwner(to))
-  const wasProvider = recall(before, 'ollama')
+  const was = rememberPrev ? recall(before, cmdOwner(to)) : {}
+  const wasProvider = rememberPrev ? recall(before, 'ollama') : {}
 
   const set = (key: string, value: string | null) => { text = setLiveEnvLine(text, key, value) }
-  let cmd: string | null = cmdOwner(to) === cmdOwner(from) ? savedCmd : was.BOT_CMD ?? null
+  let cmd: string | null = rememberPrev && cmdOwner(to) === cmdOwner(from) ? savedCmd : was.BOT_CMD ?? null
   if (to === 'antigravity' || to === 'grok') {
     set(HARNESS_KEY, to)
     for (const k of ['BOT_PROVIDER', ...PROVIDER_KEYS]) set(k, null)
@@ -218,6 +213,30 @@ export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: H
     // Back on Ollama with what it had, unless a model is named.
     for (const k of ['BOT_PROVIDER_URL', 'BOT_PROVIDER_CONTEXT']) if (wasProvider[k] && !raw[k]) set(k, wasProvider[k]!)
   }
+  return { text, notes, wasProvider }
+}
+
+/**
+ * Switch what a bot runs on. Synchronous from read to write, and undone if the last step (Ollama's
+ * own checks) refuses. Applies at the next restart.
+ */
+export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: HarnessProbe): Promise<{ changed: boolean; current: RunsOn; model: string | null; notes: string[] }> {
+  const to = RUNS_ON.find(id => id === c.harness)
+  if (!to) throw new HarnessError(`harness: one of ${RUNS_ON.join(', ')}`)
+  if (c.model !== undefined && typeof c.model !== 'string') throw new HarnessError('model must be text')
+  const asked = typeof c.model === 'string' ? c.model.trim() : undefined
+  if (asked && !(to === 'ollama' ? isOllamaModel(asked) : isModelId(asked))) throw new HarnessError(to === 'ollama' ? 'model: the name of a model installed in Ollama' : 'model: an id from the list, or "" for the default')
+
+  const file = realpathSync(p.envPath)
+  const before = readFileSync(file, 'utf8')
+  const raw = parseEnvFile(before)
+  const from = currentOf(raw)
+  const state = await readHarnessState(before, probe)
+  const info = state.harnesses.find(h => h.id === to)!
+  if (!info.available) throw new HarnessError(info.reason ?? `${LABEL[to]} is not available on this computer`, 409)
+  if (to === from && asked === undefined) return { changed: false, current: to, model: null, notes: [] }
+
+  const { text, notes, wasProvider } = applyHarnessToEnv(before, to, { model: asked, remember: true })
 
   if (text !== before) writeFileAtomicSync(file, text, { mode: 0o600 })
   try {
