@@ -289,7 +289,7 @@ describe('on the page', async () => {
     expect(h).toContain('It keeps crashing')
     expect(h).toContain('Restart helperbot')
     expect(h).not.toContain('in Settings')
-    expect(h.match(/class="card/g)).toHaveLength(1)
+    expect(h.match(/data-slot="card"/g)).toHaveLength(1)
   })
   test('not signed in: the terminal is the way to sign in', () => {
     const trouble = troubleOf(input({ verdict: { state: 'stuck', stuck: 'login', fix: { text: 'Open its terminal, type /login.' }, channels: [] }, log: '' }))
@@ -298,7 +298,7 @@ describe('on the page', async () => {
   test('fine: no banner, one line', () => {
     const h = html({ state: 'ready', detail: 'It is running and can be reached.' })
     expect(h).not.toContain('bot-help')
-    expect(h).not.toContain('card')
+    expect(h).not.toContain('data-slot="card"')
     expect(h).toContain('It is running and can be reached.')
   })
 })

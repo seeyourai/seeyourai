@@ -396,36 +396,6 @@ a.botrow:hover { background: var(--hover); }
 .phone-url { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
 .phone-url code { overflow-wrap: anywhere; min-width: 0; }
 @media (max-width: 430px) { .phone-card { flex-direction: column; align-items: flex-start; } }
-/* A bot's page: how it is doing, then its tabs, which scroll sideways when they don't fit. */
-.bot-banner { margin-bottom: 14px; }
-/* When it is broken: what is wrong and the button that helps (components/BotHelp.tsx). */
-.bot-help { border-color: rgba(239,68,68,.45); background: linear-gradient(0deg, rgba(239,68,68,.07), rgba(239,68,68,.07)), var(--surface); }
-.bot-help.calm { border-color: var(--border); background: var(--surface); }
-.bot-help-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
-.bot-help-title { font-size: 15px; }
-.bot-help-line { margin: 6px 0 0; line-height: 1.45; }
-.bot-help-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-.bot-tabs { display: flex; gap: 2px; margin: 0 0 16px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
-.bot-tabs::-webkit-scrollbar { display: none; }
-.bot-tab { padding: 9px 13px; margin-bottom: -1px; color: var(--text-dim); border-bottom: 2px solid transparent; white-space: nowrap; font-size: 14px; text-decoration: none; }
-.bot-tab:hover { color: var(--text); }
-.bot-tab.on { color: var(--text); border-bottom-color: var(--brand); }
-@media (max-width: 859px) { .bot-tab { padding: 9px 10px; font-size: 13.5px; } }
-/* The tab row with something at its right (the Chat tab's filter): the tabs scroll sideways, the end never moves or wraps. */
-/* The line is the row's, so the fade that says "more tabs this way" does not fade the line too. */
-.bot-tabs-row { display: flex; align-items: stretch; margin: 0 0 16px; min-width: 0; border-bottom: 1px solid var(--border); }
-.bot-tabs-row .bot-tabs { flex: 1 1 auto; min-width: 0; margin: 0; border-bottom: 0; mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
-.bot-tabs-row .bot-tab { display: flex; align-items: center; margin-bottom: 0; }
-.bot-tabs-end { flex: none; display: flex; align-items: center; padding-left: 4px; }
-/* The filter above the chat when the page has no tab row (the agent canvas's frame). */
-.bot-chat-bar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
-/* On a phone the five chips take the whole row, and the Talk link goes under them. */
-@media (max-width: 639px) { .bot-tabs, .bot-tabs-row { margin-bottom: 8px; } .bot-tabs-end { padding-left: 2px; } }
-/* Below 1024px a bot that is fine says nothing above its tabs: the header's status mark says it. Trouble still shows. */
-@media (max-width: 1023px) {
-  .bot-banner.quiet { display: none; }
-}
-
 /* Home's "waiting on you" rows still use these two (views/HomeView.tsx); they go when Home moves. */
 .bd-meta { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 7px; }
 .bd-meta:empty { display: none; }

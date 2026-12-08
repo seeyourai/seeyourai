@@ -7,7 +7,7 @@ import { COMPOSER_NOISE, MIC_STANDIN, pair, shot, tapCall, until, type Scene } f
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 /** A bot page has drawn, on that tab. */
-const onTab = (label: string) => `${drawn} && document.querySelector('.bot-tab.on')?.textContent === ${JSON.stringify(label)} && !!document.querySelector('[data-testid="bot-banner"] .tag')`
+const onTab = (label: string) => `${drawn} && document.querySelector('.bot-tab.on')?.textContent === ${JSON.stringify(label)} && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
 const still = { motion: 'reduce' } as const
 
 export const scenes: Scene[] = [

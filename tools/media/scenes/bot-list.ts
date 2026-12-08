@@ -13,7 +13,7 @@ const listed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-bot
   && !!document.querySelector('[data-testid="sidebar-need-count"]')
   && [...document.querySelectorAll('[data-testid="sidebar-bot"]')].some(r => r.textContent.includes('Working'))
   && !!document.querySelector('[data-testid="sidebar-bot"] a[aria-current="page"]')
-  && !!document.querySelector('.bot-tab.on') && !!document.querySelector('[data-testid="bot-banner"] .tag')`
+  && !!document.querySelector('.bot-tab.on') && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
 
 export const scenes: Scene[] = [
   shot('bot-list-desktop', 'The bot list down the left of a wide screen: Everything with "3 need you", the bots that need you first, then those working, each with one line; the open bot marked', 'board', {

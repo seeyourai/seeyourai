@@ -96,8 +96,8 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 <ModelEffortPanel bot={bot} />
                 <ChannelStatusPanel key={life} bot={bot} />
                 <BotConfigPanel bot={bot} />
-                <div className="small faint mt-4.5">
-                  Folder <span className="mono-sm break-all">{inv.dir}</span>
+                <div className="mt-4.5 text-xs text-faint">
+                  Folder <span className="font-mono text-xs break-all">{inv.dir}</span>
                 </div>
                 <BotRemove key={bot} bot={bot} live={live} onRemoved={did => setRemoved({ bot, did })} />
               </>
