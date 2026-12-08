@@ -690,6 +690,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .access-ok { color: var(--ok); }
 .access-err { color: var(--err); }
 .nav-signout { flex: none; }
+.topbar > .nav-signout { margin-left: auto; }
 
 /* ---------- ChatThread (components/ChatThread.tsx): /talk chat view ---------- */
 .chat-thread { display: flex; flex-direction: column; gap: 8px; min-width: 0; position: relative; }
