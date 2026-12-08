@@ -1,0 +1,28 @@
+// The brain folder from the dashboard: where this computer's brain lives (lib/core/brain-folder.ts).
+//
+//   GET  /api/brain-folder   { path, source: env|config|default, exists, isGitRepo, remote, contents: { bots, boards, skills }, canChange }
+//                            any signed-in device may read it
+//   POST /api/brain-folder   { path, create? }  writes BRAIN_ROOT in <home>/config. Full access only. Refused
+//                            for a relative path, and while SEEYOURAI_BRAIN_ROOT is set (it wins). Moves
+//                            nothing; `create: true` makes the folder. Answers the same as GET.
+
+import { BrainFolderError, describeBrainFolder, setBrainFolder } from '../lib/core/brain-folder.ts'
+import { errorText, hasFullAccess, homeOf, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+
+export async function brainFolderRoutes(req: Request, url: URL, ctx: RouteCtx, o: { seeyouraiHome?: string; env?: Record<string, string | undefined>; userHome?: string }): Promise<Response | null> {
+  if (url.pathname !== '/api/brain-folder') return null
+  const home = homeOf(o)
+  const env = o.env ?? process.env
+  if (req.method === 'GET') return Response.json({ ...describeBrainFolder(home, env, o.userHome), canChange: hasFullAccess(ctx.access) }, nostore)
+  if (req.method !== 'POST') return no('GET or POST only', 405)
+  const refused = requireFull(ctx.access)
+  if (refused) return refused
+  const body = (await req.json().catch(() => null)) as { path?: unknown; create?: unknown } | null
+  if (!body || typeof body.path !== 'string') return no('send { path: "~/brain" }', 400)
+  try {
+    const info = await setBrainFolder(home, body.path, { create: body.create === true, env, userHome: o.userHome })
+    return Response.json({ ...info, canChange: true }, nostore)
+  } catch (e) {
+    return no(errorText(e), e instanceof BrainFolderError ? e.status : 500)
+  }
+}

@@ -161,7 +161,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
             {WHERE.map(([v, title]) => <Pick key={v} name="nb-where" checked={r.where === v} onChange={() => set({ where: v, gitSync: undefined })}>{title}</Pick>)}
           </div>
         </Section>
-        <div className="small muted mt-1" data-testid="where-path">{r.where === 'repo' ? 'Cloned into' : 'In'} your brain folder: {info?.botsFolder ?? '~/brain/bots'}/bot_… (its ID)</div>
+        <div className="small muted mt-1" data-testid="where-path">{r.where === 'repo' ? 'Cloned into' : 'In'} your brain folder: {info?.botsFolder ?? '~/brain/bots'}/bot_… (its ID) · <Link to="/machines">Brain folder</Link></div>
         {r.where === 'repo' && (
           <Field id="nb-repo" label="Repository" error={shown('repo')}>
             <Input id="nb-repo" value={r.repo} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://… or git@host:path" onChange={e => set({ repo: e.target.value })} />

@@ -22,6 +22,7 @@ import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, Panel, Stat } from '../components/basics.tsx'
 import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
+import { BrainFolderPanel } from '../components/BrainFolderPanel.tsx'
 import { networkStats } from '../home-list.ts'
 
 /** "2/3", and its colour: all up is green, some down amber. */
@@ -144,6 +145,7 @@ export function MachinesView() {
         <Count c={stats.bots} k="bots online" />
       </div>
       <HarnessPanel />
+      <BrainFolderPanel />
       <Section
         title="Computers"
         note={peers.data ? `${peers.data.peers.filter(p => p.reachable).length} / ${peers.data.peers.length} online` : undefined}
