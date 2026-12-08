@@ -188,7 +188,9 @@ describe('pre-checks refuse and change nothing', () => {
     await mkdir(plain)
     const f = fakes()
     expect(await runUpdate({ dir: plain, home, yes: true, confirm: null }, f.deps)).toBe(EXIT.error)
-    expect(f.out.join('\n')).toContain('not a git checkout')
+    expect(f.out.join('\n')).toContain('no git history')
+    // A plain message: the page shows it as is, so no path.
+    expect(f.out.find(l => l.includes('Not updating'))).not.toContain(plain)
   })
 
   test('uncommitted changes to a tracked file', async () => {
