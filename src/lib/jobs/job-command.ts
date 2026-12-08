@@ -7,13 +7,43 @@
 // prompt, and Claude Code's own Bash sandbox with writes only in the job folder.
 
 import { join } from 'node:path'
-import { userInfo } from 'node:os'
+import { homedir, userInfo } from 'node:os'
+import { DEFAULT_OLLAMA_URL } from '../bot/provider.ts'
+import { COMPAT_ENV } from '../harness/grok.ts'
+import { JOB_HARNESSES, type JobHarness } from './job-store.ts'
 
 /** The tools a job gets. No WebFetch/WebSearch in step 1 (owner's call to widen). */
 export const JOB_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
 
-/** The exact command line. The prompt goes on stdin; the settings by file. */
-export function jobArgs(claudeBin: string, settingsFile: string): string[] {
+const HARNESS_ALIASES: Record<string, JobHarness> = {
+  '': 'claude',
+  claude: 'claude',
+  'claude-code': 'claude',
+  antigravity: 'antigravity',
+  agy: 'antigravity',
+  grok: 'grok',
+  'grok-build': 'grok',
+  ollama: 'ollama',
+}
+
+export function normalizeJobHarness(raw: string): JobHarness | null {
+  return HARNESS_ALIASES[raw.trim().toLowerCase()] ?? null
+}
+
+export function validateJobModel(raw: string): { ok: true; model: string } | { ok: false; error: string } {
+  const model = raw.trim()
+  if (!model || model.length > 200 || /[\s\x00-\x1f\x7f]/.test(model) || model.startsWith('-')) {
+    return { ok: false, error: `invalid --model ${JSON.stringify(raw)}` }
+  }
+  return { ok: true, model }
+}
+
+export function findHarnessBin(bin: string, pathEnv: string | undefined = process.env.PATH, userHome: string = homedir()): string | null {
+  return Bun.which(bin, { PATH: [pathEnv, join(userHome, '.local', 'bin')].filter(Boolean).join(':') })
+}
+
+/** The exact command line for Claude Code. The prompt goes on stdin; the settings by file. */
+export function jobArgs(claudeBin: string, settingsFile: string, model?: string): string[] {
   return [
     claudeBin, '-p',
     '--output-format', 'stream-json', '--verbose',
@@ -26,6 +56,7 @@ export function jobArgs(claudeBin: string, settingsFile: string): string[] {
     '--permission-prompts', 'none',
     '--no-session-persistence',
     '--no-chrome',
+    ...(model ? ['--model', model] : []),
   ]
 }
 
@@ -101,5 +132,68 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[] }): Recor
       },
     },
     enableAllProjectMcpServers: false,
+  }
+}
+
+export function grokJobEnv(ambient: Record<string, string | undefined>): Record<string, string> {
+  const env = jobEnv(ambient)
+  for (const name of COMPAT_ENV) env[name] = '0'
+  env.GROK_TELEMETRY_ENABLED = 'false'
+  env.DISABLE_TELEMETRY = '1'
+  env.DISABLE_ERROR_REPORTING = '1'
+  env.GROK_ERROR_REPORTING = 'false'
+  env.GROK_TELEMETRY_TRACE_UPLOAD = 'false'
+  env.GROK_TELEMETRY_MIXPANEL_ENABLED = 'false'
+  env.GROK_DISABLE_AUTOUPDATER = '1'
+  env.GROK_DISABLE_EXPERIMENTS = '1'
+  env.GROK_CONFIG = JSON.stringify({ features: { telemetry: false } })
+  return env
+}
+
+export function ollamaJobEnv(ambient: Record<string, string | undefined>, o: { url: string; configDir: string; model?: string }): Record<string, string> {
+  const env = jobEnv(ambient)
+  delete env.CLAUDE_CODE_OAUTH_TOKEN
+  env.CLAUDE_CONFIG_DIR = o.configDir
+  env.ANTHROPIC_BASE_URL = o.url
+  env.ANTHROPIC_AUTH_TOKEN = 'ollama'
+  env.ANTHROPIC_API_KEY = ''
+  env.MAX_THINKING_TOKENS = '0'
+  if (o.model) {
+    env.ANTHROPIC_MODEL = o.model
+    for (const tier of ['HAIKU', 'SONNET', 'OPUS', 'FABLE']) env[`ANTHROPIC_DEFAULT_${tier}_MODEL`] = o.model
+  }
+  return env
+}
+
+export function buildJobCommand(o: {
+  harness: JobHarness
+  bin: string
+  prompt: string
+  settingsFile: string
+  model?: string
+  ambient: Record<string, string | undefined>
+  ollama?: { url: string; configDir: string }
+}): { args: string[]; env: Record<string, string>; stdin?: string } {
+  switch (o.harness) {
+    case 'claude':
+      return { args: jobArgs(o.bin, o.settingsFile, o.model), env: jobEnv(o.ambient), stdin: o.prompt }
+    case 'ollama':
+      return {
+        args: jobArgs(o.bin, o.settingsFile, o.model),
+        env: ollamaJobEnv(o.ambient, { url: o.ollama?.url ?? DEFAULT_OLLAMA_URL, configDir: o.ollama!.configDir, model: o.model }),
+        stdin: o.prompt,
+      }
+    case 'antigravity':
+      return {
+        args: [o.bin, '--dangerously-skip-permissions', '--output-format', 'stream-json', ...(o.model ? ['--model', o.model] : []), `--print=${o.prompt}`],
+        env: jobEnv(o.ambient),
+      }
+    case 'grok':
+      return {
+        args: [o.bin, '--always-approve', '--no-alt-screen', '--output-format', 'stream-json', '--no-memory', '--disable-web-search', ...(o.model ? ['-m', o.model] : []), '-p', o.prompt],
+        env: grokJobEnv(o.ambient),
+      }
+    default:
+      throw new Error(`unknown harness: ${String(o.harness)} (${JOB_HARNESSES.join(', ')})`)
   }
 }

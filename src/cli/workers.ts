@@ -4,19 +4,51 @@
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { daemonOwner } from '../lib/access/daemon-proof.ts'
 import { localTailnet } from '../lib/access/host-credential.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
+import { ensureDaemonRunning } from '../commands/daemon-service.ts'
+import type { WorkerServiceStatus } from '../commands/job-routes.ts'
 import { runJobCli } from '../commands/job-cli.ts'
-import { runWorkerCli } from '../commands/worker-cli.ts'
-import { DAEMON_PORT, SEEYOURAI_HOME } from './context.ts'
+import { runWorkerCli, type WorkerServiceBridge } from '../commands/worker-cli.ts'
+import { DAEMON_PORT, SEEYOURAI_HOME, SELF_RUN } from './context.ts'
 import type { Command } from './command.ts'
 
 /** Bots' folders this computer has, under this home and the default one: a job may not read them, and cleanup never touches them. */
 async function botDirsHere(): Promise<string[]> {
-  const homes = [...new Set([SEEYOURAI_HOME, join(homedir(), '.seeyourai')])]
+  const homes = process.env.SEEYOURAI_TEST_SANDBOX === '1' ? [SEEYOURAI_HOME] : [...new Set([SEEYOURAI_HOME, join(homedir(), '.seeyourai')])]
   const dirs: string[] = []
   for (const h of homes) for (const r of await botRefs({ seeyouraiHome: h, includeDeclared: true }).catch(() => [])) dirs.push(r.dir)
   return [...new Set(dirs)]
+}
+
+function localWorkerService(): WorkerServiceBridge {
+  const base = `http://127.0.0.1:${DAEMON_PORT}/api/worker-service`
+  return {
+    start: async () => {
+      const owner = await daemonOwner(DAEMON_PORT, SEEYOURAI_HOME)
+      if (owner === 'other') return { ok: false, error: `the dashboard on port ${DAEMON_PORT} is not this home's (${SEEYOURAI_HOME}); set SEEYOURAI_PORT` }
+      if (owner === 'ours') {
+        const res = await fetch(`${base}/start`, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10_000) }).catch(() => null)
+        if (!res) return { ok: false, error: `could not reach the dashboard on port ${DAEMON_PORT}` }
+        const b = (await res.json().catch(() => null)) as { error?: string } | null
+        return res.ok ? { ok: true } : { ok: false, error: b?.error ?? `dashboard answered ${res.status}` }
+      }
+      const outcome = await ensureDaemonRunning({ port: DAEMON_PORT, selfRun: SELF_RUN, home: SEEYOURAI_HOME })
+      if (outcome === 'running' || outcome === 'started' || outcome === 'spawned-detached') return { ok: true }
+      return { ok: false, error: `could not start the dashboard service (${outcome}); run: seeyourai daemon start` }
+    },
+    stop: async () => {
+      if ((await daemonOwner(DAEMON_PORT, SEEYOURAI_HOME)) !== 'ours') return
+      await fetch(`${base}/stop`, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15_000) }).catch(() => {})
+    },
+    status: async () => {
+      if ((await daemonOwner(DAEMON_PORT, SEEYOURAI_HOME)) !== 'ours') return null
+      const res = await fetch(base, { redirect: 'manual', signal: AbortSignal.timeout(5_000) }).catch(() => null)
+      if (!res?.ok) return null
+      return (await res.json().catch(() => null)) as WorkerServiceStatus | null
+    },
+  }
 }
 
 const worker: Command = {
@@ -25,8 +57,9 @@ const worker: Command = {
   help: [
     '  seeyourai worker invite NAME          one-time code for another of your computers to become a worker (needs: auth require on)',
     '  seeyourai worker list | revoke NAME   the workers of this computer / stop one taking jobs from here',
-    '  seeyourai worker join ADDRESS --code CODE   on the worker computer: accept jobs from that primary',
-    '  seeyourai worker run | leave          on the worker computer: take jobs, one at a time / forget the primary',
+    '  seeyourai worker join ADDRESS --code CODE   on the worker computer: accept jobs from that primary and start the service',
+    '  seeyourai worker status | start | stop | leave   check, resume, pause, or leave the primary',
+    '  seeyourai worker run                  run the worker loop in the foreground (debugging)',
   ],
   run: async args => {
     const controller = new AbortController()
@@ -36,6 +69,7 @@ const worker: Command = {
       home: SEEYOURAI_HOME,
       tailnet: localTailnet,
       write: s => process.stdout.write(s),
+      service: localWorkerService(),
       run: args[0] === 'run' ? {
         claudeBin: claude ?? 'claude',
         env: process.env,
@@ -43,7 +77,6 @@ const worker: Command = {
         botDirs: await botDirsHere(),
         signal: controller.signal,
         log: l => process.stderr.write(`worker: ${l}\n`),
-        onState: s => process.stderr.write(`worker: job ${s.job} ${s.state}${s.detail ? ` (${s.detail})` : ''}\n`),
       } : undefined,
     })
     if (code) process.exitCode = code
@@ -54,7 +87,7 @@ const job: Command = {
   name: 'job',
   startsDaemon: false,
   help: [
-    '  seeyourai job run --on WORKER [--card ID] [--timeout 30m] [--detach] "PROMPT"   a one-off job on a worker; prints its output',
+    '  seeyourai job run --on WORKER [--repo URL [--ref BRANCH]] [--harness claude|antigravity|grok|ollama] [--model M] [--card ID] [--timeout 30m] [--detach] "PROMPT"',
     '  seeyourai job logs ID [--follow] | status ID | cancel ID | list [--card ID]   follow, check, stop or list jobs',
   ],
   run: async args => {

@@ -18,17 +18,21 @@ import { authDir, createSession, loadAuth, saveAuth } from '../src/lib/access/au
 import { createGate } from '../src/lib/access/gate.ts'
 import { createNodeIdentifier, type Tailnet, type TailnetNode } from '../src/lib/access/host-credential.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { jobArgs, jobEnv, jobSettings, JOB_TOOLS, privatePlaces } from '../src/lib/jobs/job-command.ts'
+import { buildJobCommand, jobArgs, jobEnv, jobSettings, JOB_TOOLS, normalizeJobHarness, privatePlaces, validateJobModel } from '../src/lib/jobs/job-command.ts'
 import { createJobService, type JobService } from '../src/lib/jobs/job-files.ts'
 import { NOTE_EVERY_MS } from '../src/lib/jobs/job-card.ts'
+import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, validateRepoRef, validateRepoUrl } from '../src/lib/jobs/repo.ts'
 import { createWorkerVerifier } from '../src/lib/jobs/worker-auth.ts'
 import { inviteWorker } from '../src/lib/jobs/worker-invite.ts'
 import { consumeInvite, createInvite, INVITE_TTL_MS, loadWorkers, revokeWorker, verifyWorkerToken, WORKER_TOKEN_PREFIX } from '../src/lib/jobs/worker-tokens.ts'
 import { makeJobDir, removeJobDir } from '../src/lib/jobs/workspace.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { runJobCli } from '../src/commands/job-cli.ts'
-import { runWorkerCli } from '../src/commands/worker-cli.ts'
-import { loadPrimary, parseAddress, runWorker, type RunDeps } from '../src/commands/worker-agent.ts'
+import { runWorkerCli, type WorkerServiceBridge } from '../src/commands/worker-cli.ts'
+import { isWorkerPaused, loadPrimary, parseAddress, runWorker, setWorkerPaused, type RunDeps } from '../src/commands/worker-agent.ts'
+import { createWorkerService } from '../src/commands/worker-service.ts'
+import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
+import { execCapture } from '../src/lib/system/proc.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import { authSetPassword } from '../src/commands/auth.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
@@ -40,7 +44,10 @@ const temp = async (tag: string) => {
   temps.push(d)
   return d
 }
-afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
+afterAll(async () => {
+  setBoardsRoot(null)
+  for (const d of temps) await rm(d, { recursive: true, force: true })
+})
 
 // ------------------------------------------------------------------ a fake tailnet
 
@@ -651,5 +658,326 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
     expect(parseAddress('demo-host').toString()).toBe('http://demo-host:4300/')
     expect(parseAddress('demo-host:4390').toString()).toBe('http://demo-host:4390/')
     expect(parseAddress('http://100.64.0.1:4390/x?y').toString()).toBe('http://100.64.0.1:4390/')
+  })
+})
+
+// ------------------------------------------------------------------ code for the job (git repos & worktrees)
+
+describe('code for the job: repo URL validation and shared worktrees', () => {
+  test('only http(s) and ssh URLs are allowed; file:// and local paths are refused', () => {
+    expect(validateRepoUrl('https://github.com/org/repo.git')).toEqual({ ok: true, url: 'https://github.com/org/repo.git' })
+    expect(validateRepoUrl('http://git.example.com:8080/org/repo')).toEqual({ ok: true, url: 'http://git.example.com:8080/org/repo' })
+    expect(validateRepoUrl('ssh://git@example.com/org/repo.git')).toEqual({ ok: true, url: 'ssh://git@example.com/org/repo.git' })
+    expect(validateRepoUrl('git@github.com:org/repo.git')).toEqual({ ok: true, url: 'git@github.com:org/repo.git' })
+
+    for (const bad of [
+      'file:///tmp/repo',
+      'FILE:///etc/passwd',
+      '/tmp/local-repo',
+      './relative-repo',
+      '../parent-repo',
+      '~/home-repo',
+      'git://example.com/repo.git',
+      '--upload-pack=evil',
+      '',
+    ]) {
+      expect(validateRepoUrl(bad).ok).toBe(false)
+    }
+
+    expect(validateRepoRef('main')).toEqual({ ok: true, ref: 'main' })
+    expect(validateRepoRef('feat/worker-service')).toEqual({ ok: true, ref: 'feat/worker-service' })
+    expect(validateRepoRef('-evil').ok).toBe(false)
+    expect(validateRepoRef('a..b').ok).toBe(false)
+  })
+
+  test('one shared bare clone per repo, fetched to update, fresh worktree per job, safely removed', async () => {
+    const workerHome = await temp('repo-worker')
+    const srcRepo = await temp('src-repo')
+    const git = (args: string[]) => execCapture(['git', ...args])
+    await git(['-C', srcRepo, 'init', '-b', 'main'])
+    await git(['-C', srcRepo, 'config', 'user.email', 'test@example.com'])
+    await git(['-C', srcRepo, 'config', 'user.name', 'Test'])
+    await writeFile(join(srcRepo, 'hello.txt'), 'v1\n')
+    await git(['-C', srcRepo, 'add', 'hello.txt'])
+    await git(['-C', srcRepo, 'commit', '-m', 'init'])
+
+    const job1Dir = await makeJobDir(workerHome, 'j-repo0001')
+    const wt1 = await prepareJobWorktree({ home: workerHome, jobDir: job1Dir, repo: srcRepo, allowLocal: true })
+    expect(wt1.cloneDir).toBe(repoCloneDir(workerHome, srcRepo))
+    expect(await readFile(join(job1Dir, 'hello.txt'), 'utf8')).toBe('v1\n')
+
+    // Push a new branch in the source repo; the next job fetches into the same shared clone.
+    await git(['-C', srcRepo, 'checkout', '-b', 'feat/branch'])
+    await writeFile(join(srcRepo, 'hello.txt'), 'v2-branch\n')
+    await git(['-C', srcRepo, 'commit', '-am', 'branch commit'])
+
+    const job2Dir = await makeJobDir(workerHome, 'j-repo0002')
+    const wt2 = await prepareJobWorktree({ home: workerHome, jobDir: job2Dir, repo: srcRepo, ref: 'feat/branch', allowLocal: true })
+    expect(wt2.cloneDir).toBe(wt1.cloneDir)
+    expect(await readFile(join(job2Dir, 'hello.txt'), 'utf8')).toBe('v2-branch\n')
+
+    // Cleanup removes the job worktree folders safely and leaves the shared clone intact.
+    expect(await removeJobDir(workerHome, 'j-repo0001', [])).toEqual({ removed: true })
+    expect(await removeJobDir(workerHome, 'j-repo0002', [])).toEqual({ removed: true })
+    await pruneJobWorktree(wt1.cloneDir)
+    expect((await stat(join(wt1.cloneDir, 'HEAD'))).isFile()).toBe(true)
+  })
+})
+
+// ------------------------------------------------------------------ harness per job
+
+describe('harness per job', () => {
+  test('builds command and clean env for claude, antigravity, grok, and ollama', () => {
+    expect(normalizeJobHarness('claude')).toBe('claude')
+    expect(normalizeJobHarness('agy')).toBe('antigravity')
+    expect(normalizeJobHarness('grok-build')).toBe('grok')
+    expect(normalizeJobHarness('ollama')).toBe('ollama')
+    expect(normalizeJobHarness('unknown')).toBeNull()
+
+    expect(validateJobModel('sonnet')).toEqual({ ok: true, model: 'sonnet' })
+    expect(validateJobModel('-evil').ok).toBe(false)
+
+    const ambient = {
+      HOME: '/tmp/h', PATH: '/usr/bin',
+      TELEGRAM_BOT_TOKEN: 'secret-tg', SEEYOURAI_PORT: '4300', GH_TOKEN: 'ghp_secret',
+      CLAUDE_CODE_OAUTH_TOKEN: 'oauth_secret',
+    }
+
+    const claude = buildJobCommand({ harness: 'claude', bin: '/bin/claude', prompt: 'hi', settingsFile: '/tmp/s.json', model: 'sonnet', ambient })
+    expect(claude.args).toContain('--model')
+    expect(claude.args).toContain('sonnet')
+    expect(claude.stdin).toBe('hi')
+    expect(claude.env.TELEGRAM_BOT_TOKEN).toBeUndefined()
+    expect(claude.env.SEEYOURAI_PORT).toBeUndefined()
+    expect(claude.env.GH_TOKEN).toBeUndefined()
+
+    const agy = buildJobCommand({ harness: 'antigravity', bin: '/bin/agy', prompt: 'do work', settingsFile: '/tmp/s.json', model: 'gemini-pro', ambient })
+    expect(agy.args).toEqual(['/bin/agy', '--dangerously-skip-permissions', '--output-format', 'stream-json', '--model', 'gemini-pro', '--print=do work'])
+    expect(agy.stdin).toBeUndefined()
+    expect(agy.env.TELEGRAM_BOT_TOKEN).toBeUndefined()
+    expect(agy.env.GH_TOKEN).toBeUndefined()
+
+    const grok = buildJobCommand({ harness: 'grok', bin: '/bin/grok', prompt: 'do work', settingsFile: '/tmp/s.json', model: 'grok-3', ambient })
+    expect(grok.args).toContain('--always-approve')
+    expect(grok.args).toContain('-m')
+    expect(grok.args).toContain('grok-3')
+    expect(grok.args.slice(-2)).toEqual(['-p', 'do work'])
+    expect(grok.env.GROK_CLAUDE_MCPS_ENABLED).toBe('0')
+    expect(grok.env.TELEGRAM_BOT_TOKEN).toBeUndefined()
+    expect(grok.env.GH_TOKEN).toBeUndefined()
+
+    const ollama = buildJobCommand({ harness: 'ollama', bin: '/bin/claude', prompt: 'hi', settingsFile: '/tmp/s.json', model: 'qwen3', ambient, ollama: { url: 'http://127.0.0.1:11434', configDir: '/tmp/oc' } })
+    expect(ollama.env.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:11434')
+    expect(ollama.env.ANTHROPIC_AUTH_TOKEN).toBe('ollama')
+    expect(ollama.env.ANTHROPIC_MODEL).toBe('qwen3')
+    expect(ollama.env.CLAUDE_CONFIG_DIR).toBe('/tmp/oc')
+    expect(ollama.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+    expect(ollama.env.TELEGRAM_BOT_TOKEN).toBeUndefined()
+    expect(ollama.env.GH_TOKEN).toBeUndefined()
+  })
+
+  test('missing harness fails the job at the start with a clear message; fake agy runs and logs brief, progress, result', async () => {
+    const primaryHome = await authHome(true)
+    const workerHome = await temp('harness-worker')
+    const binDir = await temp('harness-bin')
+    const fakeAgy = join(binDir, 'agy')
+    await writeFile(fakeAgy, `#!/usr/bin/env node
+console.log('Checking repo status');
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'All good from agy' }));
+`)
+    await chmod(fakeAgy, 0o755)
+
+    const daemonNet = tailnet(PRIMARY, [{ ...WORKER, ips: ['127.0.0.1'] }])
+    const workerNet = tailnet({ ...WORKER, ips: ['100.64.0.2'] }, [{ ...PRIMARY, ips: ['127.0.0.1'] }])
+    const primary = await startDaemon({
+      port: 0, version: 'test', hostname: '::', seeyouraiHome: primaryHome, hasSession: async () => true,
+      tailnet: daemonNet, tlsAutoRenew: false, appApiPort: null,
+      boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
+      workerService: false,
+    })
+    try {
+      const dir = authDir(primaryHome)
+      const inv = await createInvite(dir, 'worker-box')
+      if (!inv.ok) throw new Error(inv.error)
+      const joinOut: string[] = []
+      expect(await runWorkerCli(['join', `127.0.0.1:${primary.port}`, '--code', inv.code], {
+        home: workerHome, tailnet: workerNet, write: s => joinOut.push(s),
+      })).toBe(0)
+
+      // 1) Missing grok binary fails cleanly at start.
+      const job1Out: string[] = []
+      const run1 = runJobCli(['run', '--on', 'worker-box', '--harness', 'grok', 'First line of brief\nMore details'], {
+        home: primaryHome, port: primary.port, env: {}, cwd: primaryHome, write: s => job1Out.push(s), owner: async () => 'ours', waitS: 1,
+      })
+      const logs1: string[] = []
+      const w1 = await runWorker({
+        home: workerHome, tailnet: workerNet,
+        bins: { claude: null, antigravity: fakeAgy, grok: null },
+        env: { PATH: process.env.PATH }, userHome: workerHome, botDirs: [],
+        maxJobs: 1, waitS: 0, log: l => logs1.push(l),
+      })
+      expect(w1).toEqual({ stopped: 'done' })
+      expect(await run1).toBe(1)
+      expect(job1Out.join('')).toContain('Grok Build (grok) is not installed on this worker')
+      expect(logs1.some(l => l.includes('started — First line of brief'))).toBe(true)
+      expect(logs1.some(l => l.includes('failed — Grok Build (grok) is not installed'))).toBe(true)
+
+      // 2) Fake agy runs and logs brief, progress, and one-line result (without "reported" spam).
+      const job2Out: string[] = []
+      const run2 = runJobCli(['run', '--on', 'worker-box', '--harness', 'antigravity', '--model', 'gemini-pro', 'Build the app\nLine 2'], {
+        home: primaryHome, port: primary.port, env: {}, cwd: primaryHome, write: s => job2Out.push(s), owner: async () => 'ours', waitS: 1,
+      })
+      const logs2: string[] = []
+      const w2 = await runWorker({
+        home: workerHome, tailnet: workerNet,
+        bins: { claude: null, antigravity: fakeAgy, grok: null },
+        env: { PATH: process.env.PATH }, userHome: workerHome, botDirs: [],
+        maxJobs: 1, waitS: 0, log: l => logs2.push(l),
+      })
+      expect(w2).toEqual({ stopped: 'done' })
+      expect(await run2).toBe(0)
+      expect(job2Out.join('')).toContain('All good from agy')
+      expect(logs2.some(l => l.includes('started — Build the app'))).toBe(true)
+      expect(logs2.some(l => l.includes('Checking repo status'))).toBe(true)
+      expect(logs2.some(l => l.includes('done — All good from agy'))).toBe(true)
+      expect(logs2.some(l => l.includes('reported'))).toBe(false)
+    } finally {
+      primary.stop()
+    }
+  })
+})
+
+// ------------------------------------------------------------------ background service
+
+describe('worker background service: join, status, stop, start, leave, daemon restart', () => {
+  test('CLI join, status, stop, start, leave talk to the stubbed service layer without touching launchd/systemd', async () => {
+    const primaryHome = await authHome(true)
+    const workerHome = await temp('svc-worker')
+    const daemonNet = tailnet(PRIMARY, [{ ...WORKER, ips: ['127.0.0.1'] }])
+    const workerNet = tailnet({ ...WORKER, ips: ['100.64.0.2'] }, [{ ...PRIMARY, ips: ['127.0.0.1'] }])
+    const primary = await startDaemon({
+      port: 0, version: 'test', hostname: '::', seeyouraiHome: primaryHome, hasSession: async () => true,
+      tailnet: daemonNet, tlsAutoRenew: false, appApiPort: null,
+      boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
+      workerService: false,
+    })
+    try {
+      const dir = authDir(primaryHome)
+      const inv = await createInvite(dir, 'worker-box')
+      if (!inv.ok) throw new Error(inv.error)
+
+      let svcRunning = false
+      const calls: string[] = []
+      const service: WorkerServiceBridge = {
+        start: async () => { calls.push('start'); svcRunning = true; return { ok: true } },
+        stop: async () => { calls.push('stop'); svcRunning = false },
+        status: async () => {
+          const p = await loadPrimary(workerHome)
+          return { joined: p ? { name: p.name, url: p.url } : null, paused: await isWorkerPaused(workerHome), running: svcRunning, currentJob: svcRunning ? 'j-abc123' : null, lastError: null }
+        },
+      }
+
+      const out = (args: string[]) => {
+        const buf: string[] = []
+        return runWorkerCli(args, { home: workerHome, tailnet: workerNet, write: s => buf.push(s), service }).then(code => ({ code, text: buf.join('') }))
+      }
+
+      expect(await out(['status'])).toEqual({ code: 0, text: expect.stringContaining('Not joined to a primary') })
+
+      const j = await out(['join', `127.0.0.1:${primary.port}`, '--code', inv.code])
+      expect(j.code).toBe(0)
+      expect(j.text).toContain('Worker service started')
+      expect(calls).toEqual(['start'])
+
+      const st1 = await out(['status'])
+      expect(st1.text).toContain('Service: running')
+      expect(st1.text).toContain('Current job: j-abc123')
+
+      const sp = await out(['stop'])
+      expect(sp.code).toBe(0)
+      expect(sp.text).toContain('Paused.')
+      expect(await isWorkerPaused(workerHome)).toBe(true)
+      expect(svcRunning).toBe(false)
+
+      const st2 = await out(['status'])
+      expect(st2.text).toContain('Service: paused')
+
+      const sr = await out(['start'])
+      expect(sr.code).toBe(0)
+      expect(sr.text).toContain("Started worker 'worker-box'")
+      expect(await isWorkerPaused(workerHome)).toBe(false)
+      expect(svcRunning).toBe(true)
+
+      const lv = await out(['leave'])
+      expect(lv.code).toBe(0)
+      expect(lv.text).toContain('Left.')
+      expect(await loadPrimary(workerHome)).toBeNull()
+      expect(svcRunning).toBe(false)
+    } finally {
+      primary.stop()
+    }
+  })
+
+  test('worker loop starts with the daemon when primary.json exists and is not paused, and survives restart', async () => {
+    const primaryHome = await authHome(true)
+    const workerHome = await temp('daemon-worker')
+    const daemonNet = tailnet(PRIMARY, [{ ...WORKER, ips: ['127.0.0.1'] }])
+    const workerNet = tailnet({ ...WORKER, ips: ['100.64.0.2'] }, [{ ...PRIMARY, ips: ['127.0.0.1'] }])
+    const primary = await startDaemon({
+      port: 0, version: 'test', hostname: '::', seeyouraiHome: primaryHome, hasSession: async () => true,
+      tailnet: daemonNet, tlsAutoRenew: false, appApiPort: null,
+      boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
+      workerService: false,
+    })
+    try {
+      const dir = authDir(primaryHome)
+      const inv = await createInvite(dir, 'worker-box')
+      if (!inv.ok) throw new Error(inv.error)
+      expect(await runWorkerCli(['join', `127.0.0.1:${primary.port}`, '--code', inv.code], {
+        home: workerHome, tailnet: workerNet, write: () => {},
+      })).toBe(0)
+
+      // Start worker daemon: it sees primary.json and starts the worker loop automatically.
+      const svc1 = createWorkerService({ home: workerHome, tailnet: workerNet, waitS: 0, log: () => {} })
+      const d1 = await startDaemon({
+        port: 0, version: 'test', seeyouraiHome: workerHome, hasSession: async () => true,
+        tailnet: workerNet, tlsAutoRenew: false, appApiPort: null,
+        boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
+        workerService: svc1,
+      })
+      const r1 = await fetch(`http://127.0.0.1:${d1.port}/api/worker-service`)
+      expect(r1.status).toBe(200)
+      expect(await r1.json()).toMatchObject({ running: true, paused: false, joined: { name: 'worker-box' } })
+      d1.stop()
+
+      // Simulate daemon restart / reboot: a fresh daemon starts the loop again.
+      const svc2 = createWorkerService({ home: workerHome, tailnet: workerNet, waitS: 0, log: () => {} })
+      const d2 = await startDaemon({
+        port: 0, version: 'test', seeyouraiHome: workerHome, hasSession: async () => true,
+        tailnet: workerNet, tlsAutoRenew: false, appApiPort: null,
+        boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
+        workerService: svc2,
+      })
+      const r2 = await fetch(`http://127.0.0.1:${d2.port}/api/worker-service`)
+      expect(await r2.json()).toMatchObject({ running: true, paused: false })
+
+      // Pause via HTTP route; a subsequent restart stays paused.
+      await fetch(`http://127.0.0.1:${d2.port}/api/worker-service/stop`, { method: 'POST' })
+      await setWorkerPaused(workerHome, true)
+      d2.stop()
+
+      const svc3 = createWorkerService({ home: workerHome, tailnet: workerNet, waitS: 0, log: () => {} })
+      const d3 = await startDaemon({
+        port: 0, version: 'test', seeyouraiHome: workerHome, hasSession: async () => true,
+        tailnet: workerNet, tlsAutoRenew: false, appApiPort: null,
+        boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
+        workerService: svc3,
+      })
+      const r3 = await fetch(`http://127.0.0.1:${d3.port}/api/worker-service`)
+      expect(await r3.json()).toMatchObject({ running: false, paused: true })
+      d3.stop()
+    } finally {
+      primary.stop()
+    }
   })
 })

@@ -39,6 +39,7 @@ import { authDir, loadAuth, markEnforced, signInMode } from '../lib/access/auth-
 import { createGate, type Admitted } from '../lib/access/gate.ts'
 import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { createWorkerVerifier } from '../lib/jobs/worker-auth.ts'
+import { createWorkerService, type DaemonWorkerService, type WorkerServiceOpts } from './worker-service.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { checkShortSignIn } from '../lib/access/short-signin.ts'
 import { createSeenTracker } from '../lib/access/device-requests.ts'
@@ -51,7 +52,7 @@ import type { ServerWebSocket } from 'bun'
 
 
 
-export interface DaemonOpts extends DashboardOpts {
+export interface DaemonOpts extends Omit<DashboardOpts, 'workerService'> {
   version: string
   /** How often open chat sockets are asked whether they would still be let in (ms). */
   socketSweepMs?: number
@@ -88,6 +89,8 @@ export interface DaemonOpts extends DashboardOpts {
   registryClock?: IntervalClock
   /** The commit this daemon started on, for `update`'s health check; default the checkout's HEAD now. */
   startedOn?: string | null
+  /** Background worker loop: false = off; or overrides for tests. */
+  workerService?: false | Partial<WorkerServiceOpts> | DaemonWorkerService
 }
 
 /** HEAD of the checkout this code runs from, read once at start: `update` waits for the new one. */
@@ -181,7 +184,19 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   jobTimer.unref?.()
   // The open full terminals: the devices page ends a browser's at once when its switch goes off.
   const terminals = createTerminalHub()
-  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode, terminals })
+  const workerService: DaemonWorkerService | undefined = opts.workerService === false
+    ? undefined
+    : opts.workerService && 'startIfReady' in opts.workerService
+      ? opts.workerService
+      : opts.seeyouraiHome
+        ? createWorkerService({
+            home: opts.seeyouraiHome,
+            botsDir: opts.botsDir,
+            tailnet: opts.tailnet,
+            ...(opts.workerService ?? {}),
+          })
+        : undefined
+  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode, terminals, workerService })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -505,6 +520,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   })
 
   const port = server.port ?? opts.port
+  void workerService?.startIfReady()
   return {
     port,
     url: `http://localhost:${port}`,
@@ -518,6 +534,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       push.stop()
       chatFeed.stop()
       stopRegistry?.()
+      void workerService?.stop()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)
       tlsServer?.stop(true)

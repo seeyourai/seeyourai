@@ -19,12 +19,28 @@ import type { NodeIdentifier } from '../lib/access/host-credential.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
 import { cardBrief } from '../lib/jobs/job-card.ts'
+import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
-import { DEFAULT_TIMEOUT_S, JOB_ID_RE, type Job } from '../lib/jobs/job-store.ts'
+import { DEFAULT_TIMEOUT_S, JOB_HARNESSES, JOB_ID_RE, type Job, type JobHarness } from '../lib/jobs/job-store.ts'
+import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
 import { consumeInvite, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { inviteWorker } from '../lib/jobs/worker-invite.ts'
 import { homeOf, knownBots, no, nostore, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+
+export interface WorkerServiceStatus {
+  joined: { name: string; url: string } | null
+  paused: boolean
+  running: boolean
+  currentJob: string | null
+  lastError: string | null
+}
+
+export interface WorkerServiceControl {
+  status: () => Promise<WorkerServiceStatus>
+  start: () => Promise<{ ok: true } | { ok: false; error: string }>
+  stop: () => Promise<void>
+}
 
 export interface JobRouteOpts {
   botsDir?: string
@@ -34,6 +50,7 @@ export interface JobRouteOpts {
   identify: NodeIdentifier
   /** Is that computer hidden here (remote-services.ts)? Then its calls are refused. */
   hidden?: (ref: { name?: string; ip?: string }) => { name: string } | undefined
+  workerService?: WorkerServiceControl
 }
 
 /** The longest a long poll is held, in seconds. */
@@ -57,7 +74,7 @@ export async function jobRoutes(req: Request, url: URL, ctx: RouteCtx, o: JobRou
   if (isWorkerPath(p)) return (await workerSide(req, url, ctx, o)) ?? no('not found', 404)
   // A worker token is good for its own routes only.
   if (ctx.via === 'worker' || ctx.access === 'worker') return no('a worker may only call /api/worker/*', 403)
-  if (p === '/api/jobs' || p.startsWith('/api/jobs/') || p === '/api/workers' || p.startsWith('/api/workers/')) return primarySide(req, url, ctx, o)
+  if (p === '/api/jobs' || p.startsWith('/api/jobs/') || p === '/api/workers' || p.startsWith('/api/workers/') || p === '/api/worker-service' || p.startsWith('/api/worker-service/')) return primarySide(req, url, ctx, o)
   return null
 }
 
@@ -86,7 +103,15 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (req.method !== 'GET') return no('GET only', 405)
     const got = await o.jobs.claimNext(worker, waitOf(url))
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
-    return Response.json({ job: { id: got.job.id, prompt: got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey } }, nostore)
+    return Response.json({
+      job: {
+        id: got.job.id, prompt: got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
+        ...(got.job.repo ? { repo: got.job.repo } : {}),
+        ...(got.job.ref ? { ref: got.job.ref } : {}),
+        ...(got.job.harness ? { harness: got.job.harness } : {}),
+        ...(got.job.model ? { model: got.job.model } : {}),
+      },
+    }, nostore)
   }
   const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish)$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return null
@@ -139,6 +164,24 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     return gone ? Response.json({ ok: true }, nostore) : no(`no worker called '${name}'`, 404)
   }
 
+  if (p === '/api/worker-service') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    if (!o.workerService) return no('worker service is not available', 404)
+    return Response.json(await o.workerService.status(), nostore)
+  }
+  if (p === '/api/worker-service/start') {
+    if (req.method !== 'POST') return no('POST only', 405)
+    if (!o.workerService) return no('worker service is not available', 404)
+    const r = await o.workerService.start()
+    return r.ok ? Response.json({ ok: true, ...(await o.workerService.status()) }, nostore) : no(r.error, 409)
+  }
+  if (p === '/api/worker-service/stop') {
+    if (req.method !== 'POST') return no('POST only', 405)
+    if (!o.workerService) return no('worker service is not available', 404)
+    await o.workerService.stop()
+    return Response.json({ ok: true, ...(await o.workerService.status()) }, nostore)
+  }
+
   if (p === '/api/jobs') {
     if (req.method === 'GET') {
       const jobs = await o.jobs.list({ card: url.searchParams.get('card') ?? undefined, worker: url.searchParams.get('worker') ?? undefined })
@@ -188,6 +231,43 @@ async function createJob(req: Request, o: JobRouteOpts): Promise<Response> {
     card = { bot: ref.name, id: pick.card.id }
     prompt = cardBrief(pick.card, extra)
   }
-  const r = await o.jobs.create({ worker, prompt, timeoutSec, ...(askedBy ? { askedBy } : {}), ...(card ? { card } : {}) })
+  let repo: string | undefined
+  if (b.repo !== undefined) {
+    if (typeof b.repo !== 'string') return no('repo must be a URL string', 400)
+    const vr = validateRepoUrl(b.repo)
+    if (!vr.ok) return no(vr.error, 400)
+    repo = vr.url
+  }
+  let ref: string | undefined
+  if (b.ref !== undefined) {
+    if (typeof b.ref !== 'string') return no('ref must be a branch, tag, or commit', 400)
+    if (!repo) return no('--ref requires --repo', 400)
+    const vf = validateRepoRef(b.ref)
+    if (!vf.ok) return no(vf.error, 400)
+    ref = vf.ref
+  }
+  let harness: JobHarness | undefined
+  if (b.harness !== undefined) {
+    if (typeof b.harness !== 'string') return no('harness must be a string', 400)
+    const h = normalizeJobHarness(b.harness)
+    if (!h) return no(`unknown harness '${b.harness}' (${JOB_HARNESSES.join(', ')})`, 400)
+    harness = h
+  }
+  let model: string | undefined
+  if (b.model !== undefined) {
+    if (typeof b.model !== 'string') return no('model must be a string', 400)
+    const vm = validateJobModel(b.model)
+    if (!vm.ok) return no(vm.error, 400)
+    model = vm.model
+  }
+  const r = await o.jobs.create({
+    worker, prompt, timeoutSec,
+    ...(repo ? { repo } : {}),
+    ...(ref ? { ref } : {}),
+    ...(harness ? { harness } : {}),
+    ...(model ? { model } : {}),
+    ...(askedBy ? { askedBy } : {}),
+    ...(card ? { card } : {}),
+  })
   return r.ok ? Response.json({ job: jobView(r.job) }, { status: 201, ...nostore }) : no(r.error, r.status)
 }

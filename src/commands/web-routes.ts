@@ -54,7 +54,7 @@ import { isLoopback } from '../lib/access/request-guard.ts'
 import { createNodeIdentifier, type NodeIdentifier } from '../lib/access/host-credential.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { createJobService, type JobService } from '../lib/jobs/job-files.ts'
-import { jobRoutes } from './job-routes.ts'
+import { jobRoutes, type WorkerServiceControl } from './job-routes.ts'
 
 export interface DashboardOpts {
   port: number
@@ -118,6 +118,8 @@ export interface DashboardOpts {
   identifyNode?: NodeIdentifier
   /** The daemon's open full terminals (commands/terminal-ws), so a switch turned off ends them at once. */
   terminals?: { closeHandle(handle: string, why: string): number }
+  /** Background worker loop control (commands/worker-service.ts). */
+  workerService?: WorkerServiceControl
 }
 
 /** The sign-in page and what it needs, for a router used without the daemon's gate. */
@@ -197,7 +199,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
     // goes no further than this.
     {
-      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs })
+      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs, workerService: opts.workerService })
       if (r) return r
     }
     // Device approval: request/status (login surface) and the owner's side.

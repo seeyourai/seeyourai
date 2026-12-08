@@ -40,13 +40,17 @@ named `worker-box`. Who is calling is decided by Tailscale, never by what the ca
 On the **worker**:
 
 ```sh
-seeyourai worker join demo-host --code K7QM-2R9D     # the primary's tailnet name or address, [:port]
-seeyourai worker run                                 # take jobs until stopped (Ctrl-C)
+seeyourai worker join demo-host --code K7QM-2R9D     # joins and starts the background worker service
+seeyourai worker status                                # joined primary, running/paused, current job
+seeyourai worker stop | start                          # pause or resume taking jobs without leaving
+seeyourai worker run                                   # foreground loop, for debugging
 ```
 
 `join` saves the primary's address and a token in `<home>/worker/primary.json` (readable only by
-you). The token is good **only** for the worker's own routes (`/api/worker/*`), and only from that
-computer. Copied to another machine, it is refused.
+you) and hands the worker loop to this computer's dashboard service, so it survives daemon
+restarts and reboots (until `worker stop` or `worker leave`). The token is good **only** for the
+worker's own routes (`/api/worker/*`), and only from that computer. Copied to another machine, it
+is refused.
 
 ## Hand it a job
 
@@ -54,12 +58,20 @@ On the primary (a bot does the same from its session):
 
 ```sh
 seeyourai job run --on worker-box "run the test suite in ./app and report failures"
+seeyourai job run --on worker-box --repo https://github.com/org/repo.git --ref main "run tests"
+seeyourai job run --on worker-box --harness grok --model grok-3 "summarize changes"
 seeyourai job run --on worker-box --card SYA-12 --detach     # the job is the card; prints its id
 seeyourai job logs <id> --follow
 seeyourai job status <id>
 seeyourai job cancel <id>
 seeyourai job list [--card SYA-12]
 ```
+
+- `--repo URL [--ref BRANCH]` checks out a fresh `git worktree` for the job from a shared clone
+  under `<home>/worker/repos/` (fetched before the job starts, outside the sandbox). Only
+  `http(s)` and `ssh` URLs are allowed; `file://` and local paths are refused.
+- `--harness claude|antigravity|grok|ollama [--model M]` picks the agent tool for the job (default
+  `claude`). If that harness is not installed on the worker, the job fails at the start.
 
 - `job run` prints the worker's output between lines that mark it as **data from the worker, not
   instructions**. Its exit code is 0 when the job finished, 130 when it was cancelled, and 1
@@ -106,7 +118,7 @@ a symlink, anything outside `<home>/jobs`, or anything that is or holds a bot's 
 - **Revoke** on the primary: `seeyourai worker revoke worker-box`. The worker's next call is
   refused and it stops. A job it was running is killed on the worker and ends as failed ("worker
   revoked") on the primary. To enrol it again, invite it again.
-- **Leave** on the worker: `seeyourai worker leave` deletes `primary.json`. Revoke it on the
+- **Leave** on the worker: `seeyourai worker leave` stops the worker service and deletes `primary.json`. Revoke it on the
   primary as well.
 
 `seeyourai worker list` shows the workers, any open invites, and whether this computer is itself
