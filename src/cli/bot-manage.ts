@@ -29,7 +29,7 @@ import { templateList } from '../lib/bot/bot-templates.ts'
 const list: Command = {
   name: 'list',
   botVerb: true,
-  help: ['  seeyourai agent list                 list declared agents (+ running?)'],
+  help: ['  seeyourai agent list                 [whole computer] list declared agents (+ running?)'],
   run: cmdList,
 }
 
@@ -49,7 +49,7 @@ const newBot: Command = {
   name: 'new',
   botVerb: true,
   help: [
-    '  seeyourai agent new [name]           make an agent and start it; asks for what is left out (at a terminal)',
+    '  seeyourai agent new [name]           [whole computer] make an agent and start it; asks for what is left out (at a terminal)',
     '                   [--dir PATH] [--template NAME|list] [--purpose TEXT | --purpose-file PATH|-] [--yes] [--git-sync on|off] [--service] [--no-alias] [--no-remote-control]',
     '                   [--provider claude|antigravity|grok|ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking]]',
     '                   [--reuse-retired-id]   take the name of an agent you removed (its leftovers come back with it)',
@@ -195,7 +195,7 @@ async function addOnOllama(name: string, values: Record<string, string>): Promis
 const remove: Command = {
   name: 'remove',
   botVerb: true,
-  help: ['  seeyourai agent remove <name> [--stop]  remove the declaration (and stop the agent); its folder stays'],
+  help: ['  seeyourai agent remove <name> [--stop]  [whole computer] remove the declaration (and stop the agent); its folder stays'],
   run: cmdRemove,
 }
 
@@ -225,7 +225,7 @@ async function cmdRemove(args: string[], daemon: DaemonStart): Promise<void> {
 const start: Command = {
   name: 'start',
   botVerb: true,
-  help: ['  seeyourai agent start <agent>        start it in the background and wait until it can be reached (exit 2 = not up, and why)'],
+  help: ['  seeyourai agent start <agent>        [this agent\'s config] start it in the background and wait until it can be reached (exit 2 = not up, and why)'],
   run: cmdStart,
 }
 
@@ -240,7 +240,7 @@ const stop: Command = {
   name: 'stop',
   botVerb: true,
   startsDaemon: false,
-  help: ['  seeyourai agent stop <agent>         stop it, and its OS service when it has one'],
+  help: ['  seeyourai agent stop <agent>         [this agent\'s config] stop it, and its OS service when it has one'],
   run: cmdStop,
 }
 
@@ -260,7 +260,7 @@ async function cmdStop(args: string[], daemon: DaemonStart): Promise<void> {
 const restart: Command = {
   name: 'restart',
   botVerb: true,
-  help: ['  seeyourai agent restart <agent>      restart the agent (through its OS service when it has one)'],
+  help: ['  seeyourai agent restart <agent>      [this agent\'s config] restart the agent (through its OS service when it has one); --all or daemon = [whole computer]'],
   run: cmdRestart,
 }
 
@@ -322,7 +322,7 @@ export async function restartOneBot(name: string): Promise<void> {
 const alias: Command = {
   name: 'alias',
   botVerb: true,
-  help: ['  seeyourai agent alias <name> [--bindir DIR]  make a `<name>` shortcut on PATH'],
+  help: ['  seeyourai agent alias <name> [--bindir DIR]  [whole computer] make a `<name>` shortcut on PATH'],
   run: cmdAlias,
 }
 

@@ -22,7 +22,7 @@ const dashboard: Command = {
   name: 'dashboard',
   startsDaemon: false,
   help: [
-    '  seeyourai dashboard [--port N] [--bots-dir DIR] run the daemon (dashboard + /api + /mcp) in this terminal',
+    '  seeyourai dashboard [--port N] [--bots-dir DIR] [whole computer] run the daemon (dashboard + /api + /mcp) in this terminal',
     '                                       never starts the dashboard service; when that is installed and down on this',
     '                                       port, says how to start it. The app API (4302) only on the default port and',
     '                                       only when it is free, unless SEEYOURAI_APP_PORT asks for it',
@@ -53,7 +53,7 @@ const daemon: Command = {
   name: 'daemon',
   startsDaemon: false,
   help: [
-    '  seeyourai daemon [status|start|stop|restart]   the always-on dashboard: as a service, or as a background',
+    '  seeyourai daemon [status|start|stop|restart]   [whole computer] the always-on dashboard: as a service, or as a background',
     '                                       process where it has none (no systemd --user, as in a container or WSL).',
     '                                       status exits 3 when it is not running',
   ],
@@ -92,7 +92,7 @@ async function cmdDaemon(args: string[]): Promise<void> {
 
 const tls: Command = {
   name: 'tls',
-  help: ['  seeyourai tls [status|setup] [--force]   enable HTTPS on your tailnet name (needed for passkey login + installable app)'],
+  help: ['  seeyourai tls [status|setup] [--force]   [whole computer] enable HTTPS on your tailnet name (needed for passkey login + installable app)'],
   run: cmdTls,
 }
 

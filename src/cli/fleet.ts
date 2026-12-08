@@ -27,10 +27,10 @@ const fleet: Command = {
   help: [
     '  seeyourai fleet set-model <model> | set-effort <level> [--bots a,b] [--restart]',
     '  seeyourai fleet restart <agent>[,<agent>...] | --all',
-    '                                       change the agents on this computer; from the lead agent (full scope)',
-    '                                       each change waits for your OK on the dashboard',
+    '                                       [whole computer] change the agents on this computer; from the lead agent (full scope);',
+    '                                       rewrites <agent>.env outside each folder (applies on next restart unless --restart); each change waits for your OK on the dashboard',
     '  seeyourai fleet requests | approve <id> | decline <id>',
-    '                                       the changes waiting for your OK',
+    '                                       [whole computer] the changes waiting for your OK',
   ],
   startsDaemon: false,
   run: cmdFleet,

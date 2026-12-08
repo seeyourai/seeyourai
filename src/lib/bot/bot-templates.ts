@@ -15,6 +15,15 @@ export interface BotTemplate {
 
 export const DEFAULT_TEMPLATE = 'assistant'
 
+/** Added to every new agent's AGENTS.md so it stays in its own folder unless asked otherwise. */
+export const SCOPE_SECTION = `## Where you make changes
+
+Change only your own folder (your instructions, \`schedules/\`, \`memory/\`, and your board) unless your
+owner says otherwise. Prefer See Your AI's built-in scheduler (\`schedules/\`) over system cron.
+Before any machine-wide or cross-agent change (crontab, launchd, system settings, other agents, or
+\`~/.seeyourai\` config), say exactly what will change and wait for a yes.
+`
+
 const PROJECT_SECTION = `## How you work on your project
 
 You own one project. Keep what the project is, where its code lives and what "done" means in

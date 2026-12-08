@@ -11,7 +11,7 @@ import type { Command } from './command.ts'
 const auth: Command = {
   name: 'auth',
   help: [
-    '  seeyourai auth [status|pin [--off]|require on|off|watch|enroll|password|recovery|remove NAME|logout-all]',
+    '  seeyourai auth [status|pin [--off]|require on|off|watch|enroll|password|recovery|remove NAME|logout-all]  [whole computer]',
     '  seeyourai auth hosts [add NAME [--chat] | remove NAME]   other hosts that may mail (with --chat: also chat with) the agents here when sign-in is required',
     '  seeyourai auth devices [approve CODE | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
     '  seeyourai auth short-signin [add IP [LABEL] | remove IP | init]   devices whose sign-ins last 2 hours',
@@ -97,8 +97,8 @@ const admin: Command = {
   name: 'admin',
   startsDaemon: false,
   help: [
-    '  seeyourai admin enroll [--bot NAME]  enroll the operator (DM a one-time code to your agent) for framework alerts',
-    '  seeyourai admin show                 show who receives framework/status notifications (admin-only)',
+    '  seeyourai admin enroll [--bot NAME]  [whole computer] enroll the operator (DM a one-time code to your agent) for framework alerts',
+    '  seeyourai admin show                 [whole computer] show who receives framework/status notifications (admin-only)',
   ],
   run: cmdAdmin,
 }

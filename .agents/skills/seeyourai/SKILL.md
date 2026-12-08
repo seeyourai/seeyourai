@@ -14,6 +14,13 @@ pushes its folder, and runs its schedules. Read the reference that fits the requ
 - **Restart this session** (restart / reload / reboot, pick up new skills or
   config, free context): `references/restart.md`
 
+## Where you make changes
+
+Change only your own folder (your instructions, `schedules/`, `memory/`, and your board) unless
+your owner says otherwise. Prefer See Your AI's built-in scheduler (`schedules/`) over system cron.
+Before any machine-wide or cross-agent change (crontab, launchd, system settings, other agents, or
+`~/.seeyourai` config), say exactly what will change and wait for a yes.
+
 **Which tool runs you.** Most agents run Claude Code. An agent whose `.env` has
 `BOT_HARNESS=antigravity` runs Google's Antigravity CLI (`agy`) instead; the references say
 where that differs. On Antigravity, Claude Code's slash commands, flags, permission modes and

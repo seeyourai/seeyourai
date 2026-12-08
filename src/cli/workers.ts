@@ -55,7 +55,7 @@ const worker: Command = {
   name: 'worker',
   startsDaemon: false,
   help: [
-    '  seeyourai worker invite NAME          one-time code for another of your computers to become a worker (needs: auth require on)',
+    '  seeyourai worker invite NAME          [whole computer] one-time code for another of your computers to become a worker (needs: auth require on)',
     '  seeyourai worker list | revoke NAME   the workers of this computer / stop one taking jobs from here',
     '  seeyourai worker join ADDRESS --code CODE   on the worker computer: accept jobs from that primary and start the service',
     '  seeyourai worker status | start | stop | leave   check, resume, pause, or leave the primary',
@@ -87,7 +87,7 @@ const job: Command = {
   name: 'job',
   startsDaemon: false,
   help: [
-    '  seeyourai job run --on WORKER [--repo URL [--ref BRANCH]] [--harness claude|antigravity|grok|ollama] [--model M] [--card ID] [--timeout 30m] [--detach] "PROMPT"',
+    '  seeyourai job run --on WORKER [--repo URL [--ref BRANCH]] [--harness claude|antigravity|grok|ollama] [--model M] [--card ID] [--timeout 30m] [--detach] "PROMPT"  [whole computer]',
     '  seeyourai job logs ID [--follow] | status ID | cancel ID | list [--card ID]   follow, check, stop or list jobs',
   ],
   run: async args => {

@@ -24,7 +24,7 @@ const setup: Command = {
   name: 'setup',
   startsDaemon: false,
   help: [
-    '  seeyourai setup                      set up this machine: sign in to Claude or get a model from Ollama, then make a first agent',
+    '  seeyourai setup                      [whole computer] set up this machine: sign in to Claude or get a model from Ollama, then make a first agent',
     '                                       (nobody at the terminal: says what is missing, exit 1). The same in the dashboard: /setup',
   ],
   async run(args, given) {
@@ -85,7 +85,7 @@ const setup: Command = {
 const doctor: Command = {
   name: 'doctor',
   startsDaemon: false,
-  help: ['  seeyourai doctor [--json]            is this machine ready for agents? a fix for each thing that is not (exit 1)'],
+  help: ['  seeyourai doctor [--json]            [whole computer] is this machine ready for agents? a fix for each thing that is not (exit 1)'],
   async run(args) {
     const { bools } = parseArgs(args, { boolFlags: ['json'] })
     const checks = await machineChecks({ seeyouraiHome: SEEYOURAI_HOME, port: DAEMON_PORT, shell: true, askDaemon: () => daemonMachine(DAEMON_PORT, SEEYOURAI_HOME) })
@@ -98,8 +98,8 @@ const speech: Command = {
   name: 'speech',
   startsDaemon: false,
   help: [
-    '  seeyourai speech                     can this machine turn speech into text (for Talk)? what is missing (exit 1)',
-    '  seeyourai speech setup [--yes]       install what is missing, after saying what and how big, and try it (exit 1 = it does not work, and why)',
+    '  seeyourai speech                     [whole computer] can this machine turn speech into text (for Talk)? what is missing (exit 1)',
+    '  seeyourai speech setup [--yes]       [whole computer] install what is missing, after saying what and how big, and try it (exit 1 = it does not work, and why)',
   ],
   async run(args) {
     const { positionals, bools } = parseArgs(args, { boolFlags: ['yes'] })

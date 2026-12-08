@@ -14,7 +14,7 @@ import type { Command } from './command.ts'
 const runBot: Command = {
   name: 'run',
   botVerb: true,
-  help: ['  seeyourai agent run <agent>          attach/start the agent (clone if needed)'],
+  help: ['  seeyourai agent run <agent>          [this agent\'s config] attach/start the agent (clone if needed)'],
   run: cmdRun,
 }
 
@@ -30,7 +30,7 @@ const launch: Command = {
   name: 'launch',
   botVerb: true,
   unattended: true,
-  help: ['  seeyourai agent launch <agent>       service entry point (used by launchd/systemd)'],
+  help: ['  seeyourai agent launch <agent>       [this agent\'s config] service entry point (used by launchd/systemd)'],
   run: cmdLaunch,
 }
 
@@ -47,7 +47,7 @@ const attach: Command = {
   aliases: ['tmux'],
   botVerb: true,
   startsDaemon: false,
-  help: ["  seeyourai agent attach [agent]       attach to an agent's live pane (no arg: list agents); detach with Ctrl-b d"],
+  help: ["  seeyourai agent attach [agent]       [this agent's config] attach to an agent's live pane (no arg: list agents); detach with Ctrl-b d"],
   run: cmdAttach,
 }
 
@@ -79,7 +79,7 @@ const peek: Command = {
   name: 'peek',
   botVerb: true,
   startsDaemon: false,
-  help: ["  seeyourai agent peek <agent> [--answer N]  print a snapshot of an agent's terminal; if it's blocked on a prompt, show it (and optionally answer)"],
+  help: ["  seeyourai agent peek <agent> [--answer N]  [this agent's config] print a snapshot of an agent's terminal; if it's blocked on a prompt, show it (and optionally answer)"],
   run: cmdPeek,
 }
 
@@ -118,7 +118,7 @@ const answer: Command = {
   name: 'answer',
   botVerb: true,
   startsDaemon: false,
-  help: ["  seeyourai agent answer <agent> <choice>  answer an agent's blocked prompt (a number, or \"enter\" for the default)"],
+  help: ["  seeyourai agent answer <agent> <choice>  [this agent's config] answer an agent's blocked prompt (a number, or \"enter\" for the default)"],
   run: cmdAnswer,
 }
 
@@ -157,7 +157,7 @@ async function answerAndReport(ctx: BotContext, name: string, choice: string): P
 const logs: Command = {
   name: 'logs',
   botVerb: true,
-  help: ["  seeyourai agent logs <agent>         tail the agent's harness log"],
+  help: ["  seeyourai agent logs <agent>         [this agent's folder] tail the agent's harness log"],
   run: cmdLogs,
 }
 
