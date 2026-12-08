@@ -56,6 +56,7 @@ export const STAGES = {
   'talk-open': { host: 'demo-host', port: 4397, about: 'three bots, one on another computer, and a chat beside Telegram, mail and schedules' },
   'home-channels': { host: 'demo-host', port: 4397, about: 'three bots whose last word was on Telegram, mail and web chat, and another computer with two more' },
   antigravity: { host: 'demo-host', port: 4397, about: 'a Claude Code bot, and one on the Antigravity CLI that is on a turn' },
+  'harness-switch': { host: 'demo-host', port: 4397, about: 'a Claude Code bot on Telegram whose CLAUDE.md has @imports, on a computer with Claude Code, Antigravity and Grok Build but no Ollama' },
   grok: { host: 'demo-host', port: 4397, about: 'a Claude Code bot, and one on Grok Build that is on a turn' },
   ollama: { host: 'demo-host', port: 4397, about: 'a Claude Code bot, and one on Ollama with a stand-in Ollama listing three models' },
   'chat-media': { host: 'demo-host', port: 4388, env: () => ({ SEEYOURAI_MEDIA_FFMPEG: Bun.which('ffmpeg') ?? '' }), about: 'one bot whose chat has an album of four pictures, a short video and a PDF' },

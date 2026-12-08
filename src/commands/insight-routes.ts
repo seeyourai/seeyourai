@@ -382,6 +382,20 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         await configSet(botsDir, ref.name, 'BOT_CMD', next)
         return Response.json({ ok: true, configured: kind === 'grok' ? grokModelOf(next) : modelOf(next), restart: true }, nostore)
       }
+      // ?harness=<tool>: the models a tool would offer this bot, to choose from before switching to it.
+      const forTool = url.searchParams.get('harness')
+      if (req.method === 'GET' && wantChoices && forTool) {
+        if (forTool === 'claude-code') return Response.json({ bot: ref.name, choices: claudeModels }, nostore)
+        const choices = forTool === 'grok' ? await (o.grokModels ?? grokModels).get(refresh)
+          : forTool === 'antigravity' ? await (o.agyModels ?? agyModels).get(refresh)
+          : forTool === 'ollama' ? await (async () => {
+            const endpoint = providerUrl(raw)
+            return endpoint.error ? { models: [], at: null, error: endpoint.error } : await (o.ollamaModels ?? ollamaModels)(endpoint.url).get(refresh)
+          })()
+          : null
+        if (!choices) return no('harness: claude-code, antigravity, grok or ollama', 400)
+        return Response.json({ bot: ref.name, choices }, nostore)
+      }
       if (kind === 'grok') {
         // A Grok Build bot: what its hooks last saw, and the -m its launch command names.
         const st = parseAgyState(await readFile(join(ref.dir, '.watchdog', GROK_STATE), 'utf8').catch(() => null))

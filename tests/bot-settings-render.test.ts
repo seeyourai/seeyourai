@@ -109,16 +109,8 @@ describe('an Antigravity bot on the Settings tab', async () => {
   const ui = (f: string) => import(`../src/ui/${f}`)
   const { createElement } = await import('react')
   const { renderToStaticMarkup } = await import('react-dom/server')
-  const { AgyRunsOn } = (await ui('components/ProviderPanel.tsx')) as { AgyRunsOn: () => import('react').ReactElement }
   const { AgyReach } = (await ui('components/BotSettings.tsx')) as { AgyReach: (p: { channels: string[] }) => import('react').ReactElement }
 
-  test('Runs on says Antigravity, with no Claude or Ollama choice', () => {
-    const h = renderToStaticMarkup(createElement(AgyRunsOn))
-    expect(h).toContain('>Runs on<')
-    expect(h).toContain('<b>Antigravity</b>')
-    expect(h).not.toContain('type="radio"')
-    expect(h).not.toContain('Ollama')
-  })
   test('Reachability names its mail and web servers and says Telegram does not reach it, not "No channels declared"', () => {
     const h = renderToStaticMarkup(createElement(AgyReach, { channels: ['mail', 'web'] }))
     expect(h).toContain('>mail<')
@@ -138,18 +130,11 @@ describe('a Grok Build bot on the Settings tab', async () => {
   const ui = (f: string) => import(`../src/ui/${f}`)
   const { createElement } = await import('react')
   const { renderToStaticMarkup } = await import('react-dom/server')
-  const { GrokRunsOn } = (await ui('components/ProviderPanel.tsx')) as { GrokRunsOn: () => import('react').ReactElement }
   const { GrokReach, otherToolIn } = (await ui('components/BotSettings.tsx')) as {
     GrokReach: (p: { channels: string[] }) => import('react').ReactElement
     otherToolIn: (e: { key: string; value: string }[]) => string | null
   }
 
-  test('Runs on says Grok Build, with no Claude or Ollama choice', () => {
-    const h = renderToStaticMarkup(createElement(GrokRunsOn))
-    expect(h).toContain('<b>Grok Build</b>')
-    expect(h).not.toContain('type="radio"')
-    expect(h).not.toContain('Ollama')
-  })
   test('Reachability names mail and web and says Telegram does not reach it', () => {
     const h = renderToStaticMarkup(createElement(GrokReach, { channels: ['mail', 'web'] }))
     expect(h).toContain('>mail<')

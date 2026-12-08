@@ -78,6 +78,8 @@ the usual `<channel ...>` envelope, which keeps it going. A message that arrives
 needs a turn: the watchdog types one fixed line when the hooks say it is idle and something
 waits, and one start line after each launch, because grok starts the servers on its first turn.
 
+Settings → Model starts with **Runs on**: Claude Code, Antigravity, Grok Build and Ollama, the ones this computer has (the others are greyed, with why). Picking one lists its models; the warning under the button says what the bot loses, and Switch writes `BOT_HARNESS`, the launch command and the model together, applied at the next restart. What it had before stays in the `.env` as `# was <tool>:` comment lines, so switching back brings its model back.
+
 ## What works
 
 | | Grok Build bot |

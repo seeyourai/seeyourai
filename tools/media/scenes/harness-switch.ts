@@ -1,0 +1,26 @@
+// Settings → Model: the "Runs on" choice at its top, on a phone. One with the tools open (Ollama greyed,
+// not running on this computer), one after picking Antigravity, with what the switch costs.
+
+import { until, type Scene, type SceneEnv } from '../scene-kit.ts'
+
+const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
+
+async function runsOn(env: SceneEnv, pickLabel?: string): Promise<Uint8Array> {
+  const page = await env.page({ url: `${env.url}/bot/helperbot/settings`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
+  await until(page, `${drawn} && !!document.querySelector('[data-testid=runs-on]') && document.body.innerText.includes('Takes effect at the next restart')`, false, 'Runs on')
+  if (pickLabel) {
+    await page.getByRole('radio', { name: pickLabel }).check()
+    await until(page, `!!document.querySelector('[data-testid=harness-warning]')`, false, 'the warning')
+  }
+  const card = page.locator('[data-testid=runs-on]').locator('..')
+  await card.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 70))
+  await env.settle(page, { network: false })
+  // Just the Model panel: the cards under it name the throwaway folder of the example machine.
+  const box = (await card.boundingBox())!
+  return await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: 390, height: Math.ceil(box.y + box.height) + 12 } })
+}
+
+export const scenes: Scene[] = [
+  { name: 'settings-runs-on-phone', file: 'settings-runs-on-phone.webp', about: "Settings: helperbot's Model panel starts with Runs on: Claude Code now, Antigravity and Grok Build available, Ollama greyed with why (phone)", stage: 'harness-switch', shoot: env => runsOn(env) },
+  { name: 'settings-runs-on-warning-phone', file: 'settings-runs-on-warning-phone.webp', about: 'Settings: Antigravity picked for helperbot; the warning says what it loses and which @imports it will not load (phone)', stage: 'harness-switch', shoot: env => runsOn(env, 'Antigravity') },
+]
