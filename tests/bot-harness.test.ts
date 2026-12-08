@@ -1,0 +1,177 @@
+// Settings → Runs on: which tools this computer has, a switch between them, and switching back.
+// Over the real web route, against real .env files; what the computer has is injected.
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { webRoute } from '../src/commands/web-routes.ts'
+import type { HarnessProbe, HarnessState } from '../src/commands/bot-harness.ts'
+import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { mkdtempSync } from './tmp'
+
+const CLAUDE_CMD = 'claude --model opus --strict-mcp-config --mcp-config .mcp.json --channels plugin:telegram@claude-plugins-official'
+let home: string
+let env: string
+let have: Set<string>
+let ollamaUp: boolean
+let route: ReturnType<typeof webRoute>
+const probe: HarnessProbe = { which: bin => (have.has(bin) ? `/usr/bin/${bin}` : null), ollama: async () => ollamaUp }
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'syai-harness-'))
+  mkdirSync(join(home, 'bots'), { recursive: true })
+  mkdirSync(join(home, 'bot'), { recursive: true })
+  writeFileSync(join(home, 'bot', '.mcp.json'), '{"mcpServers":{"web":{"command":"bun"}}}')
+  env = join(home, 'bots', 'helperbot.env')
+  have = new Set(['claude', 'agy', 'grok'])
+  ollamaUp = true
+  route = webRoute({ port: 0, botsDir: join(home, 'bots'), seeyouraiHome: home, harnessDir: '/opt/bh', hasSession: async () => false, botAdmin: { harnessProbe: probe } })
+})
+afterEach(() => rmSync(home, { recursive: true, force: true }))
+
+const declare = (...lines: string[]) => writeFileSync(env, [`BOT_DIR=${home}/bot`, ...lines, ''].join('\n'))
+const file = () => readFileSync(env, 'utf8')
+const vars = () => parseEnvFile(file())
+const call = async (path: string, init?: RequestInit, ctx?: Parameters<typeof route>[1]) => {
+  const r = (await route(new Request(`http://localhost${path}`, init), ctx))!
+  return { status: r.status, body: (await r.json()) as Record<string, any> }
+}
+const get = async () => (await call('/api/bot/helperbot/harness')).body as unknown as HarnessState
+const post = (body: unknown, ctx?: Parameters<typeof route>[1]) => call('/api/bot/helperbot/harness', { method: 'POST', body: JSON.stringify(body) }, ctx)
+
+describe('what this computer has', () => {
+  test('lists the four, the current one, and why one is out', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    have.delete('grok')
+    ollamaUp = false
+    const s = await get()
+    expect(s.current).toBe('claude-code')
+    expect(s.harnesses.map(h => [h.id, h.available])).toEqual([['claude-code', true], ['antigravity', true], ['grok', false], ['ollama', false]])
+    expect(s.harnesses.find(h => h.id === 'grok')!.reason).toBe('Grok Build is not installed on this computer.')
+    expect(s.harnesses.find(h => h.id === 'ollama')!.reason).toBe('Ollama is not running on this computer.')
+    expect(s.usesTelegram).toBe(true)
+  })
+
+  test('lists the @imports in CLAUDE.md, which Antigravity does not follow, and writes nothing', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    writeFileSync(join(home, 'bot', 'CLAUDE.md'), '# Notes\n@PURPOSE.md\n  @memory/MEMORY.md\nmail me@example.com\n@PURPOSE.md\n')
+    expect((await get()).imports).toEqual(['PURPOSE.md', 'memory/MEMORY.md'])
+    expect(readFileSync(join(home, 'bot', 'CLAUDE.md'), 'utf8')).toContain('@PURPOSE.md')
+    rmSync(join(home, 'bot', 'CLAUDE.md'))
+    expect((await get()).imports).toEqual([])
+  })
+
+  test('reads the current tool from BOT_HARNESS and the provider keys', async () => {
+    declare('BOT_HARNESS=grok')
+    expect((await get()).current).toBe('grok')
+    declare('BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=tiny:1b')
+    expect((await get()).current).toBe('ollama')
+  })
+})
+
+describe('switching', () => {
+  test('to Antigravity: BOT_HARNESS, its own launch command and model; the Claude command is kept as a comment', async () => {
+    declare('# my bot', `BOT_CMD='${CLAUDE_CMD}'`, 'TELEGRAM_BOT_TOKEN=1:abc')
+    const r = await post({ harness: 'antigravity', model: 'gemini-4-hydrogen-medium' })
+    expect(r.body).toMatchObject({ ok: true, changed: true, current: 'antigravity', model: 'gemini-4-hydrogen-medium', restart: true })
+    expect(vars()).toMatchObject({ BOT_HARNESS: 'antigravity', BOT_CMD: 'agy --model gemini-4-hydrogen-medium --dangerously-skip-permissions', TELEGRAM_BOT_TOKEN: '1:abc' })
+    expect(file()).toContain('# my bot')
+    expect(file()).toContain('# was claude-code: BOT_CMD=')
+    expect((await get()).previous['claude-code']).toEqual({ model: 'opus' })
+  })
+
+  test('switching back brings the old launch command and model back', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    await post({ harness: 'grok', model: 'grok-4' })
+    expect(vars()).toMatchObject({ BOT_HARNESS: 'grok', BOT_CMD: expect.stringContaining('grok-4') })
+    const back = await post({ harness: 'claude-code' })
+    expect(back.body).toMatchObject({ current: 'claude-code', model: 'opus' })
+    expect(vars().BOT_CMD).toBe(CLAUDE_CMD)
+    expect('BOT_HARNESS' in vars()).toBe(false)
+    // and Grok Build remembers its model for the next time
+    const again = await post({ harness: 'grok' })
+    expect(again.body.model).toBe('grok-4')
+  })
+
+  test('between two other tools, each keeps its own command', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    await post({ harness: 'antigravity', model: 'gemini-4-hydrogen-medium' })
+    await post({ harness: 'grok' })
+    expect(vars()).toMatchObject({ BOT_HARNESS: 'grok', BOT_CMD: expect.stringMatching(/^grok /) })
+    expect((await post({ harness: 'antigravity' })).body.model).toBe('gemini-4-hydrogen-medium')
+  })
+
+  test('to Ollama takes BOT_HARNESS out and writes the provider keys; back from it takes them out and keeps the model', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    await post({ harness: 'grok' })
+    const r = await post({ harness: 'ollama', model: 'tiny:1b' })
+    expect(r.status).toBe(200)
+    expect(vars()).toMatchObject({ BOT_PROVIDER: 'ollama', BOT_PROVIDER_MODEL: 'tiny:1b' })
+    expect('BOT_HARNESS' in vars()).toBe(false)
+    await post({ harness: 'antigravity' })
+    expect('BOT_PROVIDER' in vars()).toBe(false)
+    expect('BOT_PROVIDER_MODEL' in vars()).toBe(false)
+    expect((await get()).previous.ollama).toEqual({ model: 'tiny:1b' })
+    const again = await post({ harness: 'ollama' })
+    expect(again.body).toMatchObject({ current: 'ollama', model: 'tiny:1b' })
+  })
+
+  test('Ollama with no model named and none remembered is refused, and the file is as it was', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    const before = file()
+    const r = await post({ harness: 'ollama' })
+    expect([r.status, r.body.error]).toEqual([400, expect.stringContaining('model')])
+    expect(file()).toBe(before)
+  })
+
+  test('the same tool again is no change; a model on it is', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    const before = file()
+    expect((await post({ harness: 'claude-code' })).body).toMatchObject({ changed: false, restart: false })
+    expect(file()).toBe(before)
+    expect((await post({ harness: 'claude-code', model: 'sonnet' })).body.model).toBe('sonnet')
+  })
+})
+
+describe('the model list of the tool being switched to', () => {
+  test('?harness= answers for that tool, not the bot\'s own; a wrong one is refused', async () => {
+    declare('BOT_HARNESS=grok')
+    const claude = await call('/api/bot/helperbot/model?choices=1&harness=claude-code')
+    expect(claude.body.choices.models.map((m: { id: string }) => m.id)).toContain('opus')
+    expect((await call('/api/bot/helperbot/model?choices=1&harness=gemini')).status).toBe(400)
+  })
+})
+
+describe('refusals', () => {
+  test('an unknown tool, and one this computer does not have', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    const before = file()
+    expect((await post({ harness: 'gemini' })).status).toBe(400)
+    expect((await post({})).status).toBe(400)
+    have.delete('agy')
+    const r = await post({ harness: 'antigravity' })
+    expect([r.status, r.body.error]).toEqual([409, 'Antigravity is not installed on this computer.'])
+    ollamaUp = false
+    expect((await post({ harness: 'ollama', model: 'tiny:1b' })).status).toBe(409)
+    expect(file()).toBe(before)
+  })
+
+  test('a model that is not a model name', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    const before = file()
+    expect((await post({ harness: 'grok', model: 'x; rm -rf /' })).status).toBe(400)
+    expect(file()).toBe(before)
+  })
+
+  test('without full access: neither read nor switch, and nothing is written', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    const before = file()
+    expect((await call('/api/bot/helperbot/harness', undefined, { access: 'login' })).status).toBe(403)
+    expect((await post({ harness: 'grok' }, { access: 'login' })).status).toBe(403)
+    expect(file()).toBe(before)
+  })
+
+  test('an unknown bot', async () => {
+    expect((await call('/api/bot/nobody/harness')).status).toBe(404)
+  })
+})

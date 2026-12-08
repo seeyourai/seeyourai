@@ -12,7 +12,6 @@ import { authSetPassword } from '../src/commands/auth.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { deniesReply, resolveProvider } from '../src/lib/bot/provider.ts'
 import { gatherFleet } from '../src/commands/fleet.ts'
-import { contextOnPick } from '../src/ui/provider-pick.ts'
 import { mkdtempSync } from './tmp'
 
 const GOOD_CMD = 'claude --strict-mcp-config --mcp-config .mcp.json --allowedTools mcp__web__reply,mcp__web__react'
@@ -249,12 +248,6 @@ test('another model keeps the context; only an empty one, sent on purpose, takes
     expect((await save({ provider: 'ollama', model: 'qwen3.5:4b', context })).status).toBe(200)
     expect(parseEnvFile(file())).not.toHaveProperty('BOT_PROVIDER_CONTEXT')
   }
-  // The page: a model that says its num_ctx fills the field in, one that says none (stock) leaves it.
-  expect(contextOnPick({ name: 'qwen3.5-4b-32k:latest', numCtx: 32768 }, '')).toBe('32768')
-  expect(contextOnPick({ name: 'qwen3.5:4b', numCtx: null }, '32768')).toBe('32768')
-  expect(contextOnPick({ name: 'qwen3.5:4b' }, '32768')).toBe('32768')
-  expect(contextOnPick(undefined, '32768')).toBe('32768')
-  expect(contextOnPick({ name: 'big', numCtx: 65536 }, '32768')).toBe('65536')
 })
 
 test('how it answers when nothing is chosen: the fallback; a bot that chose the reply tool keeps it', async () => {

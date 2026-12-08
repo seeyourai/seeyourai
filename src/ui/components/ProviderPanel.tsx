@@ -4,11 +4,9 @@
 import { useEffect, useState } from 'react'
 import { api, type ModelList, type OllamaModel, type ProviderState } from '../api.ts'
 import { ErrorBox, Loading } from './basics.tsx'
-import { contextOnPick } from '../provider-pick.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Section } from '@/components/Section'
 import { Field, Pick, Toggle } from './form-parts.tsx'
 
@@ -69,30 +67,6 @@ export const Warn = ({ children }: { children: React.ReactNode }) => (
   <div className="mt-2 text-xs wrap-anywhere text-warn">{children}</div>
 )
 
-/** An Antigravity bot's "Runs on": shown, not chosen. Switching a bot to or from Antigravity is BOT_HARNESS in its .env, below. */
-export function AgyRunsOn() {
-  return (
-    <Card size="sm" className="mb-3 gap-0 px-3.5" data-testid="provider-panel">
-      <Section title="Runs on">
-        <div className="flex min-h-8 items-center gap-1.5 text-[13px]" data-testid="runs-on-agy"><b>Antigravity</b><span className="text-[11px] text-faint">Google’s agy CLI, experimental</span></div>
-        <div className="text-[11px] text-faint">Chosen by BOT_HARNESS in the keys below. Its model is picked in Model &amp; effort above.</div>
-      </Section>
-    </Card>
-  )
-}
-
-/** A Grok Build bot's "Runs on": shown, not chosen (BOT_HARNESS=grok in its .env, docs/GROK.md). */
-export function GrokRunsOn() {
-  return (
-    <Card size="sm" className="mb-3 gap-0 px-3.5" data-testid="provider-panel">
-      <Section title="Runs on">
-        <div className="flex min-h-8 items-center gap-1.5 text-[13px]" data-testid="runs-on-grok"><b>Grok Build</b><span className="text-[11px] text-faint">xAI’s grok CLI, experimental</span></div>
-        <div className="text-[11px] text-faint">Chosen by BOT_HARNESS in the keys below. Its model is grok’s own default unless BOT_CMD names one with -m.</div>
-      </Section>
-    </Card>
-  )
-}
-
 export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: number; onSaved: () => void }) {
   const [state, setState] = useState<ProviderState | null>(null)
   const [list, setList] = useState<ModelList | null>(null)
@@ -100,7 +74,7 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
   const [err, setErr] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [on, setOn] = useState<'claude' | 'ollama'>('claude')
+  const on = 'ollama' as const
   const [model, setModel] = useState('')
   const [context, setContext] = useState('')
   const [replies, setReplies] = useState('')
@@ -110,7 +84,7 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
     try {
       const s = await api.provider(bot)
       setState(s); setLoadErr(null)
-      setOn(s.provider); setModel(s.model); setContext(s.context); setReplies(s.replies ?? ''); setApplyCmd(false)
+      setModel(s.model); setContext(s.context); setReplies(s.replies ?? ''); setApplyCmd(false)
     } catch (e) { setLoadErr(e instanceof Error ? e.message : String(e)) }
   }
   useEffect(() => { void load() }, [bot, edits])
@@ -123,26 +97,17 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
   // Ollama is only asked when someone is looking at it.
   useEffect(() => { if (on === 'ollama') void loadModels() }, [bot, on, edits])
 
-  const pickModel = (name: string) => {
-    setModel(name); setDone(null)
-    const m = list?.ok ? list.models.find(x => x.name === name) : undefined
-    setContext(c => contextOnPick(m, c))
-  }
-
   if (loadErr) return <div className="mb-3"><ErrorBox error={loadErr} /></div>
   if (!state) return <Loading what="what it runs on" />
+  // Only an Ollama bot has settings here; which tool a bot runs on is chosen in Model, above.
+  if (state.provider !== 'ollama') return null
 
-  const was = state.provider
   const cmd = replies === 'text' ? state.suggestedTextCmd : state.suggestedCmd
-  const changed = on !== was || (on === 'ollama' && (
-    model.trim() !== state.model || context.trim() !== state.context || replies !== (state.replies ?? '') || applyCmd || !!state.refused))
-    || (on === 'claude' && !!state.refused)
+  const changed = model.trim() !== state.model || context.trim() !== state.context || replies !== (state.replies ?? '') || applyCmd || !!state.refused
   const save = async () => {
     setBusy(true); setErr(null); setDone(null)
     try {
-      const r = await api.setProvider(bot, on === 'claude'
-        ? { provider: 'claude', applySuggestedCmd: applyCmd, rev: state.rev }
-        : { provider: 'ollama', model, context, replies, applySuggestedCmd: applyCmd, rev: state.rev })
+      const r = await api.setProvider(bot, { provider: 'ollama', model, context, replies, applySuggestedCmd: applyCmd, rev: state.rev })
       setDone(r.changed ? 'Saved. Restart the bot to apply it.' : 'Nothing to change.')
       if (r.changed) onSaved()
       await load()
@@ -151,7 +116,6 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
   }
 
   const models = list?.ok ? list.models : []
-  const known = models.find(m => same(m.name, model))
   const cmdChoice = (text: string) => (
     <Toggle className="mt-2.5" checked={applyCmd} onCheckedChange={v => { setApplyCmd(v); setDone(null) }}
       hint={<span className="mono-sm mt-1 block wrap-anywhere text-foreground">{text}</span>}>
@@ -160,48 +124,17 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
   )
   return (
     <Card size="sm" className="mb-3 gap-0 px-3.5" data-testid="provider-panel">
-      <Section title="Runs on">
-        <div className="flex flex-wrap gap-x-4" role="radiogroup" aria-label="Runs on">
-          {(['claude', 'ollama'] as const).map(v => (
-            <Pick key={v} name={`provider-${bot}`} value={v} checked={on === v} disabled={busy}
-              onChange={() => { setOn(v); setApplyCmd(false); setErr(null); setDone(null) }}>
-              {v === 'claude' ? 'Claude' : 'Ollama'} <span className="text-[11px] text-faint">{v === 'claude' ? 'your login' : 'a local model'}</span>
-            </Pick>
-          ))}
-        </div>
+      <Section title="Ollama">
+        <div className="text-[11px] text-faint">It runs on a local model. The model is chosen in Model, above.</div>
       </Section>
       {state.refused && <Warn>As saved, this bot will not launch: {state.refused}</Warn>}
 
       {on === 'ollama' && (
         <div className="mt-3">
-          {was === 'ollama' ? (
-            // Already on Ollama: its model is chosen in the Model dropdown above, the one place for every tool.
-            <div className="text-sm" data-testid="provider-model-fixed">
-              <span className="text-faint">Model</span> <b>{model}</b>
-              <span className="mt-0.5 block text-[11px] text-faint">Change it in the Model dropdown above.</span>
-            </div>
-          ) : (
-            <Field id="provider-model" label="Model">
-              <div className="flex gap-2">
-                {list?.ok && models.length > 0 ? (
-                  <Select value={known?.name ?? (model || NONE)} onValueChange={v => pickModel(v === NONE ? '' : v)}>
-                    <SelectTrigger id="provider-model" className="w-full min-w-0 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {!model && <SelectItem value={NONE} className="max-desk:min-h-11 pointer-coarse:min-h-11">Pick a model…</SelectItem>}
-                      {model && !known && <SelectItem value={model} className="max-desk:min-h-11 pointer-coarse:min-h-11">{model} (not installed)</SelectItem>}
-                      {models.map(m => <SelectItem key={m.name} value={m.name} className="max-desk:min-h-11 pointer-coarse:min-h-11">{modelLabel(m)}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <Input id="provider-model" value={model} placeholder="model name" autoCapitalize="off" autoCorrect="off" spellCheck={false}
-                    onChange={e => { setModel(e.target.value); setDone(null) }} />
-                )}
-                <Button variant="outline" onClick={loadModels} disabled={!list} title="Ask Ollama again" aria-label="Ask Ollama again">↻</Button>
-              </div>
-            </Field>
-          )}
+          <div className="text-sm" data-testid="provider-model-fixed">
+            <span className="text-faint">Model</span> <b>{model}</b>
+            <span className="mt-0.5 block text-[11px] text-faint">Change it in Model, above.</span>
+          </div>
           {!list && <div className="mt-1.5 text-[11px] text-faint">Asking Ollama…</div>}
           {list?.ok && <div className="mt-1.5 text-[11px] wrap-anywhere text-faint">{models.length ? `${models.length} installed at ${list.url}` : `Ollama runs at ${list.url}, but has no models. Get one that can use tools (ollama.com/search?c=tools): ollama pull <model>`}</div>}
           {list && !list.ok && <Warn>{list.reason}. Start it and press ↻ to choose from a list.</Warn>}
@@ -225,10 +158,6 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
           {replies && replies !== 'tool' && <Warn>What it wrote last, also about files or tool output, then reaches everyone who can open the chat.</Warn>}
           {replies === 'text' && cmd && <Warn>Needs the BOT_CMD change below.</Warn>}
 
-          <Section title="An Ollama bot gives up" className="mt-4">
-            <ul className="m-0 list-disc pl-[18px] text-xs">{GIVES_UP.map(g => <li key={g}>{g}</li>)}</ul>
-          </Section>
-
           {(state.blocker || state.notes.length > 0 || cmd) && (
             <Section title="Also needed for this bot" className="mt-4 border-t border-line pt-3">
               {state.blocker && <Warn><b>Launch would refuse it:</b> {state.blocker}</Warn>}
@@ -241,22 +170,6 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
                 </>
               )}
             </Section>
-          )}
-        </div>
-      )}
-
-      {on === 'claude' && was === 'ollama' && (
-        <div className="mt-3 text-xs">
-          Back to Claude: it runs on your login again, and the provider keys leave the .env.
-          <ul className="m-0 mt-1 list-disc pl-[18px] wrap-anywhere">
-            <li>BOT_CMD stays as it is. Channels or flags taken out for Ollama do not come back: set them below.</li>
-            <li>Its Ollama conversations stay in {state.configDir}; the Claude session will not see them.</li>
-          </ul>
-          {state.mute && (
-            <div data-testid="provider-mute">
-              <Warn><b>It will not be able to answer in web chat:</b> BOT_CMD takes its reply tool away (--disallowedTools), and on Claude nothing posts its text instead.{state.mute.cmd ? '' : ' Take mcp__web__reply and mcp__web__react out of that list below.'}</Warn>
-              {state.mute.cmd && cmdChoice(state.mute.cmd)}
-            </div>
           )}
         </div>
       )}

@@ -107,6 +107,8 @@ asks for nothing but the word `ready`. That is one short model call per launch. 
 not drawn its input yet and the line was lost, it types it again after 20 seconds, three
 times at most.
 
+Settings → Model starts with **Runs on**: Claude Code, Antigravity, Grok Build and Ollama, the ones this computer has (the others are greyed, with why). Picking one lists its models; the warning under the button says what the bot loses, and Switch writes `BOT_HARNESS`, the launch command and the model together, applied at the next restart. What it had before stays in the `.env` as `# was <tool>:` comment lines, so switching back brings its model back.
+
 ## What works
 
 ![Home on a phone: researchbot runs on Antigravity and is working; its line reads "Antigravity · Gemini 4 Hydrogen". helperbot beside it runs Claude Code.](media/home-antigravity-phone.webp)

@@ -9,8 +9,8 @@ const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Lookingâ
 /** scoutbot's Settings on a phone, scrolled to Runs on. */
 async function runsOn(env: SceneEnv): Promise<Uint8Array> {
   const page = await env.page({ url: `${env.url}/bot/scoutbot/settings`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
-  await until(page, `${drawn} && document.body.innerText.includes('Reachability') && !!document.querySelector('[data-testid=runs-on-grok]')`, false, 'Runs on')
-  await page.locator('[data-testid=runs-on-grok]').evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 120))
+  await until(page, `${drawn} && document.body.innerText.includes('Reachability') && !!document.querySelector('[data-testid=runs-on]')`, false, 'Runs on')
+  await page.locator('[data-testid=runs-on]').evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 120))
   await env.settle(page, { network: false })
   return await page.screenshot({ type: 'png' })
 }

@@ -2,7 +2,7 @@
 // serves, Model & effort, how it is reached, and its .env as controls. Page: views/BotPage.tsx.
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { api, modelMix, modelNotes, money, relative, shortModel, type BotModelInfo, type ConfigEntry } from '../api.ts'
+import { api, modelMix, modelNotes, money, relative, shortModel, type BotHarnessState, type BotModelInfo, type ConfigEntry, type RunsOnId } from '../api.ts'
 import { agyModel } from '../run-label.ts'
 import { sameOllamaModel } from '../../lib/harness/ollama-models.ts'
 import { usePoll } from '../hooks.ts'
@@ -10,7 +10,8 @@ import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { ChannelChips, LinksSection } from './bot-badges.tsx'
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, parseBotCmd } from '../botcmd.ts'
-import { AgyRunsOn, GrokRunsOn, ProviderPanel } from './ProviderPanel.tsx'
+import { ProviderPanel } from './ProviderPanel.tsx'
+import { Pick } from './form-parts.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
@@ -247,27 +248,56 @@ const TOOLS = {
 } as const
 
 export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (label: string, value: ReactNode, note?: string) => ReactNode }) {
-  const tool = TOOLS[m.provider ? 'ollama' : (m.harness ?? 'claude-code')]
+  const started: RunsOnId = m.provider ? 'ollama' : (m.harness ?? 'claude-code')
+  const [current, setCurrent] = useState<RunsOnId>(started)
+  const [target, setTarget] = useState<RunsOnId>(started)
+  const [hs, setHs] = useState<BotHarnessState | null>(null)
+  const switching = target !== current
+  const tool = TOOLS[target]
   const [choices, setChoices] = useState<NonNullable<BotModelInfo['choices']> | null>(null)
   const [pick, setPick] = useState(m.configured ?? '')
   const [saved, setSaved] = useState(m.configured ?? '')
   const [busy, setBusy] = useState(false)
   const [restartDue, setRestartDue] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // Which tools this computer has: only an owner with full access is told (the switch needs it too).
   useEffect(() => {
     let live = true
-    api.botModelChoices(bot, true).then(r => { if (live) setChoices(r.choices ?? null) }, e => { if (live) setErr(e instanceof Error ? e.message : String(e)) })
+    api.botHarness(bot).then(r => { if (live) setHs(r) }, () => { if (live) setHs(null) })
     return () => { live = false }
-  }, [bot])
+  }, [bot, current])
+  useEffect(() => {
+    let live = true
+    setChoices(null)
+    const ask = target === current ? api.botModelChoices(bot, true) : api.botModelChoicesFor(bot, target)
+    ask.then(r => { if (live) setChoices(r.choices ?? null) }, e => { if (live) setErr(e instanceof Error ? e.message : String(e)) })
+    return () => { live = false }
+  }, [bot, target, current])
+  const choose = (id: RunsOnId) => {
+    setTarget(id); setErr(null)
+    setPick(id === current ? saved : hs?.previous[id]?.model ?? '')
+  }
   const listed = choices?.models ?? []
   const options = [...(tool.none === null ? [] : [{ value: '', label: tool.none }]), ...listed.map(c => ({ value: c.id, label: c.label }))]
-  const same = (a: string, b: string) => (m.provider ? sameOllamaModel(a, b) : a === b)
-  for (const id of [m.configured, m.observed?.model]) {
+  const same = (a: string, b: string) => (target === 'ollama' ? sameOllamaModel(a, b) : a === b)
+  for (const id of switching ? [pick] : [m.configured, m.observed?.model]) {
     if (id && !options.some(o => same(o.value, id))) options.push({ value: id, label: `${tool.show(id)} (current)` })
   }
+  const lacks = hs?.harnesses.find(h => h.id === target)?.lacks ?? []
+  const had = hs?.harnesses.find(h => h.id === current)?.lacks ?? []
+  const loses = !switching ? [] : lacks.filter(l => !had.some(h => h.key === l.key) && (l.key !== 'telegram' || hs?.usesTelegram))
+  const label = (id: RunsOnId) => hs?.harnesses.find(h => h.id === id)?.label ?? TOOLS[id].name
   const save = async () => {
     setBusy(true); setErr(null)
-    try { const r = await api.setBotModel(bot, pick); setSaved(r.configured ?? ''); setRestartDue(true) }
+    try {
+      if (switching) {
+        const r = await api.setBotHarness(bot, target, pick)
+        setCurrent(target); setSaved(r.model ?? ''); setPick(r.model ?? '')
+      } else {
+        const r = await api.setBotModel(bot, pick); setSaved(r.configured ?? '')
+      }
+      setRestartDue(true)
+    }
     catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
@@ -281,15 +311,41 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   return (
     <Card className={BOX}>
       <div className={`${MONO} mb-2`}>{tool.title}</div>
+      {hs && (
+        <div className="mb-2" data-testid="runs-on">
+          <div className="text-xs text-faint" id={`runs-on-${bot}`}>Runs on</div>
+          <div role="radiogroup" aria-labelledby={`runs-on-${bot}`}>
+            {hs.harnesses.map((h, i) => (
+              <Pick key={h.id} name={`runs-on-${bot}`} value={String(i)} checked={target === h.id} disabled={busy || (!h.available && h.id !== current)}
+                hint={h.available || h.id === current ? hs.previous[h.id] ? `last used ${hs.previous[h.id]!.model ?? 'its default model'}` : undefined : h.reason}
+                className={h.available || h.id === current ? undefined : 'opacity-60'} onChange={() => choose(h.id)}>
+                {h.label}{h.id === current && <span className="text-[11px] text-faint"> · now</span>}
+              </Pick>
+            ))}
+          </div>
+        </div>
+      )}
       {row('Running on', m.observed
-        ? <><b title={m.observed.model}>{tool.show(m.observed.model)}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>
+        ? <><b title={m.observed.model}>{TOOLS[started].show(m.observed.model)}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>
         : <span className="text-faint">not seen yet</span>,
       m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
-      {!m.harness && !m.provider && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
+      {current === 'claude-code' && !switching && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
       <div className="mt-1 flex flex-wrap items-end gap-2">
         <Choice label="Model" value={options.find(o => same(o.value, pick))?.value ?? pick} options={options} onChange={setPick} />
-        <Button disabled={busy || same(pick, saved) || (!pick && tool.none === null)} onClick={save}>{busy ? '…' : 'Save'}</Button>
+        <Button disabled={busy || (!switching && same(pick, saved)) || (!pick && tool.none === null)} onClick={save}>{busy ? '…' : switching ? `Switch to ${label(target)}` : 'Save'}</Button>
       </div>
+      {loses.length > 0 && (
+        <div className="mt-2 text-xs text-warn" data-testid="harness-warning">
+          <b>Moving to {label(target)} means:</b>
+          <ul className="m-0 list-disc pl-[18px]">{loses.map(l => <li key={l.key}>{l.text}</li>)}</ul>
+        </div>
+      )}
+      {switching && target === 'antigravity' && hs && hs.imports.length > 0 && (
+        <div className="mt-2 text-xs wrap-anywhere text-warn" data-testid="harness-imports">
+          Antigravity won’t load: {hs.imports.join(', ')}. Its CLAUDE.md pulls these in with @, which agy does not follow.
+        </div>
+      )}
+      {switching && <div className={`${NOTE} mt-1.5`}>{target === 'ollama' ? 'Web chat and schedules keep working.' : target === 'claude-code' ? 'Every channel works again.' : 'Web chat, Talk, mail and schedules keep working.'} Switching back later restores the model it had here.</div>}
       {err && <ErrorBox error={err} />}
       {restartDue && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -299,9 +355,9 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
       )}
       <div className={`${NOTE} mt-1.5`}>
         {choices === null ? `Asking ${tool.name} which models it has…` : choices.error && !listed.length ? `${tool.name} could not list its models here (${choices.error}).` : 'Takes effect at the next restart.'}
-        {m.harness === 'grok' && ' Third-party models inside Grok Build are billed separately.'}
-        {m.harness === 'antigravity' && ' The effort is part of each model.'}
-        {!m.harness && !m.provider && ' Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.'}
+        {target === 'grok' && ' Third-party models inside Grok Build are billed separately.'}
+        {target === 'antigravity' && ' The effort is part of each model.'}
+        {target === 'claude-code' && ' Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.'}
       </div>
     </Card>
   )
@@ -432,10 +488,7 @@ export function BotConfigPanel({ bot }: { bot: string }) {
       {err && <ErrorBox error={err} />}
       {entries === null ? <Loading what="config" /> : (
         <div className="mt-2.5">
-          {otherToolIn(entries) === 'grok' ? <GrokRunsOn />
-            : otherToolIn(entries) === 'antigravity'
-            ? <AgyRunsOn />
-            : <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />}
+          <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
           {shownGroups(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
             const telegram = g.title === TELEGRAM_GROUP

@@ -11,6 +11,7 @@ import { tildeify } from '../lib/core/paths.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import { BotBusyError, botBusy } from '../lib/bot/bot-lock.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
+import { declaredBotDir } from '../lib/bot/config.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { execCapture } from '../lib/system/proc.ts'
@@ -23,6 +24,7 @@ import { renameUsername, UsernameError } from './bot-username.ts'
 import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
+import { claudeImports, HarnessError, readHarnessState, realProbe, switchHarness, type HarnessChoice, type HarnessProbe } from './bot-harness.ts'
 import { RestartQueue, useSharedRestartQueue } from './restart-queue.ts'
 import { fleetRequestRoutes } from './fleet-routes.ts'
 import { staleBots } from './stale-bots.ts'
@@ -52,6 +54,8 @@ export interface BotAdminDeps {
   telegramFetch?: FetchLike
   /** This machine's name, as the New bot page shows it. Default the system's. */
   hostName?: () => string
+  /** Which agent tools this computer has (Settings → Runs on). Default: the PATH and a look at Ollama. */
+  harnessProbe?: HarnessProbe
 }
 
 const realTimer = (ms: number): Promise<unknown> => new Promise(r => setTimeout(r, ms))
@@ -402,6 +406,25 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
   // only, checked here as the lifecycle routes do. (/config has no check of its own
   // and relies on the daemon's gate.) The model list asks only the address the .env
   // names.
+  const harnessPath = /^\/api\/bot\/([A-Za-z0-9._-]+)\/harness$/.exec(url.pathname)
+  if (harnessPath) {
+    // Which tool the bot runs on: the ones this computer has, and a switch (bot-harness.ts). Full access only.
+    if (!hasFullAccess(ctx.access)) return Response.json({ error: 'not allowed from this device' }, { status: 403 })
+    const home = homeOf(o)
+    const bot = harnessPath[1]!
+    const envPath = botEnvPath(o.botsDir ?? botsDirOf(home), bot)
+    if (!(await Bun.file(envPath).exists())) return Response.json({ error: `unknown bot: ${bot}` }, { status: 404 })
+    const probe = o.deps?.harnessProbe ?? realProbe
+    try {
+      if (req.method === 'GET') return Response.json({ bot, ...(await (async () => { const text = await readFile(envPath, 'utf8'); return readHarnessState(text, probe, claudeImports(declaredBotDir(home, bot, parseEnvFile(text)))) })()) }, nostore)
+      if (req.method !== 'POST') return Response.json({ error: 'GET or POST only' }, { status: 405 })
+      const body = (await req.json().catch(() => null)) as HarnessChoice | null
+      const r = await switchHarness({ envPath, bot, seeyouraiHome: home, harnessDir: o.harnessDir }, body ?? {}, probe)
+      return Response.json({ ok: true, ...r, restart: r.changed }, nostore)
+    } catch (err) {
+      return failed(err, err instanceof HarnessError ? err.status : 500)
+    }
+  }
   const providerPath = /^\/api\/bot\/([A-Za-z0-9._-]+)\/provider(\/models)?$/.exec(url.pathname)
   if (providerPath) {
     if (!hasFullAccess(ctx.access)) return Response.json({ error: 'not allowed from this device' }, { status: 403 })

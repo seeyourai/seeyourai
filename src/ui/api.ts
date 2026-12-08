@@ -123,6 +123,17 @@ export interface BotModelInfo {
   choices?: { models: { id: string; label: string }[]; at: string | null; error?: string }
 }
 
+/** Which tool a bot runs on, and which this computer can run (GET /api/bot/<name>/harness; commands/bot-harness.ts). */
+export type RunsOnId = 'claude-code' | 'antigravity' | 'grok' | 'ollama'
+export interface BotHarnessState {
+  bot: string
+  current: RunsOnId
+  harnesses: { id: RunsOnId; label: string; available: boolean; reason?: string; lacks: { key: string; text: string }[] }[]
+  imports: string[]
+  usesTelegram: boolean
+  previous: Partial<Record<RunsOnId, { model: string | null }>>
+}
+
 // What a bot says it is serving, declared in its links.json. Mirrors lib/bot/bot-links.ts.
 export interface BotLink {
   label: string
@@ -944,6 +955,9 @@ export const api = {
   botModel: (bot: string) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model`),
   botModelChoices: (bot: string, refresh = false) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model?choices=1${refresh ? '&refresh=1' : ''}`),
   setBotModel: (bot: string, model: string) => postJSON<{ ok: true; configured: string | null; restart: true }>(`/api/bot/${encodeURIComponent(bot)}/model`, { model }),
+  botModelChoicesFor: (bot: string, harness: RunsOnId) => getJSON<Pick<BotModelInfo, 'choices'>>(`/api/bot/${encodeURIComponent(bot)}/model?choices=1&harness=${harness}`),
+  botHarness: (bot: string) => getJSON<BotHarnessState>(`/api/bot/${encodeURIComponent(bot)}/harness`),
+  setBotHarness: (bot: string, harness: RunsOnId, model: string) => postJSON<{ ok: true; changed: boolean; current: RunsOnId; model: string | null; notes: string[]; restart: boolean }>(`/api/bot/${encodeURIComponent(bot)}/harness`, { harness, model }),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
     return p

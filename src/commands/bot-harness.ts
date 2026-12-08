@@ -1,0 +1,237 @@
+// Which agent tool a bot runs on, as one choice for the Settings page: Claude Code, Antigravity,
+// Grok Build or Ollama. It lists the ones that can run on THIS computer, and a switch writes
+// BOT_HARNESS (or the provider keys), the launch command and the model in one go.
+//
+// What the bot had before is kept as comment lines in its .env (`# was <tool>: KEY=value`), so
+// switching back brings the old launch command and model back. Nothing else is touched. The rules
+// for Ollama stay bot-provider.ts's own: a switch to it ends in saveProvider.
+
+import { readFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { parseEnvFile, setLiveEnvLine, type EnvRecord } from '../lib/bot/env-file.ts'
+import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
+import { withFlagValue } from '../lib/bot/bot-cmd.ts'
+import { ANTIGRAVITY, CLAUDE_CODE, GROK, HARNESS_KEY, harnessOf } from '../lib/harness/harness.ts'
+import { withGrokModel } from '../lib/harness/grok-models.ts'
+import { isModelId, withModelFlag } from '../lib/harness/model-choices.ts'
+import { isOllamaModel } from '../lib/harness/ollama-models.ts'
+import { PROVIDER_KEYS, providerUrl } from '../lib/bot/provider.ts'
+import { listModels, ProviderSaveError, readProviderState, saveProvider, type ProviderPaths } from './bot-provider.ts'
+
+export const RUNS_ON = ['claude-code', 'antigravity', 'grok', 'ollama'] as const
+export type RunsOn = (typeof RUNS_ON)[number]
+
+const LABEL: Record<RunsOn, string> = { 'claude-code': CLAUDE_CODE.label, antigravity: ANTIGRAVITY.label, grok: GROK.label, ollama: 'Ollama' }
+const BINARY: Partial<Record<RunsOn, string>> = { 'claude-code': 'claude', antigravity: 'agy', grok: 'grok' }
+
+/** What a tool does not do for a bot, from docs/ANTIGRAVITY.md, docs/GROK.md and docs/OLLAMA.md ("What works"). */
+export interface Lack { key: string; text: string }
+const TELEGRAM: Lack = { key: 'telegram', text: 'Telegram stops working for this bot.' }
+const USAGE: Lack = { key: 'usage', text: 'Cost, token use, plan limits and the signed-out alert are not shown.' }
+const PROMPTS: Lack = { key: 'prompts', text: 'Permission prompts do not reach the chat.' }
+const LACKS: Record<RunsOn, Lack[]> = {
+  'claude-code': [],
+  antigravity: [TELEGRAM, USAGE, PROMPTS],
+  grok: [TELEGRAM, USAGE, PROMPTS],
+  ollama: [
+    TELEGRAM,
+    { key: 'remote-control', text: 'Remote Control stops working.' },
+    { key: 'mail-push', text: 'Mail from other bots is not pushed: it waits until the bot reads it.' },
+    { key: 'usage', text: 'Plan usage and cost are not counted.' },
+  ],
+}
+
+export interface HarnessProbe {
+  /** Where a program is on this computer's PATH (and ~/.local/bin), null when it is not there. */
+  which: (bin: string) => string | null
+  /** Does an Ollama answer at this address? */
+  ollama: (url: string) => Promise<boolean>
+}
+
+export const realProbe: HarnessProbe = {
+  which: bin => Bun.which(bin, { PATH: [process.env.PATH, join(homedir(), '.local', 'bin')].filter(Boolean).join(':') }),
+  ollama: async url => (await listModels(url).catch(() => ({ ok: false as const, reason: '' }))).ok,
+}
+
+export interface HarnessInfo {
+  id: RunsOn
+  label: string
+  available: boolean
+  /** Why not, one line. */
+  reason?: string
+  lacks: Lack[]
+}
+
+export interface HarnessState {
+  current: RunsOn
+  harnesses: HarnessInfo[]
+  /** `@file` imports in its CLAUDE.md: Antigravity does not load them. */
+  imports: string[]
+  /** The bot uses Telegram today (a token, or a channel in its launch command). */
+  usesTelegram: boolean
+  /** Tools this bot has been on before, with the model it had: switching back restores it. */
+  previous: Partial<Record<RunsOn, { model: string | null }>>
+}
+
+export function currentOf(raw: EnvRecord): RunsOn {
+  if (raw.BOT_PROVIDER?.trim()) return 'ollama'
+  return harnessOf(raw).harness.kind
+}
+
+// --- what a bot had before ----------------------------------------------------------------
+
+const WAS = /^# was ([a-z-]+): ([A-Z][A-Z0-9_]*=.*)$/
+
+/** The keys remembered for one tool. */
+export function recall(text: string, id: RunsOn): EnvRecord {
+  const out: EnvRecord = {}
+  for (const line of text.split('\n')) {
+    const m = WAS.exec(line.replace(/\r$/, ''))
+    if (m && m[1] === id) Object.assign(out, parseEnvFile(m[2]!))
+  }
+  return out
+}
+
+/** Replace what is remembered for `id` with these keys (a null value is not remembered). */
+export function remember(text: string, id: RunsOn, kept: Record<string, string | null | undefined>): string {
+  const rest = text.split('\n').filter(l => WAS.exec(l.replace(/\r$/, ''))?.[1] !== id).join('\n')
+  const lines = Object.entries(kept).filter(([, v]) => v).map(([k, v]) => `# was ${id}: ${setLiveEnvLine('', k, v!).trim()}`)
+  if (!lines.length) return rest
+  return `${rest}${rest === '' || rest.endsWith('\n') ? '' : '\n'}${lines.join('\n')}\n`
+}
+
+const modelInCmd = (id: RunsOn, cmd: string | undefined): string | null => {
+  if (!cmd) return null
+  const m = id === 'grok' ? /(?:^|\s)(?:--model|-m)(?:=|\s+)('[^']*'|"[^"]*"|\S+)/.exec(cmd) : /(?:^|\s)--model(?:=|\s+)('[^']*'|"[^"]*"|\S+)/.exec(cmd)
+  return m ? m[1]!.replace(/^['"]|['"]$/g, '') : null
+}
+
+// --- reading -------------------------------------------------------------------------------
+
+/** The `@file` imports in a bot's CLAUDE.md (lines that start with @): Claude Code follows them, agy does not (docs/ANTIGRAVITY.md). */
+export function claudeImports(dir: string): string[] {
+  let text: string
+  try { text = readFileSync(join(dir, 'CLAUDE.md'), 'utf8') } catch { return [] }
+  const out: string[] = []
+  for (const line of text.split('\n')) {
+    const m = /^@(\S+)/.exec(line.trim())
+    if (m && !out.includes(m[1]!)) out.push(m[1]!)
+  }
+  return out
+}
+
+export async function readHarnessState(text: string, probe: HarnessProbe, imports: string[] = []): Promise<HarnessState> {
+  const raw = parseEnvFile(text)
+  const current = currentOf(raw)
+  const url = providerUrl(raw)
+  const ollamaUp = raw.BOT_PROVIDER?.trim() ? true : url.error ? false : await probe.ollama(url.url)
+  const harnesses: HarnessInfo[] = RUNS_ON.map(id => {
+    const bin = BINARY[id]
+    const available = bin ? probe.which(bin) !== null : ollamaUp
+    return {
+      id, label: LABEL[id], available, lacks: LACKS[id],
+      ...(available ? {} : { reason: bin ? `${LABEL[id]} is not installed on this computer.` : 'Ollama is not running on this computer.' }),
+    }
+  })
+  const previous: HarnessState['previous'] = {}
+  for (const id of RUNS_ON) {
+    if (id === current) continue
+    const kept = recall(text, id)
+    if (Object.keys(kept).length) previous[id] = { model: id === 'ollama' ? kept.BOT_PROVIDER_MODEL ?? null : modelInCmd(id, kept.BOT_CMD) }
+  }
+  return { current, harnesses, imports, usesTelegram: !!raw.TELEGRAM_BOT_TOKEN?.trim() || /telegram/i.test(raw.BOT_CMD ?? ''), previous }
+}
+
+// --- switching -----------------------------------------------------------------------------
+
+export class HarnessError extends Error {
+  constructor(message: string, public status = 400) {
+    super(message)
+  }
+}
+
+export interface HarnessChoice {
+  harness?: unknown
+  /** A model id for the new tool. Left out: the one it had when last on it, else its own default. */
+  model?: unknown
+}
+
+const DEFAULT_CMD: Record<'antigravity' | 'grok', string> = { antigravity: ANTIGRAVITY.defaultCmd, grok: GROK.defaultCmd }
+
+function withModel(id: RunsOn, cmd: string, model: string): string {
+  if (id === 'grok') return withGrokModel(cmd, model)
+  if (id === 'antigravity') return withModelFlag(cmd, '--model', model)
+  return model ? withFlagValue(cmd || 'claude', '--model', model) : withModelFlag(cmd, '--model', '')
+}
+
+/**
+ * Switch what a bot runs on. Synchronous from read to write, and undone if the last step (Ollama's
+ * own checks) refuses. Applies at the next restart.
+ */
+export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: HarnessProbe): Promise<{ changed: boolean; current: RunsOn; model: string | null; notes: string[] }> {
+  const to = RUNS_ON.find(id => id === c.harness)
+  if (!to) throw new HarnessError(`harness: one of ${RUNS_ON.join(', ')}`)
+  if (c.model !== undefined && typeof c.model !== 'string') throw new HarnessError('model must be text')
+  const asked = typeof c.model === 'string' ? c.model.trim() : undefined
+  if (asked && !(to === 'ollama' ? isOllamaModel(asked) : isModelId(asked))) throw new HarnessError(to === 'ollama' ? 'model: the name of a model installed in Ollama' : 'model: an id from the list, or "" for the default')
+
+  const file = realpathSync(p.envPath)
+  const before = readFileSync(file, 'utf8')
+  const raw = parseEnvFile(before)
+  const from = currentOf(raw)
+  const state = await readHarnessState(before, probe)
+  const info = state.harnesses.find(h => h.id === to)!
+  if (!info.available) throw new HarnessError(info.reason ?? `${LABEL[to]} is not available on this computer`, 409)
+  if (to === from && asked === undefined) return { changed: false, current: to, model: null, notes: [] }
+
+  const notes: string[] = []
+  let text = before
+  // BOT_CMD is Claude Code's for both Claude Code and Ollama bots; Antigravity and Grok Build have their own.
+  const cmdOwner = (id: RunsOn): RunsOn => (id === 'ollama' ? 'claude-code' : id)
+  const savedCmd = raw.BOT_CMD ?? null
+  if (to !== from) {
+    text = remember(text, cmdOwner(from), { BOT_CMD: savedCmd })
+    if (from === 'ollama') text = remember(text, 'ollama', Object.fromEntries(['BOT_PROVIDER', ...PROVIDER_KEYS].map(k => [k, raw[k]])))
+  }
+  const was = recall(before, cmdOwner(to))
+  const wasProvider = recall(before, 'ollama')
+
+  const set = (key: string, value: string | null) => { text = setLiveEnvLine(text, key, value) }
+  let cmd: string | null = cmdOwner(to) === cmdOwner(from) ? savedCmd : was.BOT_CMD ?? null
+  if (to === 'antigravity' || to === 'grok') {
+    set(HARNESS_KEY, to)
+    for (const k of ['BOT_PROVIDER', ...PROVIDER_KEYS]) set(k, null)
+    cmd = cmd || DEFAULT_CMD[to]
+    if (asked !== undefined) cmd = withModel(to, cmd, asked)
+  } else {
+    set(HARNESS_KEY, null)
+    if (to === 'claude-code') {
+      for (const k of ['BOT_PROVIDER', ...PROVIDER_KEYS]) set(k, null)
+      if (asked !== undefined) cmd = withModel(to, cmd ?? '', asked)
+      else if (!cmd && from !== 'claude-code') notes.push('There was no earlier Claude Code launch command to bring back, so it starts with the plain default (no channels).')
+    }
+  }
+  if (cmd !== null && cmd !== '') set('BOT_CMD', cmd)
+  else if (to !== 'ollama') set('BOT_CMD', null)
+  if (to === 'ollama') {
+    // Back on Ollama with what it had, unless a model is named.
+    for (const k of ['BOT_PROVIDER_URL', 'BOT_PROVIDER_CONTEXT']) if (wasProvider[k] && !raw[k]) set(k, wasProvider[k]!)
+  }
+
+  if (text !== before) writeFileAtomicSync(file, text, { mode: 0o600 })
+  try {
+    if (to === 'ollama') {
+      const model = asked || wasProvider.BOT_PROVIDER_MODEL || ''
+      if (!model) throw new HarnessError('model: the name of a model installed in Ollama')
+      const s = await readProviderState(p)
+      saveProvider(p, { provider: 'ollama', model, replies: wasProvider.BOT_PROVIDER_REPLY_FALLBACK === '0' ? 'tool' : undefined, applySuggestedCmd: true, rev: s.rev })
+    }
+  } catch (e) {
+    writeFileAtomicSync(file, before, { mode: 0o600 })
+    if (e instanceof ProviderSaveError) throw new HarnessError(e.message, e.status)
+    throw e
+  }
+  const after = parseEnvFile(readFileSync(file, 'utf8'))
+  return { changed: true, current: to, model: to === 'ollama' ? after.BOT_PROVIDER_MODEL ?? null : modelInCmd(to, after.BOT_CMD), notes }
+}
