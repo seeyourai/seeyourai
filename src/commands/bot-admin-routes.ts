@@ -501,6 +501,7 @@ function request(v: unknown): NewBotRequest | null {
   const provider = str('provider')
   return {
     name: str('name') ?? '', where: (str('where') ?? '') as NewBotRequest['where'],
+    ...(str('template') !== undefined ? { template: str('template') } : {}),
     purpose: str('purpose'), dir: str('dir'), repo: str('repo'),
     provider: provider === 'ollama' ? 'ollama' : 'claude',
     model: str('model'), context: str('context'), replies: str('replies'),

@@ -9,6 +9,7 @@ import { expandTilde } from '../lib/core/paths.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
 import { chooseModel, chooseReplies } from '../commands/bot-create.ts'
 import { listModels } from '../commands/bot-provider.ts'
+import { findTemplate } from '../lib/bot/bot-templates.ts'
 import { CONSENT, planBot, type NewBotDeps, type NewBotField, type NewBotRequest, type Where } from '../commands/bot-new.ts'
 
 export interface NewCliIO {
@@ -17,10 +18,10 @@ export interface NewCliIO {
   say: (line: string) => void
 }
 
-const NEW_USAGE = 'usage: seeyourai bot new [name] [--dir PATH | --repo URL [--dir PATH]] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
+const NEW_USAGE = 'usage: seeyourai bot new [name] [--dir PATH | --repo URL [--dir PATH]] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
 
 const FLAG: Record<NewBotField, string> = {
-  name: 'name', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', context: '--context', replies: '--replies', consent: '--yes',
+  name: 'name', template: '--template', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', context: '--context', replies: '--replies', consent: '--yes',
 }
 
 /** Typed at a prompt, a path is relative to where you are. */
@@ -37,7 +38,7 @@ function inUse(dir: string): boolean {
 
 export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO): Promise<NewBotRequest> {
   const { positionals, values, bools } = parseArgs(args, {
-    valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'model', 'context', 'ollama-url', 'replies', 'git-sync'],
+    valueFlags: ['dir', 'repo', 'purpose', 'purpose-file', 'provider', 'model', 'context', 'ollama-url', 'replies', 'git-sync', 'template'],
     boolFlags: ['yes', 'service', 'no-alias', 'no-remote-control', 'no-thinking', 'reuse-retired-id'],
   })
   if (positionals.length > 1) throw new Error(NEW_USAGE)
@@ -46,6 +47,10 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
   if (values.purpose !== undefined && values['purpose-file'] !== undefined) throw new Error('--purpose or --purpose-file, not both')
   if (values['purpose-file'] === '-' && process.stdin.isTTY) throw new Error('--purpose-file - reads what is piped in')
 
+  if (values.template !== undefined) {
+    const t = findTemplate(values.template)
+    if (typeof t === 'string') throw new Error(`--template: ${t}`)
+  }
   const sync = values['git-sync']
   if (sync !== undefined && sync !== 'on' && sync !== 'off') throw new Error(`--git-sync is on or off, not '${sync}'`)
 
@@ -55,6 +60,7 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
     where: values.repo !== undefined ? 'repo' : values.dir !== undefined && inUse(expandTilde(values.dir)) ? 'existing' : 'new',
     dir: fullPath(values.dir),
     repo: values.repo,
+    ...(values.template !== undefined ? { template: values.template } : {}),
     provider: values.provider as NewBotRequest['provider'],
     model: values.model,
     context: values.context,

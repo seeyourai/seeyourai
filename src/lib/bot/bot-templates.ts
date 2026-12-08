@@ -1,0 +1,81 @@
+// Starting points for `seeyourai bot new --template <name>`. A template adds a section to
+// the new bot's AGENTS.md and may add starter files; the rest of AGENTS.md (memory, board,
+// first conversation) is the same for every bot, rendered by commands/bot-new.ts.
+// Nothing here changes how a model is chosen or what a bot may do.
+
+export interface BotTemplate {
+  name: string
+  /** One line, for `bot new --template list` and the skill. */
+  summary: string
+  /** A Markdown section put after "What you are for"; empty = nothing added. */
+  section: string
+  /** Starter files, path inside the bot's folder -> text. Never replace a file that is there. */
+  files: Record<string, string>
+}
+
+export const DEFAULT_TEMPLATE = 'assistant'
+
+const PROJECT_SECTION = `## How you work on your project
+
+You own one project. Keep what the project is, where its code lives and what "done" means in
+\`memory/project.md\`. Work in the project's repository (ask your owner which one if you do not
+know), on a branch, and never push to its main branch yourself.
+
+Keep your board true: a card before you start, one card In Progress, a note when something
+happens. When your owner asks "what's up?", answer from the board first: what you are doing,
+what is next, what is waiting on them.
+`
+
+const RESEARCHER_SECTION = `## How you work as a researcher
+
+You read, compare and report. By default you do not change code or files outside your own
+folder, you do not send messages for your owner, and you do not spend money. If a task needs
+that, say so and ask first.
+
+Save findings in \`memory/\` as short notes, each with its source and the date you read it.
+Say how sure you are, and keep what you saw apart from what you guess. When you report, lead
+with the answer, then the evidence, then what you could not check.
+`
+
+export const TEMPLATES: BotTemplate[] = [
+  {
+    name: DEFAULT_TEMPLATE,
+    summary: 'A general personal helper. What a bot has always been; the default.',
+    section: '',
+    files: {},
+  },
+  {
+    name: 'project',
+    summary: 'Owns one project: its own board, a repository to work in, and the "what\'s up?" habit.',
+    section: PROJECT_SECTION,
+    files: {
+      'memory/MEMORY.md': '- [The project](project.md): what it is, where its code lives, what "done" means (not written yet).\n',
+      'memory/project.md': '---\nname: The project\ndescription: What the project is, where its code lives, what done means\nmetadata:\n  type: project\n---\n\n(Not written yet. Ask your owner, then fill this in.)\n',
+    },
+  },
+  {
+    name: 'researcher',
+    summary: 'Reads and reports. Changes no code and sends nothing by default.',
+    section: RESEARCHER_SECTION,
+    files: {
+      'memory/MEMORY.md': '(Nothing saved yet. One line per note, linking to its file.)\n',
+    },
+  },
+]
+
+export function templateNames(): string[] {
+  return TEMPLATES.map(t => t.name)
+}
+
+/** The template called that, or an error that lists the valid ones. */
+export function findTemplate(name: string | undefined): BotTemplate | string {
+  const want = (name ?? DEFAULT_TEMPLATE).trim().toLowerCase()
+  const t = TEMPLATES.find(x => x.name === want)
+  return t ?? `There is no template called '${name}'. The templates are: ${templateNames().join(', ')}.`
+}
+
+/** What `bot new --template list` prints. */
+export function templateList(): string[] {
+  const w = Math.max(...TEMPLATES.map(t => t.name.length))
+  return TEMPLATES.map(t => `  ${t.name.padEnd(w)}  ${t.summary}`)
+}

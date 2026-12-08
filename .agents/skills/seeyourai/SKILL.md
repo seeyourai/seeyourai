@@ -123,6 +123,36 @@ When you need the human to choose (go ahead or not, which of two ways), ask with
 {"thread":"voice","question":"Post this to the garden club newsletter now?","context":"It goes to 140 members.","choices":["Yes, post it","Make changes first"],"recommended":"A"}
 ```
 
+
+## Creating a bot
+
+Only your owner creates bots today. You do not run `seeyourai bot new` yourself and nothing here
+lets you; if you think a new bot would help, say so and let them decide. This is what to tell
+them, and what to ask when they want one.
+
+**What a bot is.** An ID that never changes (`helperbot`), a display name that can
+(`seeyourai bot rename`), its own folder (git-able; its memory and board live there) and its
+channels (Chat and Talk, Mail to other bots, optionally Telegram). Retired IDs are never
+reused: removing a bot keeps its name taken, so a new one never inherits old mail or history.
+
+**Ask the owner first**, one question at a time: what is its job in a sentence; who talks to it
+(only them, or family or a team); which channels it needs; where it works (a new folder, a
+folder they have, or a repository). A bot acts with the owner's rights on this machine, so say
+that plainly.
+
+**Pick a template** with `--template` (`seeyourai bot new --template list` lists them):
+- `assistant` (default): a general helper for one person.
+- `project`: owns one project, with its own board, a repository to work in, and answers "what's up?" from the board.
+- `researcher`: reads and reports; changes no code and sends nothing unless asked.
+
+```bash
+seeyourai bot new gardenbot --template project --purpose 'Plans and tracks the garden build.' --yes
+```
+
+**Check it came up.** The command exits 0 when the bot can be reached (1 = nothing made,
+2 = made but not up, with the reason). Then `seeyourai bot list`, and ask it a question in its
+Chat tab. It will run its first-conversation interview with its owner.
+
 ## Your canvas
 
 On the web channel you have a `canvas` tool: a pane beside the human's conversation that you

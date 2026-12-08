@@ -26,6 +26,7 @@ import { missingProgram, missingProgramSays, type ReadyDeps } from './bot-ready.
 import { serviceTarget } from './bot-service.ts'
 import type { MachineCheck } from './machine-check.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
+import { findTemplate, type BotTemplate } from '../lib/bot/bot-templates.ts'
 
 export type Where = 'new' | 'existing' | 'repo'
 
@@ -37,6 +38,8 @@ export interface NewBotRequest {
   /** Default ~/bots/<name>. */
   dir?: string
   repo?: string
+  /** A starting point (lib/bot/bot-templates.ts); absent = assistant. */
+  template?: string
   provider?: 'claude' | 'ollama'
   model?: string
   context?: string
@@ -84,7 +87,7 @@ export interface NotSignedIn {
   fix: { text: string; command: string }
 }
 
-export type NewBotField = 'name' | 'purpose' | 'dir' | 'repo' | 'model' | 'context' | 'replies' | 'consent'
+export type NewBotField = 'name' | 'template' | 'purpose' | 'dir' | 'repo' | 'model' | 'context' | 'replies' | 'consent'
 
 export interface NewBotPlan {
   name: string
@@ -248,6 +251,11 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
     if (bad) errors.repo = bad
   }
 
+  if (r.template !== undefined) {
+    const t = findTemplate(r.template)
+    if (typeof t === 'string') errors.template = t
+  }
+
   // --- what it is for
   const purpose = cleanPurpose(r.purpose ?? '')
   if (purpose.length > PURPOSE_MAX) errors.purpose = `At most ${PURPOSE_MAX} characters; put the rest in files in its folder.`
@@ -315,7 +323,7 @@ export function cleanPurpose(text: string): string {
   return text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').trim()
 }
 
-export function renderAgentsMd(name: string, purpose: string): string {
+export function renderAgentsMd(name: string, purpose: string, template?: BotTemplate): string {
   return `# ${name}
 
 You are ${name}, a bot that runs on this machine and is reached from the See Your AI
@@ -325,7 +333,7 @@ dashboard.
 
 ${purpose || `(Not written yet. Ask the person who runs you what ${name} is for, and write it here.)`}
 
-## Memory
+${template?.section ? `${template.section}\n` : ''}## Memory
 
 Save durable facts to \`memory/\`, one fact per file, with one line each in
 \`memory/MEMORY.md\`. Read that file when a session starts. Never store secrets there.
@@ -432,7 +440,9 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const repo = r.where === 'repo' ? expandTilde(oneLine(r.repo ?? ''), d.home ?? homedir()) : undefined
   const clone = d.clone ?? cloneQuietly
   const purpose = cleanPurpose(r.purpose ?? '')
-  const agentsMd = plan.instructionsFile ? undefined : renderAgentsMd(name, purpose)
+  const template = findTemplate(r.template) as BotTemplate
+  const agentsMd = plan.instructionsFile ? undefined : renderAgentsMd(name, purpose, template)
+  const files = plan.instructionsFile ? undefined : template.files
   const botsDir = botsDirOf(d.seeyouraiHome)
   const envPath = botEnvPath(botsDir, name)
 
@@ -445,7 +455,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
 
   if (ollama) {
     await addOllamaBot(name, {
-      repo, dir, gitSync: gitSyncFor(r), model: r.model, context: r.context || undefined, url: r.ollamaUrl, replies: r.replies, noThinking: r.noThinking, agentsMd: agentsMd ?? '',
+      repo, dir, gitSync: gitSyncFor(r), model: r.model, context: r.context || undefined, url: r.ollamaUrl, replies: r.replies, noThinking: r.noThinking, agentsMd: agentsMd ?? '', files,
     }, { botsDir, seeyouraiHome: d.seeyouraiHome, harnessDir: d.harnessDir, say, clone, reuseRetired: d.reuseRetired }).catch(e => {
       throw e instanceof NewBotError ? e : new NewBotError(e instanceof Error ? e.message : String(e), 400)
     })
@@ -454,7 +464,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
     const raw = parseEnvFile(env)
     assertWritable(raw, { BOT_DIR: dir, BOT_REPO: repo })
     await placeBot({
-      botDir: dir, envPath, env, repo, agentsMd, say, clone,
+      botDir: dir, envPath, env, repo, agentsMd, files, say, clone,
       check: folder => {
         const mcp = mcpWith(join(folder, '.mcp.json'), [['mail', mailServerSpec(d.harnessDir)], ['web', webServerSpec(d.harnessDir)]], true)
         return { ...mcp, said: mcp.before === null ? 'created' : 'added the channels to' }

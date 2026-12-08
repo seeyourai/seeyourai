@@ -25,6 +25,12 @@ seeyourai bot new mybot --purpose 'Keeps the notes tidy.' --yes  # ~/bots/mybot
 seeyourai bot new mybot --dir ~/notes --purpose-file - --yes < mission.txt
 seeyourai bot new mybot --repo git@github.com:you/mybot-brain.git --git-sync on --yes
 ```
+`--template NAME` picks a starting point: `assistant` (the default, a general helper),
+`project` (owns one project, with a repository to work in and the "what's up?" habit) or
+`researcher` (reads and reports, changes no code). A template adds a section to the new
+`AGENTS.md` and a few starter notes in `memory/`; it does not change the model or what the
+bot may do. `seeyourai bot new --template list` lists them; an unknown name is refused with the list.
+
 It writes the declaration and the channels for Bot Mail and Talk, starts the bot in
 the background, and waits until it can be reached. Exit 0 = it can, 1 = nothing was made,
 2 = made, but not up (it says why). A folder that another bot uses, or that is inside the
