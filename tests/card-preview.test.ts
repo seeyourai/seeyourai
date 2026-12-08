@@ -31,6 +31,14 @@ const click = (o: Partial<{ metaKey: boolean; ctrlKey: boolean; shiftKey: boolea
 }
 
 describe('the preview', () => {
+  test('the key and each link look like links; an outside link has an icon and opens safely', () => {
+    const html = draw('HELP-12')
+    expect(html).toContain('text-[var(--info)]')
+    expect(html).toContain('card-preview-link-icon')
+    expect(html).toContain('target="_blank"')
+    expect(html).toContain('rel="noopener noreferrer"')
+  })
+
   test('shows key, title, status, who, priority, labels, markdown description, the newest three notes, links, updated', () => {
     const h = draw('HELP-12')
     for (const s of ['HELP-12', 'Order soil sensor batteries', 'Now', 'helperbot', 'high', 'garden', '<strong>AA</strong>', 'Pull request #92', 'Updated']) expect(h).toContain(s)
