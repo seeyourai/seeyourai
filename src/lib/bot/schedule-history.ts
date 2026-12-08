@@ -1,5 +1,5 @@
-// Did a bot's schedules run? Read back from Claude Code's own transcripts, with no store of our
-// own: every run, typed or sent as a channel message, enters the session under a header line
+// Did a bot's schedules run? A run that reached the session is read back from Claude Code's own
+// transcripts: every run, typed or sent as a channel message, enters the session under a header line
 // (commands/run-schedule.ts buildSchedulePrompt):
 //
 //   typed     a `user` record: `[scheduled-tick 2026-01-07 09:00] Time to run the "brief" schedule…`
@@ -11,6 +11,8 @@
 // After it: the first assistant record is the reply, one that IS an error (structurally, see
 // claude/auth-health.ts) makes the run an error, and end_turn or the turn's turn_duration ends it.
 // A cron slot of the window with no header at all is a missed run.
+// A `when:` check that found nothing, or failed, pastes no header, so those slots are folded in
+// from the check log (lib/bot/schedule-check.ts) instead of being counted as missed.
 //
 // Reading goes through claude/transcript-cache.ts: the bytes appended since the last call, one
 // chunk at a time, and only lines that can matter are parsed.
@@ -20,6 +22,7 @@ import { join } from 'node:path'
 import { assistantTurnFromRecord } from '../claude/auth-health.ts'
 import { everyTimestampBefore, hasAny, nodeTranscriptFs, TranscriptCache, type FileId, type TranscriptFold } from '../claude/transcript-cache.ts'
 import { runsBetween } from './cron.ts'
+import type { CheckMark } from './schedule-check.ts'
 import { tickStamp } from './schedule-file.ts'
 
 /** The most days of history kept and shown. */
@@ -337,14 +340,16 @@ const progress = (r: FileRun) => (r.error ? 3 : r.endMs ? 3 : r.repliedMs ? 2 : 
  *   ran        answered, and its turn finished
  *   running    sent a moment ago, or answered and still going
  *   no-reply   sent, and never answered
- *   error      the answer was an error (logged out, over a limit), or it stopped before it finished
- *   missed     due, and never reached the session: the bot or its computer was off, or it was lost
+ *   error       the answer was an error (logged out, over a limit), or it stopped before it finished
+ *   missed      due, and never reached the session: the bot or its computer was off, or it was lost
+ *   checked     a check ran first and found nothing, so the agent was not woken
+ *   check-error the check could not start, crashed, or timed out
  */
-export type RunOutcome = 'ran' | 'running' | 'no-reply' | 'error' | 'missed'
+export type RunOutcome = 'ran' | 'running' | 'no-reply' | 'error' | 'missed' | 'checked' | 'check-error' | 'check-waiting'
 
 export interface RunView {
   outcome: RunOutcome
-  /** When it reached the session; for a missed one, when it was due. */
+  /** When it reached the session; for a missed one, or a check, when it was due. */
   at: string
   /** The slot it was due in, when known. */
   due?: string
@@ -354,6 +359,10 @@ export interface RunView {
   /** Claude Code's own name for the error (`authentication_failed`, `rate_limit`, …). */
   errorKind?: string
   way?: 'typed' | 'channel'
+  /** Check output, relative to the seeyourai home. Set when a check found work. */
+  payload?: string
+  /** The check's run id, for the payload link. */
+  payloadId?: string
 }
 
 export function outcomeOf(r: FileRun, now: number): RunView {
@@ -374,9 +383,72 @@ export interface ScheduleSpec {
   bornMs?: number
 }
 
-export interface Tally { ran: number; running: number; noReply: number; error: number; missed: number }
+export interface Tally {
+  ran: number
+  running: number
+  noReply: number
+  error: number
+  missed: number
+  /** Left out when zero, so a tally with none still matches one that never counted them. */
+  checked?: number
+  checkError?: number
+  checkWaiting?: number
+}
 const tally = (): Tally => ({ ran: 0, running: 0, noReply: 0, error: 0, missed: 0 })
-const KEY: Record<RunOutcome, keyof Tally> = { ran: 'ran', running: 'running', 'no-reply': 'noReply', error: 'error', missed: 'missed' }
+const KEY: Record<RunOutcome, keyof Tally> = {
+  ran: 'ran', running: 'running', 'no-reply': 'noReply', error: 'error', missed: 'missed', checked: 'checked', 'check-error': 'checkError', 'check-waiting': 'checkWaiting',
+}
+const count = (t: Tally, outcome: RunOutcome): void => {
+  const k = KEY[outcome]
+  t[k] = (t[k] ?? 0) + 1
+}
+const finish = (t: Tally): Tally => {
+  if (!t.checked) delete t.checked
+  if (!t.checkError) delete t.checkError
+  if (!t.checkWaiting) delete t.checkWaiting
+  return t
+}
+
+/** The minute a view belongs to, when it has one. */
+const slotMs = (v: RunView): number | null => {
+  const raw = v.due ?? (v.outcome === 'missed' ? v.at : undefined)
+  if (!raw) return null
+  const t = Date.parse(raw)
+  return Number.isFinite(t) ? t : null
+}
+
+/**
+ * Fold check results into the transcript views. A check still running only hides the missed
+ * slot it is covering. One that found work attaches its file to the run (or the missed slot)
+ * and does not add a row. Nothing-new and a check error replace the missed slot.
+ */
+function applyChecks(views: RunView[], marks: readonly CheckMark[], from: number): void {
+  for (const m of marks) {
+    if (m.due < from) continue
+    const at = new Date(m.due).toISOString()
+    const idx = views.findIndex(v => slotMs(v) === m.due)
+    if (m.state === 'running') {
+      if (idx >= 0 && views[idx]!.outcome === 'missed') views.splice(idx, 1)
+      continue
+    }
+    if (m.state === 'fired') {
+      const hit = idx >= 0 ? views[idx] : undefined
+      if (hit) {
+        if (m.payload) hit.payload = m.payload
+        hit.payloadId = m.id
+      }
+      continue
+    }
+    const covered = idx >= 0 && views[idx]!.outcome !== 'missed'
+    if (idx >= 0 && views[idx]!.outcome === 'missed') views.splice(idx, 1)
+    if (covered) continue
+    views.push(m.state === 'nothing'
+      ? { outcome: 'checked', at, due: at }
+      : m.state === 'waiting'
+        ? { outcome: 'check-waiting', at, due: at }
+        : { outcome: 'check-error', at, due: at, error: m.error ?? 'the check failed' })
+  }
+}
 
 export interface ScheduleHistory {
   name: string
@@ -390,14 +462,14 @@ export interface ScheduleHistory {
   recent: RunView[]
 }
 
-const RECENT = 10
+export const RECENT = 10
 
 /**
  * Each schedule's runs and missed slots over the last `days` days. A run is matched to the slot
  * its header names; a header without a time, to the slot it came in within MISSED_GRACE_MS of.
  * A run in no slot (run by hand) still counts. Pure: `runs` come from readRuns.
  */
-export function scheduleHistory(specs: ScheduleSpec[], runs: FileRun[], now: number, days = HISTORY_DAYS, keep = RECENT): ScheduleHistory[] {
+export function scheduleHistory(specs: ScheduleSpec[], runs: FileRun[], now: number, days = HISTORY_DAYS, keep = RECENT, checks: readonly CheckMark[] = []): ScheduleHistory[] {
   const from = now - Math.min(days, HISTORY_DAYS) * 86_400_000
   return specs.map(spec => {
     const mine = runs.filter(r => r.schedule === spec.name && r.startMs >= from)
@@ -414,20 +486,30 @@ export function scheduleHistory(specs: ScheduleSpec[], runs: FileRun[], now: num
         views.push({ outcome: 'missed', at: slot.toISOString(), due: slot.toISOString() })
       }
     }
+    applyChecks(views, checks.filter(c => c.schedule === spec.name), from)
     views.sort((a, b) => b.at.localeCompare(a.at))
     const counts = tally()
     const lastDay = tally()
     for (const v of views) {
-      counts[KEY[v.outcome]]++
-      if (Date.parse(v.at) >= now - 86_400_000) lastDay[KEY[v.outcome]]++
+      count(counts, v.outcome)
+      if (Date.parse(v.at) >= now - 86_400_000) count(lastDay, v.outcome)
     }
-    return { name: spec.name, last: views[0] ?? null, counts, lastDay, recent: views.slice(0, keep) }
+    return { name: spec.name, last: views[0] ?? null, counts: finish(counts), lastDay: finish(lastDay), recent: views.slice(0, keep) }
   })
 }
 
-/** Tallies added up. */
+/** Tallies added up. A zero check count is left out. */
 export function addTallies(ts: Tally[]): Tally {
   const out = tally()
-  for (const t of ts) for (const k of Object.keys(out) as (keyof Tally)[]) out[k] += t[k]
-  return out
+  for (const t of ts) {
+    out.ran += t.ran
+    out.running += t.running
+    out.noReply += t.noReply
+    out.error += t.error
+    out.missed += t.missed
+    if (t.checked) out.checked = (out.checked ?? 0) + t.checked
+    if (t.checkError) out.checkError = (out.checkError ?? 0) + t.checkError
+    if (t.checkWaiting) out.checkWaiting = (out.checkWaiting ?? 0) + t.checkWaiting
+  }
+  return finish(out)
 }

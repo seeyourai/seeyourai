@@ -52,7 +52,7 @@ export const STAGES = {
   'new-bot-signed-in': { module: 'new-bot', arg: 'signed-in', host: 'demo-host', port: 4393, about: 'no bot yet, signed in to Claude' },
   'new-bot-signed-out': { module: 'new-bot', arg: 'signed-out', host: 'demo-host', port: 4393, about: 'no bot yet, not signed in to Claude' },
   'new-bot-codex': { module: 'new-bot', arg: 'codex', host: 'demo-host', port: 4393, about: 'no bot yet, Codex available in Runs on' },
-  'schedule-runs': { host: 'demo-host', port: 4394, about: 'two bots with seven schedules: ran, no reply, an error, never reached, one paused; one has a prompt and options' },
+  'schedule-runs': { host: 'demo-host', port: 4394, about: 'two bots with twelve schedules: ran, no reply, an error, never reached, a quiet check, a check error, one paused, one ended, and two one-time; one has a prompt and options' },
   'schedule-timeline': { host: 'demo-host', port: 4394, about: 'two bots whose schedules fired this afternoon: a morning brief, a sprinkler check every five minutes, a compost reminder that was skipped' },
   'talk-open': { host: 'demo-host', port: 4397, about: 'three bots, one on another computer, and a chat beside Telegram, mail and schedules' },
   'home-channels': { host: 'demo-host', port: 4397, about: 'three bots whose last word was on Telegram, mail and web chat, and another computer with two more' },

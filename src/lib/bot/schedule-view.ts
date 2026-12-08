@@ -34,6 +34,10 @@ export interface ScheduleInfo {
   paused?: boolean
   /** Of a bot whose schedules are followed (docs/SCHEDULES.md): its newest run. */
   lastRun?: LastRun
+  /** The newest `when:` check, when this schedule has one. `payload` is relative to the seeyourai home. */
+  check?: { words: string; payload?: string }
+  /** Owner approval status when this schedule has an unapproved `when:` check. */
+  checkStatus?: 'pending' | 'declined'
 }
 
 export interface BotSchedules {
@@ -69,6 +73,9 @@ export function formatSchedulesText(data: BotSchedules[], now = new Date()): str
                     : ''
         lines.push(`    ${s.name.padEnd(20)} ${whenCol} ${s.human}${status ? `  ·  ${status}` : ''}`)
         if (s.lastRun) lines.push(`        last run ${formatRun(s.lastRun)}`)
+        if (s.check) lines.push(`        ${s.check.words}${s.check.payload ? `  ·  ${s.check.payload}` : ''}`)
+        else if (s.checkStatus === 'pending') lines.push('        check waiting for your OK')
+        else if (s.checkStatus === 'declined') lines.push('        check declined')
       }
     }
     lines.push('')

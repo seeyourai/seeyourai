@@ -214,7 +214,12 @@ export function Filters({ rows, bot, prefs, query, onPrefs, onQuery }: {
 
 export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[] }) {
   const t = data.lastDay
-  const problems = [t.missed && `${t.missed} missed`, t.noReply && `${t.noReply} no reply`, t.error && `${t.error} error${t.error === 1 ? '' : 's'}`].filter(Boolean)
+  const problems = [
+    t.missed && `${t.missed} missed`,
+    t.noReply && `${t.noReply} no reply`,
+    t.error && `${t.error} error${t.error === 1 ? '' : 's'}`,
+    t.checkError && `${t.checkError} check error${t.checkError === 1 ? '' : 's'}`,
+  ].filter(Boolean)
   return (
     <Section title={`Did they run? · last ${data.days} days`}>
       <Card className="gap-1.5 px-4">
@@ -224,7 +229,7 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
         </div>
         {rows.length === 0 && <div className="text-xs text-faint">No schedule matches.</div>}
         <ItemGroup className="-mx-4 w-auto gap-0">
-          {rows.map(({ bot, name, last, paused, at, ran, missed, ended, invalid, human }) => {
+          {rows.map(({ bot, name, last, paused, at, ran, missed, ended, invalid, human, checkStatus }) => {
             const d = last && describeRunView(last)
             const tone = invalid || missed ? RUN_TONE.err : ran ? RUN_TONE.ok : paused || ended || !d ? 'text-faint' : d.tone && RUN_TONE[d.tone]
             return (
@@ -232,13 +237,15 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                 <BotPicture bot={bot} size="xs" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-2">
+                    <span className="flex min-w-0 flex-wrap items-center gap-2">
                       <b className="run-name truncate">{name}</b>
                       {paused && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
                       {!paused && ran && <Badge variant="outline" data-testid="done-badge">done</Badge>}
                       {!paused && missed && <Badge variant="destructive" data-testid="missed-badge">missed</Badge>}
                       {!paused && ended && <Badge variant="outline" data-testid="ended-badge">ended</Badge>}
                       {!paused && at && !ran && !missed && <Badge variant="outline" data-testid="once-badge">once</Badge>}
+                      {checkStatus === 'pending' && <Badge variant="warn" data-testid="check-approval-badge">Check needs your OK</Badge>}
+                      {checkStatus === 'declined' && <Badge variant="outline" data-testid="check-declined-badge">Check declined</Badge>}
                     </span>
                     <span className="text-xs text-faint">{botLabel(bot)}</span>
                   </div>
@@ -248,7 +255,7 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                         : ran ? <><span className="run-mark inline-block w-[1em] text-center font-bold">✓</span> done · {human ?? at}</>
                           : missed ? <><span className="run-mark inline-block w-[1em] text-center font-bold">○</span> missed · {human ?? at}</>
                             : ended ? <><span className="run-mark inline-block w-[1em] text-center font-bold">·</span> Ended{human ? ` · ${human}` : ''}</>
-                              : d ? <><span className="run-mark inline-block w-[1em] text-center font-bold">{d.mark}</span> {d.text}</>
+                              : d ? <><span className="run-mark inline-block w-[1em] text-center font-bold">{d.mark}</span> {d.text}{last?.payload && <span className="text-faint"> · {last.payload}</span>}</>
                                 : at && human ? human
                                   : `no runs in the last ${data.days} days`}
                   </div>
@@ -261,6 +268,8 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
         <div className="text-[11px] text-faint">
           Missed: it was due but never reached the agent, so the agent or its computer was probably off.
           No reply: it reached the agent, which never answered.
+          Checked, nothing new: a check ran first and found nothing, so the agent was left asleep.
+          A check error means that check could not start, crashed, or ran out of time.
         </div>
       </Card>
     </Section>

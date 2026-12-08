@@ -1,12 +1,13 @@
 // The Schedules page (stages/schedule-runs.ts): "Did they run?" with its filters, and one
-// schedule's own page. helperbot has four schedules (one ran, one got no reply, one an error, one
-// never reached it), alpha two.
+// schedule's own page. helperbot has ten schedules (two of them one-time), alpha two. Two of
+// helperbot's are a check that found nothing and a check that could not start.
 
 import type { Page } from 'playwright-core'
 import { shot, until, type Scene, type SceneEnv } from '../scene-kit.ts'
 
-const ROWS = 10
+const ROWS = 12
 const READY = `document.querySelectorAll('.run-row').length === ${ROWS} && !!document.querySelector('.runs-summary')`
+const CHECKS = `document.body.innerText.includes('checked, nothing new') && document.body.innerText.includes('check error')`
 /** What the list remembers (src/ui/schedule-list.ts PREFS_KEY): one bot, problems first. */
 const LIST_PREFS = { 'sya:schedules-list': JSON.stringify({ bot: 'helperbot', problemsFirst: true }) }
 const DETAIL = `!!document.querySelector('[data-testid=prompt]') && !!document.querySelector('[data-testid=runs] .run-err')`
@@ -48,19 +49,22 @@ async function openSelectShot(env: SceneEnv, act: (page: Page) => Promise<void>)
 const FORM_READY = `!!document.querySelector('[data-testid=sf-preview]') && document.querySelector('[data-testid=sf-preview]').innerText.includes('Every weekday at 07:30') && document.querySelector('[data-testid=sf-preview]').innerText.includes('Next:')`
 const ONCE_READY = `!!document.querySelector('[data-testid=sf-preview]') && document.querySelector('[data-testid=sf-preview]').innerText.includes('once,')`
 const PAUSED_DETAIL = `!!document.querySelector('[data-testid=schedule-actions]') && !!document.querySelector('[data-testid=paused-badge]')`
+const CHECK_DETAIL = `!!document.querySelector('[data-testid=check-approval-card]') && !!document.querySelector('[data-testid=approve-check]')`
 
 export const scenes: Scene[] = [
-  shot('schedule-runs', 'Schedules: did each schedule run today, and why not', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [1340, 900], ready: READY, clip: '[data-slot=card]:has(.runs-summary)', pad: [40, 12, 12] }),
-  shot('schedule-runs-phone', 'Did they run, on a phone', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [390, 844], ready: READY }),
+  shot('schedule-runs', 'Schedules: did each schedule run today, and why not', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [1340, 1200], ready: READY, final: CHECKS, clip: '[data-slot=card]:has(.runs-summary)', pad: [40, 12, 12] }),
+  // Width stays a phone (390). The window is taller than a phone so the clip, which is a viewport
+  // shot, can hold the whole runs card: wrapped rows and the footer run past 844px.
+  shot('schedule-runs-phone', 'Did they run, on a phone', 'schedule-runs', { motion: 'reduce', path: '/schedules', size: [390, 1900], ready: READY, final: CHECKS, clip: '[data-slot=card]:has(.runs-summary)', pad: [12, 8, 8] }),
   shot('schedule-list-desktop', 'Schedules: one bot, problems first (desktop)', 'schedule-runs', {
-    motion: 'reduce', path: '/schedules', size: [1100, 660], storage: LIST_PREFS,
-    ready: `document.querySelectorAll('.run-row').length === 8 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]')`,
-    final: `[...document.querySelectorAll('.run-name')].map(e => e.textContent).slice(0, 3).join() === 'inbox-digest,nightly-backup,tidy-notes'`,
+    motion: 'reduce', path: '/schedules', size: [1100, 980], storage: LIST_PREFS,
+    ready: `document.querySelectorAll('.run-row').length === 10 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]')`,
+    final: `[...document.querySelectorAll('.run-name')].map(e => e.textContent).slice(0, 3).join() === 'feed-check,inbox-digest,nightly-backup'`,
     trim: true,
   }),
   shot('schedule-list-phone', 'Schedules: one bot, problems first (phone)', 'schedule-runs', {
-    motion: 'reduce', path: '/schedules', size: [390, 844], storage: LIST_PREFS,
-    ready: `document.querySelectorAll('.run-row').length === 8 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]') && !!document.querySelector('[data-testid=ended-badge]')`,
+    motion: 'reduce', path: '/schedules', size: [390, 1600], storage: LIST_PREFS,
+    ready: `document.querySelectorAll('.run-row').length === 10 && !!document.querySelector('[data-testid=problems-first][aria-checked=true]') && !!document.querySelector('[data-testid=ended-badge]') && !!document.querySelector('[data-testid=check-approval-badge]')`,
     trim: true,
   }),
   shot('schedule-detail-desktop', "One schedule's page: prompt, timing and runs (desktop)", 'schedule-runs', {
@@ -108,5 +112,11 @@ export const scenes: Scene[] = [
   }),
   shot('schedule-actions-phone', "A paused schedule's page: edit, run now, resume, delete (phone)", 'schedule-runs', {
     motion: 'reduce', path: '/schedules/helperbot/photo-sort', size: [390, 844], ready: PAUSED_DETAIL, trim: true,
+  }),
+  shot('schedule-check-approval-desktop', 'A schedule with a when: check waiting for your OK (desktop)', 'schedule-runs', {
+    motion: 'reduce', path: '/schedules/helperbot/pr-watch', size: [1100, 1100], ready: CHECK_DETAIL, trim: true,
+  }),
+  shot('schedule-check-approval-phone', 'A schedule with a when: check waiting for your OK (phone)', 'schedule-runs', {
+    motion: 'reduce', path: '/schedules/helperbot/pr-watch', size: [390, 1200], ready: CHECK_DETAIL, trim: true,
   }),
 ]

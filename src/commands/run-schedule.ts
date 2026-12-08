@@ -94,8 +94,14 @@ export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Da
   }
 }
 
-/** False = it has been waiting since `due`, and still does. */
-export async function runSchedule(ctx: BotContext, name: string, log: Logger, due?: Date): Promise<boolean> {
+/** A check that already ran: wake the agent with this prompt, under this run id. */
+export interface PreparedRun {
+  id: string
+  prompt: string
+}
+
+/** False = it has been waiting since `due`, and still does. `prepared` is set when a `when:` check found work. */
+export async function runSchedule(ctx: BotContext, name: string, log: Logger, due?: Date, prepared?: PreparedRun): Promise<boolean> {
   const schedFile = join(ctx.schedulesDir, `${name}.md`)
   if (!(await Bun.file(schedFile).exists())) {
     await log(`no schedule file: ${schedFile}`)
@@ -104,7 +110,7 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
 
   // Followed: queued, also while it is not running, and handed over when it is idle.
   if (!due && followsRuns(ctx)) {
-    await queueRun(ctx, name, log)
+    await queueRun(ctx, name, log, {}, prepared)
     await advanceRuns(ctx, log)
     return true
   }
@@ -123,7 +129,7 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
   }
 
   const body = scheduleBody(await Bun.file(schedFile).text())
-  const prompt = buildSchedulePrompt(name, body, tickStamp(due))
+  const prompt = prepared?.prompt ?? buildSchedulePrompt(name, body, tickStamp(due), prepared?.id)
 
   if (!due && existsSync(join(waitingDir(ctx), name))) {
     await log(`schedule ${name} is waiting already`)
