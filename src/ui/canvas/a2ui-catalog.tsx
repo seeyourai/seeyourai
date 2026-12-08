@@ -38,8 +38,8 @@ type Child = string | { id: string; basePath: string }
 type Build = (id: string, basePath?: string) => ReactNode
 const kid = (build: Build, c: Child): ReactNode => (typeof c === 'string' ? build(c) : build(c.id, c.basePath))
 const kids = (build: Build, list: readonly Child[] | undefined): ReactNode => (list ?? []).map((c, i) => <Slot key={typeof c === 'string' ? `${c}:${i}` : `${c.id}:${c.basePath}`}>{kid(build, c)}</Slot>)
-// A child is drawn inside its own element, so `weight` (flex-grow) can be set on it by the parent, and so it can shrink below its content.
-export const Slot = ({ children }: { children: ReactNode }) => <div className="flex min-w-0 *:min-w-0 *:flex-1 has-[>[data-grow]]:flex-1 has-[>*>[data-slot=card]]:flex-1 has-[>[data-slot=card]]:flex-1">{children}</div>
+// A child is drawn inside its own element (the A2UI renderer wraps it in a `display: contents` element, so the tile itself is the flex item: `*:*:flex-1`), so `weight` (flex-grow) can be set on it by the parent, and so it can shrink below its content.
+export const Slot = ({ children }: { children: ReactNode }) => <div className="flex min-w-0 *:min-w-0 *:flex-1 *:*:min-w-0 *:*:flex-1 has-[>[data-grow]]:flex-1 has-[>*>[data-slot=card]]:flex-1 has-[>[data-slot=card]]:flex-1">{children}</div>
 
 const JUSTIFY: Record<string, string> = { start: 'justify-start', center: 'justify-center', end: 'justify-end', spaceBetween: 'justify-between', spaceAround: 'justify-around', spaceEvenly: 'justify-evenly', stretch: 'justify-stretch' }
 const ALIGN: Record<string, string> = { start: 'items-start', center: 'items-center', end: 'items-end', stretch: 'items-stretch' }
