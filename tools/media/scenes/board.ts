@@ -22,6 +22,10 @@ export const scenes: Scene[] = [
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', ready: onBoard,
     final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Queue' && !!document.querySelector('[data-testid="card-position"]')`,
   }),
+  shot('dim-board-phone', "A bot's Board in the Dim theme (phone)", 'board', {
+    path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', storage: { 'sya:theme': 'dim' }, ready: onBoard,
+    final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Queue' && !!document.querySelector('[data-testid="card-position"]')`,
+  }),
   // A card held by a finger: long-pressed, lifted (the copy under the finger, the place it would land marked by a line).
   // The touch is sent as a real one (Chrome's own input), and the scene ends with the finger still down.
   shot('board-touch-drag-phone', "The Board on a phone with a card lifted by a long press and dragged up the Queue: the card under the finger, the line where it would land (phone)", 'board', {
@@ -137,7 +141,7 @@ export const scenes: Scene[] = [
   shot('home-board-desktop', 'Home as a board on a wide screen: Now, Queue and Done side by side across every bot, cards waiting on you first in their lanes, codebot on another computer marked as such, the Done lane cut with Show more (desktop)', 'board', {
     path: '/', size: [1280, 900], motion: 'reduce', storage: { 'sya:home-view': 'board' },
     ready: homeBoard,
-    final: `document.querySelectorAll('[data-testid="home-board-lanes"] > section').length === 3 && !!document.body.innerText.match(/Show \\d+ more/) && document.body.innerText.includes('on demo-m1')`,
+    final: `document.querySelectorAll('[data-testid="home-board-lanes"] > section').length === 3 && !!document.body.innerText.match(/Show \\d+ more/) && document.body.innerText.includes('on demo-mac')`,
   }),
   shot('home-board-one-bot-phone', 'Home as a board narrowed to one bot with its chip: only its cards, the chip row still there to go back to All (phone)', 'board', {
     path: '/', size: [390, 844], motion: 'reduce', storage: { 'sya:home-view': 'board' },

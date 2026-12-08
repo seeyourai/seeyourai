@@ -97,6 +97,25 @@
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+/* Dim: a softer, charcoal dark (in the range of Slack's and JetBrains' dark themes). <html> carries `dark dim`, so every
+ * dark rule applies and these values only lift the surfaces; brand and status colours are the dark ones. */
+.dim {
+  --bg: #1e1f22;
+  --surface: #26282c;
+  --raised: #2e3035;
+  --border: #3c3f43;
+  --border-soft: #313338;
+  --border-strong: #4e5157;
+  --hover: #2a2c30;
+  --code-bg: #1a1b1e;
+  --code-text: #d4d4d4;
+  --off: #5a5d63;
+  --scroll: #4a4d52;
+  --text: #e3e4e6;
+  --text-dim: #a4a7ad;
+  --text-faint: #8d9096;
+}
+
 /* Light: the same names, on a white page. The brand and status colours are a shade deeper, so they read as text on white. */
 .light {
   color-scheme: light;
