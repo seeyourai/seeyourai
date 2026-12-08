@@ -14,6 +14,7 @@ import type { Route } from '../App.tsx'
 import { botTabHref } from '../bot-tabs.ts'
 import { navigate } from '../hooks.ts'
 import { pageOf } from '../nav.ts'
+import { visibleViewportBox } from '../visible-viewport.ts'
 import { useBotList } from '../useBotList.ts'
 import { useReplyAlert } from '../useReplyAlert.ts'
 import { Link } from './bot-parts.tsx'
@@ -84,15 +85,39 @@ function ReplyAlert({ route }: { route: Route }) {
 /** A bot's Chat tab is the window's height, not a page: header and tabs on top, the composer at the foot, only the list scrolls (.chat-shell). */
 export const isChatShell = (route: Route): boolean => route.kind === 'bot' && !!route.bot && (route.botTab ?? 'chat') === 'chat'
 
-/** Keeps `--vvh` at the visible height (visualViewport), so the composer rides above a phone's keyboard; 100dvh is the fallback. */
-function useVisibleHeight(on: boolean): void {
+/** Pins `.chat-shell` to the visual viewport (`--vvh` and `--vv-top`) and locks document scroll, so iOS keyboards neither push `.topbar` out of view nor leave a gap under the composer. */
+function useVisibleViewport(on: boolean): void {
   useEffect(() => {
+    if (!on) return
+    const root = document.documentElement
+    root.classList.add('chat-shell-on')
     const vv = typeof window !== 'undefined' ? window.visualViewport : null
-    if (!on || !vv) return
-    const set = () => document.documentElement.style.setProperty('--vvh', `${Math.round(vv.height)}px`)
-    set()
-    vv.addEventListener('resize', set)
-    return () => { vv.removeEventListener('resize', set); document.documentElement.style.removeProperty('--vvh') }
+    const apply = () => {
+      const cur = typeof window !== 'undefined' ? window.visualViewport : null
+      const box = visibleViewportBox({
+        layoutHeight: window.innerHeight,
+        height: cur?.height,
+        offsetTop: cur?.offsetTop,
+        scale: cur?.scale,
+      })
+      root.style.setProperty('--vvh', `${box.height}px`)
+      root.style.setProperty('--vv-top', `${box.top}px`)
+      if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0)
+    }
+    apply()
+    vv?.addEventListener('resize', apply)
+    vv?.addEventListener('scroll', apply)
+    addEventListener('resize', apply)
+    addEventListener('scroll', apply)
+    return () => {
+      root.classList.remove('chat-shell-on')
+      vv?.removeEventListener('resize', apply)
+      vv?.removeEventListener('scroll', apply)
+      removeEventListener('resize', apply)
+      removeEventListener('scroll', apply)
+      root.style.removeProperty('--vvh')
+      root.style.removeProperty('--vv-top')
+    }
   }, [on])
 }
 
@@ -102,7 +127,7 @@ const openOnLoad = (): boolean => (typeof document === 'undefined' ? true : side
 /** `signOut` is given on a shared (short sign-in) device. */
 export function AppLayout({ route, signOut, embed = false, children }: { route: Route; signOut: (() => void) | null; embed?: boolean; children: ReactNode }) {
   const chatShell = isChatShell(route)
-  useVisibleHeight(chatShell && !embed)
+  useVisibleViewport(chatShell && !embed)
   // In the agent canvas's frame (embed.ts): the page, with none of the dashboard's own navigation around it.
   if (embed) return <div className="shell embed"><div className="app">{children}</div></div>
   // Setup: one thing to do, so no list and no menu; the brand leads Home.

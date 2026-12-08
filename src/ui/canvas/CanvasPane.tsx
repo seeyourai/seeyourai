@@ -279,7 +279,8 @@ function useWindowDock(on: boolean): { dock: number; height: number } {
     ro?.observe(document.body)
     addEventListener('resize', measure)
     visualViewport?.addEventListener('resize', measure)
-    return () => { ro?.disconnect(); removeEventListener('resize', measure); visualViewport?.removeEventListener('resize', measure) }
+    visualViewport?.addEventListener('scroll', measure)
+    return () => { ro?.disconnect(); removeEventListener('resize', measure); visualViewport?.removeEventListener('resize', measure); visualViewport?.removeEventListener('scroll', measure) }
   }, [on])
   return m
 }

@@ -1027,6 +1027,7 @@ export function ChatThread({
   const rootRef = useRef<HTMLDivElement | null>(null)
   // Stay pinned to the bottom unless the reader has scrolled up.
   const pinned = useRef(true)
+  const lastClientH = useRef(0)
   // The jump button: shown once the reader is more than a screen above the newest line.
   const [away, setAway] = useState(false)
   // Lines the reader missed (came in while the view was scrolled up or the page hidden), and the
@@ -1054,6 +1055,12 @@ export function ChatThread({
   const onScroll = () => {
     const el = scrollRef.current
     if (!el) return
+    const prevH = lastClientH.current
+    lastClientH.current = el.clientHeight
+    if (prevH > 0 && el.clientHeight < prevH && pinned.current) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
     const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
     pinned.current = fromBottom < 48
     const far = showsJump(fromBottom, el.clientHeight)
@@ -1134,10 +1141,12 @@ export function ChatThread({
     const apply = () => {
       raf = 0
       const vv = window.visualViewport
-      const vh = vv && Math.abs(vv.scale - 1) < 0.01 ? vv.height : window.innerHeight
+      const unzoomed = vv && Math.abs(vv.scale - 1) < 0.01
+      const vh = unzoomed ? vv.height : window.innerHeight
+      const vTop = unzoomed ? vv.offsetTop : 0
       const r = sc.getBoundingClientRect()
       const below = root.getBoundingClientRect().bottom - r.bottom
-      const h = Math.max(FIT_MIN_PX, Math.floor(vh * FIT_MIN_SHARE), Math.floor(vh - (r.top + window.scrollY) - below - 8))
+      const h = Math.max(FIT_MIN_PX, Math.floor(vh * FIT_MIN_SHARE), Math.floor((vTop + vh) - r.top - below - 8))
       const px = `${h}px`
       if (sc.style.height !== px) { sc.style.height = px; sc.style.maxHeight = 'none' }
       if (pinned.current) sc.scrollTop = sc.scrollHeight
@@ -1149,13 +1158,31 @@ export function ChatThread({
     ro?.observe(document.body)
     addEventListener('resize', schedule)
     window.visualViewport?.addEventListener('resize', schedule)
+    window.visualViewport?.addEventListener('scroll', schedule)
     return () => {
       if (raf) cancelAnimationFrame(raf)
       ro?.disconnect()
       removeEventListener('resize', schedule)
       window.visualViewport?.removeEventListener('resize', schedule)
+      window.visualViewport?.removeEventListener('scroll', schedule)
       sc.style.height = ''; sc.style.maxHeight = ''
     }
+  }, [fit])
+
+  // In flex-filled chat-shell (`!fit`), keep pinned to the latest messages when the list shrinks (e.g. keyboard opens).
+  useLayoutEffect(() => {
+    const sc = scrollRef.current
+    if (fit || !sc || typeof ResizeObserver === 'undefined') return
+    lastClientH.current = sc.clientHeight
+    const ro = new ResizeObserver(() => {
+      if (pinned.current) {
+        lastClientH.current = sc.clientHeight
+        sc.scrollTop = sc.scrollHeight
+        setAway(false)
+      }
+    })
+    ro.observe(sc)
+    return () => ro.disconnect()
   }, [fit])
 
   return (
