@@ -23,6 +23,7 @@ import { BotUsername } from '../components/BotUsername.tsx'
 import { BotLeadField } from '../components/BotLeadField.tsx'
 import { FleetRequestCards } from '../components/FleetRequests.tsx'
 import { showPictureNudge } from '../bot-picture.ts'
+import { useBots } from '../useBotList.ts'
 import { statusOfState } from '../bot-status.ts'
 import { useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../bot-tabs.ts'
@@ -54,8 +55,8 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
   // Started or stopped: what is connected has to be asked again.
   const life = live.state?.state ?? ''
   const embed = typeof location !== 'undefined' && isEmbed(location.search)
-  // The list registers each bot's picture; the nudge waits for it, so a bot that has one is never asked.
-  const list = usePoll(() => api.bots(), 60_000, [bot])
+  // The shared list registers each bot's picture and feeds the sidebar too; the nudge reads it so saving hides it at once.
+  const list = useBots()
   const mine = list.data?.bots.find(b => b.bot === bot)
   const picture = mine?.picture
   // The Chat tab's filter lives in the tab row, so the page holds it; read only while Chat is open.

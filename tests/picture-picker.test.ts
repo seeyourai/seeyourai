@@ -4,11 +4,20 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { avatarTiles, removeOwnPrompt, WAY_HINTS } from '../src/ui/bot-picture.ts'
+import { avatarTiles, removeOwnPrompt, showPictureNudge, WAY_HINTS } from '../src/ui/bot-picture.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { PicturePicker } = (await ui('components/PicturePicker.tsx')) as { PicturePicker: (p: { bot: string }) => ReactElement }
 const { registerPictures } = (await ui('bot-identity.ts')) as { registerPictures: (b: { bot: string; picture?: string; avatarStill?: string }[]) => void }
+type Store = {
+  subscribe(key: string, fn: () => Promise<unknown>, everyMs: number, l: () => void): () => void
+  get<T>(key: string): { data: T | null; error: string | null }
+  prime(key: string, data: unknown): void
+}
+const { createPollStore, pollStore } = (await ui('shared-poll.ts')) as { createPollStore(page?: () => unknown, timers?: unknown): Store; pollStore: Store }
+const { refreshBots } = (await ui('useBotList.ts')) as { refreshBots(store?: Store, fetchBots?: () => Promise<{ bots: { bot: string; running: boolean; channels: string[]; picture?: string }[] }>): Promise<unknown> }
+const { AppLayout } = (await ui('components/AppLayout.tsx')) as { AppLayout: (p: { route: Record<string, unknown>; signOut: null }) => ReactElement }
+const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Record<string, unknown> }
 const html = (bot: string) => renderToStaticMarkup(createElement(PicturePicker, { bot }))
 
 describe('the tiles under Avatar', () => {
@@ -86,5 +95,78 @@ describe('the three cards', () => {
     expect(c[0]).toContain('aria-checked="false"')
     expect(c[0]).not.toContain('way-check')
     expect(c[2]).not.toContain('way-check')
+  })
+})
+
+describe('saving a picture updates every view at once', () => {
+  const fakeTimers = () => {
+    const ticks: (() => void)[] = []
+    return { ticks, timers: { setInterval: (fn: () => void) => { ticks.push(fn); return ticks.length - 1 }, clearInterval: (h: unknown) => { ticks[h as number] = () => {} } } }
+  }
+  const flush = () => new Promise<void>(r => queueMicrotask(() => queueMicrotask(r)))
+
+  test('refreshBots primes the shared bots entry and notifies all readers before the next poll tick', async () => {
+    const { ticks, timers } = fakeTimers()
+    const store = createPollStore(undefined, timers)
+    const initial = { bots: [{ bot: 'helperbot', running: true, channels: [] as string[] }] }
+    const updated = { bots: [{ bot: 'helperbot', running: true, channels: [] as string[], picture: 'emoji:🦊:teal' }] }
+    let reads = 0
+    const sidebarSeen: unknown[] = []
+    const nudgeSeen: unknown[] = []
+    const stopA = store.subscribe('bots', async () => { reads++; return initial }, 15_000, () => sidebarSeen.push(store.get('bots').data))
+    const stopB = store.subscribe('bots', async () => { reads++; return initial }, 15_000, () => nudgeSeen.push(store.get('bots').data))
+    await flush()
+    expect(reads).toBe(1)
+    expect(ticks).toHaveLength(1)
+
+    await refreshBots(store, async () => updated)
+    expect(sidebarSeen.at(-1)).toEqual(updated)
+    expect(nudgeSeen.at(-1)).toEqual(updated)
+    expect(reads).toBe(1)
+    stopA()
+    stopB()
+  })
+
+  test('sidebar picture updates and the nudge hides from the same shared bots entry', async () => {
+    const at = (href: string, fn: () => string) => {
+      const [pathname, search = ''] = href.split('?')
+      const had = Object.getOwnPropertyDescriptor(globalThis, 'location')
+      Object.defineProperty(globalThis, 'location', { value: { pathname, search: search ? `?${search}` : '' }, configurable: true, writable: true })
+      try { return fn() } finally {
+        if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location
+      }
+    }
+    const drawSidebar = () => at('/bot/helperbot/settings', () => renderToStaticMarkup(createElement(AppLayout, { route: parseRoute('/bot/helperbot/settings'), signOut: null })))
+    const nudgeShown = () => {
+      const data = pollStore.get<{ bots: { bot: string; picture?: string }[] }>('bots').data
+      const mine = data?.bots.find(b => b.bot === 'helperbot')
+      return showPictureNudge({ listed: !!data, chosen: !!mine?.picture, dismissed: false })
+    }
+
+    pollStore.prime('bots', { bots: [{ bot: 'helperbot', running: true, channels: [] }] })
+    pollStore.prime('peers', { peers: [{ name: 'demo-host', self: true, reachable: true, ip: '', port: 0, bots: [] }] })
+    pollStore.prime('states:helperbot', [{ bot: 'helperbot', state: 'ready', detail: '', channels: [] }])
+    pollStore.prime('board-work', { bots: [] })
+    pollStore.prime('board-waiting', { waiting: [] })
+
+    expect(nudgeShown()).toBe(true)
+    const before = drawSidebar()
+    expect(before).toContain('data-kind="text"')
+    expect(before).toContain('data-chosen="no"')
+
+    await refreshBots(pollStore, async () => ({ bots: [{ bot: 'helperbot', running: true, channels: [], picture: 'emoji:🦊:teal' }] }))
+    expect(nudgeShown()).toBe(false)
+    const after = drawSidebar()
+    expect(after).toContain('data-kind="emoji"')
+    expect(after).toContain('data-chosen="yes"')
+    expect(after).toContain('🦊')
+  })
+
+  test('PicturePicker refreshes shared bots on save and BotPage reads useBots instead of a separate bots poll', async () => {
+    const picker = await Bun.file(new URL('../src/ui/components/PicturePicker.tsx', import.meta.url)).text()
+    const botPage = await Bun.file(new URL('../src/ui/views/BotPage.tsx', import.meta.url)).text()
+    expect(picker).toContain('await refreshBots()')
+    expect(botPage).toContain('useBots()')
+    expect(botPage).not.toContain('api.bots()')
   })
 })
