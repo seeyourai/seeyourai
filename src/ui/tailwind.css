@@ -48,6 +48,7 @@
   --color-raised: var(--raised);
   --color-line: var(--border);
   --color-line-soft: var(--border-soft);
+  --color-line-strong: var(--border-strong);
   --color-fg: var(--text);
   --color-dim: var(--text-dim);
   --color-faint: var(--text-faint);

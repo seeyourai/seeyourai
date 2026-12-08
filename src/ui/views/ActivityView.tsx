@@ -7,9 +7,9 @@
 // an old `?view=work` still opens Work).
 
 import { activityHref, activityViewOf, type ActivityViewId } from '../activity-view.ts'
-import { usePathname } from '../hooks.ts'
+import { navigate, usePathname } from '../hooks.ts'
 import { ActivityFeed } from '../components/ActivityFeed.tsx'
-import { Link } from '../components/bot-parts.tsx'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { TimelineView } from '../components/Timeline.tsx'
 
 const VIEWS: readonly { id: ActivityViewId; label: string }[] = [
@@ -21,11 +21,11 @@ export function ActivityView() {
   const view = activityViewOf(usePathname())
   return (
     <>
-      <nav className="tl-switch" aria-label="Activity of">
-        {VIEWS.map(v => (
-          <Link key={v.id} className={`tl-seg${view === v.id ? ' on' : ''}`} to={activityHref(v.id)} current={view === v.id}>{v.label}</Link>
-        ))}
-      </nav>
+      <Tabs value={view} onValueChange={v => navigate(activityHref(v as ActivityViewId))} className="mb-3">
+        <TabsList aria-label="Activity of" className="h-10 max-desk:h-11 pointer-coarse:h-11">
+          {VIEWS.map(v => <TabsTrigger key={v.id} value={v.id} className="px-4">{v.label}</TabsTrigger>)}
+        </TabsList>
+      </Tabs>
       {view === 'work' ? <TimelineView /> : <ActivityFeed />}
     </>
   )
