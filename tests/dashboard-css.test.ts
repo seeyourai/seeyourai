@@ -41,3 +41,15 @@ test("no class uses Tailwind's own colour names: the palette is off, so they mak
   }
   expect(bad).toEqual([])
 })
+
+test("a schedule's run summary can shrink and wrap inside the chat column", () => {
+  // The summary line is a flex item of the row's button. `.chat-event-who` is `flex: none` and `nowrap`, so unless
+  // the schedule row lets it shrink and wrap, a long line ("sprinkler-check · 8 runs since the last message · 2:13 PM–2:48 PM")
+  // overflows a phone and is clipped at both edges.
+  const css = readFileSync(assets().path('src/ui/styles.css'), 'utf8')
+  const rule = css.match(/\.chat-schedule \.chat-event-who \{([^}]*)\}/)?.[1] ?? ''
+  expect(rule).toMatch(/flex:\s*0 1 auto/)
+  expect(rule).toMatch(/min-width:\s*0/)
+  expect(rule).toMatch(/white-space:\s*normal/)
+  expect(rule).toMatch(/max-width:\s*none/)
+})

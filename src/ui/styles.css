@@ -1102,9 +1102,9 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 .chat-replying-who { font-size: 12px; font-weight: 600; color: var(--brand); }
 .chat-replying-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-dim); }
 /* A schedule's run: a small centred line, like a message with a source. */
-.chat-schedule { align-self: center; max-width: 92%; }
+.chat-schedule { align-self: center; max-width: 92%; text-align: center; }
 .chat-schedule .chat-event-line { justify-content: center; flex-wrap: wrap; }
-.chat-schedule .chat-event-who { max-width: none; white-space: normal; text-align: center; }
+.chat-schedule .chat-event-who { flex: 0 1 auto; min-width: 0; max-width: none; overflow: visible; white-space: normal; text-align: center; }
 .chat-schedule .chat-event-time { margin-left: 0; }
 
 /* Terminal: the line that says how to open the same session at a terminal. */
