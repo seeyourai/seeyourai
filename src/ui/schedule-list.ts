@@ -15,6 +15,7 @@ export interface ListRow {
   at?: string | null
   ran?: string | null
   missed?: string | null
+  ended?: boolean
   invalid?: string | null
   human?: string
 }
@@ -32,6 +33,7 @@ interface RunsShape {
       at?: string | null
       ran?: string | null
       missed?: string | null
+      ended?: boolean
       invalid?: string | null
       human?: string
     }[]
@@ -55,6 +57,7 @@ export function listRows(data: RunsShape): ListRow[] {
       ...(s.at ? { at: s.at } : {}),
       ...(s.ran ? { ran: s.ran } : {}),
       ...(s.missed ? { missed: s.missed } : {}),
+      ...(s.ended ? { ended: true } : {}),
       ...(s.invalid ? { invalid: s.invalid } : {}),
       ...(s.human ? { human: s.human } : {}),
     })),

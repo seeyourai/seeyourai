@@ -385,6 +385,11 @@ export interface ScheduleRunHistory {
   at?: string | null
   ran?: string | null
   missed?: string | null
+  starts?: string | null
+  ends?: string | null
+  count?: number | null
+  runs?: number | null
+  ended?: boolean
   invalid?: string | null
   human: string
   /** `enabled: false`: it does not run by itself. An older daemon sends none. */
@@ -403,12 +408,23 @@ export interface ScheduleRuns {
 
 /** POST /api/schedules/change (commands/schedule-routes.ts). */
 export type ScheduleChange =
-  | { bot: string; action: 'create'; title: string; cron?: string; at?: string; prompt: string }
-  | { bot: string; action: 'update'; name: string; cron?: string; at?: string; prompt?: string }
+  | { bot: string; action: 'create'; title: string; cron?: string; at?: string; starts?: string; ends?: string; count?: number; prompt: string }
+  | { bot: string; action: 'update'; name: string; cron?: string; at?: string; starts?: string | null; ends?: string | null; count?: number | null; prompt?: string }
   | { bot: string; action: 'pause' | 'resume' | 'delete' | 'run'; name: string }
 export interface ScheduleChanged { ok: true; bot: string; name: string; change: string; mailed: boolean; kept?: string }
-export interface ScheduleSource { bot: string; name: string; cron: string | null; at?: string | null; prompt: string; size: number }
-export interface SchedulePreview { cron?: string; at?: string; human: string; next: { iso: string; label: string }[]; zone: string }
+export interface ScheduleSource {
+  bot: string
+  name: string
+  cron: string | null
+  at?: string | null
+  starts?: string | null
+  ends?: string | null
+  count?: number | null
+  runs?: number | null
+  prompt: string
+  size: number
+}
+export interface SchedulePreview { cron?: string; at?: string; starts?: string; ends?: string; count?: number; human: string; next: { iso: string; label: string }[]; zone: string }
 
 /** GET /api/schedules/detail: one schedule in full (lib/bot/schedule-detail.ts). */
 export interface ScheduleSetting {
@@ -431,6 +447,11 @@ export interface ScheduleDetail {
   at?: string | null
   ran?: string | null
   missed?: string | null
+  starts?: string | null
+  ends?: string | null
+  count?: number | null
+  runCount?: number | null
+  ended?: boolean
   invalid?: string | null
   /** An older daemon sends none (then it is not paused). */
   paused?: boolean
@@ -1062,8 +1083,18 @@ export const api = {
   scheduleSource: (bot: string, name: string) =>
     getJSON<ScheduleSource>(`/api/schedules/source?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
   /** A cron line in words and its next three times, on the computer's own clock. */
-  schedulePreview: (when: { cron: string } | { at: string }) =>
-    getJSON<SchedulePreview>(`/api/schedules/preview?${'cron' in when ? `cron=${encodeURIComponent(when.cron)}` : `at=${encodeURIComponent(when.at)}`}`),
+  schedulePreview: (when: { cron: string; starts?: string; ends?: string; count?: number } | { at: string }) => {
+    const q = new URLSearchParams()
+    if ('cron' in when) {
+      q.set('cron', when.cron)
+      if (when.starts) q.set('starts', when.starts)
+      if (when.ends) q.set('ends', when.ends)
+      if (when.count !== undefined) q.set('count', String(when.count))
+    } else {
+      q.set('at', when.at)
+    }
+    return getJSON<SchedulePreview>(`/api/schedules/preview?${q.toString()}`)
+  },
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
   files: (bot: string, path: string) =>
     getJSON<Browse>(`/api/bot-files?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(path)}`),

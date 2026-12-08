@@ -14,10 +14,10 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { declaredProjectsRoot } from '../lib/bot/provider.ts'
 import { addTallies, HISTORY_DAYS, readRuns, scheduleHistory, type ScheduleHistory, type Tally } from '../lib/bot/schedule-history.ts'
 import { projectsRoot, transcriptDir } from '../lib/claude/transcript.ts'
-import { describeTrigger } from '../lib/bot/schedule-when.ts'
+import { describeTrigger, isScheduleEnded, parseCountValue, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { deliveryOf, describeRun, lastRuns, schedulerDir, type ScheduleRun } from '../lib/bot/schedule-runs.ts'
 import { buildScheduleDetail, isPlainName, MAX_PROMPT_BYTES, MAX_RUNS, READ_MARGIN, scheduleFileOf, type ScheduleDetail } from '../lib/bot/schedule-detail.ts'
-import { isPaused, parseAtFrontmatter, parseCronFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
+import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
 import type { BotSchedules, ScheduleInfo } from '../lib/bot/schedule-view.ts'
 
 export interface GatherOpts extends RosterOpts {
@@ -40,11 +40,16 @@ async function readSchedules(dir: string, now: Date, nextCount: number, runs?: M
   for (const f of await scheduleFiles(dir)) {
     const text = await readFile(join(schedDir, f), 'utf8')
     const paused = isPaused(text)
+    const countRaw = parseCountFrontmatter(text)
     const t = describeTrigger({
       cron: parseCronFrontmatter(text),
       at: parseAtFrontmatter(text),
       ran: parseRanFrontmatter(text),
       missed: parseMissedFrontmatter(text),
+      starts: parseStartsFrontmatter(text),
+      ends: parseEndsFrontmatter(text),
+      count: countRaw === null ? null : (parseCountValue(countRaw) ?? Number.NaN),
+      runs: parseRunsValue(parseRunsFrontmatter(text)),
       paused,
       now,
       nextCount,
@@ -56,6 +61,11 @@ async function readSchedules(dir: string, now: Date, nextCount: number, runs?: M
       ...(t.at ? { at: t.at } : {}),
       ...(t.ran ? { ran: t.ran } : {}),
       ...(t.missed ? { missed: t.missed } : {}),
+      ...(t.starts ? { starts: t.starts } : {}),
+      ...(t.ends ? { ends: t.ends } : {}),
+      ...(t.count !== undefined && t.count !== null ? { count: t.count } : {}),
+      ...(t.runs !== undefined && t.runs !== null ? { runs: t.runs } : {}),
+      ...(t.ended ? { ended: true } : {}),
       ...(t.invalid ? { invalid: t.invalid } : {}),
       human: t.human,
       next: t.next,
@@ -113,6 +123,11 @@ export interface ScheduleRunsReport {
       at?: string | null
       ran?: string | null
       missed?: string | null
+      starts?: string | null
+      ends?: string | null
+      count?: number | null
+      runs?: number | null
+      ended?: boolean
       invalid?: string | null
       human: string
       paused?: boolean
@@ -156,7 +171,7 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
     const scheds = b.schedules
     const tdir = scheds.length ? await botTranscripts(b.bot, b.dir, opts, await declaredEnv(b.bot, opts)) : null
     const runs = tdir ? await readRuns(tdir, now.getTime()) : []
-    const specs = await Promise.all(scheds.map(async s => ({ name: s.name, cron: s.paused || s.invalid ? null : s.cron, bornMs: await bornAt(join(b.dir, 'schedules', `${s.name}.md`)) })))
+    const specs = await Promise.all(scheds.map(async s => ({ name: s.name, cron: s.paused || s.invalid || s.ended ? null : s.cron, bornMs: await bornAt(join(b.dir, 'schedules', `${s.name}.md`)) })))
     const hist = scheduleHistory(specs, runs, now.getTime(), days)
     out.push({
       bot: b.bot,
@@ -169,6 +184,11 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
           ...(s.at ? { at: s.at } : {}),
           ...(s.ran ? { ran: s.ran } : {}),
           ...(s.missed ? { missed: s.missed } : {}),
+          ...(s.starts ? { starts: s.starts } : {}),
+          ...(s.ends ? { ends: s.ends } : {}),
+          ...(s.count !== undefined && s.count !== null ? { count: s.count } : {}),
+          ...(s.runs !== undefined && s.runs !== null ? { runs: s.runs } : {}),
+          ...(s.ended ? { ended: true } : {}),
           ...(s.invalid ? { invalid: s.invalid } : {}),
           human: s.human,
           ...(s.paused ? { paused: true } : {}),
@@ -217,7 +237,12 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
   const runs = tdir ? await readRuns(tdir, now.getTime()) : []
   const cron = parseCronFrontmatter(head.text)
   const atRaw = parseAtFrontmatter(head.text)
-  const [history] = scheduleHistory([{ name: opts.name, cron: isPaused(head.text) || atRaw ? null : cron, bornMs: await bornAt(path) }], runs, now.getTime(), days, MAX_RUNS)
+  const ended = isScheduleEnded({
+    ends: parseEndsFrontmatter(head.text),
+    count: parseCountValue(parseCountFrontmatter(head.text)),
+    runs: parseRunsValue(parseRunsFrontmatter(head.text)),
+  }, now)
+  const [history] = scheduleHistory([{ name: opts.name, cron: isPaused(head.text) || atRaw || ended ? null : cron, bornMs: await bornAt(path) }], runs, now.getTime(), days, MAX_RUNS)
   const last = opts.seeyouraiHome && ref.followed ? lastRuns(schedulerDir(opts.seeyouraiHome, ref.followed)).get(opts.name) : undefined
   return {
     ok: true,

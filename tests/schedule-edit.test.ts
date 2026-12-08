@@ -201,7 +201,7 @@ describe('the simple choices and the cron line', () => {
     expect(cronToWhen('0 8 * * 7')).toEqual({ kind: 'weekly', days: [0], hour: 8, minute: 0 })
   })
   test('a line that is not a simple choice has none', () => {
-    for (const c of ['*/7 * * * *', '0 9 1 * *', '0 9 * 6 *', '0 9-17 * * *', '0,30 9 * * *', '0 9 * * 1-3', '* 9 * * *', '0 9 * *']) expect(cronToWhen(c)).toBeNull()
+    for (const c of ['*/7 * * * *', '0 9 1-5 * *', '0 9 * 6 *', '0 9-17 * * *', '0,30 9 * * *', '0 9 * * 1-3', '* 9 * * *', '0 9 * *']) expect(cronToWhen(c)).toBeNull()
   })
   test('a choice out of range is a problem, not a cron line', () => {
     expect(whenProblem({ kind: 'daily', hour: 24, minute: 0 })).not.toBeNull()

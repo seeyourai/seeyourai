@@ -3,6 +3,7 @@
 
 import { nextRuns, runsBetween } from './cron.ts'
 import type { LastRun } from './schedule-runs.ts'
+import { parseLocalDate } from './schedule-when.ts'
 
 export interface ScheduleInfo {
   /** schedule id = the file's basename without .md (what `schedule <bot> <name>` takes) */
@@ -14,7 +15,14 @@ export interface ScheduleInfo {
   ran?: string | null
   /** ISO timestamp when a one-time schedule was marked missed (past grace window). */
   missed?: string | null
-  /** Validation error when the file has both `cron:` and `at:` or a malformed `at:`. */
+  /** Optional repeating bounds (`starts:`, `ends:`, `count:`, `runs:`). */
+  starts?: string | null
+  ends?: string | null
+  count?: number | null
+  runs?: number | null
+  /** True when `ends:` has passed or `runs >= count`. */
+  ended?: boolean
+  /** Validation error when the file has both `cron:` and `at:` or a malformed `at:`/bounds. */
   invalid?: string | null
   /** plain-English description of the cron or one-time schedule, or "(no cron — manual only)" */
   human: string
@@ -52,11 +60,13 @@ export function formatSchedulesText(data: BotSchedules[], now = new Date()): str
             ? 'done'
             : s.missed
               ? 'missed'
-              : s.paused
-                ? 'paused'
-                : s.next[0]
-                  ? `next ${relativeTime(new Date(s.next[0]), now)}`
-                  : ''
+              : s.ended
+                ? 'ended'
+                : s.paused
+                  ? 'paused'
+                  : s.next[0]
+                    ? `next ${relativeTime(new Date(s.next[0]), now)}`
+                    : ''
         lines.push(`    ${s.name.padEnd(20)} ${whenCol} ${s.human}${status ? `  ·  ${status}` : ''}`)
         if (s.lastRun) lines.push(`        last run ${formatRun(s.lastRun)}`)
       }
@@ -200,14 +210,13 @@ function activeDays(cron: string, from: Date, days: number): string[] {
 export function buildCalendar(bots: BotSchedules[], from: Date, days = 7): Calendar {
   const dayMs = 86_400_000
   const until = new Date(from.getTime() + days * dayMs)
-  const next24 = new Date(from.getTime() + dayMs)
 
   const recurring: CalendarRecurring[] = []
   const byDay = new Map<string, CalendarEvent[]>()
 
   for (const bot of bots) {
     for (const s of bot.schedules) {
-      if (s.paused || s.invalid) continue
+      if (s.paused || s.invalid || s.ended) continue
       if (s.at && !s.ran && !s.missed && s.next[0]) {
         const t = new Date(s.next[0])
         if (t.getTime() >= from.getTime() && t.getTime() < until.getTime()) {
@@ -221,21 +230,31 @@ export function buildCalendar(bots: BotSchedules[], from: Date, days = 7): Calen
       }
       if (!s.cron) continue
       const cron = s.cron
-      const firstDayFires = runsBetween(cron, from, next24, FREQUENT_PER_DAY + 1)
-      if (firstDayFires.length > FREQUENT_PER_DAY) {
-        const nx = nextRuns(cron, from, 1)[0]
+      const startBound = s.starts ? parseLocalDate(s.starts)?.date : undefined
+      const endBound = s.ends ? parseLocalDate(s.ends)?.date : undefined
+      const winFrom = startBound && startBound.getTime() > from.getTime() ? startBound : from
+      const endLimit = endBound ? new Date(endBound.getFullYear(), endBound.getMonth(), endBound.getDate() + 1, 0, 0, 0, 0) : undefined
+      const winUntil = endLimit && endLimit.getTime() < until.getTime() ? endLimit : until
+      if (winFrom.getTime() >= winUntil.getTime()) continue
+      const remaining = s.count !== undefined && s.count !== null ? Math.max(0, s.count - (s.runs ?? 0)) : 200
+      if (remaining <= 0) continue
+
+      const firstDayEnd = new Date(Math.min(winUntil.getTime(), winFrom.getTime() + dayMs))
+      const firstDayFires = runsBetween(cron, winFrom, firstDayEnd, FREQUENT_PER_DAY + 1)
+      if (firstDayFires.length > FREQUENT_PER_DAY && remaining > FREQUENT_PER_DAY) {
+        const nx = nextRuns(cron, new Date(winFrom.getTime() - 60_000), 1)[0]
         recurring.push({
           bot: bot.bot,
           schedule: s.name,
           cron,
           human: s.human,
-          next: nx ? nx.toISOString() : null,
-          ...summarizeDay(cron, nx ?? from, from),
-          daysActive: activeDays(cron, from, days),
+          next: nx && nx.getTime() < winUntil.getTime() ? nx.toISOString() : null,
+          ...summarizeDay(cron, nx ?? winFrom, from),
+          daysActive: activeDays(cron, winFrom, Math.max(1, Math.ceil((winUntil.getTime() - winFrom.getTime()) / dayMs))),
         })
         continue
       }
-      for (const t of runsBetween(cron, from, until, 200)) {
+      for (const t of runsBetween(cron, winFrom, winUntil, Math.min(200, remaining))) {
         const ev: CalendarEvent = { iso: t.toISOString(), bot: bot.bot, schedule: s.name, cron, human: s.human, body: s.body }
         const key = localKey(t)
         const arr = byDay.get(key)

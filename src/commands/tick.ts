@@ -11,9 +11,9 @@ import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
 import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { cronMatches } from '../lib/bot/cron.ts'
-import { markOneTime } from '../lib/bot/schedule-edit.ts'
-import { isPaused, parseAtFrontmatter, parseCronFrontmatter, parseMissedFrontmatter, parseRanFrontmatter } from '../lib/bot/schedule-file.ts'
-import { onceWords, parseAtDate } from '../lib/bot/schedule-when.ts'
+import { markCronRun, markOneTime } from '../lib/bot/schedule-edit.ts'
+import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter } from '../lib/bot/schedule-file.ts'
+import { localDateKey, onceWords, parseAtDate, parseCountValue, parseLocalDate, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { opsAlert } from './ops-alert.ts'
 import { reconcileCheck } from './reconcile-check.ts'
 import { runSchedule, runWaitingSchedules } from './run-schedule.ts'
@@ -106,7 +106,8 @@ export async function tickOne(
   const runFn = deps.run ?? ((c, n, l) => runSchedule(c, n, l))
   const alertFn = deps.alert ?? (msg => opsAlert(ctx.seeyouraiHome, ctx.harnessDir, msg, { dedupKey: `schedules_${ctx.botName}`, cooldownMs: 0, log }))
 
-  const due: { name: string; oneTime: boolean }[] = []
+  const due: { name: string; oneTime: boolean; countTarget?: number }[] = []
+  const today = localDateKey(now)
   for (const f of files) {
     const text = await Bun.file(join(ctx.schedulesDir, f)).text()
     if (isPaused(text)) continue
@@ -118,9 +119,29 @@ export async function tickOne(
       continue
     }
     if (cron) {
+      const starts = parseStartsFrontmatter(text)?.trim() || null
+      const ends = parseEndsFrontmatter(text)?.trim() || null
+      const countRaw = parseCountFrontmatter(text)
+      if (starts && !parseLocalDate(starts)) {
+        await log(`schedule ${name} skipped: invalid starts (${starts})`)
+        continue
+      }
+      if (ends && !parseLocalDate(ends)) {
+        await log(`schedule ${name} skipped: invalid ends (${ends})`)
+        continue
+      }
+      const count = countRaw !== null ? parseCountValue(countRaw) : null
+      if (countRaw !== null && count === null) {
+        await log(`schedule ${name} skipped: invalid count (${countRaw})`)
+        continue
+      }
+      const runs = parseRunsValue(parseRunsFrontmatter(text)) ?? 0
+      if (starts && today < starts) continue
+      if (ends && today > ends) continue
+      if (count !== null && runs >= count) continue
       if (cronMatches(cron, now)) {
         await log(`firing: ${name} (${cron}) for ${ctx.botName}`)
-        due.push({ name, oneTime: false })
+        due.push({ name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined })
       }
       continue
     }
@@ -147,7 +168,11 @@ export async function tickOne(
 
   // A one-time schedule is stamped `ran` BEFORE it is handed over: it must happen at most once, so a run
   // that fails is reported, never retried on the next tick (that would fire it every minute for 12 hours).
-  for (const d of due) if (d.oneTime) await markOneTime(ctx.botDir, d.name, 'ran', now.toISOString())
+  // Likewise, a repeating schedule with `count:` increments `runs:` before handover.
+  for (const d of due) {
+    if (d.oneTime) await markOneTime(ctx.botDir, d.name, 'ran', now.toISOString())
+    else if (d.countTarget !== undefined) await markCronRun(ctx.botDir, d.name, d.countTarget)
+  }
 
   // One schedule does not wait on another, but the tick waits for all of them.
   const ran = await Promise.allSettled(due.map(d => runFn(ctx, d.name, log)))

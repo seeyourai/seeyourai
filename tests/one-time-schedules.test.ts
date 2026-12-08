@@ -260,16 +260,16 @@ describe('scheduleRoutes and form state for one-time schedules', () => {
   })
 
   test('formTarget, formProblem, and formFromSource handle once mode', () => {
-    const f = { ...blankForm('helperbot', NOW), title: 'Dentist', mode: 'once' as const, date: '2026-12-10', time: '08:00', prompt: 'Go.' }
+    const f = { ...blankForm('helperbot', NOW), title: 'Dentist', repeat: 'once' as const, starts: '2026-12-10', time: '08:00', prompt: 'Go.' }
     expect(formProblem(f, 'create', NOW)).toBeNull()
     expect(formTarget(f, NOW)).toEqual({ at: '2026-12-10T08:00', words: 'once, Thu Dec 10 8:00 AM' })
 
-    const past = { ...f, date: '2026-12-08', time: '08:00' }
+    const past = { ...f, starts: '2026-12-08', time: '08:00' }
     expect(formProblem(past, 'create', NOW)).toMatch(/past/)
 
     const loaded = formFromSource(blankForm('helperbot', NOW), { cron: null, at: '2026-12-10T08:00' })
-    expect(loaded.mode).toBe('once')
-    expect(loaded.date).toBe('2026-12-10')
+    expect(loaded.repeat).toBe('once')
+    expect(loaded.starts).toBe('2026-12-10')
     expect(loaded.time).toBe('08:00')
   })
 })
