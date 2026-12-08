@@ -5,6 +5,7 @@ import { api, type TermSessions } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { TerminalRenderer } from '../components/TerminalRenderer.tsx'
 import { ErrorBox, Loading } from '../components/basics.tsx'
+import { AttachHint } from '../components/AttachHint.tsx'
 import { CommandInput } from '../components/CommandInput.tsx'
 
 // Spawn a standalone ad-hoc session — a Claude (or any command) in a fresh tmux
@@ -144,6 +145,8 @@ function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
           <TerminalRenderer content={pane.data.text} label={pane.data.session} emptyText={running ? '(waiting for output)' : '(session not running)'} />
         </div>
       )}
+
+      {pane.data?.attach && running && <AttachHint host={pane.data.attach.host} command={pane.data.attach.command} />}
 
       <div className="row gap-2 mt-2.5 items-start">
         <CommandInput

@@ -669,7 +669,9 @@ export interface BoardFeedPage { bot?: string; events: FeedEvent[]; next?: strin
 export interface TermSession { name: string; running: boolean }
 export interface AdhocSession { name: string; running?: boolean }
 export interface TermSessions { bots: TermSession[]; adhoc: AdhocSession[] }
-export interface TermPane { bot: string; session: string; running: boolean; adhoc: boolean; text: string }
+export interface TermPane { bot: string; session: string; running: boolean; adhoc: boolean; text: string
+  /** How to open this session at a terminal on the computer it runs on (built by the server). */
+  attach?: { host: string; command: string } }
 
 
 export interface InboxThread { bot: string; last: string; total: number; unread: number }

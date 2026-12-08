@@ -2,8 +2,9 @@
 // one, and standalone Claude Code sessions started and ended from the dashboard.
 
 import { randomBytes } from 'node:crypto'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { botRoster, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { attachCommand } from '../lib/system/tmux-attach.ts'
 import { capturePane, killSession, listSessions, newSession, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
 import { failed, homeOf, knownBots, nostore, type RouteCtx } from './route-kit.ts'
 import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
@@ -79,7 +80,7 @@ export async function terminalRoutes(req: Request, url: URL, _ctx: RouteCtx, o: 
       }
       const text = running ? await capturePane(session, { scrollbackLines: 500 }) : null
       return Response.json(
-        { bot: name, session, running, adhoc: isAdhoc, text: text ?? '' },
+        { bot: name, session, running, adhoc: isAdhoc, text: text ?? '', attach: { host: hostname().split('.')[0] || hostname(), command: attachCommand(session) } },
         nostore,
       )
     } catch (err) {
