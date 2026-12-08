@@ -6,6 +6,7 @@
 // model; seconds on a big machine, so nothing waits on it to draw).
 
 import { displayNameOf } from '../lib/bot/display-name.ts'
+import { descriptionOf } from '../lib/bot/about.ts'
 import { USERNAME_KEY } from '../lib/bot/bot-username.ts'
 import { readFile } from 'node:fs/promises'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
@@ -88,6 +89,8 @@ export interface BotBrief {
   picture: string
   /** BOT_DISPLAY_NAME from the .env: what a person sees for it (lib/bot/display-name.ts). Absent = none, so its ID (`bot`) shows. */
   displayName?: string
+  /** BOT_DESCRIPTION from the .env: one-line description (lib/bot/about.ts). Absent = none. */
+  description?: string
   /** What people @ and mail it (BOT_USERNAME); absent = its name. */
   username?: string
   /** The version of the still of its own avatar (lib/bot/avatar.ts ownStill), when it has one: pages draw
@@ -214,6 +217,7 @@ async function readBrief(
   let emoji = ''
   let picture = ''
   let displayName = ''
+  let description = ''
   let username = ''
   let providerModel: string | undefined
   let projects: string | undefined = claudeProjectsDir
@@ -227,6 +231,7 @@ async function readBrief(
     const chosen = parsePicture(raw.BOT_PICTURE)
     picture = chosen ? formatPicture(chosen) : ''
     displayName = displayNameOf(raw)
+    description = descriptionOf(raw)
     username = (raw[USERNAME_KEY] || '').trim()
     if (raw.BOT_PROVIDER) providerModel = raw.BOT_PROVIDER_MODEL
     const p = resolveProvider({ raw, ambient: process.env, seeyouraiHome: home, botName: s.bot, botCmd: raw.BOT_CMD || 'claude' })
@@ -275,6 +280,7 @@ async function readBrief(
       emoji,
       picture,
       ...(displayName ? { displayName } : {}),
+      ...(description ? { description } : {}),
       ...(username && username !== s.bot ? { username } : {}),
       ...(still ? { avatarStill: still.version } : {}),
       ...(updateReady ? { updateReady } : {}),

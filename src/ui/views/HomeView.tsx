@@ -73,6 +73,7 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
           <UpdateReadyTag bot={b} />
           {b.provider?.error && <span className="tag err" title={b.provider.error}>broken</span>}
         </span>
+        {b.description && <span className="block truncate text-xs text-muted-foreground" data-testid="botrow-description">{b.description}</span>}
         <span className="last">{rowLine(b, f)}</span>
       </span>
       <span className="when">{lastTs(b) ? chatWhen(lastTs(b)!, now) : ''}</span>

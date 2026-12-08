@@ -7,7 +7,7 @@ import type { ReactNode } from 'react'
 import { ReachButtons } from './ReachButtons.tsx'
 import { useBotLabel } from '../useBotLabel.ts'
 
-export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = true, runs }: {
+export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = true, runs, description }: {
   /** The page's bot (`name@host` for one on another computer): what the picture is looked up by. */
   bot: string
   /** Its ID (the bare name, no `@host`): shown quietly after its display name, and what the buttons use. */
@@ -21,6 +21,8 @@ export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = 
   reach?: boolean
   /** What it runs on (BotRuns): a small line under the name. */
   runs?: ReactNode
+  /** One-line description under the agent's name. */
+  description?: string
 }) {
   const remote = bot.includes('@')
   const shown = useBotLabel(bot, name)
@@ -31,6 +33,7 @@ export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = 
         <h1 className="m-0 min-w-0 flex flex-wrap items-baseline [overflow-wrap:anywhere] text-[22px] leading-tight tracking-[-0.02em]">
           {shown}<span className="botname-host text-[16px]" {...(shown !== name ? { 'data-testid': 'bot-id' } : {})}>{shown !== name ? `\u00a0${name}` : ''}@{host ?? '…'}</span>
         </h1>
+        {description && <p className="m-0 truncate text-sm text-muted-foreground" data-testid="bot-description">{description}</p>}
         {runs}
       </div>
       <span className="flex-auto" />

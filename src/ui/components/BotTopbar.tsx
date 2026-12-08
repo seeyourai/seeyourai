@@ -27,6 +27,7 @@ export function BotTopbar({ bot }: { bot: string }) {
       <BotPicture bot={bot} picture={brief?.picture} emoji={brief?.emoji} size="sm" className="size-8" status={brief ? rowMark(factsOf(brief)) : undefined} />
       <div className="topbar-bot-text">
         <h1 className="topbar-bot-name" title={`${shown !== name ? `${shown} · ` : ''}${name}@${host ?? '…'}`}>{shown}<span className="botname-host" {...(shown !== name ? { 'data-testid': 'bot-id' } : {})}>{shown !== name ? `\u00a0${name}` : ''}@{host ?? '…'}</span></h1>
+        {brief?.description && <span className="truncate text-[11px] text-faint" data-testid="topbar-description">{brief.description}</span>}
         <BotRuns bot={brief} />
       </div>
       {reach && <ReachButtons bot={name} host={parts?.host} />}

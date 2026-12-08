@@ -88,15 +88,15 @@ describe("a card's page, in the address", () => {
 })
 
 describe('the tab bar', () => {
-  test('six tabs in order, Chat first, the open one marked', () => {
+  test('seven tabs in order, Chat first, the open one marked', () => {
     const html = renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'schedules' }))
-    expect(hrefs(html)).toEqual(['/bot/helperbot', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory', '/bot/helperbot/settings'])
-    expect([...html.matchAll(/>([A-Z][a-z]+)</g)].map(m => m[1])).toEqual(['Chat', 'Board', 'Activity', 'Schedules', 'Memory', 'Settings'])
+    expect(hrefs(html)).toEqual(['/bot/helperbot', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory', '/bot/helperbot/about', '/bot/helperbot/settings'])
+    expect([...html.matchAll(/>([A-Z][a-z]+)</g)].map(m => m[1])).toEqual(['Chat', 'Board', 'Activity', 'Schedules', 'Memory', 'About', 'Settings'])
     expect(html.match(/class="[^"]*bot-tab on"[^>]*>([A-Za-z]+)</)?.[1]).toBe('Schedules')
     expect(html.match(/bot-tab on/g)).toHaveLength(1)
     // Shared Tabs: one tablist, each tab a link with role=tab, the open one selected and the page's current link.
     expect(html).toContain('role="tablist"')
-    expect(html.match(/role="tab"/g)).toHaveLength(6)
+    expect(html.match(/role="tab"/g)).toHaveLength(7)
     expect(html.match(/aria-selected="true"/g)).toHaveLength(1)
     expect(html.match(/aria-current="page"/g)).toHaveLength(1)
     expect(html).not.toContain('<nav')
