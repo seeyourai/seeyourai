@@ -8,7 +8,7 @@ import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import type { BotProvider } from '../src/lib/bot/provider.ts'
 import { autosync, pushWithRebase, watchdogSyncRepo } from '../src/commands/sync.ts'
-import { provisionAgentFolder, provisionHooks, provisionSkills, provisionTelegramEnv, provisionTelegramPluginOff, provisionTelegramServer } from '../src/commands/bot-folder.ts'
+import { provisionAgentFolder, provisionHooks, provisionMcpApproval, provisionSkills, provisionTelegramEnv, provisionTelegramPluginOff, provisionTelegramServer } from '../src/commands/bot-folder.ts'
 import { mkdtemp } from './tmp'
 
 async function git(dir: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -1144,6 +1144,58 @@ describe('provisionAgentFolder', () => {
       expect(lines).toHaveLength(1)
     } finally {
       await rm(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('provisionMcpApproval (our own servers are pre-approved, nothing else)', () => {
+  const ours = { mail: { command: 'bun', args: ['/h/channels/mail/server.ts'] }, web: { command: 'helper', args: ['internal', 'channel', 'web'] } }
+  const setup = async (mcp: unknown, settings?: unknown) => {
+    const root = await tempDir()
+    await writeFile(join(root, '.mcp.json'), JSON.stringify({ mcpServers: mcp }))
+    if (settings !== undefined) {
+      await mkdir(join(root, '.claude'), { recursive: true })
+      await writeFile(join(root, '.claude', 'settings.local.json'), typeof settings === 'string' ? settings : JSON.stringify(settings))
+    }
+    return root
+  }
+  const run = async (root: string) => provisionMcpApproval(makeTestCtx('mcp', { botDir: root, harnessDir: root }))
+  const read = async (root: string) => JSON.parse(await readFile(join(root, '.claude', 'settings.local.json'), 'utf8'))
+
+  test('names only our servers, keeps other keys, and is idempotent', async () => {
+    const root = await setup({ ...ours, mine: { command: 'cat' } }, { model: 'opus', enabledMcpjsonServers: ['mine'] })
+    try {
+      await run(root)
+      expect(await read(root)).toEqual({ model: 'opus', enabledMcpjsonServers: ['mine', 'mail', 'web'] })
+      const before = await readFile(join(root, '.claude', 'settings.local.json'), 'utf8')
+      await run(root)
+      expect(await readFile(join(root, '.claude', 'settings.local.json'), 'utf8')).toBe(before)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('creates the file, never uses enableAllProjectMcpServers, and skips a hand-written look-alike', async () => {
+    const root = await setup({ mail: ours.mail, web: { command: 'cat' } })
+    try {
+      await run(root)
+      expect(await read(root)).toEqual({ enabledMcpjsonServers: ['mail'] })
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a server the user disabled stays off; unreadable settings are left alone', async () => {
+    const root = await setup(ours, { disabledMcpjsonServers: ['web'] })
+    const bad = await setup(ours, '{ nope')
+    try {
+      await run(root)
+      expect(await read(root)).toEqual({ disabledMcpjsonServers: ['web'], enabledMcpjsonServers: ['mail'] })
+      await run(bad)
+      expect(await readFile(join(bad, '.claude', 'settings.local.json'), 'utf8')).toBe('{ nope')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+      await rm(bad, { recursive: true, force: true })
     }
   })
 })

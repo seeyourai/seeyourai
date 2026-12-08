@@ -278,6 +278,43 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
   await ensureGitignoreLine(giti, '/settings.local.json')
 }
 
+const OWN_MCP_SERVERS = ['mail', 'web', 'scheduler', 'telegram']
+
+// Claude Code asks "N new MCP servers found in this project" the first time it sees a server in a
+// .mcp.json, and waits for a person (Esc switches them all off). The servers seeyourai wrote there
+// itself are approved for it, by name, in the bot's own .claude/settings.local.json
+// (enabledMcpjsonServers). Only entries that are ours (isChannelServerSpec) are named, never
+// enableAllProjectMcpServers; a name the user put in disabledMcpjsonServers stays off, and every
+// other key is kept. Unreadable JSON in either file is left as it is.
+export async function provisionMcpApproval(ctx: BotContext): Promise<void> {
+  let servers: Record<string, unknown>
+  try {
+    servers = JSON.parse(await readFile(join(ctx.botDir, '.mcp.json'), 'utf8'))?.mcpServers ?? {}
+  } catch {
+    return
+  }
+  const file = join(ctx.botDir, '.claude', 'settings.local.json')
+  let settings: Record<string, unknown> = {}
+  const raw = await readFile(file, 'utf8').catch(() => null)
+  if (raw !== null && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
+      settings = parsed as Record<string, unknown>
+    } catch {
+      return
+    }
+  }
+  const names = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  const enabled = names(settings.enabledMcpjsonServers)
+  const disabled = names(settings.disabledMcpjsonServers)
+  const add = OWN_MCP_SERVERS.filter(n => isChannelServerSpec(servers[n], n) && !enabled.includes(n) && !disabled.includes(n))
+  if (!add.length) return
+  await mkdir(join(ctx.botDir, '.claude'), { recursive: true })
+  await writeFileAtomic(file, JSON.stringify({ ...settings, enabledMcpjsonServers: [...enabled, ...add] }, null, 2) + '\n')
+  await ensureGitignoreLine(join(ctx.botDir, '.claude', '.gitignore'), '/settings.local.json')
+}
+
 // Skills + hooks. A bot launched with `--restricted` ignores project settings and has no
 // Skill tool, so it gets neither, and sends no back-online ping: the log says so.
 export async function provisionAgentFolder(ctx: BotContext, log: Logger): Promise<void> {
@@ -287,5 +324,6 @@ export async function provisionAgentFolder(ctx: BotContext, log: Logger): Promis
   }
   await provisionSkills(ctx)
   await provisionHooks(ctx)
+  await provisionMcpApproval(ctx)
 }
 
