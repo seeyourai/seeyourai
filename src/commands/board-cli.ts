@@ -17,6 +17,7 @@
 //   accept <id>                          accept an idea into the queue (it gets a task id)
 //   link <id> <url> [--label L] [--remove]   attach a web link (a pull request, a doc) to the card, or take it off
 //   add and done may take --link <url> (repeat for more)
+//   summary [--json]                     what is going on across EVERY bot's board (all computers): in progress, done in the last 24h, waiting on the person
 //   prefix [NEW] [--dry-run]             show the board's id prefix, or rename it (task-12 becomes sya-12; the old ids keep working)
 //   edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]
 //
@@ -29,6 +30,7 @@ import { sep } from 'node:path'
 import { botRefs, resolveBotRef, type BotRef } from '../lib/bot/bot-roster.ts'
 import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, defaultPrefix, isDone, loadBoard, resolveCardId, type Board, type BoardAction, type BoardTask } from '../lib/bot/board.ts'
 import type { FeedLimits } from '../lib/bot/board-feed.ts'
+import { gatherSummary, summaryJson, summaryText, type RemoteWork } from './board-summary.ts'
 import { renameBoardPrefix, type PrefixResult } from '../lib/bot/board-prefix.ts'
 
 export interface BoardCliDeps {
@@ -39,13 +41,15 @@ export interface BoardCliDeps {
   now: () => Date
   /** The feed file's limits; a test passes small ones. */
   feed?: FeedLimits
+  /** The other computers' work, for `summary` (the dashboard's /api/board/work); absent = this computer only. */
+  remote?: () => Promise<RemoteWork | null>
 }
 
 export interface BoardCliResult { text: string; code: number }
 
 class CliError extends Error {}
 
-const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept', 'link', 'prefix']
+const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept', 'link', 'prefix', 'summary']
 
 // ---------------------------------------------------------------- arguments
 
@@ -183,6 +187,12 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   const verb = args[0]
   if (!verb || !VERBS.includes(verb)) throw new CliError(`${verb ? `unknown verb '${verb}'. ` : ''}usage: seeyourai board ${VERBS.join('|')} (seeyourai board --help)`)
   const rest = args.slice(1)
+  if (verb === 'summary') {
+    const sp = parseFlags(rest, [], ['json'])
+    if (sp.pos.length) throw new CliError("too many arguments for 'summary'")
+    const s = await gatherSummary({ home: d.home, now: d.now, remote: d.remote })
+    return sp.flags.has('json') ? JSON.stringify(summaryJson(s), null, 2) : summaryText(s)
+  }
   const edits = verb === 'edit'
   const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
     ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])

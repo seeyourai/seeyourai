@@ -517,6 +517,8 @@ shown only for a bot that can be reached. While a call (Live talk) is on, Talk i
 dashboard at the same path, using the address `Computers` already knows; when there is none, the line
 stays text.
 
+**Asking "what's up?".** Ask any bot, in a chat or on a call, "what's up?" (or "what's going on?", "status?") and it answers from every bot's board, on every computer, not only its own: what is waiting on you first, then what each bot has in progress, then what got done in the last day, in a few spoken sentences. It reads this with `seeyourai board summary`, which you can run yourself: plain text (no card ids, each list capped at five with "+N more"), or `--json` for a script (counts, the first five cards of each list with their ids, and any computer it could not reach). Another computer's bots come through this computer's dashboard, so it needs to be running for them to appear; a computer that does not answer is named in one line and the rest still shows. A bot on another computer shows what is in progress and finished; "waiting on you" there covers its In Progress and To Do cards that are assigned to you.
+
 ## The Schedules page
 
 A schedule is a file, `schedules/<name>.md` in a bot's folder: a `cron:` line, the prompt as the body, and
