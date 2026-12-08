@@ -136,6 +136,9 @@ describe('the list drawn', () => {
     // Every row has the ⋯ that opens its menu (Move to group is in it, bot-menu.test.ts).
     expect(html).toContain('aria-label="More for helperbot"')
     expect(html).toContain('aria-label="More for gardenbot"')
+    // The ⋯ floats over the row's edge: no reserved gap (so the chip stays flush right), except on touch.
+    expect(html).toContain('group-has-data-[sidebar=menu-action]/menu-item:pr-2')
+    expect(html).toContain('pointer-coarse:group-has-data-[sidebar=menu-action]/menu-item:pr-10')
     expect(html).toContain('data-testid="group-new"')
   })
 })

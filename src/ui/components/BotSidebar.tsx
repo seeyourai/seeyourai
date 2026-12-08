@@ -39,7 +39,8 @@ import {
 /** The page shown, as the list needs it (App.tsx Route). */
 export interface SidebarRoute extends ListRoute { tab: PageId }
 
-const ROW = 'h-auto min-h-14 gap-3 py-2 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:min-h-0 group-data-[collapsible=icon]:p-0.5! group-data-[collapsible=icon]:justify-center'
+// The row's menu button (BotRowMenu) floats over its right edge, so shadcn's reserved gap is off; only a touch screen, where the button is always shown, keeps one.
+const ROW = 'h-auto min-h-14 gap-3 py-2 group-has-data-[sidebar=menu-action]/menu-item:pr-2 pointer-coarse:group-has-data-[sidebar=menu-action]/menu-item:pr-10 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:min-h-0 group-data-[collapsible=icon]:p-0.5! group-data-[collapsible=icon]:justify-center'
 
 /** One bot's row. */
 function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void; groups?: BotGroupsApi }) {
@@ -64,7 +65,7 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
           {/* Working is said by the picture's mark too; beside a needs-you it would squeeze the name, so it gives way. */}
           {f.working && !f.needsYou && <span className="flex-none text-[12px] text-ok">Working</span>}
           {word && <span className="flex-none text-[12px] text-faint">{word}</span>}
-          <span className="ml-auto flex flex-none items-center gap-1 pl-1">
+          <span className="ml-auto flex flex-none items-center gap-1 pl-1 pointer-fine:group-focus-within/menu-item:opacity-0 pointer-fine:group-hover/menu-item:opacity-0">
             {unread > 0 && <span className="min-w-5 rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-(--on-brand)" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{badgeText(unread)}</span>}
             {f.needsYou && <Badge variant="attention">needs you</Badge>}
           </span>
@@ -75,7 +76,7 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
   )
   return (
     <BotRowMenu b={b} name={name} href={href} groups={groups} onPick={onPick}>
-      <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={`${ROW} pr-10`}>
+      <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={ROW}>
         {href
           ? <Link to={href} current={current} aria-label={label} onClick={onPick}>{body}</Link>
           : <span aria-label={label} aria-disabled title={`${name} cannot be reached now`}>{body}</span>}
