@@ -18,6 +18,7 @@ import { selfBinDirs, toolDirs } from '../system/tool-dirs.ts'
 import { applyProviderEnv, dropLeakedProviderEnv, providerBotCmd, resolveProvider, type BotProvider } from './provider.ts'
 import { HARNESS_KEY, harnessOf, type HarnessKind } from '../harness/harness.ts'
 import { applyAgyEnv } from '../harness/antigravity.ts'
+import { applyGrokEnv } from '../harness/grok.ts'
 
 export const NOTIFY_CMD_INTERNAL_TELEGRAM = 'internal:telegram'
 
@@ -244,6 +245,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   // The channels write the bot's conversations into its repo (docs/SYNC.md). Both ways, like the above.
   childEnv.HISTORY_TO_REPO = historyEnabled(raw) ? 'on' : 'off'
   if (harness === 'antigravity') applyAgyEnv(childEnv, stateDir)
+  if (harness === 'grok') applyGrokEnv(childEnv, stateDir)
 
   return {
     seeyouraiHome,

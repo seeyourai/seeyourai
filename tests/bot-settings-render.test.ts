@@ -133,3 +133,38 @@ describe('an Antigravity bot on the Settings tab', async () => {
     expect(src).toContain('No channels declared')
   })
 })
+
+describe('a Grok Build bot on the Settings tab', async () => {
+  const ui = (f: string) => import(`../src/ui/${f}`)
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { GrokRunsOn } = (await ui('components/ProviderPanel.tsx')) as { GrokRunsOn: () => import('react').ReactElement }
+  const { GrokReach, otherToolIn } = (await ui('components/BotSettings.tsx')) as {
+    GrokReach: (p: { channels: string[] }) => import('react').ReactElement
+    otherToolIn: (e: { key: string; value: string }[]) => string | null
+  }
+
+  test('Runs on says Grok Build, with no Claude or Ollama choice', () => {
+    const h = renderToStaticMarkup(createElement(GrokRunsOn))
+    expect(h).toContain('<b>Grok Build</b>')
+    expect(h).not.toContain('type="radio"')
+    expect(h).not.toContain('Ollama')
+  })
+  test('Reachability names mail and web and says Telegram does not reach it', () => {
+    const h = renderToStaticMarkup(createElement(GrokReach, { channels: ['mail', 'web'] }))
+    expect(h).toContain('>mail<')
+    expect(h).toContain('Telegram does not reach')
+  })
+  test('a grok or Antigravity bot gets no Telegram settings; a Claude bot does', async () => {
+    const { shownGroups } = (await ui('components/BotSettings.tsx')) as { shownGroups: (e: { key: string; value: string; masked?: boolean }[]) => { title: string }[] }
+    const tg = (h: string) => shownGroups([{ key: 'BOT_HARNESS', value: h }, { key: 'TELEGRAM_BOT_TOKEN', value: '', masked: true }]).some(g => /telegram/i.test(g.title))
+    expect(tg('grok')).toBe(false)
+    expect(tg('antigravity')).toBe(false)
+    expect(tg('')).toBe(true)
+  })
+  test('BOT_HARNESS picks the panel', () => {
+    expect(otherToolIn([{ key: 'BOT_HARNESS', value: 'Grok' }])).toBe('grok')
+    expect(otherToolIn([{ key: 'BOT_HARNESS', value: 'agy' }])).toBe('antigravity')
+    expect(otherToolIn([{ key: 'BOT_HARNESS', value: '' }])).toBeNull()
+  })
+})

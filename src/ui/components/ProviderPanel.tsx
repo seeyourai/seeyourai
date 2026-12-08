@@ -81,6 +81,18 @@ export function AgyRunsOn() {
   )
 }
 
+/** A Grok Build bot's "Runs on": shown, not chosen (BOT_HARNESS=grok in its .env, docs/GROK.md). */
+export function GrokRunsOn() {
+  return (
+    <Card size="sm" className="mb-3 gap-0 px-3.5" data-testid="provider-panel">
+      <Section title="Runs on">
+        <div className="flex min-h-8 items-center gap-1.5 text-[13px]" data-testid="runs-on-grok"><b>Grok Build</b><span className="text-[11px] text-faint">xAI’s grok CLI, experimental</span></div>
+        <div className="text-[11px] text-faint">Chosen by BOT_HARNESS in the keys below. Its model is grok’s own default unless BOT_CMD names one with -m.</div>
+      </Section>
+    </Card>
+  )
+}
+
 export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: number; onSaved: () => void }) {
   const [state, setState] = useState<ProviderState | null>(null)
   const [list, setList] = useState<ModelList | null>(null)

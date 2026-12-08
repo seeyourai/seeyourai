@@ -7,6 +7,7 @@ import { resolveBotContext } from '../lib/bot/config.ts'
 import { cmdInject } from '../commands/inject.ts'
 import { cmdReplyFallback } from '../commands/reply-fallback.ts'
 import { cmdAgyHook } from '../commands/agy-hook.ts'
+import { cmdGrokHook } from '../commands/grok-hook.ts'
 import { runWatchdogLoop } from '../commands/watchdog.ts'
 import { switchDefaultBypassAt } from '../commands/bot-permissions.ts'
 import { notifyRestart } from '../commands/notify.ts'
@@ -22,7 +23,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'channel', 'asset', 'daemon-unit'].includes(args[0] ?? ''),
+  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'channel', 'asset', 'daemon-unit'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -88,6 +89,12 @@ async function cmdInternal(args: string[]): Promise<void> {
   // An Antigravity bot's lifecycle hook (PreInvocation, Stop): answers agy, never fails.
   if (sub === 'agy-hook') {
     await cmdAgyHook(args.slice(1))
+    process.exit(0)
+  }
+
+  // A Grok Build bot's lifecycle hook (Stop and friends): answers grok, never fails.
+  if (sub === 'grok-hook') {
+    await cmdGrokHook(args.slice(1))
     process.exit(0)
   }
 

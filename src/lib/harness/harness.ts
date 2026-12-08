@@ -1,6 +1,7 @@
 // Which agent tool a bot runs in its session, and the few things the rest of seeyourai has to ask
 // that tool about. Today every bot runs Claude Code; BOT_HARNESS=antigravity runs Google's
-// Antigravity CLI (`agy`) instead, which is experimental (docs/ANTIGRAVITY.md).
+// Antigravity CLI (`agy`) instead, which is experimental (docs/ANTIGRAVITY.md), and BOT_HARNESS=grok
+// runs xAI's Grok Build (`grok`), also experimental (docs/GROK.md).
 //
 // One answer per question, so a caller never tests the tool by name for these: its name for
 // people and what to launch when BOT_CMD is empty. The rest of what differs (launch, delivery,
@@ -11,7 +12,7 @@ import type { EnvRecord } from '../bot/env-file.ts'
 
 export const HARNESS_KEY = 'BOT_HARNESS'
 
-export const HARNESS_KINDS = ['claude-code', 'antigravity'] as const
+export const HARNESS_KINDS = ['claude-code', 'antigravity', 'grok'] as const
 export type HarnessKind = (typeof HARNESS_KINDS)[number]
 
 export interface Harness {
@@ -34,6 +35,13 @@ export const ANTIGRAVITY: Harness = {
   defaultCmd: 'agy --dangerously-skip-permissions',
 }
 
+/** No `-m`: grok picks its own default model; the owner can add `-m <model>` in BOT_CMD. */
+export const GROK: Harness = {
+  kind: 'grok',
+  label: 'Grok Build',
+  defaultCmd: 'grok --always-approve --no-alt-screen',
+}
+
 export interface HarnessChoice {
   harness: Harness
   /** The declaration names a tool this seeyourai does not know: it is not launched. */
@@ -46,6 +54,8 @@ const NAMES: Record<string, Harness> = {
   'claude-code': CLAUDE_CODE,
   antigravity: ANTIGRAVITY,
   agy: ANTIGRAVITY,
+  grok: GROK,
+  'grok-build': GROK,
 }
 
 /** The tool a declaration asks for. Unset is Claude Code, as before there was a choice. */

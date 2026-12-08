@@ -39,6 +39,7 @@ import { createLastActivityCache, newestActivity, readNewestChannelItem, type La
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
 import { AGY_CHANNELS } from './agy-watchdog.ts'
+import { GROK_CHANNELS, GROK_STATE } from '../lib/harness/grok.ts'
 import { AGY_STATE, agyWorking, parseAgyState } from '../lib/harness/antigravity.ts'
 import { readFileSync } from 'node:fs'
 
@@ -76,7 +77,7 @@ export interface BotBrief {
   provider?: { name: string; error?: string }
   /** Runs another agent tool than Claude Code (BOT_HARNESS, lib/harness/harness.ts). Absent = Claude Code,
    *  and an older host never sends it. Its model and busy state come from that tool's hooks, not a transcript. */
-  harness?: 'antigravity'
+  harness?: 'antigravity' | 'grok'
   /** How messages reach it: pushed over channels or typed in, and why (lib/channels/delivery.ts).
    *  `error`: they are being lost, or the launch command is wrong. */
   delivery?: DeliveryStatus
@@ -244,12 +245,13 @@ async function readBrief(
   const typedWeb = (providerModel !== undefined || delivery.mode === 'typed') && webServer
   const status = await botChannelStatus(s.bot, session, botCmd, procRows, { mcpWeb: typedWeb }).catch(() => null)
   // An Antigravity bot's BOT_CMD names no channel: its mail and web servers are its plugin's (agy-watchdog.ts).
-  const channels = harnessOf(raw).harness.kind === 'antigravity' ? [...AGY_CHANNELS] : channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram'))
+  const tool = harnessOf(raw).harness.kind
+  const channels = tool === 'antigravity' ? [...AGY_CHANNELS] : tool === 'grok' ? [...GROK_CHANNELS] : channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram'))
   const updateReady = s.running && (await isStale(home, session))
   const queued = sharedRestartQueue()?.stateOf(s.bot)
   const wkey = `${s.bot}\0${s.dir}`
   // An Antigravity bot says busy or idle through its hooks' state file; its screen is not read.
-  const agy = harnessOf(raw).harness.kind === 'antigravity' ? agyBrief(s) : undefined
+  const agy = tool === 'antigravity' ? agyBrief(s, AGY_STATE) : tool === 'grok' ? agyBrief(s, GROK_STATE) : undefined
   if (s.running && !agy) workingCache.touch(wkey, session); else workingCache.drop(wkey)
   const working = s.running && (agy ? agy.working : workingCache.peek(wkey) === true)
   return {
@@ -262,7 +264,7 @@ async function readBrief(
       model: providerModel || modelOf(botCmd) || 'system-default',
       effort: effortOf(botCmd) ?? 'session-default',
       ...(agy ? agy.model : provider ? {} : cachedModel(s, projects, botCmd, raw)),
-      ...(agy ? { harness: 'antigravity' as const } : {}),
+      ...(agy && (tool === 'antigravity' || tool === 'grok') ? { harness: tool } : {}),
       // A provider bot launches without Telegram (providerBotCmd), so it is not one of its channels.
       channels: typedWeb && !channels.includes('web') ? [...channels, 'web'] : channels,
       ...(typedWeb ? { typedWeb: true } : {}),
@@ -285,11 +287,11 @@ async function readBrief(
   }
 }
 
-/** An Antigravity bot's model and busy state, from the state file its hooks write (lib/harness/antigravity.ts). One small read. */
-function agyBrief(s: { dir: string; running: boolean }): { working: boolean; model: Partial<BotBrief> } {
+/** An Antigravity or Grok Build bot's model and busy state, from the state file its hooks write (lib/harness/antigravity.ts, grok.ts). One small read. */
+function agyBrief(s: { dir: string; running: boolean }, file: string): { working: boolean; model: Partial<BotBrief> } {
   let text: string | null = null
   try {
-    text = readFileSync(join(s.dir, '.watchdog', AGY_STATE), 'utf8')
+    text = readFileSync(join(s.dir, '.watchdog', file), 'utf8')
   } catch {
     // no hook has run yet
   }

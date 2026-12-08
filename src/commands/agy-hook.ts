@@ -7,7 +7,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
-import { AGENT_INBOX, AGY_STATE, DELIVERED, decideAgyHook, type Pending } from '../lib/harness/antigravity.ts'
+import { AGENT_INBOX, AGY_STATE, DELIVERED, decideAgyHook, type HookAnswer, type Pending } from '../lib/harness/antigravity.ts'
 
 /** What waits in the agent inbox, oldest first. A file that is not a message is left alone. */
 export function readPending(inbox: string): Pending[] {
@@ -32,8 +32,19 @@ export function readPending(inbox: string): Pending[] {
   return out
 }
 
+/** What differs between the tools whose hooks hand over the agent inbox (Antigravity, Grok Build). */
+export interface HookKind {
+  decide: (event: string, payload: Record<string, unknown>, pending: Pending[], now: number) => HookAnswer
+  /** The state file the hook writes, in the bot's .watchdog folder. */
+  stateFile: string
+  /** The events that can hand messages over: only for these is the inbox read. */
+  handsOver: string[]
+}
+
+const AGY_HOOKS: HookKind = { decide: decideAgyHook, stateFile: AGY_STATE, handsOver: ['PreInvocation', 'Stop'] }
+
 /** One hook call: returns what to print. `now` and the stdin text come in, so a test drives it. */
-export function runAgyHook(event: string, botDir: string, stdin: string, now: number = Date.now()): string {
+export function runHook(kind: HookKind, event: string, botDir: string, stdin: string, now: number = Date.now()): string {
   try {
     let payload: Record<string, unknown> = {}
     try {
@@ -44,8 +55,8 @@ export function runAgyHook(event: string, botDir: string, stdin: string, now: nu
     }
     const stateDir = join(botDir, '.watchdog')
     const inbox = join(stateDir, AGENT_INBOX)
-    const pending = event === 'PreInvocation' || event === 'Stop' ? readPending(inbox) : []
-    const ans = decideAgyHook(event, payload, pending, now)
+    const pending = kind.handsOver.includes(event) ? readPending(inbox) : []
+    const ans = kind.decide(event, payload, pending, now)
     // Claimed by rename: a message is handed over once, even if two hooks race.
     const handed: string[] = []
     if (ans.take.length) {
@@ -62,15 +73,17 @@ export function runAgyHook(event: string, botDir: string, stdin: string, now: nu
     }
     if (ans.state) {
       mkdirSync(stateDir, { recursive: true })
-      writeFileAtomicSync(join(stateDir, AGY_STATE), `${JSON.stringify(ans.state)}\n`)
+      writeFileAtomicSync(join(stateDir, kind.stateFile), `${JSON.stringify(ans.state)}\n`)
     }
     // Only what was really claimed is handed over.
-    if (handed.length !== ans.take.length) return JSON.stringify(decideAgyHook(event, payload, pending.filter(p => handed.includes(p.name)), now).out)
+    if (handed.length !== ans.take.length) return JSON.stringify(kind.decide(event, payload, pending.filter(p => handed.includes(p.name)), now).out)
     return JSON.stringify(ans.out)
   } catch {
     return '{}'
   }
 }
+
+export const runAgyHook = (event: string, botDir: string, stdin: string, now: number = Date.now()): string => runHook(AGY_HOOKS, event, botDir, stdin, now)
 
 export async function cmdAgyHook(args: string[]): Promise<void> {
   const [event, botDir] = args

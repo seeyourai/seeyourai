@@ -9,7 +9,7 @@ import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { ChannelChips, LinksSection } from './bot-badges.tsx'
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES, parseBotCmd } from '../botcmd.ts'
-import { AgyRunsOn, ProviderPanel } from './ProviderPanel.tsx'
+import { AgyRunsOn, GrokRunsOn, ProviderPanel } from './ProviderPanel.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
@@ -91,7 +91,7 @@ function Toggle({ id, checked, onChange, children }: { id: string; checked: bool
   )
 }
 
-function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; busy: boolean; onSave: (v: string) => void; ollama?: boolean; agy?: boolean }) {
+function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; busy: boolean; onSave: (v: string) => void; ollama?: boolean; agy?: 'antigravity' | 'grok' | null }) {
   const [base, setBase] = useState('claude')
   const [model, setModel] = useState('')
   const [effort, setEffort] = useState('')
@@ -142,7 +142,9 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
           This bot runs on Ollama: its model is chosen above, and channels and --remote-control do nothing.
         </div>
       )}
-      {agy ? (
+      {agy === 'grok' ? (
+        <div className={NOTE}>This bot runs on Grok Build: its launch command is set in its .env (BOT_CMD), and its model is shown in Model above.</div>
+      ) : agy ? (
         <div className={NOTE}>This bot runs on Antigravity: its model is chosen in Model &amp; effort above.</div>
       ) : (<>
       <div className="flex flex-wrap gap-x-3 gap-y-2.5">
@@ -237,6 +239,19 @@ export function ModelEffortPanel({ bot }: { bot: string }) {
     </div>
   )
   if (m.harness === 'antigravity') return <AgyModelPanel bot={bot} m={m} row={row} />
+  if (m.harness === 'grok') {
+    return (
+      <Card className={BOX}>
+        <div className={`${MONO} mb-2`}>Model</div>
+        {row('Running on', m.observed
+          ? <b title={m.observed.model}>{m.observed.model}</b>
+          : <span className="text-faint">not seen yet</span>,
+        m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
+        {row('Launch command', m.configured ?? <span className="text-faint">no -m: Grok Build's default</span>)}
+        <div className={`${NOTE} mt-1.5`}>Grok Build picks its own model unless BOT_CMD names one with -m. Third-party models inside Grok Build are billed separately.</div>
+      </Card>
+    )
+  }
   return (
     <Card className={BOX}>
       <div className={`${MONO} mb-2`}>Model &amp; effort</div>
@@ -436,10 +451,11 @@ export function BotConfigPanel({ bot }: { bot: string }) {
       {err && <ErrorBox error={err} />}
       {entries === null ? <Loading what="config" /> : (
         <div className="mt-2.5">
-          {entries.some(x => x.key === 'BOT_HARNESS' && /^(antigravity|agy)$/i.test(x.value.trim()))
+          {otherToolIn(entries) === 'grok' ? <GrokRunsOn />
+            : otherToolIn(entries) === 'antigravity'
             ? <AgyRunsOn />
             : <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />}
-          {groupConfig(entries).map(g => {
+          {shownGroups(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
             const telegram = g.title === TELEGRAM_GROUP
             const rows = g.items.filter(e => !(e.key === 'BOT_CMD' && !e.masked) && !(telegram && e.key === TELEGRAM_TOKEN))
@@ -457,7 +473,7 @@ export function BotConfigPanel({ bot }: { bot: string }) {
                 )}
                 {g.title === 'Launch command' && <PermissionModePanel bot={bot} edits={edits} onChanged={() => void changed()} />}
                 {cmd.map(e => (
-                  <BotCmdEditor key={e.key} value={e.value} ollama={entries.some(x => x.key === 'BOT_PROVIDER' && x.value !== '')} agy={entries.some(x => x.key === 'BOT_HARNESS' && /^(antigravity|agy)$/i.test(x.value.trim()))} busy={busy === e.key} onSave={v => save(e.key, v)} />
+                  <BotCmdEditor key={e.key} value={e.value} ollama={entries.some(x => x.key === 'BOT_PROVIDER' && x.value !== '')} agy={otherToolIn(entries)} busy={busy === e.key} onSave={v => save(e.key, v)} />
                 ))}
                 {rows.map(e => (
                   <ConfigRow key={e.key} entry={e} busy={busy === e.key}
@@ -492,6 +508,32 @@ export function BotConfigPanel({ bot }: { bot: string }) {
   )
 }
 
+/** Which other agent tool the .env's BOT_HARNESS names (lib/harness/harness.ts), if any. */
+export function otherToolIn(entries: { key: string; value: string }[]): 'antigravity' | 'grok' | null {
+  const v = entries.find(x => x.key === 'BOT_HARNESS')?.value.trim().toLowerCase() ?? ''
+  return /^(antigravity|agy)$/.test(v) ? 'antigravity' : /^(grok|grok-build)$/.test(v) ? 'grok' : null
+}
+
+/** The config groups Settings shows. Telegram reaches Claude Code bots only (through its channel
+ *  plugin), so a grok or Antigravity bot gets no Telegram settings: turning it on would put a
+ *  Claude plugin flag in a launch command that is not Claude's. */
+export function shownGroups(entries: ConfigEntry[]) {
+  const other = otherToolIn(entries)
+  return groupConfig(entries).filter(g => !(other && g.title === TELEGRAM_GROUP))
+}
+
+/** How a Grok Build bot is reached: the same inbox and hooks as Antigravity's, through its project's `.grok/`. */
+export function GrokReach({ channels }: { channels: string[] }) {
+  return (
+    <div data-testid="grok-reach">
+      <div className="chips">{channels.map(c => <span key={c} className="tag">{c}</span>)}</div>
+      <div className="mt-2 text-[11px]">
+        Reached through its seeyourai setup in .grok/: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach a Grok Build bot.
+      </div>
+    </div>
+  )
+}
+
 /** How an Antigravity bot is reached: its plugin's channel servers drop each message in its inbox, and its hooks hand it over. Nothing in BOT_CMD. */
 export function AgyReach({ channels }: { channels: string[] }) {
   return (
@@ -523,6 +565,8 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
               transcript's newest turn: shown as primary, with the declared flag when it disagrees. */}
           {me.harness === 'antigravity' ? (
             me.observedModel && <Badge variant="outline" className="font-mono" title={me.observedModel}>{agyModel(me.observedModel).model}</Badge>
+          ) : me.harness === 'grok' ? (
+            me.observedModel && <Badge variant="outline" className="font-mono" title={me.observedModel}>{me.observedModel}</Badge>
           ) : me.observedModel ? (
             <Badge variant="outline" className="font-mono"
               title={`observed on last turn${me.observedModelAt ? ` · ${relative(me.observedModelAt)}` : ''}`}>
@@ -533,7 +577,7 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
           )}
           {/* Unpinned / disagrees with the declared flag / how old the reading is. Inline, not just
               in the tooltip: there is no hover on a phone. */}
-          {me.harness !== 'antigravity' && (() => {
+          {!me.harness && (() => {
             const notes = modelNotes(me.observedModel, me.model, me.observedModelAt)
             return notes.length ? (
               <span className={NOTE} title="how much to trust the model shown">({notes.join(' · ')})</span>
@@ -567,6 +611,8 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
         </div>
       ) : me.harness === 'antigravity' ? (
         <AgyReach channels={me.channels} />
+      ) : me.harness === 'grok' ? (
+        <GrokReach channels={me.channels} />
       ) : states.length === 0 ? (
         <div className="text-[11px] text-warn">
           No channels declared — this bot will start, report healthy, and be unreachable on every surface.
