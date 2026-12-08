@@ -17,7 +17,7 @@ const elsewhere = (to: string) => /^https?:\/\//i.test(to)
 export function Link({ to, className, current, role, children, onClick, ...rest }: { to: string; className?: string; current?: boolean | 'location'; role?: string; children: ReactNode } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'className' | 'role' | 'children'> & { ref?: Ref<HTMLAnchorElement> }) {
   return (
     <a {...rest} className={className ?? 'linkish'} href={to} role={role} aria-current={current === 'location' ? 'location' : current ? 'page' : undefined}
-      onClick={e => { onClick?.(e); if (elsewhere(to) || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(to) }}>
+      onClick={e => { onClick?.(e); if (e.defaultPrevented || elsewhere(to) || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(to) }}>
       {children}
     </a>
   )
