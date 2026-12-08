@@ -48,6 +48,7 @@ export {
   type GestureAction, type GestureEvent, type GesturePhase, type GestureState, type GestureView, type HoldGesture, type HoldGestureDeps, type LiveHoldEnd, type Point,
 } from './browser/hold-gesture.ts'
 export { createSpeaker, type SpeechEnvelope, type SpeechMarks, type SpeechOutputs } from './browser/speaker.ts'
+export { countWordsInClip, heardSoFar, interruptionNote, MAX_HEARD_SNIPPET_WORDS, splitWords, type HeardSoFar } from './browser/interruption.ts'
 export { playPieces, type PieceOutputs, type RenderedPiece } from './browser/pieces.ts'
 export { MAX_PIECE, MAX_REPLY, splitSpeech } from './browser/sentences.ts'
 export { createTurnNews, type TurnMode, type TurnNews, type TurnReason, type TurnStep } from './browser/turn-news.ts'

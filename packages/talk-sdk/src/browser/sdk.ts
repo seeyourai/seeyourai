@@ -19,6 +19,7 @@ import { TURN_DEFAULTS } from './turns.ts'
 import { HOLD_MAX_MS, type HoldEnd, type LiveDeps, type LiveOptions, type LivePhase } from './live.ts'
 import { createLiveChat, type LiveChatEnd, type LiveNote, type TranscribeOptions, type Transcript } from './live-chat.ts'
 import { createQuestions, GIVE_UP_MS, type Question } from './questions.ts'
+import { interruptionNote } from './interruption.ts'
 import { createRecorder, MIN_BLOB_BYTES, type RecDrop, type RecorderDeps, type RecPhase } from './recorder.ts'
 import { createSpeaker, type SpeechMarks, type SpeechOutputs } from './speaker.ts'
 import { createTurnNews, type TurnNews, type TurnReason } from './turn-news.ts'
@@ -375,8 +376,17 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
   // ---- what an avatar follows
   const news = createTurnNews(n => emit('turn', n), now)
   const speaker = createSpeaker(o.speech, { now, setTimeout: setT, clearTimeout: clearT })
+  /** True while a live-call reply (not greet/sample) is being spoken by speaker. */
+  let speakingReply = false
+  /** One-line note prepended to the next sent live-call turn when a spoken reply was cut off. */
+  let interruptedNote: string | null = null
   /** Stop what is being said. */
-  const cut = () => { news.cut(); liveChat.quiet(); speaker.hush() }
+  const cut = () => {
+    news.cut()
+    liveChat.quiet()
+    const info = speaker.hush()
+    if (info && speakingReply && liveChat.on) interruptedNote = interruptionNote(info)
+  }
   /** The voice has stopped, or there was none. */
   const spoken = () => {
     if (state.waitStart !== null) news.step('thinking')
@@ -565,7 +575,9 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       anchor = null // a line that comes meanwhile belongs to what was asked before
       quietAfter = false
       clearGiveUp()
-      const rec = await o.transport.chatSend(b, THREAD, text + note(surface ? 'call' : 'live'))
+      const prefix = interruptedNote ? `${interruptedNote}\n` : ''
+      interruptedNote = null
+      const rec = await o.transport.chatSend(b, THREAD, prefix + text + note(surface ? 'call' : 'live'))
       mine.set(rec.id, q)
       questions.sent(q, rec.id)
       if (myConv !== conv || seq !== askSeq || disposed) return
@@ -580,7 +592,9 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     say(l, onStart, marks) {
       const v = state.voice
       if (!state.autoSpeak || v.muted) return Promise.resolve()
+      speakingReply = true
       return sayWith(l.text, { voice: v.voice, pitch: v.pitch, rate: v.rate }, undefined, onStart, marks)
+        .finally(() => { speakingReply = false })
     },
     onSpeed(marks, replyId) {
       const b = bot
@@ -598,6 +612,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
     onPhase(p, end, detail, unsent) {
       if (p !== 'opening' && p !== 'off' && !awake) { try { awake = o.stayAwake?.() ?? null } catch { /* a bonus */ } }
       if (p === 'off') {
+        interruptedNote = null
         try { awake?.() } catch { /* */ }
         awake = null
         silent = true // off means quiet: until the next question
@@ -915,6 +930,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       silent = quietAfter = false
       clearGiveUp()
       cut()
+      interruptedNote = null
       news.end('bot-changed')
       commit({ bot, replies: [], heard: '', heardTyped: false, status: '', waitStart: null, voice: resolveVoice(stored, voiceHost), speeds: {} })
       setPhase('idle')
@@ -956,6 +972,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
       questions.reset()
       recorder.dispose()
       cut()
+      interruptedNote = null
       news.end('stopped')
       subs.clear()
     },
