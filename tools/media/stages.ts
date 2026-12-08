@@ -55,6 +55,7 @@ export const STAGES = {
   'talk-open': { host: 'demo-host', port: 4397, about: 'three bots, one on another computer, and a chat beside Telegram, mail and schedules' },
   'home-channels': { host: 'demo-host', port: 4397, about: 'three bots whose last word was on Telegram, mail and web chat, and another computer with two more' },
   antigravity: { host: 'demo-host', port: 4397, about: 'a Claude Code bot, and one on the Antigravity CLI that is on a turn' },
+  grok: { host: 'demo-host', port: 4397, about: 'a Claude Code bot, and one on Grok Build that is on a turn' },
   'chat-media': { host: 'demo-host', port: 4388, env: () => ({ SEEYOURAI_MEDIA_FFMPEG: Bun.which('ffmpeg') ?? '' }), about: 'one bot whose chat has an album of four pictures, a short video and a PDF' },
   'telegram-media': { host: 'demo-host', port: 4388, about: "one bot whose Telegram messages carry pictures and a PDF, and one file that was cleared" },
   'chat-status': { host: 'demo-host', port: 4388, about: 'one bot with a short chat, to send a message into: the sending, working and not-sent signs' },

@@ -29,8 +29,9 @@ import { buildCalendar } from '../lib/bot/schedule-view.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
 import { readEffort } from '../lib/bot/effort.ts'
 import { modelOf } from '../lib/bot/bot-cmd.ts'
-import { ANTIGRAVITY, harnessOf } from '../lib/harness/harness.ts'
+import { ANTIGRAVITY, GROK, harnessOf } from '../lib/harness/harness.ts'
 import { AGY_STATE, parseAgyState } from '../lib/harness/antigravity.ts'
+import { GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
 import { createAgyModelCache, isAgyModelId, runAgyModels, withAgyModel } from '../lib/harness/agy-models.ts'
 import { configSet } from './bots.ts'
 import { join } from 'node:path'
@@ -337,6 +338,18 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const raw = await readFile(botEnvPath(botsDir, ref.name), 'utf8')
         .then(t => parseEnvFile(t), () => ({} as Record<string, string>)) // a folder bot has no .env
       const botCmd = raw.BOT_CMD ?? ''
+      if (harnessOf(raw).harness.kind === 'grok') {
+        // A Grok Build bot: what its hooks last saw, and the --model its launch command names (GET only: set it with -m in BOT_CMD).
+        if (req.method !== 'GET') return no('GET only', 405)
+        const st = parseAgyState(await readFile(join(ref.dir, '.watchdog', GROK_STATE), 'utf8').catch(() => null))
+        return Response.json({
+          bot: ref.name,
+          harness: 'grok',
+          observed: st?.model ? { model: st.model, at: new Date(st.at).toISOString() } : null,
+          configured: grokModelOf(botCmd || GROK.defaultCmd),
+          effort: { level: '', source: 'grok chooses its own' },
+        }, nostore)
+      }
       if (harnessOf(raw).harness.kind === 'antigravity') {
         const launchCmd = botCmd || ANTIGRAVITY.defaultCmd
         if (req.method === 'POST') {

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { classify, classifyOtherTool, logSince, type Observed, type Readiness } from '../lib/bot/bot-readiness.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
 import { AGY_SCREEN_SAYS, agyScreenOf } from '../lib/harness/antigravity.ts'
+import { GROK_SCREEN_SAYS, grokScreenOf } from '../lib/harness/grok.ts'
 import { botPath } from '../lib/bot/config.ts'
 import { botSubtreePids, declaredChannels, resolveChannelStates, type ChannelState, type DeclaredChannel } from '../lib/channels/channel-status.ts'
 import { readProcTable } from '../lib/system/proc.ts'
@@ -96,8 +97,9 @@ export async function botNow(bot: DeclaredBot, deps: ReadyDeps = {}): Promise<Bo
   const tool = harnessOf(bot.raw).harness
   if (tool.kind !== 'claude-code') {
     const log = up ? logSince(tailFile(bot.raw.LOG_FILE ? expandTilde(bot.raw.LOG_FILE) : join(bot.dir, '.watchdog', 'harness.log')), createdMs) : ''
-    const shown = up && tool.kind === 'antigravity' ? agyScreenOf(await (deps.capture ?? (s => capturePane(s)))(bot.session)) : null
-    const ownScreen = shown ? { kind: shown === 'terms' ? ('first-run' as const) : shown, says: AGY_SCREEN_SAYS[shown] } : null
+    const pane = up && (tool.kind === 'antigravity' || tool.kind === 'grok') ? await (deps.capture ?? (s => capturePane(s)))(bot.session) : null
+    const shown = tool.kind === 'grok' ? grokScreenOf(pane) : tool.kind === 'antigravity' ? agyScreenOf(pane) : null
+    const ownScreen = shown ? { kind: shown === 'terms' ? ('first-run' as const) : shown, says: tool.kind === 'grok' ? GROK_SCREEN_SAYS[shown as 'trust' | 'login'] : AGY_SCREEN_SAYS[shown as keyof typeof AGY_SCREEN_SAYS] } : null
     return { ...classifyOtherTool({ bot: bot.name, sessionUp: up, ...(missing ? { missingBinary: missing } : {}), log, label: tool.label, ownScreen }), session: bot.session, ageSec, channels: [] }
   }
   const channels = up ? await (deps.channels ?? observedChannels)(bot) : expectedChannels(bot).map(c => ({ name: c.name, health: 'not-connected' as const }))

@@ -87,8 +87,8 @@ export interface FleetBot {
   permissions?: PermissionSummary
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
-  /** Runs another agent tool than Claude Code (Antigravity); absent = Claude Code. */
-  harness?: 'antigravity'
+  /** Runs another agent tool than Claude Code (Antigravity, Grok Build); absent = Claude Code. */
+  harness?: 'antigravity' | 'grok'
   /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
   working?: true
   /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */
@@ -115,8 +115,8 @@ export interface BotModelInfo {
   /** `--model` in the launch command; null = none, so Claude's default. */
   configured: string | null
   effort: { level: string; source: string }
-  /** An Antigravity bot (BOT_HARNESS): the model comes from its hooks, and it can be chosen here. */
-  harness?: 'antigravity'
+  /** An Antigravity or Grok Build bot (BOT_HARNESS): the model comes from its hooks; only Antigravity's can be chosen here. */
+  harness?: 'antigravity' | 'grok'
   /** With ?choices=1: the models `agy models` lists (lib/harness/agy-models.ts); error when agy could not be run. */
   choices?: { models: { id: string; label: string }[]; at: string | null; error?: string }
 }

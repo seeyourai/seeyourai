@@ -24,7 +24,7 @@ import { AGENT_INBOX, AGY_SCREEN_SAYS, AGY_SKILLS, agyLinksNeeded, AGY_STATE, ag
 export const AGY_CHANNELS = ['mail', 'web'] as const
 
 /** Every file under `dir`, as paths relative to it; none when it is not there. */
-async function filesUnder(dir: string, rel = ''): Promise<string[]> {
+export async function filesUnder(dir: string, rel = ''): Promise<string[]> {
   const entries = await readdir(join(dir, rel), { withFileTypes: true }).catch(() => [])
   const out: string[] = []
   for (const e of entries) {
@@ -35,14 +35,14 @@ async function filesUnder(dir: string, rel = ''): Promise<string[]> {
   return out
 }
 
-/** The harness skills an Antigravity bot gets (AGY_SKILLS), as plugin files: path in the bot's folder → text. */
-async function agySkillFiles(harnessDir: string): Promise<Record<string, string>> {
+/** The harness skills a bot on another tool gets (AGY_SKILLS), as files under `dest` in its folder: path in the bot's folder → text. */
+export async function harnessSkillFiles(harnessDir: string, dest: string = `${PLUGIN_DIR}/skills`): Promise<Record<string, string>> {
   const root = await harnessSkillsDir(harnessDir)
   if (!root) return {}
   const files: Record<string, string> = {}
   for (const name of AGY_SKILLS) {
     for (const rel of await filesUnder(join(root, name))) {
-      files[`${PLUGIN_DIR}/skills/${name}/${rel}`] = await readFile(join(root, name, rel), 'utf8')
+      files[`${dest}/${name}/${rel}`] = await readFile(join(root, name, rel), 'utf8')
     }
   }
   return files
@@ -77,7 +77,7 @@ export async function provisionAgyFolder(ctx: BotContext, log: Logger, launcher:
   const servers = Object.fromEntries(AGY_CHANNELS.map(name => [name, channelServerSpec(name, ctx.harnessDir)]))
   const files: Record<string, string> = {
     ...renderAgyPlugin({ launcher, botDir: ctx.botDir, servers }),
-    ...(await agySkillFiles(ctx.harnessDir)),
+    ...(await harnessSkillFiles(ctx.harnessDir)),
     [`${PLUGIN_DIR}/.gitignore`]: '*\n',
   }
   const changed: string[] = []
@@ -113,8 +113,10 @@ export interface WakeDeps {
   sleep: (ms: number) => Promise<void>
   /** Call back when the inbox or the state file changes; returns a stop. With one, the loop looks at once on a change and polls only as a fallback. */
   watch?: (changed: () => void) => () => void
-  /** Its screen, read just before a line would be typed: on one of agy's own screens (agyScreenOf) nothing is typed. */
+  /** Its screen, read just before a line would be typed: on one of the tool's own screens (agyScreenOf) nothing is typed. */
   screen?: () => Promise<string | null>
+  /** The tool's name for the log, and how it tells its own screens; default Antigravity's. */
+  tool?: { name: string; screenOf: (screen: string | null | undefined) => string | null; says: (screen: string) => string }
   launchedAt: number
   pollMs?: number
   log?: Logger
@@ -133,12 +135,13 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
   // A change seen while a look runs is kept, so the next wait ends at once.
   let changed = false
   let kick: (() => void) | null = null
-  let shown: AgyScreen | null = null
-  /** On one of agy's own screens? Said in the log once per screen; a line typed now would answer it. */
+  let shown: string | null = null
+  const tool = d.tool ?? { name: 'antigravity', screenOf: agyScreenOf, says: (k: string) => AGY_SCREEN_SAYS[k as AgyScreen] }
+  /** On one of the tool's own screens? Said in the log once per screen; a line typed now would answer it. */
   const onItsOwnScreen = async (): Promise<boolean> => {
-    const now = agyScreenOf(d.screen ? await d.screen().catch(() => null) : null)
-    if (now && now !== shown) await d.log?.(`antigravity: ${AGY_SCREEN_SAYS[now]} seeyourai does not answer it, so nothing is typed until the owner does, in its terminal`)
-    if (!now && shown) await d.log?.('antigravity: its own screen is gone')
+    const now = tool.screenOf(d.screen ? await d.screen().catch(() => null) : null)
+    if (now && now !== shown) await d.log?.(`${tool.name}: ${tool.says(now)} seeyourai does not answer it, so nothing is typed until the owner does, in its terminal`)
+    if (!now && shown) await d.log?.(`${tool.name}: its own screen is gone`)
     shown = now
     return now !== null
   }
@@ -162,7 +165,7 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
           lastStartAt = now
           starts++
           woke++
-          await d.log?.(starts === 1 ? 'antigravity: no turn yet since the launch: started one, so its mail and web servers run' : `antigravity: still no turn since the launch: typed the start line again (${starts} of ${START_TRIES})`)
+          await d.log?.(starts === 1 ? `${tool.name}: no turn yet since the launch: started one, so its mail and web servers run` : `${tool.name}: still no turn since the launch: typed the start line again (${starts} of ${START_TRIES})`)
           continue
         }
         const pending = await d.pending()
@@ -171,7 +174,7 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
           await d.wake(WAKE_LINE)
           lastWakeAt = now
           woke++
-          await d.log?.(`antigravity: ${pending} message(s) waiting and it is idle: woke it`)
+          await d.log?.(`${tool.name}: ${pending} message(s) waiting and it is idle: woke it`)
         }
       } catch {
         // a look that failed: the next one tries again
@@ -196,9 +199,9 @@ export interface AgyOnceOpts {
 }
 
 /** Watch the agent inbox (a message dropped) and the state file (a hook ran); a watch that fails leaves the poll. */
-export function watchWake(stateDir: string, inbox: string, changed: () => void): () => void {
+export function watchWake(stateDir: string, inbox: string, changed: () => void, stateFile: string = AGY_STATE): () => void {
   const closers: Array<() => void> = []
-  for (const [dir, only] of [[inbox, null], [stateDir, AGY_STATE]] as const) {
+  for (const [dir, only] of [[inbox, null], [stateDir, stateFile]] as const) {
     try {
       const w = fsWatch(dir, (_e, name) => {
         if (!only || name === only) changed()
