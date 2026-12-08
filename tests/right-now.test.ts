@@ -14,7 +14,7 @@ const ui = (f: string) => import(`../src/ui/${f}`)
 const rn = (await ui('right-now.ts')) as typeof import('../src/ui/right-now.ts')
 const { RightNowPanel, RightNowSplit } = (await ui('components/RightNow.tsx')) as {
   RightNowPanel: (p: { bot: string; data: import('../src/ui/right-now.ts').RightNow; now: number; collapsed: boolean; onToggle: () => void }) => ReactElement
-  RightNowSplit: (p: { bot: string; children: ReactNode; full?: boolean }) => ReactElement
+  RightNowSplit: (p: { bot: string; children: ReactNode; full?: boolean; wide?: boolean }) => ReactElement
 }
 const { pollStore } = (await ui('shared-poll.ts')) as { pollStore: { prime(key: string, data: unknown): void } }
 
@@ -145,7 +145,35 @@ describe('around the chat', () => {
     const h = split('helperbot')
     expect(h).not.toContain('right-now')
     expect(h).not.toContain('<aside')
+    expect(h).not.toContain('Resize')
     expect(h).toContain('the-chat')
+  })
+  test('a wide screen: a handle between the chat and the pane, as tall as the row in the markup', () => {
+    pollStore.prime('board:helperbot', BUSY)
+    const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', wide: true, full: true, children: createElement('div', { id: 'the-chat' }, 'chat') }))
+    expect(h).toContain('id="the-chat"')
+    expect(h).toContain('role="separator"')
+    expect(h).toContain('aria-label="Resize Right now"')
+    expect(h).toContain('data-testid="right-now"')
+    // The row stretches its children, so the handle is as tall as the chat, not a zero-height sliver.
+    expect(h).toContain('items-stretch')
+    expect(h).not.toContain('h-auto!')
+  })
+  test('folded on a wide screen: the rail stays, and the handle does not drag', () => {
+    pollStore.prime('board:helperbot', BUSY)
+    const prev = globalThis.localStorage
+    const mem = new Map<string, string>([['sya:right-now', 'closed']])
+    globalThis.localStorage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v) }, removeItem: k => { mem.delete(k) }, clear: () => mem.clear(), key: () => null, length: 0 }
+    try {
+      const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', wide: true, children: createElement('div', { id: 'the-chat' }, 'chat') }))
+      expect(h).toContain('data-collapsed="true"')
+      expect(h).toContain('aria-label="Resize Right now"')
+      expect(h).toContain('data-panel-resize-handle-enabled="false"')
+      expect(h).toContain('tabindex="-1"')
+    } finally {
+      if (prev === undefined) delete (globalThis as { localStorage?: Storage }).localStorage
+      else globalThis.localStorage = prev
+    }
   })
 })
 

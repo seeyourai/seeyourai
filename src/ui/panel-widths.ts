@@ -10,6 +10,10 @@ export interface WidthSpec { key: string; def: number; min: number; max: number 
 export const LIST_WIDTH: WidthSpec = { key: 'sya:panel-list', def: 320, min: 240, max: 480 }
 /** The list folded to pictures (shadcn's 4.25rem): not draggable. */
 export const LIST_ICON_PX = 68
+/** "Right now" beside the chat: today's 18.75rem (w-75). Wide enough for a card, never most of the row. */
+export const RIGHT_NOW_WIDTH: WidthSpec = { key: 'sya:panel-right-now', def: 300, min: 240, max: 480 }
+/** The pane folded to its rail (w-11): not draggable. */
+export const RIGHT_NOW_RAIL = 44
 
 export function clampWidth(spec: WidthSpec, px: number): number {
   if (!Number.isFinite(px)) return spec.def
