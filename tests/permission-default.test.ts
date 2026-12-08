@@ -3,7 +3,7 @@
 // it runs with now and what changes at its next restart.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { botAdminRoutes, type BotAdminOpts } from '../src/commands/bot-admin-routes.ts'
@@ -19,6 +19,7 @@ import { parseStartedFrom, type StartedFrom } from '../src/lib/bot/started-from.
 import { readStartedFrom, writeStartedFrom } from '../src/lib/bot/started-from-file.ts'
 import { permissionItems } from '../src/ui/home-list.ts'
 import { runNote } from '../src/ui/run-label.ts'
+import { mkdtempSync } from './tmp'
 
 const SKIP = '--dangerously-skip-permissions'
 const CHANNELS = '--dangerously-load-development-channels server:mail server:web'

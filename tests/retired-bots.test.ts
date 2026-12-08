@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addBot, removeBot } from '../src/commands/bots.ts'
 import { removeDeclaration } from '../src/commands/bot-lifecycle.ts'
 import { readRetired, retireBotId, retiredFileOf, retiredIdError, RetiredListError } from '../src/lib/bot/retired-bots.ts'
+import { mkdtempSync } from './tmp'
 
 let home: string
 beforeEach(() => {

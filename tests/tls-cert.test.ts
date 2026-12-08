@@ -4,7 +4,7 @@
 // parse and the renew-window arithmetic get tested directly.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, writeFile, stat } from 'node:fs/promises'
+import { readFile, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -15,6 +15,7 @@ import {
   inspectCert,
   renewalLogLine,
 } from '../src/lib/access/tls-cert.ts'
+import { mkdtemp } from './tmp'
 
 // A self-signed throwaway EC certificate for host.example.ts.net, made with
 // openssl (90 days; the key was discarded). notAfter is 2026-10-04T10:49:38Z. It

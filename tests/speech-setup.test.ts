@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,6 +13,7 @@ import {
 import { speechSetup, speechStatus } from '../src/cli/speech-cli.ts'
 import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
 import { findTool, voiceAvailability, voiceConfigFromEnv, VoiceError } from '../src/lib/voice/voice.ts'
+import { mkdtempSync } from './tmp'
 
 const BODY = new Uint8Array(50_000).map((_, i) => (i < 4 ? 'lmgg'.charCodeAt(i) : (i * 31) % 251))
 const MODEL: ModelSpec = { name: 'ggml-small.en.bin', bytes: BODY.byteLength, sha256: createHash('sha256').update(BODY).digest('hex'), url: 'https://models.example/ggml-small.en.bin' }

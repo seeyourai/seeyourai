@@ -3,7 +3,7 @@
 // of fixtures/fake-claude-bot.ts, writing its MCP log under this test's own cache folder.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveBotContext, type BotContext } from '../src/lib/bot/config.ts'
@@ -12,6 +12,7 @@ import { deliveryRecordPath, readDeliveryRecord } from '../src/commands/delivery
 import { typeWithCare } from '../src/lib/bot/provider.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { SAFETY_MS } from './wait.ts'
+import { mkdtempSync } from './tmp'
 
 let home: string
 let botDir: string

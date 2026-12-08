@@ -4,7 +4,7 @@
 // bottom (ui/chat-ticks.ts), and the web channel server writing them, run for real over stdio.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync, appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -16,6 +16,7 @@ import { appendMessage, appendReaction, chatDir, readThread, readThreadPage, thr
 import { framesFor } from '../src/commands/chat-ws.ts'
 import { workRow } from '../src/ui/chat-ticks.ts'
 import { startChannelServer } from './channel-server.ts'
+import { mkdtempSync } from './tmp'
 
 const T0 = '2026-12-02T14:00:00.000Z'
 const at = (min: number) => new Date(Date.parse(T0) + min * 60_000).toISOString()

@@ -2,11 +2,12 @@
 // into a channel: writes .mcp.json, adds the flag to its .env, and is a no-op the
 // second time. Never touches a live bot.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, mkdir, writeFile, readFile, readdir } from 'node:fs/promises'
+import { rm, mkdir, writeFile, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mailSetup } from '../src/commands/mail-setup.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { mkdtemp } from './tmp'
 
 let home: string, botsDir: string, botDir: string, harnessDir: string
 const BOT = 'fixture-bot'

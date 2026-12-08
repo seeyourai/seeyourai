@@ -2,7 +2,7 @@
 // hooks answer, the channel servers' hook delivery, when the watchdog wakes it, its plugin folder,
 // what Home says it runs, and a fake agy playing the hook protocol end to end. No real agy runs.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLAUDE_CODE, harnessOf } from '../src/lib/harness/harness.ts'
@@ -20,6 +20,7 @@ import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { decideDefault, switchCandidate } from '../src/lib/bot/permission-default.ts'
 import { OTHER_TOOL, readPermissionState, readPermissionSummary, setPermissions, switchAllDefaultBypass, switchDefaultBypassAt } from '../src/commands/bot-permissions.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { mkdtempSync } from './tmp'
 
 let dir: string
 beforeEach(() => {

@@ -2,7 +2,7 @@
 // screen check, and never waits for a bot. A fake session draws an idle input box.
 
 import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { tickOne } from '../src/commands/tick.ts'
@@ -10,6 +10,7 @@ import { execCapture } from '../src/lib/system/proc.ts'
 import { readRuns, schedulerDir } from '../src/lib/bot/schedule-runs.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { killTestServer, untilWritten, writeDownLines } from './tmux-sandbox.ts'
+import { mkdtempSync } from './tmp'
 
 const ROOT = join(import.meta.dir, '..')
 afterEach(() => killTestServer(process.env.TMUX_TMPDIR))

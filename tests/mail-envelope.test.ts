@@ -1,7 +1,7 @@
 // Mail layer: envelope shape, legacy tolerance, presence, receiver-derived host,
 // and the registered-sender guard. Real behavior against temp dirs — no mocks.
 import { test, expect, describe } from 'bun:test'
-import { mkdtemp, mkdir, writeFile, readFile, readdir } from 'node:fs/promises'
+import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -22,6 +22,7 @@ import {
   subjectOf as srcSubjectOf,
   type MailRecord,
 } from '../src/commands/mail.ts'
+import { mkdtemp } from './tmp'
 
 async function tmp(): Promise<string> {
   return mkdtemp(join(tmpdir(), 'syai-mail-'))

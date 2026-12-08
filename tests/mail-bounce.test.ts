@@ -7,11 +7,12 @@
 //
 // Fixtures are inert: senders are obviously-fake names, never a real bot/host.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, mkdir } from 'node:fs/promises'
+import { rm, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildBounce, planBounce, POSTMASTER, buildMail, type MailRecord } from '../channels/mail/mail.ts'
 import { bounceableReason } from '../channels/mail/loop-guard.ts'
+import { mkdtemp } from './tmp'
 
 describe('bounceableReason — which drops the sender is entitled to know about', () => {
   test('a benign duplicate is NOT bounced (would ping-pong with a retrying sender)', () => {

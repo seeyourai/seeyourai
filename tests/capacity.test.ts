@@ -2,13 +2,14 @@
 // most cases are plain records and a fixed clock; the rest read a made-up transcript tree on
 // disk (tools/capacity/example-tree.ts) with every mtime set from the same clock.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createScanCache, readLines } from '../src/lib/claude/agent-scan.ts'
 import { gatherCapacity, summarizeCapacity, windowStart, type AgentRecord } from '../src/lib/claude/capacity.ts'
 import { insightRoutes } from '../src/commands/insight-routes.ts'
 import { writeExampleSession, type ExampleAgent } from '../tools/capacity/example-tree.ts'
+import { mkdtempSync } from './tmp'
 
 const NOW = Date.parse('2026-12-02T14:53:00Z')
 const MIN = 60_000

@@ -2,12 +2,13 @@
 // (lib/channels/telegram-bot-api.ts). Telegram is never reached: every fetch is the test's.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { botsSharingToken, LOCAL_MODEL_REFUSAL, readTelegramState, runsLocalModel, setTelegramEnabled } from '../src/commands/bot-telegram.ts'
 import { botEnvPath } from '../src/lib/bot/bot-roster.ts'
 import { telegramGetMe, type FetchLike } from '../src/lib/channels/telegram-bot-api.ts'
+import { mkdtempSync } from './tmp'
 
 const TOKEN = '123456789:AAHsecretSECRETsecret_-x'
 

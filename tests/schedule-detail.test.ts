@@ -4,7 +4,7 @@
 // Bots and transcripts are example folders in a temp dir; the clock is passed in.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildSchedulePrompt } from '../src/commands/run-schedule.ts'
@@ -16,6 +16,7 @@ import {
 import { tickStamp } from '../src/lib/bot/schedule-file.ts'
 import { scheduleHistory } from '../src/lib/bot/schedule-history.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import { mkdtempSync } from './tmp'
 
 const DAY = 86_400_000
 /** Local noon, so "0 9 * * *" is 09:00 local whatever the machine's zone. */

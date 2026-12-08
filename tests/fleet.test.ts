@@ -1,11 +1,12 @@
 // Tests for the Fleet control-room aggregator (src/commands/fleet.ts).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gatherBriefs, gatherFleet } from '../src/commands/fleet.ts'
 import { channelsFromCmd, effortOf } from '../src/lib/bot/bot-cmd.ts'
+import { mkdtemp } from './tmp'
 
 describe('channelsFromCmd', () => {
   test('extracts the human channel names from a BOT_CMD', () => {

@@ -5,7 +5,7 @@
 // for the binary's. Nothing here reaches the network, launchd or a real dashboard.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -17,6 +17,7 @@ import { readUpdateState, updateFiles } from '../src/commands/update-state.ts'
 import { EXIT } from '../src/commands/update-run.ts'
 import type { DaemonControl, HealthWant } from '../src/commands/update-apply.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
+import { mkdtempSync } from './tmp'
 
 describe('the rules', () => {
   test("this machine's release file", () => {

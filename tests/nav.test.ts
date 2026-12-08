@@ -4,7 +4,7 @@
 // open its page, or be sent on to the page it became. Nothing may fall back to Home unnoticed.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { detailsHref, talkHref } from '../src/ui/links.ts'
 import { badgeText, DESTS, OTHER_ITEMS, OTHER_LABEL, PAGES, menuBadge, menuItems, pageAt, pageOf, type PageId } from '../src/ui/nav.ts'
+import { mkdtempSync } from './tmp'
 
 interface Route { kind: string; tab: string; to?: string; bot?: string; botTab?: string; unknown?: true }
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.

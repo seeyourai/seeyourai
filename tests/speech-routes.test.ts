@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { connect } from 'node:net'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
@@ -13,6 +13,7 @@ import { speechRoutes } from '../src/commands/speech-routes.ts'
 import { createSpeechSetup, type SpeechDeps } from '../src/lib/voice/speech-setup.ts'
 import { createVoiceService, voiceConfigFromEnv } from '../src/lib/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
+import { mkdtempSync } from './tmp'
 
 const BODY = new Uint8Array(5000).fill(7)
 BODY.set(Buffer.from('lmgg'))

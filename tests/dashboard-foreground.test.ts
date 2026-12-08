@@ -2,12 +2,13 @@
 // dashboard service on the way (a test's dashboard on a port of its own once did, on the
 // default port), and takes the app API's port only where that is the usual thing to do.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { alreadyAnswering, foregroundAppApi, foregroundRefusal, portHeld } from '../src/commands/daemon-service.ts'
 import { healsDaemon } from '../src/cli.ts'
 import type { DaemonUnit } from '../src/lib/system/daemon-unit.ts'
+import { mkdtempSync } from './tmp'
 
 const ROOT = join(import.meta.dir, '..')
 const CLI = join(ROOT, 'src', 'cli.ts')

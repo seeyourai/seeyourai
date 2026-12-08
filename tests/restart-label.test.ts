@@ -4,11 +4,12 @@
 // Guessing the old 'bot.harness' default kickstarted a nonexistent job and the
 // restart only survived by accident on KeepAlive.
 import { test, expect, describe, beforeEach, afterEach } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveService } from '../src/commands/restart.ts'
 import { serviceFiles } from '../src/lib/system/service-file.ts'
+import { mkdtemp } from './tmp'
 
 let dir: string
 beforeEach(async () => {

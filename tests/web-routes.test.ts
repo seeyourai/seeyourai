@@ -5,12 +5,13 @@
 // bot that would be typed into is one with no session.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { buildManifest, shortHost } from '../src/commands/static-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { mkdtempSync } from './tmp'
 
 let home = ''
 let route: ReturnType<typeof webRoute>

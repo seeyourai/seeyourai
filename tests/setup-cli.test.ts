@@ -2,7 +2,7 @@
 // where nobody is at the terminal.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MachineCheck } from '../src/commands/machine-check.ts'
@@ -11,6 +11,7 @@ import { isSmall, missing, setupSteps, throughSsh, type SetupCliDeps } from '../
 import type { DeclaredBrief } from '../src/lib/bot/bot-roster.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { FakeOllama } from './fixtures/fake-ollama.ts'
+import { mkdtempSync } from './tmp'
 
 let o: FakeOllama
 let said: string[]

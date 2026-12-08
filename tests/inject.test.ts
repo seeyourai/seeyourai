@@ -3,7 +3,7 @@
 // arrive as typed input. Only Claude Code itself is faked (fixtures/fake-claude.ts).
 // The sandbox is inject-sandbox.ts; the other inject-*.test.ts files share it.
 import { describe, expect, test } from 'bun:test'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { channelEnvelope, escapeInjected, inject } from '../channels/web/inject.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
@@ -18,6 +18,7 @@ import { EX_TEMPFAIL, ownPane, pastedSince } from '../src/commands/inject.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { startChannelServer } from './channel-server.ts'
 import { useInjectSandbox, OLLAMA, launchPip, ROOT, CLI, sock, healthz, home, launch, f, read, submitted, thread, processed, say, until, cliEnv, declare, up, screen } from './inject-sandbox.ts'
+import { mkdtempSync } from './tmp'
 
 useInjectSandbox()
 

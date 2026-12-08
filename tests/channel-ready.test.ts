@@ -4,11 +4,12 @@
 // and by then the web line was marked read and the mail record was moved to seen/. So both
 // servers hold their backlog until the client is ready (channels/delivery-gate.ts).
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildMail } from '../channels/mail/mail.ts'
 import { startChannelServer, type ChannelServer } from './channel-server.ts'
+import { mkdtempSync } from './tmp'
 
 let home: string
 let server: ChannelServer | undefined

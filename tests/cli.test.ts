@@ -4,11 +4,12 @@
 // (run/launch/restart) are covered by launch-bot-restart.test.ts.
 
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { killTestServer } from './tmux-sandbox.ts'
+import { mkdtemp } from './tmp'
 
 const CLI = join(import.meta.dir, '..', 'src', 'cli.ts')
 

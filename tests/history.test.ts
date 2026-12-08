@@ -3,7 +3,7 @@
 // and mail channel servers writing it, run for real. Temp homes and temp bot folders only.
 
 import { describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +14,7 @@ import {
 import { appendMessage, appendReaction, chatDir, createThread, listThreads, readThread, threadPath, threadsDir } from '../src/commands/chat.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { startChannelServer } from './channel-server.ts'
+import { mkdtempSync } from './tmp'
 
 // Credential-shaped strings are built at run time, so this file never holds one a scanner would flag.
 const fakeGh = () => ['ghp', 'A1b2C3d4E5f6G7h8I9j0K1l2'].join('_')

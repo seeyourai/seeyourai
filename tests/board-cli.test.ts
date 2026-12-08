@@ -3,12 +3,13 @@
 // The clock, environment and directory are parameters: no process, no sleeping.
 
 import { describe, expect, test } from 'bun:test'
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runBoard, type BoardCliDeps } from '../src/commands/board-cli.ts'
 import { loadBoard, parseTask } from '../src/lib/bot/board.ts'
 import { feedPath, type FeedEvent } from '../src/lib/bot/board-feed.ts'
+import { mkdtemp } from './tmp'
 
 const FIX = join(import.meta.dir, 'fixtures', 'backlog-md')
 const NOW = new Date(2026, 11, 5, 10, 30)

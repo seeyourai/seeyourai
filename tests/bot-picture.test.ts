@@ -3,7 +3,7 @@
 // bots only.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
@@ -13,6 +13,7 @@ import {
   checkPicture, cleanPictureText, formatPicture, initialsOf, isOneEmoji, parsePicture, PICTURE_COLORS, PICTURE_INK, pictureColorOf,
 } from '../src/lib/bot/picture.ts'
 import { decidePicture, nudgeKey, showPictureNudge, STILL_FRAMES, STILLS_URL, stillFor } from '../src/ui/bot-picture.ts'
+import { mkdtempSync } from './tmp'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { BotPicture } = (await ui('components/BotPicture.tsx')) as {

@@ -1,11 +1,12 @@
 // `app add-bot|remove-bot`: change an app's bot list without touching its token.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addBotToApp, appsForBot, appTokensPath, createAppToken, loadAppTokens, removeBotFromApp, verifyAppToken } from '../src/lib/access/app-tokens.ts'
 import { appAddBot, appRemoveBot } from '../src/cli/app-tokens-cli.ts'
+import { mkdtemp } from './tmp'
 
 let home = ''
 const auth = () => join(home, 'auth')

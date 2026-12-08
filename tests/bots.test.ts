@@ -2,7 +2,7 @@
 // IO commands run against a throwaway botsDir under a temp dir.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, readdir, readlink, rm, stat, symlink } from 'node:fs/promises'
+import { readFile, readdir, readlink, rm, stat, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -18,6 +18,7 @@ import {
   renderConfigList,
 } from '../src/commands/bots.ts'
 import { aliasBot, removeAlias, renderAliasWrapper } from '../src/commands/bot-shortcut.ts'
+import { mkdtemp } from './tmp'
 
 describe('pure helpers', () => {
   test('isSecretKey flags token/secret/password/apikey/_KEY', () => {

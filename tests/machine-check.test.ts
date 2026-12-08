@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { daemonStatus, formatChecks, loginCheck, machineChecks, machineOk, type MachineCheck, type MachineDeps } from '../src/commands/machine-check.ts'
 import { daemonOwner, daemonProof, ensureDaemonKey, NONCE_RE } from '../src/lib/access/daemon-proof.ts'
 import { olderThan } from '../src/lib/claude/claude-version.ts'
 import { runSpeechSetup } from '../src/lib/voice/speech-setup.ts'
+import { mkdtempSync } from './tmp'
 
 let root: string
 const ok = { code: 0, stdout: '', stderr: '' }

@@ -2,13 +2,14 @@
 // the order and numbers of the Queue, the caps, and a peer that is slow, old, broken or hostile.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { boardRoutes, type BoardOpts } from '../src/commands/board-routes.ts'
 import { changeBoard } from '../src/lib/bot/board.ts'
 import { createPeerWork, MAX_DONE, MAX_TITLES, parsePeerWork } from '../src/lib/bot/board-work.ts'
 import { hostRoute } from '../src/lib/access/host-credential.ts'
+import { mkdtemp } from './tmp'
 
 const NOW = new Date(2026, 11, 5, 10, 30)
 const peer = (name: string, ip: string) => ({ name, ip, port: 4300, reachable: true, self: false, bots: [] })

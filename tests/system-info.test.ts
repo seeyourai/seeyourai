@@ -2,10 +2,11 @@
 // through — iproute2 (`ip`), net-tools/BSD (`ifconfig`), and `hostname -I`.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bhBotHeadModelChannels, parseInetAddrs } from '../src/lib/system/system-info.ts'
+import { mkdtemp } from './tmp'
 
 describe('parseInetAddrs', () => {
   test('parses `ip -o -4 addr show`, stripping the CIDR and ignoring broadcast', () => {

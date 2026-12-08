@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { normalizeUsage, formatPlanLimits, planLimits, readCredentials, type PlanLimits } from '../src/lib/claude/plan-limits.ts'
 import { SIGN_IN_COMMAND, SIGN_IN_LINE } from '../src/lib/claude/sign-in.ts'
+import { mkdtempSync } from './tmp'
 
 // A made-up payload in the shape `GET /api/oauth/usage` returns. The interesting
 // part is what we must NOT trip over: nullable buckets with names we do not know,

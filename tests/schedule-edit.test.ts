@@ -3,7 +3,7 @@
 // temp dirs; the clock is passed in; nothing sleeps.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { tickOne } from '../src/commands/tick.ts'
@@ -11,6 +11,7 @@ import { createSchedule, newFile, readSource, ScheduleError, setKey, setPaused, 
 import { isPaused, parseCronFrontmatter, scheduleBody } from '../src/lib/bot/schedule-file.ts'
 import { cronProblem, cronToWhen, cronWords, MINUTE_STEPS, whenProblem, whenToCron, whenWords, type When } from '../src/lib/bot/schedule-when.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
+import { mkdtempSync } from './tmp'
 
 let base = ''
 let bot = ''

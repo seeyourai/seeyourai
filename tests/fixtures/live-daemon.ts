@@ -3,13 +3,14 @@
 // verdict the test can set. Used by pin-signin.test.ts and mail-origin.test.ts.
 
 import { spyOn } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authPin, authRequire, authSetPassword } from '../../src/commands/auth.ts'
 import { startDaemon, type DaemonOpts } from '../../src/commands/daemon.ts'
 import type { HostVerdict } from '../../src/lib/access/host-credential.ts'
 import { tlsTestPort } from './tls-port.ts'
+import { mkdtemp } from '../tmp'
 
 export const PIN = '482913'
 export const PW = 'correct horse battery'

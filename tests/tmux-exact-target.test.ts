@@ -2,10 +2,11 @@
 // what a bare `-t foo` does while foo is down. Real tmux, on a socket dir of its own
 // (the preload strips $TMUX, which would win over TMUX_TMPDIR).
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { capturePane, hasSession, killSession, newSession, paneInMode, panePids, pasteBlock, sendEnter, sendKey, sendKeysLiteral, sessionCreated } from '../src/lib/system/tmux.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { killTestServer } from './tmux-sandbox.ts'
+import { mkdtempSync } from './tmp'
 
 const hasTmux = Bun.which('tmux') !== null
 const sockDir = mkdtempSync('/tmp/bht-x-')

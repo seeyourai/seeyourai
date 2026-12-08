@@ -1,10 +1,11 @@
 // Tests for the unified activity timeline (src/commands/activity.ts).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gatherActivity, LOG_TAIL_BYTES, MAIL_STALE_MS, parseHarnessLog, parseTickLog, problemOf } from '../src/commands/activity.ts'
+import { mkdtemp } from './tmp'
 
 let home: string
 const BOT = 'alpha'

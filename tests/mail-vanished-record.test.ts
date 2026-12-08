@@ -11,10 +11,11 @@
 // A dangling symlink reproduces the vanished-file read deterministically (listed
 // by readdir, ENOENT on read) without racing anything.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, mkdir, writeFile, readdir, symlink } from 'node:fs/promises'
+import { rm, mkdir, writeFile, readdir, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startChannelServer } from './channel-server.ts'
+import { mkdtemp } from './tmp'
 
 const SELF = 'fixture-recipient'
 

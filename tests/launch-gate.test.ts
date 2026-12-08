@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, readFile, rmdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { awaitLaunchSlot, isStaleHolder, staggerDelay, MAX_HOLD_MS, STAGGER_MS } from '../src/lib/channels/launch-gate.ts'
+import { mkdtemp } from './tmp'
 
 const home = () => mkdtemp(join(tmpdir(), 'launch-gate-'))
 

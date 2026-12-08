@@ -5,11 +5,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { aboutLine, aboutMessage, cleanTitle, conversationAbout, parseAbout, TITLE_MAX } from '../src/lib/channels/task-about.ts'
+import { mkdtemp } from './tmp'
 
 // ChatThread.tsx uses DOM types; the tests' tsc program has none, so it is loaded by a path tsc does not follow.
 const CHAT_THREAD = '../src/ui/components/' + 'ChatThread.tsx'

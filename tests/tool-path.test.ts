@@ -2,12 +2,13 @@
 // with /usr/bin:/bin:/usr/sbin:/sbin: tmux was "not found" every time.
 
 import { afterEach, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { withToolPath } from '../src/binary.ts'
 import { botPath } from '../src/lib/bot/config.ts'
 import { commandExists } from '../src/lib/system/proc.ts'
+import { mkdtempSync } from './tmp'
 
 const launchd = '/usr/bin:/bin:/usr/sbin:/sbin'
 const path = process.env.PATH

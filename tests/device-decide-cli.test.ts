@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDeviceDecide, authDeviceRevoke, authDevices, authLogoutAll } from '../src/commands/auth.ts'
 import { authRoutes, SESSION_COOKIE } from '../src/commands/auth-routes.ts'
 import { authDir, createSession, loadAuth, revokeSession, toB64Url, updateAuth } from '../src/lib/access/auth-store.ts'
 import { createDeviceRequestStore, deviceRequestsPath, mintDeviceSession } from '../src/lib/access/device-requests.ts'
+import { mkdtemp } from './tmp'
 
 let home: string
 beforeEach(async () => { home = await mkdtemp(join(tmpdir(), 'syai-dev-')) })

@@ -2,7 +2,7 @@
 // transcript (structurally) and alert the operator once per outage.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, writeFile, rm, utimes, readFile, chmod } from 'node:fs/promises'
+import { mkdir, writeFile, rm, utimes, readFile, chmod } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,6 +19,7 @@ import {
   type AuthState,
 } from '../src/lib/claude/auth-health.ts'
 import { authHealthCheck, deliverAuthAlert, findNewestAssistantTurn, statePath } from '../src/commands/auth-health-check.ts'
+import { mkdtemp } from './tmp'
 
 // ---- fixtures --------------------------------------------------------------
 

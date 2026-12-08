@@ -5,7 +5,7 @@
 // (run for real over stdio — no ports).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -27,6 +27,7 @@ import * as channel from '../channels/web/reactions.ts'
 import { startChannelServer } from './channel-server.ts'
 import { Changes } from './wait.ts'
 import { splitCode } from '../src/ui/chat-code.ts'
+import { mkdtemp } from './tmp'
 
 const TS = '2026-01-01T00:00:00.000Z'
 const msg = (id: string, direction: 'in' | 'out', text = id): ChatMessage => ({ id, direction, text, ts: TS })

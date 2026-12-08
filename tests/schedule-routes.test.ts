@@ -3,13 +3,14 @@
 
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { scheduleNotice, scheduleRoutes, type ScheduleRouteOpts } from '../src/commands/schedule-routes.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { authDir, enforceMarkerPath, saveAuth, type AuthState, loadAuth } from '../src/lib/access/auth-store.ts'
 import { gatherScheduleDetail, gatherSchedules } from '../src/commands/schedules.ts'
+import { mkdtemp } from './tmp'
 
 const NOW = new Date(2026, 11, 7, 10, 15, 30)
 const FILE = '---\ncron: "0 7 * * *"\nack: required\n---\nSummarise the news.\n'

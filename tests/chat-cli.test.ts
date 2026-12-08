@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appendMessage, readThread } from '../src/commands/chat.ts'
 import { chatSend, chatShow, chatThreads } from '../src/cli/chat-cli.ts'
 import { killTestServer } from './tmux-sandbox.ts'
+import { mkdtemp } from './tmp'
 
 let home: string
 let sock: string

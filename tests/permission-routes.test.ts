@@ -3,13 +3,14 @@
 // must look like, and that an answer is taken once.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createPermissionRoutes } from '../src/commands/permission-routes.ts'
 import { ownerSessionRefusal, requireOwnerSession, type RouteCtx } from '../src/commands/route-kit.ts'
 import { appendPermissionLine, foldPermissions, readTail } from '../src/lib/channels/permission-log.ts'
 import { authDir, createSession } from '../src/lib/access/auth-store.ts'
+import { mkdtempSync } from './tmp'
 
 const AT = new Date('2026-12-02T14:53:00.000Z')
 const PID = '0123456789abcdef0123456789abcdef'

@@ -5,11 +5,12 @@
 // the plist's auth config), which would hold the port against the supervised job.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { daemonServiceAction, describePortHolder, ensureDaemonRunning, type EnsureDaemonDeps } from '../src/commands/daemon-service.ts'
 import { daemonUnit, daemonUnitPath, type DaemonUnit } from '../src/lib/system/daemon-unit.ts'
+import { mkdtempSync } from './tmp'
 
 function harness(over: Partial<EnsureDaemonDeps> & { unitOnDisk?: boolean; startOk?: boolean; up?: boolean }) {
   const calls = { start: 0, spawned: [] as string[], warned: [] as string[] }

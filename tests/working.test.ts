@@ -2,7 +2,7 @@
 // a bot's brief, how a peer's answer passes through, and what a row and a computer's header say.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
@@ -11,6 +11,7 @@ import { createWorkingCache, screenWorking } from '../src/lib/bot/working-cache.
 import { createRemoteFleet } from '../src/lib/channels/remote-fleet.ts'
 import { gatherBriefs } from '../src/commands/fleet.ts'
 import { isWorking, workingText } from '../src/ui/home-list.ts'
+import { mkdtemp } from './tmp'
 
 // Imported by a computed name: a browser file, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)

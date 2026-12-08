@@ -5,7 +5,7 @@
 // here reaches the network, launchd or a real dashboard.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ANDROID_APK_ASSET, androidVersionCode } from '../src/lib/core/android-version.ts'
@@ -15,6 +15,7 @@ import { findRelease, runBinaryUpdate, type BinaryUpdateDeps, type FoundRelease 
 import { releaseSource } from '../src/lib/core/binary-install.ts'
 import { EXIT } from '../src/commands/update-run.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
+import { mkdtempSync } from './tmp'
 
 const sha = (b: string | Uint8Array) => new Bun.CryptoHasher('sha256').update(b).digest('hex')
 const script = (version: string) => `#!/bin/sh\ncase "$1" in version) echo "seeyourai ${version}" ;; *) exit 3 ;; esac\n`

@@ -3,13 +3,14 @@
 // a bad path must fail the whole reply loudly rather than half-send it.
 
 import { test, expect, describe } from 'bun:test'
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { copyOutboundFiles, markerName as outboundMarkerName, outboundExt, withMarkers, MAX_OUT_BYTES } from '../channels/web/outbound.ts'
 import type { FilePolicy } from '../channels/web/file-policy.ts'
 import { attachmentsDir, attachmentPath } from '../src/commands/chat.ts'
 import { attachmentUrl, markerLine, markerName, splitMarkers } from '../src/lib/channels/chat-markers.ts'
+import { mkdtempSync } from './tmp'
 
 /** An unrestricted bot's policy (file-policy.ts). */
 const ANY: FilePolicy = { kind: 'any' }

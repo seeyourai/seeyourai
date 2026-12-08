@@ -2,12 +2,13 @@
 // the two small machine helpers the talk journal leans on.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { link, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FsMemoryStore, MemoryPathError, MAX_MEMORY_READ_BYTES, memorySegments, MemoryTooLargeError } from '../src/lib/bot/memory-store.ts'
 import { machineLockFree, tryMachineLock } from '../src/lib/system/machine-lock.ts'
 import { parseMeminfo, parseMemoryPressure } from '../src/lib/system/free-memory.ts'
+import { mkdtemp } from './tmp'
 
 let tmp: string
 let bot: string

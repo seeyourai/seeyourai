@@ -2,7 +2,7 @@
 // all of it or none. Over the real web routes, against real .env files and a fake
 // Ollama.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { attachmentsRule, listProviderModels, suggestProviderCmd, THINKING_OFF, type ModelList, type ProviderState } from '../src/commands/bot-provider.ts'
@@ -13,6 +13,7 @@ import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { deniesReply, resolveProvider } from '../src/lib/bot/provider.ts'
 import { gatherFleet } from '../src/commands/fleet.ts'
 import { contextOnPick } from '../src/ui/provider-pick.ts'
+import { mkdtempSync } from './tmp'
 
 const GOOD_CMD = 'claude --strict-mcp-config --mcp-config .mcp.json --allowedTools mcp__web__reply,mcp__web__react'
 const TEXT_CMD = 'claude --strict-mcp-config --mcp-config .mcp.json --disallowedTools mcp__web__reply,mcp__web__react'

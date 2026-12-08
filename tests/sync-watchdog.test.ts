@@ -1,5 +1,5 @@
 import { test, expect, describe } from 'bun:test'
-import { mkdtemp, rm, mkdir, writeFile, readFile, readdir, lstat, readlink, rename, symlink } from 'node:fs/promises'
+import { rm, mkdir, writeFile, readFile, readdir, lstat, readlink, rename, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/system/proc.ts'
@@ -9,6 +9,7 @@ import { makeTestCtx } from './fixtures/test-ctx.ts'
 import type { BotProvider } from '../src/lib/bot/provider.ts'
 import { autosync, pushWithRebase, watchdogSyncRepo } from '../src/commands/sync.ts'
 import { provisionAgentFolder, provisionHooks, provisionSkills, provisionTelegramEnv, provisionTelegramPluginOff, provisionTelegramServer } from '../src/commands/bot-folder.ts'
+import { mkdtemp } from './tmp'
 
 async function git(dir: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return execCapture(['git', '-C', dir, ...args])

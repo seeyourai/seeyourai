@@ -2,13 +2,14 @@
 // fetch, clock, stdio and the process table are all handed in. Nothing here talks to Telegram,
 // and no real token is ever used (a second poller on a live token would take over that bot).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startTelegramChannel, chunk, CONFLICT_ALERT_AFTER, type TelegramChannel } from '../channels/telegram/telegram.ts'
 import { tokenLockPath, tryTokenLock, releaseTokenLock, isTelegramServerCommand, isTelegramPluginCommand, type ProcessProbe } from '../channels/telegram/poller-lock.ts'
 import { formatPermissionPrompt, permissionChats } from '../channels/telegram/permissions.ts'
 import type { Update } from '../channels/telegram/bot-api.ts'
+import { mkdtempSync } from './tmp'
 
 const TOKEN = '123456:TEST-not-a-real-token'
 const ADMIN = '1001'

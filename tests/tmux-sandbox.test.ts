@@ -1,11 +1,12 @@
 // The helpers that let a test wait on a tmux pane instead of the clock.
 
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { appendFileSync, mkdtempSync } from 'node:fs'
+import { appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { killTestServer, paneSignal, signalWritten, testSocket, untilWritten } from './tmux-sandbox.ts'
+import { mkdtempSync } from './tmp'
 
 let dir = ''
 beforeEach(() => {

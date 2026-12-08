@@ -2,7 +2,7 @@
 // reply-fallback` process, hook JSON on stdin, a transcript in the shape Claude
 // Code 2.1.333 writes, and a real thread file.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { channelEnvelope } from '../channels/web/inject.ts'
@@ -10,6 +10,7 @@ import { lockClock, MAX_FALLBACK_CHARS, parseEnvelope, postNotice, readTurn } fr
 import { dropTurn } from '../src/commands/inject.ts'
 import { giveUpTurn, hash, openTurn, readDropped, readOpenTurn } from '../src/lib/claude/turn.ts'
 import { readThread } from '../src/commands/chat.ts'
+import { mkdtempSync } from './tmp'
 
 const ROOT = join(import.meta.dir, '..')
 let home: string

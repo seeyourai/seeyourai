@@ -4,7 +4,7 @@
 // bot's last chat line (commands/chat.ts lastChat), read from the end of the file only.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
@@ -19,6 +19,7 @@ import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isF
 import { readOpen, writeOpen } from '../src/ui/open-state.ts'
 import { botTabHref } from '../src/ui/bot-tabs.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { mkdtempSync } from './tmp'
 
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)

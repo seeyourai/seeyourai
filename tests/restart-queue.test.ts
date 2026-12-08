@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { nextToRestart, RestartQueue, SETTLE_MS } from '../src/commands/restart-queue.ts'
 import { staleBots } from '../src/commands/stale-bots.ts'
 import { markCodeUpdated, readCodeUpdatedMs, runsOldCode } from '../src/commands/update-state.ts'
 import { paneFree } from '../src/commands/idle-clear.ts'
+import { mkdtempSync } from './tmp'
 
 const IDLE = '⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents'
 const BUSY = '✻ Crunched for 2m 43s\n⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← for ag…'

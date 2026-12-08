@@ -10,10 +10,11 @@
 // bot's directory.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { blockedReason, browseBotDir, MAX_READ_BYTES, readBotFile } from '../src/lib/bot/botfiles.ts'
+import { mkdtemp } from './tmp'
 
 const BOT = 'alpha'
 let root: string // temp root holding both the bot dir and an "outside" dir

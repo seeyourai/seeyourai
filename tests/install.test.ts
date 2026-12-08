@@ -1,9 +1,10 @@
 // install.sh, run for real against a small fake checkout in a temp dir: stub
 // bun, stub service managers, throwaway HOME. Nothing on this machine changes.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mkdtempSync } from './tmp'
 
 const REPO = join(import.meta.dir, '..')
 let dir: string, root: string, home: string, stubs: string

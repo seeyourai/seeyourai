@@ -2,13 +2,14 @@
 // daemon: who gets in, as what, and what the rest are told.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createSession, enforceMarkerPath, loadAuth, markEnforced, pinProblem, saveAuth, signInMode, type AuthState } from '../src/lib/access/auth-store.ts'
 import { clientAddress, isDirectLocal, isLoopbackHost, wasForwarded } from '../src/lib/access/caller.ts'
 import { createGate, type GateDeps } from '../src/lib/access/gate.ts'
 import { HOST_CALL, type HostVerdict } from '../src/lib/access/host-credential.ts'
+import { mkdtemp } from './tmp'
 
 const LOCAL = '127.0.0.1'
 const TAILNET = '100.64.0.9'

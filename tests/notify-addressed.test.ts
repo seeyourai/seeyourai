@@ -7,13 +7,14 @@
 // No network, no watcher, no sleeping: the sender is a stand-in and the test scans by hand.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as webpush from 'web-push'
 import { createChatFeed, feedItemOf, isHarnessNotice, type ChatFeed } from '../src/commands/chat-feed.ts'
 import { readNotifyModes, writeNotifyMode } from '../src/commands/notify-settings.ts'
 import { createPush, type PushSender, type PushSubscription } from '../src/commands/push.ts'
+import { mkdtempSync } from './tmp'
 
 let home = ''
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'syai-addressed-')) })

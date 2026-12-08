@@ -3,7 +3,7 @@
 // are injected fakes.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -28,6 +28,7 @@ import { JOURNAL_IMPORT, MAX_GUIDANCE_CHARS } from '../src/lib/talk/talk-journal
 import { TOLD_IMPORT } from '../src/lib/talk/talk-told.ts'
 import { TOPICS_IMPORT } from '../src/lib/talk/talk-topics.ts'
 import { botIsGit, resolveBotContext } from '../src/lib/bot/config.ts'
+import { mkdtemp } from './tmp'
 
 const ID = 'a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
 const ID_SAME_PREFIX = 'a1b2c3d4-0000-4000-8000-000000000000' // same first 8 hex, different user

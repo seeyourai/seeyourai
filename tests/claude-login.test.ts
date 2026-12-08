@@ -2,12 +2,13 @@
 // about what may be shown.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checkCode, ClaudeLogin, findUrl, loginEnv, signInUrl, type LoginDeps } from '../src/commands/claude-login.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { parseServerEnv } from '../src/lib/system/tmux.ts'
+import { mkdtempSync } from './tmp'
 
 const FAKE = join(import.meta.dir, 'fixtures', 'fake-claude-login.ts')
 const CODE = 'good-Code_1234567890#state-ABCDEF'

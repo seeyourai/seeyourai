@@ -4,12 +4,13 @@
 // Code 2.1.332 and an older numbered version.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { autoAcceptStartupPrompts, type StartupPane } from '../src/commands/startup-prompts.ts'
 import { parseTrustDialog, trustDialogHint, trustDialogNames, TrustAccepter } from '../src/lib/bot/trust-dialog.ts'
+import { mkdtempSync } from './tmp'
 
 const DIR = '/srv/harness/provisioned/app-0a1b2c3d'
 type Row = 'yes' | 'no'

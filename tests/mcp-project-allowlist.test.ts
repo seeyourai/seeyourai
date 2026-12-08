@@ -2,10 +2,11 @@
 // plugin channel (see src/lib/channels/mcp-project-allowlist.ts).
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, writeFile, stat } from 'node:fs/promises'
+import { readFile, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureChannelsAllowed, missingFromAllowlist } from '../src/lib/channels/mcp-project-allowlist.ts'
+import { mkdtemp } from './tmp'
 
 const PROJECT = '/Users/you/Development/my-bots'
 const TELEGRAM = 'plugin:telegram:telegram'

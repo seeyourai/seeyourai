@@ -3,13 +3,14 @@
 // folder, and only for a signed-in device. Against a throwaway home, through the web router.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ANDROID_APK_PATH, ANDROID_LATEST_PATH, androidRoutes, MAX_APK_BYTES, readAndroidBuild } from '../src/commands/android-routes.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { mkdtempSync } from './tmp'
 
 let home = ''
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'syai-android-')) })

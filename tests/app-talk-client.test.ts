@@ -3,7 +3,7 @@
 // a fake voice service; the client's fetch is pointed at the handler.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { APP_THREAD, createAppApi, type BotLiveState } from '../src/commands/app-api.ts'
@@ -16,6 +16,7 @@ import { repoVersion } from '../src/lib/core/release-version.ts'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { makeWav } from './fixtures/wav.ts'
+import { mkdtemp } from './tmp'
 
 const ROOT = join(import.meta.dir, '..')
 

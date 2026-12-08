@@ -4,7 +4,7 @@
 // throwaway home; the "peer" is an injected fetch, so nothing leaves this process.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
@@ -19,6 +19,7 @@ import { findPeer, type Fetch, type RemotePeer } from '../src/lib/channels/remot
 import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
 import { createRemoteFleet } from '../src/lib/channels/remote-fleet.ts'
 import { decidePicture, ownStillUrl, stillFor } from '../src/ui/bot-picture.ts'
+import { mkdtempSync } from './tmp'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { BotPicture } = (await ui('components/BotPicture.tsx')) as {

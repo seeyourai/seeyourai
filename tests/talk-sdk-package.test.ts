@@ -6,7 +6,7 @@
 // to temp clones and temp repos.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -15,6 +15,7 @@ import { checkInstall, MAX_UNPACKED, pinFromSpec, readTarball, type HostInfo } f
 import { TALK_SDK_SOURCES, TALK_SDK_VERSION } from '../packages/talk-sdk/src/version.ts'
 import { SDK_SOURCES, sourceHash } from '../packages/talk-sdk/release.ts'
 import { compareVersions, isReleaseVersion, PLACEHOLDER_VERSION, RELEASE_TAG, releaseTags, repoVersion, semverOrder } from '../src/lib/core/release-version.ts'
+import { mkdtempSync } from './tmp'
 
 const ROOT = join(import.meta.dir, '..')
 const PKG = join(ROOT, 'packages', 'talk-sdk')

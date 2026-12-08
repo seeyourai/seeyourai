@@ -4,7 +4,7 @@
 // an outsider) while [::1] is a fully trusted loopback caller on the same port.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -31,6 +31,7 @@ import { checkSession, loadAuth } from '../src/lib/access/auth-store.ts'
 import { saveShortSignIn } from '../src/lib/access/short-signin.ts'
 import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { mkdtemp } from './tmp'
 
 const scratch = () => mkdtemp(join(tmpdir(), 'syai-devapprove-'))
 const input = (ip: string, name = ''): RequestInput => ({ ip, name, device: 'Chrome on Android', shortSignIn: null })

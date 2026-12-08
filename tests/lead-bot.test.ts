@@ -3,7 +3,7 @@
 // the bot list, the pinned/first order, and the star and the letters a picture wears.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
@@ -16,6 +16,7 @@ import { initialsOf, initialsOfName } from '../src/lib/bot/picture.ts'
 import { isLead, leadFirst, pinLead } from '../src/ui/bot-list.ts'
 import { decidePicture } from '../src/ui/bot-picture.ts'
 import { registerNames } from '../src/ui/bot-names.ts'
+import { mkdtempSync } from './tmp'
 
 const CLI = join(import.meta.dir, '..', 'src', 'cli.ts')
 

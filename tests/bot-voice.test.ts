@@ -1,10 +1,11 @@
 // lib/voice/bot-voice: the `voice` section of a bot's memory/page.json, and nothing else.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { botVoice, PAGE_MAX_BYTES, type BotVoice } from '../src/lib/voice/bot-voice.ts'
+import { mkdtemp } from './tmp'
 
 const VOICES = ['kokoro:af_heart', 'amy']
 const NONE = { name: null, pitch: null, rate: null }

@@ -2,13 +2,14 @@
 // SEEYOURAI_HOME per test, a stand-in for Claude Code (fixtures/fake-claude.ts), and the
 // harness launching a provider bot in it. One file each, so they run side by side.
 import { afterAll, afterEach, beforeAll, beforeEach } from 'bun:test'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { channelEnvelope } from '../channels/web/inject.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { capturePane, newSession } from '../src/lib/system/tmux.ts'
 import { turnSeemsOver, type OpenTurn } from '../src/lib/claude/turn.ts'
 import { killTestServer, stopServers } from './tmux-sandbox.ts'
+import { mkdtempSync } from './tmp'
 
 export const ROOT = join(import.meta.dir, '..')
 export const CLI = join(ROOT, 'src', 'cli.ts')

@@ -3,7 +3,7 @@
 // everyone, never long.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -17,6 +17,7 @@ import { noneNotifier } from '../src/lib/access/device-notifier.ts'
 import { authSetPassword, authShortSignIn, authStatus } from '../src/commands/auth.ts'
 import { createEnrollment, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
 import { createThrottle } from '../src/lib/access/throttle.ts'
+import { mkdtemp } from './tmp'
 
 let home: string
 let dir: string

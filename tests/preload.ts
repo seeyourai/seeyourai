@@ -10,9 +10,11 @@
 // the inherited env so each test's own temp home is what takes effect, and arms
 // a run-time backstop (see resolveMailDir) that refuses to touch a real mailbox.
 
-import { mkdtempSync, realpathSync } from 'node:fs'
+import { afterAll } from 'bun:test'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
+import { removeTempDirs } from './tmp.ts'
 
 // Remember any inherited live mail dir and home so the backstop can forbid them explicitly,
 // THEN strip every ambient bot-identity var so tests fall back to their temp home.
@@ -43,7 +45,8 @@ process.env.SEEYOURAI_APP_PORT = 'off'
 // this list while the flag is set — a no-op in production (only tests set it).
 process.env.SEEYOURAI_TEST_SANDBOX = '1'
 // Where "no home given" goes (lib/core/harness-home), here and in any child that inherits this env.
-process.env.SEEYOURAI_TEST_HOME = mkdtempSync('/tmp/bhh-')
+const preloadHome = mkdtempSync('/tmp/bhh-')
+process.env.SEEYOURAI_TEST_HOME = preloadHome
 // Refuse to run at all if that is not a throwaway folder outside the operator's home.
 {
   const here = realpathSync(process.env.SEEYOURAI_TEST_HOME)
@@ -64,7 +67,8 @@ process.env.SEEYOURAI_FORBIDDEN_MAIL = JSON.stringify([...forbidden])
 // to set one still can't reach the real server.
 delete process.env.TMUX
 delete process.env.TMUX_PANE
-process.env.TMUX_TMPDIR = mkdtempSync('/tmp/bht-')
+const preloadTmuxDir = mkdtempSync('/tmp/bht-')
+process.env.TMUX_TMPDIR = preloadTmuxDir
 
 // Bun.spawn and Bun.spawnSync without an `env` give the child the environment this process
 // STARTED with, not process.env as changed above (Bun 1.x). So every child a test or the
@@ -75,3 +79,12 @@ for (const name of ['spawn', 'spawnSync'] as const) {
   const withEnv = (o: any) => (o && o.env ? o : { ...o, env: { ...process.env } })
   ;(Bun as any)[name] = (a: any, b?: any) => (Array.isArray(a) ? original(a, withEnv(b)) : original(withEnv(a)))
 }
+
+// Temp folders: tests make theirs through ./tmp.ts, which this removes after every test file.
+// The two folders this preload made itself go when the process exits.
+afterAll(removeTempDirs)
+process.on('exit', () => {
+  removeTempDirs()
+  for (const d of [preloadHome, preloadTmuxDir])
+    try { rmSync(d, { recursive: true, force: true }) } catch {}
+})

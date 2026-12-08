@@ -2,12 +2,13 @@
 // the single place `<bot>` vs `<bot>@<host>` is interpreted.
 
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isMailboxName as channelIsMailboxName, parseAddr } from '../channels/mail/mail.ts'
 import { deliverRecord } from '../src/commands/mail.ts'
 import { parseBotAddress, isMailboxName } from '../src/lib/channels/mail-address.ts'
+import { mkdtempSync } from './tmp'
 
 describe('parseBotAddress', () => {
   test('the mark for a sender nobody could place is not an address', () => {

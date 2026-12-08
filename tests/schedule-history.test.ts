@@ -3,7 +3,7 @@
 // folders; the clock is passed in.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildSchedulePrompt } from '../src/commands/run-schedule.ts'
@@ -17,6 +17,7 @@ import {
 import { nodeTranscriptFs, TranscriptCache, type TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import { describeRunView, lastDayLine, took } from '../src/ui/format.ts'
+import { mkdtempSync } from './tmp'
 
 const MIN = 60_000
 const DAY = 86_400_000

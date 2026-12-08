@@ -3,7 +3,7 @@
 // no port is asked and nothing waits on a clock.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { backgroundPid, claimBackground, daemonPidFile, startBackground, stopBackground, type BackgroundDeps } from '../src/commands/daemon-background.ts'
@@ -11,6 +11,7 @@ import { daemonAction, daemonHow, type DaemonActionDeps } from '../src/commands/
 import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
 import { NO_USER_SYSTEMD, userServicesUp } from '../src/lib/system/service-manager.ts'
 import type { DaemonUnit } from '../src/lib/system/daemon-unit.ts'
+import { mkdtempSync } from './tmp'
 
 let home: string
 /** Locks the pretend processes hold: a real process's go when it dies. */

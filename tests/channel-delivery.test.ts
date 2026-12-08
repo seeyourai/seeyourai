@@ -3,7 +3,7 @@
 // a launch's logs on disk (src/lib/claude/mcp-logs.ts).
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -16,6 +16,7 @@ import {
   type DeliveryRecord,
 } from '../src/lib/channels/delivery.ts'
 import { claudeCacheRoot, cwdSlugs, launchLogs, logDirIsChannel, logStartedAt } from '../src/lib/claude/mcp-logs.ts'
+import { mkdtempSync } from './tmp'
 
 // As Claude Code 2.1.335 writes them.
 const line = (debug: string, sessionId = 's1') => JSON.stringify({ debug, timestamp: '2026-12-03T16:03:57.819Z', sessionId, cwd: '/b' })

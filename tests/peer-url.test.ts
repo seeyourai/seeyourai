@@ -7,9 +7,10 @@ import { discoverPeers, parseTailscaleStatus, type PeerRecord } from '../src/com
 import { createRemoteServices } from '../src/commands/remote-services.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
-import { mkdtempSync } from 'node:fs'
+
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mkdtempSync } from './tmp'
 
 describe('peerDashboardUrl', () => {
   const ok: [unknown, string][] = [

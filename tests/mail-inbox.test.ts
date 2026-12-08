@@ -9,11 +9,12 @@
 // somehow escaped its sandbox. (It once did; see tests/preload.ts.)
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, readFile, readdir } from 'node:fs/promises'
+import { rm, readFile, readdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readInbox, registerMailbox, mailParticipantExists, messageBot, ingestRemoteRecord } from '../src/commands/mail.ts'
+import { mkdtemp } from './tmp'
 
 const INERT = 'TEST-FIXTURE-DO-NOT-ACT'
 const MAILBOX = 'test-mailbox' // NOT a real participant name — never claude_dispatch

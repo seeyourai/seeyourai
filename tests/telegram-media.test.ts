@@ -2,7 +2,7 @@
 // when the timeline is read, shown like web attachments, and never served from where they were.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
@@ -12,6 +12,7 @@ import { parseChannelActivity, type ChannelItem } from '../src/lib/claude/channe
 import { remoteActivityItems } from '../src/lib/channels/remote-chat-proxy.ts'
 import { attachmentPath, attachmentsDir } from '../src/commands/chat.ts'
 import { goneNote, mediaParts } from '../src/ui/chat-media.ts'
+import { mkdtempSync } from './tmp'
 
 // ChatThread.tsx uses DOM types; the tests' tsc program has none, so it is loaded by a path tsc does not follow.
 const CHAT_THREAD = '../src/ui/components/' + 'ChatThread.tsx'

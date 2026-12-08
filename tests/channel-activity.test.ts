@@ -3,7 +3,7 @@
 // how the page sets it among the thread (src/ui/chat-activity.ts).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, utimesSync, writeFileSync, writeSync, ftruncateSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, realpathSync, rmSync, utimesSync, writeFileSync, writeSync, ftruncateSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MAX_TEXT, parseChannelActivity, readChannelActivity, resolveTelegramPeople } from '../src/lib/claude/channel-activity.ts'
@@ -13,6 +13,7 @@ import { webRoute } from '../src/commands/web-routes.ts'
 import { interleave } from '../src/ui/chat-activity.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
+import { mkdtempSync } from './tmp'
 
 // ---- synthetic transcript lines, in the shapes Claude Code writes them
 

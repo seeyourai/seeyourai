@@ -2,7 +2,7 @@
 // Backlog.md file (references + link_labels), the CLI verbs, the route, and the box on the page.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
@@ -14,6 +14,7 @@ import { linkWords, linksFrom, normalizeLinkUrl } from '../src/lib/bot/board-lin
 import type { ReactElement } from 'react'
 import type { BoardAction, BoardTask } from '../src/lib/bot/board-model.ts'
 import { applyAction } from '../src/ui/task-page.ts'
+import { mkdtemp } from './tmp'
 
 // The page's component pulls in the DOM; load it the way task-page.test.ts does, so tsc for the engine does not follow it.
 type ViewProps = { bot: string; board: { statuses: string[]; tasks: BoardTask[] }; task: BoardTask; act: (a: BoardAction) => Promise<boolean>; leave: (a: BoardAction) => Promise<void> }
