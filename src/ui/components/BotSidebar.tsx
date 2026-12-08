@@ -13,6 +13,7 @@ import { useEffect, type ReactNode } from 'react'
 import { LayoutGridIcon, PlusIcon } from 'lucide-react'
 import type { BotBrief } from '../api.ts'
 import { usePathname } from '../hooks.ts'
+import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
 import { isLead, isOpenBot, listSections, pinLead, sidebarOpenFrom, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
@@ -23,6 +24,7 @@ import { botLabel } from '../bot-identity.ts'
 export { sidebarOpenFrom }
 import { Link } from './bot-parts.tsx'
 import { BotPicture } from './BotPicture.tsx'
+import { GroupLabel, MoveMenu, NewGroupButton, useBotGroups, type BotGroupsApi } from './BotGroups.tsx'
 import { MenuPanel, pageActions } from './NavMenu.tsx'
 import { VersionText } from './DashboardVersion.tsx'
 import { ThemeToggle } from './ThemeRow.tsx'
@@ -39,7 +41,7 @@ export interface SidebarRoute extends ListRoute { tab: PageId }
 const ROW = 'h-auto min-h-14 gap-3 py-2 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:min-h-0 group-data-[collapsible=icon]:p-0.5! group-data-[collapsible=icon]:justify-center'
 
 /** One bot's row. */
-function BotItem({ b, f, route, seenTs, onPick }: { b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void }) {
+function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void; groups?: BotGroupsApi }) {
   const id = b.remote?.bot ?? b.bot
   const name = botLabel(b.bot, id)
   const line = rowLine(b, f)
@@ -47,6 +49,8 @@ function BotItem({ b, f, route, seenTs, onPick }: { b: BotBrief; f: RowFacts; ro
   const unread = unreadCount(b.lastChat, seenTs)
   const href = switchHref(b, route)
   const current = isOpenBot(b, route)
+  // "Move to group": this computer's bots, once there are groups; the lead stays pinned above them.
+  const movable = !!groups && groups.groups.length > 0 && !b.remote && !isLead(b)
   const label = `${name}${isLead(b) ? ', your lead bot' : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
   const body = (
     <>
@@ -72,11 +76,12 @@ function BotItem({ b, f, route, seenTs, onPick }: { b: BotBrief; f: RowFacts; ro
   )
   return (
     <SidebarMenuItem data-testid="sidebar-bot" data-bot={b.bot}>
-      <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={ROW}>
+      <SidebarMenuButton asChild size="lg" isActive={current} tooltip={`${name}: ${line}`} className={`${ROW}${movable ? ' pr-10' : ''}`}>
         {href
           ? <Link to={href} current={current} aria-label={label} onClick={onPick}>{body}</Link>
           : <span aria-label={label} aria-disabled title={`${name} cannot be reached now`}>{body}</span>}
       </SidebarMenuButton>
+      {movable && groups && <MoveMenu bot={b.bot} name={name} g={groups} />}
     </SidebarMenuItem>
   )
 }
@@ -114,6 +119,7 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
   const { groups, factsOf, needCount, list } = useBotList()
   useBotNames()
   const { isMobile, setOpenMobile, open } = useSidebar()
+  const bg = useBotGroups()
   // A change of page (a pick, Back, a link in the page) closes the phone's sheet.
   const path = usePathname()
   useEffect(() => { setOpenMobile(false) }, [path, setOpenMobile])
@@ -162,21 +168,53 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
             <SidebarSeparator className="mx-3 w-auto" data-testid="sidebar-lead-divider" />
           </>
         )}
-        {listSections(pinned.groups).map(sec => (
-          <SidebarGroup key={sec.host ?? 'all'} data-testid="sidebar-section">
+        {listSections(pinned.groups).map(sec => {
+          const mine = sec.bots.every(b => !b.remote)
+          const parts = mine ? groupSections(sec.bots, bg.groups) : [{ group: null, bots: sec.bots }]
+          const grouped = mine && bg.groups.length > 0
+          const first = sec.host === null || sec.host === pinned.groups[0]?.host
+          const newBot = first ? (
+            <SidebarGroupAction asChild title="New bot">
+              <Link to="/new" aria-label="New bot" onClick={close} className="top-3.5 right-3 text-dim hover:text-fg"><PlusIcon aria-hidden /></Link>
+            </SidebarGroupAction>
+          ) : null
+          const header = (
             <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">{sec.host ? `Bots · ${sec.host}` : 'Bots'}</SidebarGroupLabel>
-            {sec.host === null || sec.host === groups[0]?.host
-              ? (
-                <SidebarGroupAction asChild title="New bot">
-                  <Link to="/new" aria-label="New bot" onClick={close} className="top-3.5 right-3 text-dim hover:text-fg"><PlusIcon aria-hidden /></Link>
-                </SidebarGroupAction>
-              )
-              : null}
-            <SidebarMenu>
-              {sec.bots.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} />)}
-            </SidebarMenu>
-          </SidebarGroup>
-        ))}
+          )
+          return (
+            <div key={sec.host ?? 'all'} data-testid="sidebar-section">
+              {/* The section's own line: its name, New bot, and (this computer's bots) New group. */}
+              <SidebarGroup className={grouped ? 'pb-0' : undefined}>
+                {header}
+                {newBot}
+                {mine && first && <NewGroupButton g={bg} />}
+                {mine && bg.error && <p role="alert" className="m-0 px-2 pt-1 text-[12px] text-warn" data-testid="groups-error">{bg.error}</p>}
+                {!grouped && (
+                  <SidebarMenu>
+                    {sec.bots.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={mine ? bg : undefined} />)}
+                  </SidebarMenu>
+                )}
+              </SidebarGroup>
+              {grouped && parts.map(part => {
+                // Folded to pictures, every bot shows (a hidden group would hide its pictures).
+                const folded = !!part.group?.collapsed && (isMobile || open)
+                return (
+                  <SidebarGroup key={part.group?.id ?? 'other'} className="pt-0 pb-1" data-testid={part.group ? 'sidebar-group' : 'sidebar-ungrouped'}>
+                    {part.group
+                      ? <GroupLabel group={part.group} g={bg} count={part.bots.length} collapsed={folded} />
+                      : <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">{OTHER_BOTS}</SidebarGroupLabel>}
+                    {!folded && (
+                      <SidebarMenu>
+                        {part.bots.map(b => <BotItem key={b.bot} b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} groups={bg} />)}
+                        {part.group && !part.bots.length && <li className="px-3 pb-1 text-[12.5px] text-faint">No bots here yet. Use the ⋯ on a bot to move it in.</li>}
+                      </SidebarMenu>
+                    )}
+                  </SidebarGroup>
+                )
+              })}
+            </div>
+          )
+        })}
         {!isMobile && <Places route={route} />}
         {/* A phone: every page the Menu has always listed, and Back, Forward and Reload (Bots is Everything,
             above), scrolling with the bots so a long list never squeezes them. */}

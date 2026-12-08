@@ -21,6 +21,7 @@ import { authRoutes, parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { androidRoutes } from './android-routes.ts'
 import { avatarRoutes } from './avatar-routes.ts'
 import { botLeadRoutes } from './bot-lead.ts'
+import { botGroupsRoutes } from './bot-groups.ts'
 import { botNameRoutes } from './bot-rename.ts'
 import { boardRoutes } from './board-routes.ts'
 import { canvasRoutes } from './canvas-routes.ts'
@@ -214,6 +215,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await avatarRoutes(req, url, ctx, { ...opts, remote })) ??
       (await botNameRoutes(req, url, ctx, opts)) ??
       (await botLeadRoutes(req, url, ctx, opts)) ??
+      (await botGroupsRoutes(req, url, ctx, opts)) ??
       (await androidRoutes(req, url, ctx, opts)) ??
       (await setupRoutes(req, url, ctx, { seeyouraiHome: homeOf(opts), port: opts.port, hasSession: opts.hasSession, deps: opts.setup })) ??
       (await updateRoutes(req, url, ctx, {

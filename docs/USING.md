@@ -545,6 +545,20 @@ A bot with no picture chosen wears two letters on a colour: the first letters of
 name's first two words ("Garden helper" is GH), or the first two letters of its ID when it has
 no display name.
 
+### Bot groups
+
+With many bots, make **groups** (sections) in the bot list, in the sidebar and the phone's Menu.
+Tap the folder button beside **Bots** to make one and name it, tap a group's name to collapse or
+expand it (the list remembers), and use its **...** menu to rename it or delete it (its bots go
+back to **Other bots**; a bot is never deleted). To put a bot in a group, use the **...** on its
+row, **Move to** a group. Bots in no group show under **Other bots**, so nothing disappears, and
+the lead bot stays pinned above all groups. Bots from other computers are listed as before.
+
+![The bot list with groups: the lead pinned, Home, Projects and Other bots](media/bot-groups-desktop.webp)
+
+The groups are one small file in the install's home, `bot-groups.json` (groups with their bot
+IDs). A missing or damaged file means no groups. Only a device with full access can change them.
+
 ### Bot picture
 
 Every page that lists or names a bot (Home, the bot's page, Chat, Mail, Activity, the Board's
