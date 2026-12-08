@@ -186,8 +186,8 @@ export const scenes: Scene[] = [
     ...base, size: [360, 600], ready: chatReady, init: `${MIC_STANDIN};${APP_BRIDGE};${GO_MODE}`,
     act: async page => {
       await startLive(page)
+      // On the go the mic starts off ("Mic off"), so Live never says "Listening" until the mic is tapped: the big mic is the ready sign.
       await until(page, goReady, true, 'the big mic')
-      await until(page, LISTENING, true, 'the call listening')
       await until(page, `!!document.querySelector('.call-row .psdk-speaker')`, true, 'the speaker button')
       await pressMic(page, true)
     },
