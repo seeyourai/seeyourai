@@ -279,6 +279,14 @@ describe('dashboard service', () => {
     expect((await get('daemon', deps({ unitPath: () => join(root, 'none'), binary: '/b/seeyourai', owner: async () => 'none' }))).fix!.command).toContain('install.sh | bash')
     expect((await get('daemon', deps({ unitPath: () => join(root, 'none'), binary: null, owner: async () => 'none' }))).fix!.command).toBe('./install.sh --with-daemon')
   })
+  test('background process: the tick is only named as the restarter when it is running', async () => {
+    const linux = { platform: 'linux' as const, servicesUp: async () => false }
+    expect((await get('daemon', deps(linux))).detail).toContain('The every-minute tick starts it again')
+    rmSync(join(root, 'bh', '.watchdog', 'last_tick'))
+    const said = (await get('daemon', deps(linux))).detail
+    expect(said).toContain('The every-minute tick is not running')
+    expect(said).not.toContain('tick starts it again')
+  })
   test('no service manager known at all: running is fine; down says how to start it', async () => {
     expect(await get('daemon', deps({ unitPath: () => null }))).toMatchObject({ state: 'ok' })
     expect(await get('daemon', deps({ unitPath: () => null, owner: async () => 'none' }))).toMatchObject({ state: 'fail', fix: { command: 'seeyourai daemon start' } })

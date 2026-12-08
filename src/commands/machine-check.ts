@@ -2,7 +2,7 @@
 // dashboard's "This machine" panel. Observed, never guessed: what cannot be told
 // from here is reported as unknown. Credentials are looked for, never read out.
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { statusFromTurn, type AssistantTurn } from '../lib/claude/auth-health.ts'
@@ -23,7 +23,7 @@ import { serviceFiles, serviceSays } from '../lib/system/service-file.ts'
 import { DAEMON_LABEL, DAEMON_UNIT, daemonUnit, daemonUnitPath, type DaemonUnit } from '../lib/system/daemon-unit.ts'
 import { NO_USER_SYSTEMD, userServicesUp } from '../lib/system/service-manager.ts'
 import { howToInstall, toolDirs } from '../lib/system/tool-dirs.ts'
-import { machineWatchdogDir } from './ops-alert.ts'
+import { lastTickAt, TICK_STALE_MS, tickIsRunning } from './ops-alert.ts'
 import { readDeliveryRecord } from './delivery.ts'
 import { deliveryStatus } from '../lib/channels/delivery.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
@@ -89,9 +89,6 @@ const INSTALL = {
   claude: { text: 'Install Claude Code.', command: INSTALL_CLAUDE },
   bun: { text: 'Install Bun.', command: 'curl -fsSL https://bun.sh/install | bash' },
 }
-
-/** A tick runs every minute. */
-const TICK_STALE_MS = 5 * 60_000
 
 /** What a bot cannot do without, that is not there. (Signing in is a step of its own.) */
 export const blocking = (checks: MachineCheck[]) => checks.filter(c => ['claude', 'tmux', 'bun'].includes(c.id) && c.state === 'fail')
@@ -198,10 +195,8 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
 
   function cron(): Found {
     const fix = { text: 'Run this in a terminal on this machine.', command: 'seeyourai install-cron' }
-    let at: number
-    try {
-      at = statSync(join(machineWatchdogDir(d.seeyouraiHome), 'last_tick')).mtimeMs
-    } catch {
+    const at = lastTickAt(d.seeyouraiHome)
+    if (at === null) {
       return { state: 'fail', detail: 'It has never ticked, so schedules and memory sync do not run.', fix }
     }
     const age = now - at
@@ -226,7 +221,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     // A container, WSL without systemd, a minimal VM: a background process is how it runs.
     if (!(await servicesUp())) {
       return up
-        ? { state: 'warn', detail: `Running as a background process. ${NO_USER_SYSTEMD} The every-minute tick starts it again if it stops.` }
+        ? { state: 'warn', detail: `Running as a background process. ${NO_USER_SYSTEMD} ${tickIsRunning(d.seeyouraiHome, now) ? 'The every-minute tick starts it again if it stops.' : 'The every-minute tick is not running, so nothing starts it again if it stops.'}` }
         : { state: 'fail', detail: `Not running. ${NO_USER_SYSTEMD}`, fix: { text: 'Start it as a background process.', command: 'seeyourai daemon start' } }
     }
     const install = binary

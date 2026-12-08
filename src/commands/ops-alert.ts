@@ -11,6 +11,7 @@
 // tied to one bot), so it targets the first declared bot with a live channel.
 
 import { stat, writeFile, mkdir } from 'node:fs/promises'
+import { statSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
 import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
@@ -29,6 +30,24 @@ const DEFAULT_GAP_ALERT_MIN = 10
 
 export function machineWatchdogDir(seeyouraiHome: string): string {
   return join(seeyouraiHome, '.watchdog')
+}
+
+/** A tick that ran within this long ago counts as "the tick is installed and running". */
+export const TICK_STALE_MS = 5 * 60_000
+
+/** When the every-minute tick last ran (ms since epoch), or null if it never has. */
+export function lastTickAt(seeyouraiHome: string): number | null {
+  try {
+    return statSync(join(machineWatchdogDir(seeyouraiHome), 'last_tick')).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+/** True when the tick has run recently, i.e. it is installed and working. */
+export function tickIsRunning(seeyouraiHome: string, now: number = Date.now()): boolean {
+  const at = lastTickAt(seeyouraiHome)
+  return at !== null && now - at < TICK_STALE_MS
 }
 
 // Pure: given the gap since the previous tick, return the operator-facing alert
