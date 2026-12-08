@@ -74,13 +74,14 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    the most seen page, so after the patterns are settled on the smaller ones.
 5. **A bot's page** (`BotPage.tsx`, `BotTabs.tsx`, `BotAdmin.tsx`, the settings panels): large, ~130
    classes, 700+ lines; split by tab (Settings, Memory, Schedules, Activity).
-6. ✅ (part) **Setup and New bot** (done: `SetupView.tsx` and `NewBotView.tsx`; `SpeechSetup.tsx` and `ProviderPanel.tsx` are
-   still to do, as a follow-up): the fields are `Input`/`Textarea` under a `Label`, the model menu a `Select`, every on/off
-   choice (Thinking off, git sync, Remote Control, Start at login, the consent) a `Switch` in a `Toggle` row, the steps and the
-   forms `Card`s, the groups of radios `Section`s over `Pick` rows (a native radio, since there is no radio component yet),
-   the buttons `Button`s (links as `Button asChild`), the download a `Progress`. `Field`, `FieldError`, `Pick` and `Toggle`
-   are exported from `NewBotView.tsx`. The `.nb`, `.pick`, `.inset`, `.consent`, `.step*`, `.done-row`, `.answers` and
-   `.field.wide` rules are gone; `.field`, `.field-err` and `.choice` stay for the pages still on them.
+6. ✅ **Setup and New bot** (`SetupView.tsx`, `NewBotView.tsx`, `SpeechSetup.tsx`, `ProviderPanel.tsx`): the fields are `Input`
+   under a `Label`, the model menu a `Select`, every on/off choice (Thinking off, git sync, Remote Control, Start at login,
+   the consent, "Also change BOT_CMD") a `Switch` in a `Toggle` row, the steps and the forms `Card`s, the groups of radios
+   `Section`s over `Pick` rows (a native radio, since there is no radio component yet), the buttons `Button`s (links as
+   `Button asChild`), the download a `Progress`. `Field`, `FieldError`, `Pick` and `Toggle` live in
+   `components/form-parts.tsx`. The `.nb`, `.pick`, `.inset`, `.consent`, `.step*`, `.done-row`, `.answers`,
+   `.field.wide`, `.field-err`, `.choice`, `.talk-explainer`, `.speech-*` (but the chat's sticky `.speech-do`) and
+   `.bar.busy` rules are gone; `.field` stays for the Telegram panel.
 7. **Chat** (`ChatThread.tsx`, `chat-media-parts.tsx`, `MediaViewer.tsx`): large, ~740 lines and the
    most hand-tuned CSS (bubbles, the composer, the viewer); last, and only the controls (buttons,
    menus, the composer's fields), not the bubbles.

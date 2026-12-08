@@ -4,11 +4,15 @@
 // is on. Shown until the person closes it: the programs are in place a while before a
 // trial says they work.
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, type SpeechStatus } from '../api.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { relative } from '../format.ts'
 import { Command } from './bot-parts.tsx'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Progress } from '@/components/ui/progress'
+import { cn } from '@/lib/utils'
 
 const mb = (n: number) => Math.round(n / 1e6)
 /** "about 500 MB" */
@@ -73,40 +77,42 @@ export function SpeechSetup({ onHold, onReady, onClose }: {
   const said = result?.ok ? result.said : null
   const state = !s ? 'loading' : s.running ? 'working' : failed ? 'failed' : !s.plan.ready ? 'missing' : said ? 'done' : 'untried'
   return (
-    <div className="card talk-explainer speech-setup" data-testid="speech-setup" data-state={state}>
+    <Card className="speech-setup gap-0 px-4 [&>*]:mt-0" data-testid="speech-setup" data-state={state}>
       {!s && !error && <Loading what="Looking at what speech needs" />}
       {error && <ErrorBox error={error} />}
       {s && state === 'missing' && <Missing s={s} busy={busy} onStart={start} />}
       {s && state === 'working' && <Working s={s} busy={busy} onStop={() => act(api.speechCancel)} />}
       {s && state === 'failed' && failed && (
         <>
-          <h3>{failed.why === 'cancelled' ? 'Setup was stopped' : s.plan.ready ? 'Speech did not pass its test' : 'Speech is not set up'}</h3>
-          <p className={`small wrap speech-said${failed.why === 'cancelled' ? '' : ' field-err'}`}>{failed.error}</p>
-          {failed.fix && <div className="small muted speech-hand">{failed.fix.text}{failed.fix.command && <Command>{failed.fix.command}</Command>}</div>}
+          <H>{failed.why === 'cancelled' ? 'Setup was stopped' : s.plan.ready ? 'Speech did not pass its test' : 'Speech is not set up'}</H>
+          <p className={cn('mb-2.5 text-xs wrap-anywhere whitespace-pre-line', failed.why !== 'cancelled' && 'text-err-text')}>{failed.error}</p>
+          {failed.fix && <div className="mb-2.5 text-xs text-muted-foreground">{failed.fix.text}{failed.fix.command && <Command>{failed.fix.command}</Command>}</div>}
           <Offer s={s} busy={busy} onStart={start} label={failed.why === 'cancelled' ? 'Go on' : 'Try again'}
             onClose={() => { setClosed(failed.at); onClose() }} note={`On ${s.host}, ${ended(failed.at)}.`} />
         </>
       )}
       {s && state === 'untried' && (
         <>
-          <h3>Speech is here, but not tried yet</h3>
-          <p className="small muted">What it needs is on <b>{s.host}</b>. Trying it transcribes a test tone.</p>
-          <div className="row speech-do">
-            <button type="button" className="btn big" disabled={busy} onClick={start}>Try it</button>
-            <button type="button" className="btn big ghost" onClick={() => { onReady(); onClose() }}>Start talking</button>
+          <H>Speech is here, but not tried yet</H>
+          <p className="mb-2.5 text-xs text-muted-foreground">What it needs is on <b>{s.host}</b>. Trying it transcribes a test tone.</p>
+          <div className="speech-do mt-3 flex flex-wrap items-center gap-2.5">
+            <Button type="button" size="lg" disabled={busy} onClick={start}>Try it</Button>
+            <Button type="button" variant="outline" size="lg" onClick={() => { onReady(); onClose() }}>Start talking</Button>
           </div>
         </>
       )}
       {s && state === 'done' && said && (
         <>
-          <h3>Speech is set up</h3>
-          <p className="small muted">{said}</p>
-          <div className="row speech-do"><button type="button" className="btn big" onClick={() => { onReady(); onClose() }}>Start talking</button></div>
+          <H>Speech is set up</H>
+          <p className="mb-2.5 text-xs text-muted-foreground">{said}</p>
+          <div className="speech-do mt-3 flex flex-wrap items-center gap-2.5"><Button type="button" size="lg" onClick={() => { onReady(); onClose() }}>Start talking</Button></div>
         </>
       )}
-    </div>
+    </Card>
   )
 }
+
+const H = ({ children }: { children: React.ReactNode }) => <h3 className="mb-2 text-[15px] font-semibold">{children}</h3>
 
 const ended = (at: number) => {
   const r = relative(new Date(at).toISOString())
@@ -115,17 +121,17 @@ const ended = (at: number) => {
 
 /** What a run will do and how big it is, and the button; or what is to be done by hand. */
 function Offer({ s, busy, onStart, label, onClose, note }: { s: SpeechStatus; busy: boolean; onStart: () => void; label: string; onClose?: () => void; note?: string }) {
-  const close = onClose && <button type="button" className="btn big ghost" onClick={onClose}>Close</button>
+  const close = onClose && <Button type="button" variant="outline" size="lg" className="h-auto max-w-full shrink whitespace-normal text-balance" onClick={onClose}>Close</Button>
   return (
     <>
       {s.plan.can ? <Will s={s} /> : <ByHand s={s} />}
-      {note && <p className="tiny faint speech-note">{note}</p>}
+      {note && <p className="mb-2.5 text-[11px] text-faint">{note}</p>}
       {(s.plan.can || close) && (
-        <div className="row speech-do">
+        <div className="speech-do mt-3 flex flex-wrap items-center gap-2.5">
           {s.plan.can && (
-            <button type="button" className="btn big" disabled={busy} onClick={onStart}>
+            <Button type="button" size="lg" className="h-auto max-w-full shrink whitespace-normal text-balance" disabled={busy} onClick={onStart}>
               {label}{s.plan.download ? ` (${about(s.plan.download.bytes)})` : ''}
-            </button>
+            </Button>
           )}
           {close}
         </div>
@@ -137,17 +143,17 @@ function Offer({ s, busy, onStart, label, onClose, note }: { s: SpeechStatus; bu
 function Will({ s }: { s: SpeechStatus }) {
   return (
     <>
-      <p className="small">The button will:</p>
-      <ul className="small wrap">{s.plan.will.map(w => <li key={w}>{w}</li>)}</ul>
+      <p className="mb-2.5 text-xs">The button will:</p>
+      <ul className="mb-1 list-disc pl-5 text-xs wrap-anywhere">{s.plan.will.map(w => <li key={w} className="mb-1">{w}</li>)}</ul>
     </>
   )
 }
 
-function Missing({ s, busy, onStart }: { s: SpeechStatus; busy: boolean; onStart: () => void }) {
+export function Missing({ s, busy, onStart }: { s: SpeechStatus; busy: boolean; onStart: () => void }) {
   return (
     <>
-      <h3>Set up speech</h3>
-      <p className="small muted">
+      <H>Set up speech</H>
+      <p className="mb-2.5 text-xs text-muted-foreground">
         What you say is turned into text on <b>{s.host}</b>, the machine this page comes from, and goes nowhere else.
         Missing there: {s.plan.parts.filter(p => p.state !== 'ok').map(p => (p.id === 'model' ? 'the speech model' : p.label)).join(', ')}.
       </p>
@@ -157,27 +163,25 @@ function Missing({ s, busy, onStart }: { s: SpeechStatus; busy: boolean; onStart
 }
 
 /** What the harness does not do by itself. */
-function ByHand({ s }: { s: SpeechStatus }) {
+export function ByHand({ s }: { s: SpeechStatus }) {
   return (
     <>
-      <p className="small">To do by hand on {s.host} first:</p>
-      {s.plan.manual.map(m => <div className="small speech-hand" key={m.text}>{m.text}{m.command && <Command>{m.command}</Command>}</div>)}
+      <p className="mb-2.5 text-xs">To do by hand on {s.host} first:</p>
+      {s.plan.manual.map(m => <div className="mb-2.5 text-xs" key={m.text}>{m.text}{m.command && <Command>{m.command}</Command>}</div>)}
     </>
   )
 }
 
-function Working({ s, busy, onStop }: { s: SpeechStatus; busy: boolean; onStop: () => void }) {
+export function Working({ s, busy, onStop }: { s: SpeechStatus; busy: boolean; onStop: () => void }) {
   const p = s.progress
   const part = p?.total && !s.stopping ? (p.done ?? 0) / p.total : null
   return (
     <>
-      <h3>Setting up speech</h3>
-      <p className="small wrap muted" aria-live="polite">{p?.text ?? 'Starting'}{part !== null && p ? `: ${mb(p.done ?? 0)} of ${mb(p.total!)} MB` : ''}</p>
-      <div className={`bar${part === null ? ' busy' : ''}`} role="progressbar" aria-label="Setting up speech" aria-valuemin={0} aria-valuemax={100} aria-valuenow={part === null ? undefined : Math.round(part * 100)}>
-        <i className="w-(--w)" style={{ '--w': part === null ? '30%' : `${Math.round(part * 100)}%` } as CSSProperties} />
-      </div>
-      <p className="tiny faint">{s.stopping ? 'This can take a while.' : s.elsewhere ? 'It was started from another page or a terminal.' : 'It goes on if you leave this page.'}</p>
-      {!s.elsewhere && !s.stopping && p?.step !== 'check' && <div className="row speech-do"><button type="button" className="btn ghost" disabled={busy} onClick={onStop}>Stop</button></div>}
+      <H>Setting up speech</H>
+      <p className="mb-2.5 text-xs wrap-anywhere text-muted-foreground" aria-live="polite">{p?.text ?? 'Starting'}{part !== null && p ? `: ${mb(p.done ?? 0)} of ${mb(p.total!)} MB` : ''}</p>
+      <Progress className={cn('mb-2.5', part === null && 'animate-pulse')} value={part === null ? 30 : Math.round(part * 100)} aria-label="Setting up speech" />
+      <p className="mb-2.5 text-[11px] text-faint">{s.stopping ? 'This can take a while.' : s.elsewhere ? 'It was started from another page or a terminal.' : 'It goes on if you leave this page.'}</p>
+      {!s.elsewhere && !s.stopping && p?.step !== 'check' && <div className="speech-do mt-3 flex flex-wrap items-center gap-2.5"><Button type="button" variant="outline" disabled={busy} onClick={onStop}>Stop</Button></div>}
     </>
   )
 }

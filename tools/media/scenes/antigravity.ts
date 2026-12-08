@@ -22,7 +22,7 @@ async function modelList(env: SceneEnv): Promise<Uint8Array> {
 export const scenes: Scene[] = [
   ...pair('settings-antigravity', "Settings: researchbot runs on Antigravity: Runs on says so, and Reachability names its model and how it is reached", 'antigravity', {
     motion: 'reduce', path: '/bot/researchbot/settings', fullPage: true,
-    ready: `${drawn} && document.body.innerText.includes('Reachability') && document.body.innerText.includes('Runs on')`,
+    ready: `${drawn} && document.body.innerText.includes('Reachability') && /runs on/i.test(document.body.innerText)`,
   }),
   shot('home-antigravity-phone', 'Home: researchbot runs on Antigravity and is working, beside a Claude Code bot (phone)', 'antigravity', {
     motion: 'reduce', path: '/', size: [390, 844],
