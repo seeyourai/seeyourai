@@ -4,7 +4,7 @@
 // every applied change is in Activity; the first bot on an install is the lead.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cliOwnerRefusal, leadBot, leadHasFullScope, LEAD_SCOPE_KEY, setLeadBot, setLeadFullScope } from '../src/lib/bot/lead-bot.ts'
@@ -15,6 +15,7 @@ import { gatherActivity } from '../src/commands/activity.ts'
 import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { mkdtempSync } from './tmp'
 
 const CLI = join(import.meta.dir, '..', 'src', 'cli.ts')
 const CMD = 'claude --permission-mode auto --model opus --dangerously-load-development-channels server:mail server:web'

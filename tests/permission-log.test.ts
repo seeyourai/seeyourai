@@ -2,13 +2,14 @@
 // its lines, how they fold into each prompt's state, and what is cut, capped and skipped.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   appendPermissionLine, askedLine, clipMiddle, foldPermissions, linesOf, MAX_LINE_BYTES, MAX_PREVIEW, OUR_CUT,
   parsePermissionLine, pendingAndRecent, readTail, type PermissionLine,
 } from '../src/lib/channels/permission-log.ts'
+import { mkdtempSync } from './tmp'
 
 const AT = new Date('2026-12-02T14:53:00.000Z')
 const P1 = 'a'.repeat(32)

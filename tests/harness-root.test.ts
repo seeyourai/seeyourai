@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findHarnessRootFrom, isCompiledPath, resolveHarnessRoot } from '../src/lib/core/harness-root.ts'
+import { mkdtemp } from './tmp'
 
 let base: string
 

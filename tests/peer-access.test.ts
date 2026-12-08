@@ -6,9 +6,10 @@
 import { describe, expect, test } from 'bun:test'
 import { inCidr, judgePeer, parseTrustedCidrs, peerAccessFromEnv } from '../src/lib/access/peer-access.ts'
 import { startDaemon, type DaemonServer } from '../src/commands/daemon.ts'
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mkdtemp } from './tmp'
 
 describe('judgePeer', () => {
   test('trusts loopback in every spelling Bun might report', () => {

@@ -5,7 +5,7 @@
 // so nothing sleeps. The last test runs it through a real daemon, signed in with a PIN.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createChatFeed, FEED_HELD_SCAN_MS, FEED_RING, FEED_TEXT_CHARS, feedItemOf, parseCursor, type ChatFeed } from '../src/commands/chat-feed.ts'
@@ -13,6 +13,7 @@ import { NOTIFY_FEED_PATH, notifyRoutes } from '../src/commands/notify-routes.ts
 import { threadPath } from '../src/commands/chat.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { get, signIn, withDaemon } from './fixtures/live-daemon.ts'
+import { mkdtempSync } from './tmp'
 
 let home = ''
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'syai-feed-')) })

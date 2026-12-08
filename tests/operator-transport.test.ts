@@ -3,12 +3,13 @@
 // or FAIL LOUD if the whole fleet has no token. The relay never obscures which
 // bot the alert is about.
 import { test, expect, describe, beforeEach, afterEach } from 'bun:test'
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises'
+import { rm, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveOperatorTransport, localTokenHolders } from '../src/lib/channels/operator.ts'
 import { resolveNotify } from '../src/commands/notify.ts'
 import type { BotContext } from '../src/lib/bot/config.ts'
+import { mkdtemp } from './tmp'
 
 let home: string, botsDir: string
 beforeEach(async () => {

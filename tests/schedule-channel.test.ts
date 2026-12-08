@@ -2,7 +2,7 @@
 // itself (real process, real stdio), and switching it on and off. No Claude anywhere.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BotContext } from '../src/lib/bot/config.ts'
@@ -21,6 +21,7 @@ import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { capturePane, newSession } from '../src/lib/system/tmux.ts'
 import { killTestServer, paneSignal, stopServers, untilWritten, writeDownLines } from './tmux-sandbox.ts'
 import { startChannelServer, type ChannelServer } from './channel-server.ts'
+import { mkdtempSync } from './tmp'
 
 const ROOT = join(import.meta.dir, '..')
 const ID = 'mabc1234-0011aabb'

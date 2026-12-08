@@ -2,12 +2,13 @@
 // on, and the timings are kept either way (the log never reads the setting).
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { CALL_SPEED_KEY, readCallSpeedSetting, writeCallSpeedSetting } from '../src/ui/call-speed-setting.ts'
 import { appendSpeed, readSpeeds, speedFile } from '../src/lib/voice/call-speed-log.ts'
+import { mkdtempSync } from './tmp'
 
 describe('Show call speed', () => {
   test('hidden by default, and for any stored value but 1', () => {

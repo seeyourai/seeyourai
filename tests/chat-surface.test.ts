@@ -3,7 +3,7 @@
 // A hint, never an access decision.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
@@ -15,6 +15,7 @@ import { webRoute } from '../src/commands/web-routes.ts'
 import { findPeer, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
 import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
 import { channelEnvelope } from '../channels/web/inject.ts'
+import { mkdtemp } from './tmp'
 
 const CHAT_THREAD = '../src/ui/components/' + 'ChatThread.tsx'
 const { SurfaceBadge } = (await import(CHAT_THREAD)) as { SurfaceBadge: (p: { surface?: unknown }) => unknown }

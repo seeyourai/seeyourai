@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, rm, stat, utimes, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, rm, stat, utimes, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -8,6 +8,7 @@ import {
   checkTickLiveness,
   stampTick,
 } from '../src/commands/ops-alert.ts'
+import { mkdtemp } from './tmp'
 
 describe('tickGapAlert (pure threshold logic)', () => {
   test('no alert when the gap is within tolerance', () => {

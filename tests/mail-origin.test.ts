@@ -6,13 +6,14 @@
 // enough to be let in, so 127.0.0.1 stands in for any other device.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gatherMail, ingestRemoteRecord, operatorConversation, operatorThreads } from '../src/commands/mail.ts'
 import { renderMailContent, UNVERIFIED_NOTE } from '../channels/mail/mail.ts'
 import { HOST_CALL } from '../src/lib/access/host-credential.ts'
 import { DEVICE, post, said, signIn, withDaemon, type H } from './fixtures/live-daemon.ts'
+import { mkdtemp } from './tmp'
 
 describe('whose mail it is', () => {
   const rec = (o: Record<string, unknown> = {}) => ({ from: 'betabot@linuxbox', to: 'alphabot', text: 'hello', id: crypto.randomUUID().slice(0, 8), ts: '2026-01-01T00:00:00Z', hops: 1, conversation_id: 'c1', ...o })

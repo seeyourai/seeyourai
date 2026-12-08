@@ -4,7 +4,7 @@
 // speaking the same protocol, to prove a real child process is stopped.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -26,6 +26,7 @@ import { webRoute } from '../src/commands/web-routes.ts'
 import { voiceOf } from '../src/lib/voice/bot-voice.ts'
 import { fakeClock, flush } from './talk-sdk-fakes.ts'
 import { Changes } from './wait.ts'
+import { mkdtemp } from './tmp'
 
 let tmpRoot: string
 beforeEach(async () => { tmpRoot = await mkdtemp(join(tmpdir(), 'syai-kokoro-test-')) })

@@ -4,7 +4,7 @@
 // leaves this process, and a timeout is a thrown TimeoutError, not a wait.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findPeer, type Fetch, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
@@ -14,6 +14,7 @@ import { authDir, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { channelsView } from '../src/ui/chat-timeline.ts'
+import { mkdtemp } from './tmp'
 
 type Seen = { url: string; method: string; headers: Headers }
 

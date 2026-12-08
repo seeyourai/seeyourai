@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asksForTool, classify, firstRunScreen, logSince, type Observed } from '../src/lib/bot/bot-readiness.ts'
@@ -7,6 +7,7 @@ import { THINKING_OFF } from '../src/commands/bot-provider.ts'
 import { exitLine } from '../src/lib/bot/last-exit.ts'
 import { botNow, expectedChannels, launchedBinary, waitUntilReady } from '../src/commands/bot-ready.ts'
 import type { DeclaredBot } from '../src/commands/bot-lifecycle.ts'
+import { mkdtempSync } from './tmp'
 
 const rule = '─'.repeat(60)
 const box = (above = '', footer = '  ? for shortcuts') => `${above}\n${rule}\n❯ \n${rule}\n${footer}`

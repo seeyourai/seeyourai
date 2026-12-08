@@ -3,10 +3,11 @@
 // the duplicate it exists to stop. So each is checked against the launcher as installed
 // today: <home>/bin/seeyourai, a link into a checkout's bin/seeyourai.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serviceCheckout, serviceFiles } from '../src/lib/system/service-file.ts'
+import { mkdtempSync } from './tmp'
 
 let dir: string, home: string, checkout: string
 

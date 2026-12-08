@@ -5,7 +5,7 @@
 // owner's own signed-in session; older lines and files (no priority, no settings) mean normal / on.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createChatFeed, feedItemOf, type ChatFeed } from '../src/commands/chat-feed.ts'
@@ -14,6 +14,7 @@ import { notifySettingsPath, passesMode, priorityOf, readNotifyModes, writeNotif
 import { appendMessage, readThread } from '../src/commands/chat.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { startChannelServer } from './channel-server.ts'
+import { mkdtempSync } from './tmp'
 
 let home = ''
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'syai-notify-bot-')) })

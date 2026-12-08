@@ -2,10 +2,11 @@
 // stale one would go on reading the threads and lose what it "delivers" to nobody (as the
 // orphaned mail servers did).
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gone, startOrphanable } from './channel-server.ts'
+import { mkdtempSync } from './tmp'
 
 const SERVER = 'channels/web/server.ts'
 let home: string

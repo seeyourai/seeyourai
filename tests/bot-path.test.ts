@@ -2,13 +2,14 @@
 // Linux a tmux server started by a service or cron has a PATH without the install folder, and
 // a bot's shell is not a login shell, so nothing else puts it there.
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { botPath, resolveBotContext } from '../src/lib/bot/config.ts'
 import { withToolPath } from '../src/binary.ts'
 import { selfBinDirs } from '../src/lib/system/tool-dirs.ts'
 import { newSession } from '../src/lib/system/tmux.ts'
 import { killTestServer, paneSignal } from './tmux-sandbox.ts'
+import { mkdtempSync } from './tmp'
 
 const service = '/usr/bin:/bin'
 

@@ -3,13 +3,14 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { connect } from 'node:net'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { botAdminRoutes, type BotAdminDeps } from '../src/commands/bot-admin-routes.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
+import { mkdtempSync } from './tmp'
 
 const voice = {
   config: {}, availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, missing: [], voices: [] } }),

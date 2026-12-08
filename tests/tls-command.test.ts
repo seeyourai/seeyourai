@@ -4,10 +4,11 @@
 // fixed in a web console. A generic "failed" would send them to the source.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, writeFile, mkdir } from 'node:fs/promises'
+import { writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { tlsSetup, tlsStatus } from '../src/commands/tls.ts'
+import { mkdtemp } from './tmp'
 
 const home = async () => {
   const d = await mkdtemp(join(tmpdir(), 'syai-tlscmd-'))

@@ -1,7 +1,7 @@
 // A bot on a non-Anthropic endpoint (lib/bot/provider.ts): what its Claude Code is
 // launched with, and that every bad declaration stops the launch.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
@@ -14,6 +14,7 @@ import { authHealthCheck } from '../src/commands/auth-health-check.ts'
 import { gapsForBotDir } from '../src/commands/idle-fit.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import { killTestServer } from './tmux-sandbox.ts'
+import { mkdtempSync } from './tmp'
 
 let home: string
 let botDir: string

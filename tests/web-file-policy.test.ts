@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { allowsPath, declarationRestricted, describePolicy, resolveFilePolicy, RESTRICTED_FLAG_RE, type FilePolicy } from '../channels/web/file-policy.ts'
@@ -13,6 +13,7 @@ import { copyOutboundFiles } from '../channels/web/outbound.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { isRestrictedBot, RESTRICTED_FLAG_RE as SRC_FLAG_RE } from '../src/lib/bot/restricted.ts'
+import { mkdtempSync } from './tmp'
 
 let root: string
 let home: string

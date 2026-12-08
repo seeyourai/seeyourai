@@ -3,12 +3,13 @@
 // before the clone does.
 import { expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveBotContext, strayBotFiles, watchdogEnv } from '../src/lib/bot/config.ts'
 import { mailSetup } from '../src/commands/mail-setup.ts'
 import { tickAll } from '../src/commands/tick.ts'
+import { mkdtemp } from './tmp'
 
 test('a --repo bot resolves to its clone, which nothing creates early', async () => {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'syai-repo-bot-')))

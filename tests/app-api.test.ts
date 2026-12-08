@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -29,6 +29,7 @@ import { VoiceError, type SpeakOpts, type VoiceService } from '../src/lib/voice/
 import { makeWav } from './fixtures/wav.ts'
 import { sourceHash } from '../packages/talk-sdk/release.ts'
 import { repoVersion } from '../src/lib/core/release-version.ts'
+import { mkdtemp } from './tmp'
 
 const ROOT = join(import.meta.dir, '..')
 

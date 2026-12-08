@@ -1,7 +1,7 @@
 // The registry check-in: what is sent, what is not, and that nothing in a reply is ever acted on.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { changeBoard } from '../src/lib/bot/board.ts'
@@ -11,6 +11,7 @@ import { machineChecks } from '../src/commands/machine-check.ts'
 import {
   backoffMs, buildCheckin, dashboardUrl, describeRegistry, readRecord, readRegistryConfig, sendCheckin, MAX_REPLY_BYTES,
 } from '../src/lib/system/registry-checkin.ts'
+import { mkdtemp } from './tmp'
 
 const KEY = 'example-registry-key'
 const NOW = new Date(2026, 11, 5, 10, 30)

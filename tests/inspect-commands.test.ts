@@ -52,7 +52,8 @@ test('output is sorted by name', () => {
 })
 
 test('inventory follows .claude/skills -> ../.agents/skills, and still reads a real .claude/skills', async () => {
-  const { mkdtemp, mkdir, writeFile, symlink, rm } = await import('node:fs/promises')
+  const { mkdir, writeFile, symlink, rm } = await import('node:fs/promises')
+  const { mkdtemp } = await import('./tmp.ts')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
   const { inventoryBot } = await import('../src/lib/bot/inspect.ts')

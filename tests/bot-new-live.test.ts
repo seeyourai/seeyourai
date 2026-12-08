@@ -1,7 +1,7 @@
 // Create, start, wait, stop, remove: the real watchdog, the real channel servers, a
 // private tmux server, a HOME of its own, and a stand-in for Claude Code.
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { declaredBot, startBot, stayedStopped, stopAndRemove, stopBot, type LifecycleDeps } from '../src/commands/bot-lifecycle.ts'
@@ -10,6 +10,7 @@ import { waitUntilReady } from '../src/commands/bot-ready.ts'
 import { hasSession, killSession, newSession } from '../src/lib/system/tmux.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { Changes } from './wait.ts'
+import { mkdtempSync } from './tmp'
 
 const harnessDir = join(import.meta.dir, '..')
 let root: string

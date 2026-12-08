@@ -2,7 +2,7 @@
 // (src/commands/typed-mail-notice.ts). Never who from or what it says.
 
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mailNoticeText, typedMailNotice } from '../src/commands/typed-mail-notice.ts'
@@ -10,6 +10,7 @@ import { noteRunning } from '../src/lib/bot/provider.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import type { BotContext } from '../src/lib/bot/config.ts'
 import type { InjectResult } from '../src/commands/inject.ts'
+import { mkdtempSync } from './tmp'
 
 let home: string
 let ctx: BotContext

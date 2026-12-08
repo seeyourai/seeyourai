@@ -3,11 +3,12 @@
 // Time is the test's: every call takes its clock, and nothing sleeps.
 
 import { describe, expect, test } from 'bun:test'
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { changeBoard, loadFeed, reconcileBoard } from '../src/lib/bot/board.ts'
 import { diffCards, feedPath, indexOf, indexPath, mergeFeeds, readFeed, textChange, type CardSnapshot, type FeedEvent } from '../src/lib/bot/board-feed.ts'
+import { mkdtemp } from './tmp'
 
 const FIX = join(import.meta.dir, 'fixtures', 'backlog-md')
 const NOW = new Date(2026, 11, 5, 10, 30)

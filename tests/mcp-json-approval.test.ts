@@ -2,7 +2,7 @@
 // channel servers are kept approved (src/lib/channels/mcp-json-approval.ts).
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { approveInSettings, ensureOwnServersApproved, ownServerNames, rejectedIn } from '../src/lib/channels/mcp-json-approval.ts'
@@ -10,6 +10,7 @@ import { analyzePrompt, looksBlockedOnPrompt } from '../src/lib/bot/prompt-detec
 import { decideClear } from '../src/commands/idle-clear.ts'
 import { classify } from '../src/lib/bot/bot-readiness.ts'
 import { autoAcceptStartupPrompts, type StartupPane } from '../src/commands/startup-prompts.ts'
+import { mkdtempSync } from './tmp'
 
 const ours = (name: string) => ({ command: '/opt/seeyourai/bin/seeyourai', args: ['internal', 'channel', name] })
 const MCP = JSON.stringify({ mcpServers: { mail: ours('mail'), web: ours('web'), telegram: ours('telegram'), other: { command: 'other-server' } } })

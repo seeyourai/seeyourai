@@ -3,7 +3,7 @@
 // (commands/chat.ts answerCard), the remote proxy, and the card as the page draws it.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type FunctionComponent } from 'react'
@@ -19,6 +19,7 @@ import { ASK_TOOL, runAsk } from '../channels/web/ask.ts'
 import { CANVAS_TOOL } from '../channels/web/canvas.ts'
 import { startChannelServer } from './channel-server.ts'
 import { spokenText } from '../src/lib/talk/talk-journal.ts'
+import { mkdtemp } from './tmp'
 
 // The components use browser types; loaded by a path tsc does not follow (as tests/permission-card.test.ts does).
 const ui = (f: string) => import(`../src/ui/${f}`)

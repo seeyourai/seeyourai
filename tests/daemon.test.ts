@@ -3,11 +3,12 @@
 // an OS-assigned port; hasSession is stubbed so no tmux is needed.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonServer } from '../src/commands/daemon.ts'
 import { daemonRunning } from '../src/commands/daemon-service.ts'
+import { mkdtemp } from './tmp'
 
 let base: string
 let server: DaemonServer

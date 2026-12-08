@@ -1,10 +1,11 @@
 import { test, expect, describe, setSystemTime } from 'bun:test'
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cronMatches } from '../src/lib/bot/cron.ts'
 import { tickAll } from '../src/commands/tick.ts'
 import { parseCronFrontmatter } from '../src/lib/bot/schedule-file.ts'
+import { mkdtemp } from './tmp'
 
 describe('cronMatches edge cases', () => {
   test('wildcard everything matches any minute', () => {

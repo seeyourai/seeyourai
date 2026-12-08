@@ -3,11 +3,12 @@
 // ~10 s cut itself is too slow for the suite and was shown by hand.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonServer } from '../src/commands/daemon.ts'
 import { BUN_MAX_IDLE_S, extendHold, HOLD_MARGIN_S, holdSeconds } from '../src/lib/core/hold-timeout.ts'
+import { mkdtemp } from './tmp'
 
 const u = (p: string) => new URL(`http://localhost${p}`)
 

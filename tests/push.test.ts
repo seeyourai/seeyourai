@@ -2,7 +2,7 @@
 // No network and no sleeping: the sender and the chat feed are stand-ins, the keys are made here.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as webpush from 'web-push'
@@ -10,6 +10,7 @@ import type { ChatFeed, FeedItem, FeedPage } from '../src/commands/chat-feed.ts'
 import { createPush, createPushStore, loadOrCreateVapid, MAX_SUBSCRIPTIONS, parseSubscription, pushFor, type PushSender, type PushSubscription } from '../src/commands/push.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { autoSubscribeDue, isInstalled, keyBytes, pushOffer, pushSupport, type PushFacts } from '../src/ui/push-setting.ts'
+import { mkdtemp } from './tmp'
 
 let home = ''
 let n = 0

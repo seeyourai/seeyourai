@@ -5,7 +5,7 @@ import { withBotLock } from '../src/lib/bot/bot-lock.ts'
 import { providerStateDir } from '../src/lib/bot/provider.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { connect } from 'node:net'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ClaudeLogin } from '../src/commands/claude-login.ts'
@@ -17,6 +17,7 @@ import { execCapture } from '../src/lib/system/proc.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { FakeOllama } from './fixtures/fake-ollama.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
+import { mkdtempSync } from './tmp'
 
 const voice = {
   config: {}, availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, missing: [], voices: [] } }),

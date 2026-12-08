@@ -1,11 +1,12 @@
 // `seeyourai schedules add|remove` logic (commands/schedule-add.ts). Temp folders only.
 
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addScheduleCommand, removeScheduleCommand } from '../src/commands/schedule-add.ts'
 import { parseCronFrontmatter, scheduleBody } from '../src/lib/bot/schedule-file.ts'
+import { mkdtempSync } from './tmp'
 
 let bot = ''
 beforeEach(() => { bot = mkdtempSync(join(tmpdir(), 'syai-schedadd-')) })

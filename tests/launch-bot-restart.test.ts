@@ -16,7 +16,7 @@
 // up (and tears down) its own throwaway server, never the shared default one.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ASK_TMUX_EVERY, launchService, whileSessionLives } from '../src/commands/launch.ts'
@@ -26,6 +26,7 @@ import { hasSession, leaveTmux, newSession, killSession } from '../src/lib/syste
 import { sessionHome } from '../src/lib/system/session-owner.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
+import { mkdtemp } from './tmp'
 
 const scratch =
   '/tmp/syai-tests'

@@ -8,10 +8,11 @@
 // from another checkout, to see this fail on code that reads whole files.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, open, rm } from 'node:fs/promises'
+import { mkdir, open, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { encodeProjectDir } from '../src/commands/usage.ts'
+import { mkdtemp } from './tmp'
 
 const SIZE_MB = Number(process.env.TRANSCRIPT_BUDGET_MB) || 200
 const GROWTH_LIMIT_MB = 150

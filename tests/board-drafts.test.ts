@@ -4,11 +4,12 @@
 // are real drafts its CLI wrote (tests/fixtures/backlog-md/README.md). No clock but NOW, no sleeps.
 
 import { describe, expect, test } from 'bun:test'
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { changeBoard, loadBoard, renumberFile, withoutLinksTo } from '../src/lib/bot/board.ts'
 import { laneName } from '../src/lib/bot/board-model.ts'
+import { mkdtemp } from './tmp'
 
 const FIX = join(import.meta.dir, 'fixtures', 'backlog-md')
 const NOW = new Date(2026, 11, 5, 10, 30)

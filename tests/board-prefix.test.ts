@@ -2,12 +2,13 @@
 // working, the feed finds both, and what cannot be done is refused before anything is written.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { changeBoard, loadBoard, loadFeed, parseTask, reconcileBoard } from '../src/lib/bot/board.ts'
 import { renameBoardPrefix } from '../src/lib/bot/board-prefix.ts'
 import { canonicalId, defaultPrefix, findCard, idVariants, prefixProblem } from '../src/lib/bot/board-model.ts'
+import { mkdtemp } from './tmp'
 
 const NOW = new Date(2026, 11, 5, 10, 30)
 const at = (n: number) => new Date(NOW.getTime() + n * 60_000)

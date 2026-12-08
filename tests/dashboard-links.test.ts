@@ -4,12 +4,13 @@
 // hands out, must parse to a real page; an old address must be sent on, not dropped.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { Glob } from 'bun'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { detailsHref, detailsMenu, movedTo, talkHref } from '../src/ui/links.ts'
+import { mkdtempSync } from './tmp'
 
 interface Route { kind: string; tab: string; bot?: string; botTab?: string; to?: string; unknown?: true }
 // By a variable: a fixed path would put browser code in the server's typecheck.

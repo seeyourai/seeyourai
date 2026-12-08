@@ -2,7 +2,7 @@
 // The fixtures are real files Backlog.md's own CLI wrote (tests/fixtures/backlog-md/README.md).
 
 import { describe, expect, test } from 'bun:test'
-import { cp, mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { cp, mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -10,6 +10,7 @@ import {
   priorityOf, taskKey, waitingOnHuman, writeDoc, yamlScalar, type BoardTask,
 } from '../src/lib/bot/board.ts'
 import { queueIndex, type QueueStep } from '../src/ui/board-sort.ts'
+import { mkdtemp } from './tmp'
 
 const FIX = join(import.meta.dir, 'fixtures', 'backlog-md')
 const T741 = 'back-741 - Rename-doc-update-to-doc-edit.md'

@@ -3,11 +3,12 @@
 // no git) with an injected hasSession probe.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gatherSchedules } from '../src/commands/schedules.ts'
 import { buildCalendar, formatSchedulesText } from '../src/lib/bot/schedule-view.ts'
+import { mkdtemp } from './tmp'
 
 let base: string
 

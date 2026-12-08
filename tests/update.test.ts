@@ -5,7 +5,7 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/system/proc.ts'
@@ -33,6 +33,7 @@ import { readUpdateState, updateFiles, writeUpdateState, type UpdateState } from
 import { parseLstartUtc, processStart } from '../src/lib/system/process-start.ts'
 import { commandRuns, daemonControl } from '../src/commands/update-daemon.ts'
 import { daemonPidFile, type BackgroundDeps } from '../src/commands/daemon-background.ts'
+import { mkdtemp } from './tmp'
 
 /** This home's lock alone, through the public path: `home` is not a git checkout, so it has no checkout lock. */
 const acquireUpdateLock = (home: string, me: UpdateLock) => {

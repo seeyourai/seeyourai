@@ -4,11 +4,12 @@
 // restart landing inside a self-restart's 15-min cooldown loses its ping —
 // and "no ping" gets misread as "no restart".
 import { test, expect, describe, beforeEach, afterEach } from 'bun:test'
-import { mkdtemp, rm, readFile, writeFile, stat } from 'node:fs/promises'
+import { rm, readFile, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decideOnlinePing, launchFastExitsPath, readLaunchFastExits } from '../src/commands/notify.ts'
 import type { BotContext } from '../src/lib/bot/config.ts'
+import { mkdtemp } from './tmp'
 
 let dir: string
 let ctx: BotContext

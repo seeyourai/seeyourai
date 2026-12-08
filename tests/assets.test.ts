@@ -1,12 +1,13 @@
 // One place answers "where is the harness's file X": the checkout, or the copy built into a
 // binary, written out to <home>/runtime/<build>/ when a real path is needed.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assets, compiledBinary, createAssets, EMBEDDED_PATHS, launcherOf, SOURCE_ROOT, writeOut, type EmbeddedAssets } from '../src/lib/core/assets.ts'
 import { resolveHarnessRoot } from '../src/lib/core/harness-root.ts'
 import { TALK_SDK_CSS } from '../src/commands/static-routes.ts'
+import { mkdtempSync } from './tmp'
 
 let dir: string
 beforeEach(() => { dir = realpathSync(mkdtempSync(join(tmpdir(), 'syai-assets-'))) })

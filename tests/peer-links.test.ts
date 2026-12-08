@@ -2,12 +2,13 @@
 // lives on, and a peer that is slow, old or broken is named and skipped.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { HOST_CALL, hostRoute } from '../src/lib/access/host-credential.ts'
 import { createPeerLinks, parsePeerLinks, pointLinkAtHost } from '../src/lib/bot/peer-links.ts'
+import { mkdtempSync } from './tmp'
 
 const peer = (name: string, ip: string) => ({ name, ip, port: 4300, reachable: true, self: false, bots: [] })
 const demo = peer('demo-host', '100.64.0.7')

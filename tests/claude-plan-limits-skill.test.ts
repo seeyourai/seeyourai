@@ -6,10 +6,11 @@
 // that exercises the symlinked layout for real rather than trusting the shell.
 
 import { test, expect, describe } from 'bun:test'
-import { mkdtemp, rm, mkdir, writeFile, readFile, symlink, chmod, copyFile } from 'node:fs/promises'
+import { rm, mkdir, writeFile, readFile, symlink, chmod, copyFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/system/proc.ts'
+import { mkdtemp } from './tmp'
 
 const REAL_SKILL = join(import.meta.dir, '..', '.claude', 'skills', 'claude-plan-limits')
 

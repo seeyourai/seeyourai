@@ -3,10 +3,11 @@
 // the racy tmux pane). Tested against a realistic fixture .jsonl shaped like
 // Claude Code's real session log.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises'
+import { rm, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { escapeCwd, transcriptDir, activeTranscript, fileSize, scanInjection } from '../src/lib/claude/transcript.ts'
+import { mkdtemp } from './tmp'
 
 describe('escapeCwd', () => {
   test("replaces '/' and '.' with '-' (Claude Code's project-dir scheme)", () => {

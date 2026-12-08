@@ -2,11 +2,12 @@
 // the operator's mailbox, and the first message still goes through and can be
 // answered.
 import { expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { presenceStatus } from '../channels/mail/mail.ts'
+import { mkdtemp } from './tmp'
 
 test('the first message from the Mail tab reaches the bot', async () => {
   const home = await mkdtemp(join(tmpdir(), 'syai-first-send-'))

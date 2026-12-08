@@ -3,7 +3,7 @@
 // for real over stdio (what the bot is told, and its `reply_to`).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isReplyTo, replyNote, replyNoteFor, replySnippet, validReplyTo } from '../src/lib/channels/chat-reply.ts'
@@ -12,6 +12,7 @@ import { webRoute } from '../src/commands/web-routes.ts'
 import { findPeer, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
 import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
 import { startChannelServer } from './channel-server.ts'
+import { mkdtemp } from './tmp'
 
 let home = ''
 beforeEach(async () => { home = await mkdtemp(join(tmpdir(), 'chat-reply-')) })

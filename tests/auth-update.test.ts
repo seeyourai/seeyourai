@@ -2,13 +2,14 @@
 // nothing one of them wrote may be undone by another.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, readdir, readFile, rm, stat, utimes } from 'node:fs/promises'
+import { readdir, readFile, rm, stat, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authRoutes } from '../src/commands/auth-routes.ts'
 import { authLogoutAll, authSetPassword } from '../src/commands/auth.ts'
 import { authDir, consumeEnrollment, createEnrollment, createSession, loadAuth, updateAuth, verifyPassword } from '../src/lib/access/auth-store.ts'
 import { createThrottle } from '../src/lib/access/throttle.ts'
+import { mkdtemp } from './tmp'
 
 const SRC = join(import.meta.dir, '..', 'src')
 const homes: string[] = []

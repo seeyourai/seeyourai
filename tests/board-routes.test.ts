@@ -1,12 +1,13 @@
 // The board's routes: read a bot's backlog/, change it, mail the bot one line, list what waits on the person.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { boardRoutes, type BoardOpts } from '../src/commands/board-routes.ts'
 import { messageBot } from '../src/commands/mail.ts'
 import { renameBoardPrefix } from '../src/lib/bot/board-prefix.ts'
+import { mkdtemp } from './tmp'
 
 const NOW = new Date(2026, 11, 5, 10, 30)
 

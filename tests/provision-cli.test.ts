@@ -5,11 +5,12 @@
 // launchctl bootout (its --dry-run is, which only prints).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { killTestServer } from './tmux-sandbox.ts'
+import { mkdtemp } from './tmp'
 
 const CLI = join(import.meta.dir, '..', 'src', 'cli.ts')
 const TEMPLATE = join(import.meta.dir, '..', 'examples', 'provisioned-bot', 'CLAUDE.md')

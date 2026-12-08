@@ -3,12 +3,13 @@
 // answers as the SDK's Server did, and that the SDK's own client works with a real
 // channel server through it.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StdioMcpServer, SUPPORTED_PROTOCOL_VERSIONS } from '../channels/stdio-mcp.ts'
+import { mkdtempSync } from './tmp'
 
 /** A server on fake stdio: `feed` writes to its stdin, `sent` is what it wrote back, and
  *  `written(n)` resolves once it has written n messages (no waiting on a clock). */

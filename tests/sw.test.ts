@@ -3,10 +3,11 @@
 // routes here, with a stand-in for the browser's cache.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
+import { mkdtemp } from './tmp'
 
 const ORIGIN = 'http://127.0.0.1'
 let home = ''

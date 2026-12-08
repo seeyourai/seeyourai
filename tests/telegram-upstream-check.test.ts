@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { formatChecks, machineChecks, machineOk } from '../src/commands/machine-check.ts'
 import { parseTelegramBase, TELEGRAM_UPSTREAM_DOC, telegramPluginPaths, telegramUpstreamNote, type TelegramBase } from '../src/commands/telegram-upstream-check.ts'
 import { SOURCE_ROOT } from '../src/lib/core/assets.ts'
+import { mkdtempSync } from './tmp'
 
 const sha = (s: string | Buffer) => createHash('sha256').update(s).digest('hex')
 const SERVER = '// upstream server.ts\n'

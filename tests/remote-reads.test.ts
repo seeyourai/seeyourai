@@ -5,7 +5,7 @@
 // TimeoutError, not a wait.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findPeer, type Fetch, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
@@ -14,6 +14,7 @@ import { reachLine, reachProblem, remoteBoard, remoteCalendar, remoteEvents, rem
 import { hostRoute } from '../src/lib/access/host-credential.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { mkdtemp } from './tmp'
 
 const PEER: RemotePeer = { name: 'demo-host', ip: '127.0.0.1', port: 4300, reachable: true, self: false }
 const ADDR = { bot: 'helperbot', host: 'demo-host', address: 'helperbot@demo-host' }

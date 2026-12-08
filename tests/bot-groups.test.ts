@@ -2,7 +2,7 @@
 // with groups, the lead pinned above them and the bots in none under "Other bots".
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { botGroupsPath, normalizeBotGroups, readBotGroups, writeBotGroups } from '../src/lib/bot/bot-groups.ts'
 import { botGroupsRoutes } from '../src/commands/bot-groups.ts'
 import { addGroup, deleteGroup, groupSections, moveBot, renameGroup, toggleGroup, type BotGroup } from '../src/ui/bot-groups.ts'
+import { mkdtempSync } from './tmp'
 
 let root: string
 beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'syai-groups-'))) })

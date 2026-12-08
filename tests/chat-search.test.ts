@@ -3,7 +3,7 @@
 // (ui/chat-search.ts).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { searchThread, SEARCH_CHUNK_BYTES, SEARCH_LINE_MAX_BYTES, threadPath } from '../src/commands/chat.ts'
@@ -15,6 +15,7 @@ import {
 import { findPeer, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
 import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
 import { debounce, hitLabel, queryToSend, reachHit, stepIndex, type Timers } from '../src/ui/chat-search.ts'
+import { mkdtemp } from './tmp'
 
 const BOT = 'helperbot'
 let home = ''

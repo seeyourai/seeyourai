@@ -2,7 +2,7 @@
 // Every subprocess is a stub — no test here spawns ffmpeg, whisper or piper.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -32,6 +32,7 @@ import {
   type VoiceConfig,
 } from '../src/lib/voice/voice.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
+import { mkdtemp } from './tmp'
 
 const CFG: VoiceConfig = {
   ffmpeg: '/bin/ffmpeg',

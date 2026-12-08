@@ -5,11 +5,12 @@
 // inert postmaster NDR lands in the SENDER's inbox while the dropped records are
 // dead-lettered. Fixtures are inert: fake sender/recipient names, DO-NOT-ACT body.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, mkdir, writeFile, readdir, readFile } from 'node:fs/promises'
+import { rm, mkdir, writeFile, readdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildMail, POSTMASTER } from '../channels/mail/mail.ts'
 import { startChannelServer, type ChannelServer } from './channel-server.ts'
+import { mkdtemp } from './tmp'
 
 const RECIPIENT = 'fixture-recipient'
 const SENDER = 'fixture-sender'

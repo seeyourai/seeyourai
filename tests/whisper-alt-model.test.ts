@@ -2,12 +2,13 @@
 // (lib/voice/voice whisperModelFor) and the per-bot SPEECH_MODEL key (lib/voice/speech-model).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { voiceConfigFromEnv, whisperModelFor } from '../src/lib/voice/voice.ts'
 import { setLiveEnvLine } from '../src/lib/bot/env-file.ts'
 import { parseSpeechModel, readBotSpeechModel } from '../src/lib/voice/speech-model.ts'
+import { mkdtemp } from './tmp'
 
 const cfg = { model: '/m/small.bin', altModel: '/m/turbo.bin' }
 const yes = async () => true

@@ -1,7 +1,7 @@
 // App talk API tokens: hashing, verifying, scoping (lib/access/app-tokens) and the CLI verbs.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -17,6 +17,7 @@ import {
 } from '../src/lib/access/app-tokens.ts'
 import { digest } from '../src/lib/access/auth-store.ts'
 import { appCreate, appList, appRevoke } from '../src/cli/app-tokens-cli.ts'
+import { mkdtemp } from './tmp'
 
 let dir = ''
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'app-tokens-')) })

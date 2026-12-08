@@ -3,7 +3,7 @@
 // brains make one list.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -18,6 +18,7 @@ import {
   sessionOf,
   type RosterFs,
 } from '../src/lib/bot/bot-roster.ts'
+import { mkdtempSync } from './tmp'
 
 describe('one declaration', () => {
   test('where it is, and its session', () => {

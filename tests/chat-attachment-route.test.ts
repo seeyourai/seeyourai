@@ -3,12 +3,13 @@
 // so a stored file must never run as a page.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { attachmentsDir } from '../src/commands/chat.ts'
 import { splitMarkers } from '../src/lib/channels/chat-markers.ts'
+import { mkdtemp } from './tmp'
 
 let home = ''
 beforeEach(async () => {

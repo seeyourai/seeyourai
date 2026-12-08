@@ -3,12 +3,13 @@
 // message, and an unset/misconfigured admin FAILS LOUD and sends nothing (no
 // group fallback). These tests pin every one of those guarantees.
 import { test, expect, describe, beforeEach, afterEach } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveOperator, isDirectChatId, globalConfigPath, loadGlobalConfig } from '../src/lib/channels/operator.ts'
 import { notifyTarget } from '../src/commands/notify.ts'
 import type { BotContext } from '../src/lib/bot/config.ts'
+import { mkdtemp } from './tmp'
 
 let home: string
 beforeEach(async () => {

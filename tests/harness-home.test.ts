@@ -1,10 +1,11 @@
 // The suite must not write to the operator's ~/.seeyourai, nor start their dashboard.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { homedir, tmpdir } from 'node:os'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import { defaultClaudeProjects, defaultHarnessHome, underTestRunner } from '../src/lib/core/harness-home.ts'
+import { mkdtempSync } from './tmp'
 
 const real = join(homedir(), '.seeyourai')
 const saved = { ...process.env }

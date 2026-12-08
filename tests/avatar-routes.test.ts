@@ -3,7 +3,7 @@
 // example bots in a throwaway home.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { avatarRoutes } from '../src/commands/avatar-routes.ts'
@@ -11,6 +11,7 @@ import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import { AVATAR_ASIDE, AVATAR_FILE, glbProblem, MAX_AVATAR_BYTES, saveAvatar } from '../src/lib/bot/avatar.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
+import { mkdtempSync } from './tmp'
 
 const voice = {
   config: {}, availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, missing: [], voices: [] } }),

@@ -3,7 +3,7 @@
 // an older page in front, the "New messages" line and the jump button's count.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PAGE_MAX } from '../src/lib/channels/chat-page.ts'
@@ -13,6 +13,7 @@ import { webRoute } from '../src/commands/web-routes.ts'
 import {
   arrivals, dayKey, dayLabel, firstUnread, jumpCount, moreAfterLook, moreAfterPage, prependPage, showsJump, withDayLines,
 } from '../src/ui/chat-history.ts'
+import { mkdtemp } from './tmp'
 
 const BOT = 'helperbot'
 let home = ''

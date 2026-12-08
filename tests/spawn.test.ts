@@ -13,7 +13,7 @@
 // process with --dangerously-skip-permissions.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/system/proc.ts'
@@ -21,6 +21,7 @@ import { killTestServer, signalWritten, untilWritten } from './tmux-sandbox.ts'
 import { hasSession, killSession } from '../src/lib/system/tmux.ts'
 import { spawnSession } from '../src/commands/spawn-session.ts'
 import { spawnWorktree } from '../src/commands/spawn-worktree.ts'
+import { mkdtemp } from './tmp'
 
 async function git(dir: string, args: string[]) {
   const r = await execCapture(['git', '-C', dir, ...args])

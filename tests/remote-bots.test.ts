@@ -4,7 +4,7 @@
 // this machine.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findPeer, parseRemoteBot, RemoteAddressError, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
@@ -15,6 +15,7 @@ import { makeRemoteChatSocketData, remoteChatWebSocketHandler } from '../src/com
 import type { ChatMessage } from '../src/commands/chat.ts'
 import { Changes } from './wait.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { mkdtemp } from './tmp'
 
 // ---------------------------------------------------------------- a stub peer
 

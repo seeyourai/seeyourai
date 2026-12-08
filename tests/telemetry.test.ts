@@ -3,12 +3,13 @@
 // temp projects dir of hand-written transcript lines, mirroring the real schema.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { encodeProjectDir } from '../src/commands/usage.ts'
 import { gatherTelemetry, maskSecrets } from '../src/lib/claude/telemetry.ts'
 import { nodeTranscriptFs, type TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
+import { mkdtemp } from './tmp'
 
 let base: string
 

@@ -3,7 +3,7 @@
 // watchdog's log, its channel give-up latch, the mail folders), with a fixed clock.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { lastErrorIn, restartsIn, shortQuote, troubleOf, troubleWords, type BotTrouble, type TroubleInput } from '../src/lib/bot/bot-trouble.ts'
@@ -12,6 +12,7 @@ import { botAdminRoutes } from '../src/commands/bot-admin-routes.ts'
 import { timestamp } from '../src/lib/core/log.ts'
 import type { BotNow } from '../src/commands/bot-ready.ts'
 import type { DeclaredBot } from '../src/commands/bot-lifecycle.ts'
+import { mkdtempSync } from './tmp'
 
 const MIN = 60_000
 /** The fixed "now" of every test: a local time, as the watchdog's log is. */

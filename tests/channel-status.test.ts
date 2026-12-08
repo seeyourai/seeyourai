@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -15,6 +15,7 @@ import {
 } from '../src/lib/channels/channel-status.ts'
 import { describeDrift, claudeBinFromBotCmd } from '../src/lib/claude/claude-version.ts'
 import type { ProcRow } from '../src/lib/system/proc.ts'
+import { mkdtempSync } from './tmp'
 
 /** The columns these checks read. */
 type Row = Pick<ProcRow, 'pid' | 'ppid' | 'command'>

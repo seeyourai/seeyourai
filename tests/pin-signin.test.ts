@@ -5,13 +5,14 @@
 // enough to be let in, so 127.0.0.1 stands in for any other device.
 
 import { describe, expect, spyOn, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import { authDir, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
 import type { PinGuard } from '../src/lib/access/pin-guard.ts'
 import { cookieOf, DEVICE, get, PIN, post, PW, said, signIn, withDaemon } from './fixtures/live-daemon.ts'
+import { mkdtemp } from './tmp'
 
 /** Does a chat socket open? */
 const opens = (url: string, headers: Record<string, string> = {}) => new Promise<boolean>(done => {

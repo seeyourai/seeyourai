@@ -1,11 +1,12 @@
 import { test, expect, describe, beforeAll, afterAll } from 'bun:test'
-import { mkdtemp, rm, writeFile, chmod, mkdir, realpath } from 'node:fs/promises'
+import { rm, writeFile, chmod, mkdir, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cronEnvLines, registerCron, resolveCronPath } from '../src/commands/register-cron.ts'
 import { updateVendored } from '../src/commands/update-apply.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { showSuperprojectWorkingTree } from '../src/lib/system/git.ts'
+import { mkdtemp } from './tmp'
 
 const BEGIN = '# >>> SEEYOURAI TICK (managed by seeyourai; do not edit) >>>'
 const END = '# <<< SEEYOURAI TICK <<<'

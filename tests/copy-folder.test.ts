@@ -3,10 +3,11 @@
 // at the template.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { lstatSync, mkdtempSync, readdirSync, readlinkSync, rmSync } from 'node:fs'
+import { lstatSync, readdirSync, readlinkSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { copyFolder, copyFolderSync } from '../src/lib/bot/copy-folder.ts'
+import { mkdtempSync } from './tmp'
 
 const REPO = join(import.meta.dir, '..')
 const TEMPLATE = join(REPO, 'examples', 'demo', 'seed', 'bots', 'tripbot', 'brain')

@@ -3,7 +3,7 @@
 // keeps them (src/lib/voice/call-speed-log.ts, /api/voice/speed). Injected clocks only: nothing sleeps.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { felt, seconds, speedReport, summarize, turnSpeed, type KeptSpeed, type SpeedRecord, type TurnMarks, type TurnSpeed } from '../packages/talk-sdk/src/browser/call-speed.ts'
@@ -18,6 +18,7 @@ import { appendSpeed, cleanSpeed, readSpeeds, speedFile } from '../src/lib/voice
 import { voiceRoutes } from '../src/commands/voice-routes.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { fakeClock, fakeMic, fakeSpeech, fakeTransport, flush } from './talk-sdk-fakes.ts'
+import { mkdtempSync } from './tmp'
 
 const marks = (o: Partial<TurnMarks> = {}): TurnMarks => ({
   quietAt: 1000, endAt: 2400, heardAt: 2900, sentAt: 2900, replyAt: 4100, readyAt: 4500, playingAt: 4560, ...o,

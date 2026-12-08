@@ -4,10 +4,11 @@
 // meta).
 import { test, expect, describe, afterEach } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdtemp, mkdir, writeFile, readdir, readFile, rename } from 'node:fs/promises'
+import { mkdir, writeFile, readdir, readFile, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startChannelServer, type ChannelServer } from './channel-server.ts'
+import { mkdtemp } from './tmp'
 
 let ch: ChannelServer | undefined
 afterEach(async () => {

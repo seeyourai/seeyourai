@@ -6,7 +6,7 @@
 // the clock are stubs: nothing touches the tailnet.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -20,6 +20,7 @@ import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { computerState } from '../src/ui/format.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { mkdtempSync } from './tmp'
 
 const T0 = Date.parse('2026-12-05T09:00:00Z')
 const H = 3_600_000

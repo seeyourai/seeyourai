@@ -4,12 +4,13 @@
 // server says or writes, never on the clock.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createPermissionRelay, COMPACT_AT_BYTES, permissionsEnabled } from '../channels/web/permissions.ts'
 import { foldPermissions, readTail, type PermissionLine } from '../src/lib/channels/permission-log.ts'
 import { startChannelServer, type ChannelServer } from './channel-server.ts'
+import { mkdtempSync } from './tmp'
 
 const AT = new Date('2026-12-02T14:53:00.000Z')
 const REQ = { request_id: 'abcde', tool_name: 'Bash', description: 'List the files', input_preview: '{"command":"ls -la"}' }

@@ -2,13 +2,14 @@
 // that keeps their state in memory, files are real but all in a temp dir. Nothing on this
 // machine is touched, and nothing waits.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import type { BackgroundDeps } from '../src/commands/daemon-background.ts'
 import { registerTick } from '../src/commands/register-cron.ts'
 import { declaredBotsHere, INSTALLED, PATH_MARKER, pathLines, realFs, uninstall, type BotHere, type Exec, type UninstallDeps, type UninstallFs } from '../src/commands/uninstall.ts'
 import { daemonUnit } from '../src/lib/system/daemon-unit.ts'
+import { mkdtempSync } from './tmp'
 
 const REPO = join(import.meta.dir, '..')
 const BEGIN = '# >>> SEEYOURAI TICK (managed by seeyourai; do not edit) >>>'

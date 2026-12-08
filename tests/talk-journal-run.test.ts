@@ -3,7 +3,7 @@
 // process spawn against a fake `claude`. No real model, home or bot is touched.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BotContext } from '../src/lib/bot/config.ts'
@@ -20,6 +20,7 @@ import {
   parseSince, readJournalState, storeFor, type JournalRunDeps,
 } from '../src/commands/talk-journal.ts'
 import { threadPath, threadsDir } from '../src/commands/chat.ts'
+import { mkdtemp } from './tmp'
 
 const MIN = 60_000
 const T0 = new Date(2026, 0, 10, 12, 0).getTime()

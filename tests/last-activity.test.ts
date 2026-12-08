@@ -3,7 +3,7 @@
 // poll from reading transcripts.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ChannelItem } from '../src/lib/claude/channel-activity.ts'
@@ -11,6 +11,7 @@ import {
   createLastActivityCache, fromChannelItem, LAST_ACTIVITY_CHARS, newestActivity, parseLastActivity, readNewestChannelItem,
 } from '../src/lib/claude/last-activity.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import { mkdtempSync } from './tmp'
 
 const T0 = Date.parse('2026-12-04T15:00:00Z')
 const at = (min: number) => new Date(T0 + min * 60_000).toISOString()

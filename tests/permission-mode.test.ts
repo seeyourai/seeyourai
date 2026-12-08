@@ -3,7 +3,7 @@
 // (commands/bot-permissions.ts), and who may turn bypass on (commands/bot-admin-routes.ts).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { botAdminRoutes, type BotAdminOpts } from '../src/commands/bot-admin-routes.ts'
@@ -13,6 +13,7 @@ import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { permissionModeOf, setPermissionMode, turnsBypassOn } from '../src/lib/bot/permission-mode.ts'
 import { buildBotCmd, parseBotCmd } from '../src/ui/botcmd.ts'
+import { mkdtempSync } from './tmp'
 
 const SKIP = '--dangerously-skip-permissions'
 const CHANNELS = '--dangerously-load-development-channels server:mail server:web'

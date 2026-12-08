@@ -4,7 +4,7 @@
 // Time is a parameter everywhere: nothing here sleeps.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -21,6 +21,7 @@ import { webRoute } from '../src/commands/web-routes.ts'
 import { hostRoute } from '../src/lib/access/host-credential.ts'
 import { startChannelServer } from './channel-server.ts'
 import { Changes } from './wait.ts'
+import { mkdtemp } from './tmp'
 
 const T0 = new Date('2026-12-05T10:00:00.000Z')
 const at = (ms: number) => new Date(T0.getTime() + ms)

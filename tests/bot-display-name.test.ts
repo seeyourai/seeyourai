@@ -4,7 +4,7 @@
 // ID when there is none.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
@@ -18,6 +18,7 @@ import { botDisplayName, botLabel, registerNames } from '../src/ui/bot-names.ts'
 import { chipLabel } from '../src/ui/board-view.ts'
 import { newestTelegramEvents } from '../src/ui/activity-rows.ts'
 import { permissionItems } from '../src/ui/home-list.ts'
+import { mkdtempSync } from './tmp'
 
 const CLI = join(import.meta.dir, '..', 'src', 'cli.ts')
 

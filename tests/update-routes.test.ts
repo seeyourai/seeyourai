@@ -4,7 +4,7 @@
 // at the bottom with a fake launchctl / systemd-run.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { updateRoutes, type UpdateRouteDeps } from '../src/commands/update-routes.ts'
@@ -15,6 +15,7 @@ import { cleanUpUpdateJob, jobEnv, launchedHow, startUpdateJob, systemdRunArgs, 
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
+import { mkdtempSync } from './tmp'
 
 let root: string
 let home: string

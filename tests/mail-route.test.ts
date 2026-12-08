@@ -6,11 +6,12 @@
 // `mail/<bot>@<host>` ghost inbox on either end.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, rm, readdir, readFile } from 'node:fs/promises'
+import { mkdir, rm, readdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { routeMessage, ingestRemoteRecord, type MailRecord } from '../src/commands/mail.ts'
+import { mkdtemp } from './tmp'
 
 let senderHome: string
 let receiverHome: string

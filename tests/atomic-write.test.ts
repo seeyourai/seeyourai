@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic, writeFileAtomicSync } from '../src/lib/core/atomic-write.ts'
+import { mkdtemp } from './tmp'
 
 let dir: string
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'syai-atomic-')) })

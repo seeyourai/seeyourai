@@ -4,7 +4,7 @@
 // the source, so a route added later is walked without anyone remembering to.
 
 import { describe, expect, spyOn, test } from 'bun:test'
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +14,7 @@ import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'
 import { isLoginOnlyPeer, loginOnlyFromEnv } from '../src/lib/access/login-only.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
+import { mkdtemp } from './tmp'
 
 const PW = 'correct horse battery'
 const LAN = '192.0.2.0/24'

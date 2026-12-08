@@ -4,10 +4,11 @@
 // session that no longer exists, so the mail is silently lost. The server checks its parent
 // every 5 s and exits once it has been reparented (channels/mail/server.ts).
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gone, startOrphanable } from './channel-server.ts'
+import { mkdtempSync } from './tmp'
 
 const SERVER = 'channels/mail/server.ts'
 let home: string

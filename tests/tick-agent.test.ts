@@ -1,11 +1,12 @@
 // The tick on macOS: a LaunchAgent, written to a temp folder, with crontab and launchctl
 // stood in for by an in-memory exec. Nothing on this machine changes.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { registerTick, renderTickPlist, TICK_LABEL, tickAgentPath, withoutCronBlock } from '../src/commands/register-cron.ts'
 import type { ExecResult } from '../src/lib/system/proc.ts'
+import { mkdtempSync } from './tmp'
 
 const BEGIN = '# >>> SEEYOURAI TICK (managed by seeyourai; do not edit) >>>'
 const END = '# <<< SEEYOURAI TICK <<<'

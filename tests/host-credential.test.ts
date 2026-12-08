@@ -1,12 +1,13 @@
 // Which other host is this (lib/access/host-credential), against a Tailscale that is made up.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authHosts, authPin, authRequire, authSetPassword, authStatus } from '../src/commands/auth.ts'
 import { authDir, loadAuth, verifyPassword } from '../src/lib/access/auth-store.ts'
 import { createHostVerifier, findHost, nodeFromStatus, nodeFromWhois, type Tailnet, type TailnetNode } from '../src/lib/access/host-credential.ts'
+import { mkdtemp } from './tmp'
 
 const node = (o: Partial<TailnetNode>): TailnetNode => ({ nodeId: 'n1', userId: '7', tagged: false, name: 'linuxbox', hostname: 'linuxbox', ips: ['100.64.0.9'], ...o })
 const SELF = node({ nodeId: 'me', name: 'homebot', hostname: 'homebot', ips: ['100.64.0.1'] })

@@ -1,7 +1,7 @@
 // One password check at a time, a short line, and who is let in front of whom.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authRoutes } from '../src/commands/auth-routes.ts'
@@ -9,6 +9,7 @@ import { authSetPassword } from '../src/commands/auth.ts'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import { createPasswordGuard } from '../src/lib/access/password-guard.ts'
 import { createThrottle } from '../src/lib/access/throttle.ts'
+import { mkdtemp } from './tmp'
 
 const kinds = (rs: { ok: boolean; kind?: string }[]) => Object.fromEntries(Object.entries(Object.groupBy(rs, r => r.kind ?? 'ok')).map(([k, v]) => [k, v!.length]))
 

@@ -5,11 +5,12 @@
 // there forever, and a background Bash task whose notification shares the shape
 // but no agent file.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, mkdir, writeFile, utimes } from 'node:fs/promises'
+import { rm, mkdir, writeFile, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import { countActiveSubagents } from '../src/lib/claude/subagents.ts'
+import { mkdtemp } from './tmp'
 
 const CWD = '/Users/fixture/Development/fixture-bot'
 const SESSION = '00000000-0000-4000-8000-000000000001'

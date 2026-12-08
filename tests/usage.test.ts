@@ -4,10 +4,11 @@
 
 import { defaultClaudeProjects } from '../src/lib/core/harness-home.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFile, mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { encodeProjectDir, gatherUsage } from '../src/commands/usage.ts'
+import { mkdtemp } from './tmp'
 
 let base: string
 

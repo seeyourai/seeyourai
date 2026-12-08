@@ -4,12 +4,13 @@
 // The last test uses the real fs.watch on a temp folder, with a timer that runs at once.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { realWatch, startBoardWatch, type BoardWatchDeps } from '../src/commands/board-watch.ts'
 import { loadFeed, reconcileBoard } from '../src/lib/bot/board.ts'
 import { readFeed } from '../src/lib/bot/board-feed.ts'
+import { mkdtemp } from './tmp'
 
 interface Fake {
   deps: BoardWatchDeps

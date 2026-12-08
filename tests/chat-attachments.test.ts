@@ -8,7 +8,7 @@
 // "I can't see images". Hence a test.
 
 import { test, expect, describe } from 'bun:test'
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -20,6 +20,7 @@ import {
   saveAttachment,
   sniffAudioType,
 } from '../src/commands/chat.ts'
+import { mkdtemp } from './tmp'
 
 describe('attachmentExt', () => {
   test('prefers the client filename extension', () => {

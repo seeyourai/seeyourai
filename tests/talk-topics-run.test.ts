@@ -2,7 +2,7 @@
 // what is left after a crash at every step. No real model, home or bot is touched.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BotContext } from '../src/lib/bot/config.ts'
@@ -18,6 +18,7 @@ import {
 } from '../src/commands/talk-journal.ts'
 import { lastBoundary } from '../src/commands/talk-topics.ts'
 import { threadPath, threadsDir } from '../src/commands/chat.ts'
+import { mkdtemp } from './tmp'
 
 const MIN = 60_000
 const at = (d: number, h: number, m = 0, month = 0) => new Date(2026, month, d, h, m).getTime()
