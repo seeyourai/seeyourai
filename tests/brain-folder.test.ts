@@ -1,0 +1,130 @@
+// The brain folder card's API (commands/brain-folder-routes.ts, lib/core/brain-folder.ts) and its render.
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createElement, type ReactElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { brainFolderRoutes } from '../src/commands/brain-folder-routes.ts'
+import { stripCredentials } from '../src/lib/core/brain-folder.ts'
+import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { mkdtempSync } from './tmp'
+
+const ui = (f: string) => import(`../src/ui/${f}`)
+const { BrainFolderCard } = (await ui('components/BrainFolderPanel.tsx')) as { BrainFolderCard: (p: Record<string, unknown>) => ReactElement }
+
+let root: string
+let user: string
+const config = () => { try { return readFileSync(join(root, 'config'), 'utf8') } catch { return '' } }
+const FULL: RouteCtx = { access: 'full' }
+const LOGIN: RouteCtx = { access: 'login' }
+const call = async (method: 'GET' | 'POST', ctx: RouteCtx, body?: unknown, env: Record<string, string | undefined> = {}) => {
+  const req = new Request('http://x/api/brain-folder', { method, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }) })
+  const res = (await brainFolderRoutes(req, new URL(req.url), ctx, { seeyouraiHome: root, env, userHome: user }))!
+  return { status: res.status, json: (await res.json()) as Record<string, any> }
+}
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'syai-brain-')))
+  user = join(root, 'user')
+  mkdirSync(user, { recursive: true })
+})
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+describe('GET', () => {
+  test('default: not set, folder missing', async () => {
+    const { json } = await call('GET', FULL)
+    expect(json).toMatchObject({ source: 'default', exists: false, isGitRepo: false, remote: null, contents: { bots: 0, boards: 0, skills: 0 }, canChange: true })
+    expect(json.path).toBe(join(root, 'brain'))
+  })
+  test('from config, with a ~ path', async () => {
+    mkdirSync(join(user, 'demo-brain', 'bots', 'helperbot'), { recursive: true })
+    writeFileSync(join(root, 'config'), `BRAIN_ROOT=${join(user, 'demo-brain')}\n`)
+    const { json } = await call('GET', LOGIN)
+    expect(json).toMatchObject({ source: 'config', exists: true, canChange: false })
+    expect(json.path).toBe('~/demo-brain')
+    expect(json.contents.bots).toBe(1)
+  })
+  test('the environment wins and is named', async () => {
+    writeFileSync(join(root, 'config'), `BRAIN_ROOT=${join(user, 'a')}\n`)
+    const { json } = await call('GET', FULL, undefined, { SEEYOURAI_BRAIN_ROOT: join(user, 'b') })
+    expect(json.source).toBe('env')
+    expect(json.path).toBe('~/b')
+  })
+  test('a git repo: remote without credentials, counts of bots, boards, skills', async () => {
+    const b = join(user, 'demo-brain')
+    mkdirSync(join(b, '.git'), { recursive: true })
+    writeFileSync(join(b, '.git', 'config'), '[core]\n\tbare = false\n[remote "origin"]\n\turl = https://alex:ghp_example@github.com/example/demo-brain\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n')
+    for (const d of ['bots/helperbot', 'bots/gardenbot', 'boards/default', 'skills/tidy', 'skills/no-skill-file']) mkdirSync(join(b, d), { recursive: true })
+    writeFileSync(join(b, 'skills', 'tidy', 'SKILL.md'), '# tidy\n')
+    writeFileSync(join(root, 'config'), `BRAIN_ROOT=${b}\n`)
+    const { json } = await call('GET', FULL)
+    expect(json).toMatchObject({ exists: true, isGitRepo: true, remote: 'https://github.com/example/demo-brain', contents: { bots: 2, boards: 1, skills: 1 } })
+    expect(JSON.stringify(json)).not.toContain('ghp_')
+  })
+  test('stripCredentials', () => {
+    expect(stripCredentials('https://tok@github.com/e/r.git')).toBe('https://github.com/e/r.git')
+    expect(stripCredentials('git@github.com:example/demo-brain.git')).toBe('git@github.com:example/demo-brain.git')
+  })
+})
+
+describe('POST', () => {
+  test('writes BRAIN_ROOT, keeps other lines and comments, moves and creates nothing', async () => {
+    writeFileSync(join(root, 'config'), '# mine\nTELEGRAM_ADMIN_CHAT_ID=1\nBRAIN_ROOT=/old\n')
+    const target = join(user, 'new-brain')
+    const { status, json } = await call('POST', FULL, { path: target })
+    expect(status).toBe(200)
+    expect(config()).toBe(`# mine\nTELEGRAM_ADMIN_CHAT_ID=1\nBRAIN_ROOT=${target}\n`)
+    expect(json).toMatchObject({ source: 'config', exists: false })
+    expect(existsSync(target)).toBe(false)
+  })
+  test('~ is expanded; create: true makes the folder', async () => {
+    const { json } = await call('POST', FULL, { path: '~/made', create: true })
+    expect(existsSync(join(user, 'made'))).toBe(true)
+    expect(json).toMatchObject({ path: '~/made', exists: true })
+  })
+  test('refuses a relative path', async () => {
+    const { status } = await call('POST', FULL, { path: 'brain' })
+    expect(status).toBe(400)
+    expect(config()).toBe('')
+  })
+  test('refuses while the environment overrides, and says so', async () => {
+    const { status, json } = await call('POST', FULL, { path: join(user, 'x') }, { SEEYOURAI_BRAIN_ROOT: join(user, 'b') })
+    expect(status).toBe(409)
+    expect(json.error).toContain('SEEYOURAI_BRAIN_ROOT')
+    expect(config()).toBe('')
+  })
+  test('403 without full access; 400 without a path', async () => {
+    expect((await call('POST', LOGIN, { path: join(user, 'x') })).status).toBe(403)
+    expect((await call('POST', FULL, {})).status).toBe(400)
+    expect(config()).toBe('')
+  })
+})
+
+describe('the card', () => {
+  const base = { path: '~/demo-brain', source: 'config', exists: true, isGitRepo: true, remote: 'https://github.com/example/demo-brain', contents: { bots: 2, boards: 1, skills: 3 }, canChange: true }
+  const card = (info: Record<string, unknown> | null, p: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(BrainFolderCard, { info, error: null, editing: false, busy: false, onEdit() {}, onSave() {}, ...p }))
+  test('set up: path, source, Exists, remote, counts, Change; no warnings', () => {
+    const h = card(base)
+    for (const t of ['~/demo-brain', 'from config', 'Exists', 'https://github.com/example/demo-brain', '2 bots', '1 board', '3 skills', 'Change']) expect(h).toContain(t)
+    expect(h).not.toContain('brain-warn')
+  })
+  test('not set and missing: both facts and the warning', () => {
+    const h = card({ ...base, path: '~/.seeyourai/brain', source: 'default', exists: false, isGitRepo: false, remote: null, contents: { bots: 0, boards: 0, skills: 0 } })
+    expect(h).toContain('default: not set')
+    expect(h).toContain('Missing')
+    expect(h).toContain('New bots would go into a folder that does not exist yet.')
+  })
+  test('exists but not a git repo', () => {
+    expect(card({ ...base, isGitRepo: false, remote: null })).toContain('Not a git repo: nothing here is backed up or synced.')
+  })
+  test('from the environment: no Change button; read-only device: none either', () => {
+    expect(card({ ...base, source: 'env' })).not.toContain('>Change<')
+    expect(card({ ...base, source: 'env' })).toContain('from environment')
+    expect(card({ ...base, canChange: false })).not.toContain('>Change<')
+  })
+  test('editing: the note that nothing moves', () => {
+    expect(card(base, { editing: true })).toContain('Changing this does not move anything: new bots, boards and skills go to the new folder.')
+  })
+})

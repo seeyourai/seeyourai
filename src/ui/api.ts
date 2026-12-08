@@ -511,6 +511,16 @@ export interface NewBotRequest {
   /** Its board: absent or `shared` = the install's shared board; `own` = a new one named after it. */
   board?: 'shared' | 'own'
 }
+export interface BrainFolderInfo {
+  path: string
+  source: 'env' | 'config' | 'default'
+  exists: boolean
+  isGitRepo: boolean
+  remote: string | null
+  contents: { bots: number; boards: number; skills: number }
+  /** This device has full access, so may change it. */
+  canChange: boolean
+}
 export interface NewBotInfo { host: string; user: string; botsFolder: string; consent: { claude: string; ollama: string } }
 /** Claude is not signed in on this machine (commands/bot-new.ts): a new bot is made, not started. */
 export interface NotSignedIn { detail: string; fix: { text: string; command: string } }
@@ -1066,6 +1076,8 @@ export const api = {
   newBotPlan: (r: NewBotRequest) => postJSON<NewBotPlan>('/api/new-bot/plan', r),
   createBot: (r: NewBotRequest) => postJSON<ActionResult>('/api/new-bot', r),
   machine: () => getJSON<{ ok: boolean; checks: MachineCheck[] }>('/api/machine'),
+  brainFolder: () => getJSON<BrainFolderInfo>('/api/brain-folder'),
+  setBrainFolder: (path: string, create = false) => postJSON<BrainFolderInfo>('/api/brain-folder', { path, create }),
   harnessUpdate: (refresh = false) => getJSON<HarnessUpdateInfo>(`/api/harness/update${refresh ? '?refresh=1' : ''}`),
   /** The releases between two versions, newest first: what an update would bring. */
   harnessReleases: (from: string, to: string) => getJSON<{ releases: ReleaseNoteInfo[]; notes: boolean }>(`/api/harness/releases?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`),

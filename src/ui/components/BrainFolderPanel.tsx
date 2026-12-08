@@ -1,0 +1,96 @@
+// "Brain folder" on the Computers page: where this computer's brain lives (new bots, boards and skills go
+// in it), how that was decided, whether it is there and backed up, and what is in it. A full-access device
+// can change it; that moves nothing (commands/brain-folder-routes.ts).
+
+import { useCallback, useEffect, useState } from 'react'
+import { api, ApiError, type BrainFolderInfo } from '../api.ts'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { ErrorBox, Loading } from './basics.tsx'
+import { Section } from './Section.tsx'
+
+const SOURCE: Record<BrainFolderInfo['source'], string> = { default: 'default: not set', config: 'from config', env: 'from environment' }
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+export function BrainFolderPanel() {
+  const [info, setInfo] = useState<BrainFolderInfo | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [hidden, setHidden] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async () => {
+    try { setInfo(await api.brainFolder()); setError(null) } catch (e) {
+      if (e instanceof ApiError && e.status === 403) setHidden(true)
+      else setError(e instanceof Error ? e.message : String(e))
+    }
+  }, [])
+  useEffect(() => { void load() }, [load])
+
+  const save = async (path: string, create: boolean) => {
+    setBusy(true); setError(null)
+    try { setInfo(await api.setBrainFolder(path, create)); setEditing(false) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  if (hidden) return null
+  return <BrainFolderCard info={info} error={error} editing={editing} busy={busy} onEdit={setEditing} onSave={(p, c) => void save(p, c)} />
+}
+
+export interface BrainFolderCardProps {
+  info: BrainFolderInfo | null
+  error: string | null
+  editing: boolean
+  busy: boolean
+  onEdit: (on: boolean) => void
+  onSave: (path: string, create: boolean) => void
+}
+
+export function BrainFolderCard({ info, error, editing, busy, onEdit, onSave }: BrainFolderCardProps) {
+  const [path, setPath] = useState('')
+  const [create, setCreate] = useState(false)
+  return (
+    <div id="brain-folder" data-testid="brain-folder">
+      <Section title="Brain folder" note="where new bots, boards and skills go">
+        <Card className="flex flex-col gap-2.5 p-4">
+          {error && <ErrorBox error={error} />}
+          {!info && !error && <Loading what="Looking" />}
+          {info && (
+            <>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+                <code className="break-all" data-testid="brain-path">{info.path}</code>
+                <Badge variant={info.exists ? 'ok' : 'warn'}>{info.exists ? 'Exists' : 'Missing'}</Badge>
+              </div>
+              <div className="tiny faint" data-testid="brain-source">{SOURCE[info.source]}</div>
+              {info.exists && (
+                <div className="small" data-testid="brain-git">
+                  {info.isGitRepo ? <>Git repo{info.remote ? <> · <code className="break-all">{info.remote}</code></> : <span className="muted"> · no remote</span>}</> : <span className="muted">Not a git repo</span>}
+                </div>
+              )}
+              <div className="small muted" data-testid="brain-contents">
+                {plural(info.contents.bots, 'bot', 'bots')} · {plural(info.contents.boards, 'board', 'boards')} · {plural(info.contents.skills, 'skill', 'skills')}
+              </div>
+              {!info.exists && <p className="small m-0 text-warn" data-testid="brain-warn-missing">New bots would go into a folder that does not exist yet.</p>}
+              {info.exists && !info.isGitRepo && <p className="small m-0 text-warn" data-testid="brain-warn-git">Not a git repo: nothing here is backed up or synced.</p>}
+              {info.source === 'env' && <p className="tiny faint m-0">Set by the SEEYOURAI_BRAIN_ROOT environment variable, which wins over any setting here.</p>}
+              {info.canChange && info.source !== 'env' && !editing && (
+                <div><Button variant="outline" size="sm" onClick={() => { setPath(info.path); setCreate(!info.exists); onEdit(true) }} data-testid="brain-change">Change</Button></div>
+              )}
+              {editing && (
+                <form className="flex flex-col gap-2" onSubmit={e => { e.preventDefault(); onSave(path, create) }} data-testid="brain-form">
+                  <Input value={path} onChange={e => setPath(e.target.value)} aria-label="Brain folder path" placeholder="~/brain" autoFocus />
+                  <label className="small flex items-center gap-2"><input type="checkbox" checked={create} onChange={e => setCreate(e.target.checked)} /> Create the folder if it is missing</label>
+                  <p className="tiny faint m-0">Changing this does not move anything: new bots, boards and skills go to the new folder.</p>
+                  <div className="flex gap-2">
+                    <Button type="submit" size="sm" disabled={busy || !path.trim()}>{busy ? 'Saving…' : 'Save'}</Button>
+                    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => onEdit(false)}>Cancel</Button>
+                  </div>
+                </form>
+              )}
+            </>
+          )}
+        </Card>
+      </Section>
+    </div>
+  )
+}

@@ -78,6 +78,8 @@ export const STAGES = {
   },
   'bot-groups': { host: 'demo-host', port: 4390, about: 'gardenbot is the lead; groups Home (helperbot) and Projects (tripbot); kitebot in none, under Other bots' },
   boards: { host: 'demo-host', port: 4389, about: 'the shared default board (TASK, helperbot and tripbot) and a board "garden" (GARD) that gardenbot works on' },
+  'brain-folder': { host: 'demo-host', port: 4389, about: 'helperbot, and a brain folder ~/demo-brain from config: a git repo with an example remote, 2 bots, 1 board, 2 skills' },
+  'brain-folder-missing': { module: 'brain-folder', arg: 'missing', host: 'demo-host', port: 4389, about: 'helperbot, and no brain folder set: the default one, which is not there' },
   'lead-bot': { host: 'demo-host', port: 4389, about: 'gardenbot is the lead bot, helperbot is shown as "Garden helper" (letters GH), tripbot is plain' },
   'terminal-attach': { host: 'demo-host', port: 4389, about: 'helperbot running with a short pane, and the command to open its tmux session on this computer' },
   'terminal-full': { host: 'demo-host', port: 4389, about: 'helperbot stopped at a question with a picker, for the full terminal; sign-in off, so every device has it' },
