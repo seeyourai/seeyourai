@@ -6,7 +6,7 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { plain } from './chat-cli.ts'
 import { DEFAULT_REPLIES, listProviderModels, readProviderState, saveProvider, type ProviderPaths } from '../commands/bot-provider.ts'
 
-export const PROVIDER_USAGE = 'usage: seeyourai bot provider <bot> [claude | ollama [--model NAME] [--context N] [--replies tool|fallback|text]] [--fix-cmd] | <bot> models'
+export const PROVIDER_USAGE = 'usage: seeyourai agent provider <agent> [claude | ollama [--model NAME] [--context N] [--replies tool|fallback|text]] [--fix-cmd] | <agent> models'
 
 export interface ProviderFlags {
   model?: string
@@ -64,8 +64,8 @@ export async function setProvider(p: ProviderPaths, to: 'claude' | 'ollama', f: 
     `set in ${p.envPath}: ${r.keys.join(', ')}`,
     ...(now !== cmdBefore ? [`BOT_CMD was: ${shown(cmdBefore)}`, `BOT_CMD is now: ${shown(now)}`] : []),
     ...(to === 'ollama' && now !== cmdBefore ? ['Keep the first one: switching back to Claude does not bring back what was taken off (Telegram and other channels, Remote Control, the model, the permission mode).'] : []),
-    ...(to === 'claude' && was.provider === 'ollama' ? [`BOT_CMD is as it was on Ollama: ${shown(now)}. Channels, Remote Control and the like are not put back; the bot's config (seeyourai bot config ${p.bot} set BOT_CMD=…) is where to.`] : []),
+    ...(to === 'claude' && was.provider === 'ollama' ? [`BOT_CMD is as it was on Ollama: ${shown(now)}. Channels, Remote Control and the like are not put back; the agent's config (seeyourai agent config ${p.bot} set BOT_CMD=…) is where to.`] : []),
     ...(to === 'claude' && deniesReply(now) ? ['BOT_CMD takes its reply tool away, so on Claude it cannot answer web chat. The same command with --fix-cmd changes that.'] : []),
-    `It takes effect when it is restarted:  seeyourai bot restart ${p.bot}`,
+    `It takes effect when it is restarted:  seeyourai agent restart ${p.bot}`,
   ]
 }

@@ -138,16 +138,16 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
         </div>
       )}
       {agy === 'grok' ? (
-        <div className={NOTE}>This bot runs on Grok Build: its launch command is set in its .env (BOT_CMD), and its model is chosen in Model above.</div>
+        <div className={NOTE}>This agent runs on Grok Build: its launch command is set in its .env (BOT_CMD), and its model is chosen in Model above.</div>
       ) : agy ? (
-        <div className={NOTE}>This bot runs on Antigravity: its model is chosen in Model &amp; effort above.</div>
+        <div className={NOTE}>This agent runs on Antigravity: its model is chosen in Model &amp; effort above.</div>
       ) : (<>
       <div className="flex flex-wrap gap-x-3 gap-y-2.5">
         <Choice label="Effort" value={effort} options={effortOpts} onChange={v => { setEffort(v); setDirty(true) }} />
       </div>
       <div className={NOTE}>
         The model is chosen in Model &amp; effort above. Effort is how much thinking each turn spends — the other half of cost, alongside the model.
-        Unset inherits the session default. Lower it for bots that mostly tick; leave it high where the bot judges work or debugs failures.
+        Unset inherits the session default. Lower it for agents that mostly tick; leave it high where the agent judges work or debugs failures.
       </div>
       </>)}
       <div className="flex flex-wrap gap-x-4">
@@ -160,7 +160,7 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
       <Separator />
       <div className="flex flex-col gap-1">
         <div className="text-sm text-muted-foreground">
-          Channels <span className={NOTE}>how this bot RECEIVES messages — unchecking one makes it deaf there</span>
+          Channels <span className={NOTE}>how this agent RECEIVES messages — unchecking one makes it deaf there</span>
         </div>
         <div className="flex flex-wrap gap-x-4">
           {KNOWN_CHANNELS.map(c => (
@@ -397,15 +397,15 @@ export function BotSkillsPanel({ bot }: { bot: string }) {
           </Label>
         </div>
       ))}
-      {changed && <div className={`${NOTE} mt-1`}>Saved. {lib.data?.applies ?? 'Applies when the bot next starts.'}</div>}
+      {changed && <div className={`${NOTE} mt-1`}>Saved. {lib.data?.applies ?? 'Applies when the agent next starts.'}</div>}
       {others.length > 0 && (
         <>
           <Separator className="my-2" />
-          <div className={`${NOTE} mb-1`}>Skills this bot already has: its own, the install's and plugins' (read-only)</div>
+          <div className={`${NOTE} mb-1`}>Skills this agent already has: its own, the install's and plugins' (read-only)</div>
           {others.map(s => (
             <div key={s.name} className="flex flex-wrap items-center gap-x-2 py-0.5">
               <span className={MONO}>{s.name}</span>
-              <Badge variant="outline">{s.source === 'project' ? 'in this bot' : s.source === 'plugin' ? 'plugin' : 'all bots'}</Badge>
+              <Badge variant="outline">{s.source === 'project' ? 'in this agent' : s.source === 'plugin' ? 'plugin' : 'all agents'}</Badge>
               {s.description && <span className={`${NOTE} basis-full`}>{s.description}</span>}
             </div>
           ))}

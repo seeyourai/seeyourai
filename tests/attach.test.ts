@@ -20,6 +20,6 @@ describe('attach: not-running gate', () => {
     }
     expect(err).toBeInstanceOf(NotRunningError)
     expect((err as Error).message).toContain("isn't running")
-    expect((err as Error).message).toContain('seeyourai bot run ghostbot') // the safe next step
+    expect((err as Error).message).toContain('seeyourai agent run ghostbot') // the safe next step
   })
 })

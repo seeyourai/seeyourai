@@ -85,7 +85,7 @@ export function runNote(b: RunInput & { observedModelAt?: string; permissions?: 
   const old = seen && Number.isFinite(age) && age > STALE_MS
   const declared = !seen && !b.provider && !!parts.model
   const text = `${declared ? 'set: ' : ''}${[runLabel(parts), perm].filter(Boolean).join(' · ')}`
-  const how = b.provider ? 'The model this bot declares.'
+  const how = b.provider ? 'The model this agent declares.'
     : seen ? (old ? `Last seen ${Math.round(age / 3_600_000)} h ago; it may have changed.` : 'The model its latest turn used.')
     : parts.model ? 'Not seen yet: this is the model its launch command names.' : ''
   const src = b.effortSetting?.source

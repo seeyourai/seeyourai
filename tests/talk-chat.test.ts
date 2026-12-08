@@ -94,7 +94,7 @@ describe('talkMenu: what the ⋮ holds', () => {
   test('a bot on another computer: only its page (Settings, Details and Terminal are that computer\'s)', () => {
     const m = talkMenu({ ...base, bot: 'helperbot@demo-mac' })
     expect(ids(m)).toEqual(['page', 'speak', 'full'])
-    expect(m[0]).toMatchObject({ kind: 'link', label: 'Bot page', href: '/bot/helperbot%40demo-mac', section: 'bot' })
+    expect(m[0]).toMatchObject({ kind: 'link', label: 'Agent page', href: '/bot/helperbot%40demo-mac', section: 'bot' })
     expect(ids(talkMenu({ ...base, bot: null }))).toEqual(['speak', 'full'])
   })
   test('Speak replies shows its state', () => {

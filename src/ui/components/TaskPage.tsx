@@ -302,7 +302,7 @@ function OtherBot({ onGive }: { onGive: (name: string) => void }) {
   const [name, setName] = useState('')
   return (
     <InlineForm onSubmit={() => { const n = name.trim().replace(/^@?/, '@'); if (n.length > 1) { onGive(n); setName('') } }}>
-      <Input value={name} onChange={e => setName(e.target.value)} placeholder="Another bot" aria-label="Another bot" maxLength={40} />
+      <Input value={name} onChange={e => setName(e.target.value)} placeholder="Another agent" aria-label="Another agent" maxLength={40} />
       <Button variant="outline" type="submit" disabled={!name.trim()}>Give</Button>
     </InlineForm>
   )

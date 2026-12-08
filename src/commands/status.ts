@@ -107,7 +107,7 @@ function formatBotStatus(s: BotStatus): string {
 }
 
 export function formatFleetStatus(rows: BotStatus[]): string {
-  if (!rows.length) return 'no bots yet. Make one:  seeyourai bot new\n'
+  if (!rows.length) return 'no agents yet. Make one:  seeyourai agent new\n'
   const down = rows.flatMap(r => r.channels.filter(c => c.health !== 'connected').map(c => `${r.bot}/${c.name}`))
   const body = rows.map(formatBotStatus).join('\n\n')
   const lost = rows.filter(r => r.delivery?.error).map(r => r.bot)

@@ -96,7 +96,7 @@ export function CostTimeline({ usage }: { usage: Usage }) {
         </span>
         <span className="row gap-2.5">
           <span className="chips">
-            <span className={`chip ${mode === 'bot' ? 'on' : ''}`} onClick={() => setMode('bot')}>by bot</span>
+            <span className={`chip ${mode === 'bot' ? 'on' : ''}`} onClick={() => setMode('bot')}>by agent</span>
             <span className={`chip ${mode === 'model' ? 'on' : ''}`} onClick={() => setMode('model')}>by model</span>
           </span>
           <span className="mono-sm">{money(windowTotal)}</span>

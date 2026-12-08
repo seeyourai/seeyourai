@@ -51,7 +51,7 @@ button.onclick = () => live.start()  // inside a tap
 - `onLevel` gets one `null` when the mic stops being listened to (busy, off).
 - Every hook may call `stop()`, `start()` or `flush()`.
 - `live.say(work)` speaks something nobody asked for just now; false unless it listens.
-- **Busy is deaf.** A line sent while the bot is answering would queue behind that
+- **Busy is deaf.** A line sent while the agent is answering would queue behind that
   answer and the next line would be taken for a reply to the wrong one.
 
 ### Mute the microphone
@@ -63,7 +63,7 @@ still being said and not yet sent).
 
 - Muted, there is no speech detection, no turn starts, nothing is sent, and no clap counts. A turn
   still being said, and one whose end was only being waited for, is dropped, not sent.
-- The bot may go on speaking, and an answer that was already on its way is still delivered. Live
+- The agent may go on speaking, and an answer that was already on its way is still delivered. Live
   does not go off.
 - **Muted time is not silence.** The silence limit (`idleOffMs`, 60 s) does not run while muted,
   and restarts from the moment of unmuting. A forgotten mute is bounded by its own limit
@@ -85,7 +85,7 @@ button is held (`packages/talk-sdk/src/browser/live.ts`, `holdNow` / `releaseNow
 
 - `hold()` unmutes the tracks and gives the turn a fresh recorder from the press (a turn already
   being heard is kept instead). It is refused while off, opening, paused or `busy` (busy is
-  deaf: the last turn is still being answered). While the bot speaks it interrupts it (not
+  deaf: the last turn is still being answered). While the agent speaks it interrupts it (not
   counted against `maxBargeIns`: it was asked for).
 - While held, the turn detector's `end`, `false`, `cap` and `pause` are ignored: a pause never
   ends a held turn, and the silence limit does not run. Only `holdMaxMs` (`HOLD_MAX_MS`, 15 min)
@@ -104,7 +104,7 @@ button is held (`packages/talk-sdk/src/browser/live.ts`, `holdNow` / `releaseNow
   `holdMaxMs` sends it as `cap`, `mute()` / pause / end drop it). The next `release()` ends it
   however short that press was (never a `tap`): the tail, then `sent` or `empty`. `latch()` opens
   a latched turn without a press (a screen reader's toggle, a call notification's Unmute), or
-  latches the hold that is on; refused when `hold()` would be. Pressing it while the bot speaks
+  latches the hold that is on; refused when `hold()` would be. Pressing it while the agent speaks
   interrupts and latches; while `busy` it is refused, as `hold()` is.
 
 The dashboard's call screen uses it for **On the go** (below).
@@ -165,7 +165,7 @@ async onUtterance(audio, turn) {
 
 ### Talking over an answer
 
-- It stops the answer's **sound**. The bot's turn is already over by then; a turn
+- It stops the answer's **sound**. The agent's turn is already over by then; a turn
   still being thought about cannot be cancelled through the talk API.
 - Call `turn.speaking()` just before the answer is audible. Its leak into the mic is
   measured for 600 ms from the first audible moment and followed after that, so a
@@ -210,7 +210,7 @@ sdk.can('live')       // the profile's capability
 sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', 'meter'; null = it can
 ```
 
-- `end`: the table above, or `bot-changed`. `note`, what came of the last thing said:
+- `end`: the table above, or `agent-changed`. `note`, what came of the last thing said:
   `queued` (`detail` = the line that waits), `not-heard`, `failed`, `reacted`; with an `end`:
   `not-sent`, a finished line that was not sent. The words are the page's (`ui/words.ts`
   has some). Show that the mic is on for as long as `on` is true.
@@ -225,17 +225,17 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
   `QUIET_WAIT_MS` (20 s). The answer is read out first; it cannot be talked over, and with
   the sound off the line is sent at once.
 - Which line answers what is told by their order alone (lines carry no reply-to):
-  - The first line of the bot's after a question answers it. A bot that says "on it" has
+  - The first line of the agent's after a question answers it. An agent that says "on it" has
     answered; its result counts for whatever was asked after that.
   - After those times, and for a line held or typed after a stop, a late answer counts for
-    the newest question. A bot that takes more than 20 s for a quiet line: the same.
+    the newest question. An agent that takes more than 20 s for a quiet line: the same.
   - Two pages on one thread: a page reads aloud what answers its own questions, until
     somebody else asks. If both ask before either is answered, both read both answers; a
     result after "on it" (or after a reaction, or 3 min) is read by the page that asked last,
     and an answer whose question's response was lost is not read.
 - No answer for `GIVE_UP_MS` ends it (`timeout`): nothing later could be told apart.
 - More lines of an answer are spoken while it listens, and only shown while somebody talks.
-- What an app wires: `createPageSDK()` gives `{ sdk, host }`. `host.setBot(bot)` on every
+- What an app wires: `createPageSDK()` gives `{ sdk, host }`. `host.setBot(agent)` on every
   change, `host.setLines(lines)` with the whole thread on every change (without it no answer
   ever arrives), `host.setVoiceHost(h)` once the host's voices are known, `host.hidden()` when
   the page is hidden or left, `host.dispose()` when it is gone (it closes the mic).
@@ -244,7 +244,7 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
 - `host.setLive(patch)` sets limits for the NEXT live talk over `PageSdkOptions.live` (`null`: back
   to those); `host.keepsWhenHidden()` says whether the one that is on began with `keepWhenHidden`
   (a page then need not call `host.hidden()` for a tab that is merely hidden).
-- The note added after a SPOKEN question (typed ones carry none) says how it was spoken, so the bot
+- The note added after a SPOKEN question (typed ones carry none) says how it was spoken, so the agent
   knows a transcript may be wrong and whether its reply is heard: `spokenNote({ mode, spokenReply })`
   with `mode` `'call'` (Live inside the app's call: `host.setSurface('app-call')`, which
   `createAppCall` sets), `'live'` (Live in a browser) or `'clip'` (one hold-to-talk message).
@@ -252,11 +252,11 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
   contain mis-hearings". `PageSdkOptions.spokenSuffix` still replaces the note (`''`: none).
 - In the See Your AI Android app, Live is a phone call (`src/ui/app-call.ts`). The app offers the
   page `window.seeyourai` with capability `call` 2 or more; only then does the Talk page call
-  `call.start {bot, startedAt}` (no ring; `startedAt` is when Live went on, epoch ms by the page's clock, for a chronometer in the call notification: an app that does not know it ignores it) once Live has the microphone open (past `opening`), `call.answered` once it listens, and `call.end` when
+  `call.start {agent, startedAt}` (no ring; `startedAt` is when Live went on, epoch ms by the page's clock, for a chronometer in the call notification: an app that does not know it ignores it) once Live has the microphone open (past `opening`), `call.answered` once it listens, and `call.end` when
   it ends, and end Live when the app reports `call.ended` (hung up from the notification, a headset,
   another phone call). While the call is on, Live keeps going with the page hidden or the screen
   locked and does not end after 60 s of silence; every other limit stays. If the app refuses the
-  call (another call is on), Live is stopped again with a notice. Another bot in the picker ends
+  call (another call is on), Live is stopped again with a notice. Another agent in the picker ends
   Live, and with it the call. In a browser, or an app without the capability, none of this exists.
 - **First run: the permissions come first.** On a fresh install the page's `getUserMedia` puts up
   Android's microphone question while Live is `opening`. The page sends `call.start` only after the
@@ -303,7 +303,7 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     reports only changes, so any report after that answer is newer than the tap and wins at once,
     even one that disagrees (the notification's Speaker tapped meanwhile, or the move failed).
   - The dashboard's Talk page shows a call as a **call screen** (`src/ui/components/call-screen.tsx`):
-    the time (or "Calling…" while Live opens), the bot's name and `ORB_WORDS` for what it is doing,
+    the time (or "Calling…" while Live opens), the agent's name and `ORB_WORDS` for what it is doing,
     its avatar, the last line said, a row of the kit's buttons with `round` (Mute, Speaker, then
     its own Chat), and End call (`sdk.live.stop()`). Chat looks at the conversation and Live goes
     on; a Return to call bar goes back. Which screen shows, the top line and the caption are plain
@@ -321,7 +321,7 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     mic is on); a click with no pointer behind it (`detail` 0, a screen reader) toggles with
     `sdk.live.latch()` / `sdk.live.release()`. Words (`talk-chat.ts`: `goMic`, `goButtonWords`,
     `callStatus`, `goHint`): off "Mic off · tap to talk" and "Tap or hold to talk" under the name
-    ("tap to interrupt" while the bot speaks); latched green "Mic on · tap to send" and "Listening…
+    ("tap to interrupt" while the agent speaks); latched green "Mic on · tap to send" and "Listening…
     tap to send"; held "Mic on · Let go to send" and "Listening… let go to send"; then Thinking… /
     Speaking. 15 s before a turn's 5-minute limit (held or latched) it says when it will be sent; a
     press while it is still thinking says "Still thinking. Tap again when it answers". On a short
@@ -359,7 +359,7 @@ except `speaking` with an envelope.
 | `listening` | waits for a voice; live: `reason` = how the last turn ended | `hearing`; live: `speaking` (more of an answer) |
 | `hearing` | there is a voice | `listening`, `understanding` |
 | `understanding` | being transcribed and sent | `thinking`, `ended`; live: `listening` |
-| `thinking` | the bot has it, or a line waits for an earlier answer | `speaking`, `ended`; live: `listening` |
+| `thinking` | the agent has it, or a line waits for an earlier answer | `speaking`, `ended`; live: `listening` |
 | `speaking` | heard from now on; again with `envelope` per piece, if `render` returned one | `interrupted`, `ended`; live: `listening`, `thinking` (a line waited for this answer) |
 | `interrupted` | cut off: talked over, stopped, muted, or something else was begun | `hearing`, `thinking`, `ended`; live: `listening` (muted or hushed) |
 | `ended` | nothing is going on; `reason` says why | |

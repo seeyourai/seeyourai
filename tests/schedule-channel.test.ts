@@ -1858,7 +1858,7 @@ describe('schedules channel on|off', () => {
     const mcp = JSON.stringify({ mcpServers: { web: { command: 'bun', args: ['w'] } }, other: 1 }, null, 2) + '\n'
     const d = declared(env, mcp)
     const before = d.env()
-    expect((await d.set(true)).join('\n')).toMatch(/formatting may have changed[^]*seeyourai bot restart pip/)
+    expect((await d.set(true)).join('\n')).toMatch(/formatting may have changed[^]*seeyourai agent restart pip/)
     expect(d.env()).toContain('server:web server:scheduler --y')
     expect(d.env()).toContain('SCHEDULE_DELIVERY=channel')
     expect(JSON.parse(d.mcp())).toEqual({ mcpServers: { web: { command: 'bun', args: ['w'] }, scheduler: { command: 'bun', args: [join(ROOT, 'channels/scheduler/server.ts')] } }, other: 1 })

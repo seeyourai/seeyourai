@@ -53,7 +53,7 @@ export function PermissionCard({ bot, prompt, seeMore, busy = false, error, onSe
         </div>
         {description && (
           <p data-testid="permission-description" className="text-sm wrap-anywhere whitespace-pre-wrap">
-            <span className="text-faint">Says (the bot's own words): </span>
+            <span className="text-faint">Says (the agent's own words): </span>
             {displayText(description)}
           </p>
         )}
@@ -140,7 +140,7 @@ export function PermissionStack({ bot, data, reload, answer }: {
       const status = e instanceof ApiError ? e.status : 0
       if (status === 409 || status === 404) {
         mine.current.add(p.pid)
-        addOutcome(p.pid, status === 409 && /closed/.test(String((e as Error).message)) ? 'Bot restarted' : 'Already answered')
+        addOutcome(p.pid, status === 409 && /closed/.test(String((e as Error).message)) ? 'Agent restarted' : 'Already answered')
       } else setErrors(x => ({ ...x, [p.pid]: e instanceof Error ? e.message : String(e) }))
     } finally {
       setBusy(null)
@@ -182,7 +182,7 @@ export function PermissionLogView({ data, error }: { data: BotPermissions | null
   return (
     <Section title="Permission log" note={rows.length ? `last ${rows.length}` : undefined} testid="permission-log">
       {note && <p className="text-sm text-dim">{note}</p>}
-      {!note && !rows.length && <p className="text-sm text-dim">No permission prompts yet. When the bot asks to use a tool, you can answer here, in its chat.</p>}
+      {!note && !rows.length && <p className="text-sm text-dim">No permission prompts yet. When the agent asks to use a tool, you can answer here, in its chat.</p>}
       {rows.length > 0 && (
         <Card size="sm" className="py-0">
           <ItemGroup>

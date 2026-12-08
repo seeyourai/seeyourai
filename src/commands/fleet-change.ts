@@ -167,7 +167,7 @@ export async function decideChange(input: ChangeInput, d: FleetDeps): Promise<De
       throw new FleetError(`${me} may change only itself. Changing other bots is for the lead bot${lead ? ` (${lead})` : ''}, with full scope from the owner.`, 403)
     }
     if (!leadHasFullScope(d.seeyouraiHome, d.botsDir)) {
-      throw new FleetError(`${me} is the lead bot, but the owner has not given it full scope. They turn it on in ${me}'s Settings → Lead bot on their dashboard, or with  seeyourai bot lead ${me} --full-scope  in their own terminal.`, 403)
+      throw new FleetError(`${me} is the lead agent, but the owner has not given it full scope. They turn it on in ${me}'s Settings → Lead agent on their dashboard, or with  seeyourai agent lead ${me} --full-scope  in their own terminal.`, 403)
     }
   }
   await saveRequest(d.seeyouraiHome, request)

@@ -210,6 +210,6 @@ describe('the Boards page', () => {
   })
   test('lists every board with prefix, counts and bots, the new-board form and a select per bot', () => {
     const html = renderToStaticMarkup(createElement(BoardsPanel, { data, manage: true, onMake: async () => {}, onUse: async () => {} }))
-    for (const words of ['Shared', 'TASK-', 'GARD-', 'Bots: gardenbot', 'New board', 'Make the board', 'Board for helperbot', 'Board for oldbot']) expect(html).toContain(words)
+    for (const words of ['Shared', 'TASK-', 'GARD-', 'Agents: gardenbot', 'New board', 'Make the board', 'Board for helperbot', 'Board for oldbot']) expect(html).toContain(words)
   })
 })

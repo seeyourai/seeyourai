@@ -50,7 +50,7 @@ describe('which bot', () => {
       const nowhere = await run(['list'])
       expect(nowhere.code).toBe(1)
       expect(nowhere.text).toContain('pass --bot <name>')
-      expect((await run(['list', '--bot', 'nobot'])).text).toBe("seeyourai board: unknown bot 'nobot' (seeyourai bot list)")
+      expect((await run(['list', '--bot', 'nobot'])).text).toBe("seeyourai board: unknown agent 'nobot' (seeyourai agent list)")
     })
   })
 })

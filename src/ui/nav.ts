@@ -8,7 +8,7 @@
 export type Dest = 'bots' | 'boards' | 'activity' | 'schedules' | 'other'
 
 export const DESTS: readonly { id: Dest; label: string; icon: string; href: string }[] = [
-  { id: 'bots', label: 'Bots', icon: '💬', href: '/' },
+  { id: 'bots', label: 'Agents', icon: '💬', href: '/' },
   { id: 'boards', label: 'Boards', icon: '📋', href: '/boards' },
   { id: 'activity', label: 'Activity', icon: '🕘', href: '/activity' },
   { id: 'schedules', label: 'Schedules', icon: '⏰', href: '/schedules' },
@@ -17,7 +17,7 @@ export const DESTS: readonly { id: Dest; label: string; icon: string; href: stri
 /** Every page with an address of its own (a bot's page and New bot are routed apart), and what
  *  it sits under. An old address is not here: links.ts `movedTo` sends it on. */
 export const PAGES = [
-  { id: 'home', path: '/', label: 'Bots', dest: 'bots' },
+  { id: 'home', path: '/', label: 'Agents', dest: 'bots' },
   { id: 'talk', path: '/talk', label: 'Talk', dest: 'bots' },
   { id: 'activity', path: '/activity', label: 'Activity', dest: 'activity' },
   { id: 'schedules', path: '/schedules', label: 'Schedules', dest: 'schedules' },
@@ -46,15 +46,15 @@ export function pageAt(path: string): (typeof PAGES)[number] | undefined {
 
 /** What the Other section lists, in order (a finite set): each page with one plain line on what it is for. */
 export const OTHER_ITEMS: readonly { page: PageId; icon: string; blurb: string }[] = [
-  { page: 'notifications', icon: '🔔', blurb: 'Message alerts on this device, and which bots notify you' },
+  { page: 'notifications', icon: '🔔', blurb: 'Message alerts on this device, and which agents notify you' },
   { page: 'machines', icon: '🖥️', blurb: 'This computer and the others on your network, and updates' },
-  { page: 'usage', icon: '📊', blurb: 'What your bots cost, the agents they run, and your plan limits' },
+  { page: 'usage', icon: '📊', blurb: 'What your agents cost, the workers they run, and your plan limits' },
   { page: 'access', icon: '🔐', blurb: 'Who can open this dashboard, and the devices you let in' },
-  { page: 'links', icon: '🔗', blurb: 'What your bots serve, on this computer and the others' },
-  { page: 'insights', icon: '🔧', blurb: 'Every tool a bot used, for when something went wrong' },
-  { page: 'terminal', icon: '⌨️', blurb: "Type into a bot's live session" },
+  { page: 'links', icon: '🔗', blurb: 'What your agents serve, on this computer and the others' },
+  { page: 'insights', icon: '🔧', blurb: 'Every tool an agent used, for when something went wrong' },
+  { page: 'terminal', icon: '⌨️', blurb: "Type into an agent's live session" },
   { page: 'appearance', icon: '🌗', blurb: 'Light or dark, on this browser' },
-  { page: 'setup', icon: '🧰', blurb: 'Step by step: the checks, the Claude login, a first bot' },
+  { page: 'setup', icon: '🧰', blurb: 'Step by step: the checks, the Claude login, a first agent' },
 ]
 
 /** One row of the menu. */

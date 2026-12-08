@@ -16,21 +16,21 @@ export type Route =
 /** Where `argv` (the words after the program name) goes. `argv` must not be empty. */
 export function routeCommand(argv: readonly string[], botVerbs: readonly string[]): Route {
   const [first = '', ...rest] = argv
-  if (first === 'bot') {
+  if (first === 'agent' || first === 'bot') {
     const [verb, ...args] = rest
-    if (verb === undefined) return { kind: 'help', path: ['bot'], asked: false }
-    if (HELP.has(verb)) return { kind: 'help', path: ['bot'], asked: true }
-    if (!botVerbs.includes(verb)) return { kind: 'unknown', noun: 'bot', verb }
-    return { kind: 'run', verb, args, path: ['bot', verb] }
+    if (verb === undefined) return { kind: 'help', path: ['agent'], asked: false }
+    if (HELP.has(verb)) return { kind: 'help', path: ['agent'], asked: true }
+    if (!botVerbs.includes(verb)) return { kind: 'unknown', noun: first, verb }
+    return { kind: 'run', verb, args, path: ['agent', verb] }
   }
   // A flat bot verb: the same command, and its help is under the noun.
-  if (botVerbs.includes(first)) return { kind: 'run', verb: first, args: rest, path: ['bot', first] }
+  if (botVerbs.includes(first)) return { kind: 'run', verb: first, args: rest, path: ['agent', first] }
   return { kind: 'run', verb: first, args: rest, path: [first] }
 }
 
-/** How help names the command `words` asks about (`help restart` → ['bot', 'restart']). */
+/** How help names the command `words` asks about (`help restart` → ['agent', 'restart']). */
 export function helpPath(words: readonly string[], botVerbs: readonly string[]): string[] {
   if (!words.length) return []
   const r = routeCommand(words, botVerbs)
-  return r.kind === 'unknown' ? [r.noun] : r.path
+  return r.kind === 'unknown' ? ['agent'] : r.path
 }

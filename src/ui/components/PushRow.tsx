@@ -12,8 +12,8 @@ import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/comp
 import { Switch } from '@/components/ui/switch'
 import { usePushSwitch } from '../usePush.ts'
 
-export const PUSH_TITLE = 'Notify me when a bot writes'
-const PUSH_LINE = 'Every message a bot writes to you, even when this page is closed. Not schedules or mail between bots, and not while you are reading that chat or in a call. Only on this device.'
+export const PUSH_TITLE = 'Notify me when an agent writes'
+const PUSH_LINE = 'Every message an agent writes to you, even when this page is closed. Not schedules or mail between agents, and not while you are reading that chat or in a call. Only on this device.'
 
 export function PushRow() {
   const { support, on, busy, error, set, inApp } = usePushSwitch()
@@ -47,7 +47,7 @@ export function HomePushOffer() {
     <div className="flex items-center gap-2 min-h-11 mt-3 py-1.5 pl-3 pr-0.5 rounded-card border border-line-soft bg-surface text-[13px]" data-testid="push-offer">
       <span aria-hidden>🔔</span>
       <span className="flex-1 min-w-0 text-dim [overflow-wrap:anywhere]">
-        <b className="font-semibold text-fg">Get notified when a bot writes to you</b>
+        <b className="font-semibold text-fg">Get notified when an agent writes to you</b>
         <span className="block text-[11.5px] text-faint" role="status">{error ?? 'Every message to you, even with this app closed. Turn it off any time in Notifications.'}</span>
       </span>
       {offer && <button type="button" className="btn quiet flex-none" disabled={busy} onClick={() => set(true)} data-testid="push-offer-on">Turn on notifications</button>}

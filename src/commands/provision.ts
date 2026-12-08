@@ -216,7 +216,7 @@ async function findProvisionedBot(deps: ProvisionDeps, app: string, externalId: 
  * rewrite a whole bot, and must never reach a hand-built one.
  */
 function assertProvisioned(deps: ProvisionDeps, bot: string, env: EnvRecord, verb: string): ProvisionPaths {
-  if (!isProvisionedEnv(env)) throw new Error(`${bot} is not a provisioned bot (no PROVISIONED=1 / PROVISIONED_APP / PROVISIONED_EXTERNAL_ID in its .env) — use \`seeyourai bot remove\``)
+  if (!isProvisionedEnv(env)) throw new Error(`${bot} is not a provisioned agent (no PROVISIONED=1 / PROVISIONED_APP / PROVISIONED_EXTERNAL_ID in its .env) — use \`seeyourai agent remove\``)
   if (!isProvisionedBotName(bot)) throw new Error(`${bot}: not a name \`provision add\` makes — not ${verb} it`)
   const paths = pathsFor(deps, bot)
   if (botDirOf(deps, bot, env) !== paths.botDir) throw new Error(`${bot}: BOT_DIR is not ${paths.botDir} — not ${verb} it`)
@@ -382,7 +382,7 @@ export async function provisionAdd(opts: ProvisionAddOpts, deps: ProvisionDeps):
   if (deps.platform === 'darwin') {
     want.push({ path: paths.plistPath, content: renderProvisionedPlist({ bot, harnessDir: deps.harnessDir, home: deps.home, paths }), mode: 0o644 })
   } else {
-    warnings.push(`no LaunchAgent on ${deps.platform}: start it with your service manager (seeyourai bot launch ${bot})`)
+    warnings.push(`no LaunchAgent on ${deps.platform}: start it with your service manager (seeyourai agent launch ${bot})`)
   }
 
   const files: PlannedFile[] = []

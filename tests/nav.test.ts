@@ -96,7 +96,7 @@ describe('every address the dashboard has had', () => {
 
 describe('the three places', () => {
   test('are Bots, Boards, Activity and Schedules, each at a page of its own', () => {
-    expect(DESTS.map(d => d.label)).toEqual(['Bots', 'Boards', 'Activity', 'Schedules'])
+    expect(DESTS.map(d => d.label)).toEqual(['Agents', 'Boards', 'Activity', 'Schedules'])
     for (const d of DESTS) {
       const r = parseRoute(d.href)
       expect(r.kind).toBe('tab')
@@ -230,7 +230,7 @@ describe('the phone menu', () => {
 
   test('lists Bots, Boards, Activity, Schedules, then each page of Other, all at one level, in order', () => {
     const items = at('/')
-    expect(items.map(i => i.label)).toEqual(['Bots', 'Boards', 'Activity', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
+    expect(items.map(i => i.label)).toEqual(['Agents', 'Boards', 'Activity', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
     expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', ...OTHER_ITEMS.map(() => 'other' as const)])
     expect(items.slice(0, 4).map(i => i.href)).toEqual(DESTS.map(d => d.href))
     for (const i of items.slice(4)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)

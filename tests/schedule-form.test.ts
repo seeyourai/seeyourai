@@ -51,10 +51,10 @@ describe('the form state', () => {
   test('what stops a save, in the order the form reads', () => {
     const ok = { ...blankForm('helperbot'), title: 'Brief', prompt: 'Do it.' }
     expect(formProblem(ok, 'create', NOW)).toBeNull()
-    expect(formProblem({ ...ok, bot: '' }, 'create', NOW)).toBe('Pick the bot.')
+    expect(formProblem({ ...ok, bot: '' }, 'create', NOW)).toBe('Pick the agent.')
     expect(formProblem({ ...ok, title: ' ' }, 'create', NOW)).toBe('Give the schedule a title.')
     expect(formProblem({ ...ok, title: '' }, 'edit', NOW)).toBeNull()
-    expect(formProblem({ ...ok, prompt: ' ' }, 'create', NOW)).toBe('Write what the bot should do.')
+    expect(formProblem({ ...ok, prompt: ' ' }, 'create', NOW)).toBe('Write what the agent should do.')
     expect(formProblem({ ...ok, prompt: 'x'.repeat(15_001) }, 'create', NOW)).toBe('The prompt is too long to save.')
   })
   test('the counter is quiet, then warns from 12 KB, then says it cannot be saved', () => {

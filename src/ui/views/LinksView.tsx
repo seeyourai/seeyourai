@@ -26,7 +26,7 @@ export function LinksView() {
           Links not shown from {silent.map(h => `${h.host}: ${h.error ?? 'no answer'}`).join('; ')}
         </div>
       )}
-      {bots.length === 0 && <Empty>No bot has declared a link yet. A bot lists what it serves in links.json in its own folder.</Empty>}
+      {bots.length === 0 && <Empty>No agent has declared a link yet. An agent lists what it serves in links.json in its own folder.</Empty>}
       {bots.map(b => (
         <Section key={`${b.host ?? ''}/${b.bot}`} title={<span className="tracking-normal text-foreground normal-case"><BotName bot={b.bot} host={b.host} picture /></span>} label={b.bot}>
           <div className="grid cols2">{b.links.map(l => <LinkCard key={l.url} link={l} />)}</div>

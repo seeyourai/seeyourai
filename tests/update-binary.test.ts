@@ -455,7 +455,7 @@ describe('seeyourai update, binary install', () => {
     expect(restarts).toEqual(['restart', 'healthy 2026.12.2'])
     expect(text()).toContain('the dashboard answers on 2026.12.2')
     expect(text()).toContain('alpha, beta')
-    expect(text()).toContain('seeyourai bot restart <bot>')
+    expect(text()).toContain('seeyourai agent restart <agent>')
     onlyTheBinary()
   })
 

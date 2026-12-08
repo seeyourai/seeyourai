@@ -61,8 +61,8 @@ describe('seeyourai CLI', () => {
     const r = await cli(['--help'])
     expect(r.code).toBe(0)
     expect(r.stdout).toContain('seeyourai setup')
-    expect(r.stdout).toContain('seeyourai bot new [name]')
-    expect(r.stdout).not.toContain('seeyourai bot run <bot>')
+    expect(r.stdout).toContain('seeyourai agent new [name]')
+    expect(r.stdout).not.toContain('seeyourai agent run <agent>')
     expect(r.stdout).toContain('seeyourai --help all')
     expect(r.stdout.split('\n').length).toBeLessThan(50)
     expect((await cli([])).stdout).toBe(r.stdout)
@@ -71,8 +71,8 @@ describe('seeyourai CLI', () => {
   test('--help all lists the verbs', async () => {
     const r = await cli(['--help', 'all'])
     expect(r.code).toBe(0)
-    expect(r.stdout).toContain('seeyourai bot run <bot>')
-    expect(r.stdout).toContain('seeyourai bot add <name>')
+    expect(r.stdout).toContain('seeyourai agent run <agent>')
+    expect(r.stdout).toContain('seeyourai agent add <name>')
   })
 
   test('update --version: a release, with or without its v; anything else is refused before anything is done', async () => {
@@ -88,7 +88,7 @@ describe('seeyourai CLI', () => {
   test('no args prints usage and exits non-zero', async () => {
     const r = await cli([])
     expect(r.code).toBe(1)
-    expect(r.stdout).toContain('manage and drive bots')
+    expect(r.stdout).toContain('manage and drive agents')
   })
 
   test('unknown verb exits non-zero with a message', async () => {
@@ -100,7 +100,7 @@ describe('seeyourai CLI', () => {
   test('list is empty on a fresh home', async () => {
     const r = await cli(['list'])
     expect(r.code).toBe(0)
-    expect(r.stdout).toContain('(no bots')
+    expect(r.stdout).toContain('(no agents')
   })
 
   test('add → list → config → remove lifecycle', async () => {
@@ -125,7 +125,7 @@ describe('seeyourai CLI', () => {
 
     const rm = await cli(['remove', 'demo'])
     expect(rm.stdout).toContain('removed')
-    expect((await cli(['list'])).stdout).toContain('(no bots')
+    expect((await cli(['list'])).stdout).toContain('(no agents')
   })
 
   test('add refuses to clobber an existing bot', async () => {
@@ -181,7 +181,7 @@ describe('seeyourai CLI', () => {
   test('run on an unknown bot fails clearly', async () => {
     const r = await cli(['run', 'ghost'])
     expect(r.code).toBe(1)
-    expect(r.stderr).toContain("unknown bot 'ghost'")
+    expect(r.stderr).toContain("unknown agent 'ghost'")
   })
 
   test('run clones/errors when the bot dir is missing and no repo is set', async () => {
@@ -199,20 +199,23 @@ describe('noun-first commands', () => {
   test('help is grouped by noun, and lists bot commands under the bot noun only', async () => {
     const r = await cli(['--help', 'all'])
     expect(r.code).toBe(0)
-    expect(r.stdout).toContain('Bots: seeyourai bot <verb>')
-    for (const line of ['seeyourai bot restart <bot>', 'seeyourai bot list', 'seeyourai bot new [name]', 'seeyourai bot logs <bot>', 'seeyourai bot config <bot>',
+    expect(r.stdout).toContain('Agents: seeyourai agent <verb>')
+    for (const line of ['seeyourai agent restart <agent>', 'seeyourai agent list', 'seeyourai agent new [name]', 'seeyourai agent logs <agent>', 'seeyourai agent config <agent>',
       'seeyourai mail doctor', 'seeyourai daemon [status', 'seeyourai auth [status', 'seeyourai app create', 'seeyourai dashboard [--port N]']) {
       expect(r.stdout).toContain(line)
     }
+    expect(r.stdout).toContain('seeyourai bot <verb>')
     // The flat aliases work, but help does not list them.
     expect(r.stdout).not.toMatch(/^ {2}seeyourai (restart|logs|list|new|config|attach|peek|status|info) /m)
   })
 
-  test('bot restart <bot> routes as restart <bot> does', async () => {
-    const noun = await cli(['bot', 'restart', 'ghost'])
+  test('agent restart <agent> and bot restart <agent> route as restart <agent> does', async () => {
+    const noun = await cli(['agent', 'restart', 'ghost'])
+    const alias = await cli(['bot', 'restart', 'ghost'])
     const flat = await cli(['restart', 'ghost'])
-    expect(noun.stderr).toContain("unknown bot 'ghost'")
+    expect(noun.stderr).toContain("unknown agent 'ghost'")
     expect(noun).toEqual(flat)
+    expect(alias).toEqual(noun)
   })
 
   test('bot config, on a declared bot, is the config command', async () => {
@@ -231,11 +234,11 @@ describe('noun-first commands', () => {
     expect(r.code).toBe(0)
     expect(r.stdout).toContain('demo has no channels')
     expect(r.stdout).toContain('seeyourai mail setup demo')
-    expect(r.stdout).toContain(`seeyourai bot new demo --dir ${dir}`)
+    expect(r.stdout).toContain(`seeyourai agent new demo --dir ${dir}`)
     expect(existsSync(join(dir, '.mcp.json'))).toBe(false)
     const repo = await cli(['bot', 'add', 'other', '--repo', 'https://example.com/d.git', '--no-alias'])
     expect(repo.stdout).toContain('seeyourai mail setup other  (once it is cloned)')
-    expect(repo.stdout).not.toContain('bot new')
+    expect(repo.stdout).not.toContain('agent new')
   })
 
   test('bot status counts the web server a bot on a local model loads from .mcp.json', async () => {
@@ -266,27 +269,30 @@ describe('noun-first commands', () => {
     expect(list.stdout).toContain('flat')
     expect(list.stderr).toBe('')
     const restart = await cli(['restart', 'ghost'])
-    expect(restart.stderr).toContain("unknown bot 'ghost'")
+    expect(restart.stderr).toContain("unknown agent 'ghost'")
     expect(restart.stderr).not.toContain('unknown command')
   })
 
   test('a flat command\'s help is its line under the noun', async () => {
     const flat = await cli(['restart', '--help'])
     expect(flat.code).toBe(0)
-    expect(flat.stdout).toContain('seeyourai bot restart <bot>')
-    expect(flat.stdout).not.toContain('seeyourai bot list')
+    expect(flat.stdout).toContain('seeyourai agent restart <agent>')
+    expect(flat.stdout).not.toContain('seeyourai agent list')
+    expect(flat).toEqual(await cli(['agent', 'restart', '--help']))
     expect(flat).toEqual(await cli(['bot', 'restart', '--help']))
     expect((await cli(['help', 'restart'])).stdout).toBe(flat.stdout)
   })
 
-  test('bot alone prints the bot commands and exits 1; bot --help exits 0', async () => {
-    const bare = await cli(['bot'])
+  test('agent and bot alone print the agent commands and exit 1; --help exits 0', async () => {
+    const bare = await cli(['agent'])
     expect(bare.code).toBe(1)
-    expect(bare.stdout).toContain('seeyourai bot restart <bot>')
+    expect(bare.stdout).toContain('seeyourai agent restart <agent>')
     expect(bare.stdout).not.toContain('seeyourai mail doctor')
-    const help = await cli(['bot', '--help'])
+    expect(await cli(['bot'])).toEqual(bare)
+    const help = await cli(['agent', '--help'])
     expect(help.code).toBe(0)
     expect(help.stdout).toBe(bare.stdout)
+    expect(await cli(['bot', '--help'])).toEqual(help)
   })
 
   test('an unknown bot verb says which there are', async () => {
@@ -299,7 +305,7 @@ describe('noun-first commands', () => {
   test('a bad flag points at the noun form of the help', async () => {
     const r = await cli(['bot', 'restart', 'ghost', '--bogus'])
     expect(r.code).toBe(1)
-    expect(r.stderr).toContain('See:  seeyourai bot restart --help')
+    expect(r.stderr).toContain('See:  seeyourai agent restart --help')
   })
 })
 

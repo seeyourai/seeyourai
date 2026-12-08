@@ -1,6 +1,6 @@
 # Registry check-in
 
-An optional way for this computer to tell a registry service that it is there and what its bots
+An optional way for this computer to tell a registry service that it is there and what its agents
 are doing, so you can see all your computers in one place.
 
 **It is off by default.** Nothing is sent unless you turn it on. There is no default registry;
@@ -32,7 +32,7 @@ About once a minute the daemon sends one small message, from this computer to th
 
 **By default, only the computer:** its name, its tailnet name (or nothing if it is not on a tailnet),
 the address of its dashboard (`http://<tailnet name>:<port>` by default, or nothing), and the
-seeyourai version. Your bots' boards are not even read.
+seeyourai version. Your agents' boards are not even read.
 
 **If you also set `REGISTRY_SHARE=queue`,** it adds, for each bot: its name and whether it is
 running, and the **titles** of what is in progress, what is next (To Do, in the board's own order),
@@ -42,7 +42,7 @@ counts. Any other value of `REGISTRY_SHARE` counts as not set (`seeyourai doctor
 ## What is not sent
 
 Task descriptions, notes and comments, chat messages, memory, file paths, tokens, passwords, usage
-and costs, and anything from the bots' sessions. The bots' transcripts are not read for this.
+and costs, and anything from the agents' sessions. The agents' transcripts are not read for this.
 
 ## What comes back: nothing
 
@@ -58,7 +58,7 @@ if it keeps failing (up to 30 minutes).
 
 ## See that it works
 
-`seeyourai doctor` has a line **Registry check-in**: on or off, whether it shares "this computer only" or "this computer and its bots' queues", when the last check-in was
+`seeyourai doctor` has a line **Registry check-in**: on or off, whether it shares "this computer only" or "this computer and its agents' queues", when the last check-in was
 received, and the last problem in plain words.
 
 ## The contract
@@ -80,7 +80,7 @@ Content-Type: application/json
                          "counts": { "now": 1, "queued": 2, "waiting": 0 } } } ] }
 ```
 
-- `bots` is optional: it is only there when the operator set `REGISTRY_SHARE=queue`.
+- `agents` is optional: it is only there when the operator set `REGISTRY_SHARE=queue`.
 - `now`: In Progress tasks. `queued`: To Do tasks, in the board's own order. `waiting`: tasks
   assigned to the person.
 - At most 20 titles per list, each cut to 120 characters. `counts` are the true totals.

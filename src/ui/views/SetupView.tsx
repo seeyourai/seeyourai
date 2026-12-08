@@ -102,17 +102,17 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
 
       {!made && others.length > 0 && now < 3 && (
         <Card className="mb-3 gap-0 px-4 text-xs" data-testid="have">
-          {others.length === 1 ? 'A bot is' : `${others.length} bots are`} set up here: {others.slice(0, 6).map((b, i) => <span key={b.name}>{i > 0 && ', '}<Link to={at(undefined, undefined, b.name)}>{b.name}</Link></span>)}{others.length > 6 && ' …'}. Go on to make another.
+          {others.length === 1 ? 'An agent is' : `${others.length} agents are`} set up here: {others.slice(0, 6).map((b, i) => <span key={b.name}>{i > 0 && ', '}<Link to={at(undefined, undefined, b.name)}>{b.name}</Link></span>)}{others.length > 6 && ' …'}. Go on to make another.
         </Card>
       )}
 
-      <Step n={1} title="How should your bots think?" state={state(1)}
+      <Step n={1} title="How should your agents think?" state={state(1)}
         summary={now > 1 ? (on === 'ollama' ? 'A model on this machine, with Ollama' : on === 'claude' ? 'Claude' : undefined) : undefined}
         change={now > 1 && !made && <Button variant="outline" size="sm" onClick={() => { setAnew(true); go() }}>Change</Button>}>
         <div className="flex flex-col gap-2.5">
           <Button variant="outline" className={CHOICE} onClick={() => go('claude')} disabled={!ready}>
             <b className="flex flex-wrap items-center gap-1.5">Log in with Claude {data.claude.loggedIn === true && <Badge variant="ok">signed in</Badge>}{going === 'claude' && <Badge variant="outline">going on</Badge>}</b>
-            <span className="small text-dim">Uses your Claude subscription or Console account. What bots are made for.</span>
+            <span className="small text-dim">Uses your Claude subscription or Console account. What agents are made for.</span>
           </Button>
           <Button variant="outline" className={CHOICE} onClick={() => go('ollama')} disabled={!ready}>
             <b className="flex flex-wrap items-center gap-1.5">Try it with Ollama <Badge variant="warn">experimental</Badge>{pv?.state === 'running' && <Badge variant="outline">downloading</Badge>}</b>
@@ -128,7 +128,7 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
         {on === 'ollama' && <Ollama o={ollama.data} error={ollama.error} pull={pv!} set={setPull} ask={ollama.reload} />}
       </Step>
 
-      <Step n={3} title="Your first bot" state={state(3)} summary={made ? bot : undefined}>
+      <Step n={3} title="Your first agent" state={state(3)} summary={made ? bot : undefined}>
         {on && thinks && <FirstBot key={`${on} ${model}`} on={on} model={found} />}
       </Step>
 
@@ -196,7 +196,7 @@ function Claude({ now, view, set, reload }: { now: SetupNow; view: SetupLogin; s
       {(view.state === 'idle' || view.state === 'done' || ended) && (
         <>
           {ended && view.detail && (view.state === 'cancelled' ? <p className="small muted mt-0">{view.detail}</p> : <div className="mb-3"><ErrorBox error={view.detail} /></div>)}
-          {!ended && <p className="small muted mt-0">Opens Claude’s own sign-in page. You sign in there, it shows a code, and you paste the code here. Bots on this machine then use that sign-in.</p>}
+          {!ended && <p className="small muted mt-0">Opens Claude’s own sign-in page. You sign in there, it shows a code, and you paste the code here. Agents on this machine then use that sign-in.</p>}
           {now.claude.loggedIn === null && <Warn>Claude Code does not say whether it is signed in.</Warn>}
           <Button size="lg" disabled={sending} onClick={() => act(() => api.setupLogin('start'))}>{ended ? 'Try again' : 'Log in with Claude'}</Button>
         </>
@@ -271,7 +271,7 @@ function Ollama({ o, error, pull, set, ask }: { o: SetupOllama | null; error: st
   const choice = pick || o.suggested.name
   const wanted = choice === '…' ? other.trim() : choice
   const here = all.find(m => same(m.name, wanted))
-  const no = here?.cloud ? 'It runs on Ollama’s servers, not on this machine.' : here?.tools === false ? 'It cannot use tools, so it cannot be a bot.' : undefined
+  const no = here?.cloud ? 'It runs on Ollama’s servers, not on this machine.' : here?.tools === false ? 'It cannot use tools, so it cannot be an agent.' : undefined
   const pct = pull.total ? Math.min(100, Math.round(((pull.done ?? 0) / pull.total) * 100)) : null
   if (pull.state === 'running') {
     return (
@@ -299,7 +299,7 @@ function Ollama({ o, error, pull, set, ask }: { o: SetupOllama | null; error: st
         )}
         {all.map(m => (
           <Pick key={m.name} name="su-model" className="wrap" disabled={m.tools === false || m.cloud} checked={same(choice, m.name)} onChange={() => { setPick(m.name); setErr(null) }}
-            hint={m.cloud ? 'Runs on Ollama’s servers, not on this machine, so it is not offered here.' : m.tools === false ? 'Cannot use tools, so it cannot be a bot.' : roomy(m) ? 'Already here, with room for Claude Code.' : 'Already here.'}>{modelLabel(m)}</Pick>
+            hint={m.cloud ? 'Runs on Ollama’s servers, not on this machine, so it is not offered here.' : m.tools === false ? 'Cannot use tools, so it cannot be an agent.' : roomy(m) ? 'Already here, with room for Claude Code.' : 'Already here.'}>{modelLabel(m)}</Pick>
         ))}
         <Pick name="su-model" checked={choice === '…'} onChange={() => { setPick('…'); setErr(null) }}>Another one</Pick>
         {choice === '…' && <Input aria-label="Model name" value={other} onChange={e => setOther(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="name:tag, from ollama.com/search?c=tools" />}
@@ -449,7 +449,7 @@ function Chat({ bot }: { bot: string }) {
           <div className="row flex-wrap mt-2.5">
             <Button asChild><Link to={`/talk?bot=${encodeURIComponent(bot)}`}>Go on talking</Link></Button>
             <Button asChild variant="outline"><Link to={botTabHref(bot, 'settings')}>Its page</Link></Button>
-            <Button asChild variant="outline"><Link to="/">All bots</Link></Button>
+            <Button asChild variant="outline"><Link to="/">All agents</Link></Button>
           </div>
         </div>
       )}

@@ -111,7 +111,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
       // No answer is not a no: if the host is making it, watch that.
       const there = status ? null : await api.botState(name).catch(() => null)
       if (there?.job?.what === 'create') navigate(madeAt(name))
-      else setErr({ text: status ? (e as Error).message : `No answer from the dashboard (${e instanceof Error ? e.message : e}). Look at your bots on the Bots page before trying again.` })
+      else setErr({ text: status ? (e as Error).message : `No answer from the dashboard (${e instanceof Error ? e.message : e}). Look at your agents on the Agents page before trying again.` })
     } finally {
       sending.current = false
       setBusy(false)
@@ -132,21 +132,21 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   const givesUp = (
     <>
       {!settled && posted}
-      <div className="small muted mt-3">An Ollama bot gives up</div>
+      <div className="small muted mt-3">An Ollama agent gives up</div>
       <ul className="small muted mt-1 mb-0 mx-0 pl-[18px]">{GIVES_UP.map(g => <li key={g}>{g}</li>)}</ul>
     </>
   )
 
   return (
     <>
-      {!settled && <h1 className="page">New bot{info && <span className="botname-host text-lg"> on {info.host}</span>}</h1>}
+      {!settled && <h1 className="page">New agent{info && <span className="botname-host text-lg"> on {info.host}</span>}</h1>}
       <Card className={cn('gap-0 px-4', settled && 'bg-transparent p-0 ring-0')} data-testid="new-bot">
         <Field id="nb-display" label="Name" hint="what people see; you can change it later in Settings" error={shown('displayName')}>
-          <Input id="nb-display" value={r.displayName ?? ''} maxLength={60} placeholder="Helper's Bot"
+          <Input id="nb-display" value={r.displayName ?? ''} maxLength={60} placeholder="Helper's Agent"
             onChange={e => set({ displayName: e.target.value, ...(userEdited ? {} : { name: usernameFromName(e.target.value) }) })} />
         </Field>
         <Field id="nb-name" label="Username" hint="its handle for @ and mail; filled in from the name" error={shown('name')}>
-          <Input id="nb-name" value={r.name} maxLength={64} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="helpers-bot" onChange={e => { setUserEdited(true); set({ name: e.target.value }) }} />
+          <Input id="nb-name" value={r.name} maxLength={64} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="helpers-agent" onChange={e => { setUserEdited(true); set({ name: e.target.value }) }} />
         </Field>
 
         <Field id="nb-purpose" label="What it is for" hint="its AGENTS.md" error={plan?.instructionsFile ? undefined : shown('purpose')}>
@@ -168,7 +168,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
           </Field>
         )}
         {r.where !== 'new' && (
-          <Toggle className="mt-2" hint="All of it, not only what the bot changes. Leave it off for a project you work in." checked={!!r.gitSync} onCheckedChange={on => set({ gitSync: on })}>Commit and push everything in this folder every minute</Toggle>
+          <Toggle className="mt-2" hint="All of it, not only what the agent changes. Leave it off for a project you work in." checked={!!r.gitSync} onCheckedChange={on => set({ gitSync: on })}>Commit and push everything in this folder every minute</Toggle>
         )}
 
         <Section title="Runs on" className="mt-4">
@@ -183,7 +183,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
 
         <Section title="Its board" className="mt-4">
           <div role="radiogroup" aria-label="Its board">
-            <Pick name="nb-board" hint="The one every bot shares unless told otherwise" checked={r.board !== 'own'} onChange={() => set({ board: 'shared' })}>Shared (default)</Pick>
+            <Pick name="nb-board" hint="The one every agent shares unless told otherwise" checked={r.board !== 'own'} onChange={() => set({ board: 'shared' })}>Shared (default)</Pick>
             <Pick name="nb-board" hint="A new board named after it, with its own card prefix" checked={r.board === 'own'} onChange={() => set({ board: 'own' })}>Its own new board</Pick>
           </div>
         </Section>
@@ -309,7 +309,7 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
       <Card className={cn('gap-0 px-4', next && 'mt-4 bg-transparent p-0 ring-0 first:mt-0')} data-testid="progress" data-state={failed ? 'failed' : settled ? s.state : 'starting'}>
         {error && <ErrorBox error={error} />}
         {failed && <><ErrorBox error={failed.error} /><p className="small muted">Nothing was left behind.</p><Button asChild><Link to={again}>Try again</Link></Button></>}
-        {gone && <p className="small muted m-0">There is no bot called {name} on this machine. <Link to={again}>New bot</Link></p>}
+        {gone && <p className="small muted m-0">There is no agent called {name} on this machine. <Link to={again}>New agent</Link></p>}
         {!failed && !gone && (
           !s ? <div className="small muted">Looking…</div>
             : s.state === 'none' ? <div className="small muted">{starting ? 'Making its folder. Cloning a repository can take minutes.' : s.detail}</div>

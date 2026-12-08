@@ -114,7 +114,7 @@ export function clock(iso: string): string {
 /** One line for a prompt that is no longer waiting: "Allowed by you, 15:42", "Bot restarted". */
 export function outcomeLine(p: PromptView, mine: boolean): string {
   if (p.state === 'closed' && p.closed?.reason === 'repeated-id') return 'Answer this one in the terminal'
-  if (p.state === 'closed') return 'Bot restarted'
+  if (p.state === 'closed') return 'Agent restarted'
   if (p.behavior && p.answeredBy) {
     const who = mine ? 'you' : p.answeredBy.label ? displayText(p.answeredBy.label) : 'you, in another window'
     return `${p.behavior === 'allow' ? 'Allowed' : 'Denied'} by ${who}, ${clock(p.answeredBy.at)}`
@@ -130,7 +130,7 @@ export function firstLine(preview: string, max = 80): string {
 
 /** The verdict word for the permission log. */
 export function verdictWord(p: PromptView): string {
-  if (p.state === 'closed') return p.closed?.reason === 'repeated-id' ? 'terminal only' : 'bot restarted'
+  if (p.state === 'closed') return p.closed?.reason === 'repeated-id' ? 'terminal only' : 'agent restarted'
   if (p.state === 'pending') return 'waiting'
   return p.behavior === 'allow' ? 'allowed' : 'denied'
 }

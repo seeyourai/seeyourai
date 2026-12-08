@@ -14,12 +14,12 @@ import type { Command } from './command.ts'
 const runBot: Command = {
   name: 'run',
   botVerb: true,
-  help: ['  seeyourai bot run <bot>              attach/start the bot (clone if needed)'],
+  help: ['  seeyourai agent run <agent>          attach/start the agent (clone if needed)'],
   run: cmdRun,
 }
 
 async function cmdRun(args: string[]): Promise<void> {
-  const name = args[0] ?? die('usage: seeyourai bot run <bot>')
+  const name = args[0] ?? die('usage: seeyourai agent run <agent>')
   const ctx = await resolveBot(name)
   await noteStrayBotFiles(ctx)
   const code = await attachOrStart(ctx, WATCHDOG_COMMAND, name.includes('/') ? undefined : () => resolveBot(name))
@@ -30,12 +30,12 @@ const launch: Command = {
   name: 'launch',
   botVerb: true,
   unattended: true,
-  help: ['  seeyourai bot launch <bot>           service entry point (used by launchd/systemd)'],
+  help: ['  seeyourai agent launch <agent>       service entry point (used by launchd/systemd)'],
   run: cmdLaunch,
 }
 
 async function cmdLaunch(args: string[]): Promise<void> {
-  const name = args[0] ?? die('usage: seeyourai bot launch <bot>')
+  const name = args[0] ?? die('usage: seeyourai agent launch <agent>')
   const ctx = await resolveBot(name)
   await noteStrayBotFiles(ctx)
   const log = makeLogger(ctx.logFile, true)
@@ -47,7 +47,7 @@ const attach: Command = {
   aliases: ['tmux'],
   botVerb: true,
   startsDaemon: false,
-  help: ["  seeyourai bot attach [bot]           attach to a bot's live pane (no arg: list bots); detach with Ctrl-b d"],
+  help: ["  seeyourai agent attach [agent]       attach to an agent's live pane (no arg: list agents); detach with Ctrl-b d"],
   run: cmdAttach,
 }
 
@@ -57,10 +57,10 @@ async function cmdAttach(args: string[]): Promise<void> {
   if (!name) {
     const entries = await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)
     if (!entries.length) {
-      process.stdout.write('no bots yet. Make one:  seeyourai bot new\n')
+      process.stdout.write('no agents yet. Make one:  seeyourai agent new\n')
       return
     }
-    process.stdout.write('Attach to a live pane:  seeyourai bot attach <bot>   (read-only: seeyourai bot peek <bot>)\n\n')
+    process.stdout.write('Attach to a live pane:  seeyourai agent attach <agent>   (read-only: seeyourai agent peek <agent>)\n\n')
     for (const e of entries) {
       process.stdout.write(`  ${e.name.padEnd(22)} ${e.status}\n`)
     }
@@ -79,7 +79,7 @@ const peek: Command = {
   name: 'peek',
   botVerb: true,
   startsDaemon: false,
-  help: ["  seeyourai bot peek <bot> [--answer N]   print a snapshot of a bot's terminal; if it's blocked on a prompt, show it (and optionally answer)"],
+  help: ["  seeyourai agent peek <agent> [--answer N]  print a snapshot of an agent's terminal; if it's blocked on a prompt, show it (and optionally answer)"],
   run: cmdPeek,
 }
 
@@ -105,7 +105,7 @@ async function cmdPeek(args: string[]): Promise<void> {
       const eg = info.options[0]?.key ?? 'enter'
       process.stdout.write(
         `\nTo answer (you choose — the harness never auto-approves):\n` +
-          `  seeyourai bot answer ${name} <choice>   e.g. ${eg}${info.options.length ? '' : ", or 'enter' for the default"}\n`,
+          `  seeyourai agent answer ${name} <choice>   e.g. ${eg}${info.options.length ? '' : ", or 'enter' for the default"}\n`,
       )
     }
   } catch (err) {
@@ -118,15 +118,15 @@ const answer: Command = {
   name: 'answer',
   botVerb: true,
   startsDaemon: false,
-  help: ["  seeyourai bot answer <bot> <choice>  answer a bot's blocked prompt (a number, or \"enter\" for the default)"],
+  help: ["  seeyourai agent answer <agent> <choice>  answer an agent's blocked prompt (a number, or \"enter\" for the default)"],
   run: cmdAnswer,
 }
 
 // Shows what is being approved before sending, and whether the prompt cleared.
 async function cmdAnswer(args: string[]): Promise<void> {
-  const name = args[0] ?? die('usage: seeyourai bot answer <bot> <choice>   (a number, or "enter" for the default)')
+  const name = args[0] ?? die('usage: seeyourai agent answer <agent> <choice>   (a number, or "enter" for the default)')
   const choice = args[1]
-  if (choice === undefined) die('usage: seeyourai bot answer <bot> <choice>   (a number, or "enter" for the default)')
+  if (choice === undefined) die('usage: seeyourai agent answer <agent> <choice>   (a number, or "enter" for the default)')
   const ctx = await resolveBot(name)
   try {
     await answerAndReport(ctx, name, choice)
@@ -150,19 +150,19 @@ async function answerAndReport(ctx: BotContext, name: string, choice: string): P
   process.stdout.write(
     r.cleared
       ? `✓ sent '${r.sentKeys}' — the prompt cleared.\n`
-      : `sent '${r.sentKeys}', but a prompt is still on screen. Run 'seeyourai bot peek ${name}' to re-check; you may need a different choice or 'enter'.\n`,
+      : `sent '${r.sentKeys}', but a prompt is still on screen. Run 'seeyourai agent peek ${name}' to re-check; you may need a different choice or 'enter'.\n`,
   )
 }
 
 const logs: Command = {
   name: 'logs',
   botVerb: true,
-  help: ["  seeyourai bot logs <bot>             tail the bot's harness log"],
+  help: ["  seeyourai agent logs <agent>         tail the agent's harness log"],
   run: cmdLogs,
 }
 
 async function cmdLogs(args: string[]): Promise<void> {
-  const name = args[0] ?? die('usage: seeyourai bot logs <bot>')
+  const name = args[0] ?? die('usage: seeyourai agent logs <agent>')
   const ctx = await resolveBot(name)
   const code = await Bun.spawn(['tail', '-n', '40', '-f', ctx.logFile], {
     stdout: 'inherit',

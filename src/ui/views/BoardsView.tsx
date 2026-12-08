@@ -60,7 +60,7 @@ function OneBoard({ space }: { space: string }) {
     <SectionStack data-testid="boards-view">
       <BackToBoards />
       <div className="ph mb-0!"><h1>{spaceLabel(space, data.board.prefix).replace(' (default)', '')}</h1></div>
-      {data.bots.length > 0 && <div className="small muted">Bots on it: {data.bots.join(', ')}</div>}
+      {data.bots.length > 0 && <div className="small muted">Agents on it: {data.bots.join(', ')}</div>}
       {error && <ErrorBox error={error} />}
       <BoardView bot={lead ?? space} board={data.board} act={act} readOnly={!lead} onOpen={id => lead && navigate(taskHref(lead, id))} />
     </SectionStack>
@@ -110,7 +110,7 @@ function BoardRowCard({ r }: { r: BoardRow }) {
           {r.needsYou > 0 && <Badge variant="attention" className="ml-auto">{r.needsYou} {r.needsYou === 1 ? 'needs' : 'need'} you</Badge>}
         </div>
         <div className="small muted" data-testid="board-counts">{countsText({ ...r, needsYou: 0 })}</div>
-        <div className="small muted">{r.bots.length ? `Bots: ${r.bots.join(', ')}` : 'No bots'}</div>
+        <div className="small muted">{r.bots.length ? `Agents: ${r.bots.join(', ')}` : 'No agents'}</div>
       </Card>
     </Link>
   )
@@ -122,8 +122,8 @@ function Manage({ data, onMake, onUse }: { data: BoardSpaces; onMake: (name: str
   return (
     <>
       <NewBoard onMake={onMake} />
-      <Section title="Which board each bot works on">
-        {choices.length === 0 && <Empty>No bots yet.</Empty>}
+      <Section title="Which board each agent works on">
+        {choices.length === 0 && <Empty>No agents yet.</Empty>}
         <div className="flex flex-col gap-2">
           {choices.map(c => (
             <div key={c.bot} className="flex min-h-11 items-center justify-between gap-3" data-testid={`choice-${c.bot}`}>

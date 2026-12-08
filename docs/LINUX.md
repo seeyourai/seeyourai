@@ -1,6 +1,6 @@
 # Running the harness on Linux
 
-Linux is supported: bots and the dashboard run on Ubuntu as systemd services.
+Linux is supported: agents and the dashboard run on Ubuntu as systemd services.
 The harness is developed on macOS, so this page covers what is different.
 
 ## Prerequisites
@@ -10,11 +10,11 @@ The harness shells out to these — install them first:
 | Tool | Why | Install (Ubuntu) |
 |------|-----|------------------|
 | `bun` | only to run the harness from a checkout; the one-line install's binary needs none | <https://bun.sh> (installs to `~/.bun/bin`) |
-| `git` | brain sync (skipped for non-git bots) | `sudo apt install git` |
-| `tmux` | every bot runs in a tmux session (`run` fails with *"tmux not found on PATH"* if missing) | `sudo apt install tmux` |
+| `git` | brain sync (skipped for non-git agents) | `sudo apt install git` |
+| `tmux` | every agent runs in a tmux session (`run` fails with *"tmux not found on PATH"* if missing) | `sudo apt install tmux` |
 | `cron` / `crontab` | the single machine-wide schedule tick | `sudo apt install cron` if missing |
 | `lsof`, `curl` | naming what holds the daemon port | `sudo apt install lsof curl` |
-| `claude` | the agent the bot *is* — on PATH, or on the bot's `EXTRA_PATH` | see below |
+| `claude` | the agent the agent *is* — on PATH, or on the agent's `EXTRA_PATH` | see below |
 
 ## Speech to text
 
@@ -45,7 +45,7 @@ seeyourai speech setup
 
 ## The `claude` CLI — especially with the Claude **desktop app**
 
-The harness launches each bot by running `claude …`. On a server install that's
+The harness launches each agent by running `claude …`. On a server install that's
 whatever `claude` is on your PATH. But if you use the **Claude desktop app** on
 Linux, there is often **no `claude` on your PATH at all** — the app bundles the
 CLI at a versioned path:
@@ -67,44 +67,44 @@ EOF
 chmod +x ~/.local/bin/claude
 ```
 
-Then point the bot's declaration `EXTRA_PATH` at the shim (plus your package
+Then point the agent's declaration `EXTRA_PATH` at the shim (plus your package
 manager's bin, e.g. Homebrew for tmux):
 
 ```bash
-seeyourai bot config <bot> set EXTRA_PATH='/home/you/.local/bin:/home/linuxbrew/.linuxbrew/bin'
+seeyourai agent config <agent> set EXTRA_PATH='/home/you/.local/bin:/home/linuxbrew/.linuxbrew/bin'
 ```
 
-## Interactive first-run prompts will hang a headless bot
+## Interactive first-run prompts will hang a headless agent
 
-This applies on macOS too. A bot has no keyboard, so an interactive prompt on first
+This applies on macOS too. An agent has no keyboard, so an interactive prompt on first
 launch freezes it. There are **three**, in sequence, and (counter-intuitively)
 `--dangerously-skip-permissions` suppresses *none* of them on a fresh config. The
-watchdog answers the second one for the bot's own folder; the other two are yours:
+watchdog answers the second one for the agent's own folder; the other two are yours:
 
 1. **Onboarding wizard** (theme picker):
    ```
    Welcome to Claude Code vX.Y.Z
    Let's get started. Choose the text style that looks best with your terminal
    ```
-2. **Folder-trust dialog** (first time the CLI opens the bot's `BOT_DIR`):
+2. **Folder-trust dialog** (first time the CLI opens the agent's `BOT_DIR`):
    ```
    Quick safety check: Is this a project you created or one you trust?
    ❯ No, exit
      Yes, I trust this folder
    ```
-3. **Bypass-permissions acceptance** (only for a bot switched to bypass, whose `BOT_CMD`
-   uses `--dangerously-skip-permissions`; a bot in auto mode, the default, showed a notice
+3. **Bypass-permissions acceptance** (only for an agent switched to bypass, whose `BOT_CMD`
+   uses `--dangerously-skip-permissions`; an agent in auto mode, the default, showed a notice
    here in our runs, not a question):
    ```
    WARNING: Claude Code running in Bypass Permissions mode
    ❯ 1. No, exit   2. Yes, I accept
    ```
 
-Clear them for the config the bot uses (`~/.claude.json` +
-`~/.claude/settings.json` by default) *before* starting the bot.
+Clear them for the config the agent uses (`~/.claude.json` +
+`~/.claude/settings.json` by default) *before* starting the agent.
 
-- **Simplest:** run the bot's own launch command (`claude --permission-mode auto`, or
-  `claude --dangerously-skip-permissions` for a bypass bot) yourself in a terminal
+- **Simplest:** run the agent's own launch command (`claude --permission-mode auto`, or
+  `claude --dangerously-skip-permissions` for a bypass agent) yourself in a terminal
   once — pick a theme, log in, trust the folder, accept the bypass warning if shown —
   then quit. Later launches are clean.
 - **Desktop-app users:** your CLI config may already hold auth (`oauthAccount` is
@@ -113,7 +113,7 @@ Clear them for the config the bot uses (`~/.claude.json` +
 
   ```bash
   # seeds all three gates; does not touch auth
-  BOT_DIR=/home/you/bots/<bot>
+  BOT_DIR=/home/you/bots/<agent>
   python3 - "$BOT_DIR" <<'PY'
   import json,os,sys
   # ~/.claude.json: onboarding, folder trust, bypass-perms accepted
@@ -138,25 +138,25 @@ files; the keys above can change between its versions.
 ### Watch for one-time *feature* prompts too
 
 Even after the three gates above, a **feature-announcement** prompt can appear on
-the first launch after a CLI update and block the bot — e.g. *"Try the new
+the first launch after a CLI update and block the agent — e.g. *"Try the new
 fullscreen renderer?"*. Mitigate by:
 
 - pinning the renderer so it never asks: `"tui": "default"` in
   `~/.claude/settings.json` (use `"fullscreen"` if you prefer it), and
 - after any major CLI update, running `claude` interactively once to clear
-  whatever new one-time prompt shipped, then restarting the bot.
+  whatever new one-time prompt shipped, then restarting the agent.
 
 ### Isolated vs. shared CLI config
 
-By default the bot's `claude` shares `~/.claude.json` with your interactive/desktop
-Claude Code. That's the quickest path (auth is reused) but the bot and your own
-sessions then share global CLI state. The harness has no per-bot setting for this.
+By default the agent's `claude` shares `~/.claude.json` with your interactive/desktop
+Claude Code. That's the quickest path (auth is reused) but the agent and your own
+sessions then share global CLI state. The harness has no per-agent setting for this.
 
 ## Service (always-on) — systemd user unit
 
-Run each bot as a **systemd user service** so it survives crashes and reboots.
+Run each agent as a **systemd user service** so it survives crashes and reboots.
 Copy [`src/templates/services/linux/seeyourai.service.example`](https://github.com/seeyourai/seeyourai/blob/main/src/templates/services/linux/seeyourai.service.example)
-to `~/.config/systemd/user/seeyourai-<bot>.service` and replace `BOTNAME`.
+to `~/.config/systemd/user/seeyourai-<agent>.service` and replace `BOTNAME`.
 
 **On Linux, check the unit's `PATH`.** A user service does not get
 your shell's PATH. The template lists the usual places (`~/.bun/bin`,
@@ -165,22 +165,22 @@ elsewhere, add its directory there.
 
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now seeyourai-<bot>
-systemctl --user status  seeyourai-<bot>      # -> Active: active (running)
+systemctl --user enable --now seeyourai-<agent>
+systemctl --user status  seeyourai-<agent>      # -> Active: active (running)
 ```
 
-`enable --now` is safe if the bot is **already** running in a tmux session — the
+`enable --now` is safe if the agent is **already** running in a tmux session — the
 service *adopts* it (the log says "already running") and supervises
 from there; `Restart=always` relaunches it if the session dies.
 
 **Units from before `KillMode=process` was in the templates** need it added. Without it
-systemd ends everything a unit ever started, and the first bot (or the dashboard) started
-the tmux server that every bot is in: stopping that one unit ends them all.
-`seeyourai doctor` names such units, and `stop` and `restart` (a bot or the daemon, from
+systemd ends everything a unit ever started, and the first agent (or the dashboard) started
+the tmux server that every agent is in: stopping that one unit ends them all.
+`seeyourai doctor` names such units, and `stop` and `restart` (an agent or the daemon, from
 the dashboard too) refuse while one is running.
 
 ```bash
-systemctl --user edit --full seeyourai-<bot>   # under [Service]:  KillMode=process
+systemctl --user edit --full seeyourai-<agent>   # under [Service]:  KillMode=process
 systemctl --user edit --full seeyourai-daemon  # the dashboard too
 systemctl --user daemon-reload                   # takes effect without a restart
 ```

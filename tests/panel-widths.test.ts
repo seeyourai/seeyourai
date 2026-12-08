@@ -45,7 +45,7 @@ describe('the desktop layout draws its handles', async () => {
   test('wide: a handle you can focus sits between the list and the page', () => {
     const h = draw()
     expect(h).toContain('role="separator"')
-    expect(h).toContain('aria-label="Resize the bot list"')
+    expect(h).toContain('aria-label="Resize the agent list"')
     expect(h).toContain('tabindex="0"')
     expect(h).toContain('list')
     expect(h).toContain('page')

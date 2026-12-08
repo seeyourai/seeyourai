@@ -24,8 +24,8 @@ const board: Command = {
   name: 'board',
   startsDaemon: false,
   help: [
-    '  seeyourai board list [--all] [--mine] [--bot NAME]   the cards by status, furthest along first (--all: with the done ones; --mine: this bot\'s cards in every space)',
-    '  seeyourai board summary [--json]            what is going on across every bot and computer: in progress, done in the last 24 hours, waiting on you',
+    '  seeyourai board list [--all] [--mine] [--bot NAME]   the cards by status, furthest along first (--all: with the done ones; --mine: this agent\'s cards in every space)',
+    '  seeyourai board summary [--json]            what is going on across every agent and computer: in progress, done in the last 24 hours, waiting on you',
     '  seeyourai board show <id>                   one card in full',
     '  seeyourai board add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L] [--link URL]   a new card (--link repeats)',
     '  seeyourai board start <id> [--as WORKER]    move a card to In Progress and assign it to you (or WORKER): only the one you are working on',
@@ -40,7 +40,7 @@ const board: Command = {
     '  seeyourai board edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]',
     '     replace those fields; a list takes commas or repeats, and none clears it (--assignee human is the person)',
     '     add, start, done and move may take --why "<reason>" (--reason is the same); for add, who asked, in their words. Kept on the card and in the feed.',
-    '     The bot is --bot NAME, else the one whose session this is, else the one whose folder you are in.',
+    '     The agent is --bot NAME, else the one whose session this is, else the one whose folder you are in.',
   ],
   run: async args => {
     const r = await runBoard(args, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), now: () => new Date(), remote: remoteWork })

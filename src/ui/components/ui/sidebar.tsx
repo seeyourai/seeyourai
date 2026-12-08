@@ -208,7 +208,7 @@ function Sidebar({
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Menu</SheetTitle>
-            <SheetDescription>Your bots, and every page.</SheetDescription>
+            <SheetDescription>Your agents, and every page.</SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full min-w-0 flex-col overflow-x-hidden">{children}</div>
         </SheetContent>

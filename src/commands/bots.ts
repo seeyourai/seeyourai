@@ -145,7 +145,7 @@ export async function assertNewBot(botsDir: string, name: string, o: { reuseReti
   }
   const f = botEnvPath(botsDir, name)
   if (await Bun.file(f).exists()) {
-    throw new Error(`${f} already exists (edit it, or 'seeyourai bot remove ${name}' first)`)
+    throw new Error(`${f} already exists (edit it, or 'seeyourai agent remove ${name}' first)`)
   }
   return f
 }
@@ -173,7 +173,7 @@ export async function removeBot(botsDir: string, name: string): Promise<string> 
 export async function configList(botsDir: string, name: string, opts: { reveal?: boolean } = {}): Promise<string> {
   const f = botEnvPath(botsDir, name)
   if (!(await Bun.file(f).exists())) {
-    throw new Error(`no such bot: ${name} (declare it: seeyourai bot add ${name})`)
+    throw new Error(`no such agent: ${name} (declare it: seeyourai agent add ${name})`)
   }
   const text = await readFile(f, 'utf8')
   return `# ${f}\n${renderConfigList(text, opts)}`

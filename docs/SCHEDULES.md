@@ -19,7 +19,7 @@ The prompt body — what the agent should do when this fires.
   on Linux, one managed crontab block, `* * * * * <seeyourai> tick` with a `PATH=`
   line above it. Nothing fires until it is installed.
 - Every minute `seeyourai tick` ([src/commands/tick.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/tick.ts))
-  walks every declared bot and, for each:
+  walks every declared agent and, for each:
   1. commits and pushes any brain changes ([sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/sync.ts)),
   2. routes a flagged conflict to the live session (see [SYNC.md](SYNC.md)),
   3. reads the `cron:` of each `schedules/*.md` and tests it against the current
@@ -33,16 +33,16 @@ The prompt body — what the agent should do when this fires.
 
 No fresh `claude` processes are spawned: the schedule reuses the live,
 authenticated session with its full tool surface (filesystem, MCP tools, browser,
-channel). If the bot's session isn't running, that fire is skipped and logged.
+channel). If the agent's session isn't running, that fire is skipped and logged.
 
-(Not for a bot whose [runs are followed](#following-the-runs): it gets them when it is idle.)
+(Not for an agent whose [runs are followed](#following-the-runs): it gets them when it is idle.)
 
 Keep bodies short and link to files in the brain for detail.
 
-`seeyourai schedules` lists what is declared (a paused one says so); `seeyourai schedule <bot> <name>`
+`seeyourai schedules` lists what is declared (a paused one says so); `seeyourai schedule <agent> <name>`
 runs one now.
 
-A bot (or you, from a shell) can make and drop a schedule without editing files:
+An agent (or you, from a shell) can make and drop a schedule without editing files:
 
 ```sh
 seeyourai schedules add helperbot --title "Water the tomatoes" --cron "0 8 * * 1-5" --prompt "Remind Alex to water the tomatoes."
@@ -50,14 +50,14 @@ seeyourai schedules remove helperbot water-the-tomatoes   # moved to schedules/.
 ```
 
 `add` checks the cron line, makes the name from the title and never overwrites a file of that name. It is
-what a bot uses when it offers to [make something a routine](https://github.com/seeyourai/seeyourai/blob/main/.agents/skills/seeyourai/SKILL.md)
+what an agent uses when it offers to [make something a routine](https://github.com/seeyourai/seeyourai/blob/main/.agents/skills/seeyourai/SKILL.md)
 and the owner says yes; the schedule then shows in the dashboard's Schedules tab.
 
 ## Did they run?
 
 The dashboard's Schedule page shows each schedule's last run, and above them a line
 such as "Last 24 h: 4 of 5 ran". It covers the last 7 days and reads only the
-bots' Claude Code transcripts, so it needs no setting and works with every way of
+agents' Claude Code transcripts, so it needs no setting and works with every way of
 delivery. Each run is found by its header line, and what came after it decides:
 
 | | |
@@ -66,24 +66,24 @@ delivery. Each run is found by its header line, and what came after it decides:
 | … running now | it reached the session less than 30 minutes ago, or its turn is still going |
 | ⚠ no reply | it reached the session, and no answer came in 30 minutes, or the session went on to something else |
 | ✕ error | the answer was an error (logged out, over a usage limit), it was interrupted, or it stopped before it finished |
-| ○ missed | a time its `cron:` was due, more than 15 minutes ago, with no header line in any transcript: the bot or its computer was off, or the text was lost on the way |
+| ○ missed | a time its `cron:` was due, more than 15 minutes ago, with no header line in any transcript: the agent or its computer was off, or the text was lost on the way |
 
 A slot from before the schedule file existed is never counted as missed. A run
-started by hand counts too. `GET /api/schedules/runs?days=1-7&bot=<name>` answers
+started by hand counts too. `GET /api/schedules/runs?days=1-7&agent=<name>` answers
 the same as JSON.
 
 ![Did they run?](media/schedule-runs.webp)
 
 Each row opens that schedule's own page, and so does a schedule named anywhere
-else on the Schedules page. Above the list, on the page for all bots, you can
-show one bot's schedules (the choice is remembered in the browser), put the ones
-with a problem on top, and filter by name. A bot's own Schedules tab has no bot filter.
+else on the Schedules page. Above the list, on the page for all agents, you can
+show one agent's schedules (the choice is remembered in the browser), put the ones
+with a problem on top, and filter by name. An agent's own Schedules tab has no agent filter.
 
-![Schedules for one bot, problems first](media/schedule-list-desktop.webp)
+![Schedules for one agent, problems first](media/schedule-list-desktop.webp)
 
 ## One schedule's page
 
-`/schedules/<bot>/<name>` shows a schedule read-only: which bot it is on, when it
+`/schedules/<agent>/<name>` shows a schedule read-only: which agent it is on, when it
 runs in words (and the raw cron, with the next five times), how it is sent, the
 options in its file, the whole prompt with a Copy button, its recent runs
 (newest 50 of the last 7 days) and where the file is. The prompt has a first line
@@ -92,26 +92,26 @@ looks like a secret in the prompt is masked, and a prompt over 64 KB is cut, wit
 a note. Its actions are described in [Changing schedules from the dashboard](#changing-schedules-from-the-dashboard).
 
 `GET /api/schedules/detail?bot=<name>&name=<schedule>` answers the same as JSON.
-The name must be one of the files in the bot's `schedules/` folder.
+The name must be one of the files in the agent's `schedules/` folder.
 
 ![A schedule's page](media/schedule-detail-desktop.webp)
 
 ## Changing schedules from the dashboard
 
-You can still edit the files by hand; the page does the same thing for you, signed in, for the bots on
-the computer the dashboard runs on (a bot on another computer shows no actions).
+You can still edit the files by hand; the page does the same thing for you, signed in, for the agents on
+the computer the dashboard runs on (an agent on another computer shows no actions).
 
-- **New schedule** (a button on the Schedules page): pick the bot, give a title (it makes the file
+- **New schedule** (a button on the Schedules page): pick the agent, give a title (it makes the file
   name: `Morning brief` is `schedules/morning-brief.md`, and an existing file is never overwritten),
   pick when from simple choices (every few minutes, every hour, every day, every weekday, chosen
   days), and write the prompt. It says the time in words with the next three run times, on the
   computer's clock. **Advanced** shows the raw cron line instead. The prompt stays under 15 KB (it warns from 12 KB).
-- On a schedule's page: **Edit**, **Run now** (the bot must be running), a **Pause / Resume** switch,
-  and **Delete** in the ⋯ menu. Delete moves the file to `schedules/.trash/` in the bot's folder; it is not erased.
+- On a schedule's page: **Edit**, **Run now** (the agent must be running), a **Pause / Resume** switch,
+  and **Delete** in the ⋯ menu. Delete moves the file to `schedules/.trash/` in the agent's folder; it is not erased.
 - **Paused** is `enabled: false` in the file's frontmatter. The tick skips it, it has no next run, and the list marks it
   `paused`. Take the line out (or Resume) to turn it on again. Run now still works on a paused one.
 - Every other line in the file, and the prompt when you do not change it, are kept as they were.
-- The bot is mailed one short line from the dashboard for each change (added, changed, paused,
+- The agent is mailed one short line from the dashboard for each change (added, changed, paused,
   resumed, removed, run now), so it knows its schedules moved.
 
 ![New schedule](media/schedule-new-desktop.webp)
@@ -123,7 +123,7 @@ and `GET /api/schedules/preview?cron=` do this; all need a signed-in device.
 
 ## Why one static tick
 
-The tick never changes when schedules or bots do: add or remove schedule *files*
+The tick never changes when schedules or agents do: add or remove schedule *files*
 freely. On macOS a crontab write asks whether your terminal may "administer your
 computer" (a TCC prompt a piped installer cannot answer), so the tick is a
 LaunchAgent there, and installing it takes out a crontab block an earlier install
@@ -137,48 +137,48 @@ lists (`1,2,3`), ranges (`1-5`), and steps (`*/5`). Day-of-week `0` and `7` are
 both Sunday. When both day-of-month and day-of-week are restricted, a match on
 *either* fires (standard cron semantics). Times are local wall-clock.
 
-## A bot that is waiting at a prompt
+## An agent that is waiting at a prompt
 
-The text is typed and Enter pressed without checking the screen. If the bot is at a
-permission prompt, that can answer it. In auto mode (the default) a bot shows one only
-for an `ask` rule, or after its check has blocked several actions in a row; bots launched
+The text is typed and Enter pressed without checking the screen. If the agent is at a
+permission prompt, that can answer it. In auto mode (the default) an agent shows one only
+for an `ask` rule, or after its check has blocked several actions in a row; agents launched
 with `--dangerously-skip-permissions` rarely show one.
 
-A bot whose runs are followed (below) does not have this problem.
+An agent whose runs are followed (below) does not have this problem.
 
 ## Following the runs
 
 Typing has other weak spots too: two schedules in the same second can lose one, a body
 of more than about 16 KB may never run, and nothing shows whether the session read it.
-Two settings per bot help. Both are off unless you turn them on:
+Two settings per agent help. Both are off unless you turn them on:
 
 ```sh
 seeyourai schedules tracked mybot on     # typed as before, and followed
 seeyourai schedules channel mybot on     # sent as channel messages, and followed
-seeyourai bot restart mybot              # only for channel: it loads at the next start
+seeyourai agent restart mybot              # only for channel: it loads at the next start
 ```
 
 | `SCHEDULE_DELIVERY` | |
 | --- | --- |
 | `type` (default) | typed at once; nothing is known about it |
-| `tracked` | typed when the bot is idle, with a run id in the header line; followed |
-| `channel` | a channel message when the bot is idle; followed. Typed, as with `tracked`, what cannot go that way |
+| `tracked` | typed when the agent is idle, with a run id in the header line; followed |
+| `channel` | a channel message when the agent is idle; followed. Typed, as with `tracked`, what cannot go that way |
 
-`tracked` is one line in the bot's declaration. `channel` also adds the `scheduler`
+`tracked` is one line in the agent's declaration. `channel` also adds the `scheduler`
 server to its `.mcp.json` and to its BOT_CMD. `off` takes exactly that out again (the
 formatting of `.mcp.json` and the quotes around BOT_CMD may change; a BOT_CMD that was not
 set stays as `claude`); its schedules are typed at once again.
 
 What happens to a schedule that is due:
 
-1. It is **queued** until the bot is idle: at its input box, on no turn, no prompt open.
+1. It is **queued** until the agent is idle: at its input box, on no turn, no prompt open.
    If the same schedule is due again by then, it is still one run. If it waits for an
    hour you get an alert, and again every 12 hours. 12 hours after it was last due it is
-   dropped, and you get another. (Not for a bot that does not run: that is only logged, as
+   dropped, and you get another. (Not for an agent that does not run: that is only logged, as
    with typing.)
-2. It is **delivered**: typed, or a file in `~/.seeyourai/scheduler/<bot>/inbox/`,
-   which the channel hands to the session. One at a time per bot. Typed with the same
-   care as [a web message to a bot on Ollama](OLLAMA.md#how-a-web-message-arrives): not
+2. It is **delivered**: typed, or a file in `~/.seeyourai/scheduler/<agent>/inbox/`,
+   which the channel hands to the session. One at a time per agent. Typed with the same
+   care as [a web message to an agent on Ollama](OLLAMA.md#how-a-web-message-arrives): not
    into a dialog, a draft or copy mode, and Enter only while the box holds just that text.
 3. It is **in the session** when Claude Code's transcript shows it, by its run id.
 4. It is **processed** when the transcript shows that its turn finished, without an
@@ -187,8 +187,8 @@ What happens to a schedule that is due:
 | Otherwise | |
 | --- | --- |
 | the channel did not take it in 5 minutes | it is taken back, and sent or typed once more |
-| the bot restarted after it was handed over, and the transcript does not show it | once more, at once. What the channel had not taken yet, the new session takes |
-| neither, and not in the session after 5 minutes | no second copy: **lost**. If the bot is not idle, only after an hour |
+| the agent restarted after it was handed over, and the transcript does not show it | once more, at once. What the channel had not taken yet, the new session takes |
+| neither, and not in the session after 5 minutes | no second copy: **lost**. If the agent is not idle, only after an hour |
 | the typing is refused, or the Enter does not go through | it waits, and the same text is tried again each minute; if the transcript shows it by then, it is not typed again |
 | the turn ended early: an error, an interruption, a restart, or the session went on to something else | **failed**; not sent again |
 | idle for an hour without a finished turn, or 3 hours in the session | **unknown**; not sent again |
@@ -196,13 +196,13 @@ What happens to a schedule that is due:
 
 The second copy has the same id and says what it is. There is never a third.
 
-What was lost, failed, unknown or dropped is told, in one message per bot, at most every
+What was lost, failed, unknown or dropped is told, in one message per agent, at most every
 half hour, and not in `ALERT_QUIET_HOURS` (22:00-07:00 unless you set it). While there is
-an alert that the bot's Claude does not answer (logged out, over its limit), they wait.
+an alert that the agent's Claude does not answer (logged out, over its limit), they wait.
 What cannot be sent is kept and tried again after 5 minutes, then 10, 20 and so on up to
 6 hours.
 
-After two in a row that the session never showed, the schedules of that bot are typed until
+After two in a row that the session never showed, the schedules of that agent are typed until
 it restarts, each one once, and stay **typed**: not proven. The second alert says so.
 
 The transcript format is Claude Code's own and can change with an update. Then runs
@@ -213,20 +213,20 @@ With `channel` some schedules are still typed. The run says so, and why:
 - a body that starts with `/`
 - while the channel is not connected (before the restart, for example)
 - after two in a row that the session never showed (above)
-- every one of a bot on Ollama. For such a bot use `tracked`.
+- every one of an agent on Ollama. For such an agent use `tracked`.
 
-Neither setting works where the harness cannot tell which transcript is the bot's: a
+Neither setting works where the harness cannot tell which transcript is the agent's: a
 BOT_CMD that sets `CLAUDE_CONFIG_DIR` or `HOME` (also in its `--settings`), changes the
 folder, or starts anything but `claude` itself. `on` refuses then. If the BOT_CMD became
 so later, its schedules are typed and stay **typed**: not proven.
 
 `seeyourai schedules` (also `--json`) shows the last run of each schedule; the
-dashboard's Schedule page lists the ones that are not done. `seeyourai bot remove` deletes
-what was kept about the runs of that bot.
+dashboard's Schedule page lists the ones that are not done. `seeyourai agent remove` deletes
+what was kept about the runs of that agent.
 
 ### `ack: required`
 
-A schedule can ask the bot to say that it is done:
+A schedule can ask the agent to say that it is done:
 
 ```markdown
 ---
@@ -238,14 +238,14 @@ ack: required
 The message then asks for a call of `schedule_done` with the run id and one line. The
 tool only records it. If it does not come within an hour after the run reached the
 session, you get an alert. It works by channel only; for a
-run that had to be typed there is one alert that says so. A bot that asks for permissions
+run that had to be typed there is one alert that says so. An agent that asks for permissions
 needs `mcp__scheduler__schedule_done` in its allowed tools.
 
 ### Who can write there
 
 The folder is private to your user (0700), and the channel takes only files of that user
-that nobody else can write. It has no tool to send. But the bots run as your user too: a
-bot with a shell could write there, as it could type into another bot's pane.
+that nobody else can write. It has no tool to send. But the agents run as your user too: a
+agent with a shell could write there, as it could type into another agent's pane.
 
 ## Custom filtering (quiet hours, etc.)
 
@@ -258,4 +258,4 @@ harness rewrites as one managed block.
 For heavy schedules (browser scrapes, multi-file scans), have the schedule body
 tell the agent to **delegate to a sub-agent** (the `Agent` tool) and return only
 a short summary. That keeps the long-running session's context from bloating with
-every fire. Each fire is logged to the bot's log: `seeyourai bot logs <bot>`.
+every fire. Each fire is logged to the agent's log: `seeyourai agent logs <agent>`.

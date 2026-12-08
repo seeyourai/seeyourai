@@ -74,7 +74,7 @@ export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEve
 }
 
 /** The words when there is nothing to show. */
-export const EMPTY_TEXT = 'Changes to cards will show here: when a bot adds a card, starts it, finishes it or moves it, and what it says about why.'
+export const EMPTY_TEXT = 'Changes to cards will show here: when an agent adds a card, starts it, finishes it or moves it, and what it says about why.'
 
 /**
  * The list for lines already read. `cursor` is what "Load older" asks for (absent: there is no more),
@@ -153,7 +153,7 @@ export function TimelineView({ bot, statuses, id, version = 0 }: { bot?: string;
       {newest.error && (remote ? <RemoteNote>{newest.error} Showing the timeline as it was.</RemoteNote> : <ErrorBox error={`${newest.error}. Showing the last good timeline.`} />)}
       <Timeline events={joinPages(newest.data.events, older?.events ?? [])} now={new Date()} showBot={!bot} statuses={statuses}
         cursor={cursor} onMore={more} busy={busy} error={error} everyLine={!!id} />
-      {!bot && <p className="hint">The bots on this computer.</p>}
+      {!bot && <p className="hint">The agents on this computer.</p>}
     </>
   )
 }

@@ -326,12 +326,12 @@ export interface TalkMenuInput {
 export function talkMenu(i: TalkMenuInput): TalkMenuEntry[] {
   const out: TalkMenuEntry[] = []
   if (i.bot && i.bot.includes('@')) {
-    out.push({ kind: 'link', id: 'page', label: 'Bot page', href: botTabHref(i.bot, 'chat'), section: 'bot' })
+    out.push({ kind: 'link', id: 'page', label: 'Agent page', href: botTabHref(i.bot, 'chat'), section: 'bot' })
   } else if (i.bot) {
     // Settings has a row of its own; the rest of the bot's tabs fold under Details.
     const rest = detailsMenu(i.bot).filter(m => m.label !== 'Settings')
     out.push({ kind: 'link', id: 'settings', label: 'Settings', href: botTabHref(i.bot, 'settings'), section: 'bot' })
-    out.push({ kind: 'link', id: 'page', label: 'Bot page', href: botTabHref(i.bot, 'chat'), section: 'bot' })
+    out.push({ kind: 'link', id: 'page', label: 'Agent page', href: botTabHref(i.bot, 'chat'), section: 'bot' })
     out.push({ kind: 'group', id: 'details', label: 'Details', items: rest, section: 'bot' })
     out.push({ kind: 'link', id: 'terminal', label: 'Terminal', href: `/terminal?bot=${encodeURIComponent(i.bot)}`, section: 'bot' })
   }

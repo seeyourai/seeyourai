@@ -46,21 +46,21 @@ function BotPicker({ bots, error, bot, ask, onPick, sub }: {
   return (
     <div className="talk-picker" ref={boxRef}>
       <button type="button" className="talk-picker-btn" aria-haspopup="listbox" aria-expanded={open}
-        aria-label={`Talking to ${bot ? botLabel(bot) : 'no bot'} — change bot`} onClick={() => setOpen(o => !o)}>
+        aria-label={`Talking to ${bot ? botLabel(bot) : 'no agent'} — change agent`} onClick={() => setOpen(o => !o)}>
         <span className="talk-picker-text">
           <span className="talk-picker-line">
-            <span className="talk-picker-name">{bot ? <PickerName name={bot} /> : 'Pick a bot'}</span>
+            <span className="talk-picker-name">{bot ? <PickerName name={bot} /> : 'Pick an agent'}</span>
             <span aria-hidden="true" className="talk-picker-caret">▾</span>
           </span>
           {sub?.text && <span className="talk-picker-sub" title={sub.title} aria-live="polite">{sub.text}</span>}
         </span>
       </button>
       {open && (
-        <ul className="talk-picker-list" role="listbox" aria-label="Bot to talk to">
+        <ul className="talk-picker-list" role="listbox" aria-label="Agent to talk to">
           {bots === null && (
-            <li className="talk-picker-note" aria-live="polite">{error ? `Couldn't list the bots: ${error}` : 'Loading bots…'}</li>
+            <li className="talk-picker-note" aria-live="polite">{error ? `Couldn't list the agents: ${error}` : 'Loading agents…'}</li>
           )}
-          {bots?.length === 0 && <li className="talk-picker-note">No bots on this machine yet.</li>}
+          {bots?.length === 0 && <li className="talk-picker-note">No agents on this machine yet.</li>}
           {bots?.map(b => (
             <li key={b.bot} role="option" aria-selected={b.bot === bot}>
               <button type="button" className={b.bot === bot ? 'on' : ''} title={b.running ? 'running' : 'not running'}
@@ -161,10 +161,10 @@ function TalkMenu({ entries, onAction, onToggle }: {
     <div className="talk-menu" ref={wrap}
       onClick={e => { if ((e.target as Element).closest('a')) close() }}
       onKeyDown={e => { if (e.key === 'Escape' && open) { close(); button.current?.focus() } }}>
-      <button ref={button} type="button" className="talk-menu-btn" aria-label="Bot menu" title="Bot menu" aria-haspopup="menu" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(o => !o)}>
+      <button ref={button} type="button" className="talk-menu-btn" aria-label="Agent menu" title="Agent menu" aria-haspopup="menu" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(o => !o)}>
         {dots}
       </button>
-      {open && <ul className="talk-menu-list" id={panelId} role="menu" aria-label="Bot menu">{rows}</ul>}
+      {open && <ul className="talk-menu-list" id={panelId} role="menu" aria-label="Agent menu">{rows}</ul>}
     </div>
   )
 }

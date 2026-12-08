@@ -95,7 +95,7 @@ export function Detail({ d, actions }: { d: ScheduleDetail; actions?: React.Reac
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
           on <Link className="text-info" to={botTabHref(d.bot, 'schedules')}>{d.bot}</Link>
           <span className="inline-flex items-center gap-1.5"><span className={`st ${d.running ? 'ok' : 'off'}`} /> {d.running ? 'running' : 'stopped'}</span>
-          {!d.running && <span className="text-faint"> · a stopped bot cannot be sent its schedules</span>}
+          {!d.running && <span className="text-faint"> · a stopped agent cannot be sent its schedules</span>}
         </div>
         {d.lead && <div className="mt-2.5 text-[14px] text-dim [overflow-wrap:anywhere]">{d.lead}</div>}
         {actions}
@@ -105,7 +105,7 @@ export function Detail({ d, actions }: { d: ScheduleDetail; actions?: React.Reac
         <PropertyList>
           <Property label="Runs" value={<b>{d.paused ? `${d.human} (paused)` : d.human}</b>} />
           {d.cron && <Property label="Cron" value={<code className={MONO}>{d.cron}</code>} />}
-          <Property label="Time" value="The clock of the computer this bot runs on" />
+          <Property label="Time" value="The clock of the computer this agent runs on" />
           <Property label="Next" value={d.next.length
             ? <ul className="m-0 flex list-none flex-col gap-[3px] p-0">{d.next.map(t => <li key={t}>{when(t)} <span className="text-faint">· {relative(t, now)}</span></li>)}</ul>
             : d.paused ? 'None while it is paused' : d.cron ? 'No run in the next year' : 'Never by itself'} />

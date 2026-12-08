@@ -1,7 +1,7 @@
 # Talk SDK (`@seeyourai/talk-sdk`)
 
-One package for talking to a seeyourai bot from an app: hold to talk, live (hands-free) talk,
-typing, the bot's answer read aloud, and events an avatar can follow. The harness's own `/talk`
+One package for talking to a seeyourai agent from an app: hold to talk, live (hands-free) talk,
+typing, the agent's answer read aloud, and events an avatar can follow. The harness's own `/talk`
 page runs on the same code. There is no face in it and no paid voice service: speech-to-text and
 the voice are the host's own (`docs/app-talk-api.md`).
 
@@ -202,9 +202,9 @@ talking; an answer on its way is shown, not read), `follow()` (read out a line t
 
 ### `createPageSDK`: the full talk page
 
-What the harness's `/talk` page uses: it follows the bot's whole thread and renders speech
+What the harness's `/talk` page uses: it follows the agent's whole thread and renders speech
 itself, piece by piece. Over an app's server, with the `app` profile (typing, history and live
-talk; no pictures, reactions, bot picking or voice settings):
+talk; no pictures, reactions, agent picking or voice settings):
 
 ```ts
 import { createPageSDK, browserDeps, appTransport, followThread } from '@seeyourai/talk-sdk'
@@ -226,8 +226,8 @@ the whole thread to `host.setLines` on every change, and resyncs by itself after
 ### How long the call has been going (unreleased)
 
 `SdkState.live.startedAt` is when Live went on (ms, the SDK's `now`), `null` while it is off. One
-call is one stretch of Live being on: a pause, a mute or a bot talking does not restart it, and
-only Live going off ends it (changing bot stops Live, so the next one is a new call). Additive:
+call is one stretch of Live being on: a pause, a mute or an agent talking does not restart it, and
+only Live going off ends it (changing agent stops Live, so the next one is a new call). Additive:
 nothing existing changes. The core exports `callClock(ms)` (`4:12`, `1:02:09`),
 `callClockWords(ms)` (`4 minutes 12 seconds`) and `startCallTicker(startedAt, onTick, clock)`
 (once at once, then on each whole second, over an injected clock); `@seeyourai/talk-sdk/ui` has
@@ -238,19 +238,19 @@ told every second. (`createConverse`'s small loop has no start time.)
 ### The page speaks first (unreleased)
 
 `host.greet(text)` (page side, `SdkHost`; not a method a profile or an app bridge can call) says one
-line nobody asked for as a call begins, through the same voice and the same turn a bot's reply uses,
+line nobody asked for as a call begins, through the same voice and the same turn an agent's reply uses,
 so it can be talked over. It resolves `false` (and says nothing) when Live is not on and
-listening, the person is already talking, or the voice is muted. Nothing is sent to the bot for it
+listening, the person is already talking, or the voice is muted. Nothing is sent to the agent for it
 (no model turn); instead the next spoken question of that call carries one more sentence in its
-note (`spokenNote({ …, opened })`) naming what the page said, so the bot's session knows the person
-already heard it. The dashboard's line is just the bot's name and "What's up?" (`src/ui/call-greeting.ts`).
+note (`spokenNote({ …, opened })`) naming what the page said, so the agent's session knows the person
+already heard it. The dashboard's line is just the agent's name and "What's up?" (`src/ui/call-greeting.ts`).
 Additive: nothing existing changes.
 
 ### Mute the microphone during live talk (unreleased)
 
 `talk.live.mute(on?)` / `sdk.live.mute(on?)` (omitted: toggle) resolves to whether the mic is
 muted now; the state is `ConverseState.micMuted` / `SdkState.live.micMuted`. Live stays on, the
-bot may go on speaking, and nothing the mic hears counts: no turn starts, a half-said one is
+agent may go on speaking, and nothing the mic hears counts: no turn starts, a half-said one is
 dropped, no claps. Muted time is not silence (the silence limit does not run and restarts on
 unmute; a forgotten mute ends Live as `idle` after `mutedMaxMs`, 30 min). It ends with Live and
 the next one starts unmuted. Additive: a profile that has no `live` refuses it (`live.mute` is
@@ -266,7 +266,7 @@ was muted). While held there is no pause detection, no silence limit and no turn
 lasts exactly as long as the hold, up to `holdMaxMs` (`HOLD_MAX_MS`, 15 minutes; a `LiveOptions`
 option), where it is sent by itself. Both resolve to whether they did anything: `hold()` is
 refused while Live is off, opening, paused, or still answering the last turn (`busy`); a hold
-while the bot speaks interrupts it. `release({ send: false })` throws the hold away.
+while the agent speaks interrupts it. `release({ send: false })` throws the hold away.
 
 State, in `SdkState.live`: `held` (a hold is on, through the tail), `heldUntil` (epoch ms the hold
 is sent by itself; null when not held, for a warning before it), `holdEnd` (how the last one
@@ -406,7 +406,7 @@ Both drivers emit the same stream for an avatar, never the same step twice in a 
 | `listening` | waiting for a voice (live: `reason` = how the turn before ended) |
 | `hearing` | there is a voice (`level` events carry the loudness, ~30/s) |
 | `understanding` | what was said is being transcribed and sent |
-| `thinking` | the bot has it |
+| `thinking` | the agent has it |
 | `speaking` | the first sound of the answer; again with `envelope` (`{ windowMs, envelope: number[] }`, 0..1) per piece whose loudness is known |
 | `interrupted` | cut off mid-answer |
 | `paused` | live talk is paused (clap clap, or `live.pause()`): nothing is heard until resumed |
@@ -507,16 +507,16 @@ import { createAppTalkClient, AppTalkError } from '@seeyourai/talk-sdk/server'
 const talk = createAppTalkClient({ token: () => readFileSync(tokenFile, 'utf8') })   // read per call: rotation needs no restart
 
 const { features, talkSdk, talkSdkSources } = await talk.health()
-const { id } = await talk.send('alphabot', framedText, { idempotencyKey, signal })   // a waking bot is retried with the same key
+const { id } = await talk.send('alphabot', framedText, { idempotencyKey, signal })   // a waking agent is retried with the same key
 const line = await talk.waitForReply('alphabot', id, { maxMs: 25_000 })      // or lines('alphabot', { after: id, waitMs: 25_000 })
 const heard = await talk.transcribe('alphabot', audio, 'audio/webm', { context: 'Saturn, orbit', early: false })
 const voice = await talk.speakWithEnvelope('alphabot', line.speech ?? line.text)   // or speak() → WAV bytes
 ```
 
 Errors are `AppTalkError { status, code, retryAfter }`; `status` 0 means it never got an answer
-(`unreachable`, `timeout`, `aborted`, `no_token`, or `bad_bot`: a bot name is checked against
+(`unreachable`, `timeout`, `aborted`, `no_token`, or `bad_bot`: an agent name is checked against
 the server's own rule, `BOT_NAME`, before any URL is made). An abort also ends the wait before a
-waking bot is tried again. The client is server-only (it uses `node:crypto`). Pass your own words to the browser, never the
+waking agent is tried again. The client is server-only (it uses `node:crypto`). Pass your own words to the browser, never the
 host's body. What an app is for (who is talking, its rules, its actions, rate limits per user)
 stays in the app.
 

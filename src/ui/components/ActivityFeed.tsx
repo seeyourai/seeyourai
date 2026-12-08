@@ -118,11 +118,11 @@ export function ActivityFilters({ events, filter, onChange, scoped }: {
     <div className="flex flex-wrap items-center gap-1.5">
       {!scoped && (
         <Select value={filter.bot ?? ALL_BOTS} onValueChange={v => onChange({ ...filter, bot: v === ALL_BOTS ? null : v })}>
-          <SelectTrigger aria-label="Bot" className={cn(CHIP, 'gap-1.5 pr-2')}>
+          <SelectTrigger aria-label="Agent" className={cn(CHIP, 'gap-1.5 pr-2')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent position="popper" align="start" sideOffset={4}>
-            <SelectItem value={ALL_BOTS} className="max-desk:min-h-11 pointer-coarse:min-h-11">All bots</SelectItem>
+            <SelectItem value={ALL_BOTS} className="max-desk:min-h-11 pointer-coarse:min-h-11">All agents</SelectItem>
             {bots.map(b => <SelectItem key={b} value={b} className="max-desk:min-h-11 pointer-coarse:min-h-11">{b}</SelectItem>)}
           </SelectContent>
         </Select>

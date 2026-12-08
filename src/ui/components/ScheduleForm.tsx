@@ -47,9 +47,9 @@ export function ScheduleFields({ value, onChange, mode, bots, preview }: {
     <div className="flex min-w-0 flex-col gap-4" data-testid="schedule-form">
       {mode === 'create' && (
         <>
-          <Field label="Bot" htmlFor="sf-bot">
+          <Field label="Agent" htmlFor="sf-bot">
             <Select value={value.bot} onValueChange={bot => set({ bot })}>
-              <SelectTrigger id="sf-bot" className="w-full" data-testid="sf-bot"><SelectValue placeholder="Pick a bot" /></SelectTrigger>
+              <SelectTrigger id="sf-bot" className="w-full" data-testid="sf-bot"><SelectValue placeholder="Pick an agent" /></SelectTrigger>
               <SelectContent>{bots.map(b => <SelectItem key={b} value={b}>{b}</SelectItem>)}</SelectContent>
             </Select>
           </Field>
@@ -122,7 +122,7 @@ export function ScheduleFields({ value, onChange, mode, bots, preview }: {
       </div>
 
       <Field label="Prompt" htmlFor="sf-prompt" hint={<span className={size.tone === 'over' ? 'text-err' : size.tone === 'warn' ? 'text-warn' : undefined} data-testid="sf-size">{size.text}</span>}>
-        <Textarea id="sf-prompt" rows={7} value={value.prompt} placeholder="What should the bot do when this comes due?" onChange={e => set({ prompt: e.target.value })} />
+        <Textarea id="sf-prompt" rows={7} value={value.prompt} placeholder="What should the agent do when this comes due?" onChange={e => set({ prompt: e.target.value })} />
       </Field>
     </div>
   )
@@ -186,7 +186,7 @@ export function ScheduleFormModal({ target, onClose, onSaved }: { target: FormTa
   const preview = usePreview(target && 'cron' in line ? line.cron : null)
   const edit = target?.mode === 'edit'
   const title = edit ? `Edit ${target?.name}` : 'New schedule'
-  const blurb = edit ? 'Change when it runs, or what it says. The bot is told.' : 'It runs by itself at the times you pick. The bot is told it was added.'
+  const blurb = edit ? 'Change when it runs, or what it says. The agent is told.' : 'It runs by itself at the times you pick. The agent is told it was added.'
 
   const save = async () => {
     if (!target) return

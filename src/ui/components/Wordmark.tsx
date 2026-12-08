@@ -14,7 +14,7 @@ export function Wordmark({ className }: { className?: string }) {
         </svg>
       </span>
       <span className="name">See Your AI</span>
-      <span className="sub">your bots</span>
+      <span className="sub">your agents</span>
     </Link>
   )
 }

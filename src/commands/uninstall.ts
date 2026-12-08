@@ -47,7 +47,7 @@ const RETRY_NEEDS: ReadonlySet<Kind> = new Set(['shortcut', 'binary', 'path-line
  * and its bot may no longer be declared, so it cannot be told from the declarations.
  */
 export const PURGE_KEEPS: readonly { entry: string; what: string }[] = [
-  { entry: 'checkouts', what: "bots' folders, with their memory, also of bots no longer declared (seeyourai bot remove keeps the folder)" },
+  { entry: 'checkouts', what: "agents' folders, with their memory, also of agents no longer declared (seeyourai agent remove keeps the folder)" },
   { entry: 'provisioned', what: "provisioned bots' folders, and provisioned/.removed, where seeyourai provision remove puts a removed one" },
   { entry: 'providers', what: "the Claude Code config of bots on another model provider: their sessions, as ~/.claude holds the other bots'" },
 ]

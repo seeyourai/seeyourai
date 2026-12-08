@@ -107,14 +107,14 @@ describe('the card', () => {
   const card = (info: Record<string, unknown> | null, p: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(BrainFolderCard, { info, error: null, editing: false, busy: false, onEdit() {}, onSave() {}, ...p }))
   test('set up: path, source, Exists, remote, counts, Change; no warnings', () => {
     const h = card(base)
-    for (const t of ['~/demo-brain', 'from config', 'Exists', 'https://github.com/example/demo-brain', '2 bots', '1 board', '3 skills', 'Change']) expect(h).toContain(t)
+    for (const t of ['~/demo-brain', 'from config', 'Exists', 'https://github.com/example/demo-brain', '2 agents', '1 board', '3 skills', 'Change']) expect(h).toContain(t)
     expect(h).not.toContain('brain-warn')
   })
   test('not set and missing: both facts and the warning', () => {
     const h = card({ ...base, path: '~/.seeyourai/brain', source: 'default', exists: false, isGitRepo: false, remote: null, contents: { bots: 0, boards: 0, skills: 0 } })
     expect(h).toContain('default: not set')
     expect(h).toContain('Missing')
-    expect(h).toContain('New bots would go into a folder that does not exist yet.')
+    expect(h).toContain('New agents would go into a folder that does not exist yet.')
   })
   test('exists but not a git repo', () => {
     expect(card({ ...base, isGitRepo: false, remote: null })).toContain('Not a git repo: nothing here is backed up or synced.')
@@ -125,6 +125,6 @@ describe('the card', () => {
     expect(card({ ...base, canChange: false })).not.toContain('>Change<')
   })
   test('editing: the note that nothing moves', () => {
-    expect(card(base, { editing: true })).toContain('Changing this does not move anything: new bots, boards and skills go to the new folder.')
+    expect(card(base, { editing: true })).toContain('Changing this does not move anything: new agents, boards and skills go to the new folder.')
   })
 })

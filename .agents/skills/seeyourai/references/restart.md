@@ -1,6 +1,6 @@
 # Restart the session (via the watchdog)
 
-This bot runs Claude Code (or, with `BOT_HARNESS=antigravity`, `agy`) under the
+This agent runs Claude Code (or, with `BOT_HARNESS=antigravity`, `agy`) under the
 seeyourai watchdog. When that process exits, the watchdog commits + pushes local changes, rebases onto origin
 (picking up edits from other machines), and relaunches. So a restart = pull
 latest + fresh context.
@@ -39,7 +39,7 @@ latest + fresh context.
    `exit` alone only ends the Bash subshell, not the CLI — `kill $PPID` takes
    down the parent so the watchdog loop relaunches.
 
-   On an Antigravity bot the same command ends `agy` (a command's parent is the
+   On an Antigravity agent the same command ends `agy` (a command's parent is the
    `agy` process there too), and the watchdog relaunches it the same way.
 
 ## When to use

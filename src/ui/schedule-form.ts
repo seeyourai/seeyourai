@@ -87,7 +87,7 @@ export type PromptSize = { bytes: number; tone: 'ok' | 'warn' | 'over'; text: st
 export function promptSize(prompt: string): PromptSize {
   const bytes = new TextEncoder().encode(prompt).length
   const kb = (n: number) => `${(n / 1000).toFixed(1)} KB`
-  if (bytes > MAX_PROMPT_BYTES_SAVED) return { bytes, tone: 'over', text: `${kb(bytes)}: over the ${kb(MAX_PROMPT_BYTES_SAVED)} limit, so it cannot be saved. Link to a file in the bot's folder instead.` }
+  if (bytes > MAX_PROMPT_BYTES_SAVED) return { bytes, tone: 'over', text: `${kb(bytes)}: over the ${kb(MAX_PROMPT_BYTES_SAVED)} limit, so it cannot be saved. Link to a file in the agent's folder instead.` }
   if (bytes > WARN_PROMPT_BYTES) return { bytes, tone: 'warn', text: `${kb(bytes)} of ${kb(MAX_PROMPT_BYTES_SAVED)}: getting long. A session may not take much more.` }
   return { bytes, tone: 'ok', text: `${kb(bytes)} of ${kb(MAX_PROMPT_BYTES_SAVED)}` }
 }
@@ -95,12 +95,12 @@ export function promptSize(prompt: string): PromptSize {
 /** What stops the form being saved, as one line, or null. */
 export function formProblem(f: FormState, mode: 'create' | 'edit', now: Date = new Date()): string | null {
   if (mode === 'create') {
-    if (!f.bot) return 'Pick the bot.'
+    if (!f.bot) return 'Pick the agent.'
     if (!f.title.trim()) return 'Give the schedule a title.'
   }
   const c = formCron(f, now)
   if ('problem' in c) return c.problem
-  if (!f.prompt.trim()) return 'Write what the bot should do.'
+  if (!f.prompt.trim()) return 'Write what the agent should do.'
   if (promptSize(f.prompt).tone === 'over') return 'The prompt is too long to save.'
   return null
 }

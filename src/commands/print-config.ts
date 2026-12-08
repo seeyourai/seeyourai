@@ -25,7 +25,7 @@ export async function printConfigBanner(ctx: BotContext): Promise<string> {
 ├─────────────────────────────────────────────────────────────────┤
 │  Config:          ~/.seeyourai/bots/${ctx.botName}.env
 │  Logs:            ${ctx.logFile}
-│  Info:            seeyourai bot info
+│  Info:            seeyourai agent info
 │
 └─────────────────────────────────────────────────────────────────┘
 

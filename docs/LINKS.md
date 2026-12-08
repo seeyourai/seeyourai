@@ -1,14 +1,14 @@
-# `links.json` — what a bot is serving
+# `links.json` — what an agent is serving
 
-A bot that runs a dev server, a preview build, or a tunnel is the only thing on
+An agent that runs a dev server, a preview build, or a tunnel is the only thing on
 the box that knows the URL. Before this file existed, that knowledge lived in the
-bot's transcript and nowhere else: you had to ask the bot what port it was on.
+agent's transcript and nowhere else: you had to ask the agent what port it was on.
 
-A bot declares its links in **`links.json` at the root of its own folder**
+An agent declares its links in **`links.json` at the root of its own folder**
 (`BOT_DIR` — the same folder the file browser and inventory read). The dashboard
-renders them on the bot's page.
+renders them on the agent's page.
 
-Nothing writes this file for the bot. The bot writes it when it starts serving
+Nothing writes this file for the agent. The agent writes it when it starts serving
 something, and the file rides along with its memory on the next autosync.
 
 ## Shape
@@ -34,7 +34,7 @@ Either form is accepted:
 | `label` | Display name. Defaults to the URL. |
 | `note` | One line of context under the link. |
 | `group` | Optional heading; links with the same group render together. |
-| `image` | A screenshot: an `http(s)` URL, **or** a path inside the bot's own folder (`shots/app.png`), served back through `/api/bot-asset`. |
+| `image` | A screenshot: an `http(s)` URL, **or** a path inside the agent's own folder (`shots/app.png`), served back through `/api/bot-asset`. |
 | `embed` | `true` to iframe the link, or a different URL to frame instead. |
 | `height` | Iframe height in px (120–900, default 320). |
 
@@ -42,7 +42,7 @@ Everything except a destination is optional. A bare URL string is a valid link.
 
 ## Host shorthand — give a port, not an address
 
-A bot knows its **port**. It does not know the address someone will reach it at,
+An agent knows its **port**. It does not know the address someone will reach it at,
 and a tailnet IP hardcoded into a memory file rots the first time anything moves.
 So prefer:
 
@@ -65,12 +65,12 @@ server red. A bad cert on a *remote* host is still reported as down.
 
 ## What the dashboard tells you
 
-- **`up 200` / `no response`** — an actual request, made when you open the bot's
-  page, and only there: a list of bots would fire a request per link per poll
-  for bots you aren't looking at.
+- **`up 200` / `no response`** — an actual request, made when you open the agent's
+  page, and only there: a list of agents would fire a request per link per poll
+  for agents you aren't looking at.
 - **A rejected entry is shown, not dropped.** Bad JSON, an unsupported scheme, an
-  image path pointing outside the bot's folder — each comes back as a problem on
-  the bot's page. A links file that silently rendered empty would leave the bot
+  image path pointing outside the agent's folder — each comes back as a problem on
+  the agent's page. A links file that silently rendered empty would leave the agent
   believing it had published something nobody can see.
 - **`preview unavailable`** — the embed target refuses to be framed
   (`X-Frame-Options`, or a CSP `frame-ancestors`). Grafana does this, for
@@ -79,35 +79,35 @@ server red. A bad cert on a *remote* host is still reported as down.
 
 ## Links from the other computers
 
-The Links page (Other, then Links) lists every bot's links on this computer and on the other
-seeyourai computers on your network. It asks each one for its bots' links, the way the bot list
-asks for their bots, so each computer works out its own links and nothing is guessed here.
+The Links page (Other, then Links) lists every agent's links on this computer and on the other
+seeyourai computers on your network. It asks each one for its agents' links, the way the agent list
+asks for their agents, so each computer works out its own links and nothing is guessed here.
 
 - A port-shorthand link from another computer opens at the address this computer reached that
   one on, not the hostname you used for this dashboard (that would be the wrong machine).
   A link with a full URL is left as declared.
 - A computer that does not answer in a few seconds, or runs a version without this, is named in
   one line above the list and left out. Nothing else on the page waits for it.
-- An image kept in the other bot's folder is not shown here; use an `http(s)` image URL.
-- The other computer has to list this one for mail (`seeyourai auth hosts add`), as for the bot list.
+- An image kept in the other agent's folder is not shown here; use an `http(s)` image URL.
+- The other computer has to list this one for mail (`seeyourai auth hosts add`), as for the agent list.
 
 ## Security notes
 
 - Images resolve through the same containment as the file browser
-  (`src/lib/bot/botfiles.ts`): realpath'd and proven to be inside the bot's folder,
+  (`src/lib/bot/botfiles.ts`): realpath'd and proven to be inside the agent's folder,
   the secret denylist (`vault/`, `.env`, keys, `.git`) applied first, an image
   extension allowlist, and an 8 MB cap. `../` and symlinks out are 403.
 - Embeds are sandboxed, and their referrer is withheld.
-- The daemon only ever fetches URLs that came out of a bot's own file on this
+- The daemon only ever fetches URLs that came out of an agent's own file on this
   disk — never a URL from an HTTP request.
 
 ## API
 
 | route | what |
 | --- | --- |
-| `GET /api/links` | Every local bot's declared links. |
-| `GET /api/links?bot=<name>` | One bot's. |
+| `GET /api/links` | Every local agent's declared links. |
+| `GET /api/links?bot=<name>` | One agent's. |
 | `&probe=1` | Also check reachability (cached ~20s). |
-| `&fleet=1` | Also ask the other computers: their bots come back as `remote` (each with `host`), and `hosts` says which did not answer. |
-| `?local=1` | What another computer asks: this computer's bots only. |
-| `GET /api/bot-asset?bot=<name>&path=<rel>` | An image from inside that bot's folder. |
+| `&fleet=1` | Also ask the other computers: their agents come back as `remote` (each with `host`), and `hosts` says which did not answer. |
+| `?local=1` | What another computer asks: this computer's agents only. |
+| `GET /api/bot-asset?bot=<name>&path=<rel>` | An image from inside that agent's folder. |

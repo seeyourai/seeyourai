@@ -22,9 +22,9 @@ describe('the command table', () => {
 
   test('each help line is found under its own command', () => {
     for (const c of COMMANDS.filter(c => c.help)) {
-      const head = c.botVerb ? `  seeyourai bot ${c.name}` : `  seeyourai ${c.name}`
+      const head = c.botVerb ? `  seeyourai agent ${c.name}` : `  seeyourai ${c.name}`
       expect([c.name, c.help!.every(l => l.startsWith(head) || /^ {3}/.test(l))]).toEqual([c.name, true])
-      const path = c.botVerb ? ['bot', c.name] : [c.name]
+      const path = c.botVerb ? ['agent', c.name] : [c.name]
       expect(usageOf(c.help!.join('\n'), path)).toBe(c.help!.join('\n') + '\n')
     }
   })

@@ -114,7 +114,7 @@ export async function setScheduleDelivery(botsDir: string, bot: string, to: Deli
   out.push(`  BOT_CMD    ${cmdChanged ? `→ ${parseEnvFile(next).BOT_CMD ?? 'claude'}` : 'as it was'}`)
   out.push(`  SCHEDULE_DELIVERY ${to}${to === 'type' ? ' (the default)' : ''}`)
   if (mcp !== mcpText || cmdChanged) {
-    out.push(`  The channel itself ${on ? 'loads' : 'goes'} at the next start: seeyourai bot restart ${bot}`)
+    out.push(`  The channel itself ${on ? 'loads' : 'goes'} at the next start: seeyourai agent restart ${bot}`)
     out.push(on ? '  Until then its schedules are still typed.' : '  Its schedules are typed from now on.')
   }
   return out

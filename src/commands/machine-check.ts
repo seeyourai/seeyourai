@@ -179,7 +179,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     // Nothing recent to go by: is there a login at all?
     if (!which('claude', path)) return { state: 'unknown', detail: 'Not checked until Claude Code is installed.' }
     const says = await authStatus()
-    if (says === true) return { state: 'ok', detail: 'Claude Code says it is logged in. A bot\'s first answer proves it.' }
+    if (says === true) return { state: 'ok', detail: 'Claude Code says it is logged in. An agent\'s first answer proves it.' }
     if (mac && ssh) {
       // The keychain is not open to an SSH session; the dashboard is not in one.
       const theirs = (await fromDaemon())?.find(c => c.id === 'login')
@@ -374,7 +374,7 @@ async function channelDelivery(seeyouraiHome: string): Promise<Found> {
   if (!said.length) return { state: 'ok', detail: 'No bot has found them off.' }
   const detail = said.map(s => `${s.bot}: ${s.text}`).join('; ')
   return said.some(s => s.error)
-    ? { state: 'fail', detail, fix: { text: 'Fix what it says, then restart that bot (seeyourai bot restart <bot>).' } }
+    ? { state: 'fail', detail, fix: { text: 'Fix what it says, then restart that agent (seeyourai agent restart <agent>).' } }
     : { state: 'warn', detail, fix: { text: 'Messages are typed into its session instead. Channels are tried again after a Claude Code update, or a day.' } }
 }
 

@@ -20,7 +20,7 @@ describe('this computer', () => {
     expect(selfUpdateLine(release, idle)).toEqual({ text: 'Update available: 2026.12.14 → 2026.12.15', tone: 'info', button: { kind: 'update', label: 'Update' } })
     const c = selfUpdateLine(release, { kind: 'confirming' })!
     expect(c.button).toEqual({ kind: 'confirm', label: 'Update now?' })
-    expect(c.text).toContain('bots keep running')
+    expect(c.text).toContain('agents keep running')
   })
 
   test('a checkout behind its remote: commits, with the button', () => {

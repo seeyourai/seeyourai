@@ -75,7 +75,7 @@ function PlanCard({ plan: polled }: { plan: PlanMeter }) {
             {label('Plan meter')}
             {button}
           </div>
-          <div className="small muted">Not read yet. It fills in when a bot session starts, after <code>seeyourai plan</code> runs on this machine, or on Refresh.</div>
+          <div className="small muted">Not read yet. It fills in when an agent session starts, after <code>seeyourai plan</code> runs on this machine, or on Refresh.</div>
           {foot}
         </CardContent>
       </Card>
@@ -213,7 +213,7 @@ function Body({ c }: { c: Capacity }) {
 
       <div className="grid cols4 pairs mt-3">
         <Stat n={c.live.agents} k="sub-agents running" tone={c.live.agents ? 'ok' : undefined} />
-        <Stat n={c.live.sessions} k="live bot sessions" />
+        <Stat n={c.live.sessions} k="live agent sessions" />
         <Stat n={now ? c.live.agents : c.totals.agents} k={now ? 'in view' : 'unique sub-agents'} />
         <Stat n={now ? c.live.agents : c.totals.peak.agents} k="most at once" />
       </div>
@@ -230,7 +230,7 @@ function Body({ c }: { c: Capacity }) {
         />
         <Ranked
           title="By depth"
-          rows={c.byDepth.map(d => ({ key: String(d.depth), name: d.depth === 1 ? 'depth 1 · spawned by a bot' : `depth ${d.depth} · by a sub-agent`, tokens: total(d.tokens), sub: `${d.agents} · ${span(d.agentMs)}` }))}
+          rows={c.byDepth.map(d => ({ key: String(d.depth), name: d.depth === 1 ? 'depth 1 · spawned by an agent' : `depth ${d.depth} · by a worker`, tokens: total(d.tokens), sub: `${d.agents} · ${span(d.agentMs)}` }))}
         />
       </div>
 
@@ -249,7 +249,7 @@ function Body({ c }: { c: Capacity }) {
 
       <Section title="Sessions" className="mt-6">
         {c.sessions.length === 0
-          ? <div className="empty">No bot sessions or sub-agents in this window.</div>
+          ? <div className="empty">No agent sessions or workers in this window.</div>
           : <div className="grid gap-2.5">{c.sessions.map(s => <SessionTree key={`${s.bot}/${s.session}`} s={s} />)}</div>}
       </Section>
     </>

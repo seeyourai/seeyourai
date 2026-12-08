@@ -31,7 +31,7 @@ export function ScheduleActions({ d, onChanged, onRemoved }: { d: ScheduleDetail
     try {
       const r = await api.scheduleChange({ bot: d.bot, action, name: d.name })
       if (action === 'delete') { setConfirm(false); onRemoved(r.kept ?? 'schedules/.trash'); return }
-      setNote(`${{ pause: 'Paused', resume: 'Resumed', run: 'Sent to the bot now' }[action]}. ${toldWords(d.bot, r.mailed)}`)
+      setNote(`${{ pause: 'Paused', resume: 'Resumed', run: 'Sent to the agent now' }[action]}. ${toldWords(d.bot, r.mailed)}`)
       onChanged()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

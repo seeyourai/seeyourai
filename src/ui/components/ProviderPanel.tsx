@@ -19,7 +19,7 @@ export const MIN_CONTEXT = 32768
 export const GIVES_UP = [
   'Telegram and every other channel except web chat and schedules, which are typed into its session.',
   'Remote Control.',
-  'Bot Mail is not delivered: it waits until the bot reads it with incoming_mail.',
+  'Agent Mail is not delivered: it waits until the agent reads it with incoming_mail.',
   'Plan usage and cost: it spends none of your plan, and the usage pages do not count it.',
 ]
 
@@ -108,7 +108,7 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
     setBusy(true); setErr(null); setDone(null)
     try {
       const r = await api.setProvider(bot, { provider: 'ollama', model, context, replies, applySuggestedCmd: applyCmd, rev: state.rev })
-      setDone(r.changed ? 'Saved. Restart the bot to apply it.' : 'Nothing to change.')
+      setDone(r.changed ? 'Saved. Restart the agent to apply it.' : 'Nothing to change.')
       if (r.changed) onSaved()
       await load()
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
@@ -127,7 +127,7 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
       <Section title="Ollama">
         <div className="text-[11px] text-faint">It runs on a local model. The model is chosen in Model, above.</div>
       </Section>
-      {state.refused && <Warn>As saved, this bot will not launch: {state.refused}</Warn>}
+      {state.refused && <Warn>As saved, this agent will not launch: {state.refused}</Warn>}
 
       {on === 'ollama' && (
         <div className="mt-3">
@@ -159,13 +159,13 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
           {replies === 'text' && cmd && <Warn>Needs the BOT_CMD change below.</Warn>}
 
           {(state.blocker || state.notes.length > 0 || cmd) && (
-            <Section title="Also needed for this bot" className="mt-4 border-t border-line pt-3">
+            <Section title="Also needed for this agent" className="mt-4 border-t border-line pt-3">
               {state.blocker && <Warn><b>Launch would refuse it:</b> {state.blocker}</Warn>}
               {state.notes.length > 0 && <ul className="m-0 list-disc pl-[18px] text-xs wrap-anywhere">{state.notes.map(n => <li key={n}>{n}</li>)}</ul>}
               {cmd && cmdChoice(cmd)}
               {state.mcpSnippet && (
                 <>
-                  <div className="mt-2.5 text-xs">For the bot’s .mcp.json (add it by hand, next to what is there):</div>
+                  <div className="mt-2.5 text-xs">For the agent’s .mcp.json (add it by hand, next to what is there):</div>
                   <pre className="mono-sm m-0 mt-1 whitespace-pre-wrap wrap-anywhere">{state.mcpSnippet}</pre>
                 </>
               )}
@@ -177,7 +177,7 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
       {err && <div className="mt-2.5"><ErrorBox error={`Not saved: ${err}`} /></div>}
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Button disabled={busy || !changed || (on === 'ollama' && (!model.trim() || !replies))} onClick={save}>{busy ? 'Saving…' : 'Save'}</Button>
-        <span className="text-[11px] text-faint">{done ?? 'Takes effect when it is restarted from here or with seeyourai bot restart. Until then, also after a crash or a restart by the bot itself, it stays on what it runs on now.'}</span>
+        <span className="text-[11px] text-faint">{done ?? 'Takes effect when it is restarted from here or with seeyourai agent restart. Until then, also after a crash or a restart by the agent itself, it stays on what it runs on now.'}</span>
       </div>
     </Card>
   )

@@ -17,7 +17,7 @@ import type { Command } from './command.ts'
 const USAGE = [
   'usage: seeyourai fleet set-model <model> [--bots a,b] [--restart] [--yes]',
   '       seeyourai fleet set-effort <low|medium|high|xhigh|max> [--bots a,b] [--restart] [--yes]',
-  '       seeyourai fleet restart <bot>[,<bot>...] | --all [--yes]',
+  '       seeyourai fleet restart <agent>[,<agent>...] | --all [--yes]',
   '       seeyourai fleet requests                 the changes waiting for your OK',
   '       seeyourai fleet approve <id> | decline <id>   (you, at your own terminal)',
 ].join('\n')
@@ -26,8 +26,8 @@ const fleet: Command = {
   name: 'fleet',
   help: [
     '  seeyourai fleet set-model <model> | set-effort <level> [--bots a,b] [--restart]',
-    '  seeyourai fleet restart <bot>[,<bot>...] | --all',
-    '                                       change the bots on this computer; from the lead bot (full scope)',
+    '  seeyourai fleet restart <agent>[,<agent>...] | --all',
+    '                                       change the agents on this computer; from the lead agent (full scope)',
     '                                       each change waits for your OK on the dashboard',
     '  seeyourai fleet requests | approve <id> | decline <id>',
     '                                       the changes waiting for your OK',
@@ -49,7 +49,7 @@ const line = (r: FleetRequest) => `${r.id}  ${r.askedBy} asks to ${describeChang
 function report(r: FleetRequest): void {
   say([`Done: ${describeChange(r)}.`, ...(r.results ?? []).map(x => `  ${x.bot}: ${x.did}`)])
   if (r.action !== 'restart' && !r.restart && r.results?.some(x => !x.skipped && x.did.includes('→'))) {
-    say(['It applies when each bot next restarts: seeyourai fleet restart <bot> (or add --restart).'])
+    say(['It applies when each agent next restarts: seeyourai fleet restart <agent> (or add --restart).'])
   }
 }
 
@@ -81,7 +81,7 @@ async function cmdFleet(args: string[]): Promise<void> {
       const r = decided.request
       return say([
         `Asked the owner to ${describeChange(r)} for ${r.bots.join(', ')}. Nothing changes until they approve it.`,
-        `They see it on their dashboard (Home, and the lead bot's page): http://localhost:${DAEMON_PORT}/`,
+        `They see it on their dashboard (Home, and the lead agent's page): http://localhost:${DAEMON_PORT}/`,
         `or at their own terminal: seeyourai fleet approve ${r.id}`,
       ])
     }

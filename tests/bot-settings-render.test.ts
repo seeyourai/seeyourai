@@ -18,7 +18,7 @@ describe('BotAdmin, BotRemove and Removed', async () => {
   test('a running bot: headed "This bot", says Running, has Restart and Stop, and no Remove', () => {
     const h = renderToStaticMarkup(createElement(BotAdmin, { bot: 'helperbot', live: live({ state: 'ready' }) }))
     expect(h).toContain('data-testid="bot-admin"')
-    expect(h).toContain('>This bot</h2>')
+    expect(h).toContain('>This agent</h2>')
     expect(h).toMatch(/data-testid="bot-state-word">Running</)
     expect(h).toContain('>Restart</button>')
     expect(h).toContain('>Stop</button>')

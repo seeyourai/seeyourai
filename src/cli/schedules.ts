@@ -27,12 +27,12 @@ import type { Command } from './command.ts'
 
 const schedule: Command = {
   name: 'schedule',
-  help: ['  seeyourai schedule <bot> <name>      run one schedule now'],
+  help: ['  seeyourai schedule <agent> <name>    run one schedule now'],
   run: cmdSchedule,
 }
 
 async function cmdSchedule(args: string[]): Promise<void> {
-  if (args.length < 2) die('usage: seeyourai schedule <bot> <name>')
+  if (args.length < 2) die('usage: seeyourai schedule <agent> <name>')
   const ctx = await resolveBot(args[0]!)
   const file = join(ctx.schedulesDir, `${args[1]}.md`)
   if (!existsSync(file)) die(`no schedule file: ${file}`)
@@ -44,11 +44,11 @@ async function cmdSchedule(args: string[]): Promise<void> {
 const schedules: Command = {
   name: 'schedules',
   help: [
-    "  seeyourai schedules [--bots-dir DIR] [--json]   list every bot's cron schedules, and the last run of those that are followed",
-    '  seeyourai schedules add <bot> --title T --cron "M H D Mo W" --prompt P   make a schedule (a file in the bot\'s schedules/); refuses a taken name',
-    '  seeyourai schedules remove <bot> <name>   move a schedule to schedules/.trash/ (kept, not erased)',
-    '  seeyourai schedules tracked <bot> on|off   follow its typed schedules: read in its transcript if each one was done (docs/SCHEDULES.md)',
-    '  seeyourai schedules channel <bot> on|off   the same, and send them by channel instead of typing them; needs a restart',
+    "  seeyourai schedules [--bots-dir DIR] [--json]   list every agent's cron schedules, and the last run of those that are followed",
+    '  seeyourai schedules add <agent> --title T --cron "M H D Mo W" --prompt P   make a schedule (a file in the agent\'s schedules/); refuses a taken name',
+    '  seeyourai schedules remove <agent> <name>   move a schedule to schedules/.trash/ (kept, not erased)',
+    '  seeyourai schedules tracked <agent> on|off   follow its typed schedules: read in its transcript if each one was done (docs/SCHEDULES.md)',
+    '  seeyourai schedules channel <agent> on|off   the same, and send them by channel instead of typing them; needs a restart',
   ],
   run: cmdSchedules,
 }
@@ -58,7 +58,7 @@ async function cmdSchedules(args: string[]): Promise<void> {
   if (verb === 'channel' || verb === 'tracked') {
     const { positionals } = parseArgs(args.slice(1), {})
     const [bot, to, ...more] = positionals
-    if (!bot || (to !== 'on' && to !== 'off') || more.length) die(`usage: seeyourai schedules ${verb} <bot> on|off`)
+    if (!bot || (to !== 'on' && to !== 'off') || more.length) die(`usage: seeyourai schedules ${verb} <agent> on|off`)
     const lines = await setScheduleDelivery(BOTS_DIR, bot, to === 'on' ? verb : 'type', SELF_HARNESS).catch(e => die(e instanceof Error ? e.message : String(e)))
     process.stdout.write(lines.join('\n') + '\n')
     return
@@ -66,11 +66,11 @@ async function cmdSchedules(args: string[]): Promise<void> {
   if (verb === 'add' || verb === 'remove') {
     const { positionals, values } = parseArgs(args.slice(1), { valueFlags: ['title', 'cron', 'prompt'] })
     const bot = positionals[0]
-    if (!bot) die(`usage: seeyourai schedules ${verb} <bot> ...`)
+    if (!bot) die(`usage: seeyourai schedules ${verb} <agent> ...`)
     const ctx = await resolveBot(bot)
     const line = verb === 'add'
       ? await addScheduleCommand(ctx.botDir, values).catch(e => die(e instanceof Error ? e.message : String(e)))
-      : await removeScheduleCommand(ctx.botDir, positionals[1] ?? die('usage: seeyourai schedules remove <bot> <name>')).catch(e => die(e instanceof Error ? e.message : String(e)))
+      : await removeScheduleCommand(ctx.botDir, positionals[1] ?? die('usage: seeyourai schedules remove <agent> <name>')).catch(e => die(e instanceof Error ? e.message : String(e)))
     process.stdout.write(line + '\n')
     return
   }
@@ -92,16 +92,16 @@ const journal: Command = {
   name: 'journal',
   startsDaemon: false,
   help: [
-    '  seeyourai journal <bot> --consolidate [--dry-run]   gather what is new by topic, as the daily pass does',
-    '  seeyourai journal <bot> --rebuild --since YYYY-MM-DD (--dry-run | --confirm-calls N)   archive the notes and write them again from the conversations',
-    '  seeyourai journal <bot> [--dry-run] [--since YYYY-MM-DD] [--show]   gist notes of past conversations: run what is due / backfill / print (docs/talk-journal.md)',
+    '  seeyourai journal <agent> --consolidate [--dry-run]   gather what is new by topic, as the daily pass does',
+    '  seeyourai journal <agent> --rebuild --since YYYY-MM-DD (--dry-run | --confirm-calls N)   archive the notes and write them again from the conversations',
+    '  seeyourai journal <agent> [--dry-run] [--since YYYY-MM-DD] [--show]   gist notes of past conversations: run what is due / backfill / print (docs/talk-journal.md)',
   ],
   run: cmdJournal,
 }
 
 async function cmdJournal(args: string[]): Promise<void> {
   const { positionals, values, bools } = parseArgs(args, { valueFlags: ['since', 'confirm-calls'], boolFlags: ['dry-run', 'show', 'rebuild', 'consolidate'] })
-  const name = positionals[0] ?? die('usage: seeyourai journal <bot> [--dry-run] [--since YYYY-MM-DD] [--show] [--consolidate [--dry-run]] [--rebuild --since YYYY-MM-DD (--dry-run | --confirm-calls N)]')
+  const name = positionals[0] ?? die('usage: seeyourai journal <agent> [--dry-run] [--since YYYY-MM-DD] [--show] [--consolidate [--dry-run]] [--rebuild --since YYYY-MM-DD (--dry-run | --confirm-calls N)]')
   const ctx = await journalContext(name)
   killOneshotsOnExit()
   const r = await journalCommand(ctx, makeLogger(ctx.logFile), journalDeps(ctx), { dryRun: bools['dry-run'], show: bools.show, since: values.since, rebuild: bools.rebuild, consolidate: bools.consolidate, confirmCalls: values['confirm-calls'] })
@@ -112,9 +112,9 @@ async function cmdJournal(args: string[]): Promise<void> {
 // No clone and no harness pinning, unlike resolveBot(): this only reads a
 // declaration that must already have a folder.
 async function journalContext(name: string): Promise<BotContext> {
-  if (!BOT_NAME_RE.test(name)) die(`'${name}' is not a bot name`)
+  if (!BOT_NAME_RE.test(name)) die(`'${name}' is not an agent name`)
   const botEnvPath = join(BOTS_DIR, `${name}.env`)
-  if (!(await Bun.file(botEnvPath).exists())) die(`unknown bot '${name}' (no ${botEnvPath})`)
+  if (!(await Bun.file(botEnvPath).exists())) die(`unknown agent '${name}' (no ${botEnvPath})`)
   const declared = parseEnvFile(await Bun.file(botEnvPath).text())
   const botDir = declaredBotDir(SEEYOURAI_HOME, name, declared)
   if (!(await pathIsDir(botDir))) die(`${name}: its folder does not exist yet: ${botDir}`)
@@ -158,7 +158,7 @@ export function spawnJournalWorker(bot: string): void {
 const tick: Command = {
   name: 'tick',
   unattended: true,
-  help: ['  seeyourai tick                       machine tick (walk bots, fire due schedules)'],
+  help: ['  seeyourai tick                       machine tick (walk agents, fire due schedules)'],
   run: cmdTick,
 }
 

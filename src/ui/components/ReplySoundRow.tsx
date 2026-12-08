@@ -14,12 +14,12 @@ export function ReplySoundRow() {
         <label htmlFor="reply-sound-switch">
           <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>🔊</ItemMedia>
           <ItemContent className="min-w-0 gap-0.5">
-            <ItemTitle className="text-sm font-normal">Play a sound when a bot replies</ItemTitle>
+            <ItemTitle className="text-sm font-normal">Play a sound when an agent replies</ItemTitle>
             <ItemDescription className="line-clamp-none text-[12.5px]">
               A short, quiet sound when a reply arrives while this page is in the background or on another chat. Only on this device. Never during a call.
             </ItemDescription>
           </ItemContent>
-          <Switch id="reply-sound-switch" checked={on} onCheckedChange={setOn} aria-label="Play a sound when a bot replies" />
+          <Switch id="reply-sound-switch" checked={on} onCheckedChange={setOn} aria-label="Play a sound when an agent replies" />
         </label>
       </Item>
     </Card>

@@ -1,8 +1,8 @@
 # Channel status — data contract
 
-Per bot, per channel: **is it actually connected right now?**
+Per agent, per channel: **is it actually connected right now?**
 
-This exists because `list` only ever answers "is the agent running". A bot can
+This exists because `list` only ever answers "is the agent running". An agent can
 read RUNNING while inbound Telegram is dead, with nowhere else to look
 that would say otherwise. So the one rule here
 is that **declared** and **connected** are never the same field.
@@ -10,9 +10,9 @@ is that **declared** and **connected** are never the same field.
 ## Producing it
 
 ```bash
-seeyourai bot status               # whole fleet, human-readable
-seeyourai bot status <bot>         # one bot
-seeyourai bot status --json        # the contract below
+seeyourai agent status               # whole fleet, human-readable
+seeyourai agent status <agent>         # one agent
+seeyourai agent status --json        # the contract below
 ```
 
 ```
@@ -64,7 +64,7 @@ In code: `collectBotStatus()` in `src/commands/status.ts`, over
 }
 ```
 
-`channels` lists what BOT_CMD **declares**; `health` is what was **observed**. A bot on
+`channels` lists what BOT_CMD **declares**; `health` is what was **observed**. An agent on
 a local model (docs/OLLAMA.md) loads its web server from `.mcp.json` instead; it is listed
 as `web` with the spec `mcp-config:web`. A
 channel absent from the array is not configured at all (deltabot has no
@@ -74,8 +74,8 @@ different in the UI.
 ## How `health` is decided
 
 A channel is `connected` only when a live process matching its `marker` was
-found **inside that bot's own tmux subtree** (`panePids` → descendants). The
-scoping is load-bearing: two bots run the same Telegram plugin out of the same
+found **inside that agent's own tmux subtree** (`panePids` → descendants). The
+scoping is load-bearing: two agents run the same Telegram plugin out of the same
 cache directory, so an unscoped match would show a dead channel as healthy.
 
 `unknown` means the process table could not be read. It is deliberately not
@@ -83,7 +83,7 @@ folded into `not-connected` — "we couldn't check" and "we checked and it's dow
 should not look alike, in the UI or anywhere else.
 
 Verification is process-level. It confirms the channel's server is running under
-this bot; it does not by itself prove the far end is reachable (no `getMe` call,
+this agent; it does not by itself prove the far end is reachable (no `getMe` call,
 no round-trip probe). Worth knowing before the UI promises more than that.
 
 ## Rendering notes
@@ -94,7 +94,7 @@ no round-trip probe). Worth knowing before the UI promises more than that.
   claude moved since the last launch whose channels were healthy. Surfacing it
   next to a down channel turns a mystery into a one-line lead.
 - `agent.up === false` makes every channel `not-connected` with a detail saying
-  the bot itself is down; don't report those as N separate channel outages.
+  the agent itself is down; don't report those as N separate channel outages.
 - `lastExit.said` is why it is down, in Claude Code's own words (the last lines on its
   screen when it exited, from the watchdog's log). Quote it rather than "see its log".
 

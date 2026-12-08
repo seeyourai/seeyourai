@@ -11,7 +11,7 @@ Run this. It is one cheap authenticated GET, no inference spent:
 .claude/skills/claude-plan-limits/limits.sh
 ```
 
-(from the bot's own directory — that's the session's cwd. `--json` for a machine
+(from the agent's own directory — that's the session's cwd. `--json` for a machine
 -readable object, `--fresh` to bypass the 60-second cache.)
 
 You get the three windows plus the same steer that gets injected at session
@@ -53,6 +53,6 @@ Sunday — I'd keep sub-agents on haiku until then" beats "usage is at 84%".
 ## Related
 
 - `seeyourai limits` — same data for the operator (bars, no steer).
-- `PLAN_LIMIT_CONTEXT` in a bot's env: `off` | `session` (default — baseline at
+- `PLAN_LIMIT_CONTEXT` in an agent's env: `off` | `session` (default — baseline at
   every session start, including after `/clear`) | `on` (adds a per-turn
   advisory that stays silent while there's headroom).

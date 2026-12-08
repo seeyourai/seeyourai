@@ -67,7 +67,7 @@ export function selfUpdateLine(info: UpdateFacts | null, phase: UpdatePhase): Up
   if (info.blocked) return { text: `${what}. Cannot update from here: ${info.blocked}`, tone: 'warn', button: null }
   if (!(info.binary ? info.target : info.newSha)) return { text: what, tone: 'info', button: null }
   return phase.kind === 'confirming'
-    ? { text: `${what}. The dashboard restarts; bots keep running.`, tone: 'info', button: { kind: 'confirm', label: 'Update now?' } }
+    ? { text: `${what}. The dashboard restarts; agents keep running.`, tone: 'info', button: { kind: 'confirm', label: 'Update now?' } }
     : { text: what, tone: 'info', button: { kind: 'update', label: 'Update' } }
 }
 

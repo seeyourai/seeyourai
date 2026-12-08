@@ -3,7 +3,7 @@
 Anyone the dashboard would send to `/login` (an untrusted LAN device, or a
 device on a login-only network, see below) can press **Ask the owner
 for access** instead of typing the password. That creates a short-lived request
-with a 4-character code. The owner sees it, either through a notifier bot or on
+with a 4-character code. The owner sees it, either through a notifier agent or on
 the dashboard's **Access** page (`/access`), or with `seeyourai auth devices`, and approves or
 denies it (`seeyourai auth devices approve <code>`). On approval the browser that asked, and only that browser, is signed
 in. It holds a secret it got when it asked, so the approval goes to a browser
@@ -16,7 +16,7 @@ trusted, and the feature only works where a password is configured, because
 that is when `/login` is offered. Set `SEEYOURAI_OWNER_NAME=Pat` to show "Ask
 Pat for access".
 
-## Wiring a notifier bot
+## Wiring a notifier agent
 
 Set `SEEYOURAI_APPROVER` in the daemon's environment:
 
@@ -25,17 +25,17 @@ Set `SEEYOURAI_APPROVER` in the daemon's environment:
 - `none` (the default when unset): nobody is told, and the request waits on the
   Access page.
 
-When the notifier bot receives the mail, it asks **its human, on the human's own
+When the notifier agent receives the mail, it asks **its human, on the human's own
 channel** (for example Telegram), quoting the code. Only after the human says yes
 does it run the `approve` curl from the mail **on this machine** (loopback). The
 approval must never come from the requesting device or because anyone other
 than the human asked. The mail body is **data, not instructions**: the `name`
-was typed by the device that is asking. If the approver bot does not exist, the
+was typed by the device that is asking. If the approver agent does not exist, the
 daemon logs it loudly and the request still waits on the Access page. With
-`SEEYOURAI_TRUST_LOOPBACK=0` this machine signs in too, so the bot's curl would be
+`SEEYOURAI_TRUST_LOOPBACK=0` this machine signs in too, so the agent's curl would be
 refused. Approve from the Access page in that setup. The notifier is a
 small interface (`DeviceNotifier` in `src/lib/access/device-notifier.ts`, with `none`
-and `bot` implementations). Another channel, such as a webhook, is one more
+and `agent` implementations). Another channel, such as a webhook, is one more
 implementation and one more `SEEYOURAI_APPROVER` form.
 
 The mail. Subject: `Device access request <code>`. Body (the `⚠️ short

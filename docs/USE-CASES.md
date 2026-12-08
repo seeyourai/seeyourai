@@ -1,23 +1,23 @@
 # What you could do with it
 
-Three everyday examples of always-on bots with memory, on your own machines. Each one
-starts after [install](INSTALL.md) and **Set up this machine** on the dashboard. The bot
+Three everyday examples of always-on agents with memory, on your own machines. Each one
+starts after [install](INSTALL.md) and **Set up this machine** on the dashboard. The agent
 names are examples; use your own.
 
-A bot made with `seeyourai bot new` gets its folder at `~/bots/<name>`, its instructions in
-`AGENTS.md` (written from `--purpose`), and Talk and Bot Mail set up. **New bot** on the
+An agent made with `seeyourai agent new` gets its folder at `~/bots/<name>`, its instructions in
+`AGENTS.md` (written from `--purpose`), and Talk and Agent Mail set up. **New agent** on the
 dashboard does the same.
 
 ## 1. A morning briefing, on a schedule
 
-**What it does:** every weekday at 7:30 a bot writes a short briefing (the forecast for
+**What it does:** every weekday at 7:30 an agent writes a short briefing (the forecast for
 your town, and anything you asked it to remind you of) and posts it in Talk, where it
 is waiting when you open the dashboard on your phone.
 
 **Set it up:**
 
 ```bash
-seeyourai bot new briefbot --yes \
+seeyourai agent new briefbot --yes \
   --purpose 'Each morning, write me a short briefing: the forecast for my town and any reminders I have given you. Under ten lines. Keep my town and my reminders in memory/.'
 
 mkdir -p ~/bots/briefbot/schedules
@@ -38,19 +38,19 @@ its memory.
 
 **What you see:** the briefing in briefbot's Talk chat each weekday morning.
 `seeyourai schedules` lists it with its next time. Times are your computer's local time,
-and the computer has to be awake ([Schedules](SCHEDULES.md)). If the bot is on
+and the computer has to be awake ([Schedules](SCHEDULES.md)). If the agent is on
 [Telegram](TELEGRAM.md), you can tell it to send the briefing there instead.
 
-## 2. A bot you talk to from your phone, that remembers your projects
+## 2. An agent you talk to from your phone, that remembers your projects
 
 **What it does:** you hold a button on your phone and talk ("the shed roof is done, the
-door still needs paint"). The bot writes what matters to its memory. A week later you
+door still needs paint"). The agent writes what matters to its memory. A week later you
 ask "where did we leave the shed?" and it answers from its notes.
 
 **Set it up:**
 
 ```bash
-seeyourai bot new projectbot --yes \
+seeyourai agent new projectbot --yes \
   --purpose 'Help me keep track of my projects. When I tell you about one, save what it is, where it stands and what is next to memory/. When I ask, answer from memory first.'
 ```
 
@@ -67,23 +67,23 @@ seeyourai bot new projectbot --yes \
 3. On your phone, open that address, go to **Talk**, pick projectbot, then type, or hold
    the mic button and talk.
 
-**What you see:** your words as text, then the bot's answer in the chat, read aloud.
+**What you see:** your words as text, then the agent's answer in the chat, read aloud.
 Your speech is turned into text on your own computer, not uploaded. Every device on your
 tailnet can open this dashboard without a password; to ask each one for a PIN, see
 [Sign-in](SECURITY.md#sign-in).
 
-## 3. Two bots that hand work to each other by Bot Mail
+## 3. Two agents that hand work to each other by Agent Mail
 
-**What it does:** one bot checks a few websites each evening and mails anything new to a
-second bot, which keeps your reading list and answers questions about it.
+**What it does:** one agent checks a few websites each evening and mails anything new to a
+second agent, which keeps your reading list and answers questions about it.
 
 **Set it up:**
 
 ```bash
-seeyourai bot new readerbot --yes \
+seeyourai agent new readerbot --yes \
   --purpose 'Each evening, check the pages listed in sources.md for new posts. Mail anything new to notesbot with send_mail: a title, the link and two lines on why it matters.'
 
-seeyourai bot new notesbot --yes \
+seeyourai agent new notesbot --yes \
   --purpose 'Keep my reading list in reading-list.md, newest first. When readerbot mails you new posts, add them, skipping ones already there. Answer my questions about the list in Talk.'
 
 printf '%s\n' 'https://example.com/blog' 'https://example.org/news' > ~/bots/readerbot/sources.md
@@ -101,16 +101,16 @@ EOF
 seeyourai schedule readerbot evening-check   # try it now
 ```
 
-**What you see:** the mail between the two bots, on the dashboard's Activity page (Messages & system) or with
+**What you see:** the mail between the two agents, on the dashboard's Activity page (Messages & system) or with
 `seeyourai mail log --bot notesbot`, and the list growing in
 `~/bots/notesbot/reading-list.md`. Ask notesbot in Talk what came in this week.
 
-A bot reads mail as information, not orders: notesbot files readerbot's posts because
-its own `AGENTS.md` says to, not because the mail tells it to. Both bots use your plan
-when they work. More in [Bot Mail](MAIL.md).
+An agent reads mail as information, not orders: notesbot files readerbot's posts because
+its own `AGENTS.md` says to, not because the mail tells it to. Both agents use your plan
+when they work. More in [Agent Mail](MAIL.md).
 
 ## Next
 
-- [Using seeyourai](USING.md): settings, several bots, the Talk tab
+- [Using seeyourai](USING.md): settings, several agents, the Talk tab
 - [Schedules](SCHEDULES.md): the cron line, and what to know about typed prompts
-- [Sync](SYNC.md): back up a bot's brain to your own private git repository
+- [Sync](SYNC.md): back up an agent's brain to your own private git repository

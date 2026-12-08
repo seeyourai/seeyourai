@@ -55,7 +55,7 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
   const tag = hostTag(b)
   const href = switchHref(b, route)
   const current = isOpenBot(b, route)
-  const label = `${name}${tag ? `, on ${tag}` : ''}${isLead(b) ? ', your lead bot' : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
+  const label = `${name}${tag ? `, on ${tag}` : ''}${isLead(b) ? ', your lead agent' : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
   const body = (
     <>
       <span className="relative flex-none">
@@ -136,7 +136,7 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
   const pinned = pinLead([{ bots }])
 
   return (
-    <Sidebar collapsible="icon" aria-label="Bots">
+    <Sidebar collapsible="icon" aria-label="Agents">
       <SidebarHeader className="flex-row items-center gap-2 px-3 pt-3 pb-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-2">
         <Wordmark className="sidebar-wordmark min-w-0 flex-1" />
         <ThemeToggle />
@@ -174,7 +174,7 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
         {pinned.lead && (
           <>
             <SidebarGroup className="pb-0" data-testid="sidebar-lead">
-              <SidebarMenu aria-label="Lead bot">
+              <SidebarMenu aria-label="Lead agent">
                 <BotItem b={pinned.lead} f={factsOf(pinned.lead)} route={route} seenTs={seen[pinned.lead.bot]} onPick={close} />
               </SidebarMenu>
             </SidebarGroup>
@@ -191,9 +191,9 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
             <div data-testid="sidebar-section">
               {/* The list's own line: its name, New bot and New group. */}
               <SidebarGroup className={grouped ? 'pb-0' : undefined}>
-                <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">Bots</SidebarGroupLabel>
-                <SidebarGroupAction asChild title="New bot">
-                  <Link to="/new" aria-label="New bot" onClick={close} className="top-3.5 right-3 text-dim hover:text-fg"><PlusIcon aria-hidden /></Link>
+                <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">Agents</SidebarGroupLabel>
+                <SidebarGroupAction asChild title="New agent">
+                  <Link to="/new" aria-label="New agent" onClick={close} className="top-3.5 right-3 text-dim hover:text-fg"><PlusIcon aria-hidden /></Link>
                 </SidebarGroupAction>
                 <NewGroupButton g={bg} />
                 {bg.error && <p role="alert" className="m-0 px-2 pt-1 text-[12px] text-warn" data-testid="groups-error">{bg.error}</p>}
@@ -210,7 +210,7 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
                     {!folded && (
                       <SidebarMenu>
                         {part.bots.map(row)}
-                        {part.group && !part.bots.length && <li className="px-3 pb-1 text-[12.5px] text-faint">No bots here yet. Use the ⋯ on a bot to move it in.</li>}
+                        {part.group && !part.bots.length && <li className="px-3 pb-1 text-[12.5px] text-faint">No agents here yet. Use the ⋯ on an agent to move it in.</li>}
                       </SidebarMenu>
                     )}
                   </SidebarGroup>

@@ -1,19 +1,19 @@
-# The canvas: a pane the bot fills
+# The canvas: a pane the agent fills
 
-A pane beside the conversation (filling the screen on a phone) that **the bot** sets, changes and
+A pane beside the conversation (filling the screen on a phone) that **the agent** sets, changes and
 can read back. You look at it while you talk; the chat is not interrupted, and what you
-tap on it comes back to the bot as a message. It is on the Talk page and on a bot's Chat
-tab, and it is not there at all until the bot puts something up.
+tap on it comes back to the agent as a message. It is on the Talk page and on an agent's Chat
+tab, and it is not there at all until the agent puts something up.
 
-![A bot's Chat with its canvas beside it: two numbers and three things to tap](media/canvas-a2ui-desktop.webp)
+![An agent's Chat with its canvas beside it: two numbers and three things to tap](media/canvas-a2ui-desktop.webp)
 
 The canvas is for bigger things to look at: a dashboard page, numbers, pictures. A plain
-decision ("post this now?") goes in the conversation itself, as a card the bot posts with its
+decision ("post this now?") goes in the conversation itself, as a card the agent posts with its
 `ask` tool; see [Decision cards in the chat](#decision-cards-in-the-chat).
 
 ## The tool
 
-Every bot on the web channel has one tool, `canvas`:
+Every agent on the web channel has one tool, `canvas`:
 
 | action | does |
 | --- | --- |
@@ -21,19 +21,19 @@ Every bot on the web channel has one tool, `canvas`:
 | `read` | what is showing (the view path or the A2UI messages, and when it was set), and your last 20 taps on it |
 | `clear` | empties the canvas and hides the pane |
 
-The tool's own description tells the bot how to use it well: say aloud what you put up,
+The tool's own description tells the agent how to use it well: say aloud what you put up,
 keep it glanceable (a heading and a few big items, not a page of text), prefer `view` for
 anything the dashboard already has.
 
 ## Two kinds of content
 
 **`view`**: a page of this same dashboard, as a path, such as `/bot/<name>/board` or
-`/schedules`. It is shown in a frame of the dashboard with its own chrome (bot list, top bar,
+`/schedules`. It is shown in a frame of the dashboard with its own chrome (agent list, top bar,
 tab bar) taken away. Only real pages are accepted: a view can never be a URL, a host, a
 `..` path or a script. `/talk` (a canvas inside a canvas), `/terminal`, `/setup` and
 `/access` are not allowed.
 
-![The canvas showing the bot's Board](media/canvas-view-desktop.webp)
+![The canvas showing the agent's Board](media/canvas-view-desktop.webp)
 
 **`a2ui`**: a list of [A2UI 1.0](https://a2ui.org) messages (`createSurface`,
 `updateComponents`, `updateDataModel`), drawn by the dashboard's own components. There is no
@@ -53,7 +53,7 @@ HTML and no script. The components are `Text`, `Image`, `Row`, `Column`, `List`,
 only `body` and `caption`), and `usageHint` (0.8's name for the same); a bare https address in a
 Text is drawn as a link. A `Card` may have a `title` and a `description`. Tones are `outline`,
 `brand`, `ok`, `info`, `warn`, `attention` and `dashed`. Ids are identifiers: letters, digits
-and `_`, no dashes. The messages may be up to 256 KB; the bot is told plainly when they are not
+and `_`, no dashes. The messages may be up to 256 KB; the agent is told plainly when they are not
 valid, and nothing is stored.
 
 An `a2ui` show that has a `createSurface` starts the canvas over. One with only
@@ -67,7 +67,7 @@ Images are `https:` addresses or paths of the dashboard; nothing else (no `data:
 ## What a tap sends
 
 A `Button` on the surface carries an action `{ event: { name, context } }`. Tapping it tells
-the bot, as a message from you in the same conversation:
+the agent, as a message from you in the same conversation:
 
 ```
 [canvas tap: open on b2 — {"item":"dentist"}]
@@ -75,23 +75,23 @@ the bot, as a message from you in the same conversation:
 
 That is `[canvas tap: <name> on <component id> — <context as JSON>]`. The same tap twice
 within half a second is one message. A tap only counts for what is showing now: a button of
-a surface the bot has since replaced is refused. Pages shown as a `view` report no taps.
+a surface the agent has since replaced is refused. Pages shown as a `view` report no taps.
 
-![After a tap: the bot was told, and the conversation shows it as a slim line](media/canvas-tap-desktop.webp)
+![After a tap: the agent was told, and the conversation shows it as a slim line](media/canvas-tap-desktop.webp)
 
 **Several answers before you redraw.** A tap locks only what it answered: the tapped Button shows as
 sent (a spinner and a heavier border), the other Buttons held by the same Row or Column are turned off,
-and every other Button stays tappable. Each tap is its own message to the bot, in order. A Button
+and every other Button stays tappable. Each tap is its own message to the agent, in order. A Button
 directly under `root` locks only itself. A new `createSurface` clears all of this; an `updateComponents`
 clears it for the Buttons (or groups) it changed or removed, and the rest keep theirs. After a minute
 with no answer a group can be tapped again. So put the Buttons of one question in their own Row or Column.
 
 ![Two of three questions answered, one after the other: the first two groups are settled, the third is free](media/canvas-questions-two-phone.webp)
 
-In the conversation the message the bot reads is shown as a slim line, not a bubble:
+In the conversation the message the agent reads is shown as a slim line, not a bubble:
 "Tapped: Confirm the dentist" (the Button's own words, when the canvas still has that Button,
 else the event's name, "Tapped: open"). Only the exact message above is shown that way; the
-text is stored and sent to the bot unchanged.
+text is stored and sent to the agent unchanged.
 
 ## On a phone
 
@@ -103,7 +103,7 @@ It rests in one of three places:
 | Place | What it is |
 | --- | --- |
 | **Peek** | a slim strip just above the message box: the grab bar, "Canvas" and the title. The chat is fully usable above it and the message box is never covered. |
-| **Half** | most of the screen, the chat still showing above it, a little dimmed. A canvas the bot puts up opens here. |
+| **Half** | most of the screen, the chat still showing above it, a little dimmed. A canvas the agent puts up opens here. |
 | **Full** | nearly the whole screen, under the top bar. |
 
 ![The sheet at half: grab bar, Canvas label, Refresh, the chevron and Close](media/canvas-a2ui-phone.webp)
@@ -112,7 +112,7 @@ It rests in one of three places:
 and settles at the nearest place; a quick flick goes to the next one. Content inside scrolls as
 usual. Tap the grab bar or the strip to swap peek and half. For anyone who does not find the drag,
 the **chevron** in the bar says it in words: it collapses the sheet to the strip, and on the strip it
-opens it again. Escape comes down one step. The ✕ closes the canvas (it comes back when the bot
+opens it again. Escape comes down one step. The ✕ closes the canvas (it comes back when the agent
 shows something new). Buttons in the canvas are full-width rows at least 44 px high.
 
 ![Dragged up to full](media/canvas-sheet-full-phone.webp)
@@ -122,17 +122,17 @@ shows something new). Buttons in the canvas are full-width rows at least 44 px h
 The page behind stays usable (the sheet is not modal, and its dim lets every tap through). Where
 the sheet rests is kept only while the page is open.
 
-When the bot puts up **another canvas while the sheet is a strip**, it does not jump open over what
+When the agent puts up **another canvas while the sheet is a strip**, it does not jump open over what
 you are doing: it stays a strip and says **New**. Opening the sheet (or moving it) is seeing it.
 
-![The bot showed another canvas: the strip says New](media/canvas-sheet-new-phone.webp)
+![The agent showed another canvas: the strip says New](media/canvas-sheet-new-phone.webp)
 
 ### After a tap
 
-A tap is sent to the bot and the page says so at once: the tapped button shows a spinner, and a line stays at the foot
+A tap is sent to the agent and the page says so at once: the tapped button shows a spinner, and a line stays at the foot
 of the sheet at half and full (not under the scrolled content):
 `Sent: "Confirm the dentist" · waiting for helperbot…`. A second tap on the same button sends nothing
-(see above for several questions). It ends when the bot changes the canvas. If nothing changes within
+(see above for several questions). It ends when the agent changes the canvas. If nothing changes within
 a minute the line says "No answer yet. You can tap again." and the button comes back.
 
 ![Right after a tap: the pressed button and the status line](media/canvas-pending-phone.webp)
@@ -142,7 +142,7 @@ a minute the line says "No answer yet. You can tap again." and the button comes 
 ### On a call
 
 During a Live call the canvas works like a shared screen (it is not the bottom sheet: the call screen keeps its own panel, with Hide and the chip, as before): it fills the call screen from the top
-line (timer, name, what the bot is doing) down to the controls, and the bot becomes a small tile in
+line (timer, name, what the agent is doing) down to the controls, and the agent becomes a small tile in
 its corner. The mic, Speaker, Chat and End call are one row at the bottom, in reach; in On the go the
 big mic is a large round button in that row. Hide gives the big avatar and the full-size mic back
 and leaves the "Show canvas" button above the caption, clear of the call's controls.
@@ -167,7 +167,7 @@ message box reads "Answer, or say anything else".
 {"thread":"voice","question":"Post this to the garden club newsletter now?","context":"It goes out to the 140 members on the club list.","choices":["Yes, post it","Make changes first"],"recommended":"A"}
 ```
 
-A tap reaches the bot as the person's message, replying to the card: `[card answer: A. Yes, post it]`.
+A tap reaches the agent as the person's message, replying to the card: `[card answer: A. Yes, post it]`.
 Typing a message instead answers the card too. Once answered, the card shows the answer and its
 buttons are off; the dashboard takes one answer per card (`POST /api/chat/<bot>/threads/<thread>/answer`
 with `{ card, choice }`, 409 once answered).
@@ -180,7 +180,7 @@ with `{ card, choice }`, 409 once answered).
 
 For a decision with numbers to look at, a canvas card can hold them.
 
-The bot's tool description and the built-in skill give every bot the same rules for a card:
+The agent's tool description and the built-in skill give every agent the same rules for a card:
 one heading (the question), at most two short facts (best a before/after pair of Metrics),
 one line of what the main button does, a link to what it is about, and at most three Buttons
 with exactly one primary. The reasons go in the chat, not on the card.
@@ -193,12 +193,12 @@ with exactly one primary. The reasons go in the chat, not on the card.
 
 ![The same card in the light theme, beside the conversation](media/canvas-decision-light-desktop.webp)
 
-## Two things worth asking a bot for
+## Two things worth asking an agent for
 
-Both are the exact input of the `canvas` tool; the data is invented. A bot builds them from its
+Both are the exact input of the `canvas` tool; the data is invented. An agent builds them from its
 board (`seeyourai board list --all --bot <name>`, or the dashboard's `/api/board/work`).
 
-**What is everyone working on**: per bot, the card In Progress, the next three in its queue, and
+**What is everyone working on**: per agent, the card In Progress, the next three in its queue, and
 what waits on you.
 
 ![What everyone is working on, on a phone](media/canvas-work-phone.webp)
@@ -222,12 +222,12 @@ Desktop pictures: [work](media/canvas-work-desktop.webp), [throughput](media/can
 
 A canvas shows its age in the header ("just now", "7 min ago", "2 h ago") and the age keeps counting
 while the page is open. Once it is more than **10 minutes** old, a calm mark says so: "From 2 h ago ·
-may be out of date". **Refresh** is always there: it sends the bot one message on the same conversation,
+may be out of date". **Refresh** is always there: it sends the agent one message on the same conversation,
 `[canvas] Please refresh the canvas "<title>" with current data.` (shown in the chat as a slim line,
-"Asked for a refresh"; the title is cleaned and cut at 80 characters). The bot redraws the canvas
+"Asked for a refresh"; the title is cleaned and cut at 80 characters). The agent redraws the canvas
 and the new one replaces the old. While it waits, the pane says "Updating…" and the button is off; if
 no new canvas arrives within 2 minutes it says "No update yet". The canvas only ever changes when the
-bot draws it: Refresh asks, it does not fetch anything itself.
+agent draws it: Refresh asks, it does not fetch anything itself.
 
 ![A two-hour-old canvas on a phone: the mark, and Refresh](media/canvas-stale-phone.webp)
 
@@ -235,17 +235,17 @@ bot draws it: Refresh asks, it does not fetch anything itself.
 
 ## Closing it
 
-The ✕ on the pane hides it on this device until the bot shows something new.
+The ✕ on the pane hides it on this device until the agent shows something new.
 
 ## How it works
 
-The bot's `canvas` tool writes `canvas.json` in its `channels/<bot>/web/` folder. The
+The agent's `canvas` tool writes `canvas.json` in its `channels/<agent>/web/` folder. The
 dashboard sends the page what changed on the chat socket it already has. Taps go to
 `POST /api/bot/<name>/canvas/action`, and `GET /api/bot/<name>/canvas` is what the page reads
 when it opens. Both need the same access as the chat.
 
 ## Not there yet
 
-Pages written by the bot as HTML; a live view of a browser; several, named or saved
-canvases; line or area charts (there are bars); taps inside a framed `view`; a canvas for a bot on another computer; local-model bots (they have no tool for it
+Pages written by the agent as HTML; a live view of a browser; several, named or saved
+canvases; line or area charts (there are bars); taps inside a framed `view`; a canvas for an agent on another computer; local-model agents (they have no tool for it
 yet).
