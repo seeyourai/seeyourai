@@ -28,11 +28,14 @@ import { gatherScheduleDetail, gatherScheduleRuns, gatherSchedules } from './sch
 import { buildCalendar } from '../lib/bot/schedule-view.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
 import { readEffort } from '../lib/bot/effort.ts'
-import { modelOf } from '../lib/bot/bot-cmd.ts'
+import { modelOf, withFlagValue } from '../lib/bot/bot-cmd.ts'
 import { ANTIGRAVITY, GROK, harnessOf } from '../lib/harness/harness.ts'
 import { AGY_STATE, parseAgyState } from '../lib/harness/antigravity.ts'
 import { GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
-import { createAgyModelCache, isAgyModelId, runAgyModels, withAgyModel } from '../lib/harness/agy-models.ts'
+import { createAgyModelCache, runAgyModels } from '../lib/harness/agy-models.ts'
+import { createGrokModelCache, runGrokModels, withGrokModel } from '../lib/harness/grok-models.ts'
+import { isModelId, withModelFlag, type ModelList } from '../lib/harness/model-choices.ts'
+import { MODEL_CHOICES } from '../ui/botcmd.ts'
 import { configSet } from './bots.ts'
 import { join } from 'node:path'
 import { gatherUsage } from './usage.ts'
@@ -44,10 +47,20 @@ export interface InsightOpts {
   remote: RemoteServices
   /** The models `agy models` lists (tests pass their own). */
   agyModels?: ReturnType<typeof createAgyModelCache>
+  /** The models `grok models` lists (tests pass their own). */
+  grokModels?: ReturnType<typeof createGrokModelCache>
 }
 
 /** One list for the daemon: listing runs agy, so it is kept (lib/harness/agy-models.ts). */
 const agyModels = createAgyModelCache(() => runAgyModels())
+const grokModels = createGrokModelCache(() => runGrokModels())
+/** Claude Code takes aliases it knows itself; no call is made to list them (ui/botcmd.ts). */
+const claudeModels: ModelList = { models: MODEL_CHOICES.map(c => ({ id: c.value, label: c.label })), at: null }
+
+/** BOT_CMD with --model set (or taken out for '': the user's own settings apply), the rest kept as written. */
+function withClaudeModel(botCmd: string, model: string): string {
+  return model ? withFlagValue(botCmd, '--model', model) : withModelFlag(botCmd, '--model', '')
+}
 
 const MODEL_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/model$/
 const ACTIVITY_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/activity$/
@@ -324,9 +337,11 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   // GET /api/bot/<name>/model: the model it last ran on (read off its transcript), the model its
   // launch command names if any, and the configured effort with where that comes from. A model
   // id and a level are no one's words, so no full access is needed. Cheap: one tail read.
-  // An Antigravity bot (BOT_HARNESS) answers from its hooks' state file instead, and lists the
-  // models `agy models` names when asked (?choices=1, run again with &refresh=1, at most once a
-  // minute: lib/harness/agy-models.ts). POST {model} sets --model in its BOT_CMD, full access only.
+  // An Antigravity or Grok Build bot (BOT_HARNESS) answers from its hooks' state file instead. With
+  // ?choices=1 every bot lists the models it can take: Claude Code its aliases, the others what
+  // `agy models` / `grok models` name (run again with &refresh=1, at most once a minute:
+  // lib/harness/model-choices.ts). POST {model} sets the flag in its BOT_CMD ('' = the tool's own
+  // default), full access only, applied at its next restart; a bot on a provider is refused.
   const modelRoute = MODEL_RE.exec(url.pathname)
   if (modelRoute) {
     if (req.method !== 'GET' && req.method !== 'POST') return no('GET or POST only', 405)
@@ -338,32 +353,42 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const raw = await readFile(botEnvPath(botsDir, ref.name), 'utf8')
         .then(t => parseEnvFile(t), () => ({} as Record<string, string>)) // a folder bot has no .env
       const botCmd = raw.BOT_CMD ?? ''
-      if (harnessOf(raw).harness.kind === 'grok') {
-        // A Grok Build bot: what its hooks last saw, and the --model its launch command names (GET only: set it with -m in BOT_CMD).
-        if (req.method !== 'GET') return no('GET only', 405)
+      const kind = harnessOf(raw).harness.kind
+      const wantChoices = url.searchParams.get('choices') === '1'
+      const refresh = url.searchParams.get('refresh') === '1'
+      // A bot on a provider (Ollama) keeps its own model field in its Settings: not set here.
+      const provider = kind === 'claude-code' && !!raw.BOT_PROVIDER
+      if (req.method === 'POST') {
+        // One shape for every tool: {model} sets its flag in BOT_CMD ('' takes it out: the tool's own default).
+        const denied = requireFull(ctx.access)
+        if (denied) return denied
+        if (provider) return no('this bot runs on a provider: set its model in its provider settings', 400)
+        const body = (await req.json().catch(() => null)) as { model?: unknown } | null
+        const model = typeof body?.model === 'string' ? body.model.trim() : null
+        if (model === null || (model && !isModelId(model))) return no('model: an id from the list, or "" for the default', 400)
+        const launchCmd = botCmd || (kind === 'grok' ? GROK.defaultCmd : kind === 'antigravity' ? ANTIGRAVITY.defaultCmd : '')
+        if (!launchCmd) return no('this bot has no launch command (BOT_CMD) to set a model in', 400)
+        const next = kind === 'grok' ? withGrokModel(launchCmd, model) : kind === 'antigravity' ? withModelFlag(launchCmd, '--model', model) : withClaudeModel(launchCmd, model)
+        await configSet(botsDir, ref.name, 'BOT_CMD', next)
+        return Response.json({ ok: true, configured: kind === 'grok' ? grokModelOf(next) : modelOf(next), restart: true }, nostore)
+      }
+      if (kind === 'grok') {
+        // A Grok Build bot: what its hooks last saw, and the -m its launch command names.
         const st = parseAgyState(await readFile(join(ref.dir, '.watchdog', GROK_STATE), 'utf8').catch(() => null))
+        const choices = wantChoices ? await (o.grokModels ?? grokModels).get(refresh) : undefined
         return Response.json({
           bot: ref.name,
           harness: 'grok',
           observed: st?.model ? { model: st.model, at: new Date(st.at).toISOString() } : null,
           configured: grokModelOf(botCmd || GROK.defaultCmd),
           effort: { level: '', source: 'grok chooses its own' },
+          ...(choices ? { choices } : {}),
         }, nostore)
       }
-      if (harnessOf(raw).harness.kind === 'antigravity') {
+      if (kind === 'antigravity') {
         const launchCmd = botCmd || ANTIGRAVITY.defaultCmd
-        if (req.method === 'POST') {
-          const denied = requireFull(ctx.access)
-          if (denied) return denied
-          const body = (await req.json().catch(() => null)) as { model?: unknown } | null
-          const model = typeof body?.model === 'string' ? body.model.trim() : null
-          if (model === null || (model && !isAgyModelId(model))) return no('model: an id from `agy models`, or "" for agy\'s default', 400)
-          const next = withAgyModel(launchCmd, model)
-          await configSet(botsDir, ref.name, 'BOT_CMD', next)
-          return Response.json({ ok: true, configured: modelOf(next), restart: true }, nostore)
-        }
         const st = parseAgyState(await readFile(join(ref.dir, '.watchdog', AGY_STATE), 'utf8').catch(() => null))
-        const choices = url.searchParams.get('choices') === '1' ? await (o.agyModels ?? agyModels).get(url.searchParams.get('refresh') === '1') : undefined
+        const choices = wantChoices ? await (o.agyModels ?? agyModels).get(refresh) : undefined
         return Response.json({
           bot: ref.name,
           harness: 'antigravity',
@@ -373,11 +398,10 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
           ...(choices ? { choices } : {}),
         }, nostore)
       }
-      if (req.method !== 'GET') return no('GET only', 405)
       const root = declaredProjectsRoot(raw, home, ref.name)
       const observed = await observedModel(ref.dir, root)
       const effort = await readEffort({ botDir: ref.dir, botCmd, env: raw, observedModel: observed?.model ?? null })
-      return Response.json({ bot: ref.name, observed, configured: modelOf(botCmd), effort }, nostore)
+      return Response.json({ bot: ref.name, observed, configured: modelOf(botCmd), effort, ...(provider ? { provider: true } : {}), ...(wantChoices && !provider ? { choices: claudeModels } : {}) }, nostore)
     } catch (err) {
       return no(errorText(err), 500)
     }

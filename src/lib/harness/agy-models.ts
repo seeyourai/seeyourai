@@ -8,13 +8,10 @@
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { createModelListCache, isModelId, MODELS_EVERY_MS, withModelFlag, type ModelChoice, type ModelList } from './model-choices.ts'
 
-export interface AgyModel {
-  /** What `agy --model` takes, e.g. "gemini-4-hydrogen-medium". */
-  id: string
-  /** agy's own name for it, e.g. "Gemini 4 Hydrogen (Medium)". */
-  label: string
-}
+export type AgyModel = ModelChoice
+export type AgyModelList = ModelList
 
 /** `agy models` prints one model a line, `<id><TAB><name>`, after a "Fetching..." line. */
 export function parseAgyModels(text: string): AgyModel[] {
@@ -28,54 +25,17 @@ export function parseAgyModels(text: string): AgyModel[] {
 }
 
 /** A model id agy could take: no shell syntax can ride in on it. */
-export function isAgyModelId(id: string): boolean {
-  return /^[A-Za-z0-9._-]{1,100}$/.test(id)
-}
+export const isAgyModelId = isModelId
 
 /** BOT_CMD with its --model set to this one (or taken out for ''), the rest kept as written. */
-export function withAgyModel(botCmd: string, model: string): string {
-  if (model && !isAgyModelId(model)) throw new Error(`not a model name: ${model}`)
-  const without = botCmd.replace(/\s+--model(?:=|\s+)(?:'[^']*'|"[^"]*"|\S+)/g, '').trim()
-  if (!model) return without
-  const sp = without.search(/\s/)
-  return sp < 0 ? `${without} --model ${model}` : `${without.slice(0, sp)} --model ${model}${without.slice(sp)}`
-}
-
-export interface AgyModelList {
-  models: AgyModel[]
-  /** When the list was read; null = never. */
-  at: string | null
-  /** Why the last try to list them failed. */
-  error?: string
-}
+export const withAgyModel = (botCmd: string, model: string): string => withModelFlag(botCmd, '--model', model)
 
 /** How often `agy models` may run at most, whatever the page asks. */
-export const AGY_MODELS_EVERY_MS = 60_000
+export const AGY_MODELS_EVERY_MS = MODELS_EVERY_MS
 
 /** One list per process: `refresh` runs agy again, at most once per AGY_MODELS_EVERY_MS. */
 export function createAgyModelCache(run: () => Promise<string>, now: () => number = Date.now) {
-  let list: AgyModelList = { models: [], at: null }
-  let tried: number | null = null
-  let inflight: Promise<AgyModelList> | null = null
-  return {
-    async get(refresh: boolean): Promise<AgyModelList> {
-      const due = tried === null || (refresh && now() - tried >= AGY_MODELS_EVERY_MS)
-      if (!due) return list
-      inflight ??= (async () => {
-        tried = now()
-        try {
-          const models = parseAgyModels(await run())
-          list = models.length ? { models, at: new Date(now()).toISOString() } : { ...list, error: 'agy listed no models' }
-        } catch (err) {
-          list = { ...list, error: err instanceof Error ? err.message : String(err) }
-        }
-        return list
-      })().finally(() => {
-        inflight = null
-      })
-      return inflight
-    },
-  }
+  return createModelListCache(run, parseAgyModels, 'agy listed no models', now)
 }
 
 /** Run `agy models` (no model call), giving up after timeoutMs. agy is looked for on PATH and in ~/.local/bin. */

@@ -6,10 +6,10 @@ import { pair, shot, until, type Scene, type SceneEnv } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 
-/** researchbot's Settings on a phone with its Model list open. Its own steps: takeShot's resize after a step would close the list. */
-async function modelList(env: SceneEnv): Promise<Uint8Array> {
-  const page = await env.page({ url: `${env.url}/bot/researchbot/settings`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
-  await until(page, `${drawn} && document.body.innerText.includes('The models agy lists')`, false, 'the Model & effort panel')
+/** A bot's Settings on a phone with its Model list open (the one dropdown every tool shares). Its own steps: takeShot's resize after a step would close the list. */
+export async function modelListOf(env: SceneEnv, bot: string): Promise<Uint8Array> {
+  const page = await env.page({ url: `${env.url}/bot/${bot}/settings`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
+  await until(page, `${drawn} && document.body.innerText.includes('Takes effect at the next restart')`, false, 'the Model panel')
   const pick = page.getByRole('combobox', { name: 'Model' })
   await pick.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 260))
   await pick.focus()
@@ -18,6 +18,8 @@ async function modelList(env: SceneEnv): Promise<Uint8Array> {
   await env.settle(page, { network: false })
   return await page.screenshot({ type: 'png' })
 }
+
+const modelList = (env: SceneEnv) => modelListOf(env, 'researchbot')
 
 export const scenes: Scene[] = [
   ...pair('settings-antigravity', "Settings: researchbot runs on Antigravity: Runs on says so, and Reachability names its model and how it is reached", 'antigravity', {

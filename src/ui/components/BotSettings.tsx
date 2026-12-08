@@ -8,7 +8,7 @@ import { usePoll } from '../hooks.ts'
 import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { ChannelChips, LinksSection } from './bot-badges.tsx'
-import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, MODEL_CHOICES, parseBotCmd } from '../botcmd.ts'
+import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, parseBotCmd } from '../botcmd.ts'
 import { AgyRunsOn, GrokRunsOn, ProviderPanel } from './ProviderPanel.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
@@ -56,12 +56,8 @@ function ConfigRow({ entry, busy, onSave, onRemove }: {
   )
 }
 
-// BOT_CMD as controls: a model dropdown, switches for known flags, and an "advanced" field
-// for everything else, so nothing is dropped. Unset model or effort inherits the default.
-const MODEL_OPTIONS: { value: string; label: string }[] = [
-  { value: '', label: 'Default (no --model) — inherits ~/.claude/settings.json' },
-  ...MODEL_CHOICES,
-]
+// BOT_CMD as controls: an effort dropdown (the model has its own, ModelPanel), switches for known flags, and an "advanced" field
+// for everything else, so nothing is dropped. Unset effort inherits the default; the model it carries is kept as it is.
 const EFFORT_OPTIONS: { value: string; label: string }[] = [{ value: '', label: 'Default (no --effort)' }, ...EFFORT_CHOICES]
 // Radix Select has no empty value, so "unset" is this word on the way in and out.
 const UNSET = '__unset__'
@@ -127,9 +123,6 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
     setChans(prev => { const n = new Set(prev); if (on) n.add(spec); else n.delete(spec); return n })
     setDirty(true)
   }
-  const modelOpts = MODEL_OPTIONS.some(o => o.value === model)
-    ? MODEL_OPTIONS
-    : [...MODEL_OPTIONS, { value: model, label: `${shortModel(model)} (current)` }]
   const effortOpts = EFFORT_OPTIONS.some(o => o.value === effort)
     ? EFFORT_OPTIONS
     : [...EFFORT_OPTIONS, { value: effort, label: `${effort} (current)` }]
@@ -143,16 +136,15 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
         </div>
       )}
       {agy === 'grok' ? (
-        <div className={NOTE}>This bot runs on Grok Build: its launch command is set in its .env (BOT_CMD), and its model is shown in Model above.</div>
+        <div className={NOTE}>This bot runs on Grok Build: its launch command is set in its .env (BOT_CMD), and its model is chosen in Model above.</div>
       ) : agy ? (
         <div className={NOTE}>This bot runs on Antigravity: its model is chosen in Model &amp; effort above.</div>
       ) : (<>
       <div className="flex flex-wrap gap-x-3 gap-y-2.5">
-        <Choice label="Model" value={model} options={modelOpts} onChange={v => { setModel(v); setDirty(true) }} />
         <Choice label="Effort" value={effort} options={effortOpts} onChange={v => { setEffort(v); setDirty(true) }} />
       </div>
       <div className={NOTE}>
-        Effort is how much thinking each turn spends — the other half of cost, alongside the model.
+        The model is chosen in Model &amp; effort above. Effort is how much thinking each turn spends — the other half of cost, alongside the model.
         Unset inherits the session default. Lower it for bots that mostly tick; leave it high where the bot judges work or debugs failures.
       </div>
       </>)}
@@ -238,20 +230,7 @@ export function ModelEffortPanel({ bot }: { bot: string }) {
       {note && <span className={NOTE}>{note}</span>}
     </div>
   )
-  if (m.harness === 'antigravity') return <AgyModelPanel bot={bot} m={m} row={row} />
-  if (m.harness === 'grok') {
-    return (
-      <Card className={BOX}>
-        <div className={`${MONO} mb-2`}>Model</div>
-        {row('Running on', m.observed
-          ? <b title={m.observed.model}>{m.observed.model}</b>
-          : <span className="text-faint">not seen yet</span>,
-        m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
-        {row('Launch command', m.configured ?? <span className="text-faint">no -m: Grok Build's default</span>)}
-        <div className={`${NOTE} mt-1.5`}>Grok Build picks its own model unless BOT_CMD names one with -m. Third-party models inside Grok Build are billed separately.</div>
-      </Card>
-    )
-  }
+  if (!m.provider) return <ModelPanel bot={bot} m={m} row={row} />
   return (
     <Card className={BOX}>
       <div className={`${MONO} mb-2`}>Model &amp; effort</div>
@@ -268,10 +247,18 @@ export function ModelEffortPanel({ bot }: { bot: string }) {
   )
 }
 
-// An Antigravity bot: the models `agy models` lists (read once when the page opens; no model
-// call), saved as --model in its launch command, which applies when it restarts. If agy cannot be
-// run here, the list holds its current model only.
-function AgyModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (label: string, value: ReactNode, note?: string) => ReactNode }) {
+// The model chooser, one for every tool: Claude Code's aliases, `agy models` or `grok models`
+// (read once when the page opens; no model call), saved as the tool's model flag in its launch
+// command, which applies when it restarts. "System default" takes the flag out. If the tool cannot
+// be run here, the list holds its current model only and says why.
+const TOOLS = {
+  'claude-code': { name: 'Claude Code', title: 'Model & effort', none: 'System default (no --model)', show: (id: string) => friendlyModel(id) },
+  antigravity: { name: 'agy', title: 'Model & effort', none: 'System default (agy chooses)', show: (id: string) => agyModel(id).model || id },
+  grok: { name: 'Grok Build', title: 'Model', none: 'System default (no -m)', show: (id: string) => id },
+} as const
+
+export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (label: string, value: ReactNode, note?: string) => ReactNode }) {
+  const tool = TOOLS[m.harness ?? 'claude-code']
   const [choices, setChoices] = useState<NonNullable<BotModelInfo['choices']> | null>(null)
   const [pick, setPick] = useState(m.configured ?? '')
   const [saved, setSaved] = useState(m.configured ?? '')
@@ -284,9 +271,9 @@ function AgyModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (la
     return () => { live = false }
   }, [bot])
   const listed = choices?.models ?? []
-  const options = [{ value: '', label: "agy's default" }, ...listed.map(c => ({ value: c.id, label: c.label }))]
+  const options = [{ value: '', label: tool.none }, ...listed.map(c => ({ value: c.id, label: c.label }))]
   for (const id of [m.configured, m.observed?.model]) {
-    if (id && !options.some(o => o.value === id)) options.push({ value: id, label: `${agyModel(id).model || id} (current)` })
+    if (id && !options.some(o => o.value === id)) options.push({ value: id, label: `${tool.show(id)} (current)` })
   }
   const save = async () => {
     setBusy(true); setErr(null)
@@ -303,11 +290,12 @@ function AgyModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (la
   }
   return (
     <Card className={BOX}>
-      <div className={`${MONO} mb-2`}>Model &amp; effort</div>
+      <div className={`${MONO} mb-2`}>{tool.title}</div>
       {row('Running on', m.observed
-        ? <><b title={m.observed.model}>{agyModel(m.observed.model).model}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>
+        ? <><b title={m.observed.model}>{tool.show(m.observed.model)}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>
         : <span className="text-faint">not seen yet</span>,
       m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
+      {!m.harness && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
       <div className="mt-1 flex flex-wrap items-end gap-2">
         <Choice label="Model" value={pick} options={options} onChange={setPick} />
         <Button disabled={busy || pick === saved} onClick={save}>{busy ? '…' : 'Save'}</Button>
@@ -320,7 +308,10 @@ function AgyModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row: (la
         </div>
       )}
       <div className={`${NOTE} mt-1.5`}>
-        {choices === null ? 'Asking agy which models it has…' : choices.error && !listed.length ? `agy could not list its models here (${choices.error}).` : 'The models agy lists. The effort is part of each model.'}
+        {choices === null ? `Asking ${tool.name} which models it has…` : choices.error && !listed.length ? `${tool.name} could not list its models here (${choices.error}).` : 'Takes effect at the next restart.'}
+        {m.harness === 'grok' && ' Third-party models inside Grok Build are billed separately.'}
+        {m.harness === 'antigravity' && ' The effort is part of each model.'}
+        {!m.harness && ' Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.'}
       </div>
     </Card>
   )
