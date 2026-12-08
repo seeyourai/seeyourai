@@ -220,10 +220,12 @@ async function init() {
     else void startQrPair();
   }
 
-  if (state.hasPin) {
+  const canPin = state.hasPin && state.pinAllowed !== false;
+  const canPw = state.hasPassword && state.passwordAllowed !== false;
+  if (canPin) {
     $('sub').textContent = 'Enter the PIN once on this device';
     $('pinToPasskey').classList.toggle('hide', !(state.passkeyCapable && state.passkeys > 0));
-    $('pinToPassword').classList.toggle('hide', !state.hasPassword);
+    $('pinToPassword').classList.toggle('hide', !canPw);
     show('pinbox');
     $('pin').focus();
     return;
@@ -235,13 +237,31 @@ async function init() {
     return;
   }
   if (!state.passkeyCapable) {
-    $('sub').textContent = 'Passkeys unavailable here';
-    msg(state.passkeyBlockedReason || 'This address cannot host a passkey.', 'err');
-    if (state.hasPassword) show('pwbox');
+    if (canPw) {
+      $('sub').textContent = 'Passkeys unavailable here';
+      msg(state.passkeyBlockedReason || 'This address cannot host a passkey.', 'err');
+      show('pwbox');
+    } else {
+      $('sub').textContent = 'Pair this device to sign in';
+      msg('Passkeys need a hostname (not an IP address), and PIN/password sign-in is only on the host computer. Scan the QR code or ask for access.', '');
+      show();
+    }
     return;
   }
-  if (state.configured) { $('sub').textContent = 'Unlock to continue'; show('signin'); }
-  else { $('sub').textContent = 'Register your first device'; show('enroll'); }
+  if (state.configured) {
+    if (state.passkeys > 0) {
+      $('sub').textContent = 'Unlock to continue';
+      $('showPassword').classList.toggle('hide', !canPw);
+      show('signin');
+    } else if (canPw) {
+      $('sub').textContent = 'Sign in with your password';
+      show('pwbox');
+    } else {
+      $('sub').textContent = 'Pair this device to sign in';
+      msg('PIN and password sign-in are only on the host computer. Scan the QR code or ask for access.', '');
+      show();
+    }
+  } else { $('sub').textContent = 'Register your first device'; show('enroll'); }
 }
 
 $('passkeyBtn').onclick = async () => {

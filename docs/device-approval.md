@@ -64,11 +64,13 @@ summary picked from a fixed list, and the raw user-agent is never stored. The
 requester's secret never appears in the mail or the logs.
 
 Routes: `POST /api/devices/request` and `POST /api/devices/status` are on the
-login surface. `GET /api/devices` needs full access; `POST /api/devices/{approve,deny,revoke}`
-and the short sign-in list's routes need the owner, a signed-in browser session
-(never loopback or a network address by itself), JSON, and a Host header that is an IP address, `localhost`, `*.ts.net`,
+login surface. `GET /api/devices` needs full access; `POST /api/devices/{approve,deny,revoke,scope}`
+and the short sign-in list's routes need the owner, a signed-in full-access browser session
+(never loopback, a limited-scope session, or a network address by itself), JSON, and a Host header that is an IP address, `localhost`, `*.ts.net`,
 `*.local`, this machine's name, or one listed in `SEEYOURAI_DASHBOARD_HOSTS`.
 The Host check blocks DNS rebinding.
+
+When approving (on `/approve?id=...`, the Access page, or `seeyourai auth devices approve <code> --scope <full|no-terminal|chat>`), the owner chooses the session's scope (`no-terminal` by default). The scope is stored on the session and can be changed or revoked later on the Access page.
 
 ## Short sign-in devices
 

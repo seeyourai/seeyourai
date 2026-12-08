@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { api, type DeviceRequestInfo } from '../api.ts'
+import { api, type DeviceRequestInfo, type SessionScope } from '../api.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Property, PropertyList } from '../components/PropertyList.tsx'
 import { navigate } from '../hooks.ts'
@@ -25,6 +25,12 @@ const safeTime = (ms: unknown): string => {
   try { return typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '' } catch { return '' }
 }
 
+const SCOPE_CHOICES: readonly { value: SessionScope; label: string; about: string }[] = [
+  { value: 'no-terminal', label: 'No Terminal', about: 'Everything except Terminal' },
+  { value: 'chat', label: 'Chat only', about: 'View dashboard & chat with agents' },
+  { value: 'full', label: 'Full', about: 'Everything, including Terminal' },
+]
+
 export function ApproveView({ requestId }: { requestId?: string }) {
   const id = (requestId ?? '').trim()
   const validId = ID_RE.test(id)
@@ -33,6 +39,7 @@ export function ApproveView({ requestId }: { requestId?: string }) {
   const [loading, setLoading] = useState(validId)
   const [busy, setBusy] = useState<'approve' | 'deny' | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [scope, setScope] = useState<SessionScope>('no-terminal')
 
   const load = useCallback(async () => {
     if (!validId) { setLoading(false); return }
@@ -54,7 +61,7 @@ export function ApproveView({ requestId }: { requestId?: string }) {
     if (!req) return
     setBusy(what); setActionError(null)
     try {
-      if (what === 'approve') await api.deviceApprove(req.id)
+      if (what === 'approve') await api.deviceApprove(req.id, scope)
       else await api.deviceDeny(req.id)
       await load()
     } catch (e) {
@@ -157,13 +164,35 @@ export function ApproveView({ requestId }: { requestId?: string }) {
         {actionError && <ErrorBox error={actionError} />}
 
         {req.status === 'pending' && (
-          <div className="flex gap-2.5 pt-1">
-            <Button className="h-11 flex-1" disabled={busy !== null} onClick={() => void decide('approve')}>
-              {busy === 'approve' ? 'Approving…' : 'Approve'}
-            </Button>
-            <Button variant="outline" className="h-11 flex-1" disabled={busy !== null} onClick={() => void decide('deny')}>
-              {busy === 'deny' ? 'Denying…' : 'Deny'}
-            </Button>
+          <div className="flex flex-col gap-2 pt-1">
+            <div className="text-xs font-medium text-dim">What this device can do</div>
+            <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Device scope">
+              {SCOPE_CHOICES.map(c => {
+                const active = scope === c.value
+                return (
+                  <button
+                    key={c.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={busy !== null}
+                    onClick={() => setScope(c.value)}
+                    className={`flex items-center justify-between rounded-ctl border px-3 py-2 text-left transition-colors ${active ? 'border-brand bg-raised text-fg' : 'border-line bg-surface text-dim hover:bg-raised'}`}
+                  >
+                    <span className="text-sm font-medium">{c.label}</span>
+                    <span className="text-xs text-faint">{c.about}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="flex gap-2.5 pt-1">
+              <Button className="h-11 flex-1" disabled={busy !== null} onClick={() => void decide('approve')}>
+                {busy === 'approve' ? 'Approving…' : 'Approve'}
+              </Button>
+              <Button variant="outline" className="h-11 flex-1" disabled={busy !== null} onClick={() => void decide('deny')}>
+                {busy === 'deny' ? 'Denying…' : 'Deny'}
+              </Button>
+            </div>
           </div>
         )}
 

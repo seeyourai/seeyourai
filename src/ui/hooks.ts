@@ -150,3 +150,20 @@ export function useDismiss(open: boolean, box: RefObject<HTMLElement | null>, cl
     return () => { removeEventListener('pointerdown', onDown); removeEventListener('keydown', onKey) }
   }, [open, box])
 }
+
+/** Current session's access scope from GET /api/access (defaults to 'full' until loaded). */
+export function useSessionScope(): 'full' | 'no-terminal' | 'chat' {
+  const [scope, setScope] = useState<'full' | 'no-terminal' | 'chat'>('full')
+  useEffect(() => {
+    let live = true
+    fetch('/api/access', { headers: { accept: 'application/json' } })
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { scope?: unknown } | null) => {
+        if (!live || !d) return
+        if (d.scope === 'no-terminal' || d.scope === 'chat' || d.scope === 'full') setScope(d.scope)
+      })
+      .catch(() => { /* keep default */ })
+    return () => { live = false }
+  }, [])
+  return scope
+}

@@ -15,7 +15,7 @@ import { createPollLimiter, deviceRoutes } from '../src/commands/device-routes.t
 import { createDeviceRequestStore, deviceRequestsPath } from '../src/lib/access/device-requests.ts'
 import { noneNotifier } from '../src/lib/access/device-notifier.ts'
 import { authSetPassword, authShortSignIn, authStatus } from '../src/commands/auth.ts'
-import { createEnrollment, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
+import { createEnrollment, loadAuth, saveAuth, updateAuth } from '../src/lib/access/auth-store.ts'
 import { createThrottle } from '../src/lib/access/throttle.ts'
 import { mkdtemp } from './tmp'
 
@@ -34,6 +34,7 @@ const post = (path: string, body: unknown) =>
 /** Every way in, as one number: how long the session minted for `ip` lasts. */
 const ways = {
   password: async (ip: string, loginOnlyCidrs: string[] = []): Promise<number> => {
+    await updateAuth(dir, s => ({ ...s, remoteSignIn: { password: true } }))
     const r = await authRoutes(post('/auth/password', { password: PW }), new URL('http://h/auth/password'), {}, { authDirPath: dir, origin: 'http://h', peerIp: ip, loginOnlyCidrs, throttle: createThrottle({ log: () => {} }) })
     return maxAge(r!)
   },

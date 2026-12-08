@@ -971,17 +971,21 @@ export function terminalSocketUrl(bot: string, cols: number, rows: number): stri
 export type TermAccess = { allowed: true } | { allowed: false; reason: 'no-session' | 'device-off'; error: string }
 
 /** Device approval (GET /api/devices). */
+export type SessionScope = 'full' | 'no-terminal' | 'chat'
 export interface DeviceRequestInfo {
   id: string; code: string; ip: string; hostname: string | null; device: string; name: string
   shortSignIn: { label: string } | null
   createdAt: number; expiresAt: number; status: 'pending' | 'approved' | 'denied' | 'expired' | 'claimed'
   decidedAt: number | null; claimedAt: number | null
+  scope?: SessionScope
 }
 export interface SessionInfo {
   id: string; kind: 'device' | 'login'; label: string; createdAt: number; expiresAt: number
   ip: string | null; hostname: string | null; device: string | null; lastSeenAt: number | null
   /** What this browser may do (lib/access/capabilities), defaults filled in. Absent from an older daemon. */
   capabilities?: Record<string, boolean>
+  /** What this session is allowed to do (lib/access/scope-policy). */
+  scope?: SessionScope
   /** An approved device's id and current display name; absent or null for a login. */
   deviceId?: string | null; name?: string | null; approvedAt?: number | null
 }
@@ -1272,7 +1276,9 @@ export const api = {
   access: () => getJSON<AccessInfo>('/api/access'),
   setProfile: (profile: 'locked' | 'home') => postJSON<AccessInfo & { ok: true }>('/api/access/profile', { profile }),
   setTerminal: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/terminal', { on }),
-  deviceApprove: (id: string) => postJSON<{ ok: true }>('/api/devices/approve', { id }),
+  setRemoteSignIn: (body: { pin?: boolean; password?: boolean }) => postJSON<AccessInfo & { ok: true }>('/api/access/remote-signin', body),
+  deviceApprove: (id: string, scope?: SessionScope) => postJSON<{ ok: true }>('/api/devices/approve', scope ? { id, scope } : { id }),
+  deviceScope: (id: string, scope: SessionScope) => postJSON<{ ok: true; id: string; scope: SessionScope }>('/api/devices/scope', { id, scope }),
   deviceDeny: (id: string) => postJSON<{ ok: true }>('/api/devices/deny', { id }),
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),
   deviceCapability: (id: string, name: string, on: boolean) => postJSON<{ ok: true }>('/api/devices/capability', { id, name, on }),

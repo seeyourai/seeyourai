@@ -39,6 +39,7 @@ import {
   reverseDns,
   revokeHandle,
   setCapabilityByHandle,
+  setScopeByHandle,
   sanitizeHostname,
   sanitizeRequestName,
   sessionHandle,
@@ -47,6 +48,7 @@ import {
   type SeenTracker,
 } from '../lib/access/device-requests.ts'
 import { CAPABILITIES, isCapability } from '../lib/access/capabilities.ts'
+import { DEFAULT_DEVICE_SCOPE, isSessionScope } from '../lib/access/scope-policy.ts'
 import type { DeviceNotifier } from '../lib/access/device-notifier.ts'
 import { normalizeIp } from '../lib/access/peer-access.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SHORT_SESSION_TTL_MS, shortSignInFor } from '../lib/access/short-signin.ts'
@@ -263,7 +265,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     return notOwner
   }
   if (!isJson(req)) return json({ error: 'send JSON' }, 415)
-  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown } | null
+  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown; scope?: unknown } | null
 
   if (p === '/api/devices/rename') {
     const devId = body?.id
@@ -292,12 +294,16 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
   if (p === '/api/devices/approve' || p === '/api/devices/deny') {
     if (!ID_RE.test(id)) return json({ error: 'not a request id' }, 400)
     const verdict = p.endsWith('/approve') ? 'approved' : 'denied'
-    const d = await deps.store.decide(id, verdict, now())
+    if (verdict === 'approved' && body?.scope !== undefined && !isSessionScope(body.scope)) {
+      return json({ error: "scope must be 'full', 'no-terminal', or 'chat'" }, 400)
+    }
+    const scope = verdict === 'approved' ? (isSessionScope(body?.scope) ? body.scope : DEFAULT_DEVICE_SCOPE) : undefined
+    const d = await deps.store.decide(id, verdict, now(), scope)
     if (d.kind === 'not-found') return json({ error: 'no such request' }, 404)
     if (d.kind === 'expired') return json({ error: 'that request has expired' }, 410)
     if (d.kind === 'already') return json({ error: `already ${d.status}`, status: d.status }, 409)
-    log(`daemon: DEVICE ${d.request.code} ${verdict.toUpperCase()} by ${ip ?? 'local'} (request from ${d.request.ip})`)
-    return json({ ok: true, id, code: d.request.code, status: verdict })
+    log(`daemon: DEVICE ${d.request.code} ${verdict.toUpperCase()} by ${ip ?? 'local'} (request from ${d.request.ip}${scope ? `, scope ${scope}` : ''})`)
+    return json({ ok: true, id, code: d.request.code, status: verdict, ...(scope ? { scope } : {}) })
   }
 
   if (p === '/api/devices/revoke') {
@@ -322,6 +328,19 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     log(`daemon: DEVICE CAPABILITY ${name} ${body.on ? 'ON' : 'OFF'} for session ${id} by ${ip ?? 'local'}`)
     if (name === 'terminal' && !body.on) deps.terminals?.closeHandle(id, 'Terminal was turned off for this device')
     return json({ ok: true, id, name, on: body.on })
+  }
+
+  if (p === '/api/devices/scope') {
+    // What a device may do is the owner's own hand: not this machine's loopback (any local process, a bot included).
+    const notOwner = requireOwnerSession(ctx)
+    if (notOwner) return notOwner
+    if (!/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(id)) return json({ error: 'not a session id' }, 400)
+    if (!isSessionScope(body?.scope)) return json({ error: "scope must be 'full', 'no-terminal', or 'chat'" }, 400)
+    const n = await setScopeByHandle(deps.authDirPath, id, body.scope, now())
+    if (!n) return json({ error: 'no such session' }, 404)
+    log(`daemon: DEVICE SCOPE ${body.scope} for session ${id} by ${ip ?? 'local'}`)
+    if (body.scope !== 'full') deps.terminals?.closeHandle(id, 'Terminal is not allowed for this device')
+    return json({ ok: true, id, scope: body.scope })
   }
 
   return json({ error: 'not found' }, 404)
