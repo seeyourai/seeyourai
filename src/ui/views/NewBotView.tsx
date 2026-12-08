@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usernameFromName } from '../../lib/bot/display-name.ts'
-import { api, ApiError, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn } from '../api.ts'
+import { api, ApiError, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn, type RunsOnId } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { BotStatus, Command, Link, useBotState } from '../components/bot-parts.tsx'
@@ -36,10 +36,12 @@ const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', rep
 // What was typed survives a failed try; agreeing to it does not.
 let draft = EMPTY
 
-const WHERE = [
-  ['new', 'A new folder'],
-  ['repo', 'A git repository to clone'],
-] as const
+const RUNS_ON_HINT: Record<RunsOnId, string> = {
+  'claude-code': 'your login',
+  antigravity: 'agy',
+  grok: 'grok',
+  ollama: 'a local model',
+}
 
 /** What was settled before the form (setup); the form then asks only for the rest. */
 export interface Settled { provider: 'claude' | 'ollama'; model?: string; context?: string; replies?: string; noThinking?: boolean; remoteControl?: boolean }
@@ -93,7 +95,10 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   }
 
   const shown = (f: string) => (touched.has(f) && planned?.[f as keyof NewBotRequest] === r[f as keyof NewBotRequest] ? plan?.errors[f] : undefined)
-  const ollama = r.provider === 'ollama'
+  const runsOn: RunsOnId = r.provider === 'ollama' ? 'ollama' : (r.harness === 'antigravity' || r.harness === 'grok' ? r.harness : 'claude-code')
+  const ollama = runsOn === 'ollama'
+  const availableHarnesses = (info?.harnesses ?? [{ id: 'claude-code' as const, label: 'Claude Code', available: true, lacks: [] }]).filter(h => h.id === 'claude-code' || h.available)
+  const consentKey = runsOn === 'claude-code' ? 'claude' : runsOn
   const models = list?.ok ? list.models : []
   const wrong = plan ? Object.entries(plan.errors) : []
   const canSend = !busy && !!plan && wrong.length === 0 && !!r.consent
@@ -156,26 +161,13 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         </Field>
 
         {!settled && <>
-        <Section title="Where it lives" className="mt-4">
-          <div role="radiogroup" aria-label="Where it lives">
-            {WHERE.map(([v, title]) => <Pick key={v} name="nb-where" checked={r.where === v} onChange={() => set({ where: v, gitSync: undefined })}>{title}</Pick>)}
-          </div>
-        </Section>
-        <div className="small muted mt-1" data-testid="where-path">{r.where === 'repo' ? 'Cloned into' : 'In'} your brain folder: {info?.botsFolder ?? '~/brain/bots'}/bot_… (its ID) · <Link to="/machines">Brain folder</Link></div>
-        {r.where === 'repo' && (
-          <Field id="nb-repo" label="Repository" error={shown('repo')}>
-            <Input id="nb-repo" value={r.repo} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://… or git@host:path" onChange={e => set({ repo: e.target.value })} />
-          </Field>
-        )}
-        {r.where !== 'new' && (
-          <Toggle className="mt-2" hint="All of it, not only what the agent changes. Leave it off for a project you work in." checked={!!r.gitSync} onCheckedChange={on => set({ gitSync: on })}>Commit and push everything in this folder every minute</Toggle>
-        )}
+        <div className="small muted mt-3" data-testid="where-path">Its folder will be inside your brain folder: {info?.botsFolder ?? '~/brain/bots'}/bot_… · <Link to="/machines#brain-folder">Change in Brain folder</Link></div>
 
         <Section title="Runs on" className="mt-4">
           <div role="radiogroup" aria-label="Runs on">
-            {(['claude', 'ollama'] as const).map(v => (
-              <Pick key={v} name="nb-on" checked={r.provider === v} onChange={() => set({ provider: v, consent: false })}>
-                {v === 'claude' ? 'Claude' : 'Ollama'} <span className="text-[11px] text-faint">{v === 'claude' ? 'your login' : 'a local model'}</span>
+            {availableHarnesses.map(h => (
+              <Pick key={h.id} name="nb-on" checked={runsOn === h.id} onChange={() => set(h.id === 'ollama' ? { provider: 'ollama', harness: undefined, consent: false } : { provider: 'claude', harness: h.id === 'claude-code' ? undefined : h.id, consent: false })}>
+                {h.label} <span className="text-[11px] text-faint">{RUNS_ON_HINT[h.id]}</span>
               </Pick>
             ))}
           </div>
@@ -225,7 +217,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
           <details className="mt-4">
             <summary className="small muted">Advanced</summary>
             {ollama && settled && <>{replies}{givesUp}</>}
-            {!ollama && (
+            {runsOn === 'claude-code' && (
               <Toggle className="mt-2" hint="Also reach it from the Claude app. Needs a Claude subscription login." checked={r.remoteControl} onCheckedChange={on => set({ remoteControl: on })}>Remote Control</Toggle>
             )}
             <Toggle className="mt-2" hint="Installs a service that also starts it again when it ends." checked={r.service} onCheckedChange={on => set({ service: on })}>Start at login</Toggle>
@@ -238,16 +230,16 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
             ? <ol className="small muted wrap mt-1.5 mb-0 mx-0 pl-5">{plan.will.map(w => <li key={w}>{w}</li>)}</ol>
             : <div className="small faint mt-1">Give it a name to see.</div>}
           {plan?.warnings.map(w => <Warn key={w}>{w}</Warn>)}
-          {plan?.notSignedIn && r.provider === 'claude' && <SignIn why={plan.notSignedIn} lead="Claude is not signed in on this machine, so it is made but not started yet." />}
+          {plan?.notSignedIn && runsOn === 'claude-code' && <SignIn why={plan.notSignedIn} lead="Claude is not signed in on this machine, so it is made but not started yet." />}
         </Card>
 
         <div className="mt-4 rounded-sm border border-warn/40 bg-warn/5 px-3.5" data-testid="consent">
-          <Toggle checked={!!r.consent} onCheckedChange={on => set({ consent: on })}>{info ? info.consent[r.provider] : '…'} <b>I understand.</b></Toggle>
+          <Toggle checked={!!r.consent} onCheckedChange={on => set({ consent: on })}>{info ? (info.consent[consentKey] ?? info.consent.claude) : '…'} <b>I understand.</b></Toggle>
         </div>
 
         {err && <div className="mt-3.5"><ErrorBox error={`Not made: ${err.text}`} /></div>}
         <div className="row mt-4 flex-wrap">
-          <Button size="lg" data-testid="create" disabled={!canSend} onClick={create}>{busy ? 'Making it…' : plan?.notSignedIn && r.provider === 'claude' ? 'Create (start after you sign in)' : 'Create and start'}</Button>
+          <Button size="lg" data-testid="create" disabled={!canSend} onClick={create}>{busy ? 'Making it…' : plan?.notSignedIn && runsOn === 'claude-code' ? 'Create (start after you sign in)' : 'Create and start'}</Button>
           {!busy && !canSend && plan && <span className="small faint">{wrong.length ? missing(wrong) : 'Turn on the switch above first.'}</span>}
         </div>
       </Card>

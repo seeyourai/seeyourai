@@ -754,3 +754,46 @@ describe('a removed bot\'s ID is never used again', () => {
     expect((await planBot(req(), deps())).errors.name).toContain('damaged')
   })
 })
+
+describe('Runs on: Antigravity and Grok Build', () => {
+  test('createBot with antigravity or grok writes BOT_HARNESS and its own BOT_CMD with no Claude line', async () => {
+    const agyPlan = await planBot(req({ harness: 'antigravity' }), deps({ signedIn: async () => ({ id: 'login', label: 'Logged in', required: false, state: 'fail', detail: 'no' }) }))
+    expect(agyPlan.notSignedIn).toBeUndefined()
+    expect(agyPlan.will).toContain('Run it on Antigravity')
+
+    const made = await createBot(req({ harness: 'antigravity' }), deps())
+    const envText = readFileSync(made.envPath, 'utf8')
+    expect(parseEnvFile(envText)).toMatchObject({ BOT_HARNESS: 'antigravity', BOT_CMD: 'agy --dangerously-skip-permissions' })
+    expect(envText).not.toContain('claude')
+    expect(envText).not.toContain('# was')
+
+    const madeGrok = await createBot(req({ name: 'grokbot', dir: join(home, 'grokbot'), harness: 'grok' }), deps())
+    const grokEnv = readFileSync(madeGrok.envPath, 'utf8')
+    expect(parseEnvFile(grokEnv)).toMatchObject({ BOT_HARNESS: 'grok', BOT_CMD: 'grok --always-approve --no-alt-screen' })
+    expect(grokEnv).not.toContain('claude')
+    expect(grokEnv).not.toContain('# was')
+  })
+
+  test('newBotRequest: --provider antigravity, --repo still works for scripts, and Runs on lists only installed tools', async () => {
+    const r = await newBotRequest(['scout', '--purpose', 'p', '--provider', 'antigravity', '--yes'], deps(), { say: () => {} })
+    expect(r.provider).toBe('claude')
+    expect(r.harness).toBe('antigravity')
+
+    const rRepo = await newBotRequest(['scout', '--repo', 'https://github.com/example/r.git', '--provider', 'claude', '--yes'], deps(), { say: () => {} })
+    expect(rRepo.where).toBe('repo')
+
+    const said: string[] = []
+    const answers = ['scout', '', 'p', '2', 'n', 'n']
+    await expect(newBotRequest([], deps({
+      probe: { which: b => (b === 'claude' || b === 'agy' ? `/usr/bin/${b}` : null), ollama: async () => false },
+    }), {
+      say: l => void said.push(l),
+      ask: async () => answers.shift()!,
+    })).rejects.toThrow('nothing was created')
+    const out = said.join('\n')
+    expect(out).toContain('1) Claude Code  (Enter)')
+    expect(out).toContain('2) Antigravity')
+    expect(out).not.toContain('Grok Build')
+    expect(out).not.toContain('Ollama')
+  })
+})

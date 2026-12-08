@@ -31,6 +31,10 @@ export async function serve(ctx: StageCtx): Promise<void> {
       platform: 'darwin', which: (bin: string) => `/usr/local/bin/${bin}`, exec, newestTurn: () => null, ollama: async () => ({ ok: false }), owner: async () => 'ours',
       tmuxPath: async () => null, unitPath: () => join(root, 'unit.plist'), unitDir: join(root, 'units'), exists: () => true, env: { PATH: '/usr/local/bin' }, home: root, binary: null,
     },
-    botAdmin: { hostName: () => ctx.host, create: { ready: claude, channelDeps: async () => null } },
+    botAdmin: {
+      hostName: () => ctx.host,
+      harnessProbe: { which: (bin: string) => (['claude', 'grok'].includes(bin) ? `/usr/local/bin/${bin}` : null), ollama: async () => true },
+      create: { ready: claude, channelDeps: async () => null },
+    },
   })
 }

@@ -50,8 +50,8 @@ const newBot: Command = {
   botVerb: true,
   help: [
     '  seeyourai agent new [name]           make an agent and start it; asks for what is left out (at a terminal)',
-    '                   [--dir PATH | --repo URL [--dir PATH]] [--template NAME|list] [--purpose TEXT | --purpose-file PATH|-] [--yes] [--git-sync on|off] [--service] [--no-alias] [--no-remote-control]',
-    '                   [--provider claude|ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking]]',
+    '                   [--dir PATH] [--template NAME|list] [--purpose TEXT | --purpose-file PATH|-] [--yes] [--git-sync on|off] [--service] [--no-alias] [--no-remote-control]',
+    '                   [--provider claude|antigravity|grok|ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking]]',
     '                   [--reuse-retired-id]   take the name of an agent you removed (its leftovers come back with it)',
     '                                       exit 0 = it can be reached, 1 = nothing was made, 2 = made, but not up (and why)',
   ],

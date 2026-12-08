@@ -58,19 +58,20 @@ test('New bot: the same fields, ids and defaults on the shared components', () =
   for (const id of ['nb-name', 'nb-purpose']) expect(h).toContain(`id="${id}"`)
   expect(h).toMatch(/<textarea[^>]*id="nb-purpose"/)
   expect(h).toMatch(/<input[^>]*id="nb-name"[^>]*maxLength="64"|<input[^>]*maxLength="64"[^>]*id="nb-name"/)
-  // Where it lives: a new folder; runs on: Claude.
-  expect(h).toMatch(/name="nb-where"[^>]*checked=""[^>]*|checked=""[^>]*name="nb-where"/)
-  // Two choices, a new folder or a clone: no "folder I already have" and no folder field; the path is generated.
-  expect(h.match(/name="nb-where"/g)).toHaveLength(2)
-  expect(h).not.toContain('already have')
+  // No per-agent repo clone or folder picker: quiet line pointing to Brain folder on Computers.
+  expect(h).not.toContain('name="nb-where"')
   expect(h).not.toContain('id="nb-dir"')
+  expect(h).not.toContain('id="nb-repo"')
   expect(h).toContain('your brain folder')
-  expect(h.match(/name="nb-on"/g)).toHaveLength(2)
+  expect(h).toContain('/machines#brain-folder')
+  // Runs on defaults to Claude Code (only installed tools are shown once loaded).
+  expect(h).toMatch(/name="nb-on"[^>]*checked=""[^>]*|checked=""[^>]*name="nb-on"/)
+  expect(h).toContain('Claude Code')
   // Create waits for the plan and for the consent switch, which starts off.
   expect(h).toMatch(/data-testid="create"[^>]*disabled=""|disabled=""[^>]*data-testid="create"/)
   const sw = switches(h)
   expect(sw.some(s => /data-state="unchecked"/.test(s) && /role="switch"/.test(s))).toBe(true)
-  // Only Remote Control starts on; consent, Start at login and git sync do not.
+  // Only Remote Control starts on; consent and Start at login do not.
   expect(sw.filter(s => /aria-checked="true"/.test(s))).toHaveLength(1)
   expect(h).toMatch(/<div[^>]*data-testid="consent"[^>]*>.*?aria-checked="false"/)
 })

@@ -7,6 +7,7 @@ import type { MachineCheck } from '../commands/machine-check.ts'
 import { DEFAULT_MODEL, memoryNotes, OLLAMA_DOWNLOAD, ollamaNow, OllamaPull, prepareModel, sameModel, type OllamaDeps } from '../commands/ollama-setup.ts'
 import type { DeclaredBrief } from '../lib/bot/bot-roster.ts'
 import { SIGN_IN_LINE } from '../lib/claude/sign-in.ts'
+import { BrainFolderError, describeBrainFolder, setBrainFolder } from '../lib/core/brain-folder.ts'
 
 export interface SetupCliIO {
   /** Rejects when they leave. */
@@ -22,6 +23,7 @@ export interface SetupCliDeps {
   /** `claude auth login` in the person's own terminal. */
   signIn: () => Promise<void>
   bots: () => Promise<DeclaredBrief[]>
+  brain?: { home: string; env?: Record<string, string | undefined>; userHome?: string; clone?: (repo: string, dir: string) => Promise<boolean> }
   ollama?: OllamaDeps
   pull?: OllamaPull
   sleep?: (ms: number) => Promise<void>
@@ -57,7 +59,9 @@ export async function setupSteps(d: SetupCliDeps, io: SetupCliIO): Promise<strin
   const bots = await d.bots()
   if (bots.length) {
     say(`Set up here: ${bots.map(b => `${b.name} (${b.provider === 'ollama' ? 'Ollama' : 'Claude'}, ${b.running ? 'running' : 'stopped'})`).join(', ')}`)
-    if (!yes(await ask('Make another bot? (y/N) '))) return null
+    if (!yes(await ask('Make another agent? (y/N) '))) return null
+  } else if (d.brain) {
+    await brainStep(d.brain, io)
   }
 
   const signedIn = (await d.login.status()).loggedIn === true
@@ -71,6 +75,34 @@ export async function setupSteps(d: SetupCliDeps, io: SetupCliIO): Promise<strin
     return ['--provider', 'claude']
   }
   return ollamaSteps(d, io)
+}
+
+async function brainStep(b: NonNullable<SetupCliDeps['brain']>, { ask, say }: SetupCliIO): Promise<void> {
+  const info = describeBrainFolder(b.home, b.env, b.userHome)
+  if (info.source !== 'default') return
+  say('Where should your brain live?')
+  say(`  1) ${info.path}  (Enter)`)
+  say('  2) A different folder')
+  say('  3) Clone an existing brain git repository')
+  for (;;) {
+    let pick: 'default' | 'folder' | 'clone' | undefined
+    while (!pick) pick = ({ '': 'default', 1: 'default', 2: 'folder', 3: 'clone' } as const)[(await ask('Which one? (1, 2 or 3) ')).trim()]
+    try {
+      const saved = pick === 'default'
+        ? await setBrainFolder(b.home, info.path, { create: true, env: b.env, userHome: b.userHome })
+        : pick === 'folder'
+          ? await setBrainFolder(b.home, (await ask('Folder path? ')).trim(), { create: true, env: b.env, userHome: b.userHome })
+          : await (async () => {
+              const repo = (await ask('Repository URL? ')).trim()
+              const folder = (await ask(`Into folder? (Enter: ${info.path}) `)).trim() || info.path
+              return setBrainFolder(b.home, folder, { repo, clone: b.clone, env: b.env, userHome: b.userHome })
+            })()
+      say(`Brain folder: ${saved.path}`)
+      return
+    } catch (e) {
+      say(e instanceof BrainFolderError ? e.message : e instanceof Error ? e.message : String(e))
+    }
+  }
 }
 
 async function signIn(d: SetupCliDeps, say: (l: string) => void): Promise<void> {

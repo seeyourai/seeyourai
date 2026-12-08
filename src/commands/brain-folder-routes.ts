@@ -17,10 +17,11 @@ export async function brainFolderRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (req.method !== 'POST') return no('GET or POST only', 405)
   const refused = requireFull(ctx.access)
   if (refused) return refused
-  const body = (await req.json().catch(() => null)) as { path?: unknown; create?: unknown } | null
+  const body = (await req.json().catch(() => null)) as { path?: unknown; create?: unknown; repo?: unknown } | null
   if (!body || typeof body.path !== 'string') return no('send { path: "~/brain" }', 400)
+  const repo = typeof body.repo === 'string' && body.repo.trim() ? body.repo.trim() : undefined
   try {
-    const info = await setBrainFolder(home, body.path, { create: body.create === true, env, userHome: o.userHome })
+    const info = await setBrainFolder(home, body.path, { create: body.create === true, repo, env, userHome: o.userHome })
     return Response.json({ ...info, canChange: true }, nostore)
   } catch (e) {
     return no(errorText(e), e instanceof BrainFolderError ? e.status : 500)

@@ -343,7 +343,8 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     }
     if (newPath === 'new-bot' && req.method === 'GET') {
       const home = create.home ?? homedir()
-      return Response.json({ host: (d.hostName ?? hostname)().split('.')[0], user: userInfo().username, botsFolder: tildeify(join(brainRoot(create.seeyouraiHome), 'bots'), home), consent: CONSENT, replies: REPLIES, minContext: MIN_CONTEXT }, nostore)
+      const hs = await readHarnessState('', d.harnessProbe ?? realProbe)
+      return Response.json({ host: (d.hostName ?? hostname)().split('.')[0], user: userInfo().username, botsFolder: tildeify(join(brainRoot(create.seeyouraiHome), 'bots'), home), consent: CONSENT, replies: REPLIES, minContext: MIN_CONTEXT, harnesses: hs.harnesses }, nostore)
     }
     if (newPath) {
       const body = request(await req.json().catch(() => null))
@@ -542,6 +543,7 @@ function request(v: unknown): NewBotRequest | null {
   const b = v as Record<string, unknown>
   const str = (k: string) => (typeof b[k] === 'string' ? (b[k] as string) : undefined)
   const provider = str('provider')
+  const harness = str('harness')
   return {
     name: str('name') ?? '', where: (str('where') ?? '') as NewBotRequest['where'],
     ...(str('template') !== undefined ? { template: str('template') } : {}),
@@ -549,6 +551,7 @@ function request(v: unknown): NewBotRequest | null {
     ...(str('id') !== undefined ? { id: str('id') } : {}),
     purpose: str('purpose'), dir: str('dir'), repo: str('repo'),
     provider: provider === 'ollama' ? 'ollama' : 'claude',
+    ...(harness === 'antigravity' || harness === 'grok' || harness === 'claude-code' ? { harness } : {}),
     model: str('model'), context: str('context'), replies: str('replies'),
     noThinking: b.noThinking === true,
     remoteControl: b.remoteControl !== false,

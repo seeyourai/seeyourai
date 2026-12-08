@@ -34,6 +34,7 @@ import { signInFix } from '../lib/claude/sign-in.ts'
 import { newSpace } from '../lib/bot/board-manage.ts'
 import { getBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { findTemplate, type BotTemplate } from '../lib/bot/bot-templates.ts'
+import { applyHarnessToEnv, type HarnessProbe, type RunsOn } from './bot-harness.ts'
 
 export type Where = 'new' | 'existing' | 'repo'
 
@@ -53,6 +54,7 @@ export interface NewBotRequest {
   /** A starting point (lib/bot/bot-templates.ts); absent = assistant. */
   template?: string
   provider?: 'claude' | 'ollama'
+  harness?: 'claude-code' | 'antigravity' | 'grok'
   model?: string
   context?: string
   ollamaUrl?: string
@@ -88,6 +90,8 @@ export interface NewBotDeps {
   /** "Logged in to Claude" (machine-check's loginCheck). Not signed in: the bot is made but
    *  not started. Absent: not asked. */
   signedIn?: () => Promise<MachineCheck | null>
+  /** Which agent tools this computer has (bot-harness.ts). */
+  probe?: HarnessProbe
   /** `bot new --reuse-retired-id`: the owner, at the command line, takes a removed bot's ID. Never set from the API. */
   reuseRetired?: boolean
 }
@@ -128,8 +132,13 @@ export class NewBotError extends Error {
 /** Said before a bot is made, in both front ends. */
 export const CONSENT = {
   claude: 'This agent runs as you on this machine, in Claude Code\'s auto mode: routine work goes ahead without asking, and a check stops actions that look risky. What it does, it does with your account\'s rights. Turning permission checks off is a separate choice, per agent, in its Settings.',
+  antigravity: 'This agent runs as you on this machine in Antigravity. What it does, it does with your account\'s rights.',
+  grok: 'This agent runs as you on this machine in Grok Build. What it does, it does with your account\'s rights.',
   ollama: 'This agent runs as you on this machine. Claude Code asks before most actions and waits for your answer in its terminal; what you allow, it can do with your account\'s rights.',
 } as const
+
+export const runsOnOf = (r: Pick<NewBotRequest, 'provider' | 'harness'>): RunsOn =>
+  r.provider === 'ollama' ? 'ollama' : (r.harness === 'antigravity' || r.harness === 'grok' ? r.harness : 'claude-code')
 
 const CONTROL = /[\x00-\x1f\x7f]/
 const PURPOSE_MAX = 16_000
@@ -282,7 +291,8 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   else if (!purpose && !instructionsFile && r.where !== 'repo') errors.purpose = 'Say what it is for; a sentence is enough.'
 
   // --- what it runs on
-  const ollama = r.provider === 'ollama'
+  const runsOn = runsOnOf(r)
+  const ollama = runsOn === 'ollama'
   if (ollama) {
     if (!r.model) errors.model = 'Choose a model.'
     if (r.context !== undefined && r.context !== '' && !/^[1-9]\d{2,8}$/.test(r.context)) errors.context = 'The context size is a number of tokens, such as 32768.'
@@ -299,7 +309,9 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   will.push(gitSays(r))
   if (instructionsFile) will.push(`Keep its ${instructionsFile} as it is`)
   else if (purpose) will.push(r.where === 'repo' ? `Write ${INSTRUCTIONS_FILE} from what you said, unless the repository has an ${INSTRUCTIONS_FILE} or a CLAUDE.md` : `Write ${INSTRUCTIONS_FILE} there, from what you said`)
-  if (ollama && r.model) will.push(`Run it on ${r.model}${r.noThinking ? ', with thinking off' : ''}`)
+  if (runsOn === 'antigravity') will.push('Run it on Antigravity')
+  else if (runsOn === 'grok') will.push('Run it on Grok Build')
+  else if (ollama && r.model) will.push(`Run it on ${r.model}${r.noThinking ? ', with thinking off' : ''}`)
   will.push(ollama ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
   will.push(`Declare it in ${envPath}`)
   will.push(r.board === 'own' ? `Make a board of its own for it, named ${name}` : 'Put it on the shared board (the default)')
@@ -309,7 +321,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   }
   const service = r.service && !errors.name ? (d.serviceFile ?? (n => serviceTarget(n, { home })?.file ?? null))(name) : null
   if (service) will.push(`Write ${service}, so it starts at login`)
-  const notSignedIn = ollama ? null : await signedOut(d)
+  const notSignedIn = runsOn === 'claude-code' ? await signedOut(d) : null
   will.push(notSignedIn ? 'Not start it yet: Claude is not signed in on this machine. Start it once you have signed in' : 'Start it, and wait until it can be reached')
   return { name, id, dir, errors, warnings, will, instructionsFile, ...(notSignedIn ? { notSignedIn } : {}) }
 }
@@ -457,8 +469,10 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const plan = await planBot(r, d)
   const [field, message] = Object.entries(plan.errors)[0] ?? []
   if (message) throw new NewBotError(message, field === 'name' && /already/.test(message) ? 409 : 400, field as NewBotField)
-  const ollama = r.provider === 'ollama'
-  if (r.consent !== true) throw new NewBotError(`${CONSENT[ollama ? 'ollama' : 'claude']} Say yes to that first.`, 400, 'consent')
+  const runsOn = runsOnOf(r)
+  const ollama = runsOn === 'ollama'
+  const consentKey = runsOn === 'claude-code' ? 'claude' : runsOn
+  if (r.consent !== true) throw new NewBotError(`${CONSENT[consentKey]} Say yes to that first.`, 400, 'consent')
 
   const { name, id, dir } = plan
   const repo = r.where === 'repo' ? expandTilde(oneLine(r.repo ?? ''), d.home ?? homedir()) : undefined
@@ -470,8 +484,9 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const botsDir = botsDirOf(d.seeyouraiHome)
   const envPath = botEnvPath(botsDir, name)
 
-  const missing = await missingProgram('claude', undefined, d.ready, { service: r.service })
-  if (missing) throw new NewBotError(missingProgramSays(missing), 400)
+  const bin = runsOn === 'antigravity' ? 'agy' : runsOn === 'grok' ? 'grok' : 'claude'
+  const missing = await missingProgram(bin, undefined, d.ready, { service: r.service })
+  if (missing) throw new NewBotError(bin === 'claude' ? missingProgramSays(missing) : `'${missing}' is not installed, or not where bots look for it, so a bot could not run.`, 400)
   for (const channel of ollama ? (['web'] as const) : (['mail', 'web'] as const)) {
     const why = missingChannelServer(channel, d.harnessDir)
     if (why) throw new NewBotError(`the ${channel} channel cannot start: ${why}`, 500)
@@ -484,7 +499,8 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
       throw e instanceof NewBotError ? e : new NewBotError(e instanceof Error ? e.message : String(e), 400)
     })
   } else {
-    const env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: gitSyncFor(r), remoteControl: r.remoteControl, channels: ['mail', 'web'] })
+    let env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: gitSyncFor(r), remoteControl: r.remoteControl, channels: ['mail', 'web'] })
+    if (runsOn === 'antigravity' || runsOn === 'grok') env = applyHarnessToEnv(env, runsOn, { model: r.model, remember: false }).text
     const raw = parseEnvFile(env)
     assertWritable(raw, { BOT_DIR: dir, BOT_REPO: repo })
     await placeBot({
@@ -495,7 +511,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
       },
     })
     // Before the first launch, so Claude Code does not stop at "new MCP servers found".
-    await approveOwnMcpServers(dir).catch(() => {})
+    if (runsOn === 'claude-code') await approveOwnMcpServers(dir).catch(() => {})
   }
 
   // Its display name goes where Settings > Name keeps it (commands/bot-rename.ts).

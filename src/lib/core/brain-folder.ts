@@ -3,11 +3,12 @@
 // line of <home>/config. Changing it moves nothing; what is made from then on goes to the new folder.
 // brainRoot() (brain-root.ts) is the rule for where; this only describes and sets it.
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import { globalConfigPath, loadGlobalConfig } from '../channels/operator.ts'
 import { setLiveEnvLine } from '../bot/env-file.ts'
+import { cloneQuietly, repoError } from '../../commands/bot-new.ts'
 import { brainRoot } from './brain-root.ts'
 import { defaultHarnessHome } from './harness-home.ts'
 import { expandTilde, tildeify } from './paths.ts'
@@ -68,9 +69,14 @@ export function describeBrainFolder(home: string = defaultHarnessHome(), env: En
 /**
  * Set BRAIN_ROOT in <home>/config, keeping every other line. Refused when SEEYOURAI_BRAIN_ROOT is set
  * (it wins, so the line would do nothing) and for a relative path. Moves nothing; with `create` it makes
- * the folder, and otherwise the folder is left as it is.
+ * the folder, with `repo` it clones an existing brain repository into the folder first, and otherwise
+ * the folder is left as it is.
  */
-export async function setBrainFolder(home: string, path: string, opts: { create?: boolean; env?: Env; userHome?: string } = {}): Promise<BrainFolderInfo> {
+export async function setBrainFolder(
+  home: string,
+  path: string,
+  opts: { create?: boolean; repo?: string; clone?: (repo: string, dir: string) => Promise<boolean>; env?: Env; userHome?: string } = {},
+): Promise<BrainFolderInfo> {
   const env = opts.env ?? process.env
   if (env.SEEYOURAI_BRAIN_ROOT) throw new BrainFolderError('The brain folder is set by the SEEYOURAI_BRAIN_ROOT environment variable, which wins over this setting. Change or unset it where it is set.', 409)
   const typed = path.trim()
@@ -78,7 +84,23 @@ export async function setBrainFolder(home: string, path: string, opts: { create?
   const full = expandTilde(typed, opts.userHome)
   if (!isAbsolute(full)) throw new BrainFolderError('The folder must be a full path (it starts with / or ~), not a relative one.', 400)
   if (existsSync(full) && !statSync(full).isDirectory()) throw new BrainFolderError('That path is a file, not a folder.', 400)
-  if (opts.create) await mkdir(full, { recursive: true })
+  const repo = opts.repo?.trim()
+  if (repo) {
+    const badRepo = repoError(repo)
+    if (badRepo) throw new BrainFolderError(badRepo, 400)
+    if (existsSync(full) && readdirSync(full).length > 0) throw new BrainFolderError('That folder already exists and is not empty.', 400)
+    const existed = existsSync(full)
+    await mkdir(dirname(full), { recursive: true })
+    try {
+      const ok = await (opts.clone ?? cloneQuietly)(repo, full)
+      if (!ok) throw new BrainFolderError('Could not clone that repository.', 400)
+    } catch (e) {
+      if (!existed) rmSync(full, { recursive: true, force: true })
+      throw e instanceof BrainFolderError ? e : new BrainFolderError(e instanceof Error ? e.message : String(e), 400)
+    }
+  } else if (opts.create) {
+    await mkdir(full, { recursive: true })
+  }
   const p = globalConfigPath(home)
   const text = existsSync(p) ? await readFile(p, 'utf8') : ''
   await mkdir(dirname(p), { recursive: true })

@@ -192,7 +192,7 @@ describe('what is true here', () => {
   test('an empty machine', async () => {
     const base = await up()
     const r = (await call(`${base}/api/setup`)).body
-    expect(r).toMatchObject({ bots: [], claude: { installed: true, loggedIn: false }, login: { state: 'idle' }, pull: { state: 'idle' } })
+    expect(r).toMatchObject({ bots: [], claude: { installed: true, loggedIn: false }, login: { state: 'idle' }, pull: { state: 'idle' }, brain: { source: 'default', exists: false } })
     expect(r.needs.map((c: { id: string }) => c.id)).toContain('tmux')
   })
 

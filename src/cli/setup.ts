@@ -48,6 +48,7 @@ const setup: Command = {
         }
       },
       bots: () => declaredBots(SEEYOURAI_HOME, hasSession),
+      brain: { home: SEEYOURAI_HOME },
     }
     if (!atTerminal()) {
       const lines = await missing(d)

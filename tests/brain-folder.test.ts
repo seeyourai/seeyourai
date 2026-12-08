@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { execCapture } from '../src/lib/system/proc.ts'
 import { brainFolderRoutes } from '../src/commands/brain-folder-routes.ts'
 import { stripCredentials } from '../src/lib/core/brain-folder.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
@@ -98,6 +99,34 @@ describe('POST', () => {
   test('403 without full access; 400 without a path', async () => {
     expect((await call('POST', LOGIN, { path: join(user, 'x') })).status).toBe(403)
     expect((await call('POST', FULL, {})).status).toBe(400)
+    expect(config()).toBe('')
+  })
+  test('repo: clones an existing brain git repo and writes BRAIN_ROOT', async () => {
+    const src = join(root, 'src-brain')
+    const bare = join(root, 'remote.git')
+    mkdirSync(join(src, 'bots', 'helperbot'), { recursive: true })
+    writeFileSync(join(src, 'bots', 'helperbot', 'AGENTS.md'), '# helperbot\n')
+    await execCapture(['git', 'init', '-b', 'main', src])
+    await execCapture(['git', '-C', src, 'config', 'user.email', 'test@example.invalid'])
+    await execCapture(['git', '-C', src, 'config', 'user.name', 'Test'])
+    await execCapture(['git', '-C', src, 'add', '.'])
+    await execCapture(['git', '-C', src, 'commit', '-m', 'init'])
+    await execCapture(['git', 'clone', '--bare', src, bare])
+
+    const target = join(user, 'cloned-brain')
+    const { status, json } = await call('POST', FULL, { path: '~/cloned-brain', repo: bare })
+    expect(status).toBe(200)
+    expect(json).toMatchObject({ path: '~/cloned-brain', source: 'config', exists: true, isGitRepo: true, remote: bare, contents: { bots: 1, boards: 0, skills: 0 } })
+    expect(existsSync(join(target, 'bots', 'helperbot', 'AGENTS.md'))).toBe(true)
+    expect(config()).toContain(`BRAIN_ROOT=${target}\n`)
+  })
+  test('repo: refuses non-empty folder, bad repo address, or when env overrides', async () => {
+    const nonEmpty = join(user, 'full')
+    mkdirSync(nonEmpty, { recursive: true })
+    writeFileSync(join(nonEmpty, 'file'), 'x')
+    expect((await call('POST', FULL, { path: nonEmpty, repo: 'https://github.com/example/brain.git' })).status).toBe(400)
+    expect((await call('POST', FULL, { path: join(user, 'b'), repo: 'ext::sh -c true' })).status).toBe(400)
+    expect((await call('POST', FULL, { path: join(user, 'b'), repo: 'https://github.com/example/brain.git' }, { SEEYOURAI_BRAIN_ROOT: join(user, 'env-b') })).status).toBe(409)
     expect(config()).toBe('')
   })
 })

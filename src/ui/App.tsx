@@ -52,7 +52,8 @@ export interface Route {
 }
 
 export function parseRoute(pathname: string): Route {
-  const [rawPath, rawQuery] = pathname.split('?')
+  const [withoutHash] = pathname.split('#')
+  const [rawPath, rawQuery] = (withoutHash ?? '').split('?')
   const p = rawPath || '/'
   const query = new URLSearchParams(rawQuery ?? '')
 
