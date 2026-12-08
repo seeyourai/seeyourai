@@ -68,6 +68,7 @@ export const STAGES = {
     env: root => ({ HOME: `${root}/home`, SEEYOURAI_HOME: `${root}/home/.seeyourai`, SEEYOURAI_TEST_HOME: `${root}/home/.seeyourai`, CLAUDE_CONFIG_DIR: `${root}/home/.claude` }),
   },
   'lead-bot': { host: 'demo-host', port: 4389, about: 'gardenbot is the lead bot, helperbot is shown as "Garden helper" (letters GH), tripbot is plain' },
+  'terminal-attach': { host: 'demo-host', port: 4389, about: 'helperbot running with a short pane, and the command to open its tmux session on this computer' },
   settings: { host: 'demo-host', port: 4389, about: 'bots in their own colours, and Telegram set up on one, off on another' },
   'own-avatar': { module: 'settings', arg: 'own-avatar', host: 'demo-host', port: 4389, about: 'four bots with a picture each; helperbot wears a model of its own (the skeleton buddy), alphabot Eye-bot' },
   renamed: { module: 'settings', arg: 'renamed', host: 'demo-host', port: 4389, about: 'helperbot renamed: every page shows it as "Garden helper", its ID (folder, mail address) still helperbot' },

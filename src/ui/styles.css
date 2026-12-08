@@ -1393,3 +1393,6 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 .chat-schedule .chat-event-line { justify-content: center; flex-wrap: wrap; }
 .chat-schedule .chat-event-who { max-width: none; white-space: normal; text-align: center; }
 .chat-schedule .chat-event-time { margin-left: 0; }
+
+/* Terminal: the line that says how to open the same session at a terminal. */
+.attach-cmd { background: var(--raised); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }

@@ -6,7 +6,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { buildManifest, shortHost } from '../src/commands/static-routes.ts'
@@ -113,7 +113,11 @@ describe('the terminal viewer', () => {
   })
 
   test('a stopped bot reads as stopped; it cannot be killed or typed into', async () => {
-    expect(json((await call('/api/terminal/beta')).body)).toEqual({ bot: 'beta', session: 'beta', running: false, adhoc: false, text: '' })
+    const beta = json((await call('/api/terminal/beta')).body) as { attach: { host: string; command: string } }
+    expect(beta).toMatchObject({ bot: 'beta', session: 'beta', running: false, adhoc: false, text: '' })
+    // The command to open that session at a terminal on this computer comes from the server.
+    expect(beta.attach.host).toBe(hostname().split('.')[0] || hostname())
+    expect(beta.attach.command).toMatch(/^tmux (-S \S+ )?attach -t =beta$/)
     expect(await call('/api/terminal/nope')).toMatchObject({ status: 404, body: `{"error":"unknown bot or session 'nope'"}` })
     expect((await call('/api/terminal/beta/kill')).status).toBe(405)
     expect((await call('/api/terminal/beta/kill', { method: 'POST' })).status).toBe(403)
