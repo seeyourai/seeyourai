@@ -17,9 +17,31 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('.chat-scroll')`,
     final: `!document.querySelector('[data-testid="right-now"]') && !document.querySelector('[data-testid="right-now-line"]') && !document.body.innerText.includes('queued') && document.querySelector('.chat-scroll').getBoundingClientRect().height >= 844 * 0.6 - 1`,
   }),
-  shot('right-now-desktop', "A bot's Chat on a wide screen with Right now beside it: the cards it is working on, helpers running, what it finished today and what is next", 'board', {
+  shot('right-now-desktop', "A bot's Chat on a wide screen with Right now beside it: the cards it is working on, helpers running, what it finished today and what is next. A drag handle between the chat and the pane sets the pane's width (here dragged wider, then double-clicked back)", 'board', {
     path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, answer: twoHelpers,
     ready: `${drawn} && ${panelOpen} && !!document.querySelector('[data-testid="right-now-running"]') && ${text('started 12 min ago')}`,
+    act: async page => {
+      const width = async () => await page.evaluate(`document.querySelector('[data-testid="right-now"]').getBoundingClientRect().width`) as number
+      const h = await page.getByRole('separator', { name: 'Resize Right now' }).boundingBox()
+      if (!h || h.height < 200) throw new Error(`Right now's handle is missing or flat (${h ? Math.round(h.height) : 0}px)`)
+      const w0 = await width()
+      const x = h.x + Math.max(h.width / 2, 1), y = h.y + Math.min(400, h.height / 2)
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      for (let i = 1; i <= 8; i++) await page.mouse.move(x - (80 * i) / 8, y)
+      await page.mouse.up()
+      const w1 = await width()
+      if (!(w1 > w0 + 40)) throw new Error(`Right now did not widen: ${w0} -> ${w1}`)
+      // The separator itself is a zero-width line; the grip on it is the visible handle a double-click hits.
+      // The width comes back on the next paint (the remembered default), so wait for that rather than the click returning.
+      await page.getByRole('separator', { name: 'Resize Right now' }).locator('div').dblclick()
+      await page.waitForFunction(start => {
+        const w = document.querySelector('[data-testid="right-now"]')?.getBoundingClientRect().width ?? 0
+        return Math.abs(w - start) <= 8
+      }, w0)
+      const w2 = await width()
+      if (Math.abs(w2 - w0) > 8) throw new Error(`a double-click did not put the width back: ${w0} -> ${w2}`)
+    },
     final: `!document.querySelector('[data-testid="right-now-line"]') && document.querySelectorAll('[data-testid="right-now-working"] [data-testid="right-now-card"]').length === 2 && document.querySelectorAll('[data-testid="right-now-next"] [data-testid="right-now-card"]').length === 3`,
   }),
   shot('right-now-collapsed-desktop', 'Right now folded away: a thin rail with the button that opens it, and the chat takes the width', 'board', {

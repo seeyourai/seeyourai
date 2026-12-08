@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { ComponentType, ReactNode } from 'react'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
-import { LIST_WIDTH, clampWidth, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../src/ui/panel-widths.ts'
+import { LIST_WIDTH, RIGHT_NOW_WIDTH, clampWidth, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../src/ui/panel-widths.ts'
 
 describe('panel widths', () => {
   test('nothing saved, or text that is not a number: the default', () => {
@@ -25,6 +25,9 @@ describe('panel widths', () => {
     expect(readWidth(kv, LIST_WIDTH)).toBe(400)
     expect(resetWidth(kv, LIST_WIDTH)).toBe(320)
     expect(readWidth(kv, LIST_WIDTH)).toBe(320)
+    expect(readWidth(memoryKV(), RIGHT_NOW_WIDTH)).toBe(300)
+    expect(saveWidth(kv, RIGHT_NOW_WIDTH, 360)).toBe(360)
+    expect(resetWidth(kv, RIGHT_NOW_WIDTH)).toBe(300)
   })
   test('px and percent of a group agree', () => {
     expect(toPercent(320, 1280)).toBe(25)
