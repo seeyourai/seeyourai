@@ -27,7 +27,7 @@ import type { Command } from './command.ts'
 
 const schedule: Command = {
   name: 'schedule',
-  help: ['  seeyourai schedule <agent> <name>    run one schedule now'],
+  help: ['  seeyourai schedule <agent> <name>    [this agent\'s folder] run one schedule now'],
   run: cmdSchedule,
 }
 
@@ -44,11 +44,16 @@ async function cmdSchedule(args: string[]): Promise<void> {
 const schedules: Command = {
   name: 'schedules',
   help: [
-    "  seeyourai schedules [--bots-dir DIR] [--json]   list every agent's cron schedules, and the last run of those that are followed",
-    '  seeyourai schedules add <agent> --title T --cron "M H D Mo W" --prompt P   make a schedule (a file in the agent\'s schedules/); refuses a taken name',
-    '  seeyourai schedules remove <agent> <name>   move a schedule to schedules/.trash/ (kept, not erased)',
-    '  seeyourai schedules tracked <agent> on|off   follow its typed schedules: read in its transcript if each one was done (docs/SCHEDULES.md)',
-    '  seeyourai schedules channel <agent> on|off   the same, and send them by channel instead of typing them; needs a restart',
+    "  seeyourai schedules [--bots-dir DIR] [--json]   [whole computer] list every agent's cron schedules, and the last run of those that are followed",
+    '  seeyourai schedules add <agent> --title T --cron "M H D Mo W" --prompt P   [this agent\'s folder] make a schedule (a file in the agent\'s schedules/); refuses a taken name',
+    '  seeyourai schedules remove <agent> <name>   [this agent\'s folder] move a schedule to schedules/.trash/ (kept, not erased)',
+    '  seeyourai schedules tracked <agent> on|off   [this agent\'s config] rewrites <agent>.env outside its folder; follow its typed schedules in its transcript (no restart needed)',
+    '  seeyourai schedules channel <agent> on|off   [this agent\'s config] rewrites <agent>.env outside its folder and .mcp.json; send schedules by channel when idle and follow them; needs a restart',
+    '     How schedules work: each schedule is schedules/<name>.md in the agent\'s folder with YAML frontmatter (name:,',
+    '     cron: 5-field local wall-clock, optional enabled: false to pause, optional ack: required) and prompt body (<15 KB).',
+    '     One machine-wide tick (seeyourai tick, every minute) injects due prompts into the running session (skipped if stopped).',
+    '     Delivery modes (SCHEDULE_DELIVERY in <agent>.env): type (default, typed at once), tracked (typed when idle, followed),',
+    '     channel (via scheduler MCP channel when idle, followed; needs a restart).',
   ],
   run: cmdSchedules,
 }
@@ -92,9 +97,9 @@ const journal: Command = {
   name: 'journal',
   startsDaemon: false,
   help: [
-    '  seeyourai journal <agent> --consolidate [--dry-run]   gather what is new by topic, as the daily pass does',
-    '  seeyourai journal <agent> --rebuild --since YYYY-MM-DD (--dry-run | --confirm-calls N)   archive the notes and write them again from the conversations',
-    '  seeyourai journal <agent> [--dry-run] [--since YYYY-MM-DD] [--show]   gist notes of past conversations: run what is due / backfill / print (docs/talk-journal.md)',
+    '  seeyourai journal <agent> --consolidate [--dry-run]   [this agent\'s folder] gather what is new by topic, as the daily pass does',
+    '  seeyourai journal <agent> --rebuild --since YYYY-MM-DD (--dry-run | --confirm-calls N)   [this agent\'s folder] archive the notes and write them again from the conversations',
+    '  seeyourai journal <agent> [--dry-run] [--since YYYY-MM-DD] [--show]   [this agent\'s folder] gist notes of past conversations: run what is due / backfill / print',
   ],
   run: cmdJournal,
 }
@@ -158,7 +163,7 @@ export function spawnJournalWorker(bot: string): void {
 const tick: Command = {
   name: 'tick',
   unattended: true,
-  help: ['  seeyourai tick                       machine tick (walk agents, fire due schedules)'],
+  help: ['  seeyourai tick                       [whole computer] machine tick (walk agents, fire due schedules)'],
   run: cmdTick,
 }
 
@@ -187,7 +192,7 @@ const installCron: Command = {
   name: 'install-cron',
   // Writing a crontab line or a LaunchAgent needs no dashboard; the first tick starts it.
   startsDaemon: false,
-  help: ['  seeyourai install-cron               install the machine-wide tick (macOS: a LaunchAgent; Linux: a crontab line)'],
+  help: ['  seeyourai install-cron               [whole computer] install the machine-wide tick (macOS: a LaunchAgent; Linux: a crontab line)'],
   run: cmdInstallCron,
 }
 

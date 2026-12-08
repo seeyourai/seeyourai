@@ -9,10 +9,10 @@ const boards: Command = {
   name: 'boards',
   startsDaemon: false,
   help: [
-    '  seeyourai boards move [--dry-run] [--bot NAME]   copy each agent\'s backlog/ into the install\'s boards folder (a space per agent), check every file, and leave the old folder as it was',
-    '  seeyourai boards list                    every board: prefix, cards, and the agents that work on it',
-    '  seeyourai boards new <name> [--prefix P]  make a board (its prefix is checked against every other board)',
-    '  seeyourai boards use <agent> <board|default>  which board an agent works on (default = the shared one); nothing is moved or deleted',
+    '  seeyourai boards move [--dry-run] [--bot NAME]   [whole computer] copy each agent\'s backlog/ into the install\'s boards folder (a space per agent), check every file, and leave the old folder as it was',
+    '  seeyourai boards list                    [whole computer] every board: prefix, cards, and the agents that work on it',
+    '  seeyourai boards new <name> [--prefix P]  [whole computer] make a board (its prefix is checked against every other board)',
+    '  seeyourai boards use <agent> <board|default>  [this agent\'s config] rewrites <agent>.env outside its folder; which board an agent works on (default = the shared one); nothing is moved or deleted',
     '     The folder is <brain root>/boards; the brain root is SEEYOURAI_BRAIN_ROOT or BRAIN_ROOT in ~/.seeyourai/config, else ~/.seeyourai/brain.',
   ],
   run: async args => {

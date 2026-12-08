@@ -364,4 +364,26 @@ describe('stop and remove', () => {
     expect(existsSync(join(home, 'bots', 'demo.env'))).toBe(false)
     expect(existsSync(up)).toBe(true)
   })
+
+  test('--help all marks command scopes, .env rewrites, and restart requirements', async () => {
+    const r = await cli(['--help', 'all'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain("[this agent's folder]")
+    expect(r.stdout).toContain("[this agent's config]")
+    expect(r.stdout).toContain('[whole computer]')
+    expect(r.stdout).toContain('rewrites <agent>.env outside its folder')
+    expect(r.stdout).toContain('needs a restart')
+  })
+
+  test('schedules --help includes key schedule reference points', async () => {
+    const r = await cli(['schedules', '--help'])
+    expect(r.code).toBe(0)
+    expect(r.stdout).toContain('schedules/<name>.md')
+    expect(r.stdout).toContain('cron:')
+    expect(r.stdout).toContain('enabled: false')
+    expect(r.stdout).toContain('seeyourai tick')
+    expect(r.stdout).toContain('SCHEDULE_DELIVERY')
+    expect(r.stdout).toContain('rewrites <agent>.env outside its folder')
+    expect(r.stdout).toContain('needs a restart')
+  })
 })

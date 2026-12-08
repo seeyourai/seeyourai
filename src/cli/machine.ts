@@ -27,7 +27,7 @@ import type { Command } from './command.ts'
 
 const spawnSessionCmd: Command = {
   name: 'spawn-session',
-  help: ['  seeyourai spawn-session <dir> [prompt]  detached remote-control session'],
+  help: ['  seeyourai spawn-session <dir> [prompt]  [whole computer] detached remote-control session'],
   run: cmdSpawnSession,
 }
 
@@ -38,7 +38,7 @@ async function cmdSpawnSession(args: string[]): Promise<void> {
 
 const spawnWorktreeCmd: Command = {
   name: 'spawn-worktree',
-  help: ['  seeyourai spawn-worktree <repo> <branch> [prompt]  worktree + session'],
+  help: ['  seeyourai spawn-worktree <repo> <branch> [prompt]  [whole computer] worktree + session'],
   run: cmdSpawnWorktree,
 }
 
@@ -55,7 +55,7 @@ const update: Command = {
   help: [
     '  seeyourai update [--check] [--yes] [--force] [--version vYYYY.M.N | --latest | <ref>]',
     '  seeyourai update --app [--force]',
-    '                                       update this install. The latest release is the default;',
+    '                                       [whole computer] update this install. The latest release is the default;',
     '                                       --version names one (v2026.12.1 or 2026.12.1; a beta such',
     '                                       as v2026.12.2-beta.1 only when named). Without a terminal,',
     '                                       --yes is needed. Agents are never restarted: each picks the',
@@ -160,7 +160,7 @@ const migrate: Command = {
   name: 'migrate',
   startsDaemon: false,
   help: [
-    '  seeyourai migrate [--dry-run]       apply the numbered migrations this install has not had yet',
+    '  seeyourai migrate [--dry-run]       [whole computer] apply the numbered migrations this install has not had yet',
     '                                       (`seeyourai update` runs this after the new version is in',
     '                                       place). Each is recorded in ~/.seeyourai/brain.json once done;',
     '                                       one that fails stops the run and is tried again next time.',
@@ -180,7 +180,7 @@ const version: Command = {
   name: 'version',
   aliases: ['-v', '--version'],
   startsDaemon: false,
-  help: ['  seeyourai version | --help'],
+  help: ['  seeyourai version | --help           [whole computer]'],
   run: async () => void process.stdout.write(`seeyourai ${harnessVersion()}\n`),
 }
 
@@ -190,7 +190,7 @@ const uninstallCmd: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai uninstall [--dry-run] [--yes] [--purge]',
-    '                                       remove what install put down: the tick (only its own crontab',
+    '                                       [whole computer] remove what install put down: the tick (only its own crontab',
     '                                       lines), every agent stopped one at a time and its service put away,',
     '                                       the dashboard service or background process, the command and its',
     '                                       <agent> shortcuts, the PATH line, ~/.seeyourai/runtime. Lists all of',

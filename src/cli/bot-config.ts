@@ -30,7 +30,7 @@ import { cliOwnerRefusal, leadNamed, leadBot, LeadError, leadHasFullScope, setLe
 const status: Command = {
   name: 'status',
   botVerb: true,
-  help: ['  seeyourai agent status [agent] [--json]  per-agent, per-channel connection state (declared vs actually connected)'],
+  help: ['  seeyourai agent status [agent] [--json]  [this agent\'s config] per-agent, per-channel connection state (declared vs actually connected)'],
   run: cmdStatus,
 }
 
@@ -62,7 +62,7 @@ async function cmdStatus(args: string[]): Promise<void> {
 const info: Command = {
   name: 'info',
   botVerb: true,
-  help: ['  seeyourai agent info [agent]         show system + network info, and one/all agent configs'],
+  help: ['  seeyourai agent info [agent]         [whole computer] show system + network info, and one/all agent configs'],
   run: cmdInfo,
 }
 
@@ -73,7 +73,7 @@ async function cmdInfo(args: string[]): Promise<void> {
 const config: Command = {
   name: 'config',
   botVerb: true,
-  help: ['  seeyourai agent config <agent> [list|get KEY|set KEY=VAL|unset KEY]'],
+  help: ['  seeyourai agent config <agent> [list|get KEY|set KEY=VAL|unset KEY]  [this agent\'s config] rewrites <agent>.env outside its folder; most keys apply on next restart'],
   run: cmdConfig,
 }
 
@@ -126,7 +126,7 @@ const rename: Command = {
   botVerb: true,
   help: [
     '  seeyourai agent rename <agent> "<New name>"',
-    '                                       the name people see for it (BOT_DISPLAY_NAME); its ID, folder and mail',
+    '                                       [this agent\'s config] rewrites BOT_DISPLAY_NAME in <agent>.env outside its folder; its ID, folder and mail',
     '                                       address stay the same, nothing restarts; "" shows the ID again',
   ],
   run: cmdRename,
@@ -152,8 +152,8 @@ const renameId: Command = {
   botVerb: true,
   help: [
     '  seeyourai agent rename-id <agent> <new username> [--dry-run] [--reuse-retired-id]',
-    '                                       change the username (what people @ and mail); its ID, folder and session stay,',
-    '                                       and the old username is dropped (mail to it bounces). --dry-run lists what would change',
+    '                                       [this agent\'s config] rewrites <agent>.env outside its folder; change the username (what people @ and mail);',
+    '                                       its ID, folder and session stay, and the old username is dropped (mail to it bounces). --dry-run lists what would change',
   ],
   run: cmdRenameId,
 }
@@ -177,10 +177,10 @@ const lead: Command = {
   botVerb: true,
   help: [
     '  seeyourai agent lead [<agent> | --clear]',
-    '                                       your main agent: pinned first on the dashboard; one at most, never a gate.',
+    '                                       [whole computer] your main agent: pinned first on the dashboard; one at most, never a gate.',
     '                                       No argument shows it; --clear removes it',
     '  seeyourai agent lead <agent> --full-scope | --no-full-scope',
-    '                                       let the lead agent ask to change every agent\'s model, effort and restart',
+    '                                       [whole computer] let the lead agent ask to change every agent\'s model, effort and restart',
     '                                       (each change waits for your OK); only you, at your own terminal',
   ],
   run: cmdLead,
@@ -227,8 +227,9 @@ const provider: Command = {
   botVerb: true,
   help: [
     '  seeyourai agent provider <agent> [claude | ollama [--model NAME] [--context N] [--replies tool|fallback|text]] [--fix-cmd]',
-    '                                       what it runs on, and changing that (what is left out stays; --fix-cmd also changes BOT_CMD to suit)',
-    '  seeyourai agent provider <agent> models  the models it could use',
+    '                                       [this agent\'s config] rewrites <agent>.env outside its folder; what it runs on, and changing that',
+    '                                       (what is left out stays; --fix-cmd also changes BOT_CMD to suit); needs a restart',
+    '  seeyourai agent provider <agent> models  [this agent\'s config] the models it could use',
   ],
   run: cmdProvider,
 }
@@ -257,7 +258,7 @@ async function cmdProvider(args: string[]): Promise<void> {
 const access: Command = {
   name: 'access',
   botVerb: true,
-  help: ['  seeyourai agent access <agent> [list|pair <code>|deny <code>|add <id>|remove <id>|policy <mode>]'],
+  help: ['  seeyourai agent access <agent> [list|pair <code>|deny <code>|add <id>|remove <id>|policy <mode>]  [this agent\'s config] Telegram pairing state'],
   run: cmdAccess,
 }
 
@@ -278,9 +279,9 @@ const permissions: Command = {
   botVerb: true,
   help: [
     '  seeyourai agent permissions <agent> [auto|bypass]',
-    '                                       how it answers permission prompts: auto (the default: risky actions are checked)',
-    '                                       or bypass (--dangerously-skip-permissions: nothing is checked; you type the agent\'s',
-    '                                       name to confirm, and an agent cannot); applies on its next restart',
+    '                                       [this agent\'s config] rewrites PERMISSIONS in <agent>.env outside its folder; how it answers permission prompts:',
+    '                                       auto (risky actions checked) or bypass (nothing checked; you type the agent\'s name, an agent cannot);',
+    '                                       applies on its next restart',
   ],
   run: cmdPermissions,
 }

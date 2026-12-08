@@ -202,15 +202,23 @@ describe('templates', () => {
     expect(existsSync(join(dir, 'memory'))).toBe(false)
   })
 
-  test('each template renders', () => {
+  test('each template renders with the scope rule', () => {
     for (const t of TEMPLATES) {
       const md = renderAgentsMd('helperbot', 'Does a job.', t)
+      expect(md).toContain('## Where you make changes')
+      expect(md).toContain('Change only your own folder')
+      expect(md).toContain('built-in scheduler')
+      expect(md).toContain('wait for a yes')
       expect(md).toContain('## First conversation')
       expect(md).toContain('## Memory')
       if (t.section) expect(md).toContain(t.section.split('\n')[0]!)
     }
+    expect(renderAgentsMd('helperbot', 'x')).toContain('## Where you make changes')
     expect(renderAgentsMd('helperbot', 'x', findTemplate('project') as never)).toContain('what\'s up?')
     expect(renderAgentsMd('helperbot', 'x', findTemplate('researcher') as never)).toContain('do not change code')
+    const skill = readFileSync(join(import.meta.dir, '..', '.agents', 'skills', 'seeyourai', 'SKILL.md'), 'utf8')
+    expect(skill).toContain('## Where you make changes')
+    expect(skill).toContain('wait for a yes')
   })
 
   test('a template writes its starter files and its section into a new bot', async () => {

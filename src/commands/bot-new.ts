@@ -33,7 +33,7 @@ import type { MachineCheck } from './machine-check.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
 import { newSpace } from '../lib/bot/board-manage.ts'
 import { getBoardsRoot } from '../lib/bot/board-spaces.ts'
-import { findTemplate, type BotTemplate } from '../lib/bot/bot-templates.ts'
+import { findTemplate, SCOPE_SECTION, type BotTemplate } from '../lib/bot/bot-templates.ts'
 import { applyHarnessToEnv, type HarnessProbe, type RunsOn } from './bot-harness.ts'
 
 export type Where = 'new' | 'existing' | 'repo'
@@ -366,6 +366,7 @@ dashboard.
 
 ${purpose || `(Not written yet. Ask the person who runs you what ${name} is for, and write it here.)`}
 
+${SCOPE_SECTION}
 ${template?.section ? `${template.section}\n` : ''}## Memory
 
 Save durable facts to \`memory/\`, one fact per file, with one line each in
