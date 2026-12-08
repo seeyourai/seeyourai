@@ -12,10 +12,11 @@
 import { useSyncExternalStore, type CSSProperties } from 'react'
 import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from './ui/avatar.tsx'
 import { avatarColors } from '../avatar/avatar-color.ts'
-import { botPictureOf, picturesVersion, qualify, subscribePictures } from '../bot-identity.ts'
+import { botDisplayName, botPictureOf, namesVersion, picturesVersion, qualify, subscribeNames, subscribePictures } from '../bot-identity.ts'
 import { decidePicture, STILL_FRAMES, STILLS_URL, type PictureLook } from '../bot-picture.ts'
 import { PICTURE_INK } from '../../lib/bot/picture.ts'
 import type { BotStatusKind } from '../bot-status.ts'
+import { StarIcon } from 'lucide-react'
 import { cn } from 'cn'
 
 export type PictureSize = 'xs' | 'sm' | 'md' | 'lg'
@@ -35,6 +36,8 @@ const BADGE: Record<PictureSize, string> = {
   md: 'group-data-[size=default]/avatar:size-3',
   lg: 'group-data-[size=default]/avatar:size-4',
 }
+/** The lead star's size: a little over a quarter of the picture. */
+const STAR: Record<PictureSize, string> = { xs: 'size-2.5', sm: 'size-3', md: 'size-4', lg: 'size-5' }
 const DOT: Record<PictureStatus, string> = {
   online: 'bg-ok',
   working: 'bg-ok motion-safe:animate-pulse',
@@ -69,7 +72,7 @@ export function PictureFace({ look, size, bot }: { look: PictureLook; size: Pict
  * `bot`: the name the page knows it by (`name@host` for a bot on another computer), or `bot` + `host`.
  * `picture` / `emoji` override what the fleet reported (the picker's preview). `status`: the corner mark.
  */
-export function BotPicture({ bot, host, size = 'md', status, picture, emoji, still, className }: {
+export function BotPicture({ bot, host, size = 'md', status, picture, emoji, still, lead, className }: {
   bot: string
   host?: string | null
   size?: PictureSize
@@ -78,16 +81,29 @@ export function BotPicture({ bot, host, size = 'md', status, picture, emoji, sti
   emoji?: string | null
   /** The version of its own avatar's still; absent = what the fleet reported, null = none (Eye-bot). */
   still?: string | null
+  /** The lead bot: a small star on the picture. */
+  lead?: boolean
   className?: string
 }) {
   // A saved choice re-draws every picture of the bot at once.
   useSyncExternalStore(subscribePictures, picturesVersion, picturesVersion)
+  useSyncExternalStore(subscribeNames, namesVersion, namesVersion)
   const known = botPictureOf(qualify(bot, host)) ?? botPictureOf(bot)
-  const look = decidePicture({ bot: qualify(bot, host), picture: picture !== undefined ? picture : known?.picture, emoji: emoji !== undefined ? emoji : known?.emoji, still: still !== undefined ? still : known?.still })
-  return (
-    <Avatar className={cn(BOX[size], className)} aria-hidden data-testid="bot-picture" data-kind={look.kind} data-own={look.kind === 'avatar' && look.own ? 'yes' : undefined} data-chosen={look.chosen ? 'yes' : 'no'} data-pic-size={size}>
+  const look = decidePicture({ bot: qualify(bot, host), picture: picture !== undefined ? picture : known?.picture, emoji: emoji !== undefined ? emoji : known?.emoji, still: still !== undefined ? still : known?.still, displayName: botDisplayName(qualify(bot, host)) || botDisplayName(bot) })
+  const avatar = (
+    <Avatar className={cn(BOX[size], lead ? undefined : className)} aria-hidden data-testid="bot-picture" data-kind={look.kind} data-own={look.kind === 'avatar' && look.own ? 'yes' : undefined} data-chosen={look.chosen ? 'yes' : 'no'} data-pic-size={size}>
       <PictureFace look={look} size={size} bot={qualify(bot, host)} />
       {status && <AvatarBadge className={cn(DOT[status], BADGE[size])} data-testid="bot-picture-status" data-status={status} />}
     </Avatar>
+  )
+  if (!lead) return avatar
+  // The star sits on the top left: the status mark has the bottom right, a count or "needs you" dot the top right.
+  return (
+    <span className={cn('relative inline-flex flex-none', className)} data-testid="lead-picture">
+      {avatar}
+      <span aria-hidden className={cn('absolute -top-1 -left-1 flex items-center justify-center rounded-full bg-warn text-(--on-brand) ring-2 ring-sidebar', STAR[size])} data-testid="lead-star">
+        <StarIcon className="size-full p-[2px]" fill="currentColor" />
+      </span>
+    </span>
   )
 }

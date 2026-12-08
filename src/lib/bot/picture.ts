@@ -59,6 +59,18 @@ export function initialsOf(bot: string): string {
   return (gs.slice(0, 2).join('') || '?').toLocaleUpperCase()
 }
 
+/**
+ * The letters a bot wears from the name people see for it (its display name): the first letters of its first two
+ * words ("Garden helper" is GH), or the first two letters of a single word ("Sprout" is SP). With no display
+ * name, or none that has a letter, the ID's (initialsOf).
+ */
+export function initialsOfName(bot: string, displayName?: string | null): string {
+  const words = (displayName ?? '').split(/\s+/).map(w => graphemes(w).find(g => /^[\p{L}\p{N}]/u.test(g)) ?? '').filter(Boolean)
+  if (words.length >= 2) return (words[0]! + words[1]!).toLocaleUpperCase()
+  if (words.length === 1) return initialsOf(displayName!.trim())
+  return initialsOf(bot)
+}
+
 /** FNV-1a with murmur3's finalizer: every bit of the name moves every bit of the result. */
 function hash32(s: string): number {
   let h = 0x811c9dc5

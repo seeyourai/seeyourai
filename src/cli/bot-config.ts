@@ -24,6 +24,7 @@ import { PROVIDER_USAGE, setProvider, showModels, showProvider } from './provide
 import { cliBypassRefusal, describeMode, PermissionsError, readPermissionState, setPermissions } from '../commands/bot-permissions.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import { RenameError, renameBot } from '../commands/bot-rename.ts'
+import { leadNamed, leadBot, LeadError, setLeadBot } from '../lib/bot/lead-bot.ts'
 
 const status: Command = {
   name: 'status',
@@ -138,6 +139,39 @@ async function cmdRename(args: string[]): Promise<void> {
     say([kept ? `${id} is now shown as "${kept}" (its ID stays ${id}).` : `${id} is shown by its ID again.`])
   } catch (e) {
     die(e instanceof RenameError || e instanceof Error ? e.message : String(e))
+  }
+}
+
+const LEAD_USAGE = 'usage: seeyourai bot lead [<bot> | --clear]   (no argument shows the lead bot)'
+
+const lead: Command = {
+  name: 'lead',
+  botVerb: true,
+  help: [
+    '  seeyourai bot lead [<bot> | --clear]',
+    '                                       your main bot: pinned first on the dashboard; one at most, never a gate.',
+    '                                       No argument shows it; --clear removes it',
+  ],
+  run: cmdLead,
+}
+
+async function cmdLead(args: string[]): Promise<void> {
+  if (args.length > 1) die(LEAD_USAGE)
+  try {
+    if (args[0] === '--clear') {
+      await setLeadBot(SEEYOURAI_HOME, BOTS_DIR, null)
+      say(['No lead bot now.'])
+    } else if (args[0]) {
+      if (args[0].startsWith('-')) die(LEAD_USAGE)
+      await setLeadBot(SEEYOURAI_HOME, BOTS_DIR, args[0])
+      say([`${args[0]} is now your lead bot.`])
+    } else {
+      const now = leadBot(SEEYOURAI_HOME, BOTS_DIR)
+      const named = leadNamed(SEEYOURAI_HOME)
+      say([now ? `Your lead bot is ${now}.` : named ? `No lead bot: ${named} no longer exists. Pick one with: seeyourai bot lead <bot>` : 'No lead bot. Pick one with: seeyourai bot lead <bot>'])
+    }
+  } catch (e) {
+    die(e instanceof LeadError || e instanceof Error ? e.message : String(e))
   }
 }
 
@@ -267,4 +301,4 @@ async function cmdIdleFit(args: string[]): Promise<void> {
   }
 }
 
-export const botConfigCommands: Command[] = [status, info, config, rename, provider, permissions, access, idleFit]
+export const botConfigCommands: Command[] = [status, info, config, rename, lead, provider, permissions, access, idleFit]
