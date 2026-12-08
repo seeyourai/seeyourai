@@ -6,6 +6,8 @@
 import { Fragment } from 'react'
 import { badgeText, OTHER_LABEL, type MenuItem } from '../nav.ts'
 import { Link } from './bot-parts.tsx'
+import { Badge } from './ui/badge.tsx'
+import { Button } from './ui/button.tsx'
 import { useSidebar } from './ui/sidebar.tsx'
 
 /** What the last rows of the menu do to the page: step back or forward through where this window has been,
@@ -21,6 +23,9 @@ export const pageActions: PageActions = {
 }
 
 /** The pages part of the open menu: the places, the "Other" label and its pages (all at one level), then Back, Forward and Reload. Nothing is fetched or remembered here. */
+/** A row of the menu: 44px, the icon and the label, the current page marked by a brand edge. */
+const ROW = 'menu-i h-11 w-full justify-start gap-3 rounded-lg px-3 text-[15px] hover:bg-muted data-[on=true]:bg-muted data-[on=true]:text-foreground data-[on=true]:shadow-[inset_2px_0_0_var(--brand)]'
+
 export function MenuPanel({ items, id, onPick, actions }: { items: readonly MenuItem[]; id: string; onPick?: () => void; actions: PageActions }) {
   const controls = [
     { key: 'back', icon: '←', label: 'Back', run: actions.back },
@@ -28,22 +33,24 @@ export function MenuPanel({ items, id, onPick, actions }: { items: readonly Menu
     { key: 'reload', icon: '↻', label: 'Reload', run: actions.reload },
   ]
   return (
-    <nav className="menu-panel" id={id} aria-label="Menu" onClick={e => { if ((e.target as Element).closest('a')) onPick?.() }}>
+    <nav className="menu-panel flex flex-col" id={id} aria-label="Menu" onClick={e => { if ((e.target as Element).closest('a')) onPick?.() }}>
       {items.map((i, n) => (
         <Fragment key={i.id}>
-          {i.group === 'other' && items[n - 1]?.group !== 'other' && <div className="menu-label" role="presentation">{OTHER_LABEL}</div>}
-          <Link className={`menu-i${i.current ? ' on' : ''}`} to={i.href} current={i.current === 'location' ? 'location' : i.current === 'page'}>
-            <span className="ic" aria-hidden>{i.icon}</span>
-            <span className="l">{i.label}</span>
-            {i.badge > 0 && <span className="menu-badge" aria-label={`${i.badge} waiting`}>{badgeText(i.badge)}</span>}
-          </Link>
+          {i.group === 'other' && items[n - 1]?.group !== 'other' && <div className="menu-label mt-1.5 border-t border-border/50 px-3 pt-3 pb-1 text-[11px] tracking-[0.08em] text-faint uppercase" role="presentation">{OTHER_LABEL}</div>}
+          <Button asChild variant="ghost" className={`${ROW}${i.current ? ' on' : ''}`} data-on={!!i.current}>
+            <Link to={i.href} current={i.current === 'location' ? 'location' : i.current === 'page'}>
+              <span className="ic w-[22px] flex-none text-center" aria-hidden>{i.icon}</span>
+              <span className="l min-w-0 flex-1 text-left">{i.label}</span>
+              {i.badge > 0 && <Badge variant="count" className="menu-badge" aria-label={`${i.badge} waiting`}>{badgeText(i.badge)}</Badge>}
+            </Link>
+          </Button>
         </Fragment>
       ))}
       {controls.map((c, n) => (
-        <button key={c.key} type="button" className={`menu-i ctl ${c.key}${n === 0 ? ' first' : ''}`} onClick={() => { onPick?.(); c.run() }}>
-          <span className="ic" aria-hidden>{c.icon}</span>
-          <span className="l">{c.label}</span>
-        </button>
+        <Button key={c.key} type="button" variant="ghost" className={`${ROW} ctl ${c.key}${n === 0 ? ' first mt-1.5 rounded-t-none border-t border-border/50' : ''}`} onClick={() => { onPick?.(); c.run() }}>
+          <span className="ic w-[22px] flex-none text-center" aria-hidden>{c.icon}</span>
+          <span className="l min-w-0 flex-1 text-left">{c.label}</span>
+        </Button>
       ))}
     </nav>
   )
@@ -55,14 +62,14 @@ export function MenuPanel({ items, id, onPick, actions }: { items: readonly Menu
 export function NavMenu({ count = 0 }: { count?: number }) {
   const { openMobile, setOpenMobile } = useSidebar()
   return (
-    <div className="menu">
-      <button type="button" className="menu-btn" aria-label="Menu" aria-expanded={openMobile} aria-haspopup="dialog"
+    <div className="menu flex-none">
+      <Button type="button" variant="ghost" size="icon-lg" className="menu-btn relative -ml-2.5 rounded-[10px] text-foreground" aria-label="Menu" aria-expanded={openMobile} aria-haspopup="dialog"
         onClick={() => setOpenMobile(!openMobile)}>
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+        <svg viewBox="0 0 24 24" width="22" height="22" className="size-[22px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
           {openMobile ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
         </svg>
-        {count > 0 && <span className="menu-badge on-btn" aria-label={`${count} need${count === 1 ? 's' : ''} you`}>{badgeText(count)}</span>}
-      </button>
+        {count > 0 && <Badge variant="count" className="menu-badge on-btn absolute top-1 right-0.5 h-[18px] min-w-[18px] px-[5px] text-[11px]" aria-label={`${count} need${count === 1 ? 's' : ''} you`}>{badgeText(count)}</Badge>}
+      </Button>
     </div>
   )
 }

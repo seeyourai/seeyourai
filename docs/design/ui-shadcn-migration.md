@@ -98,8 +98,13 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    row over a bubble with its own press-outside handling, not a menu), the reaction chips, the react button, the quote header,
    the event/fold lines and the album/video overlay buttons in `chat-media-parts.tsx`; they are the bubbles' own and move with
    a later pass. Not moved: the bubbles and message layout.
-8. **The app shell** (`AppLayout.tsx`, `NavMenu.tsx`): the phone Menu becomes a `Sheet`; after the pages,
-   since every picture shows it.
+8. ✅ **The app shell** (done: `AppLayout.tsx`, `NavMenu.tsx`; the phone Menu was already shadcn's `Sidebar`, which is a `Sheet`
+   on a narrow screen, so it keeps closing on a pick, on Escape and on a tap outside, with focus back on the button): the Menu
+   button is `Button` (`size="icon-lg"`, ghost), its "bots need you" count and a row's "waiting" count are `Badge variant="count"`
+   (filled brand colour), every row of the menu (the pages, and Back, Forward and Reload) is a ghost `Button` (`asChild` over the
+   page link), Sign out is `Button variant="outline" size="sm"`. The `.menu`, `.menu-btn`, `.menu-panel`, `.menu-i`, `.menu-label`,
+   `.menu-badge` and `.menu-scrim` rules are gone; those names stay as marker class names the tests and media scenes look for.
+   Not touched: Home's layout, the chat, Talk and Call.
 
 ## Learned on the Board and More
 
