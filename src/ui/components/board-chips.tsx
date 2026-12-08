@@ -2,6 +2,7 @@
 // its priority (nothing for none), and who it is with (the person's reads "needs input").
 // They are Badges (components/ui/badge.tsx) in the dashboard's tones.
 
+import { useBotNames } from '../useBotLabel.ts'
 import { BotPicture } from './BotPicture.tsx'
 import { assigneeKind, priorityOf } from '../../lib/bot/board-model.ts'
 import { chipLabel } from '../board-view.ts'
@@ -21,9 +22,10 @@ export function PriorityChip({ priority }: { priority: string | undefined }) {
 /** One assignee as a badge. */
 export function WhoChip({ assignee, bot }: { assignee: string; bot: string }) {
   const kind = assigneeKind(assignee, bot)
+  const nameOf = useBotNames()
   const chip = (
-    <Badge variant={WHO_BADGE[kind]} data-who={kind} title={kind === 'human' ? 'Assigned to you: it waits for your input' : kind === 'self' ? `Assigned to ${bot}` : `Assigned to ${assignee}`}>
-      {chipLabel(assignee, bot)}
+    <Badge variant={WHO_BADGE[kind]} data-who={kind} title={kind === 'human' ? 'Assigned to you: it waits for your input' : kind === 'self' ? `Assigned to ${nameOf(bot) !== bot ? `${nameOf(bot)} (${bot})` : bot}` : `Assigned to ${assignee}`}>
+      {chipLabel(assignee, bot, nameOf)}
     </Badge>
   )
   // The bot's own picture beside a card that is its; a card for you or for someone else has none.

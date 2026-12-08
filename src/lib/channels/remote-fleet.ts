@@ -3,6 +3,7 @@
 // listed, as offline, for a while.
 
 import { BOT_NAME_RE } from '../bot/bot-name.ts'
+import { checkDisplayName } from '../bot/display-name.ts'
 import { HOST_CALL } from '../access/host-credential.ts'
 import { parseLastActivity, type LastActivity } from '../claude/last-activity.ts'
 import { type Fetch, findPeer, HOST_LABEL_RE, peerBase, type RemotePeer } from './remote-bots.ts'
@@ -34,6 +35,8 @@ export interface RemoteFleetBot {
   effortSetting?: { level: string; source: string }
   emoji?: string
   picture?: string
+  /** Its display name, as its host lists it, checked again here; absent: none, or an older host. */
+  displayName?: string
   /** The version of the still of its own avatar, as its host lists it (read through avatar-still); absent from an older host. */
   avatarStill?: string
   uptimeSince?: string | null
@@ -93,6 +96,8 @@ function pickRemoteDetail(b: Record<string, unknown>): Partial<RemoteFleetBot> {
   for (const k of ['model', 'effort', 'emoji', 'picture', 'observedModel', 'observedModelAt'] as const) {
     if (typeof b[k] === 'string') (out as Record<string, unknown>)[k] = b[k]
   }
+  const shown = checkDisplayName(b.displayName)
+  if (shown.ok && shown.name) out.displayName = shown.name
   // A version goes into a URL here: only its own short shape crosses.
   if (typeof b.avatarStill === 'string' && /^[a-z0-9-]{1,40}$/.test(b.avatarStill)) out.avatarStill = b.avatarStill
   const es = b.effortSetting as { level?: unknown; source?: unknown } | null | undefined

@@ -5,6 +5,7 @@
 // it) and gatherFleet (that, plus cost from every transcript, uptime and the live session's
 // model; seconds on a big machine, so nothing waits on it to draw).
 
+import { displayNameOf } from '../lib/bot/display-name.ts'
 import { readFile } from 'node:fs/promises'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { join } from 'node:path'
@@ -83,6 +84,8 @@ export interface BotBrief {
   emoji: string
   /** BOT_PICTURE from the .env: how the dashboard draws this bot (lib/bot/picture.ts). '' when none is chosen or the value is not valid. */
   picture: string
+  /** BOT_DISPLAY_NAME from the .env: what a person sees for it (lib/bot/display-name.ts). Absent = none, so its ID (`bot`) shows. */
+  displayName?: string
   /** The version of the still of its own avatar (lib/bot/avatar.ts ownStill), when it has one: pages draw
    *  `/api/bot/<bot>/avatar-still?v=<this>` for its avatar picture instead of Eye-bot. Absent: none (or an older host). */
   avatarStill?: string
@@ -206,6 +209,7 @@ async function readBrief(
   let session = s.bot
   let emoji = ''
   let picture = ''
+  let displayName = ''
   let providerModel: string | undefined
   let projects: string | undefined = claudeProjectsDir
   let provider: BotBrief['provider']
@@ -217,6 +221,7 @@ async function readBrief(
     emoji = raw.BOT_EMOJI ?? ''
     const chosen = parsePicture(raw.BOT_PICTURE)
     picture = chosen ? formatPicture(chosen) : ''
+    displayName = displayNameOf(raw)
     if (raw.BOT_PROVIDER) providerModel = raw.BOT_PROVIDER_MODEL
     const p = resolveProvider({ raw, ambient: process.env, seeyouraiHome: home, botName: s.bot, botCmd: raw.BOT_CMD || 'claude' })
     if (p) provider = { name: p.name || 'invalid', ...(p.error ? { error: p.error } : {}) }
@@ -262,6 +267,7 @@ async function readBrief(
       ...(provider ? { provider } : {}),
       emoji,
       picture,
+      ...(displayName ? { displayName } : {}),
       ...(still ? { avatarStill: still.version } : {}),
       ...(updateReady ? { updateReady } : {}),
       ...(started ? { startedVersion: started.version, startedKind: started.kind, startedPath: started.path } : {}),

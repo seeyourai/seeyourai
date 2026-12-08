@@ -1,6 +1,7 @@
 // A bot as the page shows it: its picture, its `bot@host` name, the channels it can be
 // reached on and the links it serves.
 
+import { useBotLabel } from '../useBotLabel.ts'
 import { useState, type CSSProperties } from 'react'
 import { api, viewerUrl, type BotLink, type BotLinks, type ChannelHealth, type ChannelState, type FleetBot } from '../api.ts'
 import { hostMap, qualify } from '../bot-identity.ts'
@@ -179,10 +180,12 @@ export function useHostMap(): { hostOf: (bot: string) => string | null; selfHost
 
 // A bot's mail identity, `bot@host`. `host` may be passed, else it is looked up.
 export function BotName({ bot, host, picture }: { bot: string; host?: string | null; picture?: boolean }) {
+  // Its display name when it has one; the tooltip keeps the ID (what is on disk and in its mail address).
+  const label = useBotLabel(qualify(bot, host), bot)
   return (
     <span className="botname" title={qualify(bot, host)}>
       {picture && <BotPicture bot={bot} host={host} size="xs" className="self-center" />}
-      <span className="botname-name">{bot}</span>
+      <span className="botname-name">{label}</span>
       {host && <span className="botname-host">@{host}</span>}
     </span>
   )

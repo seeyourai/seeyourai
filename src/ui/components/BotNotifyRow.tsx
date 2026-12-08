@@ -3,6 +3,7 @@
 // is on can be narrowed to "Urgent only": just the messages the bot marks urgent. Changing it needs
 // your own signed-in session; anything else says so in one line.
 
+import { botLabel } from '../bot-identity.ts'
 import { useState } from 'react'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemSeparator, ItemTitle } from '@/components/ui/item'
@@ -34,18 +35,18 @@ export function BotNotifyRow() {
           <ItemSeparator className="my-0" />
           <Item className="min-h-11 rounded-none px-4 py-2" data-testid="bot-notify-item" data-bot={bot} data-mode={mode}>
             <ItemContent className="min-w-0 gap-0.5">
-              <ItemTitle className="text-sm font-normal">{bot}</ItemTitle>
+              <ItemTitle className="text-sm font-normal" title={botLabel(bot) !== bot ? bot : undefined}>{botLabel(bot)}</ItemTitle>
               {mode !== 'off' && (
                 <label className="flex items-center gap-1.5 text-[12.5px] text-dim">
                   <input
                     type="checkbox" checked={mode === 'urgent'} onChange={e => set(bot, e.target.checked ? 'urgent' : 'on')}
-                    aria-label={`${bot}: urgent only`}
+                    aria-label={`${botLabel(bot)}: urgent only`}
                   />
                   Urgent only
                 </label>
               )}
             </ItemContent>
-            <Switch checked={mode !== 'off'} onCheckedChange={on => set(bot, on ? 'on' : 'off')} aria-label={`Notify me when ${bot} writes`} />
+            <Switch checked={mode !== 'off'} onCheckedChange={on => set(bot, on ? 'on' : 'off')} aria-label={`Notify me when ${botLabel(bot)} writes`} />
           </Item>
         </div>
       ))}

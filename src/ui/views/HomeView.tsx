@@ -40,6 +40,7 @@ import { rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, permissionItems, phoneUrl, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
 import { useBoardWaiting, useBotList } from '../useBotList.ts'
+import { useBotLabel } from '../useBotLabel.ts'
 
 // Where a row goes and its last line are bot-list.ts's (the list down the left uses them too).
 export { lastLine, rowHref } from '../bot-list.ts'
@@ -49,7 +50,8 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
   const f = facts ?? rowFacts(b, state, null, null)
   const { tone } = BOT_STATUS[f.kind]
   const word = rowWord(f)
-  const name = b.remote?.bot ?? b.bot
+  const id = b.remote?.bot ?? b.bot
+  const name = useBotLabel(b.bot, id)
   const unread = unreadCount(b.lastChat, seenTs)
   const go = rowHref(b)
   const drop = useRunDrop()
@@ -61,7 +63,7 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
       <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" status={rowMark(f)} />
       <span className="t">
         <span className="n">
-          <span className="botrow-name">{name}</span>
+          <span className="botrow-name" title={name !== id ? id : undefined}>{name}</span>
           {unread > 0 && <span className="unread" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{unread}</span>}
           {f.needsYou && <Badge variant="attention" data-testid="needs-you-badge">Needs you</Badge>}
           {word && <span className={`botrow-status ${tone}`}>{word}</span>}

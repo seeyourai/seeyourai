@@ -11,6 +11,8 @@ import { useBoardWork } from '../useBotList.ts'
 import { botUrl, cardUrl, type PeerAddr } from '../work-links.ts'
 import { Link } from './bot-parts.tsx'
 import { BotPicture } from './BotPicture.tsx'
+import { qualify } from '../bot-identity.ts'
+import { useBotLabel } from '../useBotLabel.ts'
 import { Disclosure } from './Disclosure.tsx'
 import { ReachButtons } from './ReachButtons.tsx'
 
@@ -22,7 +24,8 @@ function Line({ b, id, title, peers }: { b: BotWork; id: string; title: string; 
 
 export function Head({ b, peers }: { b: Pick<BotWork, 'bot' | 'host'>; peers?: readonly PeerAddr[] }) {
   const to = botUrl(b, peers)
-  const name = <><BotPicture bot={b.bot} host={b.host} size="sm" /><b>{b.bot}</b></>
+  const label = useBotLabel(qualify(b.bot, b.host), b.bot)
+  const name = <><BotPicture bot={b.bot} host={b.host} size="sm" /><b title={label !== b.bot ? b.bot : undefined}>{label}</b></>
   return (
     <div className="wq-head">
       {to ? <Link className="wq-bot" to={to}>{name}{b.host && <span className="text-[11.5px] text-faint">on {b.host}</span>}</Link>

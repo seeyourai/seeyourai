@@ -23,6 +23,7 @@ import type { Command } from './command.ts'
 import { PROVIDER_USAGE, setProvider, showModels, showProvider } from './provider-cli.ts'
 import { cliBypassRefusal, describeMode, PermissionsError, readPermissionState, setPermissions } from '../commands/bot-permissions.ts'
 import { askOnce, atTerminal } from './prompt.ts'
+import { RenameError, renameBot } from '../commands/bot-rename.ts'
 
 const status: Command = {
   name: 'status',
@@ -113,6 +114,30 @@ async function cmdConfig(args: string[]): Promise<void> {
     }
     default:
       die(`config: unknown subcommand '${sub}' (list|get|set|unset)`)
+  }
+}
+
+const RENAME_USAGE = 'usage: seeyourai bot rename <bot> "<New name>"   (or "" to show its ID again)'
+
+const rename: Command = {
+  name: 'rename',
+  botVerb: true,
+  help: [
+    '  seeyourai bot rename <bot> "<New name>"',
+    '                                       the name people see for it (BOT_DISPLAY_NAME); its ID, folder and mail',
+    '                                       address stay the same, nothing restarts; "" shows the ID again',
+  ],
+  run: cmdRename,
+}
+
+async function cmdRename(args: string[]): Promise<void> {
+  const id = args[0] ?? die(RENAME_USAGE)
+  if (args.length < 2) die(RENAME_USAGE)
+  try {
+    const kept = await renameBot(BOTS_DIR, id, args.slice(1).join(' '))
+    say([kept ? `${id} is now shown as "${kept}" (its ID stays ${id}).` : `${id} is shown by its ID again.`])
+  } catch (e) {
+    die(e instanceof RenameError || e instanceof Error ? e.message : String(e))
   }
 }
 
@@ -242,4 +267,4 @@ async function cmdIdleFit(args: string[]): Promise<void> {
   }
 }
 
-export const botConfigCommands: Command[] = [status, info, config, provider, permissions, access, idleFit]
+export const botConfigCommands: Command[] = [status, info, config, rename, provider, permissions, access, idleFit]

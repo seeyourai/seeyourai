@@ -17,6 +17,8 @@ import { isOpenBot, listSections, sidebarOpenFrom, needYouText, rowLine, rowMark
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
+import { useBotNames } from '../useBotLabel.ts'
+import { botLabel } from '../bot-identity.ts'
 
 export { sidebarOpenFrom }
 import { Link } from './bot-parts.tsx'
@@ -38,7 +40,8 @@ const ROW = 'h-auto min-h-14 gap-3 py-2 data-active:shadow-[inset_2px_0_0_var(--
 
 /** One bot's row. */
 function BotItem({ b, f, route, seenTs, onPick }: { b: BotBrief; f: RowFacts; route: SidebarRoute; seenTs?: string; onPick: () => void }) {
-  const name = b.remote?.bot ?? b.bot
+  const id = b.remote?.bot ?? b.bot
+  const name = botLabel(b.bot, id)
   const line = rowLine(b, f)
   const word = rowWord(f)
   const unread = unreadCount(b.lastChat, seenTs)
@@ -54,7 +57,7 @@ function BotItem({ b, f, route, seenTs, onPick }: { b: BotBrief; f: RowFacts; ro
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 group-data-[collapsible=icon]:hidden">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-[14px] font-semibold text-fg">{name}</span>
+          <span className="truncate text-[14px] font-semibold text-fg" title={name !== id ? id : undefined} data-testid="sidebar-name">{name}</span>
           {/* Working is said by the picture's mark too; beside a needs-you it would squeeze the name, so it gives way. */}
           {f.working && !f.needsYou && <span className="flex-none text-[12px] text-ok">Working</span>}
           {word && <span className="flex-none text-[12px] text-faint">{word}</span>}
@@ -109,6 +112,7 @@ function Places({ route }: { route: SidebarRoute }) {
 /** `signOut`: the Sign out button, on a shared device (at the foot of the column). */
 export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: ReactNode }) {
   const { groups, factsOf, needCount, list } = useBotList()
+  useBotNames()
   const { isMobile, setOpenMobile, open } = useSidebar()
   // A change of page (a pick, Back, a link in the page) closes the phone's sheet.
   const path = usePathname()

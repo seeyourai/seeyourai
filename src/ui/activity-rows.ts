@@ -6,6 +6,7 @@
 import type { ChannelItem } from './chat-activity.ts'
 import { botTabHref } from './bot-tabs.ts'
 import { clock, relative } from './format.ts'
+import { labelOf } from '../lib/bot/display-name.ts'
 
 /** One event (GET /api/activity, commands/activity.ts — by hand: no server import here). */
 export interface ActivityEvent {
@@ -117,10 +118,10 @@ export function telegramEvents(items: readonly ChannelItem[], bot: string): Acti
  * so a bot that talked on Telegram an hour ago is not silent here. A bot on another computer
  * shows its own when that computer sends it.
  */
-export function newestTelegramEvents(bots: readonly { bot: string; lastActivity?: { source: string; direction: 'in' | 'out'; text: string; ts: string; who?: string } }[]): ActivityEvent[] {
+export function newestTelegramEvents(bots: readonly { bot: string; displayName?: string; lastActivity?: { source: string; direction: 'in' | 'out'; text: string; ts: string; who?: string } }[]): ActivityEvent[] {
   return bots.flatMap(b => {
     const a = b.lastActivity
-    return a && a.source === 'telegram' ? [{ ts: a.ts, bot: b.bot, kind: 'telegram', text: `${a.direction === 'in' ? `${a.who || 'someone'} →` : `${b.bot} →`} ${a.text}` }] : []
+    return a && a.source === 'telegram' ? [{ ts: a.ts, bot: b.bot, kind: 'telegram', text: `${a.direction === 'in' ? `${a.who || 'someone'} →` : `${labelOf(b.bot, b.displayName)} →`} ${a.text}` }] : []
   })
 }
 

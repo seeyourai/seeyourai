@@ -23,6 +23,7 @@
 // folds into "+N background events". `filter` is the chip chosen. The text from another channel
 // is plain (never markers, links or HTML) and attachments are names only.
 
+import { useBotLabel } from '../useBotLabel.ts'
 import { BotPicture } from './BotPicture.tsx'
 import {
   Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
@@ -844,9 +845,12 @@ const FIT_MIN_SHARE = 0.6
 
 export function ChatThread({
   bot, thread, lines, live, composer = false, attach = false, readOnly = false,
-  formatText, youLabel = 'you', botLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
+  formatText, youLabel = 'you', botLabel: givenLabel, onSent, sender, composerMic, composerNote, viewerOver, emptyText = 'No messages yet.', className, fit = false,
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
 }: ChatThreadProps) {
+  // The bot's display name (BOT_DISPLAY_NAME) unless the page names it itself; else its address.
+  const named = useBotLabel(bot)
+  const botLabel = givenLabel ?? named
   // Your messages not plain yet (chat-status.ts), drawn after the lines until the server's own line arrives.
   const [pending, setPending] = useState<Pending[]>([])
   const pendingRef = useRef(pending)
@@ -899,7 +903,7 @@ export function ChatThread({
   useEffect(() => { setReplyingTo(null); setGone(new Set()) }, [bot, thread])
   const held = new Map<string, ChatLine>()
   for (const l of lines) held.set(l.id, l)
-  const nameOf = (l: Pick<ChatLine, 'direction'>) => (l.direction === 'in' ? youLabel : botLabel ?? bot)
+  const nameOf = (l: Pick<ChatLine, 'direction'>) => (l.direction === 'in' ? youLabel : botLabel)
   const quoteOf = (l: ChatLine): QuoteView | undefined => {
     if (!replies || !l.replyTo) return undefined
     const t = held.get(l.replyTo)
@@ -1144,7 +1148,7 @@ export function ChatThread({
           if (r.kind === 'fold') return <FoldRow key={r.key} bot={bot} items={r.items} you={youLabel} />
           if (r.kind === 'runs') return <ScheduleRow key={r.key} bot={bot} items={r.items} />
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
-          if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel ?? bot} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} />
+          if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} />
           const l = r.line!
           const tap = l.direction === 'in' ? parseTap(lineText(l)) : null
           if (tap) return <TapRow key={r.key} text={tapRowText(tap, canvasMessages)} ts={l.ts} />
@@ -1154,7 +1158,7 @@ export function ChatThread({
               reactions={shownReactions(l)} canReact={reactionsOn && !pendingOf(l.id)} picking={picker === l.id} links={links}
               canReply={replies && !readOnly && !pendingOf(l.id) && !!(composer || attach)} onReply={() => { setReplyingTo(l); setReplyFocus(n => n + 1) }}
               quote={quoteOf(l)} onQuote={l.replyTo && onJumpTo ? () => goToQuote(l.replyTo!) : undefined}
-              youLabel={youLabel} botLabel={botLabel ?? bot} tags={others ? r.channels : undefined}
+              youLabel={youLabel} botLabel={botLabel} tags={others ? r.channels : undefined}
               pending={pendingOf(l.id)} found={focus?.id === l.id} onRetry={() => retry(l.id)} onDiscard={() => dropPending(l.id)} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad}
               onReact={e => react(l, e)} onPicker={open => setPicker(open ? l.id : null)} footer={lineFooter?.(l)} />
           )
@@ -1169,7 +1173,7 @@ export function ChatThread({
             </Fragment>
           )
         })}
-        <BotStatusRow bot={bot} label={botLabel ?? bot} grace={working} readOnly={!!readOnly} />
+        <BotStatusRow bot={bot} label={botLabel} grace={working} readOnly={!!readOnly} />
       </div>
       {away && (
         <Button type="button" variant="outline" size="icon-lg" className="chat-jump border-primary text-foreground absolute right-3 bottom-3 rounded-full shadow-md" aria-label={missed ? `Jump to the newest message, ${missed} new` : 'Jump to the newest message'} onClick={jump}>
@@ -1205,7 +1209,7 @@ export function ChatThread({
         composer={composer && !readOnly}
         attach={attach && !readOnly}
         placeholder="Message"
-        label={`Message ${botLabel ?? bot}`}
+        label={`Message ${botLabel}`}
         onSent={(id, text) => { pinned.current = true; markRead(); onSent?.(id, text) }}
         sender={sender}
         outbox={outbox}

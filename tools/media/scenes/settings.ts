@@ -46,7 +46,32 @@ async function threeBots(env: SceneEnv): Promise<Uint8Array> {
   return await sheet.locator('body').screenshot({ type: 'png' })
 }
 
+/** helperbot's Settings drawn with its display name in the list, the header and the Name field (stage 'renamed'). */
+const renamedReady = `${drawn} && !!document.querySelector('[data-testid="bot-name-field"]')
+  && document.querySelector('[data-testid="bot-display-name"]')?.value === 'Garden helper'
+  && [...document.querySelectorAll('h1')].some(h => h.textContent.startsWith('Garden helper'))`
+
+/** The phone's Menu open: the bot list as a sheet, settled. */
+async function openMenu(page: Page): Promise<void> {
+  await page.locator('.menu-btn').click()
+  await until(page, `document.querySelector('.menu-btn').getAttribute('aria-expanded') === 'true'
+    && [...document.querySelectorAll('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-name"]')].some(n => n.textContent === 'Garden helper')
+    && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the menu open')
+}
+
 export const scenes: Scene[] = [
+  {
+    name: 'bot-renamed-desktop', file: 'bot-renamed-desktop.webp', about: "A renamed bot (desktop): helperbot shown as \"Garden helper\" in the bot list, its page's title (the ID quietly after it) and the Name field on its Settings", stage: 'renamed',
+    shoot: env => takeShot(env, { path: '/bot/helperbot/settings', size: [1280, 800], scale: 1, clock: 'paused', motion: 'reduce', ready: renamedReady }),
+  },
+  {
+    name: 'bot-renamed-phone', file: 'bot-renamed-phone.webp', about: 'A renamed bot (phone): "Garden helper" in the header, helperbot@demo-host quietly beside it, and the Name field on its Settings', stage: 'renamed',
+    shoot: env => takeShot(env, { path: '/bot/helperbot/settings', size: [390, 844], scale: 2, clock: 'paused', motion: 'reduce', ready: renamedReady }),
+  },
+  {
+    name: 'bot-renamed-menu-phone', file: 'bot-renamed-menu-phone.webp', about: 'A renamed bot (phone): the Menu\'s bot list calls helperbot "Garden helper"', stage: 'renamed',
+    shoot: env => takeShot(env, { path: '/bot/helperbot/settings', size: [390, 844], scale: 2, motion: 'reduce', ready: `${renamedReady} && !!document.querySelector('.menu-btn')`, act: openMenu }),
+  },
   { name: 'avatar-bots', file: 'avatar-bots.webp', about: 'Three bots, each in a colour worked out from its name', stage: 'settings', maxChanged: AVATAR_NOISE, shoot: threeBots },
   {
     name: 'avatar-bot-page', file: 'avatar-bot-page.webp', about: "The Picture section on a bot's Settings: Avatar, Emoji or Letters, with the avatars to pick from", stage: 'settings',

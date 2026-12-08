@@ -10,6 +10,7 @@
 // Read from what the dashboard already has: the bot's board (shared poll, 30 s), and only while the panel
 // is open, its board feed (when each card was started, 30 s) and the fleet's sub-agent count (60 s).
 
+import { botLabel } from '../bot-identity.ts'
 import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { CheckIcon, ChevronRightIcon, LoaderCircleIcon, PanelRightCloseIcon, PanelRightOpenIcon } from 'lucide-react'
 import { api } from '../api.ts'
@@ -78,18 +79,18 @@ function Row({ c, now, icon }: { c: RightNowCard; now: number; icon?: ReactNode 
 export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = false }: { bot: string; data: RightNow; now: number; collapsed: boolean; onToggle: () => void; beside?: boolean }) {
   if (collapsed) {
     return (
-      <aside className="sticky top-3 flex w-11 flex-none flex-col items-center" aria-label={`What ${bot} is doing`} data-testid="right-now" data-collapsed="true">
-        <Button type="button" variant="outline" size="icon" onClick={onToggle} aria-expanded={false} aria-label={`Show what ${bot} is doing`} title="Show Right now" data-testid="right-now-toggle">
+      <aside className="sticky top-3 flex w-11 flex-none flex-col items-center" aria-label={`What ${botLabel(bot)} is doing`} data-testid="right-now" data-collapsed="true">
+        <Button type="button" variant="outline" size="icon" onClick={onToggle} aria-expanded={false} aria-label={`Show what ${botLabel(bot)} is doing`} title="Show Right now" data-testid="right-now-toggle">
           <PanelRightOpenIcon />
         </Button>
       </aside>
     )
   }
   const open = (
-    <aside className={beside ? 'absolute inset-0 flex flex-col gap-4 overflow-y-auto overscroll-contain pb-3' : 'sticky top-3 flex max-h-[calc(100dvh-24px)] w-75 flex-none flex-col gap-4 overflow-y-auto overscroll-contain pb-3'} aria-label={`What ${bot} is doing`} data-testid="right-now" data-collapsed="false">
+    <aside className={beside ? 'absolute inset-0 flex flex-col gap-4 overflow-y-auto overscroll-contain pb-3' : 'sticky top-3 flex max-h-[calc(100dvh-24px)] w-75 flex-none flex-col gap-4 overflow-y-auto overscroll-contain pb-3'} aria-label={`What ${botLabel(bot)} is doing`} data-testid="right-now" data-collapsed="false">
       <div className="flex items-center justify-between pl-1">
         <h2 className="m-0 text-sm font-semibold">Right now</h2>
-        <Button type="button" variant="ghost" size="icon-sm" onClick={onToggle} aria-expanded={true} aria-label={`Hide what ${bot} is doing`} title="Hide Right now" data-testid="right-now-toggle">
+        <Button type="button" variant="ghost" size="icon-sm" onClick={onToggle} aria-expanded={true} aria-label={`Hide what ${botLabel(bot)} is doing`} title="Hide Right now" data-testid="right-now-toggle">
           <PanelRightCloseIcon />
         </Button>
       </div>

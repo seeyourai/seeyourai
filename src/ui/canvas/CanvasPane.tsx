@@ -16,6 +16,8 @@
 //          shows "could not draw this", never a broken page.
 // A tap on an A2UI Button is POSTed to the canvas action route; the bot hears it as a message.
 
+import { useBotLabel } from '../useBotLabel.ts'
+import { botLabel } from '../bot-identity.ts'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDownIcon, ChevronUpIcon, Loader2Icon, RefreshCwIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
@@ -154,7 +156,8 @@ function Body({ bot, thread, canvas }: { bot: string; thread: string; canvas: Ca
 /** "<bot> · 7 min ago": the age is read from the clock, so it ticks while the page is open. */
 function Meta({ bot, canvas }: { bot: string; canvas: CanvasState }) {
   const now = useNow()
-  return <>{bot} · {ageLabel(canvas.ts, now) ?? 'a while ago'}</>
+  const name = useBotLabel(bot)
+  return <>{name} · {ageLabel(canvas.ts, now) ?? 'a while ago'}</>
 }
 
 /** The pane's live freshness: the clock, the stale mark, a note while it waits, and Refresh. */
@@ -201,7 +204,7 @@ export function CanvasCard({ bot, thread, className }: { bot: string | null; thr
   const { canvas, visible, close } = useCanvas(bot)
   if (!bot || !canvas || !visible) return null
   return (
-    <Card size="sm" className={cn('canvas-pane min-h-0 gap-0 py-0', LAYER, className)} aria-label={`${bot}'s canvas`}>
+    <Card size="sm" className={cn('canvas-pane min-h-0 gap-0 py-0', LAYER, className)} aria-label={`${botLabel(bot ?? '')}'s canvas`}>
       <div className="h-0.5 shrink-0 bg-brand" aria-hidden="true" />
       <CardHeader className="border-b pt-3">
         <CardTitle className="flex items-center gap-2"><Badge variant="brand" className="shrink-0">Canvas</Badge><span className="min-w-0 truncate">{canvas.title ?? 'Canvas'}</span></CardTitle>
@@ -361,7 +364,7 @@ export function CanvasSheet({ bot, thread }: { bot: string | null; thread: strin
       >
         <DrawerContent
           overlay={false}
-          aria-label={`${bot}'s canvas`}
+          aria-label={`${botLabel(bot ?? '')}'s canvas`}
           data-snap={snap}
           // The element is as tall as the window, as vaul wants; only the top of it shows (its snap point), the rest is below the screen.
           // At peek only the strip is drawn (clipped), so the message box under the rest of it stays in reach.
@@ -404,7 +407,7 @@ export function useCallCanvas(bot: string | null, thread: string): { panel: Reac
   if (layer === 'chat') return { panel: null, chip: <Chip canvas={canvas} onOpen={showCanvas} /> }
   return {
     panel: (
-      <section className={cn('canvas-pane flex size-full min-h-0 flex-col overflow-hidden rounded-xl border-t-2 border-t-brand text-sm text-foreground ring-1 ring-foreground/10', LAYER)} aria-label={`${bot}'s canvas`}>
+      <section className={cn('canvas-pane flex size-full min-h-0 flex-col overflow-hidden rounded-xl border-t-2 border-t-brand text-sm text-foreground ring-1 ring-foreground/10', LAYER)} aria-label={`${botLabel(bot ?? '')}'s canvas`}>
         <CallContent bot={bot} thread={thread} canvas={canvas} close={close} showChat={showChat} />
       </section>
     ),

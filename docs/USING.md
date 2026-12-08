@@ -98,6 +98,7 @@ Common fields (see [`examples/config/bot.env.example`](https://github.com/seeyou
 | `BOT_REPO` | git URL to clone the brain from (omit for a non-git bot) |
 | `BOT_DIR` | brain checkout path (default `~/.seeyourai/checkouts/<name>`) |
 | `BOT_CMD` | launch command, on one line; `--model` and `--effort` go here (below) |
+| `BOT_DISPLAY_NAME` | the name pages show for the bot (default = its ID, the name it was created with); [below](#renaming-a-bot) |
 | `TMUX_SESSION` | session name (default = bot name) |
 | `SEEYOURAI_DIR` | run a *specific* harness for this bot (a dev checkout) |
 | `SEEYOURAI_VERSION` | pin the harness to a tag |
@@ -418,6 +419,28 @@ where the browser has no WebGL, it is the orb.
 The mic in the Bot Mail compose box uses the same local transcription (hold it and talk):
 the words are added to the box and never sent by themselves. No page uses the browser's own
 speech recognition, which would upload the audio.
+
+### Renaming a bot
+
+A bot's **ID** is the name it was created with. Its folder, its declaration, its mail address,
+its logs and its Board cards all use it, and it never changes. What every page shows (the bot
+list, the bot's page, Chat, Home, Activity, the Board's chips, the canvas, the call screen and
+notifications) is its **display name**, which you can change at any time. With none set, the
+ID shows. Where it helps, the ID is shown quietly beside the display name.
+
+Change it under **Name** at the top of the bot's **Settings** tab (**Use <ID>** goes back to
+the ID), or from a terminal:
+
+```sh
+seeyourai bot rename helperbot "Garden helper"
+seeyourai bot rename helperbot ""        # back to the ID
+```
+
+Either way it is one line in the declaration, `BOT_DISPLAY_NAME='Garden helper'`, at most 60
+characters. Nothing moves and nothing restarts; pages show the new name the next time they
+read the bot list, and other computers see it in theirs.
+
+![A renamed bot: the list, its page title and the Name field](media/bot-renamed-desktop.webp)
 
 ### Bot picture
 

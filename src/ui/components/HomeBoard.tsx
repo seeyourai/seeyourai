@@ -16,6 +16,8 @@ import { Button } from '@/components/ui/button'
 import { Card as UiCard } from '@/components/ui/card'
 import { BoardCard, LaneHead, MoreButton } from './BoardTab.tsx'
 import { BotPicture } from './BotPicture.tsx'
+import { qualify } from '../bot-identity.ts'
+import { useBotLabel, useBotNames } from '../useBotLabel.ts'
 import { ErrorBox, Loading, RemoteNote } from './basics.tsx'
 import { useBoardWork } from '../useBotList.ts'
 
@@ -26,10 +28,11 @@ const taskOf = (c: HomeCard): BoardTask => ({
 })
 
 function Owner({ c }: { c: Pick<HomeCard, 'bot' | 'host'> }) {
+  const name = useBotLabel(qualify(c.bot, c.host), c.bot)
   return (
     <div className="mb-1.5 flex items-center gap-1.5 text-[12px] text-dim" data-testid="card-bot">
       <BotPicture bot={c.bot} host={c.host} size="xs" />
-      <b className="min-w-0 truncate font-semibold text-fg">{c.bot}</b>
+      <b className="min-w-0 truncate font-semibold text-fg" title={name !== c.bot ? c.bot : undefined}>{name}</b>
       {c.host && <span className="truncate text-faint">on {c.host}</span>}
     </div>
   )
@@ -46,13 +49,15 @@ function Chip({ on, onClick, children, label }: { on: boolean; onClick: () => vo
 
 /** The chips that narrow the board to one bot ("All" clears it). Not drawn for one bot: there is nothing to narrow. */
 function BotChips({ bots, only, onPick }: { bots: BoardBot[]; only: string | null; onPick: (k: string | null) => void }) {
+  const nameOf = useBotNames()
   if (bots.length < 2) return null
+  const label = (b: BoardBot) => nameOf(qualify(b.bot, b.host), b.bot)
   return (
     <div className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1 [-webkit-overflow-scrolling:touch]" role="group" aria-label="Show the cards of" data-testid="board-bots">
       <Chip on={only === null} onClick={() => onPick(null)} label="All bots">All</Chip>
       {bots.map(b => (
-        <Chip key={b.key} on={only === b.key} onClick={() => onPick(only === b.key ? null : b.key)} label={`${b.bot}${b.host ? ` on ${b.host}` : ''}, ${b.count} card${b.count === 1 ? '' : 's'}${b.waiting ? `, ${b.waiting} waiting on you` : ''}`}>
-          <BotPicture bot={b.bot} host={b.host} size="xs" />{b.bot}
+        <Chip key={b.key} on={only === b.key} onClick={() => onPick(only === b.key ? null : b.key)} label={`${label(b)}${b.host ? ` on ${b.host}` : ''}, ${b.count} card${b.count === 1 ? '' : 's'}${b.waiting ? `, ${b.waiting} waiting on you` : ''}`}>
+          <BotPicture bot={b.bot} host={b.host} size="xs" />{label(b)}
           <span className="font-mono text-[11.5px] opacity-70">{b.count}</span>
         </Chip>
       ))}

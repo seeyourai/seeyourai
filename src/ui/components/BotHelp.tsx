@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { api, type BotState } from '../api.ts'
 import { troubleWords, type BotTrouble } from '../../lib/bot/bot-trouble.ts'
 import { ErrorBox } from './basics.tsx'
+import { useBotLabel } from '../useBotLabel.ts'
 import { Command, Link } from './bot-parts.tsx'
 
 /** "3:14 AM" today, "Tue 3:14 AM" before. */
@@ -22,7 +23,7 @@ export function BotHelp({ s, trouble: t, reload }: { s: BotState; trouble: BotTr
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const w = troubleWords(s.bot, t, iso => readerTime(iso))
+  const w = troubleWords(useBotLabel(s.bot), t, iso => readerTime(iso))
 
   const help = async () => {
     setBusy(true); setErr(null); setSaid(null)

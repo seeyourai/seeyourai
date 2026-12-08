@@ -22,9 +22,10 @@ export function dropIndex(lane: Pick<BoardTask, 'id'>[], moving: string, over: s
 }
 
 /** `@helperbot` as a chip says it. A card assigned to the person says what that means: it needs their input. */
-export function chipLabel(assignee: string, bot: string): string {
+export function chipLabel(assignee: string, bot: string, nameOf: (id: string) => string = id => id): string {
   const kind = assigneeKind(assignee, bot)
-  return kind === 'human' ? 'needs input' : assignee.trim().replace(/^@/, '')
+  // A bot is shown by its display name (bot-identity.ts botLabel); the card file keeps its ID.
+  return kind === 'human' ? 'needs input' : nameOf(assignee.trim().replace(/^@/, ''))
 }
 
 /** Labels typed in one box, as a list: comma separated, no blanks, no repeats. */

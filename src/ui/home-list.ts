@@ -5,6 +5,7 @@
 import { stripCodeMarks } from './chat-code.ts'
 import type { NeedsYouItem } from './bot-status.ts'
 import type { PermissionSummary } from '../lib/bot/permission-label.ts'
+import { labelOf } from '../lib/bot/display-name.ts'
 
 // The shapes it reads are its own (api.ts's BotBrief, BotList, Peer and MachineCheck fit them):
 // api.ts is browser code, and this module is tested without a DOM.
@@ -12,6 +13,8 @@ import type { PermissionSummary } from '../lib/bot/permission-label.ts'
 /** What is read of a bot in the list (api.ts BotBrief). */
 export interface HomeBot {
   bot: string
+  /** The name people see (BOT_DISPLAY_NAME); absent = its ID. */
+  displayName?: string
   running: boolean
   remote?: { host: string; bot: string; reachable: boolean; seenAt: string }
   lastChat?: { ts: string }
@@ -151,7 +154,7 @@ export function withRemembered<B extends HomeBot>(
 export const isFirstRun = (list: { bots: readonly unknown[] }): boolean => list.bots.length === 0
 
 const names = (bots: readonly HomeBot[]): string => {
-  const n = bots.map(b => b.remote?.bot ?? b.bot)
+  const n = bots.map(b => labelOf(b.remote?.bot ?? b.bot, b.displayName))
   return n.length <= 2 ? n.join(' and ') : `${n.slice(0, 2).join(', ')} and ${n.length - 2} more`
 }
 
@@ -169,13 +172,13 @@ export function offlineItems(groups: readonly HomeGroup[], when: (iso: string) =
 }
 
 /** A strip line for each bot here that still skips all permission checks only because auto mode would not work on its model. */
-export function permissionItems(bots: readonly { bot: string; remote?: unknown; permissions?: PermissionSummary }[], settingsHref: (bot: string) => string): NeedsYouItem[] {
+export function permissionItems(bots: readonly { bot: string; displayName?: string; remote?: unknown; permissions?: PermissionSummary }[], settingsHref: (bot: string) => string): NeedsYouItem[] {
   return bots
     .filter(b => !b.remote && b.permissions?.warning)
     .map(b => ({
       key: `perm:${b.bot}`,
       tone: 'warn' as const,
-      title: `${b.bot} skips all permission checks`,
+      title: `${labelOf(b.bot, b.displayName)} skips all permission checks`,
       detail: b.permissions!.warning!,
       action: { label: 'Decide', href: settingsHref(b.bot) },
     }))

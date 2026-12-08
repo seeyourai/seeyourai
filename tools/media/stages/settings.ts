@@ -6,6 +6,8 @@
 // arg 'own-avatar': every bot has chosen a picture, and helperbot has a model of its own (the
 // skeleton buddy of examples/buddies, as its avatar.vrm) but no still of it yet: the first page that
 // shows the model makes one (src/ui/avatar/own-still.ts), and the lists draw it.
+// arg 'renamed': helperbot is running and has a display name, "Garden helper" (BOT_DISPLAY_NAME); its
+// ID, folder and .env are still helperbot.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -27,6 +29,9 @@ const BOTS = [
 const NOW_VERSION = '2026.12.22'
 const STARTED = { alphabot: NOW_VERSION, betabot: '2026.12.20' } as const
 
+/** arg 'renamed': helperbot's display name. */
+const RENAMED = "BOT_DISPLAY_NAME='Garden helper'"
+
 /** arg 'own-avatar': each bot's picture (BOT_PICTURE); helperbot's avatar is its own model. */
 const OWN_PICTURES: Record<string, string> = { alphabot: 'avatar', betabot: 'emoji:🦊:amber', gammabot: 'text:GB:teal', helperbot: 'avatar' }
 
@@ -44,7 +49,7 @@ async function skeletonVrm(): Promise<Uint8Array> {
   return new Uint8Array(await make.makeSkeletonBuddy())
 }
 
-function exampleMachine(root: string, host: string, now: number, startedFrom: boolean, own: boolean): void {
+function exampleMachine(root: string, host: string, now: number, startedFrom: boolean, own: boolean, renamed = false): void {
   const home = join(root, '.seeyourai')
   const botsDir = join(home, 'bots')
   mkdirSync(botsDir, { recursive: true })
@@ -54,7 +59,7 @@ function exampleMachine(root: string, host: string, now: number, startedFrom: bo
     mkdirSync(join(dir, 'memory'), { recursive: true })
     writeFileSync(join(dir, 'AGENTS.md'), `# ${b.name}\n`)
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'seeyourai', args: ['internal', 'channel', 'web'] } } }))
-    writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, ...b.env, ...(own ? [`BOT_PICTURE=${OWN_PICTURES[b.name]}`] : [])].join('\n') + '\n')
+    writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, ...b.env, ...(own ? [`BOT_PICTURE=${OWN_PICTURES[b.name]}`] : []), ...(renamed && b.name === 'helperbot' ? [RENAMED] : [])].join('\n') + '\n')
     const started = STARTED[b.name as keyof typeof STARTED]
     if (startedFrom && started) mkdirSync(join(dir, '.watchdog'), { recursive: true })
     if (startedFrom && started) writeStartedFrom(join(dir, '.watchdog'), { version: started, kind: 'binary', path: join(root, 'bin', 'seeyourai'), at: new Date(now - 3 * HOUR).toISOString() })
@@ -85,7 +90,7 @@ esac`)
 export async function serve(ctx: StageCtx): Promise<void> {
   const startedFrom = ctx.arg === 'started-from'
   const own = ctx.arg === 'own-avatar'
-  exampleMachine(ctx.root, ctx.host, ctx.now, startedFrom, own)
+  exampleMachine(ctx.root, ctx.host, ctx.now, startedFrom, own, ctx.arg === 'renamed')
   if (own) writeFileSync(join(ctx.root, 'bots', 'helperbot', AVATAR_FILE), await skeletonVrm())
   const running = new Set(BOTS.filter(b => b.pane).map(b => b.name))
   await startExample({
