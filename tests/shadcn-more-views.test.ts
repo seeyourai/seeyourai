@@ -1,4 +1,4 @@
-// The Links, Machines, Mail, Capacity, Usage and Insights pages are built from components/ui:
+// The Links, Machines, Capacity, Usage and Insights pages are built from components/ui:
 // each renders its main parts (before any data has come, so what is drawn is the page's frame).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
@@ -23,11 +23,6 @@ describe('pages on shadcn components', () => {
     expect(h).toContain('data-slot="section-title"')
     expect(h).toContain('Bot-to-bot mail')
     expect(h).not.toContain('class="h2"')
-  })
-
-  test('Mail: the pick-a-bot prompt, in the page\'s own frame', async () => {
-    // Before the first answer the page says it is opening the inbox.
-    expect(await html('views/MailView.tsx', 'MailView')).toContain('Opening your inbox')
   })
 
   test('Links, Capacity, Usage, Insights: they draw their loading line before data', async () => {

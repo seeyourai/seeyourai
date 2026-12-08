@@ -708,21 +708,6 @@ export interface TermPane { bot: string; session: string; running: boolean; adho
   /** How to open this session at a terminal on the computer it runs on (built by the server). */
   attach?: { host: string; command: string } }
 
-
-export interface InboxThread { bot: string; last: string; total: number; unread: number }
-export interface InboxSummary { me: string; threads: InboxThread[] }
-export interface InboxMessageView {
-  id: string
-  dir: 'in' | 'out'
-  from: string
-  to: string
-  text: string
-  subject: string
-  ts: string
-  conversation_id: string
-  state: 'pending' | 'processed'
-}
-export interface InboxConversation { me: string; bot: string; messages: InboxMessageView[] }
 /** One message between bots (GET /api/mail). from/to may already be `bot@host`. */
 export interface MailMessage {
   from: string
@@ -734,7 +719,6 @@ export interface MailMessage {
   state: string
   subject?: string
 }
-export interface MailSendResult { ok: true; conversationId?: string; id?: string }
 
 
 export interface TelemetryEvent {
@@ -1099,11 +1083,6 @@ export const api = {
   termKill: (name: string) => postJSON<{ ok: true }>(`/api/terminal/${encodeURIComponent(name)}/kill`, {}),
   termAccess: () => getJSON<TermAccess>('/api/terminal-access'),
 
-  // Inbox: read is /api/inbox; send uses /api/mailgraph/send as the operator identity.
-  inboxThreads: () => getJSON<InboxSummary>('/api/inbox'),
-  inboxConversation: (bot: string) => getJSON<InboxConversation>(`/api/inbox?bot=${encodeURIComponent(bot)}`),
-  // Mark a peer's inbound mail read. Explicit POST, not a side effect of the GET.
-  inboxMarkRead: (bot: string) => postJSON<{ ok: true; moved: number }>('/api/inbox', { bot }),
   // The agent canvas (lib/channels/canvas.ts): what the bot has put up, and a tap on it.
   canvas: (bot: string) => getJSON<{ bot: string; canvas: CanvasState }>(`/api/bot/${encodeURIComponent(bot)}/canvas`),
   canvasTap: (bot: string, tap: { name: string; surfaceId: string; sourceComponentId: string; context?: Record<string, unknown>; epoch: number; thread: string }) =>
@@ -1175,14 +1154,6 @@ export const api = {
   saveSpeed: (bot: string, rec: SpeedRecord) => postJSON<{ ok: true }>(`/api/voice/speed?bot=${encodeURIComponent(bot)}`, rec),
   // The mail bots have sent each other, as the dashboard's mail log has it.
   mail: () => getJSON<{ messages: MailMessage[] }>('/api/mail'),
-  mailSend: (to: string, body: string, opts: { conversationId?: string; subject?: string } = {}) =>
-    postJSON<MailSendResult>('/api/mailgraph/send', {
-      from: 'claude_dispatch',
-      to,
-      body,
-      subject: opts.subject ?? '',
-      conversation_id: opts.conversationId,
-    }),
   /** Stop remembering an offline computer that is retired for good. It is listed again if it ever answers. */
   forgetComputer: (name: string) => postJSON<{ ok: true; forgotten: string }>('/api/peers/forget', { name }),
   /** Hide a computer (nothing here contacts it until it is un-hidden), or show it again. */

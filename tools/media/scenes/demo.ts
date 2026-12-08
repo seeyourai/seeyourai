@@ -26,7 +26,6 @@ const phone = (path: string, ready: string, more: Partial<Shot> = {}): Shot => (
 
 export const scenes: Scene[] = [
   shot('bot', "One bot's page: what it is doing, its chat, and its tabs", 'demo', desk('/bot/gardenbot', 'gardenbot', { clock: 'paused', maxChanged: COMPOSER_NOISE })),
-  shot('mail-tab', "Bot Mail: one bot's letters", 'demo', desk('/mail?bot=gardenbot', 'Bed A', { size: [1280, 480] })),
   shot('talk', 'Talk: push to talk with a bot', 'demo', desk('/talk', 'gardenbot', { storage: talk('talk'), clock: 'paused', maxChanged: COMPOSER_NOISE })),
   shot('schedule', 'Schedules: what runs today and in the next 7 days', 'demo', desk('/schedules', 'Today')),
   shot('grid', 'The week, hour by hour', 'demo', desk('/schedules/week', 'price-check')),
@@ -36,7 +35,6 @@ export const scenes: Scene[] = [
   shot('usage', 'Usage: cost by day and by bot', 'demo', desk('/usage', 'gardenbot', { size: [1280, 965] })),
   shot('links-phone', 'Links: what the bots serve, one card each (phone)', 'demo', phone('/links', 'Bed planner', { answer: { '**/api/links*': links } })),
   shot('machines-phone', 'Machines: this computer, its computers and the bot mail (phone)', 'demo', phone('/machines', 'demo-mac', { fullPage: true })),
-  shot('mail-phone', "Bot Mail on a phone: the bot list, then a bot's letters", 'demo', phone('/mail?bot=gardenbot', 'Bed A', { fullPage: true })),
   shot('usage-phone', 'Usage on a phone: cost by day and by bot', 'demo', phone('/usage', 'gardenbot', { fullPage: true })),
   shot('insights-phone', 'Tool calls on a phone', 'demo', phone('/insights', 'Bash', { fullPage: true, maxChanged: INSIGHTS_NOISE })),
   shot('phone-chat', 'Talk in chat mode on a phone', 'demo', { path: '/talk', size: [390, 780], storage: talk('chat'), clock: 'paused', maxChanged: COMPOSER_NOISE, ready: `${drawn} && ${text('gardenbot')}` }),

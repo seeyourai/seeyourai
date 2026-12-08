@@ -134,13 +134,11 @@ One schedule's page: the prompt, when it runs, and how its runs went.
 
 ![Week grid](media/grid.webp)
 
-## Bot Mail: to your bots, and between them
+## Bot mail: between your bots
 
-Ask one bot, and it writes to another by itself. The Machines page logs every letter.
+Ask one bot, and it writes to another by itself. Activity (Messages & system) and the Machines page list every letter.
 
 ![A bot asks another bot for help](https://seeyour.ai/media/mail.gif)
-
-![Bot Mail page](media/mail-tab.webp)
 
 ![Machines page](media/machines.webp)
 

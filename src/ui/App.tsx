@@ -13,7 +13,6 @@ import { MachinesView } from './views/MachinesView.tsx'
 import { TerminalView } from './views/TerminalView.tsx'
 import { GridView } from './views/GridView.tsx'
 import { InsightsView } from './views/InsightsView.tsx'
-import { MailView } from './views/MailView.tsx'
 import { TalkView } from './views/TalkView.tsx'
 import { LinksView } from './views/LinksView.tsx'
 import { SetupView } from './views/SetupView.tsx'
@@ -138,7 +137,6 @@ function TabView({ tab }: { tab: PageId }) {
     case 'usage': return <UsageView />
     case 'access': return <AccessView />
     case 'links': return <LinksView />
-    case 'mail': return <MailView />
     case 'insights': return <InsightsView />
     case 'terminal': return <TerminalView />
     case 'setup': return <SetupView />

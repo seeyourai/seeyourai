@@ -66,7 +66,7 @@ describe('links in the code', () => {
   test('the scan finds the links it is meant to', () => {
     const hrefs = links.map(l => l.href)
     // One of each kind of context, so a scan that stops matching cannot pass by finding nothing.
-    for (const h of ['/new', '/setup', '/bot/demo', '/talk?bot=demo', '/terminal?bot=demo', '/mail?bot=demo', '/new?made=demo']) {
+    for (const h of ['/new', '/setup', '/bot/demo', '/talk?bot=demo', '/terminal?bot=demo', '/new?made=demo']) {
       expect(hrefs).toContain(h)
     }
     expect(links.length).toBeGreaterThan(15)
@@ -84,7 +84,6 @@ describe('links in the code', () => {
 describe('routes', () => {
   test('a page parses to itself; an address no page has is marked, and shows Home', () => {
     expect(parseRoute('/')).toEqual({ kind: 'tab', tab: 'home' })
-    expect(parseRoute('/mail?bot=helperbot')).toEqual({ kind: 'tab', tab: 'mail' })
     expect(parseRoute('/talk?bot=helperbot&mode=chat')).toEqual({ kind: 'tab', tab: 'talk' })
     expect(parseRoute('/nowhere')).toEqual({ kind: 'tab', tab: 'home', unknown: true })
   })
@@ -93,7 +92,9 @@ describe('routes', () => {
     expect(parseRoute('/messages?bot=helperbot')).toEqual({ kind: 'moved', tab: 'home', to: '/talk?bot=helperbot' })
     expect(movedTo('/messages/', 'bot=a%20b')).toBe(talkHref('a b'))
     expect(movedTo('/messages', '')).toBe('/talk')
+    // The old Bot Mail page is gone, with no redirect: it is an unknown address.
     expect(movedTo('/mail', 'bot=x')).toBeNull()
+    expect(parseRoute('/mail')).toEqual({ kind: 'tab', tab: 'home', unknown: true })
     // Where it is sent is a page.
     expect(parseRoute(parseRoute('/messages?bot=x').to!).unknown).toBeUndefined()
   })
