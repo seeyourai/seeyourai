@@ -3,10 +3,10 @@
 // boards and the cards waiting on you every 30 s: exactly what Home read before the list existed.
 // What a row says and the order is bot-list.ts.
 
-import { api, type BotBrief, type BotState } from './api.ts'
+import { api, type BotBrief, type BotList, type BotState } from './api.ts'
 import { leadFirst, listOrder, needYouCount, oneList, rowFacts, type RowFacts } from './bot-list.ts'
 import { homeGroups, withRemembered, type HomeGroup } from './home-list.ts'
-import { useSharedPoll } from './shared-poll.ts'
+import { pollStore, useSharedPoll, type PollStore } from './shared-poll.ts'
 
 export const BOTS_MS = 15_000
 export const SLOW_MS = 30_000
@@ -16,6 +16,13 @@ export const useBots = () => useSharedPoll('bots', api.bots, BOTS_MS)
 export const usePeers = () => useSharedPoll('peers', api.peers, SLOW_MS)
 export const useBoardWork = () => useSharedPoll('board-work', api.boardWork, SLOW_MS)
 export const useBoardWaiting = () => useSharedPoll('board-waiting', api.boardWaiting, SLOW_MS)
+
+/** Fetch `/api/bots` now and update the shared `bots` entry so every view (sidebar, nudge, Home) updates at once. */
+export async function refreshBots(store: PollStore = pollStore, fetchBots: () => Promise<BotList> = api.bots): Promise<BotList> {
+  const list = await fetchBots()
+  store.prime('bots', list)
+  return list
+}
 
 export function useBotList() {
   const list = useBots()

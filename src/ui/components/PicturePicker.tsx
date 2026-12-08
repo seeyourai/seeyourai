@@ -12,6 +12,7 @@ import { botTabHref } from '../bot-tabs.ts'
 import { avatarTiles, nudgeKey, removeOwnPrompt, SUGGESTED_EMOJI, WAY_HINTS } from '../bot-picture.ts'
 import { hasOwn } from '../avatar/BotAvatar.tsx'
 import { ensureOwnStill } from '../avatar/own-still.ts'
+import { refreshBots } from '../useBotList.ts'
 import { cleanPictureText, initialsOfName, isOneEmoji, parsePicture, PICTURE_COLORS, pictureColorOf, type PictureColorId } from '../../lib/bot/picture.ts'
 import { BotPicture, type PictureSize } from './BotPicture.tsx'
 import { ErrorBox } from './basics.tsx'
@@ -58,7 +59,7 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
     setBusy(true); setErr(null); setDone(null)
     try {
       await api.setPicture(bot, body)
-      await api.bots() // registers it: every picture of the bot on this page redraws
+      await refreshBots() // registers it and updates every view (sidebar, nudge, Home) at once
       setDone(said)
       onSaved?.()
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
@@ -71,7 +72,7 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
       const r = await api.setAvatar(bot, file)
       const still = await ensureOwnStill(bot, { force: true })
       await api.setPicture(bot, { kind: 'avatar' })
-      await api.bots() // every picture of the bot redraws
+      await refreshBots() // every picture of the bot redraws at once
       setOwn(true); setWay('avatar')
       setDone(`${file.name} (${(r.size / 1024 / 1024).toFixed(1)} MB) is ${bot}'s avatar now.${still ? '' : ' Its picture elsewhere stays Eye-bot: a still of it could not be made here.'}`)
       onSaved?.()
@@ -83,7 +84,7 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
     setBusy(true); setErr(null); setDone(null)
     try {
       const r = await api.resetAvatar(bot)
-      await api.bots().catch(() => null) // its still went aside too: every picture of it redraws as Eye-bot
+      await refreshBots().catch(() => null) // its still went aside too: every picture of it redraws as Eye-bot
       setOwn(false)
       setDone(r.moved ? `${bot} wears Eye-bot again; its own model is kept as avatar.vrm.bak.` : `${bot} already wears Eye-bot.`)
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
