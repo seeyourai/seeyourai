@@ -8,9 +8,22 @@
 // browser in (device approval, see lib/access/device-requests).
 
 /** HTML-escape. The owner name is already reduced to [A-Za-z0-9 '-], so this is depth. */
+import { readFileSync } from 'node:fs'
+import { assets } from '../lib/core/assets.ts'
 import { safeNext } from '../lib/access/safe-next.ts'
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
+
+let qrJsCache: string | null = null
+function qrScript(): string {
+  if (qrJsCache !== null) return qrJsCache
+  const src = readFileSync(assets().path('src/ui/qr.ts'), 'utf8')
+  qrJsCache = new Bun.Transpiler({ loader: 'ts', minifyWhitespace: true })
+    .transformSync(src)
+    .replace(/\bexport\s+/g, '')
+    .replace(/<\//g, '<\\/')
+  return qrJsCache
+}
 
 export function loginPage(opts: { ownerName?: string | null } = {}): string {
   const owner = opts.ownerName ? esc(opts.ownerName) : null
@@ -33,9 +46,11 @@ export function loginPage(opts: { ownerName?: string | null } = {}): string {
     font: 15px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
   main { width: 100%; max-width: 380px; }
+  main.wide { max-width: 380px; }
+  .panels { display: block; }
   .mark { width: 56px; height: 56px; margin: 0 auto 20px; display: block; }
   h1 { font-size: 20px; font-weight: 600; text-align: center; margin: 0 0 6px; }
-  p.sub { text-align: center; color: #888; margin: 0 0 28px; font-size: 14px; }
+  p.sub { text-align: center; color: #888; margin: 0 0 24px; font-size: 14px; }
   button {
     width: 100%; padding: 13px 16px; border-radius: 10px; border: 0; cursor: pointer;
     font: inherit; font-weight: 600; background: #e8e8e8; color: #0a0a0a;
@@ -59,13 +74,24 @@ export function loginPage(opts: { ownerName?: string | null } = {}): string {
   #pinbox .alt { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 18px; }
   code { background: #131313; padding: 2px 6px; border-radius: 5px; font-size: 13px; }
   form { margin: 0; }
-  .ask { margin-top: 28px; padding-top: 22px; border-top: 1px solid #1e1e1e; }
-  .ask p { color: #888; font-size: 13px; margin: 0 0 10px; text-align: center; }
-  .code { font: 600 34px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .18em; text-align: center; margin: 6px 0 4px; color: #fff; }
+  .ask { margin-top: 24px; padding-top: 22px; border-top: 1px solid #1e1e1e; }
+  .ask h2 { font-size: 15px; font-weight: 600; text-align: center; margin: 0 0 4px; color: #e8e8e8; }
+  .ask p { color: #888; font-size: 13px; margin: 0 0 12px; text-align: center; }
+  .qr-wrap { display: flex; justify-content: center; margin: 12px 0 10px; }
+  .qr-wrap svg { display: block; border-radius: 8px; background: #fff; }
+  .code { font: 600 28px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .18em; text-align: center; margin: 4px 0 8px; color: #fff; }
+  @media (min-width: 720px) {
+    main.wide { max-width: 760px; }
+    main.wide .panels { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; align-items: start; }
+    main.wide .ask {
+      margin-top: 0; padding: 20px; border-top: 0;
+      background: #131313; border: 1px solid #222; border-radius: 12px;
+    }
+  }
 </style>
 </head>
 <body>
-<main>
+<main id="main">
   <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
     <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#ff7a59"/><stop offset="1" stop-color="#ff3d81"/>
@@ -77,67 +103,77 @@ export function loginPage(opts: { ownerName?: string | null } = {}): string {
   <h1>See Your AI</h1>
   <p class="sub" id="sub">Checking…</p>
 
-  <div id="pinbox" class="hide">
-    <form id="pinForm">
-      <label for="pin">PIN</label>
-      <div class="row"><input id="pin" class="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="off" aria-describedby="sub"></div>
-      <button id="pinBtn" type="submit">Sign in</button>
-    </form>
-    <div class="alt">
-      <a id="pinToPasskey" class="hide" role="button" tabindex="0">Use a passkey</a>
-      <a id="pinToPassword" class="hide" role="button" tabindex="0">Use the password</a>
-      <a id="pinForgot" role="button" tabindex="0">Forgot the PIN?</a>
+  <div class="panels">
+    <div class="auth-col">
+      <div id="pinbox" class="hide">
+        <form id="pinForm">
+          <label for="pin">PIN</label>
+          <div class="row"><input id="pin" class="pin" type="password" inputmode="numeric" maxlength="12" autocomplete="off" aria-describedby="sub"></div>
+          <button id="pinBtn" type="submit">Sign in</button>
+        </form>
+        <div class="alt">
+          <a id="pinToPasskey" class="hide" role="button" tabindex="0">Use a passkey</a>
+          <a id="pinToPassword" class="hide" role="button" tabindex="0">Use the password</a>
+          <a id="pinForgot" role="button" tabindex="0">Forgot the PIN?</a>
+        </div>
+        <p id="forgot" class="sub hide" style="margin:14px 0 0;font-size:13px">On the machine that runs See Your AI, open a terminal and run <code>seeyourai auth pin</code> to choose a new one.</p>
+      </div>
+
+      <div id="signin" class="hide">
+        <button id="passkeyBtn">Unlock with passkey</button>
+        <div class="alt"><a id="showPassword">Use password instead</a></div>
+      </div>
+
+      <div id="enroll" class="hide">
+        <div class="row"><input id="code" inputmode="numeric" autocomplete="one-time-code"
+          placeholder="9-digit code from your terminal"></div>
+        <button id="enrollBtn">Register this device</button>
+        <p class="sub" style="margin-top:16px;font-size:13px">
+          Run <code>seeyourai auth enroll</code> on the host to get a code.
+        </p>
+      </div>
+
+      <div id="pwbox" class="hide">
+        <form id="pwForm">
+          <div class="row"><input id="pw" type="password" autocomplete="current-password" placeholder="Password"></div>
+          <button id="pwBtn" type="submit">Sign in</button>
+        </form>
+        <div class="alt"><a id="showRecovery">Lost your device? Use a recovery code</a></div>
+      </div>
+
+      <div id="recbox" class="hide">
+        <form id="recForm">
+          <div class="row"><input id="rec" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off"></div>
+          <button id="recBtn" type="submit">Recover access</button>
+        </form>
+      </div>
+
+      <div id="msg" class="msg"></div>
     </div>
-    <p id="forgot" class="sub hide" style="margin:14px 0 0;font-size:13px">On the machine that runs See Your AI, open a terminal and run <code>seeyourai auth pin</code> to choose a new one.</p>
-  </div>
 
-  <div id="signin" class="hide">
-    <button id="passkeyBtn">Unlock with passkey</button>
-    <div class="alt"><a id="showPassword">Use password instead</a></div>
-  </div>
+    <div class="qr-col">
+      <div id="askbox" class="ask hide">
+        <h2>Approve from your phone</h2>
+        <p id="askHint">Cannot sign in? Ask for this browser to be let in.</p>
+        <form id="askForm">
+          <div class="row"><input id="askName" maxlength="30" autocomplete="nickname" placeholder="Your name (optional)"></div>
+          <button id="askBtn" class="secondary" type="submit">${askLabel}</button>
+        </form>
+      </div>
 
-  <div id="enroll" class="hide">
-    <div class="row"><input id="code" inputmode="numeric" autocomplete="one-time-code"
-      placeholder="9-digit code from your terminal"></div>
-    <button id="enrollBtn">Register this device</button>
-    <p class="sub" style="margin-top:16px;font-size:13px">
-      Run <code>seeyourai auth enroll</code> on the host to get a code.
-    </p>
+      <div id="waitbox" class="ask hide">
+        <h2>Approve from your phone</h2>
+        <p id="waitText">Scan with a signed-in phone</p>
+        <div class="qr-wrap" id="waitQr"></div>
+        <div class="code" id="waitCode"></div>
+        <p id="waitHint"></p>
+        <button id="cancelAsk" class="secondary" type="button">Cancel</button>
+      </div>
+    </div>
   </div>
-
-  <div id="pwbox" class="hide">
-    <form id="pwForm">
-      <div class="row"><input id="pw" type="password" autocomplete="current-password" placeholder="Password"></div>
-      <button id="pwBtn" type="submit">Sign in</button>
-    </form>
-    <div class="alt"><a id="showRecovery">Lost your device? Use a recovery code</a></div>
-  </div>
-
-  <div id="recbox" class="hide">
-    <form id="recForm">
-      <div class="row"><input id="rec" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" autocomplete="off"></div>
-      <button id="recBtn" type="submit">Recover access</button>
-    </form>
-  </div>
-
-  <div id="askbox" class="ask hide">
-    <p>Cannot sign in? Ask for this browser to be let in.</p>
-    <form id="askForm">
-      <div class="row"><input id="askName" maxlength="30" autocomplete="nickname" placeholder="Your name (optional)"></div>
-      <button id="askBtn" class="secondary" type="submit">${askLabel}</button>
-    </form>
-  </div>
-
-  <div id="waitbox" class="ask hide">
-    <p id="waitText">Waiting for approval. Your code:</p>
-    <div class="code" id="waitCode"></div>
-    <p id="waitHint"></p>
-    <button id="cancelAsk" class="secondary" type="button">Cancel</button>
-  </div>
-
-  <div id="msg" class="msg"></div>
 </main>
 <script>
+${qrScript()}
 const $ = (id) => document.getElementById(id);
 // Where to land after signing in (?next=/terminal?bot=x): this origin only.
 const safeNext = ${safeNext.toString()};
@@ -175,10 +211,12 @@ async function init() {
   } catch { msg('Cannot reach the server.', 'err'); return; }
 
   if (state.authenticated) { location.href = nextPath(); return; }
-  // Anyone who can see this page may ask the owner instead.
+  // Anyone who can see this page may ask the owner instead, or scan the QR code.
   if (state.configured) {
+    $('main').classList.add('wide');
     const pending = loadAsk();
-    if (pending) { showWait(pending); poll(pending); } else showAsk(true);
+    if (pending) { showWait(pending); poll(pending); }
+    else void startQrPair();
   }
 
   if (state.hasPin) {
@@ -217,6 +255,7 @@ $('passkeyBtn').onclick = async () => {
       authenticatorData: bytesToB64u(cred.response.authenticatorData),
       signature: bytesToB64u(cred.response.signature),
     });
+    stopPolling(); saveAsk(null);
     msg('Unlocked.', 'ok');
     location.href = nextPath();
   } catch (e) {
@@ -263,7 +302,7 @@ const onTap = (id, go) => { $(id).onclick = go; $(id).onkeydown = (e) => { if (e
 $('pinForm').onsubmit = async (ev) => {
   ev.preventDefault();
   const btn = $('pinBtn'); btn.disabled = true;
-  try { await post('/auth/pin', { pin: $('pin').value.replace(/[\\s-]/g, '') }); location.href = nextPath(); }
+  try { await post('/auth/pin', { pin: $('pin').value.replace(/[\\s-]/g, '') }); stopPolling(); saveAsk(null); location.href = nextPath(); }
   catch (e) { msg(e.message, 'err'); btn.disabled = false; $('pin').select(); }
 };
 onTap('pinToPasskey', () => { msg('', ''); $('sub').textContent = 'Unlock to continue'; show('signin'); });
@@ -273,30 +312,62 @@ onTap('pinForgot', () => $('forgot').classList.toggle('hide'));
 // Forms, so Enter in the field submits exactly like the button.
 $('pwForm').onsubmit = async (ev) => {
   ev.preventDefault();
-  try { await post('/auth/password', { password: $('pw').value }); location.href = nextPath(); }
+  try { await post('/auth/password', { password: $('pw').value }); stopPolling(); saveAsk(null); location.href = nextPath(); }
   catch (e) { msg(e.message, 'err'); }
 };
 $('recForm').onsubmit = async (ev) => {
   ev.preventDefault();
-  try { await post('/auth/password', { recovery: $('rec').value }); location.href = nextPath(); }
+  try { await post('/auth/password', { recovery: $('rec').value }); stopPolling(); saveAsk(null); location.href = nextPath(); }
   catch (e) { msg(e.message, 'err'); }
 };
 
-// --- ask the owner (device approval) ---------------------------------------
+// --- ask the owner (device approval + QR pairing) --------------------------
 // The request's secret lives only in this browser (localStorage, so a reload
 // keeps waiting). It is what proves, after approval, that the session goes to
-// THIS browser — not to whatever else shares its address.
+// THIS browser — not to whatever else shares its address. The QR URL carries
+// ONLY the public request id, never the secret.
 const STORE_KEY = 'sya_device_request';
 const loadAsk = () => { try { const v = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); return v && v.id && v.secret && v.expiresAt > Date.now() ? v : null; } catch { return null; } };
 const saveAsk = (v) => { try { v ? localStorage.setItem(STORE_KEY, JSON.stringify(v)) : localStorage.removeItem(STORE_KEY); } catch {} };
 let pollTimer = null;
 const stopPolling = () => { if (pollTimer) clearTimeout(pollTimer); pollTimer = null; };
-const showAsk = (on) => { $('askbox').classList.toggle('hide', !on); };
-const showWait = (req, notified) => {
+const approveUrl = (id) => {
+  const base = location.pathname.replace(/\\/login\\/?$/, '');
+  return location.origin + base + '/approve?id=' + encodeURIComponent(id);
+};
+const renderQr = (url) => {
+  const wrap = $('waitQr');
+  wrap.innerHTML = '';
+  try {
+    const m = qrMatrix(url);
+    const n = m.length + 8;
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 ' + n + ' ' + n);
+    svg.setAttribute('width', '172');
+    svg.setAttribute('height', '172');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'QR code to approve this browser');
+    svg.setAttribute('shape-rendering', 'crispEdges');
+    const bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    bg.setAttribute('width', String(n));
+    bg.setAttribute('height', String(n));
+    bg.setAttribute('fill', '#fff');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', qrPath(m));
+    path.setAttribute('fill', '#000');
+    svg.appendChild(bg);
+    svg.appendChild(path);
+    wrap.appendChild(svg);
+  } catch {}
+};
+const showAsk = (on, hint) => {
+  if (hint) $('askHint').textContent = hint;
+  $('askbox').classList.toggle('hide', !on);
+};
+const showWait = (req) => {
+  renderQr(approveUrl(req.id));
   $('waitCode').textContent = req.code;
-  $('waitHint').textContent = notified === false
-    ? 'Tell ' + (OWNER || 'the owner') + ' this code. They can approve it on the dashboard Access page. Expires in 15 minutes.'
-    : 'Waiting for ' + (OWNER || 'the owner') + '. Check the code matches the one they see. Expires in 15 minutes.';
+  $('waitHint').textContent = 'Check the code matches. Expires in 15 minutes.';
   $('waitbox').classList.remove('hide');
   showAsk(false);
 };
@@ -320,22 +391,33 @@ async function poll(req) {
   if (req.expiresAt <= Date.now()) return endWait('This request timed out — ask again.', 'err');
   pollTimer = setTimeout(() => poll(req), delay);
 }
+async function requestAccess(name) {
+  const r = await fetch('/api/devices/request', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('request failed: ' + r.status));
+  if (d.secret) {
+    const req = { id: d.id, secret: d.secret, code: d.code, expiresAt: d.expiresAt };
+    saveAsk(req); showWait(req); msg('', ''); poll(req);
+    return true;
+  }
+  const mine = loadAsk();
+  if (mine && mine.id === d.id) { showWait(mine); poll(mine); return true; }
+  return false;
+}
+async function startQrPair() {
+  try {
+    const ok = await requestAccess('');
+    if (!ok) showAsk(true, 'A request from this network address is already waiting. Wait for it, or ask again once it expires.');
+  } catch {
+    showAsk(true);
+  }
+}
 $('askForm').onsubmit = async (ev) => {
   ev.preventDefault();
   const btn = $('askBtn'); btn.disabled = true;
   try {
-    const r = await fetch('/api/devices/request', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: $('askName').value }) });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || ('request failed: ' + r.status));
-    if (d.secret) {
-      const req = { id: d.id, secret: d.secret, code: d.code, expiresAt: d.expiresAt };
-      saveAsk(req); showWait(req, d.notified); msg('', ''); poll(req);
-    } else {
-      // This address already has a request waiting. If it is ours, keep waiting.
-      const mine = loadAsk();
-      if (mine && mine.id === d.id) { showWait(mine); poll(mine); }
-      else msg('A request from this network address is already waiting. Wait for it, or ask again once it expires.', 'err');
-    }
+    const ok = await requestAccess($('askName').value);
+    if (!ok) msg('A request from this network address is already waiting. Wait for it, or ask again once it expires.', 'err');
   } catch (e) { msg(e.message, 'err'); }
   btn.disabled = false;
 };
