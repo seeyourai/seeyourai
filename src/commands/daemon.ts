@@ -26,13 +26,17 @@ import {
   type ChatSocketData,
   type RemoteChatSocketData,
 } from './chat-ws.ts'
+import { createTerminalHub, matchTerminalWs, termSize, type TerminalSocketData } from './terminal-ws.ts'
+import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
+import { terminalTarget } from './terminal-routes.ts'
+import { clientAddress } from '../lib/access/caller.ts'
 import { extendHold } from '../lib/core/hold-timeout.ts'
-import { createRequestGuard } from '../lib/access/request-guard.ts'
+import { createRequestGuard, declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { parseTrustedCidrs, peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
 import { loginOnlyFromEnv, type LoginOnlyOpts } from '../lib/access/login-only.ts'
 import { authDir, loadAuth, markEnforced, signInMode } from '../lib/access/auth-store.ts'
-import { createGate } from '../lib/access/gate.ts'
+import { createGate, type Admitted } from '../lib/access/gate.ts'
 import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { createWorkerVerifier } from '../lib/jobs/worker-auth.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
@@ -170,7 +174,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
   const jobTimer = setInterval(() => { void jobs.sweepAll().catch(e => console.error(`daemon: jobs: sweep failed: ${e instanceof Error ? e.message : String(e)}`)) }, opts.jobSweepMs ?? 15_000)
   jobTimer.unref?.()
-  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode })
+  // The open full terminals: the devices page ends a browser's at once when its switch goes off.
+  const terminals = createTerminalHub()
+  const web = webRoute({ ...opts, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode, terminals })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -180,7 +186,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   // Both WebSocket kinds share one handler; `kind` picks the dispatch.
   // `admitted` asks again whether the request that opened the socket would still be let in.
-  type WsData = (ChatSocketData | RemoteChatSocketData) & { admitted: () => Promise<boolean> }
+  type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData) & { admitted: () => Promise<boolean> }
   const sockets = new Set<ServerWebSocket<WsData>>()
   const chatWs = chatWebSocketHandler()
   const remoteChatWs = remoteChatWebSocketHandler((addr, thread) => remote.proxy.read(addr, thread))
@@ -247,19 +253,53 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), admitted }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
+  // The full terminal, /ws/terminal/<bot> (commands/terminal-ws). Past `guard` and `gate`, it
+  // also needs an Origin from one of our own pages (the guard lets a program with none through;
+  // a terminal is only ever opened by our page), and terminal-access's yes for this browser.
+  // false = not a terminal path; undefined = upgraded.
+  const authDirPath = authDir(opts.seeyouraiHome)
+  const terminalUpgrade = async (req: Request, url: URL, peer: string | undefined, g: Admitted, s: Upgrader, admitted: () => Promise<boolean>): Promise<Response | undefined | false> => {
+    const bot = matchTerminalWs(url.pathname)
+    if (bot === null) return false
+    const at = clientAddress(req, peer) ?? peer ?? null
+    if (req.headers.get('origin') === null || !isOwnOrigin(req, peer, declaredHosts())) {
+      console.error(`daemon: TERMINAL REFUSED ${bot} from ${at ?? '<unknown>'}: not opened by a page of this dashboard`)
+      return Response.json({ error: 'refused: a terminal opens only from this dashboard', reason: 'origin' }, { status: 403, headers: { 'cache-control': 'no-store' } })
+    }
+    const ctx = { peerIp: peer, ...g }
+    const v = await terminalPermission(req, ctx, authDirPath)
+    if (!v.ok) {
+      console.error(`daemon: TERMINAL REFUSED ${bot} from ${at ?? '<unknown>'}: ${v.reason}`)
+      return terminalRefusalResponse(v)
+    }
+    const target = await terminalTarget(bot, opts)
+    if (!target) return Response.json({ error: `unknown bot or session '${bot}'` }, { status: 404 })
+    if (!target.running) return Response.json({ error: `'${bot}' is not running` }, { status: 409 })
+    const asked = new Request(req.url, { headers: req.headers })
+    const data: TerminalSocketData & { admitted: () => Promise<boolean> } = {
+      kind: 'terminal', bot, session: target.session, ...termSize(url.searchParams.get('cols'), url.searchParams.get('rows')),
+      handle: v.handle, who: v.who, ip: at,
+      // The sweep asks again: still let in, and this browser still has the switch on.
+      admitted: async () => (await admitted()) && (await terminalPermission(asked, ctx, authDirPath)).ok,
+    }
+    return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
+  }
   const websocket = {
     open(ws: ServerWebSocket<WsData>) {
       sockets.add(ws)
-      if (ws.data.kind === 'remote-chat') remoteChatWs.open(ws as ServerWebSocket<RemoteChatSocketData>)
+      if (ws.data.kind === 'terminal') terminals.open(ws as ServerWebSocket<TerminalSocketData>)
+      else if (ws.data.kind === 'remote-chat') remoteChatWs.open(ws as ServerWebSocket<RemoteChatSocketData>)
       else void chatWs.open(ws as ServerWebSocket<ChatSocketData>)
     },
-    message(ws: ServerWebSocket<WsData>) {
-      if (ws.data.kind === 'remote-chat') remoteChatWs.message()
+    message(ws: ServerWebSocket<WsData>, msg: string | Buffer) {
+      if (ws.data.kind === 'terminal') terminals.message(ws as ServerWebSocket<TerminalSocketData>, msg)
+      else if (ws.data.kind === 'remote-chat') remoteChatWs.message()
       else chatWs.message()
     },
     close(ws: ServerWebSocket<WsData>) {
       sockets.delete(ws)
-      if (ws.data.kind === 'remote-chat') remoteChatWs.close(ws as ServerWebSocket<RemoteChatSocketData>)
+      if (ws.data.kind === 'terminal') terminals.close(ws as ServerWebSocket<TerminalSocketData>)
+      else if (ws.data.kind === 'remote-chat') remoteChatWs.close(ws as ServerWebSocket<RemoteChatSocketData>)
       else chatWs.close(ws as ServerWebSocket<ChatSocketData>)
     },
   }
@@ -293,6 +333,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     }
     const chat = chatUpgrade(req, url, s, admitted)
     if (chat !== false) return chat
+    const term = await terminalUpgrade(req, url, peer, g, s, admitted)
+    if (term !== false) return term
     const mine = own()
     if (mine) return mine
     // The feed is a long poll: Bun cuts a request idle for 10 s unless told otherwise.

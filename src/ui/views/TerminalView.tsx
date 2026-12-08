@@ -9,6 +9,7 @@ import { AttachHint } from '../components/AttachHint.tsx'
 import { Button } from '@/components/ui/button'
 import { TERMINAL_KEYS } from '../../lib/system/terminal-keys.ts'
 import { CommandInput } from '../components/CommandInput.tsx'
+import { TerminalModes } from '../components/FullTerminal.tsx'
 
 // Spawn a standalone ad-hoc session — a Claude (or any command) in a fresh tmux
 // session OUTSIDE the bot lifecycle, so a harness restart doesn't bounce it.
@@ -238,7 +239,7 @@ export function TerminalView() {
       <SessionList sessions={sessions.data} active={active} onPick={setActive} onSpawned={onSpawned} onKill={name => void kill(name)} />
       <div className="split-main">
         {active
-          ? <Pane name={active} initialDraft={active === deepLink.bot ? deepLink.cmd : undefined} />
+          ? <TerminalModes name={active}><Pane name={active} initialDraft={active === deepLink.bot ? deepLink.cmd : undefined} /></TerminalModes>
           : <div className="empty">Pick a session.</div>}
       </div>
     </div>

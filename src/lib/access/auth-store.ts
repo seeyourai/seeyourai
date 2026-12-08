@@ -43,6 +43,11 @@ export type SessionRecord = {
   ip?: string
   hostname?: string | null
   device?: string
+  /**
+   * May this browser use the Terminal (lib/access/capabilities: unset = its default). Set only
+   * from the devices page, by a signed-in session.
+   */
+  terminal?: boolean
 }
 
 export type AuthState = {
@@ -139,7 +144,7 @@ const bool = (v: unknown) => typeof v === 'boolean'
 /** Every entry, not only the outside: one `null` in a list must not take the daemon down. */
 const looksLikeState = fits({
   credentials: opt(listOf({ id: text, publicKeySpki: text, algorithm: num, label: text })),
-  sessions: opt(mapOf({ createdAt: num, expiresAt: num, label: text })),
+  sessions: opt(mapOf({ createdAt: num, expiresAt: num, label: text, terminal: opt(bool) })),
   enrollments: opt(mapOf({ expiresAt: num })),
   hosts: opt(listOf({ name: text, nodeId: text, addedAt: num, chat: opt(bool) })),
   passwordHash: opt(hash), recoveryHash: opt(hash), pinHash: opt(hash),

@@ -106,6 +106,16 @@ Watch a bot's session and type into it.
 
 ![Typing into a bot's terminal](https://seeyour.ai/media/terminal.gif)
 
+Or open a full terminal, to answer a picker with real keys. It opens view only until you press Start typing, and can go full screen. On a phone a key row adds Esc, Tab, Ctrl and the arrows.
+
+![The full terminal on a phone, view only](media/terminal-full-phone.webp)
+
+![The full terminal full screen on a phone, typing](media/terminal-full-expanded-phone.webp)
+
+Each device has a Terminal switch on Sign-in & devices; a device with it off is told so.
+
+![The Terminal switch per device](media/devices-terminal-switch-phone.webp)
+
 ## Schedules
 
 Prompts that run on a cron line, as a list and as a week.

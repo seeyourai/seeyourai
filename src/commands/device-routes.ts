@@ -9,6 +9,10 @@
 //     POST /api/devices/approve  { id }
 //     POST /api/devices/deny     { id }
 //     POST /api/devices/revoke   { id }          → a session handle (request id, or s-… for a login)
+//     POST /api/devices/capability { id, name, on } → one of that session's capabilities
+//                                                  (lib/access/capabilities); a signed-in session only, never
+//                                                  this machine's loopback, so a bot cannot change it.
+//                                                  Terminal off ends that browser's open terminals.
 //     POST /api/devices/short-signin/add    { ip, label }   the short sign-in list (lib/access/short-signin)
 //     POST /api/devices/short-signin/remove { ip }
 //     POST /api/devices/short-signin/init   {}              start an empty list where there is none
@@ -28,6 +32,7 @@ import {
   mintDeviceSession,
   reverseDns,
   revokeHandle,
+  setCapabilityByHandle,
   sanitizeHostname,
   sanitizeRequestName,
   sessionHandle,
@@ -35,12 +40,13 @@ import {
   type DeviceRequestStore,
   type SeenTracker,
 } from '../lib/access/device-requests.ts'
+import { CAPABILITIES, isCapability } from '../lib/access/capabilities.ts'
 import type { DeviceNotifier } from '../lib/access/device-notifier.ts'
 import { normalizeIp } from '../lib/access/peer-access.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SHORT_SESSION_TTL_MS, shortSignInFor } from '../lib/access/short-signin.ts'
 import type { Throttle } from '../lib/access/throttle.ts'
 import { parseCookies, SESSION_COOKIE, sessionCookie } from './auth-routes.ts'
-import { hasFullAccess, NO_STORE, type RouteCtx } from './route-kit.ts'
+import { hasFullAccess, NO_STORE, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export { createDeviceRequestStore }
 
@@ -59,6 +65,8 @@ export type DeviceRouteDeps = {
   /** Extra Host names the dashboard is served on (SEEYOURAI_DASHBOARD_HOSTS). */
   extraHosts?: readonly string[]
   log?: (line: string) => void
+  /** The open full terminals (commands/terminal-ws): ended when their session loses the switch or is revoked. */
+  terminals?: { closeHandle(handle: string, why: string): number }
 }
 
 const json = (body: unknown, status = 200, extra?: Headers) => {
@@ -211,7 +219,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
 
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405)
   if (!isJson(req)) return json({ error: 'send JSON' }, 415)
-  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown } | null
+  const body = (await req.json().catch(() => null)) as { id?: unknown; ip?: unknown; label?: unknown; on?: unknown; name?: unknown } | null
 
   // The short sign-in list. Only full access gets here, so a shared device
   // cannot take itself off it unless someone is signed in on it.
@@ -243,7 +251,23 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     const n = await revokeHandle(deps.authDirPath, deps.store, id)
     if (!n) return json({ error: 'no such session' }, 404)
     log(`daemon: SESSION ${id} REVOKED by ${ip ?? 'local'}`)
+    deps.terminals?.closeHandle(id, 'signed out')
     return json({ ok: true, id, revoked: n })
+  }
+
+  if (p === '/api/devices/capability') {
+    // The owner's own hand: not this machine's loopback (any local process, a bot included).
+    const notOwner = requireOwnerSession(ctx)
+    if (notOwner) return notOwner
+    if (!/^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(id)) return json({ error: 'not a session id' }, 400)
+    const name = body?.name
+    if (!isCapability(name)) return json({ error: `no such capability (there are: ${Object.keys(CAPABILITIES).join(', ')})` }, 400)
+    if (typeof body?.on !== 'boolean') return json({ error: 'on must be true or false' }, 400)
+    const n = await setCapabilityByHandle(deps.authDirPath, id, name, body.on)
+    if (!n) return json({ error: 'no such session' }, 404)
+    log(`daemon: DEVICE CAPABILITY ${name} ${body.on ? 'ON' : 'OFF'} for session ${id} by ${ip ?? 'local'}`)
+    if (name === 'terminal' && !body.on) deps.terminals?.closeHandle(id, 'Terminal was turned off for this device')
+    return json({ ok: true, id, name, on: body.on })
   }
 
   return json({ error: 'not found' }, 404)

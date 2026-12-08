@@ -1,0 +1,293 @@
+// The Terminal page's full terminal: xterm.js on /ws/terminal/<bot> (commands/terminal-ws), a real
+// tmux client for the bot's session, so arrow-key pickers and stuck prompts can be answered from
+// the browser. Closing it only detaches; the bot runs on.
+//
+// It opens VIEW ONLY: output streams, keys are dropped (here and on the server) until "Start
+// typing", and it goes back to view only after TYPING_IDLE_MS without a key or on "Stop typing".
+//
+// An expand button makes it full screen (phones mainly): see enterFull.
+//
+// TerminalModes is what the page shows: "Watch & type" (the line view it always had, passed in
+// as children) or "Full terminal". Whether this browser may use it is the server's call
+// (GET /api/terminal-access, and again on the socket); a refusal is shown with what to do.
+
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import { api, terminalSocketUrl, type TermAccess } from '../api.ts'
+import { keyBytes, withCtrl, type RowKey } from '../terminal-key-row.ts'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Switch } from '@/components/ui/switch'
+import { Label } from '@/components/ui/label'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Maximize2, X } from 'lucide-react'
+
+type Mode = 'lines' | 'full'
+
+export function TerminalModes({ name, children }: { name: string; children: ReactNode }) {
+  const [mode, setMode] = useState<Mode>('lines')
+  return (
+    <div className="flex-1 min-w-0">
+      <Tabs value={mode} onValueChange={v => setMode(v as Mode)} className="mb-2.5">
+        <TabsList aria-label="Terminal view">
+          <TabsTrigger value="lines" className="px-3">Watch &amp; type</TabsTrigger>
+          <TabsTrigger value="full" className="px-3">Full terminal</TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {mode === 'lines' ? children : <FullTerminalGate name={name} key={name} />}
+    </div>
+  )
+}
+
+function FullTerminalGate({ name }: { name: string }) {
+  const [access, setAccess] = useState<TermAccess | { error: string } | null>(null)
+  useEffect(() => {
+    let live = true
+    api.termAccess().then(a => { if (live) setAccess(a) }, e => { if (live) setAccess({ error: e instanceof Error ? e.message : String(e) }) })
+    return () => { live = false }
+  }, [])
+  if (!access) return <p className="small muted">Checking this device…</p>
+  if ('allowed' in access && access.allowed) return <FullTerminal name={name} />
+  return <Refused text={'allowed' in access ? access.error : access.error} />
+}
+
+function Refused({ text }: { text: string }) {
+  return (
+    <Card className="term-refused gap-2 px-4">
+      <p className="small"><strong>{text}</strong></p>
+      <p className="tiny faint">
+        The full terminal types into this computer as you, so each device needs it allowed.{' '}
+        <a href="/access" className="underline">Open Sign-in &amp; devices</a>
+      </p>
+    </Card>
+  )
+}
+
+/** A phone or tablet: show the key row unasked. */
+const touch = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+
+const ROW: Array<{ key: RowKey | 'Ctrl'; label: string; aria: string }> = [
+  { key: 'Esc', label: 'Esc', aria: 'Escape' },
+  { key: 'Tab', label: 'Tab', aria: 'Tab' },
+  { key: 'Ctrl', label: 'Ctrl', aria: 'Control, for the next key' },
+  { key: 'Up', label: '↑', aria: 'Up' },
+  { key: 'Down', label: '↓', aria: 'Down' },
+  { key: 'Left', label: '←', aria: 'Left' },
+  { key: 'Right', label: '→', aria: 'Right' },
+  { key: 'Enter', label: 'Enter', aria: 'Enter' },
+]
+
+type Status = { state: 'connecting' | 'open' } | { state: 'closed'; why: string }
+
+/**
+ * Typing goes back to view-only after this long with no key from this browser. A stray tap on a
+ * phone in a pocket should not reach a bot. One line to change.
+ */
+export const TYPING_IDLE_MS = 5 * 60_000
+
+function FullTerminal({ name }: { name: string }) {
+  const host = useRef<HTMLDivElement | null>(null)
+  const sock = useRef<WebSocket | null>(null)
+  const term = useRef<Terminal | null>(null)
+  const ctrl = useRef(false)
+  const [ctrlOn, setCtrlOn] = useState(false)
+  const [status, setStatus] = useState<Status>({ state: 'connecting' })
+  const [keys, setKeys] = useState(touch)
+  const [attempt, setAttempt] = useState(0)
+  // View-only until the person says "Start typing"; the server ignores keys until then too.
+  const typingRef = useRef(false)
+  const [typing, setTyping] = useState(false)
+  const idle = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const box = useRef<HTMLDivElement | null>(null)
+  const [full, setFull] = useState(false)
+  const vv = useVisualViewport(full)
+
+  const frame = (m: object) => {
+    const ws = sock.current
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m))
+  }
+  const setMode = (on: boolean) => {
+    typingRef.current = on
+    setTyping(on)
+    if (idle.current) clearTimeout(idle.current)
+    idle.current = on ? setTimeout(() => setMode(false), TYPING_IDLE_MS) : null
+    frame({ t: 'interactive', on })
+    if (on) term.current?.focus()
+    else { sticky(false); term.current?.blur() }
+  }
+  const send = (d: string) => {
+    if (!typingRef.current) return
+    if (idle.current) clearTimeout(idle.current)
+    idle.current = setTimeout(() => setMode(false), TYPING_IDLE_MS)
+    frame({ t: 'in', d })
+  }
+  const sticky = (on: boolean) => { ctrl.current = on; setCtrlOn(on) }
+
+  useEffect(() => {
+    if (!host.current) return
+    const t = new Terminal({
+      cursorBlink: true,
+      fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'ui-monospace, monospace',
+      fontSize: 13,
+      scrollback: 2000,
+      theme: { background: '#0d1017', foreground: '#e6e8ee', cursor: '#f5a524' },
+    })
+    const fit = new FitAddon()
+    t.loadAddon(fit)
+    t.open(host.current)
+    fit.fit()
+    term.current = t
+    setStatus({ state: 'connecting' })
+    typingRef.current = false
+    setTyping(false)
+    const ws = new WebSocket(terminalSocketUrl(name, t.cols, t.rows))
+    ws.binaryType = 'arraybuffer'
+    sock.current = ws
+    ws.onopen = () => setStatus({ state: 'open' })
+    ws.onmessage = e => t.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data as ArrayBuffer))
+    ws.onclose = e => setStatus({
+      state: 'closed',
+      why: e.code === 4403 ? (e.reason || 'Terminal was turned off for this device.')
+        : e.code === 4401 ? 'Signed out.'
+        : e.reason || (e.code === 1006 ? 'Could not connect: the bot may have stopped, or this device is not allowed.' : 'Closed.'),
+    })
+    const typed = t.onData(d => {
+      if (ctrl.current) { sticky(false); send(withCtrl(d)) } else send(d)
+    })
+    const resized = t.onResize(({ cols, rows }) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'size', cols, rows }))
+    })
+    const ro = new ResizeObserver(() => { try { fit.fit() } catch { /* not laid out */ } })
+    ro.observe(host.current)
+    return () => {
+      ro.disconnect()
+      if (idle.current) clearTimeout(idle.current)
+      typed.dispose()
+      resized.dispose()
+      ws.onclose = null
+      ws.close()
+      t.dispose()
+      sock.current = null
+      term.current = null
+    }
+  }, [name, attempt])
+
+  // Full screen: the browser's own where it is allowed (an app's WebView may not), and in any case
+  // a fixed layer sized to the visual viewport, so the key row sits above the on-screen keyboard.
+  // Back and Esc (view only; while typing, Esc is the bot's) leave it, as does the close button.
+  const enterFull = () => {
+    setFull(true)
+    history.pushState({ ...(history.state ?? {}), termFull: true }, '')
+    void box.current?.requestFullscreen?.().catch(() => { /* the fixed layer is enough */ })
+  }
+  const leaveFull = () => {
+    if (history.state?.termFull) history.back()
+    else setFull(false)
+  }
+  useEffect(() => {
+    if (!full) return
+    const onPop = () => setFull(false)
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !typingRef.current) leaveFull() }
+    const onFs = () => { if (!document.fullscreenElement && history.state?.termFull) history.back() }
+    addEventListener('popstate', onPop)
+    addEventListener('keydown', onKey)
+    document.addEventListener('fullscreenchange', onFs)
+    return () => {
+      removeEventListener('popstate', onPop)
+      removeEventListener('keydown', onKey)
+      document.removeEventListener('fullscreenchange', onFs)
+      if (document.fullscreenElement) void document.exitFullscreen?.().catch(() => {})
+    }
+  }, [full])
+
+  const press = (k: RowKey | 'Ctrl') => {
+    if (!typingRef.current) return
+    if (k === 'Ctrl') { sticky(!ctrl.current); term.current?.focus(); return }
+    const on = ctrl.current
+    if (on) sticky(false)
+    send(keyBytes(k, { ctrl: on, appCursor: term.current?.modes.applicationCursorKeysMode ?? false }))
+    term.current?.focus()
+  }
+
+  return (
+    <div
+      ref={box}
+      className={full ? 'full-term term-full fixed left-0 right-0 z-50 flex flex-col gap-2 p-2 bg-[#0d1017]' : 'full-term'}
+      style={full ? { top: vv.top, height: vv.height } : undefined}
+    >
+      <div className={`row between gap-2 flex-wrap ${full ? '' : 'mb-2'}`}>
+        <span className="tiny faint row gap-1.5">
+          <span className={`dot ${status.state === 'open' ? 'ok' : 'off'}`} />
+          {status.state === 'open' ? (typing ? 'typing into the session · closing this only detaches' : 'view only · closing this only detaches, the bot keeps running')
+            : status.state === 'closed' ? status.why : 'connecting…'}
+        </span>
+        <span className="row gap-2">
+          {!touch() && !full && (
+            <span className="row gap-1.5">
+              <Switch id="term-keys" checked={keys} onCheckedChange={setKeys} />
+              <Label htmlFor="term-keys" className="tiny">Key row</Label>
+            </span>
+          )}
+          {typing && status.state === 'open' && <Button size="sm" variant="outline" className="term-lock" onClick={() => setMode(false)}>Stop typing</Button>}
+          {status.state === 'closed' && <Button size="sm" variant="outline" onClick={() => setAttempt(a => a + 1)}>Reconnect</Button>}
+          {full
+            ? <Button size="sm" variant="outline" className="term-close" aria-label="Close full screen" onClick={leaveFull}><X /></Button>
+            : <Button size="sm" variant="outline" className="term-expand" aria-label="Full screen" onClick={enterFull}><Maximize2 /></Button>}
+        </span>
+      </div>
+      <div className={`relative border border-line rounded-card overflow-hidden bg-[#0d1017] p-1.5 ${full ? 'flex-1 min-h-0' : ''}`}>
+        <div ref={host} className={`term-host w-full ${full ? 'h-full' : 'h-[60vh] max-desk:h-[52vh]'}`} />
+        {!typing && status.state === 'open' && (
+          // Over the terminal, so a tap never lands in it (nor opens a phone's keyboard) by accident.
+          <div className="term-viewonly absolute inset-x-0 bottom-0 flex justify-center p-3 bg-[linear-gradient(to_top,rgb(0_0_0/0.8),transparent)]">
+            <Card className="gap-2 px-4 py-3 max-w-sm w-full text-center">
+              <p className="small"><strong>Tap to type into {name}'s session</strong></p>
+              <p className="tiny faint">Keys go straight to the bot, as if you were at its terminal. It goes back to view only after {Math.round(TYPING_IDLE_MS / 60_000)} minutes without a key.</p>
+              <Button className="term-start" onClick={() => setMode(true)}>Start typing</Button>
+            </Card>
+          </div>
+        )}
+      </div>
+      {(keys || (full && touch())) && (
+        <div className={`term-keys flex ${full ? '' : 'mt-2'} gap-1 overflow-x-auto`} role="toolbar" aria-label="Keys">
+          {ROW.map(k => (
+            <Button
+              key={k.key}
+              size="sm"
+              variant={k.key === 'Ctrl' && ctrlOn ? 'default' : 'outline'}
+              aria-label={k.aria}
+              aria-pressed={k.key === 'Ctrl' ? ctrlOn : undefined}
+              disabled={!typing}
+              className="h-10 flex-1 min-w-9 px-1 font-mono"
+              // Keep the terminal's focus (and the phone's keyboard) where it is.
+              onPointerDown={e => e.preventDefault()}
+              onClick={() => press(k.key)}
+            >{k.label}</Button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The part of the layout viewport the person can see: shrinks when a phone's keyboard opens. */
+function useVisualViewport(on: boolean): { top: number; height: number } {
+  const read = () => ({ top: visualViewport?.offsetTop ?? 0, height: visualViewport?.height ?? innerHeight })
+  const [v, setV] = useState(read)
+  useEffect(() => {
+    if (!on) return
+    const vp = visualViewport
+    const update = () => setV(read())
+    update()
+    vp?.addEventListener('resize', update)
+    vp?.addEventListener('scroll', update)
+    addEventListener('resize', update)
+    return () => {
+      vp?.removeEventListener('resize', update)
+      vp?.removeEventListener('scroll', update)
+      removeEventListener('resize', update)
+    }
+  }, [on])
+  return v
+}

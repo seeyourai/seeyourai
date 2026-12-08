@@ -33,6 +33,8 @@
 /* shadcn/ui's animation utilities (animate-in, fade-in-0, zoom-in-95…) and its custom variants (data-open:…). */
 @import "tw-animate-css";
 @import "./vendor/shadcn-tailwind.css";
+/* xterm.js's own layout rules, for the Terminal page's full terminal (components/FullTerminal.tsx). */
+@import "@xterm/xterm/css/xterm.css" layer(legacy);
 
 /* shadcn's class mode: `dark:` applies under <html class="dark"> (theme.ts sets it; styles.css has the palettes). */
 @custom-variant dark (&:is(.dark, .dark *));
