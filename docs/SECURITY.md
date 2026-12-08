@@ -95,6 +95,30 @@ ways to widen access, and the instructions that pointed bots at them; it is not 
 sandbox (see the top of this page). Bots are also told, in their built-in instructions,
 that access and sign-in belong to their human.
 
+### Remote sign-in and pairing scopes
+
+By default, PIN and password sign-in (`POST /auth/pin`, `POST /auth/password`) only work from a
+browser at this machine (direct loopback). Other devices pair via QR code / approval or use a
+passkey (note: WebAuthn passkeys require a hostname, not an IP address). Existing sessions keep
+working, and direct loopback on this machine always keeps PIN/password sign-in so an install with
+only a PIN can still sign in locally to pair other devices. To opt in to remote PIN/password
+sign-in, the owner can turn it on from the Access page or in a terminal:
+
+```bash
+seeyourai auth remote-signin pin,password   # or: none
+```
+
+<img src="media/pairing-login-remote-phone.webp" alt="Sign-in page from another device pointing to QR pairing" width="260"> <img src="media/pairing-approve-scope-phone.webp" alt="Approve page with device scope choice" width="260"> <img src="media/pairing-access-scopes-phone.webp" alt="Access page showing sessions with scopes" width="260">
+
+When approving a paired device, the owner chooses its **scope** (default: **No Terminal**):
+- **Full**: everything, subject to normal owner and Terminal checks.
+- **No Terminal**: everything except Terminal (`/api/terminal*`, `/ws/terminal/*`, `send-command`) and owner-only trust changes.
+- **Chat only**: view the dashboard and chat with agents (`/api/chat/*`, `/ws/chat/*`, `/api/voice/*`, read-only views); no Terminal, no settings, no restarts, no config/`BOT_CMD`/schedules/file writes.
+
+Limited scopes (`no-terminal`, `chat`) are enforced at the gate and route layer with a
+default-deny allowlist (`src/lib/access/scope-policy.ts`) and are never treated as the owner. The
+owner can change or revoke any session's scope on the Access page.
+
 Full access can also make, start, stop and remove agents (New agent, and an agent's page). That
 is no wider than typing into a session or setting a launch command: the same callers,
 and the same refusal of other websites and foreign host names. A new agent's name,

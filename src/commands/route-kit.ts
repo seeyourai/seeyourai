@@ -20,6 +20,8 @@ export interface RouteCtx {
   /** The access profile and whether Terminal is on, as the gate read them (lib/access/access-profile). */
   profile?: Admitted['profile']
   terminal?: Admitted['terminal']
+  /** The session's scope (lib/access/scope-policy), when admitted via 'session'. */
+  scope?: Admitted['scope']
 }
 
 /**
@@ -73,8 +75,13 @@ export type OwnerRefusal = 'sign-in-off' | 'no-session'
  * (`loopback`: any local process, a bot included), another computer (`host`), the sign-in
  * pages (`login`), or a request no gate looked at. Null = allowed.
  */
+/** Is this a full-access signed-in owner session (never a limited-scope device)? */
+export function isOwnerSession(ctx: RouteCtx): boolean {
+  return ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'full')
+}
+
 export function ownerSessionRefusal(ctx: RouteCtx): OwnerRefusal | null {
-  if (ctx.access === 'full' && ctx.via === 'session' && ctx.signIn === true) return null
+  if (isOwnerSession(ctx) && ctx.signIn === true) return null
   return ctx.via === 'perimeter' || (ctx.via === 'session' && ctx.signIn === false) ? 'sign-in-off' : 'no-session'
 }
 
@@ -98,7 +105,7 @@ export function requireOwnerSession(ctx: RouteCtx): Response | null {
  * lets through too, so the stricter one (turning permission checks off) never admits what this refuses.
  */
 export function requireOwner(ctx: RouteCtx): Response | null {
-  if (ctx.access === 'full' && ctx.via === 'session') return null
+  if (isOwnerSession(ctx)) return null
   return no('only the owner can change this: sign in on this dashboard (with the PIN, password or a passkey) and do it there', 403, { reason: 'owner-only' })
 }
 

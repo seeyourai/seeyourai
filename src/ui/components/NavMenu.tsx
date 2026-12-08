@@ -4,6 +4,7 @@
 // which row is the current one, is nav.ts menuItems. A wide screen has the list down the left instead.
 
 import { Fragment } from 'react'
+import { canSeeNavItem } from '../access-banner.ts'
 import { badgeText, OTHER_LABEL, type MenuItem } from '../nav.ts'
 import { Link } from './bot-parts.tsx'
 import { Badge } from './ui/badge.tsx'
@@ -26,7 +27,8 @@ export const pageActions: PageActions = {
 /** A row of the menu: 44px, the icon and the label, the current page marked by a brand edge. */
 const ROW = 'menu-i h-11 w-full justify-start gap-3 rounded-lg px-3 text-[15px] hover:bg-muted data-[on=true]:bg-muted data-[on=true]:text-foreground data-[on=true]:shadow-[inset_2px_0_0_var(--brand)]'
 
-export function MenuPanel({ items, id, onPick, actions }: { items: readonly MenuItem[]; id: string; onPick?: () => void; actions: PageActions }) {
+export function MenuPanel({ items, id, onPick, actions, scope = 'full' }: { items: readonly MenuItem[]; id: string; onPick?: () => void; actions: PageActions; scope?: 'full' | 'no-terminal' | 'chat' }) {
+  const visible = items.filter(i => canSeeNavItem(i.id, scope))
   const controls = [
     { key: 'back', icon: '←', label: 'Back', run: actions.back },
     { key: 'forward', icon: '→', label: 'Forward', run: actions.forward },
@@ -34,9 +36,9 @@ export function MenuPanel({ items, id, onPick, actions }: { items: readonly Menu
   ]
   return (
     <nav className="menu-panel flex flex-col" id={id} aria-label="Menu" onClick={e => { if ((e.target as Element).closest('a')) onPick?.() }}>
-      {items.map((i, n) => (
+      {visible.map((i, n) => (
         <Fragment key={i.id}>
-          {i.group === 'other' && items[n - 1]?.group !== 'other' && <div className="menu-label mt-1.5 border-t border-border/50 px-3 pt-3 pb-1 text-[11px] tracking-[0.08em] text-faint uppercase" role="presentation">{OTHER_LABEL}</div>}
+          {i.group === 'other' && visible[n - 1]?.group !== 'other' && <div className="menu-label mt-1.5 border-t border-border/50 px-3 pt-3 pb-1 text-[11px] tracking-[0.08em] text-faint uppercase" role="presentation">{OTHER_LABEL}</div>}
           <Button asChild variant="ghost" className={`${ROW}${i.current ? ' on' : ''}`} data-on={!!i.current}>
             <Link to={i.href} current={i.current === 'location' ? 'location' : i.current === 'page'}>
               <span className="ic w-[22px] flex-none text-center" aria-hidden>{i.icon}</span>

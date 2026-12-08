@@ -17,6 +17,7 @@ import {
   isConfigured,
   loadAuth,
   pinProblem,
+  remoteSignInMethods,
   signInMode,
   type AuthState,
   type ListedHost,
@@ -32,6 +33,7 @@ import {
 import { findHost, localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
 import { loopbackRisks } from '../lib/access/loopback-risks.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, shortSignInPath } from '../lib/access/short-signin.ts'
+import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS, type SessionScope } from '../lib/access/scope-policy.ts'
 import { createDeviceRequestStore, listSessions, revokeHandle } from '../lib/access/device-requests.ts'
 
 export type AuthCliDeps = {
@@ -98,6 +100,24 @@ export async function authTerminal(want: boolean | null, deps: AuthCliDeps = {})
   const dir = authDir(deps.seeyouraiHome)
   const state = want === null ? await loadAuth(dir) : await updateAuth(dir, s => ({ ...s, terminal: want }))
   return `Terminal: ${terminalOn(state) ? 'on — a shell as you, from the dashboard' : 'off'}\n`
+}
+
+/** `seeyourai auth remote-signin [pin,password|none]`: allow PIN/password sign-in from other devices. */
+export async function authRemoteSignIn(want: string | null, deps: AuthCliDeps = {}): Promise<{ ok: boolean; text: string }> {
+  const dir = authDir(deps.seeyouraiHome)
+  if (want === null) {
+    const r = remoteSignInMethods(await loadAuth(dir))
+    return { ok: true, text: `Remote sign-in (PIN/password from other devices): pin ${r.pin ? 'on' : 'off'}, password ${r.password ? 'on' : 'off'}\n` }
+  }
+  const parts = want.split(',').map(p => p.trim().toLowerCase()).filter(Boolean)
+  if (!parts.length) return { ok: false, text: 'usage: seeyourai auth remote-signin [pin,password | pin | password | none]\n' }
+  const off = parts.length === 1 && (parts[0] === 'none' || parts[0] === 'off')
+  if (!off && parts.some(p => p !== 'pin' && p !== 'password')) {
+    return { ok: false, text: `unknown method in '${want}' — use pin, password, pin,password, or none\n` }
+  }
+  const next = off ? { pin: false, password: false } : { pin: parts.includes('pin'), password: parts.includes('password') }
+  await updateAuth(dir, s => ({ ...s, remoteSignIn: next }))
+  return { ok: true, text: `Remote sign-in: pin ${next.pin ? 'on' : 'off'}, password ${next.password ? 'on' : 'off'}\n` }
 }
 
 const MODE_LINE = {
@@ -405,28 +425,32 @@ export async function authDevices(deps: AuthCliDeps = {}): Promise<string> {
   const logins = sessions.filter(s => s.kind === 'login')
   out.push('', 'Approved devices:')
   if (!devices.length) out.push('  (none)')
-  for (const s of devices) out.push(`  · ${s.id}  ${s.label} — from ${s.ip ?? '?'}${s.hostname ? ` (${s.hostname})` : ''}, since ${when(s.createdAt)}, expires ${when(s.expiresAt)}`)
+  for (const s of devices) out.push(`  · ${s.id}  ${s.label} [${SCOPE_LABELS[s.scope]}] — from ${s.ip ?? '?'}${s.hostname ? ` (${s.hostname})` : ''}, since ${when(s.createdAt)}, expires ${when(s.expiresAt)}`)
   out.push('', 'Other signed-in sessions (PIN / password / passkey):')
   if (!logins.length) out.push('  (none)')
-  for (const s of logins) out.push(`  · ${s.id}  ${s.label} — since ${when(s.createdAt)}, expires ${when(s.expiresAt)}`)
+  for (const s of logins) out.push(`  · ${s.id}  ${s.label} [${SCOPE_LABELS[s.scope]}] — since ${when(s.createdAt)}, expires ${when(s.expiresAt)}`)
   out.push('', 'Revoke one with: seeyourai auth devices revoke <id>')
   return out.join('\n') + '\n'
 }
 
 /** `seeyourai auth devices approve|deny <code|id>`. ok = it was done. */
-export async function authDeviceDecide(what: string, verdict: 'approved' | 'denied', deps: AuthCliDeps = {}): Promise<{ ok: boolean; text: string }> {
+export async function authDeviceDecide(what: string, verdict: 'approved' | 'denied', deps: AuthCliDeps = {}, scope?: SessionScope): Promise<{ ok: boolean; text: string }> {
+  if (verdict === 'approved' && scope !== undefined && !isSessionScope(scope)) {
+    return { ok: false, text: `Unknown scope '${scope}' — use full, no-terminal, or chat.\n` }
+  }
   const store = createDeviceRequestStore(authDir(deps.seeyouraiHome))
   const now = deps.now ?? Date.now()
   const asked = what.trim().toUpperCase()
   const found = (await store.list(now)).filter(r => r.id === what || ((r.status === 'pending' || (verdict === 'denied' && r.status === 'approved')) && r.code.toUpperCase() === asked))
   if (found.length !== 1) return { ok: false, text: found.length ? `More than one request has that code; give its id.\n` : `No pending request ${what.slice(0, 40)}  (see: seeyourai auth devices)\n` }
   const r = found[0]!
-  const d = await store.decide(r.id, verdict, now)
+  const chosen = verdict === 'approved' ? (scope ?? DEFAULT_DEVICE_SCOPE) : undefined
+  const d = await store.decide(r.id, verdict, now, chosen)
   if (d.kind === 'not-found') return { ok: false, text: 'That request is gone.\n' }
   if (d.kind === 'expired') return { ok: false, text: 'That request has expired.\n' }
   if (d.kind === 'already') return { ok: false, text: `It is already ${d.status}.\n` }
   const who = `${d.request.code}: ${d.request.name ? `"${d.request.name}" ` : ''}${d.request.device} from ${d.request.ip}`
-  return { ok: true, text: verdict === 'approved' ? `Approved ${who}. That browser is let in when its page next asks.\n` : `Denied ${who}.\n` }
+  return { ok: true, text: verdict === 'approved' ? `Approved ${who} (${SCOPE_LABELS[chosen!]}). That browser is let in when its page next asks.\n` : `Denied ${who}.\n` }
 }
 
 export async function authDeviceRevoke(id: string, deps: AuthCliDeps = {}): Promise<string> {

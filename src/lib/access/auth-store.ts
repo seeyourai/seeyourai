@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import { withMachineLock } from '../system/machine-lock.ts'
 import { initShortSignInIfFresh } from './short-signin.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
+import { isSessionScope, type SessionScope } from './scope-policy.ts'
 
 export type StoredCredential = {
   /** base64url credential id from the authenticator. */
@@ -54,6 +55,8 @@ export type SessionRecord = {
   method?: string
   /** The approved device this session belongs to (`devices` below; kind 'device'). Names it; lets nothing in. */
   deviceId?: string
+  /** What this session is allowed to do (lib/access/scope-policy). Absent = 'full'. */
+  scope?: SessionScope
 }
 
 /**
@@ -106,8 +109,17 @@ export type AuthState = {
   profile?: AccessProfile
   /** The Terminal tab and its routes. Absent: on in 'home', off in 'locked'. */
   terminal?: boolean
+  /**
+   * Whether PIN or password sign-in is allowed from another device (outside direct loopback).
+   * Absent or false = refused from other devices (pair via QR or use a passkey).
+   */
+  remoteSignIn?: { pin?: boolean; password?: boolean }
   /** Set by loadAuth, never stored: the file is there and cannot be read, so nothing in it is known. */
   damaged?: true
+}
+
+export function remoteSignInMethods(s: Pick<AuthState, 'remoteSignIn'>): { pin: boolean; password: boolean } {
+  return { pin: s.remoteSignIn?.pin === true, password: s.remoteSignIn?.password === true }
 }
 
 /** A host let in by `seeyourai auth hosts add`: its tailnet node id, which a rename does not change. */
@@ -189,13 +201,14 @@ const bool = (v: unknown) => typeof v === 'boolean'
 /** Every entry, not only the outside: one `null` in a list must not take the daemon down. */
 const looksLikeState = fits({
   credentials: opt(listOf({ id: text, publicKeySpki: text, algorithm: num, label: text })),
-  sessions: opt(mapOf({ createdAt: num, expiresAt: num, label: text, terminal: opt(bool) })),
+  sessions: opt(mapOf({ createdAt: num, expiresAt: num, label: text, terminal: opt(bool), scope: opt(isSessionScope) })),
   devices: opt(mapOf({ id: text, name: text, device: text, createdAt: num })),
   enrollments: opt(mapOf({ expiresAt: num })),
   hosts: opt(listOf({ name: text, nodeId: text, addedAt: num, chat: opt(bool) })),
   passwordHash: opt(hash), recoveryHash: opt(hash), pinHash: opt(hash),
   enforce: opt(bool), watch: opt(bool), logoutAllAt: opt(num),
   profile: opt(v => v === 'locked' || v === 'home'), terminal: opt(bool),
+  remoteSignIn: opt(fits({ pin: opt(bool), password: opt(bool) })),
 })
 
 export async function loadAuth(dir: string): Promise<AuthState> {
@@ -350,12 +363,17 @@ function pruneSessions(sessions: AuthState['sessions'], now = Date.now()): AuthS
   return Object.fromEntries(Object.entries(sessions).filter(([, v]) => v.expiresAt > now))
 }
 
-/** Is this raw token a live session? */
-export async function checkSession(state: AuthState, token: string | null, now = Date.now()): Promise<boolean> {
-  if (!token) return false
+/** The live SessionRecord for this raw token, or null. */
+export async function sessionRecord(state: AuthState, token: string | null | undefined, now = Date.now()): Promise<SessionRecord | null> {
+  if (!token) return null
   const key = await digest(token)
   const s = Object.hasOwn(state.sessions, key) ? state.sessions[key] : undefined
-  return !!s && s.expiresAt > now
+  return s && s.expiresAt > now ? s : null
+}
+
+/** Is this raw token a live session? */
+export async function checkSession(state: AuthState, token: string | null, now = Date.now()): Promise<boolean> {
+  return (await sessionRecord(state, token, now)) !== null
 }
 
 /** Writes nothing unless there is such a session: anyone may ask for this. */

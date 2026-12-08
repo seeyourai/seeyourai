@@ -3,7 +3,8 @@
 import { parseArgs } from '../lib/core/args.ts'
 import { publicDashboardUrl } from '../lib/access/tls-cert.ts'
 import { adminEnroll, adminShow } from '../commands/admin.ts'
-import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authLogoutAll, authPin, authProfile, authRecovery, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
+import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authLogoutAll, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
+import { isSessionScope } from '../lib/access/scope-policy.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME } from './context.ts'
 import { askHidden } from './prompt.ts'
 import type { Command } from './command.ts'
@@ -13,10 +14,11 @@ const auth: Command = {
   help: [
     '  seeyourai auth [status|pin [--off]|require on|off|watch|enroll|password|recovery|remove NAME|logout-all]  [whole computer]',
     '  seeyourai auth hosts [add NAME [--chat] | remove NAME]   other hosts that may mail (with --chat: also chat with) the agents here when sign-in is required',
-    '  seeyourai auth devices [approve CODE | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
+    '  seeyourai auth devices [approve CODE [--scope full|no-terminal|chat] | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
     '  seeyourai auth short-signin [add IP [LABEL] | remove IP | init]   devices whose sign-ins last 2 hours',
     '  seeyourai auth profile [locked|home]   Locked: every browser signs in, this one too (the default for a new install)',
     '  seeyourai auth terminal [on|off]       the dashboard\'s Terminal tab (a shell as you)',
+    '  seeyourai auth remote-signin [pin,password|none]   allow PIN/password sign-in from other devices (off by default)',
     '                                       Every change asks for the PIN or password, at a terminal: never from a script or a bot',
     '                                       PIN / passkey / password login for the dashboard',
   ],
@@ -26,7 +28,7 @@ const auth: Command = {
 // Dashboard login: passkeys first, password fallback. `enroll` bootstraps: with no
 // credential yet, a shell on this host is the only voucher.
 async function cmdAuth(args: string[]): Promise<void> {
-  const { positionals, bools } = parseArgs(args, { boolFlags: ['clear', 'off', 'chat'] })
+  const { positionals, bools, values } = parseArgs(args, { boolFlags: ['clear', 'off', 'chat'], valueFlags: ['scope'] })
   const sub = positionals[0] ?? 'status'
   // Where to finish enrolling (passkeys need the HTTPS name); null = cannot register one here.
   const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
@@ -35,11 +37,11 @@ async function cmdAuth(args: string[]): Promise<void> {
     dashboardUrl: await publicDashboardUrl(DAEMON_PORT, tlsPort).catch(() => null),
   }
   // Anything that changes who gets in: the owner, at a real terminal, with the PIN or password.
-  const changes = ['enroll', 'recovery', 'require', 'pin', 'password', 'hosts', 'devices', 'short-signin', 'remove', 'profile', 'terminal'].includes(sub) && !(
+  const changes = ['enroll', 'recovery', 'require', 'pin', 'password', 'hosts', 'devices', 'short-signin', 'remove', 'profile', 'terminal', 'remote-signin'].includes(sub) && !(
     (sub === 'hosts' && positionals.length === 1)
     || (sub === 'devices' && positionals.length === 1)
     || (sub === 'short-signin' && positionals.length === 1)
-    || ((sub === 'profile' || sub === 'terminal') && positionals.length === 1))
+    || ((sub === 'profile' || sub === 'terminal' || sub === 'remote-signin') && positionals.length === 1))
   if (changes) {
     const why = await ownerAtTerminal(deps, { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden })
     if (why) { process.stderr.write(why); process.exit(1) }
@@ -56,6 +58,12 @@ async function cmdAuth(args: string[]): Promise<void> {
       const v = positionals[1]
       if (v !== undefined && v !== 'on' && v !== 'off') die('usage: seeyourai auth terminal [on|off]')
       process.stdout.write(await authTerminal(v === undefined ? null : v === 'on', deps))
+      return
+    }
+    case 'remote-signin': {
+      const r = await authRemoteSignIn(positionals[1] ?? null, deps)
+      process.stdout.write(r.text)
+      if (!r.ok) process.exitCode = 1
       return
     }
     case 'enroll': process.stdout.write(await authEnroll(deps)); return
@@ -99,7 +107,9 @@ async function cmdAuth(args: string[]): Promise<void> {
       }
       if (positionals[1] === 'approve' || positionals[1] === 'deny') {
         const what = positionals[2] ?? die(`usage: seeyourai auth devices ${positionals[1]} <code>`)
-        const r = await authDeviceDecide(what, positionals[1] === 'approve' ? 'approved' : 'denied', deps)
+        const rawScope = values.scope
+        if (rawScope !== undefined && !isSessionScope(rawScope)) die("usage: --scope must be 'full', 'no-terminal', or 'chat'")
+        const r = await authDeviceDecide(what, positionals[1] === 'approve' ? 'approved' : 'denied', deps, rawScope)
         process.stdout.write(r.text)
         if (!r.ok) process.exitCode = 1
         return
@@ -115,7 +125,7 @@ async function cmdAuth(args: string[]): Promise<void> {
       return
     }
   }
-  die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|short-signin|profile|terminal)`)
+  die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|short-signin|profile|terminal|remote-signin)`)
 }
 
 const admin: Command = {

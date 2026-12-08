@@ -58,6 +58,7 @@ import { createJobService, type JobService } from '../lib/jobs/job-files.ts'
 import { jobRoutes, type WorkerServiceControl } from './job-routes.ts'
 import { accessRoutes } from './access-routes.ts'
 import type { PeerAccessOpts } from '../lib/access/peer-access.ts'
+import { scopeAllows } from '../lib/access/scope-policy.ts'
 
 export interface DashboardOpts {
   /** Network perimeter rules; defaults to the environment (see lib/access/peer-access). */
@@ -196,10 +197,13 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     if (authed) return authed
 
     // The daemon's gate has already decided (lib/access/gate). Used without it, this
-    // router asks for a session itself.
+    // router asks for a session itself, and enforces limited session scopes as defense-in-depth.
     if (!ctx.access && signInMode(authState) === 'on' && !isLoginAsset(url.pathname)) {
       const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
       if (!(await checkSession(authState, token ?? null))) return Response.json({ error: 'sign-in is required', login: '/login' }, { status: 401 })
+    }
+    if (ctx.scope && ctx.scope !== 'full' && !scopeAllows(ctx.scope, req.method, url.pathname)) {
+      return Response.json({ error: "this device's access scope does not allow this", reason: 'scope-denied', scope: ctx.scope }, { status: 403, headers: NO_STORE })
     }
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
     // goes no further than this.

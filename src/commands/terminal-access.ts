@@ -18,6 +18,7 @@
 import { digest, loadAuth, signInMode } from '../lib/access/auth-store.ts'
 import { capabilityOn } from '../lib/access/capabilities.ts'
 import { sessionHandle } from '../lib/access/device-requests.ts'
+import { sessionScope } from '../lib/access/scope-policy.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { hasFullAccess, type RouteCtx } from './route-kit.ts'
 
@@ -50,6 +51,7 @@ export async function terminalPermission(req: Request, ctx: RouteCtx, authDirPat
   const key = await digest(token)
   const s = Object.hasOwn(state.sessions, key) ? state.sessions[key] : undefined
   if (!s || s.expiresAt <= now) return refuse('no-session')
+  if (sessionScope(s) !== 'full') return refuse('device-off')
   if (!capabilityOn(s, 'terminal')) return refuse('device-off')
   const handle = sessionHandle(key, s)
   return { ok: true, who: `${s.label} [${handle}]`, handle }

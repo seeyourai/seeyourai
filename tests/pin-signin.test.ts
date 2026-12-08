@@ -9,7 +9,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
-import { authDir, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
+import { authDir, createSession, loadAuth, saveAuth, updateAuth } from '../src/lib/access/auth-store.ts'
 import type { PinGuard } from '../src/lib/access/pin-guard.ts'
 import { cookieOf, DEVICE, get, PIN, post, PW, said, signIn, withDaemon } from './fixtures/live-daemon.ts'
 import { mkdtemp } from './tmp'
@@ -70,6 +70,7 @@ describe('the gate, on both listeners', () => {
 
   test('someone at this machine is let in; a proxy on it (Tailscale Serve) is not', async () => {
     await withDaemon({ mode: 'on' }, async h => {
+      await updateAuth(join(h.home, 'auth'), s => ({ ...s, remoteSignIn: { pin: true } }))
       expect((await get(`${h.http}/api/fleet`)).status).toBe(200)
       const serve = { host: 'homebot.example.ts.net', 'x-forwarded-for': '100.64.0.9', 'x-forwarded-proto': 'https', 'x-forwarded-host': 'homebot.example.ts.net' }
       for (const base of [h.http, h.https]) {
@@ -129,6 +130,7 @@ describe('the PIN', () => {
 
   test('guessing locks the PIN, and nothing else: not the password, not this machine, not who is signed in', async () => {
     await withDaemon({ mode: 'on', password: true }, async h => {
+      await updateAuth(join(h.home, 'auth'), s => ({ ...s, remoteSignIn: { pin: true, password: true } }))
       const { cookie } = await signIn(h.http)
       const proxied = (n: number) => ({ 'x-forwarded-for': `203.0.113.${n}` })
       for (let i = 0; i < 4; i++) expect((await post(`${h.http}/auth/pin`, { pin: '000000' }, proxied(1))).status).toBe(403)

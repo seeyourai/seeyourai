@@ -16,6 +16,7 @@ import {
   PIN_RE,
   PIN_SESSION_TTL_MS,
   randomToken,
+  remoteSignInMethods,
   revokeSession,
   toB64Url,
   verifyPassword,
@@ -28,6 +29,7 @@ import type { PinGuard } from '../lib/access/pin-guard.ts'
 import { createPasswordGuard, type PasswordGuard } from '../lib/access/password-guard.ts'
 import { summarizeUserAgent } from '../lib/access/device-requests.ts'
 import { SHORT_SESSION_TTL_MS, shortSignInFor } from '../lib/access/short-signin.ts'
+import { isDirectLocal } from '../lib/access/caller.ts'
 import { NO_STORE, type RouteCtx } from './route-kit.ts'
 
 export const SESSION_COOKIE = 'sya_session'
@@ -139,6 +141,8 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
   const state = await loadAuth(dir)
   const throttle = deps.throttle ?? defaultThrottle
   const ip = deps.peerIp ?? null
+  const local = isDirectLocal(req, _ctx.peerIp !== undefined ? _ctx.peerIp : deps.peerIp)
+  const remote = remoteSignInMethods(state)
   const shortSignIn = (await shortSignInFor(dir, ip, deps.loginOnlyCidrs)) !== null
   // Every login mints one of these. From a shared device it is short-lived.
   const ttlMs = shortSignIn ? SHORT_SESSION_TTL_MS : SESSION_TTL_MS
@@ -155,6 +159,10 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       hasPin: state.pinHash !== null,
       authenticated: await checkSession(state, token ?? null),
       shortSignIn,
+      local,
+      remoteSignIn: remote,
+      pinAllowed: local || remote.pin,
+      passwordAllowed: local || remote.password,
       // Whether a passkey can be offered here: not on an IP address or plain http.
       passkeyCapable: rpIdFromOrigin(deps.origin).ok,
       passkeyBlockedReason: rpIdFromOrigin(deps.origin).ok ? null : (rpIdFromOrigin(deps.origin) as { reason: string }).reason,
@@ -304,6 +312,9 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
 
   // There is no route that sets a PIN: use `seeyourai auth pin` on this machine.
   if (url.pathname === '/auth/pin' && req.method === 'POST') {
+    if (!local && !remote.pin) {
+      return json({ error: 'PIN sign-in is only allowed from this computer. Scan to pair, ask for access, or use a passkey.', reason: 'remote-signin-disabled' }, 403)
+    }
     if (state.pinHash === null || !deps.pinGuard) return json({ error: 'no PIN is set up here' }, 404)
     if (!(req.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) return json({ error: 'send JSON' }, 415)
     const body = (await req.json().catch(() => null)) as { pin?: unknown } | null
@@ -326,6 +337,9 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
   }
 
   if (url.pathname === '/auth/password' && req.method === 'POST') {
+    if (!local && !remote.password) {
+      return json({ error: 'Password sign-in is only allowed from this computer. Scan to pair, ask for access, or use a passkey.', reason: 'remote-signin-disabled' }, 403)
+    }
     const body = (await req.json().catch(() => null)) as { password?: unknown; recovery?: unknown } | null
     const pw = typeof body?.password === 'string' ? body.password : ''
     const rec = typeof body?.recovery === 'string' ? body.recovery : ''

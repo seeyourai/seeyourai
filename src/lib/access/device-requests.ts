@@ -33,6 +33,7 @@ import { withMachineLock } from '../system/machine-lock.ts'
 import { normalizeIp } from './peer-access.ts'
 import { cleanLabel } from './short-signin.ts'
 import { capabilitiesOf, type Capability } from './capabilities.ts'
+import { DEFAULT_DEVICE_SCOPE, isSessionScope, sessionScope, type SessionScope } from './scope-policy.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 
 /** A request is open for this long. */
@@ -75,6 +76,8 @@ export type DeviceRequest = {
   status: DeviceRequestStatus
   decidedAt: number | null
   claimedAt: number | null
+  /** Chosen by the owner on approval (lib/access/scope-policy). */
+  scope?: SessionScope
 }
 
 /** A request as the admin API / the requester may see it (no secret hash). */
@@ -221,6 +224,7 @@ function sanitizeFile(raw: unknown): File {
         createdAt: r.createdAt, expiresAt: r.expiresAt, status: r.status as DeviceRequestStatus,
         decidedAt: typeof r.decidedAt === 'number' ? r.decidedAt : null,
         claimedAt: typeof r.claimedAt === 'number' ? r.claimedAt : null,
+        ...(isSessionScope(r.scope) ? { scope: r.scope } : {}),
       })
     }
   }
@@ -279,7 +283,7 @@ export type ClaimOutcome =
 export interface DeviceRequestStore {
   request(input: RequestInput, now?: number): Promise<RequestOutcome>
   setHostname(id: string, hostname: string | null): Promise<void>
-  decide(id: string, verdict: 'approved' | 'denied', now?: number): Promise<DecideOutcome>
+  decide(id: string, verdict: 'approved' | 'denied', now?: number, scope?: SessionScope): Promise<DecideOutcome>
   claim(id: string, secret: string, now?: number): Promise<ClaimOutcome>
   list(now?: number): Promise<PublicDeviceRequest[]>
 }
@@ -340,7 +344,7 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
         if (r) r.hostname = sanitizeHostname(hostname)
       })
     },
-    decide(id, verdict, now = Date.now()) {
+    decide(id, verdict, now = Date.now(), scope?: SessionScope) {
       return mutate(f => {
         sweep(f, now)
         const r = f.requests.find(x => x.id === id)
@@ -351,8 +355,10 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
         if (r.status !== 'pending' && !takeBack) return { kind: 'already', status: r.status } as DecideOutcome
         r.status = verdict
         r.decidedAt = now
-        // An approval gives the waiting browser a fresh window to collect it.
-        if (verdict === 'approved') r.expiresAt = now + CLAIM_WINDOW_MS
+        if (verdict === 'approved') {
+          r.expiresAt = now + CLAIM_WINDOW_MS
+          r.scope = isSessionScope(scope) ? scope : DEFAULT_DEVICE_SCOPE
+        }
         return { kind: 'ok', request: publicRequest(r) } as DecideOutcome
       })
     },
@@ -396,10 +402,15 @@ export async function mintDeviceSession(
   const label = `${who} (approved, code ${request.code})${opts.shortSignIn ? ' (short sign-in)' : ''}`
   // The approved device gets its record, and its id, here (lib/access/devices.ts).
   const deviceId = newDeviceId()
+  const scope = isSessionScope(request.scope) ? request.scope : DEFAULT_DEVICE_SCOPE
   const token = await createSession(authDirPath, label, {
     allowed: s => (request.decidedAt ?? 0) > s.logoutAllAt,
     also: s => addDevice(s, { id: deviceId, name: defaultDeviceName(request.name, request.device), device: request.device, createdAt: now }),
-    now, ttlMs: opts.ttlMs, meta: { kind: 'device', method: 'approved device', deviceId, ...(request.name ? { name: request.name } : {}), requestId: request.id, ip: request.ip, hostname: request.hostname, device: request.device },
+    now, ttlMs: opts.ttlMs, meta: {
+      kind: 'device', method: 'approved device', deviceId, scope,
+      ...(scope !== 'full' ? { terminal: false } : {}),
+      ...(request.name ? { name: request.name } : {}), requestId: request.id, ip: request.ip, hostname: request.hostname, device: request.device,
+    },
   })
   return token === null ? null : { token, expiresAt: now + opts.ttlMs }
 }
@@ -425,6 +436,8 @@ export type SessionView = {
   name: string | null
   /** When the device was approved (its record was made). */
   approvedAt: number | null
+  /** What this session is allowed to do (lib/access/scope-policy). */
+  scope: SessionScope
 }
 
 /** Every live session, as the Access page / CLI lists them. Never includes a token or digest. */
@@ -445,6 +458,7 @@ export function listSessions(state: AuthState, seen?: { get(key: string): number
       deviceId: deviceOf(state, s)?.id ?? null,
       name: deviceOf(state, s)?.name ?? null,
       approvedAt: deviceOf(state, s)?.createdAt ?? null,
+      scope: sessionScope(s),
     }) as SessionView)
     .sort((a, b) => b.createdAt - a.createdAt)
 }
@@ -476,6 +490,20 @@ export async function setCapabilityByHandle(authDirPath: string, handle: string,
       if (sessionHandle(k, v) !== handle || v.expiresAt <= now) return [k, v]
       found++
       return [k, { ...v, [name]: on }]
+    }))
+    return found ? { ...s, sessions } : null
+  })
+  return found
+}
+
+/** Set the access scope for the session(s) with this handle. Returns how many were updated. */
+export async function setScopeByHandle(authDirPath: string, handle: string, scope: SessionScope, now = Date.now()): Promise<number> {
+  let found = 0
+  await updateAuth(authDirPath, s => {
+    const sessions = Object.fromEntries(Object.entries(s.sessions).map(([k, v]) => {
+      if (sessionHandle(k, v) !== handle || v.expiresAt <= now) return [k, v]
+      found++
+      return [k, { ...v, scope, terminal: scope === 'full' }]
     }))
     return found ? { ...s, sessions } : null
   })

@@ -8,10 +8,10 @@
 // Owner only means a signed-in browser, in either profile: never this machine by itself, so a
 // bot asked in chat to "let that computer in" has no route here that does it.
 
-import { accessProfile, authDir, isConfigured, lockedTo, loadAuth, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
+import { accessProfile, authDir, isConfigured, lockedTo, loadAuth, remoteSignInMethods, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
-import { no, nostore, requireFull, requireOwner, type RouteCtx } from './route-kit.ts'
+import { isOwnerSession, no, nostore, requireFull, requireOwner, type RouteCtx } from './route-kit.ts'
 
 export interface AccessRouteOpts {
   seeyouraiHome?: string
@@ -36,8 +36,10 @@ export function accessSummary(state: AuthState, ctx: RouteCtx, env: PeerAccessOp
     pin: state.pinHash !== null,
     password: state.passwordHash !== null,
     passkeys: state.credentials.length,
-    /** This browser is signed in, so it may use the switches. */
-    owner: ctx.access === 'full' && ctx.via === 'session',
+    remoteSignIn: remoteSignInMethods(state),
+    scope: ctx.scope ?? 'full',
+    /** This browser is signed in as the full-access owner, so it may use the switches. */
+    owner: isOwnerSession(ctx),
     /** Settings in the environment that widen who gets in: honoured in Home, ignored in Locked. */
     widened: profile === 'home' ? widened : [],
     ignored: profile === 'locked' ? widened : [],
@@ -61,7 +63,7 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     return Response.json(accessSummary(await loadAuth(dir), ctx, env), nostore)
   }
 
-  const which = p === '/api/access/profile' ? 'profile' : p === '/api/access/terminal' ? 'terminal' : null
+  const which = p === '/api/access/profile' ? 'profile' : p === '/api/access/terminal' ? 'terminal' : p === '/api/access/remote-signin' ? 'remote-signin' : null
   if (!which) return no('not found', 404)
   if (req.method !== 'POST') return no('POST only', 405)
   const notOwner = requireOwner(ctx)
@@ -70,7 +72,7 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     return notOwner
   }
   if (!isJson(req)) return no('send JSON', 415)
-  const body = (await req.json().catch(() => null)) as { profile?: unknown; on?: unknown } | null
+  const body = (await req.json().catch(() => null)) as { profile?: unknown; on?: unknown; pin?: unknown; password?: unknown } | null
 
   if (which === 'profile') {
     const want = body?.profile
@@ -87,6 +89,29 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     log(`daemon: ACCESS: this computer is now ${want === 'locked' ? 'LOCKED' : 'HOME'} (changed by a signed-in browser)`)
     const note = ignoredWideningNote(state, env)
     if (note) log(note)
+    return Response.json({ ok: true, ...accessSummary(state, ctx, env) }, nostore)
+  }
+
+  if (which === 'remote-signin') {
+    if (body?.pin !== undefined && typeof body.pin !== 'boolean') return no('pin must be true or false', 400)
+    if (body?.password !== undefined && typeof body.password !== 'boolean') return no('password must be true or false', 400)
+    const wantPin = typeof body?.pin === 'boolean' ? body.pin : undefined
+    const wantPw = typeof body?.password === 'boolean' ? body.password : undefined
+    if (wantPin === undefined && wantPw === undefined) return no('send pin and/or password booleans', 400)
+    const state = await updateAuth(dir, s => {
+      if (s.damaged) return null
+      const cur = remoteSignInMethods(s)
+      return {
+        ...s,
+        remoteSignIn: {
+          pin: wantPin !== undefined ? wantPin : cur.pin,
+          password: wantPw !== undefined ? wantPw : cur.password,
+        },
+      }
+    })
+    if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
+    const next = remoteSignInMethods(state)
+    log(`daemon: ACCESS: remote sign-in set to pin=${next.pin ? 'on' : 'off'}, password=${next.password ? 'on' : 'off'} (by a signed-in browser)`)
     return Response.json({ ok: true, ...accessSummary(state, ctx, env) }, nostore)
   }
 

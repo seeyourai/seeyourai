@@ -12,7 +12,8 @@
 import { useEffect, type ReactNode } from 'react'
 import { ClipboardListIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
 import type { BotBrief } from '../api.ts'
-import { usePathname } from '../hooks.ts'
+import { canSeeNavItem } from '../access-banner.ts'
+import { usePathname, useSessionScope } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
 import { isLead, isOpenBot, hostTag, pinLead, sidebarOpenFrom, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
@@ -93,7 +94,8 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
 /** The pages under the bots on a wide screen: Activity, Schedules, then the "Other" label and every page of that
  *  section at the same level (Bots is Everything, above). */
 function Places({ route }: { route: SidebarRoute }) {
-  const items = menuItems(route).filter(i => !TOP.includes(i.id))
+  const scope = useSessionScope()
+  const items = menuItems(route).filter(i => !TOP.includes(i.id) && canSeeNavItem(i.id, scope))
   const split = items.findIndex(i => i.group === 'other')
   const row = (i: (typeof items)[number]) => (
         <SidebarMenuItem key={i.id}>

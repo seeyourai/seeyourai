@@ -437,7 +437,7 @@ describe('device approval, end to end through the daemon', () => {
       }
       expect((await post(`${full}/api/devices/approve`, { id: 'f'.repeat(32) }, owner)).status).toBe(404)
       expect((await post(`${full}/api/devices/approve`, { id: '../x' }, owner)).status).toBe(400)
-      expect((await post(`${full}/api/devices/approve`, { id: a.id }, owner)).status).toBe(200)
+      expect((await post(`${full}/api/devices/approve`, { id: a.id, scope: 'full' }, owner)).status).toBe(200)
       expect((await post(`${full}/api/devices/approve`, { id: a.id }, owner)).status).toBe(409)
 
       // Claim: the cookie is a real admin session, 90 days, not Secure on plain http.
@@ -540,7 +540,7 @@ describe('device approval, end to end through the daemon', () => {
       expect(a.notified).toBe(false)
       expect(await inbox(home, 'ghostbot')).toEqual([])
       expect(logs.join('')).toContain(`DEVICE REQUEST ${a.code} NOT DELIVERED to approver bot 'ghostbot'`)
-      expect((await post(`${full}/api/devices/approve`, { id: a.id }, owner)).status).toBe(200)
+      expect((await post(`${full}/api/devices/approve`, { id: a.id, scope: 'full' }, owner)).status).toBe(200)
       expect((await post(`${lan}/api/devices/status`, { id: a.id, secret: a.secret })).status).toBe(200)
     }, { approver: 'ghostbot' })
   })
@@ -557,7 +557,7 @@ describe('device approval, end to end through the daemon', () => {
         expect((await fetch(`${base}/api/devices`)).status).toBe(403)
       }
       // The owner approves out of band (the Access page on a trusted device = the same store).
-      await createDeviceRequestStore(join(home, 'auth')).decide(a.id, 'approved')
+      await createDeviceRequestStore(join(home, 'auth')).decide(a.id, 'approved', Date.now(), 'full')
       const ok = await post(`${outsider}/api/devices/status`, { id: a.id, secret: a.secret })
       expect(ok.status).toBe(200)
       const cookie = `${SESSION_COOKIE}=${valueOf(cookieOf(ok))}`

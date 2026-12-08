@@ -18,7 +18,8 @@
 // program here still counts as this machine). With sign-in off, a request that reaches us
 // through a proxy here is judged by the address the proxy saw, never as this machine.
 
-import { accessProfile, checkSession, isConfigured, loadAuth, signInMode, terminalOn, type AccessProfile, type AuthState } from './auth-store.ts'
+import { accessProfile, isConfigured, loadAuth, sessionRecord, signInMode, terminalOn, type AccessProfile, type AuthState } from './auth-store.ts'
+import { scopeAllows, sessionScope, type SessionScope } from './scope-policy.ts'
 import { ignoredWideningNote, looksLikeBrowser, peerAccessFor } from './access-profile.ts'
 import { clientAddress, isDirectLocal } from './caller.ts'
 import { isLoopback } from './request-guard.ts'
@@ -41,6 +42,8 @@ export type Admitted = {
   profile?: AccessProfile
   /** Whether the Terminal tab is on. */
   terminal?: boolean
+  /** The session's scope (lib/access/scope-policy), when admitted via 'session'. */
+  scope?: SessionScope
 }
 export type GateResult = { response: Response } | Admitted
 
@@ -142,13 +145,21 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const auth = await loadAuth(d.authDirPath)
     const mode = signInMode(auth)
     const profile = accessProfile(auth)
-    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth) })
     if (auth.damaged) sayDaily('damaged', 'daemon: SIGN-IN: auth.json is damaged, so sign-in counts as required and nobody is signed in. This machine itself is let in. See: seeyourai auth status')
     const ignored = ignoredWideningNote(auth, d.peerAccess)
     if (ignored) sayDaily('ignored-widening', ignored)
     const peerAccess = peerAccessFor(auth, d.peerAccess)
     const token = d.tokenOf(req)
-    const session = token && (await checkSession(auth, token, now())) ? token : null
+    const sessionRec = token ? await sessionRecord(auth, token, now()) : null
+    const session = sessionRec ? token! : null
+    const scope: SessionScope | undefined = sessionRec ? sessionScope(sessionRec) : undefined
+    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), ...(scope ? { scope } : {}) })
+    const admitSession = (signIn: boolean): GateResult => {
+      if (scope && scope !== 'full' && !scopeAllows(scope, req.method, url.pathname)) {
+        return { response: Response.json({ error: "this device's access scope does not allow this", reason: 'scope-denied', scope }, { status: 403, headers: { 'cache-control': 'no-store' } }) }
+      }
+      return stamp({ access: 'full', via: 'session', signIn })
+    }
 
     // With sign-in off, a proxy here (Tailscale Serve or Funnel, a reverse proxy) must not make
     // its callers this machine: they are judged by the address it saw, or refused without one.
@@ -158,7 +169,7 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     // 1. The network. Login-only FIRST: it wins over everything judgePeer would
     // admit (loopback, tailnet, trusted CIDRs, ALLOW_ANY_PEER).
     if (isLoginOnlyPeer(judged, d.loginOnly) || !judgePeer(judged, peerAccess).trusted) {
-      if (session) { await d.touched?.(session); return stamp({ access: 'full', via: 'session', signIn: mode === 'on' }) }
+      if (session) { await d.touched?.(session); return admitSession(mode === 'on') }
       if (auth.passwordHash !== null || auth.pinHash !== null) {
         if (onSurface(LOGIN_SURFACE, url.pathname, auth)) return stamp({ access: 'login', via: 'login', signIn: mode === 'on' })
         // A human loading a page gets sent somewhere they can act; everything
@@ -183,7 +194,7 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     // 2. Sign-in. Off: the network decides, but a browser that signed in anyway is a session
     // (what only the owner may do asks for one, route-kit requireOwner).
     if (mode === 'off') {
-      if (session) { await d.touched?.(session); return stamp({ access: 'full', via: 'session', signIn: false }) }
+      if (session) { await d.touched?.(session); return admitSession(false) }
       return stamp({ access: 'full', via: 'perimeter', signIn: false })
     }
     const r = await signedIn(req, url, peer, auth, session)
@@ -194,8 +205,9 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
       const line = `${who} -> ${req.method} ${tidy(url.pathname)}: ${r.why}`
       sayDaily(`${mode} ${at} ${req.method} ${tidy(url.pathname)}`, mode === 'watch' ? `daemon: SIGN-IN WATCH: would refuse ${line}` : `daemon: SIGN-IN REFUSED ${line}`)
     }
-    if (mode === 'watch') return stamp(session ? { access: 'full', via: 'session', signIn: false } : { access: 'full', via: 'perimeter', signIn: false })
+    if (mode === 'watch') return session ? admitSession(false) : stamp({ access: 'full', via: 'perimeter', signIn: false })
     if ('response' in r) return { response: r.response }
+    if (session) return admitSession(true)
     const { why: _, ...admitted } = r
     return stamp(admitted)
   }

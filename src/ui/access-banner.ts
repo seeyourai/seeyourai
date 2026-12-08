@@ -10,6 +10,8 @@ export interface AccessInfo {
   pin: boolean
   password: boolean
   passkeys: number
+  remoteSignIn?: { pin: boolean; password: boolean }
+  scope?: 'full' | 'no-terminal' | 'chat'
   owner: boolean
   widened: string[]
   ignored: string[]
@@ -56,3 +58,12 @@ export function lockStep(a: AccessInfo): LockStep {
 }
 
 export const BANNER_DISMISS_KEY = 'sya:access-banner-dismissed'
+
+const CHAT_HIDDEN_PAGES = new Set(['terminal', 'access', 'setup', 'notifications', 'machines'])
+
+/** Whether a navigation item should be shown for the current session scope (UI hint; server enforces). */
+export function canSeeNavItem(id: string, scope: 'full' | 'no-terminal' | 'chat' = 'full'): boolean {
+  if (scope === 'full') return true
+  if (scope === 'no-terminal') return id !== 'terminal'
+  return !CHAT_HIDDEN_PAGES.has(id)
+}
