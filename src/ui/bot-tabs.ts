@@ -10,6 +10,7 @@ export const BOT_TABS = [
   { id: 'activity', label: 'Activity' },
   { id: 'schedules', label: 'Schedules' },
   { id: 'memory', label: 'Memory' },
+  { id: 'about', label: 'About' },
   { id: 'settings', label: 'Settings' },
 ] as const
 

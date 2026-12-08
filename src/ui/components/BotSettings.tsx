@@ -201,7 +201,7 @@ const TELEGRAM_TOKEN = 'TELEGRAM_BOT_TOKEN'
 const CONFIG_GROUPS: { title: string; match: (k: string) => boolean }[] = [
   { title: 'Launch command', match: k => k === 'BOT_CMD' },
   { title: 'Model provider', match: k => k.startsWith('BOT_PROVIDER') || k === 'BOT_CLAUDE_CONFIG_DIR' },
-  { title: 'Identity & paths', match: k => ['BOT_DIR', 'SEEYOURAI_DIR', 'TMUX_SESSION', 'BOT_REPO', 'BRANCH', 'EXTRA_PATH', 'BOT_NAME', 'BOT_EMOJI'].includes(k) },
+  { title: 'Identity & paths', match: k => ['BOT_DIR', 'SEEYOURAI_DIR', 'TMUX_SESSION', 'BOT_REPO', 'BRANCH', 'EXTRA_PATH', 'BOT_NAME', 'BOT_EMOJI', 'BOT_DISPLAY_NAME', 'BOT_DESCRIPTION'].includes(k) },
   { title: TELEGRAM_GROUP, match: k => k.startsWith('TELEGRAM_') },
   { title: TELEMETRY_GROUP, match: k => k === 'CLAUDE_CODE_ENABLE_TELEMETRY' || k.startsWith('OTEL_') },
   { title: 'Sync & updates', match: k => ['GIT_SYNC', 'SEEYOURAI_AUTO_UPDATE', 'SEEYOURAI_VERSION', 'NOTIFY_CMD'].includes(k) },

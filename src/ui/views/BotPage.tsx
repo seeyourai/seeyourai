@@ -11,7 +11,11 @@ import { usePoll } from '../hooks.ts'
 import { isEmbed } from '../embed.ts'
 import { Panel } from '../components/basics.tsx'
 import { useHostMap } from '../components/bot-badges.tsx'
+import { BotAbout } from '../components/BotAbout.tsx'
 import { BotAdmin, BotBanner, BotRemove, Removed } from '../components/BotAdmin.tsx'
+import { Link } from '../components/bot-parts.tsx'
+import { Button } from '../components/ui/button.tsx'
+import { Card } from '../components/ui/card.tsx'
 import { PICTURE_STATUS } from '../components/BotPicture.tsx'
 import { PictureNudge, PicturePicker } from '../components/PicturePicker.tsx'
 import { BotNameField } from '../components/BotNameField.tsx'
@@ -68,7 +72,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
             {!embed && (
               <>
                 <BotPageTitle bot={bot} name={inv.bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined}
-                  runs={<BotRuns bot={mine} />} />
+                  description={mine?.description} runs={<BotRuns bot={mine} />} />
                 {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
                 <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
@@ -86,8 +90,16 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 <FileBrowser bot={bot} initialPath={initialPath} />
               </>
             )}
+            {tab === 'about' && <BotAbout key={`about-${bot}`} bot={bot} live={live} />}
             {tab === 'settings' && (
               <>
+                <Card className="mb-4 flex-row flex-wrap items-center justify-between gap-3 p-4" data-testid="settings-about-link">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium">About</div>
+                    <div className="text-xs text-muted-foreground">Description, purpose, personality, and instructions</div>
+                  </div>
+                  <Button asChild variant="outline"><Link to={botTabHref(bot, 'about')}>Edit About</Link></Button>
+                </Card>
                 <BotNameField key={`name-${bot}`} bot={bot} />
                 <BotUsername key={`username-${bot}`} bot={bot} username={mine?.username} />
                 <BotLeadField key={`lead-${bot}`} bot={bot} />

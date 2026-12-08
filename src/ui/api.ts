@@ -70,6 +70,8 @@ export interface FleetBot {
   emoji?: string
   /** The name people see for it (BOT_DISPLAY_NAME); absent = none, its ID shows. Draw it with botLabel (bot-identity.ts). */
   displayName?: string
+  /** One-line description (BOT_DESCRIPTION); absent = none. */
+  description?: string
   /** What people @ and mail it; absent = its name. */
   username?: string
   /** The lead bot: the owner's main one (lib/bot/lead-bot.ts). At most one bot on this computer has it; absent otherwise. */
@@ -199,7 +201,7 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'username' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions'>>
 /** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
@@ -624,6 +626,30 @@ export interface SetupOllama {
 }
 export interface BotScreen { stuck: string; detail: string; text: string; id: string; rows?: string[]; enter?: boolean }
 
+export interface AboutInstructions {
+  file: string
+  path: string
+  exists: boolean
+  sizeBytes: number
+  tooLarge: boolean
+  hash: string | null
+  purpose: string
+  personality: string
+  content: string | null
+}
+
+export interface AboutState {
+  bot: string
+  canEdit: boolean
+  description: string
+  instructions: AboutInstructions
+}
+
+export type AboutSaveBody =
+  | { kind: 'description'; description: string }
+  | { kind: 'section'; section: 'purpose' | 'personality'; value: string; hash: string }
+  | { kind: 'instructions'; content: string; hash: string }
+
 export interface BotConfig { bot: string; path: string; entries: ConfigEntry[] }
 
 // Mirrors commands/bot-permissions.ts and its route (commands/bot-admin-routes.ts).
@@ -1045,6 +1071,11 @@ export const api = {
   /** The name every page shows for the bot (BOT_DISPLAY_NAME; commands/bot-rename.ts); '' = its ID again. Its ID, folder and mail address stay. */
   setDisplayName: (bot: string, name: string) =>
     postJSON<{ ok: true; bot: string; displayName: string }>(`/api/bot/${encodeURIComponent(bot)}/display-name`, { name }),
+  /** An agent's About state: description + instruction file sections & full text (commands/about-routes.ts). */
+  botAbout: (bot: string) => getJSON<AboutState>(`/api/bot/${encodeURIComponent(bot)}/about`),
+  /** Save one field or section of an agent's About state. */
+  saveBotAbout: (bot: string, body: AboutSaveBody) =>
+    postJSON<AboutState & { ok: true }>(`/api/bot/${encodeURIComponent(bot)}/about`, body),
   /** The owner's bot groups (commands/bot-groups.ts): none = []. */
   botGroups: () => getJSON<{ groups: BotGroup[] }>('/api/bot-groups'),
   /** Replace the bot groups (full access); answers what was saved. */
