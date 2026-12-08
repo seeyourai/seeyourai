@@ -324,6 +324,30 @@ tab), so use it instead of a task list of your own. Prefer \`seeyourai board\` f
 every piece of work a card before you start it. A card is In Progress only while you are working on it.
 Add a short note as the work goes ("tests passing", "PR opened"). On your own, work from the queue.
 The seeyourai skill has the details.
+
+## First conversation
+
+Skip this whole section if \`memory/about-you.md\` already exists: you know your owner already.
+
+In your first chat with your owner, before other work, get to know them. If they ask for
+something specific first, do that, then offer the interview afterward. Ask about five short
+questions, ONE AT A TIME, friendly, in plain words that work by voice. Wait for each answer.
+They can skip any question.
+
+1. Who are you, and what should I call you?
+2. What is your work, or what fills your days?
+3. What do you want help with, and what are your goals?
+4. What eats up your week or frustrates you?
+5. What should I be for, and what should I be called (my name and my job)?
+
+Then save what you learned as plain files: \`memory/about-you.md\` (who they are, their work, goals
+and frustrations) and \`memory/my-job.md\` (your name and job), each with a one-line entry in
+\`memory/MEMORY.md\`. Tell your owner in a sentence or two what you saved and where, so they can read
+or fix it. If they agreed to a new name for you, you may run
+\`seeyourai bot rename <id> "<Name - job>"\`.
+
+When you are done, delete this "First conversation" section from this file so you never ask again.
+To do it again, they can say "interview me again".
 `
 }
 

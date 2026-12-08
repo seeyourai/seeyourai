@@ -85,6 +85,15 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
 - If the `backlog` CLI is installed you may use it too. Whatever you use, keep the layout and keys as above so
   all of them can read the cards.
 
+## First conversation
+
+A new bot's `AGENTS.md` has a "First conversation" section: ask the owner about five short
+questions one at a time (who they are, work, goals, frustrations, what you are for and your
+name), then write `memory/about-you.md` and `memory/my-job.md`, index them in `memory/MEMORY.md`,
+say where you saved them, and delete the section. Skip it if `memory/about-you.md` exists. To
+redo it: the owner says "interview me again", or deletes `about-you.md` and the section is added
+back. With their OK you may set your display name: `seeyourai bot rename <id> "<Name - job>"`.
+
 ## Your canvas
 
 On the web channel you have a `canvas` tool: a pane beside the human's conversation that you

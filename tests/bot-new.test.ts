@@ -135,6 +135,16 @@ describe('the request', () => {
     expect(p.instructionsFile).toBe('AGENTS.md')
   })
 
+  test('a new bot is told to interview its owner first, and to skip it when it already knows them', () => {
+    const md = renderAgentsMd('helperbot', 'Keeps the notes tidy.')
+    expect(md).toContain('## First conversation')
+    expect(md).toContain('ONE AT A TIME')
+    expect(md).toContain('memory/about-you.md')
+    expect(md).toContain('memory/my-job.md')
+    expect(md).toContain('Skip this whole section if `memory/about-you.md` already exists')
+    expect(md).toContain('delete this "First conversation" section')
+  })
+
   test('a new folder will get an AGENTS.md', async () => {
     const p = await planBot(req(), deps())
     expect(p.instructionsFile).toBeNull()
