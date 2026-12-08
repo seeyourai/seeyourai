@@ -24,7 +24,7 @@ const board: Command = {
   name: 'board',
   startsDaemon: false,
   help: [
-    '  seeyourai board list [--all] [--bot NAME]   the cards by status, furthest along first (--all: with the done ones)',
+    '  seeyourai board list [--all] [--mine] [--bot NAME]   the cards by status, furthest along first (--all: with the done ones; --mine: this bot\'s cards in every space)',
     '  seeyourai board summary [--json]            what is going on across every bot and computer: in progress, done in the last 24 hours, waiting on you',
     '  seeyourai board show <id>                   one card in full',
     '  seeyourai board add "<title>" [--why W] [--status S] [--priority P] [--description D] [--assignee A] [--labels L] [--link URL]   a new card (--link repeats)',

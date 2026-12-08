@@ -57,7 +57,7 @@ describe('noting an idea', () => {
       const c = await changeBoard(dir, { action: 'idea', title: 'Try a rain sensor', description: 'For the vents.' }, NOW)
       expect(c.summary).toBe('noted an idea DRAFT-1 "Try a rain sensor"')
       expect(await ls(dir, 'drafts')).toEqual(['draft-1 - Try-a-rain-sensor.md'])
-      expect(await read(dir, 'drafts', 'draft-1 - Try-a-rain-sensor.md')).toBe([
+      expect((await read(dir, 'drafts', 'draft-1 - Try-a-rain-sensor.md')).replace(/^uid: .*\n/m, '')).toBe([
         '---', 'id: DRAFT-1', 'title: Try a rain sensor', 'status: Draft', 'assignee: []', "created_date: '2026-12-05 10:30'",
         'labels: []', 'dependencies: []', '---', '', '## Description', '',
         '<!-- SECTION:DESCRIPTION:BEGIN -->', 'For the vents.', '<!-- SECTION:DESCRIPTION:END -->', '',
