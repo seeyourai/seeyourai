@@ -25,6 +25,7 @@ export const MINUTE_STEPS = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30] as const
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 export const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const clock = (h: number, m: number) => `${pad(h)}:${pad(m)}`
@@ -139,4 +140,150 @@ export function cronProblem(cron: string, now: Date = new Date()): string | null
 export function cronWords(cron: string): string {
   const w = cronToWhen(cron)
   return w ? whenWords(w) : describeCron(cron)
+}
+
+// --- one-time `at:` helpers -------------------------------------------------------------
+
+const AT_LOCAL_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?$/
+const AT_TZ_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})$/i
+
+function validCalendarDate(year: number, month: number, day: number, hour: number, minute: number, second: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return false
+  const u = new Date(Date.UTC(year, month - 1, day, hour, minute, second, 0))
+  return u.getUTCFullYear() === year && u.getUTCMonth() === month - 1 && u.getUTCDate() === day
+}
+
+/**
+ * Parse a one-time `at:` timestamp. Local ISO-like values (`2026-12-10T08:00` or `2026-12-10 08:00`)
+ * are interpreted in the computer's local time zone; values with `Z` or `±HH:MM` use that offset.
+ * Returns null if malformed or not a real calendar date/time.
+ */
+export function parseAtDate(raw: string): Date | null {
+  const s = raw.trim()
+  const local = AT_LOCAL_RE.exec(s)
+  if (local) {
+    const [, ys, ms, ds, hs, mis, ss] = local
+    const y = Number(ys), m = Number(ms), day = Number(ds), h = Number(hs), min = Number(mis), sec = Number(ss ?? 0)
+    if (!validCalendarDate(y, m, day, h, min, sec)) return null
+    const d = new Date(y, m - 1, day, h, min, sec, 0)
+    return d.getFullYear() === y && d.getMonth() === m - 1 && d.getDate() === day && d.getHours() === h && d.getMinutes() === min ? d : null
+  }
+  const tz = AT_TZ_RE.exec(s)
+  if (!tz) return null
+  const [, ys, ms, ds, hs, mis, ss, zone] = tz
+  const y = Number(ys), m = Number(ms), day = Number(ds), h = Number(hs), min = Number(mis), sec = Number(ss ?? 0)
+  if (!validCalendarDate(y, m, day, h, min, sec)) return null
+  let normZone = zone!.toUpperCase()
+  if (normZone !== 'Z') {
+    const offH = Number(normZone.slice(1, 3))
+    const offM = Number(normZone.slice(-2))
+    if (offH > 23 || offM > 59) return null
+    if (!normZone.includes(':')) normZone = `${normZone.slice(0, 3)}:${normZone.slice(3)}`
+  }
+  const iso = `${ys}-${ms}-${ds}T${hs}:${mis}:${ss ?? '00'}${normZone}`
+  const msVal = Date.parse(iso)
+  return Number.isFinite(msVal) ? new Date(msVal) : null
+}
+
+/** Normalize a valid `at:` string to ISO-like format (`2026-12-10T08:00` or with offset/Z), or null if invalid. */
+export function normalizeAt(raw: string): string | null {
+  if (!parseAtDate(raw)) return null
+  const s = raw.trim().replace(' ', 'T')
+  const tz = /([+-]\d{2})(\d{2})$/.exec(s)
+  if (tz) return s.slice(0, -4) + `${tz[1]}:${tz[2]}`
+  return s.replace(/z$/, 'Z')
+}
+
+/** Why a one-time `at:` value cannot be saved (invalid or in the past), or null. */
+export function atProblem(raw: string, now: Date = new Date()): string | null {
+  if (!raw.trim()) return 'Pick a date and time.'
+  const d = parseAtDate(raw)
+  if (!d) return 'That is not a valid date and time (use YYYY-MM-DD HH:MM or 2026-12-10T08:00).'
+  if (d.getTime() < now.getTime()) return 'That time is in the past.'
+  return null
+}
+
+/** "once, Thu Dec 10 8:00 AM" in the computer's local time zone. */
+export function onceWords(d: Date): string {
+  const h = d.getHours()
+  const m = pad(d.getMinutes())
+  const ampm = h < 12 ? 'AM' : 'PM'
+  const h12 = h % 12 === 0 ? 12 : h % 12
+  return `once, ${DAY_SHORT[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} ${h12}:${m} ${ampm}`
+}
+
+export interface TriggerSummary {
+  cron: string | null
+  at: string | null
+  ran: string | null
+  missed: string | null
+  invalid: string | null
+  human: string
+  next: string[]
+}
+
+/** Summarize a schedule's `cron:` / `at:` / `ran:` / `missed:` frontmatter for list and detail views. */
+export function describeTrigger(i: {
+  cron: string | null
+  at: string | null
+  ran: string | null
+  missed: string | null
+  paused: boolean
+  now: Date
+  nextCount: number
+}): TriggerSummary {
+  if (i.cron && i.at) {
+    return {
+      cron: i.cron,
+      at: i.at,
+      ran: i.ran,
+      missed: i.missed,
+      invalid: 'Has both cron: and at: — a schedule can only have one.',
+      human: 'invalid (both cron and at)',
+      next: [],
+    }
+  }
+  if (i.at) {
+    const d = parseAtDate(i.at)
+    if (!d) {
+      return {
+        cron: null,
+        at: i.at,
+        ran: i.ran,
+        missed: i.missed,
+        invalid: `Invalid at: date-time (${i.at}).`,
+        human: `invalid (${i.at})`,
+        next: [],
+      }
+    }
+    return {
+      cron: null,
+      at: i.at,
+      ran: i.ran,
+      missed: i.missed,
+      invalid: null,
+      human: onceWords(d),
+      next: !i.paused && !i.ran && !i.missed && i.nextCount > 0 ? [d.toISOString()] : [],
+    }
+  }
+  if (i.cron) {
+    return {
+      cron: i.cron,
+      at: null,
+      ran: null,
+      missed: null,
+      invalid: null,
+      human: describeCron(i.cron),
+      next: !i.paused && i.nextCount > 0 ? nextRuns(i.cron, i.now, i.nextCount).map(d => d.toISOString()) : [],
+    }
+  }
+  return {
+    cron: null,
+    at: null,
+    ran: null,
+    missed: null,
+    invalid: null,
+    human: '(no cron — manual only)',
+    next: [],
+  }
 }

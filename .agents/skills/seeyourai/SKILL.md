@@ -179,6 +179,10 @@ the tomatoes"), offer ONCE to make it a routine, at the end of that same reply, 
   It refuses a bad cron or a taken name; fix and retry. Then confirm in plain words: "Done: weekdays
   at 8:00. You can pause or remove it in the Schedules tab."
 - **No:** say nothing more, and do not offer that kind of ask again.
+- **One-time reminders:** when the person asks for a one-off reminder ("remind me in two days at 8", "remind me next Thursday at 3 pm"), create a one-time schedule with `--at` (`at:` in frontmatter) instead of `--cron`:
+  1. Compute the exact date from the current date and the computer's time zone (`date` if unsure).
+  2. Run `seeyourai schedules add <you> --title "Water the plants" --at "2026-12-10 08:00" --prompt "Remind Alex to water the plants."` (or pass a positional name instead of `--title`).
+  3. Tell the person the exact date and time it will fire (for example, "Set for Thu Dec 10 at 8:00 AM."). It fires once and is marked `done` automatically.
 - **Remove it** if they ask: `seeyourai schedules remove <you> <name>` (moved to `schedules/.trash/`, not erased).
 
 ## Your canvas

@@ -16,8 +16,8 @@ import { resolveBotContext } from '../lib/bot/config.ts'
 import { botEnvPath, botsDirOf, resolveBotRef, type BotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { nextRuns } from '../lib/bot/cron.ts'
 import { createSchedule, readSource, ScheduleError, setPaused, trashSchedule, updateSchedule } from '../lib/bot/schedule-edit.ts'
-import { parseCronFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
-import { cronProblem, cronWords } from '../lib/bot/schedule-when.ts'
+import { parseAtFrontmatter, parseCronFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
+import { atProblem, cronProblem, cronWords, normalizeAt, onceWords, parseAtDate } from '../lib/bot/schedule-when.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { messageBot } from './mail.ts'
 import { runSchedule } from './run-schedule.ts'
@@ -38,8 +38,9 @@ export interface ScheduleRouteOpts {
 export type ScheduleChange = 'created' | 'changed' | 'paused' | 'resumed' | 'removed' | 'ran'
 
 /** The one line the bot is told. */
-export function scheduleNotice(change: ScheduleChange, name: string, o: { cron?: string | null; what?: string } = {}): string {
-  const when = o.cron ? cronWords(o.cron) : ''
+export function scheduleNotice(change: ScheduleChange, name: string, o: { cron?: string | null; at?: string | null; what?: string } = {}): string {
+  const atDate = o.at ? parseAtDate(o.at) : null
+  const when = o.cron ? cronWords(o.cron) : atDate ? onceWords(atDate) : ''
   switch (change) {
     case 'created': return `The human added a schedule "${name}"${when ? `: ${when}` : ''}. The file is schedules/${name}.md.`
     case 'changed': return `The human changed your schedule "${name}" (${o.what ?? 'it'})${when ? `; it now runs: ${when}` : ''}. The file is schedules/${name}.md.`
@@ -73,15 +74,31 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
   try {
     if (path === '/api/schedules/preview') {
       if (req.method !== 'GET') return no('GET only', 405)
-      const cron = (url.searchParams.get('cron') ?? '').trim()
+      const atParam = url.searchParams.get('at')
+      const cronParam = url.searchParams.get('cron')
+      if (atParam !== null && cronParam !== null) return no('Give either cron or at, not both.', 400)
+      const label = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      if (atParam !== null) {
+        const raw = atParam.trim()
+        const bad = atProblem(raw, now)
+        if (bad) return no(bad, 400)
+        const d = parseAtDate(raw)!
+        return Response.json({
+          at: normalizeAt(raw)!,
+          human: onceWords(d),
+          next: [{ iso: d.toISOString(), label: label.format(d) }],
+          zone,
+        }, nostore)
+      }
+      const cron = (cronParam ?? '').trim()
       const bad = cronProblem(cron, now)
       if (bad) return no(bad, 400)
-      const label = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
       return Response.json({
         cron,
         human: cronWords(cron),
         next: nextRuns(cron, now, 3).map(d => ({ iso: d.toISOString(), label: label.format(d) })),
-        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        zone,
       }, nostore)
     }
 
@@ -91,7 +108,8 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       if (!ref) return no(`unknown bot: ${url.searchParams.get('bot') ?? ''}`, 404)
       const name = url.searchParams.get('name') ?? ''
       const { text, size } = await readSource(ref.dir, name)
-      return Response.json({ bot: ref.name, name, cron: parseCronFrontmatter(text), prompt: scheduleBody(text), size }, nostore)
+      const at = parseAtFrontmatter(text)
+      return Response.json({ bot: ref.name, name, cron: parseCronFrontmatter(text), ...(at ? { at } : {}), prompt: scheduleBody(text), size }, nostore)
     }
 
     if (req.method !== 'POST') return no('POST only', 405)
@@ -102,35 +120,47 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
     const ref = await resolveBotRef(bot, bots)
     if (!ref) return no(`unknown bot: ${bot}`, 404)
     const cron = str(body.cron)?.trim()
+    const atRaw = str(body.at)?.trim()
+    if (cron !== undefined && atRaw !== undefined) return no('Give either cron or at, not both.', 400)
     if (cron !== undefined) {
       const bad = cronProblem(cron, now)
       if (bad) return no(bad, 400)
+    }
+    let at: string | undefined
+    if (atRaw !== undefined) {
+      const bad = atProblem(atRaw, now)
+      if (bad) return no(bad, 400)
+      at = normalizeAt(atRaw)!
     }
 
     let name = str(body.name) ?? ''
     let change: ScheduleChange
     let what: string | undefined
     let nowCron: string | null = cron ?? null
+    let nowAt: string | null = at ?? null
     switch (action) {
       case 'create':
-        if (cron === undefined) return no('A schedule needs a time.', 400)
-        name = (await createSchedule(ref.dir, { title: str(body.title) ?? '', cron, prompt: str(body.prompt) ?? '' })).name
+        if (cron === undefined && at === undefined) return no('A schedule needs a time.', 400)
+        name = (await createSchedule(ref.dir, { title: str(body.title) ?? '', ...(cron !== undefined ? { cron } : { at }), prompt: str(body.prompt) ?? '' })).name
         change = 'created'
         break
       case 'update': {
         const prompt = str(body.prompt)
-        if (cron === undefined && prompt === undefined) return no('Nothing to change.', 400)
-        await updateSchedule(ref.dir, name, { cron, prompt })
+        if (cron === undefined && at === undefined && prompt === undefined) return no('Nothing to change.', 400)
+        await updateSchedule(ref.dir, name, { cron, at, prompt })
         change = 'changed'
-        what = [cron !== undefined && 'its time', prompt !== undefined && 'its prompt'].filter(Boolean).join(' and ')
+        what = [(cron !== undefined || at !== undefined) && 'its time', prompt !== undefined && 'its prompt'].filter(Boolean).join(' and ')
         break
       }
       case 'pause':
-      case 'resume':
+      case 'resume': {
         await setPaused(ref.dir, name, action === 'pause')
         change = action === 'pause' ? 'paused' : 'resumed'
-        nowCron = parseCronFrontmatter((await readSource(ref.dir, name)).text)
+        const src = (await readSource(ref.dir, name)).text
+        nowCron = parseCronFrontmatter(src)
+        nowAt = parseAtFrontmatter(src)
         break
+      }
       case 'delete':
         await trashSchedule(ref.dir, name, now)
         change = 'removed'
@@ -143,7 +173,7 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         change = 'ran'
     }
 
-    const text = scheduleNotice(change, name, { cron: nowCron, what })
+    const text = scheduleNotice(change, name, { cron: nowCron, at: nowAt, what })
     const tell = o.tell ?? (async (b: string, t: string) => { await messageBot(homeOf(o), botsDirOf(homeOf(o)), b, t, { from: 'dashboard', subject: 'Schedule update' }) })
     const mailed = await tell(ref.name, text).then(() => true, () => false) // the change is made either way
     return Response.json({ ok: true, bot: ref.name, name, change, mailed, ...(change === 'removed' ? { kept: `schedules/.trash/` } : {}) }, nostore)

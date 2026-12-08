@@ -4,7 +4,7 @@
 
 import { useState } from 'react'
 import { api, type ScheduleDetail } from '../api.ts'
-import { blankForm, formFromCron } from '../schedule-form.ts'
+import { blankForm, formFromSource } from '../schedule-form.ts'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -45,8 +45,8 @@ export function ScheduleActions({ d, onChanged, onRemoved }: { d: ScheduleDetail
     try {
       const src = await api.scheduleSource(d.bot, d.name)
       setForm({
-        mode: 'edit', bots: [d.bot], name: d.name, initialCron: src.cron ?? '',
-        initial: formFromCron({ ...blankForm(d.bot), title: d.name, prompt: src.prompt }, src.cron),
+        mode: 'edit', bots: [d.bot], name: d.name, initialCron: src.cron ?? '', initialAt: src.at ?? '',
+        initial: formFromSource({ ...blankForm(d.bot), title: d.name, prompt: src.prompt }, src),
       })
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))

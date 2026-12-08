@@ -34,6 +34,8 @@ When you are done, say how many notes you merged and moved.
 interface Example {
   name: string
   crons: Record<string, string>
+  /** One-time schedules (`at:` and optional `ran:`/`missed:`). */
+  once?: Record<string, { at: string; ran?: string; body: string }>
   /** Schedules whose file has more than a cron. */
   files?: Record<string, { head?: string; body: string }>
   /** Today: which ran, which were sent and never answered, which got an error. Yesterday every one ran. */
@@ -53,6 +55,11 @@ function writeBot(root: string, botsDir: string, now: number, e: Example): void 
     // Made a while ago (macOS moves the birth time back with it), so yesterday's slots count too.
     const ago = new Date(now - 40 * 3600_000)
     utimesSync(file, ago, ago)
+  }
+  for (const [name, o] of Object.entries(e.once ?? {})) {
+    const file = join(dir, 'schedules', `${name}.md`)
+    const ranLine = o.ran ? `ran: "${o.ran}"\n` : ''
+    writeFileSync(file, `---\nat: "${o.at}"\n${ranLine}---\n${o.body}`)
   }
 
   const iso = (t: number) => new Date(t).toISOString()
@@ -83,12 +90,26 @@ function writeBot(root: string, botsDir: string, now: number, e: Example): void 
   writeFileSync(join(projects, 'example.jsonl'), records.map(r => JSON.stringify(r) + '\n').join(''))
 }
 
+function localIso(ms: number): string {
+  const d = new Date(ms)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
 function exampleMachine(root: string, host: string, now: number): void {
   const botsDir = join(root, '.seeyourai', 'bots')
   mkdirSync(botsDir, { recursive: true })
+  const inTwoDays = new Date(now + 2 * DAY)
+  inTwoDays.setHours(8, 0, 0, 0)
+  const yesterday = new Date(now - DAY)
+  yesterday.setHours(9, 30, 0, 0)
   writeBot(root, botsDir, now, {
     name: 'helperbot',
     crons: { 'morning-brief': daily(now, 4, 0), 'inbox-digest': daily(now, 2, 30), 'tidy-notes': daily(now, 1, 15), 'nightly-backup': daily(now, 7, 0), 'photo-sort': daily(now, 9, 15) },
+    once: {
+      'dentist-reminder': { at: localIso(inTwoDays.getTime()), body: 'Remind Alex about the dentist appointment.\n' },
+      'renew-passport': { at: localIso(yesterday.getTime()), ran: new Date(yesterday.getTime() + 1500).toISOString(), body: 'Check if the passport renewal form was mailed.\n' },
+    },
     files: { 'tidy-notes': { head: 'ack: required\n', body: TIDY_PROMPT }, 'photo-sort': { head: 'enabled: false\n', body: 'Sort the photos from the camera folder into one folder per month.\n' } },
     today: { ran: ['morning-brief'], noReply: ['inbox-digest'], error: ['tidy-notes'] },
   })

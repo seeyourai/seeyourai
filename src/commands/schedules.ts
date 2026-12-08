@@ -14,10 +14,10 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { declaredProjectsRoot } from '../lib/bot/provider.ts'
 import { addTallies, HISTORY_DAYS, readRuns, scheduleHistory, type ScheduleHistory, type Tally } from '../lib/bot/schedule-history.ts'
 import { projectsRoot, transcriptDir } from '../lib/claude/transcript.ts'
-import { describeCron, nextRuns } from '../lib/bot/cron.ts'
+import { describeTrigger } from '../lib/bot/schedule-when.ts'
 import { deliveryOf, describeRun, lastRuns, schedulerDir, type ScheduleRun } from '../lib/bot/schedule-runs.ts'
 import { buildScheduleDetail, isPlainName, MAX_PROMPT_BYTES, MAX_RUNS, READ_MARGIN, scheduleFileOf, type ScheduleDetail } from '../lib/bot/schedule-detail.ts'
-import { isPaused, parseCronFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
+import { isPaused, parseAtFrontmatter, parseCronFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
 import type { BotSchedules, ScheduleInfo } from '../lib/bot/schedule-view.ts'
 
 export interface GatherOpts extends RosterOpts {
@@ -39,15 +39,26 @@ async function readSchedules(dir: string, now: Date, nextCount: number, runs?: M
   const out: ScheduleInfo[] = []
   for (const f of await scheduleFiles(dir)) {
     const text = await readFile(join(schedDir, f), 'utf8')
-    const cron = parseCronFrontmatter(text)
     const paused = isPaused(text)
+    const t = describeTrigger({
+      cron: parseCronFrontmatter(text),
+      at: parseAtFrontmatter(text),
+      ran: parseRanFrontmatter(text),
+      missed: parseMissedFrontmatter(text),
+      paused,
+      now,
+      nextCount,
+    })
     const last = runs?.get(basename(f, '.md'))
     out.push({
       name: basename(f, '.md'),
-      cron,
-      human: cron ? describeCron(cron) : '(no cron — manual only)',
-      // A paused one has no next run: it does not fire by itself until it is resumed.
-      next: cron && !paused ? nextRuns(cron, now, nextCount).map(d => d.toISOString()) : [],
+      cron: t.cron,
+      ...(t.at ? { at: t.at } : {}),
+      ...(t.ran ? { ran: t.ran } : {}),
+      ...(t.missed ? { missed: t.missed } : {}),
+      ...(t.invalid ? { invalid: t.invalid } : {}),
+      human: t.human,
+      next: t.next,
       ...(paused ? { paused: true } : {}),
       body: scheduleBody(text),
       ...(last ? { lastRun: describeRun(last) } : {}),
@@ -94,7 +105,19 @@ export interface ScheduleRunsReport {
   days: number
   /** Every run and missed slot of the last 24 hours, of every bot. */
   lastDay: Tally
-  bots: { bot: string; running: boolean; schedules: (ScheduleHistory & { cron: string | null; human: string; paused?: boolean })[] }[]
+  bots: {
+    bot: string
+    running: boolean
+    schedules: (ScheduleHistory & {
+      cron: string | null
+      at?: string | null
+      ran?: string | null
+      missed?: string | null
+      invalid?: string | null
+      human: string
+      paused?: boolean
+    })[]
+  }[]
 }
 
 /** A bot's declaration (its .env), or null for a folder bot that has none. */
@@ -133,9 +156,25 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
     const scheds = b.schedules
     const tdir = scheds.length ? await botTranscripts(b.bot, b.dir, opts, await declaredEnv(b.bot, opts)) : null
     const runs = tdir ? await readRuns(tdir, now.getTime()) : []
-    const specs = await Promise.all(scheds.map(async s => ({ name: s.name, cron: s.paused ? null : s.cron, bornMs: await bornAt(join(b.dir, 'schedules', `${s.name}.md`)) })))
+    const specs = await Promise.all(scheds.map(async s => ({ name: s.name, cron: s.paused || s.invalid ? null : s.cron, bornMs: await bornAt(join(b.dir, 'schedules', `${s.name}.md`)) })))
     const hist = scheduleHistory(specs, runs, now.getTime(), days)
-    out.push({ bot: b.bot, running: b.running, schedules: hist.map((h, i) => ({ ...h, cron: scheds[i]!.cron, human: scheds[i]!.human, ...(scheds[i]!.paused ? { paused: true } : {}) })) })
+    out.push({
+      bot: b.bot,
+      running: b.running,
+      schedules: hist.map((h, i) => {
+        const s = scheds[i]!
+        return {
+          ...h,
+          cron: s.cron,
+          ...(s.at ? { at: s.at } : {}),
+          ...(s.ran ? { ran: s.ran } : {}),
+          ...(s.missed ? { missed: s.missed } : {}),
+          ...(s.invalid ? { invalid: s.invalid } : {}),
+          human: s.human,
+          ...(s.paused ? { paused: true } : {}),
+        }
+      }),
+    })
   }
   return { generatedAt: now.toISOString(), days, lastDay: addTallies(out.flatMap(b => b.schedules.map(s => s.lastDay))), bots: out }
 }
@@ -177,7 +216,8 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
   const tdir = await botTranscripts(ref.name, ref.dir, opts, env)
   const runs = tdir ? await readRuns(tdir, now.getTime()) : []
   const cron = parseCronFrontmatter(head.text)
-  const [history] = scheduleHistory([{ name: opts.name, cron: isPaused(head.text) ? null : cron, bornMs: await bornAt(path) }], runs, now.getTime(), days, MAX_RUNS)
+  const atRaw = parseAtFrontmatter(head.text)
+  const [history] = scheduleHistory([{ name: opts.name, cron: isPaused(head.text) || atRaw ? null : cron, bornMs: await bornAt(path) }], runs, now.getTime(), days, MAX_RUNS)
   const last = opts.seeyouraiHome && ref.followed ? lastRuns(schedulerDir(opts.seeyouraiHome, ref.followed)).get(opts.name) : undefined
   return {
     ok: true,
