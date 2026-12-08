@@ -18,6 +18,7 @@
 
 import { useBotLabel } from '../useBotLabel.ts'
 import { botLabel } from '../bot-identity.ts'
+import type { ImperativePanelHandle } from 'react-resizable-panels'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDownIcon, ChevronUpIcon, Loader2Icon, RefreshCwIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
@@ -29,6 +30,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from '@/components/ui/drawer'
 import { cn } from 'cn'
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import type { A2uiAction, A2uiHost } from './a2ui-entry.tsx'
 import { ageLabel, staleMark } from './fresh.ts'
 import { buttonLabel, chipLabel } from './phone.ts'
@@ -37,6 +39,10 @@ import { addPending, canTap, nextExpiry, pendingLine, settle, startPending, view
 import { useCanvas } from './useCanvas.ts'
 import { useDesk } from './useDesk.ts'
 import { useNow, useRefresh } from './useRefresh.ts'
+
+/** The pane beside the conversation starts at 46% of the pair (the conversation 54%); this device remembers a drag under this key. */
+const CHAT_DEFAULT = 54
+const SPLIT_KEY = 'sya:panel-canvas'
 
 type Entry = typeof import('./a2ui-entry.tsx')
 
@@ -427,13 +433,38 @@ export function CanvasSplit({ bot, thread, full = false, call = false, children 
   // On a call the canvas is CanvasCallSheet's, over the call screen.
   const up = !!bot && !!canvas && visible && !call
   const beside = up && desk
+  // One group either way, so the conversation's elements are the same with or without the pane. Beside: a drag handle
+  // between them (shadcn's Resizable; the split is remembered per device, double-click puts it back to 54/46).
+  const chat = useRef<ImperativePanelHandle | null>(null)
+  const pane = useRef<ImperativePanelHandle | null>(null)
+  const reset = () => { chat.current?.resize(CHAT_DEFAULT); pane.current?.resize(100 - CHAT_DEFAULT) }
   return (
-    <div className={beside ? `flex gap-3.5 ${full ? 'mx-auto min-h-0 w-full max-w-350 flex-1 items-stretch' : 'items-start'}` : 'contents'}>
-      <div className={beside ? `flex min-w-0 flex-[54] flex-col ${full ? 'min-h-0' : ''}` : 'contents'}>
+    <>
+    <ResizablePanelGroup
+      direction="horizontal"
+      autoSaveId={beside ? SPLIT_KEY : undefined}
+      style={beside ? undefined : { display: 'contents' }}
+      className={beside ? `h-auto! ${full ? 'mx-auto min-h-0 w-full max-w-350 flex-1 items-stretch' : 'items-start'} overflow-visible!` : 'contents'}
+    >
+      <ResizablePanel
+        ref={chat} id="chat" order={1} defaultSize={CHAT_DEFAULT} minSize={beside ? 35 : undefined}
+        className={beside ? `flex min-w-0 flex-col overflow-visible! ${full ? 'min-h-0' : ''}` : 'contents'}
+      >
         {children}
-      </div>
-      {beside && <CanvasCard bot={bot} thread={thread} className={`min-w-0 flex-[46] ${full ? 'h-auto' : 'sticky top-3 h-[min(74dvh,760px)]'}`} />}
-      {up && !desk && <CanvasSheet bot={bot} thread={thread} />}
-    </div>
+      </ResizablePanel>
+      {beside && (
+        <>
+          <ResizableHandle
+            withHandle aria-label="Resize the canvas" title="Drag to resize; double-click for the default width"
+            className="mx-1.5 self-stretch" onDoubleClick={reset}
+          />
+          <ResizablePanel ref={pane} id="canvas" order={2} defaultSize={100 - CHAT_DEFAULT} minSize={25} maxSize={60} className={`min-w-0 overflow-visible! ${full ? 'flex' : ''}`}>
+            <CanvasCard bot={bot} thread={thread} className={`min-w-0 ${full ? 'h-auto w-full' : 'sticky top-3 h-[min(74dvh,760px)]'}`} />
+          </ResizablePanel>
+        </>
+      )}
+    </ResizablePanelGroup>
+    {up && !desk && <CanvasSheet bot={bot} thread={thread} />}
+    </>
   )
 }

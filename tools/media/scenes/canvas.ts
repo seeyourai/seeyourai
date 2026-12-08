@@ -177,6 +177,26 @@ export const scenes: Scene[] = [
   shot('canvas-a2ui-desktop', "A bot's Chat with its canvas beside it: two numbers and three things to tap (desktop)", 'canvas-a2ui', {
     ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
   }),
+  shot('resizable-panels-desktop', 'The desktop has a drag handle on each side of the conversation: the bot list on the left (here dragged a little wider) and the canvas on the right (dragged a little wider too); each width is remembered on this device (desktop)', 'canvas-resize-desktop', {
+    ...live, path: `/bot/${BOT}`, size: [1280, 800], ready: a2uiDrawn,
+    act: async page => {
+      const width = async (sel: string) => await page.evaluate(`document.querySelector('${sel}').getBoundingClientRect().width`) as number
+      const drag = async (name: string, dx: number) => {
+        const h = await page.getByRole('separator', { name }).boundingBox()
+        if (!h) throw new Error(`no handle named ${name}`)
+        const x = h.x + h.width / 2, y = 400
+        await page.mouse.move(x, y); await page.mouse.down()
+        for (let i = 1; i <= 8; i++) { await page.mouse.move(x + (dx * i) / 8, y); await page.waitForTimeout(16) }
+        await page.mouse.up(); await page.waitForTimeout(300)
+      }
+      const list0 = await width('[data-slot="sidebar-container"]'), pane0 = await width('.canvas-pane')
+      await drag('Resize the bot list', 60)
+      await drag('Resize the canvas', -60)
+      const list1 = await width('[data-slot="sidebar-container"]'), pane1 = await width('.canvas-pane')
+      if (!(list1 > list0 + 40)) throw new Error(`the list did not widen: ${list0} -> ${list1}`)
+      if (!(pane1 > pane0 + 15)) throw new Error(`the canvas did not widen: ${pane0} -> ${pane1}`)
+    },
+  }),
   shot('canvas-work-desktop', 'What everyone is working on, beside the conversation (desktop)', 'canvas-work', {
     ...base, path: `/bot/${BOT}`, size: [1280, 800], ready: workDrawn,
   }),
