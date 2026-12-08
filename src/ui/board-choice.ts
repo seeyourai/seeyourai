@@ -17,3 +17,20 @@ export const SHARED = 'default'
 export const spaceLabel = (space: string, prefix?: string) => (space === SHARED ? 'Shared (default)' : space) + (prefix ? ` · ${prefix}` : '')
 /** "4 open · 12 done · 2 ideas", leaving out a zero count of ideas. */
 export const countsLine = (s: { open: number; done: number; ideas: number }) => `${s.open} open · ${s.done} done${s.ideas ? ` · ${s.ideas} ${s.ideas === 1 ? 'idea' : 'ideas'}` : ''}`
+
+/** One row of the Boards overview: a board of the install, or a bot still on its own old backlog/ folder (`old`). */
+export interface BoardRow { key: string; title: string; prefix: string; todo: number; doing: number; needsYou: number; bots: string[]; old: boolean; href: string }
+
+/** Every board for the overview, the boards first and the bots not moved yet after them, each as a board of its own. */
+export function boardRows(data: { spaces: readonly (ChoiceSpace & { todo: number; doing: number; needsYou: number })[]; old?: readonly { bot: string; prefix: string; todo: number; doing: number; needsYou: number }[] }): BoardRow[] {
+  return [
+    ...data.spaces.map(s => ({ key: s.space, title: s.space === SHARED ? 'Shared' : s.space, prefix: s.prefix, todo: s.todo, doing: s.doing, needsYou: s.needsYou, bots: s.bots, old: false, href: `/boards?board=${encodeURIComponent(s.space)}` })),
+    ...(data.old ?? []).map(o => ({ key: `bot:${o.bot}`, title: o.bot, prefix: o.prefix, todo: o.todo, doing: o.doing, needsYou: o.needsYou, bots: [o.bot], old: true, href: `/boards?bot=${encodeURIComponent(o.bot)}` })),
+  ]
+}
+
+/** The counts as one line: "3 to do · 1 in progress · 2 need you", leaving out what is zero (all zero: "Nothing to do"). */
+export function countsText(r: { todo: number; doing: number; needsYou: number }): string {
+  const parts = [r.todo && `${r.todo} to do`, r.doing && `${r.doing} in progress`, r.needsYou && `${r.needsYou} ${r.needsYou === 1 ? 'needs' : 'need'} you`].filter(Boolean)
+  return parts.length ? parts.join(' · ') : 'Nothing to do'
+}

@@ -5,10 +5,11 @@
 // Pure and import-free, so the tests compile it.
 
 /** What a page sits under: one of the three places, or the Other section. */
-export type Dest = 'bots' | 'activity' | 'schedules' | 'other'
+export type Dest = 'bots' | 'boards' | 'activity' | 'schedules' | 'other'
 
 export const DESTS: readonly { id: Dest; label: string; icon: string; href: string }[] = [
   { id: 'bots', label: 'Bots', icon: '💬', href: '/' },
+  { id: 'boards', label: 'Boards', icon: '📋', href: '/boards' },
   { id: 'activity', label: 'Activity', icon: '🕘', href: '/activity' },
   { id: 'schedules', label: 'Schedules', icon: '⏰', href: '/schedules' },
 ]
@@ -25,7 +26,7 @@ export const PAGES = [
   { id: 'machines', path: '/machines', label: 'Computers', dest: 'other' },
   { id: 'usage', path: '/usage', label: 'Usage', dest: 'other' },
   { id: 'access', path: '/access', label: 'Sign-in & devices', dest: 'other' },
-  { id: 'boards', path: '/boards', label: 'Boards', dest: 'other' },
+  { id: 'boards', path: '/boards', label: 'Boards', dest: 'boards' },
   { id: 'links', path: '/links', label: 'Links', dest: 'other' },
   { id: 'insights', path: '/insights', label: 'Tool calls', dest: 'other' },
   { id: 'terminal', path: '/terminal', label: 'Terminal', dest: 'other' },
@@ -49,7 +50,6 @@ export const OTHER_ITEMS: readonly { page: PageId; icon: string; blurb: string }
   { page: 'machines', icon: '🖥️', blurb: 'This computer and the others on your network, and updates' },
   { page: 'usage', icon: '📊', blurb: 'What your bots cost, the agents they run, and your plan limits' },
   { page: 'access', icon: '🔐', blurb: 'Who can open this dashboard, and the devices you let in' },
-  { page: 'boards', icon: '📋', blurb: 'The boards your bots work from, and which bot uses which' },
   { page: 'links', icon: '🔗', blurb: 'What your bots serve, on this computer and the others' },
   { page: 'insights', icon: '🔧', blurb: 'Every tool a bot used, for when something went wrong' },
   { page: 'terminal', icon: '⌨️', blurb: "Type into a bot's live session" },
@@ -68,7 +68,7 @@ export interface MenuItem {
   current: false | 'page' | 'location'
   /** A count to show on the row (0 = none). */
   badge: number
-  /** `places`: Bots, Activity, Schedules. `other`: the rows under the "Other" label. All rows are at one level. */
+  /** `places`: Bots, Boards, Activity, Schedules. `other`: the rows under the "Other" label. All rows are at one level. */
   group: 'places' | 'other'
 }
 

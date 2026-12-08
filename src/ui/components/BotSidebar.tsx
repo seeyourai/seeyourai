@@ -1,7 +1,7 @@
 // The bot list, always there: down the left of a wide screen (1024px and up) on every page, and the same
 // list in a sheet when the phone's Menu button is pressed. Built on shadcn's Sidebar (ui/sidebar.tsx).
 //
-// Top to bottom: Everything (Home, with "N need you"), one row per bot (its picture with its status mark,
+// Top to bottom: Everything (Home, with "N need you"), Boards (the overview of the work), one row per bot (its picture with its status mark,
 // its name, ONE line, an unread count or a filled "needs you"), grouped by computer only when there is
 // more than one, then the places the navigation has always had (Activity, Schedules, then the "Other" section's pages; on a phone
 // all in the sheet, and Back, Forward and Reload for an app with no browser buttons). On a
@@ -10,7 +10,7 @@
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
 
 import { useEffect, type ReactNode } from 'react'
-import { LayoutGridIcon, PlusIcon } from 'lucide-react'
+import { ClipboardListIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
 import type { BotBrief } from '../api.ts'
 import { usePathname } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
@@ -35,6 +35,9 @@ import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator, SidebarTrigger, useSidebar,
 } from './ui/sidebar.tsx'
+
+/** The places the list itself shows at its top (Everything, Boards), so the pages below leave them out. */
+const TOP = ['bots', 'boards']
 
 /** The page shown, as the list needs it (App.tsx Route). */
 export interface SidebarRoute extends ListRoute { tab: PageId }
@@ -90,7 +93,7 @@ function BotItem({ b, f, route, seenTs, onPick, groups }: { b: BotBrief; f: RowF
 /** The pages under the bots on a wide screen: Activity, Schedules, then the "Other" label and every page of that
  *  section at the same level (Bots is Everything, above). */
 function Places({ route }: { route: SidebarRoute }) {
-  const items = menuItems(route).filter(i => i.id !== 'bots')
+  const items = menuItems(route).filter(i => !TOP.includes(i.id))
   const split = items.findIndex(i => i.group === 'other')
   const row = (i: (typeof items)[number]) => (
         <SidebarMenuItem key={i.id}>
@@ -127,6 +130,7 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
   const close = () => setOpenMobile(false)
   const seen = list.data ? seedSeen(deviceKV, list.data.bots) : {}
   const home = route.kind === 'tab' && route.tab === 'home'
+  const boards = route.kind === 'tab' && route.tab === 'boards'
   const need = needYouText(needCount)
   // The lead bot stands alone above the rest, with a divider under it.
   const pinned = pinLead([{ bots }])
@@ -154,6 +158,14 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
                     <span className="text-[14px] font-semibold text-fg">Everything</span>
                     {need && <Badge variant="attention" className="ml-auto" data-testid="sidebar-need-count">{need}</Badge>}
                   </span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild size="lg" isActive={boards} tooltip="Boards" className={ROW}>
+                <Link to="/boards" current={boards} onClick={close} aria-label="Boards" data-testid="sidebar-boards">
+                  <span className="flex size-10 flex-none items-center justify-center text-dim"><ClipboardListIcon className="size-5!" aria-hidden /></span>
+                  <span className="min-w-0 flex-1 text-[14px] font-semibold text-fg group-data-[collapsible=icon]:hidden">Boards</span>
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
@@ -212,7 +224,7 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
             above), scrolling with the bots so a long list never squeezes them. */}
         {isMobile && (
           <SidebarGroup className="border-t border-sidebar-border">
-            <MenuPanel items={menuItems(route).filter(i => i.id !== 'bots')} id="sidebar-menu" onPick={close} actions={pageActions} />
+            <MenuPanel items={menuItems(route).filter(i => !TOP.includes(i.id))} id="sidebar-menu" onPick={close} actions={pageActions} />
           </SidebarGroup>
         )}
         <SidebarGroup className="pt-0"><VersionText /></SidebarGroup>

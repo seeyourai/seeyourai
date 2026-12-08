@@ -292,3 +292,16 @@ export function laneName(status: string, statuses: string[]): string {
   const defaults = statuses.length === 3 && statuses.every((s, i) => s === ['To Do', 'In Progress', 'Done'][i])
   return defaults ? LANE_WORDS[status.trim().toLowerCase()] ?? status : status
 }
+
+/** What a board shows at a glance: tasks to do, in progress, and waiting on the person (done tasks count in none). */
+export interface BoardCounts { todo: number; doing: number; needsYou: number }
+export function boardCounts(tasks: readonly { status: string; assignee: readonly string[]; labels?: readonly string[] }[], statuses: string[]): BoardCounts {
+  const c: BoardCounts = { todo: 0, doing: 0, needsYou: 0 }
+  for (const t of tasks) {
+    if (isDone(t.status, statuses)) continue
+    if (t.status.trim().toLowerCase() === 'in progress') c.doing++
+    else c.todo++
+    if (isWaitingOnYou(t)) c.needsYou++
+  }
+  return c
+}

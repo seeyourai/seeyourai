@@ -717,8 +717,12 @@ export type BotBoard = Board & { bot: string }
 export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
 
 /** One board of the install (GET /api/boards, lib/bot/board-manage.ts): its prefix, card counts and the bots on it. */
-export interface BoardSpace { space: string; prefix: string; open: number; done: number; ideas: number; bots: string[]; exists: boolean }
-export interface BoardSpaces { spaces: BoardSpace[]; unmoved: string[] }
+export interface BoardSpace { space: string; prefix: string; open: number; done: number; ideas: number; todo: number; doing: number; needsYou: number; bots: string[]; exists: boolean }
+/** A bot still on its own old backlog/ folder, shown as a board of its own. */
+export interface OldBoard { bot: string; prefix: string; todo: number; doing: number; needsYou: number }
+export interface BoardSpaces { spaces: BoardSpace[]; old?: OldBoard[]; unmoved: string[] }
+/** One board with its tasks (GET /api/boards/<space>/board). */
+export interface SpaceBoard { space: string; bots: string[]; board: Board }
 /** What each bot is working on and has queued (GET /api/board/work?fleet): this computer's bots in `bots`, the others' in `remote`. */
 export interface BotWorkItem { id: string; title: string; position?: number; priority?: string; waiting?: boolean }
 /** A finished card (Home's Board view); a computer on an older version sends none. */
@@ -954,6 +958,7 @@ export const api = {
   boardChange: (bot: string, act: BoardAction) => postJSON<BotBoard & { ok: true; mailed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/board`, act),
   boardWork: () => getJSON<BoardWork>('/api/board/work'),
   boards: () => getJSON<BoardSpaces>('/api/boards'),
+  spaceBoard: (space: string) => getJSON<SpaceBoard>(`/api/boards/${encodeURIComponent(space)}/board`),
   newBoard: (name: string, prefix?: string) => postJSON<BoardSpaces & { ok: true; space: string; prefix: string }>('/api/boards', { action: 'new', name, ...(prefix ? { prefix } : {}) }),
   /** `space` is a board's name or `default` (the shared one). */
   useBoard: (bot: string, space: string) => postJSON<BoardSpaces & { ok: true }>('/api/boards', { action: 'use', bot, space }),
