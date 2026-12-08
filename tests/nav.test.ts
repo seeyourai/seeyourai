@@ -39,8 +39,6 @@ const OLD: [string, { tab?: string; kind?: string; to?: string }][] = [
   ['/more', { to: '/notifications' }],
   ['/notifications', { tab: 'notifications' }],
   ['/appearance', { tab: 'appearance' }],
-  ['/mail', { tab: 'mail' }],
-  ['/mail?bot=helperbot', { tab: 'mail' }],
   ['/insights', { tab: 'insights' }],
   ['/agenda', { to: '/schedules' }],
   ['/grid', { to: '/schedules/week' }],
@@ -118,7 +116,7 @@ describe('the three places', () => {
     expect(lit(detailsHref('helperbot')!)).toBe('bots')
     expect(lit('/new')).toBe('bots')
     expect(lit('/schedules/week')).toBe('schedules')
-    for (const href of ['/machines', '/usage', '/usage?tab=agents&window=week', '/access', '/links', '/mail', '/insights', '/terminal?bot=helperbot', '/setup', '/notifications', '/appearance']) expect(lit(href)).toBe('other')
+    for (const href of ['/machines', '/usage', '/usage?tab=agents&window=week', '/access', '/links', '/insights', '/terminal?bot=helperbot', '/setup', '/notifications', '/appearance']) expect(lit(href)).toBe('other')
   })
 })
 
@@ -268,9 +266,9 @@ describe('the phone menu', () => {
   test('carries a count to its row and to the button, and shows none when there is none', () => {
     expect(menuBadge(at('/'))).toBe(0)
     expect(at('/').every(i => i.badge === 0)).toBe(true)
-    const items = at('/', { activity: 3, mail: 2 })
+    const items = at('/', { activity: 3, notifications: 2 })
     expect(items.find(i => i.id === 'activity')!.badge).toBe(3)
-    expect(items.find(i => i.id === 'mail')!.badge).toBe(2)
+    expect(items.find(i => i.id === 'notifications')!.badge).toBe(2)
     expect(items.filter(i => i.badge > 0).length).toBe(2)
     expect(menuBadge(items)).toBe(5)
     expect(badgeText(7)).toBe('7')
@@ -383,7 +381,7 @@ describe('Back, Forward and Reload', () => {
 describe('Other', () => {
   test('lists every page under Other, each once, in a fixed order, Notifications near the top', () => {
     expect(OTHER_ITEMS.map(i => pageOf(i.page).label)).toEqual([
-      'Notifications', 'Computers', 'Usage', 'Sign-in & devices', 'Links', 'Bot Mail', 'Tool calls', 'Terminal', 'Appearance', 'Set up this computer',
+      'Notifications', 'Computers', 'Usage', 'Sign-in & devices', 'Links', 'Tool calls', 'Terminal', 'Appearance', 'Set up this computer',
     ])
     const under = PAGES.filter(p => p.dest === 'other').map(p => p.id).sort()
     expect(OTHER_ITEMS.map(i => i.page).sort()).toEqual(under)

@@ -2,18 +2,12 @@
 // (stages/fixes.ts, stages/talk-http.ts). The talk pages are opened on the made-up host name over
 // plain http, which is not a secure context, so there is no microphone.
 
-import { click, COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
+import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
 
 const talk = { motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE } as const
 const orb = `!!document.querySelector('.talk-head-face canvas, .talk-head-face .psdk-orb')`
 
 export const scenes: Scene[] = [
-  shot('mail-pick-bot', "Bot Mail, after a bot is picked: that bot's letters", 'fixes', {
-    motion: 'reduce', path: '/mail', size: [1000, 560],
-    ready: `[...document.querySelectorAll('.split-list [data-slot="item"]')].some(e => e.textContent.includes('helperbot'))`,
-    act: click('.split-list [data-slot="item"]', 'helperbot'),
-    then: `document.body.innerText.includes('say hello')`,
-  }),
   // The page's bot list answered empty, as on a machine where no bot is made yet.
   shot('talk-no-bot', 'Talk with no bot yet: it asks for one', 'fixes', {
     ...talk, path: '/talk', size: [390, 760], answer: { '**/api/bots': { bots: [] }, '**/api/fleet': { bots: [] } },

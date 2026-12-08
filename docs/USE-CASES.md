@@ -101,7 +101,7 @@ EOF
 seeyourai schedule readerbot evening-check   # try it now
 ```
 
-**What you see:** the mail between the two bots, on the dashboard's Bot Mail tab or with
+**What you see:** the mail between the two bots, on the dashboard's Activity page (Messages & system) or with
 `seeyourai mail log --bot notesbot`, and the list growing in
 `~/bots/notesbot/reading-list.md`. Ask notesbot in Talk what came in this week.
 

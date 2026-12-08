@@ -55,7 +55,7 @@ How a message reaches a running bot is in [`../channels`](../channels).
   - [`components/`](ui/components): the pieces pages are made of. [`basics.tsx`](ui/components/basics.tsx)
     (a stat, a section, loading and error states) and [`bot-badges.tsx`](ui/components/bot-badges.tsx)
     (a bot's dot, name, channels and links) are used everywhere; the rest belong to one or two
-    pages (`BotAdmin`, `HarnessPanel`, `MailComposer`, `talk-parts`, …).
+    pages (`BotAdmin`, `HarnessPanel`, `talk-parts`, …).
   - [`api.ts`](ui/api.ts) is the one way the page asks the server anything;
     [`bot-identity.ts`](ui/bot-identity.ts) is a bot's colour, emoji and host;
     [`hooks.ts`](ui/hooks.ts) has polling and navigation. The other loose files render
