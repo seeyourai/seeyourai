@@ -844,21 +844,11 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .chat-status { text-align: right; }
 .chat-err { color: var(--err); }
 .chat-composer { display: flex; gap: 8px; align-items: flex-end; }
-/* One line that grows with the text (ChatComposer sets its height, up to five lines). */
-.chat-input {
-  flex: 1; min-width: 0; resize: none; box-sizing: border-box; min-height: 44px; padding: 10px 14px; overflow-y: hidden;
-  border: 1px solid var(--border); border-radius: 22px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; line-height: 22px;
-}
-/* The round buttons: paperclip, Send and (while nothing is typed) the microphone, all one size. */
-.chat-send, .chat-attach, .chat-composer .psdk-mini, .chat-composer .psdk-mute.small {
+/* The microphone (talk kit), the same round size as the composer's buttons. */
+.chat-composer .psdk-mini, .chat-composer .psdk-mute.small {
   flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
   width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; border-radius: 50%; cursor: pointer;
 }
-.chat-send, .chat-attach { border: 1px solid var(--border); background: var(--raised); color: var(--text); font: inherit; }
-.chat-attach { border-color: transparent; background: transparent; color: var(--text-dim); }
-.chat-send { border-color: transparent; background: linear-gradient(135deg, var(--accent-from), var(--accent-to)); color: #fff; }
-.chat-send:disabled, .chat-attach:disabled { opacity: .5; cursor: default; }
-.chat-send:focus-visible, .chat-attach:focus-visible { outline: 3px solid var(--info); outline-offset: 2px; }
 /* Media viewer (MediaViewer.tsx): the stage takes the pointers (touch-action none, or the browser
    scrolls and zooms the page instead); the picture is moved by a transform set from script. */
 .chat-viewer { position: fixed; inset: 0; z-index: 200; }
@@ -876,16 +866,6 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
   background: linear-gradient(rgba(0,0,0,.6), transparent);
 }
 .chat-viewer-count { flex: 1; color: #fff; font-variant-numeric: tabular-nums; }
-.chat-viewer-btn, .chat-viewer-nav {
-  pointer-events: auto; display: inline-flex; align-items: center; justify-content: center; border: 0; cursor: pointer;
-  background: rgba(255,255,255,.16); color: #fff; font: inherit; text-decoration: none;
-}
-.chat-viewer-btn { min-height: 40px; padding: 0 14px; border-radius: 999px; }
-.chat-viewer-btn:hover, .chat-viewer-nav:hover { background: rgba(255,255,255,.28); }
-.chat-viewer-nav { position: absolute; top: 50%; z-index: 2; width: 44px; height: 64px; margin-top: -32px; border-radius: 12px; font-size: 32px; line-height: 1; }
-.chat-viewer-nav.prev { left: max(8px, env(safe-area-inset-left)); }
-.chat-viewer-nav.next { right: max(8px, env(safe-area-inset-right)); }
-@media (pointer: coarse) { .chat-viewer-nav { width: 36px; opacity: .6; } }
 .chat-viewer-over { position: absolute; z-index: 3; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; cursor: default; }
 /* Albums: 2 side by side, 3 = one wide over two, 4+ = 2x2 with "+N" on the last. */
 .chat-album { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 280px; max-width: 100%; margin: 2px 0; border-radius: 10px; overflow: hidden; }
@@ -938,10 +918,6 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .chat-staged-icon { flex: none; font-size: 24px; line-height: 1; }
 .chat-staged-text { min-width: 0; display: flex; flex-direction: column; }
 .chat-staged-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.chat-staged-x {
-  position: absolute; top: 2px; right: 2px; width: 24px; height: 24px; border-radius: 50%; border: 0; padding: 0;
-  background: rgba(0,0,0,.7); color: #fff; font-size: 16px; line-height: 24px; cursor: pointer;
-}
 /* Talk's header: ONE row. The avatar, the name with a quiet line under it, and the ⋮ menu. */
 .talk-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex: none; }
 .talk-head > .spacer { flex: 1 1 0; min-width: 0; }
@@ -1157,12 +1133,6 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 .chat-replying-text { display: flex; flex: 1; min-width: 0; flex-direction: column; }
 .chat-replying-who { font-size: 12px; font-weight: 600; color: var(--brand); }
 .chat-replying-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-dim); }
-.chat-replying-x {
-  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0;
-  border: 0; border-radius: 50%; background: none; color: var(--text-dim); cursor: pointer;
-}
-.chat-replying-x:hover, .chat-replying-x:focus-visible { background: var(--surface); color: var(--text); }
-.chat-replying-x svg { width: 20px; height: 20px; }
 /* A schedule's run: a small centred line, like a message with a source. */
 .chat-schedule { align-self: center; max-width: 92%; }
 .chat-schedule .chat-event-line { justify-content: center; flex-wrap: wrap; }

@@ -9,6 +9,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { moveIndex, type MediaItem } from '../chat-media.ts'
 import { safeDownloadName } from '../chat-files.ts'
 import { useViewerGestures } from '../useViewerGestures.ts'
+import { Button } from '@/components/ui/button'
+
+/** Save and Close in the viewer's bar: pills on the dark stage (the bar itself lets taps through to the picture). */
+const BAR_BTN = 'pointer-events-auto min-h-10 rounded-full bg-[rgba(255,255,255,.16)] px-3.5 text-base font-normal text-[#fff] no-underline hover:bg-[rgba(255,255,255,.28)] hover:text-[#fff]'
+/** The arrows at the sides: tall, over the picture, quieter on a touch screen. */
+const NAV_BTN = 'absolute top-1/2 z-2 -mt-8 h-16 w-11 min-w-0 rounded-xl bg-[rgba(255,255,255,.16)] p-0 text-[32px] leading-none text-[#fff] hover:bg-[rgba(255,255,255,.28)] hover:text-[#fff] pointer-coarse:w-9 pointer-coarse:opacity-60'
 
 /** A tap this soon after the viewer opens is the tail of the tap that opened it. */
 const VIEWER_GRACE_MS = 350
@@ -78,11 +84,13 @@ export function MediaViewer({ items, index, onIndex, onClose, over }: MediaViewe
       </div>
       <div className="chat-viewer-bar">
         <span className="chat-viewer-count tiny" aria-live="polite">{items.length > 1 ? `${index! + 1} of ${items.length}` : ''}</span>
-        <a className="chat-viewer-btn" href={item.url} download={safeDownloadName(label, item.name)} title="Save">Save</a>
-        <button type="button" className="chat-viewer-btn" onClick={onClose} aria-label="Close" title="Close (Esc)">✕ Close</button>
+        <Button asChild variant="ghost" className={`chat-viewer-btn ${BAR_BTN}`}>
+          <a href={item.url} download={safeDownloadName(label, item.name)} title="Save">Save</a>
+        </Button>
+        <Button type="button" variant="ghost" className={`chat-viewer-btn ${BAR_BTN}`} onClick={onClose} aria-label="Close" title="Close (Esc)">✕ Close</Button>
       </div>
-      {hasPrev && <button type="button" className="chat-viewer-nav prev" onClick={() => go(-1)} aria-label="Previous" title="Previous">‹</button>}
-      {hasNext && <button type="button" className="chat-viewer-nav next" onClick={() => go(1)} aria-label="Next" title="Next">›</button>}
+      {hasPrev && <Button type="button" variant="ghost" className={`chat-viewer-nav prev ${NAV_BTN} left-[max(8px,env(safe-area-inset-left))]`} onClick={() => go(-1)} aria-label="Previous" title="Previous">‹</Button>}
+      {hasNext && <Button type="button" variant="ghost" className={`chat-viewer-nav next ${NAV_BTN} right-[max(8px,env(safe-area-inset-right))]`} onClick={() => go(1)} aria-label="Next" title="Next">›</Button>}
       {over && <div className="chat-viewer-over">{over}</div>}
     </div>
   )
