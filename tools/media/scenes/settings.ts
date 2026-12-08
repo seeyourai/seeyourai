@@ -83,7 +83,7 @@ export const scenes: Scene[] = [
   {
     name: 'settings-picture-phone', file: 'settings-picture-phone.webp', about: "A bot's Settings on a phone: the Picture section, then This bot", stage: 'settings',
     shoot: env => takeShot(env, {
-      path: '/bot/alphabot/settings', size: [390, 1000], scale: 1, clock: 'paused', motion: 'reduce',
+      path: '/bot/alphabot/settings', size: [390, 1500], scale: 1, clock: 'paused', motion: 'reduce',
       ready: `${drawn} && !!document.querySelector('[data-testid="avatar-grid"]') && !!document.querySelector('[data-testid="bot-admin"]')`,
     }),
   },

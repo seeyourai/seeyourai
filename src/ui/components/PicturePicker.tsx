@@ -12,7 +12,7 @@ import { botTabHref } from '../bot-tabs.ts'
 import { avatarTiles, nudgeKey, removeOwnPrompt, SUGGESTED_EMOJI, WAY_HINTS } from '../bot-picture.ts'
 import { hasOwn } from '../avatar/BotAvatar.tsx'
 import { ensureOwnStill } from '../avatar/own-still.ts'
-import { cleanPictureText, isOneEmoji, parsePicture, PICTURE_COLORS, pictureColorOf, type PictureColorId } from '../../lib/bot/picture.ts'
+import { cleanPictureText, initialsOfName, isOneEmoji, parsePicture, PICTURE_COLORS, pictureColorOf, type PictureColorId } from '../../lib/bot/picture.ts'
 import { BotPicture, type PictureSize } from './BotPicture.tsx'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
@@ -21,10 +21,12 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { Check } from 'lucide-react'
 
 type Way = 'avatar' | 'emoji' | 'text'
 const SIZES: PictureSize[] = ['xs', 'sm', 'md', 'lg']
+const WAYS: { way: Way; label: string }[] = [{ way: 'avatar', label: 'Avatar' }, { way: 'emoji', label: 'Emoji' }, { way: 'text', label: 'Letters' }]
 
 /** The setting as the picker holds it, as the value BotPicture reads (`avatar`, `emoji:🦊:amber`, `text:GB:teal`). */
 function draftValue(way: Way, emoji: string, text: string, color: PictureColorId): string | null {
@@ -110,13 +112,23 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
   return (
     <Section title="Picture" className="mb-4" testid="picture-picker" note="how every page draws this bot">
       <Card className="flex flex-col gap-4 p-4">
-        <Tabs value={way} onValueChange={v => setWay(v as Way)}>
-          <TabsList aria-label="Kind of picture">
-            <TabsTrigger value="avatar">Avatar</TabsTrigger>
-            <TabsTrigger value="emoji">Emoji</TabsTrigger>
-            <TabsTrigger value="text">Letters</TabsTrigger>
-          </TabsList>
-          <TabsContent value="avatar" className="flex flex-col gap-3" data-testid="picture-avatar-about">
+        <RadioGroup value={way} onValueChange={v => setWay(v as Way)} aria-label="Kind of picture" data-testid="picture-ways" className="grid-cols-3 gap-2">
+          {WAYS.map(w => {
+            const on = way === w.way
+            // Each card shows THIS bot drawn that way: its avatar, an emoji in the chosen colour, its letters.
+            const sample = w.way === 'avatar' ? 'avatar' : w.way === 'emoji' ? `emoji:${isOneEmoji(emoji) ? emoji : SUGGESTED_EMOJI[0]}:${color}` : `text:${cleanPictureText(text) ?? initialsOfName(bot, null)}:${color}`
+            return (
+              <RadioGroupItem key={w.way} value={w.way} data-testid={`way-${w.way}`} aria-label={w.label}
+                className={`relative flex min-w-0 flex-col items-center gap-2 rounded-lg border bg-transparent px-1 py-3 text-center ${on ? 'border-foreground bg-muted/40 ring-1 ring-foreground' : 'border-line hover:bg-muted/30'}`}>
+                {on && <span aria-hidden data-testid="way-check" className="absolute top-1.5 right-1.5 grid size-4 place-items-center rounded-full bg-foreground text-background"><Check className="size-3" /></span>}
+                <BotPicture bot={bot} size="lg" picture={sample} emoji="" still={w.way === 'avatar' ? undefined : null} />
+                <span className="text-sm font-medium">{w.label}</span>
+              </RadioGroupItem>
+            )
+          })}
+        </RadioGroup>
+        <div className="flex flex-col gap-3">
+          {way === 'avatar' && <div className="flex flex-col gap-3" data-testid="picture-avatar-about">
             <p className="text-sm text-muted-foreground">{WAY_HINTS.avatar} The Talk page shows the same one; the other pages show a still of it.</p>
             <div role="radiogroup" aria-label="Avatars" data-testid="avatar-grid" className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-2">
               {avatarTiles({ bot, own, avatarChosen: way === 'avatar' }).map(t => t.id === 'add' ? (
@@ -142,8 +154,8 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
             <input ref={input} type="file" accept=".vrm,model/gltf-binary" hidden data-testid="avatar-file"
               onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(f) }} />
             <p className="text-xs text-faint">Your own: a <code>.vrm</code> (VRM 1.0) of up to 30 MB. It is shown in its own colours, with {bot}'s name only if it has a <code>NameTag</code> mesh.</p>
-          </TabsContent>
-          <TabsContent value="emoji" className="flex flex-col gap-3">
+          </div>}
+          {way === 'emoji' && <div className="flex flex-col gap-3">
             <p className="text-sm text-muted-foreground">{WAY_HINTS.emoji}</p>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`pic-emoji-${bot}`}>One emoji</Label>
@@ -156,8 +168,8 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
               ))}
             </div>
             {swatches}
-          </TabsContent>
-          <TabsContent value="text" className="flex flex-col gap-3">
+          </div>}
+          {way === 'text' && <div className="flex flex-col gap-3">
             <p className="text-sm text-muted-foreground">{WAY_HINTS.text}</p>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`pic-text-${bot}`}>One or two characters</Label>
@@ -165,8 +177,8 @@ export function PicturePicker({ bot, onSaved }: { bot: string; onSaved?: () => v
               {text && !cleanPictureText(text) && <span className="text-xs text-destructive">Use one or two letters or digits.</span>}
             </div>
             {swatches}
-          </TabsContent>
-        </Tabs>
+          </div>}
+        </div>
 
         <div className="flex flex-col gap-1.5">
           <Label>Preview</Label>
