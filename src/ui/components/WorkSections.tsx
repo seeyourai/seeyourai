@@ -14,12 +14,13 @@ import { BotPicture } from './BotPicture.tsx'
 import { qualify } from '../bot-identity.ts'
 import { useBotLabel } from '../useBotLabel.ts'
 import { Disclosure } from './Disclosure.tsx'
+import { NeedsYouChip } from './board-chips.tsx'
 import { ReachButtons } from './ReachButtons.tsx'
 
 /** A line: the card's title, a link to its page when it has one. */
-function Line({ b, id, title, peers }: { b: BotWork; id: string; title: string; peers?: readonly PeerAddr[] }) {
+function Line({ b, id, title, waiting, peers }: { b: BotWork; id: string; title: string; waiting?: boolean; peers?: readonly PeerAddr[] }) {
   const to = cardUrl(b, id, peers)
-  return to ? <Link className="wq-card" to={to}>{title}</Link> : <>{title}</>
+  return <>{to ? <Link className="wq-card" to={to}>{title}</Link> : title}{waiting && <> <NeedsYouChip /></>}</>
 }
 
 export function Head({ b, peers }: { b: Pick<BotWork, 'bot' | 'host'>; peers?: readonly PeerAddr[] }) {
@@ -52,7 +53,7 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
   const shown = fold ? bots.filter(b => b.counts.now > 0 || b.counts.queue > 0) : nowBots
   if (quiet && !nowBots.length && !queueBots.length) return null
   const more = (shown: number, total: number) => total > shown ? <li className="wq-more">+{total - shown} more</li> : null
-  const queueOf = (b: BotWork) => <ol className="wq-list wq-numbered">{b.queue.map((t, i) => <li key={t.id + t.title} value={t.position ?? i + 1}><Line b={b} id={t.id} title={t.title} peers={peers} /></li>)}{more(b.queue.length, b.counts.queue)}</ol>
+  const queueOf = (b: BotWork) => <ol className="wq-list wq-numbered">{b.queue.map((t, i) => <li key={t.id + t.title} value={t.position ?? i + 1}><Line b={b} id={t.id} title={t.title} waiting={t.waiting} peers={peers} /></li>)}{more(b.queue.length, b.counts.queue)}</ol>
   const keyOf = (b: BotWork) => `${b.host ?? ''}/${b.bot}`
   return (
     <div className="wq" data-testid="work-summary">
@@ -64,7 +65,7 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
               <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={keyOf(b)} data-testid="work-bot">
                 {named && <Head b={b} peers={peers} />}
                 {b.counts.now > 0
-                  ? <ul className="wq-list">{b.now.map(t => <li key={t.id + t.title}><Line b={b} id={t.id} title={t.title} peers={peers} /></li>)}{more(b.now.length, b.counts.now)}</ul>
+                  ? <ul className="wq-list">{b.now.map(t => <li key={t.id + t.title}><Line b={b} id={t.id} title={t.title} waiting={t.waiting} peers={peers} /></li>)}{more(b.now.length, b.counts.now)}</ul>
                   : <p className="mt-1.5 mb-0 text-[13px] text-faint">Nothing in progress.</p>}
                 {fold && b.counts.queue > 0 && (
                   <Disclosure id={`home-queued-${b.host ?? 'here'}-${b.bot}`} title="Queued" count={b.counts.queue} row testid="queued-fold" defaultOpen={queueOpen}>{queueOf(b)}</Disclosure>

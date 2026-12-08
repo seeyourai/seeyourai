@@ -86,6 +86,13 @@ export function assigneeKind(assignee: string, bot: string): 'human' | 'self' | 
 
 export const isHuman = (assignee: string): boolean => HUMAN_NAMES.includes(bare(assignee))
 
+/** The label another bot puts on a card that waits on the person. */
+export const NEEDS_YOU_LABEL = 'needs-you'
+
+/** A card that waits on the person: assigned to them, or labelled `needs-you`. The one check every list uses. */
+export const isWaitingOnYou = (t: { assignee: readonly string[]; labels?: readonly string[] }): boolean =>
+  t.assignee.some(isHuman) || (t.labels ?? []).some(l => l.trim().toLowerCase() === NEEDS_YOU_LABEL)
+
 /** Finished: the status Done (any case), or the last lane of a board that has several. */
 export function isDone(status: string, statuses: string[]): boolean {
   if (status.trim().toLowerCase() === 'done') return true

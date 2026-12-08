@@ -9,7 +9,7 @@
 // what does not fit is dropped. It is only ever rendered as text.
 
 import { BOT_NAME_RE } from './bot-name.ts'
-import { isDone, isHuman, priorityOf, type Board, type BoardTask } from './board-model.ts'
+import { isDone, isWaitingOnYou, priorityOf, type Board, type BoardTask } from './board-model.ts'
 import { HOST_CALL } from '../access/host-credential.ts'
 import { type Fetch, findPeer, HOST_LABEL_RE, peerBase, type RemotePeer } from '../channels/remote-bots.ts'
 
@@ -51,7 +51,7 @@ const lane = (status: string) => status.trim().toLowerCase()
 /** What a Now or Queue card carries beyond its id and title: its priority and whether it waits on the person, only when they are so. */
 function extras(t: BoardTask): Pick<WorkNow, 'priority' | 'waiting'> {
   const p = priorityOf(t.priority)
-  return { ...(p !== 'none' ? { priority: p } : {}), ...(t.assignee.some(isHuman) ? { waiting: true as const } : {}) }
+  return { ...(p !== 'none' ? { priority: p } : {}), ...(isWaitingOnYou(t) ? { waiting: true as const } : {}) }
 }
 
 /** One bot's board as Now and Queue (and its newest finished cards). The board's tasks are already in queue order (byPosition). */

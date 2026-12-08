@@ -27,7 +27,7 @@ const MAX_FILE_BYTES = 256 * 1024
 const ORDINAL_STEP = 1000
 
 export * from './board-model.ts'
-import { HUMAN, PRIORITIES, byPosition, canonicalId, compareWaiting, defaultPrefix, findCard, idParts, idVariants, countBlocked, isHuman, isDone, priorityOf, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardLink, type BoardTask, type Criterion } from './board-model.ts'
+import { HUMAN, PRIORITIES, byPosition, canonicalId, compareWaiting, defaultPrefix, findCard, idParts, idVariants, countBlocked, isWaitingOnYou, isDone, priorityOf, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardLink, type BoardTask, type Criterion } from './board-model.ts'
 
 // ---------------------------------------------------------------- frontmatter
 
@@ -451,7 +451,7 @@ export async function loadBoard(botDir: string, bot?: string): Promise<Board> {
  */
 export function waitingOnHuman(boards: { bot: string; board: Board }[]): WaitingItem[] {
   return boards.flatMap(({ bot, board }) =>
-    board.tasks.filter(t => t.assignee.some(isHuman) && !isDone(t.status, board.statuses))
+    board.tasks.filter(t => isWaitingOnYou(t) && !isDone(t.status, board.statuses))
       .map(task => ({ bot, task, blocks: countBlocked(task, board.tasks, board.statuses) }))).sort(compareWaiting)
 }
 
