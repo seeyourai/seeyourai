@@ -72,8 +72,14 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    `row-link` and `go` stay as marker class names the tests and media scenes look for.
 4. **Home** (`HomeView.tsx`, `WorkSections.tsx`, `HomeUpdate.tsx`, `Disclosure.tsx`): medium, ~60 classes;
    the most seen page, so after the patterns are settled on the smaller ones.
-5. **A bot's page** (`BotPage.tsx`, `BotTabs.tsx`, `BotAdmin.tsx`, the settings panels): large, ~130
-   classes, 700+ lines; split by tab (Settings, Memory, Schedules, Activity).
+5. ✅ **A bot's page** (done: the frame, `BotTabs.tsx`'s tab row, `BotHelp.tsx` and the banner in `BotAdmin.tsx`, and
+   `BotStatus` in `bot-parts.tsx`; the Settings and Memory tabs and the Stop/Restart card moved earlier, and Activity and
+   Schedules reuse moved components): the tab row is `Tabs` in the line style with each trigger the page's own link
+   (`TabsTrigger asChild`, so cmd-click and Back still work), the "needs you" help a `Card` with a `Badge` and `Button`s, the
+   banner a `Card` only when the bot is stopped or stuck, the status word a `Badge`. The `.bot-tab*`, `.bot-help*`
+   and `.bot-banner` rules are gone; `bot-tabs`, `bot-tab`, `on`, `bot-tabs-row`, `bot-tabs-end` and `bot-tag` stay as marker
+   class names the media scenes and tests look for. Still on old classes in the page, by design: `.small`, `.muted`, `.wrap`,
+   `.tag` and `.btn`, which other pages use until they move (Home, chat), and the chat tab's notes (`.note`).
 6. ✅ **Setup and New bot** (`SetupView.tsx`, `NewBotView.tsx`, `SpeechSetup.tsx`, `ProviderPanel.tsx`): the fields are `Input`
    under a `Label`, the model menu a `Select`, every on/off choice (Thinking off, git sync, Remote Control, Start at login,
    the consent, "Also change BOT_CMD") a `Switch` in a `Toggle` row, the steps and the forms `Card`s, the groups of radios
@@ -102,6 +108,10 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
   High priority is the `warn` badge; the orange left edge on a high card is gone (it said the same thing).
 - The bundle grew about 31 KB of JavaScript (Radix Select and Tabs); the CSS grew 2 KB (more Tailwind utilities, less hand CSS).
 - `.bd-meta` and `.bd-blocks` stay in `styles.css` for Home's "waiting on you" rows, until Home moves.
+
+- The generated `ui/tabs.tsx` keys its look off `data-active` and `data-horizontal`, which Radix does not set (it sets
+  `data-state="active"` and `data-orientation`): a page that restyles the trigger writes `data-[state=active]:` and
+  `group-data-horizontal/tabs:` itself, as the bot page's tab row does, and sets `h-full` on the list (its own `h-8` wins otherwise).
 
 ## What does not move
 

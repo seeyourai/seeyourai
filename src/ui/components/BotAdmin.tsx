@@ -13,6 +13,7 @@ import { usePeers } from '../useBotList.ts'
 import { oldVersionFor } from '../../lib/bot/started-from.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { cn } from 'cn'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
@@ -34,7 +35,7 @@ export function BotBanner({ live, settings }: {
   const s = live.state
   if (s?.trouble) {
     return (
-      <div className="bot-banner" data-testid="bot-banner">
+      <div className="bot-banner mb-3.5" data-testid="bot-banner">
         {live.error && <ErrorBox error={live.error} />}
         <BotHelp s={s} trouble={s.trouble} reload={live.reload} />
       </div>
@@ -43,16 +44,20 @@ export function BotBanner({ live, settings }: {
   const down = !!s && (s.state === 'stopped' || s.state === 'stuck')
   // Running and nothing wrong (or still looking): nothing to say on a phone, where the header's mark says it (styles.css).
   const quiet = !live.error && (!s || s.state === 'ready')
-  return (
-    <div className={`bot-banner${down ? ' card' : ''}${quiet ? ' quiet' : ''}`} data-testid="bot-banner">
+  const body = (
+    <>
       {live.error && <ErrorBox error={live.error} />}
       {s ? <BotStatus s={s} /> : !live.gone && <div className="small muted">Looking…</div>}
       {/* Stopped or stuck with nothing more to say: the buttons are in Settings. */}
       {settings && down && (
         <div className="small mt-2"><Link to={settings}>Start, stop and restart are in Settings →</Link></div>
       )}
-    </div>
+    </>
   )
+  const frame = cn('bot-banner mb-3.5', quiet && 'max-lg:hidden')
+  return down
+    ? <Card className={cn(frame, 'gap-0 p-4')} data-testid="bot-banner">{body}</Card>
+    : <div className={frame} data-testid="bot-banner">{body}</div>
 }
 
 /** The outcome of an action that outlasted its request. */

@@ -15,6 +15,7 @@ const ui = (f: string) => import(`../src/ui/${f}`)
 type Route = { kind: string; tab: string; bot?: string; botTab?: string; path?: string }
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Route }
 const { BotTabBar } = (await ui('components/BotTabs.tsx')) as { BotTabBar: (p: { bot: string; tab: BotTab; end?: unknown }) => ReactElement }
+const { BotBanner } = (await ui('components/BotAdmin.tsx')) as { BotBanner: (p: { live: never; settings?: string }) => ReactElement }
 type Channels = { can: boolean; filter: string; setFilter: (f: string) => void }
 const { ChatFilterMenu } = (await ui('components/ChatChannels.tsx')) as { ChatFilterMenu: (p: { channels: Channels }) => ReactElement | null }
 const { TerminalLink } = (await ui('views/BotPage.tsx')) as { TerminalLink: (p: { bot: string }) => ReactElement }
@@ -91,14 +92,24 @@ describe('the tab bar', () => {
     const html = renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'schedules' }))
     expect(hrefs(html)).toEqual(['/bot/helperbot', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory', '/bot/helperbot/settings'])
     expect([...html.matchAll(/>([A-Z][a-z]+)</g)].map(m => m[1])).toEqual(['Chat', 'Board', 'Activity', 'Schedules', 'Memory', 'Settings'])
-    expect(html.match(/class="bot-tab on"[^>]*>([A-Za-z]+)</)?.[1]).toBe('Schedules')
+    expect(html.match(/class="[^"]*bot-tab on"[^>]*>([A-Za-z]+)</)?.[1]).toBe('Schedules')
     expect(html.match(/bot-tab on/g)).toHaveLength(1)
+    // Shared Tabs: one tablist, each tab a link with role=tab, the open one selected and the page's current link.
+    expect(html).toContain('role="tablist"')
+    expect(html.match(/role="tab"/g)).toHaveLength(6)
+    expect(html.match(/aria-selected="true"/g)).toHaveLength(1)
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1)
+    expect(html).not.toContain('<nav')
+    // More tabs than fit on a phone: the right edge fades, and the last one leaves room so it is not faded itself.
+    expect(html).toContain('mask-image:linear-gradient(to_right')
+    expect(html).toContain('last:mr-5')
+    expect(html).toContain('-mb-px')
   })
   test("Chat's filter sits at the right of the row: one button that says what shows, no chips, no Talk pill", () => {
     const menu = (can: boolean, filter = 'all') => createElement(ChatFilterMenu, { channels: { can, filter, setFilter: () => {} } })
     const html = renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'chat', end: menu(true, 'us') }))
-    expect(html).toContain('class="bot-tabs-row"')
-    expect(html).toMatch(/<\/nav><div class="bot-tabs-end">/)
+    expect(html).toMatch(/class="bot-tabs-row [^"]*"/)
+    expect(html).toMatch(/<\/div><div class="bot-tabs-end [^"]*">/)
     expect(html.split('data-testid="chat-filter"').length - 1).toBe(1)
     expect(html).toContain('aria-label="Show: Just us"')
     expect(html).toContain('aria-haspopup="menu"')
@@ -112,8 +123,15 @@ describe('the tab bar', () => {
     expect(renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'chat' }))).not.toContain('bot-tabs-row')
   })
   test('a bot that is fine says nothing above its tabs below 1024px; trouble still shows', () => {
+    const live = (state: string, trouble?: object) => ({ state: { bot: 'helperbot', state, detail: 'ok', ...(trouble ? { trouble } : {}) }, error: null, gone: false, reload: async () => {} }) as never
+    const banner = (state: string) => renderToStaticMarkup(createElement(BotBanner, { live: live(state) }))
+    expect(banner('ready')).toMatch(/class="bot-banner [^"]*max-lg:hidden/)
+    expect(banner('stopped')).not.toContain('max-lg:hidden')
+    expect(banner('stopped')).toContain('data-slot="card"')
+    expect(banner('ready')).not.toContain('data-slot="card"')
+    // The old rule is gone with its classes.
     const css = readFileSync(join(import.meta.dir, '../src/ui/styles.css'), 'utf8')
-    expect(css).toMatch(/\.bot-banner\.quiet \{ display: none; \}/)
+    for (const gone of ['.bot-banner', '.bot-tab', '.bot-help']) expect(css).not.toContain(gone)
   })
   test('Settings has the terminal, the way to type into its live session', () => {
     const html = renderToStaticMarkup(createElement(TerminalLink, { bot: 'helperbot' }))
@@ -151,9 +169,9 @@ describe('a bot on another computer', () => {
     expect(html).toContain('>@demo-m1</span>')
     expect(html).toContain('data-testid="reach"')
     expect(html).toContain('Call helperbot on demo-m1')
-    const tabs = [...html.matchAll(/class="bot-tab[^"]*" href="([^"]*)"/g)].map(m => m[1])
+    const tabs = [...html.matchAll(/class="[^"]*bot-tab[^"]*"[^>]*href="([^"]*)"/g)].map(m => m[1])
     expect(tabs).toEqual(['/bot/helperbot%40demo-m1', '/bot/helperbot%40demo-m1/board', '/bot/helperbot%40demo-m1/activity', '/bot/helperbot%40demo-m1/schedules'])
-    expect(html).toContain('class="bot-tab on"')
+    expect(html).toMatch(/class="[^"]*bot-tab on"/)
     expect(html).not.toContain('remote-note')
     // No Talk pill (Call does that), and no filter until that computer has answered for its other channels.
     expect(html).not.toContain('🎙')
@@ -165,13 +183,13 @@ describe('a bot on another computer', () => {
   test('a tab that cannot be shown says so in one line, with the other tabs still there', () => {
     const html = page('memory')
     expect(html).toContain('This part of helperbot lives on demo-m1. Showing it here is coming.')
-    expect([...html.matchAll(/class="bot-tab[^"]*" href="([^"]*)"/g)].map(m => m[1])).toHaveLength(4)
-    expect(html).not.toContain('class="bot-tab on"')
+    expect([...html.matchAll(/class="[^"]*bot-tab[^"]*"[^>]*href="([^"]*)"/g)].map(m => m[1])).toHaveLength(4)
+    expect(html).not.toContain('bot-tab on')
   })
   test('Board, Activity and Schedules: the tab is on, it says it is read-only, and nothing that changes anything is drawn', () => {
     for (const tab of ['board', 'activity', 'schedules'] as const) {
       const html = page(tab)
-      expect([tab, html]).toEqual([tab, expect.stringContaining(`class="bot-tab on" href="/bot/helperbot%40demo-m1/${tab}"`)])
+      expect([tab, html]).toEqual([tab, expect.stringMatching(new RegExp(`bot-tab on"[^>]*href="/bot/helperbot%40demo-m1/${tab}"`))])
       expect(html).toContain('data-testid="read-only-note"')
       expect(html.replace(/<!-- -->/g, '').replace(/&#x27;/g, "'")).toContain("Read-only here. Open demo-m1's dashboard to change it.")
       expect(html).not.toContain('This part of helperbot lives on')
