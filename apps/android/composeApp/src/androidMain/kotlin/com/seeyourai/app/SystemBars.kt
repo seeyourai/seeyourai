@@ -45,7 +45,7 @@ object SystemBars {
         apply(activity, argb)
     }
 
-    private fun activityOf(context: Context): Activity? {
+    internal fun activityOf(context: Context): Activity? {
         var c: Context? = context
         while (c is ContextWrapper) {
             if (c is Activity) return c
