@@ -203,7 +203,7 @@ fetch_binary() {
   # none, and a machine with no gzip takes the binary itself.
   gzwant="$(sum_of "$asset.gz")"
   if [ -n "$gzwant" ] && command -v gzip >/dev/null 2>&1; then
-    echo "downloading $asset.gz${RELEASE:+ ($RELEASE)} from $base…"
+    echo "downloading $asset.gz${RELEASE:+ ($RELEASE)} from ${base}…"
     if curl -fsSL -o "$DOWNLOADED.gz" "$base/$asset.gz"; then
       got="$(sha256_of "$DOWNLOADED.gz")"
       [ "$got" = "$gzwant" ] || { echo "install: $asset.gz does not match SHA256SUMS (got $got, expected $gzwant); nothing was installed" >&2; exit 1; }
@@ -221,7 +221,7 @@ fetch_binary() {
     gzwant=""
   fi
   if [ -z "$gzwant" ]; then
-    echo "downloading $asset${RELEASE:+ ($RELEASE)} from $base…"
+    echo "downloading $asset${RELEASE:+ ($RELEASE)} from ${base}…"
     [ -n "$want" ] || { echo "install: SHA256SUMS has no line for $asset" >&2; exit 1; }
     curl -fsSL -o "$DOWNLOADED" "$base/$asset" || { echo "install: could not download $base/$asset" >&2; exit 1; }
   fi
