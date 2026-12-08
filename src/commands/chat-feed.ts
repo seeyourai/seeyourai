@@ -34,7 +34,10 @@
 // Everything outside the process is a parameter (the bot list, fs.watch, the timers, the clock),
 // so a test drives it without sleeping.
 
-import { watch as fsWatch, closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
+import { watch as fsWatch, closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
+import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
+import { displayNameOf, labelOf } from '../lib/bot/display-name.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { readTail } from '../lib/claude/transcript.ts'
@@ -47,7 +50,7 @@ import { passesMode, priorityOf, readNotifyModes, type MessagePriority, type Not
 export interface FeedItem {
   seq: number
   bot: string
-  /** The name to show; today the bot's name (a bot has no other display name). */
+  /** The name to show: its display name (BOT_DISPLAY_NAME), else its ID (`bot`). */
   botLabel: string
   thread: string
   id: string
@@ -107,6 +110,8 @@ export interface ChatFeedDeps {
   log?: (line: string) => void
   /** How a bot's messages are let through (commands/notify-settings.ts); asked for each page. Absent: all on. */
   modes?: () => Record<string, NotifyMode>
+  /** The name a bot is shown by (its display name, else its ID); asked for each page, so a rename shows at once. Absent: the ID. */
+  labelOf?: (bot: string) => string
 }
 
 export interface ChatFeed {
@@ -308,7 +313,11 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
   /** What the owner's per-bot settings let through (read again for each page, so a change is at once). */
   const allowed = (items: FeedItem[]): FeedItem[] => {
     const modes = d.modes?.() ?? {}
-    return items.filter(i => passesMode(modes[i.bot] ?? 'on', i.priority))
+    const kept = items.filter(i => passesMode(modes[i.bot] ?? 'on', i.priority))
+    if (!d.labelOf) return kept
+    const names = new Map<string, string>()
+    const nameOf = (bot: string) => { let n = names.get(bot); if (n === undefined) { n = d.labelOf!(bot) || bot; names.set(bot, n) } return n }
+    return kept.map(i => ({ ...i, botLabel: nameOf(i.bot) }))
   }
 
   /** Messages newer than `since` from the end of every thread changed since then. */
@@ -387,5 +396,14 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
 
 /** The daemon's feed: this computer's bots, their thread folders as commands/chat.ts places them. */
 export function chatFeedFor(o: { home: string; bots: () => Promise<string[]> }, extra: Partial<ChatFeedDeps> = {}): ChatFeed {
-  return createChatFeed({ bots: o.bots, dirOf: bot => threadsDir(o.home, bot), modes: () => readNotifyModes(o.home), ...extra })
+  return createChatFeed({ bots: o.bots, dirOf: bot => threadsDir(o.home, bot), modes: () => readNotifyModes(o.home), labelOf: bot => declaredLabel(o.home, bot), ...extra })
+}
+
+/** A bot's display name from its declaration, else its ID. One small read; a missing or unreadable file is the ID. */
+export function declaredLabel(home: string, bot: string, botsDir: string = botsDirOf(home)): string {
+  try {
+    return labelOf(bot, displayNameOf(parseEnvFile(readFileSync(botEnvPath(botsDir, bot), 'utf8'))))
+  } catch {
+    return bot
+  }
 }

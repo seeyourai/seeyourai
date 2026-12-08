@@ -13,7 +13,7 @@ import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import type { ChatReceipt } from '../lib/channels/chat-receipts.ts'
 import type { SearchHit } from '../lib/channels/chat-search.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
-import { registerBots, registerPictures } from './bot-identity.ts'
+import { registerBots, registerNames, registerPictures } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
 export type { ChannelItem }
 import type { ActivityEvent } from './activity-rows.ts'
@@ -67,6 +67,8 @@ export interface FleetBot {
   avatarStill?: string
   /** BOT_EMOJI from before pictures: still worn until a picture is chosen. */
   emoji?: string
+  /** The name people see for it (BOT_DISPLAY_NAME); absent = none, its ID shows. Draw it with botLabel (bot-identity.ts). */
+  displayName?: string
   /** Started before the last update: runs the old code until it restarts. */
   updateReady?: boolean
   /** The version its watchdog started from, and whether a binary or a checkout. Absent from an older watchdog or computer. */
@@ -860,12 +862,14 @@ export const api = {
   fleet: () => getJSON<Fleet>('/api/fleet').then(f => {
     registerBots(f.bots.map(b => b.bot))
     registerPictures(f.bots)
+    registerNames(f.bots)
     return f
   }),
   /** The quick list, for pages that only need to know which bots there are (Talk). */
   bots: () => getJSON<BotList>('/api/bots').then(l => {
     registerBots(l.bots.map(b => b.bot))
     registerPictures(l.bots)
+    registerNames(l.bots)
     return l
   }),
   permissions: (bot: string) => getJSON<BotPermissions>(`/api/bot/${encodeURIComponent(bot)}/permissions`),
@@ -949,6 +953,9 @@ export const api = {
   /** How the bot is drawn on every page (BOT_PICTURE): `{ kind: 'none' }` clears it. Answers the stored value. */
   setPicture: (bot: string, p: { kind: 'avatar' } | { kind: 'none' } | { kind: 'emoji'; emoji: string; color: string } | { kind: 'text'; text: string; color: string }) =>
     postJSON<{ ok: true; picture: string }>(`/api/bot/${encodeURIComponent(bot)}/picture`, p),
+  /** The name every page shows for the bot (BOT_DISPLAY_NAME; commands/bot-rename.ts); '' = its ID again. Its ID, folder and mail address stay. */
+  setDisplayName: (bot: string, name: string) =>
+    postJSON<{ ok: true; bot: string; displayName: string }>(`/api/bot/${encodeURIComponent(bot)}/display-name`, { name }),
   permissionMode: (bot: string) => getJSON<PermissionModeState>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`),
   setPermissionMode: (bot: string, mode: 'auto' | 'bypass') =>
     postJSON<PermissionModeState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`, { mode }),

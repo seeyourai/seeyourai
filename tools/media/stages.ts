@@ -69,6 +69,7 @@ export const STAGES = {
   },
   settings: { host: 'demo-host', port: 4389, about: 'bots in their own colours, and Telegram set up on one, off on another' },
   'own-avatar': { module: 'settings', arg: 'own-avatar', host: 'demo-host', port: 4389, about: 'four bots with a picture each; helperbot wears a model of its own (the skeleton buddy), alphabot Eye-bot' },
+  renamed: { module: 'settings', arg: 'renamed', host: 'demo-host', port: 4389, about: 'helperbot renamed: every page shows it as "Garden helper", its ID (folder, mail address) still helperbot' },
   'started-from': { module: 'settings', arg: 'started-from', host: 'demo-host', port: 4389, about: 'this computer runs 2026.12.22; betabot started on 2026.12.20 (flagged), alphabot on 2026.12.22' },
 } as const satisfies Record<string, StageDef>
 

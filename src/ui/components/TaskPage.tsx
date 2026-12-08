@@ -12,6 +12,7 @@
 // (TaskView `readOnly`): every property is a plain row, there is no Edit, tick, ⋯ menu, note
 // or message box, and a line says the card is changed on that computer's own dashboard.
 
+import { botLabel } from '../bot-identity.ts'
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
 import { assigneeKind, findCard, isDone, laneName, PRIORITIES, priorityOf, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
@@ -69,7 +70,7 @@ export function TaskPage({ bot, id }: { bot: string; id: string }) {
     return (
       <SectionStack className="max-w-[1040px] items-start" data-testid="task-missing">
         <Crumb bot={bot} id={id} />
-        <p className="m-0 text-muted-foreground">There is no card <b>{id}</b> on {bot}'s board. It may have been finished and archived, or sent back to ideas.</p>
+        <p className="m-0 text-muted-foreground">There is no card <b>{id}</b> on {botLabel(bot)}'s board. It may have been finished and archived, or sent back to ideas.</p>
         <Link className={buttonVariants({ variant: 'outline', size: 'sm' })} to={botTabHref(bot, 'board')}>Open the board</Link>
       </SectionStack>
     )
@@ -111,7 +112,7 @@ export function TaskPage({ bot, id }: { bot: string; id: string }) {
 function Crumb({ bot, id }: { bot: string; id: string }) {
   return (
     <nav className="page-crumb mb-1.5" aria-label="Breadcrumb">
-      <Link to={botTabHref(bot, 'board')}>{bot}'s board</Link>
+      <Link to={botTabHref(bot, 'board')}>{botLabel(bot)}'s board</Link>
       <span aria-hidden>›</span>
       <span aria-current="page" className="mono-sm">{id}</span>
     </nav>
@@ -208,7 +209,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
           <LinksBox task={task} act={act} where="main" readOnly={readOnly} />
           {task.acceptance && <Criteria task={task} act={act} readOnly={readOnly} />}
           {task.notes && (
-            <Section title={`${bot}'s notes`} label="Notes">
+            <Section title={`${botLabel(bot)}'s notes`} label="Notes">
               <Markdown text={task.notes} />
             </Section>
           )}
@@ -254,7 +255,7 @@ function Menu({ bot, task, statuses, onDone, onSendBack }: { bot: string; task: 
       <DropdownMenuContent align="end" className="min-w-52">
         {!finished && <DropdownMenuItem className={item} onSelect={onDone}>✓ Mark done</DropdownMenuItem>}
         {task.status === statuses[0] && <DropdownMenuItem className={item} data-testid="send-back" onSelect={onSendBack}>Send back to ideas</DropdownMenuItem>}
-        <DropdownMenuItem className={item} asChild><Link className="" to={botTabHref(bot, 'board')}>Open {bot}'s board</Link></DropdownMenuItem>
+        <DropdownMenuItem className={item} asChild><Link className="" to={botTabHref(bot, 'board')}>Open {botLabel(bot)}'s board</Link></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -391,7 +392,7 @@ function ReachBox({ bot, task, act }: { bot: string; task: BoardTask; act: (a: B
   return (
     <Tabs defaultValue="message" data-testid="task-reach">
       <TabsList className="w-full">
-        <TabsTrigger value="message" className="min-h-9">Message {bot}</TabsTrigger>
+        <TabsTrigger value="message" className="min-h-9">Message {botLabel(bot)}</TabsTrigger>
         <TabsTrigger value="note" className="min-h-9">Add a note</TabsTrigger>
       </TabsList>
       <TabsContent value="message" className="flex flex-col gap-2">
@@ -429,9 +430,9 @@ function MessageBox({ bot, task, sent, onSent }: { bot: string; task: BoardTask;
   return (
     <>
       <form className="flex flex-col gap-2" onSubmit={e => { e.preventDefault(); void send() }}>
-        <Textarea className="resize-y" rows={2} value={text} placeholder={`Message ${bot} about this…`} aria-label={`Message ${bot} about this`}
+        <Textarea className="resize-y" rows={2} value={text} placeholder={`Message ${botLabel(bot)} about this…`} aria-label={`Message ${botLabel(bot)} about this`}
           onChange={e => setText(e.target.value)} onKeyDown={e => { if (sendsOnEnter(e)) { e.preventDefault(); void send() } }} />
-        <p className="m-0 text-xs text-muted-foreground">Sent to {bot} in chat. Not saved on this task.</p>
+        <p className="m-0 text-xs text-muted-foreground">Sent to {botLabel(bot)} in chat. Not saved on this task.</p>
         {error && <ErrorBox error={error} />}
         <Button className="self-end" size="sm" type="submit" disabled={!text.trim() || busy}>{busy ? 'Sending…' : 'Send message'}</Button>
       </form>
@@ -447,7 +448,7 @@ function AboutConversation({ bot, id }: { bot: string; id: string }) {
   return (
     <Section title="Conversation about this task" testid="task-conversation" action={<Link className={buttonVariants({ variant: 'outline', size: 'sm' })} to={botTabHref(bot, 'chat')}>Open chat</Link>}>
       {about.length === 0
-        ? <p className="m-0 text-sm text-muted-foreground">Sent. {bot}'s answer shows here when it comes.</p>
+        ? <p className="m-0 text-sm text-muted-foreground">Sent. {botLabel(bot)}'s answer shows here when it comes.</p>
         : (
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
             {about.map(l => (
@@ -476,7 +477,7 @@ function NoteBox({ bot, task, act }: { bot: string; task: BoardTask; act: (a: Bo
   return (
     <form className="flex flex-col gap-2" onSubmit={e => { e.preventDefault(); void send() }}>
       <Textarea className="resize-y" rows={2} value={text} placeholder="Add a note…" aria-label="Add a note" onChange={e => setText(e.target.value)} />
-      <p className="m-0 text-xs text-muted-foreground">Saved on this task. {bot} is told.</p>
+      <p className="m-0 text-xs text-muted-foreground">Saved on this task. {botLabel(bot)} is told.</p>
       <Button className="self-end" size="sm" type="submit" disabled={!text.trim() || busy}>Add note</Button>
     </form>
   )

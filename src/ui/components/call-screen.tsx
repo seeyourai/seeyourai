@@ -19,6 +19,7 @@
 // useHoldToTalk({ live: true, latch: true }) over sdk.live.hold/release (a tap latches: live.ts
 // LATCHED), End call is sdk.live.stop(), and Chat only looks away (Live goes on).
 
+import { useBotLabel } from '../useBotLabel.ts'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
 import { HOLD_MAX_MS } from '../../../packages/talk-sdk/src/browser/live.ts'
@@ -69,6 +70,7 @@ export interface CallScreenProps {
 }
 
 export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, speaker, onSpeaker, onChat, notes, colors, mic = 'open', onMic, canvas, canvasChip }: CallScreenProps) {
+  const shown = useBotLabel(bot)
   const look = useOrbLook(sdk, state)
   const live = state.live
   const go = mic === 'go'
@@ -128,14 +130,14 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
     const tileRing = muted ? 'shadow-[0_0_0_3px_var(--warn)] [&>*]:grayscale-[.6]' : on ? 'shadow-[0_0_0_3px_var(--ok)]' : 'shadow-[0_4px_14px_rgb(0_0_0/.45)]'
     const bar = 'call-end h-14 min-w-[104px] flex-none rounded-[999px] border-0 bg-err px-5 text-[#fff] text-lg font-bold flex items-center justify-center gap-2 cursor-pointer shadow-[0_6px_18px_rgb(0_0_0/.35)] focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-2'
     return (
-      <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${bot}`} data-testid="call-screen"
+      <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${shown}`} data-testid="call-screen"
         className={`call-screen call-shared box-border fixed inset-0 z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden h-dvh px-3 pt-[max(12px,env(safe-area-inset-top))] pb-[max(12px,env(safe-area-inset-bottom))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
         style={colors}>
         <div className="flex w-full max-w-[440px] min-h-0 flex-1 flex-col gap-2">
           {/* One line: how long, who, and what it is doing. */}
           <div className="flex w-full flex-none items-baseline justify-center gap-2 text-center text-base">
             <span className="text-dim [&_.psdk-call-time]:text-dim" aria-live={top === 'calling' ? 'polite' : 'off'}>{top === 'calling' ? CALLING : <CallTimer state={state} />}</span>
-            <h2 className="m-0 min-w-0 truncate text-lg font-semibold">{name ?? bot}</h2>
+            <h2 className="m-0 min-w-0 truncate text-lg font-semibold">{name ?? shown}</h2>
             <span className={`truncate ${muted && doing === MUTE_WORDS.muted ? 'text-warn font-semibold' : on ? 'text-ok font-semibold' : 'text-dim'}`} aria-live={go ? 'polite' : 'off'}>{doing}</span>
           </div>
           {/* The canvas fills the room; the bot's tile overlaps its corner. */}
@@ -188,7 +190,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
   }
 
   return (
-    <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${bot}`} data-testid="call-screen"
+    <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${shown}`} data-testid="call-screen"
       className={`call-screen box-border fixed inset-0 z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden h-dvh px-5 pt-[max(20px,env(safe-area-inset-top))] pb-[max(20px,env(safe-area-inset-bottom))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
       style={colors}>
       <div className="w-full max-w-[440px] flex-1 min-h-0 flex flex-col items-center">
@@ -197,7 +199,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
           <div className="text-lg font-semibold text-dim min-h-[24px] [&_.psdk-call-time]:text-dim" aria-live={top === 'calling' ? 'polite' : 'off'}>
             {top === 'calling' ? CALLING : <CallTimer state={state} />}
           </div>
-          <h2 className="m-0 text-[34px] leading-[1.15] font-semibold max-w-full overflow-hidden text-ellipsis whitespace-nowrap">{name ?? bot}</h2>
+          <h2 className="m-0 text-[34px] leading-[1.15] font-semibold max-w-full overflow-hidden text-ellipsis whitespace-nowrap">{name ?? shown}</h2>
           <div className={`text-lg min-h-[24px] ${muted && doing === MUTE_WORDS.muted ? 'text-warn font-semibold' : on ? 'text-ok font-semibold' : 'text-dim'}`} aria-live={go ? 'polite' : 'off'}>{doing}</div>
         </div>
 

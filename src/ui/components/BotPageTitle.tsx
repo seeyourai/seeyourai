@@ -1,15 +1,16 @@
 // The top of a bot's page on a wide screen (1024px and up), the same for a bot here and one on
-// another computer: its picture, name@host and the Call and Text buttons. Below 1024px the header
+// another computer: its picture, its display name with its ID@host quietly after it, and the Call and Text buttons. Below 1024px the header
 // carries all of that (BotTopbar.tsx), so this row is not drawn there and the chat gets the screen.
 
 import { BotPicture, type PictureStatus } from './BotPicture.tsx'
 import type { ReactNode } from 'react'
 import { ReachButtons } from './ReachButtons.tsx'
+import { useBotLabel } from '../useBotLabel.ts'
 
 export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = true, runs }: {
   /** The page's bot (`name@host` for one on another computer): what the picture is looked up by. */
   bot: string
-  /** The name shown. */
+  /** Its ID (the bare name, no `@host`): shown quietly after its display name, and what the buttons use. */
   name: string
   /** Its computer; '…' while not known. A bot on another computer passes it to the buttons too. */
   host: string | null
@@ -22,12 +23,13 @@ export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = 
   runs?: ReactNode
 }) {
   const remote = bot.includes('@')
+  const shown = useBotLabel(bot, name)
   return (
     <div data-testid="bot-title" className="flex items-center gap-3 mb-3 max-lg:hidden">
       <BotPicture bot={bot} picture={picture} emoji={emoji} size="lg" className="size-12" status={status} />
       <div className="min-w-0 flex flex-col">
         <h1 className="m-0 min-w-0 flex flex-wrap items-baseline [overflow-wrap:anywhere] text-[22px] leading-tight tracking-[-0.02em]">
-          {name}<span className="botname-host text-[16px]">@{host ?? '…'}</span>
+          {shown}<span className="botname-host text-[16px]" {...(shown !== name ? { 'data-testid': 'bot-id' } : {})}>{shown !== name ? `\u00a0${name}` : ''}@{host ?? '…'}</span>
         </h1>
         {runs}
       </div>

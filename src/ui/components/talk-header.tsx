@@ -4,6 +4,8 @@
 // and the avatar stage share it.
 
 import { BotPicture } from './BotPicture.tsx'
+import { botLabel } from '../bot-identity.ts'
+import { useBotLabel } from '../useBotLabel.ts'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { api, type BotBrief } from '../api.ts'
 import { friendlyModel, modelEffortLine } from '../../lib/claude/model-name.ts'
@@ -23,8 +25,11 @@ export type TalkBot = BotBrief
  *  ellipsizes. */
 function PickerName({ name }: { name: string }) {
   const at = name.indexOf('@')
-  if (at <= 0) return <>{name}</>
-  return <>{name.slice(0, at)}<span className="botname-host">{name.slice(at)}</span></>
+  const id = at > 0 ? name.slice(0, at) : name
+  // Its display name (BOT_DISPLAY_NAME) in place of the ID, when it has one.
+  const label = useBotLabel(name, id)
+  if (at <= 0) return <>{label}</>
+  return <>{label}<span className="botname-host">{name.slice(at)}</span></>
 }
 
 /** `bots` null = the list is still coming (the page is already talking to `bot`). `ask` opens the
@@ -41,7 +46,7 @@ function BotPicker({ bots, error, bot, ask, onPick, sub }: {
   return (
     <div className="talk-picker" ref={boxRef}>
       <button type="button" className="talk-picker-btn" aria-haspopup="listbox" aria-expanded={open}
-        aria-label={`Talking to ${bot ?? 'no bot'} — change bot`} onClick={() => setOpen(o => !o)}>
+        aria-label={`Talking to ${bot ? botLabel(bot) : 'no bot'} — change bot`} onClick={() => setOpen(o => !o)}>
         <span className="talk-picker-text">
           <span className="talk-picker-line">
             <span className="talk-picker-name">{bot ? <PickerName name={bot} /> : 'Pick a bot'}</span>
