@@ -150,6 +150,13 @@ describe('the request', () => {
     expect(md).toContain('delete this "First conversation" section')
   })
 
+  test('a new bot is told it shares the install board and never to make its own backlog folder', () => {
+    const md = renderAgentsMd('helperbot', 'Keeps the notes tidy.')
+    expect(md).toContain("you share the install's board")
+    expect(md).toContain('do not make a `backlog/` folder')
+    expect(md).not.toContain('`backlog/tasks/`')
+  })
+
   test('a new folder will get an AGENTS.md', async () => {
     const p = await planBot(req(), deps())
     expect(p.instructionsFile).toBeNull()
