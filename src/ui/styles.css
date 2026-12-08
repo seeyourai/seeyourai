@@ -1185,46 +1185,6 @@ html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavio
 /* ---------- capacity: agent trees ---------- */
 
 
-/* ---------- board timeline (components/Timeline.tsx) ---------- */
-
-/* A segmented switch: the Board's Board / Timeline, and Activity's two views. Touch-sized. */
-
-.tl-day { margin: 0 0 6px; }
-.tl-day-h { margin: 18px 2px 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .09em; color: var(--text-faint); }
-.tl-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.tl-row { padding: 10px 12px 11px; border-top: 1px solid var(--border-soft); }
-.tl-row:first-child { border-top: 0; }
-.tl-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; margin-bottom: 2px; font-size: 12px; color: var(--text-faint); font-variant-numeric: tabular-nums; }
-.tl-meta time { white-space: nowrap; }
-.tl-bot { min-width: 0; font-family: var(--mono); color: var(--text-dim); }
-.tl-by { padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; font-size: 10.5px; line-height: 16px; color: var(--text-dim); margin-left: auto; }
-/* Notes and field edits are quiet; a status change is the line that tells where things stand. */
-.tl-line { font-size: 13px; line-height: 1.4; color: var(--text-dim); overflow-wrap: anywhere; }
-.tl-card { color: var(--text); text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
-.tl-card:hover { text-decoration-color: var(--text-dim); }
-.tl-row.is-status { box-shadow: inset 3px 0 0 var(--border); }
-.tl-row.is-status .tl-line { font-size: 15px; font-weight: 600; color: var(--text); }
-.tl-row.is-status[data-tone="done"] { box-shadow: inset 3px 0 0 var(--ok); }
-.tl-row.is-status[data-tone="done"] .tl-line { color: var(--ok); }
-.tl-row.is-status[data-tone="done"] .tl-card { color: var(--text); }
-.tl-row.is-status[data-tone="start"] { box-shadow: inset 3px 0 0 var(--info); }
-.tl-quote { margin: 4px 0 0; padding: 0 0 0 9px; border-left: 2px solid var(--border); font-size: 13px; line-height: 1.4; color: var(--text-dim); overflow-wrap: anywhere; }
-.tl-why::before { content: "Why: "; color: var(--text-faint); }
-.tl-quote:not(.tl-why)::before { content: none; }
-.tl-expand { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 2px 0 -6px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--text-dim); cursor: pointer; }
-.tl-expand:hover { color: var(--text); }
-.tl-expand:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
-.tl-expand::before { content: "\25B8"; display: inline-block; font-size: 11px; transition: transform .12s; }
-.tl-expand[aria-expanded="true"]::before { transform: rotate(90deg); }
-@media (prefers-reduced-motion: reduce) { .tl-expand::before { transition: none; } }
-.tl-details { list-style: none; margin: 8px 0 2px; padding: 0 0 0 10px; border-left: 2px solid var(--border); }
-.tl-details .tl-row { padding: 7px 0 7px 4px; }
-.tl-more { display: block; width: 100%; min-height: 44px; margin: 14px 0 0; border: 1px dashed var(--border); border-radius: 8px; background: none; font: inherit; font-size: 13px; color: var(--text-dim); cursor: pointer; }
-.tl-more:hover { color: var(--text); }
-.tl-more:disabled { opacity: .6; cursor: default; }
-/* Home: the way into the timeline, from the "Working on now" heading. */
-@media (min-width: 860px) { .tl { max-width: 760px; } }
-
 /* ---------- Call / Text beside a bot's name ---------- */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .reach { display: inline-flex; gap: 6px; flex: none; }

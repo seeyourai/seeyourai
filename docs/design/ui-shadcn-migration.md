@@ -62,7 +62,9 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
    switch is `Tabs`, the chart a `Card`, the rows `Item`s in a `Card` with `Badge` tags, the bot picker a `Select`,
    "Problems only" and "Show routine" `Switch`es, the kinds `Button`s. The `.act-*` rules and `.tl-switch`/`.tl-seg` are gone;
    `act-row`, `act-text`, `act-bar` and `is-problem` stay as marker class names the media scenes look for.
-   The timeline's own rows (`Timeline.tsx`, `.tl-*`) are still to do.
+   ✅ **The Work timeline** (done: `Timeline.tsx`, which the Board's Timeline tab and the card page also show): a `Card` of
+   `Item`s per day, the "by" tag a `Badge`, Details and Load older `Button`s. The `.tl-*` rules are gone; `tl-row`,
+   `is-status`, `tl-expand`, `tl-details` and `tl-bot` stay as marker class names the media scenes look for.
 3. **Schedules** (`ScheduleDetailView.tsx`, `AgendaView.tsx`, `GridView.tsx`): medium, ~40 classes and
    their rules; `Tabs` for the day/week switch.
 4. **Home** (`HomeView.tsx`, `WorkSections.tsx`, `HomeUpdate.tsx`, `Disclosure.tsx`): medium, ~60 classes;
@@ -98,7 +100,6 @@ Each step is one PR: move the page, delete the CSS that has no user left, regene
   plain CSS with no Tailwind (a test checks).
 - **The terminal renderer** (`TerminalRenderer.tsx`, `.term-*`): a screen of a terminal, not a page.
 - **Markdown** (`Markdown.tsx`, `.md-*`): typography for rendered text, not components.
-- **The timeline's rows** (`Timeline.tsx`, `.tl-*`) stay until Home moves, since the Board, Activity's Work view and Home show them.
 
 ## The rule from here
 
