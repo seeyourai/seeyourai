@@ -85,6 +85,8 @@ export interface FleetBot {
   permissions?: PermissionSummary
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
+  /** Runs another agent tool than Claude Code (Antigravity); absent = Claude Code. */
+  harness?: 'antigravity'
   /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
   working?: true
   /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */

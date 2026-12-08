@@ -2,7 +2,7 @@
 // and the model agy reported, never Claude, and "Working" comes from its hooks. On its Settings,
 // Model & effort lists the models a stand-in `agy models` names.
 
-import { shot, until, type Scene, type SceneEnv } from '../scene-kit.ts'
+import { pair, shot, until, type Scene, type SceneEnv } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 
@@ -20,6 +20,10 @@ async function modelList(env: SceneEnv): Promise<Uint8Array> {
 }
 
 export const scenes: Scene[] = [
+  ...pair('settings-antigravity', "Settings: researchbot runs on Antigravity: Runs on says so, and Reachability names its model and how it is reached", 'antigravity', {
+    motion: 'reduce', path: '/bot/researchbot/settings', fullPage: true,
+    ready: `${drawn} && document.body.innerText.includes('Reachability') && document.body.innerText.includes('Runs on')`,
+  }),
   shot('home-antigravity-phone', 'Home: researchbot runs on Antigravity and is working, beside a Claude Code bot (phone)', 'antigravity', {
     motion: 'reduce', path: '/', size: [390, 844],
     ready: `${drawn} && document.body.innerText.includes('Antigravity') && document.body.innerText.includes('researchbot')`,

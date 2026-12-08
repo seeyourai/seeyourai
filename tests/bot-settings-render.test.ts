@@ -95,3 +95,32 @@ describe('the Settings tab panels', async () => {
     expect(h).toContain('href="/terminal?bot=helperbot"')
   })
 })
+
+describe('an Antigravity bot on the Settings tab', async () => {
+  const ui = (f: string) => import(`../src/ui/${f}`)
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { AgyRunsOn } = (await ui('components/ProviderPanel.tsx')) as { AgyRunsOn: () => import('react').ReactElement }
+  const { AgyReach } = (await ui('components/BotSettings.tsx')) as { AgyReach: (p: { channels: string[] }) => import('react').ReactElement }
+
+  test('Runs on says Antigravity, with no Claude or Ollama choice', () => {
+    const h = renderToStaticMarkup(createElement(AgyRunsOn))
+    expect(h).toContain('>Runs on<')
+    expect(h).toContain('<b>Antigravity</b>')
+    expect(h).not.toContain('type="radio"')
+    expect(h).not.toContain('Ollama')
+  })
+  test('Reachability names its mail and web servers and says Telegram does not reach it, not "No channels declared"', () => {
+    const h = renderToStaticMarkup(createElement(AgyReach, { channels: ['mail', 'web'] }))
+    expect(h).toContain('>mail<')
+    expect(h).toContain('>web<')
+    expect(h).toContain('hooks')
+    expect(h).not.toContain('No channels declared')
+  })
+  test('the panels pick the Antigravity versions by harness, and leave Claude and Ollama bots alone', async () => {
+    const src = await Bun.file(new URL('../src/ui/components/BotSettings.tsx', import.meta.url)).text()
+    expect(src).toContain("me.harness === 'antigravity' ? (")
+    expect(src).toContain('<ProviderPanel bot={bot}')
+    expect(src).toContain('No channels declared')
+  })
+})
