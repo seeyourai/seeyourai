@@ -143,6 +143,17 @@ export function callCaption(lines: { direction: 'in' | 'out'; text: string; id?:
   return null
 }
 
+/**
+ * The Open mic caption follows new words while the reader is this close to its bottom (a few pixels
+ * of slack for rounding). Farther up, they are reading, and the view stays put until they come back.
+ */
+export const CAPTION_END_PX = 8
+
+/** True when a caption scroller is at the newest words (`scrollHeight - scrollTop - clientHeight`). */
+export function captionAtEnd(scrollTop: number, scrollHeight: number, clientHeight: number): boolean {
+  return scrollHeight - scrollTop - clientHeight <= CAPTION_END_PX
+}
+
 // ---------------------------------------------------------------- the call screen's microphone: Open mic / On the go
 
 /**

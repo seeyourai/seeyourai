@@ -11,7 +11,8 @@
 // then the recorder never starts and the timer stays 0:00.
 
 import type { Page } from 'playwright-core'
-import { APP_BRIDGE, MIC_STANDIN, RECORDING, shot, tapCall, until, type Scene } from '../scene-kit.ts'
+import { APP_BRIDGE, MIC_STANDIN, RECORDING, pair, shot, tapCall, until, type Scene } from '../scene-kit.ts'
+import { LONG_CALL_REPLY } from '../lib/long-reply.ts'
 import { speak } from './talk-chat.ts'
 
 const BOT = 'helperbot'
@@ -195,5 +196,39 @@ export const scenes: Scene[] = [
     maxChanged: LIVE_NOISE, shootAt: 40_000,
     // Nothing below the screen's bottom edge, and nothing scrolls.
     final: `(() => { const s = document.querySelector('.call-screen'); const r = document.querySelector('.call-row')?.getBoundingClientRect(); return !!s && !!r && r.bottom <= innerHeight && s.scrollHeight <= s.clientHeight })()`,
+  }),
+  // Open mic, the whole reply: more than two lines, the newest words in view, End call still on the screen.
+  // The reply is the thread's last line (lib/long-reply.ts, written by the talk-caption stage), spoken so the screen says Speaking.
+  ...pair('talk-call-caption', 'Open mic on a call: the whole reply, not two lines', 'talk-caption', {
+    motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, ready: chatReady, init: MIC_STANDIN,
+    maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000,
+    act: async page => {
+      await startLive(page)
+      await until(page, LISTENING, true, 'the call listening')
+      await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + SAY_AT)
+      await speak(page, LONG_CALL_REPLY)
+    },
+    then: `document.querySelector('.call-screen')?.textContent.includes('Speaking') && document.querySelector('[data-testid="call-caption"]')?.textContent.includes('finds a dry bed')`,
+    // The reply is all on screen (no clamp, no scroll needed), and End call, the buttons and the avatar do not overlap.
+    final: `(() => {
+      const s = document.querySelector('.call-screen')
+      const cap = document.querySelector('[data-testid="call-caption"]')
+      const end = document.querySelector('.call-end')?.getBoundingClientRect()
+      const row = document.querySelector('.call-row')?.getBoundingClientRect()
+      const mic = document.querySelector('.call-mic')?.getBoundingClientRect()
+      const face = document.querySelector('.call-face')?.getBoundingClientRect()
+      if (!s || !cap || !end || !row || !mic || !face) return false
+      const cr = cap.getBoundingClientRect()
+      const text = cap.textContent || ''
+      const inView = (b) => b.top >= -1 && b.bottom <= innerHeight + 1
+      return text.includes('The sample run on demo-host') && text.includes('finds a dry bed')
+        && !cap.querySelector('[class*="line-clamp"]') && !String(cap.className).includes('line-clamp')
+        && cr.height > 80
+        && cap.scrollHeight <= cap.clientHeight + 2
+        && s.scrollHeight <= s.clientHeight + 1
+        && inView(cr) && inView(mic) && inView(row) && inView(end)
+        && cr.bottom <= mic.top + 1 && mic.bottom <= row.top + 1 && row.bottom <= end.top + 1
+        && face.height >= 40 && face.bottom <= cr.top + 1
+    })()`,
   }),
 ]

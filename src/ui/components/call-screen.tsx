@@ -2,7 +2,9 @@
 // screen does. A calm full screen held in one hand: the running time on top, the bot's name large,
 // what it is doing in a quiet line, its avatar (which gives way first on a short screen), the last
 // thing said as a caption, one row of round buttons (Mute, Speaker when the app can switch it,
-// Chat), and one wide red End call at the thumb. Nothing in it scrolls.
+// Chat), and one wide red End call at the thumb. In Open mic the caption is the whole reply: it
+// grows into the room the avatar gives up, and scrolls once it is past about 40% of the screen.
+// On the go it stays one line. End call and the buttons stay on screen.
 //
 // Two ways to use the microphone, a quiet switch above the buttons (remembered per browser, never
 // ending the call): Open mic (Live hands-free, with Mute) and On the go (after Google Meet's screen
@@ -12,7 +14,7 @@
 // while held ("Let go to send"), and letting go sends. A turn the button has on is never ended by a
 // pause. Under it, one row: Speaker (when the app offers it), a smaller End call, Chat.
 //
-// The decisions are plain functions in talk-chat.ts (talkScreen, callTop, callCaption, callStatus,
+// The decisions are plain functions in talk-chat.ts (talkScreen, callTop, callCaption, captionAtEnd, callStatus,
 // callControls, goMic, goButtonWords, goHint); TalkView decides when this is on screen and keeps
 // the mic muted in On the go (holdMicStep, goMuteStep). Live itself is the talk SDK's: Mute and
 // Speaker are the kit's buttons (their `round` face), the big mic is the kit's
@@ -20,11 +22,11 @@
 // LATCHED), End call is sdk.live.stop(), and Chat only looks away (Live goes on).
 
 import { useBotLabel } from '../useBotLabel.ts'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/browser/sdk.ts'
 import { HOLD_MAX_MS } from '../../../packages/talk-sdk/src/browser/live.ts'
 import { CallTimer, LiveNews, MicIcon, MicOffIcon, MUTE_WORDS, MuteButton, MutedBanner, ORB_WORDS, SpeakerButton, useHoldToTalk, useOrbLook, useWaitClock, type SpeakerState } from '../../../packages/talk-sdk/src/ui.ts'
-import { CALL_MIC_WORDS, CALLING, callControls, callStatus, callTop, goButtonWords, goHint, goMic, type CallCaption, type CallMic } from '../talk-chat.ts'
+import { CALL_MIC_WORDS, CALLING, callControls, callStatus, callTop, captionAtEnd, goButtonWords, goHint, goMic, type CallCaption, type CallMic } from '../talk-chat.ts'
 
 /** Chat: a speech bubble. */
 const chatIcon = (
@@ -38,6 +40,33 @@ const hangUpIcon = (
     <path d="M12 9c-2.6 0-5.1.5-7.4 1.5-.9.4-1.5 1.3-1.5 2.3v2.1c0 .9.8 1.6 1.7 1.5l3-.4c.8-.1 1.4-.8 1.4-1.6v-1.9c.9-.3 1.8-.4 2.8-.4s1.9.1 2.8.4v1.9c0 .8.6 1.5 1.4 1.6l3 .4c.9.1 1.7-.6 1.7-1.5v-2.1c0-1-.6-1.9-1.5-2.3C17.1 9.5 14.6 9 12 9z" />
   </svg>
 )
+
+/** The whole reply in Open mic. It grows with the text, up to about 40% of the screen, then scrolls.
+ *  New words stay in view unless the reader has scrolled up; a new reply (a new id) follows again. */
+function OpenCaption({ caption }: { caption: CallCaption }) {
+  const box = useRef<HTMLDivElement | null>(null)
+  const follow = useRef(true)
+  const seen = useRef(caption.id)
+  const onScroll = () => {
+    const el = box.current
+    if (!el) return
+    follow.current = captionAtEnd(el.scrollTop, el.scrollHeight, el.clientHeight)
+  }
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    if (caption.id !== seen.current) { seen.current = caption.id; follow.current = true }
+    if (follow.current) el.scrollTop = el.scrollHeight
+  }, [caption.text, caption.id])
+  return (
+    <div ref={box} onScroll={onScroll} data-testid="call-caption"
+      className="call-caption w-full min-h-0 max-h-[40dvh] shrink overflow-y-auto overscroll-contain">
+      <p className="m-0 w-full text-[15px] leading-[1.4] text-dim [overflow-wrap:anywhere]">
+        {caption.from === 'me' ? <span className="text-faint">You: </span> : null}{caption.text}
+      </p>
+    </div>
+  )
+}
 
 export interface CallScreenProps {
   sdk: PageSDK<SdkBot>
@@ -193,7 +222,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
     <div ref={box} role="dialog" aria-modal="true" aria-label={`Call with ${shown}`} data-testid="call-screen"
       className={`call-screen box-border fixed inset-0 z-[110] flex flex-col items-center bg-bg text-fg overflow-hidden h-dvh px-5 pt-[max(20px,env(safe-area-inset-top))] pb-[max(20px,env(safe-area-inset-bottom))] ${muted ? 'is-muted' : ''} ${go ? 'is-go' : ''} ${on ? 'is-mic-on' : ''}`}
       style={colors}>
-      <div className="w-full max-w-[440px] flex-1 min-h-0 flex flex-col items-center">
+      <div className="w-full max-w-[440px] flex-1 min-h-0 flex flex-col items-center overflow-hidden">
         {/* The top: how long (or "Calling…"), the name large, what it is doing. */}
         <div className="flex-none flex flex-col items-center text-center gap-1 w-full">
           <div className="text-lg font-semibold text-dim min-h-[24px] [&_.psdk-call-time]:text-dim" aria-live={top === 'calling' ? 'polite' : 'off'}>
@@ -210,18 +239,18 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
           </div>
         </div>
 
-        {/* What was said last, one or two quiet lines; and whatever the page and Live have to say. */}
-        <div className="flex-none w-full flex flex-col items-center gap-2 text-center">
+        {/* What was said last: the whole reply in Open mic (it scrolls past about 40% of the screen), one line On the go. */}
+        <div className={`w-full flex flex-col items-center gap-2 text-center ${go ? 'flex-none' : 'min-h-0'}`}>
           {!go && <MutedBanner state={state} />}
           <LiveNews state={state} />
           {hint && <p className={`m-0 text-[15px] font-semibold ${held ? 'text-warn' : 'text-fg'}`} role="status" data-testid="hold-hint">{hint}</p>}
           {notes}
           {canvasChip && <div className="w-full">{canvasChip}</div>}
-          {caption && (
-            <p className={`m-0 w-full text-[15px] leading-[1.4] text-dim [overflow-wrap:anywhere] ${go ? 'line-clamp-1' : 'line-clamp-2'}`}>
+          {caption && (go ? (
+            <p data-testid="call-caption" className="m-0 w-full text-[15px] leading-[1.4] text-dim [overflow-wrap:anywhere] line-clamp-1">
               {caption.from === 'me' ? <span className="text-faint">You: </span> : null}{caption.text}
             </p>
-          )}
+          ) : <OpenCaption caption={caption} />)}
           {caption?.from === 'bot' && speed}
         </div>
       </div>

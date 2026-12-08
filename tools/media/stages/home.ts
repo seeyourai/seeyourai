@@ -14,6 +14,7 @@
 // arg 'canvas-questions': three questions with two Buttons each (answered one after another in the pictures).
 // arg 'canvas-stale': the a2ui canvas, set two hours before the pictures' moment (the stale mark).
 // arg 'canvas-a2ui' / 'canvas-view': the board example, with helperbot's canvas set: a small A2UI surface, or a page of this dashboard (its Board).
+// arg 'long-caption': helperbot's last web reply is a long summary of a sample run, so the call screen can show the whole of it.
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,6 +25,7 @@ import { toEvent, type FeedBy, type FeedKind } from '../../../src/lib/bot/board-
 import { timestamp } from '../../../src/lib/core/log.ts'
 import { applyShow, emptyCanvas, CANVAS_FILE } from '../../../src/lib/channels/canvas.ts'
 import { decisionInput, throughputInput, workInput } from '../lib/canvas-examples.ts'
+import { LONG_CALL_REPLY } from '../lib/long-reply.ts'
 import { fence, HOUR, hostStandIns, loopbackFetch, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const PEER_IP = '100.64.0.2'
@@ -476,6 +478,10 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const empty = ctx.arg === 'empty'
   const bots = empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
+  if (ctx.arg === 'long-caption') {
+    appendFileSync(join(ctx.root, '.seeyourai', 'channels', 'helperbot', 'web', 'threads', 'voice.jsonl'),
+      JSON.stringify({ id: 'voice-long', direction: 'out', text: LONG_CALL_REPLY, ts: new Date(ctx.now - 30 * MIN).toISOString() }) + '\n')
+  }
   if (ctx.arg === 'long-queue') { exampleResearchBoard(ctx.root, ctx.now); exampleLongQueue(ctx.root, ctx.now) }
   if (ctx.arg === 'board' || ctx.arg === 'card-preview') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now); exampleCardChat(ctx.root, ctx.now) }
   if (ctx.arg === 'card-preview') { exampleCardLinksChat(ctx.root, ctx.now); appendFileSync(join(ctx.root, '.seeyourai', 'config'), 'LEAD_BOT=helperbot\n') }

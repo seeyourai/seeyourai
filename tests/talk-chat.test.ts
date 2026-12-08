@@ -2,7 +2,7 @@
 // header's quiet line, the ⋮ menu, when "Stop speaking" shows, and the message box's height.
 
 import { describe, expect, test } from 'bun:test'
-import { autoCallFailed, autoCallStep, callButton, CALL_MIC_WORDS, CALLING, callCaption, callControls, callStatus, callTop, talkScreen, composerButton, fieldHeight, GO_WORDS, goButtonWords, goHint, goMic, goMuteStep, headerStatus, HOLD_WARN_MS, holdMicStep, routeCallMute, MAX_FIELD_LINES, readCallMic, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
+import { autoCallFailed, autoCallStep, callButton, CALL_MIC_WORDS, CALLING, callCaption, captionAtEnd, callControls, callStatus, callTop, talkScreen, composerButton, fieldHeight, GO_WORDS, goButtonWords, goHint, goMic, goMuteStep, headerStatus, HOLD_WARN_MS, holdMicStep, routeCallMute, MAX_FIELD_LINES, readCallMic, showStopSpeaking, talkMenu, type TalkLook } from '../src/ui/talk-chat.ts'
 
 describe('composerButton: the microphone or Send', () => {
   test('empty and nothing attached: the microphone', () => {
@@ -173,6 +173,13 @@ describe('the call screen: when, its top line, its caption', () => {
     expect(callCaption([{ direction: 'out', text: 'Hi' }, { direction: 'in', text: 'remind me' }], id)).toEqual({ from: 'me', text: 'remind me' })
     // A line that cleans to nothing is skipped.
     expect(callCaption([{ direction: 'out', text: 'Hi' }, { direction: 'in', text: '[attached image: x.png]' }], t => t.replace(/\[attached[^\]]*\]/, '').trim())).toEqual({ from: 'bot', text: 'Hi' })
+  })
+  test('the caption follows new words only while the reader is at the bottom', () => {
+    expect(captionAtEnd(0, 100, 100)).toBe(true) // the whole reply fits
+    expect(captionAtEnd(100, 200, 100)).toBe(true) // scrolled to the newest words
+    expect(captionAtEnd(92, 200, 100)).toBe(true) // 8px of slack
+    expect(captionAtEnd(91, 200, 100)).toBe(false)
+    expect(captionAtEnd(0, 400, 100)).toBe(false) // scrolled up to read
   })
 })
 
