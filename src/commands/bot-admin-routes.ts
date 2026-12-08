@@ -19,6 +19,7 @@ import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRe
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
 import { RestartQueue, useSharedRestartQueue } from './restart-queue.ts'
+import { fleetRequestRoutes } from './fleet-routes.ts'
 import { staleBots } from './stale-bots.ts'
 import { botNow, type ReadyDeps } from './bot-ready.ts'
 import { botTrouble } from './bot-trouble.ts'
@@ -107,7 +108,16 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await lifecycleRoutes(req, url, ctx, o)) ??
     (await providerRoutes(req, url, ctx, o)) ??
     (await telegramRoutes(req, url, ctx, o)) ??
-    (await permissionModeRoutes(req, url, ctx, o))
+    (await permissionModeRoutes(req, url, ctx, o)) ??
+    // A fleet change the owner approves restarts each bot when it is idle, as "Restart when idle" does.
+    (await fleetRequestRoutes(req, url, ctx, {
+      ...o,
+      restart: async bot => {
+        if (!o.givenHarnessDir) return 'restart it to apply (this dashboard cannot)'
+        idleQueue(o).add(bot)
+        return 'restarts when idle'
+      },
+    }))
   )
 }
 

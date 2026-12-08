@@ -16,6 +16,7 @@ import { PICTURE_STATUS } from '../components/BotPicture.tsx'
 import { PictureNudge, PicturePicker } from '../components/PicturePicker.tsx'
 import { BotNameField } from '../components/BotNameField.tsx'
 import { BotLeadField } from '../components/BotLeadField.tsx'
+import { FleetRequestCards } from '../components/FleetRequests.tsx'
 import { showPictureNudge } from '../bot-picture.ts'
 import { statusOfState } from '../bot-status.ts'
 import { useBotState } from '../components/bot-parts.tsx'
@@ -70,6 +71,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
                 <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
+                {mine?.lead && <FleetRequestCards from={bot} />}
                 <BotTabBar bot={bot} tab={tab} end={tab === 'chat' ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />
               </>
             )}

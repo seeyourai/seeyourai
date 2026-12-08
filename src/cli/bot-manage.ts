@@ -298,7 +298,11 @@ async function cmdRestart(args: string[]): Promise<void> {
     return
   }
 
-  const name = target ?? die('usage: seeyourai bot restart <bot> | daemon | --all [--bots-only]')
+  await restartOneBot(target ?? die('usage: seeyourai bot restart <bot> | daemon | --all [--bots-only]'))
+}
+
+/** Restart one bot, through its OS service when it has one: `seeyourai bot restart <bot>` (and `seeyourai fleet`). */
+export async function restartOneBot(name: string): Promise<void> {
   const ctx = await resolveBot(name)
   await noteStrayBotFiles(ctx)
   const log = makeLogger(ctx.logFile, true)

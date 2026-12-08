@@ -11,6 +11,7 @@
 // one its page shows), the work on the boards and the cards waiting on you. They are read once for
 // the page (useBotList.ts), so the list down the left shares them. Nothing here has an endpoint of its own.
 
+import { FleetRequestCards } from '../components/FleetRequests.tsx'
 import { useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
@@ -222,6 +223,7 @@ export function HomeView() {
       <div className="ph"><h1>Your bots</h1><span className="sp" /><NewBot /></div>
       {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
       <StaleBots bots={list.data.bots} onDone={list.reload} />
+      <FleetRequestCards />
       <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : k.startsWith('perm:') ? '⚠️' : emojiOf.get(k.slice(4)) || '⚠️')} />
       <Tabs value={view} onValueChange={v => { setView(v as HomeViewMode); writeHomeView(deviceKV, v as HomeViewMode) }} className="mb-3">
         <TabsList aria-label="Show Home as" className="h-10 max-desk:h-11 pointer-coarse:h-11">

@@ -35,3 +35,18 @@ export function channelsFromCmd(botCmd: string): string[] {
   if (/--remote-control\b/.test(botCmd)) out.push('remote-control')
   return out
 }
+
+/**
+ * BOT_CMD with one flag's value set (`--model`, `--effort`), everything else left exactly as written:
+ * the value is replaced where the flag is, or the flag is added after the program. A value with shell
+ * glob characters (`opus[1m]`) is quoted, since BOT_CMD runs through `sh -c`.
+ */
+export function withFlagValue(botCmd: string, flag: string, value: string): string {
+  const v = /[[\]*?~]/.test(value) ? `'${value}'` : value
+  const esc = flag.replace(/[-]/g, '\\-')
+  const at = new RegExp(`(^|\\s)${esc}(=|\\s+)('[^']*'|"[^"]*"|\\S+)`)
+  if (at.test(botCmd)) return botCmd.replace(at, (_m, pre: string, sep: string) => `${pre}${flag}${sep.startsWith('=') ? '=' : ' '}${v}`)
+  // After the program: past any leading `env` and VAR=value words.
+  const m = /^(\s*(?:(?:env|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*\S+)(.*)$/s.exec(botCmd)
+  return m ? `${m[1]} ${flag} ${v}${m[2]}` : `claude ${flag} ${v}`
+}

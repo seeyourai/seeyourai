@@ -12,6 +12,7 @@ import { setupCommands } from './cli/setup.ts'
 import { botManageCommands } from './cli/bot-manage.ts'
 import { botSessionCommands } from './cli/bot-session.ts'
 import { botConfigCommands } from './cli/bot-config.ts'
+import { fleetCommands } from './cli/fleet.ts'
 import { talkCommands } from './cli/talk.ts'
 import { scheduleCommands } from './cli/schedules.ts'
 import { boardCommands } from './cli/board-cli.ts'
@@ -35,6 +36,7 @@ export const COMMANDS: readonly Command[] = [
   ...botManageCommands,
   ...botSessionCommands,
   ...botConfigCommands,
+  ...fleetCommands,
   ...talkCommands,
   ...scheduleCommands,
   ...boardCommands,
@@ -56,6 +58,7 @@ export const commandFor = (word: string): Command | undefined => BY_WORD.get(wor
 export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonly string[]])[] = [
   ['Getting started', ['setup', 'doctor', 'speech']],
   ['Bots: seeyourai bot <verb>', ['list', 'new', 'add', 'remove', 'start', 'stop', 'restart', 'run', 'launch', 'attach', 'peek', 'answer', 'logs', 'status', 'info', 'config', 'rename', 'lead', 'provider', 'permissions', 'access', 'alias']],
+  ['The lead bot: seeyourai fleet <verb>', ['fleet']],
   ['Talking to bots', ['chat', 'message']],
   ['Schedules and journal', ['schedule', 'schedules', 'journal']],
   ['The board: seeyourai board <verb>', ['board']],

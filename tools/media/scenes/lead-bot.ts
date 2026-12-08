@@ -4,6 +4,10 @@
 
 import { shot, until, type Scene } from '../scene-kit.ts'
 
+// Stage `lead-bot-scope`: the request file is real; the dashboard answers it only to a signed-in owner and
+// the stage has no sign-in, so the list is given here with `refusal: null` (the owner's view), same request.
+const request = { id: 'fr-20261207145200-a1b2c3', createdAt: '2026-12-07T14:52:00.000Z', askedBy: 'gardenbot', action: 'set-model', value: 'sonnet', restart: true, bots: ['helperbot', 'tripbot'], status: 'pending' }
+
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 const pinned = `${drawn} && !!document.querySelector('[data-testid="sidebar-lead"] [data-testid="lead-star"]')
   && !!document.querySelector('[data-testid="sidebar-lead-divider"]')
@@ -35,5 +39,19 @@ export const scenes: Scene[] = [
   shot('lead-bot-settings-other-phone', "A bot's Settings on a phone: the Lead bot control on another bot, naming the current lead and the one button", 'lead-bot', {
     path: '/bot/tripbot/settings', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('[data-testid="bot-lead-make"]')`, clip: '[data-testid="bot-lead-field"]',
+  }),
+  shot('lead-bot-scope-phone', "The lead bot's Settings on a phone with full scope on: the switch \"Let your lead bot change settings for all bots\" and what it allows", 'lead-bot-scope', {
+    path: '/bot/gardenbot/settings', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    ready: `${drawn} && document.querySelector('#lead-full-scope')?.getAttribute('data-state') === 'checked'`, clip: '[data-testid="bot-lead-field"]',
+  }),
+  shot('lead-bot-request-phone', 'Home on a phone with a fleet change waiting for the owner: gardenbot asks to change the model of Garden helper and tripbot to sonnet, with Approve and Decline', 'lead-bot-scope', {
+    path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    answer: { '**/api/fleet/requests': { requests: [request], refusal: null } },
+    ready: `${drawn} && !!document.querySelector('[data-testid="fleet-request-approve"]') && document.querySelector('[data-testid="fleet-request"]').textContent.includes('Garden helper')`,
+  }),
+  shot('lead-bot-request-desktop', "The lead bot's page on a wide screen with its fleet change waiting for the owner: change the model of Garden helper and tripbot to sonnet, Approve and Decline", 'lead-bot-scope', {
+    path: '/bot/gardenbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    answer: { '**/api/fleet/requests': { requests: [request], refusal: null } },
+    ready: `${drawn} && !!document.querySelector('[data-testid="fleet-request-approve"]')`,
   }),
 ]

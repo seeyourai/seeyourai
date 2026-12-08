@@ -479,7 +479,63 @@ seeyourai bot lead --clear       # no lead bot
 
 It is one line in the install's config, `LEAD_BOT=gardenbot` in `~/.seeyourai/config`. With
 none set, or if that bot is later removed, there is no lead and everything works as before.
-Only a device with full access can change it.
+Only a device with full access can change it. The first bot you make on a new install becomes
+the lead (without full scope), so you start with one agent that can help you set up the rest.
+
+#### Full scope: the lead bot changes settings for all bots
+
+You can let the lead bot change settings for every bot on this computer. This is a separate
+choice from making it the lead, and only you make it: the **Let your lead bot change settings
+for all bots** switch under **Lead bot** (signed in on your dashboard), or at your own terminal:
+
+```sh
+seeyourai bot lead gardenbot --full-scope      # asks you to type the bot's name
+seeyourai bot lead gardenbot --no-full-scope   # take it away
+```
+
+What a lead bot with full scope can do, and nothing more:
+
+- set the **model** of any bot on this computer,
+- set the **effort** level of any bot on this computer,
+- **restart** any bot on this computer.
+
+Every one of those changes waits for your OK. The bot asks with `seeyourai fleet`; you get a card
+on Home and on the lead bot's page saying what it wants to change and for which bots, with
+**Approve** and **Decline**. Nothing changes until you approve. A model or effort change applies
+when each bot next restarts (or at once, when the bot asked with `--restart`; then each bot
+restarts when it is idle). Every applied change is in **Activity**, on each bot it touched: what
+changed, who asked, and that you approved it.
+
+What it can never do: change permissions or what a bot is trusted with, sign-in, remove a bot,
+choose who the lead is, or change another computer's bots. A bot without full scope (and every
+bot that is not the lead) may change only its own model and effort.
+
+Rules that keep it yours:
+
+- Only a signed-in session on your dashboard turns full scope on or approves a change. This
+  computer on its own does not count, since every bot runs here too; with sign-in off, approve at
+  your terminal with `seeyourai fleet approve <id>`.
+- The terminal commands refuse inside a bot's session, and need you there to confirm.
+- Choosing another lead takes full scope away. It never moves to another bot; give it again if
+  you want it.
+- It is one line beside the lead, `LEAD_BOT_FULL_SCOPE=gardenbot`, and holds only while that bot
+  is the lead.
+- It is a guardrail, not a sandbox: a bot that runs with permission checks off (bypass) runs as
+  you and could edit files directly. Auto mode stops that kind of edit.
+
+```sh
+seeyourai fleet set-model sonnet [--bots helperbot,tripbot] [--restart]   # every bot when no --bots
+seeyourai fleet set-effort high [--bots helperbot] [--restart]
+seeyourai fleet restart helperbot,tripbot        # or --all
+seeyourai fleet requests                         # what is waiting for your OK
+seeyourai fleet approve <id>    |   seeyourai fleet decline <id>
+```
+
+Run by you at your terminal, `seeyourai fleet` applies at once after a yes (or with `--yes`).
+
+![The full-scope switch on a phone](media/lead-bot-scope-phone.webp)
+
+![A fleet change waiting for your OK, on a phone](media/lead-bot-request-phone.webp)
 
 ![The lead bot pinned with a star, and the Lead bot control](media/lead-bot-desktop.webp)
 

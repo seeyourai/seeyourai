@@ -75,14 +75,14 @@ describe('the route', () => {
   test('200: make it the lead, then another replaces it, then stop', async () => {
     let r = (await send({ lead: true }))!
     expect(r.status).toBe(200)
-    expect(await r.json()).toEqual({ ok: true, bot: 'gardenbot', lead: 'gardenbot' })
+    expect(await r.json()).toEqual({ ok: true, bot: 'gardenbot', lead: 'gardenbot', fullScope: false })
     r = (await send({ lead: true }, 'full', 'tripbot'))!
-    expect(await r.json()).toEqual({ ok: true, bot: 'tripbot', lead: 'tripbot' })
+    expect(await r.json()).toEqual({ ok: true, bot: 'tripbot', lead: 'tripbot', fullScope: false })
     // Stop on a bot that is not the lead changes nothing.
     r = (await send({ lead: false }, 'full', 'gardenbot'))!
-    expect(await r.json()).toEqual({ ok: true, bot: 'gardenbot', lead: 'tripbot' })
+    expect(await r.json()).toEqual({ ok: true, bot: 'gardenbot', lead: 'tripbot', fullScope: false })
     r = (await send({ lead: false }, 'full', 'tripbot'))!
-    expect(await r.json()).toEqual({ ok: true, bot: 'tripbot', lead: null })
+    expect(await r.json()).toEqual({ ok: true, bot: 'tripbot', lead: null, fullScope: false })
     expect(config()).not.toContain(LEAD_KEY)
   })
   test('403: not from a signed-out or host-only caller, and nothing is written', async () => {

@@ -24,7 +24,7 @@ import { PROVIDER_USAGE, setProvider, showModels, showProvider } from './provide
 import { cliBypassRefusal, describeMode, PermissionsError, readPermissionState, setPermissions } from '../commands/bot-permissions.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import { RenameError, renameBot } from '../commands/bot-rename.ts'
-import { leadNamed, leadBot, LeadError, setLeadBot } from '../lib/bot/lead-bot.ts'
+import { cliOwnerRefusal, leadNamed, leadBot, LeadError, leadHasFullScope, setLeadBot, setLeadFullScope } from '../lib/bot/lead-bot.ts'
 
 const status: Command = {
   name: 'status',
@@ -142,7 +142,7 @@ async function cmdRename(args: string[]): Promise<void> {
   }
 }
 
-const LEAD_USAGE = 'usage: seeyourai bot lead [<bot> | --clear]   (no argument shows the lead bot)'
+const LEAD_USAGE = 'usage: seeyourai bot lead [<bot> | --clear]   or   seeyourai bot lead <bot> --full-scope | --no-full-scope'
 
 const lead: Command = {
   name: 'lead',
@@ -151,24 +151,43 @@ const lead: Command = {
     '  seeyourai bot lead [<bot> | --clear]',
     '                                       your main bot: pinned first on the dashboard; one at most, never a gate.',
     '                                       No argument shows it; --clear removes it',
+    '  seeyourai bot lead <bot> --full-scope | --no-full-scope',
+    '                                       let the lead bot ask to change every bot\'s model, effort and restart',
+    '                                       (each change waits for your OK); only you, at your own terminal',
   ],
   run: cmdLead,
 }
 
 async function cmdLead(args: string[]): Promise<void> {
-  if (args.length > 1) die(LEAD_USAGE)
+  const flags = args.filter(a => a.startsWith('-'))
+  const words = args.filter(a => !a.startsWith('-'))
+  if (words.length > 1 || flags.length > 1 || flags.some(f => !['--clear', '--full-scope', '--no-full-scope'].includes(f))) die(LEAD_USAGE)
   try {
-    if (args[0] === '--clear') {
+    if (flags[0] === '--clear') {
+      if (words.length) die(LEAD_USAGE)
       await setLeadBot(SEEYOURAI_HOME, BOTS_DIR, null)
       say(['No lead bot now.'])
-    } else if (args[0]) {
-      if (args[0].startsWith('-')) die(LEAD_USAGE)
-      await setLeadBot(SEEYOURAI_HOME, BOTS_DIR, args[0])
-      say([`${args[0]} is now your lead bot.`])
+    } else if (flags[0] === '--full-scope' || flags[0] === '--no-full-scope') {
+      const id = words[0] ?? die(LEAD_USAGE)
+      if (leadBot(SEEYOURAI_HOME, BOTS_DIR) !== id) die(`${id} is not your lead bot. Choose it first: seeyourai bot lead ${id}`)
+      if (flags[0] === '--no-full-scope') {
+        await setLeadFullScope(SEEYOURAI_HOME, BOTS_DIR, false)
+        return say([`${id} no longer has full scope: it may change only itself.`])
+      }
+      const refused = cliOwnerRefusal(process.env, atTerminal(), 'give the lead bot full scope')
+      if (refused) die(refused)
+      const typed = await askOnce(`${id} will be able to ask to change the model, effort and restart of every bot on this computer; each change waits for your OK. Type ${id} to give it full scope: `).catch(() => '')
+      if (typed.trim() !== id) die('Not changed.')
+      await setLeadFullScope(SEEYOURAI_HOME, BOTS_DIR, true)
+      say([`${id} has full scope. Its fleet changes wait for your OK on the dashboard, or: seeyourai fleet requests`])
+    } else if (words[0]) {
+      await setLeadBot(SEEYOURAI_HOME, BOTS_DIR, words[0])
+      say([`${words[0]} is now your lead bot.`])
     } else {
       const now = leadBot(SEEYOURAI_HOME, BOTS_DIR)
       const named = leadNamed(SEEYOURAI_HOME)
-      say([now ? `Your lead bot is ${now}.` : named ? `No lead bot: ${named} no longer exists. Pick one with: seeyourai bot lead <bot>` : 'No lead bot. Pick one with: seeyourai bot lead <bot>'])
+      const scope = now && leadHasFullScope(SEEYOURAI_HOME, BOTS_DIR) ? ' It has full scope: it may ask to change every bot\'s model, effort and restart, on your OK.' : ''
+      say([now ? `Your lead bot is ${now}.${scope}` : named ? `No lead bot: ${named} no longer exists. Pick one with: seeyourai bot lead <bot>` : 'No lead bot. Pick one with: seeyourai bot lead <bot>'])
     }
   } catch (e) {
     die(e instanceof LeadError || e instanceof Error ? e.message : String(e))

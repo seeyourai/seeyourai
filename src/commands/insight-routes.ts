@@ -4,7 +4,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { leadBot } from '../lib/bot/lead-bot.ts'
+import { leadBot, leadHasFullScope } from '../lib/bot/lead-bot.ts'
 import { botEnvPath, botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { gatherCapacity, isCapacityWindow } from '../lib/claude/capacity.ts'
 import { planLimits } from '../lib/claude/plan-limits.ts'
@@ -289,7 +289,8 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const list = remote ? mergeRemoteFleet(local, remote) : local
       // The lead bot (lib/bot/lead-bot.ts) is one of THIS computer's bots, flagged on its row.
       const lead = leadBot(homeOf(o), o.botsDir ?? botsDirOf(homeOf(o)))
-      if (lead) for (const b of list.bots as { bot: string; lead?: boolean; remote?: unknown }[]) if (b.bot === lead && !b.remote) b.lead = true
+      const full = lead !== null && leadHasFullScope(homeOf(o), o.botsDir ?? botsDirOf(homeOf(o)))
+      if (lead) for (const b of list.bots as { bot: string; lead?: boolean; leadFullScope?: boolean; remote?: unknown }[]) if (b.bot === lead && !b.remote) { b.lead = true; if (full) b.leadFullScope = true }
       // Each bot's last chat line is a person's words: only for a device with full access (a
       // peer host asking ?local=1 gets the list without them).
       // The newest line on any channel (lastActivity) also goes to a listed host that may read this

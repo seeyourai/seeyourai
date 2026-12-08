@@ -3,6 +3,8 @@
 // Starting it and waiting for it are commands/bot-lifecycle.ts and bot-ready.ts.
 
 import { retiredIdError } from '../lib/bot/retired-bots.ts'
+import { leadNamed, setLeadBot } from '../lib/bot/lead-bot.ts'
+import { declaredBots } from './fleet-change.ts'
 import { accessSync, constants, existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
@@ -459,6 +461,10 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
       },
     })
   }
+
+  // The first bot on an install is the lead (lib/bot/lead-bot.ts) unless one was chosen: the agent that helps
+  // set up the rest. Never with full scope; that stays the owner's to give.
+  if (!leadNamed(d.seeyouraiHome) && declaredBots(botsDir).length === 1) await setLeadBot(d.seeyouraiHome, botsDir, name).catch(() => {})
 
   // It exists and works without a shortcut, so that is not worth failing for.
   const taken = d.shortcut && shadowed(name, d)
