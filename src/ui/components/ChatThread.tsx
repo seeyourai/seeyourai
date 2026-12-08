@@ -414,6 +414,7 @@ export function ChatComposer({
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
   }
+  const keepBoxFocused = (e: ReactMouseEvent) => e.preventDefault()
   const canSend = !!draft.trim() || (attach && staged.length > 0)
   const button = composerButton({ text: draft, staged: attach ? staged.length : 0, mic: !!mic })
 
@@ -489,7 +490,9 @@ export function ChatComposer({
           : <Textarea ref={boxRef as RefObject<HTMLTextAreaElement | null>} className={`chat-input ${FIELD} field-sizing-fixed`} rows={1} value={draft} placeholder={ph}
               onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />)}
         {button === 'mic' ? mic : (composer || (attach && staged.length > 0)) && (
-          <Button type="submit" size="icon-lg" className={`chat-send ${ROUND}`} disabled={busy || !canSend} aria-label="Send" title="Send">
+          <Button type="submit" size="icon-lg" className={`chat-send ${ROUND}`} disabled={busy || !canSend} aria-label="Send" title="Send"
+            // A press must not move focus off the box: on a phone that closes the keyboard after every tapped send.
+            onMouseDown={keepBoxFocused}>
             <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
           </Button>
         )}
