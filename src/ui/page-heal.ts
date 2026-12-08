@@ -44,6 +44,9 @@ export function healthVersion(body: unknown): string | null {
   return typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(v) ? v : null
 }
 
+/** A version as shown to a person: "v2026.12.26" (a "v" is added to a number). */
+export const versionLabel = (v: string): string => (/^\d/.test(v) ? `v${v}` : v)
+
 /**
  * What the page remembers about the daemon it loaded from: the first version it saw (`baseline`),
  * and the newer one once the daemon reports it (`updatedTo`). A failed read changes nothing.

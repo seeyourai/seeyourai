@@ -22,6 +22,7 @@ export { sidebarOpenFrom }
 import { Link } from './bot-parts.tsx'
 import { BotPicture } from './BotPicture.tsx'
 import { MenuPanel, pageActions } from './NavMenu.tsx'
+import { VersionText } from './DashboardVersion.tsx'
 import { ThemeToggle } from './ThemeRow.tsx'
 import { Wordmark } from './Wordmark.tsx'
 import { Badge } from './ui/badge.tsx'
@@ -169,9 +170,10 @@ export function BotSidebar({ route, signOut }: { route: SidebarRoute; signOut?: 
           </SidebarGroup>
         )}
       </SidebarContent>
-      {!isMobile && signOut && (
-        <SidebarFooter className="border-t border-sidebar-border">{signOut}</SidebarFooter>
-      )}
+      <SidebarFooter className={`gap-0 p-0${!isMobile && signOut ? ' border-t border-sidebar-border' : ''}`}>
+        {!isMobile && signOut && <div className="p-2">{signOut}</div>}
+        <VersionText />
+      </SidebarFooter>
       <SidebarRail />
     </Sidebar>
   )
