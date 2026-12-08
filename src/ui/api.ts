@@ -787,6 +787,10 @@ export interface ChatLine {
   replyTo?: string
   /** Has the bot got it: queued, reached it, or picked up (lib/channels/chat-receipts.ts). Absent = the host does not say. */
   receipt?: ChatReceipt
+  /** A decision card the bot asked (lib/channels/chat-decision.ts), on an "out" line. */
+  decision?: unknown
+  /** The person's tap on a decision card (the choice's index), on an "in" line replying to the card. */
+  choice?: number
 }
 export interface VoiceAvailability {
   /** early: the host knows `?early=1`. Absent = it does not, and would queue such a clip like any other: do not send one. */
@@ -1051,6 +1055,10 @@ export const api = {
     postJSON<{ ok: true; target: string; emoji: string; on: boolean; reactions: ReactionSummary[] }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/react`,
       remove === undefined ? { target, emoji } : { target, emoji, remove }),
+  // A tap on a decision card: the person's answer, appended once (409 when the card is already answered).
+  chatAnswer: (bot: string, thread: string, card: string, choice: number) =>
+    postJSON<{ ok: true; id: string; thread: string }>(
+      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/answer`, { card, choice, surface: currentSurface() }),
   // Share files plus an optional caption: one "in" line naming each stored file by path (attachmentMessage in chat.ts).
   chatAttach: (bot: string, thread: string, files: File[], caption = '', replyTo?: string) => {
     const form = new FormData()

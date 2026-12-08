@@ -905,6 +905,7 @@ textarea.field { resize: vertical; line-height: 1.5; }
 /* A row's column: picker (when open), bubble (+ the ☺ button), reaction chips. */
 .chat-col { display: flex; flex-direction: column; gap: 3px; min-width: 0; max-width: min(82%, 520px); }
 .chat-row.reactable .chat-col { max-width: min(88%, 552px); } /* room for the ☺ button */
+.chat-decision .chat-col { width: min(88%, 440px); max-width: none; } /* a decision card: as wide as a message may be, so its choices read on one line */
 .chat-row.in .chat-col { align-items: flex-end; }
 .chat-row.out .chat-col { align-items: flex-start; }
 .chat-col .chat-bubble { max-width: 100%; min-width: 0; }

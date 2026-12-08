@@ -66,6 +66,8 @@ import { Link } from './bot-parts.tsx'
 import { scheduleHref } from '../links.ts'
 import { canvasStore } from '../canvas/store.ts'
 import { parseTap, tapRowText } from '../canvas/phone.ts'
+import { ANSWER_HINT, answerWords, cardState, openCard, parseDecision, tappedChoice } from '../../lib/channels/chat-decision.ts'
+import { DecisionCard } from './DecisionCard.tsx'
 import { isRefreshMessage } from '../canvas/fresh.ts'
 import {
   NO_WORK_SEEN, awaiting, awaitingKey, discard, markFailed, markRetry, markSent, pendingLine, resolvePending, seeWork, showsWorking,
@@ -812,11 +814,11 @@ function ScheduleRow({ bot, items }: { bot: string; items: readonly ChannelItem[
 }
 
 /** A tap on the bot's canvas, as the person's slim row ("Tapped: Confirm the dentist"): the bot's own message stays as it was sent. */
-function TapRow({ text, ts }: { text: string; ts: string }) {
+function TapRow({ text, ts, source = 'Canvas' }: { text: string; ts: string; source?: string }) {
   return (
     <div className="chat-event chat-tap" role="note">
       <div className="chat-event-line tiny">
-        <span className="chat-src">Canvas</span>
+        <span className="chat-src">{source}</span>
         <span className="chat-event-text">{text}</span>
         <span className="chat-event-time">{timeOf(ts)}</span>
       </div>
@@ -1150,6 +1152,26 @@ export function ChatThread({
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
           if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} />
           const l = r.line!
+          const decision = l.direction === 'out' ? parseDecision(l.decision) : null
+          if (decision) {
+            return (
+              <div key={r.key} className="chat-row out chat-decision" data-line-id={l.id}>
+                <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />
+                <div className="chat-col">
+                  <DecisionCard decision={decision} state={cardState(shown, l.id)} readOnly={readOnly || !(composer || attach)}
+                    onAnswer={choice => api.chatAnswer(bot, thread, l.id, choice).then(() => { pinned.current = true; botWork.ask() })}
+                    onSomethingElse={() => setReplyFocus(n => n + 1)} />
+                  <div className="chat-meta tiny faint">{botLabel}{timeOf(l.ts) ? ` · ${timeOf(l.ts)}` : ''}</div>
+                </div>
+              </div>
+            )
+          }
+          // A tap on a card: the card shows it; only when the card is not loaded does a slim row say it.
+          if (l.direction === 'in' && l.replyTo && tappedChoice(l, l.replyTo) !== null) {
+            if (held.has(l.replyTo)) return null
+            const words = answerWords(lineText(l))
+            if (words) return <TapRow key={r.key} source="Card" text={`Answered: ${words}`} ts={l.ts} />
+          }
           const tap = l.direction === 'in' ? parseTap(lineText(l)) : null
           if (tap) return <TapRow key={r.key} text={tapRowText(tap, canvasMessages)} ts={l.ts} />
           if (l.direction === 'in' && isRefreshMessage(lineText(l))) return <TapRow key={r.key} text="Asked for a refresh" ts={l.ts} />
@@ -1208,7 +1230,7 @@ export function ChatThread({
         thread={thread}
         composer={composer && !readOnly}
         attach={attach && !readOnly}
-        placeholder="Message"
+        placeholder={openCard(shown) ? ANSWER_HINT : 'Message'}
         label={`Message ${botLabel}`}
         onSent={(id, text) => { pinned.current = true; markRead(); onSent?.(id, text) }}
         sender={sender}

@@ -67,7 +67,7 @@ describe('a web message to a provider bot', () => {
     // What the model is told, and can call.
     const mcp = read(f('mcp.jsonl')).split('\n').filter(Boolean).map(l => JSON.parse(l))
     const [told, tools] = [mcp.find(m => m.id === 1).result.instructions as string, mcp.find(m => m.id === 2).result.tools as { name: string }[]]
-    expect(tools.map(t => t.name)).toEqual(replies === 'tool' ? ['reply', 'react', 'canvas'] : [])
+    expect(tools.map(t => t.name)).toEqual(replies === 'tool' ? ['reply', 'react', 'ask', 'canvas'] : [])
     if (replies === 'tool') expect(told).toContain('call the `reply` tool')
     else {
       expect(told).toContain('Answer in plain text')

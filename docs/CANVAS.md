@@ -7,6 +7,10 @@ tab, and it is not there at all until the bot puts something up.
 
 ![A bot's Chat with its canvas beside it: two numbers and three things to tap](media/canvas-a2ui-desktop.webp)
 
+The canvas is for bigger things to look at: a dashboard page, numbers, pictures. A plain
+decision ("post this now?") goes in the conversation itself, as a card the bot posts with its
+`ask` tool; see [Decision cards in the chat](#decision-cards-in-the-chat).
+
 ## The tool
 
 Every bot on the web channel has one tool, `canvas`:
@@ -151,7 +155,30 @@ Wide screens show the same call screen: ![The same on a wide screen](media/canva
 
 ![A page of the dashboard as the canvas on a phone](media/canvas-view-phone.webp)
 
-## A decision card
+## Decision cards in the chat
+
+The web channel's `ask` tool puts one question into the conversation as a card, like a message:
+the question as its heading, an optional line of context, up to three lettered choices (A, B, C)
+and a quiet "Something else" that only puts the cursor in the message box. It is saved in the
+thread, so it stays in the history next to what it is about. While it is the newest message the
+message box reads "Answer, or say anything else".
+
+```json
+{"thread":"voice","question":"Post this to the garden club newsletter now?","context":"It goes out to the 140 members on the club list.","choices":["Yes, post it","Make changes first"],"recommended":"A"}
+```
+
+A tap reaches the bot as the person's message, replying to the card: `[card answer: A. Yes, post it]`.
+Typing a message instead answers the card too. Once answered, the card shows the answer and its
+buttons are off; the dashboard takes one answer per card (`POST /api/chat/<bot>/threads/<thread>/answer`
+with `{ card, choice }`, 409 once answered).
+
+![A decision card in the chat on a phone: the question, a line of context, choices A and B, Something else](media/chat-decision-phone.webp)
+![The same card after tapping A: the answer marked, the buttons off](media/chat-decision-answered-phone.webp)
+![A decision card in the chat on a desktop](media/chat-decision-desktop.webp)
+
+## A decision card on the canvas
+
+For a decision with numbers to look at, a canvas card can hold them.
 
 The bot's tool description and the built-in skill give every bot the same rules for a card:
 one heading (the question), at most two short facts (best a before/after pair of Metrics),

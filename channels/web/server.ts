@@ -41,6 +41,10 @@
  * human's conversation: it writes `canvas.json` next to the threads, and the dashboard's daemon
  * shows it. A tap on it arrives like any message from the human.
  *
+ * DECISION CARDS (./ask.ts). The `ask` tool puts a question with up to three lettered choices
+ * INTO the thread, as an "out" line with a `decision` field (src/lib/channels/chat-decision.ts);
+ * the dashboard draws it like a message, and a tap comes back as the human's "in" line replying to it.
+ *
  * INJECT MODE (./inject.ts, BOT_CHANNEL_DELIVERY=inject): the same envelope typed
  * into the bot's tmux session, for a Claude Code that ignores notifications.
  *
@@ -58,6 +62,7 @@ import { channelEnvelope, inject } from './inject.ts'
 import { copyOutboundFiles, withMarkers } from './outbound.ts'
 import { describePolicy, resolveFilePolicy } from './file-policy.ts'
 import { CANVAS_TOOL, runCanvas } from './canvas.ts'
+import { ASK_TOOL, runAsk } from './ask.ts'
 import { botReactionLine, fromHost, hasMessage, hostNote, isMessageId, isReactionEmoji, reactionDeliveries } from './reactions.ts'
 import { parseSurface } from '../../src/lib/channels/surface.ts'
 import { isReplyTo, replyNoteFor, validReplyTo } from '../../src/lib/channels/chat-reply.ts'
@@ -227,7 +232,9 @@ const mcp = new StdioMcpServer(
       '',
       'REACTIONS. When the human taps an emoji on a message you get a short note like `[reaction 👍 on your message "…"]` — an acknowledgment, not a question; do not reply to it unless it answers something you asked. To react yourself (e.g. a quick 👍 instead of a "got it" reply), call `react` with { thread, message_id, emoji } — message_id is the `id` of the message you are reacting to.',
       '',
-      'THE CANVAS. The `canvas` tool puts something beside their conversation for them to look at: a page of the dashboard, or a small A2UI surface (for a decision: the question as a heading, at most two facts, one line of what the main button does, a link, one primary button; the reasons go in your reply). A message like `[canvas tap: pick on b1 — {"item":"one"}]` is the human tapping something you put there; it is the human talking, answer it as you would a spoken request.',
+      'DECISIONS. To ask the human to choose (yes or no, which option, go ahead or not), use the `ask` tool: a card INSIDE the conversation with the question and up to 3 lettered choices (A, B, C), plus a "Something else" that lets them type. Give the reasons in a `reply` first. Their tap arrives as a message replying to the card, like `[card answer: A. Yes, post it]`; a typed message answers it too.',
+      '',
+      'THE CANVAS. The `canvas` tool puts something bigger beside their conversation for them to look at: a page of the dashboard, numbers, a status list, pictures, as a small A2UI surface. Keep decisions in the chat with `ask`. A message like `[canvas tap: pick on b1 — {"item":"one"}]` is the human tapping something you put there; it is the human talking, answer it as you would a spoken request.',
       '',
       BLOCKED_NOTE,
     ]).join('\n'),
@@ -279,6 +286,7 @@ const TOOLS = [
       required: ['thread', 'message_id', 'emoji'],
     },
   },
+  ASK_TOOL,
   CANVAS_TOOL,
 ]
 
@@ -353,6 +361,7 @@ async function react(args: { thread?: unknown; message_id?: unknown; emoji?: unk
 mcp.onRequest('tools/call', async req => {
   if (req.params.name === 'react') return react((req.params.arguments || {}) as Record<string, unknown>)
   if (req.params.name === 'canvas') return runCanvas(req.params.arguments, { dir: CHAT_DIR, bot: SELF })
+  if (req.params.name === 'ask') return runAsk(req.params.arguments, { append: (t, rec) => keepLine(threadFile(t), rec), sanitize: sanitizeId })
   if (req.params.name !== 'reply') throw new Error(`unknown tool: ${req.params.name}`)
   const args = (req.params.arguments || {}) as { text?: string; thread?: string; files?: unknown; reply_to?: unknown; priority?: unknown }
   let text = String(args.text ?? '')
