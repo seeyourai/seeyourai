@@ -149,7 +149,7 @@ describe('what the server serves', () => {
     expect(parts[0]).toMatchObject({ kind: 'image', url: '/api/chat/helperbot/attachments/tg-aa.png' })
     expect(gone).toEqual([{ name: 'x.png', note: 'missing' }])
     // a bot on another computer goes through the proxy's address
-    expect((mediaParts('helperbot@demo-m1', [{ id: 'tg-aa.mp4', name: 'c', kind: 'video' }]).parts[0] as { url: string }).url).toBe('/api/chat/helperbot%40demo-m1/attachments/tg-aa.mp4')
+    expect((mediaParts('helperbot@demo-mac', [{ id: 'tg-aa.mp4', name: 'c', kind: 'video' }]).parts[0] as { url: string }).url).toBe('/api/chat/helperbot%40demo-mac/attachments/tg-aa.mp4')
   })
 })
 

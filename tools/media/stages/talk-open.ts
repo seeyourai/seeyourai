@@ -1,10 +1,10 @@
 // Talk opens at once, and a bot's Chat timeline. On demo-host: helperbot and gardenbot running,
-// notesbot stopped; one other computer, demo-m1, with buildbot, "discovered" and answered
+// notesbot stopped; one other computer, demo-mac, with buildbot, "discovered" and answered
 // in-process. helperbot has a voice thread and a transcript holding the operator's own Telegram
 // chat (Alex, whose id is the home's admin id), another person's Telegram, mail and schedule
 // traffic around it. (The scenes that picture the bot list still coming hold it in the browser.)
-// demo-m1 answers for buildbot too: its web chat and what it did on Telegram, mail and schedules,
-// read through this dashboard (the remote bot page, /bot/buildbot@demo-m1).
+// demo-mac answers for buildbot too: its web chat and what it did on Telegram, mail and schedules,
+// read through this dashboard (the remote bot page, /bot/buildbot@demo-mac).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,7 +13,7 @@ import { timestamp } from '../../../src/lib/core/log.ts'
 import { HOUR, hostStandIns, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const BOT = 'helperbot'
-const PEER = 'demo-m1'
+const PEER = 'demo-mac'
 const PEER_IP = '100.64.0.2'
 const BOTS = [
   { name: 'helperbot', pane: 1000, running: true },
@@ -98,12 +98,12 @@ export async function serve(ctx: StageCtx): Promise<void> {
     // Each pane shows Claude Code at its input box.
     capture: () => ['> What is on the list for this afternoon?', '', '⏺ Three things: water the tomatoes, reply to the plumber, and pick up the parcel.', '', '────────────────────────────────────────────', '❯ ', '────────────────────────────────────────────'].join('\n'),
     remotePeers: async () => [peer],
-    // demo-m1's own answers (only ever asked here, in-process).
+    // demo-mac's own answers (only ever asked here, in-process).
     remoteFetch: async (u: string, init?: RequestInit) => peerAnswer(new URL(u).pathname, init?.method ?? 'GET', ctx.now),
   })
 }
 
-/** demo-m1: its fleet, and buildbot's voice thread and other channels. */
+/** demo-mac: its fleet, and buildbot's voice thread and other channels. */
 function peerAnswer(path: string, method: string, now: number): Response {
   const at = (min: number) => new Date(now - 40 * MIN + min * 60_000).toISOString()
   if (path === '/api/fleet') return Response.json({ bots: [{ bot: 'buildbot', running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }] }] })

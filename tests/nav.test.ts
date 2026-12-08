@@ -139,7 +139,7 @@ describe('no bottom tab bar', () => {
   const ROUTES = [
     '/', '/new', '/new?made=helperbot', '/setup', '/setup?on=ollama', '/nowhere', '/agenda', '/schedules/alpha/plant-check',
     '/bot/helperbot', '/bot/helperbot/chat', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory?path=notes', '/bot/helperbot/settings',
-    '/bot/helperbot%40demo-m1', '/bot/helperbot%40demo-m1/board',
+    '/bot/helperbot%40demo-mac', '/bot/helperbot%40demo-mac/board',
     '/talk', '/talk?bot=helperbot&mode=chat',
     ...PAGES.map(p => p.path),
   ]
@@ -195,7 +195,7 @@ describe('no bottom tab bar', () => {
   })
 
   test("a bot's page has the bot in the header (picture, name@host, Call and Text); no other page does", () => {
-    for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/bot/helperbot%40demo-m1']) {
+    for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/bot/helperbot%40demo-mac']) {
       const html = layout(href)
       const header = html.slice(html.indexOf('<header class="topbar">'), html.indexOf('</header>'))
       expect(header).toContain('data-testid="topbar-bot"')
@@ -203,7 +203,7 @@ describe('no bottom tab bar', () => {
       expect(header).toMatch(/<h1 class="topbar-bot-name"[^>]*>helperbot<span class="botname-host">@/)
       expect(header).not.toContain('nav-current')
     }
-    expect(layout('/bot/helperbot%40demo-m1')).toContain('>helperbot<span class="botname-host">@demo-m1</span>')
+    expect(layout('/bot/helperbot%40demo-mac')).toContain('>helperbot<span class="botname-host">@demo-mac</span>')
     for (const href of ['/', '/activity', '/talk?bot=helperbot', '/new']) {
       const html = layout(href)
       expect(html).not.toContain('topbar-bot')

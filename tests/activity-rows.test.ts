@@ -25,7 +25,7 @@ const EVENTS: ActivityEvent[] = [
   { ts: at(9), bot: 'homebot', kind: 'system', text: 'channel check: telegram FAILED TO SPAWN … GIVING UP on channel restarts.', problem: 'Channel gave up' },
   { ts: at(40), bot: 'homebot', kind: 'system', text: 'launching: claude' },
   { ts: at(50), bot: 'helperbot', kind: 'mail', text: 'homebot has not read it: can you tell the owner?', peer: 'homebot', state: 'pending', problem: 'Not picked up' },
-  { ts: at(70), bot: 'codebot@demo-m1', kind: 'mail', text: 'build is green', peer: 'helperbot', state: 'processed' },
+  { ts: at(70), bot: 'codebot@demo-mac', kind: 'mail', text: 'build is green', peer: 'helperbot', state: 'processed' },
 ]
 
 describe('the filters', () => {
@@ -49,7 +49,7 @@ describe('the filters', () => {
   })
 
   test('the bot filter offers every sender and recipient', () => {
-    expect(activityBots(EVENTS)).toEqual(['codebot@demo-m1', 'helperbot', 'homebot', 'researchbot'])
+    expect(activityBots(EVENTS)).toEqual(['codebot@demo-mac', 'helperbot', 'homebot', 'researchbot'])
   })
 
   test('a kind the list does not know yet shows under its own name', () => {

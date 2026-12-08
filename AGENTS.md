@@ -57,6 +57,8 @@ green (see the testing convention below — real behavior, not syntax-only).
   chat IDs, tokens, or other personal specifics in the committed tree. Anything
   identity-like lives in a bot's gitignored `config/bot.env` or its encrypted
   brain — never here. Examples use generic placeholders (`mybot`, `BOTNAME`).
+  Example computers and bots are invented, generic names (`demo-host`, `demo-mac`,
+  `demo-linux`, `helperbot`), never a specific chip or model and never a real setup.
 - **TypeScript on Bun, cross-platform.** Code is TS in `src/`, run with Bun;
   keep it portable across macOS and Linux. Prefer Bun/Node APIs over shelling
   out, but subprocess calls (git, tmux, launchctl/systemctl) go through

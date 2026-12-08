@@ -147,7 +147,7 @@ describe('keeping one: PUT /api/bot/<bot>/avatar-still', () => {
     }
     expect(readdirSync(dir).sort()).toEqual(['CLAUDE.md', AVATAR_FILE])
     expect((await put('helperbot', webp())).status).toBe(200)
-    expect((await call('helperbot', {}, { access: 'host', via: 'host', host: { name: 'demo-m1', aliases: [] }, signIn: true })).status).toBe(200)
+    expect((await call('helperbot', {}, { access: 'host', via: 'host', host: { name: 'demo-mac', aliases: [] }, signIn: true })).status).toBe(200)
   })
 
   test('a bad name, an unknown bot, another method', async () => {
@@ -247,7 +247,7 @@ describe('a bot on another computer', () => {
     expect(ok.status).toBe(200)
     expect(ok.headers.get('content-type')).toBe('image/webp')
     expect((await web(new Request(path), { access: 'login', via: 'login', signIn: true }))!.status).toBe(403)
-    expect((await web(new Request(path), { access: 'host', via: 'host', host: { name: 'demo-m1', aliases: [], chat: true }, signIn: true }))!.status).toBe(403)
+    expect((await web(new Request(path), { access: 'host', via: 'host', host: { name: 'demo-mac', aliases: [], chat: true }, signIn: true }))!.status).toBe(403)
     expect((await web(new Request('http://h/api/bot/helperbot%40demo-host.example.com/avatar-still'), FULL))!.status).toBe(400)
     expect(pe.seen.length).toBe(1)
   })
@@ -256,7 +256,7 @@ describe('a bot on another computer', () => {
     const r = (m: string, p: string) => hostRoute(m, new URL(`http://100.64.0.1:4300${p}`))
     expect(r('GET', '/api/bot/helperbot/avatar-still')).toBe('describe')
     expect(r('PUT', '/api/bot/helperbot/avatar-still')).toBeNull()
-    expect(r('GET', '/api/bot/helperbot%40demo-m1/avatar-still')).toBeNull()
+    expect(r('GET', '/api/bot/helperbot%40demo-mac/avatar-still')).toBeNull()
   })
 
   test("its host's list carries the version over; anything not shaped like one is dropped", async () => {
@@ -270,7 +270,7 @@ describe('a bot on another computer', () => {
 describe('what is drawn', () => {
   test('a chosen avatar with a still of its own: that still, at an address with its version', () => {
     expect(decidePicture({ bot: 'helperbot', picture: 'avatar', still: 'v1' })).toEqual({ kind: 'avatar', frame: stillFor('helperbot'), chosen: true, own: '/api/bot/helperbot/avatar-still?v=v1' })
-    expect(ownStillUrl('helperbot@demo-m1', 'v1')).toBe('/api/bot/helperbot%40demo-m1/avatar-still?v=v1')
+    expect(ownStillUrl('helperbot@demo-mac', 'v1')).toBe('/api/bot/helperbot%40demo-mac/avatar-still?v=v1')
     // Without one: Eye-bot, as before. Another choice: the still is not used.
     expect(decidePicture({ bot: 'helperbot', picture: 'avatar' })).not.toHaveProperty('own')
     expect(decidePicture({ bot: 'helperbot', picture: 'emoji:🦊:teal', still: 'v1' })).toMatchObject({ kind: 'emoji' })
@@ -285,12 +285,12 @@ describe('what is drawn', () => {
   })
 
   test("the page's list feeds it, for this computer's bots and another's", () => {
-    registerPictures([{ bot: 'stillbot', picture: 'avatar', avatarStill: 'v2' }, { bot: 'stillfarbot@demo-m1', picture: 'avatar', avatarStill: 'v3' }])
+    registerPictures([{ bot: 'stillbot', picture: 'avatar', avatarStill: 'v2' }, { bot: 'stillfarbot@demo-mac', picture: 'avatar', avatarStill: 'v3' }])
     expect(botPictureOf('stillbot')).toEqual({ picture: 'avatar', emoji: '', still: 'v2' })
     expect(html({ bot: 'stillbot' })).toContain('data-own="yes"')
-    expect(html({ bot: 'stillfarbot', host: 'demo-m1' })).toContain('data-own="yes"')
+    expect(html({ bot: 'stillfarbot', host: 'demo-mac' })).toContain('data-own="yes"')
     // The still went (Use default): Eye-bot again.
-    registerPictures([{ bot: 'stillbot', picture: 'avatar' }, { bot: 'stillfarbot@demo-m1' }])
+    registerPictures([{ bot: 'stillbot', picture: 'avatar' }, { bot: 'stillfarbot@demo-mac' }])
     expect(html({ bot: 'stillbot' })).not.toContain('data-own')
   })
 })

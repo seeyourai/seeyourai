@@ -35,20 +35,20 @@ describe('what a row knows', () => {
     expect(rowFacts(bot('a'), verdict('a', 'stuck'), null, null)).toMatchObject({ kind: 'needs', needsYou: true, waiting: 0 })
     expect(rowFacts(bot('a'), verdict('a', 'ready'), null, [{ bot: 'a', title: 'Pick a date' }, { bot: 'b', title: 'x' }])).toMatchObject({ kind: 'online', needsYou: true, waiting: 1 })
     expect(rowFacts(bot('a'), verdict('a', 'ready'), null, [])).toMatchObject({ needsYou: false })
-    const away = bot('codebot@demo-m1', { remote: { host: 'demo-m1', bot: 'codebot', reachable: false, seenAt: iso(60) } })
-    expect(rowFacts(away, null, null, [{ bot: 'codebot', host: 'demo-m1', title: 'x' }])).toMatchObject({ kind: 'offline', needsYou: false, waiting: 1 })
+    const away = bot('codebot@demo-mac', { remote: { host: 'demo-mac', bot: 'codebot', reachable: false, seenAt: iso(60) } })
+    expect(rowFacts(away, null, null, [{ bot: 'codebot', host: 'demo-mac', title: 'x' }])).toMatchObject({ kind: 'offline', needsYou: false, waiting: 1 })
   })
 
   test('the card it is on comes from its own board, a bot elsewhere matched by its computer too', () => {
     const work = [
       { bot: 'helperbot', now: [{ title: 'Order new soil sensor batteries' }, { title: 'second' }] },
-      { bot: 'helperbot', host: 'demo-m1', now: [{ title: 'Not this one' }] },
-      { bot: 'codebot', host: 'demo-m1', now: [{ title: 'Fix the gate reminder time' }] },
+      { bot: 'helperbot', host: 'demo-mac', now: [{ title: 'Not this one' }] },
+      { bot: 'codebot', host: 'demo-mac', now: [{ title: 'Fix the gate reminder time' }] },
       { bot: 'researchbot', now: [] },
     ]
     expect(rowFacts(bot('helperbot'), null, work, null).nowTitle).toBe('Order new soil sensor batteries')
     expect(rowFacts(bot('researchbot'), null, work, null).nowTitle).toBeNull()
-    const remote = bot('codebot@demo-m1', { remote: { host: 'demo-m1', bot: 'codebot', reachable: true, seenAt: iso(1) } })
+    const remote = bot('codebot@demo-mac', { remote: { host: 'demo-mac', bot: 'codebot', reachable: true, seenAt: iso(1) } })
     expect(rowFacts(remote, null, work, null).nowTitle).toBe('Fix the gate reminder time')
   })
 
@@ -103,9 +103,9 @@ describe('the order', () => {
     const here = [bot('helperbot'), bot('researchbot')]
     const one = homeGroups({ bots: here }, [{ name: 'demo-host', self: true }])
     expect(listSections(one)).toEqual([{ host: null, bots: one[0]!.bots }])
-    const away = bot('codebot@demo-m1', { remote: { host: 'demo-m1', bot: 'codebot', reachable: true, seenAt: iso(1) } })
+    const away = bot('codebot@demo-mac', { remote: { host: 'demo-mac', bot: 'codebot', reachable: true, seenAt: iso(1) } })
     const two = homeGroups({ bots: [...here, away] }, [{ name: 'demo-host', self: true }])
-    expect(listSections(two).map(s => [s.host, s.bots.length])).toEqual([['demo-host', 2], ['demo-m1', 1]])
+    expect(listSections(two).map(s => [s.host, s.bots.length])).toEqual([['demo-host', 2], ['demo-mac', 1]])
     // A computer with no bots is not a section of its own.
     expect(listSections(homeGroups({ bots: [away] }, [{ name: 'demo-host', self: true }])).map(s => s.host)).toEqual([null])
   })
@@ -116,8 +116,8 @@ describe('where a row goes', () => {
     expect(switchHref(bot('researchbot'), { kind: 'bot', bot: 'helperbot', botTab: 'board' })).toBe('/bot/researchbot/board')
     expect(switchHref(bot('researchbot'), { kind: 'tab' })).toBe('/bot/researchbot')
     expect(switchHref(bot('researchbot'), { kind: 'task', bot: 'helperbot' })).toBe('/bot/researchbot')
-    expect(switchHref(bot('codebot@demo-m1', { remote: { host: 'demo-m1', bot: 'codebot', reachable: true, seenAt: iso(1) } }), { kind: 'tab' })).toBe('/talk?bot=codebot%40demo-m1')
-    expect(switchHref(bot('codebot@demo-m1', { remote: { host: 'demo-m1', bot: 'codebot', reachable: false, seenAt: iso(1) } }), { kind: 'tab' })).toBeUndefined()
+    expect(switchHref(bot('codebot@demo-mac', { remote: { host: 'demo-mac', bot: 'codebot', reachable: true, seenAt: iso(1) } }), { kind: 'tab' })).toBe('/talk?bot=codebot%40demo-mac')
+    expect(switchHref(bot('codebot@demo-mac', { remote: { host: 'demo-mac', bot: 'codebot', reachable: false, seenAt: iso(1) } }), { kind: 'tab' })).toBeUndefined()
   })
 
   test('the open bot is the one whose page or card is shown', () => {

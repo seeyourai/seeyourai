@@ -42,8 +42,8 @@ const names = async (dir: string, d: string) => (await readdir(join(dir, 'backlo
 
 describe('the prefix a name gives', () => {
   test('examples', () => {
-    const got = Object.fromEntries(['helperbot', 'researchbot', 'demo-bot', 'kid-1a2b3c4d', 'm1bot', 'a'].map(n => [n, defaultPrefix(n)]))
-    expect(got).toEqual({ helperbot: 'HELP', researchbot: 'RSRCH', 'demo-bot': 'DEMO', 'kid-1a2b3c4d': 'KID1A', m1bot: 'M1', a: 'ABOT' })
+    const got = Object.fromEntries(['helperbot', 'researchbot', 'demo-bot', 'kid-1a2b3c4d', 'gardenbot', 'a'].map(n => [n, defaultPrefix(n)]))
+    expect(got).toEqual({ helperbot: 'HELP', researchbot: 'RSRCH', 'demo-bot': 'DEMO', 'kid-1a2b3c4d': 'KID1A', gardenbot: 'GARD', a: 'ABOT' })
   })
   test('more names: words, long names, odd characters', () => {
     expect(defaultPrefix('weather-report-helper')).toBe('WRH')

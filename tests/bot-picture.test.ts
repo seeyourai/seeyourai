@@ -80,7 +80,7 @@ describe('what a picture may be', () => {
   })
   test('initials: the first two letters of the name, never of the host', () => {
     expect(initialsOf('helperbot')).toBe('HE')
-    expect(initialsOf('farbot@demo-m1')).toBe('FA')
+    expect(initialsOf('farbot@demo-mac')).toBe('FA')
     expect(initialsOf('x')).toBe('X')
     expect(initialsOf('_9-ab')).toBe('9A')
   })
@@ -129,7 +129,7 @@ describe('BotPicture, drawn on the server', () => {
     expect(h).not.toContain('<canvas')
   })
   test('nothing set: two letters, marked as not chosen', () => {
-    const h = html({ bot: 'farbot', host: 'demo-m1' })
+    const h = html({ bot: 'farbot', host: 'demo-mac' })
     expect(h).toContain('data-chosen="no"')
     expect(h).toMatch(/>FA</)
   })
