@@ -53,7 +53,8 @@ export const SPOKEN_SUFFIX = spokenNote({ mode: 'live', spokenReply: true })
 
 // Any note above, or an older one: matched by shape, so a thread keeps its titles whichever wording was sent.
 const NOTE_RE = /\n\n\(spoken on [^\n]*transcribed locally[^\n]*\)$/
-export const stripSuffix = (t: string) => t.replace(NOTE_RE, '')
+const INTERRUPTED_RE = /^\[you were interrupted(?: before they heard any of your reply|: [^\n]*)\]\n/
+export const stripSuffix = (t: string) => t.replace(INTERRUPTED_RE, '').replace(NOTE_RE, '')
 
 const CHAT_PICTURE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,120}\.(png|jpe?g|gif|webp)$/i
 

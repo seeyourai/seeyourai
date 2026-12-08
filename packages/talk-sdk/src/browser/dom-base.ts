@@ -78,6 +78,9 @@ export function createDomSpeech(render: SpeechOutputs['render']): SpeechOutputs 
     clockFor(clip) {
       return () => (el && current === clip && !el.paused ? el.currentTime : -1)
     },
+    durationFor(clip) {
+      return () => (el && current === clip && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : -1)
+    },
     hasBrowser: () => 'speechSynthesis' in window,
     browser(text, pitch, rate, live) {
       return new Promise<void>(resolve => {
