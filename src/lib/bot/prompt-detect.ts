@@ -12,6 +12,7 @@ export type PromptKind =
   | 'computer-use-access'
   | 'folder-trust'
   | 'dev-channels'
+  | 'browser-connect'
   | 'mcp-approval'
   | 'tool-permission'
   | 'feedback'
@@ -45,9 +46,16 @@ export function looksBlockedOnPrompt(pane: string): boolean {
     /Do you want to (proceed|continue|allow|create|make|run|trust)/i.test(pane) ||
     pane.includes('Would you like to proceed') ||
     /request_access|control your (computer|desktop|screen)|grant\b.*\b(access|control)/i.test(pane) ||
-    /How is Claude doing this session/i.test(pane)
+    /How is Claude doing this session/i.test(pane) ||
+    BROWSER_CONNECT.test(pane) ||
+    // Any other numbered menu with the cursor on it and a dialog footer: unknown, but blocking.
+    (/^\s*❯\s*1[.)]\s/m.test(pane) && /Enter to select|Esc to (cancel|exit|go back)/i.test(pane))
   )
 }
+
+// Claude Code's offer to use the person's own Chrome ("Claude in Chrome"). Matched loosely on the
+// product name beside a question, since the exact wording changes between versions.
+const BROWSER_CONNECT = /(Claude in Chrome|connected browser|your (own )?(Chrome )?browser)[^\n]*\?|(enable|connect|use|allow)[^\n]{0,40}Claude in Chrome/i
 
 const MCP_APPROVAL = /Esc to reject all|New MCP servers? found in \.mcp\.json|MCP servers? found in this project/
 
@@ -56,6 +64,7 @@ function detectKind(pane: string): PromptKind {
   if (/request_access|control your (computer|desktop|screen)|grant\b.*\b(access|control)|computer.use/i.test(pane)) {
     return 'computer-use-access'
   }
+  if (BROWSER_CONNECT.test(pane)) return 'browser-connect'
   if (/trust this folder|Is this a project you created or one you trust/i.test(pane)) return 'folder-trust'
   if (/Loading development channels/i.test(pane)) return 'dev-channels'
   if (/How is Claude doing this session/i.test(pane)) return 'feedback'
@@ -73,6 +82,8 @@ function summarize(kind: PromptKind): string {
       return 'Trusting a project folder — lets the agent read, write, and execute files in it.'
     case 'dev-channels':
       return 'Loading development channels (e.g. mail / web) into the session.'
+    case 'browser-connect':
+      return 'Letting the bot use the person\'s own Chrome browser (Claude in Chrome). Bots use the headless browser tools, so the safe answer is No.'
     case 'mcp-approval':
       return 'Enabling the MCP servers of the project\'s .mcp.json. Rejecting one keeps it off for every bot in that repository until it is taken out of disabledMcpjsonServers.'
     case 'tool-permission':
@@ -225,3 +236,20 @@ export function statusLines(paneWithEscapes: string): { above: string[]; footer:
 }
 
 export const inputBoxState = (paneWithEscapes: string) => inputBox(paneWithEscapes).state
+
+/**
+ * The keys that choose the SAFE option ("No ...", "Don't ...") of the menu on screen, from where its
+ * cursor is: Down to it, then Enter. Null when no such option can be read, so nothing is pressed.
+ * Never picks a "Yes" or an allow.
+ */
+export function safeAnswerKeys(pane: string): Array<'Down' | 'Enter'> | null {
+  const opts: Array<{ n: number; label: string; selected: boolean }> = []
+  for (const raw of pane.split('\n')) {
+    const m = raw.match(/^\s*([❯>›→])?\s*(\d+)[.)]\s+(.+?)\s*$/)
+    if (m) opts.push({ n: Number(m[2]), label: m[3]!, selected: !!m[1] })
+  }
+  const cur = opts.findIndex(o => o.selected)
+  const safe = opts.findIndex(o => /^(no\b|don'?t\b|do not\b|never\b|skip\b)/i.test(o.label))
+  if (cur < 0 || safe < 0 || safe < cur) return null
+  return [...Array<'Down'>(safe - cur).fill('Down'), 'Enter']
+}

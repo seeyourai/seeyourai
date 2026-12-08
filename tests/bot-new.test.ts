@@ -158,7 +158,7 @@ describe('create', () => {
     const dir = join(home, 'bots', 'scout')
     expect(r).toEqual({ name: 'scout', dir, envPath: join(bh, 'bots', 'scout.env'), shortcut: { link: join(bin, 'scout') }, warnings: [] })
     expect(envOf().BOT_DIR).toBe(dir)
-    expect(envOf().BOT_CMD).toBe('claude --permission-mode auto --remote-control --dangerously-load-development-channels server:mail server:web')
+    expect(envOf().BOT_CMD).toBe('claude --permission-mode auto --no-chrome --remote-control --dangerously-load-development-channels server:mail server:web')
     expect(statSync(r.envPath).mode & 0o777).toBe(0o600)
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.'))
     expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(false)

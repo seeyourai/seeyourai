@@ -12,7 +12,7 @@ import { execCapture } from '../src/lib/system/proc.ts'
 
 const ROOT = join(import.meta.dir, '..')
 const CLI = join(ROOT, 'src', 'cli.ts')
-const GOOD_CMD = 'claude --strict-mcp-config --mcp-config .mcp.json --allowedTools mcp__web__reply,mcp__web__react'
+const GOOD_CMD = 'claude --no-chrome --strict-mcp-config --mcp-config .mcp.json --allowedTools mcp__web__reply,mcp__web__react'
 
 type Model = { name: string; ctx?: number | 'unknown'; tools?: boolean; cloud?: boolean }
 const DEFAULTS: Model[] = [{ name: 'big:latest', ctx: 65536 }, { name: 'small:1b', ctx: 8192 }, { name: 'plain:2b' }, { name: 'mute:1b', ctx: 40960, tools: false }, { name: 'shy:1b', ctx: 'unknown' }, { name: 'far:cloud', ctx: 65536, cloud: true }]
@@ -68,7 +68,7 @@ const refused = async (p: Promise<unknown>, why: RegExp | string, kept: string[]
 describe('what comes out', () => {
   test('with thinking off, as docs/OLLAMA.md has it', async () => {
     await add({ model: 'big', replies: 'text', noThinking: true })
-    expect(env().BOT_CMD).toStartWith(`${THINKING_OFF} claude --strict-mcp-config`)
+    expect(env().BOT_CMD).toStartWith(`${THINKING_OFF} claude --no-chrome --strict-mcp-config`)
     expect(readFileSync(join(ROOT, 'docs', 'OLLAMA.md'), 'utf8')).toContain(`BOT_CMD='${THINKING_OFF} claude `)
     const s = await readProviderState({ envPath: envFile(), bot: 'pip', seeyouraiHome: home, harnessDir: ROOT })
     expect(s).toMatchObject({ replies: 'text', notes: [] })
