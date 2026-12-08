@@ -7,7 +7,10 @@
 import { execCapture } from '../system/proc.ts'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { X509Certificate } from 'node:crypto'
+import { hostname as osHostname, networkInterfaces } from 'node:os'
 import { writeFileAtomic } from '../core/atomic-write.ts'
+import { generateSelfSignedCert } from './x509-self-signed.ts'
 
 /** How long before expiry we start trying to renew. */
 export const RENEW_WHEN_DAYS_LEFT = 30
@@ -112,7 +115,9 @@ export async function diagnoseTls(): Promise<TlsDiagnosis> {
         '  Install: https://tailscale.com/download — then run this again.\n' +
         '  Without Tailscale the dashboard stays HTTP on localhost. To reach it from\n' +
         '  another machine on your LAN, set SEEYOURAI_TRUSTED_CIDRS (e.g. 192.168.1.0/24)\n' +
-        '  — but understand that exposes the API, which can read bot tokens.',
+        '  — but understand that exposes the API, which can read bot tokens.\n' +
+        '  Or for HTTPS on your LAN without Tailscale (browser warns once, no passkeys):\n' +
+        '    seeyourai tls setup --self-signed',
     }
   }
   const st = await execCapture(['tailscale', 'status', '--json']).catch(() => null)
@@ -144,6 +149,197 @@ export async function diagnoseTls(): Promise<TlsDiagnosis> {
   return { ok: true, domain }
 }
 
+export type TlsSource = {
+  kind: 'tailscale' | 'self-signed'
+  createdAt?: string
+}
+
+export async function readTlsSource(tlsDir: string): Promise<TlsSource | null> {
+  const raw = await readFile(join(tlsDir, 'source.json'), 'utf8').catch(() => null)
+  if (!raw) return null
+  try {
+    const j = JSON.parse(raw) as { kind?: unknown; createdAt?: unknown }
+    if (j.kind === 'tailscale' || j.kind === 'self-signed') {
+      return { kind: j.kind, ...(typeof j.createdAt === 'string' ? { createdAt: j.createdAt } : {}) }
+    }
+  } catch {
+    // ignore corrupt source.json
+  }
+  return null
+}
+
+async function writeTlsSource(tlsDir: string, source: TlsSource): Promise<void> {
+  await writeFileAtomic(join(tlsDir, 'source.json'), JSON.stringify(source, null, 2) + '\n', { mode: 0o644 })
+}
+
+export function isSelfSignedCert(pem: string): boolean {
+  try {
+    const x = new X509Certificate(pem)
+    return x.issuer === x.subject
+  } catch {
+    return false
+  }
+}
+
+/** Non-loopback, non-link-local IPv4 addresses on this computer's interfaces. */
+export function localLanIps(): string[] {
+  const out: string[] = []
+  const ifaces = networkInterfaces()
+  for (const list of Object.values(ifaces)) {
+    for (const addr of list ?? []) {
+      if (addr.family !== 'IPv4' || addr.internal) continue
+      if (addr.address.startsWith('127.') || addr.address.startsWith('169.254.')) continue
+      if (!out.includes(addr.address)) out.push(addr.address)
+    }
+  }
+  return out
+}
+
+/** Hostname variants for self-signed SANs: hostname, short name, <short>.local, localhost. */
+export function localHostnames(hostname = osHostname()): string[] {
+  const clean = hostname.trim().replace(/\.$/, '')
+  const base = clean.replace(/\.local$/i, '')
+  const out = [clean, base, base ? `${base}.local` : '', 'localhost']
+  return [...new Set(out.filter(Boolean))]
+}
+
+/** Which of `lanIps` are NOT covered by `pem`'s SubjectAltName. */
+export function missingCertIps(pem: string, lanIps: string[]): string[] {
+  if (lanIps.length === 0) return []
+  try {
+    const x = new X509Certificate(pem)
+    return lanIps.filter(ip => !x.checkIP(ip))
+  } catch {
+    return []
+  }
+}
+
+export interface SelfSignedSetupOpts {
+  tlsDir: string
+  force?: boolean
+  now?: Date
+  days?: number
+  /** Injectable for tests so nothing inspects the real machine's interfaces. */
+  lanIps?: string[]
+  hostname?: string
+}
+
+export type SelfSignedSetupResult =
+  | {
+      ok: true
+      certPath: string
+      keyPath: string
+      notAfter: Date
+      dnsNames: string[]
+      ipAddresses: string[]
+      replaced?: string
+    }
+  | {
+      ok: false
+      reason: 'existing-cert'
+      existingDescription: string
+    }
+
+function describeExistingCert(pem: string, state: CertState): string {
+  const parts: string[] = []
+  try {
+    const x = new X509Certificate(pem)
+    if (x.subject) parts.push(x.subject.replace(/\n/g, ', '))
+  } catch {
+    // unreadable
+  }
+  if (state.notAfter) parts.push(`expires ${state.notAfter.toISOString().slice(0, 10)}`)
+  return parts.length > 0 ? `existing certificate (${parts.join(', ')})` : 'existing certificate on disk'
+}
+
+/** Generate and write a self-signed certificate for LAN use without Tailscale. */
+export async function provisionSelfSigned(opts: SelfSignedSetupOpts): Promise<SelfSignedSetupResult> {
+  const now = opts.now ?? new Date()
+  const days = opts.days ?? 365
+  const certPath = join(opts.tlsDir, 'cert.pem')
+  const keyPath = join(opts.tlsDir, 'key.pem')
+
+  const existingPem = await readFile(certPath, 'utf8').catch(() => null)
+  let replaced: string | undefined
+  if (existingPem !== null) {
+    const source = await readTlsSource(opts.tlsDir)
+    const isSelf = source ? source.kind === 'self-signed' : isSelfSignedCert(existingPem)
+    if (!isSelf) {
+      const state = await inspectCert(certPath, now)
+      const desc = describeExistingCert(existingPem, state)
+      if (!opts.force) {
+        return { ok: false, reason: 'existing-cert', existingDescription: desc }
+      }
+      replaced = desc
+    }
+  }
+
+  const lanIps = opts.lanIps ?? localLanIps()
+  const dnsNames = localHostnames(opts.hostname)
+  const ipAddresses = [...new Set([...lanIps, '127.0.0.1'])]
+  const commonName = dnsNames[0] ?? 'localhost'
+
+  const { cert, key } = generateSelfSignedCert({
+    commonName,
+    dnsNames,
+    ipAddresses,
+    notBefore: now,
+    days,
+  })
+
+  await mkdir(opts.tlsDir, { recursive: true })
+  await writeFileAtomic(keyPath, key, { mode: 0o600 })
+  await writeFileAtomic(certPath, cert, { mode: 0o644 })
+  await writeTlsSource(opts.tlsDir, { kind: 'self-signed', createdAt: now.toISOString() })
+
+  const notAfter = new Date(now.getTime() + days * 86_400_000)
+  return { ok: true, certPath, keyPath, notAfter, dnsNames, ipAddresses, ...(replaced ? { replaced } : {}) }
+}
+
+export interface TlsSummary {
+  kind: 'none' | 'tailscale' | 'self-signed' | 'broken'
+  expiresAt?: string
+  daysLeft?: number
+  nearExpiry?: boolean
+  expired?: boolean
+  missingIps?: string[]
+}
+
+/** Structured TLS status for `seeyourai tls status` and the dashboard. */
+export async function inspectTlsSummary(
+  tlsDir: string,
+  opts: { now?: Date; lanIps?: string[] } = {},
+): Promise<TlsSummary> {
+  const now = opts.now ?? new Date()
+  const certPath = join(tlsDir, 'cert.pem')
+  const pem = await readFile(certPath, 'utf8').catch(() => null)
+  if (pem === null) return { kind: 'none' }
+
+  const notAfter = certNotAfter(pem)
+  if (!notAfter) return { kind: 'broken' }
+
+  const daysLeft = (notAfter.getTime() - now.getTime()) / 86_400_000
+  const source = await readTlsSource(tlsDir)
+  const kind = source ? source.kind : isSelfSignedCert(pem) ? 'self-signed' : 'tailscale'
+  const expiresAt = notAfter.toISOString().slice(0, 10)
+  const expired = daysLeft < 0
+  const nearExpiry = daysLeft <= RENEW_WHEN_DAYS_LEFT
+
+  if (kind === 'self-signed') {
+    const lanIps = opts.lanIps ?? localLanIps()
+    const missingIps = missingCertIps(pem, lanIps)
+    return {
+      kind,
+      expiresAt,
+      daysLeft,
+      nearExpiry,
+      expired,
+      ...(missingIps.length > 0 ? { missingIps } : {}),
+    }
+  }
+  return { kind, expiresAt, daysLeft, nearExpiry, expired }
+}
+
 export type EnsureResult = {
   /** Did we write a new certificate this time? */
   renewed: boolean
@@ -171,6 +367,28 @@ export async function ensureCert(opts: {
   const certPath = join(opts.tlsDir, 'cert.pem')
   const keyPath = join(opts.tlsDir, 'key.pem')
   const before = await inspectCert(certPath, now)
+
+  const source = await readTlsSource(opts.tlsDir)
+  // A cert made by hand (no source.json) counts too: issuer == subject means it is self-signed,
+  // and `tailscale cert` must never be asked to replace it.
+  const pem = source ? null : await readFile(certPath, 'utf8').catch(() => null)
+  const selfSigned = source ? source.kind === 'self-signed' : !!pem && isSelfSignedCert(pem)
+  if (selfSigned && !opts.force) {
+    if (before.missing) {
+      return { renewed: false, state: before, note: 'self-signed cert missing — run seeyourai tls setup --self-signed' }
+    }
+    if (before.daysLeft === null) {
+      return { renewed: false, state: before, note: 'self-signed cert unreadable — run seeyourai tls setup --self-signed' }
+    }
+    const exp = before.notAfter?.toISOString().slice(0, 10) ?? 'unknown'
+    if (before.daysLeft < 0) {
+      return { renewed: false, state: before, note: `self-signed cert expired ${exp} — run seeyourai tls setup --self-signed again` }
+    }
+    if (before.daysLeft <= RENEW_WHEN_DAYS_LEFT) {
+      return { renewed: false, state: before, note: `self-signed cert expires ${exp} — run seeyourai tls setup --self-signed again` }
+    }
+    return { renewed: false, state: before, note: `self-signed cert valid for ${Math.floor(before.daysLeft)}d` }
+  }
 
   const needs = opts.force || before.missing || before.daysLeft === null || before.daysLeft <= RENEW_WHEN_DAYS_LEFT
   if (!needs) {
@@ -204,6 +422,7 @@ export async function ensureCert(opts: {
   // Key first: a reader between the two fails at the handshake either way, for a moment.
   await writeFileAtomic(keyPath, issued.key, { mode: 0o600 })
   await writeFileAtomic(certPath, issued.cert, { mode: 0o644 })
+  await writeTlsSource(opts.tlsDir, { kind: 'tailscale', createdAt: now.toISOString() })
 
   const after = await inspectCert(certPath, now)
   return { renewed: true, state: after, note: `renewed ${domain}, now valid for ${Math.floor(after.daysLeft ?? 0)}d` }

@@ -12,7 +12,7 @@
 // possibly missing.
 
 import { useState } from 'react'
-import { api, type DeviceRequestInfo, type DevicesState, type SessionInfo, type ShortSignInInfo, type SignInInfo } from '../api.ts'
+import { api, type DeviceRequestInfo, type DevicesState, type SessionInfo, type ShortSignInInfo, type SignInInfo, type TlsInfo } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -79,7 +79,7 @@ function DevicesPanel() {
   const logins = sessions.filter(s => s && s.kind !== 'device')
   return (
     <>
-      {d?.signIn && <SignInPanel info={d.signIn} />}
+      {d?.signIn && <SignInPanel info={d.signIn} tls={d.tls} />}
       <Section title="Device requests">
         <Card className="gap-2 px-4">
           {!d && (st.error ? <ErrorBox error={st.error} /> : <Loading what="Loading requests" />)}
@@ -221,7 +221,40 @@ const MODES: Record<string, string> = {
   on: 'Required on every device. Only someone at the machine itself gets in without it.',
 }
 
-function SignInPanel({ info }: { info: SignInInfo }) {
+function TlsNote({ tls }: { tls: TlsInfo }) {
+  if (tls.kind === 'none') return null
+  if (tls.kind === 'broken') {
+    return (
+      <p className="small access-err">
+        HTTPS: certificate on disk is unreadable — run <code>seeyourai tls setup --force</code>.
+      </p>
+    )
+  }
+  if (tls.kind === 'self-signed') {
+    const warn = Boolean(tls.expired || tls.nearExpiry)
+    const ipWarn = Boolean(tls.missingIps && tls.missingIps.length > 0)
+    return (
+      <>
+        <p className={`small ${warn ? 'access-err' : 'muted'}`} data-testid="tls-self-signed-status">
+          HTTPS: self-signed{tls.expiresAt ? `, ${tls.expired ? 'expired' : 'expires'} ${tls.expiresAt}` : ''}, run <code>seeyourai tls setup --self-signed</code> again
+          {!warn && ' to renew (passkeys need Tailscale)'}.
+        </p>
+        {ipWarn && (
+          <p className="small access-err" data-testid="tls-ip-mismatch">
+            LAN IP changed (not in cert: {tls.missingIps!.join(', ')}) — run <code>seeyourai tls setup --self-signed</code> again.
+          </p>
+        )}
+      </>
+    )
+  }
+  return (
+    <p className={`small ${tls.expired || tls.nearExpiry ? 'access-err' : 'muted'}`}>
+      HTTPS: Tailscale certificate{tls.expiresAt ? `, ${tls.expired ? 'expired' : 'expires'} ${tls.expiresAt}` : ''}.
+    </p>
+  )
+}
+
+function SignInPanel({ info, tls }: { info: SignInInfo; tls?: TlsInfo }) {
   const hosts = Array.isArray(info.hosts) ? info.hosts.map(h => `${String(h?.name)} (${h?.chat ? 'mail and chat' : 'mail'})`) : []
   return (
     <Section title="Sign-in">
@@ -231,6 +264,7 @@ function SignInPanel({ info }: { info: SignInInfo }) {
         <p className="small muted">
           PIN {info.pin ? 'set' : 'not set'} · password {info.password ? 'set' : 'not set'} · {Number(info.passkeys) || 0} passkey(s) · other hosts: {hosts.length ? hosts.join(', ') : 'none listed'}
         </p>
+        {tls && <TlsNote tls={tls} />}
         <p className="tiny faint">
           Changed on the machine, in a terminal: <code>seeyourai auth pin</code>, <code>seeyourai auth require watch</code> / <code>on</code> / <code>off</code>, <code>seeyourai auth hosts</code>.
         </p>

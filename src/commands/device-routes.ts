@@ -49,6 +49,7 @@ import { CAPABILITIES, isCapability } from '../lib/access/capabilities.ts'
 import type { DeviceNotifier } from '../lib/access/device-notifier.ts'
 import { normalizeIp } from '../lib/access/peer-access.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SHORT_SESSION_TTL_MS, shortSignInFor } from '../lib/access/short-signin.ts'
+import { inspectTlsSummary, type TlsSummary } from '../lib/access/tls-cert.ts'
 import type { Throttle } from '../lib/access/throttle.ts'
 import { parseCookies, SESSION_COOKIE, sessionCookie } from './auth-routes.ts'
 import { hasFullAccess, NO_STORE, requireOwnerSession, type RouteCtx } from './route-kit.ts'
@@ -72,6 +73,10 @@ export type DeviceRouteDeps = {
   log?: (line: string) => void
   /** The open full terminals (commands/terminal-ws): ended when their session loses the switch or is revoked. */
   terminals?: { closeHandle(handle: string, why: string): number }
+  /** Directory holding cert.pem/key.pem/source.json, for surfacing HTTPS state on /access. */
+  tlsDir?: string
+  /** Injectable for tests. */
+  tlsInfo?: () => Promise<TlsSummary>
 }
 
 const json = (body: unknown, status = 200, extra?: Headers) => {
@@ -212,6 +217,11 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
       const s = state.sessions[key]
       if (s && s.expiresAt > now) mine = sessionHandle(key, s)
     }
+    const tls = deps.tlsInfo
+      ? await deps.tlsInfo().catch(() => undefined)
+      : deps.tlsDir
+        ? await inspectTlsSummary(deps.tlsDir).catch(() => undefined)
+        : undefined
     return json({
       notifier: { kind: deps.notifier.kind, describe: deps.notifier.describe },
       pending: all.filter(r => r.status === 'pending'),
@@ -227,6 +237,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
         hosts: state.hosts.map(h => ({ name: h.name, chat: h.chat === true })),
         ...(state.damaged ? { damaged: true } : {}),
       },
+      ...(tls ? { tls } : {}),
     })
   }
 

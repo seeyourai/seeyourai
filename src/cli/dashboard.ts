@@ -92,14 +92,18 @@ async function cmdDaemon(args: string[]): Promise<void> {
 
 const tls: Command = {
   name: 'tls',
-  help: ['  seeyourai tls [status|setup] [--force]   [whole computer] enable HTTPS on your tailnet name (needed for passkey login + installable app)'],
+  help: [
+    '  seeyourai tls [status|setup] [--self-signed] [--force]   [whole computer] enable HTTPS',
+    '                                       default uses Tailscale (verified cert, passkeys + installable app).',
+    '                                       --self-signed: LAN fallback without Tailscale — encrypted on the network,',
+    '                                       but the device cannot verify the server (warns once, no passkeys); Tailscale is better',
+  ],
   run: cmdTls,
 }
 
-// HTTPS on the tailnet DNS name, needed for the installable app and passkeys
-// (WebAuthn refuses a bare IP).
+// HTTPS on the tailnet DNS name (or a self-signed LAN fallback when asked).
 async function cmdTls(args: string[]): Promise<void> {
-  const { positionals, bools } = parseArgs(args, { boolFlags: ['force'] })
+  const { positionals, bools } = parseArgs(args, { boolFlags: ['force', 'self-signed'] })
   const sub = positionals[0] ?? 'status'
   const deps = { seeyouraiHome: SEEYOURAI_HOME }
   if (sub === 'status') {
@@ -107,7 +111,7 @@ async function cmdTls(args: string[]): Promise<void> {
     return
   }
   if (sub === 'setup') {
-    const r = await tlsSetup({ force: Boolean(bools.force) }, deps)
+    const r = await tlsSetup({ force: Boolean(bools.force), selfSigned: Boolean(bools['self-signed']) }, deps)
     process.stdout.write(r.text)
     if (!r.ok) process.exit(1)
     return

@@ -4,7 +4,8 @@
 // parse and the renew-window arithmetic get tested directly.
 
 import { describe, expect, test } from 'bun:test'
-import { readFile, writeFile, stat } from 'node:fs/promises'
+import { X509Certificate } from 'node:crypto'
+import { readFile, writeFile, stat, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,6 +14,9 @@ import {
   certNotAfter,
   ensureCert,
   inspectCert,
+  inspectTlsSummary,
+  provisionSelfSigned,
+  readTlsSource,
   renewalLogLine,
 } from '../src/lib/access/tls-cert.ts'
 import { mkdtemp } from './tmp'
@@ -53,6 +57,9 @@ describe('the renewal decision, using the test certificate as the clock', () => 
   test('quiet in the steady state, renews inside the window, urgent when nearly expired', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'syai-tls-'))
     await writeFile(join(dir, 'cert.pem'), TEST_CERT)
+    // The fixture is an openssl self-signed cert; mark it as a Tailscale cert so the renewal path runs
+    // (a real Tailscale cert is issued by a CA, so issuer != subject and needs no marker).
+    await writeFile(join(dir, 'source.json'), JSON.stringify({ kind: 'tailscale', createdAt: '2026-07-06T00:00:00Z' }))
     const at = (iso: string) => new Date(iso)
 
     // 90 days out: nothing to do, and it must not call the issuer.
@@ -172,5 +179,110 @@ describe('renewalLogLine', () => {
     // If the alarm only fired after renewal was already due, there would be no
     // period where the daemon is retrying quietly before anything is at risk.
     expect(ALARM_WHEN_DAYS_LEFT).toBeLessThan(RENEW_WHEN_DAYS_LEFT)
+  })
+})
+
+describe('provisionSelfSigned', () => {
+  test('generates a ~1y self-signed cert whose SANs cover LAN IPs, hostname, .local, localhost, and 127.0.0.1, with 0600 key', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'syai-tls-self-'))
+    const now = new Date('2026-12-08T00:00:00Z')
+    const r = await provisionSelfSigned({
+      tlsDir: dir,
+      now,
+      lanIps: ['192.0.2.10', '10.0.0.5'],
+      hostname: 'demo-host',
+    })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+
+    const mode = (await stat(join(dir, 'key.pem'))).mode & 0o777
+    expect(mode).toBe(0o600)
+
+    const pem = await readFile(join(dir, 'cert.pem'), 'utf8')
+    const x = new X509Certificate(pem)
+    expect(x.issuer).toBe(x.subject)
+    expect(x.checkIP('192.0.2.10')).toBe('192.0.2.10')
+    expect(x.checkIP('10.0.0.5')).toBe('10.0.0.5')
+    expect(x.checkIP('127.0.0.1')).toBe('127.0.0.1')
+    expect(x.checkHost('demo-host')).toBe('demo-host')
+    expect(x.checkHost('demo-host.local')).toBe('demo-host.local')
+    expect(x.checkHost('localhost')).toBe('localhost')
+
+    const state = await inspectCert(join(dir, 'cert.pem'), now)
+    expect(Math.round(state.daysLeft!)).toBe(365)
+
+    const src = await readTlsSource(dir)
+    expect(src?.kind).toBe('self-signed')
+  })
+
+  test('refuses to overwrite an existing Tailscale/real cert without --force, and replaces it with --force', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'syai-tls-self-'))
+    // Simulate a Tailscale-issued cert on disk (source.json = tailscale).
+    await writeFile(join(dir, 'cert.pem'), TEST_CERT)
+    await writeFile(join(dir, 'key.pem'), 'REALKEY')
+    await writeFile(join(dir, 'source.json'), JSON.stringify({ kind: 'tailscale' }))
+
+    const refused = await provisionSelfSigned({ tlsDir: dir, lanIps: ['192.0.2.10'], hostname: 'demo-host' })
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) {
+      expect(refused.reason).toBe('existing-cert')
+      expect(refused.existingDescription).toContain('2026-10-04')
+    }
+    expect(await readFile(join(dir, 'cert.pem'), 'utf8')).toBe(TEST_CERT)
+
+    const forced = await provisionSelfSigned({ tlsDir: dir, force: true, lanIps: ['192.0.2.10'], hostname: 'demo-host' })
+    expect(forced.ok).toBe(true)
+    if (forced.ok) expect(forced.replaced).toContain('2026-10-04')
+    expect((await readTlsSource(dir))?.kind).toBe('self-signed')
+  })
+
+  test('ensureCert never calls tailscale cert for a self-signed cert, even near expiry', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'syai-tls-self-'))
+    const created = new Date('2026-01-01T00:00:00Z')
+    await provisionSelfSigned({ tlsDir: dir, now: created, lanIps: ['192.0.2.10'], hostname: 'demo-host' })
+
+    let called = false
+    const spy = async () => {
+      called = true
+      return { cert: 'TAILSCALE', key: 'K' }
+    }
+    // 10 days before expiry (inside the 30-day renewal window).
+    const near = new Date('2026-12-22T00:00:00Z')
+    const r = await ensureCert({ tlsDir: dir, now: near, domain: 'demo-host.ts.net', issue: spy })
+    expect(called).toBe(false)
+    expect(r.renewed).toBe(false)
+    expect(r.note).toContain('self-signed cert expires 2027-01-01')
+    expect(r.note).toContain('seeyourai tls setup --self-signed again')
+  })
+
+  test('ensureCert treats a hand-made self-signed cert (no source.json) as self-signed and never calls tailscale', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'syai-tls-self-'))
+    const created = new Date('2026-01-01T00:00:00Z')
+    await provisionSelfSigned({ tlsDir: dir, now: created, lanIps: ['192.0.2.10'], hostname: 'demo-host' })
+    await rm(join(dir, 'source.json'))
+
+    let called = false
+    const spy = async () => {
+      called = true
+      return { cert: 'TAILSCALE', key: 'K' }
+    }
+    const r = await ensureCert({ tlsDir: dir, now: new Date('2026-12-22T00:00:00Z'), domain: 'demo-host.ts.net', issue: spy })
+    expect(called).toBe(false)
+    expect(r.renewed).toBe(false)
+    expect(r.note).toContain('self-signed')
+  })
+
+  test('inspectTlsSummary flags when the LAN IP changes away from what the cert covers', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'syai-tls-self-'))
+    const now = new Date('2026-12-08T00:00:00Z')
+    await provisionSelfSigned({ tlsDir: dir, now, lanIps: ['192.0.2.10'], hostname: 'demo-host' })
+
+    const ok = await inspectTlsSummary(dir, { now, lanIps: ['192.0.2.10'] })
+    expect(ok.kind).toBe('self-signed')
+    expect(ok.missingIps).toBeUndefined()
+
+    const moved = await inspectTlsSummary(dir, { now, lanIps: ['192.0.2.42'] })
+    expect(moved.kind).toBe('self-signed')
+    expect(moved.missingIps).toEqual(['192.0.2.42'])
   })
 })

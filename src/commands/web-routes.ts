@@ -217,6 +217,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
         resolveHostname: opts.resolveHostname,
         extraHosts,
         terminals: opts.terminals,
+        tlsDir: join(homeOf(opts), 'tls'),
       })
       if (r) return r
     }

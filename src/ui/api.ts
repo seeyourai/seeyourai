@@ -954,6 +954,14 @@ export interface SessionInfo {
   /** An approved device's id and current display name; absent or null for a login. */
   deviceId?: string | null; name?: string | null; approvedAt?: number | null
 }
+export interface TlsInfo {
+  kind: 'none' | 'tailscale' | 'self-signed' | 'broken'
+  expiresAt?: string
+  daysLeft?: number
+  nearExpiry?: boolean
+  expired?: boolean
+  missingIps?: string[]
+}
 export interface DevicesState {
   notifier: { kind: string; describe: string }
   pending: DeviceRequestInfo[]
@@ -962,6 +970,7 @@ export interface DevicesState {
   mine: string | null
   shortSignIn?: ShortSignInInfo
   signIn?: SignInInfo
+  tls?: TlsInfo
 }
 /** Whether sign-in is required here, and what there is to sign in with. Changed on the machine only. */
 export interface SignInInfo { mode: 'off' | 'watch' | 'on'; pin: boolean; password: boolean; passkeys: number; hosts: { name: string; chat: boolean }[]; damaged?: boolean }
