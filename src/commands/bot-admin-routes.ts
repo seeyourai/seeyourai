@@ -532,5 +532,6 @@ function request(v: unknown): NewBotRequest | null {
     ...(typeof b.gitSync === 'boolean' ? { gitSync: b.gitSync } : {}),
     service: b.service === true,
     consent: b.consent === true,
+    ...(str('board') === 'own' ? { board: 'own' as const } : {}),
   }
 }

@@ -1,6 +1,7 @@
 // `seeyourai boards move`: the boards of this computer's bots into one boards folder. See commands/boards-move.ts.
 
 import { moveBoards } from '../commands/boards-move.ts'
+import { runBoardsManage } from '../commands/boards-manage.ts'
 import { SEEYOURAI_HOME } from './context.ts'
 import type { Command } from './command.ts'
 
@@ -9,11 +10,20 @@ const boards: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai boards move [--dry-run] [--bot NAME]   copy each bot\'s backlog/ into the install\'s boards folder (a space per bot), check every file, and leave the old folder as it was',
+    '  seeyourai boards list                    every board: prefix, cards, and the bots that work on it',
+    '  seeyourai boards new <name> [--prefix P]  make a board (its prefix is checked against every other board)',
+    '  seeyourai boards use <bot> <board|default>  which board a bot works on (default = the shared one); nothing is moved or deleted',
     '     The folder is <brain root>/boards; the brain root is SEEYOURAI_BRAIN_ROOT or BRAIN_ROOT in ~/.seeyourai/config, else ~/.seeyourai/brain.',
   ],
   run: async args => {
     const [verb, ...rest] = args
-    if (verb !== 'move') { process.stderr.write('usage: seeyourai boards move [--dry-run] [--bot NAME]\n'); process.exitCode = 2; return }
+    if (verb === 'list' || verb === 'new' || verb === 'use') {
+      const r = await runBoardsManage(verb, rest, { home: SEEYOURAI_HOME })
+      ;(r.code ? process.stderr : process.stdout).write(`${r.text}\n`)
+      if (r.code) process.exitCode = r.code
+      return
+    }
+    if (verb !== 'move') { process.stderr.write('usage: seeyourai boards list | new <name> | use <bot> <board> | move [--dry-run] [--bot NAME]\n'); process.exitCode = 2; return }
     let bot: string | undefined
     let dryRun = false
     for (let i = 0; i < rest.length; i++) {

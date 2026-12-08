@@ -9,6 +9,7 @@ import { cleanPurpose, cloneQuietly, createBot, hideCredentials, nameError, NewB
 import { renderConfigList } from '../src/commands/bots.ts'
 import { newBotRequest } from '../src/cli/bot-new-cli.ts'
 import type { MachineCheck } from '../src/commands/machine-check.ts'
+import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
 import { mkdtempSync } from './tmp'
 
 let root: string
@@ -161,6 +162,22 @@ describe('the request', () => {
     const p = await planBot(req(), deps())
     expect(p.instructionsFile).toBeNull()
     expect(p.will).toContain('Write AGENTS.md there, from what you said')
+  })
+})
+
+describe('the new bot\'s board', () => {
+  test('the plan says which board; "own" makes a board named after the bot, and the default makes none', async () => {
+    setBoardsRoot(join(bh, 'brain', 'boards'))
+    try {
+      expect((await planBot(req(), deps())).will).toContain('Put it on the shared board (the default)')
+      expect((await planBot(req({ board: 'own' }), deps())).will).toContain('Make a board of its own for it, named scout')
+      await createBot(req(), deps())
+      expect(existsSync(join(bh, 'brain', 'boards', 'scout'))).toBe(false)
+      await createBot(req({ name: 'scout2', id: `bot_${'cd34'.repeat(8)}`, board: 'own' }), deps())
+      expect(existsSync(join(bh, 'brain', 'boards', 'scout2', 'config.yml'))).toBe(true)
+    } finally {
+      setBoardsRoot(null)
+    }
   })
 })
 

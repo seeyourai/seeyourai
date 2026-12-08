@@ -31,6 +31,8 @@ import { missingProgram, missingProgramSays, type ReadyDeps } from './bot-ready.
 import { serviceTarget } from './bot-service.ts'
 import type { MachineCheck } from './machine-check.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
+import { newSpace } from '../lib/bot/board-manage.ts'
+import { getBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { findTemplate, type BotTemplate } from '../lib/bot/bot-templates.ts'
 
 export type Where = 'new' | 'existing' | 'repo'
@@ -65,6 +67,8 @@ export interface NewBotRequest {
   service?: boolean
   /** The person has read that the bot acts as them. */
   consent?: boolean
+  /** Its board: `shared` (or absent) = the install's default board; `own` = a new board named after it (lib/bot/board-manage.ts). */
+  board?: 'shared' | 'own'
 }
 
 export interface NewBotDeps {
@@ -298,6 +302,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   if (ollama && r.model) will.push(`Run it on ${r.model}${r.noThinking ? ', with thinking off' : ''}`)
   will.push(ollama ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
   will.push(`Declare it in ${envPath}`)
+  will.push(r.board === 'own' ? `Make a board of its own for it, named ${name}` : 'Put it on the shared board (the default)')
   if (d.shortcut && !errors.name) {
     const taken = shadowed(name, d)
     will.push(taken ? `Make no '${name}' command: ${taken} is already one` : `Make a '${name}' command in ${d.shortcut.bindir}, to open its terminal`)
@@ -495,6 +500,9 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
 
   // Its display name goes where Settings > Name keeps it (commands/bot-rename.ts).
   if (r.displayName?.trim()) await renameBot(botsDir, name, r.displayName).catch(e => say(`warning: its display name was not saved: ${e instanceof Error ? e.message : e}`))
+
+  // A board of its own, when asked for; otherwise it shares the install's default one. A failure here is a warning: the bot is made.
+  if (r.board === 'own' && getBoardsRoot()) await newSpace(name).then(b => say(`made its board "${b.space}" (prefix ${b.prefix})`), e => say(`warning: its own board was not made, it uses the shared one: ${e instanceof Error ? e.message : e}`))
 
   // The first bot on an install is the lead (lib/bot/lead-bot.ts) unless one was chosen: the agent that helps
   // set up the rest. Never with full scope; that stays the owner's to give.

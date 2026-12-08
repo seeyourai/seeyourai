@@ -31,7 +31,7 @@ export function NewBotView({ made }: { made?: string }) {
   )
 }
 
-const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', repo: '', provider: 'claude', model: '', context: '', replies: 'fallback', remoteControl: true, service: false }
+const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', repo: '', provider: 'claude', model: '', context: '', replies: 'fallback', remoteControl: true, service: false, board: 'shared' }
 
 // What was typed survives a failed try; agreeing to it does not.
 let draft = EMPTY
@@ -178,6 +178,13 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
                 {v === 'claude' ? 'Claude' : 'Ollama'} <span className="text-[11px] text-faint">{v === 'claude' ? 'your login' : 'a local model'}</span>
               </Pick>
             ))}
+          </div>
+        </Section>
+
+        <Section title="Its board" className="mt-4">
+          <div role="radiogroup" aria-label="Its board">
+            <Pick name="nb-board" hint="The one every bot shares unless told otherwise" checked={r.board !== 'own'} onChange={() => set({ board: 'shared' })}>Shared (default)</Pick>
+            <Pick name="nb-board" hint="A new board named after it, with its own card prefix" checked={r.board === 'own'} onChange={() => set({ board: 'own' })}>Its own new board</Pick>
           </div>
         </Section>
 

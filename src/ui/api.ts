@@ -497,6 +497,8 @@ export interface NewBotRequest {
   gitSync?: boolean
   service: boolean
   consent?: boolean
+  /** Its board: absent or `shared` = the install's shared board; `own` = a new one named after it. */
+  board?: 'shared' | 'own'
 }
 export interface NewBotInfo { host: string; user: string; botsFolder: string; consent: { claude: string; ollama: string } }
 /** Claude is not signed in on this machine (commands/bot-new.ts): a new bot is made, not started. */
@@ -693,6 +695,9 @@ export type { PromptView }
 export type BotBoard = Board & { bot: string }
 export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
 
+/** One board of the install (GET /api/boards, lib/bot/board-manage.ts): its prefix, card counts and the bots on it. */
+export interface BoardSpace { space: string; prefix: string; open: number; done: number; ideas: number; bots: string[]; exists: boolean }
+export interface BoardSpaces { spaces: BoardSpace[]; unmoved: string[] }
 /** What each bot is working on and has queued (GET /api/board/work?fleet): this computer's bots in `bots`, the others' in `remote`. */
 export interface BotWorkItem { id: string; title: string; position?: number; priority?: string; waiting?: boolean }
 /** A finished card (Home's Board view); a computer on an older version sends none. */
@@ -927,6 +932,10 @@ export const api = {
   /** One change on a bot's board; answers the whole board, and whether the bot was mailed about it. */
   boardChange: (bot: string, act: BoardAction) => postJSON<BotBoard & { ok: true; mailed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/board`, act),
   boardWork: () => getJSON<BoardWork>('/api/board/work'),
+  boards: () => getJSON<BoardSpaces>('/api/boards'),
+  newBoard: (name: string, prefix?: string) => postJSON<BoardSpaces & { ok: true; space: string; prefix: string }>('/api/boards', { action: 'new', name, ...(prefix ? { prefix } : {}) }),
+  /** `space` is a board's name or `default` (the shared one). */
+  useBoard: (bot: string, space: string) => postJSON<BoardSpaces & { ok: true }>('/api/boards', { action: 'use', bot, space }),
   /** This computer's bots only: no other computer is asked (a bot's own page needs no more). */
   boardWorkHere: () => getJSON<BoardWork>('/api/board/work?local=1'),
   /** The log of card changes: one bot's, or (no bot) every bot on this computer. */
