@@ -6,8 +6,8 @@
 // ends at once; a claimed or running one is told on its next heartbeat reply and ends when the
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
-import { runnerOf, type JobBilling, type JobOutcome, type JobRunner } from './run-record.ts'
-export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobRunner } from './run-record.ts'
+import { runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobRunner } from './run-record.ts'
+export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobPackage, type JobRunner } from './run-record.ts'
 
 export type JobStatus = 'queued' | 'claimed' | 'running' | 'done' | 'failed' | 'cancelled'
 export const FINAL: readonly JobStatus[] = ['done', 'failed', 'cancelled']
@@ -98,6 +98,8 @@ export interface Job {
   costUsd?: number
   /** How it ended; absent while it is open. */
   outcome?: JobOutcome
+  /** The agent package sent with it (hash, files, bytes); the package itself is deleted when the job ends. */
+  package?: JobPackage
 }
 
 export type Step<T = Job> = { ok: true; job: T } | { ok: false; error: string; status: number }
@@ -118,6 +120,7 @@ export function newJob(
     askedBy?: string
     card?: { bot: string; id: string }
     billing?: JobBilling
+    package?: JobPackage
   },
   now: number,
 ): Job {
@@ -134,6 +137,7 @@ export function newJob(
     ...(o.askedBy || o.card ? { agent: o.askedBy ?? o.card!.bot } : {}),
     ...(runnerOf(o.harness) ? { runner: runnerOf(o.harness) } : {}),
     ...(o.billing ? { billing: o.billing } : {}),
+    ...(o.package ? { package: o.package } : {}),
     ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false } } : {}),
   }
 }

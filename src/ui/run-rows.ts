@@ -28,6 +28,14 @@ export function runDuration(j: Job, now = Date.now()): string | null {
   return durationWords((j.endedAt ?? now) - from)
 }
 
+/** "Package: 7 files, 12 KB, 3fa9c1d2e4b5", or null when the job had none. */
+export function packageLine(j: Job): string | null {
+  const p = j.package
+  if (!p) return null
+  const kb = p.bytes < 1024 ? `${p.bytes} bytes` : `${(p.bytes / 1024).toFixed(p.bytes < 10240 ? 1 : 0)} KB`
+  return `Package: ${p.files} file${p.files === 1 ? '' : 's'}, ${kb}, ${p.sha256.slice(0, 12)}`
+}
+
 /** "Claude Code · plan · cost unknown · 14m" */
 export function runLine(j: Job, now = Date.now()): string {
   const parts = [(j.runner && RUNNER_NAMES[j.runner]) || 'unknown runner', j.billing ? BILLING_NAMES[j.billing]! : 'billing unknown', costWords(j.costUsd)]

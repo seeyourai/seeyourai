@@ -1698,7 +1698,11 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
       expect(seen).toContain(`PROMPT:Task ${h.cardId}: Fix the login page`)
       expect(seen).toContain('and open a PR')
       expect(seen).toContain(`PWD:${join(await realpath(h.workerHome), 'jobs', id)}`)
-      for (const a of ['-p', '--safe-mode', '--strict-mcp-config', '--no-session-persistence']) expect(seen).toContain(`ARG:${a}\n`)
+      // A job for a bot comes with its agent package, fetched over the pinned connection, as a prompt file in a read-only folder outside the job's own; nothing else loads.
+      for (const a of ['-p', '--strict-mcp-config', '--no-session-persistence']) expect(seen).toContain(`ARG:${a}\n`)
+      expect(seen).toContain('ARG:--safe-mode\n')
+      expect(seen).toContain('ARG:--setting-sources\nARG:\n')
+      expect(seen).toContain('ARG:--append-system-prompt-file\n')
       expect(seen).not.toContain('ARG:--channels')
       for (const v of ['TELEGRAM_', 'SEEYOURAI_', 'GH_TOKEN', 'ANTHROPIC_', 'BOT_NAME']) expect([v, seen.includes(`ENV:${v}`)]).toEqual([v, false])
       expect(seen).not.toContain('fake-')
@@ -1712,7 +1716,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
       expect(notesOf(task)).toContain('proposes this card is done (check before moving it)')
       expect(task.links?.map(l => l.url)).toEqual(['https://example.com/pr/42'])
       expect(task.status).toBe('To Do')
-      expect(await h.jobs.get(id)).toMatchObject({ status: 'done', exitCode: 0, card: { closed: true } })
+      expect(await h.jobs.get(id)).toMatchObject({ status: 'done', exitCode: 0, card: { closed: true }, package: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/), files: expect.any(Number) } })
     })
   }, 30_000)
 

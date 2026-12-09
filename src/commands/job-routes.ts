@@ -19,11 +19,14 @@
 // On a computer that is (or becomes) a worker, the owner's session only:
 //   POST /api/worker-service/join {link}                   (the link from the primary's Add worker)
 
+import { dirname, join } from 'node:path'
 import { authDir } from '../lib/access/auth-store.ts'
 import type { NodeIdentifier } from '../lib/access/host-credential.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { loadBoard, resolveCardId } from '../lib/bot/board.ts'
 import { cardBrief } from '../lib/jobs/job-card.ts'
+import { buildAgentPackage, describePackage, PackageError, parseMemoryList, type BuiltPackage } from '../lib/jobs/agent-package.ts'
+import type { BoardTask } from '../lib/bot/board-model.ts'
 import { normalizeJobHarness, validateJobModel } from '../lib/jobs/job-command.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { DEFAULT_TIMEOUT_S, JOB_BILLINGS, JOB_HARNESSES, JOB_ID_RE, withRunRecord, type Job, type JobBilling, type JobHarness } from '../lib/jobs/job-store.ts'
@@ -132,7 +135,8 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     o.workerCommands?.touchWorker(enrollment)
-    const got = await o.jobs.claimNext(worker, waitOf(url))
+    const features = { package: (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim()).includes('package') }
+    const got = await o.jobs.claimNext(worker, waitOf(url), 1, features)
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
     return Response.json({
       job: {
@@ -141,6 +145,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.ref ? { ref: got.job.ref } : {}),
         ...(got.job.harness ? { harness: got.job.harness } : {}),
         ...(got.job.model ? { model: got.job.model } : {}),
+        ...(got.job.package ? { package: got.job.package } : {}),
       },
     }, nostore)
   }
@@ -194,8 +199,13 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.workerCommands.finish(cm[1]!, worker, enrollment, { nonce: b.nonce, ok: b.ok, result: b.result, error: b.error, auditWriteFailed: b.auditWriteFailed })
     return r.ok ? Response.json({ ok: true, status: r.command.status }, nostore) : no(r.error, r.status)
   }
-  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish)$/.exec(p)
+  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package)$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return null
+  if (m[2] === 'package') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    const gz = await o.jobs.getPackage(m[1]!, worker, req.headers.get('x-job-key'))
+    return gz ? new Response(gz, { headers: { 'content-type': 'application/gzip', 'cache-control': 'no-store' } }) : no('no package for this job', 404)
+  }
   if (req.method !== 'POST') return no('POST only', 405)
   const b = (await body(req)) ?? {}
   const key = req.headers.get('x-job-key')
@@ -389,6 +399,10 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (req.method !== 'POST') return no('GET or POST', 405)
     return createJob(req, ctx, o)
   }
+  if (p === '/api/jobs/package') {
+    if (req.method !== 'POST') return no('POST only', 405)
+    return previewPackage(req, o)
+  }
   const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
   const id = m[1]!
@@ -436,6 +450,9 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<
   const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
   let prompt = extra
   let card: { bot: string; id: string } | undefined
+  let cardTask: BoardTask | undefined
+  let memory: string[] = []
+  try { memory = memoryOf(b.memory) } catch (e) { return no(e instanceof Error ? e.message : String(e), 400) }
   if (b.card !== undefined) {
     if (typeof b.card !== 'string' || !b.card.trim()) return no('card must be a card id', 400)
     // The card must be on a board the asking bot may write: its own.
@@ -447,6 +464,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<
     if ('error' in pick) return no(pick.error, 404)
     if (pick.idea) return no(`${pick.card.id} is an idea, not in the queue yet`, 400)
     card = { bot: ref.name, id: pick.card.id }
+    cardTask = pick.card
     prompt = cardBrief(pick.card, extra)
   }
   let repo: string | undefined
@@ -488,8 +506,19 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<
     if (typeof b.billing !== 'string' || !(JOB_BILLINGS as readonly string[]).includes(b.billing)) return no(`billing must be one of ${JOB_BILLINGS.join(', ')}`, 400)
     billing = b.billing as JobBilling
   }
+  // The agent package: instructions, skills, card and chosen notes of the asking bot. A job with a
+  // repo, or run by another harness than Claude Code or Ollama, goes without one (the repo's own
+  // files would load too); asking for notes for such a job is refused rather than dropped.
+  const packable = !repo && (!harness || harness === 'claude' || harness === 'ollama')
+  if (!packable && memory.length) return no('--memory needs a job without a repo, run by Claude Code or Ollama', 400)
+  const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
+  if (!agentRef && memory.length) return no('--memory needs the asking bot: send {bot}', 400)
+  const buildPackage = agentRef
+    ? (jobId: string) => buildAgentPackage({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory') })
+    : undefined
   const r = await o.jobs.create({
     worker, prompt, timeoutSec,
+    ...(buildPackage ? { buildPackage } : {}),
     ...(billing ? { billing } : {}),
     ...(repo ? { repo } : {}),
     ...(ref ? { ref } : {}),
@@ -499,4 +528,36 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<
     ...(card ? { card } : {}),
   })
   return r.ok ? Response.json({ job: jobView(r.job) }, { status: 201, ...nostore }) : no(r.error, r.status)
+}
+
+function memoryOf(raw: unknown): string[] {
+  if (raw === undefined) return []
+  if (typeof raw === 'string') return parseMemoryList(raw)
+  if (Array.isArray(raw) && raw.every(x => typeof x === 'string')) return parseMemoryList(raw.join(','))
+  throw new PackageError('memory must be a list of note names')
+}
+
+/** `seeyourai job package`: what would be sent for this agent, card and notes, built the way a job's is, and not sent. */
+async function previewPackage(req: Request, o: JobRouteOpts): Promise<Response> {
+  const b = await body(req)
+  const bot = typeof b?.bot === 'string' ? b.bot : ''
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(bot)) return no('which agent? send {bot}', 400)
+  const ref = await resolveBotRef(bot, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) }))
+  if (!ref) return no(`no bot called '${bot}' on this computer`, 404)
+  let cardTask: BoardTask | undefined
+  if (b?.card !== undefined) {
+    if (typeof b.card !== 'string' || !b.card.trim()) return no('card must be a card id', 400)
+    const board = await loadBoard(ref.dir, ref.name)
+    const pick = resolveCardId(board.tasks, board.ideas ?? [], b.card, board.prefix, board.prefixAliases)
+    if ('error' in pick) return no(pick.error, 404)
+    if (pick.idea) return no(`${pick.card.id} is an idea, not in the queue yet`, 400)
+    cardTask = pick.card
+  }
+  let built: BuiltPackage
+  try {
+    built = await buildAgentPackage({ id: ref.name, name: ref.name, dir: ref.dir }, cardTask, memoryOf(b?.memory), { jobId: 'j-preview', now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(ref.dir), 'shared', 'memory') })
+  } catch (e) {
+    return no(e instanceof Error ? e.message : String(e), e instanceof PackageError ? 422 : 500)
+  }
+  return Response.json({ text: describePackage(built), package: built.record, files: built.parts }, nostore)
 }

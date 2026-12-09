@@ -1,0 +1,611 @@
+// The agent package (lib/jobs/agent-package.ts): what goes in and what never does, the caps, the
+// secret stop, the strict unpacking, and a job that runs from it on this computer.
+// Everything is invented (helperbot, demo notes), in temp folders; no real claude runs.
+
+import { afterAll, describe, expect, test } from 'bun:test'
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
+import { authDir } from '../src/lib/access/auth-store.ts'
+import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
+import { buildAgentPackage, describePackage, linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage, type PackageAgent } from '../src/lib/jobs/agent-package.ts'
+import { buildJobCommand, jobArgs, jobSettings } from '../src/lib/jobs/job-command.ts'
+import { createJobService } from '../src/lib/jobs/job-files.ts'
+import { badPackagePath, readTarGz, TarError, writeTarGz } from '../src/lib/jobs/package-tar.ts'
+import { loadLocalJobs, LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
+import { sweepLeftovers } from '../src/commands/worker-agent.ts'
+import { createLocalJobRunner } from '../src/commands/local-jobs.ts'
+import { jobRoutes } from '../src/commands/job-routes.ts'
+import { runJobCli } from '../src/commands/job-cli.ts'
+import { packageLine } from '../src/ui/run-rows.ts'
+import { secretKinds } from '../src/lib/core/mask-secrets.ts'
+
+const temps: string[] = []
+const temp = async (tag: string) => {
+  const d = await mkdtemp(join(tmpdir(), `syai-pkg-${tag}-`))
+  temps.push(d)
+  return d
+}
+afterAll(async () => { for (const d of temps) { await unlockForRemoval(d).catch(() => {}); await rm(d, { recursive: true, force: true }) } })
+
+const NOW = 1_800_000_000_000
+const note = (name: string, extra: string, body = 'Body.') => `---\nname: ${name}\ndescription: about ${name}\n${extra}---\n${body}\n`
+
+/** An agent folder: instructions with imports, notes of every kind, own and linked skills. */
+async function makeAgent(): Promise<{ root: string; agent: PackageAgent; shared: string }> {
+  const root = await temp('agent')
+  const dir = join(root, 'helperbot')
+  await mkdir(join(dir, 'memory'), { recursive: true })
+  await mkdir(join(dir, 'docs'), { recursive: true })
+  await mkdir(join(dir, '.claude', 'skills', 'garden-log'), { recursive: true })
+  await mkdir(join(root, 'elsewhere', 'skills', 'library-skill'), { recursive: true })
+  await writeFile(join(dir, 'CLAUDE.md'), '# helperbot\nI help with the demo garden.\n\n@docs/rules.md\n@memory/MEMORY.md\n@../outside.md\n')
+  await writeFile(join(dir, 'docs', 'rules.md'), 'Rule one: be kind.\n')
+  await writeFile(join(root, 'outside.md'), 'OUTSIDE-TEXT\n')
+  await writeFile(join(dir, 'memory', 'MEMORY.md'), '- [everything](all.md)\n')
+  await writeFile(join(dir, 'memory', 'how-it-works.md'), note('how it works', 'package: always\n'))
+  await writeFile(join(dir, 'memory', 'rules.md'), note('rules', 'package: always\n'))
+  await writeFile(join(dir, 'memory', 'tomato-plan.md'), note('tomato plan', ''))
+  await writeFile(join(dir, 'memory', 'unrelated.md'), note('unrelated', ''))
+  await writeFile(join(dir, 'memory', 'secret-diary.md'), note('diary', 'private: true\npackage: always\n'))
+  await writeFile(join(dir, 'memory', 'restart-handoff-12-01.md'), note('handoff', 'package: always\n'))
+  await writeFile(join(dir, '.claude', 'skills', 'garden-log', 'SKILL.md'), '---\nname: garden-log\ndescription: log the garden\n---\nWrite a line.\n')
+  await mkdir(join(dir, '.claude', 'skills', 'garden-log', 'refs'))
+  await writeFile(join(dir, '.claude', 'skills', 'garden-log', 'refs', 'a.txt'), 'ref\n')
+  await writeFile(join(root, 'elsewhere', 'skills', 'library-skill', 'SKILL.md'), '---\nname: library-skill\ndescription: x\n---\n')
+  await symlink(join(root, 'elsewhere', 'skills', 'library-skill'), join(dir, '.claude', 'skills', 'library-skill'))
+  const shared = join(root, 'shared', 'memory')
+  await mkdir(shared, { recursive: true })
+  await writeFile(join(shared, 'house-style.md'), note('house style', ''))
+  return { root, agent: { id: 'helperbot', name: 'helperbot', dir }, shared }
+}
+
+const card = (over: Partial<Parameters<typeof linkedSlugs>[0]> & { id?: string } = {}) => ({
+  id: 'HELP-7', title: 'Plan the tomatoes', status: 'To Do', assignee: [], labels: [], dependencies: [], created: '', updated: '',
+  description: 'Use [[tomato-plan]] and [[no-such-note]] and [[restart-handoff-12-01]].', notes: '', comments: [], acceptance: [{ n: 1, text: 'a list', checked: false }],
+  links: [{ url: 'https://example.com/garden', label: 'garden' }], ...over,
+})
+
+const paths = (b: BuiltPackage) => b.parts.map(p => p.path)
+const build = (a: PackageAgent, c: ReturnType<typeof card> | undefined, mem: string[] = [], shared?: string) => buildAgentPackage(a, c, mem, { jobId: 'j-abcdef1', now: NOW, sharedMemoryDir: shared })
+
+describe('what goes in', () => {
+  test('instructions flattened (inside imports only), own skills, the card, and the notes the rules pick', async () => {
+    const { agent } = await makeAgent()
+    const b = await build(agent, card())
+    expect(paths(b)).toEqual([
+      'manifest.json', 'AGENTS.md', 'skills/garden-log/SKILL.md', 'skills/garden-log/refs/a.txt', 'card.md',
+      'memory/how-it-works.md', 'memory/rules.md', 'memory/tomato-plan.md', 'memory/MEMORY.md',
+    ])
+    const files = readTarGz(b.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 })
+    const text = (p: string) => files.find(f => f.path === p)!.data.toString('utf8')
+    const agents = text('AGENTS.md')
+    expect(agents).toContain('Rule one: be kind.')
+    expect(agents).not.toContain('OUTSIDE-TEXT')
+    expect(agents).not.toContain('everything')
+    expect((agents.match(/an import was left out/g) ?? []).length).toBe(2)
+    // The card, and only the chosen notes in the index.
+    expect(text('card.md')).toContain('# HELP-7: Plan the tomatoes')
+    expect(text('card.md')).toContain('garden: https://example.com/garden')
+    const index = text('memory/MEMORY.md')
+    for (const s of ['how-it-works', 'rules', 'tomato-plan']) expect(index).toContain(`(${s}.md)`)
+    for (const s of ['unrelated', 'diary', 'handoff', 'all.md']) expect(index).not.toContain(s)
+    // The manifest lists every other file with its size and hash.
+    const mf = JSON.parse(text('manifest.json')) as { agent: { name: string }; job: string; card: string; files: { path: string; bytes: number; sha256: string }[]; created: string; expires: string }
+    expect([mf.agent.name, mf.job, mf.card]).toEqual(['helperbot', 'j-abcdef1', 'HELP-7'])
+    expect(Date.parse(mf.expires)).toBeGreaterThan(Date.parse(mf.created))
+    expect(mf.files.map(f => f.path)).toEqual(paths(b).slice(1))
+    for (const f of mf.files) expect([f.bytes, f.sha256]).toEqual([files.find(x => x.path === f.path)!.data.length, sha256(files.find(x => x.path === f.path)!.data)])
+    expect(b.record).toEqual({ sha256: sha256(b.gz), files: 9, bytes: expect.any(Number) })
+  })
+
+  test('with no card and no always-notes nothing of memory goes in; the same input gives the same hash', async () => {
+    const { root, agent } = await makeAgent()
+    for (const f of ['how-it-works', 'rules']) await rm(join(agent.dir, 'memory', `${f}.md`))
+    const a = await build(agent, undefined)
+    expect(paths(a).some(p => p.startsWith('memory/') || p === 'card.md')).toBe(false)
+    expect((await build(agent, undefined)).record.sha256).toBe(a.record.sha256)
+    expect(root).toBeTruthy()
+  })
+
+  test('--memory adds a named note, and the shared tier only when named as shared:', async () => {
+    const { agent, shared } = await makeAgent()
+    const b = await build(agent, undefined, parseMemoryList('unrelated,shared:house-style'), shared)
+    expect(paths(b)).toContain('memory/unrelated.md')
+    expect(paths(b)).toContain('memory/shared-house-style.md')
+    expect(paths(await build(agent, undefined, [], shared))).not.toContain('memory/shared-house-style.md')
+    // A named note that is not there, a handoff and a private note are refused, not skipped.
+    await expect(build(agent, undefined, ['nope'])).rejects.toThrow(/'nope' is not there/)
+    await expect(build(agent, undefined, ['restart-handoff-12-01'])).rejects.toThrow(/handoff is never sent/)
+    await expect(build(agent, undefined, ['secret-diary'])).rejects.toThrow(/private: true/)
+    await expect(build(agent, undefined, ['shared:house-style'])).rejects.toThrow(/no shared tier/)
+    expect(() => parseMemoryList('a b,../x')).toThrow(PackageError)
+    expect(linkedSlugs(card())).toEqual(['tomato-plan', 'no-such-note', 'restart-handoff-12-01'])
+  })
+
+  test('a link in a skill is refused, and a package never follows one', async () => {
+    const { agent } = await makeAgent()
+    await symlink('/etc/hosts', join(agent.dir, '.claude', 'skills', 'garden-log', 'hosts'))
+    await expect(build(agent, undefined)).rejects.toThrow(/skills\/garden-log\/hosts is a link/)
+  })
+
+  test('the last 10 notes of the card go in, no more', async () => {
+    const { agent } = await makeAgent()
+    const comments = Array.from({ length: 14 }, (_, i) => ({ author: 'helperbot', created: `d${i}`, body: `note number ${i}` }))
+    const b = await build(agent, card({ comments }))
+    const text = readTarGz(b.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 }).find(f => f.path === 'card.md')!.data.toString()
+    expect(text).toContain('note number 13')
+    expect(text).toContain('note number 4')
+    expect(text).not.toContain('note number 3\n')
+  })
+})
+
+describe('caps and the secret stop', () => {
+  test('over 40 notes, or 200 KB of notes, or 1 MB in all: refused, naming the part', async () => {
+    const { agent } = await makeAgent()
+    for (let i = 0; i < 41; i++) await writeFile(join(agent.dir, 'memory', `n${String(i).padStart(2, '0')}.md`), note(`n${i}`, 'package: always\n'))
+    await expect(build(agent, undefined)).rejects.toThrow(/memory part has 4\d notes, over the 40 allowed/)
+    for (let i = 0; i < 41; i++) await rm(join(agent.dir, 'memory', `n${String(i).padStart(2, '0')}.md`))
+    for (let i = 0; i < 5; i++) await writeFile(join(agent.dir, 'memory', `big${i}.md`), note(`big${i}`, 'package: always\n', 'x'.repeat(60 * 1024)))
+    await expect(build(agent, undefined)).rejects.toThrow(/memory part is \d+ KB, over the 200 KB allowed/)
+    for (let i = 0; i < 5; i++) await rm(join(agent.dir, 'memory', `big${i}.md`))
+    for (let i = 0; i < 6; i++) await writeFile(join(agent.dir, '.claude', 'skills', 'garden-log', `data${i}.bin`), Buffer.alloc(200 * 1024, 'a'))
+    await expect(build(agent, undefined)).rejects.toThrow(/over the 1024 KB.*biggest part is skills/)
+    expect(PACKAGE_LIMITS.totalBytes).toBe(1 << 20)
+  })
+
+  test('a secret anywhere stops the job and names the file, never the value', async () => {
+    const { agent } = await makeAgent()
+    const token = `ghp_${'a1B2c3D4'.repeat(4)}`
+    await writeFile(join(agent.dir, 'memory', 'tomato-plan.md'), note('tomato plan', '', `the token is ${token}`))
+    const err = await build(agent, card()).then(() => null, e => e as Error)
+    expect(err).toBeInstanceOf(PackageError)
+    expect(err!.message).toContain('memory/tomato-plan.md')
+    expect(err!.message).toContain('GitHub token')
+    expect(err!.message).not.toContain(token)
+    expect(err!.message).not.toContain('a1B2c3D4')
+    // And in the instructions, the card or a skill.
+    await writeFile(join(agent.dir, 'memory', 'tomato-plan.md'), note('tomato plan', ''))
+    await expect(build(agent, card({ description: 'password: hunter2hunter2hunter2' }))).rejects.toThrow(/card\.md holds something that looks like a secret/)
+    expect(secretKinds('nothing here')).toEqual([])
+  })
+})
+
+describe('unpacking is strict', () => {
+  const dirs = async () => ({ dest: await temp('dest') })
+  const opts = (dest: string, b: BuiltPackage, over: object = {}) => ({ sha256: b.record.sha256, jobId: 'j-abcdef1', destDir: dest, now: NOW + 1000, ...over })
+
+  test('a good package lands in a read-only folder, with the system prompt composed from it', async () => {
+    const { agent } = await makeAgent()
+    const b = await build(agent, card())
+    const { dest } = await dirs()
+    const done = await unpackPackage(b.gz, opts(dest, b))
+    expect(done.files).toBe(9)
+    expect((await readFile(join(dest, 'AGENTS.md'), 'utf8'))).toContain('Rule one')
+    expect(await readFile(join(dest, 'skills', 'garden-log', 'SKILL.md'), 'utf8')).toContain('garden-log')
+    // Read-only all through: files 0400, folders 0500, so nothing can be added or changed (even by the job's own user).
+    expect((await stat(join(dest, 'card.md'))).mode & 0o777).toBe(0o400)
+    expect((await stat(join(dest, 'skills', 'garden-log'))).mode & 0o777).toBe(0o500)
+    expect((await stat(dest)).mode & 0o777).toBe(0o500)
+    await expect(writeFile(join(dest, 'added.md'), 'x')).rejects.toThrow()
+    await expect(writeFile(join(dest, 'AGENTS.md'), 'x')).rejects.toThrow()
+    // The prompt: the instructions, then where the rest is, with each skill's name and description.
+    const prompt = await readFile(done.promptFile, 'utf8')
+    expect(done.promptFile).toBe(join(await realpath(dest), 'SYSTEM_PROMPT.md'))
+    expect(prompt).toContain('Rule one: be kind.')
+    expect(prompt).toContain(`The task card: ${join(await realpath(dest), 'card.md')}`)
+    expect(prompt).toContain('garden-log: log the garden (read ')
+    expect(prompt).toContain('a skill is not a tool')
+    await unlockForRemoval(dest)
+    expect((await readdir(join(dest, 'memory'))).sort()).toEqual(['MEMORY.md', 'how-it-works.md', 'rules.md', 'tomato-plan.md'])
+    expect((await readdir(dest)).sort()).toEqual(['AGENTS.md', 'SYSTEM_PROMPT.md', 'card.md', 'manifest.json', 'memory', 'skills'])
+  })
+
+  test('a hash mismatch, another job, an expired package: refused, nothing written', async () => {
+    const { agent } = await makeAgent()
+    const b = await build(agent, undefined)
+    for (const [over, why] of [
+      [{ sha256: 'f'.repeat(64) }, /does not match the hash/],
+      [{ jobId: 'j-other00' }, /another job/],
+      [{ now: NOW + 4 * 3600_000 }, /expired/],
+    ] as const) {
+      const { dest } = await dirs()
+      await expect(unpackPackage(b.gz, opts(dest, b, over))).rejects.toThrow(why)
+      expect(await readdir(dest)).toEqual([])
+    }
+    const tampered = Buffer.from(b.gz)
+    tampered[tampered.length - 12] = tampered[tampered.length - 12]! ^ 0xff
+    const { dest } = await dirs()
+    await expect(unpackPackage(tampered, opts(dest, b))).rejects.toThrow(/does not match the hash/)
+  })
+
+  /** A hand-made archive, with the header fields a good writer would never produce. */
+  function raw(entries: { name: string; type?: string; data?: string; link?: string }[]): Buffer {
+    const parts: Buffer[] = []
+    for (const e of entries) {
+      const data = Buffer.from(e.data ?? '')
+      const h = Buffer.alloc(512)
+      h.write(e.name, 0, 100)
+      h.write('0000600\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116)
+      h.write(data.length.toString(8).padStart(11, '0') + '\0', 124); h.write('00000000000\0', 136)
+      h.fill(0x20, 148, 156); h.write(e.type ?? '0', 156); if (e.link) h.write(e.link, 157, 100)
+      h.write('ustar\0', 257); h.write('00', 263)
+      let sum = 0; for (const x of h) sum += x
+      h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148)
+      parts.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512))
+    }
+    parts.push(Buffer.alloc(1024))
+    return gzipSync(Buffer.concat(parts))
+  }
+  const lim = { maxCompressed: 1 << 20, maxBytes: 1 << 20, maxFiles: 50 }
+
+  test('traversal, absolute paths, links, devices and odd names are refused when reading', () => {
+    for (const [name, type, link] of [
+      ['../escape.txt', '0'], ['/etc/passwd', '0'], ['a/../../b', '0'], ['a\\b', '0'], ['a//b', '0'], ['./a', '0'], ['C:/x', '0'],
+      ['AGENTS.md', '2', '/etc/passwd'], ['AGENTS.md', '1', 'card.md'], ['dev', '3'], ['dir', '5'], ['x', 'x'],
+    ] as const) {
+      expect([name, type, (() => { try { readTarGz(raw([{ name, type, link }]), lim); return 'read' } catch (e) { return e instanceof TarError ? 'refused' : String(e) } })()]).toEqual([name, type, 'refused'])
+    }
+    expect(() => readTarGz(raw([{ name: 'a', data: '1' }, { name: 'a', data: '2' }]), lim)).toThrow(/twice/)
+    expect(badPackagePath('skills/a/b.md')).toBeNull()
+    expect(badPackagePath('../x')).toContain('up')
+    expect(() => writeTarGz([{ path: '../x', data: Buffer.from('') }])).toThrow(TarError)
+  })
+
+  test('sizes are checked from the headers and the unpacked stream is capped (a bomb stops at the cap)', () => {
+    const big = raw([{ name: 'a', data: 'x'.repeat(5000) }])
+    expect(() => readTarGz(big, { ...lim, maxBytes: 4000 })).toThrow()
+    expect(() => readTarGz(big, { ...lim, maxCompressed: 10 })).toThrow(/compressed/)
+    const bomb = gzipSync(Buffer.alloc(50 * 1024 * 1024))
+    expect(bomb.length).toBeLessThan(100 * 1024)
+    expect(() => readTarGz(bomb, { maxCompressed: 1 << 20, maxBytes: 1 << 20, maxFiles: 50 })).toThrow(/too large|not a valid/)
+    expect(() => readTarGz(raw(Array.from({ length: 5 }, (_, i) => ({ name: `f${i}` }))), { ...lim, maxFiles: 3 })).toThrow(/more than 3 files/)
+  })
+
+  test('a file that is not in the manifest, a wrong size, a name that does not belong: refused before anything is written', async () => {
+    const mk = (files: { path: string; text: string }[], manifestFiles: { path: string; text: string }[], jobId = 'j-abcdef1') => {
+      const manifest = { format: 1, agent: { id: 'a', name: 'a' }, job: jobId, card: null, created: new Date(NOW).toISOString(), expires: new Date(NOW + 3600_000).toISOString(), files: manifestFiles.map(f => ({ path: f.path, bytes: Buffer.byteLength(f.text), sha256: sha256(f.text) })) }
+      return writeTarGz([{ path: 'manifest.json', data: Buffer.from(JSON.stringify(manifest)) }, ...files.map(f => ({ path: f.path, data: Buffer.from(f.text) }))])
+    }
+    const ok = [{ path: 'AGENTS.md', text: 'hi' }]
+    const attempt = async (gz: Buffer) => {
+      const { dest } = await dirs()
+      const err = await unpackPackage(gz, { sha256: sha256(gz), jobId: 'j-abcdef1', destDir: dest, now: NOW + 1 }).then(() => null, (e: Error) => e)
+      return { err, written: await readdir(dest) }
+    }
+    expect((await attempt(mk(ok, ok))).err).toBeNull()
+    const extra = await attempt(mk([...ok, { path: 'surprise.txt', text: 'x' }], ok))
+    expect([extra.err?.message, extra.written]).toEqual([expect.stringContaining('do not match'), []])
+    const changed = await attempt(mk([{ path: 'AGENTS.md', text: 'changed' }], ok))
+    expect([changed.err?.message, changed.written]).toEqual([expect.stringContaining('does not match its manifest'), []])
+    for (const p of ['.claude/settings.json', '.mcp.json', 'skills/x', 'memory/sub/a.md', 'memory/a.txt', 'notes.md']) {
+      const bad = [{ path: p, text: '{"hooks":{}}' }]
+      const r = await attempt(mk(bad, bad))
+      expect([p, r.err?.message, r.written]).toEqual([p, expect.stringContaining('does not belong'), []])
+    }
+  })
+
+  test('a link already in the folder is never written through, and nothing is written over', async () => {
+    const { agent } = await makeAgent()
+    const b = await build(agent, undefined)
+    const victim = await temp('victim')
+    const { dest } = await dirs()
+    await symlink(victim, join(dest, 'skills'))
+    await expect(unpackPackage(b.gz, opts(dest, b))).rejects.toThrow(/outside the job folder/)
+    expect(await readdir(victim)).toEqual([])
+    const { dest: d2 } = await dirs()
+    await writeFile(join(d2, 'AGENTS.md'), 'already here')
+    await expect(unpackPackage(b.gz, opts(d2, b))).rejects.toThrow(/there already/)
+    expect(await readFile(join(d2, 'AGENTS.md'), 'utf8')).toBe('already here')
+  })
+})
+
+describe('how the job loads it', () => {
+  test('always safe mode and no setting source; a package is only a prompt file outside the job folder', () => {
+    const plain = jobArgs('claude', '/s.json')
+    const withP = jobArgs('claude', '/s.json', undefined, '/home/jobs/.package/j-1/SYSTEM_PROMPT.md')
+    for (const a of [plain, withP]) {
+      expect(a).toContain('--safe-mode')
+      expect(a[a.indexOf('--setting-sources') + 1]).toBe('')
+      expect(a).not.toContain('project')
+      for (const keep of ['--strict-mcp-config', '--no-session-persistence', '--no-chrome', '--permission-mode']) expect(a).toContain(keep)
+      expect(a).not.toContain('--plugin-dir')
+      expect(a).not.toContain('--add-dir')
+    }
+    expect(plain).not.toContain('--append-system-prompt-file')
+    expect(withP.filter(x => x === '--append-system-prompt-file').length).toBe(1)
+    expect(withP[withP.indexOf('--append-system-prompt-file') + 1]).toBe('/home/jobs/.package/j-1/SYSTEM_PROMPT.md')
+    // Skills need no tool of their own: the job Reads them.
+    expect(withP[withP.indexOf('--tools') + 1]).toBe('Bash,Read,Edit,Write,Glob,Grep')
+    const cmd = buildJobCommand({ harness: 'claude', bin: 'claude', prompt: 'p', settingsFile: '/s', ambient: {}, promptFile: '/p/SYSTEM_PROMPT.md' })
+    expect(cmd.args).toContain('--append-system-prompt-file')
+    expect(cmd.args).toContain('--safe-mode')
+  })
+
+  test('the package folder is readable and never writable, by permission and by sandbox', () => {
+    const st = jobSettings({ jobDir: '/w/jobs/j-1', privateDirs: ['/w/bots'], packageDir: '/w/jobs/.package/j-1' }) as { permissions: { allow: string[]; deny: string[] }; sandbox: { filesystem: { allowWrite: string[]; denyWrite: string[] } }; disableAllHooks?: boolean }
+    expect(st.permissions.allow).toContain('Read(//w/jobs/.package/j-1/**)')
+    expect(st.permissions.deny).toEqual(expect.arrayContaining(['Edit(//w/jobs/.package/j-1/**)', 'Write(//w/jobs/.package/j-1/**)']))
+    expect(st.permissions.allow.filter(a => a.startsWith('Edit') || a.startsWith('Write'))).toEqual(['Edit(//w/jobs/j-1/**)', 'Write(//w/jobs/j-1/**)'])
+    expect(st.sandbox.filesystem.allowWrite).toEqual(['/w/jobs/j-1'])
+    expect(st.sandbox.filesystem.denyWrite).toEqual(['/w/jobs/.package/j-1'])
+    const none = jobSettings({ jobDir: '/w/jobs/j-1', privateDirs: [] }) as { sandbox: { filesystem: object } }
+    expect(none.sandbox.filesystem).not.toHaveProperty('denyWrite')
+  })
+
+  test('instructions: any @path left in them is made inert, an email address is not', () => {
+    const t = neutraliseImports('see @~/secrets and @/etc/passwd and @../x.md, (@docs/a.md) mail me@example.com ping @helper\n@own/line.md')
+    expect(t).not.toMatch(/@(?!\u200b)[~/.\w]*[/~]/)
+    expect(t).toContain('me@example.com')
+    expect(t).toContain('@helper')
+  })
+
+  test('CLAUDE.md may be a link to AGENTS.md beside it; a link anywhere else is refused', async () => {
+    const { agent } = await makeAgent()
+    await rm(join(agent.dir, 'CLAUDE.md'))
+    await writeFile(join(agent.dir, 'AGENTS.md'), '# the one file\n')
+    await symlink('AGENTS.md', join(agent.dir, 'CLAUDE.md'))
+    const ok = readTarGz((await build(agent, undefined)).gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 })
+    expect(ok.find(f => f.path === 'AGENTS.md')!.data.toString()).toContain('# the one file')
+    await rm(join(agent.dir, 'CLAUDE.md'))
+    await symlink(join(agent.dir, '..', 'outside.md'), join(agent.dir, 'CLAUDE.md'))
+    await expect(build(agent, undefined)).rejects.toThrow(/CLAUDE\.md is a link/)
+  })
+
+  test('MEMORY (the index) is not a note you can name', () => {
+    expect(() => parseMemoryList('MEMORY')).toThrow(/index/)
+    expect(() => parseMemoryList('a,shared:MEMORY')).toThrow(/index/)
+    expect(parseMemoryList('memory-notes')).toEqual(['memory-notes'])
+  })
+})
+
+describe('a job on this computer, with a package', () => {
+  /** A fake claude that records what the job folder held when it started. */
+  async function fakeClaude(dir: string): Promise<string> {
+    const p = join(dir, 'fake-claude')
+    await writeFile(p, `#!/bin/bash
+SEEN=${JSON.stringify(dir)}
+PROMPT=$(cat)
+prev=; PF=; for a in "$@"; do [ "$prev" = --settings ] && cp "$a" "$SEEN/settings.json"; [ "$prev" = --append-system-prompt-file ] && PF=$a; prev=$a; done
+PD=$(dirname "$PF")
+{ printf 'ARG:%s\\n' "$@"; echo "PWD:$(pwd)"; echo "LS:"; (cd "$(pwd)" && find . | sort); echo "PKG:"; (cd "$PD" && find . -type f | sort); echo "PROMPT-FILE:"; cat "$PF"; if (echo x > "$PD/new.txt") 2>/dev/null; then echo "PKG-WRITABLE"; else echo "PKG-READONLY"; fi; } > "$SEEN/seen.tmp" && mv "$SEEN/seen.tmp" "$SEEN/seen.txt"
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
+`)
+    await chmod(p, 0o755)
+    return p
+  }
+  const yieldTurn = () => new Promise<void>(r => setImmediate(r))
+  async function until(cond: () => Promise<boolean> | boolean, what: string) {
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline) { if (await cond()) return; await yieldTurn() }
+    throw new Error(`gave up waiting for ${what}`)
+  }
+
+  async function setup() {
+    const home = await temp('home')
+    const scratch = await temp('scratch')
+    const { agent } = await makeAgent()
+    await mkdir(join(home, 'bots'), { recursive: true })
+    await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${agent.dir}\nBOT_CMD=true\n`)
+    await changeBoard(agent.dir, { action: 'add', title: 'Plan the tomatoes', description: 'See [[tomato-plan]].' }, new Date())
+    const cardId = (await loadBoard(agent.dir, 'helperbot')).tasks[0]!.id
+    const now = NOW
+    const jobs = createJobService({ home, authDirPath: authDir(home), now: () => now, botDir: async b => (b === 'helperbot' ? agent.dir : null), localEnabled: async () => (await loadLocalJobs(home)).enabled })
+    const states: string[] = []
+    const runner = createLocalJobRunner({
+      home, jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [agent.dir],
+      deps: { claudeBin: await fakeClaude(scratch), userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, now: () => now, beat: () => () => {}, onState: s => { states.push(`${s.job}:${s.state}`) } },
+    })
+    await saveLocalJobs(home, { enabled: true, max: 1 })
+    return { home, scratch, agent, cardId, jobs, runner, states, now }
+  }
+
+  test('it is made, shipped by hash, unpacked, loaded narrowly, and deleted; the record keeps the hash', async () => {
+    const t = await setup()
+    await t.runner.startIfReady()
+    const cardTask = (await loadBoard(t.agent.dir, 'helperbot')).tasks[0]!
+    const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'Plan', askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId }, buildPackage: id => buildAgentPackage(t.agent, cardTask, [], { jobId: id, now: t.now }) })
+    if (!made.ok) throw new Error(made.error)
+    const id = made.job.id
+    expect(made.job.package).toMatchObject({ sha256: expect.stringMatching(/^[0-9a-f]{64}$/), files: 9 })
+    expect((await readdir(join(t.home, 'jobs'))).some(n => n.endsWith('.package.tar.gz'))).toBe(true)
+    await until(() => t.states.includes(`${id}:cleaned`), 'the job to finish')
+    const seen = await readFile(join(t.scratch, 'seen.txt'), 'utf8')
+    // Nothing from the package is in (or read from) the job's own folder: safe mode, no setting source, one prompt file.
+    expect(seen).toContain('ARG:--safe-mode\n')
+    expect(seen).toContain('ARG:--setting-sources\nARG:\n')
+    expect(seen).not.toContain('ARG:project')
+    expect(seen).toMatch(/ARG:--append-system-prompt-file\nARG:\S+\/\.package\/j-[a-z0-9]+\/SYSTEM_PROMPT\.md\n/)
+    expect(seen).toMatch(/LS:\n\.\nPKG:/)
+    const pkg = seen.slice(seen.indexOf('PKG:'), seen.indexOf('PROMPT-FILE:'))
+    for (const f of ['./AGENTS.md', './card.md', './manifest.json', './memory/tomato-plan.md', './skills/garden-log/SKILL.md']) expect(pkg).toContain(`\n${f}\n`)
+    expect(seen).toContain('Rule one: be kind.')
+    expect(seen).toContain('garden-log: log the garden')
+    expect(seen).toContain('PKG-READONLY')
+    const settings = JSON.parse(await readFile(join(t.scratch, 'settings.json'), 'utf8')) as { sandbox: { filesystem: { denyWrite: string[] } }; permissions: { allow: string[] } }
+    expect(settings.sandbox.filesystem.denyWrite[0]).toMatch(/\/\.package\/j-[a-z0-9]+$/)
+    expect(settings.permissions.allow.some(a => a.startsWith('Read(') && a.includes('/.package/'))).toBe(true)
+    // Deleted: the folder (the existing safe removal) and the package file; the record keeps only the hash.
+    const after = await t.jobs.get(id)
+    expect(after).toMatchObject({ status: 'done', package: made.job.package })
+    expect((await readdir(join(t.home, 'jobs'))).filter(n => n.includes('package'))).toEqual([])
+    expect(await readdir(join(t.home, 'local-jobs', 'run-0'))).toEqual([])
+    expect(await t.jobs.getPackage(id, LOCAL_WORKER, 'whatever')).toBeNull()
+    await t.runner.stop()
+  }, 30_000)
+
+  test('a package that was changed on disk is refused by its hash and the job fails without running', async () => {
+    const t = await setup()
+    const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'Plan', askedBy: 'helperbot', buildPackage: id => buildAgentPackage(t.agent, undefined, [], { jobId: id, now: t.now }) })
+    if (!made.ok) throw new Error(made.error)
+    const f = join(t.home, 'jobs', `${made.job.id}.package.tar.gz`)
+    const bytes = await readFile(f)
+    bytes[bytes.length - 20] = bytes[bytes.length - 20]! ^ 0x55
+    await writeFile(f, bytes)
+    await t.runner.startIfReady()
+    await until(() => t.states.includes(`${made.job.id}:cleaned`), 'the job to end')
+    expect(await t.jobs.get(made.job.id)).toMatchObject({ status: 'failed', result: expect.stringContaining('package was refused') })
+    await expect(readFile(join(t.scratch, 'seen.txt'))).rejects.toThrow()
+    await t.runner.stop()
+  }, 30_000)
+
+  test('a worker that does not say it reads packages never gets one: the job ends with the reason', async () => {
+    const t = await setup()
+    const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'Plan', askedBy: 'helperbot', buildPackage: id => buildAgentPackage(t.agent, undefined, [], { jobId: id, now: t.now }) })
+    if (!made.ok) throw new Error(made.error)
+    expect(await t.jobs.claimNext(LOCAL_WORKER, 0, 1, { package: false })).toBeNull()
+    expect(await t.jobs.get(made.job.id)).toMatchObject({ status: 'failed', result: expect.stringContaining('too old to read one') })
+    // A job without a package is still handed to it.
+    const plain = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'No package' })
+    if (!plain.ok) throw new Error(plain.error)
+    expect((await t.jobs.claimNext(LOCAL_WORKER, 0, 1, { package: false }))!.job.id).toBe(plain.job.id)
+  })
+
+  test('folders and packages an earlier run left behind are swept (read-only ones too); a failed save leaves no package file', async () => {
+    const t = await setup()
+    const root = join(t.home, 'local-jobs', 'run-0')
+    await mkdir(join(root, 'j-leftover1'), { recursive: true })
+    await writeFile(join(root, 'j-leftover1', 'f.txt'), 'x')
+    const pk = join(root, '.package', 'j-leftover1')
+    await mkdir(join(pk, 'skills'), { recursive: true })
+    await writeFile(join(pk, 'skills', 'a.md'), 'x')
+    await chmod(join(pk, 'skills', 'a.md'), 0o400); await chmod(join(pk, 'skills'), 0o500); await chmod(pk, 0o500)
+    await t.runner.startIfReady()
+    expect(await readdir(root).then(l => l.filter(n => n !== '.package'))).toEqual([])
+    expect(await readdir(join(root, '.package'))).toEqual([])
+    await t.runner.stop()
+    // The primary: if the job cannot be saved, its package file does not stay behind.
+    const before: string[] = await readdir(join(t.home, 'jobs')).catch(() => [] as string[])
+    await mkdir(join(t.home, 'jobs'), { recursive: true })
+    const clash = createJobService({ home: t.home, authDirPath: authDir(t.home), now: () => t.now, botDir: async () => t.agent.dir, localEnabled: async () => true, log: () => {} })
+    await chmod(join(t.home, 'jobs'), 0o500)
+    const r = await clash.create({ worker: LOCAL_WORKER, prompt: 'x', buildPackage: id => buildAgentPackage(t.agent, undefined, [], { jobId: id, now: t.now }) }).then(() => 'made', () => 'threw')
+    await chmod(join(t.home, 'jobs'), 0o700)
+    expect(r).toBe('threw')
+    expect((await readdir(join(t.home, 'jobs'))).filter(n => n.includes('package') && !before.includes(n))).toEqual([])
+  })
+
+  test('a worker clears what an earlier run left: job folders, read-only packages, settings files; other files stay', async () => {
+    const home = await temp('workerhome')
+    await mkdir(join(home, 'jobs', 'j-old000001'), { recursive: true })
+    await writeFile(join(home, 'jobs', 'j-old000001', 'f'), 'x')
+    await writeFile(join(home, 'jobs', 'keep.txt'), 'x')
+    const pk = join(home, 'jobs', '.package', 'j-old000001')
+    await mkdir(join(pk, 'memory'), { recursive: true })
+    await writeFile(join(pk, 'memory', 'a.md'), 'x')
+    await chmod(join(pk, 'memory', 'a.md'), 0o400); await chmod(join(pk, 'memory'), 0o500); await chmod(pk, 0o500)
+    await mkdir(join(home, 'worker', 'run'), { recursive: true })
+    await writeFile(join(home, 'worker', 'run', 'j-old000001.settings.json'), '{}')
+    const lines: string[] = []
+    await sweepLeftovers({ home, botDirs: [] } as never, l => lines.push(l))
+    expect((await readdir(join(home, 'jobs'))).filter(n => n !== '.package').sort()).toEqual(['keep.txt'])
+    expect(await readdir(join(home, 'jobs', '.package'))).toEqual([])
+    expect(await readdir(join(home, 'worker', 'run'))).toEqual([])
+    expect(lines.length).toBe(2)
+  })
+
+  test('only the worker the job is on, with its key, can fetch the package; a build that fails makes no job', async () => {
+    const t = await setup()
+    const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'Plan', askedBy: 'helperbot', buildPackage: id => buildAgentPackage(t.agent, undefined, [], { jobId: id, now: t.now }) })
+    if (!made.ok) throw new Error(made.error)
+    const claimed = await t.jobs.claimNext(LOCAL_WORKER, 0)
+    expect(claimed!.job.id).toBe(made.job.id)
+    expect(await t.jobs.getPackage(made.job.id, LOCAL_WORKER, 'wrong-key')).toBeNull()
+    expect(await t.jobs.getPackage(made.job.id, 'demo-linux', claimed!.jobKey)).toBeNull()
+    expect(sha256((await t.jobs.getPackage(made.job.id, LOCAL_WORKER, claimed!.jobKey))!)).toBe(made.job.package!.sha256)
+    const before = (await t.jobs.list()).length
+    const bad = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'Plan', buildPackage: async () => { throw new PackageError('memory/x.md holds something that looks like a secret') } })
+    expect(bad).toMatchObject({ ok: false, status: 422, error: expect.stringContaining('looks like a secret') })
+    expect((await t.jobs.list()).length).toBe(before)
+  })
+
+  test('the worker routes: /next names the package, GET /package needs the job key and gives the same bytes', async () => {
+    const t = await setup()
+    const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'Plan', askedBy: 'helperbot', buildPackage: id => buildAgentPackage(t.agent, undefined, [], { jobId: id, now: t.now }) })
+    if (!made.ok) throw new Error(made.error)
+    const ctx = { via: 'worker', worker: { name: LOCAL_WORKER, tokenHash: 'h' } } as const
+    const call = async (path: string, headers: Record<string, string> = {}, method = 'GET') => {
+      const req = new Request(`http://x${path}`, { method, headers })
+      return (await jobRoutes(req, new URL(req.url), ctx as never, { seeyouraiHome: t.home, jobs: t.jobs, identify: async () => null }))!
+    }
+    // An older worker (it does not say it reads packages) is not handed the job; it ends with the reason.
+    expect((await call('/api/worker/next')).status).toBe(204)
+    expect(await t.jobs.get(made.job.id)).toMatchObject({ status: 'failed', result: expect.stringContaining('too old to read one') })
+    const again = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'Plan', askedBy: 'helperbot', buildPackage: id => buildAgentPackage(t.agent, undefined, [], { jobId: id, now: t.now }) })
+    if (!again.ok) throw new Error(again.error)
+    const next = await call('/api/worker/next', { 'x-worker-features': 'package' })
+    const nb = (await next.json()) as { job: { id: string; jobKey: string; package: { sha256: string } } }
+    expect(nb.job.package.sha256).toBe(again.job.package!.sha256)
+    expect((await call(`/api/worker/jobs/${nb.job.id}/package`)).status).toBe(404)
+    expect((await call(`/api/worker/jobs/${nb.job.id}/package`, { 'x-job-key': 'nope' })).status).toBe(404)
+    expect((await call(`/api/worker/jobs/${nb.job.id}/package`, { 'x-job-key': nb.job.jobKey }, 'POST')).status).toBe(405)
+    const ok = await call(`/api/worker/jobs/${nb.job.id}/package`, { 'x-job-key': nb.job.jobKey })
+    expect(ok.status).toBe(200)
+    expect(sha256(Buffer.from(await ok.arrayBuffer()))).toBe(again.job.package!.sha256)
+  })
+
+  test('through the route: a bot gets a package, --memory is checked, a repo job goes without, a secret is 422, the preview lists', async () => {
+    const t = await setup()
+    const owner = { access: 'full', via: 'session', signIn: true } as const
+    const post = async (path: string, b: object) => {
+      const req = new Request(`http://x${path}`, { method: 'POST', body: JSON.stringify(b), headers: { 'content-type': 'application/json' } })
+      const res = (await jobRoutes(req, new URL(req.url), owner, { seeyouraiHome: t.home, jobs: t.jobs, identify: async () => null, now: () => t.now }))!
+      return { status: res.status, body: (await res.json()) as Record<string, any> }
+    }
+    const a = await post('/api/jobs', { on: LOCAL_WORKER, prompt: 'hi', bot: 'helperbot', card: t.cardId, memory: 'unrelated' })
+    expect(a.status).toBe(201)
+    expect(a.body.job.package).toMatchObject({ files: expect.any(Number) })
+    const noBot = await post('/api/jobs', { on: LOCAL_WORKER, prompt: 'hi' })
+    expect(noBot.body.job.package).toBeUndefined()
+    const repo = await post('/api/jobs', { on: LOCAL_WORKER, prompt: 'hi', bot: 'helperbot', repo: 'https://example.com/demo/repo.git' })
+    expect(repo.status).toBe(201)
+    expect(repo.body.job.package).toBeUndefined()
+    expect((await post('/api/jobs', { on: LOCAL_WORKER, prompt: 'hi', bot: 'helperbot', repo: 'https://example.com/demo/repo.git', memory: 'unrelated' })).status).toBe(400)
+    expect((await post('/api/jobs', { on: LOCAL_WORKER, prompt: 'hi', memory: 'unrelated' })).status).toBe(400)
+    expect((await post('/api/jobs', { on: LOCAL_WORKER, prompt: 'hi', bot: 'helperbot', memory: 'secret-diary' })).body.error).toContain('private')
+    const preview = await post('/api/jobs/package', { bot: 'helperbot', card: t.cardId })
+    expect(preview.status).toBe(200)
+    expect(preview.body.text).toContain('memory/tomato-plan.md')
+    expect(preview.body.text).toContain('Package: ')
+    const before = (await t.jobs.list()).length
+    await writeFile(join(t.agent.dir, 'docs', 'rules.md'), `key: ${'sk-ant-'}${'a'.repeat(30)}\n`)
+    const leak = await post('/api/jobs', { on: LOCAL_WORKER, prompt: 'hi', bot: 'helperbot' })
+    expect([leak.status, leak.body.error]).toEqual([422, expect.stringContaining('AGENTS.md')])
+    expect(JSON.stringify(leak.body)).not.toContain('sk-ant-')
+    expect((await t.jobs.list()).length).toBe(before)
+    expect((await lstat(t.agent.dir)).isDirectory()).toBe(true)
+  })
+})
+
+describe('the CLI and the record', () => {
+  test('job package prints what would be sent; run carries --card and --memory', async () => {
+    const out: string[] = []
+    const calls: { path: string; body: any }[] = []
+    const fetch = async (url: string, init?: RequestInit) => {
+      const path = new URL(url).pathname
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+      calls.push({ path, body })
+      if (path === '/api/jobs/package') return Response.json({ text: '  AGENTS.md  1.0 KB\nPackage: 2 files, 2.0 KB, abcdef123456\n' })
+      return Response.json({ job: { id: 'j-abcdef1', worker: 'demo-linux', status: 'queued', createdAt: NOW } }, { status: 201 })
+    }
+    const d = { home: '/nowhere', port: 1, env: {}, cwd: '/', write: (x: string) => { out.push(x) }, owner: async () => 'ours' as const, fetch }
+    expect(await runJobCli(['package', 'helperbot', '--card', 'HELP-7', '--memory', 'a,b'], d)).toBe(0)
+    expect(calls[0]).toEqual({ path: '/api/jobs/package', body: { bot: 'helperbot', card: 'HELP-7', memory: 'a,b' } })
+    expect(out.join('')).toContain('Package: 2 files')
+    expect(await runJobCli(['run', '--on', 'demo-linux', '--bot', 'helperbot', '--card', 'HELP-7', '--memory', 'a,b', '--detach', 'go'], d)).toBe(0)
+    expect(calls[1]!.body).toMatchObject({ on: 'demo-linux', bot: 'helperbot', card: 'HELP-7', memory: 'a,b' })
+    out.length = 0
+    expect(await runJobCli(['run', '--on', 'demo-linux', '--memory', 'a', '--detach', 'go'], d)).toBe(1)
+    expect(out.join('')).toContain('--memory needs the asking agent')
+  })
+
+  test('the record says "Package: N files, size, hash" and nothing when the job had none', () => {
+    const j = { id: 'j-abcdef1', worker: 'demo-linux', status: 'done', createdAt: NOW }
+    expect(packageLine(j)).toBeNull()
+    expect(packageLine({ ...j, package: { sha256: 'ab'.repeat(32), files: 7, bytes: 12_400 } })).toBe('Package: 7 files, 12 KB, abababababab')
+    expect(packageLine({ ...j, package: { sha256: 'cd'.repeat(32), files: 1, bytes: 300 } })).toBe('Package: 1 file, 300 bytes, cdcdcdcdcdcd')
+    expect(packageWords({ sha256: 'ab'.repeat(32), files: 7, bytes: 12_400 })).toBe('7 files, 12 KB, abababababab')
+    expect(describePackage({ parts: [{ path: 'AGENTS.md', part: 'instructions', bytes: 10 }], record: { sha256: 'ab'.repeat(32), files: 1, bytes: 10 } } as BuiltPackage)).toContain('Package: 1 file, 10 bytes')
+  })
+})
