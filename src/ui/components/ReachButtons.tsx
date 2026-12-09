@@ -15,14 +15,14 @@ const Bubble = () => (
   </svg>
 )
 
-export function ReachButtons({ bot, host, peers }: { bot: string; host?: string; peers?: readonly PeerAddr[] }) {
+export function ReachButtons({ bot, host, peers, showText = true }: { bot: string; host?: string; peers?: readonly PeerAddr[]; showText?: boolean }) {
   const go = reachOf({ bot, host }, peers)
   if (!go) return null
   const who = host ? `${bot} on ${host}` : bot
   return (
     <span className="reach" data-testid="reach">
       <Link className="reach-btn" to={go.call}><Phone /><span className="sr-only">Call {who}</span></Link>
-      <Link className="reach-btn" to={go.text}><Bubble /><span className="sr-only">Text {who}</span></Link>
+      {showText && <Link className="reach-btn" to={go.text}><Bubble /><span className="sr-only">Text {who}</span></Link>}
     </span>
   )
 }

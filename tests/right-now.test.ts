@@ -115,7 +115,7 @@ describe('the panel', () => {
     expect(h).not.toContain('Order new soil sensor batteries')
     expect(h).not.toContain('<a ')
   })
-  test('folded is remembered on the device: one key, junk reads as open', () => {
+  test('open by default, hiding is remembered on the device: one key, junk reads as open', () => {
     const m = new Map<string, string>()
     const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }
     expect(rn.readCollapsed(store)).toBe(false)
@@ -123,6 +123,7 @@ describe('the panel', () => {
     expect(m.get(rn.COLLAPSED_KEY)).toBe('closed')
     expect(rn.readCollapsed(store)).toBe(true)
     rn.writeCollapsed(false, store)
+    expect(m.has(rn.COLLAPSED_KEY)).toBe(false)
     expect(rn.readCollapsed(store)).toBe(false)
     expect(rn.readCollapsed({ getItem: () => 'yes' })).toBe(false)
     expect(rn.readCollapsed({ getItem: () => { throw new Error('no storage') } })).toBe(false)
@@ -148,9 +149,9 @@ describe('around the chat', () => {
     expect(h).not.toContain('Resize')
     expect(h).toContain('the-chat')
   })
-  test('a wide screen: a handle between the chat and the pane, as tall as the row in the markup', () => {
+  test('a wide screen with the side panel open: a handle between the chat and the pane, as tall as the row in the markup', () => {
     pollStore.prime('board:helperbot', BUSY)
-    const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', wide: true, full: true, children: createElement('div', { id: 'the-chat' }, 'chat') }))
+    const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', wide: true, full: true, collapsed: false, children: createElement('div', { id: 'the-chat' }, 'chat') } as never))
     expect(h).toContain('id="the-chat"')
     expect(h).toContain('role="separator"')
     expect(h).toContain('aria-label="Resize Right now"')
@@ -159,17 +160,20 @@ describe('around the chat', () => {
     expect(h).toContain('items-stretch')
     expect(h).not.toContain('h-auto!')
   })
-  test('folded on a wide screen: the rail stays, and the handle does not drag', () => {
+  test('hidden on a wide screen: no rail and no handle', () => {
+    pollStore.prime('board:helperbot', BUSY)
+    const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', wide: true, collapsed: true, children: createElement('div', { id: 'the-chat' }, 'chat') } as never))
+    expect(h).toBe('<div class="contents"><div class="contents"><div id="the-chat">chat</div></div></div>')
+  })
+  test('open by default on a wide screen (nothing remembered)', () => {
     pollStore.prime('board:helperbot', BUSY)
     const prev = globalThis.localStorage
-    const mem = new Map<string, string>([['sya:right-now', 'closed']])
+    const mem = new Map<string, string>()
     globalThis.localStorage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => { mem.set(k, v) }, removeItem: k => { mem.delete(k) }, clear: () => mem.clear(), key: () => null, length: 0 }
     try {
       const h = renderToStaticMarkup(createElement(RightNowSplit, { bot: 'helperbot', wide: true, children: createElement('div', { id: 'the-chat' }, 'chat') }))
-      expect(h).toContain('data-collapsed="true"')
+      expect(h).toContain('data-collapsed="false"')
       expect(h).toContain('aria-label="Resize Right now"')
-      expect(h).toContain('data-panel-resize-handle-enabled="false"')
-      expect(h).toContain('tabindex="-1"')
     } finally {
       if (prev === undefined) delete (globalThis as { localStorage?: Storage }).localStorage
       else globalThis.localStorage = prev

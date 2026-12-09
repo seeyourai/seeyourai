@@ -4,16 +4,17 @@
 // status mark is the bot list's (bot-list.ts rowMark), from the same shared reads. On a wide screen
 // there is no header and the page draws its title (BotPageTitle.tsx).
 
-import { remoteParts, remoteReachNote } from '../bot-tabs.ts'
+import { remoteParts, remoteReachNote, type BotTab } from '../bot-tabs.ts'
 import { hostMap } from '../bot-identity.ts'
 import { rowMark } from '../bot-list.ts'
 import { useBotList } from '../useBotList.ts'
 import { useBotLabel } from '../useBotLabel.ts'
+import { BotPageMenu, useBotMenu } from './BotPageMenu.tsx'
 import { BotPicture } from './BotPicture.tsx'
 import { BotRuns } from './BotRuns.tsx'
 import { ReachButtons } from './ReachButtons.tsx'
 
-export function BotTopbar({ bot }: { bot: string }) {
+export function BotTopbar({ bot, tab = 'chat' }: { bot: string; tab?: BotTab }) {
   const { list, peers, factsOf } = useBotList()
   const brief = list.data?.bots.find(b => b.bot === bot)
   const parts = remoteParts(bot)
@@ -22,6 +23,8 @@ export function BotTopbar({ bot }: { bot: string }) {
   const host = parts ? parts.host : hostMap(peers.data?.peers ?? []).hostOf(bot)
   // A computer that is not answering, or not known, gets no buttons (as on its page).
   const reach = !parts || !remoteReachNote(parts.host, !!list.data, brief)
+  const reg = useBotMenu()
+  const menu = reg?.bot === bot ? reg : { bot, tab, remote: !!parts, disabled: !reach }
   return (
     <div className="topbar-bot" data-testid="topbar-bot">
       <BotPicture bot={bot} picture={brief?.picture} emoji={brief?.emoji} size="sm" className="size-8" status={brief ? rowMark(factsOf(brief)) : undefined} />
@@ -30,7 +33,8 @@ export function BotTopbar({ bot }: { bot: string }) {
         {brief?.description && <span className="truncate text-[11px] text-faint" data-testid="topbar-description">{brief.description}</span>}
         <BotRuns bot={brief} />
       </div>
-      {reach && <ReachButtons bot={name} host={parts?.host} />}
+      {reach && <ReachButtons bot={name} host={parts?.host} showText={false} />}
+      <BotPageMenu {...menu} />
     </div>
   )
 }

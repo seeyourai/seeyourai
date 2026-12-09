@@ -18,6 +18,7 @@ import { isSoftwareKeyboardOpen, visibleViewportBox } from '../visible-viewport.
 import { useBotList } from '../useBotList.ts'
 import { useReplyAlert } from '../useReplyAlert.ts'
 import { Link } from './bot-parts.tsx'
+import { BotMenuProvider } from './BotPageMenu.tsx'
 import { BotSidebar, sidebarOpenFrom } from './BotSidebar.tsx'
 import { BotTopbar } from './BotTopbar.tsx'
 import { ListSplit } from './ListSplit.tsx'
@@ -157,14 +158,15 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
       <TooltipProvider delayDuration={300}>
         {/* `contents!`: the provider's box is not drawn, so the column and the page are the shell's own two children. */}
         <SidebarProvider defaultOpen={openOnLoad()} className="contents!">
+          <BotMenuProvider>
           <ReplyAlert route={route} />
           <ListSplit sidebar={<BotSidebar route={route} signOut={signOut && <SignOut onSignOut={signOut} />} />}>
           <div className="app">
             <header className="topbar">
               <MenuButton />
               <Wordmark />
-              {/* A bot's page: the bot itself (picture, name@host, Call and Text), so the page has no title row on a phone. */}
-              {route.kind === 'bot' && route.bot ? <BotTopbar bot={route.bot} /> : <>
+              {/* A bot's page: the bot itself (picture, name@host, Call and Menu), so the page has no title row on a phone. */}
+              {route.kind === 'bot' && route.bot ? <BotTopbar bot={route.bot} tab={route.botTab ?? 'chat'} /> : <>
                 <span className="nav-current">· {currentLabel(route)}</span>
                 <span className="spacer" />
               </>}
@@ -180,6 +182,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
             {children}
           </div>
           </ListSplit>
+          </BotMenuProvider>
         </SidebarProvider>
       </TooltipProvider>
     </div>

@@ -92,7 +92,15 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
         <Button type="button" variant="outline" size="icon" onClick={onToggle} aria-expanded={false} aria-label={`Show what ${botLabel(bot)} is doing`} title="Show Right now" data-testid="right-now-toggle">
           <PanelRightOpenIcon />
         </Button>
-      </aside>
+        {!hasAnything(data) && (
+        <div className="flex flex-col gap-2 px-1 text-sm text-muted-foreground" data-testid="right-now-empty">
+          <p className="m-0">Nothing active on the board right now.</p>
+          <Button asChild variant="link" size="sm" className="self-start px-0">
+            <Link to={data.boardHref}>Open Board</Link>
+          </Button>
+        </div>
+      )}
+    </aside>
     )
   }
   const open = (
@@ -161,6 +169,14 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
           </Button>
         </Section>
       )}
+      {!hasAnything(data) && (
+        <div className="flex flex-col gap-2 px-1 text-sm text-muted-foreground" data-testid="right-now-empty">
+          <p className="m-0">Nothing active on the board right now.</p>
+          <Button asChild variant="link" size="sm" className="self-start px-0">
+            <Link to={data.boardHref}>Open Board</Link>
+          </Button>
+        </div>
+      )}
     </aside>
   )
   // Beside the chat the panel fills the column the drag handle sized, and scrolls inside it, so a long panel never makes the page taller than the screen.
@@ -168,7 +184,7 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
 }
 
 /** The panel with its own reads: mounted only while it is open on a wide screen, so a phone never asks for them. */
-function OpenPanel({ bot, board, onToggle }: { bot: string; board: Board; onToggle: () => void }) {
+function OpenPanel({ bot, board, onToggle }: { bot: string; board: Board | null; onToggle: () => void }) {
   const now = useNow()
   const feed = useSharedPoll(`board-feed:${bot}`, () => api.boardFeed(bot, { limit: 60 }), POLL_MS)
   // The same count as the 🤖 chip on Settings: sub-agents run in-process and are in no process table.
@@ -191,23 +207,23 @@ function groupGuess(): number {
  * (`display: contents`), so the conversation keeps its elements, and a half-written message, whichever way
  * it is drawn. `wide` says whether the panel is a column; left out, the screen says (a test gives it).
  */
-export function RightNowSplit({ bot, children, full = false, wide }: { bot: string; children: ReactNode; full?: boolean; wide?: boolean }) {
+export function RightNowSplit({ bot, children, full = false, wide, collapsed: controlledCollapsed, onToggle: controlledToggle }: {
+  bot: string; children: ReactNode; full?: boolean; wide?: boolean; collapsed?: boolean; onToggle?: () => void
+}) {
   const board = useBotBoard(bot)
   const media = useWide()
   const wideOn = wide ?? media
   const desk = useDesk()
   const { canvas, visible } = useCanvas(bot)
-  const [collapsed, setCollapsed] = useState(() => readCollapsed())
-  const toggle = () => setCollapsed(c => { writeCollapsed(!c); return !c })
+  const [ownCollapsed, setOwnCollapsed] = useState(() => readCollapsed())
+  const collapsed = controlledCollapsed ?? ownCollapsed
+  const toggle = controlledToggle ?? (() => setOwnCollapsed(c => { writeCollapsed(!c); return !c }))
   const now = Date.now()
-  // Only the folded rail is drawn from this: it names cards and counts, never times.
-  const basic = rightNowOf(bot, board.data ?? null, now)
-  const work = !!board.data && hasAnything(basic)
   // The canvas wins the right side; nothing is drawn in its place.
   const canvasBeside = !!canvas && visible && desk
-  const panel = work && wideOn && !canvasBeside
-  // Card links in the chat and in the list open in this pane only while it is open: folded, or with a phone-width screen, they go to the card's page.
-  const open = panel && !collapsed
+  const panel = wideOn && !canvasBeside && !collapsed
+  // Card links in the chat and in the list open in this pane only while it is open: hidden, or with a phone-width screen, they go to the card's page.
+  const open = panel
   useEffect(() => { setPaneBot(open ? bot : null); return () => setPaneBot(null) }, [open, bot])
   const previewId = usePreview(bot)
   const [width, setWidth] = useState(() => readWidth(deviceKV, RIGHT_NOW_WIDTH))
@@ -245,33 +261,28 @@ export function RightNowSplit({ bot, children, full = false, wide }: { bot: stri
           {children}
         </ResizablePanel>
         <ResizableHandle
-          withHandle={!collapsed}
-          disabled={collapsed}
-          tabIndex={collapsed ? -1 : 0}
+          withHandle
           aria-label="Resize Right now"
-          title={collapsed ? undefined : 'Drag to resize; double-click for the default width'}
-          className={`z-20 -mx-px w-0 min-w-0 bg-transparent after:w-2 hover:bg-border data-[resize-handle-state=drag]:bg-ring [&>div]:absolute [&>div]:top-1/2 [&>div]:left-1/2 [&>div]:-translate-x-1/2 [&>div]:-translate-y-1/2 ${collapsed ? 'pointer-events-none' : ''}`}
+          title="Drag to resize; double-click for the default width"
+          className="z-20 -mx-px w-0 min-w-0 bg-transparent after:w-2 hover:bg-border data-[resize-handle-state=drag]:bg-ring [&>div]:absolute [&>div]:top-1/2 [&>div]:left-1/2 [&>div]:-translate-x-1/2 [&>div]:-translate-y-1/2"
           onDoubleClick={() => {
-            if (collapsed) return
             const next = resetWidth(deviceKV, RIGHT_NOW_WIDTH)
             setWidth(next)
             pane.current?.resize(toPercent(Math.min(next, max), total))
           }}
-          onDragging={dragging => { if (!dragging && !collapsed) setWidth(w => saveWidth(deviceKV, RIGHT_NOW_WIDTH, w)) }}
+          onDragging={dragging => { if (!dragging) setWidth(w => saveWidth(deviceKV, RIGHT_NOW_WIDTH, w)) }}
         />
         <ResizablePanel
           ref={pane} id="now" order={2}
           defaultSize={toPercent(shown, total)}
-          minSize={toPercent(collapsed ? RIGHT_NOW_RAIL : Math.min(RIGHT_NOW_WIDTH.min, max), total)}
-          maxSize={toPercent(collapsed ? RIGHT_NOW_RAIL : max, total)}
-          onResize={size => { if (!collapsed && total > 0) setWidth(clampWidth({ ...RIGHT_NOW_WIDTH, max }, toPx(size, total))) }}
+          minSize={toPercent(Math.min(RIGHT_NOW_WIDTH.min, max), total)}
+          maxSize={toPercent(max, total)}
+          onResize={size => { if (total > 0) setWidth(clampWidth({ ...RIGHT_NOW_WIDTH, max }, toPx(size, total))) }}
           className="min-w-0 overflow-visible!"
         >
-          {collapsed
-            ? <RightNowPanel bot={bot} data={basic} now={now} collapsed onToggle={toggle} />
-            : previewId
-              ? <div className="relative h-full min-h-0 w-full min-w-0"><CardPreviewPane bot={bot} id={previewId} board={board.data!} now={now} /></div>
-              : <OpenPanel bot={bot} board={board.data!} onToggle={toggle} />}
+          {previewId && board.data
+            ? <div className="relative h-full min-h-0 w-full min-w-0"><CardPreviewPane bot={bot} id={previewId} board={board.data} now={now} /></div>
+            : <OpenPanel bot={bot} board={board.data ?? null} onToggle={toggle} />}
         </ResizablePanel>
       </ResizablePanelGroup>
     </div>

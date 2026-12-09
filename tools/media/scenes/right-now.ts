@@ -18,7 +18,7 @@ export const scenes: Scene[] = [
     final: `!document.querySelector('[data-testid="right-now"]') && !document.querySelector('[data-testid="right-now-line"]') && !document.body.innerText.includes('queued') && document.querySelector('.chat-scroll').getBoundingClientRect().height >= 844 * 0.6 - 1`,
   }),
   shot('right-now-desktop', "A bot's Chat on a wide screen with Right now beside it: the cards it is working on, helpers running, what it finished today and what is next. A drag handle between the chat and the pane sets the pane's width (here dragged wider, then double-clicked back)", 'board', {
-    path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, answer: twoHelpers,
+    path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, answer: twoHelpers, storage: { 'sya:right-now': 'open' },
     ready: `${drawn} && ${panelOpen} && !!document.querySelector('[data-testid="right-now-running"]') && ${text('started 12 min ago')}`,
     act: async page => {
       const width = async () => await page.evaluate(`document.querySelector('[data-testid="right-now"]').getBoundingClientRect().width`) as number
@@ -44,10 +44,10 @@ export const scenes: Scene[] = [
     },
     final: `!document.querySelector('[data-testid="right-now-line"]') && document.querySelectorAll('[data-testid="right-now-working"] [data-testid="right-now-card"]').length === 2 && document.querySelectorAll('[data-testid="right-now-next"] [data-testid="right-now-card"]').length === 3`,
   }),
-  shot('right-now-collapsed-desktop', 'Right now folded away: a thin rail with the button that opens it, and the chat takes the width', 'board', {
-    path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE, storage: { 'sya:right-now': 'closed' },
-    ready: `${drawn} && !!document.querySelector('[data-testid="right-now"][data-collapsed="true"]') && !!document.querySelector('.chat-scroll')`,
-    final: `document.querySelector('[data-testid="right-now-toggle"]').getAttribute('aria-expanded') === 'false' && !document.querySelector('[data-testid="right-now-line"]')`,
+  shot('right-now-collapsed-desktop', 'Right now hidden by default: no rail, and the chat takes the width', 'board', {
+    path: '/bot/helperbot', size: WIDE, motion: 'reduce', maxChanged: COMPOSER_NOISE,
+    ready: `${drawn} && !!document.querySelector('.chat-scroll')`,
+    final: `!document.querySelector('[data-testid="right-now"]') && !document.querySelector('[data-testid="right-now-line"]')`,
   }),
   shot('right-now-canvas-desktop', 'With a canvas up, the canvas takes the right side and there is no Working-on line above the chat, because the bot list already shows it (wide screen)', 'canvas-view', {
     path: '/bot/helperbot', size: WIDE, motion: 'reduce', clock: 'paused', maxChanged: COMPOSER_NOISE,

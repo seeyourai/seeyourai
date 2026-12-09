@@ -199,13 +199,14 @@ describe('no bottom tab bar', () => {
     expect(home).toContain('aria-label="Menu"')
   })
 
-  test("a bot's page has the bot in the header (picture, name@host, Call and Text); no other page does", () => {
+  test("a bot's page has the bot in the header (picture, name@host, Call and Menu); no other page does", () => {
     for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/bot/helperbot%40demo-mac']) {
       const html = layout(href)
       const header = html.slice(html.indexOf('<header class="topbar">'), html.indexOf('</header>'))
       expect(header).toContain('data-testid="topbar-bot"')
       expect(header).toContain('data-testid="bot-picture"')
       expect(header).toMatch(/<h1 class="topbar-bot-name"[^>]*>helperbot<span class="botname-host">@/)
+      if (!href.includes('%40')) expect(header).toContain('data-testid="bot-menu-button"')
       expect(header).not.toContain('nav-current')
     }
     expect(layout('/bot/helperbot%40demo-mac')).toContain('>helperbot<span class="botname-host">@demo-mac</span>')

@@ -202,10 +202,10 @@ with its last-known agents greyed on Home, never left out. Machines counts **com
 2 / 3**, and `seeyourai discover` lists the offline ones too.
 
 An agent on another computer has its own page here too (`/bot/<bot>@<computer>`, or **Agent page** in
-Talk's ⋮ menu): its picture, Call and Text, and its Chat tab, with its web chat beside what it did
+Talk's ⋮ menu): its picture, Call, and the **⋯** menu at the top right, with its web chat beside what it did
 on Telegram, mail and schedules and the same filter, all read through this computer. Its **Board**
-(with each card's page and the Timeline), **Activity** and **Schedules** tabs are there too,
-read-only: they show what that computer has, with no add, drag, Accept, Edit, tick, note, message or
+(with each card's page and the Timeline), **Activity** and **Schedules** views are in the **⋯** menu too,
+read-only (with **Back to chat** at the top): they show what that computer has, with no add, drag, Accept, Edit, tick, note, message or
 New schedule, and one line: "Read-only here. Open <computer>'s dashboard to change it." A schedule's
 row does not open its own page. Memory and Settings stay on that computer.
 
@@ -699,7 +699,7 @@ parameters the answer is what it was: the newest 500 messages. The live socket s
 
 ### Search in a chat
 
-Tap the magnifying glass at the end of the tab row, beside the channel filter, and type. Closed, it takes no room above the chat; open, its field takes one row. After a short pause the dashboard looks through that agent's web chat
+Open the **⋯** menu at the top right of the agent's header, choose **Search**, and type. Closed, it takes no room above the chat; open, its field takes one row. After a short pause the dashboard looks through that agent's web chat
 (not its other channels) for what you typed, ignoring capital letters. It needs 2 letters at least, and what you type is
 plain words, not a pattern. It shows "1 of 12", and the newest match is marked with a blue ring. The up arrow goes to an
 older match and the down arrow to a newer one; Enter does the same as up, and Shift+Enter as down. If the match is far
