@@ -30,6 +30,8 @@ import { movedTo } from './links.ts'
 import { pageAt, pageOf, type Dest, type PageId } from './nav.ts'
 import { api } from './api.ts'
 import { isEmbed } from './embed.ts'
+import { isCanvasView } from '../lib/channels/canvas-navigation.ts'
+import { canvasViewHref } from './canvas/navigation.ts'
 
 export interface Route {
   /** `moved`: an old address, sent on to `to`. */
@@ -100,6 +102,8 @@ export function App() {
   const route = useMemo(() => parseRoute(pathname), [pathname])
   // The canvas's frame (embed.ts): the page, with none of the dashboard's own chrome around it.
   const embed = isEmbed(pathname.split('?')[1] ?? '')
+  const canvasView: unknown = globalThis.history?.state?.canvasView
+  const openedView = route.bot && isCanvasView(canvasView) && pathname === canvasViewHref(route.bot, canvasView) ? canvasView : undefined
 
   // An old address: replace it (so Back skips it) before anything is drawn.
   useLayoutEffect(() => { if (route.kind === 'moved' && route.to) navigate(route.to, { replace: true }) }, [route])
@@ -124,7 +128,7 @@ export function App() {
     <CallSessionProvider pathname={pathname} talk={route.tab === 'talk'}>
       <AppLayout route={route} signOut={signOut} embed={embed}>
         {route.kind === 'bot' && route.bot
-          ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} />
+          ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} openedView={openedView} />
           : route.kind === 'task' && route.bot && route.task ? <TaskPage key={`${route.bot}/${route.task}`} bot={route.bot} id={route.task} />
           : route.kind === 'schedule' && route.bot && route.schedule ? <ScheduleDetailView key={`${route.bot}/${route.schedule}`} bot={route.bot} name={route.schedule} />
           : route.kind === 'new' ? <NewBotView made={route.bot} />

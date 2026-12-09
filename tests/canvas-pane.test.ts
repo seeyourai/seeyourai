@@ -12,7 +12,13 @@ import { applyClear, applyShow, emptyCanvas, type CanvasState } from '../src/lib
 // Browser modules are loaded by a computed path: the server-side type check (tsconfig.json has no
 // DOM lib) must not follow them, and tsconfig.ui.json does not include tests.
 const ui = (f: string) => import(`../src/ui/${f}`)
-const { createCanvasStore, readClosed, shown, writeClosed, CLOSED_KEY, canvasStore } = (await ui('canvas/store.ts')) as typeof import('../src/ui/canvas/store.ts')
+const { createCanvasStore, readClosed, writeClosed, CLOSED_KEY, canvasStore } = (await ui('canvas/store.ts')) as typeof import('../src/ui/canvas/store.ts')
+const nav = (await ui('canvas/navigation.ts')) as {
+  mayNavigate(o: { bot: string | null; sender: string; path: string; here: string; embed: boolean }): boolean
+  acceptNavigation(bot: string, now: number): boolean
+  canGoBackToChat(): boolean
+  NAVIGATION_GAP_MS: number
+}
 const { isEmbed, keepEmbed } = (await ui('embed.ts')) as typeof import('../src/ui/embed.ts')
 const { CanvasCard } = (await ui('canvas/CanvasPane.tsx')) as { CanvasCard: (p: { bot: string | null; thread: string }) => ReactElement | null }
 
@@ -31,31 +37,42 @@ const draw = (bot: string) => renderToStaticMarkup(createElement(CanvasCard, { b
 describe('showing and closing', () => {
   test('nothing shows until the bot has put something up, and not after a clear', () => {
     const store = createCanvasStore(memoryKV())
-    expect(shown(store.get('helperbot'), 0)).toBe(false)
+    expect(store.visible('helperbot')).toBe(false)
     store.publish('helperbot', emptyCanvas('helperbot'))
-    expect(shown(store.get('helperbot'), store.closedRev('helperbot'))).toBe(false)
+    expect(store.visible('helperbot')).toBe(false)
     const s1 = state('helperbot', { view: '/schedules' })
     store.publish('helperbot', s1)
-    expect(shown(store.get('helperbot'), store.closedRev('helperbot'))).toBe(true)
+    expect(store.visible('helperbot')).toBe(true)
     store.publish('helperbot', applyClear(s1, T0))
-    expect(shown(store.get('helperbot'), store.closedRev('helperbot'))).toBe(false)
+    expect(store.visible('helperbot')).toBe(false)
   })
   test('closing hides it until the bot shows something new, and is remembered on this device, per bot', () => {
     const kv = memoryKV()
     const store = createCanvasStore(kv)
-    const s1 = state('helperbot', { view: '/schedules' })
+    const s1 = state('helperbot', { a2ui: A2UI })
+    const patch = state('helperbot', { a2ui: [
+      { version: '1.0', updateDataModel: { surfaceId: 's1', value: { count: 2 } } },
+    ] }, s1, new Date(T0.getTime() + 1000))
     store.publish('helperbot', s1)
+    expect(store.sheet('helperbot')?.snap).toBe('half')
     store.publish('otherbot', state('otherbot', { view: '/schedules' }))
     store.close('helperbot')
-    expect(shown(store.get('helperbot'), store.closedRev('helperbot'))).toBe(false)
-    expect(shown(store.get('otherbot'), store.closedRev('otherbot'))).toBe(true)
+    store.publish('helperbot', s1)
+    store.publish('helperbot', patch)
+    expect(store.visible('helperbot')).toBe(false)
+    expect(store.visible('otherbot')).toBe(true)
     // a page reload: a new store over the same device storage
     const again = createCanvasStore(kv)
-    again.publish('helperbot', s1)
-    expect(shown(again.get('helperbot'), again.closedRev('helperbot'))).toBe(false)
+    again.publish('helperbot', patch)
+    expect(again.visible('helperbot')).toBe(false)
     // the bot changes it
-    again.publish('helperbot', state('helperbot', { view: '/activity' }, s1, new Date(T0.getTime() + 1000)))
-    expect(shown(again.get('helperbot'), again.closedRev('helperbot'))).toBe(true)
+    const next = state('helperbot', { view: '/activity' }, patch, new Date(T0.getTime() + 2000))
+    again.publish('helperbot', next)
+    expect(again.visible('helperbot')).toBe(true)
+    expect(again.sheet('helperbot')?.snap).toBe('half')
+    again.setSheet('helperbot', 'peek')
+    again.publish('helperbot', next)
+    expect(again.sheet('helperbot')?.snap).toBe('peek')
   })
   test('an older frame (one that crossed a newer on its way) does not replace a newer state', () => {
     const store = createCanvasStore(memoryKV())
@@ -149,5 +166,67 @@ describe('pictures and rows', () => {
     expect(slot).toContain('*:flex-1')
     // The renderer wraps each tile in a display:contents element, so the tile (a grandchild) must grow too, or tiles shrink to their content.
     expect(slot).toContain('*:*:flex-1')
+  })
+})
+
+describe('closing survives a host that started over', () => {
+  const closedAt = (bot: string, kv = memoryKV()) => {
+    const store = createCanvasStore(kv)
+    store.publish(bot, state(bot, { view: '/schedules' }))
+    store.close(bot)
+    return { store, kv }
+  }
+  test('a new item at the same epoch, after canvas.json was lost, shows', () => {
+    const { store } = closedAt('helperbot')
+    expect(store.visible('helperbot')).toBe(false)
+    // The host starts over: rev and epoch count from 1 again, later in time.
+    store.publish('helperbot', state('helperbot', { view: '/activity' }, undefined, new Date(T0.getTime() + 60_000)))
+    expect(store.get('helperbot')!.epoch).toBe(1)
+    expect(store.visible('helperbot')).toBe(true)
+  })
+  test('an in-place update of the closed item stays closed', () => {
+    const { store } = closedAt('helperbot')
+    const s = store.get('helperbot')!
+    const update = { ...s, rev: s.rev + 1, ts: new Date(T0.getTime() + 1000).toISOString() }
+    store.publish('helperbot', update)
+    expect(store.visible('helperbot')).toBe(false)
+  })
+  test('a dismissal saved as a bare number, or an object without rev, is still honored', () => {
+    const s = state('helperbot', { view: '/schedules' })
+    expect(createCanvasStore(memoryKV({ [CLOSED_KEY]: JSON.stringify({ helperbot: 1 }) })).visible('helperbot')).toBe(false)
+    const old = memoryKV({ [CLOSED_KEY]: JSON.stringify({ helperbot: { epoch: s.epoch, ts: s.ts } }) })
+    expect(readClosed(old, 'helperbot')).toEqual({ epoch: s.epoch, ts: s.ts })
+    const store = createCanvasStore(old)
+    store.publish('helperbot', s)
+    expect(store.visible('helperbot')).toBe(false)
+    const bare = createCanvasStore(memoryKV({ [CLOSED_KEY]: JSON.stringify({ helperbot: 1 }) }))
+    bare.publish('helperbot', s)
+    expect(bare.visible('helperbot')).toBe(false)
+    bare.publish('helperbot', { ...s, rev: 2, ts: new Date(T0.getTime() + 1000).toISOString() })
+    expect(bare.visible('helperbot')).toBe(true)
+  })
+})
+
+describe('agent navigation guards', () => {
+  test('only the chat of the bot, at the address it was asked at, and not an embed', () => {
+    const base = { bot: 'helperbot', sender: 'helperbot', path: '/bot/helperbot/chat', here: '/bot/helperbot/chat', embed: false }
+    expect(nav.mayNavigate(base)).toBe(true)
+    expect(nav.mayNavigate({ ...base, sender: 'otherbot' })).toBe(false)
+    expect(nav.mayNavigate({ ...base, here: '/bot/helperbot/board' })).toBe(false)
+    expect(nav.mayNavigate({ ...base, embed: true })).toBe(false)
+    expect(nav.mayNavigate({ ...base, bot: null })).toBe(false)
+  })
+  test('one request per bot in a few seconds: a repeat or a second socket is dropped', () => {
+    const t = 1_000_000
+    expect(nav.acceptNavigation('gapbot', t)).toBe(true)
+    expect(nav.acceptNavigation('gapbot', t + 10)).toBe(false)
+    expect(nav.acceptNavigation('otherbot', t + 10)).toBe(true)
+    expect(nav.acceptNavigation('gapbot', t + nav.NAVIGATION_GAP_MS)).toBe(true)
+  })
+  test('the Back chip goes to the chat unless the agent moved this page', async () => {
+    const { BotBackToChat } = (await ui('components/BotTabs.tsx')) as { BotBackToChat: (p: { bot: string; tab: string; openedView?: string }) => ReactElement }
+    const html = renderToStaticMarkup(createElement(BotBackToChat, { bot: 'helperbot', tab: 'board', openedView: 'board' }))
+    expect(html).toContain('helperbot opened Board')
+    expect(nav.canGoBackToChat()).toBe(false) // a reload or a fresh tab: Back would leave the app, so the chip opens the chat
   })
 })

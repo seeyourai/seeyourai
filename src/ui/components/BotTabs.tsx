@@ -13,11 +13,25 @@ import { ChatSharedButton, ChatSharedSheet, type BotChatShared } from './ChatSha
 import { ChatFilterMenu, type ChatChannels } from './ChatChannels.tsx'
 import { CanvasSplit } from '../canvas/CanvasPane.tsx'
 import { PermissionPrompts } from './PermissionPrompts.tsx'
+import { canGoBackToChat, canvasViewLabel, useCanvasNavigation } from '../canvas/navigation.ts'
+import type { CanvasView } from '../../lib/channels/canvas-navigation.ts'
+import { botLabel } from '../bot-identity.ts'
+import { navigate } from '../hooks.ts'
 import { RightNowSplit } from './RightNow.tsx'
 import { Button } from './ui/button.tsx'
 
 /** Clear back-to-chat control shown at the top of Board, Activity, Schedules, Memory, About and Settings. */
-export function BotBackToChat({ bot, tab }: { bot: string; tab: BotTab }) {
+export function BotBackToChat({ bot, tab, openedView }: { bot: string; tab: BotTab; openedView?: CanvasView }) {
+  if (openedView) {
+    return (
+      <div className="mb-4">
+        <Button variant="outline" size="sm" className="max-w-full rounded-full" onClick={() => (canGoBackToChat() ? history.back() : navigate(botTabHref(bot, 'chat')))}>
+          <span className="truncate">{botLabel(bot)} opened {canvasViewLabel(openedView)}</span>
+          <span aria-hidden="true">·</span> Back
+        </Button>
+      </div>
+    )
+  }
   const label = BOT_TABS.find(t => t.id === tab)?.label
   return (
     <div className="mb-4 flex items-center gap-2" data-testid="bot-subview-bar">
@@ -52,6 +66,7 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
   bot: string; channels: ChatChannels; chatSearch: BotChatSearch; chatShared?: BotChatShared
   filterHere?: boolean; rightNow?: boolean; fill?: boolean; sidePanel?: { collapsed: boolean; onToggle: () => void }
 }) {
+  useCanvasNavigation(bot)
   const { sdk, state, avail, lines, live, chatHistory, loadUntil, refreshThread, threadError } = usePageSDK({ profile: 'owner', bot })
   const { mic, note } = useChatVoice(sdk, state, avail)
   const { more, loading: loadingEarlier, load: loadEarlier } = chatHistory

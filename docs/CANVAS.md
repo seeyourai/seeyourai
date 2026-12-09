@@ -20,6 +20,12 @@ Every agent on the web channel has one tool, `canvas`:
 | `show` | puts something up. Exactly one of `view` or `a2ui` (below), and an optional `title` |
 | `read` | what is showing (the view path or the A2UI messages, and when it was set), and your last 20 taps on it |
 | `clear` | empties the canvas and hides the pane |
+| `open` | switches the main dashboard for people currently viewing the agent's chat. Set `main_view` to `board`, `board-timeline`, `schedules`, or `activity`. The Back chip returns them to their conversation. It reaches only viewers connected to the chat at that moment (never a page that opens later), never during a live call, and at most once every 5 seconds per agent. |
+
+On the wire, `open` writes `navigation: { view, rev }` into `canvas.json` (`rev` counts requests). The chat
+socket's `canvas` frame then carries `openView` once, to sockets already connected; a connection's first
+snapshot never carries it. A `rev` that differs from the one a socket last saw counts as new, so a
+recreated `canvas.json` (which counts again from 1) still works.
 
 The tool's own description tells the agent how to use it well: say aloud what you put up,
 keep it glanceable (a heading and a few big items, not a page of text), prefer `view` for
@@ -112,8 +118,9 @@ It rests in one of three places:
 and settles at the nearest place; a quick flick goes to the next one. Content inside scrolls as
 usual. Tap the grab bar or the strip to swap peek and half. For anyone who does not find the drag,
 the **chevron** in the bar says it in words: it collapses the sheet to the strip, and on the strip it
-opens it again. Escape comes down one step. The ✕ closes the canvas (it comes back when the agent
-shows something new). Buttons in the canvas are full-width rows at least 44 px high.
+opens it again. Escape comes down one step. The ✕ closes the canvas until the agent shows a new
+item. Updates to the same item leave it closed, including after a reload. Buttons in the canvas are
+full-width rows at least 44 px high.
 
 ![Dragged up to full](media/canvas-sheet-full-phone.webp)
 

@@ -32,6 +32,7 @@ import { reachHit, REACH_MAX_PAGES } from './chat-search.ts'
 import { FIRST_LOOK, PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
 import { tellAppViewing } from './notify-row.ts'
 import { canvasStore } from './canvas/store.ts'
+import { requestCanvasView } from './canvas/navigation.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
 import { onResume } from './resume.ts'
 import { freshLines, gapAction, pollDue } from './page-heal.ts'
@@ -168,10 +169,14 @@ export function useChatThread(
         reopened = true
       }
       ws.onmessage = ev => {
+        if (closed) return
         try {
-          const p = JSON.parse(String(ev.data)) as { type?: string; message?: ChatLine; id?: string; text?: string; edited?: string; reactions?: ReactionSummary[]; receipt?: unknown; canvas?: CanvasState }
+          const p = JSON.parse(String(ev.data)) as { type?: string; message?: ChatLine; id?: string; text?: string; edited?: string; reactions?: ReactionSummary[]; receipt?: unknown; canvas?: CanvasState; openView?: unknown }
           if (p.type === 'message' && p.message) ingest([p.message])
-          else if (p.type === 'canvas' && p.canvas) canvasStore.publish(bot, p.canvas) // the agent canvas rides this socket
+          else if (p.type === 'canvas' && p.canvas) {
+            canvasStore.publish(bot, p.canvas)
+            requestCanvasView(bot, p.openView)
+          }
           else if (p.type === 'receipt' && typeof p.id === 'string') {
             const id = p.id
             setLines(prev => (held = withReceipts(prev, new Map([[id, cleanReceipt(p.receipt)]]))))

@@ -38,6 +38,7 @@ import {
 } from '../talk-hotkey.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
 import { CanvasSplit, useCallCanvas } from '../canvas/CanvasPane.tsx'
+import { useCanvasNavigation } from '../canvas/navigation.ts'
 import { Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
 import { TalkHeader, useModelSub } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
@@ -92,6 +93,7 @@ export function TalkView() {
   }, [full])
   useEffect(() => {
     const onPop = () => {
+      if (!/^\/talk\/?$/.test(location.pathname)) return
       const marked = !!(history.state as Record<string, unknown> | null)?.[FULL_KEY]
       if (!marked && fullNow.current && !history.state?.[CALL_KEY]) exitFull() // back gesture / button
       if (!marked && baseUrlFix.current) {
@@ -294,6 +296,8 @@ export function TalkView() {
   const place = callPlace({ liveOn, mode: callMic, chatInCall })
   const inChat = place === 'chat'
   const fullScreen = place === 'go'
+  // Never during a call: the agent does not move the screen from under a live conversation.
+  useCanvasNavigation(!liveOn && !fullScreen && (inChat || !expanded) ? bot : null)
   // The tab's sound stays quiet during a call, and for the bot whose chat is open here.
   useEffect(() => { setTalkBot(bot ?? null); return () => setTalkBot(null) }, [bot])
   // The page behind the On the go screen does not scroll. The chat call scrolls its own thread.

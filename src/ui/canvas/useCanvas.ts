@@ -5,7 +5,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
 import type { CanvasState } from '../../lib/channels/canvas.ts'
-import { canvasStore, shown } from './store.ts'
+import { canvasStore } from './store.ts'
 import { phoneLayer, type Layer } from './phone.ts'
 import { hasNew, type Snap } from './sheet.ts'
 import { isEmbed } from '../embed.ts'
@@ -21,7 +21,7 @@ export function useCanvas(bot: string | null): { canvas: CanvasState | undefined
   }, [bot])
   const canvas = bot ? canvasStore.get(bot) : undefined
   // Never inside a canvas's own frame: a canvas in a canvas.
-  const visible = !!bot && !(typeof location !== 'undefined' && isEmbed(location.search)) && shown(canvas, canvasStore.closedRev(bot))
+  const visible = !!bot && !(typeof location !== 'undefined' && isEmbed(location.search)) && canvasStore.visible(bot)
   const memo = bot ? canvasStore.sheet(bot) : undefined
   return {
     canvas,

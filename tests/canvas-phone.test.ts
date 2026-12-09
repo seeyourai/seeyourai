@@ -7,7 +7,7 @@ import { applyShow, emptyCanvas, formatTap, type CanvasState } from '../src/lib/
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { phoneLayer, chipLabel, oneLine, parseTap, tapRowText, buttonLabel } = (await ui('canvas/phone.ts')) as typeof import('../src/ui/canvas/phone.ts')
-const { createCanvasStore, shown } = (await ui('canvas/store.ts')) as typeof import('../src/ui/canvas/store.ts')
+const { createCanvasStore } = (await ui('canvas/store.ts')) as typeof import('../src/ui/canvas/store.ts')
 
 const T0 = new Date('2026-12-05T10:00:00.000Z')
 const A2UI = [
@@ -41,7 +41,7 @@ describe('which layer a phone shows (the sheet is up for `canvas`, put away for 
 describe('the layer through the store', () => {
   const layer = (store: ReturnType<typeof createCanvasStore>) => {
     const s = store.get('helperbot')
-    return s ? phoneLayer(shown(s, store.closedRev('helperbot')), s.rev, store.chatRev('helperbot')) : 'none'
+    return s ? phoneLayer(store.visible('helperbot'), s.rev, store.chatRev('helperbot')) : 'none'
   }
   test('Chat, then the chip back, then Chat again', () => {
     const store = createCanvasStore(memoryKV())
@@ -61,7 +61,7 @@ describe('the layer through the store', () => {
     store.publish('helperbot', show(s1, { a2ui: [{ version: '1.0', updateDataModel: { surfaceId: 's1', value: { n: 1 } } }] }, new Date(T0.getTime() + 1000)))
     expect(layer(store)).toBe('canvas')
   })
-  test('closing is still by rev: closed, then Chat or not, nothing shows until a new show', () => {
+  test('closing is by item: closed, then Chat or not, nothing shows until a new show', () => {
     const store = createCanvasStore(memoryKV())
     const s1 = show(undefined, { view: '/schedules' })
     store.publish('helperbot', s1)

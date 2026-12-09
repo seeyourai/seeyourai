@@ -486,6 +486,10 @@ export async function serve(ctx: StageCtx): Promise<void> {
   if (ctx.arg === 'board' || ctx.arg === 'card-preview') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now); exampleCardChat(ctx.root, ctx.now) }
   if (ctx.arg === 'card-preview') { exampleCardLinksChat(ctx.root, ctx.now); appendFileSync(join(ctx.root, '.seeyourai', 'config'), 'LEAD_BOT=helperbot\n') }
   if (ctx.arg === 'canvas-view') exampleBoard(ctx.root, ctx.now)
+  if (ctx.arg === 'canvas-full-chat') {
+    exampleBoard(ctx.root, ctx.now)
+    exampleCanvas(ctx.root, ctx.now, 'a2ui')
+  }
   if (ctx.arg === 'canvas-a2ui' || ctx.arg === 'canvas-view' || ctx.arg === 'canvas-work' || ctx.arg === 'canvas-throughput' || ctx.arg === 'canvas-stale' || ctx.arg === 'canvas-questions' || ctx.arg === 'canvas-decision') exampleCanvas(ctx.root, ctx.now, ctx.arg.slice('canvas-'.length) as 'a2ui' | 'view' | 'work' | 'throughput' | 'stale' | 'questions' | 'decision')
   const port = ctx.port
   // Two other computers: demo-mac answers (codebot); demo-linux answers once (buildbot), at the
