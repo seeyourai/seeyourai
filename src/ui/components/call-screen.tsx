@@ -1,5 +1,6 @@
-// The Talk page's call screen: what Live talk looks like while it is on, as a phone's own call
-// screen does. A calm full screen held in one hand: the running time on top, the bot's name large,
+// The On the go call page. Open mic is the chat (call-in-chat.tsx); this full screen stays for On
+// the go only, because that mode is one very large mic for when you are not reading the thread
+// (walking, or the screen about to go off). A calm full screen held in one hand: the running time on top, the bot's name large,
 // what it is doing in a quiet line, its avatar (which gives way first on a short screen), the last
 // thing said as a caption, one row of round buttons (Mute, Speaker when the app can switch it,
 // Chat), and one wide red End call at the thumb. In Open mic the caption is the whole reply: it

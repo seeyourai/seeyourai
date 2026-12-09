@@ -583,6 +583,26 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .talk-sign { position: sticky; bottom: max(8px, var(--safe-bottom)); z-index: 5; flex: none; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 
 .talk { display: flex; flex-direction: column; gap: 14px; max-width: 680px; margin: 0 auto; }
+/* A call on the chat (call-in-chat.tsx): the header's timer would repeat the one on the name pill. */
+.talk.is-call .talk-head .psdk-call-time { display: none; }
+/* The kit's mute and speaker, as icon circles in the call's pill. */
+.call-pill .psdk-mute, .call-pill .psdk-speaker {
+  width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0;
+  border: 0; border-radius: 999px; background: transparent;
+}
+.call-pill .psdk-mute.on { background: var(--warn); color: #1a1300; }
+.call-pill .psdk-speaker.on { background: var(--psdk-speak-from); }
+.call-options > summary::-webkit-details-marker { display: none; }
+/* The pill sits on the tile's top corner (and the small avatar sits in that same right gutter),
+   so the title, the list and Close stop short of both without a blank band under the list.
+   Border-box, because a content-box padding is clipped by the tile (no preflight). */
+.call-stage .canvas-pane { box-sizing: border-box; padding-right: 76px; }
+@media (max-width: 859px) {
+  /* The "who, and when" line does not fit beside the pill; the title does. The Refresh and Hide
+     words drop out so the title keeps the row (the buttons keep their names). */
+  .call-stage .call-canvas-meta { display: none; }
+  .call-stage .call-canvas-word { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+}
 /* A desktop (useDesk's 860px): the page uses the width the Chat tab does (the app column's own cap), so the
  * conversation fills and the canvas beside it gets a comfortable share; a phone keeps the narrow column. */
 @media (min-width: 860px) { .talk { max-width: none; } }

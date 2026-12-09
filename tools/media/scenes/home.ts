@@ -286,21 +286,21 @@ export const scenes: Scene[] = [
     ready: `document.body.innerText.includes('pick up the parcel') && document.querySelector('.talk-picker-name')?.textContent === 'helperbot'
       && !!document.querySelector('.is-thread') && !!document.querySelector('.talk-head')`,
   }),
-  // Live talk started with the header's Call button: the call screen, listening.
-  ...pair('talk-live', 'Live talk: the call screen, listening', 'bots', {
+  // Live talk started with the header's Call button: the chat, listening, the avatar a circle.
+  ...pair('talk-live', 'Live talk: the chat, listening, the avatar a circle', 'bots', {
     ...still, path: '/talk?bot=helperbot', clock: 'paused', init: MIC_STANDIN,
     ready: `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .chat-mic:not([disabled])')`,
-    // The call timer in the header reads the page's clock (paused, so it stands still between steps): Live goes on at +15 s and the picture is taken at a fixed page time, so it shows the same time every run.
+    // The call timer reads the page's clock (paused, so it stands still between steps): Live goes on at +15 s and the picture is taken at a fixed page time, so it shows the same time every run.
     // Started at the same page time every run, so the buddy is at the same point of its listening
     // motion when the picture is taken.
     act: async page => {
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + 15_000)
       await tapCall(page)
     },
-    // Listening, not just the call screen: the microphone opens in real time, and the picture must not be taken before it has.
-    then: `!!document.querySelector('.call-screen .call-row .psdk-mute') && document.querySelector('.call-screen')?.textContent.includes('Listening')`,
+    // Listening, on the chat: the microphone opens in real time, and the picture must not be taken before it has.
+    then: `!!document.querySelector('.call-pill .psdk-mute') && document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Listening')`,
     // The buddy is driven by the live microphone, in real time: two renders differ by up to ~20,000 px. Live talk ends by itself after 60 s of quiet (page time): shoot well before that.
-    maxChanged: 25_000, shootAt: 40_000, final: `document.querySelector('.call-screen')?.textContent.includes('Listening')`,
+    maxChanged: 25_000, shootAt: 40_000, final: `document.querySelector('[data-testid="call-in-chat"]')?.dataset.layout === 'circle' && document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Listening')`,
   }),
   // The same page over plain http: no microphone, so its buttons are off, with one line on why.
   ...pair('talk-no-mic', 'Talk over plain http: no microphone, one line on why', 'bots', {

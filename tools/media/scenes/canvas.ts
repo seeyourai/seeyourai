@@ -60,21 +60,26 @@ const botShowsAnother = async (page: import('playwright-core').Page) => {
   })
 }
 
-/** A Live call on the Talk page, its call screen up (the buddy moves with the live microphone, as in talk-mute.ts). */
+/** A Live call on the Talk page, expanded so the canvas takes the tile (the buddy moves with the live microphone, as in talk-mute.ts). */
 const CALL_NOISE = 25_000
+const TILE = `localStorage.setItem('sya:talk-call-layout', 'tile')`
 const callUp = async (page: import('playwright-core').Page) => {
   await tapCall(page)
-  await until(page, `!!document.querySelector('.call-screen') && !!document.querySelector('.canvas-pane, .canvas-chip')`, true, 'the call screen with the canvas')
+  await until(page, `!!document.querySelector('.call-in-chat.is-tile') && !!document.querySelector('.call-stage .canvas-pane, .call-stage .canvas-chip')`, true, 'the call with the canvas in the tile')
 }
 const at = (sel: string) => `(() => { const r = document.querySelector('${sel}')?.getBoundingClientRect(); if (!r) return null; return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) })()`
 /** The End call button is the thing at its own centre: nothing covers it. */
-const endClear = `(${at('.call-end')})?.closest('.call-end') !== null && (${at('.call-end')}) !== null`
-/** The canvas panel is on the call screen and is what is at its centre; End call is not covered. */
-const panelOnTop = `!!document.querySelector('.call-screen .canvas-pane') && !!(${at('.call-screen .canvas-pane')})?.closest('.canvas-pane') && ${endClear}`
-/** Hidden: the chip is on the call screen, is what is at its centre, and sits above the call's row of buttons. */
-const chipOnTop = `(() => { const c = document.querySelector('.call-screen .canvas-chip')?.getBoundingClientRect(); const row = document.querySelector('.call-row')?.getBoundingClientRect(); return !!c && !!row && c.bottom <= row.top && !!(${at('.call-screen .canvas-chip')})?.closest('.canvas-chip') })() && !document.querySelector('.call-screen .canvas-pane') && ${endClear}`
+const endClear = `(${at('[data-testid="call-hangup"]')})?.closest('[data-testid="call-hangup"]') !== null && (${at('[data-testid="call-hangup"]')}) !== null`
+/** The canvas panel is in the tile and is what is at its centre; End call is not covered. */
+const panelOnTop = `!!document.querySelector('.call-stage .canvas-pane') && !!(${at('.call-stage .canvas-pane')})?.closest('.canvas-pane') && ${endClear}`
+/** Close is the thing at its own centre: the pill does not cover it. */
+const closeClear = `(${at('[aria-label="Close the canvas"]')})?.closest('[aria-label="Close the canvas"]') !== null`
+/** The last row's words, at their own right end, are those words: the small avatar does not cover them. */
+const parcelClear = `(() => { const root = document.querySelector('.call-stage .canvas-a2ui'); if (!root) return false; const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n = walker.nextNode(); let node = null; while (n) { if ((n.textContent || '').includes('Collect the parcel')) { node = n; break } n = walker.nextNode() } if (!node) return false; const range = document.createRange(); range.selectNodeContents(node); const r = range.getBoundingClientRect(); const hit = document.elementFromPoint(Math.max(r.left + 2, r.right - 4), r.top + r.height / 2); return !!hit && !!node.parentElement && (hit === node.parentElement || node.parentElement.contains(hit) || hit.contains(node)) })()`
+/** Hidden: the chip is on the tile, is what is at its centre, and End call is clear of it. */
+const chipOnTop = `!!document.querySelector('.call-stage .canvas-chip') && !document.querySelector('.call-stage .canvas-pane') && !!(${at('.call-stage .canvas-chip')})?.closest('.canvas-chip') && ${endClear}`
 const callShot = (name: string, about: string, size: [number, number], hide: boolean, ok: string) => shot(name, about, 'canvas-call-phone', {
-  ...base, path: `/talk?bot=${BOT}`, size, init: MIC_STANDIN, ready: `!!document.querySelector('.talk-call-btn')`,
+  ...base, path: `/talk?bot=${BOT}`, size, init: `${MIC_STANDIN};${TILE}`, ready: `!!document.querySelector('.talk-call-btn')`,
   act: async page => { await callUp(page); if (hide) await page.getByRole('button', { name: 'Put the canvas away' }).click() },
   then: ok, maxChanged: CALL_NOISE, shootAt: 40_000, final: ok,
 })
@@ -111,9 +116,9 @@ export const scenes: Scene[] = [
   questionShot('canvas-questions-two-phone', 'Two of three questions answered, one after the other without waiting (phone): the line counts the answers sent, and the third question is still free', 'canvas-questions-two-phone', PHONE, ['Yes, water it', 'Later'], `2 answers sent · waiting for ${BOT}`, 2, 2, 2),
   questionShot('canvas-questions-one-desktop', 'One of three questions answered, beside the conversation (desktop)', 'canvas-questions-one-desktop', [1280, 800], ['Yes, water it'], `Sent: "Yes, water it" · waiting for ${BOT}`, 1, 1, 4),
   questionShot('canvas-questions-two-desktop', 'Two of three questions answered, beside the conversation (desktop)', 'canvas-questions-two-desktop', [1280, 800], ['Yes, water it', 'Later'], `2 answers sent · waiting for ${BOT}`, 2, 2, 2),
-  callShot('canvas-call-phone', "On a Live call the canvas takes the avatar's place, as a shared screen would: the bot is a small circle by its name, and the mic, Speaker, End call and Chat stay in reach (phone)", PHONE, false, panelOnTop),
-  callShot('canvas-call-hidden-phone', 'Hide on a call: the big avatar is back, and a Show canvas button waits above the caption, clear of the call buttons (phone)', PHONE, true, chipOnTop),
-  callShot('canvas-call-desktop', 'The same call on a wide screen: the canvas in place of the avatar', [1280, 800], false, panelOnTop),
+  callShot('canvas-call-phone', "On a Live call, expanded, the canvas takes the avatar's tile: the bot is a small circle in the corner, and hang up, mute and expand stay in the pill (phone)", PHONE, false, `${panelOnTop} && ${closeClear} && ${parcelClear}`),
+  callShot('canvas-call-hidden-phone', 'Hide on that call: the avatar fills the tile again, and Show canvas sits on it, clear of the pill (phone)', PHONE, true, chipOnTop),
+  callShot('canvas-call-desktop', 'The same expanded call on a wide screen: the canvas in the tile beside the chat', [1280, 800], false, panelOnTop),
   shot('canvas-a2ui-phone', "On a phone the canvas is a bottom sheet over the dimmed conversation, open at half: a grab bar, Refresh, a chevron that collapses it, and Close; two numbers and three things to tap", 'canvas-a2ui', {
     ...base, path: `/bot/${BOT}`, size: PHONE, ready: `${a2uiDrawn} && ${phoneSheet}`,
   }),

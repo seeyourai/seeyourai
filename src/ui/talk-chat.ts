@@ -111,12 +111,35 @@ export function autoCallFailed(err: unknown): string {
 // ---------------------------------------------------------------- the call screen
 
 /**
- * What the Talk page shows: the call screen for as long as Live is on, unless its Chat button
- * opened the conversation (`chatInCall`), and the page as it was otherwise. Live itself is not
- * touched by either: Chat only looks away from the call screen.
+ * Where a live call is drawn. Live itself is not touched by any of these: they only choose the page.
+ * `chat`: the thread. The avatar and the controls float over it, and the composer still sends.
+ *   This is every call except On the go while its big-mic page is up.
+ * `go`: the full-screen On the go page (call-screen.tsx). That mode is a few very large controls
+ *   for when you are not reading the thread (walking, or the screen about to go off). Its Chat
+ *   button (`chatInCall`) comes back here, and the big mic is one tap away.
+ * `page`: Live is off.
  */
-export function talkScreen(i: { liveOn: boolean; chatInCall: boolean }): 'call' | 'page' {
-  return i.liveOn && !i.chatInCall ? 'call' : 'page'
+export type CallPlace = 'page' | 'chat' | 'go'
+export function callPlace(i: { liveOn: boolean; mode: CallMic; chatInCall: boolean }): CallPlace {
+  if (!i.liveOn) return 'page'
+  if (i.mode === 'go' && !i.chatInCall) return 'go'
+  return 'chat'
+}
+
+/**
+ * The full-screen call page is up. Only On the go, until its Chat button. Open mic is the chat
+ * (`callPlace` returns `chat`), so this is `page` then. `mode` left out is Open mic.
+ */
+export function talkScreen(i: { liveOn: boolean; chatInCall: boolean; mode?: CallMic }): 'call' | 'page' {
+  return callPlace({ liveOn: i.liveOn, chatInCall: i.chatInCall, mode: i.mode ?? 'open' }) === 'go' ? 'call' : 'page'
+}
+
+/** The avatar while a call is on the chat: a circle over the thread, or the large tile. Remembered per browser. */
+export type CallLayout = 'circle' | 'tile'
+export const CALL_LAYOUT_KEY = 'sya:talk-call-layout'
+/** The stored expand/shrink choice. `tile` is the large panel; anything else (including nothing) is the circle. */
+export function readCallLayout(v: string | null | undefined): CallLayout {
+  return v === 'tile' ? 'tile' : 'circle'
 }
 
 /** The call screen's top line: "Calling…" while Live opens the microphone, then the running time. */

@@ -30,6 +30,16 @@ test('the page carries the hand-written CSS in the legacy layer and Tailwind uti
   expect(html.indexOf('@layer utilities')).toBeLessThan(html.indexOf('@layer legacy {'))
 })
 
+test('a call canvas stops short of the pill and the small avatar', () => {
+  // The pill sits on the tile at every width. Border-box: the page has no preflight, so a content-box
+  // padding is clipped by the tile and the picture does not change.
+  const css = readFileSync(assets().path('src/ui/styles.css'), 'utf8')
+  const rule = css.match(/\.call-stage \.canvas-pane \{([^}]*)\}/)?.[1] ?? ''
+  expect(rule).toMatch(/box-sizing:\s*border-box/)
+  expect(rule).toMatch(/padding-right:\s*76px/)
+  expect(rule).not.toMatch(/padding-bottom/)
+})
+
 test("no class uses Tailwind's own colour names: the palette is off, so they make no CSS", () => {
   // `text-white` on a badge silently gave grey text. Colours are the theme's tokens or `[#hex]`.
   const palette = /\b(?:text|bg|border|fill|stroke|ring|outline|from|to|via)-(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})\b/

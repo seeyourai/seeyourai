@@ -452,10 +452,10 @@ picture in a circle with its word under it, as on a phone's call screen: one but
 and the names exactly as without it, pressed fills the circle (Mute amber, Speaker the speaking
 colour). The circle is `--psdk-round` across (default 64px). Any button of your own can wear the
 same face: class `psdk-round`, with a `psdk-round-face` (the picture) and a `psdk-round-word`
-inside. Without `round` nothing changes. The dashboard's call screen is a row of these.
+inside. Without `round` nothing changes. The dashboard's On the go page is a row of these. On the chat, Mute and Speaker are the small buttons in the call's pill.
 
-![The call screen, muted](media/talk-live-muted.webp)
-![The call screen with the app's Speaker button](media/talk-call-speaker.webp)
+![A call on the chat, muted](media/talk-live-muted.webp)
+![A call on the chat, with the app's Speaker button](media/talk-call-speaker.webp)
 
 **Recording bar** (unreleased; opt in). Hold to talk with the Telegram-style bar: pass
 `useHoldToTalk(sdk, { gesture: true })`, which returns `gesture` as well as `onPointerDown`, and

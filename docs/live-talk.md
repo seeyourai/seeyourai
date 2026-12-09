@@ -74,7 +74,7 @@ still being said and not yet sent).
 - The tracks of the mic stream are disabled, not stopped (`MediaStreamTrack.enabled`), and they
   are enabled again before the stream is handed back.
 
-![The dashboard's call screen, muted, on a phone](media/talk-live-muted.webp)
+![A call on the chat, muted, on a phone](media/talk-live-muted.webp)
 
 ### Hold to talk inside Live
 
@@ -302,15 +302,18 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     button goes back to the last one. The app answers `call.speaker` before it moves the sound and
     reports only changes, so any report after that answer is newer than the tap and wins at once,
     even one that disagrees (the notification's Speaker tapped meanwhile, or the move failed).
-  - The dashboard's Talk page shows a call as a **call screen** (`src/ui/components/call-screen.tsx`):
-    the time (or "Calling…" while Live opens), the agent's name and `ORB_WORDS` for what it is doing,
-    its avatar, the last line said, a row of the kit's buttons with `round` (Mute, Speaker, then
-    its own Chat), and End call (`sdk.live.stop()`). Chat looks at the conversation and Live goes
-    on; a Return to call bar goes back. The dashboard keeps the call running when you open another
-    page. Use the agent's Call link to return to it. Which screen shows, the top line and the
-    caption are plain functions in `src/ui/talk-chat.ts` (`talkScreen`, `callTop`, `callCaption`). The protocol
-    with the app is unchanged.
-  - **Open mic / On the go.** A quiet switch above the buttons (remembered on this browser,
+  - The dashboard's Talk page draws an Open mic call on the chat (`src/ui/components/call-in-chat.tsx`):
+    the thread and the composer stay, the avatar sits in a band at the top (a circle, or a tile when
+    expanded; the choice is `sya:talk-call-layout`, `readCallLayout`), and a pill in that band hangs up
+    (`sdk.live.stop()`), mutes, expands, and chooses Open mic or On the go. The pill does not narrow the
+    thread. Speaker is in that pill when the app can switch it. On the go is still the full-screen page
+    (`call-screen.tsx`): one very large mic, for when you are not reading the thread. Its Chat button
+    shows the chat and Live goes on; Return to call goes back. The dashboard keeps the call running
+    when you open another page. Use the agent's Call link to return to it. Which place is up, the top
+    line and (on that page) the caption are plain functions in `src/ui/talk-chat.ts` (`callPlace`,
+    `talkScreen`, `callTop`, `callCaption`). The protocol with the app is unchanged.
+  - **Open mic / On the go.** A quiet switch (in the pill's menu on the chat, above the buttons on
+    the On the go page; remembered on this browser,
     `sya:talk-call-mic` = `open` | `go`; the earlier Hold to talk's `hold` reads as `go`, `readCallMic`;
     switching never ends the call: same Live, same timer, same app call and notification). On the
     go (after Google Meet's On-the-Go screen) mutes the mic with Live's own mute and replaces Mute
@@ -339,8 +342,8 @@ sdk.live.missing()    // why it can never start on this page: 'secure', 'mic', '
     never an open mic hidden behind the big button. Dashboard calls have no silence or mute
     timeout and stay connected when the browser tab is hidden.
 
-![The call screen with the app's Speaker button](media/talk-call-speaker.webp)
-![The call screen, On the go: the mic off](media/talk-call-go.webp)
+![A call on the chat, with the app's Speaker button](media/talk-call-speaker.webp)
+![On the go: the mic off](media/talk-call-go.webp)
 ![On the go, tapped: the mic on until the next tap](media/talk-call-go-latched.webp)
 ![On the go, held](media/talk-call-go-held.webp)
 ![On the go on a small phone, in the app](media/talk-call-go-small.webp)
