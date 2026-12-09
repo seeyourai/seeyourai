@@ -14,10 +14,13 @@ object OpenLinkHub {
     private var pending: String? = null
 
     /** From MainActivity, a cold start or a new intent: the page to show, if the link is acceptable. */
-    fun handle(context: Context, uri: String?) {
+    fun handle(context: Context, uri: String?, doors: FrontDoorList, switchTo: (FrontDoor, () -> Unit) -> Unit) {
         if (uri == null) return
-        val server = serverOf(context) ?: return
-        val page = openLinkTarget(uri, listOf(server)) ?: return
+        // Any saved front door will do: the link opens on the door its page belongs to.
+        val page = openLinkTarget(uri, doors.doors.map { it.url }) ?: return
+        val door = doors.doorFor(page) ?: return
+        // The page is kept only once the switch goes ahead (the person may be asked first, mid-call).
+        if (door.id != doors.currentId) { switchTo(door) { pending = page }; return }
         val view = openInView
         if (view != null) view(page) else pending = page
     }

@@ -26,6 +26,25 @@ site, a look-alike host, an address with a login in it, `javascript:`, `intent:`
 garbled address, one too long, or no dashboard connected yet, is ignored and the app opens on
 its usual page. It never opens an outside address from this link and never hands one to another app.
 
+## Computers (front doors)
+
+The app keeps a list of saved front doors: your own computer, another install, a website. Tap one
+to switch; add, rename, reorder or remove them (`FrontDoors.kt`, `App.kt`). Open the list from the
+launcher shortcut (long-press the icon, **Computers**), from the "can't reach" screen, or from a
+page with `window.seeyourai.call('app.computers')` (capability `computers`).
+
+- Addresses are https by default. http is accepted only for private addresses (home network,
+  tailnet, `localhost`, `.local`) and is marked **Not encrypted**. `javascript:`, `file:`, `intent:`
+  and every other scheme, and addresses with a login in them, are refused.
+- The list lives in app preferences and holds no secrets (a name, an address, a note). An older
+  install's single saved server becomes a list of one.
+- Sign-ins stay per host: Android's web view keeps cookies per host and gives a single app only one
+  shared cookie store (`setDataDirectorySuffix` is per process), so two doors on the same host share a
+  sign-in, while doors on different hosts never do.
+- Switching doors while a call is on asks first ("End the call and switch to <name>?"), also for a notification tap or link that would switch.
+- Message notifications stay on the door they were turned on for, and a tap on one opens that chat on
+  its own door. A `seeyourai://open` link opens on the saved door its page belongs to.
+
 ## Where builds come from
 
 - **A release.** Pushing a release tag builds the release APK on GitHub's Linux runner

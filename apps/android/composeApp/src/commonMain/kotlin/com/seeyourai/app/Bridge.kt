@@ -68,6 +68,13 @@ package com.seeyourai.app
  *                             it run unrestricted (delivery is late otherwise). Resolves {opened}.
  *   event notify.status {...} The status above, whenever the connection's state changes.
  *
+ * Computers (capability `computers`, FrontDoors.kt): the app keeps a list of saved front doors
+ * (your own computer, another install, a website) and shows one at a time.
+ *   app.computers {}          Opens the app's switcher over the page, where the PERSON picks another
+ *                             saved front door, or adds, renames, reorders or removes one. It only
+ *                             opens: the page cannot add, edit, remove or switch doors itself, and
+ *                             any args are ignored. Resolves {opened: true}.
+ *
  *   event call.audio {speaker, speakerAvailable, route}
  *                             v4. Where the sound is: once the call is on (if known), and on every
  *                             change, also one made from the notification or by the system.
@@ -91,7 +98,7 @@ const val BRIDGE_PLATFORM = "android"
 const val BRIDGE_NATIVE_NAME = "seeyouraiNative"
 
 /** Capability name -> version. Add a name when a native feature lands; bump one when it changes. */
-val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2, "notify" to 1)
+val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2, "notify" to 1, "computers" to 1)
 
 /** The document-start script that defines `window.seeyourai` over [BRIDGE_NATIVE_NAME]. */
 fun bridgeScript(
@@ -193,6 +200,8 @@ class BridgeDispatcher(
     private val call: CallController,
     private val updates: AppUpdates? = null,
     private val notifications: AppNotifications? = null,
+    /** Opens the front-door switcher over the page (capability `computers`); null where the shell has none. */
+    private val openSwitcher: (() -> Unit)? = null,
 ) {
     fun handle(name: String, args: Map<String, Any?>, reply: (BridgeReply) -> Unit) {
         when (name) {
@@ -243,6 +252,11 @@ class BridgeDispatcher(
             "app.install" -> {
                 val u = updates ?: run { reply(BridgeReply.Err("unsupported", "this app cannot update itself")); return }
                 reply(installReply(u.installOffered()))
+            }
+            "app.computers" -> {
+                val open = openSwitcher ?: run { reply(BridgeReply.Err("unsupported", "this app has no computer switcher")); return }
+                open()
+                reply(BridgeReply.Ok(mapOf("opened" to true)))
             }
             else ->
                 if (name.startsWith("notify.")) handleNotify(notifications, name, args, reply)

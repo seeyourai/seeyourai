@@ -1,6 +1,15 @@
 package com.seeyourai.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,51 +35,82 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
+/**
+ * [switcherSignal] opens the front-door switcher each time it changes (the launcher shortcut, from
+ * MainActivity); the page's own way in is the bridge call `app.computers`.
+ */
 @Composable
-fun App(store: ServerStore) {
+fun App(store: ServerStore, switcherSignal: Int = 0, callLive: () -> Boolean = { false }) {
     MaterialTheme {
-        var url by remember { mutableStateOf(store.load()) }
+        var doors by remember { mutableStateOf(store.load()) }
         var loadError by remember { mutableStateOf<String?>(null) }
         var attempt by remember { mutableIntStateOf(0) }
-        val current = url
-        val error = loadError
-        val changeServer = { store.clear(); loadError = null; url = null }
+        var switcher by remember { mutableStateOf(false) }
+        LaunchedEffect(switcherSignal) { if (switcherSignal > 0) switcher = true }
+        var askSwitch by remember { mutableStateOf<FrontDoor?>(null) }
+        val update = { new: FrontDoorList -> store.save(new); doors = new; loadError = null }
+        val current = doors.current
         when {
-            current == null -> ConnectScreen(initial = "", onConnect = { store.save(it); url = it })
-            error != null -> CantReachScreen(
-                url = current,
-                error = error,
-                onRetry = { loadError = null; attempt++ },
-                onChangeServer = changeServer,
-            )
-            else -> key(attempt) {
-                PlatformWebView(
-                    url = current,
-                    onChangeServer = changeServer,
-                    onLoadError = { loadError = it },
-                    modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+            current == null -> ConnectScreen(initial = "", onConnect = { url, name -> update(doors.add(name, url, makeCurrent = true)) })
+            else -> Box(Modifier.fillMaxSize()) {
+                // The page stays alive under the switcher (a call is not dropped by looking at the list).
+                val error = loadError
+                if (error != null) {
+                    CantReachScreen(
+                        url = current.url,
+                        error = error,
+                        onRetry = { loadError = null; attempt++ },
+                        onChangeServer = { switcher = true },
+                    )
+                } else key(current.id, attempt) {
+                    PlatformWebView(
+                        url = current.url,
+                        onChangeServer = { switcher = true },
+                        onLoadError = { loadError = it },
+                        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+                    )
+                }
+                if (switcher) DoorsScreen(
+                    doors = doors,
+                    onSwitch = { id ->
+                        if (callLive()) askSwitch = doors.doors.firstOrNull { it.id == id }
+                        else { update(doors.switchTo(id)); switcher = false }
+                    },
+                    onChange = update,
+                    onClose = { switcher = false },
                 )
             }
+        }
+        askSwitch?.let { d ->
+            EndCallAndSwitchDialog(d.name, onConfirm = { askSwitch = null; update(doors.switchTo(d.id)); switcher = false }, onCancel = { askSwitch = null })
         }
     }
 }
 
-/** Accepts "host:4301" or a full URL; defaults to https. Returns null if unusable. */
-fun normalizeUrl(input: String): String? {
-    val t = input.trim()
-    if (t.isEmpty() || t.contains(' ')) return null
-    val withScheme = if (t.startsWith("http://") || t.startsWith("https://")) t else "https://$t"
-    val host = withScheme.substringAfter("://").substringBefore('/').substringBefore(':')
-    return if (host.isEmpty()) null else withScheme
+/** Switching front doors ends the call that is on: ask first. */
+@Composable
+fun EndCallAndSwitchDialog(name: String, onConfirm: () -> Unit, onCancel: () -> Unit) = MaterialTheme {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("End the call and switch to $name?") },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("End call and switch") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Stay on this call") } },
+    )
 }
 
+/** Accepts "host:4301" or a full URL; defaults to https. Returns null if unusable. */
+fun normalizeUrl(input: String): String? = (checkDoorUrl(input) as? DoorUrl.Ok)?.url
+
 @Composable
-fun ConnectScreen(initial: String, onConnect: (String) -> Unit) {
+fun ConnectScreen(initial: String, onConnect: (url: String, name: String) -> Unit) {
     var text by remember { mutableStateOf(initial) }
-    var error by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val check = checkDoorUrl(text)
     val submit = {
-        val n = normalizeUrl(text)
-        if (n == null) error = true else onConnect(n)
+        when (check) {
+            is DoorUrl.Ok -> onConnect(check.url, "")
+            is DoorUrl.Bad -> error = check.why
+        }
     }
     Surface(Modifier.fillMaxSize()) {
         Column(
@@ -82,18 +122,128 @@ fun ConnectScreen(initial: String, onConnect: (String) -> Unit) {
             Text("Connect to your seeyourai dashboard", style = MaterialTheme.typography.bodyLarge)
             OutlinedTextField(
                 value = text,
-                onValueChange = { text = it; error = false },
+                onValueChange = { text = it; error = null },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("Dashboard URL") },
                 placeholder = { Text("https://your-host:4301") },
-                isError = error,
-                supportingText = if (error) {
-                    { Text("Enter a URL like https://your-host:4301") }
-                } else null,
+                isError = error != null,
+                supportingText = {
+                    val warn = (check as? DoorUrl.Ok)?.takeIf { it.plainHttp }
+                    when {
+                        error != null -> Text(error!!)
+                        warn != null -> Text(NOT_ENCRYPTED_WARNING, color = MaterialTheme.colorScheme.error)
+                    }
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
             )
             Button(onClick = submit, modifier = Modifier.fillMaxWidth()) { Text("Connect") }
+        }
+    }
+}
+
+/**
+ * The saved front doors, over the page: tap one to switch to it, or edit, move, remove, add. Each
+ * door keeps its own sign-in (cookies are per host). The address rules are [checkDoorUrl].
+ */
+@Composable
+fun DoorsScreen(
+    doors: FrontDoorList,
+    onSwitch: (String) -> Unit,
+    onChange: (FrontDoorList) -> Unit,
+    onClose: () -> Unit,
+) {
+    // null = the list; a door = editing it; the empty-id door = adding one.
+    var editing by remember { mutableStateOf<FrontDoor?>(null) }
+    var confirmRemove by remember { mutableStateOf<String?>(null) }
+    Surface(Modifier.fillMaxSize()) {
+        val e = editing
+        if (e != null) {
+            DoorEditor(
+                door = e,
+                others = doors,
+                onSave = { name, url, note ->
+                    onChange(if (e.id.isEmpty()) doors.add(name, url, note) else doors.edit(e.id, name, url, note))
+                    editing = null
+                },
+                onCancel = { editing = null },
+            )
+        } else Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Computers", style = MaterialTheme.typography.headlineSmall)
+                TextButton(onClick = onClose) { Text("Close") }
+            }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(doors.doors, key = { it.id }) { d ->
+                    val isCurrent = d.id == doors.currentId
+                    val plain = (checkDoorUrl(d.url) as? DoorUrl.Ok)?.plainHttp == true
+                    Surface(
+                        tonalElevation = if (isCurrent) 4.dp else 1.dp,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(if (isCurrent) "${d.name}  (current)" else d.name, style = MaterialTheme.typography.titleMedium)
+                            Text(d.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (d.note.isNotEmpty()) Text(d.note, style = MaterialTheme.typography.bodySmall)
+                            if (plain) Text("Not encrypted", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (isCurrent) TextButton(onClick = onClose) { Text("Stay") }
+                                else Button(onClick = { onSwitch(d.id) }) { Text("Switch") }
+                                TextButton(onClick = { editing = d }) { Text("Edit") }
+                                TextButton(onClick = { onChange(doors.move(d.id, -1)) }, enabled = doors.doors.first().id != d.id) { Text("Up") }
+                                TextButton(onClick = { onChange(doors.move(d.id, 1)) }, enabled = doors.doors.last().id != d.id) { Text("Down") }
+                            }
+                            if (confirmRemove == d.id) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Remove from this phone?", style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = { confirmRemove = null; onChange(doors.remove(d.id)) }) { Text("Remove") }
+                                TextButton(onClick = { confirmRemove = null }) { Text("Keep") }
+                            } else TextButton(onClick = { confirmRemove = d.id }) { Text("Remove") }
+                        }
+                    }
+                }
+            }
+            Button(
+                onClick = { editing = FrontDoor("", "", "", "") },
+                enabled = doors.doors.size < MAX_DOORS,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Add a computer") }
+        }
+    }
+}
+
+@Composable
+private fun DoorEditor(door: FrontDoor, others: FrontDoorList, onSave: (String, String, String) -> Unit, onCancel: () -> Unit) {
+    var name by remember { mutableStateOf(door.name) }
+    var url by remember { mutableStateOf(door.url) }
+    var note by remember { mutableStateOf(door.note) }
+    var shown by remember { mutableStateOf(false) }
+    val check = checkDoorUrl(url)
+    val duplicate = check is DoorUrl.Ok && others.doors.any { it.id != door.id && it.url.trimEnd('/').equals(check.url, ignoreCase = true) }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(if (door.id.isEmpty()) "Add a computer" else "Edit computer", style = MaterialTheme.typography.headlineSmall)
+        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name") }, placeholder = { Text("Home, Work box, Website") })
+        OutlinedTextField(
+            url, { url = it; shown = true }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Address") }, placeholder = { Text("https://demo-host:4301") },
+            isError = shown && (check is DoorUrl.Bad || duplicate),
+            supportingText = {
+                when {
+                    check is DoorUrl.Bad -> if (shown) Text(check.why)
+                    duplicate -> Text("That computer is already in the list")
+                    check is DoorUrl.Ok && check.plainHttp -> Text(NOT_ENCRYPTED_WARNING, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        )
+        OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Note (optional)") }, maxLines = 3)
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { if (check is DoorUrl.Ok && !duplicate) onSave(name, check.url, note) else shown = true },
+                enabled = check is DoorUrl.Ok && !duplicate,
+            ) { Text("Save") }
+            OutlinedButton(onClick = onCancel) { Text("Cancel") }
         }
     }
 }
@@ -114,7 +264,7 @@ fun CantReachScreen(url: String, error: String, onRetry: () -> Unit, onChangeSer
             )
             Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Retry") }
-            OutlinedButton(onClick = onChangeServer, modifier = Modifier.fillMaxWidth()) { Text("Change server") }
+            OutlinedButton(onClick = onChangeServer, modifier = Modifier.fillMaxWidth()) { Text("Switch computer") }
         }
     }
 }
