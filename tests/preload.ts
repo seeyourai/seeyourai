@@ -35,6 +35,9 @@ for (const k of Object.keys(process.env)) if (ours(k) || botVar(k)) delete proce
 // the operator when it dead-letters a record, and tests dead-letter on purpose. With these
 // inherited, a test run inside a bot session sent each of those alerts to the real operator.
 for (const k of Object.keys(process.env)) if (k.startsWith('TELEGRAM_') || k === 'NOTIFY_CMD') delete process.env[k]
+// An agent's own markers: the owner checks refuse inside an agent session, and a test
+// run from one must not inherit that. A test that wants it sets it.
+for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CODEX_SANDBOX', 'GEMINI_CLI']) delete process.env[k]
 
 // No test may bind a FIXED port by accident: startDaemon() also opens the
 // loopback app talk API on 4302 by default, which would collide with a live

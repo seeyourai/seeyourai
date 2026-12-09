@@ -381,15 +381,15 @@ describe('the CLI asks for the owner at a terminal', () => {
   const noWait = async () => {}
   test('no terminal (a script, a bot): refused, PIN or not', async () => {
     for (const pin of [null, '482913']) {
-      const why = await ownerAtTerminal({ seeyouraiHome: await home(pin) }, { isTTY: false, ask: async () => '482913', wait: noWait })
+      const why = await ownerAtTerminal({ seeyouraiHome: await home(pin) }, { isTTY: false, env: {}, ask: async () => '482913', wait: noWait })
       expect(why).toContain('Refusing')
     }
   })
   test('at a terminal: the PIN (or nothing yet, to set the first one)', async () => {
     const h = await home('482913')
-    expect(await ownerAtTerminal({ seeyouraiHome: h }, { isTTY: true, ask: async () => '482913', wait: noWait })).toBeNull()
-    expect(await ownerAtTerminal({ seeyouraiHome: h }, { isTTY: true, ask: async () => '000000', wait: noWait })).toContain('Not changed')
-    expect(await ownerAtTerminal({ seeyouraiHome: await home(null) }, { isTTY: true, ask: async () => '', wait: noWait })).toBeNull()
+    expect(await ownerAtTerminal({ seeyouraiHome: h }, { isTTY: true, env: {}, ask: async () => '482913', wait: noWait })).toBeNull()
+    expect(await ownerAtTerminal({ seeyouraiHome: h }, { isTTY: true, env: {}, ask: async () => '000000', wait: noWait })).toContain('Not changed')
+    expect(await ownerAtTerminal({ seeyouraiHome: await home(null) }, { isTTY: true, env: {}, ask: async () => '', wait: noWait })).toBeNull()
   })
   test('profile and Terminal; Locked needs a way to sign in, and keeps sign-in required', async () => {
     const empty = await home(null)

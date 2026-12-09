@@ -2,9 +2,14 @@
 
 let left = '' // read past the line we wanted: the next question's answer
 let ended = false
+let byReturn = false
+
+/** Did the last answer end with the Return key (not Ctrl-D, not the input closing)? */
+export const askEndedWithReturn = (): boolean => byReturn
 
 export async function askHidden(question: string, input: NodeJS.ReadStream = process.stdin): Promise<string> {
   process.stdout.write(question)
+  byReturn = false
   const tty = input.isTTY === true
   if (tty) input.setRawMode(true)
   input.setEncoding('utf8')
@@ -21,6 +26,7 @@ export async function askHidden(question: string, input: NodeJS.ReadStream = pro
           const c = chunk[i]!
           if (c === '\r' && chunk[i + 1] === '\n') continue
           if (c === '\r' || c === '\n' || (tty && c === '\x04')) {
+            byReturn = c === '\r' || c === '\n'
             left = chunk.slice(i + 1)
             return done(() => resolve(typed))
           }

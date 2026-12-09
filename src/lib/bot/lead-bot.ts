@@ -84,7 +84,12 @@ export async function setLeadFullScope(seeyouraiHome: string, botsDir: string, o
  * nobody at a terminal to type the confirmation (a bot's tool calls have none). The same rule as
  * turning permission checks off (commands/bot-permissions.ts cliBypassRefusal).
  */
+export function inAgentSession(env: Readonly<Record<string, string | undefined>>): boolean {
+  return Boolean(env.BOT_NAME || env.CLAUDECODE || env.CLAUDE_CODE_ENTRYPOINT || env.CODEX_SANDBOX || env.GEMINI_CLI)
+}
+
 export function cliOwnerRefusal(env: Readonly<Record<string, string | undefined>>, atTerminal: boolean, what: string): string | null {
+  if (!env.BOT_NAME && inAgentSession(env)) return `This runs inside an agent's session, and only you can ${what}. Do it on your signed-in dashboard, or run this in your own terminal.`
   if (env.BOT_NAME) return `This runs inside a bot's session (${env.BOT_NAME}), and only you can ${what}. Do it on your signed-in dashboard, or run this in your own terminal.`
   if (!atTerminal) return `Only you can ${what}, and it needs you at a terminal to confirm it. Do it on your signed-in dashboard, or run this in your own terminal.`
   return null

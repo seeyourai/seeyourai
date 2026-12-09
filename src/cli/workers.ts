@@ -8,6 +8,7 @@ import { daemonOwner } from '../lib/access/daemon-proof.ts'
 import { localTailnet } from '../lib/access/host-credential.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import { ownerAtTerminal } from '../commands/auth.ts'
+import { cliOwnerTerminal } from './owner-terminal.ts'
 import { ensureDaemonRunning } from '../commands/daemon-service.ts'
 import type { WorkerServiceStatus } from '../commands/job-routes.ts'
 import { runJobCli } from '../commands/job-cli.ts'
@@ -78,7 +79,7 @@ const worker: Command = {
       tailnet: localTailnet,
       write: s => process.stdout.write(s),
       terminal,
-      ownerCheck: () => ownerAtTerminal({ seeyouraiHome: SEEYOURAI_HOME }, terminal),
+      ownerCheck: action => ownerAtTerminal({ seeyouraiHome: SEEYOURAI_HOME }, cliOwnerTerminal(), action),
       service: localWorkerService(),
       run: args[0] === 'run' ? {
         claudeBin: claude ?? 'claude',
