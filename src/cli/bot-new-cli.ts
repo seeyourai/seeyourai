@@ -22,7 +22,7 @@ export interface NewCliIO {
   say: (line: string) => void
 }
 
-const NEW_USAGE = 'usage: seeyourai agent new [name] [--dir PATH] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|antigravity|grok|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
+const NEW_USAGE = 'usage: seeyourai agent new [name] [--dir PATH] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|antigravity|grok|codex|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
 
 const FLAG: Record<NewBotField, string> = {
   name: 'name', displayName: '--display-name', template: '--template', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', context: '--context', replies: '--replies', consent: '--yes',
@@ -48,15 +48,15 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
   if (positionals.length > 1) throw new Error(NEW_USAGE)
   const { ask, say } = io
   const rawProvider = values.provider
-  if (rawProvider !== undefined && !['claude', 'claude-code', 'antigravity', 'grok', 'ollama'].includes(rawProvider)) {
-    throw new Error(`unknown --provider '${rawProvider}' (claude, antigravity, grok or ollama)`)
+  if (rawProvider !== undefined && !['claude', 'claude-code', 'antigravity', 'grok', 'codex', 'ollama'].includes(rawProvider)) {
+    throw new Error(`unknown --provider '${rawProvider}' (claude, antigravity, grok, codex or ollama)`)
   }
   const rawHarness = values.harness
-  if (rawHarness !== undefined && !['claude-code', 'antigravity', 'grok'].includes(rawHarness)) {
-    throw new Error(`unknown --harness '${rawHarness}' (claude-code, antigravity or grok)`)
+  if (rawHarness !== undefined && !['claude-code', 'antigravity', 'grok', 'codex'].includes(rawHarness)) {
+    throw new Error(`unknown --harness '${rawHarness}' (claude-code, antigravity, grok or codex)`)
   }
   const provider: NewBotRequest['provider'] | undefined = rawProvider === 'ollama' ? 'ollama' : (rawProvider !== undefined || rawHarness !== undefined) ? 'claude' : undefined
-  const harness: NewBotRequest['harness'] = rawHarness as NewBotRequest['harness'] ?? (rawProvider === 'antigravity' || rawProvider === 'grok' || rawProvider === 'claude-code' ? rawProvider : undefined)
+  const harness: NewBotRequest['harness'] = rawHarness as NewBotRequest['harness'] ?? (rawProvider === 'antigravity' || rawProvider === 'grok' || rawProvider === 'codex' || rawProvider === 'claude-code' ? rawProvider : undefined)
   if (values.purpose !== undefined && values['purpose-file'] !== undefined) throw new Error('--purpose or --purpose-file, not both')
   if (values['purpose-file'] === '-' && process.stdin.isTTY) throw new Error('--purpose-file - reads what is piped in')
 

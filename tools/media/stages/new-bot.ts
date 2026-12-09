@@ -9,7 +9,8 @@ import { startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 export async function serve(ctx: StageCtx): Promise<void> {
   const { root } = ctx
-  const signedIn = ctx.arg === 'signed-in'
+  const signedIn = ctx.arg === 'signed-in' || ctx.arg === 'codex'
+  const hasCodex = ctx.arg === 'codex'
   const home = join(root, '.seeyourai')
   mkdirSync(join(home, 'bots'), { recursive: true })
   mkdirSync(join(home, '.watchdog'), { recursive: true })
@@ -33,7 +34,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
     },
     botAdmin: {
       hostName: () => ctx.host,
-      harnessProbe: { which: (bin: string) => (['claude', 'grok'].includes(bin) ? `/usr/local/bin/${bin}` : null), ollama: async () => true },
+      harnessProbe: { which: (bin: string) => ((hasCodex ? ['claude', 'grok', 'codex'] : ['claude', 'grok']).includes(bin) ? `/usr/local/bin/${bin}` : null), ollama: async () => true },
       create: { ready: claude, channelDeps: async () => null },
     },
   })

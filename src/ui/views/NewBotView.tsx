@@ -40,6 +40,7 @@ const RUNS_ON_HINT: Record<RunsOnId, string> = {
   'claude-code': 'your login',
   antigravity: 'agy',
   grok: 'grok',
+  codex: 'codex',
   ollama: 'a local model',
 }
 
@@ -95,7 +96,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   }
 
   const shown = (f: string) => (touched.has(f) && planned?.[f as keyof NewBotRequest] === r[f as keyof NewBotRequest] ? plan?.errors[f] : undefined)
-  const runsOn: RunsOnId = r.provider === 'ollama' ? 'ollama' : (r.harness === 'antigravity' || r.harness === 'grok' ? r.harness : 'claude-code')
+  const runsOn: RunsOnId = r.provider === 'ollama' ? 'ollama' : (r.harness === 'antigravity' || r.harness === 'grok' || r.harness === 'codex' ? r.harness : 'claude-code')
   const ollama = runsOn === 'ollama'
   const availableHarnesses = (info?.harnesses ?? [{ id: 'claude-code' as const, label: 'Claude Code', available: true, lacks: [] }]).filter(h => h.id === 'claude-code' || h.available)
   const consentKey = runsOn === 'claude-code' ? 'claude' : runsOn

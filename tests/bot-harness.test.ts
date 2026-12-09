@@ -23,7 +23,7 @@ beforeEach(() => {
   mkdirSync(join(home, 'bot'), { recursive: true })
   writeFileSync(join(home, 'bot', '.mcp.json'), '{"mcpServers":{"web":{"command":"bun"}}}')
   env = join(home, 'bots', 'helperbot.env')
-  have = new Set(['claude', 'agy', 'grok'])
+  have = new Set(['claude', 'agy', 'grok', 'codex'])
   ollamaUp = true
   route = webRoute({ port: 0, botsDir: join(home, 'bots'), seeyouraiHome: home, harnessDir: '/opt/bh', hasSession: async () => false, botAdmin: { harnessProbe: probe } })
 })
@@ -40,14 +40,16 @@ const get = async () => (await call('/api/bot/helperbot/harness')).body as unkno
 const post = (body: unknown, ctx?: Parameters<typeof route>[1]) => call('/api/bot/helperbot/harness', { method: 'POST', body: JSON.stringify(body) }, ctx)
 
 describe('what this computer has', () => {
-  test('lists the four, the current one, and why one is out', async () => {
+  test('lists the five, the current one, and why one is out', async () => {
     declare(`BOT_CMD='${CLAUDE_CMD}'`)
     have.delete('grok')
+    have.delete('codex')
     ollamaUp = false
     const s = await get()
     expect(s.current).toBe('claude-code')
-    expect(s.harnesses.map(h => [h.id, h.available])).toEqual([['claude-code', true], ['antigravity', true], ['grok', false], ['ollama', false]])
+    expect(s.harnesses.map(h => [h.id, h.available])).toEqual([['claude-code', true], ['antigravity', true], ['grok', false], ['codex', false], ['ollama', false]])
     expect(s.harnesses.find(h => h.id === 'grok')!.reason).toBe('Grok Build is not installed on this computer.')
+    expect(s.harnesses.find(h => h.id === 'codex')!.reason).toBe('Codex is not installed on this computer.')
     expect(s.harnesses.find(h => h.id === 'ollama')!.reason).toBe('Ollama is not running on this computer.')
     expect(s.usesTelegram).toBe(true)
   })
@@ -91,6 +93,19 @@ describe('switching', () => {
     // and Grok Build remembers its model for the next time
     const again = await post({ harness: 'grok' })
     expect(again.body.model).toBe('grok-4')
+  })
+
+  test('switching to Codex and back round-trips BOT_HARNESS, BOT_CMD, and model', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    const toCodex = await post({ harness: 'codex', model: 'gpt-5.4' })
+    expect(toCodex.body).toMatchObject({ ok: true, changed: true, current: 'codex', model: 'gpt-5.4', restart: true })
+    expect(vars()).toMatchObject({ BOT_HARNESS: 'codex', BOT_CMD: 'codex -m gpt-5.4 --dangerously-bypass-approvals-and-sandbox --no-alt-screen' })
+    const back = await post({ harness: 'claude-code' })
+    expect(back.body).toMatchObject({ current: 'claude-code', model: 'opus' })
+    expect(vars().BOT_CMD).toBe(CLAUDE_CMD)
+    expect('BOT_HARNESS' in vars()).toBe(false)
+    const again = await post({ harness: 'codex' })
+    expect(again.body.model).toBe('gpt-5.4')
   })
 
   test('between two other tools, each keeps its own command', async () => {

@@ -70,7 +70,7 @@ seeyourai job list [--card SYA-12]
 - `--repo URL [--ref BRANCH]` checks out a fresh `git worktree` for the job from a shared clone
   under `<home>/worker/repos/` (fetched before the job starts, outside the sandbox). Only
   `http(s)` and `ssh` URLs are allowed; `file://` and local paths are refused.
-- `--harness claude|antigravity|grok|ollama [--model M]` picks the agent tool for the job (default
+- `--harness claude|antigravity|grok|codex|ollama [--model M]` picks the agent tool for the job (default
   `claude`). If that harness is not installed on the worker, the job fails at the start.
 
 - `job run` prints the worker's output between lines that mark it as **data from the worker, not

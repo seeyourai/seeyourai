@@ -54,7 +54,7 @@ export interface NewBotRequest {
   /** A starting point (lib/bot/bot-templates.ts); absent = assistant. */
   template?: string
   provider?: 'claude' | 'ollama'
-  harness?: 'claude-code' | 'antigravity' | 'grok'
+  harness?: 'claude-code' | 'antigravity' | 'grok' | 'codex'
   model?: string
   context?: string
   ollamaUrl?: string
@@ -134,11 +134,12 @@ export const CONSENT = {
   claude: 'This agent runs as you on this machine, in Claude Code\'s auto mode: routine work goes ahead without asking, and a check stops actions that look risky. What it does, it does with your account\'s rights. Turning permission checks off is a separate choice, per agent, in its Settings.',
   antigravity: 'This agent runs as you on this machine in Antigravity. What it does, it does with your account\'s rights.',
   grok: 'This agent runs as you on this machine in Grok Build. What it does, it does with your account\'s rights.',
+  codex: 'This agent runs as you on this machine in Codex. What it does, it does with your account\'s rights.',
   ollama: 'This agent runs as you on this machine. Claude Code asks before most actions and waits for your answer in its terminal; what you allow, it can do with your account\'s rights.',
 } as const
 
 export const runsOnOf = (r: Pick<NewBotRequest, 'provider' | 'harness'>): RunsOn =>
-  r.provider === 'ollama' ? 'ollama' : (r.harness === 'antigravity' || r.harness === 'grok' ? r.harness : 'claude-code')
+  r.provider === 'ollama' ? 'ollama' : (r.harness === 'antigravity' || r.harness === 'grok' || r.harness === 'codex' ? r.harness : 'claude-code')
 
 const CONTROL = /[\x00-\x1f\x7f]/
 const PURPOSE_MAX = 16_000
@@ -311,6 +312,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   else if (purpose) will.push(r.where === 'repo' ? `Write ${INSTRUCTIONS_FILE} from what you said, unless the repository has an ${INSTRUCTIONS_FILE} or a CLAUDE.md` : `Write ${INSTRUCTIONS_FILE} there, from what you said`)
   if (runsOn === 'antigravity') will.push('Run it on Antigravity')
   else if (runsOn === 'grok') will.push('Run it on Grok Build')
+  else if (runsOn === 'codex') will.push('Run it on Codex')
   else if (ollama && r.model) will.push(`Run it on ${r.model}${r.noThinking ? ', with thinking off' : ''}`)
   will.push(ollama ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
   will.push(`Declare it in ${envPath}`)
@@ -485,7 +487,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const botsDir = botsDirOf(d.seeyouraiHome)
   const envPath = botEnvPath(botsDir, name)
 
-  const bin = runsOn === 'antigravity' ? 'agy' : runsOn === 'grok' ? 'grok' : 'claude'
+  const bin = runsOn === 'antigravity' ? 'agy' : runsOn === 'grok' ? 'grok' : runsOn === 'codex' ? 'codex' : 'claude'
   const missing = await missingProgram(bin, undefined, d.ready, { service: r.service })
   if (missing) throw new NewBotError(bin === 'claude' ? missingProgramSays(missing) : `'${missing}' is not installed, or not where bots look for it, so a bot could not run.`, 400)
   for (const channel of ollama ? (['web'] as const) : (['mail', 'web'] as const)) {
@@ -501,7 +503,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
     })
   } else {
     let env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: gitSyncFor(r), remoteControl: r.remoteControl, channels: ['mail', 'web'] })
-    if (runsOn === 'antigravity' || runsOn === 'grok') env = applyHarnessToEnv(env, runsOn, { model: r.model, remember: false }).text
+    if (runsOn === 'antigravity' || runsOn === 'grok' || runsOn === 'codex') env = applyHarnessToEnv(env, runsOn, { model: r.model, remember: false }).text
     const raw = parseEnvFile(env)
     assertWritable(raw, { BOT_DIR: dir, BOT_REPO: repo })
     await placeBot({

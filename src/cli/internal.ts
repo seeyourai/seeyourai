@@ -7,6 +7,7 @@ import { resolveBotContext } from '../lib/bot/config.ts'
 import { cmdInject } from '../commands/inject.ts'
 import { cmdReplyFallback } from '../commands/reply-fallback.ts'
 import { cmdAgyHook } from '../commands/agy-hook.ts'
+import { cmdCodexHook, cmdCodexNotify } from '../commands/codex-hook.ts'
 import { cmdGrokHook } from '../commands/grok-hook.ts'
 import { runWatchdogLoop } from '../commands/watchdog.ts'
 import { switchDefaultBypassAt } from '../commands/bot-permissions.ts'
@@ -23,7 +24,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'channel', 'asset', 'daemon-unit'].includes(args[0] ?? ''),
+  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'channel', 'asset', 'daemon-unit'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -95,6 +96,16 @@ async function cmdInternal(args: string[]): Promise<void> {
   // A Grok Build bot's lifecycle hook (Stop and friends): answers grok, never fails.
   if (sub === 'grok-hook') {
     await cmdGrokHook(args.slice(1))
+    process.exit(0)
+  }
+
+  // A Codex bot's lifecycle hook (Stop and friends) and `notify` command: never fail.
+  if (sub === 'codex-hook') {
+    await cmdCodexHook(args.slice(1))
+    process.exit(0)
+  }
+  if (sub === 'codex-notify') {
+    await cmdCodexNotify(args.slice(1))
     process.exit(0)
   }
 

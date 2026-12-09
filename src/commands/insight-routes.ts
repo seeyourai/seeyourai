@@ -30,8 +30,9 @@ import { buildCalendar } from '../lib/bot/schedule-view.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
 import { readEffort } from '../lib/bot/effort.ts'
 import { modelOf, withFlagValue } from '../lib/bot/bot-cmd.ts'
-import { ANTIGRAVITY, GROK, harnessOf } from '../lib/harness/harness.ts'
+import { ANTIGRAVITY, CODEX, GROK, harnessOf } from '../lib/harness/harness.ts'
 import { AGY_STATE, parseAgyState } from '../lib/harness/antigravity.ts'
+import { CODEX_STATE, codexModelOf } from '../lib/harness/codex.ts'
 import { GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
 import { createAgyModelCache, runAgyModels } from '../lib/harness/agy-models.ts'
 import { agyLimits } from '../lib/harness/agy-limits.ts'
@@ -383,16 +384,17 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
           return Response.json({ ok: true, configured: model, restart: true }, nostore)
         }
         if (model === null || (model && !isModelId(model))) return no('model: an id from the list, or "" for the default', 400)
-        const launchCmd = botCmd || (kind === 'grok' ? GROK.defaultCmd : kind === 'antigravity' ? ANTIGRAVITY.defaultCmd : '')
+        const launchCmd = botCmd || (kind === 'grok' ? GROK.defaultCmd : kind === 'codex' ? CODEX.defaultCmd : kind === 'antigravity' ? ANTIGRAVITY.defaultCmd : '')
         if (!launchCmd) return no('this bot has no launch command (BOT_CMD) to set a model in', 400)
-        const next = kind === 'grok' ? withGrokModel(launchCmd, model) : kind === 'antigravity' ? withModelFlag(launchCmd, '--model', model) : withClaudeModel(launchCmd, model)
+        const next = kind === 'grok' ? withGrokModel(launchCmd, model) : kind === 'codex' ? withModelFlag(launchCmd, '-m', model) : kind === 'antigravity' ? withModelFlag(launchCmd, '--model', model) : withClaudeModel(launchCmd, model)
         await configSet(botsDir, ref.name, 'BOT_CMD', next)
-        return Response.json({ ok: true, configured: kind === 'grok' ? grokModelOf(next) : modelOf(next), restart: true }, nostore)
+        return Response.json({ ok: true, configured: kind === 'grok' ? grokModelOf(next) : kind === 'codex' ? codexModelOf(next) : modelOf(next), restart: true }, nostore)
       }
       // ?harness=<tool>: the models a tool would offer this bot, to choose from before switching to it.
       const forTool = url.searchParams.get('harness')
       if (req.method === 'GET' && wantChoices && forTool) {
         if (forTool === 'claude-code') return Response.json({ bot: ref.name, choices: claudeModels }, nostore)
+        if (forTool === 'codex') return Response.json({ bot: ref.name, choices: { models: [], at: new Date().toISOString() } }, nostore)
         const choices = forTool === 'grok' ? await (o.grokModels ?? grokModels).get(refresh)
           : forTool === 'antigravity' ? await (o.agyModels ?? agyModels).get(refresh)
           : forTool === 'ollama' ? await (async () => {
@@ -400,8 +402,19 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
             return endpoint.error ? { models: [], at: null, error: endpoint.error } : await (o.ollamaModels ?? ollamaModels)(endpoint.url).get(refresh)
           })()
           : null
-        if (!choices) return no('harness: claude-code, antigravity, grok or ollama', 400)
+        if (!choices) return no('harness: claude-code, antigravity, grok, codex or ollama', 400)
         return Response.json({ bot: ref.name, choices }, nostore)
+      }
+      if (kind === 'codex') {
+        const st = parseAgyState(await readFile(join(ref.dir, '.watchdog', CODEX_STATE), 'utf8').catch(() => null))
+        return Response.json({
+          bot: ref.name,
+          harness: 'codex',
+          observed: st?.model ? { model: st.model, at: new Date(st.at).toISOString() } : null,
+          configured: codexModelOf(botCmd || CODEX.defaultCmd),
+          effort: { level: '', source: 'codex chooses its own' },
+          ...(wantChoices ? { choices: { models: [], at: new Date().toISOString() } } : {}),
+        }, nostore)
       }
       if (kind === 'grok') {
         // A Grok Build bot: what its hooks last saw, and the -m its launch command names.

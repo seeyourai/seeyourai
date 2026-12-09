@@ -23,6 +23,8 @@ const HARNESS_ALIASES: Record<string, JobHarness> = {
   agy: 'antigravity',
   grok: 'grok',
   'grok-build': 'grok',
+  codex: 'codex',
+  'openai-codex': 'codex',
   ollama: 'ollama',
 }
 
@@ -192,6 +194,11 @@ export function buildJobCommand(o: {
       return {
         args: [o.bin, '--always-approve', '--no-alt-screen', '--output-format', 'stream-json', '--no-memory', '--disable-web-search', ...(o.model ? ['-m', o.model] : []), '-p', o.prompt],
         env: grokJobEnv(o.ambient),
+      }
+    case 'codex':
+      return {
+        args: [o.bin, 'exec', '--dangerously-bypass-approvals-and-sandbox', '--json', ...(o.model ? ['-m', o.model] : []), o.prompt],
+        env: jobEnv(o.ambient),
       }
     default:
       throw new Error(`unknown harness: ${String(o.harness)} (${JOB_HARNESSES.join(', ')})`)

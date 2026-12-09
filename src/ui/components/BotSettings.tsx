@@ -89,7 +89,7 @@ function Toggle({ id, checked, onChange, children }: { id: string; checked: bool
   )
 }
 
-function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; busy: boolean; onSave: (v: string) => void; ollama?: boolean; agy?: 'antigravity' | 'grok' | null }) {
+function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; busy: boolean; onSave: (v: string) => void; ollama?: boolean; agy?: 'antigravity' | 'grok' | 'codex' | null }) {
   const [base, setBase] = useState('claude')
   const [model, setModel] = useState('')
   const [effort, setEffort] = useState('')
@@ -139,6 +139,8 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
       )}
       {agy === 'grok' ? (
         <div className={NOTE}>This agent runs on Grok Build: its launch command is set in its .env (BOT_CMD), and its model is chosen in Model above.</div>
+      ) : agy === 'codex' ? (
+        <div className={NOTE}>This agent runs on Codex: its launch command is set in its .env (BOT_CMD), and its model is chosen in Model above.</div>
       ) : agy ? (
         <div className={NOTE}>This agent runs on Antigravity: its model is chosen in Model &amp; effort above.</div>
       ) : (<>
@@ -243,6 +245,7 @@ const TOOLS = {
   'claude-code': { name: 'Claude Code', title: 'Model & effort', none: 'System default (no --model)', show: (id: string) => friendlyModel(id) },
   antigravity: { name: 'agy', title: 'Model & effort', none: 'System default (agy chooses)', show: (id: string) => agyModel(id).model || id },
   grok: { name: 'Grok Build', title: 'Model', none: 'System default (no -m)', show: (id: string) => id },
+  codex: { name: 'Codex', title: 'Model', none: 'System default (no -m)', show: (id: string) => id },
   // A bot on Ollama has no default: launch needs a model.
   ollama: { name: 'Ollama', title: 'Model', none: null, show: (id: string) => id },
 } as const
@@ -543,9 +546,9 @@ export function BotConfigPanel({ bot }: { bot: string }) {
 }
 
 /** Which other agent tool the .env's BOT_HARNESS names (lib/harness/harness.ts), if any. */
-export function otherToolIn(entries: { key: string; value: string }[]): 'antigravity' | 'grok' | null {
+export function otherToolIn(entries: { key: string; value: string }[]): 'antigravity' | 'grok' | 'codex' | null {
   const v = entries.find(x => x.key === 'BOT_HARNESS')?.value.trim().toLowerCase() ?? ''
-  return /^(antigravity|agy)$/.test(v) ? 'antigravity' : /^(grok|grok-build)$/.test(v) ? 'grok' : null
+  return /^(antigravity|agy)$/.test(v) ? 'antigravity' : /^(grok|grok-build)$/.test(v) ? 'grok' : /^(codex|openai-codex)$/.test(v) ? 'codex' : null
 }
 
 /** The config groups Settings shows. Telegram reaches Claude Code bots only (through its channel
@@ -554,6 +557,18 @@ export function otherToolIn(entries: { key: string; value: string }[]): 'antigra
 export function shownGroups(entries: ConfigEntry[]) {
   const other = otherToolIn(entries)
   return groupConfig(entries).filter(g => !(other && g.title === TELEGRAM_GROUP))
+}
+
+/** How a Codex bot is reached: the same inbox and hooks/notify as Antigravity and Grok Build, through its project's `.codex/`. */
+export function CodexReach({ channels }: { channels: string[] }) {
+  return (
+    <div data-testid="codex-reach">
+      <div className="chips">{channels.map(c => <span key={c} className="tag">{c}</span>)}</div>
+      <div className="mt-2 text-[11px]">
+        Reached through its seeyourai setup in .codex/: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach a Codex bot.
+      </div>
+    </div>
+  )
 }
 
 /** How a Grok Build bot is reached: the same inbox and hooks as Antigravity's, through its project's `.grok/`. */
@@ -599,7 +614,7 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
               transcript's newest turn: shown as primary, with the declared flag when it disagrees. */}
           {me.harness === 'antigravity' ? (
             me.observedModel && <Badge variant="outline" className="font-mono" title={me.observedModel}>{agyModel(me.observedModel).model}</Badge>
-          ) : me.harness === 'grok' ? (
+          ) : me.harness === 'grok' || me.harness === 'codex' ? (
             me.observedModel && <Badge variant="outline" className="font-mono" title={me.observedModel}>{me.observedModel}</Badge>
           ) : me.observedModel ? (
             <Badge variant="outline" className="font-mono"
@@ -647,6 +662,8 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
         <AgyReach channels={me.channels} />
       ) : me.harness === 'grok' ? (
         <GrokReach channels={me.channels} />
+      ) : me.harness === 'codex' ? (
+        <CodexReach channels={me.channels} />
       ) : states.length === 0 ? (
         <div className="text-[11px] text-warn">
           No channels declared — this bot will start, report healthy, and be unreachable on every surface.

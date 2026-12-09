@@ -22,10 +22,11 @@ Before any machine-wide or cross-agent change (crontab, launchd, system settings
 `~/.seeyourai` config), say exactly what will change and wait for a yes.
 
 **Which tool runs you.** Most agents run Claude Code. An agent whose `.env` has
-`BOT_HARNESS=antigravity` runs Google's Antigravity CLI (`agy`) instead; the references say
-where that differs. On Antigravity, Claude Code's slash commands, flags, permission modes and
-Telegram do not apply; your instructions are `AGENTS.md` (or `GEMINI.md`), and this skill comes
-from the `seeyourai` plugin in `.agents/plugins/`, written again at every launch.
+`BOT_HARNESS=antigravity` runs Google's Antigravity CLI (`agy`) instead; `BOT_HARNESS=grok` runs
+xAI's Grok Build (`grok`); and `BOT_HARNESS=codex` runs OpenAI's Codex CLI (`codex`). The
+references say where they differ. On these harnesses, Claude Code's slash commands, flags,
+permission modes and Telegram do not apply; your instructions are `AGENTS.md`, and this skill is
+provisioned into the harness's folder at every launch.
 
 ## Access and sign-in are your human's
 

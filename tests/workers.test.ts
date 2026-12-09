@@ -731,6 +731,8 @@ describe('harness per job', () => {
     expect(normalizeJobHarness('claude')).toBe('claude')
     expect(normalizeJobHarness('agy')).toBe('antigravity')
     expect(normalizeJobHarness('grok-build')).toBe('grok')
+    expect(normalizeJobHarness('codex')).toBe('codex')
+    expect(normalizeJobHarness('openai-codex')).toBe('codex')
     expect(normalizeJobHarness('ollama')).toBe('ollama')
     expect(normalizeJobHarness('unknown')).toBeNull()
 
@@ -765,6 +767,12 @@ describe('harness per job', () => {
     expect(grok.env.GROK_CLAUDE_MCPS_ENABLED).toBe('0')
     expect(grok.env.TELEGRAM_BOT_TOKEN).toBeUndefined()
     expect(grok.env.GH_TOKEN).toBeUndefined()
+
+    const codex = buildJobCommand({ harness: 'codex', bin: '/bin/codex', prompt: 'do work', settingsFile: '/tmp/s.json', model: 'gpt-5.4', ambient })
+    expect(codex.args).toEqual(['/bin/codex', 'exec', '--dangerously-bypass-approvals-and-sandbox', '--json', '-m', 'gpt-5.4', 'do work'])
+    expect(codex.stdin).toBeUndefined()
+    expect(codex.env.TELEGRAM_BOT_TOKEN).toBeUndefined()
+    expect(codex.env.GH_TOKEN).toBeUndefined()
 
     const ollama = buildJobCommand({ harness: 'ollama', bin: '/bin/claude', prompt: 'hi', settingsFile: '/tmp/s.json', model: 'qwen3', ambient, ollama: { url: 'http://127.0.0.1:11434', configDir: '/tmp/oc' } })
     expect(ollama.env.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:11434')
