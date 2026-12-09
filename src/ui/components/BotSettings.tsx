@@ -333,10 +333,10 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   }
   return (
     <Card className={BOX}>
-      <div className={`${MONO} mb-2`}>{tool.title}</div>
+      <div className={`${MONO} mb-2`} id={tool.title === 'Runs on' ? `runs-on-${bot}` : undefined}>{tool.title}</div>
       {hs && (
         <div className="mb-2" data-testid="runs-on">
-          <div className="text-xs text-faint" id={`runs-on-${bot}`}>Runs on</div>
+          {tool.title !== 'Runs on' && <div className="text-xs text-faint" id={`runs-on-${bot}`}>Runs on</div>}
           <div role="radiogroup" aria-labelledby={`runs-on-${bot}`}>
             {hs.harnesses.map((h, i) => (
               <Pick key={h.id} name={`runs-on-${bot}`} value={String(i)} checked={target === h.id} disabled={busy || (!h.available && h.id !== current)}
@@ -348,10 +348,9 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
           </div>
         </div>
       )}
-      {row('Running on', m.observed
-        ? <><b title={m.observed.model}>{TOOLS[started].show(m.observed.model)}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>
-        : <span className="text-faint">not seen yet</span>,
-      m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
+      {m.observed
+        ? row('Running on', <><b title={m.observed.model}>{TOOLS[started].show(m.observed.model)}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>, `last seen ${relative(m.observed.at)}`)
+        : <div className={`${NOTE} mb-1`}>Running on: not seen yet</div>}
       {current === 'claude-code' && !switching && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
       <div className="mt-1 flex flex-wrap items-end gap-2">
         {target !== 'claude-agent-sdk' && <Choice label="Model" value={options.find(o => same(o.value, pick))?.value ?? pick} options={options} onChange={value => {
