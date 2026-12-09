@@ -15,7 +15,8 @@
 import { resolveBotContext } from '../lib/bot/config.ts'
 import { botEnvPath, botsDirOf, resolveBotRef, type BotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { createSchedule, readSource, ScheduleError, setPaused, trashSchedule, updateSchedule } from '../lib/bot/schedule-edit.ts'
-import { parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
+import { parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
+import { checkCommandHash, isCheckApproved, recordCheckDecision } from '../lib/bot/schedule-check-approval.ts'
 import { atProblem, boundedNextRuns, boundsProblem, boundsWords, cronProblem, cronWords, normalizeAt, onceWords, parseAtDate, parseCountValue, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { messageBot } from './mail.ts'
@@ -40,13 +41,14 @@ export type ScheduleChange = 'created' | 'changed' | 'paused' | 'resumed' | 'rem
 export function scheduleNotice(
   change: ScheduleChange,
   name: string,
-  o: { cron?: string | null; at?: string | null; starts?: string | null; ends?: string | null; count?: number | null; what?: string } = {},
+  o: { cron?: string | null; at?: string | null; starts?: string | null; ends?: string | null; count?: number | null; what?: string; checkPending?: boolean } = {},
 ): string {
   const atDate = o.at ? parseAtDate(o.at) : null
   const when = o.cron ? `${cronWords(o.cron)}${boundsWords({ starts: o.starts, ends: o.ends, count: o.count })}` : atDate ? onceWords(atDate) : ''
+  const wait = o.checkPending ? " Its when: check waits for the owner's OK before it runs." : ''
   switch (change) {
-    case 'created': return `The human added a schedule "${name}"${when ? `: ${when}` : ''}. The file is schedules/${name}.md.`
-    case 'changed': return `The human changed your schedule "${name}" (${o.what ?? 'it'})${when ? `; it now runs: ${when}` : ''}. The file is schedules/${name}.md.`
+    case 'created': return `The human added a schedule "${name}"${when ? `: ${when}` : ''}. The file is schedules/${name}.md.${wait}`
+    case 'changed': return `The human changed your schedule "${name}" (${o.what ?? 'it'})${when ? `; it now runs: ${when}` : ''}. The file is schedules/${name}.md.${wait}`
     case 'paused': return `The human paused your schedule "${name}": it will not run by itself until it is resumed. The file says enabled: false.`
     case 'resumed': return `The human resumed your schedule "${name}"${when ? `: ${when}` : ''}.`
     case 'removed': return `The human removed your schedule "${name}". The file was moved to schedules/.trash/.`
@@ -68,7 +70,7 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : und
 
 export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: ScheduleRouteOpts): Promise<Response | null> {
   const path = url.pathname
-  if (path !== '/api/schedules/change' && path !== '/api/schedules/source' && path !== '/api/schedules/preview') return null
+  if (path !== '/api/schedules/change' && path !== '/api/schedules/source' && path !== '/api/schedules/preview' && path !== '/api/schedules/check-approval') return null
   const denied = requireFull(ctx.access)
   if (denied) return denied
   const now = (o.now ?? (() => new Date()))()
@@ -141,6 +143,30 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         prompt: scheduleBody(text),
         size,
       }, nostore)
+    }
+
+    if (path === '/api/schedules/check-approval') {
+      if (req.method !== 'POST') return no('POST only', 405)
+      const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
+      const bot = str(body?.bot) ?? ''
+      const name = str(body?.name) ?? ''
+      const hash = str(body?.hash) ?? ''
+      const decision = str(body?.decision)
+      if (!bot || !name || !hash || (decision !== 'approved' && decision !== 'declined')) {
+        return no('bot, name, hash and decision (approved or declined) are required', 400)
+      }
+      const ref = await resolveBotRef(bot, bots)
+      if (!ref) return no(`unknown bot: ${bot}`, 404)
+      const { text } = await readSource(ref.dir, name)
+      const cmd = parseWhen(text)
+      if (!cmd) return no('This schedule has no when: check.', 400)
+      const timeoutSec = whenTimeoutSec(text)
+      const currentHash = checkCommandHash(cmd, timeoutSec)
+      if (hash !== currentHash) {
+        return no('The check command changed since you loaded this page. Reload to review the new command.', 409)
+      }
+      recordCheckDecision(homeOf(o), { agent: ref.name, schedule: name, command: cmd, timeoutSec, decision, decidedAt: now.getTime() })
+      return Response.json({ ok: true, bot: ref.name, name, hash: currentHash, status: decision }, nostore)
     }
 
     if (req.method !== 'POST') return no('POST only', 405)
@@ -260,7 +286,13 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         change = 'ran'
     }
 
-    const text = scheduleNotice(change, name, { cron: nowCron, at: nowAt, starts: nowStarts, ends: nowEnds, count: nowCount, what })
+    let checkPending = false
+    if (change === 'created' || change === 'changed') {
+      const { text: saved } = await readSource(ref.dir, name)
+      const cmd = parseWhen(saved)
+      if (cmd && !isCheckApproved(homeOf(o), ref.name, name, cmd, whenTimeoutSec(saved))) checkPending = true
+    }
+    const text = scheduleNotice(change, name, { cron: nowCron, at: nowAt, starts: nowStarts, ends: nowEnds, count: nowCount, what, checkPending })
     const tell = o.tell ?? (async (b: string, t: string) => { await messageBot(homeOf(o), botsDirOf(homeOf(o)), b, t, { from: 'dashboard', subject: 'Schedule update' }) })
     const mailed = await tell(ref.name, text).then(() => true, () => false) // the change is made either way
     return Response.json({ ok: true, bot: ref.name, name, change, mailed, ...(change === 'removed' ? { kept: `schedules/.trash/` } : {}) }, nostore)

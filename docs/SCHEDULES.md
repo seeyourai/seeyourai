@@ -86,17 +86,60 @@ Remind Alex to water the tomatoes.
 
 - `starts:` (`YYYY-MM-DD`, optional): does not fire before this local date.
 - `ends:` (`YYYY-MM-DD`, optional): does not fire after this local date (inclusive).
-- `count:` (integer `>= 1`, optional): stops after N runs. Each time it fires, the tick stamps `runs: <n>` in the file before handing it over.
+- `count:` (integer `>= 1`, optional): stops after N runs. Each time it fires, `runs: <n>` is stamped in the file before the agent is handed the prompt. A `when:` check that finds nothing does not count.
 - Both `ends:` and `count:` may be set together; whichever comes first ends the schedule.
 - Once the end date has passed or `runs` reaches `count`, the schedule never fires again and shows as **Ended** (the file is kept for history).
 - In the CLI: `seeyourai schedules add <agent> --title "..." --cron "..." --starts D --ends D --count N --prompt "..."`.
 
+## Only when there is work
+
+A schedule can run a check before it wakes the agent, so tokens are spent only when there is something to do. The check is a shell command, with the agent's folder as its working directory:
+
+```markdown
+---
+name: pr-watch
+cron: "*/15 * * * *"
+when: ./scripts/new-prs.sh
+---
+New pull requests are listed above. Review each one and tell Alex what needs a look.
+```
+
+`scripts/new-prs.sh` keeps its own "already reported" file, prints the new ones and exits 0, or exits 1 when there is nothing new:
+
+```sh
+#!/bin/sh
+seen=scripts/seen-prs.txt
+touch "$seen"
+current=$(printf '%s\n' '12 Add a watering reminder' '13 Fix the gate latch')
+new=$(printf '%s\n' "$current" | grep -vxF -f "$seen" || true)
+if [ -z "$new" ]; then exit 1; fi
+printf '%s\n' "$new"
+printf '%s\n' "$new" >> "$seen"
+```
+
+On a cron match the tick runs that command first. No model is involved.
+
+- Exit 0 wakes the agent. The command's output is saved under the seeyourai home at `data/<agent>/runs/<run-id>.txt` (never in the agent's folder). The pasted prompt stays short: a line that the check found work, that path, then the schedule body. Output of at most about 20 lines and 2 KB is also included, marked as data from the check. Larger output is not pasted; the prompt gives the file size so the agent reads it in pieces. The file is capped at 64 MB.
+- Any other exit code skips the run. Nothing is pasted. The run is "checked, nothing new".
+- If the command cannot start, crashes, or runs past its time limit, that is a check error, shown in the run list and in `seeyourai schedules`. The limit is 60 seconds unless `when_timeout:` says otherwise (in seconds, at most 3600).
+- The command's environment is `PATH`, `HOME`, `SEEYOURAI_AGENT` and `SEEYOURAI_RUN_ID`. Nothing else is added.
+- A slow check does not hold up the other agents, and the same schedule is not checked twice at once.
+- Those output files older than 7 days are removed.
+- A one-time `at:` schedule with `when:` is checked once, when it comes due (within the same 12-hour grace), and then marked done whether or not the check finds work. It is not checked again every minute.
+- On a repeating schedule, `count:` goes up only when the check finds work and the agent is woken.
+
+Run now does not run the check. It wakes the agent as written.
+
+Because a `when:` command runs as a shell command outside the agent's permission checks, it does not run until you approve that exact command and its timeout. Unapproved checks wait with "check waiting for your OK" and do not wake the agent. You can review and approve or decline a check on the schedule's page in the dashboard, or with `seeyourai schedule checks` and `seeyourai schedule approve <agent> <schedule>`. Changing the command or its timeout requires a new approval.
+
 ## Did they run?
 
 The dashboard's Schedule page shows each schedule's last run, and above them a line
-such as "Last 24 h: 4 of 5 ran". It covers the last 7 days and reads only the
-agents' Claude Code transcripts, so it needs no setting and works with every way of
-delivery. Each run is found by its header line, and what came after it decides:
+such as "Last 24 h: 4 of 5 ran". It covers the last 7 days. A run that reached the
+agent is read from its transcript, so it needs no setting and works with every way of
+delivery. A check that found nothing, or failed, never reaches a transcript; those
+are read from the check log. Each run that was pasted is found by its header line,
+and what came after it decides:
 
 | | |
 | --- | --- |
@@ -105,6 +148,8 @@ delivery. Each run is found by its header line, and what came after it decides:
 | ⚠ no reply | it reached the session, and no answer came in 30 minutes, or the session went on to something else |
 | ✕ error | the answer was an error (logged out, over a usage limit), it was interrupted, or it stopped before it finished |
 | ○ missed | a time its `cron:` was due, more than 15 minutes ago, with no header line in any transcript: the agent or its computer was off, or the text was lost on the way |
+| – checked, nothing new | the check ran and exited non-zero, so nothing was pasted and the agent was not woken |
+| ✕ check error | the check could not start, crashed, or timed out. The reason is on the row |
 
 A slot from before the schedule file existed is never counted as missed. A run
 started by hand counts too. `GET /api/schedules/runs?days=1-7&agent=<name>` answers

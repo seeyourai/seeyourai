@@ -26,6 +26,7 @@ import { gatherBriefs, gatherFleet } from './fleet.ts'
 import type { RemoteServices } from './remote-services.ts'
 import { errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
 import { gatherScheduleDetail, gatherScheduleRuns, gatherSchedules } from './schedules.ts'
+import { firedPayload } from '../lib/bot/schedule-check.ts'
 import { buildCalendar } from '../lib/bot/schedule-view.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
 import { readEffort } from '../lib/bot/effort.ts'
@@ -147,7 +148,27 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     if (!bot || !name) return no('missing ?bot= or ?name=', 400)
     try {
       const found = await gatherScheduleDetail({ ...running, bot, name })
+      if (found.ok && found.detail.check) found.detail.check.canApprove = hasFullAccess(ctx.access)
       return found.ok ? Response.json(found.detail, nostore) : no(found.error, found.status)
+    } catch (err) {
+      return no(errorText(err), 500)
+    }
+  }
+  // The output of a check that found work. The id has to be one the check log lists as fired,
+  // and the file is streamed, so a large one is not held in memory.
+  if (url.pathname === '/api/schedules/payload') {
+    if (req.method !== 'GET') return no('GET only', 405)
+    const refused = hostRead(ctx, url)
+    if (refused) return refused
+    const bot = url.searchParams.get('bot') ?? ''
+    const id = url.searchParams.get('id') ?? ''
+    try {
+      const ref = await resolveBotRef(bot, bots)
+      const path = ref && firedPayload(homeOf(o), ref.name, id)
+      if (!path) return no('not found', 404)
+      const file = Bun.file(path)
+      if (!(await file.exists())) return no('not found', 404)
+      return new Response(file, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
     } catch (err) {
       return no(errorText(err), 500)
     }

@@ -2,7 +2,8 @@
 // runs, the prompt, and how its recent runs went. Pure: commands/schedules.ts reads the file and
 // the transcripts and hands them in.
 //
-// What a schedule file defines today (docs/SCHEDULES.md): `cron:` (when) and `ack: required` (the
+// What a schedule file defines today (docs/SCHEDULES.md): `cron:` (when), `when:` (a check that
+// runs first), `when_timeout:` (that check's time limit) and `ack: required` (the
 // bot is asked to say it is done), and the body, which is the prompt. A `name:` line appears in the
 // docs' example, but the name is the file's name. There is no description key, so none is invented:
 // the page shows the prompt's first line as a lead instead. Any other line is shown as it is, and
@@ -49,6 +50,14 @@ export interface ScheduleSetting {
   used: boolean
 }
 
+export interface ScheduleCheckDetail {
+  command: string
+  timeoutSec: number
+  hash: string
+  status: 'pending' | 'approved' | 'declined'
+  canApprove?: boolean
+}
+
 export interface ScheduleDetail {
   generatedAt: string
   bot: string
@@ -75,6 +84,7 @@ export interface ScheduleDetail {
   /** The next few run times, ISO; none while paused. */
   next: string[]
   delivery: Delivery
+  check?: ScheduleCheckDetail
   settings: ScheduleSetting[]
   /** The prompt, secrets masked, at most MAX_PROMPT_BYTES. */
   prompt: string
@@ -118,6 +128,14 @@ const KNOWN: Record<string, (value: string) => { label: string; text: string }> 
       ? 'Required: the bot is asked to report back when it finishes (only when the schedule is sent by channel)'
       : `"${v}" does nothing: only "required" is read`,
   }),
+  when: v => ({
+    label: 'Check before it runs',
+    text: `The command "${v}" runs first, in the agent's folder. The agent is woken only when it exits 0.`,
+  }),
+  when_timeout: v => ({
+    label: 'Check time limit',
+    text: `${v} seconds. A missing or invalid value is 60. The most is 3600.`,
+  }),
 }
 
 const TRIGGER_KEYS = new Set(['cron', 'at', 'ran', 'missed', 'starts', 'ends', 'count', 'runs'])
@@ -143,6 +161,7 @@ export interface DetailInput {
   size: number
   now: Date
   delivery: Delivery
+  check?: ScheduleCheckDetail
   lastRun?: LastRun
   days: number
   history: ScheduleHistory
@@ -190,6 +209,7 @@ export function buildScheduleDetail(i: DetailInput): ScheduleDetail {
     human: t.human,
     next: t.next,
     delivery: i.delivery,
+    ...(i.check ? { check: i.check } : {}),
     settings: settingsOf(frontmatter(masked)),
     prompt: prompt.text,
     // Cut by the cap, or the file is longer than what was read.

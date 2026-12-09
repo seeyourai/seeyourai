@@ -12,12 +12,15 @@ import { basename, join } from 'node:path'
 import { botEnvPath, botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { declaredProjectsRoot } from '../lib/bot/provider.ts'
-import { addTallies, HISTORY_DAYS, readRuns, scheduleHistory, type ScheduleHistory, type Tally } from '../lib/bot/schedule-history.ts'
+import { addTallies, HISTORY_DAYS, readRuns, RECENT, scheduleHistory, type ScheduleHistory, type Tally } from '../lib/bot/schedule-history.ts'
+import { checkLockPath, checkWords, latestCheck, marksOf, payloadRel, readChecks } from '../lib/bot/schedule-check.ts'
+import { checkApprovalStatus, checkCommandHash, type ApprovalStatus } from '../lib/bot/schedule-check-approval.ts'
+import { machineLockHeld } from '../lib/system/machine-lock.ts'
 import { projectsRoot, transcriptDir } from '../lib/claude/transcript.ts'
 import { describeTrigger, isScheduleEnded, parseCountValue, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { deliveryOf, describeRun, lastRuns, schedulerDir, type ScheduleRun } from '../lib/bot/schedule-runs.ts'
 import { buildScheduleDetail, isPlainName, MAX_PROMPT_BYTES, MAX_RUNS, READ_MARGIN, scheduleFileOf, type ScheduleDetail } from '../lib/bot/schedule-detail.ts'
-import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
+import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import type { BotSchedules, ScheduleInfo } from '../lib/bot/schedule-view.ts'
 
 export interface GatherOpts extends RosterOpts {
@@ -34,12 +37,15 @@ async function scheduleFiles(dir: string): Promise<string[]> {
   }
 }
 
-async function readSchedules(dir: string, now: Date, nextCount: number, runs?: Map<string, ScheduleRun>): Promise<ScheduleInfo[]> {
+async function readSchedules(dir: string, now: Date, nextCount: number, runs?: Map<string, ScheduleRun>, home?: { dir: string; bot: string }): Promise<ScheduleInfo[]> {
   const schedDir = join(dir, 'schedules')
+  const checks = home ? readChecks(home.dir, home.bot) : []
+  const nowMs = now.getTime()
   const out: ScheduleInfo[] = []
   for (const f of await scheduleFiles(dir)) {
     const text = await readFile(join(schedDir, f), 'utf8')
     const paused = isPaused(text)
+    const name = basename(f, '.md')
     const countRaw = parseCountFrontmatter(text)
     const t = describeTrigger({
       cron: parseCronFrontmatter(text),
@@ -54,9 +60,12 @@ async function readSchedules(dir: string, now: Date, nextCount: number, runs?: M
       now,
       nextCount,
     })
-    const last = runs?.get(basename(f, '.md'))
+    const last = runs?.get(name)
+    const latest = home ? latestCheck(checks, name, nowMs, machineLockHeld(checkLockPath(home.dir, home.bot, name))) : null
+    const whenCmd = parseWhen(text)
+    const approval = whenCmd && home ? checkApprovalStatus(home.dir, home.bot, name, whenCmd, whenTimeoutSec(text)) : null
     out.push({
-      name: basename(f, '.md'),
+      name,
       cron: t.cron,
       ...(t.at ? { at: t.at } : {}),
       ...(t.ran ? { ran: t.ran } : {}),
@@ -72,9 +81,17 @@ async function readSchedules(dir: string, now: Date, nextCount: number, runs?: M
       ...(paused ? { paused: true } : {}),
       body: scheduleBody(text),
       ...(last ? { lastRun: describeRun(last) } : {}),
+      ...(latest ? { check: { words: checkWords(latest), ...(latest.state === 'fired' ? { payload: payloadRel(home!.bot, latest.id) } : {}) } } : {}),
+      ...(approval && approval !== 'approved' ? { checkStatus: approval } : {}),
     })
   }
   return out
+}
+
+/** Check results for the run list. A dead running check is shown as the error it is. */
+function checkMarks(home: string | undefined, bot: string, now: number) {
+  if (!home) return []
+  return marksOf(readChecks(home, bot), bot, now, schedule => machineLockHeld(checkLockPath(home, bot, schedule)))
 }
 
 export async function gatherSchedules(opts: GatherOpts): Promise<BotSchedules[]> {
@@ -93,6 +110,7 @@ export async function gatherSchedules(opts: GatherOpts): Promise<BotSchedules[]>
         now,
         nextCount,
         opts.seeyouraiHome && ref.followed ? lastRuns(schedulerDir(opts.seeyouraiHome, ref.followed)) : undefined,
+        opts.seeyouraiHome ? { dir: opts.seeyouraiHome, bot: ref.name } : undefined,
       ),
     })
   }
@@ -131,6 +149,7 @@ export interface ScheduleRunsReport {
       invalid?: string | null
       human: string
       paused?: boolean
+      checkStatus?: 'pending' | 'declined'
     })[]
   }[]
 }
@@ -172,7 +191,7 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
     const tdir = scheds.length ? await botTranscripts(b.bot, b.dir, opts, await declaredEnv(b.bot, opts)) : null
     const runs = tdir ? await readRuns(tdir, now.getTime()) : []
     const specs = await Promise.all(scheds.map(async s => ({ name: s.name, cron: s.paused || s.invalid || s.ended ? null : s.cron, bornMs: await bornAt(join(b.dir, 'schedules', `${s.name}.md`)) })))
-    const hist = scheduleHistory(specs, runs, now.getTime(), days)
+    const hist = scheduleHistory(specs, runs, now.getTime(), days, RECENT, checkMarks(opts.seeyouraiHome, b.bot, now.getTime()))
     out.push({
       bot: b.bot,
       running: b.running,
@@ -192,6 +211,7 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
           ...(s.invalid ? { invalid: s.invalid } : {}),
           human: s.human,
           ...(s.paused ? { paused: true } : {}),
+          ...(s.checkStatus ? { checkStatus: s.checkStatus } : {}),
         }
       }),
     })
@@ -242,8 +262,18 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
     count: parseCountValue(parseCountFrontmatter(head.text)),
     runs: parseRunsValue(parseRunsFrontmatter(head.text)),
   }, now)
-  const [history] = scheduleHistory([{ name: opts.name, cron: isPaused(head.text) || atRaw || ended ? null : cron, bornMs: await bornAt(path) }], runs, now.getTime(), days, MAX_RUNS)
+  const [history] = scheduleHistory([{ name: opts.name, cron: isPaused(head.text) || atRaw || ended ? null : cron, bornMs: await bornAt(path) }], runs, now.getTime(), days, MAX_RUNS, checkMarks(opts.seeyouraiHome, ref.name, now.getTime()))
   const last = opts.seeyouraiHome && ref.followed ? lastRuns(schedulerDir(opts.seeyouraiHome, ref.followed)).get(opts.name) : undefined
+  const whenCmd = parseWhen(head.text)
+  const timeoutSec = whenTimeoutSec(head.text)
+  const check = whenCmd
+    ? {
+      command: whenCmd,
+      timeoutSec,
+      hash: checkCommandHash(whenCmd, timeoutSec),
+      status: opts.seeyouraiHome ? checkApprovalStatus(opts.seeyouraiHome, ref.name, opts.name, whenCmd, timeoutSec) : 'pending' as const,
+    }
+    : undefined
   return {
     ok: true,
     detail: buildScheduleDetail({
@@ -254,9 +284,51 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
       size: head.size,
       now,
       delivery: deliveryOf(env ?? {}),
+      ...(check ? { check } : {}),
       ...(last ? { lastRun: describeRun(last) } : {}),
       days,
       history: history!,
     }),
   }
+}
+
+export interface ListedScheduleCheck {
+  agent: string
+  schedule: string
+  command: string
+  timeoutSec: number
+  hash: string
+  status: ApprovalStatus
+}
+
+/** Every schedule across all agents that has a `when:` check, with its approval status. */
+export async function gatherScheduleChecks(opts: RosterOpts): Promise<ListedScheduleCheck[]> {
+  const refs = await botRefs(opts)
+  const out: ListedScheduleCheck[] = []
+  for (const ref of refs) {
+    const dir = join(ref.dir, 'schedules')
+    for (const f of await scheduleFiles(ref.dir)) {
+      const text = await readFile(join(dir, f), 'utf8')
+      const command = parseWhen(text)
+      if (!command) continue
+      const schedule = basename(f, '.md')
+      const timeoutSec = whenTimeoutSec(text)
+      const hash = checkCommandHash(command, timeoutSec)
+      const status = opts.seeyouraiHome
+        ? checkApprovalStatus(opts.seeyouraiHome, ref.name, schedule, command, timeoutSec)
+        : 'pending'
+      out.push({ agent: ref.name, schedule, command, timeoutSec, hash, status })
+    }
+  }
+  return out
+}
+
+export function formatScheduleChecksText(checks: ListedScheduleCheck[]): string {
+  if (!checks.length) return 'No schedules with when: checks found.\n'
+  const lines: string[] = []
+  for (const c of checks) {
+    const label = c.status === 'pending' ? 'waiting for OK' : c.status
+    lines.push(`[${label}] ${c.agent}/${c.schedule} (${c.timeoutSec}s): ${c.command}`)
+  }
+  return lines.join('\n') + '\n'
 }

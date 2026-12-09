@@ -394,6 +394,7 @@ export interface ScheduleRunHistory {
   human: string
   /** `enabled: false`: it does not run by itself. An older daemon sends none. */
   paused?: boolean
+  checkStatus?: 'pending' | 'declined'
   last: RunView | null
   counts: RunTally
   lastDay: RunTally
@@ -434,6 +435,13 @@ export interface ScheduleSetting {
   /** seeyourai reads it; false = shown as written, and does nothing. */
   used: boolean
 }
+export interface ScheduleCheckDetail {
+  command: string
+  timeoutSec: number
+  hash: string
+  status: 'pending' | 'approved' | 'declined'
+  canApprove?: boolean
+}
 export interface ScheduleDetail {
   generatedAt: string
   bot: string
@@ -458,6 +466,7 @@ export interface ScheduleDetail {
   human: string
   next: string[]
   delivery: 'type' | 'tracked' | 'channel'
+  check?: ScheduleCheckDetail
   settings: ScheduleSetting[]
   prompt: string
   truncated: boolean
@@ -1108,6 +1117,9 @@ export const api = {
     getJSON<ScheduleDetail>(`/api/schedules/detail?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
   /** One change to a schedule file (commands/schedule-routes.ts); the bot is mailed a line about it. */
   scheduleChange: (c: ScheduleChange) => postJSON<ScheduleChanged>('/api/schedules/change', c),
+  /** Approve or decline a schedule's `when:` check command (commands/schedule-routes.ts). */
+  approveScheduleCheck: (b: { bot: string; name: string; hash: string; decision: 'approved' | 'declined' }) =>
+    postJSON<{ ok: true; bot: string; name: string; hash: string; status: 'approved' | 'declined' }>('/api/schedules/check-approval', b),
   /** The file as written (unmasked), for the edit form. */
   scheduleSource: (bot: string, name: string) =>
     getJSON<ScheduleSource>(`/api/schedules/source?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),

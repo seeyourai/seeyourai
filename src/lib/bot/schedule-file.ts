@@ -1,5 +1,6 @@
-// What a schedule file (`schedules/<name>.md`) says: its `cron:` or `at:` line and its instructions.
-// The tick, the run and the dashboard all read a schedule through these helpers.
+// What a schedule file (`schedules/<name>.md`) says: its `cron:` or `at:` line, an optional
+// `when:` check, and its instructions. The tick, the run and the dashboard all read a schedule
+// through these helpers.
 
 /** A leading and a trailing double quote, each on its own (not as a pair), then the same for single quotes. */
 function stripQuotes(s: string): string {
@@ -48,6 +49,21 @@ export const parseCountFrontmatter = (text: string): string | null => parseFront
 
 /** The `runs:` field of the FIRST `---`-delimited frontmatter block, unquoted; null if there is none. */
 export const parseRunsFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'runs')
+
+/** The `when:` command, unquoted, or null when the schedule has no check. Blank is none. */
+export function parseWhen(text: string): string | null {
+  const value = parseFrontmatterKey(text, 'when')?.trim() ?? ''
+  return value ? value : null
+}
+
+/** How long the check may run, in seconds. Absent or unusable is 60; never more than an hour. */
+export function whenTimeoutSec(text: string): number {
+  const raw = parseFrontmatterKey(text, 'when_timeout')
+  if (raw === null) return 60
+  const n = Number(raw.trim())
+  if (!Number.isInteger(n) || n < 1) return 60
+  return Math.min(n, 3600)
+}
 
 /** Does the frontmatter say `enabled: false`: a paused schedule. Absent, or anything else, is on. */
 export function isPaused(text: string): boolean {
