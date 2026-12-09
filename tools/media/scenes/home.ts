@@ -299,9 +299,9 @@ export const scenes: Scene[] = [
       await tapCall(page)
     },
     // Listening, on the chat: the microphone opens in real time, and the picture must not be taken before it has.
-    then: `!!document.querySelector('.call-pill .psdk-mute') && document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Listening')`,
+    then: `!!document.querySelector('.call-pill .psdk-mute') && ((document.querySelector('[data-testid="call-in-chat"]')?.textContent ?? '') + (document.querySelector('[data-testid="call-topbar"]')?.textContent ?? '')).includes('Listening')`,
     // The buddy is driven by the live microphone, in real time: two renders differ by up to ~20,000 px. Live talk ends by itself after 60 s of quiet (page time): shoot well before that.
-    maxChanged: 25_000, shootAt: 40_000, final: `document.querySelector('[data-testid="call-in-chat"]')?.dataset.layout === 'circle' && document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Listening')`,
+    maxChanged: 25_000, shootAt: 40_000, final: `document.querySelector('[data-testid="call-in-chat"]')?.dataset.layout === 'circle' && ((document.querySelector('[data-testid="call-in-chat"]')?.textContent ?? '') + (document.querySelector('[data-testid="call-topbar"]')?.textContent ?? '')).includes('Listening')`,
   }),
   // The same page over plain http: no microphone, so its buttons are off, with one line on why.
   ...pair('talk-no-mic', 'Talk over plain http: no microphone, one line on why', 'bots', {

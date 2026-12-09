@@ -34,6 +34,8 @@ import { readHomeView, writeHomeView, type HomeViewMode } from '../home-board.ts
 import { PeerUpdate, SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { newestKnown } from '../update-home.ts'
 import { BotPicture } from '../components/BotPicture.tsx'
+import { OnCallTag } from '../components/CallFloat.tsx'
+import { useLiveCallBot } from '../CallSession.tsx'
 import { Badge } from '../components/ui/badge.tsx'
 import { cardUrl, type PeerAddr } from '../work-links.ts'
 import { botTabHref } from '../bot-tabs.ts'
@@ -55,6 +57,9 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
   const id = b.remote?.bot ?? b.bot
   const name = useBotLabel(b.bot, id)
   const unread = unreadCount(b.lastChat, seenTs)
+  // A live call with it: "On call" in place of its status word.
+  const callBot = useLiveCallBot()
+  const onCall = !b.remote && callBot === b.bot
   const go = rowHref(b)
   const drop = useRunDrop()
   const parts = runParts(b)
@@ -68,7 +73,8 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
           <span className="botrow-name" title={name !== id ? id : undefined}>{name}</span>
           {unread > 0 && <span className="unread" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{unread}</span>}
           {f.needsYou && <Badge variant="attention" data-testid="needs-you-badge">Needs you</Badge>}
-          {word && <span className={`botrow-status ${tone}`}>{word}</span>}
+          {onCall && <OnCallTag bot={b.bot} />}
+          {word && !onCall && <span className={`botrow-status ${tone}`}>{word}</span>}
           {f.working && <span className="botrow-working" data-testid="working">Working</span>}
           {runs && <span className="botrow-runs" title={runsTitle}>{runs}</span>}
           <UpdateReadyTag bot={b} />

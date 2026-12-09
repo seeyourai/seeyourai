@@ -35,7 +35,7 @@ const SAY_AT = START + 5_000
 // (The call screen's timer counts page time from START and shootAt is fixed, so it reads the same in every run.)
 
 /** Open mic has heard the microphone open and is listening, on the chat: not before, or the clock moves first. */
-const LISTENING = `document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Listening')`
+const LISTENING = `((document.querySelector('[data-testid="call-in-chat"]')?.textContent ?? '') + (document.querySelector('[data-testid="call-topbar"]')?.textContent ?? '')).includes('Listening')`
 
 const startLive = async (page: Page) => {
   await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
@@ -82,7 +82,7 @@ export const scenes: Scene[] = [
       await until(page, `!!document.querySelector('.call-pill .psdk-mute')`, true, 'the mute button')
       await page.evaluate(() => (document.querySelector('.call-pill .psdk-mute') as HTMLElement).click())
     },
-    then: `!!document.querySelector('.call-pill .psdk-mute[aria-pressed="true"]') && !!document.querySelector('.call-in-chat .psdk-muted-banner')`,
+    then: `!!document.querySelector('.call-pill .psdk-mute[aria-pressed="true"]') && document.querySelector('[data-testid="call-status"]')?.textContent === 'Muted'`,
     maxChanged: LIVE_NOISE, shootAt: 40_000, final: `!!document.querySelector('.call-in-chat.is-muted')`,
   }),
   // The bot answering on the chat: "Speaking" under the name, its answer in the thread.
@@ -95,8 +95,8 @@ export const scenes: Scene[] = [
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + SAY_AT)
       await speak(page, ANSWER)
     },
-    then: `document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Speaking') && document.body.innerText.includes(${JSON.stringify(ANSWER)})`,
-    maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000, final: `document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Speaking')`,
+    then: `((document.querySelector('[data-testid="call-in-chat"]')?.textContent ?? '') + (document.querySelector('[data-testid="call-topbar"]')?.textContent ?? '')).includes('Speaking') && document.body.innerText.includes(${JSON.stringify(ANSWER)})`,
+    maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000, final: `((document.querySelector('[data-testid="call-in-chat"]')?.textContent ?? '') + (document.querySelector('[data-testid="call-topbar"]')?.textContent ?? '')).includes('Speaking')`,
   }),
   // In the Android app (a stand-in bridge at call capability 4): Speaker in the pill, switched on.
   shot('talk-call-speaker', 'A call on the chat in the Android app: Mute, Speaker (on) and End call in the pill', 'bots', {
@@ -210,7 +210,7 @@ export const scenes: Scene[] = [
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + SAY_AT)
       await speak(page, LONG_CALL_REPLY)
     },
-    then: `document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Speaking') && [...document.querySelectorAll('.chat-bubble')].some(e => (e.textContent || '').includes('finds a dry bed'))`,
+    then: `((document.querySelector('[data-testid="call-in-chat"]')?.textContent ?? '') + (document.querySelector('[data-testid="call-topbar"]')?.textContent ?? '')).includes('Speaking') && [...document.querySelectorAll('.chat-bubble')].some(e => (e.textContent || '').includes('finds a dry bed'))`,
     final: `(() => {
       const root = document.querySelector('[data-testid="call-in-chat"]')
       const cap = [...document.querySelectorAll('.chat-bubble')].find(e => (e.textContent || '').includes('finds a dry bed'))
@@ -227,7 +227,7 @@ export const scenes: Scene[] = [
         && !String(cap.className).includes('line-clamp')
         && cr.bottom <= sc.bottom + 2 && cr.bottom > sc.top
         && inView(end) && inView(box) && inView(face)
-        && face.width >= 100
+        && face.width >= 32
     })()`,
   }),
 ]
@@ -258,7 +258,7 @@ const CALL_PROBE = `${MIC_STANDIN};
     close(...args) { this.closeCalls++; return super.close(...args) }
   }
 })()`
-const speaking = `document.querySelector('.call-screen')?.textContent.includes('Speaking')`
+const speaking = `((document.querySelector('[data-testid="call-in-chat"]')?.textContent ?? '') + (document.querySelector('[data-testid="call-topbar"]')?.textContent ?? '')).includes('Speaking')`
 const board = `location.pathname === '/bot/helperbot/board' && !document.querySelector('.call-screen')`
 
 for (const [form, size] of [['phone', [390, 844]], ['desktop', [1280, 800]]] as const) {
@@ -266,7 +266,6 @@ for (const [form, size] of [['phone', [390, 844]], ['desktop', [1280, 800]]] as 
     ...base, size: [...size], ready: `!!document.querySelector('.talk-call-btn:not([disabled])')`,
     init: CALL_PROBE, maxChanged: LIVE_NOISE, shootAt: SAY_AT + 3_000,
     act: async page => {
-      const screen = page.getByTestId('call-screen')
       await tapCall(page)
       await until(page, LISTENING, true, 'the first call listening')
       const connected = `window.callProbe.sockets.at(-1)?.readyState === WebSocket.OPEN`
@@ -275,7 +274,7 @@ for (const [form, size] of [['phone', [390, 844]], ['desktop', [1280, 800]]] as 
         socket: window.callProbe.sockets.at(-1),
         track: window.callProbe.tracks.at(-1)
       }`)
-      await screen.getByRole('button', { name: 'End call' }).click()
+      await page.getByTestId('call-hangup').click()
       await until(page, `(() => {
         const { socket, track } = window.callProbe.first
         return socket.readyState === WebSocket.CLOSED && socket.closeCalls === 1 && track.stops === 1
@@ -290,14 +289,11 @@ for (const [form, size] of [['phone', [390, 844]], ['desktop', [1280, 800]]] as 
         socket: window.callProbe.sockets.at(-1),
         track: window.callProbe.tracks.at(-1)
       }`)
-      await screen.getByRole('button', { name: 'Chat: the whole conversation' }).click()
-      await page.getByTestId('return-to-call').waitFor()
-      await page.getByRole('button', { name: 'Agent menu' }).click()
-      await page.getByRole('menuitem', { name: 'Agent page' }).click()
-      await page.getByTestId('bot-menu-button').filter({ visible: true }).click()
-      await page.getByRole('menuitem', { name: 'Board' }).click()
+      // To the agent's Board the way a link goes, while it speaks: the call goes on.
+      await page.evaluate(() => { history.pushState({}, '', '/bot/helperbot/board'); dispatchEvent(new PopStateEvent('popstate')) })
       await until(page, board, true, 'Board while the call is open')
-      await page.getByRole('link', { name: 'Call helperbot' }).filter({ visible: true }).click()
+      // Back by the call float (a page's Call link gives way to it while a call is live).
+      await page.getByTestId('call-float-open').click()
       await until(page, speaking, true, 'the same reply after returning to Talk')
       await until(page, `(() => {
         const { current, tracks } = window.callProbe

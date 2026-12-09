@@ -7,6 +7,7 @@ import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { ChatThread } from './ChatThread.tsx'
 import { useChatVoice } from './ChatVoice.tsx'
+import { useLiveCallBot } from '../CallSession.tsx'
 import { StopSpeaking } from './talk-parts.tsx'
 import { ChatSearchBar, ChatSearchButton, type BotChatSearch } from './ChatSearchBar.tsx'
 import { ChatSharedButton, ChatSharedSheet, type BotChatShared } from './ChatSharedSheet.tsx'
@@ -53,6 +54,7 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
   filterHere?: boolean; rightNow?: boolean; fill?: boolean; sidePanel?: { collapsed: boolean; onToggle: () => void }
 }) {
   const { sdk, state, avail, lines, live, chatHistory, loadUntil, refreshThread, threadError } = usePageSDK({ profile: 'owner', bot })
+  const inCall = useLiveCallBot() !== null
   const { mic, note } = useChatVoice(sdk, state, avail)
   const { more, loading: loadingEarlier, load: loadEarlier } = chatHistory
   // Search in this chat: the bar, and the message it has stepped to (ChatThread scrolls to it and marks it).
@@ -119,7 +121,9 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
         showSchedules={channels.showSchedules}
         youLabel="you"
         // A tool permission prompt waiting for an answer: from its own API only, never from a message.
-        composerMic={mic}
+        // While a call is live the microphone is the call's: no second mic here (Send stays; the call
+        // float leads back to the call).
+        composerMic={inCall ? null : mic}
         composerNote={<><PermissionPrompts bot={bot} /><StopSpeaking sdk={sdk} state={state} />{note()}</>}
       />
       {chatShared && (

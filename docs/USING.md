@@ -347,20 +347,30 @@ quickly (under 300 ms) to toggle recording on until the next `Ctrl+Space` or `En
 
 Start Live talk (the **Call** button in Talk's header, or **Call** on Home) and the conversation
 stays on screen, on a phone and on a computer. What you say and what the agent says fill in as
-messages, and the message box still sends. The thread stays as wide as the chat with no
-call. At the top, above the messages:
+messages, and the message box still sends. The thread is as wide as the chat, with no box around it.
+The agent's picture is on the page once:
 
-- The agent's avatar, talking, in a circle at the top centre, larger than the one in the header.
-  Under it, a small pill with its name, how long the call has been going (`4:12`, or **Calling…**
-  while the microphone opens), and what it is doing (Listening, I hear you, Thinking…, Speaking;
-  **Muted** while muted).
-- A small vertical pill in that same band, on the right (on the tile's corner when the avatar is
-  expanded): **End call** (red), **Mute**, **Speaker** (only in the
-  Android app, when the phone can switch the sound), expand or shrink, and a menu for **Open mic**
-  / **On the go**. It does not take a column beside the messages.
-- **Expand** makes the avatar a large tile: about the top 45% of a phone, and a panel beside the
-  chat on a wide screen. **Shrink** returns to the circle. The choice is remembered on this browser.
-  Scrolled up, the thread's round arrow jumps to the newest message.
+- At the top (on a phone, in the app's top bar), the agent's avatar, talking (its ring is green
+  while it hears you, blue while it speaks; grey while you are muted), its name, how long the call
+  has been going (`4:12`, or **Calling…** while the microphone opens), and what it is doing
+  (Listening, Hearing you, Thinking…, Speaking; **Muted** while muted). While it hears you, a bubble
+  of green dots stands where your words will land when you pause; the line it is saying has a blue
+  edge.
+- Just above the message box, where a thumb reaches, one row of controls with the red **End**
+  (the only one on the page) in the middle: **Mute** on its left, and **Interrupt** (blue) beside
+  it while the agent speaks; on its right **Speaker** (only in the Android app, when the phone can
+  switch the sound) and **More**: show the face large or small, and **Open mic** / **On the go**.
+  The message box still sends: a typed line joins the same conversation.
+- A tap on the avatar shows it large: a tile above the thread, about a third of the screen's
+  height. The tile's corner button (or **More**) makes it small again. The choice is remembered
+  on this browser. Scrolled up, the thread's round arrow jumps to the newest message.
+
+**On another page, the call goes on.** A small pill floats above the message box (or at the
+foot of a page with none): the agent's picture, its name, the time and what it is doing, then
+**Mute** and the handset (on the agent's own pages it says **Back to call**). A tap on the name goes
+back to the call. The handset ends the call on a second tap (the first shows **End?** for three
+seconds), so a stray tap while scrolling does not hang up. The agent's row in the list down the
+left and on Home says **On call**.
 
 **The agent speaks first.** In Open mic, as soon as the call is listening, the agent says one short
 line out loud: its name and a prompt to talk,

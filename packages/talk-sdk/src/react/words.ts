@@ -23,7 +23,7 @@ export const ORB_WORDS: Record<OrbLook, string> = {
   idle: 'Hold to talk',
   opening: 'Getting ready',
   listening: 'Listening',
-  hearing: 'I hear you',
+  hearing: 'Hearing you',
   understanding: 'Thinking…',
   thinking: 'Thinking…',
   speaking: 'Speaking',
@@ -128,9 +128,9 @@ export function statusLine(s: SdkState, now: number): string {
 }
 
 /** What the level bars say next to them. */
-export const LEVEL_WORDS = { quiet: 'Listening', heard: 'I hear you' }
+export const LEVEL_WORDS = { quiet: 'Listening', heard: 'Hearing you' }
 /** The same while holding. */
-export const HOLD_LEVEL_WORDS = { quiet: 'Listening… let go to send', heard: 'I hear you… let go to send' }
+export const HOLD_LEVEL_WORDS = { quiet: 'Listening… let go to send', heard: 'Hearing you… let go to send' }
 
 export interface LiveWords {
   /** Why it cannot start on this page. */
