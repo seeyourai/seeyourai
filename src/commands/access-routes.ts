@@ -8,15 +8,17 @@
 // Owner only means a signed-in browser, in either profile: never this machine by itself, so a
 // bot asked in chat to "let that computer in" has no route here that does it.
 
-import { accessProfile, authDir, isConfigured, lockedTo, loadAuth, remoteSignInMethods, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
+import { accessProfile, authDir, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
-import { isOwnerSession, no, nostore, requireFull, requireOwner, type RouteCtx } from './route-kit.ts'
+import { isOwnerSession, no, nostore, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface AccessRouteOpts {
   seeyouraiHome?: string
   /** The network settings the daemon started with; default the environment. */
   peerAccess?: PeerAccessOpts
+  /** Whether the daemon's TLS listener is currently serving. */
+  tlsServing?: () => boolean
   log?: (line: string) => void
 }
 
@@ -25,7 +27,7 @@ function widening(env: PeerAccessOpts): string[] {
   return [env.extraCidrs?.trim() ? 'SEEYOURAI_TRUSTED_CIDRS' : '', env.allowAny ? 'SEEYOURAI_ALLOW_ANY_PEER' : ''].filter(Boolean)
 }
 
-export function accessSummary(state: AuthState, ctx: RouteCtx, env: PeerAccessOpts) {
+export function accessSummary(state: AuthState, ctx: RouteCtx, env: PeerAccessOpts, opts: { tlsServing?: boolean } = {}) {
   const profile = accessProfile(state)
   const widened = widening(env)
   return {
@@ -37,6 +39,8 @@ export function accessSummary(state: AuthState, ctx: RouteCtx, env: PeerAccessOp
     password: state.passwordHash !== null,
     passkeys: state.credentials.length,
     remoteSignIn: remoteSignInMethods(state),
+    httpsOnly: httpsOnlyOn(state),
+    ...(opts.tlsServing !== undefined ? { tlsServing: opts.tlsServing } : {}),
     scope: ctx.scope ?? 'full',
     /** This browser is signed in as the full-access owner, so it may use the switches. */
     owner: isOwnerSession(ctx),
@@ -58,15 +62,21 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
   const env = o.peerAccess ?? peerAccessFromEnv()
   const log = o.log ?? ((l: string) => process.stderr.write(l + '\n'))
 
+  const tlsServing = o.tlsServing?.() ?? false
+
   if (p === '/api/access') {
     if (req.method !== 'GET') return no('GET only', 405)
-    return Response.json(accessSummary(await loadAuth(dir), ctx, env), nostore)
+    return Response.json(accessSummary(await loadAuth(dir), ctx, env, { tlsServing }), nostore)
   }
 
-  const which = p === '/api/access/profile' ? 'profile' : p === '/api/access/terminal' ? 'terminal' : p === '/api/access/remote-signin' ? 'remote-signin' : null
+  const which = p === '/api/access/profile' ? 'profile'
+    : p === '/api/access/terminal' ? 'terminal'
+    : p === '/api/access/remote-signin' ? 'remote-signin'
+    : p === '/api/access/https-only' ? 'https-only'
+    : null
   if (!which) return no('not found', 404)
   if (req.method !== 'POST') return no('POST only', 405)
-  const notOwner = requireOwner(ctx)
+  const notOwner = which === 'https-only' ? requireOwnerSession(ctx) : requireOwner(ctx)
   if (notOwner) {
     log(`daemon: ACCESS: refused ${which} change from ${ctx.via === 'loopback' ? 'a program on this machine' : `a caller without a sign-in (${ctx.via ?? 'ungated'})`}`)
     return notOwner
@@ -89,7 +99,7 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     log(`daemon: ACCESS: this computer is now ${want === 'locked' ? 'LOCKED' : 'HOME'} (changed by a signed-in browser)`)
     const note = ignoredWideningNote(state, env)
     if (note) log(note)
-    return Response.json({ ok: true, ...accessSummary(state, ctx, env) }, nostore)
+    return Response.json({ ok: true, ...accessSummary(state, ctx, env, { tlsServing }) }, nostore)
   }
 
   if (which === 'remote-signin') {
@@ -112,7 +122,19 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
     const next = remoteSignInMethods(state)
     log(`daemon: ACCESS: remote sign-in set to pin=${next.pin ? 'on' : 'off'}, password=${next.password ? 'on' : 'off'} (by a signed-in browser)`)
-    return Response.json({ ok: true, ...accessSummary(state, ctx, env) }, nostore)
+    return Response.json({ ok: true, ...accessSummary(state, ctx, env, { tlsServing }) }, nostore)
+  }
+
+  if (which === 'https-only') {
+    if (typeof body?.on !== 'boolean') return no('on is true or false', 400)
+    const on = body.on
+    if (on && !tlsServing) {
+      return no('cannot turn HTTPS-only on: no TLS listener is serving. Set up HTTPS first (seeyourai tls setup, or seeyourai tls setup --self-signed) and restart the daemon.', 409, { reason: 'no-tls' })
+    }
+    const state = await updateAuth(dir, s => (s.damaged ? null : { ...s, httpsOnly: on }))
+    if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
+    log(`daemon: ACCESS: HTTPS-only for other devices turned ${on ? 'ON' : 'OFF'} (by a signed-in browser)`)
+    return Response.json({ ok: true, ...accessSummary(state, ctx, env, { tlsServing }) }, nostore)
   }
 
   if (typeof body?.on !== 'boolean') return no('on is true or false', 400)
@@ -120,5 +142,5 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
   const state = await updateAuth(dir, s => (s.damaged ? null : { ...s, terminal: on }))
   if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
   log(`daemon: ACCESS: Terminal turned ${on ? 'ON' : 'OFF'} (by a signed-in browser)`)
-  return Response.json({ ok: true, ...accessSummary(state, ctx, env) }, nostore)
+  return Response.json({ ok: true, ...accessSummary(state, ctx, env, { tlsServing }) }, nostore)
 }

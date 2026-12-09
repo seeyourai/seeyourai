@@ -3,7 +3,8 @@
 import { parseArgs } from '../lib/core/args.ts'
 import { publicDashboardUrl } from '../lib/access/tls-cert.ts'
 import { adminEnroll, adminShow } from '../commands/admin.ts'
-import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authLogoutAll, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
+import { authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
+import { daemonTlsServing } from '../lib/access/daemon-proof.ts'
 import { isSessionScope } from '../lib/access/scope-policy.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME } from './context.ts'
 import { askHidden } from './prompt.ts'
@@ -19,6 +20,7 @@ const auth: Command = {
     '  seeyourai auth profile [locked|home]   Locked: every browser signs in, this one too (the default for a new install)',
     '  seeyourai auth terminal [on|off]       the dashboard\'s Terminal tab (a shell as you)',
     '  seeyourai auth remote-signin [pin,password|none]   allow PIN/password sign-in from other devices (off by default)',
+    '  seeyourai auth https-only [on|off]   require HTTPS for other devices (on by default for new installs)',
     '                                       Every change asks for the PIN or password, at a terminal: never from a script or a bot',
     '                                       PIN / passkey / password login for the dashboard',
   ],
@@ -35,13 +37,14 @@ async function cmdAuth(args: string[]): Promise<void> {
   const deps = {
     seeyouraiHome: SEEYOURAI_HOME,
     dashboardUrl: await publicDashboardUrl(DAEMON_PORT, tlsPort).catch(() => null),
+    tlsServing: () => daemonTlsServing(DAEMON_PORT, SEEYOURAI_HOME),
   }
   // Anything that changes who gets in: the owner, at a real terminal, with the PIN or password.
-  const changes = ['enroll', 'recovery', 'require', 'pin', 'password', 'hosts', 'devices', 'short-signin', 'remove', 'profile', 'terminal', 'remote-signin'].includes(sub) && !(
+  const changes = ['enroll', 'recovery', 'require', 'pin', 'password', 'hosts', 'devices', 'short-signin', 'remove', 'profile', 'terminal', 'remote-signin', 'https-only'].includes(sub) && !(
     (sub === 'hosts' && positionals.length === 1)
     || (sub === 'devices' && positionals.length === 1)
     || (sub === 'short-signin' && positionals.length === 1)
-    || ((sub === 'profile' || sub === 'terminal' || sub === 'remote-signin') && positionals.length === 1))
+    || ((sub === 'profile' || sub === 'terminal' || sub === 'remote-signin' || sub === 'https-only') && positionals.length === 1))
   if (changes) {
     const why = await ownerAtTerminal(deps, { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden })
     if (why) { process.stderr.write(why); process.exit(1) }
@@ -62,6 +65,14 @@ async function cmdAuth(args: string[]): Promise<void> {
     }
     case 'remote-signin': {
       const r = await authRemoteSignIn(positionals[1] ?? null, deps)
+      process.stdout.write(r.text)
+      if (!r.ok) process.exitCode = 1
+      return
+    }
+    case 'https-only': {
+      const v = positionals[1]
+      if (v !== undefined && v !== 'on' && v !== 'off') die('usage: seeyourai auth https-only [on|off]')
+      const r = await authHttpsOnly(v === undefined ? null : v === 'on', deps)
       process.stdout.write(r.text)
       if (!r.ok) process.exitCode = 1
       return
@@ -125,7 +136,7 @@ async function cmdAuth(args: string[]): Promise<void> {
       return
     }
   }
-  die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|short-signin|profile|terminal|remote-signin)`)
+  die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|short-signin|profile|terminal|remote-signin|https-only)`)
 }
 
 const admin: Command = {

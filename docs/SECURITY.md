@@ -254,6 +254,22 @@ for a moment; each is out for 15 minutes after five wrong ones.
 A PIN over plain HTTP can be read by others on the same Wi-Fi, and so can the cookie.
 Over Tailscale both are encrypted; on a LAN use HTTPS.
 
+**HTTPS only for other devices.** On a new install, plain HTTP on port 4300 answers only
+this computer (`isDirectLocal`) and host-to-host calls between listed computers
+(`/api/mail`, `/api/identity`, fleet, and remote chat). Other devices on the LAN or tailnet
+must use the HTTPS listener on port 4301 (`seeyourai tls setup` or `seeyourai tls setup --self-signed`):
+a `GET` for a page is redirected (`308`) to `https://<host>:4301` when TLS is serving, and
+APIs, `POST`s, and WebSocket upgrades get `403` (`https-only`). `/healthz` still answers
+on HTTP with the version only, and session cookies set over HTTPS carry `Secure`. Existing
+installs keep plain HTTP allowed until the owner turns it on (only possible while TLS is
+serving), on the Access page or in a terminal:
+
+```bash
+seeyourai auth https-only on    # or: off
+```
+
+<img src="media/https-only-access-phone.webp" alt="Access page showing the HTTPS-only toggle on a phone" width="260"> <img src="media/https-only-access-desktop.webp" alt="Access page showing the HTTPS-only toggle on desktop" width="460">
+
 **Forgot the PIN?** On the machine, `seeyourai auth pin` sets a new one; like every
 command that changes access it first asks for the PIN, the password or the recovery code,
 any one of them. The PIN is never set over the network. If you have lost all of them, stop

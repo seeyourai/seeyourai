@@ -11,6 +11,8 @@ export interface AccessInfo {
   password: boolean
   passkeys: number
   remoteSignIn?: { pin: boolean; password: boolean }
+  httpsOnly?: boolean
+  tlsServing?: boolean
   scope?: 'full' | 'no-terminal' | 'chat'
   owner: boolean
   widened: string[]

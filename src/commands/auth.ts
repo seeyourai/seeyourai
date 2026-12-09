@@ -10,6 +10,7 @@
 import {
   accessProfile,
   authDir,
+  httpsOnlyOn,
   lockedTo,
   createEnrollment,
   enforceMarkerPath,
@@ -45,6 +46,8 @@ export type AuthCliDeps = {
   tailnet?: Tailnet
   /** Ways somebody else could look like this machine; default asks the local Tailscale. */
   risks?: () => Promise<string[]>
+  /** Whether the daemon's TLS listener is currently serving; injectable so tests never probe ports. */
+  tlsServing?: () => Promise<boolean> | boolean
 }
 
 /** What a terminal gives the owner check: is it a real one, and a way to ask without echoing. */
@@ -118,6 +121,33 @@ export async function authRemoteSignIn(want: string | null, deps: AuthCliDeps = 
   const next = off ? { pin: false, password: false } : { pin: parts.includes('pin'), password: parts.includes('password') }
   await updateAuth(dir, s => ({ ...s, remoteSignIn: next }))
   return { ok: true, text: `Remote sign-in: pin ${next.pin ? 'on' : 'off'}, password ${next.password ? 'on' : 'off'}\n` }
+}
+
+/** `seeyourai auth https-only [on|off]`: require HTTPS (port 4301) for other devices. */
+export async function authHttpsOnly(want: boolean | null, deps: AuthCliDeps = {}): Promise<{ ok: boolean; text: string }> {
+  const dir = authDir(deps.seeyouraiHome)
+  if (want === null) {
+    const on = httpsOnlyOn(await loadAuth(dir))
+    return { ok: true, text: `HTTPS-only (other devices): ${on ? 'on — other devices must use HTTPS' : 'off — plain HTTP is allowed for other devices'}\n` }
+  }
+  if (want) {
+    const serving = deps.tlsServing ? await deps.tlsServing() : false
+    if (!serving) {
+      return {
+        ok: false,
+        text:
+          'Refusing: no TLS listener is serving right now, so turning HTTPS-only on would lock out other devices.\n' +
+          '  Set up HTTPS first: seeyourai tls setup (or seeyourai tls setup --self-signed), then seeyourai daemon restart\n',
+      }
+    }
+  }
+  await updateAuth(dir, s => ({ ...s, httpsOnly: want }))
+  return {
+    ok: true,
+    text: want
+      ? 'HTTPS-only (other devices): on — plain HTTP on port 4300 now answers only this computer and host-to-host calls.\n'
+      : 'HTTPS-only (other devices): off — plain HTTP is allowed for other devices.\n',
+  }
 }
 
 const MODE_LINE = {
