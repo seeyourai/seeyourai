@@ -30,10 +30,11 @@ const TRUST_PANE = `
 
 const DEV_CHANNELS_PANE = `
  WARNING: Loading development channels
- These channels can run code on your machine.
- ❯ 1. Yes
-   2. No
- Enter to confirm · Esc to cancel
+ Channels: server:mail server:web
+ --dangerously-load-development-channels is for local channel development only.
+ ❯ 1. I am using this for local development
+   2. Exit
+ enter to confirm · esc to cancel
 `
 
 const READY_PANE = `

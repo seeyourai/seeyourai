@@ -19,6 +19,8 @@ import {
   declaredPluginChannels,
   hasSplitChannelFlags,
   verifyChannelsAfterLaunch,
+  deafLaunchProblem,
+  alertDeafLaunchOnce,
 } from '../lib/channels/channel-health.ts'
 import { preparePluginChannels } from '../lib/channels/plugin-prewarm.ts'
 import { claudeJsonPath, ensureChannelsAllowed, gitRootOf, pluginServerNames, projectKeyFor } from '../lib/channels/mcp-project-allowlist.ts'
@@ -194,6 +196,9 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   const deliveryDeps: DeliveryDeps = { claudeVersion: () => readClaudeVersion(claudeBinFromBotCmd(ctx.botCmd)), ...o.delivery }
   const { delivery, env } = await planLaunchDelivery(ctx, log, deliveryDeps)
   await log(`launching: ${ctx.botCmd}  (cwd=${ctx.botDir})`)
+  const deaf = delivery.mode === 'typed' || ctx.provider ? null : deafLaunchProblem(ctx.botCmd, { telegramToken: ctx.raw.TELEGRAM_BOT_TOKEN, declared: !!ctx.botEnvPath })
+  if (deaf) await log(`WARNING: ${ctx.botName}: ${deaf}`)
+  await alertDeafLaunchOnce(ctx.stateDir, deaf ? `🛑 ${ctx.botName} is deaf: ${deaf}` : null, o.tell ?? (t => notify(ctx, t)))
   // What the last session was on.
   await dropTurn(providerStateDir(ctx.seeyouraiHome, ctx.botName)).catch(e => log(`could not tell the threads what the last session was on: ${e instanceof Error ? e.message : String(e)}`))
   noteRunning(ctx, { typed: delivery.mode === 'typed' })

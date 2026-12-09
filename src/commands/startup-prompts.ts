@@ -31,7 +31,21 @@ export const STARTUP_PROMPTS: StartupPrompt[] = [
   {
     // --dangerously-load-development-channels shows it on every launch.
     name: 'development-channels',
-    matches: p => p.includes('WARNING: Loading development channels') && p.includes('Enter to confirm'),
+    // Claude Code's own dialog: the warning as its first line, then its text, the selected first
+    // option "I am using this for local development", and the "Enter to confirm" footer. Nothing
+    // else: text that quotes the warning inside a tool prompt must never get an Enter.
+    matches: p => {
+      const lines = p.replace(/\s+$/, '').split('\n') // a pane read has blank rows below the dialog
+      let from = -1
+      lines.forEach((l, i) => { if (/^\s*WARNING: Loading development channels\s*$/.test(l)) from = i })
+      if (from < 0) return false
+      const dialog = lines.slice(from)
+      const body = dialog.join('\n')
+      if (/Do you want to|Would you like to|Bash command|Edit file|Create file|Write file/i.test(body)) return false
+      const selected = dialog.filter(l => /^\s*❯\s*\d+[.)]\s/.test(l))
+      const footers = dialog.filter(l => /enter to /i.test(l))
+      return dialog.length <= 16 && selected.length === 1 && /^\s*❯\s*1[.)]\s+I am using this for local development\s*$/.test(selected[0]!) && footers.length === 1 && /enter to confirm/i.test(footers[0]!)
+    },
     warnIfMissing: t => t.botCmd.includes('--dangerously-load-development-channels'),
   },
   {
@@ -46,6 +60,9 @@ export const STARTUP_PROMPTS: StartupPrompt[] = [
 ]
 
 const ACCEPT_POLLS = 40
+/** How long to keep looking for a prompt the launch is known to raise (2 minutes). A relaunch on a
+ *  loaded machine can show it long after the first 20 seconds. Ends as soon as it is answered. */
+const ACCEPT_POLLS_EXPECTED = 240
 const ACCEPT_POLL_MS = 500
 
 /** The pane operations autoAcceptStartupPrompts needs; injected so it is testable without tmux. */
@@ -90,7 +107,11 @@ export async function autoAcceptStartupPrompts(
   const pressed = new Set<string>()
   const accepted = new Set<string>()
   let exited = false
-  for (let waited = 0; waited < polls; waited++) {
+  const expected = prompts.filter(p => p.warnIfMissing(ctx))
+  const budget = () => (o.polls === undefined && expected.some(p => !accepted.has(p.name)) ? Math.max(polls, ACCEPT_POLLS_EXPECTED) : polls)
+  let polled = 0
+  for (let waited = 0; waited < budget(); waited++) {
+    polled++
     // Sleep FIRST: the pane scroll before launch has to reach tmux before we read it.
     await io.sleep(ACCEPT_POLL_MS)
     if (!(await io.alive())) {
@@ -146,7 +167,7 @@ export async function autoAcceptStartupPrompts(
     if (pressed.has(prompt.name) && !accepted.has(prompt.name)) {
       await log(`auto_accept: pressed Enter on the ${prompt.name} prompt but did not see it close${exited ? ' (the agent exited)' : ' (bot may be stuck awaiting manual confirm)'}`)
     } else if (!exited && !accepted.has(prompt.name) && prompt.warnIfMissing(ctx)) {
-      await log(`auto_accept: gave up after ${polls}x${ACCEPT_POLL_MS / 1000}s without seeing the ${prompt.name} prompt (bot may be stuck awaiting manual confirm)`)
+      await log(`auto_accept: gave up after ${polled}x${ACCEPT_POLL_MS / 1000}s without seeing the ${prompt.name} prompt (bot may be stuck awaiting manual confirm)`)
     }
   }
 }

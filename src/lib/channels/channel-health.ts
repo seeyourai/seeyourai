@@ -7,6 +7,10 @@
 // bot.
 
 import { descendantPids, pidAlive, readProcTable, sleep, type ProcRow } from '../system/proc.ts'
+import { existsSync } from 'node:fs'
+import { rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { channelsOf } from '../bot/channel-flags.ts'
 import type { Logger } from '../core/log.ts'
 
 export interface PluginChannel {
@@ -63,6 +67,34 @@ const CHANNEL_FLAGS = ['--channels', '--dangerously-load-development-channels']
 export function hasSplitChannelFlags(botCmd: string): boolean {
   const tokens = botCmd.split(/\s+/).filter(Boolean)
   return CHANNEL_FLAGS.every(flag => tokens.includes(flag))
+}
+
+/**
+ * A Claude Code launch with no channel flag at all, for an agent whose declaration has channels
+ * (a Telegram token, or any declared agent: mail and web are always its channels). Nothing can
+ * reach it, yet the session looks healthy. Null when the command loads channels.
+ */
+export function deafLaunchProblem(botCmd: string, decl: { telegramToken?: string; declared: boolean }): string | null {
+  if (channelsOf(botCmd).length) return null
+  if (!decl.telegramToken?.trim() && !decl.declared) return null
+  const what = decl.telegramToken?.trim() ? 'Telegram, mail and web chat are' : 'mail and web chat are'
+  return `launching Claude Code with NO channel flags (no --channels, no --dangerously-load-development-channels) but this agent declares channels: ${what} deaf. BOT_CMD is probably missing or was reset to a bare \`claude\`; restore it (Settings, Runs on, or seeyourai agent config).`
+}
+
+/**
+ * One alert per deaf streak: the first deaf launch tells, later ones stay quiet, and a launch
+ * that loads channels (problem null) re-arms it. Returns true when `tell` was called.
+ */
+export async function alertDeafLaunchOnce(stateDir: string, problem: string | null, tell: (text: string) => Promise<unknown>): Promise<boolean> {
+  const latch = join(stateDir, 'deaf-launch-alerted')
+  if (!problem) {
+    await rm(latch, { force: true }).catch(() => {})
+    return false
+  }
+  if (existsSync(latch)) return false
+  await writeFile(latch, `${new Date().toISOString()}\n`).catch(() => {})
+  await tell(problem).catch(() => {})
+  return true
 }
 
 /** The plugin entries of a BOT_CMD's channel lists. A list runs until the next `--flag`. */
@@ -212,6 +244,12 @@ export async function verifyChannelsAfterLaunch(
     onGaveUp?: (missing: PluginChannel[], afterRestarts: number, diagnosis: string) => Promise<void>
     onRecovered?: (afterRestarts: number) => Promise<void>
     streak?: ChannelStreak
+    /** Which channels are missing NOW, read again right before a relaunch. Default: the process table. */
+    recheck?: (pid: number, channels: PluginChannel[]) => Promise<PluginChannel[]>
+    /** The settle wait; a test passes its own clock. */
+    wait?: (ms: number) => Promise<void>
+    /** Is the launch still the one running? Default: the pid is alive. */
+    alive?: (pid: number) => boolean
   } = {},
 ): Promise<void> {
   const streak = opts.streak ?? watchdogStreak
@@ -287,7 +325,19 @@ export async function verifyChannelsAfterLaunch(
         ` — letting the launch settle for ${Math.round(decision.delayMs / 1000)}s, THEN relaunching once. ` +
         `Relaunching immediately re-enters the condition that just dropped it`,
     )
-    await sleep(decision.delayMs)
+    await (opts.wait ?? sleep)(decision.delayMs)
+
+    // Look again: the plugin can connect late, after the deadline. A healthy agent is never
+    // relaunched on a reading that is minutes old.
+    if (!(opts.alive ?? pidAlive)(pid)) return // already gone: the watchdog loop relaunches it
+    const stillMissing = await (opts.recheck ?? ((p, c) => readProcTable().then(rows => channelsMissingIn(p, c, rows))))(pid, channels)
+    if (!stillMissing.length) {
+      streak.restarts = 0
+      await log(`channel check: ${names} connected during the settle wait (late, not absent) — NOT relaunching`)
+      await opts.alertLatch?.set(false).catch(() => {})
+      await opts.onHealthy?.().catch(() => {})
+      return
+    }
 
     try {
       process.kill(pid, 'SIGTERM')

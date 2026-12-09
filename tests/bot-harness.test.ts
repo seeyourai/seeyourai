@@ -5,7 +5,8 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { applyHarnessToEnv, type HarnessProbe, type HarnessState } from '../src/commands/bot-harness.ts'
+import { applyHarnessToEnv, stockClaudeCmd, type HarnessProbe, type HarnessState } from '../src/commands/bot-harness.ts'
+import { hasSplitChannelFlags } from '../src/lib/channels/channel-health.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { mkdtempSync } from './tmp'
 
@@ -195,5 +196,58 @@ describe('refusals', () => {
     expect(parseEnvFile(text)).toMatchObject({ BOT_ID: 'bot_1', BOT_HARNESS: 'antigravity', BOT_CMD: 'agy --dangerously-skip-permissions' })
     expect(text).not.toContain('claude')
     expect(text).not.toContain('# was')
+  })
+})
+
+describe('switching back to Claude Code never leaves it without its channels', () => {
+  const LIVE = `BOT_DIR=/srv/helperbot\nBOT_CMD='${CLAUDE_CMD} --dangerously-load-development-channels server:mail server:web'\nTELEGRAM_BOT_TOKEN=123:abc\n`
+  const back = (text: string) => parseEnvFile(applyHarnessToEnv(text, 'claude-code').text)
+
+  test('Claude to Antigravity to Claude to Codex and back keeps the same channels', () => {
+    const want = parseEnvFile(LIVE).BOT_CMD
+    let t = applyHarnessToEnv(LIVE, 'antigravity').text
+    expect(parseEnvFile(t).BOT_HARNESS).toBe('antigravity')
+    t = applyHarnessToEnv(t, 'grok').text // another tool in between must not lose the Claude line
+    expect(back(t).BOT_CMD).toBe(want)
+    expect(back(t).BOT_HARNESS).toBeUndefined()
+  })
+
+  test('an older commented BOT_CMD line is restored too', () => {
+    const t = `BOT_DIR=/srv/helperbot\nBOT_HARNESS=antigravity\n# BOT_CMD='claude --channels plugin:telegram@claude-plugins-official'\nTELEGRAM_BOT_TOKEN=123:abc\n`
+    expect(back(t).BOT_CMD).toBe('claude --channels plugin:telegram@claude-plugins-official')
+  })
+
+  test('with nothing saved, the stock command with this agent\'s channels is written, never nothing', () => {
+    const t = `BOT_DIR=/srv/helperbot\nBOT_HARNESS=antigravity\nTELEGRAM_BOT_TOKEN=123:abc\n`
+    const r = applyHarnessToEnv(t, 'claude-code')
+    const cmd = parseEnvFile(r.text).BOT_CMD!
+    expect(cmd).toBe(stockClaudeCmd(parseEnvFile(t)))
+    expect(cmd).toContain('server:mail')
+    expect(cmd).toContain('server:web')
+    expect(cmd).toContain('plugin:telegram@claude-plugins-official')
+    expect(hasSplitChannelFlags(cmd)).toBe(false)
+    expect(r.notes.join(' ')).toContain('standard one')
+    expect(stockClaudeCmd({})).not.toContain('telegram')
+  })
+
+  test('a model sent with the switch is applied on top of the restored or stock command, not a bare claude', () => {
+    const t = `BOT_DIR=/srv/helperbot\nBOT_HARNESS=antigravity\nTELEGRAM_BOT_TOKEN=123:abc\n`
+    const cmd = parseEnvFile(applyHarnessToEnv(t, 'claude-code', { model: 'opus' }).text).BOT_CMD!
+    expect(cmd).toContain('--model opus')
+    expect(applyHarnessToEnv(t, 'claude-code', { model: 'opus' }).notes.join(' ')).toContain('--model opus')
+    expect(cmd).toContain('server:mail')
+    expect(cmd).toContain('plugin:telegram@claude-plugins-official')
+  })
+
+  test('the commented line: last one wins, needs channels, never brings back bypass mode', () => {
+    const base = 'BOT_DIR=/srv/helperbot\nBOT_HARNESS=antigravity\n'
+    const two = `${base}# BOT_CMD='claude --channels plugin:a@m'\n# BOT_CMD='claude --channels plugin:telegram@claude-plugins-official'\n`
+    expect(back(two).BOT_CMD).toBe('claude --channels plugin:telegram@claude-plugins-official')
+    const none = `${base}# BOT_CMD='claude --model opus'\n`
+    expect(back(none).BOT_CMD).toContain('server:mail') // no channels in it: stock instead
+    const bypass = `${base}# BOT_CMD='claude --dangerously-skip-permissions --channels plugin:telegram@claude-plugins-official'\n`
+    const r = applyHarnessToEnv(bypass, 'claude-code')
+    expect(parseEnvFile(r.text).BOT_CMD).not.toContain('--dangerously-skip-permissions')
+    expect(r.notes.join(' ')).toContain('Restored the saved Claude Code launch command: claude')
   })
 })

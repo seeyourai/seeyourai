@@ -18,6 +18,8 @@ import { withGrokModel } from '../lib/harness/grok-models.ts'
 import { isModelId, withModelFlag } from '../lib/harness/model-choices.ts'
 import { isOllamaModel } from '../lib/harness/ollama-models.ts'
 import { PROVIDER_KEYS, providerUrl } from '../lib/bot/provider.ts'
+import { DEFAULT_PERMISSION_ARGS, SKIP_FLAG, setPermissionMode } from '../lib/bot/permission-mode.ts'
+import { channelArgs, channelsOf, TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
 import { listModels, ProviderSaveError, readProviderState, saveProvider, type ProviderPaths } from './bot-provider.ts'
 
 export const RUNS_ON = ['claude-code', 'antigravity', 'grok', 'codex', 'ollama'] as const
@@ -176,6 +178,26 @@ function withModel(id: RunsOn, cmd: string, model: string): string {
 }
 
 /**
+ * The LAST commented `# BOT_CMD=claude ...` line (an older way of keeping the Claude launch command
+ * for switching back), when it loads channels. Bypass mode is never brought back from a comment.
+ */
+function commentedClaudeCmd(text: string): string | null {
+  let found: string | null = null
+  for (const line of text.split('\n')) {
+    const m = /^#\s*BOT_CMD=(.*)$/.exec(line.replace(/\r$/, ''))
+    const v = m ? parseEnvFile(`BOT_CMD=${m[1]!.trim()}`).BOT_CMD : undefined
+    if (v && v.split(/\s+/)[0] === 'claude' && channelsOf(v).length) found = v
+  }
+  return found && found.includes(SKIP_FLAG) ? setPermissionMode(found, 'auto') : found
+}
+
+/** The launch command a fresh Claude Code agent gets, with this agent's channels (mail, web, and Telegram when it has a token). All behind the development flag: with both flags Claude Code drops `--channels`. */
+export function stockClaudeCmd(raw: EnvRecord): string {
+  const channels = ['server:mail', 'server:web', ...(raw.TELEGRAM_BOT_TOKEN?.trim() ? [TELEGRAM_CHANNEL] : [])]
+  return ['claude', ...DEFAULT_PERMISSION_ARGS, '--no-chrome', '--remote-control', ...channelArgs(channels)].join(' ')
+}
+
+/**
  * Apply the harness choice (`BOT_HARNESS`, `BOT_CMD`, provider keys) to a `.env` string.
  * When `remember` is true (default, for switching an existing agent), what the agent had before
  * is kept as `# was <tool>: ...` lines; when false (creating a new agent), no old launch line
@@ -214,8 +236,15 @@ export function applyHarnessToEnv(
     set(HARNESS_KEY, null)
     if (to === 'claude-code') {
       for (const k of ['BOT_PROVIDER', ...PROVIDER_KEYS]) set(k, null)
+      // Never leave BOT_CMD empty: the launcher would run a bare `claude` with no channels, deaf but healthy-looking.
+      let how = ''
+      if (!cmd && from !== 'claude-code') {
+        const old = commentedClaudeCmd(before)
+        cmd = old ?? stockClaudeCmd(raw)
+        how = old ? 'Restored the saved Claude Code launch command' : 'There was no saved Claude Code launch command, so it starts with the standard one'
+      }
       if (asked !== undefined) cmd = withModel(to, cmd ?? '', asked)
-      else if (!cmd && from !== 'claude-code') notes.push('There was no earlier Claude Code launch command to bring back, so it starts with the plain default (no channels).')
+      if (how) notes.push(`${how}: ${cmd}`)
     }
   }
   if (cmd !== null && cmd !== '') set('BOT_CMD', cmd)
