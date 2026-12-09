@@ -9,7 +9,7 @@ import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import type { Tailnet } from '../lib/access/host-credential.ts'
 import { COMMAND_TIMEOUT_MS, isCommandFinal, type WorkerCommand, type WorkerCommandSpec, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
-import { inviteWorker, INVITE_MINUTES, workerEndpoint } from '../lib/jobs/worker-invite.ts'
+import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { cliOwnerRefusal } from '../lib/bot/lead-bot.ts'
@@ -140,13 +140,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
       const base = workerEndpoint({ authDirPath: aDir, tailnet: d.tailnet, port: d.workerPort ?? workerPortFromEnv(env), address })
       // A link is only handed out if the running dashboard really answers there with this certificate.
-      const endpoint: typeof base = async () => {
-        const at = await base()
-        if ('error' in at) return at
-        const seen = await (d.probe ?? probeCert)(at.url, at.pin, 5_000)
-        if ('error' in seen) return { error: `the dashboard is not serving workers at ${at.url} (${seen.error}). Make the first invite from the dashboard's Computers page (it opens the worker port), or start the dashboard with sign-in required; no invite was made` }
-        return at
-      }
+      const endpoint = probedEndpoint(base, d.probe ?? probeCert, "Make the first invite from the dashboard's Computers page (it opens the worker port), or start the dashboard with sign-in required")
       const r = await inviteWorker({ authDirPath: aDir, name, endpoint, now: now() })
       if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
       d.write([

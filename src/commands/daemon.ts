@@ -47,8 +47,8 @@ import { createGate, type Admitted } from '../lib/access/gate.ts'
 import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { createWorkerVerifier, isWorkerPath } from '../lib/jobs/worker-auth.ts'
 import { loadWorkers } from '../lib/jobs/worker-tokens.ts'
-import { workerEndpoint } from '../lib/jobs/worker-invite.ts'
-import { ensureWorkerCert } from '../lib/jobs/worker-trust.ts'
+import { probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
+import { ensureWorkerCert, probeCert } from '../lib/jobs/worker-trust.ts'
 import { createWorkerService, type DaemonWorkerService, type WorkerServiceOpts } from './worker-service.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { checkShortSignIn } from '../lib/access/short-signin.ts'
@@ -124,8 +124,16 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService'> {
    * first invite, so an install that never uses workers listens on nothing extra.
    */
   workerPortWhen?: 'now' | 'needed'
-  /** The address the worker port binds to; default every interface (`seeyourai daemon` passes this computer's tailnet address). */
-  workerHost?: string
+  /**
+   * The address the worker port binds to; default every interface. `seeyourai daemon` passes a
+   * function that returns this computer's tailnet address, or null (or `{ waiting: why }`) while Tailscale is not up:
+   * the port then waits, and is bound by a later retry (never to loopback, where no worker could reach it).
+   */
+  workerHost?: string | (() => Promise<string | { waiting: string } | null>)
+  /** Runs `tick` now and then until the returned function is called; default every 30 s. Tests drive it. */
+  workerRetry?: (tick: () => Promise<void>) => () => void
+  /** Checks that the worker port answers at the address a join link names; default a pinned TLS probe. */
+  workerProbe?: typeof probeCert
 }
 
 /** HEAD of the checkout this code runs from, read once at start: `update` waits for the new one. */
@@ -275,9 +283,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   let workerServer: { stop: (force?: boolean) => void; port?: number } | undefined
   // A join link names this computer's tailnet address and the worker port, and pins its certificate.
   let startWorkerPort: () => Promise<boolean> = async () => false
-  const joinEndpoint = async () => (workerServer?.port || (await startWorkerPort()))
+  // Why the port is not open yet, when it is waiting for something (the tailnet) rather than off.
+  let workerWaiting: string | null = null
+  // Quiet reconcile checks in a row; reset whenever the port is used or started, so it is never closed under a fresh invite.
+  let quietChecks = 0
+  const joinEndpoint = probedEndpoint(async () => (quietChecks = 0, workerServer?.port || (await startWorkerPort()))
     ? workerEndpoint({ authDirPath: authDir(opts.seeyouraiHome), tailnet: opts.tailnet ?? localTailnet, port: workerServer!.port! })()
-    : { error: 'this computer is not serving workers (its worker port is off or did not start; see the dashboard log)' }
+    : { error: workerWaiting ?? 'this computer is not serving workers (its worker port is off or did not start; see the dashboard log)' }, opts.workerProbe ?? probeCert)
   const web = webRoute({ ...opts, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workerCommands, identifyNode, terminals, workerService, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
@@ -561,25 +573,46 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     return pastHealthz(req, url, s.requestIP(req)?.address, s)
   }
   const wantWorkerPort = opts.workerPort ?? null
-  startWorkerPort = async () => {
+  let startingWorkerPort: Promise<boolean> | null = null
+  // One start at a time: the retry timer and an invite may ask together.
+  startWorkerPort = () => (startingWorkerPort ??= openWorkerPort().finally(() => { startingWorkerPort = null }))
+  const openWorkerPort = async (): Promise<boolean> => {
+    quietChecks = 0
     if (workerServer?.port) return true
     if (wantWorkerPort === null || (beside && !process.env.SEEYOURAI_WORKER_PORT)) return false
+    let host: string
+    try {
+      const want = opts.workerHost ?? opts.hostname ?? '0.0.0.0'
+      const got = typeof want === 'function' ? await want() : want
+      if (!got || typeof got === 'object') {
+        const msg = typeof got === 'object' && got ? got.waiting : 'the worker port is waiting for Tailscale to come up on this computer (it retries by itself); workers cannot reach this computer until it does'
+        if (workerWaiting !== msg) console.error(`daemon: ${msg}`)
+        workerWaiting = msg
+        return false
+      }
+      host = got
+    } catch (err) {
+      console.error(`daemon: worker port: could not find this computer's tailnet address: ${err instanceof Error ? err.message : String(err)}`)
+      return false
+    }
     try {
       const c = await ensureWorkerCert(authDir(opts.seeyouraiHome))
       workerServer = Bun.serve<WsData>({
         port: wantWorkerPort,
-        hostname: opts.workerHost ?? opts.hostname ?? '0.0.0.0',
+        hostname: host,
         tls: { cert: c.cert, key: c.key },
         ...(opts.idleTimeoutS !== undefined ? { idleTimeout: opts.idleTimeoutS } : {}),
         ...quietErrors,
         fetch: workerFetch,
         websocket,
       })
-      console.error(`daemon: worker port :${workerServer.port} (https, certificate ${c.pin})`)
+      workerWaiting = null
+      console.error(`daemon: worker port :${workerServer.port} on ${host} (https, certificate ${c.pin})`)
       return true
     } catch (err) {
-      // Never let it take the dashboard down: workers just cannot join or call until it starts.
-      console.error(`daemon: worker port :${wantWorkerPort} failed to start: ${err instanceof Error ? err.message : String(err)}`)
+      // Never let it take the dashboard down: workers just cannot join or call until it starts (the retry tries again).
+      workerWaiting = `the worker port could not start on ${host}:${wantWorkerPort} (${err instanceof Error ? err.message : String(err)}); it retries by itself`
+      console.error(`daemon: ${workerWaiting}`)
       return false
     }
   }
@@ -591,6 +624,24 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     return !!f && (f.workers.length > 0 || f.invites.some(i => i.expiresAt > Date.now()))
   }
   if (wantWorkerPort !== null && (opts.workerPortWhen !== 'needed' || await workersNeedPort())) await startWorkerPort()
+  // Keep it true to what is needed: bind late when the tailnet was not up at start, and (when it
+  // opens only as needed) close it once no worker or open invite remains. Closed only after two
+  // quiet checks in a row, so an invite being made at this moment is never cut off.
+  const reconcileWorkerPort = async () => {
+    if (wantWorkerPort === null) return
+    const needed = opts.workerPortWhen !== 'needed' || await workersNeedPort()
+    if (needed) {
+      quietChecks = 0
+      if (!workerServer?.port) await startWorkerPort()
+    } else if (workerServer?.port && ++quietChecks >= 2 && !(await workersNeedPort()) && workerServer?.port) {
+      workerServer.stop(true)
+      workerServer = undefined
+      quietChecks = 0
+      console.error('daemon: worker port closed: no workers and no open invites')
+    }
+  }
+  const stopWorkerRetry = wantWorkerPort === null ? undefined
+    : (opts.workerRetry ?? ((tick: () => Promise<void>) => { const t = setInterval(() => { void tick().catch(() => {}) }, 30_000); return () => clearInterval(t) }))(() => reconcileWorkerPort().catch(e => console.error(`daemon: worker port check failed: ${e instanceof Error ? e.message : String(e)}`)))
 
   // Returns false when there is no usable certificate.
   const startTls = async (): Promise<boolean> => {
@@ -702,7 +753,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     url: `http://localhost:${port}`,
     ...(tlsServer?.port ? { tlsPort: tlsServer.port } : {}),
     appApiPort: appApi?.port,
-    ...(workerServer?.port ? { workerPort: workerServer.port } : {}),
+    // Live: the port may open late (tailnet came up) or close (nothing needs it).
+    get workerPort() { return workerServer?.port },
     stop: () => {
       clearInterval(renewTimer)
       stopSocketSweep()
@@ -715,6 +767,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       chatFeed.stop()
       stopRegistry?.()
       void workerService?.stop()
+      stopWorkerRetry?.()
       workerCommands.close()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)
