@@ -1,0 +1,91 @@
+// The sign-in sheet that opens where an "only the owner can change this" refusal happened
+// (owner-signin.ts). It slides up from the bottom on a phone, offers only what this computer has
+// set up, and on success the action that was tapped runs again. Controlled by OwnerSignInView so
+// a test or a media scene can draw each state; OwnerSignInSheet connects it.
+
+import { useEffect, useState } from 'react'
+import { KeyRoundIcon } from 'lucide-react'
+import { finishOwnerSignIn, offeredMethods, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
+import { browserHasPasskeys, signInWithPasskey } from '../passkey-signin.ts'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+
+export interface OwnerSignInViewProps {
+  refusal: OwnerRefusal
+  /** Whether this browser can use a passkey (a secure address). */
+  passkeys: boolean
+  /** The way picked, or null for the first of those offered. */
+  method?: SignInMethod | null
+  busy?: boolean
+  error?: string | null
+  onPick?: (m: SignInMethod) => void
+  onSubmit?: (m: SignInMethod, secret: string) => void
+}
+
+const LABEL: Record<SignInMethod, string> = { passkey: 'Passkey', pin: 'PIN', password: 'Password' }
+
+/** The sheet's content. */
+export function OwnerSignInView({ refusal, passkeys, method, busy = false, error, onPick, onSubmit }: OwnerSignInViewProps) {
+  const offered = offeredMethods(refusal, { passkeys })
+  const chosen = method && offered.includes(method) ? method : offered[0] ?? null
+  const [secret, setSecret] = useState('')
+  const note = sheetNote(refusal, offered)
+  return (
+    <div className="flex flex-col gap-3 px-4 pb-4" data-testid="owner-signin">
+      <p className="m-0 text-sm text-dim" data-testid="owner-signin-note">{note}</p>
+      {offered.length > 1 && (
+        <div className="flex gap-2" role="group" aria-label="Sign in with">
+          {offered.map(m => (
+            <Button key={m} type="button" size="sm" variant={m === chosen ? 'default' : 'outline'} className="flex-1" aria-pressed={m === chosen} onClick={() => { setSecret(''); onPick?.(m) }}>{LABEL[m]}</Button>
+          ))}
+        </div>
+      )}
+      {chosen === 'passkey' && (
+        <Button type="button" size="lg" disabled={busy} onClick={() => onSubmit?.('passkey', '')}>
+          <KeyRoundIcon aria-hidden="true" /> Use your passkey
+        </Button>
+      )}
+      {(chosen === 'pin' || chosen === 'password') && (
+        <form className="flex flex-col gap-2" onSubmit={e => { e.preventDefault(); if (secret) onSubmit?.(chosen, secret) }}>
+          <label className="text-xs text-faint" htmlFor="owner-signin-secret">{chosen === 'pin' ? 'PIN' : 'Password'}</label>
+          <Input id="owner-signin-secret" data-testid="owner-signin-secret" type="password" autoComplete={chosen === 'pin' ? 'one-time-code' : 'current-password'}
+            inputMode={chosen === 'pin' ? 'numeric' : undefined} value={secret} onChange={e => setSecret(e.target.value)} className="h-11" />
+          <Button type="submit" size="lg" disabled={busy || !secret}>Sign in and continue</Button>
+        </form>
+      )}
+      {error && <p role="alert" className="m-0 text-sm text-err" data-testid="owner-signin-error">{error}</p>}
+    </div>
+  )
+}
+
+/** Mounted once by the app: opens the sheet when a refusal asks, and answers it. */
+export function OwnerSignInSheet() {
+  const [refusal, setRefusal] = useState<OwnerRefusal | null>(null)
+  const [method, setMethod] = useState<SignInMethod | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => watchOwnerSignIn(r => { setRefusal(r); setMethod(null); setError(null); setBusy(false) }), [])
+  const submit = async (m: SignInMethod, secret: string) => {
+    setBusy(true); setError(null)
+    try {
+      if (m === 'passkey') await signInWithPasskey()
+      else await signInWith(m, secret)
+      finishOwnerSignIn(true)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setBusy(false)
+    }
+  }
+  return (
+    <Sheet open={refusal !== null} onOpenChange={o => { if (!o) finishOwnerSignIn(false) }}>
+      <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-xl" data-testid="owner-signin-sheet">
+        <SheetHeader>
+          <SheetTitle>Sign in to {refusal?.action ?? 'do this'}</SheetTitle>
+          <SheetDescription>Only the owner can do this. Sign in, and it carries on.</SheetDescription>
+        </SheetHeader>
+        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} />}
+      </SheetContent>
+    </Sheet>
+  )
+}

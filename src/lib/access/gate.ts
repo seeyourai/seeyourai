@@ -24,6 +24,7 @@ import { ignoredWideningNote, looksLikeBrowser, peerAccessFor } from './access-p
 import { clientAddress, isDirectLocal } from './caller.ts'
 import { isLoopback } from './request-guard.ts'
 import { hostRoute, isHostCall, type HostVerdict, type HostVerifier } from './host-credential.ts'
+import { signInHave, type SignInHave } from './sign-in-have.ts'
 import { isLoginOnlyPeer, type LoginOnlyOpts, type RequestAccess } from './login-only.ts'
 import { judgePeer, refusalResponse, type PeerAccessOpts } from './peer-access.ts'
 import { isEnrollCall, isWorkerPath, type WorkerVerifier } from '../jobs/worker-auth.ts'
@@ -44,6 +45,8 @@ export type Admitted = {
   terminal?: boolean
   /** The session's scope (lib/access/scope-policy), when admitted via 'session'. */
   scope?: SessionScope
+  /** What this computer has to sign in with, for a refusal to tell (lib/access/sign-in-have). Describes, never grants. */
+  signInHave?: SignInHave
 }
 export type GateResult = { response: Response } | Admitted
 
@@ -153,7 +156,7 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const sessionRec = token ? await sessionRecord(auth, token, now()) : null
     const session = sessionRec ? token! : null
     const scope: SessionScope | undefined = sessionRec ? sessionScope(sessionRec) : undefined
-    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), ...(scope ? { scope } : {}) })
+    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
       if (scope && scope !== 'full' && !scopeAllows(scope, req.method, url.pathname)) {
         return { response: Response.json({ error: "this device's access scope does not allow this", reason: 'scope-denied', scope }, { status: 403, headers: { 'cache-control': 'no-store' } }) }

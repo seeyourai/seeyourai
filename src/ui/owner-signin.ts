@@ -1,0 +1,138 @@
+// Sign in where you are refused. When the daemon answers "only the owner can change this" (403,
+// reason owner-only or no-session), the page opens a sign-in sheet right there, offers only the
+// ways this computer has set up, and on success retries the action that was tapped. No dead end.
+// This file is the logic with no DOM, so tests can run it; the sheet is components/OwnerSignInSheet.tsx.
+
+import { signInText, type SignInMethod } from '../lib/access/sign-in-text.ts'
+
+export type { SignInMethod }
+
+/** What a refusal says about signing in (lib/access/sign-in-have, sent by the daemon). */
+export interface OwnerRefusal {
+  /** What the person tapped, in words that finish "Sign in to ...": the sheet says it, and only this action is retried. */
+  action: string
+  reason: 'owner-only' | 'no-session'
+  /** The daemon's own sentence, shown as it is. */
+  message: string
+  methods: SignInMethod[]
+  setUp: { pin: boolean; password: boolean; passkeys: number }
+  /** What this computer has, in one plain sentence ("No PIN is set on this computer; use your password."). */
+  text: string
+}
+
+/** The refusal a body carries, or null when the answer is not an owner-only refusal. */
+export function ownerRefusalOf(status: number, body: unknown, action = 'do this'): OwnerRefusal | null {
+  if (status !== 403 || typeof body !== 'object' || body === null) return null
+  const b = body as { error?: unknown; reason?: unknown; signIn?: { methods?: unknown; setUp?: unknown; text?: unknown } }
+  if (b.reason !== 'owner-only' && b.reason !== 'no-session') return null
+  const s = b.signIn
+  const methods = Array.isArray(s?.methods) ? (s!.methods as unknown[]).filter((m): m is SignInMethod => m === 'passkey' || m === 'pin' || m === 'password') : []
+  const su = s?.setUp as Partial<OwnerRefusal['setUp']> | undefined
+  return {
+    action,
+    reason: b.reason,
+    message: typeof b.error === 'string' ? b.error : 'only the owner can change this',
+    methods,
+    setUp: { pin: su?.pin === true, password: su?.password === true, passkeys: typeof su?.passkeys === 'number' ? su.passkeys : 0 },
+    text: typeof s?.text === 'string' ? s.text : '',
+  }
+}
+
+/**
+ * The ways to offer: what this computer has, minus a passkey this browser cannot make (it needs a
+ * secure address and a browser that has them). The server's own list is the limit: this only removes.
+ */
+export function offeredMethods(r: OwnerRefusal, browser: { passkeys: boolean }): SignInMethod[] {
+  return r.methods.filter(m => m !== 'passkey' || browser.passkeys)
+}
+
+/** The one line the sheet leads with: what this computer has, or why a passkey is not offered here. */
+export function sheetNote(r: OwnerRefusal, offered: SignInMethod[]): string {
+  if (offered.length === 0 && r.methods.includes('passkey') && !r.setUp.pin && !r.setUp.password) {
+    return 'Only a passkey is set up, and this address cannot use it. Open the dashboard on its secure (https) address, or at this computer run: seeyourai auth pin'
+  }
+  if (offered.length === 0 && r.text) return r.text
+  if (offered.length === 0) return 'Nothing to sign in with is set up on this computer yet. At this computer, run: seeyourai auth pin'
+  return r.text
+}
+
+/**
+ * A refusal made from what GET /api/access says, for a place that already knows this browser is not
+ * signed in (the Lock it down confirm) and opens the sheet itself instead of waiting to be refused.
+ */
+export function refusalFromAccess(
+  a: { pin: boolean; password: boolean; passkeys: number; remoteSignIn?: { pin: boolean; password: boolean } },
+  action: string,
+  local: boolean,
+): OwnerRefusal {
+  // As the server does (lib/access/sign-in-have): from another device, a PIN or password only counts when the owner allowed it there.
+  const pinHere = a.pin && (local || a.remoteSignIn?.pin === true)
+  const passwordHere = a.password && (local || a.remoteSignIn?.password === true)
+  const methods: SignInMethod[] = [...(a.passkeys > 0 ? ['passkey' as const] : []), ...(pinHere ? ['pin' as const] : []), ...(passwordHere ? ['password' as const] : [])]
+  const setUp = { pin: a.pin, password: a.password, passkeys: a.passkeys }
+  return { action, reason: 'owner-only', message: 'only the owner can change this', methods, setUp, text: signInText(setUp, methods) }
+}
+
+/** Is this page on the computer itself (so a PIN or password that is only for this computer works)? */
+export const pageIsLocal = (hostname: string): boolean => hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1'
+
+/** What the owner-only routes the page calls are called, to finish "Sign in to ...". Unknown: "do this". */
+export function actionFor(path: string): string {
+  const p = path.split('?')[0]!
+  const known: Record<string, string> = {
+    '/api/devices/approve': 'approve this device', '/api/devices/deny': 'deny this device', '/api/devices/revoke': 'sign this device out',
+    '/api/devices/scope': 'change what this device can do', '/api/devices/capability': 'change what this device can do',
+    '/api/access/profile': 'change the access profile', '/api/access/terminal': 'switch Terminal on or off',
+    '/api/access/https-only': 'change HTTPS-only', '/api/access/remote-signin': 'change remote sign-in',
+  }
+  return known[p] ?? 'do this'
+}
+
+/** Send a PIN or password; the cookie it sets is what makes the retry work. Throws the server's words. */
+export async function signInWith(method: 'pin' | 'password', secret: string, send: typeof fetch = fetch): Promise<void> {
+  const res = await send(method === 'pin' ? '/auth/pin' : '/auth/password', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(method === 'pin' ? { pin: secret.trim() } : { password: secret }),
+  })
+  if (res.ok) return
+  const body = (await res.json().catch(() => null)) as { error?: string } | null
+  const wrong = method === 'pin' ? 'That PIN is not right.' : 'That password is not right.'
+  throw new Error(body?.error === 'incorrect' || body?.error === 'wrong PIN' ? wrong : body?.error || `Sign-in failed (HTTP ${res.status}).`)
+}
+
+// One sheet at a time: refusals that arrive while it is open wait on the same answer.
+type Listener = (open: OwnerRefusal | null) => void
+let current: { key: string; refusal: OwnerRefusal; done: Promise<boolean>; resolve: (ok: boolean) => void } | null = null
+const listeners = new Set<Listener>()
+const publish = () => listeners.forEach(l => l(current?.refusal ?? null))
+
+/** The sheet's host listens here. Returns its stop. */
+export function watchOwnerSignIn(l: Listener): () => void {
+  listeners.add(l)
+  l(current?.refusal ?? null)
+  return () => { listeners.delete(l) }
+}
+
+/** Is a sheet host mounted to answer? Without one a refusal stays an error, as before. */
+export const hasOwnerSignInHost = (): boolean => listeners.size > 0
+
+/** Open the sheet for this refusal; resolves true once the person signed in (retry), false if they closed it. */
+export function askOwnerSignIn(refusal: OwnerRefusal): Promise<boolean> {
+  // Only the action the person triggered rides on the sheet. Another owner-only call that is refused while it is
+  // open (a background one) is not retried behind their back: it stays refused.
+  if (current) return current.key === refusal.action ? current.done : Promise.resolve(false)
+  let resolve!: (ok: boolean) => void
+  const done = new Promise<boolean>(r => { resolve = r })
+  current = { key: refusal.action, refusal, done, resolve }
+  publish()
+  return done
+}
+
+/** The sheet's answer: signed in (true) or closed (false). */
+export function finishOwnerSignIn(ok: boolean): void {
+  const c = current
+  current = null
+  publish()
+  c?.resolve(ok)
+}
