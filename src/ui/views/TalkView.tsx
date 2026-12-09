@@ -15,34 +15,29 @@
 // because it uploads audio. (speechSynthesis OUTPUT is local.)
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { api } from '../api.ts'
 import { ChatComposer, ChatThread, type ChatSender } from '../components/ChatThread.tsx'
 import { useChatVoice } from '../components/ChatVoice.tsx'
 import { Button } from '../components/ui/button.tsx'
-import { navigate, usePathname, usePoll } from '../hooks.ts'
-import { setInCall, setTalkBot } from '../useReplyAlert.ts'
+import { navigate, usePathname } from '../hooks.ts'
+import { setTalkBot } from '../useReplyAlert.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
+import { botTabHref } from '../bot-tabs.ts'
 import { detailsHref, wantsCall, withoutCall } from '../links.ts'
-import { autoCallFailed, autoCallStep, CALL_MIC_KEY, callCaption, holdMicStep, readCallMic, routeCallMute, talkScreen, type CallMic } from '../talk-chat.ts'
+import { autoCallStep, callCaption, talkScreen } from '../talk-chat.ts'
+import { useCallSession } from '../CallSession.tsx'
 import {
-  CallTimer, LiveNews, LiveSign, MuteButton, Orb, SpeakerButton, useMuteKey, useWaitClock,
+  CallTimer, LiveNews, LiveSign, MuteButton, Orb, SpeakerButton, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
 import {
   canUseTalkHotkey, createTalkHotkey, HOTKEY_HINTS, isCancelKey, isHotkeyRelease, isSendKey, isTalkHotkey, type TalkHotkey,
 } from '../talk-hotkey.ts'
-import { usePageSDK } from '../usePageSDK.ts'
-import { greetingText, greetStep } from '../call-greeting.ts'
-import { appBridge, createAppCall, type AppCall, type CallSpeaker } from '../app-call.ts'
-import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
 import { CanvasSplit, useCallCanvas } from '../canvas/CanvasPane.tsx'
 import { Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
-import { TalkHeader, useModelSub, type TalkBot } from '../components/talk-header.tsx'
+import { TalkHeader, useModelSub } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
-import { useShowCallSpeed } from '../components/CallSpeedRow.tsx'
-import { SpeedFigure, speedOf, useCallSpeed } from '../components/call-speed.tsx'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
 import { BotName } from '../components/bot-badges.tsx'
 import { stripMarkers } from '../../lib/channels/chat-markers.ts'
@@ -54,19 +49,16 @@ const FULL_KEY = 'syaTalkFull'
 /** The call screen's own history entry (see BACK on the call screen below). */
 const CALL_KEY = 'syaTalkCall'
 
-const NO_BOTS: TalkBot[] = []
 
 // ---------------------------------------------------------------- the view
 
 export function TalkView() {
   const pathname = usePathname()
   const queryBot = new URLSearchParams(pathname.split('?')[1] ?? '').get('bot')
-  // The list loads beside the page, never in front of it: only the picker and the notes need it.
-  const list = usePoll(() => api.bots(), 30_000)
-  const listed: TalkBot[] | null = list.data?.bots ?? null
-  const bots = listed ?? NO_BOTS
-  const { bot, ask } = chooseTalkBot({ query: queryBot, stored: kv.get('sya:talk-bot'), bots: listed })
-  useEffect(() => { if (bot) kv.set('sya:talk-bot', bot) }, [bot])
+  const {
+    sdk, state, lines, live, chatHistory, threadError, avail, reloadAvail, bot, ask, listed, listError,
+    callNote, onCallFailure, speaker, onSpeaker, callMic, setCallMic, speedFor,
+  } = useCallSession()
   const botInfo = listed?.find(b => b.bot === bot)
   const details = bot ? detailsHref(bot) : null
 
@@ -80,7 +72,6 @@ export function TalkView() {
   // gesture leaves full screen and not /talk. A marked entry is never pushed twice, and the
   // ✕/Escape exit pops its own.
   const [full, setFull] = useState(() => kv.get('sya:talk-full') === '1')
-  const fullRef = useRef<HTMLDivElement | null>(null)
   const fullNow = useRef(full)
   fullNow.current = full
   /** A bot picked while full: the URL to give the entry back lands on. */
@@ -89,16 +80,16 @@ export function TalkView() {
   const exitFull = useCallback(() => { setFull(false); kv.set('sya:talk-full', '0') }, [])
   useEffect(() => {
     const marked = !!(history.state as Record<string, unknown> | null)?.[FULL_KEY]
-    if (full && !marked) {
+    if (full && !marked && !history.state?.[CALL_KEY]) {
       history.pushState({ ...(history.state as object | null ?? {}), [FULL_KEY]: true }, '', location.href)
-    } else if (!full && marked) {
+    } else if (!full && marked && !history.state?.[CALL_KEY]) {
       history.back() // our entry is on top: consume it (popstate below then finds full already off)
     }
   }, [full])
   useEffect(() => {
     const onPop = () => {
       const marked = !!(history.state as Record<string, unknown> | null)?.[FULL_KEY]
-      if (!marked && fullNow.current) exitFull() // back gesture / button
+      if (!marked && fullNow.current && !history.state?.[CALL_KEY]) exitFull() // back gesture / button
       if (!marked && baseUrlFix.current) {
         // The bot changed while full; the entry under ours still names the old one.
         const url = baseUrlFix.current
@@ -139,42 +130,9 @@ export function TalkView() {
       removeEventListener('keydown', onKey)
     }
   }, [full, exitFull])
-  // ---- the engine
-  const { sdk, host, state, lines, live, chatHistory, threadError, avail, reloadAvail } = usePageSDK<TalkBot>({ profile: 'owner', bot, bots, onSelectBot: pickBot })
-  // In the Android app, Live is a phone call (app-call.ts); in a browser this does nothing.
-  const [callNote, setCallNote] = useState<string | null>(null)
-  const [appCall, setAppCall] = useState<AppCall | null>(null)
-  // A Mute or Unmute from outside the call screen's buttons (the call notification, the M key). In
-  // On the go it is the big mic's tap (goMuteStep): Unmute turns the mic on (latched), Mute SENDS
-  // what was said and turns it off, never drops it. In Open mic it is Live's own mute.
-  const callMicRef = useRef<CallMic>('open')
-  const routeMute = useCallback((on?: boolean) => routeCallMute(sdk, callMicRef.current, on), [sdk])
-  useEffect(() => {
-    const call = createAppCall({ bridge: appBridge(window), sdk, host, notice: setCallNote, mute: routeMute })
-    setAppCall(call)
-    return () => { call?.dispose(); setAppCall(null) }
-  }, [sdk, host, routeMute])
-  // The call's speaker, as the app reports it (null: a browser, an older app, or no call on).
-  const [speaker, setSpeaker] = useState<CallSpeaker | null>(null)
-  useEffect(() => {
-    if (!appCall) { setSpeaker(null); return }
-    const read = () => setSpeaker(appCall.speaker())
-    read()
-    return appCall.subscribe(read)
-  }, [appCall])
-  const onSpeaker = useCallback((on: boolean) => { appCall?.setSpeaker(on) }, [appCall])
-  // Hold to talk with the recording bar (slide to cancel, slide up to lock), and M mutes the mic in Live.
+  // Hold to talk with the recording bar (slide to cancel, slide up to lock).
   const { mic, note: voiceNote, onPointerDown, gesture, held, permission, denied } = useChatVoice(sdk, state, avail, true)
-  useMuteKey(sdk, { mute: routeMute })
   const now = useWaitClock(state.waitStart)
-  // How fast each spoken turn was answered (call-speed.tsx): under the bot's line, tap for where the time went.
-  const speedReport = useCallSpeed(sdk, bot)
-  const [showSpeed] = useShowCallSpeed() // hidden unless this device turned it on (Appearance); timings are kept regardless
-  const speedFor = (id: string | undefined, className?: string) => {
-    if (!showSpeed) return null
-    const sp = speedOf(id, state, speedReport)
-    return sp ? <SpeedFigure speed={sp} report={speedReport} {...(className ? { className } : {})} /> : null
-  }
   // Setting up speech: asked for (chat's mic), or under way, or just over.
   const [settingUp, setSettingUp] = useState(false)
   // The conversation's composer: the person is reading there, so its sends are quiet (nothing
@@ -191,7 +149,7 @@ export function TalkView() {
   // ---- render
   const { phase } = state
   const why = micBlocked(state, avail)
-  const blocked = why !== null || !avail?.transcribe.ok || !bot || denied
+  const blocked = why !== null || !avail?.transcribe.ok || !bot || state.bot !== bot || denied
   const webState = botInfo?.channelStates?.find(c => c.name === 'web')
   const liveOn = state.live.on
 
@@ -289,24 +247,19 @@ export function TalkView() {
   const setupEl = <SpeechSetup onHold={() => setSettingUp(true)} onReady={reloadAvail} onClose={() => setSettingUp(false)} />
   // Opened by Call on Home or a bot's page (`call=1` on the address): start Live once, as the
   // header's Call button does, then take the marker off so a reload or Back never calls again.
-  const autoCalled = useRef<string | null>(null)
   const marker = wantsCall(pathname.split('?')[1] ?? '')
   useEffect(() => {
-    if (!marker) return
+    if (!marker || !wantsCall(location.search)) return
     const mine = !!bot && bot === queryBot
-    const ready = mine && avail !== null
+    const ready = mine && state.bot === bot && avail !== null
     const step = listed !== null && !mine ? 'drop' : autoCallStep({
       marker, ready, canLive: sdk.can('live'), liveOn,
-      liveBlocked: blocked || !!(liveOn ? null : sdk.live.missing()), alreadyDone: autoCalled.current === bot,
+      liveBlocked: blocked || !!(liveOn ? null : sdk.live.missing()), alreadyDone: false,
     })
     if (step === 'wait' || step === 'none') return
-    if (step === 'start') {
-      autoCalled.current = bot
-      // Never a silent failure: what stopped it is said, and the header's Call is there to try again.
-      void sdk.live.start().catch((err: unknown) => setCallNote(autoCallFailed(err)))
-    }
     navigate(withoutCall(location.pathname + location.search), { replace: true, state: history.state ?? undefined })
-  }, [marker, bot, queryBot, avail, listed, sdk, liveOn, blocked])
+    if (step === 'start') void sdk.live.start().catch(onCallFailure)
+  }, [marker, bot, queryBot, state.bot, avail, listed, sdk, liveOn, blocked, onCallFailure])
   // Live is the call screen. Under it the page shows the conversation (what the call screen's Chat
   // opens), and when Live ends it is put back as it was: the buddy big or small (an edge, so a tap
   // in between is kept).
@@ -323,48 +276,7 @@ export function TalkView() {
   }, [liveOn])
   const screen = talkScreen({ liveOn, chatInCall })
   // The tab's sound stays quiet during a call, and for the bot whose chat is open here.
-  useEffect(() => { setInCall(liveOn); return () => setInCall(false) }, [liveOn])
   useEffect(() => { setTalkBot(bot ?? null); return () => setTalkBot(null) }, [bot])
-  // The call screen's microphone: Open mic or On the go (remembered on this browser; the earlier
-  // Hold to talk's stored value reads as On the go). Switching never ends the call. In On the go the
-  // mic stays muted except while the big mic has it on, held or latched (holdMicStep): muted as the
-  // call starts; the call notification and the M key go through routeMute above; and an unmute from
-  // anywhere else with nothing held (the chat view's Mute) switches back to Open mic.
-  const [callMic, setCallMicState] = useState<CallMic>(() => readCallMic(kv.get(CALL_MIC_KEY)))
-  callMicRef.current = callMic
-  const holdArmed = useRef(false)
-  const setCallMic = useCallback((m: CallMic) => {
-    setCallMicState(m)
-    kv.set(CALL_MIC_KEY, m)
-    holdArmed.current = false
-    if (m === 'open' && sdk.getState().live.on) {
-      // (A turn the big mic has on, held or latched, is let go first: it sends what was said.)
-      void sdk.live.release().catch(() => {}).finally(() => { void sdk.live.mute(false).catch(() => { /* off by now */ }) })
-    }
-  }, [sdk])
-  // The bot speaks first (call-greeting.ts): once the call listens for the first time, one short spoken
-  // line says who it is and asks what's up. Decided once per call (by when
-  // its Live went on), so the page rendering again never repeats it; hold-to-talk and a person who is
-  // already talking are skipped. host.greet() speaks it as a bot's reply is spoken, so it is talked over
-  // the same way, and drops itself if the call is no longer listening.
-  const greetedFor = useRef<number | null>(null)
-  const livePhase = state.live.phase
-  const liveStartedAt = state.live.startedAt ?? null
-  useEffect(() => {
-    const step = greetStep({ liveOn, phase: livePhase, startedAt: liveStartedAt, doneFor: greetedFor.current, mode: callMic })
-    if (step === 'none' || step === 'wait') return
-    greetedFor.current = liveStartedAt
-    if (step === 'skip' || !bot) return
-    void host.greet(greetingText(bot)).catch(() => { /* a greeting is a bonus: never an error on the call */ })
-  }, [sdk, host, bot, liveOn, livePhase, liveStartedAt, callMic])
-  const { micMuted, held: liveHeld } = state.live
-  useEffect(() => {
-    if (!liveOn) { holdArmed.current = false; return }
-    const step = holdMicStep({ mode: callMic, liveOn, micMuted, held: liveHeld, armed: holdArmed.current })
-    if (step === 'mute') void sdk.live.mute(true).catch(() => { /* off by now */ })
-    else if (step === 'arm') holdArmed.current = true
-    else if (step === 'to-open') setCallMic('open')
-  }, [sdk, liveOn, callMic, micMuted, liveHeld, setCallMic])
   // The page behind the call screen does not scroll.
   useEffect(() => {
     if (screen !== 'call') return
@@ -448,7 +360,7 @@ export function TalkView() {
   const notesEl = (
     <>
       {callNote && <div className="talk-note warn">{callNote}</div>}
-      {!listed && list.error && <div className="talk-note warn">Couldn't list the agents: {list.error}</div>}
+      {!listed && listError && <div className="talk-note warn">Couldn't list the agents: {listError}</div>}
       {botInfo && !botInfo.running && (
         <div className="talk-note warn">{botInfo.bot} isn't running. Your message will wait in its "voice" thread until it's back.</div>
       )}
@@ -466,11 +378,15 @@ export function TalkView() {
       {threadError && <ErrorBox error={`voice thread: ${threadError}`} />}
     </>
   )
-  const onPick = (b: string) => { void sdk.bots.select(b).catch(() => { /* not in the roster any more */ }) }
+  const onPick = (b: string) => {
+    if (b === bot) return
+    if (liveOn) navigate(botTabHref(b, 'chat'))
+    else pickBot(b)
+  }
   const modelSub = useModelSub(bot, botInfo)
   // One header for the chat and the stage, in the page or (full screen) in the overlay.
   const headerEl = (
-    <TalkHeader sdk={sdk} state={state} bots={listed} error={list.error} bot={bot} ask={ask} onPick={onPick} model={modelSub}
+    <TalkHeader sdk={sdk} state={state} bots={listed} error={listError} bot={bot} ask={ask} onPick={onPick} model={modelSub}
       liveBlocked={blocked} expanded={expanded} onToggleExpanded={() => setExpanded(e => !e)} full={full} onToggleFull={full ? exitFull : enterFull} />
   )
 
@@ -498,7 +414,7 @@ export function TalkView() {
       {!full && notesEl}
       {/* One wrapper either way, so the thread (a half-typed message, a staged
           picture, a recording) survives going in and out of full screen. */}
-      <div ref={fullRef} className={`${full ? 'talk-full' : 'talk-body'} ${expanded ? 'is-expanded' : 'is-thread'}`} role={full ? 'dialog' : undefined}
+      <div className={`${full ? 'talk-full' : 'talk-body'} ${expanded ? 'is-expanded' : 'is-thread'}`} role={full ? 'dialog' : undefined}
         aria-label={full ? `Talk with ${bot ?? 'an agent'}` : undefined}>
         {full && returnEl}
         {full && headerEl}
