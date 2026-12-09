@@ -90,7 +90,7 @@ export interface FleetBot {
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
   /** Runs another agent tool than Claude Code (Antigravity, Grok Build); absent = Claude Code. */
-  harness?: 'antigravity' | 'grok' | 'codex'
+  harness?: 'antigravity' | 'grok' | 'codex' | 'claude-agent-sdk'
   /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
   working?: true
   /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */
@@ -202,7 +202,7 @@ export interface Fleet {
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
-  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions'>>
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'harness'>>
 /** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
   id: string
@@ -749,6 +749,25 @@ export interface TelegramAccess { file: string; dmPolicy: DmPolicy; allowFrom: s
 export interface TelegramState { bot: string; enabled: boolean; hasToken: boolean; sharedWith: string[]; localModel: boolean; access: TelegramAccess }
 export type TelegramTest = { ok: true; username: string; sharedWith: string[] } | { ok: false; reason: string; sharedWith: string[] }
 
+// Mirrors commands/sdk-routes.ts. The API key itself never comes back: only whether one is set.
+export interface SdkStatusView {
+  generation: number
+  state: 'starting' | 'idle' | 'busy' | 'failed' | 'stopped'
+  heartbeat: number
+  initialized: boolean
+  providerOk: boolean
+  sessionId?: string
+  model?: string
+  channels: Record<string, 'pending' | 'connected' | 'failed'>
+  queued: number
+  interrupted: number
+  error?: string
+  errorKind?: string
+  current: boolean
+}
+export interface SdkState { bot: string; active: boolean; keyConfigured: boolean; workspaceId: string; model: string; effort: string; status: SdkStatusView | null }
+export interface SdkTranscriptEntry { at: number; kind: 'user' | 'assistant' | 'tool' | 'result' | 'note' | 'error'; text: string; turn?: string; source?: string; tool?: string; ok?: boolean; costUsd?: number }
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message)
@@ -835,7 +854,7 @@ export interface BoardWork { bots: BotWork[]; remote?: BotWork[]; hosts?: { host
 /** A page of the board feed (GET /api/bot/<name>/board/feed, or /api/board/feed for every bot on this computer): newest first; `next` goes back for the older page (`before=`), and is absent on the last. */
 export interface BoardFeedPage { bot?: string; events: FeedEvent[]; next?: string }
 
-export interface TermSession { name: string; running: boolean }
+export interface TermSession { name: string; running: boolean; /** On the Claude Agent SDK: a transcript, not a terminal. */ sdk?: true }
 export interface AdhocSession { name: string; running?: boolean }
 export interface TermSessions { bots: TermSession[]; adhoc: AdhocSession[] }
 export interface TermPane { bot: string; session: string; running: boolean; adhoc: boolean; text: string
@@ -1242,6 +1261,13 @@ export const api = {
     const body = 'policy' in change ? { action: 'policy', policy: change.policy } : 'allow' in change ? { action: 'allow', id: change.allow } : { action: 'disallow', id: change.disallow }
     return postJSON<{ ok: true; access: TelegramAccess }>(`/api/bot/${encodeURIComponent(bot)}/telegram`, body)
   },
+  sdk: (bot: string) => getJSON<SdkState>(`/api/bot/${encodeURIComponent(bot)}/sdk`),
+  // The key goes in the body, never in an address, and is not sent back.
+  sdkSetKey: (bot: string, key: string) => postJSON<SdkState & { ok: true }>(`/api/bot/${encodeURIComponent(bot)}/sdk`, { action: 'set-key', key }),
+  sdkRemoveKey: (bot: string) => postJSON<SdkState & { ok: true }>(`/api/bot/${encodeURIComponent(bot)}/sdk`, { action: 'remove-key' }),
+  sdkWorkspace: (bot: string, id: string) => postJSON<SdkState & { ok: true }>(`/api/bot/${encodeURIComponent(bot)}/sdk`, { action: 'workspace', id }),
+  sdkRetry: (bot: string) => postJSON<SdkState & { ok: true; retried: number }>(`/api/bot/${encodeURIComponent(bot)}/sdk`, { action: 'retry' }),
+  sdkTranscript: (bot: string) => getJSON<{ bot: string; entries: SdkTranscriptEntry[] }>(`/api/bot/${encodeURIComponent(bot)}/sdk-transcript`),
   provider: (bot: string) => getJSON<ProviderState>(`/api/bot/${encodeURIComponent(bot)}/provider`),
   providerModels: (bot: string) => getJSON<ModelList>(`/api/bot/${encodeURIComponent(bot)}/provider/models`),
   setProvider: (bot: string, choice: ProviderChoice) =>

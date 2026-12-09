@@ -48,6 +48,7 @@ import { checkLaunchDelivery, planLaunchDelivery, undeliveredSnapshot, type Deli
 import { runAgyOnce } from './agy-watchdog.ts'
 import { runCodexOnce } from './codex-watchdog.ts'
 import { runGrokOnce } from './grok-watchdog.ts'
+import { runSdkOnce, type SdkOnceOpts } from './sdk-watchdog.ts'
 
 
 // Opt-in harness update (SEEYOURAI_AUTO_UPDATE) at the restart boundary, for a shared clone.
@@ -128,6 +129,8 @@ export interface WatchdogOnceOpts {
   tell?: (text: string) => Promise<unknown>
   /** The bot's screen, read when the agent has exited: what it said last. Default its tmux pane. */
   screen?: () => Promise<string | null>
+  /** How a Claude Agent SDK agent's runner is started (sdk-watchdog.ts). */
+  sdk?: SdkOnceOpts
 }
 
 /** Its own tmux pane, when it has one. */
@@ -143,6 +146,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   if (ctx.harness === 'antigravity') return runAgyOnce(ctx, log, fastExits, { staggerMs: o.staggerMs, screen: o.screen })
   if (ctx.harness === 'grok') return runGrokOnce(ctx, log, fastExits, { staggerMs: o.staggerMs, screen: o.screen })
   if (ctx.harness === 'codex') return runCodexOnce(ctx, log, fastExits, { screen: o.screen })
+  if (ctx.harness === 'claude-agent-sdk') return runSdkOnce(ctx, log, fastExits, o.sdk)
   if (ctx.provider) {
     try {
       assertProviderLaunchable(ctx) // after the sync: it can bring in project settings
@@ -341,7 +345,7 @@ export async function launchOrWait(ctx: BotContext, log: Logger, fastExits: numb
     await runWatchdogOnce(ctx, log, fastExits, o)
     return true
   } catch (e) {
-    if (!ctx.provider && !ctx.harnessError) throw e
+    if (!ctx.provider && !ctx.harnessError && ctx.harness !== 'claude-agent-sdk') throw e
     const why = e instanceof Error ? e.message : String(e)
     if (told.has(why)) return false
     told.add(why)

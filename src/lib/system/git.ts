@@ -4,7 +4,8 @@ import { execCapture } from './proc.ts'
 import { releaseTags } from '../core/release-version.ts'
 
 async function git(dir: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  return execCapture(['git', '-C', dir, ...args])
+  // core.fsmonitor=false: a hook command in a brain's config (written by an agent) never runs as us.
+  return execCapture(['git', '-C', dir, '-c', 'core.fsmonitor=false', ...args])
 }
 
 export async function isInsideWorkTree(dir: string): Promise<boolean> {

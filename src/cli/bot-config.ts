@@ -22,7 +22,8 @@ import { BOTS_DIR, die, managedHere, resolveBot, say, SEEYOURAI_HOME, SELF_HARNE
 import type { Command } from './command.ts'
 import { PROVIDER_USAGE, setProvider, showModels, showProvider } from './provider-cli.ts'
 import { cliBypassRefusal, describeMode, PermissionsError, readPermissionState, setPermissions } from '../commands/bot-permissions.ts'
-import { askOnce, atTerminal } from './prompt.ts'
+import { askHidden, askOnce, atTerminal } from './prompt.ts'
+import { SDK_CONFIG_USAGE, sdkConfig } from './sdk-config.ts'
 import { RenameError, renameBot } from '../commands/bot-rename.ts'
 import { renameUsername } from '../commands/bot-username.ts'
 import { cliOwnerRefusal, leadNamed, leadBot, LeadError, leadHasFullScope, setLeadBot, setLeadFullScope } from '../lib/bot/lead-bot.ts'
@@ -73,13 +74,26 @@ async function cmdInfo(args: string[]): Promise<void> {
 const config: Command = {
   name: 'config',
   botVerb: true,
-  help: ['  seeyourai agent config <agent> [list|get KEY|set KEY=VAL|unset KEY]  [this agent\'s config] rewrites <agent>.env outside its folder; most keys apply on next restart'],
+  help: ['  seeyourai agent config <agent> [list|get KEY|set KEY=VAL|unset KEY]  [this agent\'s config] rewrites <agent>.env outside its folder; most keys apply on next restart', ...SDK_CONFIG_USAGE],
   run: cmdConfig,
 }
 
 async function cmdConfig(args: string[]): Promise<void> {
   const name = args[0] ?? die('usage: seeyourai agent config <agent> [list|get KEY|set KEY=VAL|unset KEY]')
   const sub = args[1] ?? 'list'
+  if (sub.startsWith('sdk')) {
+    try {
+      const handled = await sdkConfig({
+        home: SEEYOURAI_HOME,
+        botsDir: BOTS_DIR,
+        readKey: () => askHidden(atTerminal() ? 'Anthropic API key (not shown): ' : ''),
+        out: say,
+      }, name, sub, args.slice(2))
+      if (handled) return
+    } catch (e) {
+      die(e instanceof Error ? e.message : String(e))
+    }
+  }
   switch (sub) {
     case 'list':
     case 'ls':

@@ -135,7 +135,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
                 <ModelEffortPanel bot={bot} />
                 <ChannelStatusPanel key={life} bot={bot} />
                 <BotSkillsPanel key={`skills-${bot}`} bot={bot} />
-                <BotConfigPanel bot={bot} />
+                <BotConfigPanel bot={bot} sdk={mine?.harness === 'claude-agent-sdk'} />
                 <div className="mt-4.5 text-xs text-faint">
                   Folder <span className="font-mono text-xs break-all">{inv.dir}</span>
                 </div>
