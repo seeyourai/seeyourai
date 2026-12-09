@@ -433,7 +433,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       // ?harness=<tool>: the models a tool would offer this bot, to choose from before switching to it.
       const forTool = url.searchParams.get('harness')
       if (req.method === 'GET' && wantChoices && forTool) {
-        if (forTool === 'claude-code') return Response.json({ bot: ref.name, choices: claudeModels }, nostore)
+        if (forTool === 'claude-code' || forTool === 'claude-agent-sdk') return Response.json({ bot: ref.name, choices: claudeModels }, nostore)
         const choices = forTool === 'grok' ? await (o.grokModels ?? grokModels).get(refresh)
           : forTool === 'codex' ? await (o.codexModels ?? codexModels).get(true)
           : forTool === 'antigravity' ? await (o.agyModels ?? agyModels).get(refresh)
@@ -442,7 +442,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
             return endpoint.error ? { models: [], at: null, error: endpoint.error } : await (o.ollamaModels ?? ollamaModels)(endpoint.url).get(refresh)
           })()
           : null
-        if (!choices) return no('harness: claude-code, antigravity, grok, codex or ollama', 400)
+        if (!choices) return no('harness: claude-code, claude-agent-sdk, antigravity, grok, codex or ollama', 400)
         return Response.json({ bot: ref.name, choices }, nostore)
       }
       if (kind === 'codex') {
@@ -494,7 +494,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
           : await (o.ollamaModels ?? ollamaModels)(endpoint.url).get(refresh)
         return Response.json({ bot: ref.name, observed, configured: raw.BOT_PROVIDER_MODEL?.trim() || null, effort, provider: true, ...(choices ? { choices } : {}) }, nostore)
       }
-      return Response.json({ bot: ref.name, observed, configured: modelOf(botCmd), effort, ...(wantChoices ? { choices: claudeModels } : {}) }, nostore)
+      return Response.json({ bot: ref.name, observed, configured: modelOf(botCmd), effort, ...(kind === 'claude-agent-sdk' ? { harness: 'claude-agent-sdk' } : {}), ...(wantChoices ? { choices: claudeModels } : {}) }, nostore)
     } catch (err) {
       return no(errorText(err), 500)
     }

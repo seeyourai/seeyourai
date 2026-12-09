@@ -26,6 +26,7 @@ import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRe
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
 import { codexModels } from '../lib/harness/codex-models.ts'
+import { sdkAuthFileOf, sdkKeyConfigured } from '../lib/harness/sdk-auth.ts'
 import { claudeImports, HarnessError, readHarnessState, realProbe, switchHarness, type HarnessChoice, type HarnessProbe } from './bot-harness.ts'
 import { RestartQueue, useSharedRestartQueue } from './restart-queue.ts'
 import { fleetRequestRoutes } from './fleet-routes.ts'
@@ -447,7 +448,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
     if (!(await Bun.file(envPath).exists())) return Response.json({ error: `unknown bot: ${bot}` }, { status: 404 })
     const probe = o.deps?.harnessProbe ?? realProbe
     try {
-      if (req.method === 'GET') return Response.json({ bot, ...(await (async () => { const text = await readFile(envPath, 'utf8'); return readHarnessState(text, probe, claudeImports(declaredBotDir(home, bot, parseEnvFile(text)))) })()) }, nostore)
+      if (req.method === 'GET') return Response.json({ bot, ...(await (async () => { const text = await readFile(envPath, 'utf8'); const raw = parseEnvFile(text); return readHarnessState(text, probe, claudeImports(declaredBotDir(home, bot, raw)), await sdkKeyConfigured(sdkAuthFileOf(home, bot, raw))) })()) }, nostore)
       if (req.method !== 'POST') return Response.json({ error: 'GET or POST only' }, { status: 405 })
       const body = (await req.json().catch(() => null)) as HarnessChoice | null
       const r = await switchHarness({ envPath, bot, seeyouraiHome: home, harnessDir: o.harnessDir }, body ?? {}, probe)

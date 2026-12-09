@@ -8,6 +8,7 @@ import { webRoute } from '../src/commands/web-routes.ts'
 import { applyHarnessToEnv, stockClaudeCmd, type HarnessProbe, type HarnessState } from '../src/commands/bot-harness.ts'
 import { hasSplitChannelFlags } from '../src/lib/channels/channel-health.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { setSdkKey } from '../src/lib/harness/sdk-auth.ts'
 import { mkdtempSync } from './tmp'
 
 const CLAUDE_CMD = 'claude --model opus --strict-mcp-config --mcp-config .mcp.json --channels plugin:telegram@claude-plugins-official'
@@ -41,17 +42,18 @@ const get = async () => (await call('/api/bot/helperbot/harness')).body as unkno
 const post = (body: unknown, ctx?: Parameters<typeof route>[1]) => call('/api/bot/helperbot/harness', { method: 'POST', body: JSON.stringify(body) }, ctx)
 
 describe('what this computer has', () => {
-  test('lists the five, the current one, and why one is out', async () => {
+  test('lists the six, the current one, and why one is out', async () => {
     declare(`BOT_CMD='${CLAUDE_CMD}'`)
     have.delete('grok')
     have.delete('codex')
     ollamaUp = false
     const s = await get()
     expect(s.current).toBe('claude-code')
-    expect(s.harnesses.map(h => [h.id, h.available])).toEqual([['claude-code', true], ['antigravity', true], ['grok', false], ['codex', false], ['ollama', false]])
+    expect(s.harnesses.map(h => [h.id, h.available])).toEqual([['claude-code', true], ['claude-agent-sdk', false], ['antigravity', true], ['grok', false], ['codex', false], ['ollama', false]])
     expect(s.harnesses.find(h => h.id === 'grok')!.reason).toBe('Grok Build is not installed on this computer.')
     expect(s.harnesses.find(h => h.id === 'codex')!.reason).toBe('Codex is not installed on this computer.')
     expect(s.harnesses.find(h => h.id === 'ollama')!.reason).toBe('Ollama is not running on this computer.')
+    expect(s.harnesses.find(h => h.id === 'claude-agent-sdk')!.reason).toBe('Save an Anthropic API key for this agent first.')
     expect(s.usesTelegram).toBe(true)
   })
 
@@ -249,5 +251,62 @@ describe('switching back to Claude Code never leaves it without its channels', (
     const r = applyHarnessToEnv(bypass, 'claude-code')
     expect(parseEnvFile(r.text).BOT_CMD).not.toContain('--dangerously-skip-permissions')
     expect(r.notes.join(' ')).toContain('Restored the saved Claude Code launch command: claude')
+  })
+})
+
+describe('the Agent SDK in the same list', () => {
+  const saveKey = () => setSdkKey({ seeyouraiHome: home, botsDir: join(home, 'bots'), bot: 'helperbot', botDir: join(home, 'bot') }, 'sk-ant-test-0000')
+
+  test('is refused without a saved key, writing nothing', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    const before = file()
+    const r = await post({ harness: 'claude-agent-sdk' })
+    expect(r.status).toBe(409)
+    expect(r.body.error).toContain('API key')
+    expect(file()).toBe(before)
+  })
+
+  test('with a key: sets BOT_HARNESS, keeps BOT_CMD as it was, and back restores it unchanged', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    await saveKey()
+    expect((await get()).harnesses.find(h => h.id === 'claude-agent-sdk')!.available).toBe(true)
+    const on = await post({ harness: 'claude-agent-sdk' })
+    expect(on.body).toMatchObject({ ok: true, changed: true, current: 'claude-agent-sdk', restart: true })
+    expect(vars().BOT_HARNESS).toBe('claude-agent-sdk')
+    expect(vars().BOT_CMD).toBe(CLAUDE_CMD)
+    expect((await get()).current).toBe('claude-agent-sdk')
+    expect((await post({ harness: 'claude-agent-sdk' })).body.changed).toBe(false)
+    const back = await post({ harness: 'claude-code' })
+    expect(back.body).toMatchObject({ changed: true, current: 'claude-code' })
+    expect(vars().BOT_HARNESS).toBeUndefined()
+    expect(vars().BOT_CMD).toBe(CLAUDE_CMD)
+  })
+
+  test('back to Claude Code from an SDK agent with no launch command writes the stock one with channels, never nothing', async () => {
+    declare('BOT_HARNESS=claude-agent-sdk', 'TELEGRAM_BOT_TOKEN=123:demo')
+    const r = await post({ harness: 'claude-code' })
+    expect(r.status).toBe(200)
+    expect(vars().BOT_CMD).toBe(stockClaudeCmd({ TELEGRAM_BOT_TOKEN: '123:demo' }))
+    expect(vars().BOT_CMD).toContain('server:mail')
+    expect(hasSplitChannelFlags(vars().BOT_CMD!)).toBe(false)
+  })
+
+  test('from Antigravity, and to Antigravity and back, the Claude launch command survives', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    await saveKey()
+    await post({ harness: 'claude-agent-sdk' })
+    await post({ harness: 'antigravity' })
+    expect(vars().BOT_HARNESS).toBe('antigravity')
+    await post({ harness: 'claude-agent-sdk' })
+    expect(vars().BOT_CMD).toBe(CLAUDE_CMD)
+    expect(vars().BOT_HARNESS).toBe('claude-agent-sdk')
+  })
+
+  test('a model cannot be sent with it, and it needs full access like every switch', async () => {
+    declare(`BOT_CMD='${CLAUDE_CMD}'`)
+    await saveKey()
+    expect((await post({ harness: 'claude-agent-sdk', model: 'opus' })).status).toBe(400)
+    expect((await post({ harness: 'claude-agent-sdk' }, { access: 'read' } as never)).status).toBe(403)
+    expect(vars().BOT_HARNESS).toBeUndefined()
   })
 })
