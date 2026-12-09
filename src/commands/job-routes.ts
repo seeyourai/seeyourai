@@ -1,8 +1,9 @@
 // Jobs on worker computers (docs/WORKERS.md): two families of routes, never mixed.
 //
-// WORKER routes, /api/worker/*: what an enrolled worker calls, admitted by the gate on its token
-// and its machine (lib/jobs/worker-auth.ts), and nothing else is open to it.
-//   POST /api/worker/enroll {code, name?}                        → {token, name}
+// WORKER routes, /api/worker/*: what an enrolled worker calls, admitted by the gate on its token,
+// its signature and its machine (lib/jobs/worker-auth.ts), and nothing else is open to it. The
+// daemon serves them on the worker port only, over the pinned HTTPS (lib/jobs/worker-trust.ts).
+//   POST /api/worker/enroll {token, publicKey}                   → {token, name}   (the join token is the credential)
 //   GET  /api/worker/next?wait=25                                → 204, or {job: {id, prompt, timeoutSec, jobKey}}
 //   POST /api/worker/jobs/<id>/events  (x-job-key) {seq, events} → {cancel}   (also the heartbeat)
 //   POST /api/worker/jobs/<id>/finish  (x-job-key) {status, result, exitCode}
@@ -11,8 +12,12 @@
 // token, never another host:
 //   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=]  GET /api/jobs/<id>
 //   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
-//   GET  /api/workers   and, for a signed-in session only (a bot must not grant trust):
-//   POST /api/workers/invite {name}                        POST /api/workers/<name>/revoke
+//   GET  /api/workers   and, for the owner's full signed-in session only (a bot, this machine's
+//   programs and a limited device must not grant trust):
+//   POST /api/workers/invite {name} → {link, command, expiresAt}
+//   POST /api/workers/<name>/cancel-invite                 POST /api/workers/<name>/revoke
+// On a computer that is (or becomes) a worker, the owner's session only:
+//   POST /api/worker-service/join {link}                   (the link from the primary's Add worker)
 
 import { authDir } from '../lib/access/auth-store.ts'
 import type { NodeIdentifier } from '../lib/access/host-credential.ts'
@@ -25,8 +30,9 @@ import { DEFAULT_TIMEOUT_S, JOB_HARNESSES, JOB_ID_RE, type Job, type JobHarness 
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
-import { consumeInvite, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
-import { inviteWorker } from '../lib/jobs/worker-invite.ts'
+import { hasLegacyPrimary } from './worker-agent.ts'
+import { cancelInvite, consumeInvite, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
+import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { homeOf, isOwnerSession, knownBots, no, nostore, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface WorkerServiceStatus {
@@ -41,6 +47,8 @@ export interface WorkerServiceControl {
   status: () => Promise<WorkerServiceStatus>
   start: () => Promise<{ ok: true } | { ok: false; error: string }>
   stop: () => Promise<void>
+  /** Join the primary a join link names, then start taking work from it. */
+  join?: (link: string) => Promise<{ ok: true; name: string; url: string } | { ok: false; error: string }>
 }
 
 export interface JobRouteOpts {
@@ -53,6 +61,10 @@ export interface JobRouteOpts {
   hidden?: (ref: { name?: string; ip?: string }) => { name: string } | undefined
   workerService?: WorkerServiceControl
   workerCommands?: WorkerCommandService
+  /** Where workers reach this computer and the certificate pin, for a join link; absent = no worker port here. */
+  workerEndpoint?: WorkerEndpoint
+  log?: (line: string) => void
+  now?: () => number
 }
 
 /** The longest a long poll is held, in seconds. */
@@ -89,14 +101,23 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   if (p === `${WORKER_API}enroll`) {
     if (req.method !== 'POST') return no('POST only', 405)
     const b = await body(req)
-    const code = typeof b?.code === 'string' ? b.code : ''
-    if (!code) return no('send {code}', 400)
+    const token = typeof b?.token === 'string' ? b.token : ''
+    const publicKey = typeof b?.publicKey === 'string' ? b.publicKey : ''
+    if (!token || !publicKey) return no('send {token, publicKey}', 400)
+    const log = o.log ?? ((l: string) => console.error(l))
     const who = await o.identify(ctx.peerIp)
-    if (!who || who.node.nodeId === who.me.nodeId) return no("Tailscale does not say this is one of the owner's own untagged computers", 403)
+    const from = who ? `'${who.node.name}' (${ctx.peerIp})` : (ctx.peerIp ?? '<unknown>')
+    if (!who || who.node.nodeId === who.me.nodeId) {
+      log(`daemon: WORKER JOIN REFUSED from ${from}: not one of the owner's own untagged computers`)
+      return no("Tailscale does not say this is one of the owner's own untagged computers", 403)
+    }
     if (o.hidden?.({ name: who.node.name }) || o.hidden?.({ ip: ctx.peerIp ?? '' })) return no('this computer is hidden here, so it cannot join', 403)
-    if (typeof b?.name === 'string' && b.name.trim().toLowerCase() !== who.node.name) return no(`this computer is '${who.node.name}' to Tailscale, not '${b.name}'`, 403)
-    const r = await consumeInvite(aDir, code, { name: who.node.name, nodeId: who.node.nodeId })
-    if (!r.ok) return no(r.error, 403)
+    const r = await consumeInvite(aDir, token, { nodeId: who.node.nodeId, publicKey }, (o.now ?? Date.now)())
+    if (!r.ok) {
+      log(`daemon: WORKER JOIN REFUSED from ${from}: ${r.error}`)
+      return no(r.error, 403)
+    }
+    log(`daemon: WORKER JOINED: '${r.worker.name}' from ${from}`)
     return Response.json({ token: r.token, name: r.worker.name }, nostore)
   }
   const worker = ctx.worker?.name
@@ -207,17 +228,32 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     }))
     return Response.json({
       isOwner: isOwnerSession(ctx),
+      legacyWorkers: await countLegacyWorkers(aDir),
       workers,
-      invites: f.invites.filter(i => i.expiresAt > Date.now()).map(i => ({ name: i.name, expiresAt: i.expiresAt })),
+      invites: f.invites.filter(i => i.expiresAt > (o.now ?? Date.now)()).map(i => ({ name: i.name, expiresAt: i.expiresAt })),
     }, nostore)
   }
   if (p === '/api/workers/invite') {
     if (req.method !== 'POST') return no('POST only', 405)
     const owner = requireOwnerSession(ctx)
     if (owner) return owner
+    if (!o.workerEndpoint) return no('this computer does not serve workers (no worker port)', 409)
     const b = await body(req)
-    const r = await inviteWorker({ authDirPath: aDir, name: typeof b?.name === 'string' ? b.name : '' })
-    return r.ok ? Response.json(r, nostore) : no(r.error, 409)
+    const r = await inviteWorker({ authDirPath: aDir, name: typeof b?.name === 'string' ? b.name : '', endpoint: o.workerEndpoint, now: (o.now ?? Date.now)() })
+    if (!r.ok) return no(r.error, 409)
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER INVITE for '${r.name}' made by the owner from ${ctx.peerIp ?? 'this computer'}, until ${new Date(r.expiresAt).toISOString()}`)
+    return Response.json(r, nostore)
+  }
+  const ci = /^\/api\/workers\/([^/]+)\/cancel-invite$/.exec(p)
+  if (ci) {
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const name = decodeURIComponent(ci[1]!)
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    if (!(await cancelInvite(aDir, name, (o.now ?? Date.now)()))) return no(`no open invite for '${name}'`, 404)
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER INVITE for '${name}' revoked by the owner`)
+    return Response.json({ ok: true }, nostore)
   }
   const rv = /^\/api\/workers\/([^/]+)\/revoke$/.exec(p)
   if (rv) {
@@ -298,7 +334,19 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   if (p === '/api/worker-service') {
     if (req.method !== 'GET') return no('GET only', 405)
     if (!o.workerService) return no('worker service is not available', 404)
-    return Response.json(await o.workerService.status(), nostore)
+    return Response.json({ ...(await o.workerService.status()), isOwner: isOwnerSession(ctx), legacyPrimary: await hasLegacyPrimary(homeOf(o)) }, nostore)
+  }
+  if (p === '/api/worker-service/join') {
+    if (req.method !== 'POST') return no('POST only', 405)
+    // Joining puts this computer under another's management: the owner's own hand, never a bot.
+    const owner = requireOwner(ctx)
+    if (owner) return owner
+    if (!o.workerService?.join) return no('worker service is not available', 404)
+    const b = await body(req)
+    const link = typeof b?.link === 'string' ? b.link : ''
+    if (!link) return no('send {link}', 400)
+    const r = await o.workerService.join(link)
+    return r.ok ? Response.json({ ok: true, name: r.name, url: r.url, ...(await o.workerService.status()) }, nostore) : no(r.error, 409)
   }
   if (p === '/api/worker-service/start') {
     if (req.method !== 'POST') return no('POST only', 405)

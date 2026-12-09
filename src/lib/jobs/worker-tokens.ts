@@ -3,39 +3,42 @@
 // Stored at <harness home>/auth/workers.json (0600), beside apps.json (lib/access/app-tokens.ts),
 // in the same shape and by the same rules:
 //
-//   { "workers": [ { "name": "worker-box", "tokenHash": "<sha256 b64url>", "nodeId": "<tailnet node>",
-//                    "createdAt": 1700000000000 } ],
-//     "invites": [ { "name": "worker-box", "codeHash": "<sha256 b64url>", "expiresAt": 1700000600000, "tries": 0 } ] }
+//   { "workers": [ { "name": "demo-linux", "tokenHash": "<sha256 b64url>", "nodeId": "<tailnet node>",
+//                    "publicKey": "<Ed25519 SPKI b64url>", "createdAt": 1700000000000 } ],
+//     "invites": [ { "name": "demo-linux", "codeHash": "<sha256 b64url>", "expiresAt": 1700003600000 } ] }
 //
-// An invite is the owner's approval (`seeyourai worker invite <name>`): a one-time code, ten
-// minutes, one use, bound to a name. Joining spends it and mints the worker's token, printed to
-// the worker once; only its digest is kept here. A worker call needs the token AND the machine it
-// was enrolled from (its Tailscale node id), so a copied token is useless anywhere else.
+// An invite is the owner's approval (the Computers page's Add worker, or `seeyourai worker invite
+// <name>`): a one-time token inside a join link (lib/jobs/worker-trust.ts), one hour, one use,
+// for the name the owner typed, revocable until used. Joining spends it, records the worker's
+// public key and the machine it joined from (its Tailscale node id), and mints the worker's
+// bearer token, given to the worker once; only digests are kept here. A worker call needs the
+// token, a signature by the worker's key, AND that machine, so a copied token is useless.
 // The file is re-read on every request: invite, join and revoke need no daemon restart.
 
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { randomBytes } from 'node:crypto'
 import { digest, randomToken, timingSafeEqual } from '../access/auth-store.ts'
 import { withMachineLock } from '../system/machine-lock.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
+import { isJoinToken, newJoinToken, parseWorkerPublicKey } from './worker-trust.ts'
 
 export interface Worker {
-  /** The machine's Tailscale name when it was invited; unique. Also the handle `revoke` takes. */
+  /** The name the owner gave it when inviting; unique. Also the handle `revoke` takes. */
   name: string
   /** SHA-256 (base64url) of the bearer token. Never the token itself. */
   tokenHash: string
   /** The machine's stable Tailscale node id: calls from any other machine are refused. */
   nodeId: string
+  /** The worker's Ed25519 public key (SPKI DER, base64url): every call must be signed by it. */
+  publicKey: string
   createdAt: number
 }
 
 export interface WorkerInvite {
   name: string
+  /** SHA-256 (base64url) of the join token. */
   codeHash: string
   expiresAt: number
-  /** Wrong codes tried against it; past MAX_TRIES it is dropped. */
-  tries: number
 }
 
 export interface WorkerFile {
@@ -45,19 +48,20 @@ export interface WorkerFile {
 
 /** Prefix that makes a leaked token recognisable in a log or a paste. */
 export const WORKER_TOKEN_PREFIX = 'syaw_'
-export const INVITE_TTL_MS = 10 * 60 * 1000
-const MAX_TRIES = 5
-/** A worker's name is a Tailscale machine name: one DNS label. */
+export const INVITE_TTL_MS = 60 * 60 * 1000
+/** A worker's name: one DNS label, as the owner types it. */
 export const WORKER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
-/** Codes a person types: no 0/O, 1/I/L. Eight of these are 40 bits, for ten minutes and five tries. */
-const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
 const HASH_RE = /^[A-Za-z0-9_-]{43}$/
 
 export function workersPath(authDirPath: string): string {
   return join(authDirPath, 'workers.json')
 }
 
-/** Drop anything malformed rather than failing: a bad entry must never authorize, and must not lock out the rest. */
+/**
+ * Drop anything malformed rather than failing: a bad entry must never authorize, and must not
+ * lock out the rest. A worker without a public key (enrolled before calls were signed) is
+ * dropped too: it can no longer sign, so it has to join again.
+ */
 export function sanitizeWorkers(raw: unknown): WorkerFile {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const workers: Worker[] = []
@@ -67,15 +71,17 @@ export function sanitizeWorkers(raw: unknown): WorkerFile {
     if (typeof x.name !== 'string' || !WORKER_NAME_RE.test(x.name) || seen.has(x.name)) continue
     if (typeof x.tokenHash !== 'string' || !HASH_RE.test(x.tokenHash)) continue
     if (typeof x.nodeId !== 'string' || !x.nodeId) continue
+    const publicKey = parseWorkerPublicKey(x.publicKey)
+    if (!publicKey) continue
     seen.add(x.name)
-    workers.push({ name: x.name, tokenHash: x.tokenHash, nodeId: x.nodeId, createdAt: typeof x.createdAt === 'number' ? x.createdAt : 0 })
+    workers.push({ name: x.name, tokenHash: x.tokenHash, nodeId: x.nodeId, publicKey, createdAt: typeof x.createdAt === 'number' ? x.createdAt : 0 })
   }
   const invites: WorkerInvite[] = []
   for (const i of Array.isArray(r.invites) ? r.invites : []) {
     const x = i && typeof i === 'object' ? (i as Record<string, unknown>) : {}
     if (typeof x.name !== 'string' || !WORKER_NAME_RE.test(x.name)) continue
     if (typeof x.codeHash !== 'string' || !HASH_RE.test(x.codeHash) || typeof x.expiresAt !== 'number') continue
-    invites.push({ name: x.name, codeHash: x.codeHash, expiresAt: x.expiresAt, tries: typeof x.tries === 'number' ? x.tries : MAX_TRIES })
+    invites.push({ name: x.name, codeHash: x.codeHash, expiresAt: x.expiresAt })
   }
   return { workers, invites }
 }
@@ -87,6 +93,25 @@ export async function loadWorkers(authDirPath: string): Promise<WorkerFile> {
     return sanitizeWorkers(JSON.parse(text))
   } catch {
     return { workers: [], invites: [] }
+  }
+}
+
+/** The line shown wherever workers are listed, when some were enrolled before join links and so cannot sign calls. */
+export const LEGACY_WORKERS_NOTE = 'Some workers joined before join links and are no longer accepted: revoke each and add it again (seeyourai worker invite <name>).'
+
+/** How many entries of workers.json load drops only for having no public key (enrolled before calls were signed). */
+export async function countLegacyWorkers(authDirPath: string): Promise<number> {
+  const text = await readFile(workersPath(authDirPath), 'utf8').catch(() => null)
+  if (text === null) return 0
+  try {
+    const raw = JSON.parse(text) as { workers?: unknown }
+    const kept = new Set(sanitizeWorkers(raw).workers.map(w => w.name))
+    return (Array.isArray(raw.workers) ? raw.workers : []).filter(w => {
+      const x = w && typeof w === 'object' ? (w as Record<string, unknown>) : {}
+      return typeof x.name === 'string' && WORKER_NAME_RE.test(x.name) && !kept.has(x.name) && typeof x.tokenHash === 'string' && !parseWorkerPublicKey(x.publicKey)
+    }).length
+  } catch {
+    return 0
   }
 }
 
@@ -103,62 +128,57 @@ function change<T>(authDirPath: string, fn: (f: WorkerFile) => Promise<{ file: W
   })
 }
 
-/** `K7QM-2R9D`: what `worker invite` prints. */
-export function newInviteCode(): string {
-  const b = randomBytes(8)
-  const c = [...b].map(x => CODE_ALPHABET[x % CODE_ALPHABET.length]).join('')
-  return `${c.slice(0, 4)}-${c.slice(4)}`
-}
-
-/** A code as typed: case and the dash do not matter. */
-export const normalizeCode = (code: string): string => code.trim().toUpperCase().replace(/[^0-9A-Z]/g, '')
-
-/** Make a one-time code for the machine called `name`. A new invite for the same name replaces the old one. */
-export async function createInvite(authDirPath: string, name: string, now = Date.now()): Promise<{ ok: true; code: string; expiresAt: number } | { ok: false; error: string }> {
+/** A one-time join token for the worker the owner calls `name`. A new invite for the same name replaces the old one. */
+export async function createInvite(authDirPath: string, name: string, now = Date.now()): Promise<{ ok: true; token: string; expiresAt: number } | { ok: false; error: string }> {
   const n = name.trim().toLowerCase()
-  if (!WORKER_NAME_RE.test(n)) return { ok: false, error: `'${name}' is not a machine name (as Tailscale shows it: letters, digits and '-')` }
-  const code = newInviteCode()
-  const codeHash = await digest(normalizeCode(code))
-  type Out = { ok: true; code: string; expiresAt: number } | { ok: false; error: string }
+  if (!WORKER_NAME_RE.test(n)) return { ok: false, error: `'${name}' is not a worker name (letters, digits and '-', like demo-linux)` }
+  const token = newJoinToken()
+  const codeHash = await digest(token)
+  type Out = { ok: true; token: string; expiresAt: number } | { ok: false; error: string }
   return change<Out>(authDirPath, async f => {
-    if (f.workers.some(w => w.name === n)) return { file: null, out: { ok: false as const, error: `'${n}' is already a worker. To enroll it again, first: seeyourai worker revoke ${n}` } }
+    if (f.workers.some(w => w.name === n)) return { file: null, out: { ok: false as const, error: `'${n}' is already a worker. To enroll it again, first revoke it (seeyourai worker revoke ${n})` } }
     const expiresAt = now + INVITE_TTL_MS
     const invites = f.invites.filter(i => i.name !== n && i.expiresAt > now)
-    invites.push({ name: n, codeHash, expiresAt, tries: 0 })
-    return { file: { ...f, invites }, out: { ok: true as const, code, expiresAt } }
+    invites.push({ name: n, codeHash, expiresAt })
+    return { file: { ...f, invites }, out: { ok: true as const, token, expiresAt } }
+  })
+}
+
+/** Withdraw an invite before it is used. False when there is no open invite of that name. */
+export async function cancelInvite(authDirPath: string, name: string, now = Date.now()): Promise<boolean> {
+  return change(authDirPath, async f => {
+    if (!f.invites.some(i => i.name === name && i.expiresAt > now)) return { file: null, out: false }
+    return { file: { ...f, invites: f.invites.filter(i => i.name !== name && i.expiresAt > now) }, out: true }
   })
 }
 
 /**
- * Spend an invite: the code must be right, unexpired and unused, and the caller must be the
- * machine it names (`callerName`, from Tailscale, never from the request). Mints the token,
- * returned ONCE. A wrong code counts against every open invite; five and it is gone.
+ * Spend an invite: the token must be right, unexpired, unused and not withdrawn, and the caller
+ * an owner's machine (`caller`, from Tailscale, never from the request) not already a worker
+ * here. Records the worker's public key and mints its bearer token, returned ONCE.
  */
 export async function consumeInvite(
-  authDirPath: string, code: string, caller: { name: string; nodeId: string }, now = Date.now(),
+  authDirPath: string, token: string, caller: { nodeId: string; publicKey: string }, now = Date.now(),
 ): Promise<{ ok: true; token: string; worker: Worker } | { ok: false; error: string }> {
-  const norm = normalizeCode(code)
-  const given = norm.length === 8 ? await digest(norm) : ''
+  const given = isJoinToken(token) ? await digest(token) : ''
+  const publicKey = parseWorkerPublicKey(caller.publicKey)
   type Out = { ok: true; token: string; worker: Worker } | { ok: false; error: string }
+  if (!publicKey) return { ok: false, error: 'the worker sent no valid public key' }
   return change<Out>(authDirPath, async f => {
-    const live = f.invites.filter(i => i.expiresAt > now && i.tries < MAX_TRIES)
+    const live = f.invites.filter(i => i.expiresAt > now)
     let hit: WorkerInvite | undefined
     for (const i of live) if (given && timingSafeEqual(given, i.codeHash) && !hit) hit = i
     if (!hit) {
-      const invites = live.map(i => ({ ...i, tries: i.tries + 1 })).filter(i => i.tries < MAX_TRIES)
-      return { file: { ...f, invites }, out: { ok: false as const, error: 'that code is wrong, used or expired: make a new one with seeyourai worker invite <name>' } }
+      return { file: live.length === f.invites.length ? null : { ...f, invites: live }, out: { ok: false as const, error: 'that join link is wrong, used, expired or revoked: make a new one (Computers page, Add worker)' } }
     }
     // Spent whatever happens next: one use.
     const invites = live.filter(i => i !== hit)
-    if (hit.name !== caller.name) {
-      return { file: { ...f, invites }, out: { ok: false as const, error: `this code is for '${hit.name}', and the computer asking is '${caller.name}' to Tailscale` } }
-    }
     if (f.workers.some(w => w.name === hit.name || w.nodeId === caller.nodeId)) {
-      return { file: { ...f, invites }, out: { ok: false as const, error: `'${hit.name}' is already a worker here` } }
+      return { file: { ...f, invites }, out: { ok: false as const, error: `'${hit.name}' or this computer is already a worker here` } }
     }
-    const token = `${WORKER_TOKEN_PREFIX}${randomToken(32)}`
-    const worker: Worker = { name: hit.name, tokenHash: await digest(token), nodeId: caller.nodeId, createdAt: now }
-    return { file: { workers: [...f.workers, worker], invites }, out: { ok: true as const, token, worker } }
+    const bearer = `${WORKER_TOKEN_PREFIX}${randomToken(32)}`
+    const worker: Worker = { name: hit.name, tokenHash: await digest(bearer), nodeId: caller.nodeId, publicKey, createdAt: now }
+    return { file: { workers: [...f.workers, worker], invites }, out: { ok: true as const, token: bearer, worker } }
   })
 }
 

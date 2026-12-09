@@ -1,7 +1,7 @@
 // `seeyourai worker <verb>` (docs/WORKERS.md). Two sides:
 //
-//   on the primary, by the owner:  invite <name> | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent>
-//   on the worker computer:        join <address> --code <code> | status | start | stop | run | leave
+//   on the primary, by the owner:  invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent>
+//   on the worker computer:        join '<link>' | status | start | stop | run | leave
 //
 // Management uses a signed-in dashboard session obtained at the local terminal.
 
@@ -9,12 +9,13 @@ import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import type { Tailnet } from '../lib/access/host-credential.ts'
 import { COMMAND_TIMEOUT_MS, isCommandFinal, type WorkerCommand, type WorkerCommandSpec, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
-import { inviteWorker, INVITE_MINUTES } from '../lib/jobs/worker-invite.ts'
-import { loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
+import { inviteWorker, INVITE_MINUTES, workerEndpoint } from '../lib/jobs/worker-invite.ts'
+import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
+import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { cliOwnerRefusal } from '../lib/bot/lead-bot.ts'
 import { SESSION_COOKIE } from './auth-routes.ts'
 import type { WorkerServiceStatus } from './job-routes.ts'
-import { isWorkerPaused, joinPrimary, leavePrimary, loadPrimary, runWorker, setWorkerPaused, type RunDeps } from './worker-agent.ts'
+import { hasLegacyPrimary, isWorkerPaused, LEGACY_PRIMARY_NOTE, joinPrimary, leavePrimary, loadPrimary, runWorker, setWorkerPaused, type RunDeps } from './worker-agent.ts'
 
 export interface WorkerServiceBridge {
   start: () => Promise<{ ok: true } | { ok: false; error: string }>
@@ -38,9 +39,13 @@ export interface WorkerCliDeps {
   terminal?: { isTTY: boolean; ask: (question: string) => Promise<string> }
   /** Owner check for creating an invite. */
   ownerCheck?: () => Promise<string | null>
+  /** The primary's worker port, for the join link (default SEEYOURAI_WORKER_PORT, else 4303). */
+  workerPort?: number
+  /** Join: check the primary's certificate against the pin (tests: a fake network). */
+  probe?: Parameters<typeof joinPrimary>[1]['probe']
 }
 
-const USAGE = 'usage: seeyourai worker invite <name> | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join <address> --code <code> | status | start | stop | run | leave\n'
+const USAGE = "usage: seeyourai worker invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join '<link>' | status | start | stop | run | leave\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -126,19 +131,31 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   }
   switch (verb) {
     case 'invite': {
-      const name = rest[0]
-      if (!name || rest.length > 1) { d.write(USAGE); return 1 }
+      const ai = rest.indexOf('--address')
+      const address = ai >= 0 ? rest[ai + 1] : undefined
+      const pos = rest.filter((_, k) => ai < 0 || (k !== ai && k !== ai + 1))
+      const name = pos[0]
+      if (!name || pos.length > 1 || (ai >= 0 && !address)) { d.write(USAGE); return 1 }
       const why = d.ownerCheck ? await d.ownerCheck() : 'the owner must run this at a terminal'
       if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
-      const r = await inviteWorker({ authDirPath: aDir, name, now: now() })
+      const base = workerEndpoint({ authDirPath: aDir, tailnet: d.tailnet, port: d.workerPort ?? workerPortFromEnv(env), address })
+      // A link is only handed out if the running dashboard really answers there with this certificate.
+      const endpoint: typeof base = async () => {
+        const at = await base()
+        if ('error' in at) return at
+        const seen = await (d.probe ?? probeCert)(at.url, at.pin, 5_000)
+        if ('error' in seen) return { error: `the dashboard is not serving workers at ${at.url} (${seen.error}). Make the first invite from the dashboard's Computers page (it opens the worker port), or start the dashboard with sign-in required; no invite was made` }
+        return at
+      }
+      const r = await inviteWorker({ authDirPath: aDir, name, endpoint, now: now() })
       if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
       d.write([
-        `One-time code for the computer '${r.name}' (one use, ${INVITE_MINUTES} minutes):`,
+        `Join link for the worker '${r.name}' (one use, ${INVITE_MINUTES} minutes; revoke it with: seeyourai worker revoke ${r.name}):`,
         '',
-        `    ${r.code}`,
+        `    ${r.link}`,
         '',
-        `On ${r.name}, run:`,
-        `    seeyourai worker join <this computer's tailnet address>[:port] --code ${r.code}`,
+        `On that computer, paste it into its dashboard's setup page, or run:`,
+        `    ${r.command}`,
         `then check: seeyourai worker status`,
         ...r.warnings.map(w => `\nWarning: ${w}`),
         '',
@@ -149,10 +166,13 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const f = await loadWorkers(aDir)
       const mine = await loadPrimary(d.home)
       const lines: string[] = []
+      const legacy = await countLegacyWorkers(aDir)
+      if (legacy) lines.push(LEGACY_WORKERS_NOTE)
+      if (!mine && await hasLegacyPrimary(d.home)) lines.push(LEGACY_PRIMARY_NOTE)
       if (mine) lines.push(`This computer is worker '${mine.name}' of ${mine.url}.`)
       if (f.workers.length) lines.push('Workers of this computer:', ...f.workers.map(w => `  ${w.name}  since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}`))
       const open = f.invites.filter(i => i.expiresAt > now())
-      if (open.length) lines.push('Open invites:', ...open.map(i => `  ${i.name}  until ${new Date(i.expiresAt).toISOString().slice(11, 16)} UTC`))
+      if (open.length) lines.push('Open invites (revoke with: seeyourai worker revoke <name>):', ...open.map(i => `  ${i.name}  until ${new Date(i.expiresAt).toISOString().slice(11, 16)} UTC`))
       d.write((lines.length ? lines.join('\n') : 'No workers. Add one: seeyourai worker invite <name>') + '\n')
       return 0
     }
@@ -230,11 +250,9 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       return 0
     }
     case 'join': {
-      const i = rest.indexOf('--code')
-      const code = i >= 0 ? rest[i + 1] : undefined
-      const pos = rest.filter((_, k) => k !== i && k !== i + 1)
-      if (!code || pos.length !== 1) { d.write('usage: seeyourai worker join <address> --code <code>\n'); return 1 }
-      const r = await joinPrimary(pos[0]!, code, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, now })
+      if (rest.includes('--code')) { d.write("seeyourai: joining takes a join link now (it pins the primary's certificate): on the primary, open Computers → Add worker, or run seeyourai worker invite <name>, then: seeyourai worker join '<link>'\n"); return 1 }
+      if (rest.length !== 1) { d.write("usage: seeyourai worker join '<link>'   (the link from the primary's Computers page → Add worker; quote it)\n"); return 1 }
+      const r = await joinPrimary(rest[0]!, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, probe: d.probe, now })
       if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
       d.write(r.text)
       if (d.service) {
@@ -247,7 +265,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
     case 'status': {
       const primary = await loadPrimary(d.home)
       if (!primary) {
-        d.write('Not joined to a primary. Join one: seeyourai worker join <address> --code <code>\n')
+        d.write(`Not joined to a primary.${await hasLegacyPrimary(d.home) ? ` ${LEGACY_PRIMARY_NOTE}` : ''} Join one: seeyourai worker join '<link>'\n`)
         return 0
       }
       const paused = await isWorkerPaused(d.home)
@@ -273,7 +291,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
     }
     case 'start': {
       const primary = await loadPrimary(d.home)
-      if (!primary) { d.write('seeyourai: this computer has not joined a primary: seeyourai worker join <address> --code <code>\n'); return 1 }
+      if (!primary) { d.write("seeyourai: this computer has not joined a primary: seeyourai worker join '<link>'\n"); return 1 }
       await setWorkerPaused(d.home, false)
       if (d.service) {
         const s = await d.service.start()

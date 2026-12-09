@@ -20,7 +20,7 @@ the agent reads it.
   someone else's or tagged can't become worker instances.
 - **Sign-in must be required on the primary instance** (`seeyourai auth require on`). With sign-in off,
   every computer on your tailnet already has full access to the primary instance, so a worker would too.
-  `worker invite` refuses until sign-in is on, and requires the owner at a terminal.
+  Add worker refuses until sign-in is on.
 - Enrolling a worker instance grants the primary instance management control over it (querying
   system/agent info, running `seeyourai update`, restarting its dashboard service, and starting or
   stopping agents declared on it).
@@ -31,29 +31,60 @@ the agent reads it.
 
 ## Enrol a worker
 
-On the **primary instance**, name the computer as Tailscale shows it (requires the owner at a terminal):
+Always start from the **primary instance**: you say who the worker will be, and it gets one
+**join link**.
+
+- **Dashboard**: open **Computers**, press **Add worker**, type the worker's name (say
+  `demo-linux`). You get the join link with a Copy button, and the same as a terminal command.
+  This works from any device signed in as the owner with **Full** access; a No Terminal or Chat
+  only device, a bot, or this computer's own programs are refused by the server.
+- **Terminal** (the owner at the primary's terminal): `seeyourai worker invite demo-linux`
+  (`--address HOST` to name the address workers should use instead of this computer's tailnet IPv4).
+
+![Add worker: one join link to copy](media/machines-add-worker-phone.webp)
+
+A join link works **once**, for **one hour**. Until it is used it is listed under the workers
+with **Revoke** (or `seeyourai worker revoke <name>`).
+
+On the **worker instance**, either paste the link into its dashboard's **setup page** (Or make
+this computer a worker) as the owner, or run:
 
 ```sh
-seeyourai worker invite demo-linux
-```
-
-It prints a one-time code. The code works once, for ten minutes, and only from the computer
-named `demo-linux`. Who is calling is decided by Tailscale, never by what the caller says.
-
-On the **worker instance**:
-
-```sh
-seeyourai worker join demo-host --code K7QM-2R9D     # joins and starts the background worker service
+seeyourai worker join 'seeyourai://join?primary=https%3A%2F%2F100.64.0.1%3A4303&pin=sha256-…&token=syaj_…&name=demo-linux'
 seeyourai worker status                                # joined primary, running/paused, current job
 seeyourai worker stop | start                          # pause or resume taking jobs without leaving
 seeyourai worker run                                   # foreground loop, for debugging
 ```
 
-`join` saves the primary's address and a token in `<home>/worker/primary.json` (readable only by
-you) and hands the worker loop to this computer's dashboard service, so it survives daemon
-restarts and reboots (until `worker stop` or `worker leave`). The token is good **only** for the
-worker's own routes (`/api/worker/*`), and only from that computer. Copied to another machine, it
-is refused.
+### How the worker and the primary trust each other
+
+- The primary serves worker traffic on its own **worker port** (4303, `SEEYOURAI_WORKER_PORT`),
+  over **HTTPS with its own self-signed certificate** (`<home>/auth/worker-tls/`, made once,
+  kept). The port serves `/api/worker/*` and nothing else; the dashboard's ports refuse those routes.
+  It is **closed until needed**: it opens when sign-in is required and a worker or an open invite
+  exists (at dashboard start), or when the owner makes the first invite from the dashboard. It
+  listens on this computer's tailnet address only (`SEEYOURAI_WORKER_HOST` overrides), and only
+  for the default dashboard port or when `SEEYOURAI_WORKER_PORT` is set. `worker invite` in a
+  terminal makes no invite unless the running dashboard already answers there with the pinned certificate.
+- The join link carries the primary's https address, the **SHA-256 of the certificate's public
+  key** (the pin), the one-time token and the name. The worker refuses plain http, and refuses a
+  certificate whose key does not match the pin, before it sends the token. After that it trusts
+  that one certificate and nothing else.
+- At join the worker makes its **own Ed25519 key pair**; the primary keeps the public key. Every
+  later call carries the worker's token **and** its signature over the method, path, time, a
+  one-time nonce and the body. A call that is unsigned, more than five minutes off, or replayed
+  is refused (the replay memory is kept in the dashboard's memory, so after a restart calls
+  stamped before it started are refused too). Tailscale must still say the call comes from the machine that joined.
+- Both sides log: the primary's dashboard log (`WORKER INVITE`, `WORKER JOINED`, `WORKER JOIN
+  REFUSED`, `WORKER REFUSED … signature`), the worker's `<home>/worker/manage.log` (joined, join refused).
+
+`join` saves the primary's address, pin, certificate, token and the worker's private key in
+`<home>/worker/primary.json` (readable only by you) and hands the worker loop to this computer's
+dashboard service, so it survives daemon restarts and reboots (until `worker stop` or `worker
+leave`). The token is good **only** for the worker's own routes (`/api/worker/*`), only with the
+worker's signature, and only from that computer.
+
+A worker enrolled before join links (plain http, no key) is no longer accepted: revoke it and add it again.
 
 ## Hand it a job
 

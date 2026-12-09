@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import type { WorkerServiceControl, WorkerServiceStatus } from './job-routes.ts'
-import { isWorkerPaused, loadPrimary, runWorker, type RunDeps, type WorkerManageDeps } from './worker-agent.ts'
+import { isWorkerPaused, joinPrimary, loadPrimary, runWorker, type RunDeps, type WorkerManageDeps } from './worker-agent.ts'
 
 export interface WorkerServiceOpts {
   home: string
@@ -27,6 +27,9 @@ export interface WorkerServiceOpts {
   manage?: WorkerManageDeps
   waitS?: number
   log?: (line: string) => void
+  /** Certificate check at join (tests: a fake network). */
+  probe?: Parameters<typeof joinPrimary>[1]['probe']
+  now?: () => number
 }
 
 async function defaultBotDirs(home: string): Promise<string[]> {
@@ -50,7 +53,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
   const start: WorkerServiceControl['start'] = async () => {
     if (controller) return { ok: true }
     const primary = await loadPrimary(o.home)
-    if (!primary) return { ok: false, error: 'this computer has not joined a primary: seeyourai worker join <address> --code <code>' }
+    if (!primary) return { ok: false, error: "this computer has not joined a primary: seeyourai worker join '<link>'" }
     if (await isWorkerPaused(o.home)) return { ok: false, error: 'this worker is paused: seeyourai worker start' }
 
     const ac = new AbortController()
@@ -65,6 +68,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
           home: o.home,
           tailnet: o.tailnet ?? localTailnet,
           fetch: o.fetch,
+          now: o.now,
           bins: o.bins,
           ollama: o.ollama,
           env: o.env ?? process.env,
@@ -128,5 +132,14 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
     await start()
   }
 
-  return { start, stop, status, startIfReady }
+  const join: NonNullable<WorkerServiceControl['join']> = async link => {
+    const r = await joinPrimary(link, { home: o.home, tailnet: o.tailnet ?? localTailnet, fetch: o.fetch, probe: o.probe, now: o.now })
+    if (!r.ok) { log(`join refused: ${r.error}`); return r }
+    log(`joined ${r.url} as '${r.name}'`)
+    const s = await start()
+    if (!s.ok) lastError = s.error
+    return { ok: true, name: r.name, url: r.url }
+  }
+
+  return { start, stop, status, startIfReady, join }
 }

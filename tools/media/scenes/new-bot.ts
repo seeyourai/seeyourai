@@ -2,6 +2,7 @@
 // the pictures are of the form before the button.
 
 import { shot, type Scene } from '../scene-kit.ts'
+import { EXAMPLE_LINK } from './computers.ts'
 
 const FILL = `(() => {
   const type = (id, v) => {
@@ -38,7 +39,24 @@ const SETUP_BRAIN_NOW = {
 }
 const SETUP_BRAIN = { motion: 'reduce', answer: { '**/api/setup': SETUP_BRAIN_NOW }, ready: `!!document.querySelector('[data-testid=brain-step]')`, trim: true } as const
 
+// The setup page of a computer that is to be a worker: the join link from the main computer's
+// Add worker, pasted (example values only).
+const SETUP_JOIN = {
+  ...SETUP_BRAIN,
+  ready: `${SETUP_BRAIN.ready} && !!document.getElementById('su-join-link')`,
+  act: `(() => {
+    const el = document.getElementById('su-join-link')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(EXAMPLE_LINK)})
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`,
+  then: `!document.querySelector('[data-testid=join-as-worker] button[type=submit]').disabled`,
+  clip: '[data-testid="join-as-worker"]',
+  trim: false,
+} as const
+
 export const scenes: Scene[] = [
+  shot('setup-join-worker-phone', 'Setup on a phone: make this computer a worker by pasting a join link', 'new-bot-signed-out', { ...SETUP_JOIN, path: '/setup', size: [390, 720] }),
+  shot('setup-join-worker-desktop', 'Setup on a computer: make this computer a worker by pasting a join link', 'new-bot-signed-out', { ...SETUP_JOIN, path: '/setup', size: [900, 900] }),
   // Not signed in: it is made but not started, and the page says why and how to sign in.
   shot('new-bot-not-signed-in', 'New bot, not signed in to Claude: what happens and how to sign in', 'new-bot-signed-out', { ...form, size: [900, 1500] }),
   shot('new-bot-signed-in', 'New bot, signed in to Claude', 'new-bot-signed-in', { ...form, size: [900, 1500] }),
