@@ -3,44 +3,73 @@
 // page (card-ids.ts). DOM-free, so the dashboard's Mail view and the chat
 // bubbles share it and the tests render it directly.
 
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { splitLinks } from '../chat-links.ts'
 import { splitInlineCode } from '../chat-code.ts'
 import { splitCardIds, type CardIds } from '../card-ids.ts'
-import { taskHref } from '../bot-tabs.ts'
+import { splitMentions } from '../chat-mentions.ts'
+import { botTabHref, taskHref } from '../bot-tabs.ts'
+import { namesVersion, registeredBotNames, subscribeNames } from '../bot-identity.ts'
+import type { BotNames } from '../../lib/bot/bot-resolve.ts'
 import { Link } from './bot-parts.tsx'
 import { holdFocus, previewCard } from '../card-preview.ts'
 import { useBotBoard } from '../useBotBoard.ts'
 import { useWide } from './RightNow.tsx'
 import { CardHover } from './CardHover.tsx'
 
-function render(text: string, cards: CardIds | undefined, bot: string | undefined, peek = false): ReactNode[] {
-  // `inline code` is set apart first, so an address or card id inside it stays plain code.
-  return splitInlineCode(text).flatMap<ReactNode>((c, k) => c.kind === 'code'
-    ? [<code key={`c${k}`} className="chat-inline-code">{c.code}</code>]
-    : renderLinks(c.text, cards, bot, `${k}.`, peek))
+function renderMentions(text: string, bots: readonly BotNames[], at: string): ReactNode[] {
+  if (bots.length === 0 || !text.includes('@')) return [text]
+  return splitMentions(text, bots).map((m, k) => m.kind === 'mention'
+    ? (
+      <Link
+        key={`${at}m${k}`}
+        className="chat-mention inline-flex items-center rounded bg-brand/12 px-1 py-0.5 font-medium text-brand hover:underline"
+        to={botTabHref(m.bot, 'chat')}
+        data-testid="chat-mention"
+        data-mention-bot={m.bot}
+        title={m.displayName ? `${m.displayName} (@${m.username})` : `@${m.username}`}
+      >
+        {m.text}
+      </Link>
+    )
+    : m.text)
 }
 
-function renderLinks(text: string, cards: CardIds | undefined, bot: string | undefined, at: string, peek: boolean): ReactNode[] {
+function render(text: string, cards: CardIds | undefined, bot: string | undefined, bots: readonly BotNames[], peek = false): ReactNode[] {
+  // `inline code` is set apart first, so an address, card id, or @mention inside it stays plain code.
+  return splitInlineCode(text).flatMap<ReactNode>((c, k) => c.kind === 'code'
+    ? [<code key={`c${k}`} className="chat-inline-code">{c.code}</code>]
+    : renderLinks(c.text, cards, bot, bots, `${k}.`, peek))
+}
+
+function renderLinks(text: string, cards: CardIds | undefined, bot: string | undefined, bots: readonly BotNames[], at: string, peek: boolean): ReactNode[] {
   return splitLinks(text).map((p, i) => {
     if (p.kind === 'link') return <a key={at + i} className="chat-link" href={p.href} target="_blank" rel="noopener noreferrer">{p.text}</a>
-    if (!cards || !bot) return p.text
+    if (!cards || !bot) return renderMentions(p.text, bots, `${at}${i}.`)
     return splitCardIds(p.text, cards).map((c, j) => c.kind === 'card'
       ? (peek
         ? <CardHover key={`${at}${i}.${j}`} bot={bot} id={c.id}><Link className="chat-link" to={taskHref(bot, c.id)} onMouseDown={e => holdFocus(e, bot)} onClick={e => previewCard(e, bot, c.id)}>{c.text}</Link></CardHover>
         : <Link key={`${at}${i}.${j}`} className="chat-link" to={taskHref(bot, c.id)} onMouseDown={e => holdFocus(e, bot)} onClick={e => previewCard(e, bot, c.id)}>{c.text}</Link>)
-      : c.text)
+      : renderMentions(c.text, bots, `${at}${i}.${j}.`))
   })
 }
 
 /** The same, reading the bot's board for its prefixes and which cards exist (one poll per bot, shared). */
-function WithCards({ text, bot }: { text: string; bot: string }) {
+function WithCards({ text, bot, bots }: { text: string; bot: string; bots: readonly BotNames[] }) {
   const { data: board } = useBotBoard(bot)
   const cards = useMemo<CardIds | undefined>(() => board?.exists && board.prefix
     ? { prefix: board.prefix, aliases: board.prefixAliases ?? [], ids: board.tasks.map(t => t.id) }
     : undefined, [board])
   const wide = useWide()
-  return <>{render(text, cards, bot, wide)}</>
+  return <>{render(text, cards, bot, bots, wide)}</>
+}
+
+/** Subscribe to registered bot names only when the text actually contains `@`. */
+function WithRegisteredMentions({ text, bot }: { text: string; bot?: string }) {
+  useSyncExternalStore(subscribeNames, namesVersion, namesVersion)
+  const bots = registeredBotNames()
+  if (bot) return <WithCards text={text} bot={bot} bots={bots} />
+  return <>{render(text, undefined, undefined, bots)}</>
 }
 
 /**
@@ -49,10 +78,15 @@ function WithCards({ text, bot }: { text: string; bot: string }) {
  * the href is the parsed http(s) URL. In a chat bubble a tap on a link is the
  * link's: the double-tap 👍 ignores it (ChatThread's ownGesture). Given the
  * `bot` whose chat it is, a card id of that bot's board is a link too, opening
- * the card's page inside the app.
+ * the card's page inside the app; known `@username` mentions link to that agent's chat.
  */
-export function LinkedText({ text, links, bot }: { text: string; links: boolean; bot?: string }) {
+export function LinkedText({ text, links, bot, bots: givenBots }: { text: string; links: boolean; bot?: string; bots?: readonly BotNames[] }) {
   if (!links) return <>{splitInlineCode(text).map((c, i) => (c.kind === 'code' ? <code key={i} className="chat-inline-code">{c.code}</code> : c.text))}</>
-  if (bot) return <WithCards text={text} bot={bot} />
-  return <>{render(text, undefined, undefined)}</>
+  if (givenBots) {
+    if (bot) return <WithCards text={text} bot={bot} bots={givenBots} />
+    return <>{render(text, undefined, undefined, givenBots)}</>
+  }
+  if (text.includes('@')) return <WithRegisteredMentions text={text} bot={bot} />
+  if (bot) return <WithCards text={text} bot={bot} bots={[]} />
+  return <>{render(text, undefined, undefined, [])}</>
 }

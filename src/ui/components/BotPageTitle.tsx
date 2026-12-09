@@ -5,7 +5,7 @@
 import { BotPicture, type PictureStatus } from './BotPicture.tsx'
 import type { ReactNode } from 'react'
 import { ReachButtons } from './ReachButtons.tsx'
-import { useBotLabel } from '../useBotLabel.ts'
+import { useBotLabel, useBotUsername } from '../useBotLabel.ts'
 
 export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = true, runs, description, menu }: {
   /** The page's bot (`name@host` for one on another computer): what the picture is looked up by. */
@@ -28,12 +28,13 @@ export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = 
 }) {
   const remote = bot.includes('@')
   const shown = useBotLabel(bot, name)
+  const handle = useBotUsername(bot, name)
   return (
     <div data-testid="bot-title" className="flex items-center gap-3 mb-3 max-lg:hidden">
       <BotPicture bot={bot} picture={picture} emoji={emoji} size="lg" className="size-12" status={status} />
       <div className="min-w-0 flex flex-col">
         <h1 className="m-0 min-w-0 flex flex-wrap items-baseline [overflow-wrap:anywhere] text-[22px] leading-tight tracking-[-0.02em]">
-          {shown}<span className="botname-host text-[16px]" {...(shown !== name ? { 'data-testid': 'bot-id' } : {})}>{shown !== name ? `\u00a0${name}` : ''}@{host ?? '…'}</span>
+          {shown}<span className="botname-host text-[16px]" {...(shown !== name ? { 'data-testid': 'bot-id' } : {})}>{shown !== name ? `\u00a0${name}` : ''}@{host ?? '…'}</span>{handle !== name && <span className="botname-host text-[16px]" data-testid="bot-handle">{'\u00a0·\u00a0'}@{handle}</span>}
         </h1>
         {description && <p className="m-0 truncate text-sm text-muted-foreground" data-testid="bot-description">{description}</p>}
         {runs}

@@ -24,6 +24,8 @@
 // is plain (never markers, links or HTML) and attachments are names only.
 
 import { useBotLabel } from '../useBotLabel.ts'
+import { namesVersion, registeredBotNames, subscribeNames } from '../bot-identity.ts'
+import { applyMention, filterMentionCandidates, mentionQueryAt, resolveMentionKey } from '../chat-mentions.ts'
 import { visibleViewportBox } from '../visible-viewport.ts'
 import { BotPicture } from './BotPicture.tsx'
 import {
@@ -479,13 +481,56 @@ export function ChatComposer({
       giveBackFocus()
     }
   }
+  const boxRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null)
+  useSyncExternalStore(subscribeNames, namesVersion, namesVersion)
+  const [cursor, setCursor] = useState(0)
+  const [mentionIdx, setMentionIdx] = useState(0)
+  const [mentionDismissed, setMentionDismissed] = useState<string | null>(null)
+  const liveCursor = () => boxRef.current?.selectionStart ?? Math.min(cursor, draft.length)
+  const mentionMatch = composer && !busy ? mentionQueryAt(draft, Math.min(cursor, draft.length)) : null
+  const mentionKey = mentionMatch ? `${mentionMatch.start}:${mentionMatch.query}` : null
+  const mentionList = mentionMatch && mentionKey !== mentionDismissed
+    ? filterMentionCandidates(mentionMatch.query, registeredBotNames())
+    : []
+  const activeMentionIdx = mentionList.length > 0 ? Math.min(mentionIdx, mentionList.length - 1) : 0
+  const pickMention = (username: string) => {
+    const match = mentionQueryAt(draft, liveCursor())
+    if (!match) return
+    const next = applyMention(draft, match, username)
+    setDraft(next.text)
+    setCursor(next.cursor)
+    setMentionIdx(0)
+    setMentionDismissed(null)
+    queueMicrotask(() => {
+      const el = boxRef.current
+      if (!el) return
+      el.focus({ preventScroll: true })
+      try { el.setSelectionRange(next.cursor, next.cursor) } catch { /* */ }
+    })
+  }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+    const match = composer && !busy ? mentionQueryAt(draft, e.currentTarget.selectionStart ?? draft.length) : null
+    const key = match ? `${match.start}:${match.query}` : null
+    const list = match && key !== mentionDismissed ? filterMentionCandidates(match.query, registeredBotNames()) : []
+    const act = resolveMentionKey(e.key, {
+      shiftKey: e.shiftKey,
+      isComposing: e.nativeEvent.isComposing,
+      query: match?.query ?? '',
+      candidates: list,
+      activeIdx: list.length > 0 ? Math.min(mentionIdx, list.length - 1) : 0,
+    })
+    if (act) {
+      e.preventDefault()
+      if (act.action === 'move') setMentionIdx(act.nextIdx)
+      else if (act.action === 'pick') pickMention(act.username)
+      else if (act.action === 'dismiss') setMentionDismissed(key)
+      return
+    }
     if (e.key === 'Escape' && editing && onCancelEdit) { e.preventDefault(); onCancelEdit(); return }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
   }
 
   // The box is one line tall and grows with what is typed, up to six lines (then it scrolls).
-  const boxRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null)
   useLayoutEffect(() => {
     const el = boxRef.current
     if (!el || el instanceof HTMLInputElement) return
@@ -552,6 +597,28 @@ export function ChatComposer({
           <span className="tiny faint">{busy ? 'Sending…' : composer ? 'Add a caption, then Send' : ''}</span>
         </div>
       )}
+      {composer && mentionList.length > 0 && (
+        <div className="mb-1.5 flex max-h-52 flex-col overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md" role="listbox" aria-label="Mention an agent" data-testid="mention-menu">
+          {mentionList.map((m, i) => {
+            const selected = i === activeMentionIdx
+            return (
+              <button
+                key={m.bot ?? m.name}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                data-testid="mention-option"
+                className={`flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${selected ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60'}`}
+                onMouseDown={e => { e.preventDefault(); pickMention(m.username) }}
+              >
+                <BotPicture bot={m.bot ?? m.name} size="sm" />
+                <span className="min-w-0 truncate font-medium">{m.displayName || m.name}</span>
+                <span className="ml-auto font-mono text-xs text-muted-foreground">@{m.username}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
       <form className={`chat-composer${singleLine ? ' single' : ''}${className ? ` ${className}` : ''}`} onSubmit={send}>
         {attach && (
           <>
@@ -565,9 +632,17 @@ export function ChatComposer({
         )}
         {composer && (singleLine
           ? <Input ref={boxRef as RefObject<HTMLInputElement | null>} type="text" className={`chat-input ${FIELD}`} value={draft} placeholder={ph} enterKeyHint="send" autoComplete="off"
-              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />
+              onChange={e => { setDraft(e.target.value); setCursor(e.target.selectionStart ?? e.target.value.length); setMentionIdx(0); setMentionDismissed(null) }}
+              onSelect={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+              onClick={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+              onKeyUp={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+              onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />
           : <Textarea ref={boxRef as RefObject<HTMLTextAreaElement | null>} className={`chat-input ${FIELD} field-sizing-fixed`} rows={1} value={draft} placeholder={ph}
-              onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />)}
+              onChange={e => { setDraft(e.target.value); setCursor(e.target.selectionStart ?? e.target.value.length); setMentionIdx(0); setMentionDismissed(null) }}
+              onSelect={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+              onClick={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+              onKeyUp={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+              onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />)}
         {(composer || mic || (attach && staged.length > 0)) && (
           <ChatComposerAction text={draft} staged={attach && !editing ? staged.length : 0} mic={editing || busy ? undefined : mic} busy={busy} />
         )}
