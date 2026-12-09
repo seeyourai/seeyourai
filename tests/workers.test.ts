@@ -790,10 +790,26 @@ describe('harness per job', () => {
     const binDir = await temp('harness-bin')
     const fakeAgy = join(binDir, 'agy')
     await writeFile(fakeAgy, `#!/usr/bin/env node
-console.log('Checking repo status');
-console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'All good from agy' }));
+console.log(JSON.stringify({ event: 'init', conversation_id: 'c1', init: { cwd: process.cwd() } }));
+console.log(JSON.stringify({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Checking repo status' } }));
+console.log(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'All good from agy' } }));
 `)
     await chmod(fakeAgy, 0o755)
+    const emptyAgy = join(binDir, 'agy-empty')
+    await writeFile(emptyAgy, '#!/usr/bin/env node\nprocess.exit(0);\n')
+    await chmod(emptyAgy, 0o755)
+    const stderrOnlyAgy = join(binDir, 'agy-stderr')
+    await writeFile(stderrOnlyAgy, `#!/usr/bin/env node
+process.stderr.write('not signed in to Antigravity\\n');
+process.exit(0);
+`)
+    await chmod(stderrOnlyAgy, 0o755)
+    const failAgy = join(binDir, 'agy-fail')
+    await writeFile(failAgy, `#!/usr/bin/env node
+process.stderr.write('auth token expired\\n');
+process.exit(2);
+`)
+    await chmod(failAgy, 0o755)
 
     const daemonNet = tailnet(PRIMARY, [{ ...WORKER, ips: ['127.0.0.1'] }])
     const workerNet = tailnet({ ...WORKER, ips: ['100.64.0.2'] }, [{ ...PRIMARY, ips: ['127.0.0.1'] }])
@@ -849,6 +865,50 @@ console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false
       expect(logs2.some(l => l.includes('Checking repo status'))).toBe(true)
       expect(logs2.some(l => l.includes('done — All good from agy'))).toBe(true)
       expect(logs2.some(l => l.includes('reported'))).toBe(false)
+
+      // 3) Empty output (exit 0, no stdout/stderr) fails loudly.
+      const job3Out: string[] = []
+      const run3 = runJobCli(['run', '--on', 'worker-box', '--harness', 'antigravity', 'Empty test'], {
+        home: primaryHome, port: primary.port, env: {}, cwd: primaryHome, write: s => job3Out.push(s), owner: async () => 'ours', waitS: 1,
+      })
+      const logs3: string[] = []
+      expect(await runWorker({
+        home: workerHome, tailnet: workerNet,
+        bins: { claude: null, antigravity: emptyAgy, grok: null },
+        env: { PATH: process.env.PATH }, userHome: workerHome, botDirs: [],
+        maxJobs: 1, waitS: 0, log: l => logs3.push(l),
+      })).toEqual({ stopped: 'done' })
+      expect(await run3).toBe(1)
+      expect(job3Out.join('')).toContain('antigravity printed nothing; is it signed in / installed?')
+      expect(logs3.some(l => l.includes('failed — antigravity printed nothing; is it signed in / installed?'))).toBe(true)
+
+      // 4) Stderr-only output (exit 0, no stdout) fails with the stderr tail.
+      const job4Out: string[] = []
+      const run4 = runJobCli(['run', '--on', 'worker-box', '--harness', 'antigravity', 'Stderr test'], {
+        home: primaryHome, port: primary.port, env: {}, cwd: primaryHome, write: s => job4Out.push(s), owner: async () => 'ours', waitS: 1,
+      })
+      expect(await runWorker({
+        home: workerHome, tailnet: workerNet,
+        bins: { claude: null, antigravity: stderrOnlyAgy, grok: null },
+        env: { PATH: process.env.PATH }, userHome: workerHome, botDirs: [],
+        maxJobs: 1, waitS: 0, log: () => {},
+      })).toEqual({ stopped: 'done' })
+      expect(await run4).toBe(1)
+      expect(job4Out.join('')).toContain('antigravity printed nothing: not signed in to Antigravity')
+
+      // 5) Non-zero exit fails with exit code and stderr tail.
+      const job5Out: string[] = []
+      const run5 = runJobCli(['run', '--on', 'worker-box', '--harness', 'antigravity', 'Exit code test'], {
+        home: primaryHome, port: primary.port, env: {}, cwd: primaryHome, write: s => job5Out.push(s), owner: async () => 'ours', waitS: 1,
+      })
+      expect(await runWorker({
+        home: workerHome, tailnet: workerNet,
+        bins: { claude: null, antigravity: failAgy, grok: null },
+        env: { PATH: process.env.PATH }, userHome: workerHome, botDirs: [],
+        maxJobs: 1, waitS: 0, log: () => {},
+      })).toEqual({ stopped: 'done' })
+      expect(await run5).toBe(1)
+      expect(job5Out.join('')).toContain('antigravity exited 2: auth token expired')
     } finally {
       primary.stop()
     }
