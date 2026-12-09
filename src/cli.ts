@@ -25,6 +25,7 @@ import { appCommands } from './cli/apps.ts'
 import { planCommands } from './cli/plan.ts'
 import { machineCommands } from './cli/machine.ts'
 import { workerCommands } from './cli/workers.ts'
+import { browserCommands } from './cli/browser.ts'
 import { internalCommands } from './cli/internal.ts'
 
 const help: Command = {
@@ -52,6 +53,7 @@ export const COMMANDS: readonly Command[] = [
   ...planCommands,
   ...machineCommands,
   ...workerCommands,
+  ...browserCommands,
   ...internalCommands,
   help,
 ]
@@ -71,7 +73,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['The board: seeyourai board <verb>', ['board', 'boards']],
   ['Skills library: seeyourai skills <verb>', ['skills']],
   ['Mail', ['mail', 'inbox', 'discover']],
-  ['Dashboard and daemon', ['dashboard', 'daemon', 'tls']],
+  ['Dashboard and daemon', ['dashboard', 'daemon', 'tls', 'browser']],
   ['Sign-in and operator', ['auth', 'admin']],
   ['Apps', ['app', 'provision']],
   ['Worker computers and jobs', ['worker', 'job']],

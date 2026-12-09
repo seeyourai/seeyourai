@@ -64,6 +64,12 @@ describe('show and clear', () => {
     const off = show(empty, { view: '//evil.example' })
     expect(off.ok).toBe(false)
   })
+  test('view "browser" shows the live browser view', () => {
+    const s = ok(show(empty, { view: 'browser', title: 'Browser' }))
+    expect(s).toMatchObject({ v: 1, bot: 'helperbot', rev: 1, epoch: 1, kind: 'browser', title: 'Browser' })
+    expect(parseCanvas(s, 'helperbot')).toEqual(s)
+    expect(readResult(s, [])).toMatchObject({ showing: 'browser', view: 'browser', title: 'Browser' })
+  })
   test('a title is a short heading', () => {
     expect(show(empty, { view: '/schedules', title: 'x'.repeat(81) }).ok).toBe(false)
     expect(show(empty, { view: '/schedules', title: 5 }).ok).toBe(false)

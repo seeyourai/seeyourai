@@ -37,7 +37,7 @@ export interface CanvasState {
   rev: number
   /** Goes up when the content is REPLACED (a new view, a fresh createSurface, a clear), not on an update. */
   epoch: number
-  kind: 'none' | 'view' | 'a2ui'
+  kind: 'none' | 'view' | 'a2ui' | 'browser'
   title?: string
   /** `view`: the path of this dashboard to show (canvas-view.ts). */
   path?: string
@@ -59,6 +59,7 @@ export function parseCanvas(raw: unknown, bot: string): CanvasState {
     const v = checkViewPath(r.path)
     if (v.ok) return { ...base, kind: 'view', path: v.path, ...title }
   }
+  if (r.kind === 'browser') return { ...base, kind: 'browser', ...title }
   if (r.kind === 'a2ui' && Array.isArray(r.messages) && validateA2ui(r.messages).ok) {
     return { ...base, kind: 'a2ui', messages: r.messages as A2uiMessage[], ...title }
   }
@@ -90,6 +91,13 @@ export function applyShow(prev: CanvasState, input: ShowInput, now: Date): Chang
   if (!t.ok) return t
   const base = { v: 1 as const, bot: prev.bot, rev: prev.rev + 1, ts: now.toISOString() }
   if (hasView) {
+    if (input.view === 'browser') {
+      return {
+        ok: true,
+        state: { ...base, epoch: prev.epoch + 1, kind: 'browser', ...(t.title ? { title: t.title } : {}) },
+        note: 'showing the live browser view',
+      }
+    }
     const v = checkViewPath(input.view)
     if (!v.ok) return v
     return {
@@ -221,7 +229,7 @@ export function readResult(state: CanvasState, taps: readonly Tap[]): Record<str
     showing: state.kind,
     ...(state.title ? { title: state.title } : {}),
     set_at: state.ts,
-    ...(state.kind === 'view' ? { view: state.path } : { a2ui: state.messages }),
+    ...(state.kind === 'view' ? { view: state.path } : state.kind === 'browser' ? { view: 'browser' } : { a2ui: state.messages }),
     taps: tapsOnCanvas(state, taps).map(t => ({ name: t.name, surfaceId: t.surfaceId, sourceComponentId: t.sourceComponentId, context: t.context, at: t.ts })),
   }
 }

@@ -984,6 +984,12 @@ export function terminalSocketUrl(bot: string, cols: number, rows: number): stri
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
   return `${scheme}://${location.host}/ws/terminal/${encodeURIComponent(bot)}?cols=${cols}&rows=${rows}`
 }
+
+/** ws(s)://<this origin>/ws/browser/<bot>: owner-only live view of the agent's headless browser. */
+export function browserSocketUrl(bot: string): string {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
+  return `${scheme}://${location.host}/ws/browser/${encodeURIComponent(bot)}`
+}
 /** May this browser use the terminal (commands/terminal-access), and if not, why. */
 export type TermAccess = { allowed: true } | { allowed: false; reason: 'no-session' | 'device-off'; error: string }
 

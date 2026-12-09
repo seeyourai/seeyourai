@@ -28,6 +28,9 @@ import { botNameRoutes } from './bot-rename.ts'
 import { boardRoutes } from './board-routes.ts'
 import { boardsRoutes } from './boards-routes.ts'
 import { canvasRoutes } from './canvas-routes.ts'
+import { browserRoutes } from './browser-routes.ts'
+import type { AgentBrowserManager } from '../lib/browser/agent-browser.ts'
+import type { BrowserHub } from './browser-ws.ts'
 import { createPermissionRoutes } from './permission-routes.ts'
 import { botAdminRoutes, type BotAdminDeps } from './bot-admin-routes.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
@@ -128,6 +131,10 @@ export interface DashboardOpts {
   workerService?: WorkerServiceControl
   /** Whether the daemon's TLS listener is currently serving. */
   tlsServing?: () => boolean
+  /** Per-agent headless browser manager (commands/daemon.ts). */
+  browserManager?: AgentBrowserManager
+  /** Live-view WebSocket hub (commands/browser-ws.ts). */
+  browserHub?: BrowserHub
 }
 
 /** The sign-in page and what it needs, for a router used without the daemon's gate. */
@@ -248,6 +255,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await boardsRoutes(req, url, ctx, opts)) ??
       (await scheduleRoutes(req, url, ctx, { ...opts, harnessDir })) ??
       (await canvasRoutes(req, url, ctx, opts)) ??
+      (await browserRoutes(req, url, ctx, opts)) ??
       (await terminalRoutes(req, url, ctx, opts)) ??
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster, ...(opts.version ? { version: opts.version } : {}) })) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote })) ??
