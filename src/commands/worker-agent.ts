@@ -145,7 +145,7 @@ export interface RunDeps {
   /** The `claude` to run (a test passes a fake script). */
   claudeBin?: string
   /** Override harness binaries (`null` = not installed, for tests). */
-  bins?: Partial<Record<'claude' | 'antigravity' | 'grok', string | null>>
+  bins?: Partial<Record<'claude' | 'antigravity' | 'grok' | 'codex', string | null>>
   /** Override Ollama URL / availability probe (for tests). */
   ollama?: { url?: string; available?: (url: string) => Promise<boolean> }
   /** Allow file:// / local repo paths (tests only; production refuses them). */
@@ -255,6 +255,10 @@ async function resolveJobHarness(harness: JobHarness, d: RunDeps): Promise<{ ok:
     case 'grok': {
       const bin = d.bins && 'grok' in d.bins ? d.bins.grok : findHarnessBin('grok', d.env.PATH, d.userHome)
       return bin ? { ok: true, bin } : { ok: false, error: 'Grok Build (grok) is not installed on this worker' }
+    }
+    case 'codex': {
+      const bin = d.bins && 'codex' in d.bins ? d.bins.codex : findHarnessBin('codex', d.env.PATH, d.userHome)
+      return bin ? { ok: true, bin } : { ok: false, error: 'Codex (codex) is not installed on this worker' }
     }
     case 'ollama': {
       if (!claudeBin) return { ok: false, error: 'Claude Code (claude) is not installed on this worker (needed for ollama)' }

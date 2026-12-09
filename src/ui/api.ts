@@ -90,7 +90,7 @@ export interface FleetBot {
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
   /** Runs another agent tool than Claude Code (Antigravity, Grok Build); absent = Claude Code. */
-  harness?: 'antigravity' | 'grok'
+  harness?: 'antigravity' | 'grok' | 'codex'
   /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
   working?: true
   /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */
@@ -118,7 +118,7 @@ export interface BotModelInfo {
   configured: string | null
   effort: { level: string; source: string }
   /** An Antigravity or Grok Build bot (BOT_HARNESS): the model comes from its hooks. */
-  harness?: 'antigravity' | 'grok'
+  harness?: 'antigravity' | 'grok' | 'codex'
   /** A bot on a provider (Ollama): `configured` is its BOT_PROVIDER_MODEL, and the list is what its Ollama has installed. */
   provider?: boolean
   /** With ?choices=1: the models its tool lists (lib/harness/model-choices.ts); error when the tool could not be run. */
@@ -126,7 +126,7 @@ export interface BotModelInfo {
 }
 
 /** Which tool a bot runs on, and which this computer can run (GET /api/bot/<name>/harness; commands/bot-harness.ts). */
-export type RunsOnId = 'claude-code' | 'antigravity' | 'grok' | 'ollama'
+export type RunsOnId = 'claude-code' | 'antigravity' | 'grok' | 'codex' | 'ollama'
 export interface BotHarnessState {
   bot: string
   current: RunsOnId
@@ -513,7 +513,7 @@ export interface OllamaModel {
 export type ModelList = { ok: true; url: string; models: OllamaModel[] } | { ok: false; url?: string; reason: string }
 export interface ProviderChoice {
   provider: 'claude' | 'ollama'
-  harness?: 'claude-code' | 'antigravity' | 'grok'
+  harness?: 'claude-code' | 'antigravity' | 'grok' | 'codex'
   model?: string
   context?: string
   replies?: string
@@ -532,7 +532,7 @@ export interface NewBotRequest {
   dir?: string
   repo?: string
   provider: 'claude' | 'ollama'
-  harness?: 'claude-code' | 'antigravity' | 'grok'
+  harness?: 'claude-code' | 'antigravity' | 'grok' | 'codex'
   model?: string
   context?: string
   replies?: string
@@ -558,7 +558,7 @@ export interface NewBotInfo {
   host: string
   user: string
   botsFolder: string
-  consent: { claude: string; ollama: string; antigravity?: string; grok?: string }
+  consent: { claude: string; ollama: string; antigravity?: string; grok?: string; codex?: string }
   harnesses?: BotHarnessState['harnesses']
 }
 /** Claude is not signed in on this machine (commands/bot-new.ts): a new bot is made, not started. */

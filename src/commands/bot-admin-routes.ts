@@ -562,7 +562,7 @@ function request(v: unknown): NewBotRequest | null {
     ...(str('id') !== undefined ? { id: str('id') } : {}),
     purpose: str('purpose'), dir: str('dir'), repo: str('repo'),
     provider: provider === 'ollama' ? 'ollama' : 'claude',
-    ...(harness === 'antigravity' || harness === 'grok' || harness === 'claude-code' ? { harness } : {}),
+    ...(harness === 'antigravity' || harness === 'grok' || harness === 'codex' || harness === 'claude-code' ? { harness } : {}),
     model: str('model'), context: str('context'), replies: str('replies'),
     noThinking: b.noThinking === true,
     remoteControl: b.remoteControl !== false,

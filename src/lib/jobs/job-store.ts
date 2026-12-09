@@ -48,7 +48,7 @@ export interface JobCard {
   closed: boolean
 }
 
-export const JOB_HARNESSES = ['claude', 'antigravity', 'grok', 'ollama'] as const
+export const JOB_HARNESSES = ['claude', 'antigravity', 'grok', 'codex', 'ollama'] as const
 export type JobHarness = (typeof JOB_HARNESSES)[number]
 
 export interface Job {

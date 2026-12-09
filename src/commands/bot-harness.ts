@@ -12,18 +12,18 @@ import { join } from 'node:path'
 import { parseEnvFile, setLiveEnvLine, type EnvRecord } from '../lib/bot/env-file.ts'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { withFlagValue } from '../lib/bot/bot-cmd.ts'
-import { ANTIGRAVITY, CLAUDE_CODE, GROK, HARNESS_KEY, harnessOf } from '../lib/harness/harness.ts'
+import { ANTIGRAVITY, CLAUDE_CODE, CODEX, GROK, HARNESS_KEY, harnessOf } from '../lib/harness/harness.ts'
 import { withGrokModel } from '../lib/harness/grok-models.ts'
 import { isModelId, withModelFlag } from '../lib/harness/model-choices.ts'
 import { isOllamaModel } from '../lib/harness/ollama-models.ts'
 import { PROVIDER_KEYS, providerUrl } from '../lib/bot/provider.ts'
 import { listModels, ProviderSaveError, readProviderState, saveProvider, type ProviderPaths } from './bot-provider.ts'
 
-export const RUNS_ON = ['claude-code', 'antigravity', 'grok', 'ollama'] as const
+export const RUNS_ON = ['claude-code', 'antigravity', 'grok', 'codex', 'ollama'] as const
 export type RunsOn = (typeof RUNS_ON)[number]
 
-const LABEL: Record<RunsOn, string> = { 'claude-code': CLAUDE_CODE.label, antigravity: ANTIGRAVITY.label, grok: GROK.label, ollama: 'Ollama' }
-const BINARY: Partial<Record<RunsOn, string>> = { 'claude-code': 'claude', antigravity: 'agy', grok: 'grok' }
+const LABEL: Record<RunsOn, string> = { 'claude-code': CLAUDE_CODE.label, antigravity: ANTIGRAVITY.label, grok: GROK.label, codex: CODEX.label, ollama: 'Ollama' }
+const BINARY: Partial<Record<RunsOn, string>> = { 'claude-code': 'claude', antigravity: 'agy', grok: 'grok', codex: 'codex' }
 
 /** What a tool does not do for a bot, from docs/ANTIGRAVITY.md, docs/GROK.md and docs/OLLAMA.md ("What works"). */
 export interface Lack { key: string; text: string }
@@ -34,6 +34,7 @@ const LACKS: Record<RunsOn, Lack[]> = {
   'claude-code': [],
   antigravity: [TELEGRAM, USAGE, PROMPTS],
   grok: [TELEGRAM, USAGE, PROMPTS],
+  codex: [TELEGRAM, USAGE, PROMPTS],
   ollama: [
     TELEGRAM,
     { key: 'remote-control', text: 'Remote Control stops working.' },
@@ -103,7 +104,7 @@ export function remember(text: string, id: RunsOn, kept: Record<string, string |
 
 const modelInCmd = (id: RunsOn, cmd: string | undefined): string | null => {
   if (!cmd) return null
-  const m = id === 'grok' ? /(?:^|\s)(?:--model|-m)(?:=|\s+)('[^']*'|"[^"]*"|\S+)/.exec(cmd) : /(?:^|\s)--model(?:=|\s+)('[^']*'|"[^"]*"|\S+)/.exec(cmd)
+  const m = id === 'grok' || id === 'codex' ? /(?:^|\s)(?:--model|-m)(?:=|\s+)('[^']*'|"[^"]*"|\S+)/.exec(cmd) : /(?:^|\s)--model(?:=|\s+)('[^']*'|"[^"]*"|\S+)/.exec(cmd)
   return m ? m[1]!.replace(/^['"]|['"]$/g, '') : null
 }
 
@@ -157,10 +158,11 @@ export interface HarnessChoice {
   model?: unknown
 }
 
-const DEFAULT_CMD: Record<'antigravity' | 'grok', string> = { antigravity: ANTIGRAVITY.defaultCmd, grok: GROK.defaultCmd }
+const DEFAULT_CMD: Record<'antigravity' | 'grok' | 'codex', string> = { antigravity: ANTIGRAVITY.defaultCmd, grok: GROK.defaultCmd, codex: CODEX.defaultCmd }
 
 function withModel(id: RunsOn, cmd: string, model: string): string {
   if (id === 'grok') return withGrokModel(cmd, model)
+  if (id === 'codex') return withModelFlag(cmd, '-m', model)
   if (id === 'antigravity') return withModelFlag(cmd, '--model', model)
   return model ? withFlagValue(cmd || 'claude', '--model', model) : withModelFlag(cmd, '--model', '')
 }
@@ -194,7 +196,7 @@ export function applyHarnessToEnv(
 
   const set = (key: string, value: string | null) => { text = setLiveEnvLine(text, key, value) }
   let cmd: string | null = rememberPrev && cmdOwner(to) === cmdOwner(from) ? savedCmd : was.BOT_CMD ?? null
-  if (to === 'antigravity' || to === 'grok') {
+  if (to === 'antigravity' || to === 'grok' || to === 'codex') {
     set(HARNESS_KEY, to)
     for (const k of ['BOT_PROVIDER', ...PROVIDER_KEYS]) set(k, null)
     cmd = cmd || DEFAULT_CMD[to]

@@ -87,7 +87,7 @@ const job: Command = {
   name: 'job',
   startsDaemon: false,
   help: [
-    '  seeyourai job run --on WORKER [--repo URL [--ref BRANCH]] [--harness claude|antigravity|grok|ollama] [--model M] [--card ID] [--timeout 30m] [--detach] "PROMPT"  [whole computer]',
+    '  seeyourai job run --on WORKER [--repo URL [--ref BRANCH]] [--harness claude|antigravity|grok|codex|ollama] [--model M] [--card ID] [--timeout 30m] [--detach] "PROMPT"  [whole computer]',
     '  seeyourai job logs ID [--follow] | status ID | cancel ID | list [--card ID]   follow, check, stop or list jobs',
   ],
   run: async args => {

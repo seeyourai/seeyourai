@@ -39,8 +39,8 @@ describe('harnessOf', () => {
     expect(harnessOf({ BOT_HARNESS: ' agy ' }).harness.kind).toBe('antigravity')
   })
   test('an unknown tool is an error, never a silent Claude Code launch', () => {
-    const c = harnessOf({ BOT_HARNESS: 'codex' })
-    expect(c.error).toContain('BOT_HARNESS=codex')
+    const c = harnessOf({ BOT_HARNESS: 'unknown-tool' })
+    expect(c.error).toContain('BOT_HARNESS=unknown-tool')
   })
 })
 

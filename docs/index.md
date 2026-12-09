@@ -38,6 +38,7 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 - [Ollama](OLLAMA.md): run an agent on a local model instead of your Claude plan (experimental)
 - [Antigravity](ANTIGRAVITY.md): run an agent on Google's Antigravity CLI instead of Claude Code (experimental)
 - [Grok Build](GROK.md): run an agent on xAI's grok CLI instead of Claude Code (experimental)
+- [Codex](CODEX.md): run an agent on OpenAI's Codex CLI instead of Claude Code (experimental)
 
 ## Channels
 
