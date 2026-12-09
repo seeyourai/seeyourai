@@ -114,12 +114,22 @@ export type AuthState = {
    * Absent or false = refused from other devices (pair via QR or use a passkey).
    */
   remoteSignIn?: { pin?: boolean; password?: boolean }
+  /**
+   * Require HTTPS (port 4301) for other devices: plain HTTP answers only this machine
+   * (isDirectLocal) and host-to-host calls. ON by default for new installs, OFF for existing.
+   */
+  httpsOnly?: boolean
   /** Set by loadAuth, never stored: the file is there and cannot be read, so nothing in it is known. */
   damaged?: true
 }
 
 export function remoteSignInMethods(s: Pick<AuthState, 'remoteSignIn'>): { pin: boolean; password: boolean } {
   return { pin: s.remoteSignIn?.pin === true, password: s.remoteSignIn?.password === true }
+}
+
+/** Whether plain HTTP is refused for other devices (default ON for new installs, OFF for existing). */
+export function httpsOnlyOn(s: Pick<AuthState, 'httpsOnly'>): boolean {
+  return s.httpsOnly === true
 }
 
 /** A host let in by `seeyourai auth hosts add`: its tailnet node id, which a rename does not change. */
@@ -209,6 +219,7 @@ const looksLikeState = fits({
   enforce: opt(bool), watch: opt(bool), logoutAllAt: opt(num),
   profile: opt(v => v === 'locked' || v === 'home'), terminal: opt(bool),
   remoteSignIn: opt(fits({ pin: opt(bool), password: opt(bool) })),
+  httpsOnly: opt(bool),
 })
 
 export async function loadAuth(dir: string): Promise<AuthState> {

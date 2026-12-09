@@ -37,6 +37,7 @@ import { parseTrustedCidrs, peerAccessFromEnv } from '../lib/access/peer-access.
 import { ignoredWideningNote, settleAccessProfile, type AccessProfile } from '../lib/access/access-profile.ts'
 import { loginOnlyFromEnv, type LoginOnlyOpts } from '../lib/access/login-only.ts'
 import { authDir, loadAuth, markEnforced, signInMode, terminalOn } from '../lib/access/auth-store.ts'
+import { checkHttpsOnly } from '../lib/access/https-only.ts'
 import { createGate, type Admitted } from '../lib/access/gate.ts'
 import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { createWorkerVerifier } from '../lib/jobs/worker-auth.ts'
@@ -134,6 +135,8 @@ function refusalLogger(): (ip: string | undefined | null, path: string) => void 
 export interface DaemonServer {
   port: number
   url: string
+  /** The TLS listener's port, when HTTPS is serving. */
+  tlsPort?: number
   /** The app talk API's loopback port, when it is listening. */
   appApiPort?: number
   stop: () => void
@@ -207,7 +210,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
             ...(opts.workerService ?? {}),
           })
         : undefined
-  const web = webRoute({ ...opts, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode, terminals, workerService })
+  let tlsServer: { stop: (force?: boolean) => void; port?: number } | undefined
+  const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
+  const web = webRoute({ ...opts, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode, terminals, workerService, tlsServing: () => Boolean(tlsServer) })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -346,6 +351,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     peer: string | undefined,
     s: Upgrader,
     own: () => Response | Promise<Response> | null = () => null,
+    isPlainHttp = false,
   ): Promise<Response | undefined> => {
     // Is the page asking one of ours? Before the gates below, which only see an address.
     const foreign = await guard(req, peer)
@@ -353,6 +359,17 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // The app talk API lives only on its own 127.0.0.1 listener (see commands/app-api).
     if (url.pathname === APP_API_BASE || url.pathname.startsWith(`${APP_API_BASE}/`)) {
       return apiError(404, 'not_found', 'the app API is served on its own loopback port, not this one')
+    }
+    if (isPlainHttp) {
+      const blocked = await checkHttpsOnly({
+        req,
+        url,
+        peer,
+        authDirPath,
+        tlsServing: Boolean(tlsServer),
+        tlsPort: tlsServer?.port ?? tlsPort,
+      })
+      if (blocked) return blocked
     }
     const g = await gate(req, url, peer)
     if ('response' in g) return g.response
@@ -393,13 +410,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         const nonce = url.searchParams.get('nonce') ?? ''
         const proof = daemonKey && isLoopback(peer) && NONCE_RE.test(nonce) ? daemonProof(daemonKey, nonce) : undefined
         // Which process, on which commit: only beside a proof, so only to this home's own commands.
-        return Response.json({ ok: true, service: 'seeyourai', version: opts.version, ...(proof ? { proof, pid: process.pid, sha: startedOn } : {}) })
+        return Response.json({ ok: true, service: 'seeyourai', version: opts.version, ...(proof ? { proof, pid: process.pid, sha: startedOn, tls: Boolean(tlsServer) } : {}) })
       }
       return pastHealthz(req, url, peer, server, () =>
         url.pathname === '/mcp' ? mcp(req)
         : url.pathname === '/healthz' ? Response.json({ ok: true, service: 'seeyourai', version: opts.version })
         : null,
-      )
+      true)
     },
     websocket,
   })
@@ -407,11 +424,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // Optional self-signed HTTPS listener for the mobile app, on its own port (default
   // 4443) and delegating to the same route handler. Starts only when cert and key
   // exist in ~/.seeyourai/tls/.
-  let tlsServer: { stop: (force?: boolean) => void } | undefined
   // Beside another home's service, only ports that were asked for: these are its own.
   const its = daemonUnit()
   const beside = its.file !== null && its.whose !== 'ours'
-  const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
   const tlsDir = join(opts.seeyouraiHome ?? defaultHarnessHome(), 'tls')
 
   const tlsFetch = async (req: Request, s: Upgrader & { requestIP(r: Request): { address: string } | null }) => {
@@ -544,6 +559,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   return {
     port,
     url: `http://localhost:${port}`,
+    ...(tlsServer?.port ? { tlsPort: tlsServer.port } : {}),
     appApiPort: appApi?.port,
     stop: () => {
       clearInterval(renewTimer)

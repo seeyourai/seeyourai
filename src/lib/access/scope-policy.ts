@@ -54,7 +54,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'full', methods: '*', match: new RegExp(`^/api/bot/${BOT}/send-command$`), label: 'bot send-command (tmux)' },
 
   // ---- Owner-only trust / auth / device / MCP routes: 'full' only ----
-  { minScope: 'full', methods: ['POST'], match: /^\/api\/access\/(?:profile|terminal|remote-signin)$/, label: 'access trust settings' },
+  { minScope: 'full', methods: ['POST'], match: /^\/api\/access\/(?:profile|terminal|remote-signin|https-only)$/, label: 'access trust settings' },
   { minScope: 'full', methods: ['POST'], match: /^\/api\/devices\/(?:approve|deny|revoke|capability|scope|rename|short-signin\/(?:add|remove|init))$/, label: 'device management' },
   { minScope: 'full', methods: ['POST'], match: /^\/auth\/(?:pin|password|login\/begin|login\/finish|register\/begin|register\/finish)$/, label: 'auth credentials' },
   { minScope: 'full', methods: '*', match: /^\/mcp(?:\/.*)?$/, label: 'MCP endpoint' },

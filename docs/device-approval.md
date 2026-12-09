@@ -16,7 +16,9 @@ password or passkey is configured, because that is when `/login` is offered.
 Approving, denying and revoking are the owner's: a **signed-in** browser on the
 Access page, or `seeyourai auth devices` in a terminal on the machine, which asks
 for the PIN or password. A program on this machine (a bot) cannot do it. Set `SEEYOURAI_OWNER_NAME=Pat` to show "Ask
-Pat for access".
+Pat for access". On new installs, other devices reach `/login` and `/approve` over HTTPS
+(port 4301): plain HTTP on port 4300 redirects page `GET`s to HTTPS when TLS is serving
+and refuses APIs with `403` (`https-only`).
 
 ## Wiring a notifier agent
 

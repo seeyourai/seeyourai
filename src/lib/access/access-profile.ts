@@ -46,7 +46,11 @@ export async function settleAccessProfile(home: string, fresh: AccessProfile): P
   const state = await updateAuth(authDir(home), s => {
     if (s.profile || s.damaged) return null
     decided = true
-    return { ...s, profile: used ? 'home' : fresh }
+    return {
+      ...s,
+      profile: used ? 'home' : fresh,
+      ...(!used && fresh === 'locked' && s.httpsOnly === undefined ? { httpsOnly: true } : {}),
+    }
   }).catch(() => null)
   return { profile: state ? accessProfile(state) : 'home', decided }
 }

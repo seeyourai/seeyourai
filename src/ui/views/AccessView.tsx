@@ -62,6 +62,10 @@ function ProfilePanel() {
               : 'off (other devices pair or use a passkey)'}
           </strong>
         </p>
+        <p className="small">
+          HTTPS-only for other devices: <strong>{access.httpsOnly ? 'on' : 'off'}</strong>
+          {access.httpsOnly && access.tlsServing === false ? <span className="faint"> (TLS not serving yet)</span> : null}
+        </p>
         {access.owner
           ? <div className="flex flex-wrap gap-2">
               <Button variant="outline" disabled={busy} onClick={() => void run(api.setTerminal(!access.terminal))} data-testid="terminal-switch">
@@ -77,6 +81,15 @@ function ProfilePanel() {
                 data-testid="remote-signin-switch"
               >
                 {access.remoteSignIn?.pin || access.remoteSignIn?.password ? 'Turn remote PIN/password off' : 'Allow remote PIN/password'}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={busy || (!access.httpsOnly && access.tlsServing === false)}
+                title={!access.httpsOnly && access.tlsServing === false ? 'Set up HTTPS first (seeyourai tls setup) so other devices can connect' : undefined}
+                onClick={() => void run(api.setHttpsOnly(!access.httpsOnly))}
+                data-testid="https-only-switch"
+              >
+                {access.httpsOnly ? 'Allow plain HTTP for other devices' : 'Require HTTPS for other devices'}
               </Button>
               {locked && <Button variant="outline" disabled={busy} onClick={() => { if (confirm('Go back to Home? Browsers on this computer and devices on trusted networks get in as sign-in is set.')) void run(api.setProfile('home')) }}>Back to Home</Button>}
             </div>

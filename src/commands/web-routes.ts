@@ -126,6 +126,8 @@ export interface DashboardOpts {
   terminals?: { closeHandle(handle: string, why: string): number }
   /** Background worker loop control (commands/worker-service.ts). */
   workerService?: WorkerServiceControl
+  /** Whether the daemon's TLS listener is currently serving. */
+  tlsServing?: () => boolean
 }
 
 /** The sign-in page and what it needs, for a router used without the daemon's gate. */
@@ -213,7 +215,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     }
     // How locked this computer is, and the owner's switches (access-routes.ts).
     {
-      const r = await accessRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, peerAccess: opts.peerAccess })
+      const r = await accessRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, peerAccess: opts.peerAccess, tlsServing: opts.tlsServing })
       if (r) return r
     }
     // Device approval: request/status (login surface) and the owner's side.
