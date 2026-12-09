@@ -53,6 +53,9 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
   and `accept <id>` to take an idea into the queue (`seeyourai board --help`). It
   keeps the files valid. Every change, however it is made, shows in the board's feed; editing a
   file by hand works too.
+- **Keep the board true as you work, because the person reads it as a timeline.** Put the work on a card before you begin it. `seeyourai board start <id>` the moment you actually start (add `--as WORKER` when a worker or sub-agent does the work), `board note` as you go, and `board done <id>` the moment it is checked and working. If you stop for a while, move it back to To Do (`board move <id> "To Do"`) so the gap shows.
+  Why: the person opens the board's Timeline and Activity to see what was worked on, and when, on every computer. A start or finish you did not record is invisible, and a card left In Progress reads as still being worked on.
+- **Keep In Progress honest:** only what is really being worked on right now.
 - **Give the full id.** `SYA-12` is that task only; `DRAFT-2` is an idea only (never the task numbered 2); a bare number works only if one card has it, else the command lists them and stops. `note`, `show`, `link` and `edit` work on an idea; `start`, `done`, `move` and `queue` do not: `seeyourai board accept DRAFT-n` first.
 - **Your card ids have a prefix of your own** (`SYA-12`, from your name; the file is `backlog/tasks/sya-12 - Title.md`),
   so your ids do not clash with another agent's. `seeyourai board prefix` shows it. The person may rename it
