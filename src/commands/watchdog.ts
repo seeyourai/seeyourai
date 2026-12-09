@@ -37,6 +37,7 @@ import { permissionModeOf } from '../lib/bot/permission-mode.ts'
 import type { StartedFrom } from '../lib/bot/started-from.ts'
 import { crashLoopAlert, exitLine, exitsIn, lastWords, NO_AGENT } from '../lib/bot/last-exit.ts'
 import { logSince } from '../lib/bot/bot-readiness.ts'
+import { syncBillingFiles } from '../lib/bot/billing.ts'
 import { assertProviderLaunchable, noteRunning, providerStateDir, seedProviderConfig } from '../lib/bot/provider.ts'
 import { dropTurn } from './inject.ts'
 import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
@@ -159,6 +160,8 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
     await log(`provider ${ctx.provider.name}: ${ctx.provider.model} at ${ctx.provider.url}. No channel pushes: web messages are typed in, new mail is announced in a typed line, Telegram does not work`)
   }
   await provisionAgentFolder(ctx, log)
+  // The files its --settings names when it bills an API key; removed when it does not (lib/bot/billing.ts).
+  syncBillingFiles(ctx.provider || ctx.harness ? {} : ctx.raw, ctx.seeyouraiHome, ctx.botName)
   await provisionTelegramEnv(ctx)
   await provisionTelegramServer(ctx, log)
   await provisionTelegramPluginOff(ctx, log)

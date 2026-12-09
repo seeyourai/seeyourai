@@ -28,7 +28,7 @@ const SECRET_MASK = '••••• (use --reveal)'
 
 /** A `config list` view of a bot .env: secret values are masked (unless `reveal`),
  *  everything else passes verbatim. The caller adds the `# <path>` header. */
-export function renderConfigList(envText: string, opts: { reveal?: boolean } = {}): string {
+export function renderConfigList(envText: string, opts: { reveal?: boolean; keepMasked?: (key: string) => boolean } = {}): string {
   const out: string[] = []
   for (const line of envText.split('\n')) {
     if (line === '' || line.startsWith('#')) {
@@ -42,7 +42,7 @@ export function renderConfigList(envText: string, opts: { reveal?: boolean } = {
     }
     const k = line.slice(0, eq)
     let v = line.slice(eq + 1)
-    if (!opts.reveal && v !== '') v = isSecretKey(k) ? SECRET_MASK : hideCredentials(v)
+    if ((!opts.reveal || opts.keepMasked?.(k)) && v !== '') v = isSecretKey(k) ? SECRET_MASK : hideCredentials(v)
     out.push(`${k}=${v}`)
   }
   // trim the trailing empty element split() leaves on a newline-terminated file
@@ -170,7 +170,7 @@ export async function removeBot(botsDir: string, name: string): Promise<string> 
 
 // --- config <bot> get|set|unset|list ---------------------------------------
 
-export async function configList(botsDir: string, name: string, opts: { reveal?: boolean } = {}): Promise<string> {
+export async function configList(botsDir: string, name: string, opts: { reveal?: boolean; keepMasked?: (key: string) => boolean } = {}): Promise<string> {
   const f = botEnvPath(botsDir, name)
   if (!(await Bun.file(f).exists())) {
     throw new Error(`no such agent: ${name} (declare it: seeyourai agent add ${name})`)

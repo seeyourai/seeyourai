@@ -1,9 +1,11 @@
 // `seeyourai bot status|info|config|provider|access` and `idle-fit`: how a bot is set up, and
 // changing it.
 
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from '../lib/core/args.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { botEnvPath } from '../lib/bot/bot-roster.ts'
 import { hasSession } from '../lib/system/tmux.ts'
 import { declaredBotDir } from '../lib/bot/config.ts'
 import { providerProjectsRoot } from '../lib/bot/provider.ts'
@@ -24,6 +26,8 @@ import { PROVIDER_USAGE, setProvider, showModels, showProvider } from './provide
 import { cliBypassRefusal, describeMode, PermissionsError, readPermissionState, setPermissions } from '../commands/bot-permissions.ts'
 import { askHidden, askOnce, atTerminal } from './prompt.ts'
 import { SDK_CONFIG_USAGE, sdkConfig } from './sdk-config.ts'
+import { BillingError, describeBilling, readBilling, setBilling } from '../commands/bot-billing.ts'
+import { changesBilling, isBillingKey, type BillTo } from '../lib/bot/billing.ts'
 import { RenameError, renameBot } from '../commands/bot-rename.ts'
 import { renameUsername } from '../commands/bot-username.ts'
 import { cliOwnerRefusal, leadNamed, leadBot, LeadError, leadHasFullScope, setLeadBot, setLeadFullScope } from '../lib/bot/lead-bot.ts'
@@ -78,6 +82,9 @@ const config: Command = {
   run: cmdConfig,
 }
 
+const inAgentSession = (): boolean => Boolean(process.env.BOT_NAME || process.env.CLAUDECODE)
+const BILLING_REFUSAL = "This runs inside an agent's session, and only you can read or change what an agent bills. Do it on your signed-in dashboard, or in your own terminal."
+
 async function cmdConfig(args: string[]): Promise<void> {
   const name = args[0] ?? die('usage: seeyourai agent config <agent> [list|get KEY|set KEY=VAL|unset KEY]')
   const sub = args[1] ?? 'list'
@@ -94,10 +101,19 @@ async function cmdConfig(args: string[]): Promise<void> {
       die(e instanceof Error ? e.message : String(e))
     }
   }
+  if (inAgentSession()) {
+    if (['get', 'set', 'unset', 'rm'].includes(sub) && args[2] && isBillingKey(args[2].split('=')[0]!)) die(BILLING_REFUSAL)
+    // A speed bump, not a lock: an agent runs as your user and can edit the .env file itself.
+    const unsetsCmd = ['unset', 'rm'].includes(sub) && args[2] === 'BOT_CMD'
+    if (unsetsCmd || (sub === 'set' && args[2]?.startsWith('BOT_CMD='))) {
+      const before = parseEnvFile(await readFile(botEnvPath(BOTS_DIR, name), 'utf8').catch(() => '')).BOT_CMD ?? ''
+      if (changesBilling(before, unsetsCmd ? '' : args[2]!.slice('BOT_CMD='.length))) die(BILLING_REFUSAL)
+    }
+  }
   switch (sub) {
     case 'list':
     case 'ls':
-      process.stdout.write((await configList(BOTS_DIR, name, { reveal: args.includes('--reveal') })) + '\n')
+      process.stdout.write((await configList(BOTS_DIR, name, { reveal: args.includes('--reveal'), keepMasked: inAgentSession() ? isBillingKey : undefined })) + '\n')
       return
     case 'get': {
       const key = args[2] ?? die('usage: seeyourai agent config <agent> get KEY')
@@ -329,6 +345,39 @@ async function cmdPermissions(args: string[]): Promise<void> {
   }
 }
 
+const BILLING_USAGE = 'usage: seeyourai agent billing <agent> [plan | api-key [--workspace ID]] [--key-stdin] [--remove-key] [--drop-hand-settings]'
+
+const billing: Command = {
+  name: 'billing',
+  botVerb: true,
+  help: [
+    '  seeyourai agent billing <agent> [plan | api-key [--workspace ID]] [--key-stdin] [--remove-key] [--drop-hand-settings]',
+    '                                       [this agent\'s config] what a Claude Code agent bills: its plan (default) or an Anthropic API key;',
+    '                                       --key-stdin reads the key from stdin (never an argument); --workspace \'\' clears it;',
+    '                                       --drop-hand-settings takes a hand-written --settings out of BOT_CMD; applies on its next restart',
+  ],
+  run: cmdBilling,
+}
+
+async function cmdBilling(args: string[]): Promise<void> {
+  const { positionals, values, bools } = parseArgs(args, { valueFlags: ['workspace'], boolFlags: ['key-stdin', 'remove-key', 'drop-hand-settings'] })
+  const name = positionals[0] ?? die(BILLING_USAGE)
+  const to = positionals[1]
+  if (positionals.length > 2 || (to !== undefined && to !== 'plan' && to !== 'api-key')) die(BILLING_USAGE)
+  const p = { seeyouraiHome: SEEYOURAI_HOME, botsDir: BOTS_DIR, bot: name }
+  try {
+    const asks = to !== undefined || values.workspace !== undefined || bools['key-stdin'] || bools['remove-key'] || bools['drop-hand-settings']
+    if (!asks) return say(describeBilling(await readBilling(p)))
+    // Who pays is the owner's call: not an agent's, its own included.
+    if (process.env.BOT_NAME || process.env.CLAUDECODE) die(`This runs inside an agent's session (${process.env.BOT_NAME}), and only you can change what an agent bills. Do it on your signed-in dashboard, or in your own terminal.`)
+    const key = bools['key-stdin'] ? (await Bun.stdin.text()).trim() : undefined
+    const r = await setBilling(p, { to: to as BillTo | undefined, key, workspace: values.workspace, removeKey: bools['remove-key'], dropHandSettings: bools['drop-hand-settings'] })
+    say([...describeBilling(await readBilling(p)), r.changed ? `Saved in ${join(BOTS_DIR, name)}.env; it applies when ${name} next restarts: seeyourai agent restart ${name}` : 'Nothing to change.'])
+  } catch (e) {
+    die(e instanceof BillingError || e instanceof Error ? e.message : String(e))
+  }
+}
+
 const idleFit: Command = {
   name: 'idle-fit',
   run: cmdIdleFit,
@@ -363,4 +412,4 @@ async function cmdIdleFit(args: string[]): Promise<void> {
   }
 }
 
-export const botConfigCommands: Command[] = [status, info, config, rename, renameId, lead, provider, permissions, access, idleFit]
+export const botConfigCommands: Command[] = [status, info, config, rename, renameId, lead, provider, permissions, billing, access, idleFit]

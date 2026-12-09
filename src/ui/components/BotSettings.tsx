@@ -10,6 +10,7 @@ import { friendlyModel } from '../../lib/claude/model-name.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { ChannelChips, LinksSection } from './bot-badges.tsx'
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, parseBotCmd } from '../botcmd.ts'
+import { BillingPanel } from './BillingPanel.tsx'
 import { ProviderPanel } from './ProviderPanel.tsx'
 import { Pick } from './form-parts.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
@@ -505,6 +506,7 @@ export function BotConfigPanel({ bot, sdk }: { bot: string; sdk?: boolean }) {
         <div className="mt-2.5">
           <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
           {sdk && <SdkPanel bot={bot} edits={edits} onChanged={() => setDirty(true)} />}
+          <BillingPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
           {shownGroups(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
             const telegram = g.title === TELEGRAM_GROUP
