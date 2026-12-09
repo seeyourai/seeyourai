@@ -18,8 +18,8 @@ import { cutLane, dateParts, DEFAULT_SORT, DONE_SHOWN, followedDate, readSort, r
 import { dropIndex, laneCards, moveFor, showsPosition } from '../board-view.ts'
 import { deviceKV } from '../chat-seen.ts'
 import { useTouchDrag } from '../use-touch-drag.ts'
-import { taskHref } from '../bot-tabs.ts'
-import { navigate, usePoll } from '../hooks.ts'
+import { boardViewHref, boardViewOf, taskHref, type BoardViewId } from '../bot-tabs.ts'
+import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card as UiCard } from '@/components/ui/card'
@@ -37,7 +37,11 @@ export { PriorityChip } from './board-chips.tsx'
 
 type Act = (a: BoardAction) => Promise<boolean>
 
-export function BoardTab({ bot, readOnly = false }: { bot: string; readOnly?: boolean }) {
+export function BoardTab({ bot, readOnly = false, viewHref }: {
+  bot: string; readOnly?: boolean
+  /** Where a view switch goes; the default is the bot's own Board page. A page that is not the bot's (the old Boards page) keeps the switch on itself. */
+  viewHref?: (view: BoardViewId) => string
+}) {
   // Another computer is asked less often: each read is a call across the network.
   const poll = usePoll(() => api.board(bot), readOnly ? 30_000 : 15_000, [bot])
   // What a change answered, until the next poll brings the files' own word.
@@ -64,27 +68,35 @@ export function BoardTab({ bot, readOnly = false }: { bot: string; readOnly?: bo
   // A card opens on its own page.
   const onOpen = (id: string) => navigate(taskHref(bot, id))
 
-  // The Board is the default; the Timeline is what changed on it.
-  const [view, setView] = useState<'board' | 'timeline'>('board')
-  useEffect(() => setView('board'), [bot])
-  const onTimeline = view === 'timeline'
-
   if (!board) return poll.error ? <ReadError error={poll.error} remote={readOnly} /> : <div className="spin">Loading the board…</div>
   return (
+    <BoardViews bot={bot} statuses={board.statuses} viewHref={viewHref}
+      notes={<>
+        {error && <ErrorBox error={error} />}
+        {poll.error && !error && (readOnly
+          ? <RemoteNote>{poll.error} Showing the board as it was.</RemoteNote>
+          : <ErrorBox error={`${poll.error}. Showing the last good board.`} />)}
+      </>}>
+      <BoardView bot={bot} board={board} act={act} onOpen={onOpen} sort={sort} onSort={onSort} readOnly={readOnly} />
+    </BoardViews>
+  )
+}
+
+/** The Board / Timeline switch and what it shows: the Board is the default, the Timeline is what changed on it. The address picks the view. */
+export function BoardViews({ bot, statuses, viewHref, notes, children }: {
+  bot: string; statuses: string[]; viewHref?: (view: BoardViewId) => string; notes?: ReactNode; children: ReactNode
+}) {
+  const view = boardViewOf(usePathname())
+  return (
     <>
-      <Tabs value={view} onValueChange={v => setView(v as 'board' | 'timeline')} className="mb-3">
+      <Tabs value={view} activationMode="manual" onValueChange={v => navigate((viewHref ?? (w => boardViewHref(bot, w)))(v as BoardViewId))} className="mb-3">
         <TabsList aria-label="Show the" className="h-10 max-desk:h-11 pointer-coarse:h-11">
           <TabsTrigger value="board" className="px-4">Board</TabsTrigger>
           <TabsTrigger value="timeline" className="px-4">Timeline</TabsTrigger>
         </TabsList>
       </Tabs>
-      {error && <ErrorBox error={error} />}
-      {poll.error && !error && (readOnly
-        ? <RemoteNote>{poll.error} Showing the board as it was.</RemoteNote>
-        : <ErrorBox error={`${poll.error}. Showing the last good board.`} />)}
-      {onTimeline
-        ? <TimelineView bot={bot} statuses={board.statuses} />
-        : <BoardView bot={bot} board={board} act={act} onOpen={onOpen} sort={sort} onSort={onSort} readOnly={readOnly} />}
+      {notes}
+      {view === 'timeline' ? <TimelineView key={bot} bot={bot} statuses={statuses} /> : children}
     </>
   )
 }

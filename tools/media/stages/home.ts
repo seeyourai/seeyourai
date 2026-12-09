@@ -338,7 +338,7 @@ function exampleLongQueue(root: string, now: number): void {
 }
 
 /**
- * The log of card changes (the Board's Timeline, Activity's Work view) for helperbot and researchbot:
+ * The log of card changes (the Board's Timeline, Activity's Tasks view) for helperbot and researchbot:
  * a mix of kinds over three days, some with a reason and some without, made by the bots and from the
  * dashboard. Ids and titles are the example boards' own, so every
  * link opens a card that is there; the ideas and the removed card are the ones that are not cards.

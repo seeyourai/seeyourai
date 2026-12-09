@@ -1,7 +1,3 @@
-// A bot's page: Chat and Activity (the Activity page's list, components/ActivityFeed.tsx, under the
-// bot's permission log; read-only for a bot on another computer), plus the Back-to-chat bar on
-// sub-views (Board, Activity, Schedules, Memory, About, Settings).
-
 import { ArrowLeftIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { usePageSDK } from '../usePageSDK.ts'
@@ -15,10 +11,8 @@ import { StopSpeaking } from './talk-parts.tsx'
 import { ChatSearchBar, ChatSearchButton, type BotChatSearch } from './ChatSearchBar.tsx'
 import { ChatSharedButton, ChatSharedSheet, type BotChatShared } from './ChatSharedSheet.tsx'
 import { ChatFilterMenu, type ChatChannels } from './ChatChannels.tsx'
-import { ActivityFeed } from './ActivityFeed.tsx'
 import { CanvasSplit } from '../canvas/CanvasPane.tsx'
-import { PermissionLog, PermissionPrompts } from './PermissionPrompts.tsx'
-import { SectionStack } from './Section.tsx'
+import { PermissionPrompts } from './PermissionPrompts.tsx'
 import { RightNowSplit } from './RightNow.tsx'
 import { Button } from './ui/button.tsx'
 
@@ -143,18 +137,4 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
     </CanvasSplit>
   )
   return rightNow ? <RightNowSplit bot={bot} full={fill} collapsed={sidePanel?.collapsed} onToggle={sidePanel?.onToggle}>{chat}</RightNowSplit> : chat
-}
-
-/**
- * What the bot did: its chat, Telegram, mail, restarts and problems. The Activity page's list, filtered to it.
- * `readOnly`: a bot on another computer, its list read from there; its permission prompts are
- * answered there, so they are not shown here.
- */
-export function BotActivityTab({ bot, readOnly = false }: { bot: string; readOnly?: boolean }) {
-  return (
-    <SectionStack>
-      {!readOnly && <PermissionLog bot={bot} />}
-      <ActivityFeed bot={bot} />
-    </SectionStack>
-  )
 }

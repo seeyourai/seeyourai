@@ -269,14 +269,57 @@ describe('pages', () => {
   })
 })
 
-describe('Activity\'s views', () => {
-  test('the address names the view', () => {
-    expect(activityViewOf('/activity')).toBe('work')
-    expect(activityViewOf('/activity?view=work')).toBe('work') // an old link
-    expect(activityViewOf('/activity?view=messages')).toBe('messages')
-    expect(activityViewOf('/activity?view=messages#top')).toBe('messages')
-    expect(activityHref('work')).toBe('/activity')
-    expect(activityHref('messages')).toBe('/activity?view=messages')
+describe("Activity's views", () => {
+  test('Tasks is the default at both scopes, and only the Messages URL selects Messages', () => {
+    for (const bot of [undefined, 'helperbot', 'helperbot@demo-mac']) {
+      const base = activityHref('tasks', bot)
+      expect(activityViewOf(base)).toBe('tasks')
+      expect(activityViewOf(`${base}?view=work`)).toBe('tasks') // an old link
+      expect(activityViewOf(`${base}?view=other`)).toBe('tasks')
+      const messages = activityHref('messages', bot)
+      expect(messages).toBe(`${base}?view=messages`)
+      expect(activityViewOf(`${messages}#top`)).toBe('messages')
+    }
+    expect(activityHref('tasks')).toBe('/activity')
+    expect(activityHref('tasks', 'helperbot')).toBe('/bot/helperbot/activity')
+    expect(activityHref('messages', 'helperbot@demo-mac')).toBe('/bot/helperbot%40demo-mac/activity?view=messages')
+  })
+
+  test('a bare Activity page renders Tasks selected and starts reading the timeline', async () => {
+    const { ActivityView } = await import(`../src/ui/${'views/ActivityView.tsx'}`)
+    for (const bot of [undefined, 'helperbot']) {
+      const html = renderToStaticMarkup(createElement(ActivityView, { bot }))
+      expect(html).toMatch(/role="tab" [^>]*aria-selected="true"[^>]*>Tasks</)
+      expect(html).toContain('Reading the timeline')
+      expect(html).not.toContain('Reading activity')
+    }
+  })
+})
+
+describe("the Board tab's views", () => {
+  const render = async (path: string) => {
+    const { BoardViews } = await import(`../src/ui/${'components/BoardTab.tsx'}`)
+    const g = globalThis as unknown as { location?: { pathname: string; search: string } }
+    const old = g.location
+    const [pathname, search = ''] = path.split('?')
+    g.location = { pathname: pathname!, search: search ? `?${search}` : '' }
+    try {
+      return renderToStaticMarkup(createElement(BoardViews, { bot: 'x', statuses: ['To Do', 'Done'] }, createElement('p', null, 'THE-BOARD')))
+    } finally { if (old) g.location = old; else delete g.location }
+  }
+  test('?view=timeline opens on Timeline, and no view opens on Board', async () => {
+    const t = await render('/bot/x/board?view=timeline')
+    expect(t).toMatch(/role="tab" [^>]*aria-selected="true"[^>]*>Timeline</)
+    expect(t).toContain('Reading the timeline')
+    expect(t).not.toContain('THE-BOARD')
+    const b = await render('/bot/x/board')
+    expect(b).toMatch(/role="tab" [^>]*aria-selected="true"[^>]*>Board</)
+    expect(b).toContain('THE-BOARD')
+    expect(b).not.toContain('Reading the timeline')
+  })
+  test('the old Boards page keeps the switch on itself', async () => {
+    const t = await render('/boards?bot=x&view=timeline')
+    expect(t).toMatch(/aria-selected="true"[^>]*>Timeline</)
   })
 })
 

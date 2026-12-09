@@ -1,5 +1,5 @@
 // The trimmed agent chat page: no tab row, right side panel hidden by default, and one menu
-// button at the top right for Board, Activity, Schedules, Search, Shared, source filter, Settings,
+// button at the top right for Timeline, Board, Activity, Schedules, Search, Shared, source filter, Settings,
 // and Show/Hide side panel.
 
 import { COMPOSER_NOISE, shot, type Scene } from '../scene-kit.ts'
@@ -14,7 +14,7 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('.chat-scroll') && !!document.querySelector('[data-testid="topbar-bot"] [data-testid="bot-menu-button"]')`,
     final: `!document.querySelector('[role="tablist"]') && !document.querySelector('[data-testid="right-now"]')`,
   }),
-  shot('chat-trimmed-menu-phone', 'Agent menu open on a phone: Search, Shared, source filter, Board, Activity, Schedules, Memory, About, Settings', 'board', {
+  shot('chat-trimmed-menu-phone', 'Agent menu open on a phone: Search, Shared, source filter, Timeline, Board, Activity, Schedules, Memory, About, Settings', 'board', {
     path: '/bot/helperbot', size: PHONE, motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE,
     ready: `${drawn} && !!document.querySelector('[data-testid="topbar-bot"] [data-testid="bot-menu-button"]')`,
     act: async page => {

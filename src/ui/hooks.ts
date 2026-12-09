@@ -56,7 +56,7 @@ export function usePoll<T>(fn: () => Promise<T>, everyMs = 30_000, deps: unknown
 
 /** Re-render on browser back/forward, so real links and history keep working. */
 export function usePathname(): string {
-  const [path, setPath] = useState(() => location.pathname + location.search)
+  const [path, setPath] = useState(() => typeof location === 'undefined' ? '/' : location.pathname + location.search)
   useEffect(() => {
     const on = () => setPath(location.pathname + location.search)
     addEventListener('popstate', on)

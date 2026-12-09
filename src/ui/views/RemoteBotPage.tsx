@@ -11,7 +11,8 @@
 import type { BotBrief } from '../api.ts'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { BotActivityTab, BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
+import { ActivityView } from './ActivityView.tsx'
+import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
 import { BotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
 import { AgendaView } from './AgendaView.tsx'
@@ -86,7 +87,7 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
           <>
             <div className="mb-3"><ReadOnlyNote host={host} /></div>
             {tab === 'board' ? <BoardTab bot={bot} readOnly />
-              : tab === 'activity' ? <BotActivityTab bot={bot} readOnly />
+              : tab === 'activity' ? <ActivityView bot={bot} readOnly />
               : tab === 'schedules' ? <AgendaView bot={bot} readOnly />
               : null}
           </>

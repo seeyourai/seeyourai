@@ -58,7 +58,7 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
   return (
     <div className="wq" data-testid="work-summary">
       <section data-testid="work-now">
-        <div className="hosthead"><b>Working on now</b><span className="sp" />{timeline && <Link className="inline-flex items-center min-h-11 px-1 text-[13px] text-dim hover:text-fg" to={activityHref('work')}>Timeline ›</Link>}</div>
+        <div className="hosthead"><b>Working on now</b><span className="sp" />{timeline && <Link className="inline-flex items-center min-h-11 px-1 text-[13px] text-dim hover:text-fg" to={activityHref('tasks')}>Timeline ›</Link>}</div>
         {shown.length === 0 ? <p className="my-0 mx-0.5 text-[13px] text-faint">Nothing in progress.</p> : (
           <div className="botlist">
             {shown.map(b => (

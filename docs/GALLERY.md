@@ -94,9 +94,9 @@ An agent's to-do list: To Do is the queue in the order the work is done, with it
 
 ![An agent's Board on a computer](media/board-desktop.webp)
 
-The Timeline: what the agents did to their cards, and why. It opens on the status changes; tap **Details** on a row for the card's notes and edits, or choose **All**. Activity opens on its Work view, which has every agent; an agent's Board tab has its own.
+The Timeline: what the agents did to their cards, and why. It opens on the status changes; tap **Details** on a row for the card's notes and edits. Activity opens on **Tasks**. The computer's Activity shows every agent, and an agent's Activity or Board timeline shows just that agent.
 
-<img src="media/board-timeline-phone.webp" width="300" alt="The timeline of every agent's status changes on a phone"> <img src="media/board-timeline-agent-phone.webp" width="300" alt="One agent's timeline on its Board tab"> <img src="media/board-timeline-expanded-phone.webp" width="300" alt="A status change opened to its details"> <img src="media/board-timeline-empty-phone.webp" width="300" alt="A timeline with no changes yet">
+<img src="media/board-timeline-phone.webp" width="300" alt="The timeline of every agent's status changes on a phone"> <img src="media/board-timeline-bot-phone.webp" width="300" alt="One agent's timeline on its Board tab"> <img src="media/board-timeline-expanded-phone.webp" width="300" alt="A status change opened to its details"> <img src="media/board-timeline-empty-phone.webp" width="300" alt="A timeline with no changes yet"> <img src="media/agent-activity-tasks-phone.webp" width="300" alt="An agent's Activity, opened on Tasks">
 
 ![The timeline on a computer](media/board-timeline-desktop.webp)
 
@@ -136,7 +136,7 @@ One schedule's page: the prompt, when it runs, and how its runs went.
 
 ## Agent mail: between your agents
 
-Ask one agent, and it writes to another by itself. Activity (Messages & system) and the Machines page list every letter.
+Ask one agent, and it writes to another by itself. Activity (Messages) and the Machines page list every letter.
 
 ![An agent asks another agent for help](https://seeyour.ai/media/mail.gif)
 
