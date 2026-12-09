@@ -34,6 +34,7 @@ import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { PermissionNotice } from '../components/PermissionNotice.tsx'
 import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
 import { ChatSearchButton, useBotChatSearch } from '../components/ChatSearchBar.tsx'
+import { ChatSharedButton, useBotChatShared } from '../components/ChatSharedSheet.tsx'
 import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
 import { BotConfigPanel, BotLinksPanel, BotSkillsPanel, ChannelStatusPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
 import { AgendaView } from './AgendaView.tsx'
@@ -62,6 +63,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
   // The Chat tab's filter lives in the tab row, so the page holds it; read only while Chat is open.
   const channels = useChatChannels(tab === 'chat' ? bot : null)
   const chatSearch = useBotChatSearch(bot)
+  const chatShared = useBotChatShared(bot)
   const [removed, setRemoved] = useState<{ bot: string; did: string[] } | null>(null)
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
   return (
@@ -78,10 +80,10 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
                 <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 {mine?.lead && <FleetRequestCards from={bot} />}
-                <BotTabBar bot={bot} tab={tab} end={tab === 'chat' ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />
+                <BotTabBar bot={bot} tab={tab} end={tab === 'chat' ? <><ChatSharedButton bot={bot} shared={chatShared} /><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />
               </>
             )}
-            {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} filterHere={embed} rightNow={!embed} fill={!embed} />}
+            {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} />}
             {tab === 'board' && <BoardTab bot={bot} />}
             {tab === 'activity' && <BotActivityTab bot={bot} />}
             {tab === 'schedules' && <AgendaView bot={bot} />}

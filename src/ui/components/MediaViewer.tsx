@@ -67,7 +67,7 @@ export function MediaViewer({ items, index, onIndex, onClose, over }: MediaViewe
   if (!item) return null
   const label = item.label ?? item.name
   return (
-    <div className="chat-viewer" role="dialog" aria-modal="true" aria-label={item.kind === 'video' ? 'Video' : 'Picture'}>
+    <div className="chat-viewer pointer-events-auto" role="dialog" aria-modal="true" aria-label={item.kind === 'video' ? 'Video' : 'Picture'}>
       <div className="chat-viewer-stage" ref={stageRef}>
         {bad ? (
           <div className="chat-viewer-bad" ref={el => { mediaRef.current = el }}>

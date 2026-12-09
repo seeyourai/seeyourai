@@ -16,6 +16,7 @@ import { BoardTab } from '../components/BoardTab.tsx'
 import { AgendaView } from './AgendaView.tsx'
 import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
 import { ChatSearchButton, useBotChatSearch } from '../components/ChatSearchBar.tsx'
+import { ChatSharedButton, useBotChatShared } from '../components/ChatSharedSheet.tsx'
 import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { remoteParts, remoteReachNote, remoteTabNote, remoteTabs, type BotTab } from '../bot-tabs.ts'
@@ -44,6 +45,7 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
   // Read only while the Chat tab is open (null reads nothing); `can` turns on once that computer answers.
   const channels = useChatChannels(parts && tab === 'chat' ? bot : null)
   const chatSearch = useBotChatSearch(bot)
+  const chatShared = useBotChatShared(bot)
   if (!parts) return null
   const { bot: name, host } = parts
   const down = remoteReachNote(host, listed, entry)
@@ -59,13 +61,13 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
         <>
           <BotPageTitle bot={bot} name={name} host={host} picture={entry?.picture} emoji={entry?.emoji}
             status={listed ? status : undefined} reach={!down} runs={!down && entry ? <BotRuns bot={entry} /> : undefined} />
-          {!down && <BotTabBar bot={bot} tab={tab} tabs={remoteTabs()} end={chat ? <><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />}
+          {!down && <BotTabBar bot={bot} tab={tab} tabs={remoteTabs()} end={chat ? <><ChatSharedButton bot={bot} shared={chatShared} /><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />}
         </>
       )}
       {oldText && <div className="small muted mb-3" data-testid="old-version">{oldText}</div>}
       {down ? <div className="note small muted" data-testid="remote-note">{down}</div>
         : elsewhere ? <div className="note small muted" data-testid="remote-note">{elsewhere}</div>
-        : chat ? <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} filterHere={embed} fill={!embed} />
+        : chat ? <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} fill={!embed} />
         : shown ? (
           // Board, Activity and Schedules, read from that computer: said once, above the tab, so it
           // shows while it loads and when that computer cannot answer too.
