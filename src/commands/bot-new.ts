@@ -393,7 +393,10 @@ yourself. It shows on your page in the dashboard (the Board
 tab), so use it instead of a task list of your own. Prefer \`seeyourai board\` for changing cards (\`list\`,
 \`add\`, \`start\`, \`note\`, \`done\`, \`move\`, \`edit\`): every change shows in the board's feed. Give
 every piece of work a card before you start it. A card is In Progress only while you are working on it.
-Add a short note as the work goes ("tests passing", "PR opened"). On your own, work from the queue.
+Add a short note as the work goes ("tests passing", "PR opened"). \`start\` the moment you begin
+(\`--as WORKER\` for a worker), \`done\` the moment it is verified, and move it back to To Do if you pause:
+your owner reads the board's Timeline to see what was done and when, and an unrecorded start or finish is
+invisible. On your own, work from the queue.
 The seeyourai skill has the details.
 
 ## First conversation
