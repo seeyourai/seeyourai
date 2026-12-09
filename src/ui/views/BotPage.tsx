@@ -27,14 +27,17 @@ import { useBots } from '../useBotList.ts'
 import { statusOfState } from '../bot-status.ts'
 import { useBotState } from '../components/bot-parts.tsx'
 import { botTabHref, type BotTab } from '../bot-tabs.ts'
-import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
+import { BotActivityTab, BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
+import { BotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
 import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { PermissionNotice } from '../components/PermissionNotice.tsx'
-import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
-import { ChatSearchButton, useBotChatSearch } from '../components/ChatSearchBar.tsx'
-import { ChatSharedButton, useBotChatShared } from '../components/ChatSharedSheet.tsx'
+import { useWide } from '../components/RightNow.tsx'
+import { readCollapsed, writeCollapsed } from '../right-now.ts'
+import { useChatChannels } from '../components/ChatChannels.tsx'
+import { useBotChatSearch } from '../components/ChatSearchBar.tsx'
+import { useBotChatShared } from '../components/ChatSharedSheet.tsx'
 import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
 import { BotConfigPanel, BotLinksPanel, BotSkillsPanel, ChannelStatusPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
 import { AgendaView } from './AgendaView.tsx'
@@ -64,6 +67,18 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
   const channels = useChatChannels(tab === 'chat' ? bot : null)
   const chatSearch = useBotChatSearch(bot)
   const chatShared = useBotChatShared(bot)
+  const wideOn = useWide()
+  const [sideCollapsed, setSideCollapsed] = useState(() => readCollapsed())
+  const toggleSidePanel = () => setSideCollapsed(c => { writeCollapsed(!c); return !c })
+  const menuConfig: BotMenuConfig = {
+    bot,
+    tab,
+    chatSearch,
+    chatShared,
+    channels,
+    sidePanel: { open: !sideCollapsed, toggle: toggleSidePanel, available: wideOn },
+  }
+  useProvideBotMenu(embed ? null : menuConfig)
   const [removed, setRemoved] = useState<{ bot: string; did: string[] } | null>(null)
   if (removed?.bot === bot) return <Removed bot={bot} did={removed.did} />
   return (
@@ -75,15 +90,15 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
             {!embed && (
               <>
                 <BotPageTitle bot={bot} name={inv.bot} host={host ?? null} status={live.state ? PICTURE_STATUS[statusOfState(live.state.state)] : undefined}
-                  description={mine?.description} runs={<BotRuns bot={mine} />} />
+                  description={mine?.description} runs={<BotRuns bot={mine} />} menu={<BotPageMenu {...menuConfig} />} />
                 {tab !== 'settings' && showPictureNudge({ listed: !!list.data, chosen: !!picture, dismissed: false }) && <PictureNudge bot={bot} />}
                 <BotBanner live={live} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 <PermissionNotice permissions={mine?.permissions} settings={tab === 'settings' ? undefined : botTabHref(bot, 'settings')} />
                 {mine?.lead && <FleetRequestCards from={bot} />}
-                <BotTabBar bot={bot} tab={tab} end={tab === 'chat' ? <><ChatSharedButton bot={bot} shared={chatShared} /><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />
+                {tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} />}
               </>
             )}
-            {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} />}
+            {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}
             {tab === 'board' && <BoardTab bot={bot} />}
             {tab === 'activity' && <BotActivityTab bot={bot} />}
             {tab === 'schedules' && <AgendaView bot={bot} />}

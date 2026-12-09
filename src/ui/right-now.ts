@@ -114,7 +114,7 @@ export function whenText(at: RightNowCard['at'], now: number): string {
   return at.kind === 'finished' ? tail : `${at.kind} ${tail}`
 }
 
-/** Whether the panel was folded away on this device; anything unreadable is open. */
+/** Whether the panel is hidden on this device. A wide screen shows it until it is hidden there; anything unreadable is open. */
 export function readCollapsed(store?: Pick<Storage, 'getItem'> | null): boolean {
   try {
     const s = store === undefined ? (typeof localStorage === 'undefined' ? null : localStorage) : store

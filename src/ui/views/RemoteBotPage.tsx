@@ -11,15 +11,16 @@
 import type { BotBrief } from '../api.ts'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { BotActivityTab, BotChatTab, BotTabBar } from '../components/BotTabs.tsx'
+import { BotActivityTab, BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
+import { BotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
 import { BoardTab } from '../components/BoardTab.tsx'
 import { AgendaView } from './AgendaView.tsx'
-import { ChatFilterMenu, useChatChannels } from '../components/ChatChannels.tsx'
-import { ChatSearchButton, useBotChatSearch } from '../components/ChatSearchBar.tsx'
-import { ChatSharedButton, useBotChatShared } from '../components/ChatSharedSheet.tsx'
+import { useChatChannels } from '../components/ChatChannels.tsx'
+import { useBotChatSearch } from '../components/ChatSearchBar.tsx'
+import { useBotChatShared } from '../components/ChatSharedSheet.tsx'
 import { BotRuns } from '../components/BotRuns.tsx'
 import { BotPageTitle } from '../components/BotPageTitle.tsx'
-import { remoteParts, remoteReachNote, remoteTabNote, remoteTabs, type BotTab } from '../bot-tabs.ts'
+import { remoteParts, remoteReachNote, remoteTabNote, type BotTab } from '../bot-tabs.ts'
 import { oldVersionFor } from '../../lib/bot/started-from.ts'
 import { isEmbed } from '../embed.ts'
 import { ReadOnlyNote } from '../components/basics.tsx'
@@ -46,9 +47,19 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
   const channels = useChatChannels(parts && tab === 'chat' ? bot : null)
   const chatSearch = useBotChatSearch(bot)
   const chatShared = useBotChatShared(bot)
+  const down = parts ? remoteReachNote(parts.host, listed, entry) : null
+  const menuConfig: BotMenuConfig | null = parts && !embed ? {
+    bot,
+    tab,
+    remote: true,
+    disabled: !!down,
+    chatSearch,
+    chatShared,
+    channels,
+  } : null
+  useProvideBotMenu(menuConfig)
   if (!parts) return null
   const { bot: name, host } = parts
-  const down = remoteReachNote(host, listed, entry)
   const elsewhere = remoteTabNote(name, host, tab)
   const status = !entry || down ? 'off' : entry.running ? 'online' : 'off'
   const shown = !down && !elsewhere
@@ -60,8 +71,9 @@ export function RemoteBotView({ bot, tab, listed, entry, embed = false }: {
       {!embed && (
         <>
           <BotPageTitle bot={bot} name={name} host={host} picture={entry?.picture} emoji={entry?.emoji}
-            status={listed ? status : undefined} reach={!down} runs={!down && entry ? <BotRuns bot={entry} /> : undefined} />
-          {!down && <BotTabBar bot={bot} tab={tab} tabs={remoteTabs()} end={chat ? <><ChatSharedButton bot={bot} shared={chatShared} /><ChatSearchButton bot={bot} chat={chatSearch} /><ChatFilterMenu channels={channels} /></> : undefined} />}
+            status={listed ? status : undefined} reach={!down} runs={!down && entry ? <BotRuns bot={entry} /> : undefined}
+            menu={menuConfig ? <BotPageMenu {...menuConfig} /> : undefined} />
+          {!down && tab !== 'chat' && <BotBackToChat bot={bot} tab={tab} />}
         </>
       )}
       {oldText && <div className="small muted mb-3" data-testid="old-version">{oldText}</div>}

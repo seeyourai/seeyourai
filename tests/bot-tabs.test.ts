@@ -14,10 +14,9 @@ import { calendarFor } from '../src/ui/bot-calendar.ts'
 const ui = (f: string) => import(`../src/ui/${f}`)
 type Route = { kind: string; tab: string; bot?: string; botTab?: string; path?: string }
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Route }
-const { BotTabBar } = (await ui('components/BotTabs.tsx')) as { BotTabBar: (p: { bot: string; tab: BotTab; end?: unknown }) => ReactElement }
+const { BotBackToChat } = (await ui('components/BotTabs.tsx')) as { BotBackToChat: (p: { bot: string; tab: BotTab }) => ReactElement }
+const { BotPageMenu } = (await ui('components/BotPageMenu.tsx')) as { BotPageMenu: (p: { bot: string; tab: BotTab; remote?: boolean; disabled?: boolean }) => ReactElement | null }
 const { BotBanner } = (await ui('components/BotAdmin.tsx')) as { BotBanner: (p: { live: never; settings?: string }) => ReactElement }
-type Channels = { can: boolean; filter: string; setFilter: (f: string) => void }
-const { ChatFilterMenu } = (await ui('components/ChatChannels.tsx')) as { ChatFilterMenu: (p: { channels: Channels }) => ReactElement | null }
 const { TerminalLink } = (await ui('views/BotPage.tsx')) as { TerminalLink: (p: { bot: string }) => ReactElement }
 type Entry = { bot: string; running: boolean; remote?: { host: string; bot: string; reachable: boolean; source: 'fleet'; seenAt: string }; picture?: string; emoji?: string }
 const { RemoteBotView } = (await ui('views/RemoteBotPage.tsx')) as { RemoteBotView: (p: { bot: string; tab: BotTab; listed: boolean; entry?: Entry }) => ReactElement }
@@ -87,42 +86,24 @@ describe("a card's page, in the address", () => {
   })
 })
 
-describe('the tab bar', () => {
-  test('seven tabs in order, Chat first, the open one marked', () => {
-    const html = renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'schedules' }))
-    expect(hrefs(html)).toEqual(['/bot/helperbot', '/bot/helperbot/board', '/bot/helperbot/activity', '/bot/helperbot/schedules', '/bot/helperbot/memory', '/bot/helperbot/about', '/bot/helperbot/settings'])
-    expect([...html.matchAll(/>([A-Z][a-z]+)</g)].map(m => m[1])).toEqual(['Chat', 'Board', 'Activity', 'Schedules', 'Memory', 'About', 'Settings'])
-    expect(html.match(/class="[^"]*bot-tab on"[^>]*>([A-Za-z]+)</)?.[1]).toBe('Schedules')
-    expect(html.match(/bot-tab on/g)).toHaveLength(1)
-    // Shared Tabs: one tablist, each tab a link with role=tab, the open one selected and the page's current link.
-    expect(html).toContain('role="tablist"')
-    expect(html.match(/role="tab"/g)).toHaveLength(7)
-    expect(html.match(/aria-selected="true"/g)).toHaveLength(1)
-    expect(html.match(/aria-current="page"/g)).toHaveLength(1)
-    expect(html).not.toContain('<nav')
-    // More tabs than fit on a phone: the right edge fades, and the last one leaves room so it is not faded itself.
-    expect(html).toContain('mask-image:linear-gradient(to_right')
-    expect(html).toContain('last:mr-5')
-    expect(html).toContain('-mb-px')
-  })
-  test("Chat's filter sits at the right of the row: one button that says what shows, no chips, no Talk pill", () => {
-    const menu = (can: boolean, filter = 'all') => createElement(ChatFilterMenu, { channels: { can, filter, setFilter: () => {} } })
-    const html = renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'chat', end: menu(true, 'us') }))
-    expect(html).toMatch(/class="bot-tabs-row [^"]*"/)
-    expect(html).toMatch(/<\/div><div class="bot-tabs-end [^"]*">/)
-    expect(html.split('data-testid="chat-filter"').length - 1).toBe(1)
-    expect(html).toContain('aria-label="Show: Just us"')
+describe('the agent menu and sub-view bar', () => {
+  test('the agent header has one menu button, closed by default, with no tab row', () => {
+    const html = renderToStaticMarkup(createElement(BotPageMenu, { bot: 'helperbot', tab: 'chat' }))
+    expect(html).toContain('data-testid="bot-menu-button"')
+    expect(html).toContain('aria-label="Agent menu"')
     expect(html).toContain('aria-haspopup="menu"')
-    expect(html).toContain('>Just us<')
-    // Closed: the choices are not drawn until it is opened.
-    expect(html).not.toContain('menuitemradio')
-    for (const no of ['chip', 'Talk', '/talk', '🎙']) expect(html).not.toContain(no)
-    // A bot that cannot have other channels: nothing at all.
-    expect(renderToStaticMarkup(menu(false))).toBe('')
-    // Without an end, the bar is just the tabs, as before.
-    expect(renderToStaticMarkup(createElement(BotTabBar, { bot: 'helperbot', tab: 'chat' }))).not.toContain('bot-tabs-row')
+    expect(html).not.toContain('role="tablist"')
+    expect(html).not.toContain('bot-tabs')
+    expect(renderToStaticMarkup(createElement(BotPageMenu, { bot: 'helperbot', tab: 'chat', disabled: true }))).toBe('')
   })
-  test('a bot that is fine says nothing above its tabs below 1024px; trouble still shows', () => {
+  test('sub-views (Board, Activity, Schedules, etc.) have a clear Back to chat link', () => {
+    const html = renderToStaticMarkup(createElement(BotBackToChat, { bot: 'helperbot', tab: 'board' }))
+    expect(hrefs(html)).toEqual(['/bot/helperbot'])
+    expect(html).toContain('data-testid="back-to-chat"')
+    expect(html).toContain('Back to chat')
+    expect(html).toContain('Board')
+  })
+  test('a bot that is fine says nothing above its chat below 1024px; trouble still shows', () => {
     const live = (state: string, trouble?: object) => ({ state: { bot: 'helperbot', state, detail: 'ok', ...(trouble ? { trouble } : {}) }, error: null, gone: false, reload: async () => {} }) as never
     const banner = (state: string) => renderToStaticMarkup(createElement(BotBanner, { live: live(state) }))
     expect(banner('ready')).toMatch(/class="bot-banner [^"]*max-lg:hidden/)
@@ -161,7 +142,7 @@ describe('a bot on another computer', () => {
     expect(remoteReachNote('demo-mac', true, entry(false))).toBe('demo-mac is not answering.')
     expect(remoteReachNote('demo-mac', true, undefined)).toBe('This computer does not know demo-mac.')
   })
-  test('the page: picture, name@host, Call and Text, its four tabs, and the chat itself', () => {
+  test('the page: picture, name@host, Call and the menu button, no tab row, and the chat itself', () => {
     const html = page('chat')
     expect(html).toContain('data-testid="bot-title"')
     expect(html).toContain('data-testid="bot-picture"')
@@ -169,9 +150,9 @@ describe('a bot on another computer', () => {
     expect(html).toContain('>@demo-mac</span>')
     expect(html).toContain('data-testid="reach"')
     expect(html).toContain('Call helperbot on demo-mac')
-    const tabs = [...html.matchAll(/class="[^"]*bot-tab[^"]*"[^>]*href="([^"]*)"/g)].map(m => m[1])
-    expect(tabs).toEqual(['/bot/helperbot%40demo-mac', '/bot/helperbot%40demo-mac/board', '/bot/helperbot%40demo-mac/activity', '/bot/helperbot%40demo-mac/schedules'])
-    expect(html).toMatch(/class="[^"]*bot-tab on"/)
+    expect(html).not.toContain('Text helperbot on demo-mac')
+    expect(html).toContain('data-testid="bot-menu-button"')
+    expect(html).not.toContain('role="tablist"')
     expect(html).not.toContain('remote-note')
     // No Talk pill (Call does that), and no filter until that computer has answered for its other channels.
     expect(html).not.toContain('🎙')
@@ -180,16 +161,17 @@ describe('a bot on another computer', () => {
     // Nothing that belongs to the other computer: no Settings, no terminal, no files.
     for (const no of ['/settings', '/terminal', '/memory', 'Inspecting']) expect(html).not.toContain(no)
   })
-  test('a tab that cannot be shown says so in one line, with the other tabs still there', () => {
+  test('a tab that cannot be shown says so in one line, with a back-to-chat link', () => {
     const html = page('memory')
     expect(html).toContain('This part of helperbot lives on demo-mac. Showing it here is coming.')
-    expect([...html.matchAll(/class="[^"]*bot-tab[^"]*"[^>]*href="([^"]*)"/g)].map(m => m[1])).toHaveLength(4)
-    expect(html).not.toContain('bot-tab on')
+    expect(html).toContain('data-testid="back-to-chat"')
+    expect(html).toContain('data-testid="bot-menu-button"')
   })
-  test('Board, Activity and Schedules: the tab is on, it says it is read-only, and nothing that changes anything is drawn', () => {
+  test('Board, Activity and Schedules: back-to-chat bar, read-only note, and nothing that changes anything is drawn', () => {
     for (const tab of ['board', 'activity', 'schedules'] as const) {
       const html = page(tab)
-      expect([tab, html]).toEqual([tab, expect.stringMatching(new RegExp(`bot-tab on"[^>]*href="/bot/helperbot%40demo-mac/${tab}"`))])
+      expect(html).toContain('data-testid="back-to-chat"')
+      expect(html).toContain('href="/bot/helperbot%40demo-mac"')
       expect(html).toContain('data-testid="read-only-note"')
       expect(html.replace(/<!-- -->/g, '').replace(/&#x27;/g, "'")).toContain("Read-only here. Open demo-mac's dashboard to change it.")
       expect(html).not.toContain('This part of helperbot lives on')
@@ -201,6 +183,7 @@ describe('a bot on another computer', () => {
     expect(html).toContain('demo-mac is not answering.')
     expect(html).not.toContain('bot-tabs')
     expect(html).not.toContain('data-testid="reach"')
+    expect(html).not.toContain('data-testid="bot-menu-button"')
     expect(html).not.toMatch(/Loading|Reading|Inspecting/)
   })
   test('while the list is read: header and chat, nothing said yet about the computer', () => {

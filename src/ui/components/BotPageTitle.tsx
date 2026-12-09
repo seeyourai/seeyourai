@@ -7,7 +7,7 @@ import type { ReactNode } from 'react'
 import { ReachButtons } from './ReachButtons.tsx'
 import { useBotLabel } from '../useBotLabel.ts'
 
-export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = true, runs, description }: {
+export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = true, runs, description, menu }: {
   /** The page's bot (`name@host` for one on another computer): what the picture is looked up by. */
   bot: string
   /** Its ID (the bare name, no `@host`): shown quietly after its display name, and what the buttons use. */
@@ -17,12 +17,14 @@ export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = 
   picture?: string | null
   emoji?: string | null
   status?: PictureStatus
-  /** Show Call and Text (not for a computer that is not answering). */
+  /** Show Call (not for a computer that is not answering). */
   reach?: boolean
   /** What it runs on (BotRuns): a small line under the name. */
   runs?: ReactNode
   /** One-line description under the agent's name. */
   description?: string
+  /** Top-right menu button (BotPageMenu). */
+  menu?: ReactNode
 }) {
   const remote = bot.includes('@')
   const shown = useBotLabel(bot, name)
@@ -37,7 +39,8 @@ export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = 
         {runs}
       </div>
       <span className="flex-auto" />
-      {reach && <ReachButtons bot={name} host={remote && host ? host : undefined} />}
+      {reach && <ReachButtons bot={name} host={remote && host ? host : undefined} showText={false} />}
+      {menu}
     </div>
   )
 }
