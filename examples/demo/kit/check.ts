@@ -9,6 +9,13 @@ const run = (...cmd: string[]): string => {
   try { const p = Bun.spawnSync(cmd, { stdout: 'pipe', stderr: 'ignore', timeout: 4000 }); return p.exitCode === 0 ? p.stdout.toString().trim() : '' } catch { return '' }
 }
 
+/** The product's own tool names (the "Runs on" choices, see RunsOnId in src/ui/api.ts) and the product name.
+ *  An agent on a machine may be named like one; the tool name in a picture is not private. */
+export const BUILT_IN_NAMES = ['claude', 'claude-code', 'claude-agent-sdk', 'antigravity', 'agy', 'grok', 'codex', 'ollama', 'seeyourai']
+
+/** Drop the built-in names, and nothing else, from a list of values to look for. */
+export const withoutBuiltIns = (values: string[]): string[] => values.filter(v => !BUILT_IN_NAMES.includes(v.trim().toLowerCase()))
+
 function machineValues(): string[] {
   const u = userInfo(), v = new Set<string>([u.username, u.homedir, realHome, hostname(), hostname().split('.')[0]!])
   for (const c of [['id', '-F'], ['git', 'config', '--global', 'user.name'], ['git', 'config', '--global', 'user.email'], ['scutil', '--get', 'ComputerName'], ['scutil', '--get', 'LocalHostName']]) v.add(run(...c))
@@ -21,15 +28,16 @@ function machineValues(): string[] {
     }
   } catch { /* no tailscale */ }
   for (const b of run('sh', '-c', 'ls "$HOME/.seeyourai/bots" 2>/dev/null').split('\n')) if (b.endsWith('.env')) v.add(b.slice(0, -4))
-  return [...v].map(s => s.trim()).filter(s => s.length >= 4 && s !== HOST && !/^(localhost|demo|root|user|jokebot|samplebot|weatherbot)$/i.test(s))
+  return withoutBuiltIns([...v].map(s => s.trim())).filter(s => s.length >= 4 && s !== HOST && !/^(localhost|demo|root|user|jokebot|samplebot|weatherbot)$/i.test(s))
 }
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-let patterns: RegExp[] | null = null
+let cached: RegExp[] | null = null
+const toPatterns = (values: string[]) => withoutBuiltIns(values).map(v => new RegExp(`(?<![\\w-])${esc(v)}(?![\\w-])`, 'i'))
 const PRIVATE = /\b(10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+)\b/g
 
 /** The problems in a piece of text, if any. */
-export function leaks(text: string): string[] {
-  patterns ??= machineValues().map(v => new RegExp(`(?<![\\w-])${esc(v)}(?![\\w-])`, 'i'))
+export function leaks(text: string, values?: string[]): string[] {
+  const patterns = values ? toPatterns(values) : (cached ??= toPatterns(machineValues()))
   const out = patterns.filter(p => p.test(text)).map(p => `matches this machine: ${p.exec(text)![0]}`)
   for (const m of text.match(PRIVATE) ?? []) if (m !== IP) out.push(`private address ${m}`)
   for (const m of text.match(/\/(Users|home)\/[\w.-]+/g) ?? []) out.push(`home path ${m}`)
