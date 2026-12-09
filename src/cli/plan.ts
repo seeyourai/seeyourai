@@ -4,6 +4,7 @@
 import { parseArgs } from '../lib/core/args.ts'
 import { planLimits, formatPlanLimits } from '../lib/claude/plan-limits.ts'
 import { agyLimits, formatAgyLimits } from '../lib/harness/agy-limits.ts'
+import { grokLimits, formatGrokLimits } from '../lib/harness/grok-limits.ts'
 import { planAdvice } from '../lib/claude/plan-advice.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import { gatherUsage, formatUsageText } from '../commands/usage.ts'
@@ -27,7 +28,7 @@ const limits: Command = {
   name: 'limits',
   startsDaemon: false,
   help: [
-    '  seeyourai limits [--json] [--fresh] [--advice]   [whole computer] how much of the Claude (and Antigravity, if installed) plan is left',
+    '  seeyourai limits [--json] [--fresh] [--advice]   [whole computer] how much of the Claude (and Antigravity / Grok, if installed) plan is left',
     '        (--advice adds the model-facing steer; an agent asks for this itself via its claude-plan-limits skill)',
     '        (agents are told it at session start by default; PLAN_LIMIT_CONTEXT=off|session|on per agent changes that)',
   ],
@@ -36,9 +37,10 @@ const limits: Command = {
 
 async function cmdLimits(args: string[]): Promise<void> {
   const { bools } = parseArgs(args, { boolFlags: ['json', 'fresh', 'advice'] })
-  const [r, agy] = await Promise.all([
+  const [r, agy, grok] = await Promise.all([
     planLimits({ fresh: bools.fresh }),
     agyLimits({ fresh: bools.fresh }),
+    grokLimits({ fresh: bools.fresh }),
   ])
   // --advice appends the same steer the session hook injects, so asking and being told read
   // identically. always + quietBelow 0: someone who asked wants the answer.
@@ -46,15 +48,18 @@ async function cmdLimits(args: string[]): Promise<void> {
   if (bools.json) {
     const out: Record<string, unknown> = { ...r, ...(advice ? { advice } : {}) }
     if (agy.installed || agy.ok) out.antigravity = agy
+    if (grok.installed || grok.ok) out.grok = grok
     process.stdout.write(JSON.stringify(out, null, 2) + '\n')
   } else {
     const parts = [formatPlanLimits(r)]
     const agyText = formatAgyLimits(agy)
     if (agyText) parts.push(agyText)
+    const grokText = formatGrokLimits(grok)
+    if (grokText) parts.push(grokText)
     if (advice?.text) parts.push(advice.text)
     process.stdout.write(parts.join('\n\n') + '\n')
   }
-  if (!r.ok && !agy.ok) process.exitCode = 1
+  if (!r.ok && !agy.ok && !grok.ok) process.exitCode = 1
 }
 
 // Hook body behind `internal limits-context`. It runs every turn, so it never blocks

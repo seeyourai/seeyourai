@@ -36,6 +36,7 @@ import { CODEX_STATE, codexModelOf } from '../lib/harness/codex.ts'
 import { GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
 import { createAgyModelCache, runAgyModels } from '../lib/harness/agy-models.ts'
 import { agyLimits } from '../lib/harness/agy-limits.ts'
+import { grokLimits } from '../lib/harness/grok-limits.ts'
 import { createGrokModelCache, runGrokModels, withGrokModel } from '../lib/harness/grok-models.ts'
 import { isModelId, withModelFlag, type ModelList } from '../lib/harness/model-choices.ts'
 import { MODEL_CHOICES } from '../ui/botcmd.ts'
@@ -275,12 +276,13 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         projectsRoot: await readFile(botEnvPath(botsDirOf(home), r.name), 'utf8')
           .then(t => declaredProjectsRoot(parseEnvFile(t), home, r.name)).catch(() => undefined),
       })))
-      const [capacity, plan, agyPlan] = await Promise.all([
+      const [capacity, plan, agyPlan, grokPlan] = await Promise.all([
         gatherCapacity({ bots: list, window }),
         planLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
         agyLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
+        grokLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
       ])
-      return Response.json({ ...capacity, plan, agyPlan }, nostore)
+      return Response.json({ ...capacity, plan, agyPlan, grokPlan }, nostore)
     } catch (err) {
       return failed(err)
     }
@@ -293,11 +295,12 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     const refused = requireFull(ctx.access)
     if (refused) return refused
     const home = homeOf(o)
-    const [plan, agyPlan] = await Promise.all([
+    const [plan, agyPlan, grokPlan] = await Promise.all([
       planLimits({ fresh: true, home }),
       agyLimits({ fresh: true, home }),
+      grokLimits({ fresh: true, home }),
     ])
-    return Response.json({ ...plan, agyPlan }, nostore)
+    return Response.json({ ...plan, agyPlan, grokPlan }, nostore)
   }
   // Fleet status per bot. Bots on other hosts are appended as `<bot>@<host>`
   // unless ?local=1, which peers send so hosts never list each other's lists back.

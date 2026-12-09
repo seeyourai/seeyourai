@@ -7,7 +7,7 @@
 // as a warning.
 
 import { useState, type CSSProperties, type ReactNode } from 'react'
-import { api, ApiError, compact, shortModel, type AgyPlanMeter, type Capacity, type CapacityAgentNode, type CapacitySession, type CapacityTokens, type CapacityWindow, type PlanMeter } from '../api.ts'
+import { api, ApiError, compact, shortModel, type Capacity, type CapacityAgentNode, type CapacitySession, type CapacityTokens, type CapacityWindow, type PlanMeter, type ProviderPlanMeter } from '../api.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { Panel, Stat } from '../components/basics.tsx'
 import { modelColor } from '../components/CostTimeline.tsx'
@@ -61,28 +61,57 @@ function MeterRows({ rows }: { rows: Array<{ key: string; label: string; pct: nu
 
 const ageText = (ageSeconds: number) => (ageSeconds < 90 ? 'just now' : `${span(ageSeconds * 1000)} ago`)
 
+const newestProvider = (a: ProviderPlanMeter | undefined, b: ProviderPlanMeter | undefined): ProviderPlanMeter | undefined =>
+  !b ? a : !b.ok ? (a?.ok ? a : b) : !a || !a.ok || Date.parse(b.fetchedAt) > Date.parse(a.fetchedAt) ? b : a
+
+function ProviderMeterSection({ name, meter }: { name: string; meter: ProviderPlanMeter }) {
+  return (
+    <div className="border-t border-line pt-2.5 mt-2.5">
+      <div className="row between mb-1.5">
+        <span className="tiny muted font-medium">{name}</span>
+        {meter.ok && <span className="tiny faint">read {ageText(meter.ageSeconds)}</span>}
+      </div>
+      {meter.ok ? (
+        <MeterRows
+          rows={meter.limits.map(l => ({
+            key: `${l.group}-${l.window}`,
+            label: l.group && l.group !== name ? `${l.group} · ${l.windowLabel}` : l.windowLabel,
+            pct: l.pct,
+          }))}
+        />
+      ) : (
+        <div className="small muted">
+          {meter.error.includes('cache-only')
+            ? <>Not read yet. Run <code>seeyourai limits</code> on this machine, or press Refresh.</>
+            : meter.error}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // The meter as cached (bot sessions keep it warm). Refresh reads it live once, on the daemon,
 // and updates that cache; nothing here reads it live on its own.
-function PlanCard({ plan: polled, agyPlan: agyPolled }: { plan: PlanMeter; agyPlan?: AgyPlanMeter }) {
-  const [refreshed, setRefreshed] = useState<(PlanMeter & { agyPlan?: AgyPlanMeter }) | null>(null)
+function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled }: { plan: PlanMeter; agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter }) {
+  const [refreshed, setRefreshed] = useState<(PlanMeter & { agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter }) | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const newestPlan = (a: PlanMeter, b: PlanMeter | null) =>
     !b || !b.ok ? a : !a.ok || Date.parse(b.fetchedAt) > Date.parse(a.fetchedAt) ? b : a
-  const newestAgy = (a: AgyPlanMeter | undefined, b: AgyPlanMeter | undefined): AgyPlanMeter | undefined =>
-    !b ? a : !b.ok ? (a?.ok ? a : b) : !a || !a.ok || Date.parse(b.fetchedAt) > Date.parse(a.fetchedAt) ? b : a
   const plan = newestPlan(polled, refreshed)
-  const agyPlan = newestAgy(agyPolled, refreshed?.agyPlan)
+  const agyPlan = newestProvider(agyPolled, refreshed?.agyPlan)
+  const grokPlan = newestProvider(grokPolled, refreshed?.grokPlan)
   const refresh = async () => {
     setBusy(true)
     setNote(null)
     try {
       const r = await api.refreshPlan()
       setRefreshed(r)
-      const agy = r.agyPlan
-      const agyErr = agy && (agy.installed || agy.ok) && (!agy.ok || agy.stale) ? `Antigravity: ${agy.error ?? 'no answer'}` : null
+      const providerErr = (name: string, m?: ProviderPlanMeter) =>
+        m && (m.installed || m.ok) && ((!m.ok && !m.unavailable) || (m.ok && m.stale)) ? `${name}: ${m.error ?? 'no answer'}` : null
       const claudeErr = !r.ok || r.stale ? `Claude: ${r.error ?? 'no answer'}` : null
-      if (claudeErr || agyErr) setNote(`Could not read live (${[claudeErr, agyErr].filter(Boolean).join('; ')})`)
+      const errs = [claudeErr, providerErr('Antigravity', r.agyPlan), providerErr('Grok', r.grokPlan)].filter(Boolean)
+      if (errs.length) setNote(`Could not read live (${errs.join('; ')})`)
     } catch (e) {
       setNote(e instanceof ApiError && e.status === 403 ? 'Refresh needs full access on this device.' : `Could not read it live: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
@@ -91,7 +120,10 @@ function PlanCard({ plan: polled, agyPlan: agyPolled }: { plan: PlanMeter; agyPl
   }
   const button = <Button variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>{busy ? 'Reading…' : 'Refresh'}</Button>
   const foot = note && <div className="tiny faint mt-2">{note}</div>
-  const showAgy = Boolean(agyPlan && (agyPlan.ok || agyPlan.installed))
+  const providers = [
+    { name: 'Antigravity', meter: agyPlan },
+    { name: 'Grok', meter: grokPlan },
+  ].filter((p): p is { name: string; meter: ProviderPlanMeter } => Boolean(p.meter && (p.meter.ok || p.meter.installed)))
 
   const claudeRows = plan.ok
     ? [
@@ -101,7 +133,7 @@ function PlanCard({ plan: polled, agyPlan: agyPolled }: { plan: PlanMeter; agyPl
       ]
     : []
 
-  if (!showAgy) {
+  if (!providers.length) {
     if (!plan.ok) {
       return (
         <Card>
@@ -150,29 +182,7 @@ function PlanCard({ plan: polled, agyPlan: agyPolled }: { plan: PlanMeter; agyPl
         )}
       </div>
 
-      {agyPlan && (
-        <div className="border-t border-line pt-2.5 mt-2.5">
-          <div className="row between mb-1.5">
-            <span className="tiny muted font-medium">Antigravity</span>
-            {agyPlan.ok && <span className="tiny faint">read {ageText(agyPlan.ageSeconds)}</span>}
-          </div>
-          {agyPlan.ok ? (
-            <MeterRows
-              rows={agyPlan.limits.map(l => ({
-                key: `${l.group}-${l.window}`,
-                label: `${l.group} · ${l.windowLabel}`,
-                pct: l.pct,
-              }))}
-            />
-          ) : (
-            <div className="small muted">
-              {agyPlan.error.includes('cache-only')
-                ? <>Not read yet. Run <code>seeyourai limits</code> on this machine, or press Refresh.</>
-                : agyPlan.error}
-            </div>
-          )}
-        </div>
-      )}
+      {providers.map(p => <ProviderMeterSection key={p.name} name={p.name} meter={p.meter} />)}
       {foot}
     </CardContent></Card>
   )
@@ -285,7 +295,7 @@ function Body({ c }: { c: Capacity }) {
       </div>
 
       <div className="grid cols2 mt-3">
-        <PlanCard plan={c.plan} agyPlan={c.agyPlan} />
+        <PlanCard plan={c.plan} agyPlan={c.agyPlan} grokPlan={c.grokPlan} />
         <TokenSplit t={c.totals.tokens} />
       </div>
 

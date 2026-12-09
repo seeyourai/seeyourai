@@ -103,6 +103,12 @@ export function writeExampleFleet(p: StagePaths, now = NOW): string[] {
     ],
     fetchedAt: new Date(now - 4 * MIN).toISOString(), ageSeconds: 0, source: 'live', stale: false,
   }))
+  writeFileSync(join(p.home, 'cache', 'grok-limits.json'), JSON.stringify({
+    limits: [
+      { group: 'SuperGrok', window: 'Monthly', windowLabel: 'Monthly', pct: 28, remainingPct: 72, resetsAt: new Date(now + 12 * 24 * H).toISOString() },
+    ],
+    fetchedAt: new Date(now - 4 * MIN).toISOString(), ageSeconds: 0, source: 'live', stale: false,
+  }))
   return ['helperbot', 'notesbot']
 }
 

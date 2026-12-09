@@ -853,7 +853,7 @@ export interface PlanWindow { pct: number; resetsAt: string | null }
 export type PlanMeter =
   | { ok: true; fiveHour: PlanWindow; sevenDay: PlanWindow; limits: Array<{ kind: string; group: string; pct: number; severity: string; resetsAt: string | null; model: string | null; active: boolean }>; plan: string | null; fetchedAt: string; ageSeconds: number; stale: boolean; error?: string }
   | { ok: false; error: string }
-export interface AgyLimitWindow {
+export interface ProviderLimitWindow {
   group: string
   window: string
   windowLabel: string
@@ -861,9 +861,11 @@ export interface AgyLimitWindow {
   remainingPct: number
   resetsAt: string | null
 }
-export type AgyPlanMeter =
-  | { ok: true; installed: true; limits: AgyLimitWindow[]; fetchedAt: string; ageSeconds: number; stale: boolean; error?: string }
-  | { ok: false; installed: boolean; error: string }
+export type ProviderPlanMeter =
+  | { ok: true; installed: true; limits: ProviderLimitWindow[]; fetchedAt: string; ageSeconds: number; stale: boolean; error?: string }
+  | { ok: false; installed: boolean; error: string; unavailable?: boolean }
+export type AgyLimitWindow = ProviderLimitWindow
+export type AgyPlanMeter = ProviderPlanMeter
 export interface Capacity {
   generatedAt: string
   window: CapacityWindow
@@ -877,7 +879,8 @@ export interface Capacity {
   sessions: CapacitySession[]
   takeaways: string[]
   plan: PlanMeter
-  agyPlan?: AgyPlanMeter
+  agyPlan?: ProviderPlanMeter
+  grokPlan?: ProviderPlanMeter
 }
 
 export interface Telemetry {
@@ -1089,7 +1092,7 @@ export const api = {
   setNotifyMode: (bot: string, mode: NotifyMode) => postJSON<NotifySettings>('/api/notify/settings', { bot, mode }),
   capacity: (window: CapacityWindow) => getJSON<Capacity>(`/api/capacity?window=${window}`),
   /** Read the plan meter live, once, and update the cached reading. Full access only. */
-  refreshPlan: () => postJSON<PlanMeter & { agyPlan?: AgyPlanMeter }>('/api/capacity/plan', {}),
+  refreshPlan: () => postJSON<PlanMeter & { agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter }>('/api/capacity/plan', {}),
   /** `bot`: one bot's; a bot on another computer (`bot@host`) is read from there, through this one. */
   calendar: (bot?: string) => getJSON<Calendar>(`/api/calendar${bot ? `?bot=${encodeURIComponent(bot)}` : ''}`),
   scheduleRuns: (days = 7, bot?: string) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}${bot ? `&bot=${encodeURIComponent(bot)}` : ''}`),
