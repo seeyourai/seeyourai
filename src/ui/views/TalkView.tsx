@@ -17,6 +17,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
 import { ChatComposer, ChatThread, type ChatSender } from '../components/ChatThread.tsx'
+import { useChatVoice } from '../components/ChatVoice.tsx'
+import { Button } from '../components/ui/button.tsx'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { setInCall, setTalkBot } from '../useReplyAlert.ts'
 import { ErrorBox } from '../components/basics.tsx'
@@ -25,8 +27,7 @@ import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { detailsHref, wantsCall, withoutCall } from '../links.ts'
 import { autoCallFailed, autoCallStep, CALL_MIC_KEY, callCaption, holdMicStep, readCallMic, routeCallMute, talkScreen, type CallMic } from '../talk-chat.ts'
 import {
-  CallTimer, HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, Orb, RECORDING_WORDS, RecordingBar, SpeakerButton,
-  useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
+  CallTimer, LiveNews, LiveSign, MuteButton, Orb, SpeakerButton, useMuteKey, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
 import {
   canUseTalkHotkey, createTalkHotkey, HOTKEY_HINTS, isCancelKey, isHotkeyRelease, isSendKey, isTalkHotkey, type TalkHotkey,
@@ -37,7 +38,7 @@ import { appBridge, createAppCall, type AppCall, type CallSpeaker } from '../app
 import { chooseTalkBot } from '../talk-bot.ts'
 import { SpeechSetup } from '../components/SpeechSetup.tsx'
 import { CanvasSplit, useCallCanvas } from '../canvas/CanvasPane.tsx'
-import { Captions, micBlocked, micOffWords, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
+import { Captions, micBlocked, MicNote, OwnerStage, PrivacyNote, StopSpeaking, VoicePanel } from '../components/talk-parts.tsx'
 import { TalkHeader, useModelSub, type TalkBot } from '../components/talk-header.tsx'
 import { CallScreen } from '../components/call-screen.tsx'
 import { useShowCallSpeed } from '../components/CallSpeedRow.tsx'
@@ -54,8 +55,6 @@ const FULL_KEY = 'syaTalkFull'
 const CALL_KEY = 'syaTalkCall'
 
 const NO_BOTS: TalkBot[] = []
-/** The composer's mic keeps one picture through a spoken reply: holding it interrupts, so it is still a mic. */
-const MIC_ICONS = { ...MINI_ICON, speaking: <MicIcon /> }
 
 // ---------------------------------------------------------------- the view
 
@@ -165,8 +164,7 @@ export function TalkView() {
   }, [appCall])
   const onSpeaker = useCallback((on: boolean) => { appCall?.setSpeaker(on) }, [appCall])
   // Hold to talk with the recording bar (slide to cancel, slide up to lock), and M mutes the mic in Live.
-  const { onPointerDown, gesture } = useHoldToTalk(sdk, { gesture: true })
-  const held = useHoldGesture(gesture)
+  const { mic, note: voiceNote, onPointerDown, gesture, held, permission, denied } = useChatVoice(sdk, state, avail, true)
   useMuteKey(sdk, { mute: routeMute })
   const now = useWaitClock(state.waitStart)
   // How fast each spoken turn was answered (call-speed.tsx): under the bot's line, tap for where the time went.
@@ -193,33 +191,12 @@ export function TalkView() {
   // ---- render
   const { phase } = state
   const why = micBlocked(state, avail)
-  const blocked = why !== null || !avail?.transcribe.ok || !bot
+  const blocked = why !== null || !avail?.transcribe.ok || !bot || denied
   const webState = botInfo?.channelStates?.find(c => c.name === 'web')
   const liveOn = state.live.on
 
   // Keyboard shortcut (Ctrl+Space): hold to record & release to send, or quick tap (<300ms) to toggle.
-  const micPermRef = useRef<'granted' | 'prompt' | 'denied' | 'unknown'>('unknown')
   const [permNote, setPermNote] = useState<string | null>(null)
-  useEffect(() => {
-    let cancelled = false
-    let permStatus: PermissionStatus | null = null
-    const perms = typeof navigator !== 'undefined' ? navigator.permissions : undefined
-    if (!perms?.query) return
-    void perms.query({ name: 'microphone' as PermissionName }).then(st => {
-      if (cancelled) return
-      permStatus = st
-      const sync = () => {
-        micPermRef.current = st.state
-        if (st.state !== 'prompt') setPermNote(null)
-      }
-      sync()
-      st.onchange = sync
-    }).catch(() => { /* permissions API unavailable for microphone */ })
-    return () => {
-      cancelled = true
-      if (permStatus) permStatus.onchange = null
-    }
-  }, [])
   const sdkRef = useRef(sdk)
   sdkRef.current = sdk
   const gestureRef = useRef(gesture)
@@ -246,8 +223,8 @@ export function TalkView() {
     if (!held.active && hotkey.getPhase() !== 'idle') hotkey.ended()
   }, [held.active, hotkey])
   useEffect(() => {
-    if (permNote && (phase === 'error' || phase === 'recording')) setPermNote(null)
-  }, [permNote, phase])
+    if (permNote && (permission !== 'prompt' || phase === 'error' || phase === 'recording')) setPermNote(null)
+  }, [permNote, permission, phase])
   const hotkeyBusy = phase === 'transcribing' || phase === 'sending' || phase === 'waiting'
   const hotkeyOk = canUseTalkHotkey({ bot, expanded, liveOn, blocked, busy: hotkeyBusy })
   useEffect(() => {
@@ -262,7 +239,7 @@ export function TalkView() {
         if (e.repeat) return
         if (p === 'idle') {
           if (gestureRef.current.getView().active) return
-          if (micPermRef.current === 'prompt') {
+          if (permission === 'prompt') {
             setPermNote(HOTKEY_HINTS.permission)
             void sdkRef.current.talk.start().catch(() => { setPermNote(null) })
             void sdkRef.current.talk.cancel().catch(() => { /* */ })
@@ -289,7 +266,7 @@ export function TalkView() {
       const p = hotkey.getPhase()
       if (!isHotkeyRelease(e, p)) return
       e.preventDefault()
-      if (micPermRef.current !== 'granted' && sdkRef.current.getState().phase === 'starting') {
+      if (permission !== 'granted' && sdkRef.current.getState().phase === 'starting') {
         hotkey.escape()
         return
       }
@@ -307,7 +284,7 @@ export function TalkView() {
       removeEventListener('blur', onBlur)
       document.removeEventListener('visibilitychange', onHidden)
     }
-  }, [hotkeyOk, hotkey])
+  }, [hotkeyOk, hotkey, permission])
 
   const setupEl = <SpeechSetup onHold={() => setSettingUp(true)} onReady={reloadAvail} onClose={() => setSettingUp(false)} />
   // Opened by Call on Home or a bot's page (`call=1` on the address): start Live once, as the
@@ -428,23 +405,12 @@ export function TalkView() {
   // The composer's round button while nothing is typed: the same hold-to-talk as the big button
   // (the Send arrow takes its place once there is text, ChatComposer). During Live it is the mic's mute,
   // with the call's speaker beside it when the app can switch it.
-  const miniWhy = why === 'insecure' ? micOffWords() : null
-  const miniMic = liveOn ? <><SpeakerButton small state={state} speaker={speaker} onToggle={onSpeaker} /><MuteButton small sdk={sdk} state={state} /></> : why === 'no-whisper' ? (
-    <button type="button" className="psdk-mini idle" aria-label="Set up speech" title="Set up speech" aria-expanded={settingUp} onClick={() => setSettingUp(o => !o)}>
-      <MicIcon />
-    </button>
-  ) : (
-    // (The lock rises out of the top of the button's own box.)
-    <span className="psdk-anchor"><HoldButton small sdk={sdk} state={state} icons={MIC_ICONS} onPointerDown={onPointerDown} disabled={blocked} why={miniWhy} title="Hold to talk (Ctrl+Space)" /><LockHint gesture={gesture} /></span>
-  )
+  const miniMic = liveOn ? <><SpeakerButton small state={state} speaker={speaker} onToggle={onSpeaker} /><MuteButton small sdk={sdk} state={state} /></> : mic
   // Just above the composer: the Live sign, the recording bar, or what the page has to say. (What
   // the bot is doing is in the header, and a spoken reply has its own Stop speaking.)
-  const recordingWords = hotkeyHintText ? { ...RECORDING_WORDS, escape: hotkeyHintText } : RECORDING_WORDS
   const miniStatus = liveOn ? <><LiveSign sdk={sdk} state={state} /><LiveNews state={state} /></>
-    : held.active || held.cancelled ? <div className="talk-mini-bar"><RecordingBar gesture={gesture} words={recordingWords} /></div>
-    : permNote ? <div className="psdk-mini-status" aria-live="polite">{permNote}</div>
-    : state.status ? <div className="psdk-mini-status" aria-live="polite">{state.status}</div>
-    : state.live.end ? <div className="psdk-mini-status"><LiveNews state={state} /></div> : null
+    : permNote ? <div className="psdk-mini-status" role="status">{permNote}</div>
+    : voiceNote(hotkeyHintText) ?? (state.live.end ? <div className="psdk-mini-status"><LiveNews state={state} /></div> : null)
   // The mic-on sign stays in view over a full-screen picture.
   const viewerSign = liveOn ? <LiveSign sdk={sdk} state={state} /> : null
   const chatEl = bot ? (
@@ -467,7 +433,9 @@ export function TalkView() {
       composerNote={(
         <>
           <StopSpeaking sdk={sdk} state={state} />
-          {settingUp && !micOn && why !== 'insecure' ? setupEl : miniStatus ?? (why === 'insecure' ? <MicNote /> : null)}
+          {settingUp && !micOn && why !== 'insecure' ? setupEl
+            : why === 'no-whisper' && !micOn ? <Button type="button" variant="ghost" aria-label="Set up speech" onClick={() => setSettingUp(true)}>Set up speech</Button>
+            : miniStatus ?? (why === 'insecure' ? <MicNote /> : null)}
         </>
       )}
       viewerOver={viewerSign}

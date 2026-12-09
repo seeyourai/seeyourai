@@ -17,7 +17,7 @@ import { speak } from './talk-chat.ts'
 
 const BOT = 'helperbot'
 const base = { motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, size: [390, 844] as [number, number] } as const
-const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .psdk-mini:not([disabled])')`
+const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .chat-mic:not([disabled])')`
 /**
  * While a hold records, the buddy's eye rings follow the microphone in real time: two renders of the
  * same page differ by up to ~1,600 px (3 runs, 6 December 2026), and by 3,014 px on a machine under

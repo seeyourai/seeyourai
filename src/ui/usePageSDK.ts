@@ -30,6 +30,8 @@ export interface PageSdkHandle<B extends SdkBot> {
   live: boolean
   /** Older history of the thread, for ChatThread's `history`. */
   chatHistory: ChatHistory
+  loadUntil: (id: string) => Promise<boolean>
+  refreshThread: () => void
   threadError: string | null
   /** GET /api/voice, for the parts of the page that explain what is missing. */
   avail: VoiceAvailability | null
@@ -61,7 +63,7 @@ export function usePageSDK<B extends SdkBot = SdkBot>(o: UsePageSdkOptions<B>): 
   // The bot first, so the thread's lines below are never read against the old bot.
   useEffect(() => { host.setBot(o.bot) }, [host, o.bot])
 
-  const { lines, live, error, refresh, setReactions, more, loadingEarlier, earlierFailed, loadEarlier, seenAt } = useChatThread(o.bot, THREAD)
+  const { lines, live, error, refresh, setReactions, more, loadingEarlier, earlierFailed, loadEarlier, loadUntil, seenAt } = useChatThread(o.bot, THREAD)
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
   host.setCallbacks({
@@ -90,6 +92,6 @@ export function usePageSDK<B extends SdkBot = SdkBot>(o: UsePageSdkOptions<B>): 
     }
   }, [host])
 
-  const state = useSyncExternalStore(sdk.subscribe, sdk.getState)
-  return { sdk, host, state, lines, live, chatHistory: { more, loading: loadingEarlier, failed: earlierFailed, load: loadEarlier, seenAt }, threadError: error, avail: avail.data, reloadAvail: avail.reload }
+  const state = useSyncExternalStore(sdk.subscribe, sdk.getState, sdk.getState)
+  return { sdk, host, state, lines, live, chatHistory: { more, loading: loadingEarlier, failed: earlierFailed, load: loadEarlier, seenAt }, loadUntil, refreshThread: refresh, threadError: error, avail: avail.data, reloadAvail: avail.reload }
 }

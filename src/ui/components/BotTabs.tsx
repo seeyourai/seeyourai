@@ -4,12 +4,14 @@
 
 import { ArrowLeftIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { useChatThread } from '../useChatThread.ts'
+import { usePageSDK } from '../usePageSDK.ts'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_TABS, botTabHref, type BotTab } from '../bot-tabs.ts'
 import { ErrorBox } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { ChatThread } from './ChatThread.tsx'
+import { useChatVoice } from './ChatVoice.tsx'
+import { StopSpeaking } from './talk-parts.tsx'
 import { ChatSearchBar, ChatSearchButton, type BotChatSearch } from './ChatSearchBar.tsx'
 import { ChatSharedButton, ChatSharedSheet, type BotChatShared } from './ChatSharedSheet.tsx'
 import { ChatFilterMenu, type ChatChannels } from './ChatChannels.tsx'
@@ -56,7 +58,9 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
   bot: string; channels: ChatChannels; chatSearch: BotChatSearch; chatShared?: BotChatShared
   filterHere?: boolean; rightNow?: boolean; fill?: boolean; sidePanel?: { collapsed: boolean; onToggle: () => void }
 }) {
-  const { lines, live, error, refresh, more, loadingEarlier, earlierFailed, loadEarlier, loadUntil, seenAt } = useChatThread(bot, THREAD)
+  const { sdk, state, avail, lines, live, chatHistory, loadUntil, refreshThread, threadError } = usePageSDK({ profile: 'owner', bot })
+  const { mic, note } = useChatVoice(sdk, state, avail)
+  const { more, loading: loadingEarlier, load: loadEarlier } = chatHistory
   // Search in this chat: the bar, and the message it has stepped to (ChatThread scrolls to it and marks it).
   const { search, open: searching, close: closeSearch } = chatSearch
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null)
@@ -94,7 +98,7 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
           </div>
         )}
       {reachNote && <div className="note tiny faint" role="status">{reachNote}</div>}
-      {error && <ErrorBox error={`voice thread: ${error}`} />}
+      {threadError && <ErrorBox error={`voice thread: ${threadError}`} />}
       {channels.error && <div className="note tiny faint" aria-live="polite">Couldn't read Telegram, mail and schedules: {channels.error}</div>}
       {channels.note && <div className="note tiny faint" data-testid="channels-note">{channels.note}</div>}
       <ChatThread
@@ -105,9 +109,9 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
         composer
         attach
         formatText={l => stripSuffix(l.text)}
-        onSent={refresh}
+        onSent={refreshThread}
         focus={focus}
-        history={{ more, loading: loadingEarlier, failed: earlierFailed, load: loadEarlier, seenAt }}
+        history={chatHistory}
         reactions
         replies
         onJumpTo={goTo}
@@ -121,7 +125,8 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
         showSchedules={channels.showSchedules}
         youLabel="you"
         // A tool permission prompt waiting for an answer: from its own API only, never from a message.
-        composerNote={<PermissionPrompts bot={bot} />}
+        composerMic={mic}
+        composerNote={<><PermissionPrompts bot={bot} /><StopSpeaking sdk={sdk} state={state} />{note()}</>}
       />
       {chatShared && (
         <ChatSharedSheet
