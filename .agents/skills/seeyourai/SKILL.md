@@ -165,6 +165,11 @@ that plainly.
 - `project`: owns one project, with its own board, a repository to work in, and answers "what's up?" from the board.
 - `researcher`: reads and reports; changes no code and sends nothing unless asked.
 
+**Pick the tool it runs on** with `--harness claude-code|antigravity|grok|codex` (default
+`claude-code`; `--provider ollama` for a local model). The agent's `.env` gets `BOT_HARNESS` and that
+tool's own launch command, never a Claude Code one. A stock Claude `BOT_CMD` next to another
+`BOT_HARNESS` is ignored at launch; one you edited is kept, with a warning in the agent's log.
+
 ```bash
 seeyourai agent new gardenbot --template project --purpose 'Plans and tracks the garden build.' --yes
 ```

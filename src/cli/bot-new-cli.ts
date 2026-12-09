@@ -22,7 +22,7 @@ export interface NewCliIO {
   say: (line: string) => void
 }
 
-const NEW_USAGE = 'usage: seeyourai agent new [name] [--dir PATH] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--provider claude|antigravity|grok|codex|ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
+const NEW_USAGE = 'usage: seeyourai agent new [name] [--dir PATH] [--display-name TEXT] [--template NAME] [--purpose TEXT | --purpose-file PATH|-] [--harness claude-code|antigravity|grok|codex | --provider ollama] [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking] [--git-sync on|off] [--service] [--no-remote-control] [--no-alias] [--reuse-retired-id] [--yes]'
 
 const FLAG: Record<NewBotField, string> = {
   name: 'name', displayName: '--display-name', template: '--template', purpose: '--purpose', dir: '--dir', repo: '--repo', model: '--model', effort: 'reasoning effort', context: '--context', replies: '--replies', consent: '--yes',
