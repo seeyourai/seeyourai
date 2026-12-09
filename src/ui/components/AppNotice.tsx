@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { ANDROID_LATEST_URL, androidLink, type AndroidLink } from '../android-app.ts'
-import { appNotice, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readUpdateInfo, type InstallPhase, type AppFacts, type AppNotice as Notice, type AppUpdateInfo } from '../app-notice.ts'
+import { appNotice, installOutcome, installView, isAndroidUa, noticeKey, readAppFacts, readInstallEvent, readUpdateInfo, type InstallPhase, type AppFacts, type AppNotice as Notice, type AppUpdateInfo } from '../app-notice.ts'
 
 const DISMISS_KEY = 'sya:app-notice-dismissed'
 const read = (): string | null => { try { return localStorage.getItem(DISMISS_KEY) } catch { return null } }
@@ -20,6 +20,8 @@ export function useAppNotice() {
   const [update, setUpdate] = useState<AppUpdateInfo | null>(null)
   const [dismissed, setDismissed] = useState<string | null>(read)
   const [app] = useState<AppFacts>(() => readAppFacts(typeof window === 'undefined' ? {} : window))
+  const [phase, setPhase] = useState<InstallPhase>('idle')
+  const [installMessage, setInstallMessage] = useState<string | null>(null)
   useEffect(() => {
     let live = true
     fetch(ANDROID_LATEST_URL, { credentials: 'same-origin', cache: 'no-store' })
@@ -27,20 +29,25 @@ export function useAppNotice() {
       .then(j => { if (live) setLatest(androidLink(j)) }, () => {})
     const b = (window as unknown as { seeyourai?: { call(n: string, a?: unknown): Promise<unknown>; on(e: string, h: (d: unknown) => void): () => void } }).seeyourai
     let off = () => {}
+    let offInstall = () => {}
     if (app.canCheck && b) {
       off = b.on('app.update', d => { const u = readUpdateInfo(d); if (live && u) setUpdate(u) })
+      offInstall = b.on('app.install', d => {
+        const ev = readInstallEvent(d)
+        if (live && ev) { setPhase(ev.phase); setInstallMessage(ev.message) }
+      })
       b.call('app.checkUpdate', {}).then(d => { const u = readUpdateInfo(d); if (live && u) setUpdate(u) }, () => {})
     }
-    return () => { live = false; off() }
+    return () => { live = false; off(); offInstall() }
   }, [app.canCheck])
-  const [phase, setPhase] = useState<InstallPhase>('idle')
   const install = () => {
     const b = (window as unknown as { seeyourai?: { call(n: string, a?: unknown): Promise<unknown> } }).seeyourai
     if (!b) return
     setPhase('starting')
+    setInstallMessage(null)
     const done = (reply: unknown, error?: unknown) => {
       const o = installOutcome(reply, error)
-      setPhase(o.phase)
+      setPhase(prev => (o.phase === 'started' && prev !== 'starting' ? prev : o.phase))
       if (o.hide) {
         setUpdate({ available: false })
         b.call('app.checkUpdate', {}).then(d => { const u = readUpdateInfo(d); if (u) setUpdate(u) }, () => {})
@@ -49,15 +56,15 @@ export function useAppNotice() {
     b.call('app.install', {}).then(r => done(r), e => done(undefined, e ?? {}))
   }
   const n = appNotice({ app, update, latest, androidUa: isAndroidUa(typeof navigator === 'undefined' ? '' : navigator.userAgent), dismissed })
-  return { ...n, canInstall: app.canInstall, phase, install, dismiss: (x: Notice) => { write(noticeKey(x)); setDismissed(noticeKey(x)) } }
+  return { ...n, canInstall: app.canInstall, phase, installMessage, install, dismiss: (x: Notice) => { write(noticeKey(x)); setDismissed(noticeKey(x)) } }
 }
 
 /** Home: one slim row, with a × that hides it until a newer version. */
 export function HomeAppNotice() {
-  const { home, dismiss, canInstall, phase, install } = useAppNotice()
+  const { home, dismiss, canInstall, phase, installMessage, install } = useAppNotice()
   if (!home) return null
   const get = home.kind === 'get'
-  const v = installView(canInstall, phase, home.kind === 'get' ? '' : home.versionName)
+  const v = installView(canInstall, phase, home.kind === 'get' ? '' : home.versionName, installMessage)
   return (
     <div className="flex items-center gap-2 min-h-11 mt-3 py-1.5 pl-3 pr-0.5 rounded-card border border-line-soft bg-surface text-[13px]" data-testid="app-notice" data-kind={home.kind}>
       <span aria-hidden>📱</span>
@@ -74,9 +81,9 @@ export function HomeAppNotice() {
 
 /** More: the link (a browser), the update (the app), or a quiet "up to date". Always there when it has something to say. */
 export function MoreAppNotice() {
-  const { more, canInstall, phase, install } = useAppNotice()
+  const { more, canInstall, phase, installMessage, install } = useAppNotice()
   if (!more) return null
-  const v = installView(canInstall, phase, more.kind === 'update' ? more.versionName : '')
+  const v = installView(canInstall, phase, more.kind === 'update' ? more.versionName : '', installMessage)
   if (more.kind === 'uptodate') return <p className="px-0.5 text-[12px] text-faint" data-testid="app-notice" data-kind="uptodate">Android app {more.versionName} · up to date</p>
   return (
     <Card className="gap-0 py-0" data-testid="app-notice" data-kind={more.kind}>

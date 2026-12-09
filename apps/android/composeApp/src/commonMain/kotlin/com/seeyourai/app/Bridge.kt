@@ -50,6 +50,9 @@ package com.seeyourai.app
  *   event app.update {available, versionName?, versionCode?}
  *                             A newer build is on offer. The app shows its own "Update available"
  *                             prompt; the page need not show anything.
+ *   event app.install {state, message?}
+ *                             Progress or outcome of an install: "downloading", "installing",
+ *                             "failed" (with message), or "idle" (dismissed).
  *
  * Message notifications (capability `notify`, Notify.kt; the app keeps one quiet connection to
  * this dashboard and posts a notification when a bot writes in web chat; off until turned on):

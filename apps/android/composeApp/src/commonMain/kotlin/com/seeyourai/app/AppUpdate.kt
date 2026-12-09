@@ -113,6 +113,38 @@ fun installReply(start: InstallStart): BridgeReply = when (start) {
     InstallStart.Unsupported -> BridgeReply.Err("unsupported", "this app cannot install from the page")
 }
 
+/** What the page hears on `app.install` as the install progresses or stops. */
+fun installEventToPage(state: String, message: String? = null): Map<String, Any?> =
+    if (message.isNullOrBlank()) mapOf("state" to state) else mapOf("state" to state, "message" to message)
+
+/** What happens on resume when an install had paused to open "Install unknown apps" settings. */
+sealed interface PermissionResume {
+    /** Nothing was waiting for install permission, or an install is already running. */
+    data object Nothing : PermissionResume
+    /** Permission is now granted for [build]: continue downloading and installing it. */
+    data class Continue(val build: LatestBuild) : PermissionResume
+    /** Permission is still off: stop waiting and tell the person why. */
+    data object Denied : PermissionResume
+    /** The build we were waiting on is no longer newer than the installed app. */
+    data object AlreadyInstalled : PermissionResume
+}
+
+/**
+ * Pure decision on `ON_RESUME` for an install that was paused to ask for
+ * `REQUEST_INSTALL_PACKAGES`.
+ */
+fun resumeAfterPermission(
+    awaitingPermission: LatestBuild?,
+    canInstall: Boolean,
+    installed: Long,
+    busy: Boolean,
+): PermissionResume = when {
+    awaitingPermission == null || busy -> PermissionResume.Nothing
+    !isUpdate(awaitingPermission.versionCode, installed) -> PermissionResume.AlreadyInstalled
+    canInstall -> PermissionResume.Continue(awaitingPermission)
+    else -> PermissionResume.Denied
+}
+
 /** The platform's updater, as the bridge sees it. */
 interface AppUpdates {
     /** Ask the dashboard; [done] gets the `app.update` map (also when the check failed: available false). */

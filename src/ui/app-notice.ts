@@ -108,14 +108,30 @@ export function installOutcome(reply: unknown, error?: unknown): { phase: Instal
   return { phase: 'failed', hide: false }
 }
 
+/** What an `app.install` event from the app means for the row; null when malformed. */
+export function readInstallEvent(data: unknown): { phase: InstallPhase; message: string | null } | null {
+  const d = data as { state?: unknown; message?: unknown } | null | undefined
+  if (!d || typeof d !== 'object' || typeof d.state !== 'string') return null
+  const raw = typeof d.message === 'string' ? d.message.trim() : ''
+  const msg = raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : null
+  switch (d.state) {
+    case 'idle': return { phase: 'idle', message: null }
+    case 'downloading':
+    case 'installing': return { phase: 'started', message: null }
+    case 'busy': return { phase: 'busy', message: null }
+    case 'failed': return { phase: 'failed', message: msg }
+    default: return null
+  }
+}
+
 /** What the update row shows: the button (and whether it can be tapped) or none, plus the muted second line under "App update available". */
-export function installView(canInstall: boolean, phase: InstallPhase, versionName: string): { button: string | null; disabled: boolean; line: string } {
+export function installView(canInstall: boolean, phase: InstallPhase, versionName: string, message?: string | null): { button: string | null; disabled: boolean; line: string } {
   if (!canInstall) return { button: null, disabled: false, line: `${versionName} · the app will offer to install it` }
   switch (phase) {
     case 'starting': return { button: 'Starting…', disabled: true, line: versionName }
     case 'started': return { button: null, disabled: true, line: 'Installing… follow the prompt' }
     case 'busy': return { button: null, disabled: true, line: 'Already downloading' }
-    case 'failed': return { button: 'Update', disabled: false, line: 'Could not start the update. Try again.' }
+    case 'failed': return { button: 'Update', disabled: false, line: message || 'Could not start the update. Try again.' }
     default: return { button: 'Update', disabled: false, line: versionName }
   }
 }

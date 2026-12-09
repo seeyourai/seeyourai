@@ -348,6 +348,16 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         try { p.postMessage(eventJson(event, data)) } catch (e: Exception) { Log.w(TAG, "could not tell the page $event: ${e.message}") }
     }
 
+    fun handleUpdateStep(step: AppUpdater.Step) {
+        updateStep = step
+        when (step) {
+            AppUpdater.Step.Downloading -> toPage("app.install", installEventToPage("downloading"))
+            AppUpdater.Step.NeedsPermission -> Unit // Settings is opening; ON_RESUME resolves it
+            AppUpdater.Step.Installing -> toPage("app.install", installEventToPage("installing"))
+            is AppUpdater.Step.Failed -> toPage("app.install", installEventToPage("failed", step.why))
+        }
+    }
+
     DisposableEffect(webView) {
         // Ended by the OS (Hang up in the notification, the service gone): tell the page.
         call.onEndedNatively = { reason -> toPage("call.ended", mapOf("reason" to reason)) }
@@ -372,13 +382,13 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             offer = build
             toPage("app.update", updateToPage(build, updater.installedVersion()))
         }
-        AppUpdater.onFailure = { why -> updateStep = AppUpdater.Step.Failed(why) }
+        AppUpdater.onFailure = { why -> handleUpdateStep(AppUpdater.Step.Failed(why)) }
         // The page's Update (app.install): the same prompt and flow as its Update button, shown
         // again if Later had closed it.
         updater.onInstall = { build ->
             offer = build
             updateStep = null
-            updater.install(build) { updateStep = it }
+            updater.install(build, ::handleUpdateStep)
         }
         // Foreground and background: a confirmation Android could not show while away, and the
         // 6-hourly re-check.
@@ -386,7 +396,7 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         val watch = LifecycleEventObserver { _, e ->
             when (e) {
                 Lifecycle.Event.ON_RESUME -> {
-                    AppUpdater.resumed(context); updater.foreground(); NotifyHub.foreground(context.applicationContext, true)
+                    AppUpdater.resumed(context); updater.resumeInstall(); updater.foreground(); NotifyHub.foreground(context.applicationContext, true)
                     // A Compose-hosted WebView is never told the app is back: wake it, then tell the page
                     // (on every resume; it is cheap) so it re-reads and renews its socket without a reload.
                     webView.onResume()
@@ -424,7 +434,19 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
     }
 
-    offer?.let { build -> UpdatePrompt(build, updateStep, onUpdate = { updater.install(build) { updateStep = it } }, onLater = { offer = null; updateStep = null }) }
+    offer?.let { build ->
+        UpdatePrompt(
+            build,
+            updateStep,
+            onUpdate = { updater.install(build, ::handleUpdateStep) },
+            onLater = {
+                updater.cancelPendingPermission()
+                offer = null
+                updateStep = null
+                toPage("app.install", installEventToPage("idle"))
+            },
+        )
+    }
 }
 
 /** "Update available: <version>", with Update and Later; then what the update is doing. */

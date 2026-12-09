@@ -13,12 +13,31 @@ const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Lookingâ
 /** A page that is in the app: `window.seeyourai` as the app gives it, answering app.checkUpdate with `update`. */
 const inApp = (update: object, updateCap = 1) => async (page: Page) => {
   await page.addInitScript(([u, c]) => {
-    (window as unknown as { seeyourai: unknown }).seeyourai = {
+    const handlers: Record<string, ((d: unknown) => void)[]> = {}
+    ;(window as unknown as { seeyourai: unknown }).seeyourai = {
       shellVersion: '2026.12.16', bridgeVersion: 1, platform: 'android', capabilities: { call: 4, update: c },
-      call: async () => u, on: () => () => {},
+      call: async (name: string) => {
+        if (name === 'app.install') {
+          setTimeout(() => {
+            for (const fn of handlers['app.install'] || []) fn({ state: 'failed', message: 'install permission was not granted' })
+          }, 50)
+          return { started: true, versionName: '2026.12.17', versionCode: 26121799 }
+        }
+        return u
+      },
+      on: (event: string, fn: (d: unknown) => void) => {
+        (handlers[event] = handlers[event] || []).push(fn)
+        return () => {}
+      },
     }
   }, [update, updateCap] as [object, number])
   await page.reload()
+}
+
+const tapInstallDenied = async (page: Page) => {
+  await inApp({ available: true, versionName: '2026.12.17', versionCode: 26121799 }, 2)(page)
+  await page.waitForSelector('[data-testid=app-install]')
+  await page.click('[data-testid=app-install]')
 }
 const androidBrowser = async (page: Page) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 15; Phone) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36' }))
@@ -39,6 +58,14 @@ export const scenes: Scene[] = [
   shot('app-notice-uptodate-phone', 'Notifications in the Android app: a quiet "up to date" line with the installed version', 'home-channels', {
     ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: inApp({ available: false }),
     then: `!!document.querySelector('[data-testid=app-notice][data-kind=uptodate]')`,
+  }),
+  shot('app-notice-install-denied-phone', 'More in the Android app: after returning without install permission, the row resets to Update with a plain message (phone)', 'home-channels', {
+    ...base, path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: tapInstallDenied,
+    then: `!!document.querySelector('[data-testid=app-install]') && /Install permission was not granted/.test(document.querySelector('[data-testid=app-notice]')?.textContent || '')`,
+  }),
+  shot('app-notice-install-denied-desktop', 'More in the Android app: after returning without install permission, the row resets to Update with a plain message (desktop)', 'home-channels', {
+    ...base, size: [1100, 760], path: '/notifications', fullPage: true, ready: `!!document.querySelector('[data-testid=notifications]')`, act: tapInstallDenied,
+    then: `!!document.querySelector('[data-testid=app-install]') && /Install permission was not granted/.test(document.querySelector('[data-testid=app-notice]')?.textContent || '')`,
   }),
 ]
 
