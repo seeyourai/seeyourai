@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type FunctionComponent } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { allowDisabled, displayText, firstLine, hasMore, inputParts, needsSeeMore, outcomeLine, shownDescription, shownMain, SHOWN_CHARS, SHOWN_DESCRIPTION, type PromptView } from '../src/ui/permission-card.ts'
+import { allowDisabled, clock, displayText, firstLine, hasMore, inputParts, needsSeeMore, outcomeLine, shownDescription, shownMain, SHOWN_CHARS, SHOWN_DESCRIPTION, type PromptView } from '../src/ui/permission-card.ts'
 
 // The components use browser types; this program has no DOM lib (tsconfig.json), so they are
 // loaded the way tests/task-page.test.ts loads its page, by a path tsc does not follow.
@@ -17,6 +17,7 @@ const prompt = (o: Partial<PromptView> = {}): PromptView => ({
   pid: '0123456789abcdef0123456789abcdef', tool: 'Bash', description: 'List the files in the project', input_preview: '{"command":"ls -la"}',
   elided: false, askedAt: new Date(2026, 11, 2, 15, 40).toISOString(), state: 'pending', ...o,
 })
+const bigCard = (p: PromptView) => renderToStaticMarkup(createElement(PermissionCard, { bot: 'helperbot', prompt: p, seeMore: false, big: true }))
 const card = (p: PromptView, seeMore = false) => renderToStaticMarkup(createElement(PermissionCard, { bot: 'helperbot', prompt: p, seeMore }))
 const buttons = (html: string) => [...html.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)].map(m => ({ text: m[2], disabled: /\sdisabled=""/.test(m[1]!), autofocus: /autofocus/i.test(m[1]!) }))
 /** Deny and Allow, minus See more: their class lists, without `disabled:` (the one state that may differ). */
@@ -130,10 +131,14 @@ describe('hostile text is shown, inert', () => {
 describe('after an answer', () => {
   test('one line: who, and when', () => {
     const at = new Date(2026, 11, 2, 15, 42).toISOString()
-    expect(outcomeLine(prompt({ state: 'answered', behavior: 'allow', answeredBy: { surface: 'chat', at } }), true)).toBe('Allowed by you, 15:42')
-    expect(outcomeLine(prompt({ state: 'sent', behavior: 'deny', answeredBy: { surface: 'chat', label: 'Phone', at } }), false)).toBe('Denied by Phone, 15:42')
+    expect(outcomeLine(prompt({ state: 'answered', behavior: 'allow', answeredBy: { surface: 'chat', at } }), true)).toBe(`Allowed by you, ${clock(at)}`)
+    expect(outcomeLine(prompt({ state: 'sent', behavior: 'deny', answeredBy: { surface: 'chat', label: 'Phone', at } }), false)).toBe(`Denied by Phone, ${clock(at)}`)
     expect(outcomeLine(prompt({ state: 'closed', closed: { reason: 'restarted', at } }), false)).toBe('Agent restarted')
     expect(outcomeLine(prompt({ state: 'closed', closed: { reason: 'repeated-id', at } }), false)).toBe('Answer this one in the terminal')
+    expect(outcomeLine(prompt({ state: 'closed', closed: { reason: 'elsewhere', behavior: 'allow', at } }), false)).toBe(`Allowed in the terminal or another app, ${clock(at)}`)
+    expect(outcomeLine(prompt({ state: 'closed', closed: { reason: 'elsewhere', behavior: 'deny', at } }), false)).toBe(`Denied in the terminal or another app, ${clock(at)}`)
+    expect(outcomeLine(prompt({ state: 'closed', closed: { reason: 'elsewhere', at } }), false)).toBe('Answered in the terminal or another app')
+    expect(outcomeLine(prompt({ state: 'closed', closed: { reason: 'gone', at } }), false)).toBe('No longer waiting')
   })
 })
 
@@ -152,10 +157,10 @@ describe('the stack and the log', () => {
     const at = new Date(2026, 11, 2, 15, 42).toISOString()
     const html = renderToStaticMarkup(createElement(PermissionLogView, { error: null, data: { available: true, pending: [], recent: [prompt({ state: 'sent', behavior: 'allow', answeredBy: { surface: 'chat', at } }), prompt({ pid: 'e'.repeat(32), state: 'closed', closed: { reason: 'restarted', at } })] } }))
     expect(html).toContain('Permission log')
-    expect(html).toContain('15:40')
+    expect(html).toContain(clock(prompt().askedAt))
     expect(html).toContain('ls -la')
     expect(html).toContain('allowed')
-    expect(html).toContain('by a signed-in browser, 15:42')
+    expect(html).toContain(`by a signed-in browser, ${clock(at)}`)
     expect(html).toContain('agent restarted')
     expect(renderToStaticMarkup(createElement(PermissionLogView, { error: null, data: { available: false, reason: 'sign-in-off', pending: [], recent: [] } }))).toContain('Turn on sign-in to answer prompts here.')
     expect(renderToStaticMarkup(createElement(PermissionLogView, { error: 'only a signed-in session may do this', data: null }))).toContain('Sign in to answer prompts here.')
@@ -165,5 +170,18 @@ describe('the stack and the log', () => {
     expect(inputParts('not json')).toEqual({ label: 'Input', main: 'not json', full: 'not json', more: false })
     expect(shownMain('abc', false)).toEqual({ text: 'abc', cut: false })
     expect(firstLine('{"command":"\\n\\nmake build\\nmake test"}')).toBe('make build')
+  })
+})
+
+describe('on the call page', () => {
+  test('the big card has the same two buttons, Deny first, and says a spoken yes allows nothing', () => {
+    const html = bigCard(prompt())
+    expect([...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map(m => m[1])).toEqual(['Deny', 'Allow'])
+    expect(html).toContain('Saying yes out loud does not allow it')
+    expect(card(prompt())).not.toContain('out loud')
+  })
+  test('Allow still waits for See more when something is hidden', () => {
+    const html = bigCard(prompt({ input_preview: JSON.stringify({ command: 'ls', env: 'X=1' }) }))
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Allow<\/button>/)
   })
 })

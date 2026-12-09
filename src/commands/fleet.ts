@@ -33,7 +33,8 @@ import { gatherSchedules, type GatherOpts } from './schedules.ts'
 import { readStartedFrom } from '../lib/bot/started-from-file.ts'
 import { readPermissionSummary, type PermissionSummary } from './bot-permissions.ts'
 import { gatherUsage } from './usage.ts'
-import { lastChat, type LastChat } from './chat.ts'
+import { chatDir, lastChat, type LastChat } from './chat.ts'
+import { reconcilePermissions } from '../lib/channels/permission-reconcile.ts'
 import { formatPicture, parsePicture } from '../lib/bot/picture.ts'
 import { ownStill } from '../lib/bot/avatar.ts'
 import { pictureImage } from '../lib/bot/picture-image.ts'
@@ -119,6 +120,9 @@ export interface BotBrief {
    *  lib/bot/working-cache.ts). Only ever `true`: absent = idle, not looked at yet, or unreadable, and
    *  an older host does not send it, so absent is never read as a verdict. */
   working?: true
+  /** How many tool permission prompts wait for an answer (lib/channels/permission-log.ts; ones the transcript shows
+   *  answered elsewhere are not counted). Only ever a number above 0: absent = none, or an older host. */
+  permissionsWaiting?: number
   /** The newest message of its web chat (the thread Chat and Talk share), from a 16 KB tail read.
    *  Absent when it has none. Words a person wrote: the routes drop it for a caller without full access. */
   lastChat?: LastChat
@@ -263,6 +267,7 @@ async function readBrief(
   const agy = tool === 'antigravity' ? agyBrief(s, AGY_STATE) : tool === 'grok' ? agyBrief(s, GROK_STATE) : tool === 'codex' ? agyBrief(s, CODEX_STATE) : tool === 'claude-agent-sdk' ? sdkBrief(s) : undefined
   if (s.running && !agy) workingCache.touch(wkey, session); else workingCache.drop(wkey)
   const working = s.running && (agy ? agy.working : workingCache.peek(wkey) === true)
+  const permissionsWaiting = s.running ? reconcilePermissions(chatDir(home, s.bot), s.dir, { projects }).filter(r => r.state === 'pending').length : 0
   return {
     projects,
     brief: {
@@ -292,6 +297,7 @@ async function readBrief(
       ...(permissions ? { permissions } : {}),
       ...(queued ? { restartWhenIdle: queued } : {}),
       ...(working ? { working: true as const } : {}),
+      ...(permissionsWaiting ? { permissionsWaiting } : {}),
       ...withLastChat(home, s.bot, s.dir, projects),
     },
   }

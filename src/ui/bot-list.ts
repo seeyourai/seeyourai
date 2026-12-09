@@ -70,8 +70,10 @@ export interface RowFacts {
   /** Its status word's kind (bot-status.ts): needs is a stuck verdict. */
   kind: BotStatusKind
   working: boolean
-  /** Stuck, or a card on its board is waiting on you. */
+  /** Stuck, a card on its board is waiting on you, or it asks to use a tool and waits on your Allow or Deny. */
   needsYou: boolean
+  /** Tool permission prompts waiting on you (the card is in its chat). */
+  asking?: number
   /** Cards waiting on you. */
   waiting: number
   /** The card it is on now, when its board has one in progress. */
@@ -84,10 +86,12 @@ export function rowFacts(b: ListBot, state: Verdict | null | undefined, work: re
   const kind = statusOf(b, state)
   const w = workFacts(key, work, waiting)
   const cards = w.waiting
+  const asking = b.remote ? 0 : b.permissionsWaiting ?? 0
   return {
     kind,
     working: working(b),
-    needsYou: kind === 'needs' || (cards > 0 && kind !== 'offline'),
+    needsYou: kind === 'needs' || asking > 0 || (cards > 0 && kind !== 'offline'),
+    asking,
     waiting: cards,
     nowTitle: w.nowTitle,
   }
@@ -102,7 +106,8 @@ export function lastLine(b: Pick<ListBot, 'lastChat' | 'lastActivity' | 'remote'
 }
 
 /** The ONE line under the name: the card it is on, else its newest message. */
-export const rowLine = (b: ListBot, f: Pick<RowFacts, 'nowTitle'>): string => f.nowTitle ?? lastLine(b)
+export const rowLine = (b: ListBot, f: Pick<RowFacts, 'nowTitle'> & { asking?: number }): string =>
+  f.asking ? (f.asking > 1 ? `Asks to use a tool (${f.asking}): open its chat to answer` : 'Asks to use a tool: open its chat to answer') : f.nowTitle ?? lastLine(b)
 
 /** The status word beside the name, or '' when there is nothing to say (online), or the needs-you badge says it. */
 export const rowWord = (f: Pick<RowFacts, 'kind' | 'needsYou'>): string => (f.kind === 'online' || f.needsYou ? '' : BOT_STATUS[f.kind].word)
@@ -121,7 +126,9 @@ export const needYouCount = (facts: readonly Pick<RowFacts, 'needsYou'>[]): numb
 export const needYouText = (n: number): string => (n > 0 ? `${n} need${n === 1 ? 's' : ''} you` : '')
 
 /** The picture's corner mark: working, else needs you (a card waiting counts), else the status word's. */
-export function rowMark(f: Pick<RowFacts, 'kind' | 'working' | 'needsYou'>): 'online' | 'working' | 'needs' | 'starting' | 'off' {
+export function rowMark(f: Pick<RowFacts, 'kind' | 'working' | 'needsYou'> & { asking?: number }): 'online' | 'working' | 'needs' | 'starting' | 'off' {
+  // A bot blocked on a prompt reads as working on its screen: waiting on you is the truer mark.
+  if (f.asking) return 'needs'
   if (f.working) return 'working'
   if (f.needsYou) return 'needs'
   return f.kind === 'online' ? 'online' : f.kind === 'starting' ? 'starting' : 'off'

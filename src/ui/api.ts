@@ -95,6 +95,8 @@ export interface FleetBot {
   harness?: 'antigravity' | 'grok' | 'codex' | 'claude-agent-sdk'
   /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
   working?: true
+  /** Tool permission prompts waiting for an answer (commands/fleet.ts). Absent: none, or an older host. */
+  permissionsWaiting?: number
   /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */
   activeAgents?: number
   /** Model from the newest assistant turn in the live transcript; `model` is only the declared `--model`. Absent if unreadable. */
@@ -204,7 +206,7 @@ export interface Fleet {
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'lastChat' | 'lastActivity'> &
-  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'harness'>>
+  Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'working' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'harness'>>
 /** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
   id: string

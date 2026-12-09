@@ -364,8 +364,9 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const ownPages = hasFullAccess(ctx.access) && wantRemote
       if (!ownPages) for (const b of list.bots as { startedPath?: unknown }[]) delete b.startedPath
       if (!hasFullAccess(ctx.access)) {
-        for (const b of list.bots as { lastChat?: unknown; lastActivity?: unknown }[]) {
+        for (const b of list.bots as { lastChat?: unknown; lastActivity?: unknown; permissionsWaiting?: unknown }[]) {
           delete b.lastChat
+          delete b.permissionsWaiting
           if (!chatHost) delete b.lastActivity
         }
       }

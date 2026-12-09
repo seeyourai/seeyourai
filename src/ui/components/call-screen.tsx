@@ -241,7 +241,7 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
         </div>
 
         {/* What was said last: the whole reply in Open mic (it scrolls past about 40% of the screen), one line On the go. */}
-        <div className={`w-full flex flex-col items-center gap-2 text-center ${go ? 'flex-none' : 'min-h-0'}`}>
+        <div className="w-full flex flex-col items-center gap-2 text-center min-h-0">
           {!go && <MutedBanner state={state} />}
           <LiveNews state={state} />
           {hint && <p className={`m-0 text-[15px] font-semibold ${held ? 'text-warn' : 'text-fg'}`} role="status" data-testid="hold-hint">{hint}</p>}
@@ -275,10 +275,10 @@ export function CallScreen({ sdk, state, bot, name, avatar, caption, speed, spea
           <>
             <button type="button" data-testid="call-go-mic" aria-pressed={on} aria-label={words.label}
               onPointerDown={onPointerDown} onKeyDown={keys.onKeyDown} onKeyUp={keys.onKeyUp} onClick={onClick} onContextMenu={e => e.preventDefault()}
-              className={`call-go-mic box-border w-full h-[clamp(120px,32dvh,300px)] rounded-[40px] flex flex-col items-center justify-center gap-2 [@media(max-height:700px)]:gap-1 cursor-pointer select-none touch-none [-webkit-touch-callout:none] transition-[background-color,box-shadow,color] duration-150 focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-4 ${on ? 'border-0 bg-ok text-[#04210f] shadow-[0_0_0_8px_color-mix(in_srgb,var(--ok)_30%,transparent)]' : 'border-2 border-solid border-line bg-raised text-fg shadow-[0_6px_18px_rgb(0_0_0/.35)]'}`}>
-              <span className="flex [&_svg]:w-16 [&_svg]:h-16 [@media(max-height:700px)]:[&_svg]:w-11 [@media(max-height:700px)]:[&_svg]:h-11" aria-hidden="true">{on ? <MicIcon /> : <MicOffIcon />}</span>
-              <span className="text-[30px] [@media(max-height:700px)]:text-2xl leading-[1.1] font-bold" aria-hidden="true">{words.main}</span>
-              <span className={`text-lg [@media(max-height:700px)]:text-base leading-[1.2] font-semibold ${on ? '' : 'text-dim'}`} aria-hidden="true">{words.sub}</span>
+              className={`call-go-mic box-border w-full h-[clamp(120px,32dvh,300px)] [.call-screen:has([data-testid=permission-card])_&]:h-[clamp(72px,9dvh,96px)] [.call-screen:has([data-testid=permission-card])_&]:flex-row [.call-screen:has([data-testid=permission-card])_&]:gap-3 rounded-[40px] flex flex-col items-center justify-center gap-2 [@media(max-height:700px)]:gap-1 cursor-pointer select-none touch-none [-webkit-touch-callout:none] transition-[background-color,box-shadow,color] duration-150 focus-visible:outline-[3px] focus-visible:outline-solid focus-visible:outline-info focus-visible:outline-offset-4 ${on ? 'border-0 bg-ok text-[#04210f] shadow-[0_0_0_8px_color-mix(in_srgb,var(--ok)_30%,transparent)]' : 'border-2 border-solid border-line bg-raised text-fg shadow-[0_6px_18px_rgb(0_0_0/.35)]'}`}>
+              <span className="flex [.call-screen:has([data-testid=permission-card])_&]:[&_svg]:w-9 [.call-screen:has([data-testid=permission-card])_&]:[&_svg]:h-9 [&_svg]:w-16 [&_svg]:h-16 [@media(max-height:700px)]:[&_svg]:w-11 [@media(max-height:700px)]:[&_svg]:h-11" aria-hidden="true">{on ? <MicIcon /> : <MicOffIcon />}</span>
+              <span className="[.call-screen:has([data-testid=permission-card])_&]:text-2xl text-[30px] [@media(max-height:700px)]:text-2xl leading-[1.1] font-bold" aria-hidden="true">{words.main}</span>
+              <span className={`[.call-screen:has([data-testid=permission-card])_&]:hidden text-lg [@media(max-height:700px)]:text-base leading-[1.2] font-semibold ${on ? '' : 'text-dim'}`} aria-hidden="true">{words.sub}</span>
             </button>
             <div className="call-row flex justify-between items-start gap-4 w-full mt-3 [@media(max-height:700px)]:mt-1">
               {speaker?.available && live.on ? <SpeakerButton state={state} speaker={speaker} onToggle={onSpeaker} round /> : <span className="min-w-[80px]" aria-hidden="true" />}

@@ -21,6 +21,8 @@ export interface HomeBot {
   lastActivity?: { ts: string }
   /** On a turn right now, as its host saw it. Absent: idle, or a host that does not say. */
   working?: boolean
+  /** Tool permission prompts waiting for an answer here (commands/fleet.ts). Absent: none, or a host that does not say. */
+  permissionsWaiting?: number
 }
 /** What is read of the list (api.ts BotList). */
 export interface HomeList<B extends HomeBot = HomeBot> { bots: B[]; remote?: { hosts: readonly { host: string; reachable: boolean; seenAt?: string | null }[] } }
@@ -181,6 +183,19 @@ export function permissionItems(bots: readonly { bot: string; displayName?: stri
       title: `${labelOf(b.bot, b.displayName)} skips all permission checks`,
       detail: b.permissions!.warning!,
       action: { label: 'Decide', href: settingsHref(b.bot) },
+    }))
+}
+
+/** A strip line for each bot here that is asking to use a tool and waits on an Allow or Deny, linking to the card in its chat. */
+export function askingItems(bots: readonly { bot: string; displayName?: string; remote?: unknown; running?: boolean; permissionsWaiting?: number }[], chatHref: (bot: string) => string): NeedsYouItem[] {
+  return bots
+    .filter(b => !b.remote && (b.permissionsWaiting ?? 0) > 0)
+    .map(b => ({
+      key: `ask:${b.bot}`,
+      tone: 'err' as const,
+      title: `${labelOf(b.bot, b.displayName)} is asking to use a tool`,
+      detail: b.permissionsWaiting! > 1 ? `${b.permissionsWaiting} requests wait for your Allow or Deny.` : 'It waits for your Allow or Deny.',
+      action: { label: 'Answer', href: chatHref(b.bot) },
     }))
 }
 

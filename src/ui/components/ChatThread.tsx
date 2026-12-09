@@ -87,6 +87,8 @@ import {
 import { deviceKV } from '../chat-seen.ts'
 import { readOutbox, writeOutbox } from '../chat-outbox.ts'
 import { useBotWorking } from '../useBotWorking.ts'
+import { isNote, outcomeStore, placeNotes } from '../permission-outcomes.ts'
+import { PermissionOutcome } from './PermissionPrompts.tsx'
 
 /** One message body: text runs (code blocks set apart, addresses linked when `links`) and attachments, in order. */
 export function MessageBody({ bot, text, onOpen, onLoad, onBroken, links = false, markdown = false }: {
@@ -1137,6 +1139,8 @@ export function ChatThread({
     : effectiveLines
   const pendingOf = (id: string) => pending.find(p => p.cid === id)
   const rows = buildTimeline(shown, others ?? [], { filter, showSchedules })
+  // A permission prompt that ended is a line in the conversation, in time order (permission-outcomes.ts).
+  useSyncExternalStore(outcomeStore.subscribe, outcomeStore.version, outcomeStore.version)
   // A tap row names the Button tapped, from the canvas as it is now: redrawn when the canvas changes.
   useSyncExternalStore(canvasStore.subscribe, canvasStore.version, canvasStore.version)
   const canvasMessages = canvasStore.get(bot)?.messages
@@ -1427,7 +1431,7 @@ export function ChatThread({
       return
     }
     if (pinned.current) el.scrollTop = el.scrollHeight
-  }, [rows.length, firstId, working, pending.map(p => p.state).join()])
+  }, [rows.length, outcomeStore.get(bot).length, firstId, working, pending.map(p => p.state).join()])
   // Opened with lines not seen yet: show them from the "New messages" line down, not the newest.
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -1526,10 +1530,11 @@ export function ChatThread({
           <div className="chat-start self-center text-xs text-muted-foreground" data-testid="chat-start">Start of the conversation</div>
         )}
         {rows.length === 0 && <div className="chat-empty small muted">{emptyText}</div>}
-        {withDayLines(rows, r => (r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts), new Date()).map(d => {
+        {withDayLines(placeNotes(rows, bot, r => (r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts)), r => (isNote(r) ? r.note.ts : r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts), new Date()).map(d => {
           if (d.kind === 'day') {
             return <div key={d.key} className="chat-day self-center rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground" role="separator">{d.label}</div>
           }
+          if (isNote(d.row)) return <PermissionOutcome key={`perm:${d.row.note.pid}`} text={d.row.note.text} />
           const r = d.row
           const unread = r.kind === 'bubble' && r.line?.id === unreadId && unreadId !== null
           const row = (() => {

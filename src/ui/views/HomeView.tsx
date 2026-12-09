@@ -40,7 +40,7 @@ import { botTabHref } from '../bot-tabs.ts'
 import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
 import { isLead, rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, permissionItems, phoneUrl, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
+import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, permissionItems, phoneUrl, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
 import { useBoardWaiting, useBotList } from '../useBotList.ts'
 import { useBotLabel, useBotUsername } from '../useBotLabel.ts'
 
@@ -217,6 +217,7 @@ export function HomeView() {
   const newest = newestKnown(peers.data?.peers, selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const peerOf = new Map((peers.data?.peers ?? []).map(p => [p.name, p]))
   const items = [
+    ...askingItems(list.data.bots, b => rowHref({ bot: b }).href ?? '/'),
     ...needsYouItems([...stateOf.values()], b => botTabHref(b, 'settings')),
     ...offlineItems(groups, iso => chatWhen(iso, now)),
     ...permissionItems(list.data.bots, b => botTabHref(b, 'settings')),
@@ -231,7 +232,7 @@ export function HomeView() {
       <AccessBanner access={access} onChanged={setAccess} />
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <FleetRequestCards />
-      <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : k.startsWith('perm:') ? '⚠️' : emojiOf.get(k.slice(4)) || '⚠️')} />
+      <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : k.startsWith('ask:') ? '✋' : k.startsWith('perm:') ? '⚠️' : emojiOf.get(k.slice(4)) || '⚠️')} />
       <Tabs value={view} onValueChange={v => { setView(v as HomeViewMode); writeHomeView(deviceKV, v as HomeViewMode) }} className="mb-3">
         <TabsList aria-label="Show Home as" className="h-10 max-desk:h-11 pointer-coarse:h-11">
           <TabsTrigger value="list" className="px-4">List</TabsTrigger>

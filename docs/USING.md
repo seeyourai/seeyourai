@@ -783,14 +783,19 @@ file in a monospace block, **Says:** the agent's own words for why (written by t
 proof of anything), **See more** for the rest of what it sent, then **Deny** and **Allow**. When not all of
 what you would allow is on the card (a long command, a file's new content), **Allow** waits until you
 have opened **See more**. When Claude Code left part of the input out because it was long, it cannot
-be allowed from the chat at all: allow it in the terminal, or **Deny** it here. After you answer, the card says
-"Allowed by you, 15:42" (or Denied) for a moment and goes. Everything on it is plain text: no links,
+be allowed from the chat at all: allow it in the terminal, or **Deny** it here. After you answer, the card shrinks to
+one line that stays in the chat: "Allowed by you, 15:42" (or Denied). Everything on it is plain text: no links,
 no formatting, and characters that hide or reverse text show as ⍰.
 
 The terminal, Telegram and any other channel that relays prompts keep working; the first answer
-from any of them wins. An answer given elsewhere is not seen by the dashboard yet: the card stays until
-the agent restarts, and answering it then does nothing. A card left over when the agent restarts says
-"Agent restarted". The **Activity** tab of an agent's page has a **Permission log** under **Messages** (Activity opens on
+from any of them wins. Claude Code does not tell the other channels, so the dashboard reads the answer
+from the agent's session transcript (the call and its result are written there, whoever answered): the
+card then drops its buttons and becomes one line, "Allowed in the terminal or another app", "Denied in the
+terminal or another app", "Answered in the terminal or another app" or "No longer waiting". A late Allow for
+a prompt already answered is refused and never logged as allowed. A card left over when the agent restarts says
+"Agent restarted". On Home, an agent that waits on a prompt is marked **Needs you** in the strip and on its
+row, and opens its chat. During a call the same card shows, with larger buttons; nothing said aloud
+allows anything. The **Activity** tab of an agent's page has a **Permission log** under **Messages** (Activity opens on
 **Tasks**) with the last 20
 prompts, what was answered, by which signed-in browser and when.
 
@@ -802,6 +807,12 @@ declaration. Only agents on this computer, for now. The prompts are kept in
 `~/.seeyourai/channels/<agent>/web/permissions.jsonl` (readable by your user only), never in a chat.
 
 ![A permission prompt above an agent's chat composer, on a phone](media/chat-permission-prompt-phone.webp)
+
+![The same prompt after it was answered in the terminal, as one line](media/chat-permission-answered-elsewhere-phone.webp)
+
+![An agent asking to use a tool, marked Needs you on Home](media/home-permission-asking-phone.webp)
+
+![A permission prompt during a call](media/talk-call-permission-phone.webp)
 
 ## Migrations: how to add one
 

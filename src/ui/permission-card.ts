@@ -15,7 +15,7 @@ export interface PromptView {
   state: 'pending' | 'answered' | 'sent' | 'closed'
   behavior?: 'allow' | 'deny'
   answeredBy?: { surface: 'chat'; label?: string; at: string }
-  closed?: { reason: 'restarted' | 'repeated-id'; at: string }
+  closed?: { reason: 'restarted' | 'repeated-id' | 'elsewhere' | 'gone'; at: string; behavior?: 'allow' | 'deny' }
 }
 
 /** C0/C1 controls (not tab or newline), zero-width and joiner characters, bidi embeddings, overrides and isolates, BOM. */
@@ -108,12 +108,18 @@ export function allowDisabled(p: PromptView, seeMoreOpened: boolean): boolean {
 export function clock(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  // The same form as the time under a message (2:52 PM), so a line in the thread reads like its neighbours.
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
 /** One line for a prompt that is no longer waiting: "Allowed by you, 15:42", "Bot restarted". */
 export function outcomeLine(p: PromptView, mine: boolean): string {
   if (p.state === 'closed' && p.closed?.reason === 'repeated-id') return 'Answer this one in the terminal'
+  // Answered in the terminal or another app first: only what the session's transcript showed is claimed.
+  if (p.state === 'closed' && p.closed?.reason === 'elsewhere') {
+    return p.closed.behavior ? `${p.closed.behavior === 'allow' ? 'Allowed' : 'Denied'} in the terminal or another app, ${clock(p.closed.at)}` : 'Answered in the terminal or another app'
+  }
+  if (p.state === 'closed' && p.closed?.reason === 'gone') return 'No longer waiting'
   if (p.state === 'closed') return 'Agent restarted'
   if (p.behavior && p.answeredBy) {
     const who = mine ? 'you' : p.answeredBy.label ? displayText(p.answeredBy.label) : 'you, in another window'
@@ -130,7 +136,11 @@ export function firstLine(preview: string, max = 80): string {
 
 /** The verdict word for the permission log. */
 export function verdictWord(p: PromptView): string {
-  if (p.state === 'closed') return p.closed?.reason === 'repeated-id' ? 'terminal only' : 'agent restarted'
+  if (p.state === 'closed') {
+    const r = p.closed?.reason
+    if (r === 'elsewhere') return p.closed?.behavior ? `${p.closed.behavior === 'allow' ? 'allowed' : 'denied'} elsewhere` : 'answered elsewhere'
+    return r === 'repeated-id' ? 'terminal only' : r === 'gone' ? 'no longer waiting' : 'agent restarted'
+  }
   if (p.state === 'pending') return 'waiting'
   return p.behavior === 'allow' ? 'allowed' : 'denied'
 }

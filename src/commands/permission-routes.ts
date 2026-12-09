@@ -18,20 +18,22 @@
 import { join } from 'path'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import {
-  appendPermissionLine, foldPermissions, MAX_LABEL, pendingAndRecent, PERMISSIONS_FILE, PID_RE, readTail,
+  appendPermissionLine, foldedFile, MAX_LABEL, pendingAndRecent, PERMISSIONS_FILE, PID_RE,
   type Behavior, type PermissionRecord,
 } from '../lib/channels/permission-log.ts'
+import { reconcilePermissions } from '../lib/channels/permission-reconcile.ts'
 import { authDir, digest, loadAuth } from '../lib/access/auth-store.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { chatDir } from './chat.ts'
 import { errorText, homeOf, knownBots, no, nostore, ownerSessionRefusal, requireOwnerSession, type RouteCtx } from './route-kit.ts'
-import { statSync } from 'fs'
 
 export interface PermissionRouteOpts {
   botsDir?: string
   seeyouraiHome?: string
   now?: () => Date
+  /** Where Claude Code keeps transcripts: for telling a prompt was answered elsewhere. Default: the real one. */
+  projects?: string
 }
 
 const LIST_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/permissions$/
@@ -39,20 +41,7 @@ const ANSWER_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/permissions\/([^/]+)\/answer$
 /** Answers a minute, across every bot: plenty for a person, a ceiling for anything else. */
 const ANSWERS_PER_MINUTE = 30
 
-/** The file's folded state, read again only when its size or time moves (a poll every few seconds is then a stat). */
-const cache = new Map<string, { sig: string; records: PermissionRecord[] }>()
-function recordsOf(file: string): PermissionRecord[] {
-  let sig = 'none'
-  try {
-    const st = statSync(file)
-    sig = `${st.size}:${st.mtimeMs}:${st.ino}`
-  } catch { /* no file: no prompts */ }
-  const hit = cache.get(file)
-  if (hit?.sig === sig) return hit.records
-  const records = sig === 'none' ? [] : foldPermissions(readTail(file))
-  cache.set(file, { sig, records })
-  return records
-}
+const recordsOf = foldedFile
 
 /** The label of the session this request carries (its device), for "answered by". */
 async function sessionLabel(req: Request, home: string): Promise<string | undefined> {
@@ -72,6 +61,12 @@ async function sessionLabel(req: Request, home: string): Promise<string | undefi
 export function createPermissionRoutes(o: PermissionRouteOpts = {}) {
   const now = o.now ?? (() => new Date())
   const recentAnswers: number[] = []
+
+  /** The records after closing what the transcript shows answered elsewhere. */
+  const settle = (dir: string, botDir: string): PermissionRecord[] => {
+    const records = reconcilePermissions(dir, botDir, { projects: o.projects, now })
+    return records
+  }
 
   return async function permissionRoutes(req: Request, url: URL, ctx: RouteCtx): Promise<Response | null> {
     const list = LIST_RE.exec(url.pathname)
@@ -93,7 +88,10 @@ export function createPermissionRoutes(o: PermissionRouteOpts = {}) {
 
       if (list) {
         if (req.method !== 'GET') return no('GET only', 405)
-        return Response.json({ available: true, bot: ref.name, ...pendingAndRecent(recordsOf(file)) }, nostore)
+        // A prompt answered in the terminal (or another channel) is closed here before it is shown as waiting.
+        const waiting = recordsOf(file).some(r => r.state === 'pending' || r.state === 'answered')
+        const records = waiting ? settle(chatDir(home, ref.name), ref.dir) : recordsOf(file)
+        return Response.json({ available: true, bot: ref.name, ...pendingAndRecent(records) }, nostore)
       }
 
       if (req.method !== 'POST') return no('POST only', 405)
@@ -114,8 +112,8 @@ export function createPermissionRoutes(o: PermissionRouteOpts = {}) {
       const label = await sessionLabel(req, home)
 
       // From here to the append nothing yields: the read and the write are one step in this daemon.
-      cache.delete(file)
-      const rec = foldPermissions(readTail(file)).find(r => r.pid === pid)
+      // A late Allow for a prompt the transcript shows answered is refused, never logged as allowed.
+      const rec = reconcilePermissions(chatDir(home, ref.name), ref.dir, { projects: o.projects, now }).find(r => r.pid === pid)
       if (!rec) return no('no such prompt', 404)
       if (rec.state !== 'pending') {
         return no(rec.state === 'closed' ? 'closed: the bot restarted or asked again' : 'already answered', 409, { state: rec.state, ...(rec.behavior ? { behavior: rec.behavior } : {}) })

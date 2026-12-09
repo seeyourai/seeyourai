@@ -9,7 +9,10 @@
 //   sent    the web channel, once it has handed that verdict to Claude Code.
 //   closed  the web channel: a prompt of an earlier session (`restarted`), or one whose request id
 //           this session has already used (`repeated-id`: Claude Code drops a channel verdict for
-//           an id it has issued twice, so it can only be answered in the terminal).
+//           an id it has issued twice, so it can only be answered in the terminal). The dashboard
+//           (channels/permission-reconcile.ts): a prompt the session's transcript shows was
+//           answered somewhere else (`elsewhere`, with what the answer was when the transcript
+//           says) or is no longer waiting (`gone`). Claude Code never tells a channel that.
 //
 // The state of a prompt is the fold of its lines: pending -> answered (allow|deny) -> sent, or
 // pending|answered -> closed. A line that does not fit the state it finds is ignored, so the
@@ -20,7 +23,7 @@
 // The file is read from its end (READ_TAIL_BYTES), a line past MAX_LINE_BYTES is neither written
 // nor read, and any line that is not one of the four is skipped.
 
-import { appendFileSync, closeSync, fstatSync, openSync, readSync } from 'fs'
+import { appendFileSync, closeSync, fstatSync, openSync, readSync, statSync } from 'fs'
 
 export const PERMISSIONS_FILE = 'permissions.jsonl'
 /** How much of the file's end is read. */
@@ -42,7 +45,7 @@ export const ELIDED_RE = /⋯ \d+ code points elided ⋯/
 export const OUR_CUT = '⋯ cut here by seeyourai ⋯'
 
 export type Behavior = 'allow' | 'deny'
-export type CloseReason = 'restarted' | 'repeated-id'
+export type CloseReason = 'restarted' | 'repeated-id' | 'elsewhere' | 'gone'
 
 export interface AskedLine {
   t: 'asked'
@@ -63,7 +66,7 @@ export interface AnsweredBy {
 }
 export interface AnswerLine { t: 'answer'; pid: string; behavior: Behavior; by: AnsweredBy }
 export interface SentLine { t: 'sent'; pid: string; at: string }
-export interface ClosedLine { t: 'closed'; pid: string; reason: CloseReason; at: string }
+export interface ClosedLine { t: 'closed'; pid: string; reason: CloseReason; at: string; /** For `elsewhere`: what the answer was, when known. */ behavior?: Behavior }
 export type PermissionLine = AskedLine | AnswerLine | SentLine | ClosedLine
 
 export type PermissionState = 'pending' | 'answered' | 'sent' | 'closed'
@@ -81,7 +84,7 @@ export interface PermissionRecord {
   behavior?: Behavior
   answeredBy?: AnsweredBy
   sentAt?: string
-  closed?: { reason: CloseReason; at: string }
+  closed?: { reason: CloseReason; at: string; behavior?: Behavior }
 }
 
 const str = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max
@@ -115,8 +118,9 @@ export function parsePermissionLine(line: string): PermissionLine | null {
     case 'sent':
       return time(v.at) ? { t: 'sent', pid: v.pid, at: v.at } : null
     case 'closed':
-      if (v.reason !== 'restarted' && v.reason !== 'repeated-id') return null
-      return time(v.at) ? { t: 'closed', pid: v.pid, reason: v.reason, at: v.at } : null
+      if (v.reason !== 'restarted' && v.reason !== 'repeated-id' && v.reason !== 'elsewhere' && v.reason !== 'gone') return null
+      if (v.behavior !== undefined && v.behavior !== 'allow' && v.behavior !== 'deny') return null
+      return time(v.at) ? { t: 'closed', pid: v.pid, reason: v.reason, at: v.at, ...(v.behavior ? { behavior: v.behavior } : {}) } : null
     default:
       return null
   }
@@ -138,7 +142,11 @@ export function foldPermissions(lines: Iterable<string>): PermissionRecord[] {
     if (!r) continue
     if (l.t === 'answer' && r.state === 'pending') Object.assign(r, { state: 'answered', behavior: l.behavior, answeredBy: l.by })
     else if (l.t === 'sent' && r.state === 'answered') Object.assign(r, { state: 'sent', sentAt: l.at })
-    else if (l.t === 'closed' && (r.state === 'pending' || r.state === 'answered')) Object.assign(r, { state: 'closed', closed: { reason: l.reason, at: l.at } })
+    else if (l.t === 'closed' && (r.state === 'pending' || r.state === 'answered')) {
+      Object.assign(r, { state: 'closed', closed: { reason: l.reason, at: l.at, ...(l.behavior ? { behavior: l.behavior } : {}) } })
+      // Answered somewhere else first: an answer taken here but never handed over did not decide anything.
+      if (l.reason === 'elsewhere' || l.reason === 'gone') { delete r.behavior; delete r.answeredBy }
+    }
   }
   return [...byPid.values()]
 }
@@ -217,7 +225,22 @@ export function linesOf(records: PermissionRecord[]): PermissionLine[] {
     out.push({ t: 'asked', pid: r.pid, request_id: r.request_id, session: r.session, tool: r.tool, description: r.description, input_preview: r.input_preview, elided: r.elided, askedAt: r.askedAt })
     if (r.behavior && r.answeredBy) out.push({ t: 'answer', pid: r.pid, behavior: r.behavior, by: r.answeredBy })
     if (r.state === 'sent' && r.sentAt) out.push({ t: 'sent', pid: r.pid, at: r.sentAt })
-    if (r.state === 'closed' && r.closed) out.push({ t: 'closed', pid: r.pid, reason: r.closed.reason, at: r.closed.at })
+    if (r.state === 'closed' && r.closed) out.push({ t: 'closed', pid: r.pid, reason: r.closed.reason, at: r.closed.at, ...(r.closed.behavior ? { behavior: r.closed.behavior } : {}) })
   }
   return out
+}
+
+/** The file's folded state, read again only when its size or time moves (a poll every few seconds is then a stat). */
+const foldCache = new Map<string, { sig: string; records: PermissionRecord[] }>()
+export function foldedFile(file: string): PermissionRecord[] {
+  let sig = 'none'
+  try {
+    const st = statSync(file)
+    sig = `${st.size}:${st.mtimeMs}:${st.ino}`
+  } catch { /* no file: no prompts */ }
+  const hit = foldCache.get(file)
+  if (hit?.sig === sig) return hit.records
+  const records = sig === 'none' ? [] : foldPermissions(readTail(file))
+  foldCache.set(file, { sig, records })
+  return records
 }
