@@ -272,11 +272,25 @@ export interface Outbox {
 
 /** The send path for a web-chat thread: POST …/send (text) and …/attach (files). */
 /** The composer's round buttons (paperclip, Send, cancel reply) are one 44px circle. */
-const ROUND = 'size-11 min-h-11 min-w-11 flex-none rounded-full p-0 [&_svg:not([class*=size-])]:size-[22px]'
+export const CHAT_BUTTON_SIZE = 'size-11 min-h-11 min-w-11 flex-none rounded-full p-0 [&_svg:not([class*=size-])]:size-[22px]'
+const ROUND = CHAT_BUTTON_SIZE
 /** The message box: a pill that grows with the text (ChatComposer sets its height, up to six lines). */
 const FIELD = 'min-h-11 flex-1 resize-none overflow-y-hidden rounded-[22px] border-border bg-surface px-3.5 py-2.5 text-[16px] leading-[22px] md:text-[16px] dark:bg-surface'
 /** The remove (x) on a staged picture, in the corner of its thumbnail. */
 const STAGED_X = 'absolute top-0.5 right-0.5 size-6 min-h-6 min-w-6 max-desk:min-h-6 max-desk:min-w-6 pointer-coarse:min-h-6 pointer-coarse:min-w-6 rounded-full bg-[rgba(0,0,0,.7)] p-0 text-base leading-6 text-[#fff] hover:bg-[rgba(0,0,0,.7)] hover:text-[#fff]'
+
+export function ChatComposerAction({ text, staged, mic, busy }: {
+  text: string; staged: number; mic?: ReactNode; busy: boolean
+}) {
+  if (composerButton({ text, staged, mic: !!mic }) === 'mic') return mic
+  return (
+    <Button type="submit" size="icon-lg" className={`chat-send ${ROUND}`} disabled={busy || (!text.trim() && !staged)} aria-label="Send" title="Send"
+      // Keep the keyboard open after a tapped send.
+      onMouseDown={e => e.preventDefault()}>
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+    </Button>
+  )
+}
 
 export function ChatComposer({
   bot, thread, composer = false, attach = false, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, editing, onSaveEdit, onCancelEdit, focusKey,
@@ -464,9 +478,6 @@ export function ChatComposer({
     if (e.key === 'Escape' && editing && onCancelEdit) { e.preventDefault(); onCancelEdit(); return }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
   }
-  const keepBoxFocused = (e: ReactMouseEvent) => e.preventDefault()
-  const canSend = !!draft.trim() || (!editing && attach && staged.length > 0)
-  const button = editing ? 'send' : composerButton({ text: draft, staged: attach ? staged.length : 0, mic: !!mic })
 
   // The box is one line tall and grows with what is typed, up to six lines (then it scrolls).
   const boxRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null)
@@ -552,12 +563,8 @@ export function ChatComposer({
               onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />
           : <Textarea ref={boxRef as RefObject<HTMLTextAreaElement | null>} className={`chat-input ${FIELD} field-sizing-fixed`} rows={1} value={draft} placeholder={ph}
               onChange={e => setDraft(e.target.value)} onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />)}
-        {button === 'mic' ? mic : (composer || (attach && staged.length > 0)) && (
-          <Button type="submit" size="icon-lg" className={`chat-send ${ROUND}`} disabled={busy || !canSend} aria-label="Send" title="Send"
-            // A press must not move focus off the box: on a phone that closes the keyboard after every tapped send.
-            onMouseDown={keepBoxFocused}>
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
-          </Button>
+        {(composer || mic || (attach && staged.length > 0)) && (
+          <ChatComposerAction text={draft} staged={attach && !editing ? staged.length : 0} mic={editing || busy ? undefined : mic} busy={busy} />
         )}
       </form>
       {attach && stagedViewIndex >= 0 && createPortal(

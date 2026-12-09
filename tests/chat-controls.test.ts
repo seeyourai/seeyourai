@@ -6,9 +6,12 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
-const { ChatComposer } = (await ui('components/ChatThread.tsx')) as {
-  ChatComposer: (p: { bot: string; thread: string; composer?: boolean; attach?: boolean; singleLine?: boolean }) => ReactElement
+const { ChatComposer, ChatComposerAction } = (await ui('components/ChatThread.tsx')) as {
+  ChatComposer: (p: { bot: string; thread: string; composer?: boolean; attach?: boolean; singleLine?: boolean; mic?: ReactElement }) => ReactElement
+  ChatComposerAction: (p: { text: string; staged: number; busy: boolean; mic?: ReactElement }) => ReactElement
 }
+const { ChatMicButton } = (await ui('components/ChatVoice.tsx')) as { ChatMicButton: () => ReactElement }
+const { chatDrafts } = await import('../src/ui/chat-drafts.ts')
 const { MediaViewer } = (await ui('components/MediaViewer.tsx')) as {
   MediaViewer: (p: { items: unknown[]; index: number | null; onIndex: (i: number) => void; onClose: () => void }) => ReactElement
 }
@@ -29,6 +32,30 @@ describe('the composer', () => {
   })
   test('the box grows by script, not by the textarea\'s own sizing', () => {
     expect(composer()).toContain('field-sizing-fixed')
+  })
+  const mic = createElement(ChatMicButton)
+  test('the empty box shows a 44px hold button when voice is available', () => {
+    const html = composer({ mic })
+    expect(html).toMatch(/<button[^>]*data-size="icon-lg"[^>]*type="button"[^>]*aria-label="Hold to record a voice message"/)
+    expect(html).toContain('touch-none')
+    expect(html).not.toContain('aria-label="Send"')
+  })
+  test('typing swaps the mic for Send at the same size', () => {
+    chatDrafts.set('helperbot', 't1', 'Can you check the parcel?')
+    try {
+      const html = composer({ mic })
+      expect(html).toMatch(/<button[^>]*data-size="icon-lg"[^>]*type="submit"[^>]*aria-label="Send"/)
+      expect(html).not.toContain('Hold to record a voice message')
+    } finally { chatDrafts.clear('helperbot', 't1') }
+  })
+  test('a staged attachment alone is enough to enable Send', () => {
+    const html = renderToStaticMarkup(createElement(ChatComposerAction, { text: '', staged: 1, mic, busy: false }))
+    expect(html).toMatch(/<button[^>]*type="submit"[^>]*aria-label="Send"/)
+    expect(html).not.toContain(' disabled=""')
+    expect(html).not.toContain('Hold to record a voice message')
+  })
+  test('without voice the empty box shows disabled Send', () => {
+    expect(composer()).toMatch(/<button[^>]*type="submit"[^>]*disabled=""[^>]*aria-label="Send"/)
   })
 })
 

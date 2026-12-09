@@ -12,7 +12,7 @@ const BOT = 'helperbot'
 const base = { motion: 'reduce', clock: 'paused', path: `/talk?bot=${BOT}`, size: [390, 844] as [number, number] } as const
 /** The thread is drawn, the header knows the bot, and the microphone is there to be held. */
 const chatReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.talk-head .talk-head-dot[data-status=online]')
-  && !!document.querySelector('.chat-composer .psdk-mini:not([disabled])')`
+  && !!document.querySelector('.chat-composer .chat-mic:not([disabled])')`
 /** A hold records in real time (the buddy's eye rings follow the microphone), as talk-mute.ts. */
 const HOLD_NOISE = 2_500
 const START = 15_000
@@ -40,7 +40,7 @@ const GRANTED_MIC = `${MIC_STANDIN}
   if (!p) return
   const orig = p.query.bind(p)
   p.query = (desc) => (desc && desc.name === 'microphone'
-    ? Promise.resolve({ state: 'granted', onchange: null })
+    ? Promise.resolve(Object.assign(new EventTarget(), { state: 'granted' }))
     : orig(desc))
 })()`
 
@@ -53,14 +53,14 @@ export const scenes: Scene[] = [
   shot('talk-chat-typed', 'Talk, the chat view with a message typed: Send in place of the microphone', 'bots', {
     ...base, maxChanged: COMPOSER_NOISE, ready: chatReady,
     act: async page => { await page.locator('.chat-input').fill('Thanks. Could you also check the https://example.com/parcels page for a tracking update?') },
-    then: `!!document.querySelector('.chat-composer .chat-send') && !document.querySelector('.chat-composer .psdk-mini')`,
+    then: `!!document.querySelector('.chat-composer .chat-send') && !document.querySelector('.chat-composer .chat-mic')`,
   }),
   // Held on the microphone: the recording bar with its timer, the lock above the button.
   shot('talk-chat-recording', 'Talk, holding the microphone: the recording bar and the lock', 'bots', {
     ...base, maxChanged: HOLD_NOISE, ready: chatReady, init: MIC_STANDIN,
     act: async page => {
       await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
-      const box = (await page.locator('.chat-composer .psdk-mini').boundingBox())!
+      const box = (await page.locator('.chat-composer .chat-mic').boundingBox())!
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
       await page.mouse.down()
       // The timer starts when the recorder runs, not at the press: wait for that before the clock moves.

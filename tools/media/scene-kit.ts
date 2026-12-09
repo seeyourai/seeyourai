@@ -167,7 +167,7 @@ export const MIC_STANDIN = `(() => {
  * recording bar's timer has begun. The bar shows from the press, but the recorder opens the microphone
  * in real time, later on a busy machine: wait for this before the page's clock moves.
  */
-export const RECORDING = `!!document.querySelector('.psdk-hold[aria-pressed="true"], .psdk-mini[aria-pressed="true"]')`
+export const RECORDING = `!!document.querySelector('.psdk-hold[aria-pressed="true"], .chat-mic[aria-pressed="true"]')`
 
 /** Tap the Talk header's Call button: Live talk starts. */
 export async function tapCall(page: Page): Promise<void> {

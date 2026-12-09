@@ -43,6 +43,8 @@ export function useCallElapsed(startedAt: number | null, clock: CallTickerDeps =
  * sliding away sideways past ~80 px and letting go cancels, sliding up locks the recording on
  * (it goes on with the finger lifted until the bar's Send or Cancel), Escape cancels. Draw the bar
  * with <RecordingBar gesture={...}/>. Without it nothing here changes: a release always sends.
+ * Put `keys` on the mic button for a focused Space or Enter hold. Turn off `globalSpace` when
+ * regular Space everywhere on the page should keep its usual behavior.
  *
  * `{ live: true }` (opt in): the same press holds to talk INSIDE Live talk (sdk.live.hold /
  * release: push-to-talk without leaving the call). The pointer is captured, and letting go
@@ -59,15 +61,17 @@ export function useCallElapsed(startedAt: number | null, clock: CallTickerDeps =
  * as without it. A lost pointer, a hidden page or a lost focus is never a tap that latches.
  */
 export function useHoldToTalk(sdk: PageSDK<SdkBot>): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: null }
-export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture: true }): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: HoldGesture }
+export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture: true; globalSpace?: boolean }): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: HoldGesture; keys: LiveHoldKeys }
 export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { live: true; latch?: boolean; onRefused?: () => void }): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: null; keys: LiveHoldKeys }
-export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live?: boolean; latch?: boolean; onRefused?: () => void } = {}): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: HoldGesture | null; keys?: LiveHoldKeys } {
+export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; globalSpace?: boolean; live?: boolean; latch?: boolean; onRefused?: () => void } = {}): { onPointerDown: (e: RPointerEvent<HTMLElement>) => void; gesture: HoldGesture | null; keys?: LiveHoldKeys } {
   const live = o.live === true
+  const globalSpace = o.globalSpace !== false
   const latchRef = useRef(o.latch === true)
   latchRef.current = o.latch === true
   const refusedRef = useRef(o.onRefused)
   refusedRef.current = o.onRefused
   const holding = useRef(false)
+  const heldKey = useRef<string | null>(null)
   /** The pointer that went down (a second finger is not this hold). */
   const pointer = useRef<number | null>(null)
   const sdkRef = useRef(sdk)
@@ -79,6 +83,7 @@ export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live
       if (a === 'start') return
       holding.current = false
       pointer.current = null
+      heldKey.current = null
       void (a === 'stop' ? sdkRef.current.talk.stop() : sdkRef.current.talk.cancel()).catch(() => { /* */ })
     })
   }
@@ -102,10 +107,14 @@ export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live
       }, () => { holding.current = false; pointer.current = null })
       return
     }
-    if (holding.current || justOff(sdkRef.current)) return
+    if (holding.current || gest?.getView().active || justOff(sdkRef.current)) return
     holding.current = true
     gest?.down(at)
-    sdkRef.current.talk.start().catch(() => { gest?.reset() /* refused: the button was drawn disabled */ })
+    sdkRef.current.talk.start().catch(() => {
+      holding.current = false
+      pointer.current = null
+      gest?.reset()
+    })
   }
   const up = () => {
     if (live) { letGo('up'); return }
@@ -165,17 +174,17 @@ export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live
   useEffect(() => {
     if (live) return
     const onUp = () => fns.current.up()
-    const typing = (t: EventTarget | null) => {
+    const usesSpace = (t: EventTarget | null) => {
       const el = t as HTMLElement | null
-      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable || el.matches?.('button[type="submit"]'))
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || sdkRef.current.getState().live.on) return
+      if (e.defaultPrevented || e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || usesSpace(e.target) || sdkRef.current.getState().live.on) return
       e.preventDefault()
       if (!e.repeat) fns.current.down()
     }
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || sdkRef.current.getState().live.on) return
+      if (e.defaultPrevented || pointer.current !== null || e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || usesSpace(e.target) || sdkRef.current.getState().live.on) return
       e.preventDefault()
       fns.current.up()
     }
@@ -189,7 +198,7 @@ export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live
       else void sdkRef.current.talk.cancel().catch(() => { /* */ })
     }
     // The gestures (opt in): the finger's drag, a lost pointer, Escape.
-    const mine = (e: PointerEvent) => pointer.current === null || e.pointerId === pointer.current
+    const mine = (e: PointerEvent) => pointer.current === e.pointerId
     const onMove = (e: PointerEvent) => { if (gest && holding.current && mine(e)) gest.move({ x: e.clientX, y: e.clientY }) }
     const onPointerUp = (e: PointerEvent) => { if (!gest || mine(e)) onUp() }
     const onPointerCancel = (e: PointerEvent) => {
@@ -204,8 +213,10 @@ export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live
     addEventListener('pointerup', onPointerUp)
     addEventListener('pointercancel', onPointerCancel)
     if (gest) { addEventListener('pointermove', onMove); addEventListener('keydown', onEscape, true) }
-    addEventListener('keydown', onKeyDown)
-    addEventListener('keyup', onKeyUp)
+    if (globalSpace) {
+      addEventListener('keydown', onKeyDown)
+      addEventListener('keyup', onKeyUp)
+    }
     document.addEventListener('visibilitychange', onHidden)
     return () => {
       removeEventListener('pointerup', onPointerUp)
@@ -216,39 +227,49 @@ export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live
       removeEventListener('keyup', onKeyUp)
       document.removeEventListener('visibilitychange', onHidden)
     }
-  }, [gest, live])
+  }, [gest, live, globalSpace])
 
   const onPointerDown = (e: RPointerEvent<HTMLElement>) => {
     if (e.button !== 0) return
     e.preventDefault()
-    if (holding.current) return
+    if (holding.current || gest?.getView().active) return
     pointer.current = e.pointerId
-    // (Inside Live the pointer is captured: its up and cancel come here wherever the finger went.)
-    if (live) { try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch { /* a pointer already gone */ } }
+    // A drag stays with this button even when it crosses another control.
+    if (live || gest) { try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch { /* a pointer already gone */ } }
     fns.current.down(gest ? { x: e.clientX, y: e.clientY } : null)
     if (!holding.current) pointer.current = null
   }
-  if (!live) return { onPointerDown, gesture: gest }
-  const isKey = (e: RKeyboardEvent<HTMLElement>) => e.key === ' ' || e.key === 'Enter'
+  if (!live && !gest) return { onPointerDown, gesture: null }
+  const isKey = (e: RKeyboardEvent<HTMLElement>) => (e.key === ' ' || e.key === 'Enter') && !e.ctrlKey && !e.metaKey && !e.altKey
   const keys: LiveHoldKeys = {
     onKeyDown(e) {
       if (!isKey(e)) return
       e.preventDefault() // (no click: holding is not tapping)
-      if (!e.repeat) { pointer.current = null; fns.current.down(null) }
+      if (e.repeat || holding.current) return
+      heldKey.current = e.key
+      fns.current.down(null)
     },
     onKeyUp(e) {
       if (!isKey(e)) return
       e.preventDefault()
-      fns.current.letGo('up')
+      if (heldKey.current !== e.key) return
+      heldKey.current = null
+      if (pointer.current === null) fns.current.up()
+    },
+    onBlur() {
+      if (!gest || heldKey.current === null) return
+      heldKey.current = null
+      gest.escape()
     },
   }
-  return { onPointerDown, gesture: null, keys }
+  return { onPointerDown, gesture: gest, keys }
 }
 
-/** Space or Enter held on the hold button holds (useHoldToTalk's `live`): put both on the button. */
+/** Space or Enter held on the focused hold button. */
 export interface LiveHoldKeys {
   onKeyDown(e: RKeyboardEvent<HTMLElement>): void
   onKeyUp(e: RKeyboardEvent<HTMLElement>): void
+  onBlur?(): void
 }
 
 /** What the recording bar draws (hold-gesture.ts), drawn again when it changes. */
