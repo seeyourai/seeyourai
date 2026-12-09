@@ -34,7 +34,7 @@ export function RecordingBar({ gesture, words = RECORDING_WORDS, className = '' 
             </span>
           ) : (
             <span className="psdk-recbar-hint" aria-hidden="true" style={{ '--psdk-slide': `${slide}px` } as CSSProperties}>
-              <span className="psdk-recbar-chev" />{v.armed ? words.release : v.draggable ? words.slide : words.escape}
+              {v.draggable && <span className="psdk-recbar-chev" />}{v.armed ? words.release : v.draggable ? words.slide : words.escape}
             </span>
           )}
         </>

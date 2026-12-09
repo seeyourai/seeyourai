@@ -14,7 +14,7 @@
 // PRIVACY: the browser only records. The Web Speech RECOGNITION API is not used on this page,
 // because it uploads audio. (speechSynthesis OUTPUT is local.)
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
 import { ChatComposer, ChatThread, type ChatSender } from '../components/ChatThread.tsx'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
@@ -25,9 +25,12 @@ import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
 import { detailsHref, wantsCall, withoutCall } from '../links.ts'
 import { autoCallFailed, autoCallStep, CALL_MIC_KEY, callCaption, holdMicStep, readCallMic, routeCallMute, talkScreen, type CallMic } from '../talk-chat.ts'
 import {
-  CallTimer, HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, Orb, RecordingBar, SpeakerButton,
+  CallTimer, HoldButton, LiveNews, LiveSign, LockHint, MicIcon, MINI_ICON, MuteButton, Orb, RECORDING_WORDS, RecordingBar, SpeakerButton,
   useHoldGesture, useHoldToTalk, useMuteKey, useWaitClock,
 } from '../../../packages/talk-sdk/src/ui.ts'
+import {
+  canUseTalkHotkey, createTalkHotkey, HOTKEY_HINTS, isCancelKey, isHotkeyRelease, isSendKey, isTalkHotkey, type TalkHotkey,
+} from '../talk-hotkey.ts'
 import { usePageSDK } from '../usePageSDK.ts'
 import { greetingText, greetStep } from '../call-greeting.ts'
 import { appBridge, createAppCall, type AppCall, type CallSpeaker } from '../app-call.ts'
@@ -192,9 +195,121 @@ export function TalkView() {
   const why = micBlocked(state, avail)
   const blocked = why !== null || !avail?.transcribe.ok || !bot
   const webState = botInfo?.channelStates?.find(c => c.name === 'web')
+  const liveOn = state.live.on
+
+  // Keyboard shortcut (Ctrl+Space): hold to record & release to send, or quick tap (<300ms) to toggle.
+  const micPermRef = useRef<'granted' | 'prompt' | 'denied' | 'unknown'>('unknown')
+  const [permNote, setPermNote] = useState<string | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    let permStatus: PermissionStatus | null = null
+    const perms = typeof navigator !== 'undefined' ? navigator.permissions : undefined
+    if (!perms?.query) return
+    void perms.query({ name: 'microphone' as PermissionName }).then(st => {
+      if (cancelled) return
+      permStatus = st
+      const sync = () => {
+        micPermRef.current = st.state
+        if (st.state !== 'prompt') setPermNote(null)
+      }
+      sync()
+      st.onchange = sync
+    }).catch(() => { /* permissions API unavailable for microphone */ })
+    return () => {
+      cancelled = true
+      if (permStatus) permStatus.onchange = null
+    }
+  }, [])
+  const sdkRef = useRef(sdk)
+  sdkRef.current = sdk
+  const gestureRef = useRef(gesture)
+  gestureRef.current = gesture
+  const hotkeyRef = useRef<TalkHotkey | null>(null)
+  if (!hotkeyRef.current) {
+    hotkeyRef.current = createTalkHotkey({ now: () => Date.now() }, action => {
+      if (action === 'start') {
+        gestureRef.current.down(null)
+        void sdkRef.current.talk.start().catch(() => {
+          gestureRef.current.reset()
+          hotkeyRef.current?.ended()
+        })
+      } else if (action === 'stop') {
+        gestureRef.current.up()
+      } else {
+        gestureRef.current.escape()
+      }
+    })
+  }
+  const hotkey = hotkeyRef.current
+  const hotkeyHintText = useSyncExternalStore(hotkey.subscribe, hotkey.getHint, hotkey.getHint)
+  useEffect(() => {
+    if (!held.active && hotkey.getPhase() !== 'idle') hotkey.ended()
+  }, [held.active, hotkey])
+  useEffect(() => {
+    if (permNote && (phase === 'error' || phase === 'recording')) setPermNote(null)
+  }, [permNote, phase])
+  const hotkeyBusy = phase === 'transcribing' || phase === 'sending' || phase === 'waiting'
+  const hotkeyOk = canUseTalkHotkey({ bot, expanded, liveOn, blocked, busy: hotkeyBusy })
+  useEffect(() => {
+    if (!hotkeyOk) {
+      if (hotkey.getPhase() !== 'idle') hotkey.escape()
+      return
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const p = hotkey.getPhase()
+      if (isTalkHotkey(e)) {
+        e.preventDefault()
+        if (e.repeat) return
+        if (p === 'idle') {
+          if (gestureRef.current.getView().active) return
+          if (micPermRef.current === 'prompt') {
+            setPermNote(HOTKEY_HINTS.permission)
+            void sdkRef.current.talk.start().catch(() => { setPermNote(null) })
+            void sdkRef.current.talk.cancel().catch(() => { /* */ })
+            return
+          }
+          setPermNote(null)
+        }
+        hotkey.down()
+        return
+      }
+      if (isSendKey(e, p)) {
+        e.preventDefault()
+        e.stopPropagation()
+        hotkey.enter()
+        return
+      }
+      if (isCancelKey(e, p)) {
+        e.preventDefault()
+        e.stopPropagation()
+        hotkey.escape()
+      }
+    }
+    const onKeyUp = (e: KeyboardEvent) => {
+      const p = hotkey.getPhase()
+      if (!isHotkeyRelease(e, p)) return
+      e.preventDefault()
+      if (micPermRef.current !== 'granted' && sdkRef.current.getState().phase === 'starting') {
+        hotkey.escape()
+        return
+      }
+      hotkey.up()
+    }
+    const onHidden = () => { if (document.hidden) hotkey.hidden() }
+    const onBlur = () => hotkey.blur()
+    addEventListener('keydown', onKeyDown, true)
+    addEventListener('keyup', onKeyUp, true)
+    addEventListener('blur', onBlur)
+    document.addEventListener('visibilitychange', onHidden)
+    return () => {
+      removeEventListener('keydown', onKeyDown, true)
+      removeEventListener('keyup', onKeyUp, true)
+      removeEventListener('blur', onBlur)
+      document.removeEventListener('visibilitychange', onHidden)
+    }
+  }, [hotkeyOk, hotkey])
 
   const setupEl = <SpeechSetup onHold={() => setSettingUp(true)} onReady={reloadAvail} onClose={() => setSettingUp(false)} />
-  const liveOn = state.live.on
   // Opened by Call on Home or a bot's page (`call=1` on the address): start Live once, as the
   // header's Call button does, then take the marker off so a reload or Back never calls again.
   const autoCalled = useRef<string | null>(null)
@@ -320,12 +435,14 @@ export function TalkView() {
     </button>
   ) : (
     // (The lock rises out of the top of the button's own box.)
-    <span className="psdk-anchor"><HoldButton small sdk={sdk} state={state} icons={MIC_ICONS} onPointerDown={onPointerDown} disabled={blocked} why={miniWhy} /><LockHint gesture={gesture} /></span>
+    <span className="psdk-anchor"><HoldButton small sdk={sdk} state={state} icons={MIC_ICONS} onPointerDown={onPointerDown} disabled={blocked} why={miniWhy} title="Hold to talk (Ctrl+Space)" /><LockHint gesture={gesture} /></span>
   )
   // Just above the composer: the Live sign, the recording bar, or what the page has to say. (What
   // the bot is doing is in the header, and a spoken reply has its own Stop speaking.)
+  const recordingWords = hotkeyHintText ? { ...RECORDING_WORDS, escape: hotkeyHintText } : RECORDING_WORDS
   const miniStatus = liveOn ? <><LiveSign sdk={sdk} state={state} /><LiveNews state={state} /></>
-    : held.active || held.cancelled ? <div className="talk-mini-bar"><RecordingBar gesture={gesture} /></div>
+    : held.active || held.cancelled ? <div className="talk-mini-bar"><RecordingBar gesture={gesture} words={recordingWords} /></div>
+    : permNote ? <div className="psdk-mini-status" aria-live="polite">{permNote}</div>
     : state.status ? <div className="psdk-mini-status" aria-live="polite">{state.status}</div>
     : state.live.end ? <div className="psdk-mini-status"><LiveNews state={state} /></div> : null
   // The mic-on sign stays in view over a full-screen picture.

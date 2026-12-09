@@ -28,11 +28,13 @@ export interface HoldButtonProps {
   stop?: string
   /** Why it is disabled, for its tooltip. */
   why?: string | null
+  /** Custom tooltip when enabled (falls back to faces.idle.label). */
+  title?: string
   /** In the big one, in place of the orb. */
   children?: ReactNode
 }
 
-export function HoldButton({ sdk, state, onPointerDown, disabled, small, faces = FACE, icons = MINI_ICON, stop = LIVE_WORDS.stop, why, children }: HoldButtonProps) {
+export function HoldButton({ sdk, state, onPointerDown, disabled, small, faces = FACE, icons = MINI_ICON, stop = LIVE_WORDS.stop, why, title, children }: HoldButtonProps) {
   const { phase, live } = state
   const face = faces[phase]
   const common = {
@@ -45,7 +47,7 @@ export function HoldButton({ sdk, state, onPointerDown, disabled, small, faces =
   }
   if (small) {
     return (
-      <button {...common} className={`psdk-mini ${phase}`} title={why ?? faces.idle.label}>
+      <button {...common} className={`psdk-mini ${phase}`} title={why ?? title ?? faces.idle.label}>
         {icons[phase]}
       </button>
     )
