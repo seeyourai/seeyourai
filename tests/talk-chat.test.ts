@@ -19,7 +19,7 @@ describe('composerButton: the microphone or Send', () => {
   })
 })
 
-describe('fieldHeight: one line, growing to five', () => {
+describe('fieldHeight: one line, growing to six', () => {
   const line = 20
   const padding = 18
   const h = (lines: number) => fieldHeight({ content: lines * line + padding, line, padding })
@@ -31,7 +31,7 @@ describe('fieldHeight: one line, growing to five', () => {
     expect(h(2)).toBe(58)
     expect(h(4)).toBe(98)
   })
-  test('and stops at five lines', () => {
+  test('and stops at six lines', () => {
     expect(h(MAX_FIELD_LINES)).toBe(MAX_FIELD_LINES * line + padding)
     expect(h(12)).toBe(MAX_FIELD_LINES * line + padding)
   })

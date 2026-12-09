@@ -24,9 +24,35 @@ export const scenes: Scene[] = [
   }),
   shot('chat-not-sent-phone', 'A message that did not go: it stays in the chat as "Not sent", with Retry and Delete (phone)', 'chat-status', {
     ...base, size, ready: drawn,
-    // The network is down: the send fails the way a dropped connection does.
-    init: `(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('/send') ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o)) })()`,
+    // The server rejected the send: it stays as "Not sent" with Retry and Delete.
+    init: `(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('/send') ? Promise.resolve(new Response(JSON.stringify({ error: 'Could not reach the bot' }), { status: 500, headers: { 'Content-Type': 'application/json' } })) : f(u, o)) })()`,
     act: send,
     then: `[...document.querySelectorAll('button')].some(b => b.textContent === 'Retry')`,
+  }),
+  shot('chat-composer-grow-phone', 'The message box grows with its text (3-4 lines) on a phone', 'chat-status', {
+    ...base, size, ready: drawn,
+    act: async page => {
+      await page.locator('textarea.chat-input').fill('Please add oat milk, lemons, olive oil, and sourdough bread to the list.\nAlso check if the parcel arrived by 4 PM.')
+    },
+    then: `(document.querySelector('textarea.chat-input')?.getBoundingClientRect().height ?? 0) >= 80`,
+  }),
+  shot('chat-composer-grow-desktop', 'The message box grows with its text (3-4 lines) on a desktop', 'chat-status', {
+    ...base, size: [1280, 800], ready: drawn,
+    act: async page => {
+      await page.locator('textarea.chat-input').fill('Line one: please add oat milk and lemons to the shopping list.\nLine two: check the porch for the parcel.\nLine three: remind me before five.')
+    },
+    then: `(document.querySelector('textarea.chat-input')?.getBoundingClientRect().height ?? 0) >= 80`,
+  }),
+  shot('chat-waiting-phone', 'A message sent while offline waits in the thread as "Waiting to send" with a clock mark (phone)', 'chat-status', {
+    ...base, size, ready: drawn,
+    init: `(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('/send') ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o)) })()`,
+    act: send,
+    then: `!!document.querySelector('[data-testid="chat-waiting-meta"]') && document.body.innerText.includes('Waiting to send')`,
+  }),
+  shot('chat-waiting-desktop', 'A message sent while offline waits in the thread as "Waiting to send" with a clock mark (desktop)', 'chat-status', {
+    ...base, size: [1280, 800], ready: drawn,
+    init: `(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('/send') ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o)) })()`,
+    act: send,
+    then: `!!document.querySelector('[data-testid="chat-waiting-meta"]') && document.body.innerText.includes('Waiting to send')`,
   }),
 ]

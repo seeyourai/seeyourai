@@ -1,6 +1,6 @@
 // A web-chat thread as chat bubbles. Presentational: the caller owns the socket
 // (useChatThread) and passes the lines in. Features are capability props:
-//   composer  text box (one line, growing to five) and ONE round button: the microphone when `composerMic` is
+//   composer  text box (one line, growing to six) and ONE round button: the microphone when `composerMic` is
 //             given and nothing is typed or attached, else Send (talk-chat.ts composerButton)
 //   attach    paperclip button; picked, pasted or dropped files are staged (a picture as a thumbnail,
 //             any other file as a chip) and sent with the caption
@@ -68,7 +68,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { ArrowDownIcon, LoaderCircleIcon, XIcon } from 'lucide-react'
+import { ArrowDownIcon, ClockIcon, LoaderCircleIcon, XIcon } from 'lucide-react'
 import { TaskChip } from './TaskChip.tsx'
 import { Link } from './bot-parts.tsx'
 import { scheduleHref } from '../links.ts'
@@ -78,9 +78,12 @@ import { ANSWER_HINT, answerWords, cardState, openCard, parseDecision, tappedCho
 import { DecisionCard } from './DecisionCard.tsx'
 import { isRefreshMessage } from '../canvas/fresh.ts'
 import {
-  NO_WORK_SEEN, awaiting, awaitingKey, discard, markFailed, markRetry, markSent, pendingLine, resolvePending, seeWork, showsWorking,
-  startSend, stateWord, timersWanted, failureText, type Pending,
+  NO_WORK_SEEN, awaiting, awaitingKey, discard, isOfflineError, markFailed, markRetry, markSent, markWaiting,
+  pendingLine, resolvePending, seeWork, showsWorking, startSend, startWaiting, stateWord, timersWanted,
+  failureText, waitingItems, type Pending,
 } from '../chat-status.ts'
+import { deviceKV } from '../chat-seen.ts'
+import { readOutbox, writeOutbox } from '../chat-outbox.ts'
 import { useBotWorking } from '../useBotWorking.ts'
 
 /** One message body: text runs (code blocks set apart, addresses linked when `links`) and attachments, in order. */
@@ -264,13 +267,13 @@ export interface ChatComposerProps {
 
 /** What a thread does with a send the composer hands it. `run` sends it, and may be run again (Retry). */
 export interface Outbox {
-  begin(m: { text: string; files: number; run: () => Promise<{ id: string }> }): void
+  begin(m: { text: string; files: number; replyTo?: string; run: () => Promise<{ id: string }> }): void
 }
 
 /** The send path for a web-chat thread: POST …/send (text) and …/attach (files). */
 /** The composer's round buttons (paperclip, Send, cancel reply) are one 44px circle. */
 const ROUND = 'size-11 min-h-11 min-w-11 flex-none rounded-full p-0 [&_svg:not([class*=size-])]:size-[22px]'
-/** The message box: a pill that grows with the text (ChatComposer sets its height, up to five lines). */
+/** The message box: a pill that grows with the text (ChatComposer sets its height, up to six lines). */
 const FIELD = 'min-h-11 flex-1 resize-none overflow-y-hidden rounded-[22px] border-border bg-surface px-3.5 py-2.5 text-[16px] leading-[22px] md:text-[16px] dark:bg-surface'
 /** The remove (x) on a staged picture, in the corner of its thumbnail. */
 const STAGED_X = 'absolute top-0.5 right-0.5 size-6 min-h-6 min-w-6 max-desk:min-h-6 max-desk:min-w-6 pointer-coarse:min-h-6 pointer-coarse:min-w-6 rounded-full bg-[rgba(0,0,0,.7)] p-0 text-base leading-6 text-[#fff] hover:bg-[rgba(0,0,0,.7)] hover:text-[#fff]'
@@ -314,7 +317,12 @@ export function ChatComposer({
   const stagedViewIndex = viewKey === null ? -1 : stagedMedia.findIndex(m => m.key === viewKey)
   const closeStagedViewer = () => { setViewKey(null); boxRef.current?.focus({ preventScroll: true }) }
 
-  const fail = (e: unknown) => {
+  const fail = (e: unknown, kind: 'text' | 'attach' | 'edit' = 'text') => {
+    const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+    if (kind === 'attach' && isOfflineError(e, offline)) {
+      setErr('Could not upload attachment. Check your connection.')
+      return
+    }
     setErr(e instanceof Error ? e.message : String(e))
   }
 
@@ -418,22 +426,17 @@ export function ChatComposer({
       finePointer: typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches,
     })
     const giveBackFocus = () => { if (refocus) boxRef.current?.focus({ preventScroll: true }) }
-    if (outbox) {
-      // The thread draws it now and keeps it if the send fails: the box is free again at once.
+    if (outbox && plan.kind === 'text') {
+      // The thread draws it now and keeps it if the send fails or is offline: the box is free again at once.
       setErr(null)
-      if (plan.kind === 'text') {
-        const text = plan.text
-        outbox.begin({ text, files: 0, run: () => sendText(text) })
-        setDraft('')
-      } else {
-        const sent = staged
-        const files = sent.map(x => x.file)
-        const caption = plan.caption
-        outbox.begin({ text: caption, files: files.length, run: () => sendFiles(files, caption) })
-        setDraft('')
-        for (const x of sent) if (x.url) URL.revokeObjectURL(x.url)
-        setStaged(cur => cur.filter(x => !sent.includes(x)))
-      }
+      const text = plan.text
+      outbox.begin({ text, files: 0, replyTo, run: () => sendText(text) })
+      setDraft('')
+      giveBackFocus()
+      return
+    }
+    if (plan.kind === 'attach' && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setErr('Could not upload attachment. Check your connection.')
       giveBackFocus()
       return
     }
@@ -451,7 +454,7 @@ export function ChatComposer({
         setStaged(cur => cur.filter(x => !sent.includes(x)))
         onSent?.(r.id, plan.caption)
       }
-    } catch (e) { fail(e) } finally {
+    } catch (e) { fail(e, plan.kind) } finally {
       setBusy(false)
       // The box stays focusable while sending (read-only, not disabled: disabling drops focus), so this is a safety net.
       giveBackFocus()
@@ -465,21 +468,33 @@ export function ChatComposer({
   const canSend = !!draft.trim() || (!editing && attach && staged.length > 0)
   const button = editing ? 'send' : composerButton({ text: draft, staged: attach ? staged.length : 0, mic: !!mic })
 
-  // The box is one line tall and grows with what is typed, up to five lines (then it scrolls).
+  // The box is one line tall and grows with what is typed, up to six lines (then it scrolls).
   const boxRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null)
   useLayoutEffect(() => {
     const el = boxRef.current
     if (!el || el instanceof HTMLInputElement) return
-    el.style.height = 'auto'
-    const cs = getComputedStyle(el)
-    const border = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth)
-    const padding = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + border
-    const line = parseFloat(cs.lineHeight)
-    if (!(line > 0)) return // (not drawn yet)
-    const content = el.scrollHeight + border
-    const h = fieldHeight({ content, line, padding })
-    el.style.height = `${h}px`
-    el.style.overflowY = content > h + 1 ? 'auto' : 'hidden'
+    const resize = () => {
+      el.style.height = 'auto'
+      const cs = getComputedStyle(el)
+      const border = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth)
+      const padding = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) + border
+      const line = parseFloat(cs.lineHeight)
+      if (!(line > 0)) return // (not drawn yet)
+      const content = el.scrollHeight + border
+      const h = fieldHeight({ content, line, padding })
+      el.style.height = `${h}px`
+      el.style.overflowY = content > h + 1 ? 'auto' : 'hidden'
+    }
+    resize()
+    if (typeof ResizeObserver === 'undefined') return
+    let lastWidth = el.clientWidth
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === lastWidth) return
+      lastWidth = el.clientWidth
+      resize()
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
   }, [draft, composer, singleLine])
 
   useEffect(() => { if (focusKey) boxRef.current?.focus({ preventScroll: true }) }, [focusKey])
@@ -752,6 +767,9 @@ function MessageRow({
 }) {
   const canMenu = !!(canReact || canReply || canEdit || canDelete)
   const gestures = useReactGestures(canReact, canMenu, () => onReact(DEFAULT_REACTION), () => onPicker(true))
+  const [waitingOpen, setWaitingOpen] = useState(false)
+  const isWaiting = pending?.state === 'waiting'
+  useEffect(() => { if (!isWaiting) setWaitingOpen(false) }, [isWaiting])
   // A message the person sent from a card's page starts with a line naming the card: a chip, not text.
   const about = line.direction === 'in' ? parseAbout(text) : null
   return (
@@ -767,12 +785,19 @@ function MessageRow({
             onCopy={text.trim() ? () => { onPicker(false); void copyText(text).catch(() => { /* */ }) } : undefined} />
         )}
         <div className="chat-bubble-wrap">
-          <div className={`chat-bubble${pending ? ` ${pending.state}` : ''}`} {...gestures}>
+          <div className={`chat-bubble${pending ? ` ${pending.state}` : ''}${isWaiting ? ' cursor-pointer' : ''}`}
+            {...gestures}
+            onClick={isWaiting ? e => {
+              if (ownGesture(e.target) || selectionInside(e.currentTarget)) return
+              setWaitingOpen(o => !o)
+            } : gestures.onClick}>
             {quote && <QuoteHeader quote={quote} onTap={onQuote} />}
             {about && <TaskChip bot={bot} id={about.id} title={about.title} />}
             {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links} markdown={line.direction === 'out'} />}
             <div className="chat-meta tiny faint">
-              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.edited ? <span className="chat-edited"> · edited</span> : null}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
+              <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} />}{line.direction === 'in' ? youLabel : botLabel}{line.from_host ? ` via ${line.from_host}` : ''}{isWaiting ? (
+                <> · <span className="chat-waiting-meta inline-flex items-center gap-1" data-testid="chat-waiting-meta"><ClockIcon aria-hidden="true" className="chat-clock size-3" /><span>{stateWord(pending!)}</span></span></>
+              ) : pending && stateWord(pending) ? ` · ${stateWord(pending)}` : timeOf(line.ts) ? ` · ${timeOf(line.ts)}` : ''}{line.edited ? <span className="chat-edited"> · edited</span> : null}{line.direction === 'in' && !pending && line.receipt && <Ticks bot={bot} name={botLabel} receipt={line.receipt} />}
             </div>
           </div>
           {canMenu && (
@@ -784,6 +809,12 @@ function MessageRow({
           <ReactionChips reactions={reactions} youLabel={youLabel} botLabel={botLabel} onToggle={onReact} />
         )}
         {footer}
+        {isWaiting && waitingOpen && (
+          <div className="chat-failed flex flex-wrap items-center justify-end gap-1" role="group" aria-label="Queued message actions">
+            <Button type="button" variant="outline" size="lg" onClick={() => { setWaitingOpen(false); onRetry?.() }}>Retry</Button>
+            <Button type="button" variant="ghost" size="lg" onClick={onDiscard}>Delete</Button>
+          </div>
+        )}
         {pending?.state === 'failed' && (
           <div className="chat-failed flex flex-wrap items-center justify-end gap-1" role="alert">
             <span className="chat-err basis-full text-right text-xs">{pending.error ?? 'Not sent'}</span>
@@ -969,13 +1000,22 @@ export function ChatThread({
   // The bot's display name (BOT_DISPLAY_NAME) unless the page names it itself; else its address.
   const named = useBotLabel(bot)
   const botLabel = givenLabel ?? named
-  // Your messages not plain yet (chat-status.ts), drawn after the lines until the server's own line arrives.
-  const [pending, setPending] = useState<Pending[]>([])
+  // Your messages not plain yet (chat-status.ts, chat-outbox.ts), drawn after the lines until the server's own line arrives.
+  const botThreadRef = useRef({ bot, thread })
+  botThreadRef.current = { bot, thread }
+  const [pending, setPending] = useState<Pending[]>(() => readOutbox(deviceKV, bot, thread))
   const pendingRef = useRef(pending)
   pendingRef.current = pending
   const linesRef = useRef(lines)
   linesRef.current = lines
-  useEffect(() => { setPending(cur => resolvePending(cur, lines)) }, [lines])
+  const commitPending = (fn: (cur: Pending[]) => Pending[]) => {
+    setPending(cur => {
+      const next = fn(cur)
+      if (next !== cur) writeOutbox(deviceKV, botThreadRef.current.bot, botThreadRef.current.thread, next)
+      return next
+    })
+  }
+  useEffect(() => { commitPending(cur => resolvePending(cur, lines)) }, [lines])
   // Optimistic edits/deletes until the lines catch up; dropped once the line says the same.
   const [editedOver, setEditedOver] = useState<Record<string, { text: string; edited: string }>>({})
   const [deletedOver, setDeletedOver] = useState<ReadonlySet<string>>(() => new Set())
@@ -1111,38 +1151,91 @@ export function ChatThread({
   const chain = useRef<Promise<unknown>>(Promise.resolve())
   const counter = useRef(0)
   const botWork = useBotWorking(bot)
-  const attempt = (cid: string) => {
-    const run = retries.current.get(cid)
-    if (!run) return
+  const sendFnFor = (cid: string, text: string, replyTo?: string): (() => Promise<{ id: string }>) =>
+    retries.current.get(cid) ?? (() => (sender ? sender.text(text) : api.chatSend(botThreadRef.current.bot, botThreadRef.current.thread, text, replyTo)))
+  const attempt = (cid: string, run: () => Promise<{ id: string }>) => {
     chain.current = chain.current.then(async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        commitPending(cur => markWaiting(cur, cid))
+        return
+      }
       try {
         const r = await run()
-        setPending(cur => resolvePending(markSent(cur, cid, r.id), linesRef.current))
+        const sentText = pendingRef.current.find(p => p.cid === cid)?.text ?? ''
+        commitPending(cur => resolvePending(markSent(cur, cid, r.id), linesRef.current))
         pinned.current = true
         markRead()
-        onSent?.(r.id, pendingRef.current.find(p => p.cid === cid)?.text ?? '')
+        onSent?.(r.id, sentText)
         botWork.ask()
       } catch (e) {
-        setPending(cur => markFailed(cur, cid, failureText(e, typeof navigator !== 'undefined' && navigator.onLine === false)))
+        const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+        if (isOfflineError(e, offline)) {
+          commitPending(cur => markWaiting(cur, cid))
+        } else {
+          commitPending(cur => markFailed(cur, cid, failureText(e, false)))
+        }
       }
     })
   }
+  const flushWaiting = () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+    const queued = waitingItems(pendingRef.current)
+    if (!queued.length) return
+    const before = linesRef.current.map(l => l.id)
+    const now = Date.now()
+    commitPending(cur => {
+      let next = cur
+      for (const p of queued) next = markRetry(next, p.cid, now, before)
+      return next
+    })
+    for (const p of queued) attempt(p.cid, sendFnFor(p.cid, p.text, p.replyTo))
+  }
+  const flushRef = useRef(flushWaiting)
+  flushRef.current = flushWaiting
+  const prevThreadRef = useRef(`${bot}\u0000${thread}`)
+  useEffect(() => {
+    const k = `${bot}\u0000${thread}`
+    if (prevThreadRef.current === k) return
+    prevThreadRef.current = k
+    retries.current.clear()
+    chain.current = Promise.resolve()
+    setPending(resolvePending(readOutbox(deviceKV, bot, thread), linesRef.current))
+  }, [bot, thread])
+  useEffect(() => {
+    const onOnline = () => flushRef.current()
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+  }, [])
+  useEffect(() => {
+    if (live !== false) flushRef.current()
+  }, [live, bot, thread])
   const outbox: Outbox = {
     begin: m => {
       setReplyingTo(null) // the run closure already holds what it answers
       const cid = `sending-${++counter.current}-${Date.now().toString(36)}`
       retries.current.set(cid, m.run)
       pinned.current = true
-      setPending(cur => startSend(cur, { cid, text: m.text, files: m.files, at: Date.now(), before: linesRef.current.map(l => l.id) }))
-      attempt(cid)
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+      if (offline) {
+        commitPending(cur => startWaiting(cur, { cid, text: m.text, files: m.files, at: Date.now(), before: linesRef.current.map(l => l.id), replyTo: m.replyTo }))
+        return
+      }
+      flushWaiting()
+      commitPending(cur => startSend(cur, { cid, text: m.text, files: m.files, at: Date.now(), before: linesRef.current.map(l => l.id), replyTo: m.replyTo }))
+      attempt(cid, m.run)
     },
   }
   const retry = (cid: string) => {
+    const p = pendingRef.current.find(x => x.cid === cid)
+    if (!p) return
     pinned.current = true
-    setPending(cur => markRetry(cur, cid, Date.now(), linesRef.current.map(l => l.id)))
-    attempt(cid)
+    commitPending(cur => markRetry(cur, cid, Date.now(), linesRef.current.map(l => l.id)))
+    attempt(cid, sendFnFor(cid, p.text, p.replyTo))
   }
-  const dropPending = (cid: string) => { retries.current.delete(cid); setPending(cur => discard(cur, cid)) }
+  const dropPending = (cid: string) => {
+    retries.current.delete(cid)
+    commitPending(cur => discard(cur, cid))
+  }
   useEffect(() => {
     // A message that is plain now has nothing left to retry.
     const live = new Set(pending.map(p => p.cid))
