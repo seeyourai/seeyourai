@@ -2,7 +2,7 @@
 // billed to, what it cost, how long it took. A fact the record does not have is said to be unknown,
 // never filled in. Pure, so the tests compile it. (The record: lib/jobs/job-store.ts.)
 
-import { withRunRecord, type JobOutcome, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
+import { computerLabel, withRunRecord, type JobOutcome, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
 
 export const RUNNER_NAMES: Record<string, string> = {
   'claude-code': 'Claude Code', 'agent-sdk': 'Agent SDK', antigravity: 'Antigravity', grok: 'Grok', codex: 'Codex', ollama: 'Ollama',
@@ -52,6 +52,6 @@ export function runWhat(j: Job, hide: RunHide): string[] {
   const out: string[] = []
   if (hide !== 'card' && hide !== 'card+agent' && j.card) out.push(j.card.id)
   if (hide !== 'agent' && hide !== 'card+agent' && j.agent) out.push(j.agent)
-  if (hide !== 'computer') out.push(`on ${j.worker}`)
+  if (hide !== 'computer') out.push(`on ${computerLabel(j.worker)}`)
   return out
 }

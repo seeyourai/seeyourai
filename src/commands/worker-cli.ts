@@ -12,6 +12,7 @@ import { COMMAND_TIMEOUT_MS, isCommandFinal, type WorkerCommand, type WorkerComm
 import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
+import { LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
 import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
 import { SESSION_COOKIE } from './auth-routes.ts'
 import type { WorkerServiceStatus } from './job-routes.ts'
@@ -46,7 +47,7 @@ export interface WorkerCliDeps {
   probe?: Parameters<typeof joinPrimary>[1]['probe']
 }
 
-const USAGE = "usage: seeyourai worker invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join '<link>' | status | start | stop | run | leave\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | invite <name> [--address <host>] | list | revoke <name> | info <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join '<link>' | status | start | stop | run | leave\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -63,10 +64,13 @@ function fmtUptime(sec: number): string {
   return `${m}m`
 }
 
-async function runPrimaryCommand(
-  d: WorkerCliDeps, aDir: string, now: () => number, worker: string, spec: WorkerCommandSpec,
-): Promise<{ ok: true; command: WorkerCommand } | { ok: false; error: string }> {
-  const refused = cliOwnerRefusal(d.env ?? process.env, d.terminal?.isTTY === true, 'manage workers')
+type OwnerCall = (path: string, data?: object, timeout?: number) => Promise<Response>
+
+/** Sign in to this computer's own dashboard at the terminal (PIN, password or recovery code), run `act` with a caller for it, and sign out. */
+export async function asOwner<T>(
+  d: WorkerCliDeps, aDir: string, what: string, act: (call: OwnerCall) => Promise<T>,
+): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+  const refused = cliOwnerRefusal(d.env ?? process.env, d.terminal?.isTTY === true, what)
   if (refused) return { ok: false, error: refused }
   const port = d.port ?? 4300
   const own = await (d.owner ?? daemonOwner)(port, d.home)
@@ -74,13 +78,13 @@ async function runPrimaryCommand(
   if (own === 'other') return { ok: false, error: `the dashboard on port ${port} belongs to another harness home` }
   const auth = await loadAuth(aDir)
   if (!auth.pinHash && !auth.passwordHash && !auth.recoveryHash) {
-    return { ok: false, error: 'CLI worker management requires a dashboard PIN, password or recovery code. You can also manage workers in the signed-in dashboard.' }
+    return { ok: false, error: 'this needs a dashboard PIN, password or recovery code. You can also do it in the signed-in dashboard.' }
   }
   const secret = (await d.terminal!.ask('Your dashboard PIN, password or recovery code: ')).trim()
   if (!secret) return { ok: false, error: 'sign-in cancelled' }
   const base = `http://127.0.0.1:${port}`
   let cookie: string | undefined
-  const call = (path: string, data?: object, timeout = 10_000) => (d.fetch ?? fetch)(base + path, {
+  const call: OwnerCall = (path, data, timeout = 10_000) => (d.fetch ?? fetch)(base + path, {
     redirect: 'error', signal: AbortSignal.timeout(timeout),
     ...(data === undefined ? {} : { method: 'POST', body: JSON.stringify(data) }),
     headers: { ...(cookie ? { cookie } : {}), ...(data === undefined ? {} : { 'content-type': 'application/json' }) },
@@ -91,7 +95,18 @@ async function runPrimaryCommand(
     if (!login?.ok && (auth.passwordHash || auth.recoveryHash)) login = await call('/auth/password', { password: secret, recovery: secret })
     cookie = login?.headers.get('set-cookie')?.split(';')[0]
     if (!login?.ok || !cookie?.startsWith(`${SESSION_COOKIE}=`)) return { ok: false, error: 'dashboard sign-in was refused' }
+    return { ok: true, value: await act(call) }
+  } catch {
+    return { ok: false, error: 'could not reach the local dashboard' }
+  } finally {
+    if (cookie?.startsWith(`${SESSION_COOKIE}=`)) await call('/auth/logout', {}).catch(() => {})
+  }
+}
 
+async function runPrimaryCommand(
+  d: WorkerCliDeps, aDir: string, now: () => number, worker: string, spec: WorkerCommandSpec,
+): Promise<{ ok: true; command: WorkerCommand } | { ok: false; error: string }> {
+  const r = await asOwner<{ ok: true; command: WorkerCommand } | { ok: false; error: string }>(d, aDir, 'manage workers', async call => {
     const path = `/api/workers/${encodeURIComponent(worker)}`
     const reply = await call(`${path}/${spec.kind}`, spec, spec.kind === 'info' ? 20_000 : 10_000)
     const queued = await reply.json().catch(() => null) as { command?: WorkerCommand; error?: string } | null
@@ -114,11 +129,8 @@ async function runPrimaryCommand(
       reportAudit()
     }
     return { ok: true, command }
-  } catch {
-    return { ok: false, error: 'could not reach the local dashboard' }
-  } finally {
-    if (cookie?.startsWith(`${SESSION_COOKIE}=`)) await call('/auth/logout', {}).catch(() => {})
-  }
+  })
+  return r.ok ? r.value : r
 }
 
 export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<number> {
@@ -126,7 +138,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (inAgentSession(env) && verb && ['invite', 'join', 'leave', 'revoke', 'remove', 'rm'].includes(verb)) {
+  if (inAgentSession(env) && verb && ['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'local'].includes(verb)) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
@@ -176,6 +188,31 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       if (!name || rest.length > 1) { d.write(USAGE); return 1 }
       if (!(await revokeWorker(aDir, name.trim().toLowerCase()))) { d.write(`seeyourai: no worker or invite called '${name}' (seeyourai worker list)\n`); return 1 }
       d.write(`Revoked '${name}'. Its next call is refused and it stops; a job it was running ends as failed (worker revoked).\n`)
+      return 0
+    }
+    case 'local': {
+      // Jobs on THIS computer, with no worker enrolled: status, or on|off [--max N] (the owner, signed in).
+      const [action, ...more] = rest
+      const mi = more.indexOf('--max')
+      const max = mi >= 0 ? Number(more[mi + 1]) : undefined
+      if ((action !== undefined && action !== 'status' && action !== 'on' && action !== 'off') || more.length !== (mi >= 0 ? 2 : 0) ||
+          (mi >= 0 && (action !== 'on' || !Number.isInteger(max) || max! < 1 || max! > MAX_LOCAL_JOBS))) {
+        d.write(`usage: seeyourai worker local [status | on [--max 1-${MAX_LOCAL_JOBS}] | off]\n`)
+        return 1
+      }
+      const r = await asOwner(d, aDir, 'change jobs on this computer', async call => {
+        const reply = action === 'on' || action === 'off'
+          ? await call('/api/local-jobs', { enabled: action === 'on', ...(max !== undefined ? { max } : {}) })
+          : await call('/api/local-jobs')
+        const b = await reply.json().catch(() => null) as ({ enabled?: boolean; max?: number; running?: string[]; error?: string }) | null
+        return reply.ok && b ? { ok: true as const, b } : { ok: false as const, error: b?.error ?? `the dashboard answered ${reply.status}` }
+      })
+      const res = r.ok ? r.value : r
+      if (!res.ok) { d.write(`seeyourai: ${res.error}\n`); return 1 }
+      const b = res.b
+      d.write(b.enabled
+        ? `Jobs on this computer: ON, up to ${b.max} at once (${b.running?.length ? `running ${b.running.join(', ')}` : 'none running'}). Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
+        : 'Jobs on this computer: OFF. Turn them on: seeyourai worker local on\n')
       return 0
     }
     case 'info': {

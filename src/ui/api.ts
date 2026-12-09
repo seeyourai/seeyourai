@@ -1454,6 +1454,9 @@ export const api = {
   /** Withdraw a join link that has not been used. */
   workerCancelInvite: (name: string) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/cancel-invite`, {}),
   /** On a computer becoming a worker: is it one, and of what. */
+  /** Jobs on this computer itself (no worker needed): the setting, and what runs now. Changing it is the owner's. */
+  localJobs: () => getJSON<LocalJobsState>('/api/local-jobs'),
+  setLocalJobs: (patch: { enabled?: boolean; max?: number }) => postJSON<LocalJobsState>('/api/local-jobs', patch),
   workerService: () => getJSON<WorkerServiceState>('/api/worker-service'),
   /** On a computer becoming a worker: join the primary a pasted join link names. */
   workerJoin: (link: string) => postJSON<WorkerServiceState & { ok: true; name: string; url: string }>('/api/worker-service/join', { link }),
@@ -1466,6 +1469,17 @@ export interface WorkerInviteResult {
   link: string
   command: string
   warnings: string[]
+}
+
+export interface LocalJobsState {
+  isOwner: boolean
+  /** The name jobs are handed to (`seeyourai job run --on <worker>`). */
+  worker: string
+  enabled: boolean
+  max: number
+  maxAllowed: number
+  /** The jobs running here now. */
+  running: string[]
 }
 
 export interface WorkerServiceState {

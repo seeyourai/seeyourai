@@ -121,6 +121,32 @@ the job says it is doing (joined into one note at most once a minute), any links
 **proposes** the card is done. Only the agent or you move the card. A job never changes a card's
 status or assignee, and the worker never touches the board.
 
+## Jobs on this computer, no worker needed
+
+The primary can also run jobs itself. It is **off until you turn it on**, and only the owner can: a signed-in
+dashboard session, or `seeyourai worker local` / `seeyourai job run --on this-computer` at a terminal where you sign
+in. A bot, a limited ("No Terminal") device, the network alone and another computer are all refused, because a job
+here is a shell on this computer, and a repo checkout uses your own git credentials. It runs claude (or a local
+Ollama model) the way a worker does: its own folder per job, `--safe-mode`, short environment, timeout, cancel,
+events, repo checkout and run record. **Codex, Grok and Antigravity jobs do not run here** (they have no sandbox
+of ours; use a worker computer). The computer is named `this-computer` (or `local`, `this`) and shows as "this
+computer" in runs; those three names cannot be enrolled as workers.
+
+```sh
+seeyourai worker local on [--max 2]     # up to 2 jobs at once (default 1, at most 4)
+seeyourai worker local                  # status
+seeyourai worker local off
+seeyourai job run --on this-computer "run the test suite in ./app"
+```
+
+The same switch and cap are on the Machines page, under "Jobs on this computer".
+
+![Jobs on this computer](media/machines-local-jobs-phone.webp)
+
+A job there runs as the same user as the dashboard service, so its only walls are the job's own limits
+(below). Its folder is under `<home>/local-jobs/` (one per slot), apart from the job store, and it cannot read
+the job store or another running job's folder. Turning it off stops the runner, ends the job running now, and fails jobs still waiting.
+
 ## What a job can and cannot do
 
 A job **can**:

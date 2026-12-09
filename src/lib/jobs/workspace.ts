@@ -13,9 +13,9 @@ export const workerJobsRoot = (home: string): string => join(home, 'jobs')
 const inside = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep)
 
 /** Make `<home>/jobs/<id>/`, empty and new. */
-export async function makeJobDir(home: string, id: string): Promise<string> {
+export async function makeJobDir(home: string, id: string, rootDir?: string): Promise<string> {
   if (!JOB_ID_RE.test(id)) throw new Error(`not a job id: ${JSON.stringify(id.slice(0, 40))}`)
-  const root = workerJobsRoot(home)
+  const root = rootDir ?? workerJobsRoot(home)
   await mkdir(root, { recursive: true, mode: 0o700 })
   const dir = join(root, id)
   await mkdir(dir, { mode: 0o700 }) // fails if it is there already: a job never reuses a folder
@@ -26,9 +26,9 @@ export async function makeJobDir(home: string, id: string): Promise<string> {
 const exists = (p: string) => stat(p).then(() => true, () => false)
 
 /** Why this folder must not be removed, or null. */
-export async function refuseRemoval(home: string, id: string, botDirs: readonly string[]): Promise<string | null> {
+export async function refuseRemoval(home: string, id: string, botDirs: readonly string[], rootDir?: string): Promise<string | null> {
   if (!JOB_ID_RE.test(id)) return `not a job id: ${JSON.stringify(id.slice(0, 40))}`
-  const root = workerJobsRoot(home)
+  const root = rootDir ?? workerJobsRoot(home)
   const dir = join(root, id)
   if ((await lstat(root).catch(() => null))?.isSymbolicLink()) return `the jobs folder ${root} is a symlink`
   const l = await lstat(dir).catch(() => null)
@@ -49,10 +49,10 @@ export async function refuseRemoval(home: string, id: string, botDirs: readonly 
 }
 
 /** Remove `<home>/jobs/<id>/` after the checks above; says why not instead of throwing. */
-export async function removeJobDir(home: string, id: string, botDirs: readonly string[]): Promise<{ removed: boolean; why?: string }> {
-  const why = await refuseRemoval(home, id, botDirs)
+export async function removeJobDir(home: string, id: string, botDirs: readonly string[], rootDir?: string): Promise<{ removed: boolean; why?: string }> {
+  const why = await refuseRemoval(home, id, botDirs, rootDir)
   if (why) return { removed: false, why }
   // rm does not follow symlinks inside the folder: it removes the links themselves.
-  await rm(join(workerJobsRoot(home), id), { recursive: true, force: true })
+  await rm(join(rootDir ?? workerJobsRoot(home), id), { recursive: true, force: true })
   return { removed: true }
 }

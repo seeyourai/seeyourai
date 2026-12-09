@@ -102,6 +102,9 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'no-terminal', methods: ['POST', 'DELETE'], match: /^\/api\/canvas(?:\/.*)?$/, label: 'canvas mutations' },
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/(?:mail|mailgraph\/send|peers\/(?:forget|hide|unhide)|brain-folder|setup\/.+|harness\/update|speech(?:\/(?:cancel|setup))?|notify\/settings|push\/(?:subscribe|unsubscribe)|fleet\/requests(?:\/.*)?)$/, label: 'dashboard mutations' },
   { minScope: 'no-terminal', methods: ['GET', 'POST', 'DELETE'], match: /^\/api\/(?:jobs|workers|worker|worker-service)(?:\/.*)?$/, label: 'worker and job routes' },
+  // Reading whether this computer runs jobs is fine; turning it on is a shell here: full scope (and the route wants the owner).
+  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/local-jobs$/, label: 'jobs on this computer, read' },
+  { minScope: 'full', methods: ['POST'], match: /^\/api\/local-jobs$/, label: 'jobs on this computer, change' },
 
   // ---- Static assets and SPA shell: 'chat' (never matches /api/, /ws/, /auth/, /mcp) ----
   { minScope: 'chat', methods: ['GET', 'HEAD'], match: /^\/(?!api\/|ws\/|auth\/|mcp(?:\/|$)).*$/, label: 'static assets and SPA pages' },

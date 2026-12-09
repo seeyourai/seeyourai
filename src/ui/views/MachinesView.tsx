@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import { Item, ItemContent, ItemGroup } from '@/components/ui/item'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
@@ -332,6 +333,55 @@ export function WorkerCard({ worker, isOwner, onChanged }: { worker: WorkerInsta
   )
 }
 
+/** Jobs on this computer itself, with no worker enrolled: off until the owner turns it on, and capped. */
+export function LocalJobsPanel() {
+  const poll = usePoll(api.localJobs, 15_000)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  // An older computer, or one that is not answering, has no such setting: nothing to show.
+  const st = poll.data
+  if (!st) return null
+  const change = async (patch: { enabled?: boolean; max?: number }) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.setLocalJobs(patch)
+      poll.reload()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Section title="Jobs on this computer" note={st.enabled ? (st.running.length ? `${st.running.length} running` : 'on') : 'off'} testid="local-jobs">
+      <Card>
+        <CardContent>
+          <div className="row between gap-3">
+            <div className="small muted">
+              Let this computer run jobs itself, in a folder of their own, inside Claude Code's sandbox (Claude and Ollama jobs only). No second computer is needed. Only you can start one: a bot cannot.
+              {!st.isOwner && ' Only the owner can change this.'}
+            </div>
+            <Switch checked={st.enabled} disabled={busy || !st.isOwner} aria-label="Run jobs on this computer" data-testid="local-jobs-switch"
+              onCheckedChange={on => void change({ enabled: on })} />
+          </div>
+          {st.enabled && (
+            <div className="row mt-3 gap-2 flex-wrap">
+              <span className="tiny faint">At once</span>
+              {Array.from({ length: st.maxAllowed }, (_, i) => i + 1).map(n => (
+                <Button key={n} size="sm" variant={n === st.max ? 'default' : 'outline'} disabled={busy || !st.isOwner} aria-pressed={n === st.max}
+                  onClick={() => void change({ max: n })}>{n}</Button>
+              ))}
+            </div>
+          )}
+          {error && <div role="status" className="tiny mt-2 text-err">{error}</div>}
+          <div className="mt-3"><RunsList filter={{ worker: st.worker }} hide="computer" title="Runs here" testid="local-runs" /></div>
+        </CardContent>
+      </Card>
+    </Section>
+  )
+}
+
 /** A line to copy whole: shown in full (it wraps), selectable, with a Copy button. */
 function CopyLine({ text, label }: { text: string; label: string }) {
   const [state, setState] = useState<'' | 'copied' | 'failed'>('')
@@ -489,6 +539,8 @@ export function MachinesView() {
           )}
         </Panel>
       </Section>
+
+      <LocalJobsPanel />
 
       {(workerList.length > 0 || invites.length > 0 || isOwner) && (
         <Section

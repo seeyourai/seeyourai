@@ -4,6 +4,8 @@
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { authDir } from '../lib/access/auth-store.ts'
+import type { Job } from '../lib/jobs/job-store.ts'
 import { daemonOwner } from '../lib/access/daemon-proof.ts'
 import { localTailnet } from '../lib/access/host-credential.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
@@ -12,7 +14,7 @@ import { cliOwnerTerminal } from './owner-terminal.ts'
 import { ensureDaemonRunning } from '../commands/daemon-service.ts'
 import type { WorkerServiceStatus } from '../commands/job-routes.ts'
 import { runJobCli } from '../commands/job-cli.ts'
-import { runWorkerCli, type WorkerServiceBridge } from '../commands/worker-cli.ts'
+import { asOwner, runWorkerCli, type WorkerServiceBridge } from '../commands/worker-cli.ts'
 import { DAEMON_PORT, SEEYOURAI_HOME, SELF_RUN } from './context.ts'
 import { askHidden } from './prompt.ts'
 import type { Command } from './command.ts'
@@ -59,6 +61,7 @@ const worker: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai worker invite NAME [--address HOST]   [whole computer] one-time join link (1 hour) for another of your computers to become a worker (needs: auth require on; owner at terminal)',
+    '  seeyourai worker local [status | on [--max N] | off]   let this computer run jobs itself, no second computer needed (off by default; owner at terminal); then: seeyourai job run --on this-computer "PROMPT"',
     '  seeyourai worker list | revoke NAME   the workers of this computer / stop one taking jobs from here',
     '  seeyourai worker info NAME            show a worker instance\'s version, OS, hardware, harnesses, and agents (owner at terminal)',
     '  seeyourai worker update NAME          update a worker instance to the newest official release (owner at terminal)',
@@ -102,7 +105,19 @@ const job: Command = {
     '  seeyourai job logs ID [--follow] | status ID | cancel ID | list [--card ID]   follow, check, stop or list jobs',
   ],
   run: async args => {
-    const code = await runJobCli(args, { home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s) })
+    const terminal = { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden }
+    const code = await runJobCli(args, {
+      home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s),
+      // Jobs on this computer: the owner signs in here, at the terminal (the same sign-in `worker local` uses).
+      createAsOwner: async body => {
+        const r = await asOwner<{ ok: true; job: Job } | { ok: false; error: string }>({ home: SEEYOURAI_HOME, port: DAEMON_PORT, tailnet: localTailnet, write: s => process.stdout.write(s), terminal }, authDir(SEEYOURAI_HOME), 'start a job on this computer', async call => {
+          const res = await call('/api/jobs', body)
+          const b = await res.json().catch(() => null) as { job?: Job; error?: string } | null
+          return res.ok && b?.job ? { ok: true, job: b.job } : { ok: false, error: b?.error ?? `the dashboard answered ${res.status}` }
+        })
+        return r.ok ? r.value : r
+      },
+    })
     if (code) process.exitCode = code
   },
 }

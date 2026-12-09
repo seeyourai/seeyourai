@@ -31,8 +31,11 @@ import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { isWorkerPath, WORKER_API } from '../lib/jobs/worker-auth.ts'
 import { COMMAND_NONCE_RE, commandProof, parseCommandClaim, isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, parseWorkerInfo, publicWorkerCommand } from '../lib/jobs/worker-commands.ts'
 import { hasLegacyPrimary } from './worker-agent.ts'
+import { LOCAL_HARNESSES, LOCAL_WORKER, MAX_LOCAL_JOBS } from '../lib/jobs/local-jobs.ts'
+import type { LocalJobRunner } from './local-jobs.ts'
 import { cancelInvite, consumeInvite, countLegacyWorkers, loadWorkers, revokeWorker, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { inviteWorker, type WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
+import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { homeOf, isOwnerSession, knownBots, no, nostore, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface WorkerServiceStatus {
@@ -60,6 +63,8 @@ export interface JobRouteOpts {
   /** Is that computer hidden here (remote-services.ts)? Then its calls are refused. */
   hidden?: (ref: { name?: string; ip?: string }) => { name: string } | undefined
   workerService?: WorkerServiceControl
+  /** This computer's own job runner (commands/local-jobs.ts); absent = not available here. */
+  localJobs?: LocalJobRunner
   workerCommands?: WorkerCommandService
   /** Where workers reach this computer and the certificate pin, for a join link; absent = no worker port here. */
   workerEndpoint?: WorkerEndpoint
@@ -88,7 +93,7 @@ export async function jobRoutes(req: Request, url: URL, ctx: RouteCtx, o: JobRou
   if (isWorkerPath(p)) return (await workerSide(req, url, ctx, o)) ?? no('not found', 404)
   // A worker token is good for its own routes only.
   if (ctx.via === 'worker' || ctx.access === 'worker') return no('a worker may only call /api/worker/*', 403)
-  if (p === '/api/jobs' || p.startsWith('/api/jobs/') || p === '/api/workers' || p.startsWith('/api/workers/') || p === '/api/worker-service' || p.startsWith('/api/worker-service/')) return primarySide(req, url, ctx, o)
+  if (p === '/api/jobs' || p.startsWith('/api/jobs/') || p === '/api/local-jobs' || p === '/api/workers' || p.startsWith('/api/workers/') || p === '/api/worker-service' || p.startsWith('/api/worker-service/')) return primarySide(req, url, ctx, o)
   return null
 }
 
@@ -331,6 +336,21 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     return Response.json({ command: publicWorkerCommand(cmd) }, nostore)
   }
 
+  if (p === '/api/local-jobs') {
+    if (!o.localJobs) return no('jobs on this computer are not available here', 404)
+    if (req.method === 'GET') return Response.json({ isOwner: isOwnerSession(ctx), worker: LOCAL_WORKER, maxAllowed: MAX_LOCAL_JOBS, ...(await o.localJobs.status()) }, nostore)
+    if (req.method !== 'POST') return no('GET or POST', 405)
+    // Letting jobs run on this computer is the owner's own hand, never a bot's or a limited device's.
+    const owner = await requireOwnerTerminal(req, ctx, o)
+    if (owner) return owner
+    const b = await body(req)
+    if (!b || (b.enabled !== undefined && typeof b.enabled !== 'boolean') || (b.max !== undefined && (typeof b.max !== 'number' || !Number.isInteger(b.max) || b.max < 1 || b.max > MAX_LOCAL_JOBS))) {
+      return no(`send {enabled?: true|false, max?: 1-${MAX_LOCAL_JOBS}}`, 400)
+    }
+    const st = await o.localJobs.configure({ ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), ...(b.max !== undefined ? { max: b.max as number } : {}) })
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: LOCAL JOBS ${st.enabled ? `ON (up to ${st.max} at once)` : 'OFF'} set by the owner from ${ctx.peerIp ?? 'this computer'}`)
+    return Response.json({ isOwner: true, worker: LOCAL_WORKER, maxAllowed: MAX_LOCAL_JOBS, ...st }, nostore)
+  }
   if (p === '/api/worker-service') {
     if (req.method !== 'GET') return no('GET only', 405)
     if (!o.workerService) return no('worker service is not available', 404)
@@ -367,7 +387,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       return Response.json({ jobs: jobs.map(jobView) }, nostore)
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
-    return createJob(req, o)
+    return createJob(req, ctx, o)
   }
   const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
@@ -387,11 +407,30 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   return j ? Response.json({ job: jobView(j) }, nostore) : no('no such job', 404)
 }
 
-async function createJob(req: Request, o: JobRouteOpts): Promise<Response> {
+/**
+ * The owner's hand AND the Terminal: a job on this computer is a shell here, so it follows the
+ * Terminal switch of the whole computer and of the device, like the terminal itself.
+ */
+async function requireOwnerTerminal(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<Response | null> {
+  const owner = requireOwner(ctx)
+  if (owner) return owner
+  const t = await terminalPermission(req, ctx, authDir(homeOf(o)))
+  return t.ok ? null : terminalRefusalResponse(t)
+}
+
+async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<Response> {
   const b = await body(req)
   if (!b) return no('expected a JSON body', 400)
-  const worker = typeof b.on === 'string' ? b.on.trim().toLowerCase() : ''
+  let worker = typeof b.on === 'string' ? b.on.trim().toLowerCase() : ''
+  if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
   if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}', 400)
+  // A job on this computer is a shell here, with the owner's own git credentials: the owner's hand
+  // only. A bot on loopback, a no-terminal or limited device and the network alone are refused;
+  // jobs for other workers keep the full-access rule above.
+  if (worker === LOCAL_WORKER) {
+    const owner = await requireOwnerTerminal(req, ctx, o)
+    if (owner) return owner
+  }
   const extra = typeof b.prompt === 'string' ? b.prompt : ''
   const timeoutSec = typeof b.timeoutSec === 'number' ? b.timeoutSec : DEFAULT_TIMEOUT_S
   const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
@@ -431,6 +470,11 @@ async function createJob(req: Request, o: JobRouteOpts): Promise<Response> {
     const h = normalizeJobHarness(b.harness)
     if (!h) return no(`unknown harness '${b.harness}' (${JOB_HARNESSES.join(', ')})`, 400)
     harness = h
+  }
+  // The harnesses that have no sandbox of their own here (codex, grok, antigravity run with their
+  // bypass flags) never run on the primary itself, only on a worker computer set aside for them.
+  if (worker === LOCAL_WORKER && harness && !LOCAL_HARNESSES.includes(harness)) {
+    return no(`jobs on this computer run with ${LOCAL_HARNESSES.join(' or ')} only (the others have no sandbox here): use a worker computer for ${harness}`, 400)
   }
   let model: string | undefined
   if (b.model !== undefined) {
