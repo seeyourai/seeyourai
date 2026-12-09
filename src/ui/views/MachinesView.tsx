@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils'
 import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, Panel, Stat } from '../components/basics.tsx'
 import { BotName, useHostMap } from '../components/bot-badges.tsx'
+import { RunsList } from '../components/RunsList.tsx'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
 import { BrainFolderPanel } from '../components/BrainFolderPanel.tsx'
 import { networkStats } from '../home-list.ts'
@@ -305,6 +306,7 @@ export function WorkerCard({ worker, isOwner, onChanged }: { worker: WorkerInsta
             {note.text}
           </div>
         )}
+        <div className="mt-3"><RunsList filter={{ worker: worker.name }} hide="computer" testid={`computer-runs-${worker.name}`} /></div>
       </CardContent>
 
       <Dialog open={confirmKind !== null} onOpenChange={open => { if (!open) setConfirmKind(null) }}>

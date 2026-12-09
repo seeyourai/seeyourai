@@ -4,6 +4,7 @@ import { ActivityFeed } from '../components/ActivityFeed.tsx'
 import { PermissionLog } from '../components/PermissionPrompts.tsx'
 import { SectionStack } from '../components/Section.tsx'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { RunsList } from '../components/RunsList.tsx'
 import { TimelineView } from '../components/Timeline.tsx'
 
 export function ActivityView({ bot, readOnly = false }: { bot?: string; readOnly?: boolean }) {
@@ -15,7 +16,9 @@ export function ActivityView({ bot, readOnly = false }: { bot?: string; readOnly
         <TabsTrigger value="messages" className="px-4">Messages</TabsTrigger>
       </TabsList>
       <TabsContent value="tasks" className="min-w-0 text-base">
-        {view === 'tasks' && <TimelineView key={bot} bot={bot} />}
+        {view === 'tasks' && (bot && !readOnly
+          ? <SectionStack key={bot}><RunsList filter={{ agent: bot }} hide="agent" testid="agent-runs" /><TimelineView bot={bot} /></SectionStack>
+          : <TimelineView key={bot} bot={bot} />)}
       </TabsContent>
       <TabsContent value="messages" className="min-w-0 text-base">
         {view === 'messages' && (

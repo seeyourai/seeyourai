@@ -16,8 +16,8 @@ import { changeBoard } from '../bot/board.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import {
-  claim, finish, isFinal, JOB_ID_RE, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents,
-  type Job, type JobEvent, type JobHarness, type Step,
+  claim, finish, isFinal, JOB_ID_RE, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
+  type Job, type JobBilling, type JobEvent, type JobHarness, type Step,
 } from './job-store.ts'
 
 export interface JobServiceOpts {
@@ -40,16 +40,17 @@ export interface JobService {
     timeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
+    billing?: JobBilling
   }): Promise<Step>
   get(id: string): Promise<Job | null>
-  list(o?: { card?: string; worker?: string }): Promise<Job[]>
+  list(o?: { card?: string; worker?: string; agent?: string }): Promise<Job[]>
   /** Events from number `after` on, waiting up to `waitMs` for one (or for the job to end). */
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   cancel(id: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. */
   claimNext(worker: string, waitMs?: number): Promise<{ job: Job; jobKey: string } | null>
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown }): Promise<Step>
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; blocked?: unknown }): Promise<Step>
   /** Time's effects on every open job (lost, timed out, revoked), and late card notes. */
   sweepAll(): Promise<void>
 }
@@ -169,7 +170,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     },
     list: async (f = {}) => {
       await svc.sweepAll()
-      return (await all()).filter(j => (!f.card || j.card?.id.toLowerCase() === f.card.toLowerCase()) && (!f.worker || j.worker === f.worker))
+      return (await all()).filter(j => (!f.card || j.card?.id.toLowerCase() === f.card.toLowerCase()) && (!f.worker || j.worker === f.worker) && (!f.agent || withRunRecord(j).agent?.toLowerCase() === f.agent.toLowerCase()))
     },
     events: async (id, after, waitMs = 0) => {
       const from = Math.max(0, Math.floor(after) || 0)
