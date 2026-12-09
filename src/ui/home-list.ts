@@ -186,17 +186,29 @@ export function permissionItems(bots: readonly { bot: string; displayName?: stri
     }))
 }
 
-/** A strip line for each bot here that is asking to use a tool and waits on an Allow or Deny, linking to the card in its chat. */
-export function askingItems(bots: readonly { bot: string; displayName?: string; remote?: unknown; running?: boolean; permissionsWaiting?: number }[], chatHref: (bot: string) => string): NeedsYouItem[] {
+/**
+ * A strip line for each bot that is asking to use a tool. Here: it links to the card in its chat. On
+ * another computer: "needs input on <computer>", a link to its chat there, and no Allow or Deny from
+ * this computer (an answer runs a command on that one, so it is given on that one).
+ */
+export function askingItems(bots: readonly { bot: string; displayName?: string; remote?: { host: string; bot: string; reachable?: boolean }; running?: boolean; permissionsWaiting?: number }[], chatHref: (bot: string) => string): NeedsYouItem[] {
   return bots
-    .filter(b => !b.remote && (b.permissionsWaiting ?? 0) > 0)
-    .map(b => ({
-      key: `ask:${b.bot}`,
-      tone: 'err' as const,
-      title: `${labelOf(b.bot, b.displayName)} is asking to use a tool`,
-      detail: b.permissionsWaiting! > 1 ? `${b.permissionsWaiting} requests wait for your Allow or Deny.` : 'It waits for your Allow or Deny.',
-      action: { label: 'Answer', href: chatHref(b.bot) },
-    }))
+    .filter(b => (b.permissionsWaiting ?? 0) > 0 && b.remote?.reachable !== false)
+    .map(b => b.remote
+      ? {
+          key: `ask:${b.bot}`,
+          tone: 'err' as const,
+          title: `${labelOf(b.remote.bot, b.displayName)} needs input on ${b.remote.host}`,
+          detail: 'It waits for an Allow or Deny, which is given on that computer.',
+          action: { label: 'Open', href: chatHref(b.bot) },
+        }
+      : {
+          key: `ask:${b.bot}`,
+          tone: 'err' as const,
+          title: `${labelOf(b.bot, b.displayName)} is asking to use a tool`,
+          detail: b.permissionsWaiting! > 1 ? `${b.permissionsWaiting} requests wait for your Allow or Deny.` : 'It waits for your Allow or Deny.',
+          action: { label: 'Answer', href: chatHref(b.bot) },
+        })
 }
 
 /** The time beside a conversation: the clock today, "Yesterday", the weekday this week, else the date. */

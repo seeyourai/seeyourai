@@ -77,7 +77,7 @@ internal object MessageNotifier {
         )
     }
 
-    private fun ensureFor(context: Context, spec: ChannelSpec) {
+    internal fun ensureFor(context: Context, spec: ChannelSpec) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         ensureChannel(context)
         make(context.getSystemService(NotificationManager::class.java), spec)
@@ -113,7 +113,7 @@ internal object MessageNotifier {
     }
 
     /** The intent that opens a bot's chat (MainActivity handles ACTION_OPEN_CHAT). */
-    private fun openIntent(context: Context, bot: String): Intent? {
+    internal fun openIntent(context: Context, bot: String): Intent? {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
         return Intent(ACTION_OPEN_CHAT)
             .setComponent(launch.component)
@@ -123,7 +123,7 @@ internal object MessageNotifier {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 
-    private fun code(bot: String, which: Int) = (bot.hashCode() and 0x0FFFFFFF) * 4 + which
+    internal fun code(bot: String, which: Int) = (bot.hashCode() and 0x0FFFFFFF) * 4 + which
 
     private fun broadcast(context: Context, c: Inbox.Conversation, action: String, which: Int, mutable: Boolean): PendingIntent =
         PendingIntent.getBroadcast(

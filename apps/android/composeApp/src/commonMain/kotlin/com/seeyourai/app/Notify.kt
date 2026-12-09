@@ -24,7 +24,42 @@ data class FeedItem(
     val attachment: String?,
     /** What the bot marked it: "low", "urgent" or null (normal; an older dashboard says nothing). */
     val priority: String? = null,
+    /**
+     * Not a message: "permission" (an agent asks to use a tool), "terminal" (it waits on a question in its terminal),
+     * or either with "-closed" (the prompt ended: its notification goes). Null for a message. Only a dashboard that
+     * was asked for them (`kinds=permission`) says it.
+     */
+    val kind: String? = null,
+    /** Which prompt: the id its notification is replaced or removed by. */
+    val pid: String? = null,
+    /** The tool asked for ("permission"). */
+    val tool: String? = null,
 )
+
+const val KIND_PERMISSION = "permission"
+const val KIND_TERMINAL = "terminal"
+const val KIND_CLOSED_SUFFIX = "-closed"
+
+/** Is this item an agent asking for something (or no longer), rather than a message? */
+fun FeedItem.isNotice(): Boolean = (kind == KIND_PERMISSION || kind == KIND_TERMINAL || kind == KIND_PERMISSION + KIND_CLOSED_SUFFIX || kind == KIND_TERMINAL + KIND_CLOSED_SUFFIX) && !pid.isNullOrBlank()
+
+/** The prompt ended, so its notification goes. */
+fun FeedItem.isNoticeClosed(): Boolean = isNotice() && kind!!.endsWith(KIND_CLOSED_SUFFIX)
+
+/** "<agent> wants to use <tool>", or "<agent> needs input in the terminal". */
+fun noticeTitle(item: FeedItem): String = when (item.kind) {
+    KIND_TERMINAL -> "${item.botLabel} needs input in the terminal"
+    else -> "${item.botLabel} wants to use ${item.tool?.takeIf { it.isNotBlank() } ?: "a tool"}"
+}
+
+/** The short line under the title (the server cut it and took secrets out); a fixed line when there is none. */
+fun noticeText(item: FeedItem): String = item.text.trim().ifEmpty { "Open its chat to see what it asks." }
+
+/** What a notice's notification is posted and removed by: one per prompt. */
+fun noticeTag(pid: String): String = "perm-$pid"
+
+/** Where tapping a notice goes: the agent's chat (where its card is). A terminal question is answered in the terminal, which the chat links to. */
+fun noticeBot(item: FeedItem): String = item.bot
 
 /** One answer of the feed. */
 data class FeedPage(val cursor: String, val items: List<FeedItem>, val reset: Boolean, val gap: Boolean)
@@ -36,8 +71,10 @@ const val FEED_WAIT_MS = 210_000L
 const val FEED_READ_TIMEOUT_MS = (FEED_WAIT_MS + 30_000L).toInt()
 
 /** The feed's address for a read after [cursor] (null: the first read) and [since] (the newest message notified). */
-fun feedUrl(origin: String, cursor: String?, since: String?, waitMs: Long = FEED_WAIT_MS): String {
+fun feedUrl(origin: String, cursor: String?, since: String?, waitMs: Long = FEED_WAIT_MS, notices: Boolean = false): String {
     val q = buildList {
+        // Also the notices that an agent asks to use a tool (the dashboard sends them only to the owner's signed-in session).
+        if (notices) add("kinds=permission")
         if (cursor != null) add("cursor=${urlEncode(cursor)}")
         if (since != null) add("since=${urlEncode(since)}")
         if (cursor != null) add("waitMs=$waitMs") // the first read is answered at once anyway
@@ -64,6 +101,9 @@ fun parseFeedPage(text: String): FeedPage? {
             text = i["text"] as? String ?: "",
             attachment = i["attachment"] as? String,
             priority = (i["priority"] as? String)?.takeIf { it == PRIORITY_LOW || it == PRIORITY_URGENT },
+            kind = (i["kind"] as? String)?.takeIf { it.length <= 32 },
+            pid = (i["pid"] as? String)?.takeIf { it.length <= 200 },
+            tool = (i["tool"] as? String)?.take(120),
         )
     }
     return FeedPage(cursor, items, o["reset"] == true, o["gap"] == true)

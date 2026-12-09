@@ -475,3 +475,25 @@ does not keep out a program running as your user on this computer: one can appen
 agent's terminal. So a tool rule that lets the agent run commands unasked, or another agent
 on the same computer that runs with `--dangerously-skip-permissions`, can answer its prompts. Restricted and provisioned agents
 never offer it; `BOT_WEB_PERMISSIONS=off` turns it off for any agent.
+
+### Notifications for a prompt
+
+When an agent asks to use a tool, the owner's signed-in browsers (web push) and the Android app get one
+notification: "<agent> wants to use <tool>" and one short line of what it would run, cut to 80 characters,
+with anything that looks like a credential replaced. Never the whole command. It has no Allow or Deny
+button and nothing is answered from the lock screen: tapping opens the agent's chat, where the card is.
+
+- **Who:** the same level as the answer route (a signed-in Full or Owner session where sign-in is
+  required). A Chat or No Terminal device, the network alone or another computer gets none. A push
+  subscription remembers the session that made it and is checked again at every send: a revoked,
+  signed-out or expired session is dropped, a lowered one stops getting prompts. An older subscription
+  with no session gets replies, never a prompt. Where sign-in is off nothing is sent.
+- **Which agents:** each agent's notify setting applies (off sends none; urgent-only still sends these).
+- **Credentials** in the preview (flags like `-p`, `--password`, `curl -u`, `user:pass@` in an address, a piped `sudo -S` password, tokens and long opaque strings) are masked by the one list in `lib/core/mask-secrets.ts`.
+- **One per prompt;** when the prompt is answered anywhere, closed or no longer waiting, the notification
+  is removed or replaced by a quiet line where the platform allows.
+- **Terminal-only questions:** an agent whose harness cannot relay prompts (not Claude Code with the web
+  channel), and whose screen shows a tool question with no input box (an agent only talking about
+  proceeding does not count), gets a read-only "needs input in the terminal" card and notification linking to its Terminal
+  view. Nothing is ever typed into the pane from this path, and no screen text is sent.
+- **Another computer:** Home shows "needs input on <computer>" with a link; no Allow or Deny from here.

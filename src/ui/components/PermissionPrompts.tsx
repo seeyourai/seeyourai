@@ -17,6 +17,7 @@ import { Button } from './ui/button.tsx'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from './ui/card.tsx'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from './ui/item.tsx'
 import { Badge } from './ui/badge.tsx'
+import { Link } from './bot-parts.tsx'
 import { Section } from './Section.tsx'
 import { outcomeStore } from '../permission-outcomes.ts'
 
@@ -90,6 +91,23 @@ export function PermissionCard({ bot, prompt, seeMore, busy = false, error, onSe
   )
 }
 
+/** A question in the agent's terminal that this page cannot carry (its harness does not relay prompts): said, with a link. Nothing here answers it. */
+export function TerminalNeeds({ bot, summary, href, big = false }: { bot: string; summary: string; href: string; big?: boolean }) {
+  return (
+    <Card size="sm" data-testid="terminal-needs" role="group" aria-label={`${bot} needs input in the terminal`} className={`ring-warn/60${big ? ' text-base' : ''}`}>
+      <CardHeader>
+        <CardTitle className="wrap-anywhere">{displayText(`${bot} needs input in the terminal`)}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <p className="text-sm text-dim">{displayText(summary)} This page cannot answer it: open its terminal.</p>
+      </CardContent>
+      <CardFooter>
+        <Button asChild variant="outline" className={big ? 'h-14 w-full text-lg' : 'flex-1 desk:flex-none'}><Link to={href}>Open its terminal</Link></Button>
+      </CardFooter>
+    </Card>
+  )
+}
+
 /** A card after its answer, or after it closed: the same card shrunk to one quiet line that stays in the chat (no buttons). */
 export function PermissionOutcome({ text }: { text: string }) {
   return (
@@ -150,7 +168,15 @@ export function PermissionStack({ bot, data, reload, answer, big = false, nowMs 
 
   if (!data?.available) return null
   const waiting = data.pending.filter(p => !mine.current.has(p.pid))
-  if (!waiting.length) return null
+  if (!waiting.length) {
+    const t = data.terminal
+    // Only a link of this dashboard's own: the field comes from the daemon, but a card is not the place to trust it blindly.
+    return t && t.href.startsWith('/terminal') ? (
+      <div data-testid="permission-prompts" className="flex w-full flex-col gap-2 px-px pt-2 pb-1 text-left" aria-live="polite">
+        <TerminalNeeds bot={bot} summary={t.summary} href={t.href} big={big} />
+      </div>
+    ) : null
+  }
 
   const onAnswer = async (p: PromptView, behavior: 'allow' | 'deny') => {
     setBusy(p.pid)
