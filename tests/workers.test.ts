@@ -24,14 +24,16 @@ import { NOTE_EVERY_MS } from '../src/lib/jobs/job-card.ts'
 import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, validateRepoRef, validateRepoUrl } from '../src/lib/jobs/repo.ts'
 import { commandAuditPath, commandProof, commandsDir, COMMAND_TIMEOUT_MS, createWorkerCommandService, WORKER_BUSY, type WorkerCommand, type WorkerCommandClaim, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
 import { createWorkerVerifier } from '../src/lib/jobs/worker-auth.ts'
-import { inviteWorker } from '../src/lib/jobs/worker-invite.ts'
-import { consumeInvite, createInvite, INVITE_TTL_MS, loadWorkers, revokeWorker, verifyWorkerToken, WORKER_TOKEN_PREFIX } from '../src/lib/jobs/worker-tokens.ts'
+import { inviteWorker, workerEndpoint, type WorkerEndpoint } from '../src/lib/jobs/worker-invite.ts'
+import { cancelInvite, consumeInvite, countLegacyWorkers, createInvite, INVITE_TTL_MS, loadWorkers, revokeWorker, verifyWorkerToken, WORKER_TOKEN_PREFIX } from '../src/lib/jobs/worker-tokens.ts'
+import { createNonceCache, ensureWorkerCert, formatJoinLink, newWorkerKeys, parseJoinLink, pinnedTls, probeCert, signWorkerRequest, spkiPin, verifyWorkerSignature, workerUrl } from '../src/lib/jobs/worker-trust.ts'
+import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
 import { makeJobDir, removeJobDir } from '../src/lib/jobs/workspace.ts'
 import { botServices } from '../src/commands/bot-lifecycle.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { runJobCli } from '../src/commands/job-cli.ts'
 import { runWorkerCli, type WorkerServiceBridge } from '../src/commands/worker-cli.ts'
-import { authorizeWorkerCommand, collectWorkerInfo, isWorkerPaused, leavePrimary, workerManageLogPath, loadPrimary, parseAddress, runWorker, setWorkerPaused, type RunDeps } from '../src/commands/worker-agent.ts'
+import { authorizeWorkerCommand, collectWorkerInfo, isWorkerPaused, joinPrimary, leavePrimary, workerManageLogPath, loadPrimary, primaryFetch, runWorker, setWorkerPaused, type PrimaryFile, type RunDeps } from '../src/commands/worker-agent.ts'
 import { fetchOfficialCommit, officialUpdateArgs, runWorkerMaintenance, workerJobLockPath, type Maintenance } from '../src/commands/worker-maintenance.ts'
 import { createWorkerService } from '../src/commands/worker-service.ts'
 import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
@@ -75,31 +77,46 @@ async function authHome(signIn: boolean) {
   return home
 }
 
+/** A worker's key pair, for enrolments made straight in the file. */
+const KEY = newWorkerKeys()
+/** Where a test primary says workers reach it: an example address and a pin, no listener needed. */
+const ENDPOINT: WorkerEndpoint = async () => ({ url: 'https://100.64.0.1:4303', pin: `sha256-${'A'.repeat(43)}` })
+/** A join link for a test primary's real worker port on this machine. */
+async function linkFor(home: string, port: number, name = 'worker-box') {
+  const inv = await createInvite(authDir(home), name)
+  if (!inv.ok) throw new Error(inv.error)
+  const { pin } = await ensureWorkerCert(authDir(home))
+  return formatJoinLink({ url: workerUrl('127.0.0.1', port), pin, token: inv.token, name })
+}
+/** A worker's primary.json as `join` writes it, for tests that need one without a primary. */
+function examplePrimary(token: string): PrimaryFile {
+  const { cert } = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
+  return { url: 'https://127.0.0.1:4303', pin: spkiPin(cert), cert, token, privateKey: newWorkerKeys().privateKey, primaryNodeId: PRIMARY.nodeId, name: 'worker-box', joinedAt: 0 }
+}
+
 // ------------------------------------------------------------------ enrolment
 
 describe('invites and enrolment', () => {
-  test('one use, ten minutes, the named machine only', async () => {
+  test('one use, one hour, revocable; the worker gets a token and its public key is kept', async () => {
     const dir = authDir(await authHome(true))
     const t = 1_700_000_000_000
     const inv = await createInvite(dir, 'Worker-Box', t)
     if (!inv.ok) throw new Error(inv.error)
-    expect(inv.code).toMatch(/^[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}$/)
-    // The file keeps a digest, never the code.
-    expect(await readFile(join(dir, 'workers.json'), 'utf8')).not.toContain(inv.code.replace('-', ''))
-    // Wrong machine: the invite is spent, and nothing is made.
-    expect(await consumeInvite(dir, inv.code, { name: 'other-box', nodeId: 'no' }, t + 1)).toMatchObject({ ok: false, error: expect.stringContaining("for 'worker-box'") })
-    expect(await consumeInvite(dir, inv.code, { name: 'worker-box', nodeId: 'nw' }, t + 2)).toMatchObject({ ok: false })
-    // A fresh one: typed in lower case without the dash still works, once.
-    const again = await createInvite(dir, 'worker-box', t + 3)
-    if (!again.ok) throw new Error(again.error)
-    const r = await consumeInvite(dir, again.code.toLowerCase().replace('-', ''), { name: 'worker-box', nodeId: 'nw' }, t + 4)
+    expect(INVITE_TTL_MS).toBe(60 * 60 * 1000)
+    expect(inv.token).toMatch(/^syaj_[A-Za-z0-9_-]{43}$/)
+    // The file keeps a digest, never the token.
+    expect(await readFile(join(dir, 'workers.json'), 'utf8')).not.toContain(inv.token)
+    // No valid public key: refused, and the invite is still there.
+    expect(await consumeInvite(dir, inv.token, { nodeId: 'nw', publicKey: 'not-a-key' }, t + 1)).toMatchObject({ ok: false, error: expect.stringContaining('public key') })
+    const r = await consumeInvite(dir, inv.token, { nodeId: 'nw', publicKey: KEY.publicKey }, t + 2)
     if (!r.ok) throw new Error(r.error)
     expect(r.token).toStartWith(WORKER_TOKEN_PREFIX)
+    expect(r.worker).toMatchObject({ name: 'worker-box', nodeId: 'nw', publicKey: KEY.publicKey })
     expect(await readFile(join(dir, 'workers.json'), 'utf8')).not.toContain(r.token)
-    expect(await consumeInvite(dir, again.code, { name: 'worker-box', nodeId: 'nw' }, t + 5)).toMatchObject({ ok: false })
+    // Used: refused.
+    expect(await consumeInvite(dir, inv.token, { nodeId: 'no', publicKey: KEY.publicKey }, t + 3)).toMatchObject({ ok: false, error: expect.stringContaining('wrong, used, expired or revoked') })
     expect(await verifyWorkerToken(await loadWorkers(dir), r.token)).toMatchObject({ name: 'worker-box', nodeId: 'nw' })
     expect(await verifyWorkerToken(await loadWorkers(dir), `${r.token}x`)).toBeNull()
-    expect(await verifyWorkerToken(await loadWorkers(dir), 'sya_app_token')).toBeNull()
     // Already a worker: no second invite until it is revoked.
     expect(await createInvite(dir, 'worker-box', t + 6)).toMatchObject({ ok: false, error: expect.stringContaining('already a worker') })
     expect(await revokeWorker(dir, 'worker-box')).toBe(true)
@@ -107,53 +124,290 @@ describe('invites and enrolment', () => {
     expect(await revokeWorker(dir, 'worker-box')).toBe(false)
   })
 
-  test('expired codes, guessed codes, bad names', async () => {
+  test('expired, revoked and wrong tokens are refused; bad names; a worker enrolled without a key is dropped', async () => {
     const dir = authDir(await authHome(true))
     const t = 1_700_000_000_000
     const inv = await createInvite(dir, 'worker-box', t)
     if (!inv.ok) throw new Error(inv.error)
-    expect(await consumeInvite(dir, inv.code, { name: 'worker-box', nodeId: 'nw' }, t + INVITE_TTL_MS + 1)).toMatchObject({ ok: false })
+    expect(await consumeInvite(dir, inv.token, { nodeId: 'nw', publicKey: KEY.publicKey }, t + INVITE_TTL_MS + 1)).toMatchObject({ ok: false })
+    // Revoked before use.
     const fresh = await createInvite(dir, 'worker-box', t + INVITE_TTL_MS + 2)
     if (!fresh.ok) throw new Error(fresh.error)
-    // Five wrong guesses and the invite is gone, right code or not.
-    for (let i = 0; i < 5; i++) expect(await consumeInvite(dir, 'AAAA-AAAA', { name: 'worker-box', nodeId: 'nw' }, t + INVITE_TTL_MS + 3)).toMatchObject({ ok: false })
-    expect(await consumeInvite(dir, fresh.code, { name: 'worker-box', nodeId: 'nw' }, t + INVITE_TTL_MS + 4)).toMatchObject({ ok: false })
+    expect((await loadWorkers(dir)).invites.map(i => i.name)).toEqual(['worker-box'])
+    expect(await cancelInvite(dir, 'worker-box', t + INVITE_TTL_MS + 3)).toBe(true)
+    expect(await cancelInvite(dir, 'worker-box', t + INVITE_TTL_MS + 3)).toBe(false)
+    expect(await consumeInvite(dir, fresh.token, { nodeId: 'nw', publicKey: KEY.publicKey }, t + INVITE_TTL_MS + 4)).toMatchObject({ ok: false })
+    // Wrong tokens never spend a live invite (a stranger cannot use the owner's invites up).
+    const live = await createInvite(dir, 'worker-box', t + INVITE_TTL_MS + 5)
+    if (!live.ok) throw new Error(live.error)
+    for (const wrong of ['AAAA-AAAA', `syaj_${'A'.repeat(43)}`, '']) expect(await consumeInvite(dir, wrong, { nodeId: 'nw', publicKey: KEY.publicKey }, t + INVITE_TTL_MS + 6)).toMatchObject({ ok: false })
+    expect(await consumeInvite(dir, live.token, { nodeId: 'nw', publicKey: KEY.publicKey }, t + INVITE_TTL_MS + 7)).toMatchObject({ ok: true })
     for (const bad of ['', 'two words', '../x', '-box', 'a'.repeat(64)]) expect(await createInvite(dir, bad, t)).toMatchObject({ ok: false })
+    // An enrolment from before calls were signed: no key, so it is not a worker any more.
+    const file = JSON.parse(await readFile(join(dir, 'workers.json'), 'utf8'))
+    await writeFile(join(dir, 'workers.json'), JSON.stringify({ ...file, workers: file.workers.map((w: object) => ({ ...w, publicKey: undefined })) }))
+    expect((await loadWorkers(dir)).workers).toEqual([])
   })
 
   test('refused while sign-in is off on this computer; warns about a machine also listed for mail', async () => {
     for (const auth of [{}, { pinHash: 'x' }, { pinHash: 'x', watch: true }]) {
       const home = await temp('off')
       await saveAuth(authDir(home), { ...(await loadAuth(authDir(home))), ...auth })
-      const r = await inviteWorker({ authDirPath: authDir(home), name: 'worker-box' })
-            expect(r).toMatchObject({ ok: false, error: expect.stringContaining('seeyourai auth require') })
+      const r = await inviteWorker({ authDirPath: authDir(home), name: 'worker-box', endpoint: ENDPOINT })
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining('seeyourai auth require') })
       expect((await loadWorkers(authDir(home))).invites).toEqual([])
     }
     const home = await authHome(true)
     await saveAuth(authDir(home), { ...(await loadAuth(authDir(home))), hosts: [{ name: 'worker-box', nodeId: 'nw', addedAt: 1 }] })
-    const r = await inviteWorker({ authDirPath: authDir(home), name: 'worker-box' })
+    const r = await inviteWorker({ authDirPath: authDir(home), name: 'worker-box', endpoint: ENDPOINT })
     expect(r).toMatchObject({ ok: true, warnings: [expect.stringContaining('seeyourai auth hosts remove worker-box')] })
   })
 
-  test('the enrol route asks Tailscale who is calling, never the request', async () => {
+  test('the join link: https address, the certificate pin, the token and the name; the same as a command', async () => {
+    const home = await authHome(true)
+    const at = workerEndpoint({ authDirPath: authDir(home), tailnet: primaryNet, port: 4303 })
+    const made = await at()
+    if ('error' in made) throw new Error(made.error)
+    // The daemon's own certificate, made once and kept: the pin is its key's.
+    const { cert, pin } = await ensureWorkerCert(authDir(home))
+    expect(made).toEqual({ url: 'https://100.64.0.1:4303', pin })
+    expect(spkiPin(cert)).toBe(pin)
+    expect((await ensureWorkerCert(authDir(home))).pin).toBe(pin)
+    expect((await stat(join(authDir(home), 'worker-tls', 'key.pem'))).mode & 0o777).toBe(0o600)
+    const r = await inviteWorker({ authDirPath: authDir(home), name: 'demo-linux', endpoint: at })
+    if (!r.ok) throw new Error(r.error)
+    expect(r.command).toBe(`seeyourai worker join '${r.link}'`)
+    const l = parseJoinLink(r.link)
+    if ('error' in l) throw new Error(l.error)
+    expect(l).toMatchObject({ url: 'https://100.64.0.1:4303', pin, name: 'demo-linux' })
+    // No Tailscale and no address: says so, and makes no invite.
+    const off = await inviteWorker({ authDirPath: authDir(home), name: 'demo-mac', endpoint: workerEndpoint({ authDirPath: authDir(home), tailnet: { whois: async () => null, status: async () => null }, port: 4303 }) })
+    expect(off).toMatchObject({ ok: false, error: expect.stringContaining('Tailscale is not running') })
+    expect((await loadWorkers(authDir(home))).invites.map(i => i.name)).toEqual(['demo-linux'])
+  })
+
+  test('a link with plain http, no pin or no token is refused before anything is sent', () => {
+    const good = { url: 'https://100.64.0.1:4303', pin: `sha256-${'A'.repeat(43)}`, token: `syaj_${'B'.repeat(43)}`, name: 'demo-linux' }
+    expect(parseJoinLink(formatJoinLink(good))).toEqual(good)
+    expect(parseJoinLink(formatJoinLink({ ...good, url: 'http://100.64.0.1:4300' }))).toEqual({ error: expect.stringContaining('plain http is refused') })
+    expect(parseJoinLink(formatJoinLink({ ...good, pin: '' }))).toEqual({ error: expect.stringContaining('pin') })
+    expect(parseJoinLink(formatJoinLink({ ...good, token: 'K7QM-2R9D' }))).toEqual({ error: expect.stringContaining('token') })
+    expect(parseJoinLink('demo-host:4300')).toEqual({ error: expect.stringContaining('not a join link') })
+    expect(parseJoinLink(formatJoinLink(good).replace('seeyourai://join', 'https://join'))).toEqual({ error: expect.stringContaining('not a join link') })
+  })
+
+  test('signed calls: a fresh signature by the enrolled key over method, path, time, nonce and body', () => {
+    const t = 1_700_000_000_000
+    const seen = createNonceCache()
+    const body = '{"seq":1}'
+    const h = new Headers(signWorkerRequest(KEY.privateKey, 'POST', '/api/worker/jobs/j-1/events', body, t))
+    const call = (o: Partial<{ method: string; target: string; body: string; headers: Headers; key: string; now: number }> = {}) =>
+      verifyWorkerSignature(o.key ?? KEY.publicKey, { method: o.method ?? 'POST', target: o.target ?? '/api/worker/jobs/j-1/events', headers: o.headers ?? h, body: new TextEncoder().encode(o.body ?? body) }, o.now ?? t + 1000, seen)
+    expect(call({ body: '{"seq":2}' })).toBe('bad')
+    expect(call({ target: '/api/worker/jobs/j-2/events' })).toBe('bad')
+    expect(call({ method: 'GET' })).toBe('bad')
+    expect(call({ key: newWorkerKeys().publicKey })).toBe('bad')
+    expect(call({ now: t + 6 * 60_000 })).toBe('stale')
+    expect(call({ headers: new Headers() })).toBe('unsigned')
+    expect(call()).toBe('ok')
+    expect(call()).toBe('replayed')
+  })
+
+  test('the enrol route asks Tailscale who is calling, never the request, and logs', async () => {
     const home = await authHome(true)
     const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null })
     const identify = createNodeIdentifier(primaryNet)
+    const logs: string[] = []
     const enrol = async (peerIp: string, b: object) => {
-      const req = new Request('http://100.64.0.1:4300/api/worker/enroll', { method: 'POST', body: JSON.stringify(b), headers: { 'content-type': 'application/json' } })
-      const res = (await jobRoutes(req, new URL(req.url), { access: 'worker', via: 'worker', peerIp }, { seeyouraiHome: home, jobs, identify }))!
+      const req = new Request('https://100.64.0.1:4303/api/worker/enroll', { method: 'POST', body: JSON.stringify(b), headers: { 'content-type': 'application/json' } })
+      const res = (await jobRoutes(req, new URL(req.url), { access: 'worker', via: 'worker', peerIp }, { seeyouraiHome: home, jobs, identify, log: l => { logs.push(l) } }))!
       return { status: res.status, body: await res.json() as { token?: string; name?: string; error?: string } }
     }
-    const code = async () => { const r = await inviteWorker({ authDirPath: authDir(home), name: 'worker-box' }); if (!r.ok) throw new Error(r.error); return r.code }
+    const token = async () => { const r = await createInvite(authDir(home), 'worker-box'); if (!r.ok) throw new Error(r.error); return r.token }
     // Someone else's machine, a tagged machine, an address Tailscale does not know, this machine itself.
-    for (const ip of ['100.64.0.4', '100.64.0.5', '100.64.0.99', '100.64.0.1']) expect([ip, (await enrol(ip, { code: await code() })).status]).toEqual([ip, 403])
-    // A machine of the owner's that is not the one invited, even claiming the name.
-    expect((await enrol('100.64.0.3', { code: await code(), name: 'worker-box' })).status).toBe(403)
-    expect((await enrol('100.64.0.3', { code: await code() })).body.error).toContain("for 'worker-box'")
-    // The machine itself.
-    const ok = await enrol('100.64.0.2', { code: await code() })
+    for (const ip of ['100.64.0.4', '100.64.0.5', '100.64.0.99', '100.64.0.1']) expect([ip, (await enrol(ip, { token: await token(), publicKey: KEY.publicKey })).status]).toEqual([ip, 403])
+    expect((await enrol('100.64.0.2', { token: await token() })).status).toBe(400)
+    // The owner's machine, with the token: it joins under the name the owner gave.
+    const ok = await enrol('100.64.0.2', { token: await token(), publicKey: KEY.publicKey })
     expect(ok).toMatchObject({ status: 200, body: { name: 'worker-box' } })
-    expect((await loadWorkers(authDir(home))).workers).toMatchObject([{ name: 'worker-box', nodeId: 'nw' }])
+    expect((await loadWorkers(authDir(home))).workers).toMatchObject([{ name: 'worker-box', nodeId: 'nw', publicKey: KEY.publicKey }])
+    expect(logs.join('\n')).toContain("WORKER JOINED: 'worker-box' from 'worker-box' (100.64.0.2)")
+    expect(logs.join('\n')).toContain('WORKER JOIN REFUSED')
+  })
+})
+
+// ------------------------------------------------------------------ joining over pinned https
+
+describe('joining: the link, the pin, https only', () => {
+  /** A TLS server on this machine presenting `cert`; counts what reached it. */
+  function tlsServer(c: { cert: string; key: string }) {
+    let hits = 0
+    const srv = Bun.serve({ port: 0, hostname: '127.0.0.1', tls: { cert: c.cert, key: c.key }, fetch: () => { hits++; return Response.json({ error: 'example' }, { status: 418 }) } })
+    return { port: srv.port!, hits: () => hits, stop: () => srv.stop(true) }
+  }
+  const loopbackPrimary = tailnet(WORKER, [{ ...PRIMARY, ips: ['127.0.0.1'] }])
+
+  test('a certificate whose key is not the pinned one is refused, and the token is never sent', async () => {
+    const real = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
+    const impostor = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
+    const srv = tlsServer(impostor)
+    try {
+      const home = await temp('pin')
+      const link = formatJoinLink({ url: workerUrl('127.0.0.1', srv.port), pin: spkiPin(real.cert), token: `syaj_${'C'.repeat(43)}`, name: 'worker-box' })
+      const r = await joinPrimary(link, { home, tailnet: loopbackPrimary })
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining('not the one in the join link') })
+      expect(srv.hits()).toBe(0)
+      expect(await loadPrimary(home)).toBeNull()
+      expect(await readFile(workerManageLogPath(home), 'utf8')).toContain('join refused')
+    } finally { srv.stop() }
+  })
+
+  test('plain http is refused: in the link, and in every call after joining', async () => {
+    const home = await temp('http')
+    const link = formatJoinLink({ url: 'https://127.0.0.1:4303', pin: `sha256-${'A'.repeat(43)}`, token: `syaj_${'C'.repeat(43)}`, name: 'worker-box' }).replace('https%3A', 'http%3A')
+    let sent = 0
+    const r = await joinPrimary(link, { home, tailnet: loopbackPrimary, fetch: async () => { sent++; return new Response(null) }, probe: async () => { sent++; return { error: 'no' } } })
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('plain http is refused') })
+    expect(sent).toBe(0)
+    const p = examplePrimary(`${WORKER_TOKEN_PREFIX}example`)
+    const send = primaryFetch(p, async () => { sent++; return new Response(null) })
+    await expect(send('http://127.0.0.1:4303/api/worker/next')).rejects.toThrow('not the primary')
+    await expect(send('https://127.0.0.1:4399/api/worker/next')).rejects.toThrow('not the primary')
+    expect(sent).toBe(0)
+    // An older primary.json (plain http, no pin, no key) is not a primary at all: join again.
+    await mkdir(join(home, 'worker'), { recursive: true })
+    await writeFile(join(home, 'worker', 'primary.json'), JSON.stringify({ url: 'http://127.0.0.1:4300', token: 'x', primaryNodeId: 'np', name: 'worker-box' }))
+    expect(await loadPrimary(home)).toBeNull()
+  })
+
+  test('after joining, only the pinned certificate is trusted: a server with another key is refused', async () => {
+    const real = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
+    const impostor = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
+    const good = tlsServer(real)
+    const bad = tlsServer(impostor)
+    try {
+      const p = (port: number): PrimaryFile => ({ ...examplePrimary(`${WORKER_TOKEN_PREFIX}example`), url: workerUrl('127.0.0.1', port), cert: real.cert, pin: spkiPin(real.cert) })
+      expect((await primaryFetch(p(good.port))(`https://127.0.0.1:${good.port}/api/worker/next`)).status).toBe(418)
+      await expect(primaryFetch(p(bad.port))(`https://127.0.0.1:${bad.port}/api/worker/next`)).rejects.toThrow()
+      expect(bad.hits()).toBe(0)
+    } finally { good.stop(); bad.stop() }
+  })
+
+  test('happy path over a fake network with an injected clock; expired, used and revoked links refused; a stale clock refused', async () => {
+    const home = await authHome(true)
+    const dir = authDir(home)
+    let now = 1_800_000_000_000
+    const jobs = createJobService({ home, authDirPath: dir, botDir: async () => null })
+    const identify = createNodeIdentifier(primaryNet)
+    const logs: string[] = []
+    const gate = createGate({
+      authDirPath: dir, peerAccess: { trustLoopback: true }, loginOnly: { cidrs: [] },
+      verifyHost: async () => ({ kind: 'unknown' }),
+      verifyWorker: createWorkerVerifier(dir, identify, { now: () => now, log: l => { logs.push(l) } }),
+      tokenOf: () => undefined, logRefusal: () => {}, log: l => { logs.push(l) },
+    })
+    // The network: every call arrives at the primary's gate and routes from the worker's address.
+    const reached: string[] = []
+    const net = async (url: string, init?: RequestInit) => {
+      const req = new Request(url, init)
+      const u = new URL(req.url)
+      reached.push(`${req.method} ${u.pathname}`)
+      const g = await gate(req, u, '100.64.0.2')
+      if ('response' in g) return g.response
+      return (await jobRoutes(req, u, { ...g, peerIp: '100.64.0.2' }, { seeyouraiHome: home, jobs, identify, now: () => now, log: l => { logs.push(l) } })) ?? new Response('not found', { status: 404 })
+    }
+    const { cert, pin } = await ensureWorkerCert(dir)
+    const probe = async (_url: string, want: string) => (want === pin ? { cert } : { error: 'wrong pin' })
+    const workerNet = tailnet(WORKER, [PRIMARY])
+    const link = async (o: { at?: number } = {}) => {
+      const inv = await createInvite(dir, 'demo-linux', o.at ?? now)
+      if (!inv.ok) throw new Error(inv.error)
+      return formatJoinLink({ url: 'https://100.64.0.1:4303', pin, token: inv.token, name: 'demo-linux' })
+    }
+    const join_ = async (l: string) => joinPrimary(l, { home: await temp('fake-net'), tailnet: workerNet, fetch: net, probe, now: () => now })
+
+    // Expired: made an hour and a minute ago.
+    expect(await join_(await link({ at: now - INVITE_TTL_MS - 60_000 }))).toMatchObject({ ok: false, error: expect.stringContaining('wrong, used, expired or revoked') })
+    // Revoked before use.
+    const revoked = await link()
+    expect(await cancelInvite(dir, 'demo-linux', now)).toBe(true)
+    expect(await join_(revoked)).toMatchObject({ ok: false, error: expect.stringContaining('wrong, used, expired or revoked') })
+    // The happy path.
+    const good = await link()
+    const workerHome = await temp('fake-net-worker')
+    const r = await joinPrimary(good, { home: workerHome, tailnet: workerNet, fetch: net, probe, now: () => now })
+    expect(r).toMatchObject({ ok: true, name: 'demo-linux', url: 'https://100.64.0.1:4303' })
+    const p = (await loadPrimary(workerHome))!
+    expect(p).toMatchObject({ url: 'https://100.64.0.1:4303', pin, cert, primaryNodeId: 'np', name: 'demo-linux', joinedAt: now })
+    expect((await loadWorkers(dir)).workers).toMatchObject([{ name: 'demo-linux', nodeId: 'nw' }])
+    expect(await readFile(workerManageLogPath(workerHome), 'utf8')).toContain(`joined https://100.64.0.1:4303 as 'demo-linux' (certificate ${pin})`)
+    expect(logs.join('\n')).toContain("WORKER JOINED: 'demo-linux'")
+    // Used: refused.
+    expect(await join_(good)).toMatchObject({ ok: false, error: expect.stringContaining('wrong, used, expired or revoked') })
+    // Signed calls work; the same token from a worker whose clock is ten minutes off does not.
+    expect((await primaryFetch(p, net, () => now)(`${p.url}/api/worker/next`)).status).toBe(204)
+    expect((await primaryFetch(p, net, () => now - 10 * 60_000)(`${p.url}/api/worker/next`)).status).toBe(401)
+    expect(logs.join('\n')).toContain('signature stale')
+    // A token without the worker's key: refused.
+    const bare = await net(`${p.url}/api/worker/next`, { headers: { authorization: `Bearer ${p.token}` } })
+    expect(bare.status).toBe(401)
+    expect(reached.filter(x => x.endsWith('/enroll'))).toHaveLength(4)
+  })
+})
+
+// ------------------------------------------------------------------ who may add a worker
+
+describe('Add worker: only the owner’s full signed-in session, from any device', () => {
+  const owner = { access: 'full' as const, via: 'session' as const, signIn: true, scope: 'full' as const, peerIp: '100.64.0.7' }
+  async function rig() {
+    const home = await authHome(true)
+    const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null })
+    const joined: string[] = []
+    const workerService = {
+      status: async () => ({ joined: null, paused: false, running: false, currentJob: null, lastError: null }),
+      start: async () => ({ ok: true as const }), stop: async () => {},
+      join: async (link: string) => { joined.push(link); return { ok: true as const, name: 'worker-box', url: 'https://100.64.0.1:4303' } },
+    }
+    const call = async (path: string, ctx: object, b: object = {}) => {
+      const req = new Request(`http://100.64.0.1:4300${path}`, { method: 'POST', body: JSON.stringify(b), headers: { 'content-type': 'application/json' } })
+      const res = (await jobRoutes(req, new URL(req.url), ctx, { seeyouraiHome: home, jobs, identify: createNodeIdentifier(primaryNet), workerEndpoint: ENDPOINT, workerService, log: () => {} }))!
+      return { status: res.status, body: await res.json() as Record<string, unknown> }
+    }
+    return { home, call, joined }
+  }
+
+  test('refused for a limited device, this machine’s programs, the network alone, a bot; the owner gets a link', async () => {
+    const r = await rig()
+    for (const [who, ctx] of [
+      ['No Terminal device', { ...owner, scope: 'no-terminal' }],
+      ['Chat only device', { ...owner, scope: 'chat' }],
+      ['this machine (a bot)', { access: 'full', via: 'loopback', signIn: true }],
+      ['sign-in off', { access: 'full', via: 'perimeter', signIn: false }],
+      ['another computer', { access: 'host', via: 'host', signIn: true }],
+    ] as const) {
+      expect([who, (await r.call('/api/workers/invite', ctx, { name: 'demo-linux' })).status]).toEqual([who, 403])
+    }
+    expect((await loadWorkers(authDir(r.home))).invites).toEqual([])
+    const made = await r.call('/api/workers/invite', owner, { name: 'demo-linux' })
+    expect(made.status).toBe(200)
+    expect(made.body).toMatchObject({ name: 'demo-linux', link: expect.stringMatching(/^seeyourai:\/\/join\?/), command: expect.stringContaining('seeyourai worker join') })
+    // Listed as pending; withdrawn only by the owner.
+    expect((await loadWorkers(authDir(r.home))).invites.map(i => i.name)).toEqual(['demo-linux'])
+    expect((await r.call('/api/workers/demo-linux/cancel-invite', { ...owner, scope: 'no-terminal' })).status).toBe(403)
+    expect((await r.call('/api/workers/demo-linux/cancel-invite', owner)).status).toBe(200)
+    expect((await r.call('/api/workers/demo-linux/cancel-invite', owner)).status).toBe(404)
+    expect((await loadWorkers(authDir(r.home))).invites).toEqual([])
+  })
+
+  test('the worker’s setup page joins with the owner’s session only, never a program on that computer', async () => {
+    const r = await rig()
+    const link = formatJoinLink({ url: 'https://100.64.0.1:4303', pin: `sha256-${'A'.repeat(43)}`, token: `syaj_${'B'.repeat(43)}`, name: 'worker-box' })
+    expect((await r.call('/api/worker-service/join', { access: 'full', via: 'loopback', signIn: false }, { link })).status).toBe(403)
+    expect((await r.call('/api/worker-service/join', { ...owner, scope: 'no-terminal' }, { link })).status).toBe(403)
+    expect(r.joined).toEqual([])
+    const ok = await r.call('/api/worker-service/join', { ...owner, signIn: false }, { link })
+    expect(ok).toMatchObject({ status: 200, body: { ok: true, name: 'worker-box' } })
+    expect(r.joined).toEqual([link])
   })
 })
 
@@ -165,7 +419,7 @@ describe('what a worker token opens', () => {
     const dir = authDir(home)
     const inv = await createInvite(dir, 'worker-box')
     if (!inv.ok) throw new Error(inv.error)
-    const r = await consumeInvite(dir, inv.code, { name: 'worker-box', nodeId: 'nw' })
+    const r = await consumeInvite(dir, inv.token, { nodeId: 'nw', publicKey: KEY.publicKey })
     if (!r.ok) throw new Error(r.error)
     const logs: string[] = []
     const gate = createGate({
@@ -173,17 +427,18 @@ describe('what a worker token opens', () => {
       peerAccess: { trustLoopback: true },
       loginOnly: { cidrs: [] },
       verifyHost: async () => ({ kind: 'unknown' }),
-      verifyWorker: createWorkerVerifier(dir, createNodeIdentifier(primaryNet)),
+      verifyWorker: createWorkerVerifier(dir, createNodeIdentifier(primaryNet), { log: l => { logs.push(l) } }),
       tokenOf: req => /sya_session=([^;]+)/.exec(req.headers.get('cookie') ?? '')?.[1],
       logRefusal: () => {},
       log: l => { logs.push(l) },
     })
-    const call = async (peer: string, path: string, token: string | null = r.token, method = 'GET') => {
-      const req = new Request(`http://100.64.0.1:4300${path}`, { method, headers: token ? { authorization: `Bearer ${token}` } : {} })
+    const call = async (peer: string, path: string, token: string | null = r.token, method = 'GET', sign = true) => {
+      const headers = { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(sign ? signWorkerRequest(KEY.privateKey, method, path, '', Date.now()) : {}) }
+      const req = new Request(`https://100.64.0.1:4303${path}`, { method, headers })
       const g = await gate(req, new URL(req.url), peer)
       return 'response' in g ? g.response.status : `${g.access}/${g.via}${g.worker ? `/${g.worker.name}` : ''}`
     }
-    return { dir, token: r.token, call, logs }
+    return { dir, token: r.token, call, logs, gate }
   }
 
   test('its own routes, from its own machine', async () => {
@@ -196,6 +451,20 @@ describe('what a worker token opens', () => {
     const g = await gateRig(true)
     for (const p of ['/api/mail', '/api/bot/helperbot/config', '/api/chat/helperbot/threads', '/api/jobs', '/api/workers', '/api/workers/invite', '/api/fleet', '/'])
       expect([p, await g.call('100.64.0.2', p)]).toEqual([p, 401])
+  })
+
+  test('refused: unsigned, signed by another key, replayed', async () => {
+    const g = await gateRig(true)
+    expect(await g.call('100.64.0.2', '/api/worker/next', g.token, 'GET', false)).toBe(401)
+    const other = newWorkerKeys()
+    const forged = new Request('https://100.64.0.1:4303/api/worker/next', { headers: { authorization: `Bearer ${g.token}`, ...signWorkerRequest(other.privateKey, 'GET', '/api/worker/next', '', Date.now()) } })
+    expect('response' in (await g.gate(forged, new URL(forged.url), '100.64.0.2'))).toBe(true)
+    const once = { authorization: `Bearer ${g.token}`, ...signWorkerRequest(KEY.privateKey, 'GET', '/api/worker/next', '', Date.now()) }
+    const first = new Request('https://100.64.0.1:4303/api/worker/next', { headers: once })
+    expect('response' in (await g.gate(first, new URL(first.url), '100.64.0.2'))).toBe(false)
+    const again = new Request('https://100.64.0.1:4303/api/worker/next', { headers: once })
+    expect('response' in (await g.gate(again, new URL(again.url), '100.64.0.2'))).toBe(true)
+    expect(g.logs.join('\n')).toContain('signature replayed')
   })
 
   test('refused: another machine with the token, a wrong token, no token, after revoke', async () => {
@@ -350,7 +619,7 @@ async function botWithCard(home: string, bot = 'helperbot') {
 async function enrolled(home: string) {
   const inv = await createInvite(authDir(home), 'worker-box')
   if (!inv.ok) throw new Error(inv.error)
-  const r = await consumeInvite(authDir(home), inv.code, { name: 'worker-box', nodeId: 'nw' })
+  const r = await consumeInvite(authDir(home), inv.token, { nodeId: 'nw', publicKey: KEY.publicKey })
   if (!r.ok) throw new Error(r.error)
 }
 
@@ -474,6 +743,8 @@ const alive = (pid: number) => {
 interface E2E {
   url: string
   port: number
+  /** The primary's worker port (https, its own certificate). */
+  workerPort: number
   home: string
   workerHome: string
   botDir: string
@@ -513,14 +784,14 @@ async function withPair(fn: (h: E2E) => Promise<void>) {
     port: 0, hostname: '::', botsDir: join(home, 'bots'), seeyouraiHome: home, hasSession: async () => false, version: 'test',
     tlsAutoRenew: false, voice: fakeVoice, appApiPort: null, ownerName: null, remotePeers: async () => [],
     deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) },
-    tailnet: daemonNet, jobs, jobSweepMs: 3_600_000,
+    tailnet: daemonNet, jobs, jobSweepMs: 3_600_000, workerPort: 0,
   } as DaemonOpts)
   const out: string[] = []
   const claudeBin = await fakeClaude(scratch)
   const h: E2E = {
-    url: `http://127.0.0.1:${s.port}`, port: s.port, home, workerHome, botDir, cardId, scratch, jobs, out,
+    url: `http://127.0.0.1:${s.port}`, port: s.port, workerPort: s.workerPort!, home, workerHome, botDir, cardId, scratch, jobs, out,
     job: args => runJobCli(args, { home, port: s.port, env: {}, cwd: home, write: x => { out.push(x) }, owner: async () => 'ours', waitS: 2 }),
-    worker: args => runWorkerCli(args, { port: s.port, terminal: { isTTY: true, ask: async () => 'correct horse battery' }, home: args[0] === 'join' || args[0] === 'leave' || args[0] === 'run' ? workerHome : home, tailnet: args[0] === 'join' || args[0] === 'run' ? workerNet : daemonNet, ownerCheck: async () => null, write: x => { out.push(x) } }),
+    worker: args => runWorkerCli(args, { port: s.port, workerPort: s.workerPort, terminal: { isTTY: true, ask: async () => 'correct horse battery' }, home: args[0] === 'join' || args[0] === 'leave' || args[0] === 'run' ? workerHome : home, tailnet: args[0] === 'join' || args[0] === 'run' ? workerNet : daemonNet, ownerCheck: async () => null, write: x => { out.push(x) } }),
     start: (o = {}) => {
       let beatFn: () => void = () => {}
       const states: string[] = []
@@ -552,15 +823,21 @@ async function withPair(fn: (h: E2E) => Promise<void>) {
 }
 
 async function enrolPair(h: E2E) {
-  expect(await h.worker(['invite', 'worker-box'])).toBe(0)
-  const code = /\n {4}([A-Z0-9]{4}-[A-Z0-9]{4})\n/.exec(h.out.join(''))?.[1]
-  expect(code).toBeDefined()
-  expect(await h.worker(['join', `127.0.0.1:${h.port}`, '--code', code!])).toBe(0)
+  expect(await h.worker(['invite', 'worker-box', '--address', '127.0.0.1'])).toBe(0)
+  const link = /\n {4}(seeyourai:\/\/join\?\S+)\n/.exec(h.out.join(''))?.[1]
+  expect(link).toBeDefined()
+  expect(h.out.join('')).toContain(`seeyourai worker join '${link}'`)
+  expect(await h.worker(['join', link!])).toBe(0)
   const p = await loadPrimary(h.workerHome)
-  expect(p).toMatchObject({ url: `http://127.0.0.1:${h.port}`, primaryNodeId: 'np', name: 'worker-box' })
+  expect(p).toMatchObject({ url: `https://127.0.0.1:${h.workerPort}`, primaryNodeId: 'np', name: 'worker-box', pin: (parseJoinLink(link!) as { pin: string }).pin })
   expect((await stat(join(h.workerHome, 'worker', 'primary.json'))).mode & 0o777).toBe(0o600)
-  // The code is spent.
-  expect(await h.worker(['join', `127.0.0.1:${h.port}`, '--code', code!])).toBe(1)
+  // The link is spent: a second join (after leaving) is refused.
+  await leavePrimary(h.workerHome)
+  expect(await h.worker(['join', link!])).toBe(1)
+  await writeFile(join(h.workerHome, 'worker', 'primary.json'), JSON.stringify(p), { mode: 0o600 })
+  // Worker calls go to the worker port only, and the worker port serves nothing else.
+  expect((await fetch(h.url + '/api/worker/next')).status).toBe(404)
+  expect((await primaryFetch(p!)(`${p!.url}/api/fleet`)).status).toBe(404)
   h.out.length = 0
 }
 
@@ -595,7 +872,7 @@ describe('the primary instance manages its worker instances', () => {
       expect((await call('/info', 'GET', undefined, true, 'https://example.invalid')).status).toBe(405)
       expect((await call('/info', 'POST', {}, true, 'https://example.invalid')).status).toBe(403)
       expect((await call('/info?cached=1')).status).toBe(200)
-      expect((await fetch(h.url + '/api/worker/commands/next', { headers: { authorization: `Bearer ${primary.token}` } })).status).toBe(204)
+      expect((await primaryFetch(primary)(primary.url + '/api/worker/commands/next')).status).toBe(204)
 
       const actions: string[] = []
       const ac = new AbortController()
@@ -629,7 +906,7 @@ describe('the primary instance manages its worker instances', () => {
         expect(await readFile(workerManageLogPath(h.workerHome), 'utf8')).toMatch(/id=c-[a-f0-9]{10} action=update status=done/)
         expect(await h.worker(['revoke', 'worker-box'])).toBe(0)
         for (const route of ['/api/worker/commands/next', '/api/worker/commands/c-0000000000', '/api/worker/info']) {
-          expect((await fetch(h.url + route, { headers: { authorization: `Bearer ${primary.token}` } })).status).toBe(401)
+          expect((await primaryFetch(primary)(primary.url + route)).status).toBe(401)
         }
         expect(await worker.done).toEqual({ stopped: 'revoked' })
       } finally {
@@ -665,12 +942,15 @@ describe('the primary instance manages its worker instances', () => {
             firstFinishes++
             const body = JSON.parse(String(init?.body))
             expect(body.nonce).not.toBe(lostNonce)
+            const resend = (b: string) => primaryFetch(primary)(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: b })
             for (const nonce of [lostNonce, undefined]) {
-              const rejected = await fetch(url, { ...init, body: JSON.stringify({ ...body, nonce }) })
+              const rejected = await resend(JSON.stringify({ ...body, nonce }))
               expect(rejected.status).toBe(409)
             }
             const accepted = await fetch(url, init)
             expect(accepted.status).toBe(200)
+            // The worker's own signed request, sent once more, is a replay: refused.
+            expect((await fetch(url, init)).status).toBe(401)
             // The primary has finished the command, but the worker sees a permanent refusal.
             return new Response(null, { status: 409 })
           }
@@ -729,8 +1009,8 @@ describe('the primary instance manages its worker instances', () => {
           if (url.includes('/commands/next') && response.status === 200) {
             await setWorkerPaused(h.workerHome, true)
             const { deliveryNonce } = await response.clone().json() as { deliveryNonce: string }
-            const forged = await fetch(`${h.url}/api/worker/commands/${id}/finish`, {
-              method: 'POST', headers: { authorization: `Bearer ${primary.token}`, 'content-type': 'application/json' },
+            const forged = await primaryFetch(primary)(`${primary.url}/api/worker/commands/${id}/finish`, {
+              method: 'POST', headers: { 'content-type': 'application/json' },
               body: JSON.stringify({ nonce: deliveryNonce, ok: true }),
             })
             expect(forged.status).toBe(409)
@@ -741,7 +1021,7 @@ describe('the primary instance manages its worker instances', () => {
       try {
         const finished = await fetch(base + `/commands/${id}?wait=2`, { headers: { cookie } })
         expect(await finished.json()).toMatchObject({ command: { status: 'failed', error: 'authorization_failed' } })
-        const next = await fetch(h.url + '/api/worker/commands/next', { headers: { authorization: `Bearer ${primary.token}` } })
+        const next = await primaryFetch(primary)(primary.url + '/api/worker/commands/next')
         expect(next.status).toBe(204)
       } finally { ac.abort(); await worker.done }
     })
@@ -807,6 +1087,7 @@ describe('the primary instance manages its worker instances', () => {
         return response.json()
       }
       try {
+        await rm(workerManageLogPath(h.workerHome), { force: true })
         await mkdir(workerManageLogPath(h.workerHome))
         expect(await info()).toMatchObject({ command: { status: 'done', auditWriteFailed: true } })
         await rm(workerManageLogPath(h.workerHome), { recursive: true })
@@ -887,7 +1168,7 @@ describe('the primary instance manages its worker instances', () => {
         id, worker: enrolled.name, enrollment: enrolled.tokenHash, kind: 'agent', agent: 'gardenbot',
         action: 'stop', status: 'queued', createdAt: Date.now(),
       }))
-      const polled = await fetch(h.url + '/api/worker/commands/next', { headers: { authorization: `Bearer ${primary.token}` } })
+      const polled = await primaryFetch(primary)(primary.url + '/api/worker/commands/next')
       expect(polled.status).toBe(204)
 
       const actions: string[] = []
@@ -958,15 +1239,16 @@ describe('the primary instance manages its worker instances', () => {
       await enrolPair(h)
       const primary = (await loadPrimary(h.workerHome))!
       const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
-      const headers = { 'content-type': 'application/json', authorization: `Bearer ${primary.token}` }
+      const headers = { 'content-type': 'application/json' }
+      const send = primaryFetch(primary)
       const queued = await fetch(h.url + '/api/workers/worker-box/agent', {
         method: 'POST', headers: { cookie, 'content-type': 'application/json' },
         body: JSON.stringify({ agent: 'gardenbot', action: 'stop' }),
       })
       expect(queued.status).toBe(202)
-      const { command: claim, deliveryNonce } = await (await fetch(h.url + '/api/worker/commands/next', { headers })).json() as { command: WorkerCommandClaim; deliveryNonce: string }
+      const { command: claim, deliveryNonce } = await (await send(primary.url + '/api/worker/commands/next', { headers })).json() as { command: WorkerCommandClaim; deliveryNonce: string }
       const nonce = 'a'.repeat(32)
-      const check = (command: object) => fetch(h.url + '/api/worker/commands/' + claim.id, {
+      const check = (command: object) => send(primary.url + '/api/worker/commands/' + claim.id, {
         method: 'POST', headers, body: JSON.stringify({ nonce, command, deliveryNonce }),
       })
       expect(await (await check(claim)).json()).toEqual({ proof: commandProof(await digest(primary.token), nonce, claim, deliveryNonce) })
@@ -993,7 +1275,7 @@ describe('the primary instance manages its worker instances', () => {
     const dir = authDir(await authHome(true))
     const invite = await createInvite(dir, 'worker-box')
     if (!invite.ok) throw new Error(invite.error)
-    expect(await consumeInvite(dir, invite.code, { name: 'worker-box', nodeId: 'nw' })).toMatchObject({ ok: true })
+    expect(await consumeInvite(dir, invite.token, { nodeId: 'nw', publicKey: KEY.publicKey })).toMatchObject({ ok: true })
     const unlock = tryMachineLock(join(dir, 'workers.lock'))!
     const child = Bun.spawn([process.execPath, '-e', `
       import { createInvite } from './src/lib/jobs/worker-tokens.ts'
@@ -1017,7 +1299,7 @@ describe('the primary instance manages its worker instances', () => {
     const dir = authDir(home)
     const invite = await createInvite(dir, 'worker-box')
     if (!invite.ok) throw new Error(invite.error)
-    const enrolled = await consumeInvite(dir, invite.code, { name: 'worker-box', nodeId: 'nw' })
+    const enrolled = await consumeInvite(dir, invite.token, { nodeId: 'nw', publicKey: KEY.publicKey })
     if (!enrolled.ok) throw new Error(enrolled.error)
     const log: string[] = []
     const svc = createWorkerCommandService({ home, authDirPath: dir, log: line => log.push(line) })
@@ -1088,7 +1370,7 @@ describe('the primary instance manages its worker instances', () => {
     const enroll = async () => {
       const invite = await createInvite(dir, 'worker-box', now)
       if (!invite.ok) throw new Error(invite.error)
-      const joined = await consumeInvite(dir, invite.code, { name: 'worker-box', nodeId: 'nw' }, now)
+      const joined = await consumeInvite(dir, invite.token, { nodeId: 'nw', publicKey: KEY.publicKey }, now)
       if (!joined.ok) throw new Error(joined.error)
       return joined.worker.tokenHash
     }
@@ -1229,9 +1511,7 @@ describe('the primary instance manages its worker instances', () => {
     await mkdir(checkout)
     await mkdir(join(home, 'worker'))
     const token = 'example-worker-credential'
-    await writeFile(join(home, 'worker', 'primary.json'), JSON.stringify({
-      url: 'http://127.0.0.1', primaryNodeId: PRIMARY.nodeId, name: 'worker-box', token,
-    }))
+    await writeFile(join(home, 'worker', 'primary.json'), JSON.stringify(examplePrimary(token)))
     const task: Maintenance = {
       claim: { id: 'c-0000000001', kind: 'update' }, nonce: 'a'.repeat(32), oldVersion: '2026.12.2',
       enrollment: await digest(token), auditWriteFailed: false,
@@ -1289,9 +1569,7 @@ describe('the primary instance manages its worker instances', () => {
     const home = await temp('maintenance')
     await mkdir(join(home, 'worker'))
     const token = 'example-worker-credential'
-    await writeFile(join(home, 'worker', 'primary.json'), JSON.stringify({
-      url: 'http://127.0.0.1', primaryNodeId: PRIMARY.nodeId, name: 'worker-box', token,
-    }))
+    await writeFile(join(home, 'worker', 'primary.json'), JSON.stringify(examplePrimary(token)))
     const id = 'c-0000000001'
     const task: Maintenance = {
       claim: { id, kind: 'update' }, nonce: 'a'.repeat(32), oldVersion: '2026.12.1',
@@ -1373,9 +1651,10 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
   test('a job from a card runs, streams back, notes the card, and leaves nothing behind', async () => {
     await withPair(async h => {
       await enrolPair(h)
-      expect(await h.job(['run', '--on', 'worker-box', '--card', h.cardId, '--bot', 'helperbot', '--detach', 'and open a PR'])).toBe(0)
+      const code = await h.job(['run', '--on', 'worker-box', '--card', h.cardId, '--bot', 'helperbot', '--detach', 'and open a PR'])
+      // On a failure the CLI's own words show, not just the exit code.
+      expect([code, h.out.join('')]).toEqual([0, expect.stringMatching(/^j-[a-f0-9]{10}\n?$/)])
       const id = h.out.join('').trim()
-      expect(id).toMatch(/^j-[a-f0-9]{10}$/)
       h.out.length = 0
       const w = h.start()
       expect(await w.done).toEqual({ stopped: 'done' })
@@ -1464,11 +1743,6 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
     expect(out.join('')).toContain("is not this home's")
   })
 
-  test('an address is a host, host:port or URL; the default port is the dashboard’s', () => {
-    expect(parseAddress('demo-host').toString()).toBe('http://demo-host:4300/')
-    expect(parseAddress('demo-host:4390').toString()).toBe('http://demo-host:4390/')
-    expect(parseAddress('http://100.64.0.1:4390/x?y').toString()).toBe('http://100.64.0.1:4390/')
-  })
 })
 
 // ------------------------------------------------------------------ code for the job (git repos & worktrees)
@@ -1627,14 +1901,11 @@ process.exit(2);
       port: 0, version: 'test', hostname: '::', seeyouraiHome: primaryHome, hasSession: async () => true,
       tailnet: daemonNet, tlsAutoRenew: false, appApiPort: null,
       boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
-      workerService: false,
+      workerService: false, workerPort: 0,
     })
     try {
-      const dir = authDir(primaryHome)
-      const inv = await createInvite(dir, 'worker-box')
-      if (!inv.ok) throw new Error(inv.error)
       const joinOut: string[] = []
-      expect(await runWorkerCli(['join', `127.0.0.1:${primary.port}`, '--code', inv.code], {
+      expect(await runWorkerCli(['join', await linkFor(primaryHome, primary.workerPort!)], {
         home: workerHome, tailnet: workerNet, write: s => joinOut.push(s),
       })).toBe(0)
 
@@ -1722,7 +1993,7 @@ process.exit(2);
     } finally {
       primary.stop()
     }
-  })
+  }, 30_000)
 })
 
 // ------------------------------------------------------------------ background service
@@ -1737,12 +2008,10 @@ describe('worker background service: join, status, stop, start, leave, daemon re
       port: 0, version: 'test', hostname: '::', seeyouraiHome: primaryHome, hasSession: async () => true,
       tailnet: daemonNet, tlsAutoRenew: false, appApiPort: null,
       boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
-      workerService: false,
+      workerService: false, workerPort: 0,
     })
     try {
-      const dir = authDir(primaryHome)
-      const inv = await createInvite(dir, 'worker-box')
-      if (!inv.ok) throw new Error(inv.error)
+      const link = await linkFor(primaryHome, primary.workerPort!)
 
       let svcRunning = false
       const calls: string[] = []
@@ -1762,7 +2031,8 @@ describe('worker background service: join, status, stop, start, leave, daemon re
 
       expect(await out(['status'])).toEqual({ code: 0, text: expect.stringContaining('Not joined to a primary') })
 
-      const j = await out(['join', `127.0.0.1:${primary.port}`, '--code', inv.code])
+      expect(await out(['join', `127.0.0.1:${primary.port}`, '--code', 'K7QM-2R9D'])).toEqual({ code: 1, text: expect.stringContaining('join link') })
+      const j = await out(['join', link])
       expect(j.code).toBe(0)
       expect(j.text).toContain('Worker service started')
       expect(calls).toEqual(['start'])
@@ -1805,13 +2075,10 @@ describe('worker background service: join, status, stop, start, leave, daemon re
       port: 0, version: 'test', hostname: '::', seeyouraiHome: primaryHome, hasSession: async () => true,
       tailnet: daemonNet, tlsAutoRenew: false, appApiPort: null,
       boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
-      workerService: false,
+      workerService: false, workerPort: 0,
     })
     try {
-      const dir = authDir(primaryHome)
-      const inv = await createInvite(dir, 'worker-box')
-      if (!inv.ok) throw new Error(inv.error)
-      expect(await runWorkerCli(['join', `127.0.0.1:${primary.port}`, '--code', inv.code], {
+      expect(await runWorkerCli(['join', await linkFor(primaryHome, primary.workerPort!)], {
         home: workerHome, tailnet: workerNet, write: () => {},
       })).toBe(0)
 
@@ -1860,5 +2127,111 @@ describe('worker background service: join, status, stop, start, leave, daemon re
     } finally {
       primary.stop()
     }
+  })
+})
+
+// ------------------------------------------------------------------ the worker port opens only when needed
+
+describe('the worker port opens only when something needs it', () => {
+  const selfNet = tailnet({ ...PRIMARY, ips: ['127.0.0.1'] }, [{ ...WORKER, ips: ['127.0.0.1'] }])
+  async function primary(o: { signIn: boolean; when?: 'now' | 'needed'; port?: number | null; invite?: boolean }) {
+    const home = await authHome(o.signIn)
+    if (o.invite) { const r = await createInvite(authDir(home), 'worker-box'); if (!r.ok) throw new Error(r.error) }
+    const cookie = `sya_session=${await createSession(authDir(home), 'owner', { meta: { scope: 'full' } })}`
+    const err = spyOn(console, 'error').mockImplementation(() => {})
+    const s = await startDaemon({
+      port: 0, hostname: '::', version: 'test', seeyouraiHome: home, hasSession: async () => false, tailnet: selfNet,
+      tlsAutoRenew: false, appApiPort: null, boardWatch: false, workerService: false, voice: fakeVoice,
+      workerPort: o.port === undefined ? 0 : o.port, workerPortWhen: o.when ?? 'needed', workerHost: '127.0.0.1',
+    } as DaemonOpts)
+    const invite = () => fetch(`http://127.0.0.1:${s.port}/api/workers/invite`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'worker-box' }) })
+    return { home, s, cookie, invite, done: () => { s.stop(); err.mockRestore() } }
+  }
+
+  test('a fresh install, or one with sign-in off, listens on nothing extra', async () => {
+    for (const o of [{ signIn: true }, { signIn: false, invite: true }]) {
+      const p = await primary(o)
+      try { expect(p.s.workerPort).toBeUndefined() } finally { p.done() }
+    }
+  })
+
+  test('a worker or an open invite with sign-in on opens it at start; the first invite opens it too', async () => {
+    const early = await primary({ signIn: true, invite: true })
+    try { expect(early.s.workerPort).toBeGreaterThan(0) } finally { early.done() }
+    const p = await primary({ signIn: true })
+    try {
+      expect(p.s.workerPort).toBeUndefined()
+      const made = await p.invite()
+      expect(made.status).toBe(200)
+      const link = parseJoinLink(((await made.json()) as { link: string }).link)
+      if ('error' in link) throw new Error(link.error)
+      expect(await probeCert(link.url, link.pin, 5_000)).toHaveProperty('cert')
+    } finally { p.done() }
+  })
+
+  test('a dashboard started without a worker port refuses to make an invite (409) and makes none', async () => {
+    const p = await primary({ signIn: true, port: null })
+    try {
+      const r = await p.invite()
+      expect(r.status).toBe(409)
+      expect(((await r.json()) as { error: string }).error).toContain('not serving workers')
+      expect((await loadWorkers(authDir(p.home))).invites).toEqual([])
+    } finally { p.done() }
+  })
+
+  test('on the worker port a signed-in session cookie without a worker token gets nothing', async () => {
+    const p = await primary({ signIn: true, invite: true })
+    try {
+      const { pin, cert } = await ensureWorkerCert(authDir(p.home))
+      for (const path of ['/api/worker/next', '/api/fleet', '/api/workers', '/']) {
+        const r = await fetch(`https://127.0.0.1:${p.s.workerPort}${path}`, { headers: { cookie: p.cookie }, tls: pinnedTls(cert, pin) } as RequestInit)
+        expect([path, r.status >= 400]).toEqual([path, true])
+        expect(await r.text()).not.toContain('"workers"')
+      }
+    } finally { p.done() }
+  })
+})
+
+describe('worker invite from the terminal checks the dashboard first', () => {
+  test('nothing serving the worker port: no link, no invite spent', async () => {
+    const home = await authHome(true)
+    const free = Bun.serve({ port: 0, fetch: () => new Response('x') })
+    const port = free.port!
+    free.stop(true)
+    const out: string[] = []
+    const code = await runWorkerCli(['invite', 'worker-box', '--address', '127.0.0.1'], { home, port: 4300, workerPort: port, tailnet: primaryNet, ownerCheck: async () => null, write: s => out.push(s) })
+    expect(code).toBe(1)
+    expect(out.join('')).toContain('is not serving workers')
+    expect(out.join('')).not.toContain('seeyourai://')
+    expect((await loadWorkers(authDir(home))).invites).toEqual([])
+  })
+})
+
+describe('workers from before join links are not dropped silently', () => {
+  test('worker list names them, and worker status says why it is not joined', async () => {
+    const home = await authHome(true)
+    await writeFile(join(authDir(home), 'workers.json'), JSON.stringify({ workers: [{ name: 'old-box', tokenHash: 'a'.repeat(64), nodeId: 'nw', createdAt: 1 }], invites: [] }))
+    expect(await countLegacyWorkers(authDir(home))).toBe(1)
+    await mkdir(join(home, 'worker'), { recursive: true })
+    await writeFile(join(home, 'worker', 'primary.json'), JSON.stringify({ url: 'http://100.64.0.1:4300', token: 'syaw_x', name: 'old-box' }))
+    const out: string[] = []
+    const d = { home, port: 4300, tailnet: primaryNet, ownerCheck: async () => null, write: (s: string) => { out.push(s) } }
+    expect(await runWorkerCli(['list'], d)).toBe(0)
+    expect(out.join('')).toContain('joined before join links')
+    out.length = 0
+    expect(await runWorkerCli(['status'], d)).toBe(0)
+    expect(out.join('')).toContain('before join links')
+  })
+})
+
+describe('a signed call is not accepted from before this process began', () => {
+  test('a call stamped earlier than the cache was made is stale, even though it was never seen', () => {
+    const keys = newWorkerKeys()
+    const t0 = 1_700_000_000_000
+    const call = (at: number) => signWorkerRequest(keys.privateKey, 'GET', '/api/worker/next', '', at)
+    const req = (h: Record<string, string>) => ({ method: 'GET', target: '/api/worker/next', headers: new Headers(h), body: new Uint8Array() })
+    const restarted = createNonceCache(100_000, t0)
+    expect(verifyWorkerSignature(keys.publicKey, req(call(t0 - 60_000)), t0 + 1_000, restarted)).toBe('stale')
+    expect(verifyWorkerSignature(keys.publicKey, req(call(t0 + 500)), t0 + 1_000, restarted)).toBe('ok')
   })
 })

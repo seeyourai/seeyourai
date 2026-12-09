@@ -2,7 +2,8 @@
 // time as a sandboxed one-off `claude -p` in <home>/jobs/<id>, streaming its events back.
 //
 // The worker dials out; nothing on it has to be reachable. It answers one primary only: the one
-// it joined, pinned by that machine's Tailscale node id. Cancel and revoke come back on the
+// it joined, pinned by that machine's Tailscale node id AND its certificate's key (HTTPS only,
+// lib/jobs/worker-trust.ts); every call it makes is signed by its own key. Cancel and revoke come back on the
 // replies to its own calls. Everything it touches is injected, so a test runs it in-process with a
 // fake `claude` that prints stream-json.
 
@@ -18,6 +19,7 @@ import { digest, timingSafeEqual } from '../lib/access/auth-store.ts'
 import { assets, compiledBinary } from '../lib/core/assets.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
 import { createNodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
+import { newWorkerKeys, parseJoinLink, pinnedTls, probeCert, signWorkerRequest } from '../lib/jobs/worker-trust.ts'
 import { DEFAULT_OLLAMA_URL, providerUrl } from '../lib/bot/provider.ts'
 import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jobSettings } from '../lib/jobs/job-command.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from '../lib/jobs/job-store.ts'
@@ -36,9 +38,15 @@ import { workerJobLockPath, type Maintenance, type ManagementResult } from './wo
 
 /** What a worker keeps about the primary it joined: <home>/worker/primary.json, 0600. */
 export interface PrimaryFile {
-  /** The primary's dashboard, by tailnet address (never a name a resolver could move). */
+  /** The primary's worker port, https, by tailnet address (never a name a resolver could move). */
   url: string
+  /** `sha256-…` of the primary's certificate key, from the join link. */
+  pin: string
+  /** The primary's certificate, checked against the pin at join: the one certificate trusted. */
+  cert: string
   token: string
+  /** This worker's own Ed25519 private key (PKCS#8 PEM): every call is signed with it. */
+  privateKey: string
   /** The primary machine's stable Tailscale node id: this worker takes work from it alone. */
   primaryNodeId: string
   /** This worker's name there. */
@@ -69,14 +77,43 @@ export async function loadPrimary(home: string): Promise<PrimaryFile | null> {
   if (!text) return null
   try {
     const p = JSON.parse(text) as Partial<PrimaryFile>
-    return typeof p.url === 'string' && typeof p.token === 'string' && typeof p.primaryNodeId === 'string' && typeof p.name === 'string'
-      ? { url: p.url, token: p.token, primaryNodeId: p.primaryNodeId, name: p.name, joinedAt: typeof p.joinedAt === 'number' ? p.joinedAt : 0 } : null
+    // An older file (plain http, no pin, no key) is not a primary this worker may talk to: join again.
+    return typeof p.url === 'string' && p.url.startsWith('https://') && typeof p.pin === 'string' && typeof p.cert === 'string' &&
+      typeof p.privateKey === 'string' && typeof p.token === 'string' && typeof p.primaryNodeId === 'string' && typeof p.name === 'string'
+      ? { url: p.url, pin: p.pin, cert: p.cert, token: p.token, privateKey: p.privateKey, primaryNodeId: p.primaryNodeId, name: p.name, joinedAt: typeof p.joinedAt === 'number' ? p.joinedAt : 0 } : null
   } catch {
     return null
   }
 }
 
+/** The line shown on a worker whose primary.json predates join links (plain http, no pin, no key). */
+export const LEGACY_PRIMARY_NOTE = 'This computer joined its primary before join links, so it is no longer accepted: ask the owner to revoke it there and add it again, then join with the new link.'
+
+/** A primary.json is there but loadPrimary refuses it. */
+export async function hasLegacyPrimary(home: string): Promise<boolean> {
+  const text = await readFile(primaryPath(home), 'utf8').catch(() => null)
+  return !!text && (await loadPrimary(home)) === null
+}
+
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
+
+/**
+ * How a worker calls its primary, and the only way: to that origin only (so never plain http),
+ * trusting only the pinned certificate, with the bearer token and a fresh signature on every call.
+ */
+export function primaryFetch(primary: PrimaryFile, base: Fetch = fetch, now: () => number = Date.now): Fetch {
+  const tls = pinnedTls(primary.cert, primary.pin)
+  return async (url, init = {}) => {
+    const u = new URL(url)
+    if (u.protocol !== 'https:' || u.origin !== primary.url) throw new Error(`refused: ${u.origin} is not the primary this worker joined (${primary.url})`)
+    if (init.body !== undefined && typeof init.body !== 'string') throw new Error('a worker sends text bodies only')
+    const headers = new Headers(init.headers)
+    headers.set('authorization', `Bearer ${primary.token}`)
+    const signed = signWorkerRequest(primary.privateKey, init.method ?? 'GET', u.pathname + u.search, init.body ?? '', now())
+    for (const [k, v] of Object.entries(signed)) headers.set(k, v)
+    return base(url, { ...init, headers, redirect: 'error', tls } as RequestInit)
+  }
+}
 
 async function checkPrimaryIdentity(primary: PrimaryFile, d: Pick<JoinDeps, 'tailnet' | 'resolve'>): Promise<void> {
   const url = new URL(primary.url)
@@ -89,11 +126,11 @@ async function checkPrimaryIdentity(primary: PrimaryFile, d: Pick<JoinDeps, 'tai
 /** A claim may have changed in transit or been revoked while the worker was preparing it. */
 export async function authorizeWorkerCommand(
   home: string, primary: PrimaryFile, claim: WorkerCommandClaim, deliveryNonce: string,
-  d: Pick<JoinDeps, 'tailnet' | 'resolve' | 'fetch'> & { signal?: AbortSignal },
+  d: Pick<JoinDeps, 'tailnet' | 'resolve' | 'fetch' | 'now'> & { signal?: AbortSignal },
 ): Promise<void> {
   const checkLocal = async () => {
     const current = await loadPrimary(home)
-    if (!current || current.token !== primary.token || current.url !== primary.url || current.primaryNodeId !== primary.primaryNodeId) {
+    if (!current || current.token !== primary.token || current.url !== primary.url || current.primaryNodeId !== primary.primaryNodeId || current.pin !== primary.pin) {
       throw new Error('worker enrollment changed')
     }
     if (await isWorkerPaused(home)) throw new Error('worker is paused')
@@ -104,9 +141,9 @@ export async function authorizeWorkerCommand(
   const nonce = randomBytes(16).toString('hex')
   const proof = commandProof(await digest(primary.token), nonce, claim, deliveryNonce)
   const timeout = AbortSignal.timeout(10_000)
-  const allowed = await (d.fetch ?? fetch)(`${primary.url}/api/worker/commands/${claim.id}`, {
+  const allowed = await primaryFetch(primary, d.fetch)(`${primary.url}/api/worker/commands/${claim.id}`, {
     method: 'POST',
-    headers: { authorization: `Bearer ${primary.token}`, 'content-type': 'application/json' }, redirect: 'error',
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ nonce, command: claim, deliveryNonce }),
     signal: d.signal ? AbortSignal.any([d.signal, timeout]) : timeout,
   })
@@ -124,18 +161,9 @@ export interface JoinDeps {
   fetch?: Fetch
   /** A host name to an address; default the system resolver. */
   resolve?: (host: string) => Promise<string>
+  /** Fetch the primary's certificate and check it against the pin (default: a TLS connection). */
+  probe?: typeof probeCert
   now?: () => number
-}
-
-/** `host`, `host:port`, or a URL, as the primary's dashboard address (default port 4300, http). */
-export function parseAddress(address: string): URL {
-  const a = address.trim()
-  const u = new URL(/^https?:\/\//i.test(a) ? a : `http://${a}`)
-  if (!u.port && !/^https?:\/\/[^/]+:\d+/i.test(a)) u.port = u.protocol === 'https:' ? '4301' : '4300'
-  u.pathname = '/'
-  u.search = ''
-  u.hash = ''
-  return u
 }
 
 const bareHost = (u: URL) => u.hostname.replace(/^\[|\]$/g, '')
@@ -157,33 +185,45 @@ const urlWith = (u: URL, ip: string) => {
   return v.toString().replace(/\/$/, '')
 }
 
-/** `seeyourai worker join <address> --code <code>`. */
-export function joinPrimary(address: string, code: string, d: JoinDeps): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
-  return withMachineLock(join(d.home, 'worker', 'primary.lock'), () => joinPrimaryLocked(address, code, d))
+/** `seeyourai worker join '<link>'`, or the link pasted on this computer's setup page. */
+export function joinPrimary(link: string, d: JoinDeps): Promise<{ ok: true; text: string; name: string; url: string } | { ok: false; error: string }> {
+  return withMachineLock(join(d.home, 'worker', 'primary.lock'), () => joinPrimaryLocked(link, d))
 }
 
-async function joinPrimaryLocked(address: string, code: string, d: JoinDeps): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+async function joinPrimaryLocked(link: string, d: JoinDeps): Promise<{ ok: true; text: string; name: string; url: string } | { ok: false; error: string }> {
+  const now = d.now ?? Date.now
+  const refuse = async (error: string) => {
+    await appendManageLog(d.home, `join refused: ${oneLine(error, 200)}`, now()).catch(() => {})
+    return { ok: false as const, error }
+  }
   if (await loadPrimary(d.home)) return { ok: false, error: `this computer has already joined a primary. To join another: seeyourai worker leave` }
-  let u: URL
-  try { u = parseAddress(address) } catch { return { ok: false, error: `not an address: ${address}` } }
+  const l = parseJoinLink(link)
+  if ('error' in l) return refuse(l.error)
+  const u = new URL(l.url)
   const pin = await pinPrimary(u, d)
-  if ('error' in pin) return { ok: false, error: pin.error }
+  if ('error' in pin) return refuse(pin.error)
   const base = urlWith(u, pin.ip)
+  // The pin first: nothing (not even the token) goes to a server whose key is not the one in the link.
+  const probed = await (d.probe ?? probeCert)(base, l.pin)
+  if ('error' in probed) return refuse(probed.error)
+  const keys = newWorkerKeys()
   let res: Response
   try {
     res = await (d.fetch ?? fetch)(`${base}/api/worker/enroll`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }), signal: AbortSignal.timeout(20_000),
-    })
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: l.token, publicKey: keys.publicKey }),
+      redirect: 'error', signal: AbortSignal.timeout(20_000), tls: pinnedTls(probed.cert, l.pin),
+    } as RequestInit)
   } catch (e) {
-    return { ok: false, error: `could not reach ${base}: ${e instanceof Error ? e.message : String(e)}` }
+    return refuse(`could not reach ${base}: ${e instanceof Error ? e.message : String(e)}`)
   }
   const b = (await res.json().catch(() => null)) as { token?: unknown; name?: unknown; error?: unknown } | null
-  if (!res.ok || typeof b?.token !== 'string' || typeof b.name !== 'string') return { ok: false, error: `the primary said no: ${String(b?.error ?? res.status)}` }
-  const file: PrimaryFile = { url: base, token: b.token, primaryNodeId: pin.nodeId, name: b.name, joinedAt: (d.now ?? Date.now)() }
+  if (!res.ok || typeof b?.token !== 'string' || typeof b.name !== 'string') return refuse(`the primary said no: ${String(b?.error ?? res.status)}`)
+  const file: PrimaryFile = { url: base, pin: l.pin, cert: probed.cert, token: b.token, privateKey: keys.privateKey, primaryNodeId: pin.nodeId, name: b.name, joinedAt: now() }
   await mkdir(join(d.home, 'worker'), { recursive: true, mode: 0o700 })
   await writeFileAtomic(primaryPath(d.home), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
   await setWorkerPaused(d.home, false)
-  return { ok: true, text: `Joined ${base} as worker '${b.name}'.\n` }
+  await appendManageLog(d.home, `joined ${base} as '${b.name}' (certificate ${l.pin})`, now()).catch(() => {})
+  return { ok: true, text: `Joined ${base} as worker '${b.name}' (certificate pinned, calls signed).\n`, name: b.name, url: base }
 }
 
 /** `seeyourai worker leave`: forget the primary (its side is `worker revoke` there). Removes exactly the one file. */
@@ -272,19 +312,18 @@ interface WorkerJobPayload {
 /** `seeyourai worker run`: ask for work, run it, report, until revoked or stopped. */
 export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const primary = await loadPrimary(d.home)
-  if (!primary) return { error: 'this computer has not joined a primary: seeyourai worker join <address> --code <code>' }
+  if (!primary) return { error: "this computer has not joined a primary: seeyourai worker join '<link>'" }
   const log = d.log ?? ((l: string) => process.stderr.write(`worker: ${l}\n`))
   try { await checkPrimaryIdentity(primary, d) }
   catch { return { error: 'the primary no longer matches the enrolled Tailscale node' } }
-  const f = d.fetch ?? fetch
-  const auth = { authorization: `Bearer ${primary.token}` }
+  const f = primaryFetch(primary, d.fetch)
   const jobLock = workerJobLockPath(d.home)
 
   const loopAc = new AbortController()
   const onParentAbort = () => loopAc.abort(d.signal?.reason)
   d.signal?.addEventListener('abort', onParentAbort)
   if (d.signal?.aborted) loopAc.abort(d.signal.reason)
-  if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d, f)
+  if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d)
 
   let outcome: RunOutcome = { stopped: 'signal' }
   const setOutcome = (o: RunOutcome) => { if (!loopAc.signal.aborted) { outcome = o; loopAc.abort() } }
@@ -311,7 +350,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (!await stillPrimary()) return
       let res: Response
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { headers: auth, signal: loopAc.signal, redirect: 'error' })
+        res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { signal: loopAc.signal })
       } catch (e) {
         if (loopAc.signal.aborted) return
         log(`cannot reach the primary (${e instanceof Error ? e.message : String(e)}); trying again in 15 s`)
@@ -362,7 +401,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (!await stillPrimary()) return
       let res: Response
       try {
-        res = await f(`${primary.url}/api/worker/commands/next?wait=${d.waitS ?? 25}`, { headers: auth, signal: loopAc.signal, redirect: 'error' })
+        res = await f(`${primary.url}/api/worker/commands/next?wait=${d.waitS ?? 25}`, { signal: loopAc.signal })
       } catch {
         if (loopAc.signal.aborted) return
         await retry(15_000, loopAc.signal, d.pause)
@@ -426,8 +465,8 @@ async function resolveJobHarness(harness: JobHarness, d: RunDeps): Promise<{ ok:
 
 async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
   const now = d.now ?? Date.now
-  const f = d.fetch ?? fetch
-  const headers = { authorization: `Bearer ${primary.token}`, 'content-type': 'application/json', 'x-job-key': job.jobKey }
+  const f = primaryFetch(primary, d.fetch)
+  const headers = { 'content-type': 'application/json', 'x-job-key': job.jobKey }
   const base = `${primary.url}/api/worker/jobs/${job.id}`
   const settingsFile = join(runDir(d.home), `${job.id}.settings.json`)
   const ollamaConfigDir = join(runDir(d.home), `${job.id}.claude`)
@@ -691,13 +730,13 @@ export async function finishManagement(
   log: (line: string) => void, startAuditFailed = false,
 ): Promise<'revoked' | void> {
   const audited = await auditManagement(home, claim, result.ok ? 'done' : 'failed', (d.now ?? Date.now)(), log, result.error)
-  const f = d.fetch ?? fetch
+  const f = primaryFetch(primary, d.fetch)
   const payload = JSON.stringify({ ...result, nonce, auditWriteFailed: startAuditFailed || !audited })
   for (let attempt = 0; attempt < 3 && !d.signal?.aborted; attempt++) {
     try {
       const current = await loadPrimary(home)
       if (!current || current.token !== primary.token || current.url !== primary.url ||
-          current.primaryNodeId !== primary.primaryNodeId) return
+          current.primaryNodeId !== primary.primaryNodeId || current.pin !== primary.pin) return
       await checkPrimaryIdentity(primary, d)
     } catch {
       log(`id=${claim.id} error=primary_identity_changed`)
@@ -705,8 +744,7 @@ export async function finishManagement(
     }
     const res = await f(`${primary.url}/api/worker/commands/${claim.id}/finish`, {
       method: 'POST',
-      redirect: 'error',
-      headers: { authorization: `Bearer ${primary.token}`, 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json' },
       body: payload,
       signal: AbortSignal.timeout(20_000),
     }).catch(() => null)
@@ -721,11 +759,10 @@ export async function finishManagement(
   log(`id=${claim.id} error=finish_unavailable`)
 }
 
-function reportWorkerInfo(primary: PrimaryFile, d: RunDeps, f: Fetch): Promise<unknown> {
-  return collectWorkerInfo(d).then(info => f(`${primary.url}/api/worker/info`, {
+function reportWorkerInfo(primary: PrimaryFile, d: RunDeps): Promise<unknown> {
+  return collectWorkerInfo(d).then(info => primaryFetch(primary, d.fetch)(`${primary.url}/api/worker/info`, {
     method: 'POST',
-    redirect: 'error',
-    headers: { authorization: `Bearer ${primary.token}`, 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json' },
     body: JSON.stringify(info),
     signal: AbortSignal.timeout(10_000),
   })).catch(() => {})
@@ -797,7 +834,7 @@ async function runManagementCommand(
         const r = d.manage?.controlAgent ? await d.manage.controlAgent(agent, action)
           : await (action === 'start' ? startBot : stopBot)(agent, life)
         if (!r.ok) return finish({ ok: false, error: 'command_failed' })
-        await reportWorkerInfo(primary, d, d.fetch ?? fetch)
+        await reportWorkerInfo(primary, d)
         return finish({ ok: true, result: { agent, action, ...(d.manage?.controlAgent ? { did: r.did } : {}) } })
       }
     }

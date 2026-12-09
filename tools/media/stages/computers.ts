@@ -10,6 +10,7 @@ import { createJobService, jobsDir } from '../../../src/lib/jobs/job-files.ts'
 import { newJob } from '../../../src/lib/jobs/job-store.ts'
 import { createWorkerCommandService, WORKER_BUSY } from '../../../src/lib/jobs/worker-commands.ts'
 import { consumeInvite, createInvite } from '../../../src/lib/jobs/worker-tokens.ts'
+import { newWorkerKeys } from '../../../src/lib/jobs/worker-trust.ts'
 import { hostStandIns, MIN, psStandIn, standIns, startExample, TAILNET_IP, type StageCtx } from '../lib/serve-kit.ts'
 
 /** Example addresses in the tailnet range; nothing is ever sent to them. */
@@ -93,13 +94,17 @@ export async function serve(ctx: StageCtx): Promise<void> {
 async function exampleWorker(home: string, now: number, busy: boolean) {
   const dir = authDir(home)
   const username = await digest('example-media-owner')
-  await saveAuth(dir, { ...await loadAuth(dir), sessions: {
+  // Sign-in is required (Add worker asks for it), and the example owner is signed in.
+  await saveAuth(dir, { ...await loadAuth(dir), enforce: true, pinHash: await digest('example-pin'), sessions: {
     [username]: { label: 'Example owner', createdAt: now, expiresAt: now + 3650 * 24 * 60 * MIN },
   } })
   const invite = await createInvite(dir, 'demo-linux', now)
   if (!invite.ok) throw new Error(invite.error)
-  const joined = await consumeInvite(dir, invite.code, { name: 'demo-linux', nodeId: 'example-node' }, now)
+  const joined = await consumeInvite(dir, invite.token, { nodeId: 'example-node', publicKey: newWorkerKeys().publicKey }, now)
   if (!joined.ok) throw new Error(joined.error)
+  // A join link made twenty minutes ago and not used yet: listed under the workers, with Revoke.
+  const pending = await createInvite(dir, 'demo-spare', now - 20 * MIN)
+  if (!pending.ok) throw new Error(pending.error)
   const commands = createWorkerCommandService({ home, authDirPath: dir, now: () => now })
   const GiB = 1024 ** 3
   await commands.reportInfo('demo-linux', {

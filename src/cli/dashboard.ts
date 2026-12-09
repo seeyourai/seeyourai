@@ -12,11 +12,13 @@ import { botsDirOf } from '../lib/bot/bot-roster.ts'
 import { alreadyAnswering, daemonAction, daemonHow, daemonRunning, daemonServiceAction, describePortHolder, foregroundAppApi, foregroundRefusal } from '../commands/daemon-service.ts'
 import { backgroundDeps, claimBackground } from '../commands/daemon-background.ts'
 import { daemonStatus, machineChecks } from '../commands/machine-check.ts'
-import { daemonUnit } from '../lib/system/daemon-unit.ts'
+import { daemonUnit, DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
+import { localTailnet } from '../lib/access/host-credential.ts'
 import { userServicesUp } from '../lib/system/service-manager.ts'
 import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import type { Command } from './command.ts'
 import { spawnJournalWorker } from './schedules.ts'
+import { workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 
 const dashboard: Command = {
   name: 'dashboard',
@@ -119,6 +121,14 @@ async function cmdTls(args: string[]): Promise<void> {
   die(`tls: unknown subcommand '${sub}' (status|setup)`)
 }
 
+/** The worker port listens on this computer's tailnet address only (SEEYOURAI_WORKER_HOST overrides); with none, on loopback, i.e. to no one. */
+async function workerBindHost(): Promise<string> {
+  const given = process.env.SEEYOURAI_WORKER_HOST?.trim()
+  if (given) return given
+  const st = await localTailnet.status().catch(() => null)
+  return st?.self.ips.find(ip => /^\d+\.\d+\.\d+\.\d+$/.test(ip)) ?? '127.0.0.1'
+}
+
 // Start the daemon if it is not running and block until interrupted. `background`: it is this
 // home's background dashboard (daemon-background.ts), which runs once: a second one exits.
 export async function runDaemon(port: number, botsDir: string | undefined, o: { appApiPort?: null; background?: boolean } = {}): Promise<void> {
@@ -147,7 +157,7 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
   leaveTmux(process.env)
   let server
   try {
-    server = await startDaemon({ port, botsDir, seeyouraiHome: SEEYOURAI_HOME, hasSession, version: harnessVersion(), harnessDir: SELF_HARNESS, appApiPort: o.appApiPort,
+    server = await startDaemon({ port, botsDir, seeyouraiHome: SEEYOURAI_HOME, hasSession, version: harnessVersion(), harnessDir: SELF_HARNESS, appApiPort: o.appApiPort, workerPort: port === DEFAULT_PORT || process.env.SEEYOURAI_WORKER_PORT ? workerPortFromEnv() : null, workerPortWhen: 'needed', workerHost: await workerBindHost(),
       // A new install starts Locked; one used before keeps working as it did (lib/access/access-profile).
       freshInstallProfile: 'locked',
       journalCheck: () => journalTickAll({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, deps: { spawn: spawnJournalWorker } }),

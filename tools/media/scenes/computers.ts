@@ -2,8 +2,11 @@
 // "Offline · last seen 3h 5m ago", its last-known bots greyed; the Computers list on the Machines
 // page (2 / 3 online) with Forget this computer and Hide, and with its Hidden list open.
 
+import { createHash } from 'node:crypto'
 import { shot, text, type Scene, type Shot } from '../scene-kit.ts'
 import { WORKER_BUSY } from '../../../src/lib/jobs/worker-commands.ts'
+import { formatJoinLink } from '../../../src/lib/jobs/worker-trust.ts'
+import { NOW } from '../lib/clock.ts'
 
 // innerText follows CSS text-transform, so tags read in capitals.
 const OFFLINE = `document.body.innerText.toLowerCase().includes('offline · last seen') && !!document.querySelector('[data-testid="host-demo-linux"]')`
@@ -16,6 +19,27 @@ const workers = {
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
   ready: `['Stop gardenbot', 'Start helperbot'].every(label => !!document.querySelector('[data-testid="worker-card-demo-linux"] button[aria-label="' + label + '"]'))`,
   clip: '[data-testid="worker-instances"]',
+}
+
+// Add worker, typed and made. The link's token and pin are fixed example values (the stage would
+// make a fresh random token every run): the answer stands in for the dashboard's reply.
+const example = (phrase: string) => createHash('sha256').update(phrase).digest('base64url')
+export const EXAMPLE_LINK = formatJoinLink({
+  url: 'https://100.64.0.1:4303',
+  pin: `sha256-${example('example worker certificate')}`,
+  token: `syaj_${example('example join token')}`,
+  name: 'demo-box',
+})
+const addWorker: Omit<Shot, 'size'> = {
+  ...workers,
+  answer: { '**/api/workers/invite': { ok: true, name: 'demo-box', expiresAt: NOW + 60 * 60_000, link: EXAMPLE_LINK, command: `seeyourai worker join '${EXAMPLE_LINK}'`, warnings: [] } },
+  act: async page => {
+    await page.getByRole('button', { name: 'Add worker', exact: true }).click()
+    await page.getByLabel('Worker name').fill('demo-box')
+    await page.getByRole('button', { name: 'Make join link', exact: true }).click()
+  },
+  then: `!!document.querySelector('[data-testid="add-worker"] button[aria-label="Copy the join command"]')`,
+  clip: undefined,
 }
 
 const busy: Omit<Shot, 'size'> = {
@@ -32,6 +56,8 @@ const busy: Omit<Shot, 'size'> = {
 export const scenes: Scene[] = [
   shot('machines-worker-phone', 'Computers with an enrolled worker instance on a phone', 'worker-management', { ...workers, size: [390, 844] }),
   shot('machines-worker-desktop', 'Computers with an enrolled worker instance on desktop', 'worker-management', { ...workers, size: [1280, 880] }),
+  shot('machines-add-worker-phone', 'Add worker on a phone: one join link to copy to the new worker', 'worker-management', { ...addWorker, size: [390, 844] }),
+  shot('machines-add-worker-desktop', 'Add worker on desktop: one join link to copy to the new worker', 'worker-management', { ...addWorker, size: [1280, 880] }),
   shot('machines-worker-busy-phone', 'A worker refuses maintenance while running a job on a phone', 'worker-busy', { ...busy, size: [390, 844] }),
   shot('machines-worker-busy-desktop', 'A worker refuses maintenance while running a job on desktop', 'worker-busy', { ...busy, size: [1280, 880] }),
   shot('fleet-computer-offline', 'Home with one computer offline', 'computers', { ...still, path: '/', size: [1100, 980], ready: OFFLINE }),

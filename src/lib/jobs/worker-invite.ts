@@ -1,22 +1,51 @@
-// `seeyourai worker invite <name>`: the owner's approval for one computer to become a worker.
+// Add a worker: the owner's approval for one computer to become a worker, as ONE join link
+// (lib/jobs/worker-trust.ts) for the terminal or the worker's setup page. Made from the
+// Computers page (any device signed in as the owner) or `seeyourai worker invite <name>`.
 //
 // Refused while sign-in is not required here: with sign-in off (or only watched), every machine
 // on the tailnet already gets the whole API (lib/access/gate.ts, 'perimeter'), so a worker would
 // too, and "a worker can only answer its own jobs" would not hold. Warns when the computer is
 // also listed for mail (`auth hosts`): then it can send mail here, which a worker should not.
 
+import { isIP } from 'node:net'
 import { loadAuth, signInMode } from '../access/auth-store.ts'
+import type { Tailnet } from '../access/host-credential.ts'
 import { createInvite, INVITE_TTL_MS } from './worker-tokens.ts'
+import { ensureWorkerCert, formatJoinLink, workerUrl } from './worker-trust.ts'
 
 export type InviteResult =
-  | { ok: true; name: string; code: string; expiresAt: number; warnings: string[] }
+  | { ok: true; name: string; expiresAt: number; link: string; command: string; warnings: string[] }
   | { ok: false; error: string }
 
-export async function inviteWorker(o: { authDirPath: string; name: string; now?: number }): Promise<InviteResult> {
+/** Where a worker reaches this computer, and the pin of the certificate it will find there. */
+export type WorkerEndpoint = () => Promise<{ url: string; pin: string } | { error: string }>
+
+/**
+ * This computer's worker address: `address` if given, else its own tailnet IPv4 (a worker
+ * checks with Tailscale that the address is one of the owner's machines), on the worker port.
+ */
+export function workerEndpoint(o: { authDirPath: string; tailnet: Tailnet; port: number; address?: string }): WorkerEndpoint {
+  return async () => {
+    let host = o.address?.trim()
+    if (!host) {
+      const st = await o.tailnet.status().catch(() => null)
+      host = st?.self.ips.find(ip => isIP(ip) === 4) ?? st?.self.ips[0]
+      if (!host) return { error: 'Tailscale is not running on this computer, so a worker cannot reach it. Start Tailscale, or give an address (seeyourai worker invite <name> --address <host>)' }
+    }
+    let url: string
+    try { url = workerUrl(host, o.port) } catch { return { error: `not an address: ${host}` } }
+    const { pin } = await ensureWorkerCert(o.authDirPath)
+    return { url, pin }
+  }
+}
+
+export async function inviteWorker(o: { authDirPath: string; name: string; endpoint: WorkerEndpoint; now?: number }): Promise<InviteResult> {
   const auth = await loadAuth(o.authDirPath)
   if (signInMode(auth) !== 'on' || auth.damaged) {
     return { ok: false, error: 'sign-in is not required on this computer, so every computer on the tailnet already has full access, and a worker would too. Turn it on first: seeyourai auth require on' }
   }
+  const at = await o.endpoint()
+  if ('error' in at) return { ok: false, error: at.error }
   const r = await createInvite(o.authDirPath, o.name, o.now)
   if (!r.ok) return r
   const name = o.name.trim().toLowerCase()
@@ -24,7 +53,8 @@ export async function inviteWorker(o: { authDirPath: string; name: string; now?:
   if (auth.hosts.some(h => h.name === name)) {
     warnings.push(`'${name}' is also listed here as a mail host, so it can send mail to this computer's bots. A worker should not: seeyourai auth hosts remove ${name}`)
   }
-  return { ok: true, name, code: r.code, expiresAt: r.expiresAt, warnings }
+  const link = formatJoinLink({ url: at.url, pin: at.pin, token: r.token, name })
+  return { ok: true, name, expiresAt: r.expiresAt, link, command: `seeyourai worker join '${link}'`, warnings }
 }
 
 export const INVITE_MINUTES = INVITE_TTL_MS / 60_000

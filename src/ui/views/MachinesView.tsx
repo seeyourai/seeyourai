@@ -1,7 +1,9 @@
 // Machines — how many computers and bots are up (the boxes that were on Home), this harness
 // (its version and the Update button), every seeyourai computer on the tailnet (online, or seen
 // before and offline, which can be forgotten; any of them can be hidden, and the hidden ones are
-// listed apart with Unhide), and the mail bots send each other.
+// listed apart with Unhide), the worker instances (and, for the owner, Add worker: one join
+// link to copy to the new worker, and the links not used yet, which can be revoked), and the
+// mail bots send each other.
 //
 // Both panels are read-only renderings of endpoints that already existed. The
 // message bodies are shown as TEXT and never as markup: this is content written
@@ -10,14 +12,17 @@
 // that by default here, and that default is the point — it is not to be
 // replaced with dangerouslySetInnerHTML for formatting's sake.
 
-import { useState } from 'react'
-import { api, computerState, relative, type HiddenComputer, type Peer, type WorkerInstance, type WorkerInstanceInfo } from '../api.ts'
+import { useEffect, useState, type FormEvent } from 'react'
+import { api, computerState, relative, type HiddenComputer, type Peer, type WorkerInstance, type WorkerInstanceInfo, type WorkerInviteResult } from '../api.ts'
+import { copyText } from '../copy-text.ts'
 import { usePoll } from '../hooks.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import { Item, ItemContent, ItemGroup } from '@/components/ui/item'
+import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, Panel, Stat } from '../components/basics.tsx'
@@ -325,6 +330,108 @@ export function WorkerCard({ worker, isOwner, onChanged }: { worker: WorkerInsta
   )
 }
 
+/** A line to copy whole: shown in full (it wraps), selectable, with a Copy button. */
+function CopyLine({ text, label }: { text: string; label: string }) {
+  const [state, setState] = useState<'' | 'copied' | 'failed'>('')
+  useEffect(() => {
+    if (!state) return
+    const t = setTimeout(() => setState(''), 1500)
+    return () => clearTimeout(t)
+  }, [state])
+  return (
+    <div className="flex items-start gap-2">
+      <code className="min-w-0 flex-1 rounded-ctl border border-line bg-raised px-2 py-1.5 font-mono text-xs break-all select-all">{text}</code>
+      <Button variant="outline" size="sm" className="flex-none" aria-label={`Copy the ${label}`}
+        onClick={() => copyText(text).then(() => setState('copied'), () => setState('failed'))}>
+        {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy'}
+      </Button>
+    </div>
+  )
+}
+
+const untilTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/** Add worker: the owner names the worker, and gets ONE join link (and the same as a command) to take to it. */
+function AddWorkerDialog({ open, onOpenChange, onMade }: { open: boolean; onOpenChange: (open: boolean) => void; onMade: () => void }) {
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [made, setMade] = useState<WorkerInviteResult | null>(null)
+  useEffect(() => { if (!open) { setName(''); setError(null); setMade(null) } }, [open])
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      setMade(await api.workerInvite(name.trim().toLowerCase()))
+      onMade()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent data-testid="add-worker">
+        <DialogHeader>
+          <DialogTitle>{made ? `Join link for ${made.name}` : 'Add worker'}</DialogTitle>
+          <DialogDescription>
+            {made
+              ? `Paste the link into ${made.name}'s dashboard (its setup page), or run the command there. It works once, until ${untilTime(made.expiresAt)}.`
+              : 'Name the computer that will run jobs for this one. You get one join link to take to it. The link works once, for an hour, and you can revoke it until it is used.'}
+          </DialogDescription>
+        </DialogHeader>
+        {made ? (
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <Label>Join link</Label>
+              <CopyLine text={made.link} label="join link" />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label>Or in a terminal on {made.name}</Label>
+              <CopyLine text={made.command} label="join command" />
+            </div>
+            <div className="tiny faint">The link holds this computer's certificate fingerprint, so {made.name} only talks to this computer, over HTTPS.</div>
+            {made.warnings.map(w => <div key={w} role="status" className="tiny text-warn">{w}</div>)}
+            <DialogFooter>
+              <Button size="sm" onClick={() => onOpenChange(false)}>Done</Button>
+            </DialogFooter>
+          </div>
+        ) : (
+          <form className="flex flex-col gap-2" onSubmit={e => void submit(e)}>
+            <Label htmlFor="worker-name">Worker name</Label>
+            <Input id="worker-name" value={name} placeholder="demo-linux" autoFocus autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              onChange={e => setName(e.target.value)} />
+            <div className="tiny faint">Letters, digits and '-'. It is how this computer will list the worker.</div>
+            {error && <div role="alert" className="tiny text-err">{error}</div>}
+            <DialogFooter>
+              <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>Cancel</Button>
+              <Button type="submit" size="sm" disabled={busy || !name.trim()}>{busy ? 'Making…' : 'Make join link'}</Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** A join link not used yet: who it is for, until when, and Revoke. */
+function InviteRow({ invite, onChanged }: { invite: { name: string; expiresAt: number }; onChanged: () => void }) {
+  const { busy, error, run } = useComputerAction(onChanged)
+  return (
+    <Item size="sm" className="flex-wrap rounded-none" data-testid={`worker-invite-${invite.name}`}>
+      <ItemContent className="min-w-0 flex-row flex-wrap items-center gap-x-3 gap-y-0.5">
+        <b className="small">{invite.name}</b>
+        <span className="tiny faint">join link not used yet · works until {untilTime(invite.expiresAt)}</span>
+      </ItemContent>
+      {error && <span className="tiny text-err">{error}</span>}
+      <Button variant="outline" size="sm" disabled={busy}
+        onClick={() => void run(`Revoke the join link for ${invite.name}? It stops working now.`, () => api.workerCancelInvite(invite.name))}>Revoke</Button>
+    </Item>
+  )
+}
+
 export function MachinesView() {
   const mail = usePoll(api.mail, 20_000)
   const peers = usePoll(api.peers, 60_000)
@@ -334,7 +441,9 @@ export function MachinesView() {
   const { hostOf } = useHostMap()
   const [open, setOpen] = useState<string | null>(null)
   const workerList = workers.data?.workers ?? []
+  const invites = workers.data?.invites ?? []
   const isOwner = workers.data?.isOwner === true
+  const [adding, setAdding] = useState(false)
 
   return (
     <SectionStack>
@@ -379,17 +488,31 @@ export function MachinesView() {
         </Panel>
       </Section>
 
-      {workerList.length > 0 && (
+      {(workerList.length > 0 || invites.length > 0 || isOwner) && (
         <Section
           title="Worker instances"
-          note={`${workerList.filter(w => w.connected).length} / ${workerList.length} connected`}
+          note={workerList.length > 0 ? `${workerList.filter(w => w.connected).length} / ${workerList.length} connected` : undefined}
+          action={isOwner ? <Button variant="outline" size="sm" onClick={() => setAdding(true)}>Add worker</Button> : undefined}
           testid="worker-instances"
         >
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,380px),1fr))] gap-3">
-            {[...workerList]
-              .sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name))
-              .map(w => <WorkerCard key={w.name} worker={w} isOwner={isOwner} onChanged={workers.reload} />)}
-          </div>
+          {(workers.data?.legacyWorkers ?? 0) > 0 && <div className="small text-warn" data-testid="legacy-workers">Some workers joined before join links and are no longer accepted: revoke each and add it again.</div>}
+          {workerList.length > 0 ? (
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,380px),1fr))] gap-3">
+              {[...workerList]
+                .sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name))
+                .map(w => <WorkerCard key={w.name} worker={w} isOwner={isOwner} onChanged={workers.reload} />)}
+            </div>
+          ) : (
+            <Empty>No workers yet. A worker is another of your computers that runs jobs for this one.</Empty>
+          )}
+          {invites.length > 0 && (
+            <Card className="gap-0 py-0" data-testid="worker-invites">
+              <ItemGroup role={undefined} className="gap-0 divide-y divide-border">
+                {invites.map(i => <InviteRow key={i.name} invite={i} onChanged={workers.reload} />)}
+              </ItemGroup>
+            </Card>
+          )}
+          {isOwner && <AddWorkerDialog open={adding} onOpenChange={setAdding} onMade={workers.reload} />}
         </Section>
       )}
 

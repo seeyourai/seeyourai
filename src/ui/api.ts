@@ -1372,6 +1372,35 @@ export const api = {
     postJSON<{ ok: true; command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/agent`, { agent, action }),
   workerCommand: (name: string, id: string, wait = 15) =>
     getJSON<{ command: WorkerManageCommand }>(`/api/workers/${encodeURIComponent(name)}/commands/${encodeURIComponent(id)}?wait=${wait}`),
+  /** Add worker: a one-time join link (and the same as a terminal command) for the worker the owner names. */
+  workerInvite: (name: string) => postJSON<WorkerInviteResult>('/api/workers/invite', { name }),
+  /** Withdraw a join link that has not been used. */
+  workerCancelInvite: (name: string) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/cancel-invite`, {}),
+  /** On a computer becoming a worker: is it one, and of what. */
+  workerService: () => getJSON<WorkerServiceState>('/api/worker-service'),
+  /** On a computer becoming a worker: join the primary a pasted join link names. */
+  workerJoin: (link: string) => postJSON<WorkerServiceState & { ok: true; name: string; url: string }>('/api/worker-service/join', { link }),
+}
+
+export interface WorkerInviteResult {
+  ok: true
+  name: string
+  expiresAt: number
+  link: string
+  command: string
+  warnings: string[]
+}
+
+export interface WorkerServiceState {
+  joined: { name: string; url: string } | null
+  paused: boolean
+  running: boolean
+  currentJob: string | null
+  lastError: string | null
+  /** The visitor is the owner's signed-in session (joining needs it). */
+  isOwner?: boolean
+  /** This computer's old primary.json is no longer accepted. */
+  legacyPrimary?: boolean
 }
 
 export interface WorkerInstanceInfo {
@@ -1412,6 +1441,8 @@ export interface WorkerManageCommand {
 
 export interface WorkersResponse {
   isOwner?: boolean
+  /** Workers enrolled before join links, no longer accepted. */
+  legacyWorkers?: number
   workers: WorkerInstance[]
   invites: { name: string; expiresAt: number }[]
 }

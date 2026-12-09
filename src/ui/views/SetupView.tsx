@@ -147,7 +147,59 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
       <Step n={brain ? 5 : 4} title="Say hello" state={state(5)} summary={now < 5 ? 'Once it runs, right here.' : undefined}>
         {bot && <Hello key={bot} bot={bot} now={data} login={lv!} set={setLogin} reload={reload} back={at(on, model)} />}
       </Step>
+
+      {!made && <JoinAsWorker />}
     </div>
+  )
+}
+
+/**
+ * Or make this computer a worker of another: paste the join link from that one's Computers page
+ * (Add worker). The server checks the link (https, the certificate pin) and joins; nothing here
+ * is trusted beyond passing the text along.
+ */
+function JoinAsWorker() {
+  const svc = usePoll(() => api.workerService(), 15_000)
+  const [link, setLink] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const joined = svc.data?.joined
+  const submit = async () => {
+    if (busy || !link.trim()) return
+    setBusy(true); setErr(null)
+    try {
+      await api.workerJoin(link.trim())
+      setLink('')
+      svc.reload()
+    } catch (e) {
+      setErr(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Card className="mb-3 gap-0 px-4" data-testid="join-as-worker">
+      <b>Or make this computer a worker</b>
+      {joined ? (
+        <div className="small mt-1.5">
+          This computer is the worker <b>{joined.name}</b> of <span className="mono-sm break-all">{joined.url}</span>
+          {svc.data?.paused ? ' (paused)' : svc.data?.running ? ', taking jobs.' : '.'}
+        </div>
+      ) : (
+        <form className="mt-1.5 flex flex-col gap-2" onSubmit={e => { e.preventDefault(); void submit() }}>
+          {svc.data?.legacyPrimary && <div className="small text-warn">This computer joined its primary before join links and is no longer accepted: ask the owner to revoke it there and add it again.</div>}
+          {svc.data?.isOwner === false && <div className="small text-warn" data-testid="join-needs-signin">Sign in on this dashboard first (PIN, password or passkey), or use the terminal command from the join page: seeyourai worker join '&lt;link&gt;'.</div>}
+          <div className="small text-dim">On your main computer, open Computers and press Add worker. Paste the join link it gives you here.</div>
+          <Label htmlFor="su-join-link" className="text-xs">Join link</Label>
+          <Input id="su-join-link" value={link} onChange={e => setLink(e.target.value)} autoCapitalize="off" autoCorrect="off" spellCheck={false}
+            placeholder="seeyourai://join?…" />
+          {err && <FieldError>{err}</FieldError>}
+          <div className="flex justify-end">
+            <Button type="submit" size="sm" disabled={busy || !link.trim() || svc.data?.isOwner === false}>{busy ? 'Joining…' : 'Join'}</Button>
+          </div>
+        </form>
+      )}
+    </Card>
   )
 }
 

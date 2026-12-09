@@ -45,7 +45,10 @@ import { authDir, loadAuth, markEnforced, signInMode, terminalOn } from '../lib/
 import { checkHttpsOnly } from '../lib/access/https-only.ts'
 import { createGate, type Admitted } from '../lib/access/gate.ts'
 import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
-import { createWorkerVerifier } from '../lib/jobs/worker-auth.ts'
+import { createWorkerVerifier, isWorkerPath } from '../lib/jobs/worker-auth.ts'
+import { loadWorkers } from '../lib/jobs/worker-tokens.ts'
+import { workerEndpoint } from '../lib/jobs/worker-invite.ts'
+import { ensureWorkerCert } from '../lib/jobs/worker-trust.ts'
 import { createWorkerService, type DaemonWorkerService, type WorkerServiceOpts } from './worker-service.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { checkShortSignIn } from '../lib/access/short-signin.ts'
@@ -107,6 +110,20 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService'> {
   startedOn?: string | null
   /** Background worker loop: false = off; or overrides for tests. */
   workerService?: false | Partial<WorkerServiceOpts> | DaemonWorkerService
+  /**
+   * The worker port: worker traffic only, over HTTPS with this home's own self-signed
+   * certificate, whose key a join link pins (lib/jobs/worker-trust.ts). Unset or null = none
+   * (tests, the picture tool); `seeyourai daemon` passes SEEYOURAI_WORKER_PORT, else 4303.
+   */
+  workerPort?: number | null
+  /**
+   * When the worker port opens. 'now' (default): at start. 'needed' (`seeyourai daemon`): only
+   * once sign-in is required and a worker or an open invite exists, or when the owner makes the
+   * first invite, so an install that never uses workers listens on nothing extra.
+   */
+  workerPortWhen?: 'now' | 'needed'
+  /** The address the worker port binds to; default every interface (`seeyourai daemon` passes this computer's tailnet address). */
+  workerHost?: string
 }
 
 /** HEAD of the checkout this code runs from, read once at start: `update` waits for the new one. */
@@ -149,6 +166,8 @@ export interface DaemonServer {
   tlsPort?: number
   /** The app talk API's loopback port, when it is listening. */
   appApiPort?: number
+  /** The worker port, when it is listening. */
+  workerPort?: number
   stop: () => void
 }
 
@@ -161,6 +180,8 @@ const quietErrors = {
   },
 }
 const badRequest = () => new Response('bad request', { status: 400 })
+/** Worker calls go to the worker port, over its pinned HTTPS; never the dashboard's listeners. */
+const notOnWorkerPort = () => Response.json({ error: 'worker calls go to the worker port over pinned https: join again with a join link (Computers page, Add worker)' }, { status: 404, headers: { 'cache-control': 'no-store' } })
 
 export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // Boards live in spaces under the brain root (lib/bot/board-spaces.ts); the folder exists only after `seeyourai boards move` (or the owner makes it); until then boards are read as before.
@@ -245,7 +266,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         : undefined
   let tlsServer: { stop: (force?: boolean) => void; port?: number } | undefined
   const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
-  const web = webRoute({ ...opts, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workerCommands, identifyNode, terminals, workerService, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
+  let workerServer: { stop: (force?: boolean) => void; port?: number } | undefined
+  // A join link names this computer's tailnet address and the worker port, and pins its certificate.
+  let startWorkerPort: () => Promise<boolean> = async () => false
+  const joinEndpoint = async () => (workerServer?.port || (await startWorkerPort()))
+    ? workerEndpoint({ authDirPath: authDir(opts.seeyouraiHome), tailnet: opts.tailnet ?? localTailnet, port: workerServer!.port! })()
+    : { error: 'this computer is not serving workers (its worker port is off or did not start; see the dashboard log)' }
+  const web = webRoute({ ...opts, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workerCommands, identifyNode, terminals, workerService, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -271,7 +298,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     peerAccess,
     loginOnly,
     verifyHost: opts.verifyHost ?? createHostVerifier(opts.tailnet ?? localTailnet),
-    verifyWorker: createWorkerVerifier(authDir(opts.seeyouraiHome), identifyNode),
+    verifyWorker: createWorkerVerifier(authDir(opts.seeyouraiHome), identifyNode, { log: l => console.error(l) }),
     tokenOf: req => parseCookies(req.headers.get('cookie'))[SESSION_COOKIE],
     touched: token => deviceSeen.touch(token),
     logRefusal,
@@ -486,6 +513,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         // Which process, on which commit: only beside a proof, so only to this home's own commands.
         return Response.json({ ok: true, service: 'seeyourai', version: opts.version, ...(proof ? { proof, pid: process.pid, sha: startedOn, tls: Boolean(tlsServer) } : {}) })
       }
+      if (isWorkerPath(url.pathname)) return notOnWorkerPort()
       return pastHealthz(req, url, peer, server, () =>
         url.pathname === '/mcp' ? mcp(req)
         : url.pathname === '/healthz' ? Response.json({ ok: true, service: 'seeyourai', version: opts.version })
@@ -513,8 +541,50 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // Same gate as the plain listener. TLS proves the SERVER's identity, never
     // the caller's — so encryption must not be mistaken for authorization.
     // No /mcp here: the plain listener only serves it.
+    if (isWorkerPath(url.pathname)) return notOnWorkerPort()
     return pastHealthz(req, url, peerIp, s)
   }
+
+  // The worker port: /api/worker/* and its own /healthz, nothing else, over this home's own
+  // pinned certificate. Same guard and gate as the others; a worker is still token + signature + machine.
+  const workerFetch = async (req: Request, s: Upgrader & { requestIP(r: Request): { address: string } | null }) => {
+    const url = URL.parse(req.url)
+    if (!url) return badRequest()
+    if (url.pathname === '/healthz' && (req.method === 'GET' || req.method === 'HEAD')) return Response.json({ ok: true, service: 'seeyourai', worker: true })
+    if (!isWorkerPath(url.pathname)) return new Response('not found', { status: 404 })
+    return pastHealthz(req, url, s.requestIP(req)?.address, s)
+  }
+  const wantWorkerPort = opts.workerPort ?? null
+  startWorkerPort = async () => {
+    if (workerServer?.port) return true
+    if (wantWorkerPort === null || (beside && !process.env.SEEYOURAI_WORKER_PORT)) return false
+    try {
+      const c = await ensureWorkerCert(authDir(opts.seeyouraiHome))
+      workerServer = Bun.serve<WsData>({
+        port: wantWorkerPort,
+        hostname: opts.workerHost ?? opts.hostname ?? '0.0.0.0',
+        tls: { cert: c.cert, key: c.key },
+        ...(opts.idleTimeoutS !== undefined ? { idleTimeout: opts.idleTimeoutS } : {}),
+        ...quietErrors,
+        fetch: workerFetch,
+        websocket,
+      })
+      console.error(`daemon: worker port :${workerServer.port} (https, certificate ${c.pin})`)
+      return true
+    } catch (err) {
+      // Never let it take the dashboard down: workers just cannot join or call until it starts.
+      console.error(`daemon: worker port :${wantWorkerPort} failed to start: ${err instanceof Error ? err.message : String(err)}`)
+      return false
+    }
+  }
+  // Open it now, or (needed) when there is something for it to serve: sign-in on, and a worker or an open invite.
+  const workersNeedPort = async (): Promise<boolean> => {
+    const a = await loadAuth(authDir(opts.seeyouraiHome)).catch(() => null)
+    if (!a || a.damaged || signInMode(a) !== 'on') return false
+    const f = await loadWorkers(authDir(opts.seeyouraiHome)).catch(() => null)
+    return !!f && (f.workers.length > 0 || f.invites.some(i => i.expiresAt > Date.now()))
+  }
+  if (wantWorkerPort !== null && (opts.workerPortWhen !== 'needed' || await workersNeedPort())) await startWorkerPort()
 
   // Returns false when there is no usable certificate.
   const startTls = async (): Promise<boolean> => {
@@ -626,6 +696,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     url: `http://localhost:${port}`,
     ...(tlsServer?.port ? { tlsPort: tlsServer.port } : {}),
     appApiPort: appApi?.port,
+    ...(workerServer?.port ? { workerPort: workerServer.port } : {}),
     stop: () => {
       clearInterval(renewTimer)
       stopSocketSweep()
@@ -642,6 +713,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)
       tlsServer?.stop(true)
+      workerServer?.stop(true)
       appApi?.stop()
       void voice.close?.()  // optional: test fakes predate close()
     },
