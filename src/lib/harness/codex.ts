@@ -10,13 +10,13 @@
 //     which Codex invokes on `agent-turn-complete` with JSON in argv[1], recording `idle` in
 //     `.watchdog/codex-state.json`.
 //   - `.codex/hooks.json` registers `SessionStart`, `UserPromptSubmit`, `Stop`, and `SessionEnd`:
-//     `UserPromptSubmit` records `busy`, `Stop` hands over waiting inbox messages (returning
-//     `{ decision: "block", reason }` to continue the turn) or records `idle`, and `SessionStart`
-//     / `SessionEnd` record `idle`.
+//     startup and prompt submission record `busy`, `Stop` hands over waiting inbox
+//     messages (or records `idle`), and `Interrupt` can return it to idle.
 
 import type { AgyState, HookAnswer, Pending } from './antigravity.ts'
 import { AGENT_INBOX, envelope } from './antigravity.ts'
 import { grokModelOf, renderMcpServersToml, tomlStr, type McpServerEntry } from './grok.ts'
+import type { InputBox } from '../bot/prompt-detect.ts'
 
 export const CODEX_STATE = 'codex-state.json'
 /** The bot's own codex folder (project scope: config, hooks, skills). */
@@ -41,9 +41,12 @@ export function decideCodexHook(event: string, payload: Record<string, unknown>,
     return s
   }
   switch (event) {
-    case 'SessionStart':
     case 'SessionEnd':
       return { out: {}, state: state('idle'), take: [] }
+    case 'Interrupt':
+      return { out: {}, state: state('idle'), take: [] }
+    case 'SessionStart':
+      return { out: {}, state: state(payload.source === 'clear' || payload.source === 'resume' ? 'idle' : 'busy'), take: [] }
     case 'UserPromptSubmit':
       return { out: {}, state: state('busy'), take: [] }
     case 'Stop':
@@ -69,7 +72,7 @@ export function decideCodexNotify(payload: Record<string, unknown>, now: number)
 }
 
 /** The hook events seeyourai registers in `.codex/hooks.json`; only Stop hands messages over. */
-export const CODEX_HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd'] as const
+export const CODEX_HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Stop', 'Interrupt', 'SessionEnd'] as const
 export const CODEX_HANDS_OVER = ['Stop']
 
 // ---------------------------------------------------------------------------------------------
@@ -97,6 +100,28 @@ export const CODEX_SCREEN_SAYS: Record<CodexScreen, string> = {
   'resume-directory': 'Codex is asking which working directory to use for a resumed session.',
 }
 
+/** A live Codex composer has a styled chevron and a shortcuts footer. An empty
+ * composer renders its placeholder dim, even when Codex rotates the prompt text. */
+export function codexInputBox(screen: string): InputBox {
+  const absent: InputBox = { state: 'absent', text: '', scrolled: false }
+  const sgr = /\x1b\[[0-9;:]*m/g
+  const lines = screen.trimEnd().split('\n')
+  const chevron = /^ *\x1b\[[0-9;:]*m›/
+  const row = lines.findLastIndex(line => chevron.test(line) && !/^ *\x1b\[1;2m›/.test(line))
+  if (row < 0 || codexScreenOf(screen.replace(sgr, ''))) return absent
+  const footer = lines.slice(row + 1).map(line => line.replace(sgr, '').trim()).filter(Boolean)
+  if (footer.length > 2 || !/\bfor shortcuts\b|\bcontext left\b/i.test(footer.at(-1) ?? '') ||
+      footer.some(line => /Enter to (select|confirm)|Esc to (cancel|go back)/i.test(line))) return absent
+  // The busy indicator is immediately above the composer, sometimes with a detail line.
+  if (lines.slice(Math.max(0, row - 6), row).some(line => /^• .*\besc to interrupt\b/i.test(line.replace(sgr, '')))) return absent
+  const raw = lines[row]!.slice(lines[row]!.indexOf('›') + 1)
+  const text = raw.replace(sgr, '').trim()
+  if (/^ *(?:\x1b\[[0-9;:]*m *)*\x1b\[(?:0;)?2m[^\x1b]*?(?:\x1b\[0m)? *$/.test(raw) && text && !/^(Input disabled|Thread managed)/i.test(text)) {
+    return { state: 'ready', text: '', scrolled: false }
+  }
+  return { state: 'draft', text, scrolled: false }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Files in the bot's folder
 
@@ -114,7 +139,7 @@ export function renderCodexHooks(o: { launcher: string; botDir: string }): strin
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
   const hooks: Record<string, unknown> = {}
   for (const event of CODEX_HOOK_EVENTS) {
-    hooks[event] = [{ hooks: [{ type: 'command', command: `${q(o.launcher)} internal codex-hook ${event} ${q(o.botDir)}`, timeout: 10 }] }]
+    hooks[event] = [{ hooks: [{ type: 'command', command: `${q(o.launcher)} internal codex-hook ${event} ${q(o.botDir)}`, timeout: event === 'SessionEnd' || event === 'Interrupt' ? 3 : 10 }] }]
   }
   return `${JSON.stringify({ hooks }, null, 2)}\n`
 }

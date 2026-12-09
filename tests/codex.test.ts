@@ -2,19 +2,19 @@
 // hooks & notify idle signal, message delivery, folder provisioning, and fake-codex execution.
 // Uses injected clocks and a fake `codex` binary in a temp dir; never sleeps or calls a model.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, unlinkSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { harnessOf } from '../src/lib/harness/harness.ts'
 import {
   applyCodexEnv, CODEX_CONFIG_FILE, CODEX_HOOKS_FILE, CODEX_SCREEN_SAYS, CODEX_SKILLS_DIR, CODEX_STATE,
-  codexModelOf, codexScreenOf, decideCodexHook, decideCodexNotify, renderCodexConfig, renderCodexFiles,
+  codexInputBox, codexModelOf, codexScreenOf, decideCodexHook, decideCodexNotify, renderCodexConfig, renderCodexFiles,
 } from '../src/lib/harness/codex.ts'
 import { readPending } from '../src/commands/agy-hook.ts'
 import { runCodexHook, runCodexNotify } from '../src/commands/codex-hook.ts'
 import { provisionCodexFolder, runCodexOnce } from '../src/commands/codex-watchdog.ts'
 import { dropForAgent } from '../channels/agent-inbox.ts'
-import { AGENT_INBOX, parseAgyState, START_LINE, WAKE_LINE } from '../src/lib/harness/antigravity.ts'
+import { AGENT_INBOX, BUSY_BELIEVED_MS, parseAgyState, START_LINE, WAKE_LINE } from '../src/lib/harness/antigravity.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { runParts } from '../src/ui/run-label.ts'
 import { OTHER_TOOL_CODEX, readPermissionState } from '../src/commands/bot-permissions.ts'
@@ -26,6 +26,9 @@ import { shellQuote } from '../src/lib/system/tmux-attach.ts'
 import { readHarnessState } from '../src/commands/bot-harness.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
+import { startChannelServer } from './channel-server.ts'
+import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
+import { Changes } from './wait.ts'
 
 let dir: string
 beforeEach(() => {
@@ -35,6 +38,7 @@ afterEach(() => Bun.spawnSync(['rm', '-rf', dir]))
 
 const msg = (name: string, content: string) => ({ name, source: 'web', content, meta: {} })
 const servers = { mail: { command: 'bun', args: ['mail.ts'] }, web: { command: 'bun', args: ['web.ts'], env: { A: 'b' } } }
+const idleComposer = '\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m\n\n  ? for shortcuts'
 
 describe('harnessOf', () => {
   test('codex and openai-codex pick Codex, with its default command', () => {
@@ -77,12 +81,14 @@ describe('decideCodexHook & decideCodexNotify', () => {
     expect(a.take).toEqual(['1.json'])
   })
 
-  test('Stop empty is idle; UserPromptSubmit is busy; SessionStart and SessionEnd are idle', () => {
+  test('tracks startup, prompt submission, completion, interruption and session end', () => {
     expect(decideCodexHook('Stop', {}, [], 1)).toEqual({ out: {}, state: { state: 'idle', at: 1 }, take: [] })
     expect(decideCodexHook('UserPromptSubmit', {}, [msg('1.json', 'x')], 2).take).toEqual([])
     expect(decideCodexHook('UserPromptSubmit', {}, [], 2).state?.state).toBe('busy')
-    expect(decideCodexHook('SessionStart', {}, [], 3).state?.state).toBe('idle')
+    expect(decideCodexHook('SessionStart', {}, [], 3).state?.state).toBe('busy')
+    expect(decideCodexHook('SessionStart', { source: 'compact' }, [], 3).state?.state).toBe('busy')
     expect(decideCodexHook('SessionEnd', {}, [], 4).state?.state).toBe('idle')
+    expect(decideCodexHook('Interrupt', {}, [], 5).state?.state).toBe('idle')
     expect(decideCodexHook('Other', {}, [], 5)).toEqual({ out: {}, take: [] })
   })
 
@@ -126,6 +132,13 @@ describe('its own screens', () => {
     expect(codexScreenOf('Sign in with ChatGPT to continue')).toBe('login')
     expect(codexScreenOf('› Ask Codex anything')).toBeNull()
   })
+
+  test('recognizes the empty composer, an operator draft, and busy or dialog screens', () => {
+    expect(codexInputBox(idleComposer).state).toBe('ready')
+    expect(codexInputBox(idleComposer.replace('\x1b[2mAsk Codex to do anything', 'My unsent draft')).state).toBe('draft')
+    expect(codexInputBox(`• Working (4s • esc to interrupt)\n\n${idleComposer}`).state).toBe('absent')
+    expect(codexInputBox(`${idleComposer}\n› 1. Yes\nEnter to confirm`).state).toBe('absent')
+  })
 })
 
 describe('environment and config files', () => {
@@ -150,7 +163,7 @@ describe('environment and config files', () => {
     const files = renderCodexFiles({ launcher: '/bin/seeyourai', botDir: '/bot', servers })
     expect(Object.keys(files).sort()).toEqual([`${CODEX_CONFIG_FILE}`, `${CODEX_HOOKS_FILE}`, '.codex/.gitignore'].sort())
     const hooks = JSON.parse(files[CODEX_HOOKS_FILE]!)
-    expect(Object.keys(hooks.hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd'])
+    expect(Object.keys(hooks.hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'Interrupt', 'SessionEnd'])
   })
 
   test('provisionCodexFolder writes .codex/, skills, and links AGENTS.md -> CLAUDE.md when needed', async () => {
@@ -171,6 +184,172 @@ describe('environment and config files', () => {
 })
 
 describe('launch, delivery, and idle signal with fake codex', () => {
+  test('generated servers drain the correct mailbox and web thread and route replies', async () => {
+    const botDir = join(dir, 'agent')
+    const home = join(dir, 'home')
+    const mailDir = join(dir, 'mail')
+    const stateDir = join(botDir, '.watchdog')
+    const inbox = join(stateDir, AGENT_INBOX)
+    mkdirSync(stateDir, { recursive: true })
+    writeFileSync(inbox, '') // Simulate an unavailable handoff spool until both channels have tried.
+    const ctx = makeTestCtx('helperbot', {
+      botDir, stateDir, botMailDir: mailDir, seeyouraiHome: home, harnessDir: process.cwd(),
+      childEnv: { SEEYOURAI_PORT: '4321', BOT_MAIL_HOST: 'demo-host', BOT_MAIL_PAIR_MAX: '1' },
+    })
+    await provisionCodexFolder(ctx, async () => {})
+    const config = Bun.TOML.parse(readFileSync(join(botDir, CODEX_CONFIG_FILE), 'utf8')) as {
+      mcp_servers: Record<string, { args: string[]; env: Record<string, string> }>
+    }
+    const start = (name: string) => {
+      const spec = config.mcp_servers[name]!
+      expect(spec.args).toEqual([join(process.cwd(), 'channels', name, 'server.ts')])
+      return startChannelServer(`channels/${name}/server.ts`, spec.env)
+    }
+    const mail = start('mail')
+    const web = start('web')
+    const peer = startChannelServer('channels/mail/server.ts', { BOT_NAME: 'gardenbot', BOT_MAIL_DIR: mailDir, SEEYOURAI_HOME: home })
+    const call = (server: typeof mail, name: string, args: object) => server.call('tools/call', { name, arguments: args })
+    try {
+      expect(config.mcp_servers.mail!.env).toMatchObject({ SEEYOURAI_PORT: '4321', BOT_MAIL_HOST: 'demo-host' })
+      await Promise.all([mail.initialize(), web.initialize(), peer.handshake()])
+      await mail.logged('mail: up as "helperbot"')
+      await web.logged('web channel: up as "helperbot"')
+      const sent = await call(peer, 'send_mail', { to: 'helperbot', subject: 'Garden update', body: 'When do we water?', conversation_id: 'garden-thread' })
+      expect(sent.content[0].text).toContain('delivered into a live session')
+      const mailInbox = join(mailDir, 'helperbot', 'inbox')
+      const queued = readdirSync(mailInbox)
+      expect(queued).toHaveLength(1)
+      const { id } = JSON.parse(readFileSync(join(mailInbox, queued[0]!), 'utf8'))
+      const thread = join(home, 'channels', 'helperbot', 'web', 'threads', 'garden.jsonl')
+      writeFileSync(thread, [
+        { direction: 'out', id: 'greeting', ts: '2026-01-01T00:00:00Z', text: 'Hello!' },
+        { direction: 'in', id: 'chat1', ts: '2026-01-01T00:00:01Z', text: 'Is it raining?' },
+        { direction: 'in', id: 'chat2', ts: '2026-01-01T00:00:02Z', text: 'Is it windy?' },
+      ].map(row => JSON.stringify(row)).join('\n') + '\n')
+      mail.initialized()
+      web.initialized()
+      await Promise.all([mail.logged('could not hand'), web.logged('will retry')])
+      await web.settled()
+      const webState = join(home, 'channels', 'helperbot', 'web', '.server-state.json')
+      expect(JSON.parse(readFileSync(webState, 'utf8')).processed.garden).toBe(1)
+      const seen = join(mailDir, 'helperbot', 'seen', `${id}.json`)
+      expect(existsSync(seen)).toBe(false)
+      expect(readdirSync(mailInbox)).toEqual(queued)
+      unlinkSync(inbox)
+      await Promise.all([mail.logged('for its delivery hook'), web.logged('receipt reached chat2')])
+      await web.settled()
+      expect(JSON.parse(readFileSync(webState, 'utf8')).processed.garden).toBe(3)
+      expect(existsSync(seen)).toBe(true)
+      expect(readdirSync(mailInbox)).toEqual([])
+      expect(readPending(inbox).map(item => item.meta.id).sort()).toEqual(['chat1', 'chat2', id].sort())
+      const handoff = JSON.parse(runCodexHook('Stop', botDir, '{}', 200))
+      expect(handoff.reason).toContain('When do we water?')
+      expect(handoff.reason).toContain('conversation_id="garden-thread"')
+      expect(handoff.reason).toContain('Is it raining?')
+      expect(handoff.reason).toContain('thread="garden"')
+      expect(mail.delivered()).toEqual([])
+      expect(web.delivered()).toEqual([])
+
+      const mailReply = await call(mail, 'send_mail', { to: 'gardenbot', subject: 'Garden update', body: 'Tomorrow.', conversation_id: 'garden-thread' })
+      expect(mailReply.isError).toBeUndefined()
+      const received = await peer.until(() => peer.delivered()[0], 'reply in the peer mailbox')
+      expect(received.meta).toMatchObject({ from: 'helperbot', conversation_id: 'garden-thread' })
+      const webReply = await call(web, 'reply', { thread: 'garden', reply_to: 'chat1', text: 'It is sunny.' })
+      expect(webReply.isError).toBeUndefined()
+      expect(readFileSync(thread, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line)).at(-1)).toMatchObject({
+        direction: 'out', replyTo: 'chat1', text: 'It is sunny.',
+      })
+    } finally {
+      await Promise.all([mail.stop(), web.stop(), peer.stop()])
+    }
+  })
+
+  test('two hook mail servers racing for a mailbox hand off the queued batch once', async () => {
+    const mailDir = join(dir, 'mail')
+    const mailbox = join(mailDir, 'helperbot')
+    const spool = join(mailbox, 'inbox')
+    const inbox = join(dir, AGENT_INBOX)
+    mkdirSync(spool, { recursive: true })
+    for (const [at, id] of [[1000, 'first'], [1001, 'second']] as const) {
+      writeFileSync(join(spool, `${at}-${id}.json`), JSON.stringify({
+        id, from: 'gardenbot', to: 'helperbot', subject: id, body: id, hops: 1,
+      }))
+    }
+    const releaseDrain = tryMachineLock(join(mailbox, '.drain.lock'))!
+    const env = { BOT_CHANNEL_DELIVERY: 'hook', BOT_AGENT_INBOX: inbox, BOT_NAME: 'helperbot', BOT_MAIL_DIR: mailDir, SEEYOURAI_HOME: dir }
+    const servers = [startChannelServer('channels/mail/server.ts', env), startChannelServer('channels/mail/server.ts', env)]
+    try {
+      await Promise.all(servers.map(async server => {
+        await server.handshake()
+        await server.logged('mail: client ready')
+        await server.settled()
+      }))
+      expect(readdirSync(spool).sort()).toEqual(['1000-first.json', '1001-second.json'])
+      expect(readPending(inbox)).toEqual([])
+      releaseDrain()
+      const handoff = 'queued second for its delivery hook'
+      await Promise.race(servers.map(server => server.logged(handoff)))
+      await Promise.all(servers.map(server => server.settled()))
+      expect(readPending(inbox).map(msg => msg.meta.id)).toEqual(['first', 'second'])
+      expect(readdirSync(join(mailbox, 'seen')).sort()).toEqual(['first.json', 'second.json'])
+      expect(readdirSync(spool)).toEqual([])
+      const logs = servers.map(server => server.stderr()).join('\n')
+      expect(logs.match(/for its delivery hook/g)).toHaveLength(2)
+      expect(logs).not.toContain('could not hand')
+      expect(readdirSync(join(mailbox, 'failed'))).toEqual([])
+    } finally {
+      releaseDrain()
+      await Promise.all(servers.map(server => server.stop()))
+    }
+  })
+
+  test('the generated Codex mail server honors declared guard settings and runs the operator notifier', async () => {
+    const botDir = join(dir, 'bot')
+    const home = join(dir, 'home')
+    const notice = join(dir, 'notice')
+    const notifier = join(dir, 'demo-notify')
+    const staged = shellQuote(`${notice}.tmp`)
+    writeFileSync(notifier, `#!/bin/sh\nprintf '%s\\n' "$1" > ${staged} && mv ${staged} ${shellQuote(notice)}\n`, { mode: 0o755 })
+    const envPath = join(dir, 'helperbot.env')
+    const adminId = String(10 ** 8 + 1)
+    writeFileSync(envPath, [
+      `BOT_DIR=${botDir}`, 'BOT_HARNESS=codex', `NOTIFY_CMD=${notifier}`,
+      `TELEGRAM_ADMIN_CHAT_ID=${adminId}`, 'BOT_MAIL_MAX_HOPS=1', 'BOT_MAIL_PAIR_MAX=3',
+    ].join('\n') + '\n')
+    const ctx = await resolveBotContext({
+      selfHarnessDir: process.cwd(), botEnvPath: envPath,
+      env: { PATH: process.env.PATH, SEEYOURAI_HOME: home, BOT_MAIL_MAX_HOPS: '20' },
+    })
+    await provisionCodexFolder(ctx, async () => {})
+    const config = Bun.TOML.parse(readFileSync(join(botDir, CODEX_CONFIG_FILE), 'utf8')) as {
+      mcp_servers: { mail: { env: Record<string, string> } }
+    }
+    const env = config.mcp_servers.mail.env
+    expect(env).toMatchObject({
+      NOTIFY_CMD: notifier, TELEGRAM_ADMIN_CHAT_ID: adminId, BOT_MAIL_MAX_HOPS: '1', BOT_MAIL_PAIR_MAX: '3',
+    })
+    expect(env.TELEGRAM_BOT_TOKEN).toBeUndefined()
+    const mailbox = join(ctx.botMailDir, ctx.botName)
+    writeFileSync(join(mailbox, 'inbox', '1000-deep.json'), JSON.stringify({
+      id: 'deep', from: 'gardenbot', to: 'helperbot', subject: 'Garden update', body: 'Nearly there', hops: 2,
+    }))
+    const changes = new Changes()
+    const watcher = watch(dir, () => changes.ping())
+    const mail = startChannelServer('channels/mail/server.ts', env)
+    try {
+      await mail.handshake()
+      await mail.logged('hops=2 exceeds ceiling 1')
+      const alert = await changes.until(() =>
+        existsSync(notice) && readFileSync(notice, 'utf8').trim(), 'the configured operator alert')
+      expect(alert).toContain('DEAD-LETTERED mail (hop-limit) from gardenbot')
+      expect(readdirSync(join(mailbox, 'failed'))).toEqual(['deep.json'])
+      expect(readPending(join(ctx.stateDir, AGENT_INBOX))).toEqual([])
+    } finally {
+      watcher.close()
+      await mail.stop()
+    }
+  })
+
   test('resolveBotContext sets Codex defaultCmd and hook delivery env', async () => {
     const botDir = join(dir, 'bot')
     const home = join(dir, 'home')
@@ -193,7 +372,7 @@ describe('launch, delivery, and idle signal with fake codex', () => {
     mkdirSync(botDir)
     const bin = writeFakeCodex(join(dir, 'demo bin'))
     const launchLog = join(dir, 'codex-launch.json')
-    const botCmd = `${shellQuote(bin)} --no-alt-screen -m demo-mini -c 'demo="with spaces"' --oss`
+    const botCmd = `${shellQuote(bin)} --no-alt-screen -m demo-model -c 'demo="with spaces"' --oss`
     const stateDir = join(botDir, '.watchdog')
     const ctx = makeTestCtx('helperbot', {
       botDir, stateDir, botCmd, harnessDir: process.cwd(), logFile: join(stateDir, 'harness.log'),
@@ -211,12 +390,12 @@ describe('launch, delivery, and idle signal with fake codex', () => {
     expect(typed).toEqual([])
     expect(JSON.parse(readFileSync(launchLog, 'utf8'))).toEqual({
       cwd: botDir,
-      args: ['--no-alt-screen', '-m', 'demo-mini', '-c', 'demo="with spaces"', '--oss', START_LINE],
+      args: ['--no-alt-screen', '-m', 'demo-model', '-c', 'demo="with spaces"', '--oss', START_LINE],
     })
     expect(ctx.botCmd).toBe(botCmd)
   })
 
-  test('runCodexOnce still wakes on idle + inbox message', async () => {
+  test('runCodexOnce wakes for pending mail and web only after Codex is idle at its composer', async () => {
     const botDir = join(dir, 'bot')
     const home = join(dir, 'home')
     mkdirSync(botDir, { recursive: true })
@@ -232,29 +411,89 @@ describe('launch, delivery, and idle signal with fake codex', () => {
       botCmd: 'codex --dangerously-bypass-approvals-and-sandbox --no-alt-screen -m gpt-5.4',
     })
     const inbox = join(ctx.stateDir, AGENT_INBOX)
-    dropForAgent(inbox, 'web', { content: 'hello codex', meta: {} })
-    // Simulate notify having recorded idle right after launch.
-    runCodexNotify(botDir, JSON.stringify({ type: 'agent-turn-complete', 'thread-id': 'th-1' }), 1000)
+    dropForAgent(inbox, 'web', { content: 'hello codex', meta: { thread: 'garden' } }, 1000)
+    dropForAgent(inbox, 'mail', { content: 'mail for codex', meta: { conversation_id: 'garden-thread' } }, 1001)
+    runCodexHook('UserPromptSubmit', botDir, '{}', 1000)
 
-    const woken: string[] = []
+    const woken: Array<{ line: string; poll: number }> = []
+    let firstHandoff = ''
+    let pendingAfterInterrupt = 0
+    let retried = ''
+    let confirmed = ''
     let finish!: (code: number) => void
     const exited = new Promise<number>(resolve => { finish = resolve })
     let polls = 0
+    let now = 1000
+    let pane: string | null = idleComposer
+    const stop = (turn: string, continued = false) => runCodexHook('Stop', botDir, JSON.stringify({
+      session_id: 'session', turn_id: turn, stop_hook_active: continued,
+    }), now)
     const logs: string[] = []
     const code = await runCodexOnce(ctx, async m => { logs.push(m) }, 0, {
-      now: () => 1000,
-      sleep: async () => {
-        if (++polls === 2) finish(0)
+      now: () => now,
+      sleep: async ms => {
+        now += ms
+        ++polls
+        if (polls === 2) {
+          runCodexNotify(botDir, '{"type":"agent-turn-complete","thread-id":"session"}', now)
+          pane = null
+        }
+        if (polls === 3) pane = 'Would you like to run this command?\n› 1. Yes\nEnter to confirm'
+        if (polls === 4) pane = idleComposer.replace('\x1b[2mAsk Codex to do anything', 'My unsent draft')
+        if (polls === 5) pane = idleComposer
+        if (polls === 6) finish(0)
       },
-      wake: async line => { woken.push(line) },
+      wake: async line => {
+        woken.push({ line, poll: polls })
+        // A crash before the continuation leaves both messages in the inbox.
+        firstHandoff = stop('interrupted')
+        pendingAfterInterrupt = readPending(inbox).length
+        retried = stop('retry')
+        confirmed = stop('retry', true)
+      },
       spawn: () => ({ exited }),
       screen: async () => null,
-      paneNow: async () => null,
+      paneNow: async () => pane,
     })
     expect(code).toBe(0)
-    expect(woken).toEqual([WAKE_LINE])
+    expect(woken).toEqual([{ line: WAKE_LINE, poll: 5 }])
+    expect(JSON.parse(firstHandoff).reason).toContain('mail for codex')
+    expect(pendingAfterInterrupt).toBe(2)
+    expect(JSON.parse(retried).reason).toContain('<channel source="web" thread="garden">')
+    expect(JSON.parse(retried).reason).toContain('<channel source="mail" conversation_id="garden-thread">')
+    expect(confirmed).toBe('{}')
+    expect(readPending(inbox)).toHaveLength(0)
     expect(codexModelOf(ctx.botCmd)).toBe('gpt-5.4')
     expect(logs.some(l => l.includes('launching (Codex, experimental)'))).toBe(true)
+  })
+
+  test.each(['clear', 'resume', 'missing completion hook'])('wakes at the composer after %s', async source => {
+    const botDir = join(dir, 'bot')
+    const stateDir = join(botDir, '.watchdog')
+    const ctx = makeTestCtx('helperbot', {
+      botDir, stateDir, seeyouraiHome: dir, harnessDir: process.cwd(), logFile: join(stateDir, 'harness.log'),
+    })
+    dropForAgent(join(stateDir, AGENT_INBOX), 'web', { content: 'hello codex', meta: {} }, 1000)
+    let now = 1000
+    const missingCompletion = source === 'missing completion hook'
+    runCodexHook(missingCompletion ? 'UserPromptSubmit' : 'SessionStart', botDir, JSON.stringify({ source }), now)
+    const typed: Array<{ line: string; at: number }> = []
+    const polls = missingCompletion ? [1000 + BUSY_BELIEVED_MS, 1001 + BUSY_BELIEVED_MS] : [1001]
+    let finish!: (code: number) => void
+    const exited = new Promise<number>(resolve => { finish = resolve })
+    expect(await runCodexOnce(ctx, async () => {}, 0, {
+      now: () => now,
+      sleep: async () => {
+        const next = polls.shift()
+        if (next === undefined) finish(0)
+        else now = next
+      },
+      wake: async line => { typed.push({ line, at: now }) },
+      spawn: () => ({ exited }),
+      screen: async () => null,
+      paneNow: async () => idleComposer,
+    })).toBe(0)
+    expect(typed).toEqual([{ line: WAKE_LINE, at: missingCompletion ? 1001 + BUSY_BELIEVED_MS : 1001 }])
   })
 })
 
@@ -330,12 +569,12 @@ BOT_CMD=codex -c unrelated=true --config 'model_reasoning_effort="high"'
       botsDir, seeyouraiHome: dir, hasSession: async () => false, remote: {} as never, codexModels,
     }))!
   }
-  const list = [{ id: 'demo-mini', label: 'Demo Mini', efforts: ['low', 'medium'] }]
+  const list = [{ id: 'demo-model', label: 'Demo Model', efforts: ['low', 'medium'] }]
   expect(await (await call('?choices=1')).json()).toMatchObject({ choices: { models: list }, effort: { level: 'high' } })
   expect(await (await call('?choices=1&harness=codex')).json()).toMatchObject({ choices: { models: list } })
-  expect((await call('', { model: 'demo-mini', effort: 'bad-value' })).status).toBe(400)
-  expect((await call('', { model: 'demo-mini', effort: 'low' })).status).toBe(200)
-  expect(readFileSync(envFile, 'utf8')).toContain('codex -m demo-mini -c unrelated=true -c model_reasoning_effort=low')
+  expect((await call('', { model: 'demo-model', effort: 'bad-value' })).status).toBe(400)
+  expect((await call('', { model: 'demo-model', effort: 'low' })).status).toBe(200)
+  expect(readFileSync(envFile, 'utf8')).toContain('codex -m demo-model -c unrelated=true -c model_reasoning_effort=low')
   expect((await call('', { model: '', effort: '' })).status).toBe(200)
   expect(readFileSync(envFile, 'utf8')).not.toContain('model_reasoning_effort')
   expect(readFileSync(envFile, 'utf8')).toContain('codex -c unrelated=true')

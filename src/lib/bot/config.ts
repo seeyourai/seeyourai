@@ -234,6 +234,9 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   // So a spawned channel (mail) can send its own alerts to the same operator.
   if (operatorChatId) childEnv.TELEGRAM_ADMIN_CHAT_ID = operatorChatId
   if (notifyCmd) childEnv.NOTIFY_CMD = notifyCmd
+  for (const [name, value] of Object.entries(raw)) {
+    if (name.startsWith('BOT_MAIL_')) childEnv[name] = value
+  }
   childEnv.BOT_MAIL_DIR = botMailDir
   childEnv.BOT_NAME = botName
   childEnv.PATH = botPath(ambient.PATH, extraPath, selfBinDirs(seeyouraiHome))

@@ -69,7 +69,7 @@ import { parseSurface } from '../../src/lib/channels/surface.ts'
 import { parseSender } from '../../src/lib/channels/sender.ts'
 import { isReplyTo, replyNoteFor, validReplyTo } from '../../src/lib/channels/chat-reply.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
-import { pushToAgent } from '../agent-inbox.ts'
+import { agentInboxOf, dropForAgent, pushToAgent } from '../agent-inbox.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
 import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writeWebStore } from '../../src/lib/bot/history.ts'
 import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from './permissions.ts'
@@ -79,6 +79,7 @@ import { readPickedUp } from '../../src/lib/claude/web-picked-up.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
+const AGENT_INBOX = agentInboxOf(process.env)
 const CHAT_DIR = join(HOME_DIR, 'channels', SELF, 'web')
 const OLD_THREADS_DIR = join(CHAT_DIR, 'threads')
 // HISTORY_TO_REPO=on: the threads are the bot's history in its repo, written under its autosync lock.
@@ -498,10 +499,22 @@ function notifyAll(): void {
     if (sig !== null && was?.sig === sig && state.processed[tid] === was.total) continue
     const got = newInbound(f, state.processed[tid] ?? 0)
     if (!got) continue
-    for (const { content, meta } of got.items) {
+    let processed = got.total
+    for (const { content, meta, index } of got.items) {
       const what = `${meta.kind ?? 'inbound'} id=${meta.id || '?'} thread=${tid}`
       process.stderr.write(`web channel: delivering ${what} to ${SELF}\n`)
-      // A notification for Claude Code; a file in the agent inbox for a hook-delivered tool (../agent-inbox.ts).
+      if (AGENT_INBOX) {
+        try {
+          dropForAgent(AGENT_INBOX, 'web', { content, meta }, Date.parse(meta.ts ?? '') || 0, JSON.stringify([tid, index, meta.id]))
+        } catch (e) {
+          processed = index
+          process.stderr.write(`web channel: DELIVERY FAILED ${what} (will retry): ${e}\n`)
+          break
+        }
+        process.stderr.write(`web channel: delivered ${what}\n`)
+        if (meta.kind !== 'reaction') noteReached(tid, meta.id!)
+        continue
+      }
       pushToAgent(mcp, 'web', { content, meta })
         .then(() => {
           process.stderr.write(`web channel: delivered ${what}\n`)
@@ -509,8 +522,8 @@ function notifyAll(): void {
         })
         .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
     }
-    if (state.processed[tid] !== got.total) moved = true
-    state.processed[tid] = got.total // also resyncs a file that shrank
+    if (state.processed[tid] !== processed) moved = true
+    state.processed[tid] = processed // also resyncs a file that shrank
     if (sig !== null) lastRead.set(f, { sig, total: got.total })
   }
   if (moved) writeState(state)

@@ -36,6 +36,10 @@ $BOT_MAIL_DIR/<agent>/seen/      # processed (archived once delivered)
   that turned channels off. Its mail is never typed in; it waits for `incoming_mail`,
   and the harness types a line saying how many wait. See
   [USING.md](USING.md#when-your-organization-turns-channels-off).)
+- Codex and Antigravity use the same mailbox and `send_mail` tool. Their MCP servers
+  queue inbound mail for lifecycle hooks, which hand it to the agent as it finishes a
+  turn. The watchdog can wake an idle session when mail is waiting.
+  [Codex](CODEX.md#how-a-message-reaches-it) · [Antigravity](ANTIGRAVITY.md#how-a-message-reaches-it)
 - To send, the session calls the **`send_mail`** tool `{ to, subject, body }` — it
   drops a message file into the target's inbox. Delivery is write-then-rename (atomic);
   each message is processed exactly once.

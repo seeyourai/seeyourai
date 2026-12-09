@@ -8,14 +8,16 @@
  * temporary name and renamed, so a hook never reads half a message. Same content and meta
  * either way, so the agent sees the same envelope.
  */
-import { mkdirSync, renameSync, writeFileSync } from 'fs'
-import { randomBytes } from 'crypto'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'fs'
+import { createHash, randomBytes } from 'crypto'
 import { join } from 'path'
 
 export interface ChannelMessage {
   content: string
   meta: Record<string, string>
 }
+
+export const DELIVERED = 'delivered'
 
 interface Notifier {
   notification(n: { method: string; params: ChannelMessage }): Promise<void>
@@ -27,10 +29,12 @@ export function agentInboxOf(env: Record<string, string | undefined>): string | 
 }
 
 /** Write one message into the agent inbox; returns its file name. Names sort in arrival order. */
-export function dropForAgent(dir: string, source: string, msg: ChannelMessage, now: number = Date.now()): string {
+export function dropForAgent(dir: string, source: string, msg: ChannelMessage, now: number = Date.now(), key?: string): string {
   mkdirSync(dir, { recursive: true })
-  const name = `${String(now).padStart(15, '0')}-${source}-${randomBytes(3).toString('hex')}.json`
-  const tmp = join(dir, `.${name}.tmp`)
+  const suffix = key === undefined ? randomBytes(6).toString('hex') : createHash('sha256').update(key).digest('hex')
+  const name = `${String(now).padStart(15, '0')}-${source}-${suffix}.json`
+  if (key !== undefined && (existsSync(join(dir, name)) || existsSync(join(dir, DELIVERED, name)))) return name
+  const tmp = join(dir, `.${name}-${randomBytes(6).toString('hex')}.tmp`)
   writeFileSync(tmp, JSON.stringify({ source, content: msg.content, meta: msg.meta }))
   renameSync(tmp, join(dir, name))
   return name

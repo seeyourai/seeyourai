@@ -15,6 +15,8 @@ On the computer that will run the agent, once, in a terminal:
 2. Sign in when it asks (or use `--oss` in `BOT_CMD` for a local model via Ollama without signing in).
 3. Run `codex` once from inside the agent's folder and say yes if it asks whether to trust that
    folder: project `.codex/` config and hooks apply once the folder is trusted.
+4. If Codex reports that the generated hooks need review, open `/hooks` in the agent's terminal
+   and trust the See Your AI hooks. [Codex hook setup](https://developers.openai.com/codex/hooks)
 
 seeyourai never signs in or trusts a folder for you. If one of these steps is missing, the agent
 waits on codex's own screen: the watchdog types nothing while it shows, and the log says what it
@@ -47,7 +49,7 @@ In the agent's folder, at each start (`.codex/` is gitignored):
 .codex/
   .gitignore       ignores everything under .codex/
   config.toml      notify command (turn-end detection) and mail/web MCP servers
-  hooks.json       SessionStart, UserPromptSubmit, Stop, SessionEnd hooks
+  hooks.json       SessionStart, UserPromptSubmit, Stop, Interrupt, SessionEnd hooks
   skills/seeyourai/ a copy of the built-in seeyourai skill
 ```
 
@@ -56,12 +58,17 @@ Codex reads `AGENTS.md` and `.agents/skills/` natively. If an older agent only h
 
 ## How a message reaches it
 
-Same as [Antigravity](ANTIGRAVITY.md#how-a-message-reaches-it) and [Grok Build](GROK.md): the mail
-and web servers write each message to `.watchdog/agent-inbox/`, and `.codex/hooks.json` (`Stop`)
-hands them over. `notify` in `.codex/config.toml` (`agent-turn-complete`) and the lifecycle hooks
-record `busy` / `idle` in `.watchdog/codex-state.json`, so the watchdog types the wake line when
-messages wait and the session is idle. File changes wake the watchdog immediately and it checks
-once a second as a fallback. Codex starts independently of the launch queue for Claude's plugin cache.
+The agent's mail and web MCP servers write messages to `.watchdog/agent-inbox/`. The Codex
+`Stop` hook hands them over as a continuation. Pending files stay available for retry if the
+continuation is interrupted before Codex returns to `Stop` in the same turn.
+If Codex already acted on a message before the interruption, it may act on it again or send
+another reply when the message is retried.
+
+The lifecycle hooks and `notify` record activity in `.watchdog/codex-state.json`. When a
+message is waiting and Codex is idle at an empty composer, the watchdog sends a fixed line
+to start a turn. The mail server reports live presence under the agent's own name. Codex
+replies with the web `reply` tool using the original thread, or with `send_mail` using the
+original sender and conversation ID.
 
 ## Switching from Settings
 
