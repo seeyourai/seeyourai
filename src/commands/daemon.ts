@@ -39,9 +39,9 @@ import { extendHold } from '../lib/core/hold-timeout.ts'
 import { createRequestGuard, declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { parseTrustedCidrs, peerAccessFromEnv } from '../lib/access/peer-access.ts'
-import { ignoredWideningNote, settleAccessProfile, type AccessProfile } from '../lib/access/access-profile.ts'
+import { ignoredWideningNote, resetNote, settleAccessProfile, type AccessProfile } from '../lib/access/access-profile.ts'
 import { loginOnlyFromEnv, type LoginOnlyOpts } from '../lib/access/login-only.ts'
-import { authDir, loadAuth, markEnforced, signInMode, terminalOn } from '../lib/access/auth-store.ts'
+import { authDir, loadAuth, markEnforced, syncProfileMarker, signInMode, terminalOn } from '../lib/access/auth-store.ts'
 import { checkHttpsOnly } from '../lib/access/https-only.ts'
 import { createGate, type Admitted } from '../lib/access/gate.ts'
 import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
@@ -201,7 +201,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // First, before anything here writes to the home: is it a new install?
   if (opts.freshInstallProfile) {
     const p = await settleAccessProfile(opts.seeyouraiHome ?? defaultHarnessHome(), opts.freshInstallProfile)
-    if (p.decided) console.error(`daemon: ACCESS: ${p.profile === 'locked' ? 'a new install, so this computer is LOCKED: every browser signs in, Terminal is off' : 'this home was used before, so it keeps working as it did (the Home profile); the dashboard offers to lock it down'}`)
+    if (p.decided && p.kept) console.error(`daemon: ACCESS: ${resetNote(p.profile)}`)
+    else if (p.decided) console.error(`daemon: ACCESS: ${p.profile === 'locked' ? 'a new install, so this computer is LOCKED: every browser signs in, Terminal is off' : 'this home was used before, so it keeps working as it did (the Home profile); the dashboard offers to lock it down'}`)
   }
   const peerAccess = opts.peerAccess ?? peerAccessFromEnv()
   // Before the router, so sign-in routes and the gate share one list.
@@ -352,6 +353,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     const mode = signInMode(auth)
     // An install from before the marker existed: a missing file must not read as "never set up".
     if ((auth.enforce || auth.profile === 'locked') && !auth.damaged) await markEnforced(authDir(opts.seeyouraiHome), true).catch(err => console.error(`daemon: could not write the sign-in marker: ${err instanceof Error ? err.message : String(err)}`))
+    await syncProfileMarker(authDir(opts.seeyouraiHome), auth).catch(err => console.error(`daemon: could not write the profile record: ${err instanceof Error ? err.message : String(err)}`))
     const ignored = ignoredWideningNote(auth, peerAccess)
     if (ignored) console.error(ignored)
     console.error(`daemon: ACCESS: profile ${auth.profile === 'locked' ? 'LOCKED' : 'HOME'}, Terminal ${terminalOn(auth) ? 'on' : 'off'}`)

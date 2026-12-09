@@ -6,7 +6,7 @@
 import { usageOf } from './lib/core/args.ts'
 import { helpPath, routeCommand } from './lib/core/command-route.ts'
 import { ensureDaemonRunning } from './commands/daemon-service.ts'
-import { settleAccessProfile } from './lib/access/access-profile.ts'
+import { resetNote, settleAccessProfile } from './lib/access/access-profile.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME, SELF_RUN, type DaemonStart } from './cli/context.ts'
 import type { Command } from './cli/command.ts'
 import { setupCommands } from './cli/setup.ts'
@@ -165,7 +165,8 @@ export async function main(argv: string[]): Promise<void> {
     // A new install is Locked: settle that before this command or the dashboard it starts writes
     // anything that would make the home look used (lib/access/access-profile).
     if (process.env.SEEYOURAI_TEST_SANDBOX !== '1' && (verb === 'auth' || healsDaemon(verb, args))) {
-      await settleAccessProfile(SEEYOURAI_HOME, 'locked').catch(() => {})
+      const settled = await settleAccessProfile(SEEYOURAI_HOME, 'locked').catch(() => null)
+      if (settled?.kept) process.stderr.write(resetNote(settled.profile) + '\n')
     }
     if (process.env.SEEYOURAI_TEST_SANDBOX !== '1' && healsDaemon(verb, args)) {
       daemon = await ensureDaemonRunning({ port: DAEMON_PORT, selfRun: SELF_RUN, home: SEEYOURAI_HOME })
