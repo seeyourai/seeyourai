@@ -48,6 +48,13 @@ describe('insight routes', () => {
     expect(r.body).toContain('morning')
   })
 
+  test('the calendar keeps ?from= within a year of today', async () => {
+    const first = async (q: string) => ((json((await call(`/api/calendar?days=1&${q}`)).body).days as { key: string }[])[0]!).key
+    const year = 366 * 86_400_000
+    expect(Date.now() - Date.parse(`${await first('from=1900-01-01')}T12:00`)).toBeLessThanOrEqual(year + 2 * 86_400_000)
+    expect(Date.parse(`${await first('from=2999-01-01')}T12:00`) - Date.now()).toBeLessThanOrEqual(year + 2 * 86_400_000)
+  })
+
   test('the inventory, the file browser and the asset reader name an unknown bot and a missing ?bot=', async () => {
     for (const p of ['/api/bot-inventory', '/api/bot-files', '/api/bot-file', '/api/bot-asset']) {
       expect(await call(p)).toMatchObject({ status: 400, body: '{"error":"missing ?bot="}' })

@@ -1,9 +1,9 @@
 // Changing a bot's schedules from the dashboard. Reading them is insight-routes.ts; this is what writes.
 //
-//   POST /api/schedules/change   { bot, action, name?, title?, cron?, prompt? }
-//        action: create (title, cron, prompt) | update (name, cron?, prompt?) | pause | resume | delete | run (name)
-//   GET  /api/schedules/source?bot=&name=    the file's cron and prompt as written, unmasked, for the edit form
-//   GET  /api/schedules/preview?cron=        the cron in words and its next three times, on this computer's clock
+//   POST /api/schedules/change   { bot, action, name?, title?, cron? | at? | repeat?, until?, prompt? }
+//        action: create | update | pause | resume | delete | run
+//   GET  /api/schedules/source?bot=&name=    the file's time and prompt as written, unmasked, for the edit form
+//   GET  /api/schedules/preview?cron=|at=|repeat=   the time in words and its next three times, on this computer's clock
 //
 // All of it needs full access (a signed-in person on a device they approved), like the board: a
 // schedule's prompt is what the bot is told to do, and the source route returns it unmasked. Only
@@ -15,9 +15,10 @@
 import { resolveBotContext } from '../lib/bot/config.ts'
 import { botEnvPath, botsDirOf, resolveBotRef, type BotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { createSchedule, readSource, ScheduleError, setPaused, trashSchedule, updateSchedule } from '../lib/bot/schedule-edit.ts'
-import { parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
+import { parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import { checkCommandHash, isCheckApproved, recordCheckDecision } from '../lib/bot/schedule-check-approval.ts'
 import { atProblem, boundedNextRuns, boundsProblem, boundsWords, cronProblem, cronWords, normalizeAt, onceWords, parseAtDate, parseCountValue, parseRunsValue } from '../lib/bot/schedule-when.ts'
+import { boundedRepeatNextRuns, normalizeRepeat, normalizeUntil, parseRepeat, repeatProblem, repeatWords, singleStartClock, untilClockWords, untilProblem, windowEnd, windowOverlapProblem } from '../lib/bot/schedule-repeat.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { messageBot } from './mail.ts'
 import { runSchedule } from './run-schedule.ts'
@@ -41,10 +42,19 @@ export type ScheduleChange = 'created' | 'changed' | 'paused' | 'resumed' | 'rem
 export function scheduleNotice(
   change: ScheduleChange,
   name: string,
-  o: { cron?: string | null; at?: string | null; starts?: string | null; ends?: string | null; count?: number | null; what?: string; checkPending?: boolean } = {},
+  o: { cron?: string | null; at?: string | null; repeat?: string | null; until?: string | null; starts?: string | null; ends?: string | null; count?: number | null; what?: string; checkPending?: boolean } = {},
 ): string {
   const atDate = o.at ? parseAtDate(o.at) : null
-  const when = o.cron ? `${cronWords(o.cron)}${boundsWords({ starts: o.starts, ends: o.ends, count: o.count })}` : atDate ? onceWords(atDate) : ''
+  const rule = o.repeat ? parseRepeat(o.repeat) : null
+  const untilBit = o.until && untilClockWords(o.until) ? `, until ${untilClockWords(o.until)}` : ''
+  const bounds = boundsWords({ starts: o.starts, ends: o.ends, count: o.count })
+  const when = o.cron
+    ? `${cronWords(o.cron)}${bounds}${untilBit}`
+    : rule
+      ? `${repeatWords(rule)}${bounds}${untilBit}`
+      : atDate
+        ? `${onceWords(atDate)}${untilBit}`
+        : ''
   const wait = o.checkPending ? " Its when: check waits for the owner's OK before it runs." : ''
   switch (change) {
     case 'created': return `The human added a schedule "${name}"${when ? `: ${when}` : ''}. The file is schedules/${name}.md.${wait}`
@@ -68,6 +78,17 @@ async function runNow(o: ScheduleRouteOpts, ref: BotRef, name: string): Promise<
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
 
+/** A same-clock window is refused. A trigger with several hours is left alone. */
+function windowProblem(trigger: { cron?: string | null; at?: string | null; repeat?: string | null }, until: string | null | undefined): string | null {
+  if (!until) return null
+  const overlap = windowOverlapProblem(trigger, until)
+  if (overlap) return overlap
+  const clock = singleStartClock(trigger)
+  if (!clock) return null
+  const start = new Date(2026, 0, 1, clock.hour, clock.minute, 0, 0)
+  return windowEnd(start, until) ? null : 'That end time is the same as the start. A window is under 24 hours.'
+}
+
 export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: ScheduleRouteOpts): Promise<Response | null> {
   const path = url.pathname
   if (path !== '/api/schedules/change' && path !== '/api/schedules/source' && path !== '/api/schedules/preview' && path !== '/api/schedules/check-approval') return null
@@ -81,24 +102,35 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       if (req.method !== 'GET') return no('GET only', 405)
       const atParam = url.searchParams.get('at')
       const cronParam = url.searchParams.get('cron')
-      if (atParam !== null && cronParam !== null) return no('Give either cron or at, not both.', 400)
+      const repeatParam = url.searchParams.get('repeat')
+      if (atParam !== null && cronParam !== null && repeatParam === null) return no('Give either cron or at, not both.', 400)
+      if (repeatParam !== null && (atParam !== null || cronParam !== null)) return no('Give one of cron, at, or repeat, not more than one.', 400)
       const label = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      const untilParam = url.searchParams.get('until')
+      let until: string | null = null
+      if (untilParam !== null && untilParam.trim() !== '') {
+        const badUntil = untilProblem(untilParam)
+        if (badUntil) return no(badUntil, 400)
+        until = normalizeUntil(untilParam)
+      }
+      const untilBit = until ? `, until ${untilClockWords(until)}` : ''
       if (atParam !== null) {
         const raw = atParam.trim()
         const bad = atProblem(raw, now)
         if (bad) return no(bad, 400)
+        const at = normalizeAt(raw)!
+        const badWindow = windowProblem({ at }, until)
+        if (badWindow) return no(badWindow, 400)
         const d = parseAtDate(raw)!
         return Response.json({
-          at: normalizeAt(raw)!,
-          human: onceWords(d),
+          at,
+          ...(until ? { until } : {}),
+          human: `${onceWords(d)}${untilBit}`,
           next: [{ iso: d.toISOString(), label: label.format(d) }],
           zone,
         }, nostore)
       }
-      const cron = (cronParam ?? '').trim()
-      const bad = cronProblem(cron, now)
-      if (bad) return no(bad, 400)
       const starts = url.searchParams.get('starts')?.trim() || null
       const ends = url.searchParams.get('ends')?.trim() || null
       const countParam = url.searchParams.get('count')
@@ -109,12 +141,33 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       }
       const badBounds = boundsProblem({ starts, ends, count })
       if (badBounds) return no(badBounds, 400)
+      const bounds = { ...(starts ? { starts } : {}), ...(ends ? { ends } : {}), ...(count !== null ? { count } : {}) }
+      if (repeatParam !== null) {
+        const bad = repeatProblem(repeatParam, { starts })
+        if (bad) return no(bad, 400)
+        const repeat = normalizeRepeat(repeatParam)!
+        const badWindow = windowProblem({ repeat }, until)
+        if (badWindow) return no(badWindow, 400)
+        const rule = parseRepeat(repeat)!
+        return Response.json({
+          repeat,
+          ...bounds,
+          ...(until ? { until } : {}),
+          human: `${repeatWords(rule)}${boundsWords({ starts, ends, count })}${untilBit}`,
+          next: boundedRepeatNextRuns(repeat, now, 3, { starts, ends, limit: count }).map(d => ({ iso: d.toISOString(), label: label.format(d) })),
+          zone,
+        }, nostore)
+      }
+      const cron = (cronParam ?? '').trim()
+      const bad = cronProblem(cron, now)
+      if (bad) return no(bad, 400)
+      const badWindow = windowProblem({ cron }, until)
+      if (badWindow) return no(badWindow, 400)
       return Response.json({
         cron,
-        ...(starts ? { starts } : {}),
-        ...(ends ? { ends } : {}),
-        ...(count !== null ? { count } : {}),
-        human: `${cronWords(cron)}${boundsWords({ starts, ends, count })}`,
+        ...bounds,
+        ...(until ? { until } : {}),
+        human: `${cronWords(cron)}${boundsWords({ starts, ends, count })}${untilBit}`,
         next: boundedNextRuns(cron, now, 3, { starts, ends, limit: count }).map(d => ({ iso: d.toISOString(), label: label.format(d) })),
         zone,
       }, nostore)
@@ -127,6 +180,8 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       const name = url.searchParams.get('name') ?? ''
       const { text, size } = await readSource(ref.dir, name)
       const at = parseAtFrontmatter(text)
+      const repeat = parseRepeatFrontmatter(text)
+      const until = parseUntilFrontmatter(text)
       const starts = parseStartsFrontmatter(text)
       const ends = parseEndsFrontmatter(text)
       const count = parseCountValue(parseCountFrontmatter(text))
@@ -136,6 +191,8 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         name,
         cron: parseCronFrontmatter(text),
         ...(at ? { at } : {}),
+        ...(repeat ? { repeat } : {}),
+        ...(until ? { until } : {}),
         ...(starts ? { starts } : {}),
         ...(ends ? { ends } : {}),
         ...(count !== null ? { count } : {}),
@@ -178,7 +235,9 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
     if (!ref) return no(`unknown bot: ${bot}`, 404)
     const cron = str(body.cron)?.trim()
     const atRaw = str(body.at)?.trim()
-    if (cron !== undefined && atRaw !== undefined) return no('Give either cron or at, not both.', 400)
+    const repeatRaw = str(body.repeat)?.trim()
+    if (cron !== undefined && atRaw !== undefined && repeatRaw === undefined) return no('Give either cron or at, not both.', 400)
+    if (repeatRaw !== undefined && (cron !== undefined || atRaw !== undefined)) return no('Give one of cron, at, or repeat, not more than one.', 400)
     if (cron !== undefined) {
       const bad = cronProblem(cron, now)
       if (bad) return no(bad, 400)
@@ -189,12 +248,30 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       if (bad) return no(bad, 400)
       at = normalizeAt(atRaw)!
     }
+    let untilIn: string | null | undefined
+    if ('until' in body) {
+      if (body.until === null || str(body.until)?.trim() === '') untilIn = null
+      else if (str(body.until) === undefined) return no('End time must be a time of day, like 17:00.', 400)
+      else {
+        const bad = untilProblem(str(body.until)!)
+        if (bad) return no(bad, 400)
+        untilIn = normalizeUntil(str(body.until)!)
+      }
+    }
+
+    let repeat: string | undefined
+    if (repeatRaw !== undefined) {
+      repeat = normalizeRepeat(repeatRaw) ?? undefined
+      if (!repeat) return no(repeatProblem(repeatRaw) ?? 'That repeat rule is not one this calendar understands. Weekly or monthly, with a time: FREQ=MONTHLY;BYDAY=2TU;BYHOUR=09;BYMINUTE=00.', 400)
+    }
 
     let name = str(body.name) ?? ''
     let change: ScheduleChange
     let what: string | undefined
     let nowCron: string | null = cron ?? null
     let nowAt: string | null = at ?? null
+    let nowRepeat: string | null = repeat ?? null
+    let nowUntil: string | null = untilIn ?? null
     let nowStarts: string | null = null
     let nowEnds: string | null = null
     let nowCount: number | null = null
@@ -216,17 +293,27 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
 
     switch (action) {
       case 'create': {
-        if (cron === undefined && at === undefined) return no('A schedule needs a time.', 400)
+        if (cron === undefined && at === undefined && repeat === undefined) return no('A schedule needs a time.', 400)
         if (at !== undefined && (startsIn || endsIn || countIn !== undefined && countIn !== null)) {
           return no('Start date, end date, and run count only apply to repeating schedules.', 400)
         }
         const badBounds = boundsProblem({ starts: startsIn, ends: endsIn, count: countIn })
         if (badBounds) return no(badBounds, 400)
+        if (repeat !== undefined) {
+          const bad = repeatProblem(repeat, { starts: startsIn ?? null })
+          if (bad) return no(bad, 400)
+        }
+        const badWindow = windowProblem({ cron, at, repeat }, untilIn)
+        if (badWindow) return no(badWindow, 400)
+        const bounds = {
+          ...(startsIn ? { starts: startsIn } : {}),
+          ...(endsIn ? { ends: endsIn } : {}),
+          ...(countIn !== undefined && countIn !== null ? { count: countIn } : {}),
+          ...(untilIn ? { until: untilIn } : {}),
+        }
         name = (await createSchedule(ref.dir, {
           title: str(body.title) ?? '',
-          ...(cron !== undefined
-            ? { cron, ...(startsIn ? { starts: startsIn } : {}), ...(endsIn ? { ends: endsIn } : {}), ...(countIn !== undefined && countIn !== null ? { count: countIn } : {}) }
-            : { at: at! }),
+          ...(repeat !== undefined ? { repeat, ...bounds } : cron !== undefined ? { cron, ...bounds } : { at: at!, ...(untilIn ? { until: untilIn } : {}) }),
           prompt: str(body.prompt) ?? '',
         })).name
         nowStarts = startsIn ?? null
@@ -237,7 +324,7 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       }
       case 'update': {
         const prompt = str(body.prompt)
-        if (cron === undefined && at === undefined && prompt === undefined && startsIn === undefined && endsIn === undefined && countIn === undefined) {
+        if (cron === undefined && at === undefined && repeat === undefined && prompt === undefined && startsIn === undefined && endsIn === undefined && countIn === undefined && untilIn === undefined) {
           return no('Nothing to change.', 400)
         }
         if (at !== undefined && (startsIn || endsIn || (countIn !== undefined && countIn !== null))) {
@@ -249,16 +336,32 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         const mergedCount = at !== undefined ? null : (countIn !== undefined ? countIn : parseCountValue(parseCountFrontmatter(existingSrc)))
         const badBounds = boundsProblem({ starts: mergedStarts, ends: mergedEnds, count: mergedCount })
         if (badBounds) return no(badBounds, 400)
-        await updateSchedule(ref.dir, name, { cron, at, starts: startsIn, ends: endsIn, count: countIn, prompt })
-        if (cron === undefined && at === undefined) {
+        const mergedRepeat = repeat !== undefined ? repeat : (cron !== undefined || at !== undefined ? null : parseRepeatFrontmatter(existingSrc))
+        if (mergedRepeat && at === undefined) {
+          const bad = repeatProblem(mergedRepeat, { starts: mergedStarts })
+          if (bad) return no(bad, 400)
+        }
+        const mergedUntil = untilIn !== undefined ? untilIn : parseUntilFrontmatter(existingSrc)
+        const mergedCron = cron !== undefined ? cron : (at !== undefined || repeat !== undefined ? null : parseCronFrontmatter(existingSrc))
+        const mergedAt = at !== undefined ? at : (cron !== undefined || repeat !== undefined ? null : parseAtFrontmatter(existingSrc))
+        const badWindow = windowProblem({ cron: mergedCron, at: mergedAt, repeat: mergedRepeat }, mergedUntil)
+        if (badWindow) return no(badWindow, 400)
+        await updateSchedule(ref.dir, name, { cron, at, repeat, starts: startsIn, ends: endsIn, count: countIn, until: untilIn, prompt })
+        if (cron === undefined && at === undefined && repeat === undefined) {
           nowCron = parseCronFrontmatter(existingSrc)
           nowAt = parseAtFrontmatter(existingSrc)
+          nowRepeat = parseRepeatFrontmatter(existingSrc)
+        } else {
+          nowCron = cron ?? null
+          nowAt = at ?? null
+          nowRepeat = repeat ?? null
         }
+        nowUntil = mergedUntil
         nowStarts = mergedStarts
         nowEnds = mergedEnds
         nowCount = mergedCount
         change = 'changed'
-        const timeChanged = cron !== undefined || at !== undefined || startsIn !== undefined || endsIn !== undefined || countIn !== undefined
+        const timeChanged = cron !== undefined || at !== undefined || repeat !== undefined || startsIn !== undefined || endsIn !== undefined || countIn !== undefined || untilIn !== undefined
         what = [timeChanged && 'its time', prompt !== undefined && 'its prompt'].filter(Boolean).join(' and ')
         break
       }
@@ -269,6 +372,8 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         const src = (await readSource(ref.dir, name)).text
         nowCron = parseCronFrontmatter(src)
         nowAt = parseAtFrontmatter(src)
+        nowRepeat = parseRepeatFrontmatter(src)
+        nowUntil = parseUntilFrontmatter(src)
         nowStarts = parseStartsFrontmatter(src)
         nowEnds = parseEndsFrontmatter(src)
         nowCount = parseCountValue(parseCountFrontmatter(src))
@@ -292,7 +397,7 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       const cmd = parseWhen(saved)
       if (cmd && !isCheckApproved(homeOf(o), ref.name, name, cmd, whenTimeoutSec(saved))) checkPending = true
     }
-    const text = scheduleNotice(change, name, { cron: nowCron, at: nowAt, starts: nowStarts, ends: nowEnds, count: nowCount, what, checkPending })
+    const text = scheduleNotice(change, name, { cron: nowCron, at: nowAt, repeat: nowRepeat, until: nowUntil, starts: nowStarts, ends: nowEnds, count: nowCount, what, checkPending })
     const tell = o.tell ?? (async (b: string, t: string) => { await messageBot(homeOf(o), botsDirOf(homeOf(o)), b, t, { from: 'dashboard', subject: 'Schedule update' }) })
     const mailed = await tell(ref.name, text).then(() => true, () => false) // the change is made either way
     return Response.json({ ok: true, bot: ref.name, name, change, mailed, ...(change === 'removed' ? { kept: `schedules/.trash/` } : {}) }, nostore)

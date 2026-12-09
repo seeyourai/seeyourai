@@ -10,7 +10,7 @@
 
 import { useMemo, useState, type ReactNode } from 'react'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
-import { api, clock, describeRunView, lastDayLine, relative, type CalDay, type Calendar, type Recurring, type ScheduleRuns } from '../api.ts'
+import { api, clock, clockRange, describeRunView, lastDayLine, relative, type CalDay, type Calendar, type Recurring, type ScheduleRuns } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { Panel } from '../components/basics.tsx'
 import { BotPicture } from '../components/BotPicture.tsx'
@@ -49,7 +49,7 @@ const CHIP = 'h-7.5 gap-1.5 rounded-full border border-border bg-card px-3 text-
 const ROW = 'flex-nowrap rounded-none border-x-0 border-t-0 border-b-line-soft px-3 last:border-b-0'
 
 /** The time a row is for, in the column at the left. */
-const WHEN = 'w-[84px] flex-none font-mono text-xs text-faint'
+const WHEN = 'w-auto shrink-0 whitespace-nowrap font-mono text-xs text-faint'
 
 /**
  * A row that opens the schedule's own page (`row-link` marks it). A schedule of a bot on another computer has
@@ -134,9 +134,9 @@ export function Day({ day, alwaysOn }: { day: CalDay; alwaysOn: Recurring[] }) {
       ) : (
         <div className="mt-2">
           <RowList>
-            {day.events.map((e, i) => (
+            {day.events.filter(e => !e.continued).map((e, i) => (
               <ScheduleLink bot={e.bot} schedule={e.schedule} className={ROW} key={`${e.iso}-${e.schedule}-${i}`}>
-                <span className={WHEN}>{clock(e.iso)}</span>
+                <span className={WHEN}>{clockRange(e.iso, e.endIso)}</span>
                 <BotPicture bot={e.bot} size="xs" />
                 <span>{e.schedule}</span>
                 <span className="ml-auto text-xs text-faint">{botLabel(e.bot)}</span>

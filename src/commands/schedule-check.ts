@@ -17,8 +17,8 @@ import {
   writeJob, type WhenJob,
 } from '../lib/bot/schedule-check.ts'
 import { isCheckApproved } from '../lib/bot/schedule-check-approval.ts'
-import { markCronRun } from '../lib/bot/schedule-edit.ts'
-import { scheduleBody, tickStamp } from '../lib/bot/schedule-file.ts'
+import { markCronRun, markWindowStart } from '../lib/bot/schedule-edit.ts'
+import { parseUntilFrontmatter, scheduleBody, tickStamp } from '../lib/bot/schedule-file.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { makeLogger } from '../lib/core/log.ts'
@@ -325,6 +325,8 @@ export async function runWhenWorker(home: string, harnessDir: string, bot: strin
     if (result.state === 'fired' && result.prompt) {
       // `count:` counts wakes, not checks that found nothing. Stamped before handover, as the tick does.
       if (job.countTarget !== undefined) await markCronRun(ctx.botDir, job.schedule, job.countTarget)
+      // The check found work, so the start happened: only now can its window be closed.
+      if (parseUntilFrontmatter(text)) await markWindowStart(ctx.botDir, job.schedule, new Date(job.due).toISOString())
       await runSchedule(ctx, job.schedule, log, undefined, { id: runId, prompt: result.prompt })
     }
   } catch (e) {

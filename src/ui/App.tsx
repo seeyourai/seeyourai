@@ -5,13 +5,12 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { navigate, usePathname } from './hooks.ts'
 import { HomeView } from './views/HomeView.tsx'
-import { AgendaView } from './views/AgendaView.tsx'
 import { ScheduleDetailView } from './views/ScheduleDetailView.tsx'
 import { ActivityView } from './views/ActivityView.tsx'
 import { UsageView } from './views/UsageView.tsx'
 import { MachinesView } from './views/MachinesView.tsx'
 import { TerminalView } from './views/TerminalView.tsx'
-import { GridView } from './views/GridView.tsx'
+import { SchedulesPage } from './views/SchedulesPage.tsx'
 import { InsightsView } from './views/InsightsView.tsx'
 import { TalkView } from './views/TalkView.tsx'
 import { LinksView } from './views/LinksView.tsx'
@@ -72,7 +71,7 @@ export function parseRoute(pathname: string): Route {
     const path = query.get('path') ?? ''
     return { kind: 'bot', tab: 'home', bot: decodeURIComponent(bot[1]), botTab: botTabOf(bot[2], path), path }
   }
-  // /schedules/<bot>/<name>: one schedule (links.ts scheduleHref). /schedules/week has one segment, so it stays a page.
+  // /schedules/<bot>/<name>: one schedule (links.ts scheduleHref). /schedules/week is an old address, sent on below.
   const sched = /^\/schedules\/([^/]+)\/([^/]+)\/?$/.exec(p)
   if (sched) return { kind: 'schedule', tab: 'schedules', bot: decodeURIComponent(sched[1]!), schedule: decodeURIComponent(sched[2]!) }
   // `made` = a bot made here a moment ago, whose start is being watched.
@@ -80,7 +79,10 @@ export function parseRoute(pathname: string): Route {
   if (/^\/setup\/?$/.test(p)) return { kind: 'setup', tab: 'setup', on: query.get('on') ?? undefined, model: query.get('model') ?? undefined, bot: query.get('bot') ?? undefined }
   if (/^\/approve\/?$/.test(p)) return { kind: 'approve', tab: 'access', requestId: query.get('id') ?? undefined }
   const to = movedTo(p, rawQuery ?? '')
-  if (to) return { kind: 'moved', tab: 'home', to }
+  if (to) {
+    const dest = (to.split('?')[0] ?? to).replace(/\/+$/, '') || '/'
+    return { kind: 'moved', tab: dest === '/schedules' ? 'schedules' : 'home', to }
+  }
   // Anything else is Home, marked `unknown`: dashboard-links.test.ts checks that no link in the
   // code leads to one. (Old pages, `/fleet` among them, were sent on by movedTo above.)
   const page = pageAt(p)
@@ -139,8 +141,7 @@ function TabView({ tab }: { tab: PageId }) {
   switch (tab) {
     case 'talk': return <TalkView />
     case 'activity': return <ActivityView />
-    case 'schedules': return <AgendaView />
-    case 'week': return <GridView />
+    case 'schedules': return <SchedulesPage />
     case 'notifications': return <NotificationsView />
     case 'appearance': return <AppearanceView />
     case 'machines': return <MachinesView />

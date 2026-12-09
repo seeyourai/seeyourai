@@ -54,11 +54,13 @@ export function usePoll<T>(fn: () => Promise<T>, everyMs = 30_000, deps: unknown
   return { data, error, loading, reload }
 }
 
-/** Re-render on browser back/forward, so real links and history keep working. */
+/** Re-render on browser back/forward, so real links and history keep working.
+ *  A server render (the tab tests) has no location: the address is empty until the browser has one. */
 export function usePathname(): string {
-  const [path, setPath] = useState(() => typeof location === 'undefined' ? '/' : location.pathname + location.search)
+  const read = () => (typeof location === 'undefined' ? '/' : location.pathname + location.search)
+  const [path, setPath] = useState(read)
   useEffect(() => {
-    const on = () => setPath(location.pathname + location.search)
+    const on = () => setPath(read())
     addEventListener('popstate', on)
     // Catch up: an address changed before this listened (an old one sent on at first draw).
     on()

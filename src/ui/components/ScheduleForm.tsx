@@ -47,8 +47,8 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor?: st
   )
 }
 
-const PRESETS: RepeatPreset[] = ['once', 'daily', 'weekdays', 'weekly', 'monthly', 'custom']
-const CUSTOM_KINDS: CustomKind[] = ['weekly', 'everyDays', 'minutes', 'hourly', 'cron']
+const PRESET_ORDER: RepeatPreset[] = ['once', 'daily', 'weekdays', 'weekly', 'monthly', 'monthWeekday', 'monthLast', 'custom']
+const CUSTOM_KINDS: CustomKind[] = ['weekly', 'everyWeeks', 'everyDays', 'minutes', 'hourly', 'cron']
 
 /** The fields, drawn from a state and told of each change; no fetching, so it renders the same on the server. */
 export function ScheduleFields({ value, onChange, mode, bots, preview }: {
@@ -61,13 +61,16 @@ export function ScheduleFields({ value, onChange, mode, bots, preview }: {
   const set = (patch: Partial<FormState>) => onChange({ ...value, ...patch })
   const size = promptSize(value.prompt)
   const labels = repeatLabels(value.starts)
+  const presets = PRESET_ORDER.filter(p => labels[p])
   const showTime =
     value.repeat === 'once' ||
     value.repeat === 'daily' ||
     value.repeat === 'weekdays' ||
     value.repeat === 'weekly' ||
     value.repeat === 'monthly' ||
-    (value.repeat === 'custom' && (value.customKind === 'weekly' || value.customKind === 'everyDays'))
+    value.repeat === 'monthWeekday' ||
+    value.repeat === 'monthLast' ||
+    (value.repeat === 'custom' && (value.customKind === 'weekly' || value.customKind === 'everyWeeks' || value.customKind === 'everyDays'))
 
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="schedule-form">
@@ -86,21 +89,26 @@ export function ScheduleFields({ value, onChange, mode, bots, preview }: {
       )}
 
       <div className="flex min-w-0 flex-col gap-3" data-testid="sf-when">
-        <div className={showTime ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : 'grid grid-cols-1 gap-3'}>
+        <div className="grid grid-cols-1 gap-3">
           <Field label={value.repeat === 'once' ? 'Date' : 'Starts'} htmlFor="sf-starts">
             <Input id="sf-starts" type="date" value={value.starts} onChange={e => set({ starts: e.target.value })} data-testid="sf-starts" />
           </Field>
           {showTime && (
-            <Field label="Time" htmlFor="sf-time">
-              <Input id="sf-time" type="time" value={value.time} onChange={e => set({ time: e.target.value })} />
-            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Time" htmlFor="sf-time">
+                <Input id="sf-time" type="time" value={value.time} onChange={e => set({ time: e.target.value })} />
+              </Field>
+              <Field label="End time" htmlFor="sf-until" hint="Optional. 9:00 to 17:00 keeps the agent at it until 5:00 PM.">
+                <Input id="sf-until" type="time" value={value.until} onChange={e => set({ until: e.target.value })} data-testid="sf-until" />
+              </Field>
+            </div>
           )}
         </div>
 
         <Field label="Repeat" htmlFor="sf-repeat">
           <Select value={value.repeat} onValueChange={r => onChange(setRepeat(value, r as RepeatPreset))}>
             <SelectTrigger id="sf-repeat" className="w-full" data-testid="sf-repeat"><SelectValue /></SelectTrigger>
-            <SelectContent>{PRESETS.map(p => <SelectItem key={p} value={p}>{labels[p]}</SelectItem>)}</SelectContent>
+            <SelectContent>{presets.map(p => <SelectItem key={p} value={p}>{labels[p]}</SelectItem>)}</SelectContent>
           </Select>
         </Field>
 
@@ -125,6 +133,29 @@ export function ScheduleFields({ value, onChange, mode, bots, preview }: {
                   })}
                 </div>
               </Field>
+            )}
+
+            {value.customKind === 'everyWeeks' && (
+              <>
+                <Field label="Every" htmlFor="sf-every-weeks" hint="Counted from the start date. 2 is every other week.">
+                  <div className="flex items-center gap-2">
+                    <Input id="sf-every-weeks" type="number" inputMode="numeric" min={1} max={52} value={value.everyWeeks} className="w-24"
+                      onChange={e => set({ everyWeeks: Math.max(1, Math.min(52, Math.floor(Number(e.target.value)) || 1)) })} />
+                    <span className="text-sm text-muted-foreground">weeks</span>
+                  </div>
+                </Field>
+                <Field label="On" hint="Tap the days it should run.">
+                  <div className="flex flex-wrap gap-1.5" role="group" aria-label="Days">
+                    {[1, 2, 3, 4, 5, 6, 0].map(d => {
+                      const on = value.days.includes(d)
+                      return (
+                        <Button key={d} type="button" size="sm" variant={on ? 'default' : 'outline'} aria-pressed={on} className="min-w-12"
+                          onClick={() => set({ days: on ? value.days.filter(x => x !== d) : [...value.days, d].sort((a, b) => a - b) })}>{DAY_SHORT[d]}</Button>
+                      )
+                    })}
+                  </div>
+                </Field>
+              </>
             )}
 
             {value.customKind === 'everyDays' && (
@@ -229,11 +260,16 @@ function useIsPhone(): boolean {
   return phone
 }
 
+type PreviewWhen =
+  | { cron: string; starts?: string; ends?: string; count?: number; until?: string }
+  | { at: string; until?: string }
+  | { repeat: string; starts?: string; ends?: string; count?: number; until?: string }
+
 /** The daemon's reading of the line as it is typed (a short wait, so a fast typist asks once). */
-function usePreview(when: { cron: string; starts?: string; ends?: string; count?: number } | { at: string } | null): PreviewState {
+function usePreview(when: PreviewWhen | null): PreviewState {
   const [state, setState] = useState<PreviewState>(null)
   const key = when
-    ? ('cron' in when ? `c:${when.cron}|s:${when.starts ?? ''}|e:${when.ends ?? ''}|n:${when.count ?? ''}` : `a:${when.at}`)
+    ? `${'repeat' in when ? `r:${when.repeat}` : 'cron' in when ? `c:${when.cron}` : `a:${when.at}`}|s:${'starts' in when ? when.starts ?? '' : ''}|e:${'ends' in when ? when.ends ?? '' : ''}|n:${'count' in when ? when.count ?? '' : ''}|u:${when.until ?? ''}`
     : ''
   useEffect(() => {
     if (!when) { setState(null); return }
@@ -257,9 +293,11 @@ export interface FormTarget {
   name?: string
   /** What the form starts with (the bot, and for an edit the file as written). */
   initial: FormState
-  /** Edit: the cron line, `at`, or bounds the file has, so a save sends a field only when it changed. */
+  /** Edit: the cron line, `at`, repeat, window, or bounds the file has, so a save sends a field only when it changed. */
   initialCron?: string
   initialAt?: string
+  initialRepeat?: string
+  initialUntil?: string | null
   initialStarts?: string | null
   initialEnds?: string | null
   initialCount?: number | null
@@ -280,9 +318,11 @@ export function ScheduleFormModal({ target, onClose, onSaved }: { target: FormTa
   const preview = usePreview(
     !target || 'problem' in line
       ? null
-      : 'cron' in line
-        ? { cron: line.cron, ...(line.starts ? { starts: line.starts } : {}), ...(line.ends ? { ends: line.ends } : {}), ...(line.count !== undefined ? { count: line.count } : {}) }
-        : { at: line.at },
+      : 'repeat' in line
+        ? { repeat: line.repeat, ...(line.starts ? { starts: line.starts } : {}), ...(line.ends ? { ends: line.ends } : {}), ...(line.count !== undefined ? { count: line.count } : {}), ...(line.until ? { until: line.until } : {}) }
+        : 'cron' in line
+          ? { cron: line.cron, ...(line.starts ? { starts: line.starts } : {}), ...(line.ends ? { ends: line.ends } : {}), ...(line.count !== undefined ? { count: line.count } : {}), ...(line.until ? { until: line.until } : {}) }
+          : { at: line.at, ...(line.until ? { until: line.until } : {}) },
   )
   const edit = target?.mode === 'edit'
   const title = edit ? `Edit ${target?.name}` : 'New schedule'
@@ -297,23 +337,31 @@ export function ScheduleFormModal({ target, onClose, onSaved }: { target: FormTa
     setBusy(true)
     setError(null)
     try {
-      const timePatch = 'cron' in c
-        ? {
-            ...(c.cron !== target.initialCron ? { cron: c.cron } : {}),
+      const untilPatch = (c.until ?? null) !== (target.initialUntil ?? null) ? { until: c.until ?? null } : {}
+      const boundsPatch = 'at' in c
+        ? {}
+        : {
             ...((c.starts ?? null) !== (target.initialStarts ?? null) ? { starts: c.starts ?? null } : {}),
             ...((c.ends ?? null) !== (target.initialEnds ?? null) ? { ends: c.ends ?? null } : {}),
             ...((c.count ?? null) !== (target.initialCount ?? null) ? { count: c.count ?? null } : {}),
           }
-        : (c.at !== target.initialAt ? { at: c.at } : {})
+      const timePatch = 'repeat' in c
+        ? { ...(c.repeat !== (target.initialRepeat ?? '') || !!target.initialCron || !!target.initialAt ? { repeat: c.repeat } : {}), ...boundsPatch, ...untilPatch }
+        : 'cron' in c
+          ? { ...(c.cron !== (target.initialCron ?? '') || !!target.initialRepeat || !!target.initialAt ? { cron: c.cron } : {}), ...boundsPatch, ...untilPatch }
+          : { ...(c.at !== (target.initialAt ?? '') || !!target.initialRepeat || !!target.initialCron ? { at: c.at } : {}), ...untilPatch }
+      const windowOf = (x: { until?: string }) => (x.until ? { until: x.until } : {})
       const done = await api.scheduleChange(
         target.mode === 'create'
           ? {
               bot: value.bot,
               action: 'create',
               title: value.title.trim(),
-              ...('cron' in c
-                ? { cron: c.cron, ...(c.starts ? { starts: c.starts } : {}), ...(c.ends ? { ends: c.ends } : {}), ...(c.count !== undefined ? { count: c.count } : {}) }
-                : { at: c.at }),
+              ...('repeat' in c
+                ? { repeat: c.repeat, ...(c.starts ? { starts: c.starts } : {}), ...(c.ends ? { ends: c.ends } : {}), ...(c.count !== undefined ? { count: c.count } : {}), ...windowOf(c) }
+                : 'cron' in c
+                  ? { cron: c.cron, ...(c.starts ? { starts: c.starts } : {}), ...(c.ends ? { ends: c.ends } : {}), ...(c.count !== undefined ? { count: c.count } : {}), ...windowOf(c) }
+                  : { at: c.at, ...windowOf(c) }),
               prompt: value.prompt,
             }
           : {

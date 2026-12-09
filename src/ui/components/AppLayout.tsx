@@ -1,7 +1,7 @@
 // The one layout every dashboard page is drawn inside: on a wide screen (1024px and up) the bot list down
 // the left (BotSidebar.tsx, shadcn's Sidebar), with Everything at its top and the other places at its
 // foot; on a narrower one a header (the Menu button, the brand, where you are; on a bot's page the bot
-// itself, with Call and Text: BotTopbar.tsx), whose Menu opens the same list as a sheet. Then what sits above the page (Schedules' List/Week), and the page itself.
+// itself, with Call and Text: BotTopbar.tsx), whose Menu opens the same list as a sheet. Then what sits above the page (a schedule's breadcrumb), and the page itself.
 // App.tsx picks the page and hands it in as `children`; no page draws navigation of its own. Where things
 // are is nav.ts. The canvas's frame (embed) and Setup get none of it: Setup has the brand only.
 //
@@ -12,7 +12,6 @@ import { UpdateBanner } from './UpdateBanner.tsx'
 import { useEffect, type ReactNode } from 'react'
 import type { Route } from '../App.tsx'
 import { botTabHref } from '../bot-tabs.ts'
-import { navigate } from '../hooks.ts'
 import { pageOf } from '../nav.ts'
 import { isSoftwareKeyboardOpen, visibleViewportBox } from '../visible-viewport.ts'
 import { useBotList } from '../useBotList.ts'
@@ -27,7 +26,6 @@ import { OpenInAppBar } from './OpenInApp.tsx'
 import { Wordmark } from './Wordmark.tsx'
 import { Button } from './ui/button.tsx'
 import { SidebarProvider } from './ui/sidebar.tsx'
-import { Tabs, TabsList, TabsTrigger } from './ui/tabs.tsx'
 import { TooltipProvider } from './ui/tooltip.tsx'
 
 // Where the header says you are: the page, or the bot's name on its page.
@@ -38,8 +36,8 @@ function currentLabel(route: Route): string {
   if (route.kind === 'schedule') return route.schedule ?? 'Schedule'
   return pageOf(route.tab).label
 }
-/** Above a page: Schedules has List and Week; a schedule says which
- *  bot it is on. (The way back to Bots is the Menu and the wordmark; there is no "all bots" link.) */
+/** Above a page: a schedule says which bot it is on. (The way back to Bots is the Menu
+ *  and the wordmark; there is no "all bots" link. Day, week, month, and list are on the page.) */
 function PageHead({ route }: { route: Route }) {
   if (route.kind === 'schedule' && route.bot) {
     return (
@@ -50,18 +48,6 @@ function PageHead({ route }: { route: Route }) {
         <span aria-hidden>›</span>
         <span aria-current="page">{route.schedule}</span>
       </nav>
-    )
-  }
-  if (route.kind === 'bot' || route.kind === 'task' || route.kind === 'new' || route.kind === 'moved') return null
-  const page = pageOf(route.tab)
-  if (page.dest === 'schedules') {
-    return (
-      // The week grid is for a wide screen; a phone has the list (/schedules/week still opens).
-      <Tabs value={route.tab} onValueChange={v => navigate(pageOf(v as 'schedules' | 'week').path)} className="mb-3.5 max-desk:hidden">
-        <TabsList aria-label="Schedules as" className="h-10">
-          {(['schedules', 'week'] as const).map(id => <TabsTrigger key={id} value={id} className="px-4">{id === 'week' ? 'Week' : 'List'}</TabsTrigger>)}
-        </TabsList>
-      </Tabs>
     )
   }
   return null

@@ -9,6 +9,7 @@
 import { link, lstat, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isPlainName } from './schedule-detail.ts'
+import { parseFrontmatterKey } from './schedule-file.ts'
 
 import { MAX_NAME_CHARS, MAX_PROMPT_BYTES_SAVED, MAX_TITLE_CHARS } from './schedule-when.ts'
 
@@ -86,21 +87,33 @@ export function setPrompt(text: string, prompt: string): string {
   return s.open + s.lines.join('') + (/\n$/.test(s.close) ? s.close : s.close + eol) + body
 }
 
-/** A new file: the cron (with optional starts/ends/count) or one-time `at`, the prompt, nothing else. */
+/** A new file: one trigger (cron, `at`, or `repeat`), optional bounds and `until:`, the prompt. */
 export function newFile(
-  when: string | { cron: string; starts?: string; ends?: string; count?: number } | { at: string },
+  when:
+    | string
+    | { cron: string; starts?: string; ends?: string; count?: number; until?: string }
+    | { at: string; until?: string }
+    | { repeat: string; starts?: string; ends?: string; count?: number; until?: string },
   prompt: string,
 ): string {
   const lines: string[] = []
+  const bounds = (w: { starts?: string; ends?: string; count?: number; until?: string }) => {
+    if (w.starts) lines.push(`starts: "${w.starts}"`)
+    if (w.ends) lines.push(`ends: "${w.ends}"`)
+    if (w.count !== undefined) lines.push(`count: ${w.count}`)
+    if (w.until) lines.push(`until: "${w.until}"`)
+  }
   if (typeof when === 'string') {
     lines.push(`cron: "${when}"`)
+  } else if ('repeat' in when) {
+    lines.push(`repeat: "${when.repeat}"`)
+    bounds(when)
   } else if ('cron' in when) {
     lines.push(`cron: "${when.cron}"`)
-    if (when.starts) lines.push(`starts: "${when.starts}"`)
-    if (when.ends) lines.push(`ends: "${when.ends}"`)
-    if (when.count !== undefined) lines.push(`count: ${when.count}`)
+    bounds(when)
   } else {
     lines.push(`at: "${when.at}"`)
+    if (when.until) lines.push(`until: "${when.until}"`)
   }
   return `---\n${lines.join('\n')}\n---\n${prompt.replace(/\r\n/g, '\n').replace(/\s+$/, '')}\n`
 }
@@ -151,12 +164,19 @@ async function existing(botDir: string, name: string): Promise<{ path: string; m
 /** A new schedule. The name comes from the title; an existing one of that name is never overwritten. */
 export async function createSchedule(
   botDir: string,
-  o: { title: string; cron?: string; at?: string; starts?: string; ends?: string; count?: number; prompt: string },
+  o: { title: string; cron?: string; at?: string; repeat?: string; starts?: string; ends?: string; count?: number; until?: string; prompt: string },
 ): Promise<{ name: string }> {
   const title = o.title.trim()
   if (!title) throw new ScheduleError('Give the schedule a title.')
   if (title.length > MAX_TITLE_CHARS) throw new ScheduleError(`The title is over ${MAX_TITLE_CHARS} characters.`)
-  if (!!o.cron === !!o.at) throw new ScheduleError(o.cron && o.at ? 'Give either a cron line or a one-time date, not both.' : 'A schedule needs a time.')
+  const kinds = [o.cron, o.at, o.repeat].filter(v => v !== undefined && v !== '').length
+  if (kinds !== 1) {
+    throw new ScheduleError(o.cron && o.at && !o.repeat
+      ? 'Give either a cron line or a one-time date, not both.'
+      : kinds === 0
+        ? 'A schedule needs a time.'
+        : 'Give one time: a cron line, a one-time date, or a repeat rule.')
+  }
   const bad = promptProblem(o.prompt)
   if (bad) throw new ScheduleError(bad, Buffer.byteLength(o.prompt ?? '') > MAX_PROMPT_BYTES_SAVED ? 413 : 400)
   const name = slugOf(title)
@@ -164,9 +184,13 @@ export async function createSchedule(
   await mkdir(dir, { recursive: true })
   const path = join(dir, `${name}.md`)
   const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`
-  const when = o.cron
-    ? { cron: o.cron, ...(o.starts ? { starts: o.starts } : {}), ...(o.ends ? { ends: o.ends } : {}), ...(o.count !== undefined ? { count: o.count } : {}) }
-    : { at: o.at! }
+  const bounds = {
+    ...(o.starts ? { starts: o.starts } : {}),
+    ...(o.ends ? { ends: o.ends } : {}),
+    ...(o.count !== undefined ? { count: o.count } : {}),
+    ...(o.until ? { until: o.until } : {}),
+  }
+  const when = o.repeat ? { repeat: o.repeat, ...bounds } : o.cron ? { cron: o.cron, ...bounds } : { at: o.at!, ...(o.until ? { until: o.until } : {}) }
   await writeFile(tmp, newFile(when, o.prompt), { mode: 0o644 })
   try {
     // A hard link fails if the name is taken, which a rename would not: nothing is overwritten.
@@ -180,13 +204,23 @@ export async function createSchedule(
   return { name }
 }
 
-/** The time, bounds, and/or the prompt of an existing schedule; whatever is not given stays as it is. */
+/** The time, bounds, window, and/or the prompt of an existing schedule; whatever is not given stays. */
 export async function updateSchedule(
   botDir: string,
   name: string,
-  o: { cron?: string; at?: string; starts?: string | null; ends?: string | null; count?: number | null; prompt?: string },
+  o: {
+    cron?: string
+    at?: string
+    repeat?: string
+    starts?: string | null
+    ends?: string | null
+    count?: number | null
+    until?: string | null
+    prompt?: string
+  },
 ): Promise<void> {
-  if (o.cron !== undefined && o.at !== undefined) throw new ScheduleError('Give either a cron line or a one-time date, not both.')
+  const triggers = [o.cron, o.at, o.repeat].filter(v => v !== undefined).length
+  if (triggers > 1) throw new ScheduleError('Give one time: a cron line, a one-time date, or a repeat rule.')
   if (o.prompt !== undefined) {
     const bad = promptProblem(o.prompt)
     if (bad) throw new ScheduleError(bad, Buffer.byteLength(o.prompt) > MAX_PROMPT_BYTES_SAVED ? 413 : 400)
@@ -194,20 +228,29 @@ export async function updateSchedule(
   const { path, mode } = await existing(botDir, name)
   await exclusive(path, async () => {
     let text = await readFile(path, 'utf8')
+    const before = text
     if (o.cron !== undefined) {
       text = setKey(text, 'cron', `"${o.cron}"`)
       text = setKey(text, 'at', null)
+      text = setKey(text, 'repeat', null)
       text = setKey(text, 'ran', null)
       text = setKey(text, 'missed', null)
     } else if (o.at !== undefined) {
       text = setKey(text, 'at', `"${o.at}"`)
       text = setKey(text, 'cron', null)
+      text = setKey(text, 'repeat', null)
       text = setKey(text, 'ran', null)
       text = setKey(text, 'missed', null)
       text = setKey(text, 'starts', null)
       text = setKey(text, 'ends', null)
       text = setKey(text, 'count', null)
       text = setKey(text, 'runs', null)
+    } else if (o.repeat !== undefined) {
+      text = setKey(text, 'repeat', `"${o.repeat}"`)
+      text = setKey(text, 'cron', null)
+      text = setKey(text, 'at', null)
+      text = setKey(text, 'ran', null)
+      text = setKey(text, 'missed', null)
     }
     if (o.at === undefined) {
       if (o.starts !== undefined) text = setKey(text, 'starts', o.starts ? `"${o.starts}"` : null)
@@ -216,6 +259,15 @@ export async function updateSchedule(
         text = setKey(text, 'count', o.count !== null ? String(o.count) : null)
         if (o.count === null) text = setKey(text, 'runs', null)
       }
+    }
+    if (o.until !== undefined) text = setKey(text, 'until', o.until ? `"${o.until}"` : null)
+    // A different trigger has not started yet: forget the old start and its wrap-up. An edit of the end,
+    // the dates or the count keeps both: the window that fired still closes once, at its (new) end, and a
+    // wrap-up already said is not said again (a later end is later than the stamp, so it closes then).
+    const changed = (key: 'cron' | 'at' | 'repeat', next: string | undefined) => next !== undefined && next !== parseFrontmatterKey(before, key)
+    if (changed('cron', o.cron) || changed('at', o.at) || changed('repeat', o.repeat)) {
+      text = setKey(text, 'window_start', null)
+      text = setKey(text, 'window_ended', null)
     }
     if (o.prompt !== undefined) text = setPrompt(text, o.prompt)
     await writeAtomic(path, text, mode)
@@ -228,6 +280,24 @@ export async function markOneTime(botDir: string, name: string, key: 'ran' | 'mi
   await exclusive(path, async () => {
     const text = await readFile(path, 'utf8')
     await writeAtomic(path, setKey(text, key, `"${iso}"`), mode)
+  })
+}
+
+/** Stamp `window_ended:` so the wrap-up is said once for this window. */
+export async function markWindowEnded(botDir: string, name: string, iso: string): Promise<void> {
+  const { path, mode } = await existing(botDir, name)
+  await exclusive(path, async () => {
+    const text = await readFile(path, 'utf8')
+    await writeAtomic(path, setKey(text, 'window_ended', `"${iso}"`), mode)
+  })
+}
+
+/** Stamp `window_start:` when a start was delivered, so only that window is closed. */
+export async function markWindowStart(botDir: string, name: string, iso: string): Promise<void> {
+  const { path, mode } = await existing(botDir, name)
+  await exclusive(path, async () => {
+    const text = await readFile(path, 'utf8')
+    await writeAtomic(path, setKey(text, 'window_start', `"${iso}"`), mode)
   })
 }
 

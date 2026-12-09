@@ -42,7 +42,7 @@ const OLD: [string, { tab?: string; kind?: string; to?: string }][] = [
   ['/insights', { tab: 'insights' }],
   ['/boards', { tab: 'boards' }],
   ['/agenda', { to: '/schedules' }],
-  ['/grid', { to: '/schedules/week' }],
+  ['/grid', { to: '/schedules?view=week' }],
   ['/activity', { tab: 'activity' }],
   ['/usage', { tab: 'usage' }],
   ['/usage?tab=agents', { tab: 'usage' }],
@@ -79,7 +79,8 @@ describe('every address the dashboard has had', () => {
 
   test("a moved address keeps its query, so a bookmarked view is not lost", () => {
     expect(parseRoute('/agenda?bot=helperbot').to).toBe('/schedules?bot=helperbot')
-    expect(parseRoute('/grid/').to).toBe('/schedules/week')
+    expect(parseRoute('/grid/').to).toBe('/schedules?view=week')
+    expect(parseRoute('/schedules/week?x=1').to).toBe('/schedules?x=1&view=week')
   })
 
   test('the terminal link an outside tool builds is opened in place, never rewritten', () => {
@@ -267,7 +268,7 @@ describe('the phone menu', () => {
   test('every page is marked in exactly one place or one row', () => {
     for (const p of PAGES) {
       const lit = at(p.path).filter(i => i.current === 'page')
-      expect(lit.length).toBe(p.id === 'talk' || p.id === 'week' ? 0 : 1)
+      expect(lit.length).toBe(p.id === 'talk' ? 0 : 1)
     }
   })
 

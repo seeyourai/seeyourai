@@ -21,7 +21,6 @@ export const PAGES = [
   { id: 'talk', path: '/talk', label: 'Talk', dest: 'bots' },
   { id: 'activity', path: '/activity', label: 'Activity', dest: 'activity' },
   { id: 'schedules', path: '/schedules', label: 'Schedules', dest: 'schedules' },
-  { id: 'week', path: '/schedules/week', label: 'Week', dest: 'schedules' },
   { id: 'notifications', path: '/notifications', label: 'Notifications', dest: 'other' },
   { id: 'machines', path: '/machines', label: 'Computers', dest: 'other' },
   { id: 'usage', path: '/usage', label: 'Usage', dest: 'other' },

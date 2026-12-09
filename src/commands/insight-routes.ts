@@ -28,6 +28,7 @@ import { errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, remot
 import { gatherScheduleDetail, gatherScheduleRuns, gatherSchedules } from './schedules.ts'
 import { firedPayload } from '../lib/bot/schedule-check.ts'
 import { buildCalendar } from '../lib/bot/schedule-view.ts'
+import { parseLocalDate } from '../lib/bot/schedule-when.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
 import { readEffort } from '../lib/bot/effort.ts'
 import { modelOf, withFlagValue } from '../lib/bot/bot-cmd.ts'
@@ -114,11 +115,18 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       const data = await gatherSchedules(running)
       if (url.pathname === '/api/calendar') {
-        const days = Math.min(30, Math.max(1, Number(url.searchParams.get('days')) || 7))
+        const days = Math.min(42, Math.max(1, Number(url.searchParams.get('days')) || 7))
         // ?bot=: one bot's (another computer's Schedules tab for it). Its instruction text stays
         // here when another computer asks: that page does not draw it.
+        // ?from=YYYY-MM-DD is the first day to draw (local midnight). A bad date is ignored.
         const bot = url.searchParams.get('bot')
-        const cal = buildCalendar(bot ? data.filter(d => d.bot === bot) : data, new Date(), days)
+        const now = new Date()
+        const fromRaw = url.searchParams.get('from')
+        // Clamped to a year either side of now: the schedules' look-back scans cost by how far they go.
+        const asked = (fromRaw && parseLocalDate(fromRaw)?.date) || now
+        const YEAR = 366 * 86_400_000
+        const from = new Date(Math.min(now.getTime() + YEAR, Math.max(now.getTime() - YEAR, asked.getTime())))
+        const cal = buildCalendar(bot ? data.filter(d => d.bot === bot) : data, from, days, now)
         if (ctx.access === 'host') for (const d of cal.days) for (const e of d.events) e.body = ''
         return Response.json(cal, nostore)
       }

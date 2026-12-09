@@ -3,6 +3,7 @@
 // back. A cron that is none of the simple choices has no `When` (the form shows it as Advanced).
 
 import { describeCron, nextRuns } from './cron.ts'
+import { boundedRepeatNextRuns, normalizeRepeat, normalizeUntil, parseRepeat, repeatProblem, repeatWords, untilClockWords, untilProblem } from './schedule-repeat.ts'
 
 /** Longest prompt saved: a session takes a schedule of about 16 KB at most (docs/SCHEDULES.md), so stay under it. */
 export const MAX_PROMPT_BYTES_SAVED = 15_000
@@ -343,6 +344,10 @@ export function boundedNextRuns(
 export interface TriggerSummary {
   cron: string | null
   at: string | null
+  /** A calendar repeat rule (`repeat:`), when that is the trigger. */
+  repeat?: string | null
+  /** Local clock the run's window closes (`until:`). */
+  until?: string | null
   ran: string | null
   missed: string | null
   starts?: string | null
@@ -355,10 +360,20 @@ export interface TriggerSummary {
   next: string[]
 }
 
-/** Summarize a schedule's `cron:` / `at:` / `starts:` / `ends:` / `count:` / `runs:` / `ran:` / `missed:` frontmatter. */
+/** Append ", until 5:00 PM" when `until:` is a clock. An unreadable clock is the invalid reason. */
+function withUntil(human: string, until: string | null | undefined, invalid: string | null): { human: string; until?: string; invalid: string | null } {
+  if (!until?.trim()) return { human, invalid }
+  const bad = untilProblem(until)
+  if (bad) return { human, invalid: invalid ?? bad }
+  return { human: `${human}, until ${untilClockWords(until)}`, until: normalizeUntil(until)!, invalid }
+}
+
+/** Summarize a schedule's trigger: `cron:`, `at:`, or `repeat:`, plus bounds and `until:`. */
 export function describeTrigger(i: {
   cron: string | null
   at: string | null
+  repeat?: string | null
+  until?: string | null
   ran: string | null
   missed: string | null
   starts?: string | null
@@ -369,14 +384,20 @@ export function describeTrigger(i: {
   now: Date
   nextCount: number
 }): TriggerSummary {
-  if (i.cron && i.at) {
+  const repeat = i.repeat?.trim() || null
+  const until = i.until?.trim() || null
+  if ((i.cron && i.at) || (repeat && (i.cron || i.at))) {
+    const both = i.cron && i.at && !repeat
     return {
       cron: i.cron,
       at: i.at,
+      ...(repeat ? { repeat } : {}),
       ran: i.ran,
       missed: i.missed,
-      invalid: 'Has both cron: and at: — a schedule can only have one.',
-      human: 'invalid (both cron and at)',
+      invalid: both
+        ? 'Has both cron: and at: — a schedule can only have one.'
+        : 'Has more than one of cron:, at:, and repeat: — a schedule can only have one.',
+      human: both ? 'invalid (both cron and at)' : 'invalid (more than one time)',
       next: [],
     }
   }
@@ -393,14 +414,47 @@ export function describeTrigger(i: {
         next: [],
       }
     }
+    const shown = withUntil(onceWords(d), until, null)
     return {
       cron: null,
       at: i.at,
+      ...(shown.until ? { until: shown.until } : {}),
       ran: i.ran,
       missed: i.missed,
-      invalid: null,
-      human: onceWords(d),
-      next: !i.paused && !i.ran && !i.missed && i.nextCount > 0 ? [d.toISOString()] : [],
+      invalid: shown.invalid,
+      human: shown.human,
+      next: !shown.invalid && !i.paused && !i.ran && !i.missed && i.nextCount > 0 ? [d.toISOString()] : [],
+    }
+  }
+  if (repeat) {
+    const badRule = repeatProblem(repeat, { starts: i.starts })
+    const badBounds = boundsProblem({ starts: i.starts, ends: i.ends, count: i.count })
+    const starts = i.starts?.trim() || null
+    const ends = i.ends?.trim() || null
+    const count = i.count ?? null
+    const runs = i.runs ?? null
+    const invalid = badRule ?? badBounds
+    const ended = !invalid && isScheduleEnded({ ends, count, runs }, i.now)
+    const rule = parseRepeat(repeat)
+    const suffix = invalid ? '' : boundsWords({ starts, ends, count })
+    const shown = withUntil(rule ? `${repeatWords(rule)}${suffix}` : repeat, until, invalid)
+    return {
+      cron: null,
+      at: null,
+      repeat: normalizeRepeat(repeat) ?? repeat,
+      ...(shown.until ? { until: shown.until } : {}),
+      ran: null,
+      missed: null,
+      ...(starts ? { starts } : {}),
+      ...(ends ? { ends } : {}),
+      ...(count !== null ? { count } : {}),
+      ...(runs !== null ? { runs } : {}),
+      ...(ended ? { ended: true } : {}),
+      invalid: shown.invalid,
+      human: shown.human,
+      next: !shown.invalid && !ended && !i.paused && i.nextCount > 0
+        ? boundedRepeatNextRuns(repeat, i.now, i.nextCount, { starts, ends, limit: count, runs }).map(d => d.toISOString())
+        : [],
     }
   }
   if (i.cron) {
@@ -411,9 +465,11 @@ export function describeTrigger(i: {
     const runs = i.runs ?? null
     const ended = !badBounds && isScheduleEnded({ ends, count, runs }, i.now)
     const suffix = badBounds ? '' : boundsWords({ starts, ends, count })
+    const shown = withUntil(`${describeCron(i.cron)}${suffix}`, until, badBounds)
     return {
       cron: i.cron,
       at: null,
+      ...(shown.until ? { until: shown.until } : {}),
       ran: null,
       missed: null,
       ...(starts ? { starts } : {}),
@@ -421,20 +477,22 @@ export function describeTrigger(i: {
       ...(count !== null ? { count } : {}),
       ...(runs !== null ? { runs } : {}),
       ...(ended ? { ended: true } : {}),
-      invalid: badBounds,
-      human: `${describeCron(i.cron)}${suffix}`,
-      next: !badBounds && !ended && !i.paused && i.nextCount > 0
+      invalid: shown.invalid,
+      human: shown.human,
+      next: !shown.invalid && !ended && !i.paused && i.nextCount > 0
         ? boundedNextRuns(i.cron, i.now, i.nextCount, { starts, ends, limit: count, runs }).map(d => d.toISOString())
         : [],
     }
   }
+  const bare = withUntil('(no cron — manual only)', until, null)
   return {
     cron: null,
     at: null,
+    ...(bare.until ? { until: bare.until } : {}),
     ran: null,
     missed: null,
-    invalid: null,
-    human: '(no cron — manual only)',
+    invalid: bare.invalid,
+    human: bare.human,
     next: [],
   }
 }

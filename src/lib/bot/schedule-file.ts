@@ -50,6 +50,18 @@ export const parseCountFrontmatter = (text: string): string | null => parseFront
 /** The `runs:` field of the FIRST `---`-delimited frontmatter block, unquoted; null if there is none. */
 export const parseRunsFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'runs')
 
+/** The `repeat:` rule, unquoted, or null. A calendar repeat cron cannot say (lib/bot/schedule-repeat.ts). */
+export const parseRepeatFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'repeat')
+
+/** The `until:` clock (`HH:MM`), unquoted, or null. When the run's window closes. */
+export const parseUntilFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'until')
+
+/** The `window_ended:` stamp, unquoted, or null. Set once, when the wrap-up was queued. */
+export const parseWindowEndedFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'window_ended')
+
+/** The `window_start:` stamp, unquoted, or null. The last start that was delivered, for the wrap-up. */
+export const parseWindowStartFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'window_start')
+
 /** The `when:` command, unquoted, or null when the schedule has no check. Blank is none. */
 export function parseWhen(text: string): string | null {
   const value = parseFrontmatterKey(text, 'when')?.trim() ?? ''

@@ -22,6 +22,7 @@ import { join } from 'node:path'
 import { assistantTurnFromRecord } from '../claude/auth-health.ts'
 import { everyTimestampBefore, hasAny, nodeTranscriptFs, TranscriptCache, type FileId, type TranscriptFold } from '../claude/transcript-cache.ts'
 import { runsBetween } from './cron.ts'
+import { repeatRunsBetween } from './schedule-repeat.ts'
 import type { CheckMark } from './schedule-check.ts'
 import { tickStamp } from './schedule-file.ts'
 
@@ -379,6 +380,10 @@ export function outcomeOf(r: FileRun, now: number): RunView {
 export interface ScheduleSpec {
   name: string
   cron: string | null
+  /** A calendar repeat rule, when the schedule has no cron. Missed slots come from it. */
+  repeat?: string | null
+  starts?: string | null
+  ends?: string | null
   /** When the schedule file appeared: no slot before it is missed. */
   bornMs?: number
 }
@@ -474,10 +479,14 @@ export function scheduleHistory(specs: ScheduleSpec[], runs: FileRun[], now: num
   return specs.map(spec => {
     const mine = runs.filter(r => r.schedule === spec.name && r.startMs >= from)
     const views: RunView[] = mine.map(r => outcomeOf(r, now))
-    if (spec.cron) {
+    if (spec.cron || spec.repeat) {
       const start = Math.max(from, spec.bornMs ?? 0)
       const until = now - MISSED_GRACE_MS
-      const slots = until > start ? runsBetween(spec.cron, new Date(start), new Date(until), HISTORY_DAYS * 1440 + 1) : []
+      const slots = until <= start
+        ? []
+        : spec.cron
+          ? runsBetween(spec.cron, new Date(start), new Date(until), HISTORY_DAYS * 1440 + 1)
+          : repeatRunsBetween(spec.repeat!, new Date(start), new Date(until), { starts: spec.starts, ends: spec.ends }, HISTORY_DAYS + 2)
       const stamps = new Set(mine.flatMap(r => (r.stamp ? [r.stamp] : [])))
       const loose = mine.filter(r => !r.stamp).map(r => r.startMs)
       for (const slot of slots) {

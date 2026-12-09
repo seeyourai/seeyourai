@@ -31,6 +31,10 @@ export const bytes = (n: number | null): string => {
 export const clock = (iso: string): string =>
   new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
+/** "9:00 AM" or "9:00 AM–5:00 PM" when the run has an end. */
+export const clockRange = (iso: string, endIso?: string | null): string =>
+  endIso ? `${clock(iso)}–${clock(endIso)}` : clock(iso)
+
 /** Human duration from ms: "820ms", "3.4s", "2m 5s". */
 export function dur(ms: number | null): string {
   if (ms === null) return '—'

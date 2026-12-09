@@ -30,8 +30,10 @@ import { frontmatter } from '../lib/bot/inspect.ts'
 import { launchFastExitsPath, notify } from './notify.ts'
 import { opsAlert, resolveAlertContext } from './ops-alert.ts'
 import { buildSchedulePrompt, keepImagePaths, tickStamp } from './run-schedule.ts'
+import { parseAtFrontmatter, parseUntilFrontmatter, scheduleBody } from '../lib/bot/schedule-file.ts'
+import { parseAtDate } from '../lib/bot/schedule-when.ts'
+import { windowNote } from '../lib/bot/schedule-repeat.ts'
 import { unfollowed } from './schedule-delivery.ts'
-import { scheduleBody } from '../lib/bot/schedule-file.ts'
 
 const MIN = 60_000
 /** A run that could not be handed over for this long after it was last due is dropped, and said. */
@@ -192,9 +194,10 @@ const ackOpen = (r: ScheduleRun, now: number) => !!r.ackRequired && r.way === 'c
 
 /** A due schedule: a file for the next pass. No lock, so that a slow pass does not lose it.
  *  `prepared` is a check that already found work: the same id and the short prompt. */
-export async function queueRun(ctx: BotContext, name: string, log: Logger, deps: RunDeps = {}, prepared?: { id: string; prompt: string }): Promise<string> {
+export async function queueRun(ctx: BotContext, name: string, log: Logger, deps: RunDeps = {}, prepared?: { id?: string; prompt: string }): Promise<string> {
   const now = (deps.now ?? Date.now)()
-  const id = prepared?.id ?? `${now.toString(36)}-${randomBytes(4).toString('hex')}`
+  // A blank id is none: a window wrap-up has no run id until one is made here.
+  const id = prepared?.id || `${now.toString(36)}-${randomBytes(4).toString('hex')}`
   mkdirSync(join(dirOf(ctx), 'due'), { recursive: true, mode: 0o700 })
   writePrivate(join(dirOf(ctx), 'due', `${id}.json`), JSON.stringify({ schedule: name, at: now, ...(prepared ? { prompt: prepared.prompt } : {}) }))
   await log(`schedule ${name} is due (run ${id})`)
@@ -212,8 +215,12 @@ async function takeDue(dir: string, store: Store, now: number, log: Logger): Pro
       const { schedule, at } = parsed
       if (typeof schedule !== 'string' || !Number.isFinite(at)) throw new Error('no schedule in it')
       const prompt = typeof parsed.prompt === 'string' ? keepImagePaths(parsed.prompt) : undefined
-      const open = store.runs.find(r => r.schedule === schedule && (r.state === 'queued' || r.state === 'delivered'))
-      if (!open) store.runs.push({ id, schedule, queuedAt: at, state: 'queued', attempts: 0, ...(prompt ? { prompt } : {}) })
+      const opens = store.runs.filter(r => r.schedule === schedule && (r.state === 'queued' || r.state === 'delivered'))
+      // No prompt means this schedule is due again: it stays the open run that came from the
+      // file, even after that run has kept the text it typed. A due file that brings its own
+      // prompt (a window wrap-up) is its own run, unless that same text is already waiting.
+      const open = prompt === undefined ? opens.find(r => !r.prepared) : opens.find(r => r.prompt === prompt)
+      if (!open) store.runs.push({ id, schedule, queuedAt: at, state: 'queued', attempts: 0, ...(prompt ? { prompt, prepared: true } : {}) })
       else {
         if (open.state === 'queued') open.dueAt = at
         await log(`schedule ${schedule} is waiting already (run ${open.id})`)
@@ -506,10 +513,10 @@ export async function advanceRuns(ctx: BotContext, log: Logger, over: RunDeps = 
       }
 
       /** `unproven`: why nothing about it can be proven; null = it can. */
-      async function type(r: ScheduleRun, s: { body: string; ack: boolean }, why: string, unproven: string | null): Promise<void> {
+      async function type(r: ScheduleRun, s: { body: string; ack: boolean; until: string | null; at: string | null }, why: string, unproven: string | null): Promise<void> {
         const followed = deliveryOf(ctx.raw) !== 'type'
         const text = () =>
-          [buildSchedulePrompt(r.schedule, s.body, tickStamp(new Date(r.dueAt ?? r.queuedAt)), followed ? r.id : undefined), ...second({ ...r, attempts: r.attempts + 1 })].join('\n\n')
+          [buildSchedulePrompt(r.schedule, s.body, tickStamp(new Date(r.dueAt ?? r.queuedAt)), followed ? r.id : undefined, noteFor(r, s)), ...second({ ...r, attempts: r.attempts + 1 })].join('\n\n')
         // Kept: what was refused may be in the box, and only the same text again submits it.
         const prompt = (r.prompt ??= keepImagePaths(text()))
         const before = { ...r }
@@ -533,10 +540,10 @@ export async function advanceRuns(ctx: BotContext, log: Logger, over: RunDeps = 
         if (s.ack && why && last?.way !== 'type') await tell(r, `typed (${why}), so it cannot say that it is done (ack: required). Said once`)
       }
 
-      async function send(r: ScheduleRun, s: { body: string; ack: boolean }): Promise<void> {
+      async function send(r: ScheduleRun, s: { body: string; ack: boolean; until: string | null; at: string | null }): Promise<void> {
         handed(r, s, 'channel')
         const content = [
-          r.prompt ?? buildSchedulePrompt(r.schedule, s.body, tickStamp(new Date(r.dueAt ?? r.queuedAt))),
+          r.prompt ?? buildSchedulePrompt(r.schedule, s.body, tickStamp(new Date(r.dueAt ?? r.queuedAt)), undefined, noteFor(r, s)),
           ...(s.ack ? [`When it is finished, call schedule_done with id "${r.id}" and one line on the result.`] : []),
           ...second(r),
         ].join('\n\n')
@@ -568,10 +575,20 @@ export async function advanceRuns(ctx: BotContext, log: Logger, over: RunDeps = 
     save()
   }
 
-  function read(name: string): { body: string; ack: boolean } | null {
+  function read(name: string): { body: string; ack: boolean; until: string | null; at: string | null } | null {
     const text = textOf(join(ctx.schedulesDir, `${name}.md`))
-    return text ? { body: scheduleBody(text), ack: frontmatter(text).ack === 'required' } : null
+    return text
+      ? { body: scheduleBody(text), ack: frontmatter(text).ack === 'required', until: parseUntilFrontmatter(text), at: parseAtFrontmatter(text) }
+      : null
   }
+}
+
+/** The window sentence for a start. A run that already has its own prompt (the wrap-up) does not get one. */
+function noteFor(r: { prompt?: string; dueAt?: number; queuedAt: number }, s: { until: string | null; at: string | null }): string | undefined {
+  if (r.prompt) return undefined
+  const due = new Date(r.dueAt ?? r.queuedAt)
+  const at = s.at ? parseAtDate(s.at) : null
+  return windowNote(s.until, at ?? due)
 }
 
 function readAck(dir: string, id: string): { at: number; line: string } | null {

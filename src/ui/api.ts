@@ -355,6 +355,10 @@ export interface Recurring {
 
 export interface CalEvent {
   iso: string
+  /** When the window closes. Absent for a point in time. */
+  endIso?: string
+  /** The run started on an earlier day and is still open on this one. */
+  continued?: boolean
   bot: string
   schedule: string
   cron: string
@@ -409,8 +413,8 @@ export interface ScheduleRuns {
 
 /** POST /api/schedules/change (commands/schedule-routes.ts). */
 export type ScheduleChange =
-  | { bot: string; action: 'create'; title: string; cron?: string; at?: string; starts?: string; ends?: string; count?: number; prompt: string }
-  | { bot: string; action: 'update'; name: string; cron?: string; at?: string; starts?: string | null; ends?: string | null; count?: number | null; prompt?: string }
+  | { bot: string; action: 'create'; title: string; cron?: string; at?: string; repeat?: string; until?: string; starts?: string; ends?: string; count?: number; prompt: string }
+  | { bot: string; action: 'update'; name: string; cron?: string; at?: string; repeat?: string; until?: string | null; starts?: string | null; ends?: string | null; count?: number | null; prompt?: string }
   | { bot: string; action: 'pause' | 'resume' | 'delete' | 'run'; name: string }
 export interface ScheduleChanged { ok: true; bot: string; name: string; change: string; mailed: boolean; kept?: string }
 export interface ScheduleSource {
@@ -418,6 +422,8 @@ export interface ScheduleSource {
   name: string
   cron: string | null
   at?: string | null
+  repeat?: string | null
+  until?: string | null
   starts?: string | null
   ends?: string | null
   count?: number | null
@@ -425,7 +431,7 @@ export interface ScheduleSource {
   prompt: string
   size: number
 }
-export interface SchedulePreview { cron?: string; at?: string; starts?: string; ends?: string; count?: number; human: string; next: { iso: string; label: string }[]; zone: string }
+export interface SchedulePreview { cron?: string; at?: string; repeat?: string; until?: string; starts?: string; ends?: string; count?: number; human: string; next: { iso: string; label: string }[]; zone: string }
 
 /** GET /api/schedules/detail: one schedule in full (lib/bot/schedule-detail.ts). */
 export interface ScheduleSetting {
@@ -1111,7 +1117,14 @@ export const api = {
   /** Read the plan meter live, once, and update the cached reading. Full access only. */
   refreshPlan: () => postJSON<PlanMeter & { agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter; codexPlan?: ProviderPlanMeter }>('/api/capacity/plan', {}),
   /** `bot`: one bot's; a bot on another computer (`bot@host`) is read from there, through this one. */
-  calendar: (bot?: string) => getJSON<Calendar>(`/api/calendar${bot ? `?bot=${encodeURIComponent(bot)}` : ''}`),
+  calendar: (bot?: string, range?: { from?: string; days?: number }) => {
+    const q = new URLSearchParams()
+    if (bot) q.set('bot', bot)
+    if (range?.from) q.set('from', range.from)
+    if (range?.days) q.set('days', String(range.days))
+    const s = q.toString()
+    return getJSON<Calendar>(`/api/calendar${s ? `?${s}` : ''}`)
+  },
   scheduleRuns: (days = 7, bot?: string) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}${bot ? `&bot=${encodeURIComponent(bot)}` : ''}`),
   scheduleDetail: (bot: string, name: string) =>
     getJSON<ScheduleDetail>(`/api/schedules/detail?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
@@ -1124,16 +1137,15 @@ export const api = {
   scheduleSource: (bot: string, name: string) =>
     getJSON<ScheduleSource>(`/api/schedules/source?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
   /** A cron line in words and its next three times, on the computer's own clock. */
-  schedulePreview: (when: { cron: string; starts?: string; ends?: string; count?: number } | { at: string }) => {
+  schedulePreview: (when: { cron: string; starts?: string; ends?: string; count?: number; until?: string } | { at: string; until?: string } | { repeat: string; starts?: string; ends?: string; count?: number; until?: string }) => {
     const q = new URLSearchParams()
-    if ('cron' in when) {
-      q.set('cron', when.cron)
-      if (when.starts) q.set('starts', when.starts)
-      if (when.ends) q.set('ends', when.ends)
-      if (when.count !== undefined) q.set('count', String(when.count))
-    } else {
-      q.set('at', when.at)
-    }
+    if ('repeat' in when) q.set('repeat', when.repeat)
+    else if ('cron' in when) q.set('cron', when.cron)
+    else q.set('at', when.at)
+    if ('starts' in when && when.starts) q.set('starts', when.starts)
+    if ('ends' in when && when.ends) q.set('ends', when.ends)
+    if ('count' in when && when.count !== undefined) q.set('count', String(when.count))
+    if (when.until) q.set('until', when.until)
     return getJSON<SchedulePreview>(`/api/schedules/preview?${q.toString()}`)
   },
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),

@@ -55,6 +55,8 @@ export interface ScheduleRun {
   told?: number
   /** The text that was typed, or refused, until it is seen in the session. */
   prompt?: string
+  /** The due file brought this text (a window wrap-up). A plain due file is the schedule again. */
+  prepared?: boolean
   /** The bot was first found stopped after it reached the session. */
   goneAt?: number
   /** Nothing of it was ever seen in a transcript. */

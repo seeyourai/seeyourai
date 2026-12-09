@@ -20,7 +20,7 @@ import { projectsRoot, transcriptDir } from '../lib/claude/transcript.ts'
 import { describeTrigger, isScheduleEnded, parseCountValue, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { deliveryOf, describeRun, lastRuns, schedulerDir, type ScheduleRun } from '../lib/bot/schedule-runs.ts'
 import { buildScheduleDetail, isPlainName, MAX_PROMPT_BYTES, MAX_RUNS, READ_MARGIN, scheduleFileOf, type ScheduleDetail } from '../lib/bot/schedule-detail.ts'
-import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
+import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import type { BotSchedules, ScheduleInfo } from '../lib/bot/schedule-view.ts'
 
 export interface GatherOpts extends RosterOpts {
@@ -50,6 +50,8 @@ async function readSchedules(dir: string, now: Date, nextCount: number, runs?: M
     const t = describeTrigger({
       cron: parseCronFrontmatter(text),
       at: parseAtFrontmatter(text),
+      repeat: parseRepeatFrontmatter(text),
+      until: parseUntilFrontmatter(text),
       ran: parseRanFrontmatter(text),
       missed: parseMissedFrontmatter(text),
       starts: parseStartsFrontmatter(text),
@@ -67,6 +69,8 @@ async function readSchedules(dir: string, now: Date, nextCount: number, runs?: M
     out.push({
       name,
       cron: t.cron,
+      ...(t.repeat ? { repeat: t.repeat } : {}),
+      ...(t.until ? { until: t.until } : {}),
       ...(t.at ? { at: t.at } : {}),
       ...(t.ran ? { ran: t.ran } : {}),
       ...(t.missed ? { missed: t.missed } : {}),
@@ -190,7 +194,14 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
     const scheds = b.schedules
     const tdir = scheds.length ? await botTranscripts(b.bot, b.dir, opts, await declaredEnv(b.bot, opts)) : null
     const runs = tdir ? await readRuns(tdir, now.getTime()) : []
-    const specs = await Promise.all(scheds.map(async s => ({ name: s.name, cron: s.paused || s.invalid || s.ended ? null : s.cron, bornMs: await bornAt(join(b.dir, 'schedules', `${s.name}.md`)) })))
+    const specs = await Promise.all(scheds.map(async s => ({
+      name: s.name,
+      cron: s.paused || s.invalid || s.ended ? null : s.cron,
+      repeat: s.paused || s.invalid || s.ended ? null : s.repeat,
+      starts: s.starts,
+      ends: s.ends,
+      bornMs: await bornAt(join(b.dir, 'schedules', `${s.name}.md`)),
+    })))
     const hist = scheduleHistory(specs, runs, now.getTime(), days, RECENT, checkMarks(opts.seeyouraiHome, b.bot, now.getTime()))
     out.push({
       bot: b.bot,
@@ -262,7 +273,16 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
     count: parseCountValue(parseCountFrontmatter(head.text)),
     runs: parseRunsValue(parseRunsFrontmatter(head.text)),
   }, now)
-  const [history] = scheduleHistory([{ name: opts.name, cron: isPaused(head.text) || atRaw || ended ? null : cron, bornMs: await bornAt(path) }], runs, now.getTime(), days, MAX_RUNS, checkMarks(opts.seeyouraiHome, ref.name, now.getTime()))
+  const repeatRaw = parseRepeatFrontmatter(head.text)
+  const quiet = isPaused(head.text) || !!atRaw || ended
+  const [history] = scheduleHistory([{
+    name: opts.name,
+    cron: quiet ? null : cron,
+    repeat: quiet ? null : repeatRaw,
+    starts: parseStartsFrontmatter(head.text),
+    ends: parseEndsFrontmatter(head.text),
+    bornMs: await bornAt(path),
+  }], runs, now.getTime(), days, MAX_RUNS, checkMarks(opts.seeyouraiHome, ref.name, now.getTime()))
   const last = opts.seeyouraiHome && ref.followed ? lastRuns(schedulerDir(opts.seeyouraiHome, ref.followed)).get(opts.name) : undefined
   const whenCmd = parseWhen(head.text)
   const timeoutSec = whenTimeoutSec(head.text)

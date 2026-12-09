@@ -22,8 +22,8 @@ The prompt body — what the agent should do when this fires.
   walks every declared agent and, for each:
   1. commits and pushes any brain changes ([sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/sync.ts)),
   2. routes a flagged conflict to the live session (see [SYNC.md](SYNC.md)),
-  3. reads the `cron:` of each `schedules/*.md` and tests it against the current
-     minute.
+  3. reads each `schedules/*.md` and tests its `cron:`, its one-time `at:`, or its
+     `repeat:` rule against the current minute.
 - On a match, [run-schedule.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/run-schedule.ts) pastes the
   schedule's **whole body** into the already-running agent's tmux session, under a
   header line:
@@ -47,12 +47,13 @@ An agent (or you, from a shell) can make and drop a schedule without editing fil
 ```sh
 seeyourai schedules add helperbot --title "Water the tomatoes" --cron "0 8 * * 1-5" --starts 2026-12-10 --ends 2027-01-31 --prompt "Remind Alex to water the tomatoes."
 seeyourai schedules add helperbot dentist --at "2026-12-10 08:00" --prompt "Remind Alex about the dentist appointment."
+seeyourai schedules add helperbot --title "Club meeting" --repeat "FREQ=MONTHLY;BYDAY=2TU;BYHOUR=09;BYMINUTE=00" --starts 2026-12-08 --until 11:00 --prompt "Hold the club meeting from 9 to 11."
 seeyourai schedules remove helperbot water-the-tomatoes   # moved to schedules/.trash/, not erased
 ```
 
-`add` checks the cron line or `at` date-time (refusing a past `at`), makes the name from the title (or positional name) and never overwrites a file of that name. It is
+`add` checks the cron line, the `at` date-time (refusing a past `at`), or the `repeat` rule, makes the name from the title (or positional name) and never overwrites a file of that name. It is
 what an agent uses when it offers to [make something a routine](https://github.com/seeyourai/seeyourai/blob/main/.agents/skills/seeyourai/SKILL.md)
-and the owner says yes, or when asked for a one-time reminder; the schedule then shows in the dashboard's Schedules tab.
+and the owner says yes, or when asked for a one-time reminder; the schedule then shows in the dashboard's Schedules tab. A window (`--until` or `--duration`) can go with any of the three.
 
 ## One-time schedules (`at:`)
 
@@ -70,9 +71,54 @@ Remind Alex about the dentist appointment.
 - If the computer was off or asleep when it came due: the next tick still fires it if it is late by at most 12 hours; past that grace window, the tick stamps `missed: <iso>` and alerts you the same way other schedule failures are reported.
 - In the dashboard's **New schedule** form, pick **Does not repeat** in the **Repeat** menu (date + time picker).
 
+## A time window (`until:`)
+
+A schedule can name the clock the work ends, as well as when it starts. `until:` is a local time of day (`17:00`). It can sit on a `cron:`, a one-time `at:`, or a `repeat:`.
+
+```markdown
+---
+cron: "0 9 * * 1-5"
+until: "17:00"
+---
+Work the desk.
+```
+
+- At the start, the usual prompt also says when the window ends (`The window ends at 5:00 PM.`).
+- At that clock the agent gets one short line: the window for that schedule has ended, wrap up and note where you got to. It uses the same delivery as a start, and waits if the agent is busy. It is said once (`window_ended:` is stamped first), and only for a start that was delivered: each one is stamped `window_start:`, and a `when:` check stamps it only when it finds work. A schedule made or resumed after its slot, a start the machine slept through, or a check that said no gets no wrap-up. Editing the end or the dates does not say it again; changing the time starts over. It does not count as another run.
+- A clock at or before the start means the next day (9:00 PM until 6:00 AM). A window is under 24 hours, and the same clock as the start is refused.
+- The command line can say a length instead: `--duration 2h`, `90m`, or `2h30m`. That is saved as `until:`. It needs one start hour and minute (not `9,17` or `*/5`).
+- A one-time run that was missed does not get a wrap-up.
+- A schedule that starts again before its window ends (every five minutes, or twice a day) is refused an end time: a window needs one start per window.
+
+## Calendar repeat (`repeat:`)
+
+Some repeats are not a cron line: monthly on the second Tuesday, the last Friday, every two weeks on Monday and Thursday. Those are `repeat:`, a small piece of an RFC 5545 RRULE. The time is in the rule (`BYHOUR`, `BYMINUTE`). Exactly one of `cron:`, `at:`, or `repeat:`.
+
+```markdown
+---
+repeat: "FREQ=MONTHLY;BYDAY=2TU;BYHOUR=09;BYMINUTE=00"
+starts: "2026-12-08"
+until: "11:00"
+---
+Hold the club meeting.
+```
+
+- `FREQ` is `WEEKLY` or `MONTHLY`. `INTERVAL` is optional (weekly 1–52, monthly 1–12; leave it out when it is 1).
+- `BYDAY` is `SU` `MO` `TU` `WE` `TH` `FR` `SA`. Weekly: one or more, no ordinal, Sunday first. Monthly: exactly one, with an ordinal `1`–`4` or `-1` for the last (`2TU`, `-1FR`). A fifth weekday is only "last".
+- `BYHOUR` and `BYMINUTE` are one clock, written as two digits.
+- The parts go in this order: `FREQ`, `INTERVAL`, `BYDAY`, `BYHOUR`, `BYMINUTE`.
+- Every N weeks or months needs `starts:` so the count does not drift. Weeks are Sunday-based and do not move when the clocks change. A local time that does not exist that day (the spring-forward hour) is skipped.
+- `starts:`, `ends:`, and `count:` work the same as on a cron schedule.
+
+```sh
+seeyourai schedules add helperbot --title "Club meeting" --repeat "FREQ=MONTHLY;BYDAY=2TU;BYHOUR=09;BYMINUTE=00" --starts 2026-12-08 --until 11:00 --prompt "Hold the club meeting from 9 to 11."
+```
+
+In the form, pick a date and the Repeat menu offers "Monthly on the second Tuesday" (and, when that date is also the last of its weekday, "Monthly on the last Friday"). Every N weeks is under Custom. End time sits next to the time.
+
 ## Start, end, and run count (`starts:`, `ends:`, `count:`)
 
-A repeating `cron:` schedule can also bound when it runs:
+A repeating `cron:` or `repeat:` schedule can also bound when it runs:
 
 ```markdown
 ---
@@ -132,6 +178,16 @@ Run now does not run the check. It wakes the agent as written.
 
 Because a `when:` command runs as a shell command outside the agent's permission checks, it does not run until you approve that exact command and its timeout. Unapproved checks wait with "check waiting for your OK" and do not wake the agent. You can review and approve or decline a check on the schedule's page in the dashboard, or with `seeyourai schedule checks` and `seeyourai schedule approve <agent> <schedule>`. Changing the command or its timeout requires a new approval.
 
+## The calendar
+
+The Schedules page opens on the week. **Day**, **Week**, **Month**, and **List** each have an address (`/schedules?view=day&date=2026-12-02`, and the same query on an agent's Schedules tab). **Today**, and the previous and next arrows, move that date. Tapping a day in the week or the month opens that day. A window is drawn as a block from its start to its end, and a repeat rule's runs show on the days they happen. On a phone, Day and Week fit the width, and Month puts a dot on each day that has a run. List is the agenda.
+
+![The week on a phone: a 9-to-5 window, a meeting, and an every-two-weeks run](media/calendar-week-phone.webp)
+
+![One day: the window, with the meeting beside it](media/calendar-day-desktop.webp)
+
+![The month: a dot on each day that has a run](media/calendar-month-phone.webp)
+
 ## Did they run?
 
 The dashboard's Schedule page shows each schedule's last run, and above them a line
@@ -186,8 +242,8 @@ the computer the dashboard runs on (an agent on another computer shows no action
 
 - **New schedule** (a button on the Schedules page): pick the agent, give a title (it makes the file
   name: `Morning brief` is `schedules/morning-brief.md`, and an existing file is never overwritten),
-  pick **Starts** (defaults to today), **Time**, **Repeat** (**Does not repeat**, **Daily**, **Every weekday (Mon–Fri)**,
-  **Weekly on \<weekday\>**, **Monthly on day \<N\>**, or **Custom…** for chosen days, every N days, every few minutes,
+  pick **Starts** (defaults to today), **Time**, an optional **End time** (a window such as 9:00 to 17:00), **Repeat** (**Does not repeat**, **Daily**, **Every weekday (Mon–Fri)**,
+  **Weekly on \<weekday\>**, **Monthly on day \<N\>**, **Monthly on the second Tuesday** and **Monthly on the last Friday** when the start date is that day, or **Custom…** for chosen days, every N weeks, every N days, every few minutes,
   every hour, or a raw cron expression), and **Ends** (**Never**, **On date**, or **After N times**), then write the prompt.
   It says the time in words with the next three run times, on the computer's clock. The prompt stays under 15 KB (it warns from 12 KB).
 - On a schedule's page: **Edit**, **Run now** (the agent must be running), a **Pause / Resume** switch,
@@ -219,7 +275,7 @@ entry is the simplest thing that runs as you whether or not you are logged in.
 Standard 5 fields: `minute hour day-of-month month day-of-week`. Supports `*`,
 lists (`1,2,3`), ranges (`1-5`), and steps (`*/5`). Day-of-week `0` and `7` are
 both Sunday. When both day-of-month and day-of-week are restricted, a match on
-*either* fires (standard cron semantics). Times are local wall-clock.
+*either* fires (standard cron semantics). Times are local wall-clock. The second Tuesday, the last Friday, and every two weeks on two weekdays are a `repeat:` rule, above, not a cron line.
 
 ## An agent that is waiting at a prompt
 

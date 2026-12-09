@@ -213,7 +213,9 @@ export const scenes: Scene[] = [
   }),
   ...pair('bot-tabs-schedules', "A bot's Schedules tab", 'bots', {
     ...still, path: '/bot/helperbot/schedules',
-    ready: `${onTab('Schedules')} && document.body.innerText.includes('morning-brief') && !document.body.innerText.includes('weekly-digest')`,
+    // The tab row is the Back-to-chat bar. Week is the view with no query, so the schedule's name
+    // is on a block. weekly-digest belongs to another agent and must stay off this page.
+    ready: `!!document.querySelector('.app') && !!document.querySelector('[data-testid="bot-banner"] .bot-tag') && !!document.querySelector('[data-testid="back-to-chat"]') && document.body.innerText.includes('morning-brief') && !document.body.innerText.includes('weekly-digest')`,
   }),
   ...pair('bot-tabs-memory', "A bot's Memory tab", 'bots', {
     ...still, path: '/bot/helperbot/memory',
