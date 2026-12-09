@@ -57,7 +57,17 @@ export type SessionRecord = {
   deviceId?: string
   /** What this session is allowed to do (lib/access/scope-policy). Absent = 'full'. */
   scope?: SessionScope
+  /**
+   * An approved device raised to Owner is Owner until this time (30 days after the grant), then Full
+   * until it signs in again. Absent on a sign-in session: its own 30-day life is the limit.
+   */
+  ownerUntil?: number
+  /** Whether the browser got its cookie on the HTTPS address (Secure). Owner is granted only to a session that did. */
+  secure?: boolean
 }
+
+/** A grant waiting to be told to the other Owner devices (lib/access/owner-notice). */
+export type OwnerNotice = { id: string; at: number; device: string; /** The new Owner's session handle: it is not told. */ handle: string; /** Times it could not be told to anyone (lib/access/owner-notice). */ tries?: number }
 
 /**
  * An approved device (lib/access/devices.ts). Its `id` is issued here by the server, at random,
@@ -119,6 +129,8 @@ export type AuthState = {
    * (isDirectLocal) and host-to-host calls. ON by default for new installs, OFF for existing.
    */
   httpsOnly?: boolean
+  /** Owner grants not yet told to the other Owner devices and the operator (lib/access/owner-notice). */
+  ownerNotices?: OwnerNotice[]
   /** Set by loadAuth, never stored: the file is there and cannot be read, so nothing in it is known. */
   damaged?: true
 }
@@ -243,6 +255,7 @@ const looksLikeState = fits({
   profile: opt(v => v === 'locked' || v === 'home'), terminal: opt(bool),
   remoteSignIn: opt(fits({ pin: opt(bool), password: opt(bool) })),
   httpsOnly: opt(bool),
+  ownerNotices: opt(listOf({ id: text, at: num, device: text, handle: text, tries: opt(num) })),
 })
 
 export async function loadAuth(dir: string): Promise<AuthState> {
@@ -370,7 +383,7 @@ export function pinProblem(pin: string): string | null {
 }
 
 /** How long a browser that entered the PIN stays signed in. */
-export const PIN_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000
+export const PIN_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000
 
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000 // 30 days

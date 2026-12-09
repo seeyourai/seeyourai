@@ -120,14 +120,21 @@ same idea in brackets:
 A browser that signs in with the PIN, password, a passkey or the recovery code is **Owner**.
 Sessions stored before this level existed follow the same rule: one with no stored level (a PIN,
 password, passkey or recovery-code sign-in) is Owner, and an approved device keeps the level it was
-approved at, so a device approved at Full stays Full and can no longer approve others. Approving
-a device cannot grant Owner; that is a separate, later step with a fresh proof. **Never Owner:**
+approved at, so a device approved at Full stays Full and can no longer approve others. **Never Owner:**
 this machine's own programs (agents, the CLI without a terminal), the network alone (sign-in off or
-only watched), another computer relaying, and a worker. Owner is per computer. An Owner session's level can be lowered (not raised) on the Access page, by an Owner. Be plain about what this is: a Full device has a real shell, so Owner keeps honest devices in
+only watched), another computer relaying, and a worker. Owner is per computer. Be plain about what this is: a Full device has a real shell, so Owner keeps honest devices in
 their lane but is not a wall against a hostile Full device. Signing in with the PIN, password or a
 passkey from a Full device gives that browser an Owner session in place of its device cookie (the
 device's approval stays). A refusal for lack of
 Owner says "needs Owner" and opens the sign-in sheet in place.
+
+**Granting and taking away Owner.** An approved device is raised with **Make Owner** on its row
+on the Access page (or `seeyourai auth owner grant <id>`, or approving with `--scope owner`).
+- *Fresh proof.* Granting, approving as Owner, turning bypass on and loosening the profile from Locked to Home ask the Owner to sign in again, even from an Owner browser: the sign-in must be under 5 minutes old, otherwise the sheet opens ("Confirm it's you"). At a terminal the PIN, password or Touch ID is asked as for any change.
+- *HTTPS only.* Only a request that was made over the https address can be approved as Owner (its id and secret never crossed plain http); one made over http is refused with "ask again from the https address". If an Owner approval is collected over plain http anyway, the approval is cancelled, so a copy of its secret seen on http is useless on https. Behind Tailscale Serve the daemon sees https only through the forwarded-protocol header from this computer, which a program on this computer could also send; it can still only collect what the owner approved as Owner with a fresh proof, and the other Owner devices are told.
+- *30 days.* Owner sessions last 30 days (a PIN, password or passkey sign-in too). A raised device falls back to Full when its Owner ends, until it signs in again.
+- *Told.* Every other Owner device gets a push notification, and the alert channel (the computer's own bot to the owner) gets a message: "<device> is now Owner on this computer. Not you? Revoke." The new device is not told. A notice that reached no one is kept and tried again (up to 20 tries, a few seconds apart), then dropped with a loud line in the dashboard log.
+- *Taken away.* **Revoke** on a row, or **Sign out all Owner devices** (`seeyourai auth owner revoke --all`), ends the sessions and closes their open terminals, chats, agent-browser views and remote chats at once. A revoke made at a terminal (another process) is picked up by the dashboard within a few seconds (its socket sweep). Sign-in methods (PIN, password, passkeys, recovery code) are untouched, and this computer's console always works, so the owner can never be locked out.
 
 Limited levels (`no-terminal`, `chat`) are enforced at the gate and route layer with a
 default-deny allowlist (`src/lib/access/scope-policy.ts`) and are never treated as the owner. The
@@ -217,7 +224,7 @@ seeyourai auth require on        # off again: seeyourai auth require off
 seeyourai auth status
 ```
 
-Each browser enters the PIN once and stays signed in for 90 days (30 with the password
+Each browser enters the PIN once and stays signed in for 30 days (the same with the password
 or a passkey, 2 hours on a short sign-in device). The answer covers everything on both
 listeners: pages, API, chat sockets, `/mcp`. What still gets in without it:
 

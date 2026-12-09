@@ -4,7 +4,7 @@
 //   - 'owner'       : Admin. Everything, including who gets in: approve/deny/revoke devices, change
 //                     levels, the profile, Terminal switch, remote sign-in, HTTPS-only, bypass mode,
 //                     add workers, local jobs, Bill to. Only a PIN, password, passkey or recovery-code
-//                     sign-in on this computer makes one. Never granted to an approved device here.
+//                     sign-in on this computer makes one. Granted to an approved device only by the grant flow (a fresh proof, HTTPS, 30 days).
 //   - 'full'        : Maintain. Terminal, launch command, secrets, answering permission prompts; NOT
 //                     the owner-only list above.
 //   - 'no-terminal' : everything except Terminal (and owner-only trust changes)
@@ -17,7 +17,7 @@
 export type SessionScope = 'owner' | 'full' | 'no-terminal' | 'chat'
 
 export const SESSION_SCOPES: readonly SessionScope[] = ['owner', 'full', 'no-terminal', 'chat']
-/** What an approval (or a change) may grant. Owner is not here: a device becomes Owner only through the grant flow (a later change). */
+/** What a plain level change may set. Owner is not here: a device becomes Owner only through the grant flow (lib/access/owner-grant), which asks for a fresh proof. */
 export const GRANTABLE_SCOPES: readonly SessionScope[] = ['full', 'no-terminal', 'chat']
 export const DEFAULT_DEVICE_SCOPE: SessionScope = 'no-terminal'
 
@@ -52,13 +52,20 @@ export function isGrantableScope(v: unknown): v is SessionScope {
   return v === 'full' || v === 'no-terminal' || v === 'chat'
 }
 
+/** How long Owner lasts: a sign-in session, and a device raised to Owner, then it signs in again. */
+export const OWNER_SESSION_MS = 30 * 24 * 60 * 60 * 1000
+/** How old a PIN, password or passkey sign-in may be and still count as a fresh proof that it is the owner. */
+export const FRESH_PROOF_MS = 5 * 60 * 1000
+
 /**
  * A session's level. MIGRATION: a stored session with no scope is a browser that signed in with the
  * PIN, password, a passkey or the recovery code, and those are Owner. An approved device always
  * stored its scope, so one at Full stays Full (it can no longer approve others). An approved device
  * record with no scope (older) is Full, never Owner.
  */
-export function sessionScope(s: { scope?: unknown; kind?: unknown } | null | undefined): SessionScope {
+export function sessionScope(s: { scope?: unknown; kind?: unknown; ownerUntil?: unknown } | null | undefined, now: number = Date.now()): SessionScope {
+  // A device raised to Owner is Owner for 30 days, then Full until it signs in again.
+  if (s?.scope === 'owner' && typeof s.ownerUntil === 'number' && now >= s.ownerUntil) return 'full'
   if (isSessionScope(s?.scope)) return s.scope
   // Only a MISSING scope is the old sign-in shape. A value we do not know is the lowest level.
   if (s?.scope !== undefined && s?.scope !== null) return 'chat'
@@ -92,7 +99,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
 
   // ---- Owner-only trust / device routes: 'owner' only. MCP and the agent browser stay at 'full'. ----
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/access\/(?:profile|terminal|remote-signin|https-only)$/, label: 'access trust settings' },
-  { minScope: 'owner', methods: ['POST'], match: /^\/api\/devices\/(?:approve|deny|revoke|capability|scope|rename|short-signin\/(?:add|remove|init))$/, label: 'device management' },
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/devices\/(?:approve|deny|revoke|revoke-owners|grant-owner|capability|scope|rename|short-signin\/(?:add|remove|init))$/, label: 'device management' },
   { minScope: 'owner', methods: ['POST'], match: /^\/auth\/register\/(?:begin|finish)$/, label: 'passkey enrolment' },
   { minScope: 'full', methods: '*', match: /^\/mcp(?:\/.*)?$/, label: 'MCP endpoint' },
   { minScope: 'full', methods: '*', match: /^\/ws\/browser\/.+$/, label: 'agent browser live view websocket' },

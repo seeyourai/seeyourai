@@ -32,6 +32,8 @@ import type { MessagePriority } from './notify-settings.ts'
 export interface PushSubscription {
   endpoint: string
   keys: { p256dh: string; auth: string }
+  /** The session (lib/access/device-requests sessionHandle) that subscribed, so a notice can go to some devices and not others. */
+  handle?: string
 }
 
 export interface PushMessage {
@@ -107,8 +109,9 @@ export function loadOrCreateVapid(dir: string, make: () => VapidKeys = newVapidK
 const sized = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= KEY_MAX
 
 /** What a browser's `subscription.toJSON()` must look like, or null. Only https endpoints. */
-export function parseSubscription(v: unknown): PushSubscription | null {
-  const s = v as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null
+/** `keepHandle` only for our own file: a handle sent by a browser is never believed. */
+export function parseSubscription(v: unknown, keepHandle = false): PushSubscription | null {
+  const s = v as { endpoint?: unknown; handle?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | null
   if (!s || typeof s !== 'object' || typeof s.endpoint !== 'string' || !s.keys || typeof s.keys !== 'object') return null
   const { p256dh, auth } = s.keys
   if (!sized(p256dh) || !sized(auth)) return null
@@ -116,7 +119,7 @@ export function parseSubscription(v: unknown): PushSubscription | null {
   let u: URL
   try { u = new URL(s.endpoint) } catch { return null }
   if (u.protocol !== 'https:') return null
-  return { endpoint: s.endpoint, keys: { p256dh, auth } }
+  return { endpoint: s.endpoint, keys: { p256dh, auth }, ...(keepHandle && typeof s.handle === 'string' && /^(?:[0-9a-f]{32}|s-[A-Za-z0-9]{1,16})$/.test(s.handle) ? { handle: s.handle } : {}) }
 }
 
 export interface PushStore {
@@ -133,7 +136,7 @@ export function createPushStore(dir: string): PushStore {
     if (subs) return subs
     try {
       const raw = JSON.parse(readFileSync(file, 'utf8')) as unknown
-      subs = (Array.isArray(raw) ? raw : []).map(parseSubscription).filter((s): s is PushSubscription => !!s)
+      subs = (Array.isArray(raw) ? raw : []).map(x => parseSubscription(x, true)).filter((s): s is PushSubscription => !!s)
     } catch { subs = [] }
     return subs
   }
@@ -179,9 +182,11 @@ export function pushFor(item: FeedItem): PushMessage | null {
 export interface PushService {
   /** The public key a browser subscribes with. */
   publicKey(): string
-  subscribe(sub: PushSubscription): boolean
+  subscribe(sub: PushSubscription, handle?: string | null): boolean
   unsubscribe(endpoint: string): boolean
   count(): number
+  /** Send a notice to the subscriptions made by these sessions (and no one else's). Returns how many were sent to. */
+  notifyHandles(handles: readonly string[], msg: { title: string; body: string; url: string }): Promise<number>
   /** Send one reply to every subscription (what the pump does for each feed item). */
   deliver(item: FeedItem): Promise<void>
   /** Start reading the feed if anyone is subscribed (the daemon calls it at start). */
@@ -272,7 +277,21 @@ export function createPush(d: PushDeps): PushService {
 
   return {
     publicKey: () => vapid().publicKey,
-    subscribe(sub) {
+    async notifyHandles(handles, msg) {
+      const want = new Set(handles)
+      const subs = store.list().filter(x => x.handle !== undefined && want.has(x.handle))
+      const payload = JSON.stringify({ ...msg, bot: '', thread: '', id: `notice-${Date.now()}` })
+      await Promise.all(subs.map(async sub => {
+        let status = 0
+        try { status = (await send(sub, payload, { urgency: 'high' })).status } catch { status = 0 }
+        if (status === 404 || status === 410) { store.remove(sub.endpoint); log('push: dropped a subscription the push service no longer knows') }
+        else if (status < 200 || status >= 300) log(`push: a notice answered ${status || 'no reply'}`)
+      }))
+      return subs.length
+    },
+    subscribe(sub, handle) {
+      if (handle) sub = { ...sub, handle }
+      else { const had = store.list().find(x => x.endpoint === sub.endpoint)?.handle; if (had) sub = { ...sub, handle: had } }
       if (!store.add(sub)) return false
       startPump()
       return true

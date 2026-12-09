@@ -11,7 +11,7 @@
 import { accessProfile, authDir, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
 import { peerAccessFromEnv, type PeerAccessOpts } from '../lib/access/peer-access.ts'
-import { isOwnerSession, no, nostore, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { isOwnerSession, no, nostore, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface AccessRouteOpts {
   seeyouraiHome?: string
@@ -20,6 +20,8 @@ export interface AccessRouteOpts {
   /** Whether the daemon's TLS listener is currently serving. */
   tlsServing?: () => boolean
   log?: (line: string) => void
+  /** Clock for tests; defaults to Date.now. */
+  now?: () => number
 }
 
 /** What the environment widens: the setting names only, never their values. */
@@ -87,6 +89,11 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
   if (which === 'profile') {
     const want = body?.profile
     if (want !== 'locked' && want !== 'home') return no("profile is 'locked' or 'home'", 400)
+    // Loosening the computer (Locked to Home) asks again, even from an Owner browser: a sign-in under 5 minutes old.
+    if (want === 'home' && accessProfile(await loadAuth(dir)) === 'locked') {
+      const stale = requireFreshProof(ctx, (o.now ?? Date.now)(), 'loosen the computer profile')
+      if (stale) return stale
+    }
     let why = ''
     const state = await updateAuth(dir, s => {
       if (s.damaged) { why = 'the sign-in file is damaged: see seeyourai auth status on this computer'; return null }

@@ -1091,6 +1091,10 @@ export interface SessionInfo {
   capabilities?: Record<string, boolean>
   /** What this session is allowed to do (lib/access/scope-policy). */
   scope?: SessionScope
+  /** An approved device raised to Owner: when its Owner ends (then Full until it signs in again). */
+  ownerUntil?: number
+  /** Its cookie was set on the HTTPS address: the one place Owner can be granted. */
+  secure?: boolean
   /** An approved device's id and current display name; absent or null for a login. */
   deviceId?: string | null; name?: string | null; approvedAt?: number | null
 }
@@ -1407,7 +1411,9 @@ export const api = {
   setTerminal: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/terminal', { on }),
   setRemoteSignIn: (body: { pin?: boolean; password?: boolean }) => postJSON<AccessInfo & { ok: true }>('/api/access/remote-signin', body),
   setHttpsOnly: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/https-only', { on }),
-  deviceApprove: (id: string, scope?: GrantableScope) => postJSON<{ ok: true }>('/api/devices/approve', scope ? { id, scope } : { id }),
+  deviceGrantOwner: (id: string) => postJSON<{ ok: true; id: string; scope: 'owner'; ownerUntil: number }>('/api/devices/grant-owner', { id }),
+  deviceRevokeOwners: () => postJSON<{ ok: true; revoked: number }>('/api/devices/revoke-owners', {}),
+  deviceApprove: (id: string, scope?: SessionScope) => postJSON<{ ok: true }>('/api/devices/approve', scope ? { id, scope } : { id }),
   deviceScope: (id: string, scope: SessionScope) => postJSON<{ ok: true; id: string; scope: SessionScope }>('/api/devices/scope', { id, scope }),
   deviceDeny: (id: string) => postJSON<{ ok: true }>('/api/devices/deny', { id }),
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),

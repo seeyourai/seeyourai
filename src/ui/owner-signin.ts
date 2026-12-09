@@ -11,7 +11,8 @@ export type { SignInMethod }
 export interface OwnerRefusal {
   /** What the person tapped, in words that finish "Sign in to ...": the sheet says it, and only this action is retried. */
   action: string
-  reason: 'owner-only' | 'no-session'
+  /** 'confirm-it-is-you': already signed in as Owner, but this needs a sign-in under 5 minutes old (grant Owner, bypass, loosen the profile). */
+  reason: 'owner-only' | 'no-session' | 'confirm-it-is-you'
   /** The daemon's own sentence, shown as it is. */
   message: string
   methods: SignInMethod[]
@@ -24,7 +25,7 @@ export interface OwnerRefusal {
 export function ownerRefusalOf(status: number, body: unknown, action = 'do this'): OwnerRefusal | null {
   if (status !== 403 || typeof body !== 'object' || body === null) return null
   const b = body as { error?: unknown; reason?: unknown; signIn?: { methods?: unknown; setUp?: unknown; text?: unknown } }
-  if (b.reason !== 'owner-only' && b.reason !== 'no-session') return null
+  if (b.reason !== 'owner-only' && b.reason !== 'no-session' && b.reason !== 'confirm-it-is-you') return null
   const s = b.signIn
   const methods = Array.isArray(s?.methods) ? (s!.methods as unknown[]).filter((m): m is SignInMethod => m === 'passkey' || m === 'pin' || m === 'password') : []
   const su = s?.setUp as Partial<OwnerRefusal['setUp']> | undefined
@@ -80,7 +81,7 @@ export const pageIsLocal = (hostname: string): boolean => hostname === 'localhos
 export function actionFor(path: string): string {
   const p = path.split('?')[0]!
   const known: Record<string, string> = {
-    '/api/devices/approve': 'approve this device', '/api/devices/deny': 'deny this device', '/api/devices/revoke': 'sign this device out',
+    '/api/devices/approve': 'approve this device', '/api/devices/grant-owner': 'make this device Owner', '/api/devices/revoke-owners': 'sign out every Owner device', '/api/devices/deny': 'deny this device', '/api/devices/revoke': 'sign this device out',
     '/api/devices/scope': 'change what this device can do', '/api/devices/capability': 'change what this device can do',
     '/api/access/profile': 'change the access profile', '/api/access/terminal': 'switch Terminal on or off',
     '/api/access/https-only': 'change HTTPS-only', '/api/access/remote-signin': 'change remote sign-in',

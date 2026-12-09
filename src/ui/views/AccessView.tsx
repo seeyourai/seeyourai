@@ -142,6 +142,28 @@ function DevicesPanel() {
       setNote({ ok: false, text: e instanceof Error ? e.message : String(e) })
     } finally { setBusy(null) }
   }
+  const makeOwner = async (id: string, label: string) => {
+    if (!confirm(`Make ${label} Owner for 30 days? It can then approve other devices and change who gets in. The other Owner devices are told.`)) return
+    setBusy(id); setNote(null)
+    try {
+      await api.deviceGrantOwner(id)
+      setNote({ ok: true, text: `${label} is now Owner for 30 days` })
+      st.reload()
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) })
+    } finally { setBusy(null) }
+  }
+  const signOutOwners = async () => {
+    if (!confirm('Sign out every Owner device, including this one? Each must sign in again. Your PIN, password and passkeys are not touched.')) return
+    setBusy('owners'); setNote(null)
+    try {
+      const r = await api.deviceRevokeOwners()
+      setNote({ ok: true, text: `Signed out ${r.revoked} Owner session${r.revoked === 1 ? '' : 's'}` })
+      st.reload()
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : String(e) })
+    } finally { setBusy(null) }
+  }
   const act = async (id: string, what: 'approve' | 'deny' | 'revoke', label: string) => {
     if (what === 'revoke' && !confirm(`Revoke ${label}? That browser will have to sign in (or ask) again.`)) return
     setBusy(id); setNote(null)
@@ -190,7 +212,7 @@ function DevicesPanel() {
           ))}
           {note && <p className={`small ${note.ok ? 'access-ok' : 'access-err'}`}>{note.text}</p>}
           <p className="tiny faint">
-            Approving lets that one browser in (not its address) for 90 days — 2 hours on a short sign-in device.
+            Approving lets that one browser in (not its address) for 90 days; Owner is granted afterwards from its row, for 30 days — 2 hours on a short sign-in device.
             Check the code matches what the person sees. Notifications: {String(d?.notifier?.describe ?? '…')}.
           </p>
         </Card>
@@ -205,10 +227,20 @@ function DevicesPanel() {
         <Card className="gap-2 px-4">
           {d && devices.length === 0 && <p className="muted small">None yet.</p>}
           {devices.map(s => typeof s.deviceId === 'string' && s.deviceId
-            ? <DeviceRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.name ?? s.label ?? 'this device'))} onRenamed={() => { st.reload(); void refreshDeviceNames() }} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.name ?? s.label ?? 'this device'))} onScope={sc => void setScope(s.id, sc, String(s.name ?? s.label ?? 'this device'))} />
+            ? <DeviceRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.name ?? s.label ?? 'this device'))} onRenamed={() => { st.reload(); void refreshDeviceNames() }} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.name ?? s.label ?? 'this device'))} onScope={sc => void setScope(s.id, sc, String(s.name ?? s.label ?? 'this device'))} onMakeOwner={() => void makeOwner(s.id, String(s.name ?? s.label ?? 'this device'))} />
             : <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this device'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this device'))} onScope={sc => void setScope(s.id, sc, String(s.label ?? 'this device'))} />)}
           {logins.length > 0 && <p className="tiny faint mt-3">PIN / password / passkey sign-ins</p>}
           {logins.map(s => <SessionRow key={s.id} s={s} mine={d?.mine === s.id} busy={busy === s.id} onRevoke={() => void act(s.id, 'revoke', String(s.label ?? 'this session'))} onCapability={(n, on) => void setCapability(s.id, n, on, String(s.label ?? 'this session'))} onScope={sc => void setScope(s.id, sc, String(s.label ?? 'this session'))} />)}
+          {sessions.some(s => s.scope === 'owner') && (
+            <div className="access-row" data-testid="owner-list">
+              <span className="small flex-[1_1_240px]">
+                <strong>Owner devices</strong>
+                <br />
+                <span className="muted">{sessions.filter(s => s.scope === 'owner').map(s => `${String(s.name ?? s.label ?? 'device')} (until ${safeDay(s.kind === 'device' ? s.ownerUntil ?? s.expiresAt : s.expiresAt)})`).join(' · ')}</span>
+              </span>
+              <Button variant="outline" size="sm" disabled={busy === 'owners'} onClick={() => void signOutOwners()}>Sign out all Owner devices</Button>
+            </div>
+          )}
           {sessions.length > 0 && (
             <p className="tiny faint mt-2">
               Terminal: types into bots and opens a shell on this computer from that browser. Turning it off closes its open terminals at once.
@@ -231,8 +263,8 @@ const SCOPE_LABEL: Record<SessionScope, string> = { owner: 'Owner', full: 'Full'
  * when it was approved and when it was last seen. Renaming needs the owner's own signed-in
  * session; the server says so when it is not.
  */
-export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, onScope, rename = api.deviceRename }: {
-  s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onRenamed: () => void; onCapability?: (name: string, on: boolean) => void; onScope?: (scope: SessionScope) => void
+export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, onScope, onMakeOwner, rename = api.deviceRename }: {
+  s: SessionInfo; mine: boolean; busy: boolean; onRevoke: () => void; onRenamed: () => void; onCapability?: (name: string, on: boolean) => void; onScope?: (scope: SessionScope) => void; onMakeOwner?: () => void
   rename?: (id: string, name: string) => Promise<unknown>
 }) {
   const id = String(s.deviceId ?? '')
@@ -276,6 +308,7 @@ export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, on
           {s.device ? ` · ${String(s.device)}` : ''}
           {s.approvedAt ? ` · approved ${safeDay(s.approvedAt)}` : ''}
           {s.lastSeenAt ? ` · seen ${ago(s.lastSeenAt)}` : ''}
+          {scope === 'owner' && s.ownerUntil ? ` · Owner until ${safeDay(s.ownerUntil)}` : ''}
         </span>
         {error && <><br /><span className="access-err">{error}</span></>}
       </span>
@@ -297,6 +330,9 @@ export function DeviceRow({ s, mine, busy, onRevoke, onRenamed, onCapability, on
           <span className="pl-1">{CAPABILITY_LABEL[cap] ?? cap}</span>
         </label>
       ))}
+      {onMakeOwner && scope !== 'owner' && (
+        <Button variant="outline" size="sm" disabled={busy || mine || s.secure !== true} title={s.secure !== true ? 'Owner is granted only to a device on the https address. It can ask again from there.' : undefined} onClick={onMakeOwner}>Make Owner</Button>
+      )}
       <Button variant="outline" size="sm" disabled={busy} onClick={onRevoke}>Revoke</Button>
     </div>
   )

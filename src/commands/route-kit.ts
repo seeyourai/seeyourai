@@ -5,6 +5,7 @@
 import type { Admitted } from '../lib/access/gate.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import type { RequestAccess } from '../lib/access/login-only.ts'
+import { FRESH_PROOF_MS } from '../lib/access/scope-policy.ts'
 import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.ts'
 
 /** What the daemon knows about a request beyond the request itself. */
@@ -22,6 +23,8 @@ export interface RouteCtx {
   terminal?: Admitted['terminal']
   /** The session's scope (lib/access/scope-policy), when admitted via 'session'. */
   scope?: Admitted['scope']
+  /** When the session was made by a sign-in (lib/access/gate): what fresh proof is measured from. */
+  proofAt?: Admitted['proofAt']
   /** What this computer has to sign in with (lib/access/sign-in-have): refusals carry it so the page can offer it. */
   signInHave?: Admitted['signInHave']
 }
@@ -213,4 +216,18 @@ export function homeOf(o: { seeyouraiHome?: string }): string {
  */
 export function knownBots(o: { botsDir?: string; seeyouraiHome?: string }): { botsDir?: string; seeyouraiHome?: string; includeDeclared: true } {
   return { botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, includeDeclared: true }
+}
+
+/** The `reason` of the refusal that asks an Owner device to prove it is the owner again: the page answers it with its sign-in sheet, titled "Confirm it's you". */
+export const CONFIRM_REASON = 'confirm-it-is-you'
+
+/**
+ * For what must not rest on a stolen, still-open Owner browser: granting Owner, turning bypass
+ * permissions on, loosening the computer profile. The session has to have been made by a PIN,
+ * password or passkey sign-in less than 5 minutes ago (an approved device, and an older sign-in,
+ * sign in again in the sheet). Check the Owner session first; this adds the age. Null = fresh.
+ */
+export function requireFreshProof(ctx: RouteCtx, now: number, what = 'this'): Response | null {
+  if (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS) return null
+  return no(`confirm it is you: sign in again with the PIN, password or a passkey to ${what}. It only counts if it is less than 5 minutes old.`, 403, { reason: CONFIRM_REASON, ...signInPart(ctx) })
 }

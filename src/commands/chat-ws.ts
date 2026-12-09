@@ -32,6 +32,8 @@ export interface ChatSocketData {
   sent: number // messages already pushed to this client (dedupe offset)
   /** ?after=<id> on the socket's address: the newest message the page already holds, so a reconnect replays what came after it. */
   resumeAfter?: string
+  /** The session (lib/access/device-requests sessionHandle) that opened it, so signing that device out closes it at once. */
+  handle?: string | null
   /** Per message id, the reactions and receipt this client was last sent (sigOf). */
   reacted?: Map<string, string>
   /** Last canvas revision on this socket. Undefined until the initial snapshot. */
@@ -101,6 +103,7 @@ export function framesFor(msgs: readonly ChatMessage[], sent: number, reacted: M
 }
 
 export function chatWebSocketHandler() {
+  const live = new Set<ServerWebSocket<ChatSocketData>>()
   async function pushCanvas(ws: ServerWebSocket<ChatSocketData>): Promise<void> {
     const d = ws.data
     const canvas = await loadCanvas(d.home, d.bot)
@@ -143,6 +146,7 @@ export function chatWebSocketHandler() {
 
   return {
     async open(ws: ServerWebSocket<ChatSocketData>) {
+      live.add(ws)
       ws.data.sent = 0
       ws.data.reacted = new Map()
       await push(ws) // the newest messages on connect
@@ -168,7 +172,18 @@ export function chatWebSocketHandler() {
     message() {
       // client -> server over WS is unused; sends go via POST …/send
     },
+    /** End every chat this session has open, now rather than at the next sweep. Returns how many. */
+    closeHandle(handle: string, why: string): number {
+      let n = 0
+      for (const ws of [...live]) {
+        if (ws.data.handle !== handle) continue
+        n++
+        try { ws.close(4401, why.slice(0, 100)) } catch { /* closed */ }
+      }
+      return n
+    },
     close(ws: ServerWebSocket<ChatSocketData>) {
+      live.delete(ws)
       ws.data.watcher?.close()
       ws.data.canvasWatcher?.close()
       if (ws.data.timer) clearInterval(ws.data.timer)

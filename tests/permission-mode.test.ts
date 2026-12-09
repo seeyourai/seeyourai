@@ -153,7 +153,7 @@ describe('the routes', () => {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
     const o = { seeyouraiHome: home, harnessDir: home, botsDir, port: 4300 } as BotAdminOpts
-    return (await botAdminRoutes(req, new URL(req.url), { peerIp: '100.64.0.9', ...ctx }, o)) ?? new Response('not mine', { status: 599 })
+    return (await botAdminRoutes(req, new URL(req.url), { peerIp: '100.64.0.9', proofAt: Date.now(), ...ctx }, o)) ?? new Response('not mine', { status: 599 })
   }
   const MODE = '/api/bot/helperbot/permission-mode'
   beforeEach(() => declare('helperbot', `BOT_CMD='claude --permission-mode auto'\n`))
@@ -165,6 +165,12 @@ describe('the routes', () => {
       expect([k, r.status]).toEqual([k, k === 'owner' ? 200 : 403])
       expect([k, permissionModeOf(botCmd('helperbot')!).mode]).toEqual([k, k === 'owner' ? 'bypass' : 'auto'])
     }
+  })
+
+  test('bypass on re-asks when the sign-in is over 5 minutes old', async () => {
+    const r = await call('POST', MODE, { ...KINDS.owner!, proofAt: Date.now() - 6 * 60_000 }, { mode: 'bypass' })
+    expect([r.status, ((await r.json()) as { reason: string }).reason]).toEqual([403, 'confirm-it-is-you'])
+    expect(permissionModeOf(botCmd('helperbot')!).mode).toBe('auto')
   })
 
   test('the safer direction is open to any full-access caller; others are refused', async () => {

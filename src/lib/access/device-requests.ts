@@ -33,7 +33,7 @@ import { withMachineLock } from '../system/machine-lock.ts'
 import { normalizeIp } from './peer-access.ts'
 import { cleanLabel } from './short-signin.ts'
 import { capabilitiesOf, type Capability } from './capabilities.ts'
-import { DEFAULT_DEVICE_SCOPE, isGrantableScope, isSessionScope, sessionScope, type SessionScope } from './scope-policy.ts'
+import { DEFAULT_DEVICE_SCOPE, isGrantableScope, isSessionScope, OWNER_SESSION_MS, sessionScope, type SessionScope } from './scope-policy.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 
 /** A request is open for this long. */
@@ -78,6 +78,8 @@ export type DeviceRequest = {
   claimedAt: number | null
   /** Chosen by the owner on approval (lib/access/scope-policy). */
   scope?: SessionScope
+  /** Made over the HTTPS address. Only such a request can be approved as Owner: its id and secret never crossed plain http. */
+  https?: boolean
 }
 
 /** A request as the admin API / the requester may see it (no secret hash). */
@@ -225,6 +227,7 @@ function sanitizeFile(raw: unknown): File {
         decidedAt: typeof r.decidedAt === 'number' ? r.decidedAt : null,
         claimedAt: typeof r.claimedAt === 'number' ? r.claimedAt : null,
         ...(isSessionScope(r.scope) ? { scope: r.scope } : {}),
+        ...(r.https === true ? { https: true } : {}),
       })
     }
   }
@@ -256,6 +259,8 @@ export type RequestInput = {
   name: string
   device: string
   shortSignIn: { label: string } | null
+  /** Made over the HTTPS address (see DeviceRequest.https). */
+  https?: boolean
 }
 
 export type RequestOutcome =
@@ -269,6 +274,8 @@ export type DecideOutcome =
   | { kind: 'not-found' }
   | { kind: 'expired' }
   | { kind: 'already'; status: DeviceRequestStatus }
+  /** Owner was asked for, but the request was made over plain http: it must be asked again from the https address. Nothing changed. */
+  | { kind: 'not-https' }
 
 export type ClaimOutcome =
   /** Unknown id or wrong secret — indistinguishable on purpose. */
@@ -277,6 +284,8 @@ export type ClaimOutcome =
   | { kind: 'denied' }
   | { kind: 'expired' }
   | { kind: 'claimed' }
+  /** Approved as Owner, but collected over plain http: Owner is granted only on the HTTPS address. The approval is ended (denied): its id and secret have crossed plain http. */
+  | { kind: 'needs-https' }
   /** Approved and now spent: the caller mints the session. */
   | { kind: 'approved'; request: PublicDeviceRequest }
 
@@ -284,7 +293,8 @@ export interface DeviceRequestStore {
   request(input: RequestInput, now?: number): Promise<RequestOutcome>
   setHostname(id: string, hostname: string | null): Promise<void>
   decide(id: string, verdict: 'approved' | 'denied', now?: number, scope?: SessionScope): Promise<DecideOutcome>
-  claim(id: string, secret: string, now?: number): Promise<ClaimOutcome>
+  /** `https`: whether the browser collects on the HTTPS address; Owner is not handed out on plain http. */
+  claim(id: string, secret: string, now?: number, o?: { https?: boolean }): Promise<ClaimOutcome>
   list(now?: number): Promise<PublicDeviceRequest[]>
 }
 
@@ -333,6 +343,7 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
           id: randomHex(16), code, secretHash: await digest(secret), ip, hostname: null,
           device: input.device, name: input.name, shortSignIn: input.shortSignIn,
           createdAt: now, expiresAt: now + REQUEST_TTL_MS, status: 'pending', decidedAt: null, claimedAt: null,
+          ...(input.https === true ? { https: true } : {}),
         }
         f.requests.push(rec)
         return { kind: 'created', request: publicRequest(rec), secret } as RequestOutcome
@@ -353,16 +364,18 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
         // A yes can be taken back until the browser has collected it.
         const takeBack = verdict === 'denied' && r.status === 'approved'
         if (r.status !== 'pending' && !takeBack) return { kind: 'already', status: r.status } as DecideOutcome
+        if (verdict === 'approved' && scope === 'owner' && r.https !== true) return { kind: 'not-https' } as DecideOutcome
         r.status = verdict
         r.decidedAt = now
         if (verdict === 'approved') {
           r.expiresAt = now + CLAIM_WINDOW_MS
-          r.scope = isGrantableScope(scope) ? scope : DEFAULT_DEVICE_SCOPE
+          // Owner arrives only from a route or command that asked for a fresh proof first.
+          r.scope = isSessionScope(scope) ? scope : DEFAULT_DEVICE_SCOPE
         }
         return { kind: 'ok', request: publicRequest(r) } as DecideOutcome
       })
     },
-    async claim(id, secret, now = Date.now()) {
+    async claim(id, secret, now = Date.now(), o = {}) {
       if (!ID_RE.test(id) || !SECRET_RE.test(secret)) return { kind: 'not-found' }
       const hash = await digest(secret)
       return mutate(f => {
@@ -373,6 +386,13 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
         if (r.status === 'denied') return { kind: 'denied' } as ClaimOutcome
         if (r.status === 'expired') return { kind: 'expired' } as ClaimOutcome
         if (r.status === 'claimed') return { kind: 'claimed' } as ClaimOutcome
+        // Owner is collected only on https, and only for a request that was made there. An http try ends the
+        // approval: its secret has been seen on plain http, so an eavesdropper must not be able to use it on https.
+        if (r.scope === 'owner' && (o.https !== true || r.https !== true)) {
+          r.status = 'denied'
+          r.decidedAt = now
+          return { kind: 'needs-https' } as ClaimOutcome
+        }
         r.status = 'claimed'
         r.claimedAt = now
         return { kind: 'approved', request: publicRequest(r) } as ClaimOutcome
@@ -395,19 +415,23 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
 export async function mintDeviceSession(
   authDirPath: string,
   request: PublicDeviceRequest,
-  opts: { shortSignIn: boolean; ttlMs: number; now?: number },
+  opts: { shortSignIn: boolean; ttlMs: number; now?: number; secure?: boolean },
 ): Promise<{ token: string; expiresAt: number } | null> {
   const now = opts.now ?? Date.now()
   const who = request.name ? `"${request.name}" — ${request.device}` : request.device
   const label = `${who} (approved, code ${request.code})${opts.shortSignIn ? ' (short sign-in)' : ''}`
   // The approved device gets its record, and its id, here (lib/access/devices.ts).
   const deviceId = newDeviceId()
-  const scope = isGrantableScope(request.scope) ? request.scope : DEFAULT_DEVICE_SCOPE
+  const scope = isSessionScope(request.scope) ? request.scope : DEFAULT_DEVICE_SCOPE
+  // Owner is granted only to a session on the HTTPS address, and lasts 30 days.
+  if (scope === 'owner' && opts.secure !== true) return null
   const token = await createSession(authDirPath, label, {
     allowed: s => (request.decidedAt ?? 0) > s.logoutAllAt,
     also: s => addDevice(s, { id: deviceId, name: defaultDeviceName(request.name, request.device), device: request.device, createdAt: now }),
     now, ttlMs: opts.ttlMs, meta: {
       kind: 'device', method: 'approved device', deviceId, scope,
+      ...(scope === 'owner' ? { ownerUntil: now + OWNER_SESSION_MS } : {}),
+      ...(opts.secure === true ? { secure: true } : {}),
       ...(scope !== 'full' && scope !== 'owner' ? { terminal: false } : {}),
       ...(request.name ? { name: request.name } : {}), requestId: request.id, ip: request.ip, hostname: request.hostname, device: request.device,
     },
@@ -438,6 +462,10 @@ export type SessionView = {
   approvedAt: number | null
   /** What this session is allowed to do (lib/access/scope-policy). */
   scope: SessionScope
+  /** An approved device raised to Owner: when that ends (then it is Full until it signs in again). */
+  ownerUntil?: number
+  /** Its cookie was set on the HTTPS address, so it can be made Owner. */
+  secure: boolean
 }
 
 /** Every live session, as the Access page / CLI lists them. Never includes a token or digest. */
@@ -458,7 +486,9 @@ export function listSessions(state: AuthState, seen?: { get(key: string): number
       deviceId: deviceOf(state, s)?.id ?? null,
       name: deviceOf(state, s)?.name ?? null,
       approvedAt: deviceOf(state, s)?.createdAt ?? null,
-      scope: sessionScope(s),
+      scope: sessionScope(s, now),
+      secure: s.secure === true,
+      ...(s.scope === 'owner' && typeof s.ownerUntil === 'number' ? { ownerUntil: s.ownerUntil } : {}),
     }) as SessionView)
     .sort((a, b) => b.createdAt - a.createdAt)
 }
@@ -510,6 +540,66 @@ export async function setScopeByHandle(authDirPath: string, handle: string, scop
     return found ? { ...s, sessions } : null
   })
   return found
+}
+
+export type OwnerGrantOutcome =
+  | { kind: 'ok'; device: string; handle: string; until: number }
+  | { kind: 'not-found' }
+  | { kind: 'not-a-device' }
+  | { kind: 'already-owner' }
+  /** The device's cookie was not set on the HTTPS address (or we cannot tell): Owner is granted only there. */
+  | { kind: 'not-https' }
+
+/**
+ * Raise an approved device to Owner, for 30 days. Only the grant flow calls this, after a fresh proof
+ * (route: POST /api/devices/grant-owner; command: seeyourai auth owner grant). The plain scope change
+ * (setScopeByHandle) keeps refusing 'owner'. Also queues the notice (lib/access/owner-notice).
+ */
+export async function grantOwnerByHandle(authDirPath: string, handle: string, now = Date.now()): Promise<OwnerGrantOutcome> {
+  let out: OwnerGrantOutcome = { kind: 'not-found' }
+  await updateAuth(authDirPath, s => {
+    const hit = Object.entries(s.sessions).find(([k, v]) => v.expiresAt > now && sessionHandle(k, v) === handle)
+    if (!hit) return null
+    const [key, v] = hit
+    if (v.kind !== 'device') { out = { kind: 'not-a-device' }; return null }
+    if (sessionScope(v, now) === 'owner') { out = { kind: 'already-owner' }; return null }
+    if (v.secure !== true) { out = { kind: 'not-https' }; return null }
+    const until = now + OWNER_SESSION_MS
+    const name = deviceOf(s, v)?.name ?? v.name ?? v.device ?? 'A device'
+    out = { kind: 'ok', device: name, handle, until }
+    return {
+      ...s,
+      sessions: { ...s.sessions, [key]: { ...v, scope: 'owner', terminal: true, ownerUntil: until } },
+      ownerNotices: [...(s.ownerNotices ?? []), { id: toB64Url(crypto.getRandomValues(new Uint8Array(9))), at: now, device: name, handle }],
+    }
+  })
+  return out
+}
+
+/** The handles of every live Owner session (sign-ins and devices raised to Owner). */
+export function ownerHandles(state: AuthState, now = Date.now()): string[] {
+  return Object.entries(state.sessions).filter(([, v]) => v.expiresAt > now && sessionScope(v, now) === 'owner').map(([k, v]) => sessionHandle(k, v))
+}
+
+/**
+ * Sign out every Owner device at once (the Access page's button, `auth owner revoke --all`), the
+ * caller's own too. Only sessions go: no passkey, PIN or password is touched, so the console on this
+ * computer, which asks for those, always still works. Returns the handles that were removed.
+ */
+export async function revokeOwnerSessions(authDirPath: string, now = Date.now()): Promise<string[]> {
+  const gone: string[] = []
+  await updateAuth(authDirPath, s => {
+    const keep: [string, AuthState['sessions'][string]][] = []
+    const dropped: [string, AuthState['sessions'][string]][] = []
+    for (const e of Object.entries(s.sessions)) (e[1].expiresAt > now && sessionScope(e[1], now) === 'owner' ? dropped : keep).push(e)
+    if (!dropped.length) return null
+    for (const [k, v] of dropped) gone.push(sessionHandle(k, v))
+    const still = new Set(keep.map(([, v]) => v.deviceId).filter(Boolean))
+    const goneDevices = dropped.map(([, v]) => v.deviceId).filter((d): d is string => !!d && !still.has(d))
+    const devices = Object.fromEntries(Object.entries(s.devices ?? {}).filter(([id]) => !goneDevices.includes(id)))
+    return { ...s, sessions: Object.fromEntries(keep), devices }
+  })
+  return gone
 }
 
 /** The same for an approval not collected yet: no session, but it would become one. */

@@ -14,7 +14,7 @@ import type { PushService } from './push.ts'
 import { parseSubscription } from './push.ts'
 import { no, nostore, requireFull, requireSignedInSession, type RouteCtx } from './route-kit.ts'
 
-export async function pushRoutes(req: Request, url: URL, ctx: RouteCtx, o: { push: PushService }): Promise<Response | null> {
+export async function pushRoutes(req: Request, url: URL, ctx: RouteCtx, o: { push: PushService; /** The session handle of the caller, for notices that go to some devices only. */ handleOf?: (req: Request) => Promise<string | null> }): Promise<Response | null> {
   if (!url.pathname.startsWith('/api/push/')) return null
   const refused = requireFull(ctx.access)
   if (refused) return refused
@@ -32,7 +32,7 @@ export async function pushRoutes(req: Request, url: URL, ctx: RouteCtx, o: { pus
     if (isSub) {
       const sub = parseSubscription(body?.subscription)
       if (!sub) return no('expected a push subscription with an https endpoint', 400)
-      if (!o.push.subscribe(sub)) return no('too many devices are subscribed', 409)
+      if (!o.push.subscribe(sub, (await o.handleOf?.(req)) ?? null)) return no('too many devices are subscribed', 409)
       return Response.json({ ok: true }, nostore)
     }
     if (typeof body?.endpoint !== 'string' || !body.endpoint) return no('endpoint required', 400)

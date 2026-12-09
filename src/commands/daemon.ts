@@ -32,6 +32,9 @@ import { createAgentBrowserManager, type AgentBrowserManagerOpts } from '../lib/
 import type { CdpConnector } from '../lib/browser/cdp-screencast.ts'
 import { knownBots, requireFullDevice } from './route-kit.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { sessionHandleOf } from './session-handle.ts'
+import { ownerNoticeSender } from './owner-notice-send.ts'
+import { drainOwnerNotices, type OwnerNoticeSend } from '../lib/access/owner-notice.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { terminalTarget } from './terminal-routes.ts'
 import { clientAddress } from '../lib/access/caller.ts'
@@ -68,6 +71,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   version: string
   /** How often open sockets are asked whether they would still be let in (ms). */
   socketSweepMs?: number
+  /** How an Owner grant is told (lib/access/owner-notice); tests pass their own so nothing real is sent. */
+  ownerNoticeSend?: OwnerNoticeSend
   socketSweepClock?: IntervalClock
   /** Bun's idle limit in seconds (default 10). Tests lower it; per-request holds are in lib/core/hold-timeout. */
   idleTimeoutS?: number
@@ -298,7 +303,14 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const joinEndpoint = probedEndpoint(async () => (quietChecks = 0, workerServer?.port || (await startWorkerPort()))
     ? workerEndpoint({ authDirPath: authDir(opts.seeyouraiHome), tailnet: opts.tailnet ?? localTailnet, port: workerServer!.port! })()
     : { error: workerWaiting ?? 'this computer is not serving workers (its worker port is off or did not start; see the dashboard log)' }, opts.workerProbe ?? probeCert)
-  const web = webRoute({ ...opts, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workerCommands, identifyNode, terminals, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
+  // Open chats and terminals by session: signing a device out ends its own, now.
+  const chatWs = chatWebSocketHandler()
+  // Then every other kind (agent-browser live view, remote chats) is asked again whether it is still admitted, at once.
+  const sessionSockets = { closeHandle: (handle: string, why: string) => { const n = terminals.closeHandle(handle, why) + chatWs.closeHandle(handle, why); void sweepSockets(); return n } }
+  // Owner grants waiting to be told (lib/access/owner-notice): at once after a grant, and on the sweep below.
+  const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
+  const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
+  const web = webRoute({ ...opts, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workerCommands, identifyNode, terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -310,7 +322,6 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // `admitted` asks again whether the request that opened the socket would still be let in.
   type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData | BrowserSocketData) & { admitted: () => Promise<boolean> }
   const sockets = new Set<ServerWebSocket<WsData>>()
-  const chatWs = chatWebSocketHandler()
   const remoteChatWs = remoteChatWebSocketHandler((addr, thread) => remote.proxy.read(addr, thread))
   // Host and Origin, for every request on both listeners (lib/access/request-guard).
   const guard = createRequestGuard({ tailnetName: shortHostName })
@@ -370,13 +381,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // Live chat WebSocket /ws/chat/<bot>/<thread>, for requests past `guard` and
   // `gate`. false = not a chat path; undefined = upgraded.
   type Upgrader = { upgrade(req: Request, o: { data: WsData }): boolean; timeout?(req: Request, seconds: number): void }
-  const chatUpgrade = (req: Request, url: URL, s: Upgrader, admitted: () => Promise<boolean>): Response | undefined | false => {
+  const chatUpgrade = async (req: Request, url: URL, s: Upgrader, admitted: () => Promise<boolean>): Promise<Response | undefined | false> => {
     const chat = matchChatWs(url.pathname)
     if (!chat) return false
     // `<bot>@<host>`: a bot on another host, polled through the chat proxy.
     let addr: ReturnType<typeof parseRemoteBot> = null
     try { addr = parseRemoteBot(chat.bot) } catch { return new Response('bad bot address', { status: 400 }) }
-    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), admitted }
+    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), handle: await sessionHandleOf(authDir(opts.seeyouraiHome), req), admitted }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
   // The full terminal, /ws/terminal/<bot> (commands/terminal-ws). Past `guard` and `gate`, it
@@ -508,7 +519,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     const admitted = async () => {
       return !('response' in (await reGate()))
     }
-    const chat = chatUpgrade(req, url, s, admitted)
+    const chat = await chatUpgrade(req, url, s, admitted)
     if (chat !== false) return chat
     const term = await terminalUpgrade(req, url, peer, g, s, admitted)
     if (term !== false) return term
@@ -726,7 +737,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // Signing a browser out must also end what it has open: a chat socket whose session was
   // revoked, expired or logged out, or that sign-in (turned on since) would now refuse, is
   // closed within a few seconds. The client reconnects and is judged like anyone else.
-  const stopSocketSweep = startPeriodic(async () => {
+  // Also run at once when a dashboard revoke ends a session (sessionSockets above); a revoke made at a
+  // terminal in another process is picked up by the next sweep, within a few seconds.
+  async function sweepSockets() {
     for (const ws of [...sockets]) {
       if (await ws.data.admitted().catch(() => false)) continue
       sockets.delete(ws)
@@ -734,6 +747,11 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       // A peer that never answers the close must not keep the line open.
       setTimeout(() => { try { ws.terminate() } catch { /* gone */ } }, 1000).unref?.()
     }
+  }
+  const stopSocketSweep = startPeriodic(async () => {
+    // A grant made at a terminal (another process) is told here, within a few seconds.
+    await ownerNotices.drain().catch(() => {})
+    await sweepSockets()
   }, opts.socketSweepMs ?? 3000, undefined, opts.socketSweepClock)
   const renewTimer = setInterval(() => void refreshCert('daily').then(refreshOwnUrl), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()

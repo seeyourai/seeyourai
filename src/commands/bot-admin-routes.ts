@@ -41,7 +41,7 @@ import { shortcutTarget } from './bot-shortcut.ts'
 import { skillsRoutes } from './skills-routes.ts'
 import { sdkRoutes } from './sdk-routes.ts'
 import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
-import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, ownerSessionRefusal, requireFull, requireOwner, requireOwnerSession, requirePower, type RouteCtx } from './route-kit.ts'
+import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, ownerSessionRefusal, requireFreshProof, requireFull, requireOwner, requireOwnerSession, requirePower, type RouteCtx } from './route-kit.ts'
 import { PermissionsError, readPermissionState, setPermissions } from './bot-permissions.ts'
 import { permissionModeOf, turnsBypassOn } from '../lib/bot/permission-mode.ts'
 import { chosenBypass, decideDefault, PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
@@ -76,6 +76,8 @@ export interface BotAdminOpts {
   port: number
   hasSession: (session: string) => Promise<boolean>
   deps?: BotAdminDeps
+  /** Clock for the fresh-proof check, for tests; defaults to Date.now. */
+  clock?: () => number
 }
 
 type What = 'create' | 'start' | 'stop' | 'remove'
@@ -589,6 +591,9 @@ async function permissionModeRoutes(req: Request, url: URL, ctx: RouteCtx, o: Bo
     if (mode === 'bypass') {
       const notOwner = requireOwnerSession(ctx)
       if (notOwner) return notOwner
+      // Turning checks OFF asks again, even from an Owner browser: a sign-in under 5 minutes old.
+      const stale = requireFreshProof(ctx, (o.clock ?? Date.now)(), 'turn bypass permissions on')
+      if (stale) return stale
     }
     const r = await setPermissions(paths, mode)
     return Response.json({ ok: true, ...r, ...(await readPermissionState(paths)) }, nostore)
