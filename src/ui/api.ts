@@ -747,6 +747,9 @@ export interface PermissionModeState {
 // Mirrors commands/bot-telegram.ts. The token itself never comes back.
 export type DmPolicy = 'pairing' | 'allowlist' | 'disabled'
 export interface TelegramAccess { file: string; dmPolicy: DmPolicy; allowFrom: string[]; pending: number }
+/** Bill to (commands/bot-billing.ts). Says whether a key is saved, never the key. */
+export interface BillingState { bot: string; applies: boolean; to: 'plan' | 'api-key'; hasKey: boolean; workspace: string; handSettings: string | null; restricted: boolean }
+export interface BillingChange { to?: 'plan' | 'api-key'; key?: string; removeKey?: boolean; workspace?: string; dropHandSettings?: boolean }
 export interface TelegramState { bot: string; enabled: boolean; hasToken: boolean; sharedWith: string[]; localModel: boolean; access: TelegramAccess }
 export type TelegramTest = { ok: true; username: string; sharedWith: string[] } | { ok: false; reason: string; sharedWith: string[] }
 
@@ -1252,6 +1255,9 @@ export const api = {
   permissionMode: (bot: string) => getJSON<PermissionModeState>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`),
   setPermissionMode: (bot: string, mode: 'auto' | 'bypass') =>
     postJSON<PermissionModeState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/permission-mode`, { mode }),
+  billing: (bot: string) => getJSON<BillingState>(`/api/bot/${encodeURIComponent(bot)}/billing`),
+  setBilling: (bot: string, change: BillingChange) =>
+    postJSON<BillingState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/billing`, change),
   telegram: (bot: string) => getJSON<TelegramState>(`/api/bot/${encodeURIComponent(bot)}/telegram`),
   setTelegramEnabled: (bot: string, on: boolean) =>
     postJSON<TelegramState & { ok: true; changed: boolean }>(`/api/bot/${encodeURIComponent(bot)}/telegram`, { action: on ? 'enable' : 'disable' }),

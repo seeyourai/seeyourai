@@ -22,6 +22,7 @@ import { botEnvPath, botsDirOf, sessionOf } from '../lib/bot/bot-roster.ts'
 import { execCapture, sleep, type ExecResult } from '../lib/system/proc.ts'
 import { assertProviderLaunchable } from '../lib/bot/provider.ts'
 import { ENV_MARKER, isProvisionedEnv } from '../lib/bot/provision.ts'
+import { billingDir } from '../lib/bot/billing.ts'
 import { schedulerDir } from '../lib/bot/schedule-runs.ts'
 import { assertSure, real, serviceFiles, type ServiceFile } from '../lib/system/service-file.ts'
 import { assertUnitKeepsTmux, serviceLoaded } from '../lib/system/service-manager.ts'
@@ -366,6 +367,7 @@ export async function removeDeclaration(botsDir: string, name: string, bindir: s
   const alias = at ? await removeAlias(at, name) : null
   await forgetShortcut(home, name)
   if (!name.includes('/')) rmSync(schedulerDir(home, name), { recursive: true, force: true }) // its schedule runs are none of a later bot of that name
+  if (!name.includes('/')) rmSync(billingDir(home, name), { recursive: true, force: true }) // its API key file: not for a later agent of that name
   return { envPath, alias }
 }
 

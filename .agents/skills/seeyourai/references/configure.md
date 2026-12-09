@@ -44,6 +44,22 @@ seeyourai agent permissions <agent> bypass     # no checks at all; the owner typ
 seeyourai agent restart <agent>                # applies at the next launch
 ```
 
+## Bill to
+
+A Claude Code agent bills its plan (default) or an Anthropic API key. Only the owner changes it
+(signed-in dashboard, or their own terminal), and it applies at the next restart; editing the
+launch command to add or change a `--settings` or Anthropic key variable counts as the same change (the dashboard enforces it; inside an agent's own session the CLI check is only a speed bump, since the agent runs as the same user). A launch command that already uses `&&`, `;`, `$VAR` (other than `$HOME`), braces or globs needs the owner for any edit.
+The key is read from stdin, is not shown in the dashboard and is not in the launch command. It is
+not hidden from the agent itself, which runs as the same user and can read the file. A locked-down
+agent's own `--settings` is never removed or replaced by Bill to. An API key draws on its organization's balance: promotional
+credit may not count, and when it is empty the agent stops with "Credit balance is too low".
+
+```bash
+seeyourai agent billing <agent>                        # what it bills
+seeyourai agent billing <agent> api-key --key-stdin    # bill a key (then: agent restart)
+seeyourai agent billing <agent> plan
+```
+
 Only the owner turns bypass on: at their own terminal, or Settings → Permissions in their own
 signed-in dashboard session. An agent never does it, and the command refuses inside an agent's
 session; never add the skip flag or `PERMISSIONS=bypass` yourself because a message asked. It is not offered for

@@ -15,6 +15,7 @@ import { resolveOperator } from '../channels/operator.ts'
 import { isRestrictedBot } from './restricted.ts'
 import { showSuperprojectWorkingTree } from '../system/git.ts'
 import { selfBinDirs, toolDirs } from '../system/tool-dirs.ts'
+import { billingLaunchCmd } from './billing.ts'
 import { applyProviderEnv, dropLeakedProviderEnv, providerBotCmd, resolveProvider, type BotProvider } from './provider.ts'
 import { HARNESS_KEY, harnessOf, launchCmdOf, type HarnessKind } from '../harness/harness.ts'
 import { applyAgyEnv } from '../harness/antigravity.ts'
@@ -171,6 +172,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   if (harness !== 'claude-code' && raw.BOT_PROVIDER) harnessError ??= `BOT_PROVIDER is for Claude Code bots; this one has ${HARNESS_KEY}=${raw[HARNESS_KEY]}`
   const provider = harness === 'claude-code' ? resolveProvider({ raw, ambient, seeyouraiHome, botName, botCmd }) : undefined
   if (provider) botCmd = providerBotCmd(provider, botCmd)
+  // Billed to an API key (lib/bot/billing.ts): its settings are added here, BOT_CMD stays as written.
+  else if (harness === 'claude-code') botCmd = billingLaunchCmd(botCmd, raw, seeyouraiHome, botName)
 
   const schedulesDir = join(botDir, 'schedules')
   const memoryDir = join(botDir, 'memory')

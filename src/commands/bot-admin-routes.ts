@@ -12,6 +12,7 @@ import { isCompiledPath } from '../lib/core/harness-root.ts'
 import { BotBusyError, botBusy } from '../lib/bot/bot-lock.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { declaredBotDir } from '../lib/bot/config.ts'
+import { changesBilling, isBillingKey } from '../lib/bot/billing.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { execCapture } from '../lib/system/proc.ts'
@@ -32,13 +33,14 @@ import { staleBots } from './stale-bots.ts'
 import { botNow, type ReadyDeps } from './bot-ready.ts'
 import { botTrouble } from './bot-trouble.ts'
 import { configSet, configUnset, isSecretKey } from './bots.ts'
+import { BillingError, readBilling, setBilling, type BillingChange } from './bot-billing.ts'
 import { changeTelegramAccess, readTelegramState, setTelegramEnabled, TelegramError, testTelegram } from './bot-telegram.ts'
 import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { skillsRoutes } from './skills-routes.ts'
 import { sdkRoutes } from './sdk-routes.ts'
 import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
-import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, ownerSessionRefusal, requireFull, requireOwnerSession, requirePower, type RouteCtx } from './route-kit.ts'
+import { botFromPath, errorText, failed, hasFullAccess, homeOf, no, nostore, ownerSessionRefusal, requireFull, requireOwner, requireOwnerSession, requirePower, type RouteCtx } from './route-kit.ts'
 import { PermissionsError, readPermissionState, setPermissions } from './bot-permissions.ts'
 import { permissionModeOf, turnsBypassOn } from '../lib/bot/permission-mode.ts'
 import { chosenBypass, decideDefault, PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
@@ -121,6 +123,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await providerRoutes(req, url, ctx, o)) ??
     (await telegramRoutes(req, url, ctx, o)) ??
     (await sdkRoutes(req, url, ctx, o)) ??
+    (await billingRoutes(req, url, ctx, o)) ??
     (await permissionModeRoutes(req, url, ctx, o)) ??
     (await skillsRoutes(req, url, ctx, o)) ??
     // A fleet change the owner approves restarts each bot when it is idle, as "Restart when idle" does.
@@ -267,10 +270,12 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         const reveal = url.searchParams.get('reveal') === '1'
         const secretRefused = reveal ? requirePower(ctx) : null
         if (secretRefused) return secretRefused
+        // What an agent is billed to is the owner's alone: a reveal by anyone else leaves these masked.
+        const ownerReveal = reveal && requireOwner(ctx) === null
         const rec = parseEnvFile(await readFile(f, 'utf8'))
         const entries = Object.entries(rec).map(([key, value]) => {
           const secret = isSecretKey(key) || hideCredentials(value) !== value
-          const masked = secret && !reveal
+          const masked = secret && (!reveal || (isBillingKey(key) && !ownerReveal))
           return { key, secret, masked, value: masked ? '' : value }
         })
         return Response.json({ bot: name, path: f, entries }, nostore)
@@ -287,9 +292,19 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         if (!key || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
           return Response.json({ error: 'missing or invalid key (must match [A-Za-z_][A-Za-z0-9_]*)' }, { status: 400 })
         }
+        if (isBillingKey(key)) {
+          const notOwner = requireOwnerSession(ctx)
+          if (notOwner) return notOwner
+        }
         // Turning permission checks off is the owner's own call (permissionModeRoutes): not this
         // machine's other processes, the bot itself included, nor a device without a session.
-        const ownerBypass = !body?.unset && bypassKey(key, body?.value ?? '', parseEnvFile(await readFile(f, 'utf8')))
+        const before = parseEnvFile(await readFile(f, 'utf8'))
+        const ownerBypass = !body?.unset && bypassKey(key, body?.value ?? '', before)
+        // A launch command that adds, removes or swaps a settings file, apiKeyHelper or Anthropic key/endpoint variable can switch who pays: Bill to's rule.
+        if (key === 'BOT_CMD' && changesBilling(before.BOT_CMD ?? '', body?.unset ? '' : body?.value ?? '')) {
+          const refused = requireOwnerSession(ctx)
+          if (refused) return refused
+        }
         if (ownerBypass) {
           const refused = requireOwnerSession(ctx)
           if (refused) return refused
@@ -463,6 +478,35 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
     }
   }
   return null
+}
+
+// Bill to (bot-billing.ts): GET what it shows, POST one change, a signed-in owner session's alone (requireOwnerSession,
+// as the bypass switch: loopback is any local program, an agent included). The key goes in and never comes back: the state says only whether one is saved.
+const BILLING_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/billing$/
+async function billingRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  const m = BILLING_RE.exec(url.pathname)
+  if (!m) return null
+  const refused = req.method === 'GET' ? requireFull(ctx.access) : requireOwnerSession(ctx)
+  if (refused) return refused
+  const home = homeOf(o)
+  const paths = { seeyouraiHome: home, botsDir: o.botsDir ?? botsDirOf(home), bot: m[1]! }
+  try {
+    if (req.method === 'GET') return Response.json(await readBilling(paths), nostore)
+    if (req.method !== 'POST') return no('GET or POST only', 405)
+    const b = (await req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!b) return no('a JSON body is needed', 400)
+    const str = (k: string) => (typeof b[k] === 'string' ? (b[k] as string) : undefined)
+    const change: BillingChange = {
+      to: str('to') as BillingChange['to'],
+      key: str('key'),
+      workspace: str('workspace'),
+      removeKey: b.removeKey === true,
+      dropHandSettings: b.dropHandSettings === true,
+    }
+    return Response.json({ ok: true, ...(await setBilling(paths, change)), ...(await readBilling(paths)) }, nostore)
+  } catch (e) {
+    return no(e instanceof BillingError ? e.message : 'could not change Bill to', e instanceof BillingError ? e.status : 500)
+  }
 }
 
 // The Telegram section (bot-telegram.ts): GET what it shows, POST one change. Full access only,
