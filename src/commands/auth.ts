@@ -35,7 +35,7 @@ import { inAgentSession } from '../lib/bot/lead-bot.ts'
 import { findHost, localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
 import { loopbackRisks } from '../lib/access/loopback-risks.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, shortSignInPath } from '../lib/access/short-signin.ts'
-import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS, type SessionScope } from '../lib/access/scope-policy.ts'
+import { DEFAULT_DEVICE_SCOPE, isGrantableScope, SCOPE_LABELS, type SessionScope } from '../lib/access/scope-policy.ts'
 import { createDeviceRequestStore, listSessions, revokeHandle } from '../lib/access/device-requests.ts'
 
 export type AuthCliDeps = {
@@ -518,7 +518,7 @@ export async function authDevices(deps: AuthCliDeps = {}): Promise<string> {
 
 /** `seeyourai auth devices approve|deny <code|id>`. ok = it was done. */
 export async function authDeviceDecide(what: string, verdict: 'approved' | 'denied', deps: AuthCliDeps = {}, scope?: SessionScope): Promise<{ ok: boolean; text: string }> {
-  if (verdict === 'approved' && scope !== undefined && !isSessionScope(scope)) {
+  if (verdict === 'approved' && scope !== undefined && !isGrantableScope(scope)) {
     return { ok: false, text: `Unknown scope '${scope}' — use full, no-terminal, or chat.\n` }
   }
   const store = createDeviceRequestStore(authDir(deps.seeyouraiHome))

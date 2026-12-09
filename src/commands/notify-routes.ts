@@ -13,7 +13,7 @@
 
 import { FEED_MAX_WAIT_MS, type ChatFeed } from './chat-feed.ts'
 import { isNotifyMode, NOTIFY_MODES, readNotifyModes, writeNotifyMode } from './notify-settings.ts'
-import { no, nostore, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { no, nostore, requireFull, requireSignedInSession, type RouteCtx } from './route-kit.ts'
 
 //   GET  /api/notify/settings          → { bots: [{ bot, mode }], modes }   (any device with full access)
 //   POST /api/notify/settings {bot, mode}  → the same                     (the owner's own signed-in session)
@@ -40,8 +40,8 @@ async function settingsRoute(req: Request, ctx: RouteCtx, o: NotifySettingsOpts)
   }
   if (req.method === 'GET') return answer()
   if (req.method !== 'POST') return no('GET or POST only', 405)
-  // Who is told about and who is not is the owner's own call: a signed-in session, not the network alone.
-  const notOwner = requireOwnerSession(ctx)
+  // Who is told about and who is not is the owner's own call: a signed-in browser, not the network alone.
+  const notOwner = requireSignedInSession(ctx, true)
   if (notOwner) return notOwner
   let body: { bot?: unknown; mode?: unknown }
   try { body = (await req.json()) as typeof body } catch { return no('send {bot, mode} as JSON', 400) }

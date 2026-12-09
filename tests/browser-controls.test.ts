@@ -618,7 +618,7 @@ describe('owner take-over', () => {
   })
 
   test('input is refused for a non-owner scope, including after the socket is already open', async () => {
-    let scope: SessionScope = 'full'
+    let scope: SessionScope = 'owner'
     const h = harness(() => requireOwner({ access: 'full', via: 'session', scope, peerIp: '100.64.0.2' }) === null)
     await h.manager.ensure('helperbot')
     const { v, sent } = h.viewer()
@@ -635,7 +635,7 @@ describe('owner take-over', () => {
     expect(lastMsg(sent).error).toBe(OWNER_ONLY_INPUT)
     expect(h.calls.some(c => c.op === 'mouse')).toBe(false)
 
-    scope = 'full'
+    scope = 'owner'
     await h.hub.message(v, JSON.stringify({ t: 'takeover' }))
     expect(h.manager.isOwnerControlled('helperbot')).toBe(true)
     await h.hub.message(v, pointer(195, 422))
@@ -1074,7 +1074,7 @@ describe('daemon owner check on every browser message', () => {
     const cdp = scriptedCdp(() => ({}))
     const aDir = authDir(home)
     const token = await createSession(aDir, 'Alex', {
-      meta: { scope: 'full' },
+      meta: { scope: 'owner' },
       also: s => ({ ...s, enforce: true }),
     })
     if (!token) throw new Error('could not create owner session')

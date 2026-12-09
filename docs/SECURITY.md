@@ -110,14 +110,28 @@ seeyourai auth remote-signin pin,password   # or: none
 
 <img src="media/pairing-login-remote-phone.webp" alt="Sign-in page from another device pointing to QR pairing" width="260"> <img src="media/pairing-approve-scope-phone.webp" alt="Approve page with device scope choice" width="260"> <img src="media/pairing-access-scopes-phone.webp" alt="Access page showing sessions with scopes" width="260">
 
-When approving a paired device, the owner chooses its **scope** (default: **No Terminal**):
-- **Full**: everything, subject to normal owner and Terminal checks.
-- **No Terminal**: everything except Terminal (`/api/terminal*`, `/ws/terminal/*`, `send-command`) and owner-only trust changes.
-- **Chat only**: view the dashboard and chat with agents (`/api/chat/*`, `/ws/chat/*`, `/api/voice/*`, read-only views); no Terminal, no settings, no restarts, no config/`BOT_CMD`/schedules/file writes.
+Every signed-in browser has one of four **access levels**. Ours come first, GitHub's name for the
+same idea in brackets:
+- **Chat only** (Read): view the dashboard and chat with agents (`/api/chat/*`, `/ws/chat/*`, `/api/voice/*`, read-only views); no Terminal, no settings, no restarts, no config/`BOT_CMD`/schedules/file writes.
+- **No Terminal** (Write, the default for an approved device): everything except Terminal (`/api/terminal*`, `/ws/terminal/*`, `send-command`) and the owner-only list below.
+- **Full** (Maintain): Terminal, the launch command, secrets, and answering an agent's permission prompts. Full is not the owner.
+- **Owner** (Admin): decides who gets in. Only Owner can approve, deny or revoke devices, change a device's level, change the profile, switch Terminal on or off, turn on remote sign-in or HTTPS-only, turn on bypass mode, change Bill to, add workers or run local jobs. Full also keeps the agent browser (live view and takeover); push and per-agent notification settings stay open to any signed-in browser.
 
-Limited scopes (`no-terminal`, `chat`) are enforced at the gate and route layer with a
+A browser that signs in with the PIN, password, a passkey or the recovery code is **Owner**.
+Sessions stored before this level existed follow the same rule: one with no stored level (a PIN,
+password, passkey or recovery-code sign-in) is Owner, and an approved device keeps the level it was
+approved at, so a device approved at Full stays Full and can no longer approve others. Approving
+a device cannot grant Owner; that is a separate, later step with a fresh proof. **Never Owner:**
+this machine's own programs (agents, the CLI without a terminal), the network alone (sign-in off or
+only watched), another computer relaying, and a worker. Owner is per computer. An Owner session's level can be lowered (not raised) on the Access page, by an Owner. Be plain about what this is: a Full device has a real shell, so Owner keeps honest devices in
+their lane but is not a wall against a hostile Full device. Signing in with the PIN, password or a
+passkey from a Full device gives that browser an Owner session in place of its device cookie (the
+device's approval stays). A refusal for lack of
+Owner says "needs Owner" and opens the sign-in sheet in place.
+
+Limited levels (`no-terminal`, `chat`) are enforced at the gate and route layer with a
 default-deny allowlist (`src/lib/access/scope-policy.ts`) and are never treated as the owner. The
-owner can change or revoke any session's scope on the Access page.
+owner can change or revoke any session's level on the Access page.
 
 Full access can also make, start, stop and remove agents (New agent, and an agent's page). That
 is no wider than typing into a session or setting a launch command: the same callers,

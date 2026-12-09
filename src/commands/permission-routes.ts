@@ -26,7 +26,7 @@ import { authDir, digest, loadAuth } from '../lib/access/auth-store.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
 import { chatDir } from './chat.ts'
-import { errorText, homeOf, knownBots, no, nostore, ownerSessionRefusal, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { errorText, homeOf, knownBots, no, nostore, fullSessionRefusal, requireFullSession, type RouteCtx } from './route-kit.ts'
 
 export interface PermissionRouteOpts {
   botsDir?: string
@@ -73,11 +73,11 @@ export function createPermissionRoutes(o: PermissionRouteOpts = {}) {
     const answer = list ? null : ANSWER_RE.exec(url.pathname)
     if (!list && !answer) return null
 
-    if (list && req.method === 'GET' && ownerSessionRefusal(ctx) === 'sign-in-off') {
+    if (list && req.method === 'GET' && fullSessionRefusal(ctx) === 'sign-in-off') {
       // Nothing about the prompts: only why this page cannot answer them.
       return Response.json({ available: false, reason: 'sign-in-off', pending: [], recent: [] }, nostore)
     }
-    const denied = requireOwnerSession(ctx)
+    const denied = requireFullSession(ctx)
     if (denied) return denied
 
     const home = homeOf(o)

@@ -30,7 +30,7 @@ import { createTerminalHub, matchTerminalWs, termSize, type TerminalSocketData }
 import { createBrowserHub, matchBrowserWs, type BrowserSocketData } from './browser-ws.ts'
 import { createAgentBrowserManager, type AgentBrowserManagerOpts } from '../lib/browser/agent-browser.ts'
 import type { CdpConnector } from '../lib/browser/cdp-screencast.ts'
-import { knownBots, requireOwner } from './route-kit.ts'
+import { knownBots, requireFullDevice } from './route-kit.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { terminalTarget } from './terminal-routes.ts'
@@ -411,7 +411,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
   // Live view of an agent's headless browser, /ws/browser/<bot> (commands/browser-ws).
-  // Owner-only (requireOwner: signed-in full-access session; loopback is NOT owner) + own Origin.
+  // Full or Owner (requireFullDevice: signed-in Full-or-above session; loopback is NOT owner) + own Origin.
   const browserUpgrade = async (
     req: Request,
     url: URL,
@@ -427,7 +427,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       return Response.json({ error: 'refused: browser live view opens only from this dashboard', reason: 'origin' }, { status: 403, headers: { 'cache-control': 'no-store' } })
     }
     const ctx = { peerIp: peer, ...g }
-    const notOwner = requireOwner(ctx)
+    const notOwner = requireFullDevice(ctx)
     if (notOwner) return notOwner
     const ref = await resolveBotRef(bot, knownBots({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome }))
     if (!ref) return Response.json({ error: `unknown bot '${bot}'` }, { status: 404 })
@@ -440,7 +440,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       // closes an open live-view socket even if sign-in is later turned off or watched.
       admitted: async () => {
         const fresh = await reGate()
-        return !('response' in fresh) && requireOwner({ peerIp: peer, ...fresh }) === null
+        return !('response' in fresh) && requireFullDevice({ peerIp: peer, ...fresh }) === null
       },
     }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })

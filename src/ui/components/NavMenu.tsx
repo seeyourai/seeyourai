@@ -27,7 +27,7 @@ export const pageActions: PageActions = {
 /** A row of the menu: 44px, the icon and the label, the current page marked by a brand edge. */
 const ROW = 'menu-i h-11 w-full justify-start gap-3 rounded-lg px-3 text-[15px] hover:bg-muted data-[on=true]:bg-muted data-[on=true]:text-foreground data-[on=true]:shadow-[inset_2px_0_0_var(--brand)]'
 
-export function MenuPanel({ items, id, onPick, actions, scope = 'full' }: { items: readonly MenuItem[]; id: string; onPick?: () => void; actions: PageActions; scope?: 'full' | 'no-terminal' | 'chat' }) {
+export function MenuPanel({ items, id, onPick, actions, scope = 'owner' }: { items: readonly MenuItem[]; id: string; onPick?: () => void; actions: PageActions; scope?: 'owner' | 'full' | 'no-terminal' | 'chat' }) {
   const visible = items.filter(i => canSeeNavItem(i.id, scope))
   const controls = [
     { key: 'back', icon: '←', label: 'Back', run: actions.back },

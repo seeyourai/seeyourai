@@ -33,7 +33,7 @@ import { withMachineLock } from '../system/machine-lock.ts'
 import { normalizeIp } from './peer-access.ts'
 import { cleanLabel } from './short-signin.ts'
 import { capabilitiesOf, type Capability } from './capabilities.ts'
-import { DEFAULT_DEVICE_SCOPE, isSessionScope, sessionScope, type SessionScope } from './scope-policy.ts'
+import { DEFAULT_DEVICE_SCOPE, isGrantableScope, isSessionScope, sessionScope, type SessionScope } from './scope-policy.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 
 /** A request is open for this long. */
@@ -357,7 +357,7 @@ export function createDeviceRequestStore(authDirPath: string): DeviceRequestStor
         r.decidedAt = now
         if (verdict === 'approved') {
           r.expiresAt = now + CLAIM_WINDOW_MS
-          r.scope = isSessionScope(scope) ? scope : DEFAULT_DEVICE_SCOPE
+          r.scope = isGrantableScope(scope) ? scope : DEFAULT_DEVICE_SCOPE
         }
         return { kind: 'ok', request: publicRequest(r) } as DecideOutcome
       })
@@ -402,13 +402,13 @@ export async function mintDeviceSession(
   const label = `${who} (approved, code ${request.code})${opts.shortSignIn ? ' (short sign-in)' : ''}`
   // The approved device gets its record, and its id, here (lib/access/devices.ts).
   const deviceId = newDeviceId()
-  const scope = isSessionScope(request.scope) ? request.scope : DEFAULT_DEVICE_SCOPE
+  const scope = isGrantableScope(request.scope) ? request.scope : DEFAULT_DEVICE_SCOPE
   const token = await createSession(authDirPath, label, {
     allowed: s => (request.decidedAt ?? 0) > s.logoutAllAt,
     also: s => addDevice(s, { id: deviceId, name: defaultDeviceName(request.name, request.device), device: request.device, createdAt: now }),
     now, ttlMs: opts.ttlMs, meta: {
       kind: 'device', method: 'approved device', deviceId, scope,
-      ...(scope !== 'full' ? { terminal: false } : {}),
+      ...(scope !== 'full' && scope !== 'owner' ? { terminal: false } : {}),
       ...(request.name ? { name: request.name } : {}), requestId: request.id, ip: request.ip, hostname: request.hostname, device: request.device,
     },
   })
@@ -498,12 +498,14 @@ export async function setCapabilityByHandle(authDirPath: string, handle: string,
 
 /** Set the access scope for the session(s) with this handle. Returns how many were updated. */
 export async function setScopeByHandle(authDirPath: string, handle: string, scope: SessionScope, now = Date.now()): Promise<number> {
+  // Owner is never set here: the grant flow is its own step.
+  if (!isGrantableScope(scope)) return 0
   let found = 0
   await updateAuth(authDirPath, s => {
     const sessions = Object.fromEntries(Object.entries(s.sessions).map(([k, v]) => {
       if (sessionHandle(k, v) !== handle || v.expiresAt <= now) return [k, v]
       found++
-      return [k, { ...v, scope, terminal: scope === 'full' }]
+      return [k, { ...v, scope, terminal: scope === 'full' || scope === 'owner' }]
     }))
     return found ? { ...s, sessions } : null
   })

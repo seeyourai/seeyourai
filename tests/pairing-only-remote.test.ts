@@ -170,7 +170,7 @@ describe('remote PIN/password sign-in blocked by default', () => {
     expect((await send({ access: 'full', via: 'loopback', signIn: true }, { pin: true }))!.status).toBe(403)
     expect((await send({ access: 'full', via: 'session', signIn: true, scope: 'no-terminal' }, { pin: true }))!.status).toBe(403)
     expect((await send({ access: 'full', via: 'session', signIn: true, scope: 'chat' }, { pin: true }))!.status).toBe(403)
-    const ok = await send({ access: 'full', via: 'session', signIn: true, scope: 'full' }, { pin: true, password: false })
+    const ok = await send({ access: 'full', via: 'session', signIn: true, scope: 'owner' }, { pin: true, password: false })
     expect(ok!.status).toBe(200)
     const j = (await ok!.json()) as { remoteSignIn: { pin: boolean; password: boolean } }
     expect(j.remoteSignIn).toEqual({ pin: true, password: false })
@@ -217,7 +217,7 @@ describe('scoped device pairing and enforcement', () => {
         body: JSON.stringify({ id: req2.request.id, scope: 'full' }),
       }),
       new URL('http://127.0.0.1:4300/api/devices/scope'),
-      { access: 'full', via: 'session', signIn: true, scope: 'full', peerIp: '127.0.0.1' },
+      { access: 'full', via: 'session', signIn: true, scope: 'owner', peerIp: '127.0.0.1' },
       {
         authDirPath: aDir, store, notifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: 'none' }) },
         throttle: createThrottle(), polls: { check: () => ({ ok: true }) }, peerIp: '127.0.0.1', secure: false, now: () => now,
@@ -237,7 +237,7 @@ describe('scoped device pairing and enforcement', () => {
     const loopback = { access: 'full', via: 'loopback', peerIp: '127.0.0.1' } as Parameters<typeof deviceRoutes>[2]
     const limited = { access: 'full', via: 'session', signIn: true, scope: 'no-terminal', peerIp: '127.0.0.1' } as Parameters<typeof deviceRoutes>[2]
     // With sign-in off, a session is not proof enough to widen access (route-kit requireOwnerSession).
-    const signInOff = { access: 'full', via: 'session', signIn: false, scope: 'full', peerIp: '127.0.0.1' } as Parameters<typeof deviceRoutes>[2]
+    const signInOff = { access: 'full', via: 'session', signIn: false, scope: 'owner', peerIp: '127.0.0.1' } as Parameters<typeof deviceRoutes>[2]
     for (const ctx of [loopback, limited, signInOff]) {
       expect((await post('/api/devices/scope', { id: req1.request.id, scope: 'full' }, ctx))?.status).toBe(403)
       expect((await post('/api/devices/capability', { id: req1.request.id, name: 'terminal', on: true }, ctx))?.status).toBe(403)
@@ -258,7 +258,7 @@ describe('scoped device pairing and enforcement', () => {
     await updateAuth(aDir, s => ({ ...s, profile: 'locked', enforce: true, terminal: true, pinHash }))
 
     const now = Date.now()
-    const fullToken = (await createSession(aDir, 'Owner browser', { now, meta: { scope: 'full' } }))!
+    const fullToken = (await createSession(aDir, 'Owner browser', { now, meta: { scope: 'owner' } }))!
     const noTermToken = (await createSession(aDir, 'Laptop', { now, meta: { kind: 'device', scope: 'no-terminal', terminal: false } }))!
     const chatToken = (await createSession(aDir, 'Tablet', { now, meta: { kind: 'device', scope: 'chat', terminal: false } }))!
 

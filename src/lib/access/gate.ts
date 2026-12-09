@@ -19,7 +19,7 @@
 // through a proxy here is judged by the address the proxy saw, never as this machine.
 
 import { accessProfile, isConfigured, loadAuth, sessionRecord, signInMode, terminalOn, type AccessProfile, type AuthState } from './auth-store.ts'
-import { scopeAllows, sessionScope, type SessionScope } from './scope-policy.ts'
+import { scopeAllows, scopeDeniedResponse, sessionScope, type SessionScope } from './scope-policy.ts'
 import { ignoredWideningNote, looksLikeBrowser, peerAccessFor } from './access-profile.ts'
 import { clientAddress, isDirectLocal } from './caller.ts'
 import { isLoopback } from './request-guard.ts'
@@ -158,8 +158,8 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const scope: SessionScope | undefined = sessionRec ? sessionScope(sessionRec) : undefined
     const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
-      if (scope && scope !== 'full' && !scopeAllows(scope, req.method, url.pathname)) {
-        return { response: Response.json({ error: "this device's access scope does not allow this", reason: 'scope-denied', scope }, { status: 403, headers: { 'cache-control': 'no-store' } }) }
+      if (scope && scope !== 'owner' && !scopeAllows(scope, req.method, url.pathname)) {
+        return { response: scopeDeniedResponse(scope, req.method, url.pathname, signInHave(auth, isDirectLocal(req, peer))) }
       }
       return stamp({ access: 'full', via: 'session', signIn })
     }
