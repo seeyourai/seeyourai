@@ -32,6 +32,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -134,22 +135,31 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
     // A page getUserMedia() request the web view withdrew (the page went away) while it waited.
     val withdrawn = remember { mutableSetOf<PermissionRequest>() }
 
-    // File chooser for <input type=file> (image upload).
+    // File chooser for <input type=file> (camera, photo picker, or document picker).
     var fileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     /** Where the camera is saving the picture just asked for (a file in the cache, shared by FileProvider). */
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
+    fun finishFileChooser(uris: Array<Uri>?) {
+        fileCallback?.onReceiveValue(uris)
+        fileCallback = null
+        cameraUri = null
+    }
+    val pickMediaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        finishFileChooser(uri?.let { arrayOf(it) })
+    }
+    val pickMultipleMediaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        finishFileChooser(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
     val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val camera = cameraUri
-        cameraUri = null
-        val picked = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        val picked = if (result.resultCode == android.app.Activity.RESULT_OK) intentPickedUris(result.data) else null
         val out: Array<Uri>? = when {
             result.resultCode != android.app.Activity.RESULT_OK -> null // cancelled
             !picked.isNullOrEmpty() -> picked
             camera != null && cameraPictureTaken(context, camera) -> arrayOf(camera) // the camera answers with no data
             else -> null
         }
-        fileCallback?.onReceiveValue(out)
-        fileCallback = null
+        finishFileChooser(out)
     }
 
     // A page video taken full screen (onShowCustomView below); back leaves it before it goes back a page.
@@ -278,23 +288,38 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                 ): Boolean {
                     fileCallback?.onReceiveValue(null)
                     fileCallback = callback
-                    val wantsPicture = params.acceptTypes.none { it.isNotBlank() } ||
-                        params.acceptTypes.any { it.startsWith("image/") || it == "*/*" }
+                    cameraUri = null
+                    val multiple = params.mode == FileChooserParams.MODE_OPEN_MULTIPLE
                     return try {
-                        val camera = if (wantsPicture) cameraIntent(view.context) else null
-                        cameraUri = camera?.second
-                        val intent = if (params.isCaptureEnabled && camera != null) {
-                            camera.first // capture="…": straight to the camera
-                        } else {
-                            // The document / photo picker, with the camera offered beside it.
-                            Intent.createChooser(params.createIntent(), null).also { chooser ->
-                                if (camera != null) chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(camera.first))
+                        when (val route = fileChooserRoute(params.acceptTypes.toList(), params.isCaptureEnabled, multiple)) {
+                            FileChooserRoute.Camera -> {
+                                val camera = cameraIntent(view.context) ?: run {
+                                    fileCallback = null
+                                    return false
+                                }
+                                cameraUri = camera.second
+                                fileLauncher.launch(camera.first)
+                            }
+                            is FileChooserRoute.PhotoPicker -> {
+                                val mediaType = when (route.kind) {
+                                    VisualMediaKind.ImageOnly -> ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    VisualMediaKind.VideoOnly -> ActivityResultContracts.PickVisualMedia.VideoOnly
+                                    VisualMediaKind.ImageAndVideo -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                }
+                                val request = PickVisualMediaRequest(mediaType)
+                                if (route.multiple) pickMultipleMediaLauncher.launch(request)
+                                else pickMediaLauncher.launch(request)
+                            }
+                            is FileChooserRoute.Document -> {
+                                fileLauncher.launch(documentPickerIntent(route))
                             }
                         }
-                        fileLauncher.launch(intent); true
+                        true
                     } catch (e: Exception) {
                         Log.w(TAG, "could not open the file chooser: ${e.message}")
-                        cameraUri = null; fileCallback = null; false
+                        cameraUri = null
+                        fileCallback = null
+                        false
                     }
                 }
             }
@@ -512,3 +537,26 @@ private fun cameraIntent(context: android.content.Context): Pair<Intent, Uri>? =
 /** True if the camera wrote something to [uri] (an empty file means it was not used). */
 private fun cameraPictureTaken(context: android.content.Context, uri: Uri): Boolean =
     try { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length > 0 } ?: false } catch (e: Exception) { false }
+
+private fun documentPickerIntent(route: FileChooserRoute.Document): Intent =
+    Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        when (route.mimeTypes.size) {
+            0 -> type = "*/*"
+            1 -> type = route.mimeTypes[0]
+            else -> {
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, route.mimeTypes.toTypedArray())
+            }
+        }
+        if (route.multiple) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+    }
+
+private fun intentPickedUris(intent: Intent?): Array<Uri>? {
+    if (intent == null) return null
+    val clip = intent.clipData?.let { cd ->
+        (0 until cd.itemCount).mapNotNull { cd.getItemAt(it)?.uri }
+    }.orEmpty()
+    val uris = collectPickedItems(intent.data, clip)
+    return if (uris.isEmpty()) null else uris.toTypedArray()
+}
