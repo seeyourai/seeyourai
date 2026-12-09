@@ -60,6 +60,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'full', methods: '*', match: /^\/mcp(?:\/.*)?$/, label: 'MCP endpoint' },
   { minScope: 'full', methods: '*', match: /^\/ws\/browser\/.+$/, label: 'agent browser live view websocket' },
   { minScope: 'full', methods: '*', match: new RegExp(`^/api/bot/${BOT}/browser(?:/.*)?$`), label: 'agent browser routes' },
+  { minScope: 'full', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/context$`), label: 'agent context breakdown' },
 
   // ---- Health, auth state, logout, login-surface device endpoints: 'chat' ----
   { minScope: 'chat', methods: ['GET', 'HEAD'], match: /^\/healthz$/, label: 'healthz' },

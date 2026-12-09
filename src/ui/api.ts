@@ -301,6 +301,28 @@ export interface McpServer { name: string; command: string; source: string; envK
 export interface Channel { name: string; kind: string; provides: string }
 export interface Memory { name: string; description: string; type: string }
 
+export interface BotContextPart {
+  id: string
+  label: string
+  kind: 'system' | 'mcp' | 'instruction' | 'memory'
+  tokens: number
+  exact: boolean
+  pct: number
+}
+
+export interface BotContextBreakdown {
+  bot: string
+  harness: string
+  supported: boolean
+  reason?: string
+  startupTokens: number
+  startupExact: boolean
+  sessions24h: number
+  historyTokens: number
+  overshoot?: boolean
+  parts: BotContextPart[]
+}
+
 export interface Inventory {
   bot: string
   dir: string
@@ -1149,6 +1171,7 @@ export const api = {
     return getJSON<SchedulePreview>(`/api/schedules/preview?${q.toString()}`)
   },
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
+  context: (bot: string) => getJSON<BotContextBreakdown>(`/api/bot/${encodeURIComponent(bot)}/context`),
   files: (bot: string, path: string) =>
     getJSON<Browse>(`/api/bot-files?bot=${encodeURIComponent(bot)}&path=${encodeURIComponent(path)}`),
   file: (bot: string, path: string) =>

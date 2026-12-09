@@ -40,6 +40,7 @@ import { useChatChannels } from '../components/ChatChannels.tsx'
 import { useBotChatSearch } from '../components/ChatSearchBar.tsx'
 import { useBotChatShared } from '../components/ChatSharedSheet.tsx'
 import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
+import { BotContextSection } from '../components/BotContext.tsx'
 import { BotConfigPanel, BotLinksPanel, BotSkillsPanel, ChannelStatusPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
 import { SchedulesPage } from './SchedulesPage.tsx'
 
@@ -106,6 +107,7 @@ function LocalBotPage({ bot, tab, initialPath }: { bot: string; tab: BotTab; ini
             {tab === 'memory' && (
               <>
                 <InventoryBlocks inv={inv} />
+                <BotContextSection bot={bot} />
                 <FileBrowser bot={bot} initialPath={initialPath} />
               </>
             )}
