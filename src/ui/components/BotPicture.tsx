@@ -14,7 +14,7 @@ import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from './ui/avatar.ts
 import { avatarColors } from '../avatar/avatar-color.ts'
 import { botDisplayName, botPictureOf, namesVersion, picturesVersion, qualify, subscribeNames, subscribePictures } from '../bot-identity.ts'
 import { decidePicture, STILL_FRAMES, STILLS_URL, type PictureLook } from '../bot-picture.ts'
-import { PICTURE_INK } from '../../lib/bot/picture.ts'
+import { initialsOfName, PICTURE_INK, pictureBg, pictureColorOf } from '../../lib/bot/picture.ts'
 import type { BotStatusKind } from '../bot-status.ts'
 import { StarIcon } from 'lucide-react'
 import { cn } from 'cn'
@@ -47,7 +47,7 @@ const DOT: Record<PictureStatus, string> = {
 }
 
 /** What the picture is made of, without the chrome: the face of the avatar. */
-export function PictureFace({ look, size, bot }: { look: PictureLook; size: PictureSize; bot: string }) {
+export function PictureFace({ look, size, bot, imageSrc }: { look: PictureLook; size: PictureSize; bot: string; imageSrc?: string }) {
   if (look.kind === 'avatar') {
     const style: CSSProperties = {
       backgroundImage: `url(${STILLS_URL})`,
@@ -62,6 +62,13 @@ export function PictureFace({ look, size, bot }: { look: PictureLook; size: Pict
     // Its own model's still; Eye-bot shows until it loads, and stays if it cannot.
     return <><AvatarImage src={look.own} alt="" className="avatar-backdrop" style={back} data-own-still="" />{eyebot}</>
   }
+  if (look.kind === 'image') {
+    const color = pictureColorOf(bot)
+    const letters = <AvatarFallback className={cn('font-bold leading-none tracking-tight', TEXT[size])} style={{ background: pictureBg(color), color: PICTURE_INK }}>{initialsOfName(bot)}</AvatarFallback>
+    const src = imageSrc || look.src
+    if (!src) return letters
+    return <><AvatarImage src={src} alt="" data-picture-image="" />{letters}</>
+  }
   const style = { background: look.bg, color: PICTURE_INK } as CSSProperties
   return look.kind === 'emoji'
     ? <AvatarFallback className={cn('leading-none', EMOJI[size])} style={style}>{look.emoji}</AvatarFallback>
@@ -72,7 +79,20 @@ export function PictureFace({ look, size, bot }: { look: PictureLook; size: Pict
  * `bot`: the name the page knows it by (`name@host` for a bot on another computer), or `bot` + `host`.
  * `picture` / `emoji` override what the fleet reported (the picker's preview). `status`: the corner mark.
  */
-export function BotPicture({ bot, host, size = 'md', status, picture, emoji, still, lead, className }: {
+/** The uploaded still in the Talk header and the big card: cropped by `.bot-avatar`, with no 3D model behind it. A div, like BotAvatar: a span is inline and ignores the size. */
+export function PictureImageFrame({ src }: { src?: string }) {
+  return <div className="bot-avatar" data-picture-image="">{src && <img src={src} alt="" />}</div>
+}
+
+/** The picture the fleet currently reports for `bot`. Call it on every render, even when the bot is not drawn yet. */
+export function usePictureLook(bot: string): PictureLook {
+  useSyncExternalStore(subscribePictures, picturesVersion, picturesVersion)
+  useSyncExternalStore(subscribeNames, namesVersion, namesVersion)
+  const known = botPictureOf(bot)
+  return decidePicture({ bot, picture: known?.picture, emoji: known?.emoji, still: known?.still, displayName: botDisplayName(bot) })
+}
+
+export function BotPicture({ bot, host, size = 'md', status, picture, emoji, still, imageSrc, lead, className }: {
   bot: string
   host?: string | null
   size?: PictureSize
@@ -81,6 +101,8 @@ export function BotPicture({ bot, host, size = 'md', status, picture, emoji, sti
   emoji?: string | null
   /** The version of its own avatar's still; absent = what the fleet reported, null = none (Eye-bot). */
   still?: string | null
+  /** A still to draw when the look is an image, in place of the fleet's. The picker previews an upload with this. */
+  imageSrc?: string
   /** The lead bot: a small star on the picture. */
   lead?: boolean
   className?: string
@@ -90,9 +112,10 @@ export function BotPicture({ bot, host, size = 'md', status, picture, emoji, sti
   useSyncExternalStore(subscribeNames, namesVersion, namesVersion)
   const known = botPictureOf(qualify(bot, host)) ?? botPictureOf(bot)
   const look = decidePicture({ bot: qualify(bot, host), picture: picture !== undefined ? picture : known?.picture, emoji: emoji !== undefined ? emoji : known?.emoji, still: still !== undefined ? still : known?.still, displayName: botDisplayName(qualify(bot, host)) || botDisplayName(bot) })
+  const shownSrc = look.kind === 'image' ? (imageSrc || look.src) : undefined
   const avatar = (
-    <Avatar className={cn(BOX[size], lead ? undefined : className)} aria-hidden data-testid="bot-picture" data-kind={look.kind} data-own={look.kind === 'avatar' && look.own ? 'yes' : undefined} data-chosen={look.chosen ? 'yes' : 'no'} data-pic-size={size}>
-      <PictureFace look={look} size={size} bot={qualify(bot, host)} />
+    <Avatar className={cn(BOX[size], lead ? undefined : className)} aria-hidden data-testid="bot-picture" data-kind={look.kind} data-own={look.kind === 'avatar' && look.own ? 'yes' : undefined} data-picture-image={look.kind === 'image' ? '' : undefined} data-image-src={shownSrc} data-chosen={look.chosen ? 'yes' : 'no'} data-pic-size={size}>
+      <PictureFace look={look} size={size} bot={qualify(bot, host)} imageSrc={imageSrc} />
       {status && <AvatarBadge className={cn(DOT[status], BADGE[size])} data-testid="bot-picture-status" data-status={status} />}
     </Avatar>
   )

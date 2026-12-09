@@ -4,6 +4,7 @@
 //   a chosen avatar        the still of its own model, when it has one (lib/bot/avatar.ts ownStill), with
 //                          the still Eye-bot of its colour (assets/eyebot-stills.webp) under it until that
 //                          loads, and for good if it cannot; without one, that Eye-bot
+//   a chosen image         the uploaded still (the same avatar-still address), or letters until it is known
 //   a chosen emoji / text  on its chosen colour
 //   nothing chosen         BOT_EMOJI from before pictures existed, if it has one, on a colour from its name;
 //                          else its first two letters on a colour from its name
@@ -35,17 +36,19 @@ export const ownStillUrl = (bot: string, version: string): string =>
 
 export type PictureLook =
   | { kind: 'avatar'; frame: number; chosen: true; own?: string }
+  | { kind: 'image'; chosen: true; src?: string }
   | { kind: 'emoji'; emoji: string; color: PictureColorId; bg: string; chosen: boolean }
   | { kind: 'text'; text: string; color: PictureColorId; bg: string; chosen: boolean }
 
 /**
  * `picture`: the bot's BOT_PICTURE. `emoji`: its BOT_EMOJI, which pictures replace and which still counts until one is chosen.
- * `still`: the version of the still of its own avatar, when it has one (the fleet's `avatarStill`).
+ * `still`: the version of the still of its own avatar, or of an uploaded image (the fleet's `avatarStill`).
  * `displayName`: the name people see for it; its letters come from that, not from its ID (the colour stays the ID's, so a rename does not change it).
  */
 export function decidePicture(o: { bot: string; picture?: string | null; emoji?: string | null; still?: string | null; displayName?: string | null }): PictureLook {
   const p = parsePicture(o.picture)
   if (p?.kind === 'avatar') return { kind: 'avatar', frame: stillFor(o.bot), chosen: true, ...(o.still ? { own: ownStillUrl(o.bot, o.still) } : {}) }
+  if (p?.kind === 'image') return { kind: 'image', chosen: true, ...(o.still ? { src: ownStillUrl(o.bot, o.still) } : {}) }
   if (p?.kind === 'emoji') return { kind: 'emoji', emoji: p.emoji, color: p.color, bg: pictureBg(p.color), chosen: true }
   if (p?.kind === 'text') return { kind: 'text', text: p.text, color: p.color, bg: pictureBg(p.color), chosen: true }
   const color = pictureColorOf(o.bot)
@@ -65,7 +68,7 @@ export const SUGGESTED_EMOJI = ['🤖', '🦊', '🐙', '🦉', '🌱', '🔧', 
 
 /** What each way of being drawn is, in a line: shown under the Avatar / Emoji / Letters choice. */
 export const WAY_HINTS = {
-  avatar: 'A character: a ready-made one, or your own model.',
+  avatar: 'A character, your own model, or a still picture (JPG, PNG or WebP).',
   emoji: 'One emoji on a colour you pick.',
   text: 'One or two letters on a colour you pick.',
 } as const

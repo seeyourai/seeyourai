@@ -36,6 +36,7 @@ import { gatherUsage } from './usage.ts'
 import { lastChat, type LastChat } from './chat.ts'
 import { formatPicture, parsePicture } from '../lib/bot/picture.ts'
 import { ownStill } from '../lib/bot/avatar.ts'
+import { pictureImage } from '../lib/bot/picture-image.ts'
 import { createLastActivityCache, newestActivity, readNewestChannelItem, type LastActivity } from '../lib/claude/last-activity.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
@@ -94,8 +95,9 @@ export interface BotBrief {
   description?: string
   /** What people @ and mail it (BOT_USERNAME); absent = its name. */
   username?: string
-  /** The version of the still of its own avatar (lib/bot/avatar.ts ownStill), when it has one: pages draw
-   *  `/api/bot/<bot>/avatar-still?v=<this>` for its avatar picture instead of Eye-bot. Absent: none (or an older host). */
+  /** The version of the still pages draw for an avatar or image picture (`/api/bot/<bot>/avatar-still?v=<this>`).
+   *  An avatar's is its model's still (lib/bot/avatar.ts ownStill); an image picture's is the uploaded file
+   *  (lib/bot/picture-image.ts). Absent: none (or an older host). */
   avatarStill?: string
   /** It started before the last update, so it runs the old code until it restarts. */
   updateReady?: boolean
@@ -245,7 +247,7 @@ async function readBrief(
   const permissions = botCmd ? await readPermissionSummary({ botsDir: botsDirOf(home), bot: s.bot, home, dir: s.dir, running: s.running, started }).catch(() => null) : null
   const delivery = deliveryStatus({ raw, provider: provider?.name, record: readDeliveryRecord(join(s.dir, '.watchdog')) })
   const webServer = await hasWebServer(s.dir)
-  const still = await ownStill(s.dir)
+  const still = picture === 'image' ? await pictureImage(s.dir) : await ownStill(s.dir)
   // Its web messages are typed in, through the web server in .mcp.json: BOT_CMD names no web
   // channel, so it is added to both lists here, or a bot reached only on web shows no web.
   const typedWeb = (providerModel !== undefined || delivery.mode === 'typed') && webServer

@@ -86,6 +86,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:push\/key|notify\/settings|notify\/feed)$/, label: 'read-only notifications' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:avatar-stills|eyebot|avatar\/eyebot\.vrm|avatar\/eyebot-stills\.webp)$/, label: 'avatar assets' },
   { minScope: 'chat', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT_OR_REMOTE}/(?:activity|board|board/feed)$`), label: 'read-only bot activity and board' },
+  { minScope: 'chat', methods: ['GET', 'HEAD'], match: new RegExp(`^/api/bot/${BOT}/picture-image$`), label: 'agent image picture' },
   { minScope: 'chat', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/(?:state|status|about|avatar|avatar-still|picture|skills|provider|provider/models|model|harness|telegram|permission-mode|permissions|schedules.*)$`), label: 'read-only bot details' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/canvas(?:\/.*)?$/, label: 'read-only canvas' },
 
@@ -93,7 +94,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/devices(?:\/names|\/requests\/.+)?$/, label: 'devices list' },
   { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/config$`), label: 'bot config read' },
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/(?:brain-folder|new-bot\/models|setup\/.+|fleet\/requests.*)$/, label: 'setup and fleet reads' },
-  { minScope: 'no-terminal', methods: ['POST'], match: new RegExp(`^/api/bot/${BOT}/(?:restart|restart-when-idle|start|stop|remove|config|model|harness|provider|telegram|permission-mode|about|avatar|avatar/reset|lead|skills|permissions(?:/.*)?)$`), label: 'bot admin mutations' },
+  { minScope: 'no-terminal', methods: ['POST'], match: new RegExp(`^/api/bot/${BOT}/(?:restart|restart-when-idle|start|stop|remove|config|model|harness|provider|telegram|permission-mode|about|avatar|avatar/reset|picture|picture-image|lead|skills|permissions(?:/.*)?)$`), label: 'bot admin mutations' },
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/(?:bots\/restart-stale-when-idle|new-bot|new-bot\/plan)$/, label: 'bot lifecycle' },
   { minScope: 'no-terminal', methods: ['POST', 'PUT', 'PATCH', 'DELETE'], match: new RegExp(`^/api/bot/${BOT_OR_REMOTE}/board(?:\/.*)?$`), label: 'board mutations' },
   { minScope: 'no-terminal', methods: ['POST', 'PUT', 'PATCH', 'DELETE'], match: /^\/api\/(?:boards(?:\/.*)?|schedules(?:\/.*)?|bot\/[^/]+\/schedules(?:\/.*)?)$/, label: 'boards and schedules mutations' },

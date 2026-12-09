@@ -3,7 +3,7 @@
 // the way out to the bot's own pages and the page's switches (talk-chat.ts talkMenu). The chat view
 // and the avatar stage share it.
 
-import { BotPicture } from './BotPicture.tsx'
+import { BotPicture, PictureImageFrame, usePictureLook } from './BotPicture.tsx'
 import { botLabel } from '../bot-identity.ts'
 import { useBotLabel } from '../useBotLabel.ts'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
@@ -194,6 +194,7 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
   full: boolean
   onToggleFull: () => void
 }) {
+  const look = usePictureLook(bot ?? '')
   const said = headerStatus(state)
   // The one picture carries the status mark; not known yet is neither running nor stopped.
   const cur = bots?.find(b => b.bot === bot)
@@ -214,7 +215,7 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
       {bot && (
         <button type="button" className="talk-head-face avatar-backdrop" onClick={onToggleExpanded}
           aria-label={expanded ? 'Make the buddy small' : 'Make the buddy big'} title={expanded ? 'Make the buddy small' : 'Make the buddy big'}>
-          <BotAvatar key={bot} bot={bot} talk={sdk} fallback={<Orb sdk={sdk} state={state} />} />
+          {look.kind === 'image' ? <PictureImageFrame src={look.src} /> : <BotAvatar key={bot} bot={bot} talk={sdk} fallback={<Orb sdk={sdk} state={state} />} />}
           {dot !== 'unknown' && <span className={`talk-head-dot ${dot}`} data-testid="talk-head-status" data-status={dot === 'ok' ? 'online' : 'off'} aria-hidden="true" />}
         </button>
       )}
