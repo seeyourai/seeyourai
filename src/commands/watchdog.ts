@@ -140,6 +140,7 @@ const ownPane = (ctx: BotContext) => async (): Promise<string | null> =>
 export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 0, o: WatchdogOnceOpts = {}): Promise<number> {
   // Its BOT_HARNESS names a tool this seeyourai cannot start (lib/harness/harness.ts).
   if (ctx.harnessError) throw new Error(`${ctx.botName} is not launched: ${ctx.harnessError}`)
+  if (ctx.harnessWarning) await log(`WARNING: ${ctx.harnessWarning}`)
   await maybeAutoUpdate(ctx, log)
   await watchdogSyncRepo(ctx, log)
   // Another agent tool: none of the Claude Code steps below apply (agy-watchdog.ts).

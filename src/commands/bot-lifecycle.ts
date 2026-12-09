@@ -10,7 +10,7 @@
 // the bot comes back, and every caller says so.
 
 import { existsSync, rmSync } from 'node:fs'
-import { harnessOf } from '../lib/harness/harness.ts'
+import { harnessOf, launchCmdOf } from '../lib/harness/harness.ts'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { withBotLock } from '../lib/bot/bot-lock.ts'
@@ -108,7 +108,7 @@ export async function declaredBot(seeyouraiHome: string, name: string, botsDir =
     envPath,
     dir: declaredBotDir(seeyouraiHome, name, raw),
     session: sessionOf(name, raw),
-    botCmd: raw.BOT_CMD || harnessOf(raw).harness.defaultCmd,
+    botCmd: launchCmdOf(raw, harnessOf(raw).harness).cmd,
     raw,
     provisioned: Boolean(raw[ENV_MARKER]) || isProvisionedEnv(raw),
   }

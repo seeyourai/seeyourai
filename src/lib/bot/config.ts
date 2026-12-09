@@ -16,7 +16,7 @@ import { isRestrictedBot } from './restricted.ts'
 import { showSuperprojectWorkingTree } from '../system/git.ts'
 import { selfBinDirs, toolDirs } from '../system/tool-dirs.ts'
 import { applyProviderEnv, dropLeakedProviderEnv, providerBotCmd, resolveProvider, type BotProvider } from './provider.ts'
-import { HARNESS_KEY, harnessOf, type HarnessKind } from '../harness/harness.ts'
+import { HARNESS_KEY, harnessOf, launchCmdOf, type HarnessKind } from '../harness/harness.ts'
 import { applyAgyEnv } from '../harness/antigravity.ts'
 import { applyCodexEnv } from '../harness/codex.ts'
 import { applyGrokEnv } from '../harness/grok.ts'
@@ -56,6 +56,8 @@ export interface BotContext {
   harness?: HarnessKind
   /** Why its declared tool cannot be launched; the watchdog refuses to start it. */
   harnessError?: string
+  /** BOT_CMD looks like another tool's than BOT_HARNESS: used as written, said in the log. */
+  harnessWarning?: string
   raw: EnvRecord
   /** Environment prepared for spawning $BOT_CMD or other bot-scoped children. */
   childEnv: Record<string, string>
@@ -150,7 +152,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   const chosen = harnessOf(raw)
   const harness = chosen.harness.kind
   let harnessError = chosen.error
-  let botCmd = raw.BOT_CMD || chosen.harness.defaultCmd
+  const launch = launchCmdOf(raw, chosen.harness)
+  let botCmd = launch.cmd
 
   // --- Remote Control session name --------------------------------------------
   if (
@@ -279,6 +282,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
     ...(provider ? { provider } : {}),
     ...(harness !== 'claude-code' ? { harness } : {}),
     ...(harnessError ? { harnessError } : {}),
+    ...(launch.warning ? { harnessWarning: launch.warning } : {}),
     raw,
     childEnv,
   }

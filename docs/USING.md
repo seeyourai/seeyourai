@@ -23,6 +23,7 @@ Everything machine-local lives under `~/.seeyourai/` (`SEEYOURAI_HOME` moves it)
 seeyourai agent new mybot                                          # at a terminal: asks the rest
 seeyourai agent new mybot --purpose 'Keeps the notes tidy.' --yes  # ~/bots/mybot
 seeyourai agent new mybot --dir ~/notes --purpose-file - --yes < mission.txt
+seeyourai agent new mybot --harness codex --purpose 'Reviews pull requests.' --yes   # or antigravity, grok
 seeyourai agent new mybot --repo git@github.com:you/mybot-brain.git --git-sync on --yes
 ```
 `--template NAME` picks a starting point: `assistant` (the default, a general helper),

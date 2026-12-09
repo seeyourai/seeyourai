@@ -89,3 +89,43 @@ export function harnessOf(raw: EnvRecord): HarnessChoice {
   if (harness) return { harness }
   return { harness: CLAUDE_CODE, error: `${HARNESS_KEY}=${raw[HARNESS_KEY]} is not a tool this seeyourai knows (${HARNESS_KINDS.join(', ')})` }
 }
+
+/** Flags a freshly made Claude Code agent's BOT_CMD carries (commands/bots.ts renderBotEnvScaffold). */
+const STOCK_FLAGS = new Set(['--permission-mode', '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', '--no-chrome', '--remote-control', '--channels', '--dangerously-load-development-channels'])
+const STOCK_VALUES = new Set(['auto', 'bypassPermissions'])
+
+/**
+ * True for a plain Claude Code launch command as seeyourai itself writes it for a new agent
+ * (`claude`, plus the permission flags and channels): nothing the owner added. Any other flag,
+ * a model, an env prefix or shell syntax means it was edited by hand.
+ */
+export function isStockClaudeCmd(cmd: string): boolean {
+  const tokens = cmd.trim().split(/\s+/).map(t => t.replace(/^['"]|['"]$/g, '')).filter(Boolean)
+  if (tokens[0] !== 'claude') return false
+  const rest = tokens.slice(1)
+  let after = ''
+  return rest.every(t => {
+    const flag = STOCK_FLAGS.has(t)
+    const ok = flag || (after === '--permission-mode' && STOCK_VALUES.has(t)) || (/channels$/.test(after) && /^(server|plugin):[\w@.:-]+$/.test(t))
+    if (flag) after = t
+    return ok
+  })
+}
+
+/**
+ * The command to launch for a declaration. A stock Claude Code BOT_CMD next to a BOT_HARNESS that
+ * names another tool is ignored (the tool's own default runs): it is what `agent add` or an older
+ * `agent new` wrote, not a choice. A BOT_CMD the owner edited is never overridden; it is kept and a
+ * warning says it looks like the wrong tool's. The SDK harness never evaluates BOT_CMD.
+ */
+export function launchCmdOf(raw: EnvRecord, harness: Harness): { cmd: string; warning?: string } {
+  const set = raw.BOT_CMD?.trim()
+  if (!set) return { cmd: harness.defaultCmd }
+  if (harness.kind === 'claude-code' || harness.kind === 'claude-agent-sdk') return { cmd: set }
+  if (set.split(/\s+/)[0] !== 'claude') return { cmd: set }
+  if (isStockClaudeCmd(set)) return { cmd: harness.defaultCmd }
+  return {
+    cmd: set,
+    warning: `${HARNESS_KEY}=${raw[HARNESS_KEY]} (${harness.label}) but BOT_CMD launches Claude Code and was edited by hand, so it is used as written. Remove BOT_CMD to launch ${harness.label}, or set ${HARNESS_KEY} to claude-code.`,
+  }
+}
