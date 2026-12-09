@@ -24,6 +24,7 @@
 // is plain (never markers, links or HTML) and attachments are names only.
 
 import { useBotLabel } from '../useBotLabel.ts'
+import { visibleViewportBox } from '../visible-viewport.ts'
 import { BotPicture } from './BotPicture.tsx'
 import {
   Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
@@ -1282,12 +1283,15 @@ export function ChatThread({
     const apply = () => {
       raf = 0
       const vv = window.visualViewport
-      const unzoomed = vv && Math.abs(vv.scale - 1) < 0.01
-      const vh = unzoomed ? vv.height : window.innerHeight
-      const vTop = unzoomed ? vv.offsetTop : 0
+      const box = visibleViewportBox({
+        layoutHeight: window.innerHeight,
+        height: vv?.height,
+        offsetTop: vv?.offsetTop,
+        scale: vv?.scale,
+      })
       const r = sc.getBoundingClientRect()
       const below = root.getBoundingClientRect().bottom - r.bottom
-      const h = Math.max(FIT_MIN_PX, Math.floor(vh * FIT_MIN_SHARE), Math.floor((vTop + vh) - r.top - below - 8))
+      const h = Math.max(FIT_MIN_PX, Math.floor(box.height * FIT_MIN_SHARE), Math.floor((box.top + box.height) - r.top - below - 8))
       const px = `${h}px`
       if (sc.style.height !== px) { sc.style.height = px; sc.style.maxHeight = 'none' }
       if (pinned.current) sc.scrollTop = sc.scrollHeight

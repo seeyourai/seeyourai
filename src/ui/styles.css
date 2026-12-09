@@ -56,6 +56,13 @@
   --radius: 10px;
   --radius-sm: 6px;
 
+  /* Safe-area insets: one source of truth so every screen, overlay, sheet and header
+   * clears the notch / Dynamic Island and home indicator uniformly. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
   /* shadcn/ui's semantic tokens (components/ui/, mapped to utilities in tailwind.css), in terms of the
    * palette above, so the brand stays this one: dark surfaces, the orange -> pink primary (the default
    * Button paints the gradient; --primary is its solid end, for rings and text). --border and --radius
@@ -151,6 +158,8 @@
   --sidebar-primary-foreground: #fff;
 }
 
+html.vv-keyboard { --safe-bottom: 0px; }
+
 * { box-sizing: border-box; }
 
 html, body {
@@ -169,8 +178,9 @@ code, pre, .mono { font-family: var(--mono); }
 
 /* ---------- app shell (components/AppLayout.tsx): the bot list down the left of a wide screen, a header with a Menu below that ---------- */
 
-.shell { display: flex; min-height: 100vh; }
+.shell { display: flex; min-height: var(--vvh, 100dvh); }
 .app { flex: 1 1 auto; min-width: 0; max-width: 1400px; margin: 0 auto; padding: 22px 24px 64px; }
+.shell.embed .app { padding-top: max(12px, var(--safe-top)); padding-bottom: max(12px, var(--safe-bottom)); }
 
 /* The bot list (components/BotSidebar.tsx, shadcn's Sidebar): its look is utilities; these are the old-CSS parts in it.
    The wordmark at its top loses its descriptor, and its name too when the list is folded to pictures. */
@@ -243,26 +253,26 @@ code, pre, .mono { font-family: var(--mono); }
 .page-crumb [aria-current] { color: var(--text); font-weight: 600; }
 
 /* Setup has the header at every width, with the brand and no Menu. */
-.shell.bare .topbar { display: flex; margin: -22px -24px 16px; padding: max(6px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) 6px max(24px, env(safe-area-inset-left)); }
+.shell.bare .topbar { display: flex; margin: -22px -24px 16px; padding: calc(6px + var(--safe-top)) max(24px, var(--safe-right)) 6px max(24px, var(--safe-left)); }
 
 /* Below 1024px there is no column of bots: the header (with its Menu, which opens the same list) takes its
    place (hooks/use-mobile.ts has the same number). Stays in view as the page scrolls: the Menu is always one
    tap away. Above the page, under what pops over it (a modal is 60, the viewer 200, full-screen Talk 100). */
 @media (max-width: 1023px) {
-  .topbar { display: flex; position: sticky; top: 0; z-index: 25; background: var(--bg); margin: -22px -24px 16px; padding: max(6px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) 6px max(24px, env(safe-area-inset-left)); }
+  .topbar { display: flex; position: sticky; top: 0; z-index: 25; background: var(--bg); margin: -22px -24px 16px; padding: calc(6px + var(--safe-top)) max(24px, var(--safe-right)) 6px max(24px, var(--safe-left)); }
 }
 
 /* The phone breakpoint; there is no bar at the bottom. */
 @media (max-width: 859px) {
-  .app { padding: 0 14px calc(24px + env(safe-area-inset-bottom)); }
-  .topbar, .shell.bare .topbar { margin: 0 -14px 12px; padding: max(6px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) 6px max(14px, env(safe-area-inset-left)); }
+  .app { padding: 0 14px calc(24px + var(--safe-bottom)); }
+  .topbar, .shell.bare .topbar { margin: 0 -14px 12px; padding: calc(6px + var(--safe-top)) max(14px, var(--safe-right)) 6px max(14px, var(--safe-left)); }
   /* The descriptor beside the name is desktop chrome; on a phone the current view earns the space. */
   .wordmark .sub { display: none; }
   /* The week grid is for a wide screen; a phone has the list (/schedules/week still opens). */
-  /* Talk (the chat) is exactly as tall as the visible screen: the page does not scroll, the message list does.
-     dvh (vh first, for a browser without it) follows the address bar as it collapses; ChatThread's `fit` sizes
-     the list to what is left. The column scrolls only if something taller than the screen is open in it. */
-  .shell.talk-shell { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+  /* Talk (the chat) is pinned to the visible viewport just like chat-shell: the page does not scroll,
+     the message list does, and the composer rides directly above the software keyboard. */
+  html.talk-shell-on, html.talk-shell-on body { overflow: hidden; overscroll-behavior: none; }
+  .shell.talk-shell { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); min-height: 0; overflow: hidden; }
   .talk-shell .app { height: 100%; box-sizing: border-box; overflow-y: auto; overscroll-behavior: none; padding-bottom: 0; }
 }
 
@@ -271,8 +281,8 @@ code, pre, .mono { font-family: var(--mono); }
    scrolls on its own). A wide window is used: the page is not held to a column, and the messages keep a readable line.
    --vvh and --vv-top (set from visualViewport) pin the shell to the visible area above a phone's keyboard; dvh is the fallback. */
 html.chat-shell-on, html.chat-shell-on body { overflow: hidden; overscroll-behavior: none; }
-.shell.chat-shell { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: 100vh; height: 100dvh; height: var(--vvh, 100dvh); min-height: 0; overflow: hidden; }
-.chat-shell .app { height: 100%; box-sizing: border-box; max-width: none; display: flex; flex-direction: column; overflow: hidden; overscroll-behavior: none; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+.shell.chat-shell { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); min-height: 0; overflow: hidden; }
+.chat-shell .app { height: 100%; box-sizing: border-box; max-width: none; display: flex; flex-direction: column; overflow: hidden; overscroll-behavior: none; padding-bottom: max(8px, var(--safe-bottom)); }
 .chat-shell .app > * { flex: none; }
 .chat-shell .app > .chat-thread, .chat-shell .app > div:has(.chat-thread) { flex: 1 1 0; min-height: 0; }
 .chat-shell div:has(> .chat-thread) > :not(.chat-thread) { flex: none; }
@@ -570,7 +580,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
   --psdk-raised: var(--raised); --psdk-border: var(--border); --psdk-border-soft: var(--border-soft); --psdk-radius: var(--radius);
 }
 /* Live talk's mic-on sign stays on screen while the page scrolls under it. */
-.talk-sign { position: sticky; bottom: max(8px, env(safe-area-inset-bottom)); z-index: 5; flex: none; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.talk-sign { position: sticky; bottom: max(8px, var(--safe-bottom)); z-index: 5; flex: none; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
 
 .talk { display: flex; flex-direction: column; gap: 14px; max-width: 680px; margin: 0 auto; }
 /* A desktop (useDesk's 860px): the page uses the width the Chat tab does (the app column's own cap), so the
@@ -841,7 +851,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 }
 /* Media viewer (MediaViewer.tsx): the stage takes the pointers (touch-action none, or the browser
    scrolls and zooms the page instead); the picture is moved by a transform set from script. */
-.chat-viewer { position: fixed; inset: 0; z-index: 200; }
+.chat-viewer { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); z-index: 200; }
 .chat-viewer-stage {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden;
   padding: 56px 8px 24px; box-sizing: border-box; background: rgba(0,0,0,var(--viewer-alpha, .92));
@@ -852,11 +862,11 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .chat-viewer-bad { color: #fff; text-align: center; display: flex; flex-direction: column; gap: 6px; padding: 24px; }
 .chat-viewer-bar {
   position: absolute; top: 0; left: 0; right: 0; z-index: 2; display: flex; align-items: center; gap: 8px; pointer-events: none;
-  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+  padding: calc(8px + var(--safe-top)) max(12px, var(--safe-right)) 8px max(12px, var(--safe-left));
   background: linear-gradient(rgba(0,0,0,.6), transparent);
 }
 .chat-viewer-count { flex: 1; color: #fff; font-variant-numeric: tabular-nums; }
-.chat-viewer-over { position: absolute; z-index: 3; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; cursor: default; }
+.chat-viewer-over { position: absolute; z-index: 3; left: 16px; right: 16px; bottom: max(16px, var(--safe-bottom)); max-width: 640px; margin: 0 auto; cursor: default; }
 /* Albums: 2 side by side, 3 = one wide over two, 4+ = 2x2 with "+N" on the last. */
 .chat-album { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 280px; max-width: 100%; margin: 2px 0; border-radius: 10px; overflow: hidden; }
 .chat-album-tile { position: relative; display: block; min-width: 0; padding: 0; border: 0; overflow: hidden; background: var(--surface); cursor: zoom-in; aspect-ratio: 1; color: var(--text); }
@@ -1000,7 +1010,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .chat-thread.fit .chat-dock { display: block; position: sticky; bottom: 0; z-index: 3; background: var(--bg); }
 .chat-thread.fit .chat-composer {
   background: var(--bg);
-  padding: 6px 0 max(6px, env(safe-area-inset-bottom));
+  padding: 6px 0 max(6px, var(--safe-bottom));
 }
 .talk-full .chat-dock { flex: none; }
 /* Full screen (owner /talk, talk AND chat): a fixed overlay — never the
@@ -1010,9 +1020,9 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .talk-body, .talk-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 html.talk-full-on, html.talk-full-on body { overflow: hidden; overscroll-behavior: none; }
 .talk-full {
-  position: fixed; left: 0; right: 0; top: 0; height: 100dvh; z-index: 100;
+  position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vvh, 100dvh); z-index: 100;
   display: flex; flex-direction: column; gap: 8px; background: var(--bg);
-  padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  padding: calc(8px + var(--safe-top)) max(10px, var(--safe-right)) max(8px, var(--safe-bottom)) max(10px, var(--safe-left));
 }
 .talk-full-exit {
   min-height: 44px; min-width: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border); flex: none;
@@ -1144,3 +1154,9 @@ html.canvas-peek .chat-jump { bottom: 76px; }
 
 /* Terminal: the line that says how to open the same session at a terminal. */
 .attach-cmd { background: var(--raised); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+
+/* A phone's chat is the whole screen: no box around the message list (it doubled the frame and
+   spent the narrow width on borders and gutters). */
+@media (max-width: 859px) {
+  .chat-shell .chat-scroll { border: 0; border-radius: 0; background: transparent; padding-inline: 2px; }
+}

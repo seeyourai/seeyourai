@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { visibleViewportBox } from '../src/ui/visible-viewport.ts'
+import { isSoftwareKeyboardOpen, visibleViewportBox } from '../src/ui/visible-viewport.ts'
 
 describe('visibleViewportBox', () => {
   test('full screen when keyboard is closed', () => {
@@ -57,5 +57,24 @@ describe('visibleViewportBox', () => {
       top: 0,
       height: 844,
     })
+  })
+})
+
+describe('isSoftwareKeyboardOpen', () => {
+  test('false when visualViewport matches layoutHeight or shrinks only for browser bars', () => {
+    expect(isSoftwareKeyboardOpen({ layoutHeight: 844, height: 844, offsetTop: 0, scale: 1 })).toBe(false)
+    expect(isSoftwareKeyboardOpen({ layoutHeight: 844, height: 780, offsetTop: 0, scale: 1 })).toBe(false)
+    expect(isSoftwareKeyboardOpen({ layoutHeight: 844 })).toBe(false)
+  })
+
+  test('true when visualViewport shrinks by at least 120px at scale 1', () => {
+    expect(isSoftwareKeyboardOpen({ layoutHeight: 844, height: 520, offsetTop: 324, scale: 1 })).toBe(true)
+    expect(isSoftwareKeyboardOpen({ layoutHeight: 844, height: 520, offsetTop: 0, scale: 1 })).toBe(true)
+  })
+
+  test('false when pinch-zoomed or given invalid numbers', () => {
+    expect(isSoftwareKeyboardOpen({ layoutHeight: 844, height: 422, offsetTop: 150, scale: 2 })).toBe(false)
+    expect(isSoftwareKeyboardOpen({ layoutHeight: 844, height: 0, offsetTop: 0, scale: 1 })).toBe(false)
+    expect(isSoftwareKeyboardOpen({ layoutHeight: 844, height: Number.NaN, offsetTop: 0, scale: 1 })).toBe(false)
   })
 })
