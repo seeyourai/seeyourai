@@ -511,7 +511,8 @@ describe('how a job runs', () => {
   test('the command line: one-off, no channels, no MCP, no plugins, nobody to ask', () => {
     const a = jobArgs('/opt/claude', '/w/jobs/j-abc123.settings.json')
     expect(a.slice(0, 2)).toEqual(['/opt/claude', '-p'])
-    for (const f of ['--safe-mode', '--strict-mcp-config', '--no-session-persistence', '--no-chrome']) expect(a).toContain(f)
+    for (const f of ['--strict-mcp-config', '--no-session-persistence', '--no-chrome']) expect(a).toContain(f)
+    expect(a).not.toContain('--safe-mode') // it would drop the job's own tool server
     expect(a[a.indexOf('--mcp-config') + 1]).toBe('{"mcpServers":{}}')
     expect(a[a.indexOf('--setting-sources') + 1]).toBe('')
     expect(a[a.indexOf('--settings') + 1]).toBe('/w/jobs/j-abc123.settings.json')
@@ -722,7 +723,7 @@ case "$PROMPT" in
     echo $$ > "$SEEN/main.pid"
     ;;
 esac
-echo '{"type":"system","subtype":"init"}'
+echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"job","status":"connected"}],"plugins":[],"tools":["Bash","mcp__job__ask"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"ANTHROPIC_API_KEY","claude_code_version":"2.1.341"}'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the card"}]}}'
 echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}'
 echo made > made-here.txt
@@ -1700,7 +1701,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
       expect(seen).toContain(`PWD:${join(await realpath(h.workerHome), 'jobs', id)}`)
       // A job for a bot comes with its agent package, fetched over the pinned connection, as a prompt file in a read-only folder outside the job's own; nothing else loads.
       for (const a of ['-p', '--strict-mcp-config', '--no-session-persistence']) expect(seen).toContain(`ARG:${a}\n`)
-      expect(seen).toContain('ARG:--safe-mode\n')
+      expect(seen).not.toContain('ARG:--safe-mode')
       expect(seen).toContain('ARG:--setting-sources\nARG:\n')
       expect(seen).toContain('ARG:--append-system-prompt-file\n')
       expect(seen).not.toContain('ARG:--channels')

@@ -20,6 +20,27 @@ export interface JobPackage {
   bytes: number
 }
 
+/** A question a job asked its agent (job-tools.ts): open until answered. */
+export interface JobQuestion {
+  id: string
+  text: string
+  askedAt: number
+  /** It asked for a secret (a password, token, key, login): never auto-answered; an alarm is on the card. */
+  alarm?: true
+  answer?: string
+  answeredAt?: number
+  /** Who answered: the agent, the owner, or how (mail, answer command). */
+  answeredBy?: string
+}
+
+/** What a job proposed to its agent (the content went by mail; only this stays on the job). */
+export interface JobProposal {
+  kind: 'skill' | 'note'
+  name: string
+  bytes: number
+  at: number
+}
+
 /** The parts of a job the record needs: a job, as the dashboard receives it, fits. */
 export interface RunRecordJob {
   id: string
@@ -44,6 +65,11 @@ export interface RunRecordJob {
   outcome?: JobOutcome
   /** The agent package it was sent, when it had one. */
   package?: JobPackage
+  /** Questions the job asked, in order (job-tools.ts). */
+  questions?: JobQuestion[]
+  proposals?: JobProposal[]
+  /** Waiting on an answer right now (derived: an open question and the job still open). */
+  blocked?: boolean
 }
 
 /** The record's runner label for a harness setting (none = Claude Code, the default); a harness it does not know is undefined, never guessed. */
@@ -55,7 +81,8 @@ export function withRunRecord<T extends RunRecordJob>(j: T): T {
   const ended = j.status === 'done' || j.status === 'failed' || j.status === 'cancelled'
   const outcome = j.outcome ?? (ended ? (j.status === 'done' ? 'done' : j.status === 'failed' ? 'failed' : 'interrupted') : undefined)
   const runner = j.runner ?? runnerOf(j.harness)
-  return { ...j, ...(runner ? { runner } : {}), ...(agent ? { agent } : {}), ...(outcome ? { outcome } : {}) }
+  const blocked = !ended && !!j.questions?.some(q => q.answer === undefined)
+  return { ...j, ...(runner ? { runner } : {}), ...(agent ? { agent } : {}), ...(outcome ? { outcome } : {}), ...(blocked ? { blocked: true } : {}) }
 }
 
 /** The worker name of this computer's own job runner (a valid worker name, never enrollable): jobs on the primary itself. */

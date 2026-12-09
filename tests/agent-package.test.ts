@@ -302,11 +302,11 @@ describe('unpacking is strict', () => {
 })
 
 describe('how the job loads it', () => {
-  test('always safe mode and no setting source; a package is only a prompt file outside the job folder', () => {
+  test('no setting source, only the job\'s own MCP server, and no safe mode (it would drop that server); a package is only a prompt file outside the job folder', () => {
     const plain = jobArgs('claude', '/s.json')
     const withP = jobArgs('claude', '/s.json', undefined, '/home/jobs/.package/j-1/SYSTEM_PROMPT.md')
     for (const a of [plain, withP]) {
-      expect(a).toContain('--safe-mode')
+      expect(a).not.toContain('--safe-mode')
       expect(a[a.indexOf('--setting-sources') + 1]).toBe('')
       expect(a).not.toContain('project')
       for (const keep of ['--strict-mcp-config', '--no-session-persistence', '--no-chrome', '--permission-mode']) expect(a).toContain(keep)
@@ -320,7 +320,7 @@ describe('how the job loads it', () => {
     expect(withP[withP.indexOf('--tools') + 1]).toBe('Bash,Read,Edit,Write,Glob,Grep')
     const cmd = buildJobCommand({ harness: 'claude', bin: 'claude', prompt: 'p', settingsFile: '/s', ambient: {}, promptFile: '/p/SYSTEM_PROMPT.md' })
     expect(cmd.args).toContain('--append-system-prompt-file')
-    expect(cmd.args).toContain('--safe-mode')
+    expect(cmd.args).not.toContain('--safe-mode')
   })
 
   test('the package folder is readable and never writable, by permission and by sandbox', () => {
@@ -370,6 +370,7 @@ PROMPT=$(cat)
 prev=; PF=; for a in "$@"; do [ "$prev" = --settings ] && cp "$a" "$SEEN/settings.json"; [ "$prev" = --append-system-prompt-file ] && PF=$a; prev=$a; done
 PD=$(dirname "$PF")
 { printf 'ARG:%s\\n' "$@"; echo "PWD:$(pwd)"; echo "LS:"; (cd "$(pwd)" && find . | sort); echo "PKG:"; (cd "$PD" && find . -type f | sort); echo "PROMPT-FILE:"; cat "$PF"; if (echo x > "$PD/new.txt") 2>/dev/null; then echo "PKG-WRITABLE"; else echo "PKG-READONLY"; fi; } > "$SEEN/seen.tmp" && mv "$SEEN/seen.tmp" "$SEEN/seen.txt"
+echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"job","status":"connected"}],"plugins":[],"tools":["Bash","mcp__job__ask"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"ANTHROPIC_API_KEY","claude_code_version":"2.1.341"}'
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
 `)
     await chmod(p, 0o755)
@@ -412,12 +413,12 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     expect((await readdir(join(t.home, 'jobs'))).some(n => n.endsWith('.package.tar.gz'))).toBe(true)
     await until(() => t.states.includes(`${id}:cleaned`), 'the job to finish')
     const seen = await readFile(join(t.scratch, 'seen.txt'), 'utf8')
-    // Nothing from the package is in (or read from) the job's own folder: safe mode, no setting source, one prompt file.
-    expect(seen).toContain('ARG:--safe-mode\n')
+    // Nothing from the package is in (or read from) the job's own folder: no setting source, strict MCP, one prompt file.
+    expect(seen).not.toContain('ARG:--safe-mode')
     expect(seen).toContain('ARG:--setting-sources\nARG:\n')
     expect(seen).not.toContain('ARG:project')
     expect(seen).toMatch(/ARG:--append-system-prompt-file\nARG:\S+\/\.package\/j-[a-z0-9]+\/SYSTEM_PROMPT\.md\n/)
-    expect(seen).toMatch(/LS:\n\.\nPKG:/)
+    expect(seen).toMatch(/LS:\n\.\nPKG:/) // nothing in the job folder: the job tools talk through the run folder
     const pkg = seen.slice(seen.indexOf('PKG:'), seen.indexOf('PROMPT-FILE:'))
     for (const f of ['./AGENTS.md', './card.md', './manifest.json', './memory/tomato-plan.md', './skills/garden-log/SKILL.md']) expect(pkg).toContain(`\n${f}\n`)
     expect(seen).toContain('Rule one: be kind.')
@@ -534,7 +535,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     expect(await t.jobs.get(made.job.id)).toMatchObject({ status: 'failed', result: expect.stringContaining('too old to read one') })
     const again = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'Plan', askedBy: 'helperbot', buildPackage: id => buildAgentPackage(t.agent, undefined, [], { jobId: id, now: t.now }) })
     if (!again.ok) throw new Error(again.error)
-    const next = await call('/api/worker/next', { 'x-worker-features': 'package' })
+    const next = await call('/api/worker/next', { 'x-worker-features': 'package,job-tools' })
     const nb = (await next.json()) as { job: { id: string; jobKey: string; package: { sha256: string } } }
     expect(nb.job.package.sha256).toBe(again.job.package!.sha256)
     expect((await call(`/api/worker/jobs/${nb.job.id}/package`)).status).toBe(404)

@@ -21,7 +21,10 @@ import { repoVersion } from '../lib/core/release-version.ts'
 import { createNodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { newWorkerKeys, parseJoinLink, pinnedTls, probeCert, signWorkerRequest } from '../lib/jobs/worker-trust.ts'
 import { DEFAULT_OLLAMA_URL, providerUrl } from '../lib/bot/provider.ts'
-import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jobSettings } from '../lib/jobs/job-command.ts'
+import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jobSettings, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
+import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
+import { checkInit } from '../lib/jobs/init-guard.ts'
+import type { ToolResult } from '../lib/jobs/job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobPackage } from '../lib/jobs/job-store.ts'
 import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage } from '../lib/jobs/agent-package.ts'
 import { commandProof, COMMAND_NONCE_RE, describeCommand, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
@@ -58,6 +61,7 @@ export interface PrimaryFile {
 export const primaryPath = (home: string): string => join(home, 'worker', 'primary.json')
 export const workerPausedPath = (home: string): string => join(home, 'worker', 'paused')
 export const workerManageLogPath = (home: string): string => join(home, 'worker', 'manage.log')
+const INIT_WAIT_MS = 45_000
 const runDir = (home: string) => join(home, 'worker', 'run')
 
 export async function isWorkerPaused(home: string): Promise<boolean> {
@@ -280,6 +284,10 @@ export interface RunDeps {
   waitS?: number
   /** Management command handlers (executed outside the job sandbox). */
   manage?: WorkerManageDeps
+  /** Call `fn` every so often to serve the job's tool calls (default every 200 ms); returns how to stop. A test calls it by hand. */
+  bridgeEvery?: (fn: () => void) => () => void
+  /** The argv that starts `seeyourai internal job-tools` (default: this seeyourai); `null` = give jobs no tool server (tests). */
+  toolServer?: readonly string[] | null
 }
 
 export interface WorkerManageDeps {
@@ -316,6 +324,8 @@ export interface JobLink {
   finish(body: { status: string; result: string; exitCode: number | null }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
+  /** One call of the job's tool server (lib/jobs/job-tools.ts), sent to the primary with the job's key. */
+  tool?(call: unknown): Promise<ToolResult>
 }
 
 export interface WorkerJobPayload {
@@ -373,7 +383,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (!await stillPrimary()) return
       let res: Response
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { signal: loopAc.signal, headers: { 'x-worker-features': 'package' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { signal: loopAc.signal, headers: { 'x-worker-features': 'package,job-tools' } })
       } catch (e) {
         if (loopAc.signal.aborted) return
         log(`cannot reach the primary (${e instanceof Error ? e.message : String(e)}); trying again in 15 s`)
@@ -509,6 +519,12 @@ function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDep
       return { cancel: b?.cancel === true }
     },
     finish: async body => { await f(`${base}/finish`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) }) },
+    tool: async call => {
+      const res = await f(`${base}/tool`, { method: 'POST', headers, body: JSON.stringify(call), signal: AbortSignal.timeout(50_000) })
+      const b = (await res.json().catch(() => null)) as Record<string, unknown> | null
+      if (res.ok && b && b.ok === true) return b as ToolResult
+      return { ok: false, error: typeof b?.error === 'string' ? b.error : `the primary answered ${res.status}`, status: res.status }
+    },
     fetchPackage: async () => {
       const res = await f(`${base}/package`, { method: 'GET', headers: { 'x-job-key': job.jobKey }, signal: AbortSignal.timeout(30_000) })
       if (!res.ok) return null
@@ -550,7 +566,7 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
     }
   }
   for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
-    if (/^j-[a-z0-9]+\.(settings\.json|claude)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
+    if (/^j-[a-z0-9]+\.(settings\.json|claude|bridge)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -625,10 +641,25 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
       }
     }
 
+    // The job's tool server (ask, propose, note, link, done), for Claude Code and Ollama jobs: it talks to the runner
+    // through a folder inside the job folder, and the runner sends its calls to the primary with the job's key.
+    let toolServer: JobToolServer | undefined
+    let bridge: ReturnType<typeof bridgeRunner> | undefined
+    if ((harness === 'claude' || harness === 'ollama') && link.tool && d.toolServer !== null) {
+      const argv = d.toolServer ?? [...defaultSelfRun(d), 'internal', 'job-tools']
+      await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
+      // The bridge is in the run folder too: the job's sandbox cannot write there, so it cannot forge a request or an answer.
+      const bdir = join(runDir(d.home), `${job.id}.bridge`)
+      await rm(bdir, { recursive: true, force: true }).catch(() => {})
+      await mkdir(bdir, { recursive: true, mode: 0o700 })
+      toolServer = toolServerCommand({ runDir: runDir(d.home), argv, bridgeDir: bdir, ...(d.toolServer ? {} : { emptyConfig: '/dev/null' }) })
+      bridge = bridgeRunner(bdir, call => link.tool!(call))
+    }
+
     const real = async (p: string) => realpath(p).catch(() => p)
     const privateDirs = privatePlaces({ jobDir: dir, userHome: await real(d.userHome), seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? [])] })
     await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
-    await writeFileAtomic(settingsFile, JSON.stringify(jobSettings({ jobDir: dir, privateDirs, ...(pkgDir ? { packageDir: pkgDir } : {}) }), null, 2), { mode: 0o600 })
+    await writeFileAtomic(settingsFile, JSON.stringify(jobSettings({ jobDir: dir, privateDirs, ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer }), null, 2), { mode: 0o600 })
     if (harness === 'ollama') await mkdir(ollamaConfigDir, { recursive: true, mode: 0o700 })
 
     const cmd = buildJobCommand({
@@ -639,6 +670,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
       model: job.model,
       ambient: d.env,
       promptFile,
+      ...(toolServer ? { toolServer } : {}),
       ollama: harness === 'ollama' ? { url: resolved.ollamaUrl!, configDir: ollamaConfigDir } : undefined,
     })
     const child = spawn(cmd.args[0]!, cmd.args.slice(1), { cwd: dir, env: cmd.env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -650,8 +682,8 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     if (cmd.stdin !== undefined) child.stdin.end(cmd.stdin)
     else child.stdin.end()
     d.onState?.({ job: job.id, state: 'started', pid: child.pid })
-    let killedFor: 'cancel' | 'revoked' | 'timeout' | null = null
-    const kill = (why: 'cancel' | 'revoked' | 'timeout') => {
+    let killedFor: 'cancel' | 'revoked' | 'timeout' | 'guard' | null = null
+    const kill = (why: 'cancel' | 'revoked' | 'timeout' | 'guard') => {
       if (killedFor) return
       killedFor = why
       // The whole process group: the harness and anything it started.
@@ -685,7 +717,31 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     let resultText = ''
     let resultOk: boolean | null = null
     const plainOut: string[] = []
+    let initSeen = false
+    let guardWhy = ''
+    const guardStop = (why: string) => {
+      guardWhy = `stopped: Claude Code loaded more than it was asked to (${why})`
+      log(`job ${job.id}: ${guardWhy}`)
+      kill('guard')
+    }
     const handleLine = (line: string): boolean => {
+      // The first start-up report is checked against what we asked for; anything else loaded stops the job.
+      // Nothing but system notices may come before it (a real run starts with a UI notice), and it must come.
+      if ((harness === 'claude' || harness === 'ollama') && !initSeen) {
+        let o: Record<string, unknown> | null = null
+        try { const v = JSON.parse(line); if (v && typeof v === 'object') o = v as Record<string, unknown> } catch { /* not JSON */ }
+        if (o) {
+          if (o.type === 'system' && o.subtype === 'init') {
+            initSeen = true
+            const c = checkInit(o, { withTools: !!toolServer })
+            if (typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${o.claude_code_version.slice(0, 40)}` })
+            if (!c.ok) { guardStop(c.why); return false }
+          } else if (o.type !== 'system') {
+            guardStop('the first event was not the start-up report')
+            return false
+          }
+        }
+      }
       const p = parseStreamLine(line)
       if (p.kind !== 'none') {
         if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultOk = p.ok }
@@ -729,9 +785,13 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     const started = now()
     const stopBeat = (d.beat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => {
       if (now() - started > job.timeoutSec * 1000) kill('timeout')
+      if (!initSeen && (harness === 'claude' || harness === 'ollama') && now() - started > INIT_WAIT_MS) guardStop('no start-up report within 45 seconds')
       void flush()
     })
+    const stopBridge = bridge ? (d.bridgeEvery ?? ((fn: () => void) => { const t = setInterval(fn, 200); return () => clearInterval(t) }))(() => { void bridge!.tick() }) : () => {}
     const code = await exited
+    stopBridge()
+    await bridge?.idle(10_000)
     stopBeat()
     d.signal?.removeEventListener('abort', onAbort)
     if (partial) {
@@ -744,14 +804,14 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
       const text = resultText || (plainOut.length ? plainOut.join('\n').slice(0, MAX_RESULT_BYTES) : '')
       const hasOutput = text.trim().length > 0
       const ok = !killedFor && (resultOk !== null ? resultOk && code === 0 : code === 0) && hasOutput
-      const status = killedFor ? (killedFor === 'timeout' ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
+      const status = killedFor ? (killedFor === 'timeout' || killedFor === 'guard' ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
       const tail = stderrTail.trim().slice(-500)
       const failMsg = code !== 0
         ? `${harness} exited ${code ?? 'abnormally'}${tail ? `: ${tail}` : ''}`
         : tail
           ? `${harness} printed nothing: ${tail}`
           : `${harness} printed nothing; is it signed in / installed?`
-      const result = hasOutput ? text : (status === 'failed' ? failMsg : '')
+      const result = killedFor === 'guard' ? guardWhy : hasOutput ? text : (status === 'failed' ? failMsg : '')
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
       await link.finish({ status, result, exitCode: code })
         .catch(e => log(`job ${job.id}: could not report the end (${e instanceof Error ? e.message : String(e)})`))
@@ -759,6 +819,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, l
     }
   } finally {
     await rm(settingsFile, { force: true }).catch(() => {})
+    await rm(join(runDir(d.home), `${job.id}.bridge`), { recursive: true, force: true }).catch(() => {})
     if (harness === 'ollama') await rm(ollamaConfigDir, { recursive: true, force: true }).catch(() => {})
     if (pkgDir) await removePackageDir(d, job.id, log)
     const r = await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot)

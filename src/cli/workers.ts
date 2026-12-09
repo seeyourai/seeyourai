@@ -102,6 +102,7 @@ const job: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai job run --on WORKER [--repo URL [--ref BRANCH]] [--harness claude|antigravity|grok|codex|ollama] [--model M] [--card ID] [--memory a,b] [--timeout 30m] [--detach] "PROMPT"  [whole computer]',
+    '  seeyourai job answer ID "TEXT" [--question q1]   answer a blocked job\'s question (the job carries on)',
     '  seeyourai job package AGENT [--card ID] [--memory a,b]   list what a job would be sent of the agent (instructions, skills, card, chosen notes), without sending it',
     '  seeyourai job logs ID [--follow] | status ID | cancel ID | list [--card ID]   follow, check, stop or list jobs',
   ],

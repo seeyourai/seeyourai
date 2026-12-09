@@ -1,0 +1,57 @@
+// A job's first `system/init` stream line says what Claude Code actually loaded. The job's folder is
+// not trusted, so the runner checks that line against what we asked for and stops the job at once
+// (fail closed) if anything else came in: another MCP server, a plugin that is not built in, a tool we
+// did not allow, a skill or command we do not know, no sandbox, or a key helper program.
+
+import { JOB_TOOLS, JOB_TOOLS_SERVER_NAME } from './job-command.ts'
+
+/** What Claude Code 2.1.x ships with. A name outside these lists means something came from outside. */
+export const BUNDLED_SKILLS = new Set([
+  'deep-research', 'dataviz', 'update-config', 'verify', 'debug', 'code-review', 'simplify', 'batch', 'fewer-permission-prompts',
+  'doctor', 'loop', 'claude-api', 'workflow-authoring', 'run', 'run-skill-generator', 'plugin-authoring', 'schedule', 'init', 'security-review',
+  'keybindings-help', 'steward', 'ship-local', 'claude-approvals', 'computer-use', 'claude-in-chrome',
+])
+export const BUNDLED_COMMANDS = new Set([
+  ...BUNDLED_SKILLS,
+  'agents', 'auto-mode-setup', 'autocompact', 'clear', 'color', 'compact', 'config', 'output-style', 'context', 'effort', 'fast', 'focus',
+  'heapdump', 'mcp', 'model', '__remote-workflow', 'workflow-launch-exec', 'reload-plugins', 'reload-skills', 'rename', 'usage', 'insights',
+  'recap', 'goal', 'list-agents', 'team-onboarding', 'help', 'cost', 'status', 'resume', 'review', 'login', 'logout', 'memory', 'permissions', 'plugin',
+  'add-dir', 'bug', 'export', 'hooks', 'ide', 'pr-comments', 'release-notes', 'terminal-setup', 'vim', 'tasks', 'rewind', 'btw', 'copy', 'diff',
+])
+export const BUNDLED_AGENTS = new Set(['claude', 'Explore', 'general-purpose', 'Plan', 'statusline-setup', 'claude-code-guide', 'web-fetch'])
+
+export type InitCheck = { ok: true } | { ok: false; why: string }
+
+const names = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => (typeof x === 'string' ? x : String((x as { name?: unknown })?.name ?? '?'))) : [])
+
+/** Check a parsed init event. `withTools`: the job's own tool server is expected, and is the only server allowed. */
+export function checkInit(init: Record<string, unknown>, o: { withTools: boolean }): InitCheck {
+  const ver = typeof init.claude_code_version === 'string' ? init.claude_code_version.slice(0, 40) : 'this version'
+  const added = (what: string, list: string[]): InitCheck => ({ ok: false, why: `Claude Code ${ver} added ${what} ${list.slice(0, 5).map(x => `'${x}'`).join(', ')}; update the allowlist in init-guard.ts` })
+  const bad = (why: string): InitCheck => ({ ok: false, why })
+  const servers = Array.isArray(init.mcp_servers) ? init.mcp_servers as Array<{ name?: unknown; status?: unknown }> : null
+  if (!servers) return bad('the start-up report has no MCP server list')
+  if (o.withTools) {
+    if (servers.length !== 1 || servers[0]?.name !== JOB_TOOLS_SERVER_NAME || servers[0]?.status !== 'connected') {
+      return bad(`MCP servers were ${servers.map(s => `${String(s?.name)}:${String(s?.status)}`).join(', ') || 'none'}, not only the job server connected`)
+    }
+  } else if (servers.length) return bad(`an MCP server was loaded: ${names(servers).join(', ')}`)
+  const plugins = Array.isArray(init.plugins) ? init.plugins as Array<{ path?: unknown; name?: unknown }> : null
+  if (!plugins) return bad('the start-up report has no plugin list')
+  const outside = plugins.filter(p => p?.path !== 'builtin')
+  if (outside.length) return bad(`a plugin that is not built in was loaded: ${names(outside).join(', ')}`)
+  const tools = names(init.tools)
+  const allowed = new Set(JOB_TOOLS.split(','))
+  const extra = tools.filter(t => !allowed.has(t) && !(o.withTools && t.startsWith(`mcp__${JOB_TOOLS_SERVER_NAME}__`)))
+  if (extra.length) return bad(`unexpected tools: ${extra.slice(0, 5).join(', ')}`)
+  const skills = names(init.skills).filter(s => !BUNDLED_SKILLS.has(s))
+  if (skills.length) return added('the skill', skills)
+  const cmds = names(init.slash_commands).filter(s => !BUNDLED_COMMANDS.has(s))
+  if (cmds.length) return added('the slash command', cmds)
+  const agents = names(init.agents).filter(s => !BUNDLED_AGENTS.has(s))
+  if (agents.length) return added('the agent', agents)
+  if (init.sandbox_enabled !== true) return bad('the sandbox was not on')
+  if (init.permissionMode !== 'dontAsk') return bad(`the permission mode was ${String(init.permissionMode)}, not dontAsk`)
+  if (init.apiKeySource === 'apiKeyHelper') return bad('the key came from a helper program')
+  return { ok: true }
+}

@@ -2,7 +2,7 @@
 // jobs with no second computer. What the tests prove:
 //   - it is off until the owner turns it on, and only the owner (a signed-in session) can;
 //   - off, a job "on this computer" is refused; the name can never be enrolled as a worker;
-//   - on, a job runs through the SAME sandbox as a worker's: its own folder, --safe-mode, a short
+//   - on, a job runs through the SAME sandbox as a worker's: its own folder, no setting source, a short
 //     environment, nothing of the home; events and the result land on the job, and on its card;
 //   - cancel and timeout kill the whole process group; the cap on jobs at once holds;
 //   - the run record names it "this computer"; turning it off ends the jobs still waiting.
@@ -50,7 +50,7 @@ prev=; for a in "$@"; do [ "$prev" = --settings ] && cp "$a" "$SEEN/settings.jso
 case "$PROMPT" in
   *HANG*) sleep 600 & echo $! > "$SEEN/child.pid" ;;
 esac
-echo '{"type":"system","subtype":"init"}'
+echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"job","status":"connected"}],"plugins":[],"tools":["Bash","mcp__job__ask"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"ANTHROPIC_API_KEY","claude_code_version":"2.1.341"}'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the card"}]}}'
 case "$PROMPT" in *HANG*) wait ;; esac
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Done. Opened https://example.com/pr/42 for review."}'
@@ -369,7 +369,7 @@ describe('the job CLI on this computer', () => {
 })
 
 describe('running a job here', () => {
-  test('same sandbox as a worker: own folder, safe mode, short env; result, run record and card', async () => {
+  test('same sandbox as a worker: own folder, no setting source, short env; result, run record and card', async () => {
     const t = await setup()
     await t.runner.startIfReady()
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'Look at it', card: { bot: 'helperbot', id: t.cardId }, askedBy: 'helperbot' })
@@ -387,7 +387,7 @@ describe('running a job here', () => {
     expect(deny).toContain(join(rh, 'jobs'))
     for (const i of [1, 2, 3]) expect(deny).toContain(join(rh, 'local-jobs', `run-${i}`))
     expect(deny.some(d => d === join(t.home, 'local-jobs', 'run-0') || id && d.endsWith(id))).toBe(false)
-    for (const a of ['-p', '--safe-mode', '--strict-mcp-config', '--no-session-persistence']) expect(seen).toContain(`ARG:${a}\n`)
+    for (const a of ['-p', '--strict-mcp-config', '--no-session-persistence']) expect(seen).toContain(`ARG:${a}\n`)
     for (const v of ['TELEGRAM_', 'SEEYOURAI_', 'GH_TOKEN', 'ANTHROPIC_', 'BOT_NAME']) expect([v, seen.includes(`ENV:${v}`)]).toEqual([v, false])
     expect(seen).not.toContain('fake-')
     // Its folder and settings file are gone (only the job records stay in jobs/).

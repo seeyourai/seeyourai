@@ -6,8 +6,8 @@
 // ends at once; a claimed or running one is told on its next heartbeat reply and ends when the
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
-import { runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobRunner } from './run-record.ts'
-export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobPackage, type JobRunner } from './run-record.ts'
+import { runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner } from './run-record.ts'
+export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner } from './run-record.ts'
 
 export type JobStatus = 'queued' | 'claimed' | 'running' | 'done' | 'failed' | 'cancelled'
 export const FINAL: readonly JobStatus[] = ['done', 'failed', 'cancelled']
@@ -100,6 +100,10 @@ export interface Job {
   outcome?: JobOutcome
   /** The agent package sent with it (hash, files, bytes); the package itself is deleted when the job ends. */
   package?: JobPackage
+  /** What the job asked and proposed through its tools (job-tools.ts); counts are the limits' memory. */
+  questions?: JobQuestion[]
+  proposals?: JobProposal[]
+  toolUse?: { ask: number; propose: number; note: number; link: number; total: number }
 }
 
 export type Step<T = Job> = { ok: true; job: T } | { ok: false; error: string; status: number }

@@ -89,6 +89,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     },
     finish: async body => { await o.jobs.finish(id, LOCAL_WORKER, jobKey, body) },
     fetchPackage: () => o.jobs.getPackage(id, LOCAL_WORKER, jobKey),
+    tool: call => o.jobs.tool(id, LOCAL_WORKER, jobKey, call),
   })
 
   const pidDir = join(o.home, 'local-jobs', 'pids')

@@ -136,6 +136,17 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       const id = rest[0] ?? (() => { throw new Stop('which job? seeyourai job status <id>') })()
       const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
       d.write(`${statusLine(job)}\n`)
+      for (const q of job.questions ?? []) d.write(`  ${q.id}${q.alarm ? ' ALARM (asked for a secret)' : ''}: ${q.text.replace(/\s+/g, ' ').slice(0, 200)}${q.answer !== undefined ? `\n    answered by ${q.answeredBy ?? '?'}: ${q.answer.replace(/\s+/g, ' ').slice(0, 200)}` : '\n    (open)'}\n`)
+      return 0
+    }
+    case 'answer': {
+      const f = flags(rest, ['question', 'bot'], [])
+      const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job answer <id> "<answer>"') })()
+      const text = f.pos.slice(1).join(' ')
+      if (!text.trim()) throw new Stop('what is the answer? seeyourai job answer <id> "<answer>"')
+      const bot = f.v.bot ?? d.env.BOT_NAME
+      const r = await api('POST', `/api/jobs/${encodeURIComponent(id)}/answer`, { text, ...(f.v.question ? { question: f.v.question } : {}), ...(bot ? { bot } : {}) })
+      d.write(`answered ${String(r.question)} of ${id}; it carries on\n`)
       return 0
     }
     case 'cancel': {
@@ -154,12 +165,13 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       return 0
     }
   }
-  throw new Stop(`job: unknown verb '${verb}' (run|package|logs|status|cancel|list)`)
+  throw new Stop(`job: unknown verb '${verb}' (run|package|logs|status|answer|cancel|list)`)
 }
 
 export function statusLine(j: Job): string {
   const card = j.card ? ` card ${j.card.id}` : ''
-  const why = j.reason && j.status !== 'done' ? ` (${j.reason})` : ''
+  const open = (j.questions ?? []).filter(q => q.answer === undefined).length
+  const why = (j.reason && j.status !== 'done' ? ` (${j.reason})` : '') + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
   return `${j.id}  ${j.status}${why}  on ${j.worker}${card}  ${new Date(j.createdAt).toISOString().replace('T', ' ').slice(0, 16)}${pkg}`
 }
