@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance'].includes(args[0] ?? ''),
+  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -158,6 +158,12 @@ async function cmdInternal(args: string[]): Promise<void> {
         : undefined
       await runWatchdogLoop(ctx, log, { version: harnessVersion(), kind: binary ? 'binary' : 'source', path: binary ? process.execPath : SELF_HARNESS, at: new Date().toISOString() }, reload)
       return
+    }
+    // A Claude Agent SDK agent's runner, started by its watchdog (sdk-watchdog.ts) in its pane.
+    case 'sdk-runner': {
+      const { runSdkRunner } = await import('../commands/sdk-runner.ts')
+      const binary = isCompiledPath(fileURLToPath(import.meta.url))
+      process.exit(await runSdkRunner(ctx, makeLogger(ctx.logFile, true), { binary: binary ? process.execPath : null }))
     }
     case 'notify-restart':
       await notifyRestart(ctx)

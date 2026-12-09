@@ -6,10 +6,11 @@
 
 import { randomBytes } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
-import { botRoster, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { botRoster, botsDirOf, readDeclared, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { isTerminalKey } from '../lib/system/terminal-keys.ts'
 import { attachCommand } from '../lib/system/tmux-attach.ts'
 import { capturePane, killSession, listSessions, newSession, sendEnter, sendKeysLiteral, sendTerminalKey } from '../lib/system/tmux.ts'
+import { harnessOf } from '../lib/harness/harness.ts'
 import { authDir } from '../lib/access/auth-store.ts'
 import { failed, homeOf, knownBots, no, nostore, requirePower, type RouteCtx } from './route-kit.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
@@ -48,9 +49,11 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
   if (url.pathname === '/api/terminal/sessions') {
     try {
       const known = await botRoster(running)
+      // Which agents run on the Claude Agent SDK: they have a transcript, not a terminal.
+      const sdk = new Set(((await readDeclared(botsDirOf(homeOf(o)), { sort: true, unreadable: 'empty' }).catch(() => null)) ?? []).filter(d => harnessOf(d.env).harness.kind === 'claude-agent-sdk').map(d => d.name))
       const adhoc = (await listSessions()).filter(s => s.name.startsWith('adhoc-'))
       return Response.json(
-        { bots: known.map(b => ({ name: b.name, running: b.running })), adhoc },
+        { bots: known.map(b => ({ name: b.name, running: b.running, ...(sdk.has(b.name) ? { sdk: true as const } : {}) })), adhoc },
         nostore,
       )
     } catch (err) {

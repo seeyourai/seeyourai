@@ -15,6 +15,9 @@ import { tailFile } from '../lib/core/log.ts'
 import { sleep as realSleep } from '../lib/system/proc.ts'
 import { capturePane, hasSession, serverPath, sessionCreated } from '../lib/system/tmux.ts'
 import type { DeclaredBot } from './bot-lifecycle.ts'
+import { sdkReadiness } from '../lib/harness/sdk-ready.ts'
+import { parseSdkStatus, SDK_GENERATION, SDK_STATUS, sdkStatusCurrent, type SdkStatus } from '../lib/harness/sdk.ts'
+import { readFileSync } from 'node:fs'
 
 export interface ReadyDeps {
   hasSession?: typeof hasSession
@@ -27,6 +30,21 @@ export interface ReadyDeps {
   /** A service starts it, with a PATH that is not known here. */
   service?: boolean
   now?: () => number
+  /** A Claude Agent SDK agent's status snapshot and launch number (default: its .watchdog files). */
+  sdkStatus?: (dir: string) => { status: SdkStatus | undefined; generation: number | null }
+}
+
+const readText = (f: string): string | null => {
+  try {
+    return readFileSync(f, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+function sdkStatusOf(dir: string): { status: SdkStatus | undefined; generation: number | null } {
+  const g = Number((readText(join(dir, '.watchdog', SDK_GENERATION)) ?? '').trim())
+  return { status: parseSdkStatus(readText(join(dir, '.watchdog', SDK_STATUS))), generation: Number.isFinite(g) && g > 0 ? g : null }
 }
 
 /** Words a shell runs itself, or that only run another command. */
@@ -90,6 +108,22 @@ export interface BotNow extends Readiness {
 }
 
 export async function botNow(bot: DeclaredBot, deps: ReadyDeps = {}): Promise<BotNow> {
+  if (harnessOf(bot.raw).harness.kind === 'claude-agent-sdk') {
+    // Its runner is part of seeyourai and BOT_CMD is not run: no program to look for, no pane to read.
+    const up = await (deps.hasSession ?? hasSession)(bot.session)
+    const created = up ? await (deps.sessionCreated ?? sessionCreated)(bot.session) : null
+    const createdMs = created ? Date.parse(created) : null
+    const now = (deps.now ?? Date.now)()
+    const ageSec = createdMs === null ? null : Math.max(0, Math.round((now - createdMs) / 1000))
+    const { status, generation } = (deps.sdkStatus ?? sdkStatusOf)(bot.dir)
+    return {
+      ...sdkReadiness({ bot: bot.name, sessionUp: up, status, generation, now }),
+      session: bot.session,
+      ageSec,
+      // Only from a status of this launch with a live heartbeat: an old one would say "connected" for a runner that is gone.
+      channels: Object.entries(sdkStatusCurrent(status, generation, now) ? status.channels : {}).map(([name, st]) => ({ name, health: st === 'connected' ? 'connected' as const : 'not-connected' as const })),
+    }
+  }
   const missing = await missingProgram(bot.botCmd, bot.raw.EXTRA_PATH, deps, { dir: bot.dir, service: deps.service })
   const up = await (deps.hasSession ?? hasSession)(bot.session)
   const created = up ? await (deps.sessionCreated ?? sessionCreated)(bot.session) : null

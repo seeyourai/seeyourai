@@ -34,6 +34,7 @@ export function runParts(b: RunInput): RunParts | null {
   if (b.harness === 'antigravity') return { provider: 'Antigravity', model: agyModel(raw).model, effort: '' }
   if (b.harness === 'grok') return { provider: 'Grok Build', model: raw ? friendlyModel(raw) : '', effort: '' }
   if (b.harness === 'codex') return { provider: 'Codex', model: raw ? friendlyModel(raw) : '', effort: '' }
+  if (b.harness === 'claude-agent-sdk') return { provider: 'Agent SDK', model: raw ? friendlyModel(raw) : '', effort: '' }
   if (b.remote && !raw) return null
   // Only a model that is not a Claude one names its own provider; a remote one cannot be told otherwise.
   if (b.remote && !/^claude|^(opus|sonnet|haiku|fable)\b/.test(raw)) return { provider: '', model: friendlyModel(raw), effort: '' }

@@ -78,7 +78,10 @@ export interface HarnessState {
 
 export function currentOf(raw: EnvRecord): RunsOn {
   if (raw.BOT_PROVIDER?.trim()) return 'ollama'
-  return harnessOf(raw).harness.kind
+  const kind = harnessOf(raw).harness.kind
+  // The Claude Agent SDK is the other half of the Claude Code pair (same BOT_CMD profile kept);
+  // choosing between the two is its own selector, not this list (docs/design/agent-sdk-harness.md).
+  return kind === 'claude-agent-sdk' ? 'claude-code' : kind
 }
 
 // --- what a bot had before ----------------------------------------------------------------

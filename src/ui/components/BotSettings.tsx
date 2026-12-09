@@ -13,6 +13,7 @@ import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, parseBotCmd } 
 import { ProviderPanel } from './ProviderPanel.tsx'
 import { Pick } from './form-parts.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
+import { SdkPanel } from './SdkPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
 import { Badge } from './ui/badge.tsx'
@@ -429,7 +430,7 @@ export function BotSkillsPanel({ bot }: { bot: string }) {
   )
 }
 
-export function BotConfigPanel({ bot }: { bot: string }) {
+export function BotConfigPanel({ bot, sdk }: { bot: string; sdk?: boolean }) {
   const [entries, setEntries] = useState<ConfigEntry[] | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [reveal, setReveal] = useState(false)
@@ -503,6 +504,7 @@ export function BotConfigPanel({ bot }: { bot: string }) {
       {entries === null ? <Loading what="config" /> : (
         <div className="mt-2.5">
           <ProviderPanel bot={bot} edits={edits} onSaved={() => { setDirty(true); void load(reveal) }} />
+          {sdk && <SdkPanel bot={bot} edits={edits} onChanged={() => setDirty(true)} />}
           {shownGroups(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
             const telegram = g.title === TELEGRAM_GROUP

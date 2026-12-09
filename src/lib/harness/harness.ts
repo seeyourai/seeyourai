@@ -2,7 +2,9 @@
 // that tool about. Today every bot runs Claude Code; BOT_HARNESS=antigravity runs Google's
 // Antigravity CLI (`agy`) instead, which is experimental (docs/ANTIGRAVITY.md), BOT_HARNESS=grok
 // runs xAI's Grok Build (`grok`, docs/GROK.md), and BOT_HARNESS=codex runs OpenAI's Codex CLI
-// (`codex`, docs/CODEX.md), all experimental.
+// (`codex`, docs/CODEX.md), all experimental. BOT_HARNESS=claude-agent-sdk runs the Claude Agent
+// SDK with an Anthropic API key (lib/harness/sdk.ts, docs/design/agent-sdk-harness.md), also
+// experimental: its runner is fixed and BOT_CMD is never evaluated for it.
 //
 // One answer per question, so a caller never tests the tool by name for these: its name for
 // people and what to launch when BOT_CMD is empty. The rest of what differs (launch, delivery,
@@ -13,7 +15,7 @@ import type { EnvRecord } from '../bot/env-file.ts'
 
 export const HARNESS_KEY = 'BOT_HARNESS'
 
-export const HARNESS_KINDS = ['claude-code', 'antigravity', 'grok', 'codex'] as const
+export const HARNESS_KINDS = ['claude-code', 'antigravity', 'grok', 'codex', 'claude-agent-sdk'] as const
 export type HarnessKind = (typeof HARNESS_KINDS)[number]
 
 export interface Harness {
@@ -50,6 +52,16 @@ export const CODEX: Harness = {
   defaultCmd: 'codex --dangerously-bypass-approvals-and-sandbox --no-alt-screen',
 }
 
+/**
+ * The Claude Agent SDK with the agent's own API key. Its runner is `seeyourai internal sdk-runner`,
+ * started by the watchdog; defaultCmd only names it, BOT_CMD stays the Claude Code profile.
+ */
+export const CLAUDE_AGENT_SDK: Harness = {
+  kind: 'claude-agent-sdk',
+  label: 'Claude Agent SDK',
+  defaultCmd: 'seeyourai internal sdk-runner',
+}
+
 export interface HarnessChoice {
   harness: Harness
   /** The declaration names a tool this seeyourai does not know: it is not launched. */
@@ -66,6 +78,8 @@ const NAMES: Record<string, Harness> = {
   'grok-build': GROK,
   codex: CODEX,
   'openai-codex': CODEX,
+  'claude-agent-sdk': CLAUDE_AGENT_SDK,
+  'agent-sdk': CLAUDE_AGENT_SDK,
 }
 
 /** The tool a declaration asks for. Unset is Claude Code, as before there was a choice. */

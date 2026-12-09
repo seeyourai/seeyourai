@@ -20,6 +20,7 @@ import { HARNESS_KEY, harnessOf, type HarnessKind } from '../harness/harness.ts'
 import { applyAgyEnv } from '../harness/antigravity.ts'
 import { applyCodexEnv } from '../harness/codex.ts'
 import { applyGrokEnv } from '../harness/grok.ts'
+import { applySdkEnv } from '../harness/sdk.ts'
 
 export const NOTIFY_CMD_INTERNAL_TELEGRAM = 'internal:telegram'
 
@@ -251,6 +252,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   if (harness === 'antigravity') applyAgyEnv(childEnv, stateDir)
   if (harness === 'grok') applyGrokEnv(childEnv, stateDir)
   if (harness === 'codex') applyCodexEnv(childEnv, stateDir)
+  if (harness === 'claude-agent-sdk') applySdkEnv(childEnv, stateDir)
 
   return {
     seeyouraiHome,

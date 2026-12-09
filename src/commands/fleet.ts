@@ -42,6 +42,7 @@ import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
 import { AGY_CHANNELS } from './agy-watchdog.ts'
 import { CODEX_CHANNELS, CODEX_STATE, codexModelOf } from '../lib/harness/codex.ts'
+import { parseSdkStatus, SDK_CHANNELS, SDK_GENERATION, SDK_MODEL_KEY, SDK_STATUS, sdkWorking } from '../lib/harness/sdk.ts'
 import { GROK_CHANNELS, GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
 import { AGY_STATE, agyWorking, parseAgyState } from '../lib/harness/antigravity.ts'
 import { readFileSync } from 'node:fs'
@@ -80,7 +81,7 @@ export interface BotBrief {
   provider?: { name: string; error?: string }
   /** Runs another agent tool than Claude Code (BOT_HARNESS, lib/harness/harness.ts). Absent = Claude Code,
    *  and an older host never sends it. Its model and busy state come from that tool's hooks, not a transcript. */
-  harness?: 'antigravity' | 'grok' | 'codex'
+  harness?: 'antigravity' | 'grok' | 'codex' | 'claude-agent-sdk'
   /** How messages reach it: pushed over channels or typed in, and why (lib/channels/delivery.ts).
    *  `error`: they are being lost, or the launch command is wrong. */
   delivery?: DeliveryStatus
@@ -254,12 +255,12 @@ async function readBrief(
   const status = await botChannelStatus(s.bot, session, botCmd, procRows, { mcpWeb: typedWeb }).catch(() => null)
   // An Antigravity bot's BOT_CMD names no channel: its mail and web servers are its plugin's (agy-watchdog.ts).
   const tool = harnessOf(raw).harness.kind
-  const channels = tool === 'antigravity' ? [...AGY_CHANNELS] : tool === 'grok' ? [...GROK_CHANNELS] : tool === 'codex' ? [...CODEX_CHANNELS] : channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram'))
+  const channels = tool === 'antigravity' ? [...AGY_CHANNELS] : tool === 'grok' ? [...GROK_CHANNELS] : tool === 'codex' ? [...CODEX_CHANNELS] : tool === 'claude-agent-sdk' ? [...SDK_CHANNELS] : channelsFromCmd(botCmd).filter(c => !(provider && c === 'telegram'))
   const updateReady = s.running && (await isStale(home, session))
   const queued = sharedRestartQueue()?.stateOf(s.bot)
   const wkey = `${s.bot}\0${s.dir}`
   // An Antigravity, Grok Build, or Codex bot says busy or idle through its hooks/notify state file; its screen is not read.
-  const agy = tool === 'antigravity' ? agyBrief(s, AGY_STATE) : tool === 'grok' ? agyBrief(s, GROK_STATE) : tool === 'codex' ? agyBrief(s, CODEX_STATE) : undefined
+  const agy = tool === 'antigravity' ? agyBrief(s, AGY_STATE) : tool === 'grok' ? agyBrief(s, GROK_STATE) : tool === 'codex' ? agyBrief(s, CODEX_STATE) : tool === 'claude-agent-sdk' ? sdkBrief(s) : undefined
   if (s.running && !agy) workingCache.touch(wkey, session); else workingCache.drop(wkey)
   const working = s.running && (agy ? agy.working : workingCache.peek(wkey) === true)
   return {
@@ -269,10 +270,10 @@ async function readBrief(
       dir: s.dir,
       running: s.running,
       session,
-      model: providerModel || (tool === 'grok' ? grokModelOf(botCmd) : tool === 'codex' ? codexModelOf(botCmd) : modelOf(botCmd)) || 'system-default',
+      model: providerModel || (tool === 'claude-agent-sdk' ? raw[SDK_MODEL_KEY] : tool === 'grok' ? grokModelOf(botCmd) : tool === 'codex' ? codexModelOf(botCmd) : modelOf(botCmd)) || 'system-default',
       effort: effortOf(botCmd) ?? 'session-default',
       ...(agy ? agy.model : provider ? {} : cachedModel(s, projects, botCmd, raw)),
-      ...(agy && (tool === 'antigravity' || tool === 'grok' || tool === 'codex') ? { harness: tool } : {}),
+      ...(agy && (tool === 'antigravity' || tool === 'grok' || tool === 'codex' || tool === 'claude-agent-sdk') ? { harness: tool } : {}),
       // A provider bot launches without Telegram (providerBotCmd), so it is not one of its channels.
       channels: typedWeb && !channels.includes('web') ? [...channels, 'web'] : channels,
       ...(typedWeb ? { typedWeb: true } : {}),
@@ -308,6 +309,24 @@ function agyBrief(s: { dir: string; running: boolean }, file: string): { working
   return {
     working: s.running && agyWorking(st, Date.now()) === true,
     model: st?.model ? { observedModel: st.model, observedModelAt: new Date(st.at).toISOString() } : {},
+  }
+}
+
+/** A Claude Agent SDK agent's busy or idle, from its runner's status snapshot (lib/harness/sdk.ts). */
+function sdkBrief(s: { dir: string; running: boolean }): { working: boolean; model: Partial<BotBrief> } {
+  const read = (f: string): string | null => {
+    try {
+      return readFileSync(join(s.dir, '.watchdog', f), 'utf8')
+    } catch {
+      return null
+    }
+  }
+  const st = parseSdkStatus(read(SDK_STATUS))
+  const g = Number((read(SDK_GENERATION) ?? '').trim())
+  const now = Date.now()
+  return {
+    working: s.running && sdkWorking(st, Number.isFinite(g) && g > 0 ? g : null, now) === true,
+    model: st?.model ? { observedModel: st.model, observedModelAt: new Date(st.heartbeat).toISOString() } : {},
   }
 }
 
