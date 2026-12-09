@@ -41,7 +41,7 @@ export interface PromptInfo {
 // consent prompts.
 export function looksBlockedOnPrompt(pane: string): boolean {
   return (
-    pane.includes('Enter to confirm') ||
+    /Enter to confirm/i.test(pane) ||
     MCP_APPROVAL.test(pane) ||
     /Do you want to (proceed|continue|allow|create|make|run|trust)/i.test(pane) ||
     pane.includes('Would you like to proceed') ||
@@ -66,11 +66,12 @@ function detectKind(pane: string): PromptKind {
   }
   if (BROWSER_CONNECT.test(pane)) return 'browser-connect'
   if (/trust this folder|Is this a project you created or one you trust/i.test(pane)) return 'folder-trust'
-  if (/Loading development channels/i.test(pane)) return 'dev-channels'
-  if (/How is Claude doing this session/i.test(pane)) return 'feedback'
+  // A tool prompt first: its command or file text may quote the development-channels warning.
   if (/Do you want to (proceed|continue|allow|create|make|run)|Would you like to proceed/i.test(pane)) {
     return 'tool-permission'
   }
+  if (/Loading development channels/i.test(pane)) return 'dev-channels'
+  if (/How is Claude doing this session/i.test(pane)) return 'feedback'
   return 'unknown'
 }
 

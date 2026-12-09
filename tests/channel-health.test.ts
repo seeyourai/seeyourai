@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, test } from 'bun:test'
 import {
   CHANNEL_RESTART_CEILING,
@@ -10,6 +13,8 @@ import {
   channelsMissingIn,
   declaredPluginChannels,
   verifyChannelsAfterLaunch,
+  deafLaunchProblem,
+  alertDeafLaunchOnce,
 } from '../src/lib/channels/channel-health.ts'
 import { descendantPids, type ProcRow } from '../src/lib/system/proc.ts'
 
@@ -326,6 +331,72 @@ describe('give-up alert throttling', () => {
     } finally {
       child.kill()
       await child.exited
+    }
+  })
+})
+
+describe('deafLaunchProblem', () => {
+  test('a bare claude for an agent with a Telegram token is called out', () => {
+    expect(deafLaunchProblem('claude', { telegramToken: '123:abc', declared: true })).toContain('NO channel flags')
+    expect(deafLaunchProblem('claude --model opus', { declared: true })).toContain('mail and web chat are deaf')
+  })
+  test('any channel flag, or nothing declared, is fine', () => {
+    expect(deafLaunchProblem(CHANNELS_FIRST_CMD, { telegramToken: '123:abc', declared: true })).toBeNull()
+    expect(deafLaunchProblem('claude --dangerously-load-development-channels server:mail', { declared: true })).toBeNull()
+    expect(deafLaunchProblem('claude', { declared: false })).toBeNull()
+    expect(deafLaunchProblem('claude --channels=plugin:a@m,plugin:b@m', { declared: true })).toBeNull()
+  })
+})
+
+describe('a channel that connects during the settle wait', () => {
+  const run = async (recheck: () => Promise<{ name: string; marketplace: string; marker: string }[]>) => {
+    const child = Bun.spawn(['sleep', '30'], { stdio: ['ignore', 'ignore', 'ignore'] })
+    const logged: string[] = []
+    const waits: number[] = []
+    const streak = { restarts: 0, gaveUp: false }
+    try {
+      await verifyChannelsAfterLaunch(CHANNELS_FIRST_CMD, child.pid, async m => void logged.push(m), {
+        waitMs: 0,
+        streak,
+        recheck,
+        wait: async ms => void waits.push(ms),
+      })
+      await Bun.sleep(50)
+      return { killed: child.killed || child.exitCode !== null || child.signalCode !== null, logged: logged.join('\n'), waits, streak }
+    } finally {
+      child.kill()
+      await child.exited
+    }
+  }
+
+  test('is NOT relaunched', async () => {
+    const r = await run(async () => [])
+    expect(r.waits.length).toBe(1)
+    expect(r.killed).toBe(false)
+    expect(r.logged).toContain('NOT relaunching')
+    expect(r.streak.restarts).toBe(0)
+  })
+
+  test('one that is still missing is relaunched after the wait', async () => {
+    const r = await run(async () => declaredPluginChannels(CHANNELS_FIRST_CMD))
+    expect(r.killed).toBe(true)
+  })
+})
+
+describe('alertDeafLaunchOnce', () => {
+  test('two deaf launches alert once; a healthy launch re-arms it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'deaf-latch-'))
+    try {
+      const told: string[] = []
+      const tell = async (t: string) => void told.push(t)
+      expect(await alertDeafLaunchOnce(dir, 'deaf', tell)).toBe(true)
+      expect(await alertDeafLaunchOnce(dir, 'deaf', tell)).toBe(false)
+      expect(told).toEqual(['deaf'])
+      await alertDeafLaunchOnce(dir, null, tell)
+      expect(await alertDeafLaunchOnce(dir, 'deaf again', tell)).toBe(true)
+      expect(told).toEqual(['deaf', 'deaf again'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })
