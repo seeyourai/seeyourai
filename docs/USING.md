@@ -338,6 +338,11 @@ name is used as it is: setup installs nothing in its place. Answers
 are spoken by Kokoro or Piper if installed, else by the browser. A browser only gives
 a page the microphone on `localhost` or over HTTPS (`seeyourai tls setup`).
 
+**Voice messages from the keyboard.** With a chat open (and not in a call), `Ctrl+Space`
+works whether or not the message box has focus: hold it to record and release to send, or tap
+quickly (under 300 ms) to toggle recording on until the next `Ctrl+Space` or `Enter` sends.
+`Esc` cancels and discards.
+
 ### A call: the call screen
 
 Start Live talk (the **Call** button in Talk's header, or **Call** on Home) and Talk becomes a

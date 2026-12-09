@@ -170,12 +170,12 @@ export function useHoldToTalk(sdk: PageSDK<SdkBot>, o: { gesture?: boolean; live
       return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || typing(e.target) || sdkRef.current.getState().live.on) return
+      if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || sdkRef.current.getState().live.on) return
       e.preventDefault()
       if (!e.repeat) fns.current.down()
     }
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || typing(e.target) || sdkRef.current.getState().live.on) return
+      if (e.code !== 'Space' || e.ctrlKey || e.metaKey || e.altKey || typing(e.target) || sdkRef.current.getState().live.on) return
       e.preventDefault()
       fns.current.up()
     }

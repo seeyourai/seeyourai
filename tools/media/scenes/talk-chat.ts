@@ -33,6 +33,17 @@ export const speak = async (page: Page, line = 'The parcel is on the porch, by t
   }, line)
 }
 
+const RECORDING_HINT = `!!document.querySelector('.psdk-recbar-hint')`
+const GRANTED_MIC = `${MIC_STANDIN}
+;(() => {
+  const p = navigator.permissions
+  if (!p) return
+  const orig = p.query.bind(p)
+  p.query = (desc) => (desc && desc.name === 'microphone'
+    ? Promise.resolve({ state: 'granted', onchange: null })
+    : orig(desc))
+})()`
+
 export const scenes: Scene[] = [
   // Nothing typed: the microphone, one header row, the message box on one line.
   shot('talk-chat-empty', 'Talk, the chat view on a phone: one header row, the box on one line, the microphone', 'bots', {
@@ -75,5 +86,34 @@ export const scenes: Scene[] = [
     },
     then: `!!document.querySelector('.talk-stop-speaking') && /Speaking/.test(document.querySelector('.talk-picker-sub')?.textContent ?? '')`,
     shootAt: START + 2_000, final: `!!document.querySelector('.talk-stop-speaking')`,
+  }),
+  // Keyboard shortcut (Ctrl+Space tap): desktop ~1280px showing the tap hint.
+  shot('talk-chat-hotkey-desktop', 'Talk, Ctrl+Space tap-to-talk on desktop: recording bar with tap hint', 'bots', {
+    ...base, size: [1280, 800], maxChanged: HOLD_NOISE, ready: chatReady, init: GRANTED_MIC,
+    act: async page => {
+      await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
+      await page.keyboard.down('Control')
+      await page.keyboard.down('Space')
+      await page.clock.runFor(100)
+      await page.keyboard.up('Space')
+      await page.keyboard.up('Control')
+      await until(page, RECORDING, false, 'the recorder running')
+      await until(page, RECORDING_HINT, false, 'the recording hint')
+    },
+    then: `document.querySelector('.psdk-recbar-hint')?.textContent === 'Ctrl+Space to send · Esc to cancel'`,
+    shootAt: HOLD_SHOOT_AT, final: `document.querySelector('.psdk-recbar-time')?.textContent === '0:03'`,
+  }),
+  // Keyboard shortcut (Ctrl+Space hold): narrow ~390px showing the hold hint.
+  shot('talk-chat-hotkey-narrow', 'Talk, Ctrl+Space hold-to-talk on a narrow screen: recording bar with hold hint', 'bots', {
+    ...base, size: [390, 844], maxChanged: HOLD_NOISE, ready: chatReady, init: GRANTED_MIC,
+    act: async page => {
+      await page.clock.pauseAt((page as Page & { pausedAt: number }).pausedAt + START)
+      await page.keyboard.down('Control')
+      await page.keyboard.down('Space')
+      await until(page, RECORDING, false, 'the recorder running')
+      await until(page, RECORDING_HINT, false, 'the recording hint')
+    },
+    then: `document.querySelector('.psdk-recbar-hint')?.textContent === 'Release to send · Esc to cancel'`,
+    shootAt: HOLD_SHOOT_AT, final: `document.querySelector('.psdk-recbar-time')?.textContent === '0:03'`,
   }),
 ]
