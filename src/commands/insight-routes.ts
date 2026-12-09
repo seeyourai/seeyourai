@@ -33,6 +33,8 @@ import { modelOf, withFlagValue } from '../lib/bot/bot-cmd.ts'
 import { ANTIGRAVITY, CODEX, GROK, harnessOf } from '../lib/harness/harness.ts'
 import { AGY_STATE, parseAgyState } from '../lib/harness/antigravity.ts'
 import { CODEX_STATE, codexModelOf } from '../lib/harness/codex.ts'
+import { codexEffortOf, codexModels, isCodexEffort, withCodexEffort, withCodexModel } from '../lib/harness/codex-models.ts'
+import { codexLimits } from '../lib/harness/codex-limits.ts'
 import { GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
 import { createAgyModelCache, runAgyModels } from '../lib/harness/agy-models.ts'
 import { agyLimits } from '../lib/harness/agy-limits.ts'
@@ -53,6 +55,7 @@ export interface InsightOpts {
   agyModels?: ReturnType<typeof createAgyModelCache>
   /** The models `grok models` lists (tests pass their own). */
   grokModels?: ReturnType<typeof createGrokModelCache>
+  codexModels?: typeof codexModels
   /** The models installed in an Ollama, by its address (tests pass their own). */
   ollamaModels?: ReturnType<typeof createOllamaModelCaches>
 }
@@ -276,13 +279,14 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         projectsRoot: await readFile(botEnvPath(botsDirOf(home), r.name), 'utf8')
           .then(t => declaredProjectsRoot(parseEnvFile(t), home, r.name)).catch(() => undefined),
       })))
-      const [capacity, plan, agyPlan, grokPlan] = await Promise.all([
+      const [capacity, plan, agyPlan, grokPlan, codexPlan] = await Promise.all([
         gatherCapacity({ bots: list, window }),
         planLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
         agyLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
         grokLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
+        codexLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
       ])
-      return Response.json({ ...capacity, plan, agyPlan, grokPlan }, nostore)
+      return Response.json({ ...capacity, plan, agyPlan, grokPlan, codexPlan }, nostore)
     } catch (err) {
       return failed(err)
     }
@@ -295,12 +299,13 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     const refused = requireFull(ctx.access)
     if (refused) return refused
     const home = homeOf(o)
-    const [plan, agyPlan, grokPlan] = await Promise.all([
+    const [plan, agyPlan, grokPlan, codexPlan] = await Promise.all([
       planLimits({ fresh: true, home }),
       agyLimits({ fresh: true, home }),
       grokLimits({ fresh: true, home }),
+      codexLimits({ fresh: true, home }),
     ])
-    return Response.json({ ...plan, agyPlan, grokPlan }, nostore)
+    return Response.json({ ...plan, agyPlan, grokPlan, codexPlan }, nostore)
   }
   // Fleet status per bot. Bots on other hosts are appended as `<bot>@<host>`
   // unless ?local=1, which peers send so hosts never list each other's lists back.
@@ -378,7 +383,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         // One shape for every tool: {model} sets its flag in BOT_CMD ('' takes it out: the tool's own default).
         const denied = requireFull(ctx.access)
         if (denied) return denied
-        const body = (await req.json().catch(() => null)) as { model?: unknown } | null
+        const body = (await req.json().catch(() => null)) as { model?: unknown; effort?: unknown } | null
         const model = typeof body?.model === 'string' ? body.model.trim() : null
         if (provider) {
           // No System default here: launch refuses a provider bot without a model.
@@ -389,7 +394,10 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         if (model === null || (model && !isModelId(model))) return no('model: an id from the list, or "" for the default', 400)
         const launchCmd = botCmd || (kind === 'grok' ? GROK.defaultCmd : kind === 'codex' ? CODEX.defaultCmd : kind === 'antigravity' ? ANTIGRAVITY.defaultCmd : '')
         if (!launchCmd) return no('this bot has no launch command (BOT_CMD) to set a model in', 400)
-        const next = kind === 'grok' ? withGrokModel(launchCmd, model) : kind === 'codex' ? withModelFlag(launchCmd, '-m', model) : kind === 'antigravity' ? withModelFlag(launchCmd, '--model', model) : withClaudeModel(launchCmd, model)
+        const effort = body?.effort
+        if (kind === 'codex' && effort !== undefined && effort !== '' && !isCodexEffort(effort)) return no('Choose a Codex reasoning effort or use the default', 400)
+        let next = kind === 'grok' ? withGrokModel(launchCmd, model) : kind === 'codex' ? withCodexModel(launchCmd, model) : kind === 'antigravity' ? withModelFlag(launchCmd, '--model', model) : withClaudeModel(launchCmd, model)
+        if (kind === 'codex' && typeof effort === 'string') next = withCodexEffort(next, effort)
         await configSet(botsDir, ref.name, 'BOT_CMD', next)
         return Response.json({ ok: true, configured: kind === 'grok' ? grokModelOf(next) : kind === 'codex' ? codexModelOf(next) : modelOf(next), restart: true }, nostore)
       }
@@ -397,8 +405,8 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const forTool = url.searchParams.get('harness')
       if (req.method === 'GET' && wantChoices && forTool) {
         if (forTool === 'claude-code') return Response.json({ bot: ref.name, choices: claudeModels }, nostore)
-        if (forTool === 'codex') return Response.json({ bot: ref.name, choices: { models: [], at: new Date().toISOString() } }, nostore)
         const choices = forTool === 'grok' ? await (o.grokModels ?? grokModels).get(refresh)
+          : forTool === 'codex' ? await (o.codexModels ?? codexModels).get(true)
           : forTool === 'antigravity' ? await (o.agyModels ?? agyModels).get(refresh)
           : forTool === 'ollama' ? await (async () => {
             const endpoint = providerUrl(raw)
@@ -410,13 +418,14 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       }
       if (kind === 'codex') {
         const st = parseAgyState(await readFile(join(ref.dir, '.watchdog', CODEX_STATE), 'utf8').catch(() => null))
+        const effort = codexEffortOf(botCmd)
         return Response.json({
           bot: ref.name,
           harness: 'codex',
           observed: st?.model ? { model: st.model, at: new Date(st.at).toISOString() } : null,
           configured: codexModelOf(botCmd || CODEX.defaultCmd),
-          effort: { level: '', source: 'codex chooses its own' },
-          ...(wantChoices ? { choices: { models: [], at: new Date().toISOString() } } : {}),
+          effort: { level: effort, source: effort ? 'BOT_CMD' : 'Codex default' },
+          ...(wantChoices ? { choices: await (o.codexModels ?? codexModels).get(refresh) } : {}),
         }, nostore)
       }
       if (kind === 'grok') {

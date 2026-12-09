@@ -118,6 +118,7 @@ export interface WakeDeps {
   /** The tool's name for the log, and how it tells its own screens; default Antigravity's. */
   tool?: { name: string; screenOf: (screen: string | null | undefined) => string | null; says: (screen: string) => string }
   launchedAt: number
+  startAfterMs?: number
   pollMs?: number
   log?: Logger
 }
@@ -159,7 +160,7 @@ export async function runWakeLoop(d: WakeDeps): Promise<number> {
       try {
         const state: AgyState | undefined = parseAgyState(await d.readState())
         const now = d.now()
-        if (decideStart({ state, starts, lastStartAt, now, launchedAt: d.launchedAt })) {
+        if (decideStart({ state, starts, lastStartAt, now, launchedAt: d.launchedAt, startAfterMs: d.startAfterMs })) {
           if (await onItsOwnScreen()) continue
           await d.wake(START_LINE)
           lastStartAt = now

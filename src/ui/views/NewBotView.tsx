@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usernameFromName } from '../../lib/bot/display-name.ts'
-import { api, ApiError, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn, type RunsOnId } from '../api.ts'
+import { api, ApiError, type BotModelInfo, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn, type RunsOnId } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { BotStatus, Command, Link, useBotState } from '../components/bot-parts.tsx'
@@ -60,6 +60,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   const [err, setErr] = useState<{ text: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [list, setList] = useState<ModelList | null>(null)
+  const [codexList, setCodexList] = useState<NonNullable<BotModelInfo['choices']> | null>(null)
   const sending = useRef(false)
 
   const set = (change: Partial<NewBotRequest>) => {
@@ -98,6 +99,17 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   const shown = (f: string) => (touched.has(f) && planned?.[f as keyof NewBotRequest] === r[f as keyof NewBotRequest] ? plan?.errors[f] : undefined)
   const runsOn: RunsOnId = r.provider === 'ollama' ? 'ollama' : (r.harness === 'antigravity' || r.harness === 'grok' || r.harness === 'codex' ? r.harness : 'claude-code')
   const ollama = runsOn === 'ollama'
+  const codex = runsOn === 'codex'
+  useEffect(() => {
+    if (!codex || settled) return
+    let live = true
+    api.newBotCodexModels().then(
+      ({ choices }) => { if (live) setCodexList(choices) },
+      e => { if (live) setCodexList({ models: [], at: null, error: e instanceof Error ? e.message : String(e) }) },
+    )
+    return () => { live = false }
+  }, [codex, settled])
+  const codexEfforts = codexList?.models.find(m => m.id === r.model)?.efforts ?? []
   const availableHarnesses = (info?.harnesses ?? [{ id: 'claude-code' as const, label: 'Claude Code', available: true, lacks: [] }]).filter(h => h.id === 'claude-code' || h.available)
   const consentKey = runsOn === 'claude-code' ? 'claude' : runsOn
   const models = list?.ok ? list.models : []
@@ -167,11 +179,47 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         <Section title="Runs on" className="mt-4">
           <div role="radiogroup" aria-label="Runs on">
             {availableHarnesses.map(h => (
-              <Pick key={h.id} name="nb-on" checked={runsOn === h.id} onChange={() => set(h.id === 'ollama' ? { provider: 'ollama', harness: undefined, consent: false } : { provider: 'claude', harness: h.id === 'claude-code' ? undefined : h.id, consent: false })}>
+              <Pick key={h.id} name="nb-on" checked={runsOn === h.id} onChange={() => set({
+                provider: h.id === 'ollama' ? 'ollama' : 'claude',
+                harness: h.id === 'claude-code' || h.id === 'ollama' ? undefined : h.id,
+                consent: false,
+                ...(h.id !== runsOn && (h.id === 'codex' || codex) ? { model: '', effort: '' } : {}),
+              })}>
                 {h.label} <span className="text-[11px] text-faint">{RUNS_ON_HINT[h.id]}</span>
               </Pick>
             ))}
           </div>
+          {codex && (
+            <div className="grid gap-3 mt-3">
+              <Field id="nb-codex-model" label="Model" error={shown('model')}>
+                <Select value={r.model || NONE} onValueChange={v => set({ model: v === NONE ? '' : v, effort: '' })}>
+                  <SelectTrigger id="nb-codex-model" className="w-full min-w-0 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>System default</SelectItem>
+                    {r.model && !codexList?.models.some(m => m.id === r.model) && <SelectItem value={r.model}>{r.model}</SelectItem>}
+                    {codexList?.models.map(m => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </Field>
+              {!codexList && <div className="tiny faint">Asking Codex which models it has…</div>}
+              {codexList?.error && <Warn>{codexList.error}</Warn>}
+              {codexEfforts.length > 0 && (
+                <Field id="nb-codex-effort" label="Reasoning effort" error={shown('effort')}>
+                  <Select value={r.effort || NONE} onValueChange={v => set({ effort: v === NONE ? '' : v })}>
+                    <SelectTrigger id="nb-codex-effort" className="w-full min-w-0 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>System default</SelectItem>
+                      {codexEfforts.map(e => <SelectItem key={e} value={e}>{e}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              )}
+            </div>
+          )}
         </Section>
 
         <Section title="Its board" className="mt-4">
@@ -274,7 +322,7 @@ function StartIt({ name, then }: { name: string; then: () => void }) {
   return <><Button variant="outline" size="sm" disabled={busy} onClick={() => void start()}>{busy ? 'Starting…' : 'I signed in: start it'}</Button>{err && <FieldError>{err}</FieldError>}</>
 }
 
-const CALLED: Record<string, string> = { name: 'username', displayName: 'name', purpose: 'what it is for', dir: 'folder', repo: 'repository', model: 'model', context: 'context', replies: 'how it answers' }
+const CALLED: Record<string, string> = { name: 'username', displayName: 'name', purpose: 'what it is for', dir: 'folder', repo: 'repository', model: 'model', effort: 'reasoning effort', context: 'context', replies: 'how it answers' }
 const missing = (wrong: [string, string][]) => `Still to settle: ${wrong.map(([f]) => CALLED[f] ?? f).join(', ')}.`
 
 /** Made (or being made): what it is really doing, until it can be reached. In setup, `next` is what to do about it. */

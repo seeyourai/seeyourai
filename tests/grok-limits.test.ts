@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { writeFakeCodex } from './fake-codex.ts'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -296,6 +297,7 @@ describe('seeyourai limits CLI with fake grok', () => {
     )
 
     writeFakeGrok(binDir, `printf '%s\\n' '${SAMPLE_BILLING_JSON}'`)
+    writeFakeCodex(binDir)
     const cliEnv = {
       ...process.env,
       HOME: join(root, 'userhome'),
@@ -312,6 +314,7 @@ describe('seeyourai limits CLI with fake grok', () => {
     expect(okRes.code).toBe(0)
     expect(okRes.stdout).toContain('Claude plan usage (max)')
     expect(okRes.stdout).toContain('Grok plan usage')
+    expect(okRes.stdout).toContain('Codex plan usage')
     expect(okRes.stdout).toContain('SuperGrok · Monthly')
     expect(okRes.stdout).toContain('28%')
 
@@ -323,6 +326,7 @@ describe('seeyourai limits CLI with fake grok', () => {
     const parsed = JSON.parse(jsonRes.stdout)
     expect(parsed.ok).toBe(true)
     expect(parsed.grok.ok).toBe(true)
+    expect(parsed.codex.limits.map((w: { windowLabel: string }) => w.windowLabel)).toEqual(['5-hour', '7-day'])
     expect(parsed.grok.limits[0].pct).toBe(28)
 
     // "can't show your plan's usage here yet" -> "not available from Grok yet"
@@ -384,6 +388,7 @@ describe('Usage page /api/capacity and /api/capacity/plan with fake grok', () =>
 
     const marker = join(root, 'grok-ran')
     writeFakeGrok(binDir, `echo ran >> "${marker}"\nprintf '%s\\n' '${SAMPLE_BILLING_JSON}'`)
+    writeFakeCodex(binDir)
     process.env.PATH = `${binDir}:/usr/bin:/bin`
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'example-token'
     globalThis.fetch = (async () => Response.json({ five_hour: { utilization: 10 }, seven_day: { utilization: 30 } })) as unknown as typeof fetch
@@ -414,5 +419,7 @@ describe('Usage page /api/capacity and /api/capacity/plan with fake grok', () =>
 
     const after = await call('/api/capacity?window=today')
     expect(after.body.grokPlan.limits[0].pct).toBe(28)
+    expect(refreshed.body.codexPlan.limits[0].pct).toBe(17)
+    expect(after.body.codexPlan.limits[1].pct).toBe(41)
   })
 })

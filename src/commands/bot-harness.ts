@@ -13,6 +13,7 @@ import { parseEnvFile, setLiveEnvLine, type EnvRecord } from '../lib/bot/env-fil
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { withFlagValue } from '../lib/bot/bot-cmd.ts'
 import { ANTIGRAVITY, CLAUDE_CODE, CODEX, GROK, HARNESS_KEY, harnessOf } from '../lib/harness/harness.ts'
+import { codexEffortOf, isCodexEffort, withCodexEffort, withCodexModel } from '../lib/harness/codex-models.ts'
 import { withGrokModel } from '../lib/harness/grok-models.ts'
 import { isModelId, withModelFlag } from '../lib/harness/model-choices.ts'
 import { isOllamaModel } from '../lib/harness/ollama-models.ts'
@@ -34,7 +35,7 @@ const LACKS: Record<RunsOn, Lack[]> = {
   'claude-code': [],
   antigravity: [TELEGRAM, USAGE, PROMPTS],
   grok: [TELEGRAM, USAGE, PROMPTS],
-  codex: [TELEGRAM, USAGE, PROMPTS],
+  codex: [TELEGRAM, { ...USAGE, text: 'Per-agent cost, token use and the signed-out alert are not shown.' }, PROMPTS],
   ollama: [
     TELEGRAM,
     { key: 'remote-control', text: 'Remote Control stops working.' },
@@ -72,7 +73,7 @@ export interface HarnessState {
   /** The bot uses Telegram today (a token, or a channel in its launch command). */
   usesTelegram: boolean
   /** Tools this bot has been on before, with the model it had: switching back restores it. */
-  previous: Partial<Record<RunsOn, { model: string | null }>>
+  previous: Partial<Record<RunsOn, { model: string | null; effort?: string }>>
 }
 
 export function currentOf(raw: EnvRecord): RunsOn {
@@ -139,7 +140,10 @@ export async function readHarnessState(text: string, probe: HarnessProbe, import
   for (const id of RUNS_ON) {
     if (id === current) continue
     const kept = recall(text, id)
-    if (Object.keys(kept).length) previous[id] = { model: id === 'ollama' ? kept.BOT_PROVIDER_MODEL ?? null : modelInCmd(id, kept.BOT_CMD) }
+    if (Object.keys(kept).length) previous[id] = {
+      model: id === 'ollama' ? kept.BOT_PROVIDER_MODEL ?? null : modelInCmd(id, kept.BOT_CMD),
+      ...(id === 'codex' ? { effort: codexEffortOf(kept.BOT_CMD ?? '') } : {}),
+    }
   }
   return { current, harnesses, imports, usesTelegram: !!raw.TELEGRAM_BOT_TOKEN?.trim() || /telegram/i.test(raw.BOT_CMD ?? ''), previous }
 }
@@ -156,13 +160,14 @@ export interface HarnessChoice {
   harness?: unknown
   /** A model id for the new tool. Left out: the one it had when last on it, else its own default. */
   model?: unknown
+  effort?: unknown
 }
 
 const DEFAULT_CMD: Record<'antigravity' | 'grok' | 'codex', string> = { antigravity: ANTIGRAVITY.defaultCmd, grok: GROK.defaultCmd, codex: CODEX.defaultCmd }
 
 function withModel(id: RunsOn, cmd: string, model: string): string {
   if (id === 'grok') return withGrokModel(cmd, model)
-  if (id === 'codex') return withModelFlag(cmd, '-m', model)
+  if (id === 'codex') return withCodexModel(cmd, model)
   if (id === 'antigravity') return withModelFlag(cmd, '--model', model)
   return model ? withFlagValue(cmd || 'claude', '--model', model) : withModelFlag(cmd, '--model', '')
 }
@@ -176,7 +181,7 @@ function withModel(id: RunsOn, cmd: string, model: string): string {
 export function applyHarnessToEnv(
   before: string,
   to: RunsOn,
-  opts: { model?: string; remember?: boolean } = {},
+  opts: { model?: string; effort?: string; remember?: boolean } = {},
 ): { text: string; notes: string[]; wasProvider: EnvRecord } {
   const raw = parseEnvFile(before)
   const from = currentOf(raw)
@@ -201,6 +206,7 @@ export function applyHarnessToEnv(
     for (const k of ['BOT_PROVIDER', ...PROVIDER_KEYS]) set(k, null)
     cmd = cmd || DEFAULT_CMD[to]
     if (asked !== undefined) cmd = withModel(to, cmd, asked)
+    if (to === 'codex' && opts.effort !== undefined) cmd = withCodexEffort(cmd, opts.effort)
   } else {
     set(HARNESS_KEY, null)
     if (to === 'claude-code') {
@@ -229,6 +235,9 @@ export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: H
   const asked = typeof c.model === 'string' ? c.model.trim() : undefined
   if (asked && !(to === 'ollama' ? isOllamaModel(asked) : isModelId(asked))) throw new HarnessError(to === 'ollama' ? 'model: the name of a model installed in Ollama' : 'model: an id from the list, or "" for the default')
 
+  const effort = c.effort
+  if (to === 'codex' && effort !== undefined && effort !== '' && !isCodexEffort(effort)) throw new HarnessError('Choose a Codex reasoning effort or use the default')
+
   const file = realpathSync(p.envPath)
   const before = readFileSync(file, 'utf8')
   const raw = parseEnvFile(before)
@@ -236,9 +245,9 @@ export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: H
   const state = await readHarnessState(before, probe)
   const info = state.harnesses.find(h => h.id === to)!
   if (!info.available) throw new HarnessError(info.reason ?? `${LABEL[to]} is not available on this computer`, 409)
-  if (to === from && asked === undefined) return { changed: false, current: to, model: null, notes: [] }
+  if (to === from && asked === undefined && effort === undefined) return { changed: false, current: to, model: null, notes: [] }
 
-  const { text, notes, wasProvider } = applyHarnessToEnv(before, to, { model: asked, remember: true })
+  const { text, notes, wasProvider } = applyHarnessToEnv(before, to, { model: asked, effort: typeof effort === 'string' ? effort : undefined, remember: true })
 
   if (text !== before) writeFileAtomicSync(file, text, { mode: 0o600 })
   try {

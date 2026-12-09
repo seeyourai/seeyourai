@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { writeFakeCodex } from './fake-codex.ts'
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -268,6 +269,7 @@ describe('seeyourai limits CLI with fake agy', () => {
     )
 
     writeFakeAgy(binDir, `printf '%s\\n' '${SAMPLE_JSON}'`)
+    writeFakeCodex(binDir)
     const cliEnv = {
       ...process.env,
       HOME: join(root, 'userhome'),
@@ -348,6 +350,7 @@ describe('Usage page /api/capacity and /api/capacity/plan with fake agy', () => 
     let agyRuns = 0
     const marker = join(root, 'agy-ran')
     writeFakeAgy(binDir, `echo ran >> "${marker}"\nprintf '%s\\n' '${SAMPLE_JSON}'`)
+    writeFakeCodex(binDir)
     process.env.PATH = `${binDir}:${prevPath ?? '/usr/bin:/bin'}`
     process.env.CLAUDE_CODE_OAUTH_TOKEN = 'example-token'
     globalThis.fetch = (async () => Response.json({ five_hour: { utilization: 10 }, seven_day: { utilization: 30 } })) as unknown as typeof fetch

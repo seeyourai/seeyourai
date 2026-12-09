@@ -1,11 +1,11 @@
-# Running an agent on Codex (experimental)
+# Running an agent on Codex
 
 One agent can run OpenAI's [Codex CLI](https://github.com/openai/codex) (`codex`) in its session
 instead of Claude Code. It is one line in that agent's `.env`; every other agent is unaffected.
 
-**Experimental.** Web chat and mail reach it and it can answer through the same tools; much of
-what the dashboard shows for a Claude Code agent is not there (see [What works](#what-works)).
-Try it on a test agent first. It has not yet been run end to end on a signed-in account.
+Model discovery and plan usage have been checked with the signed-in Codex CLI. Web chat, mail
+and the watchdog's wake path have been tested with a fake CLI. Live channel delivery remains
+experimental.
 
 ## Before you start
 
@@ -30,8 +30,11 @@ BOT_HARNESS=codex
 
 Then restart the agent. With no `BOT_CMD` it runs
 `codex --dangerously-bypass-approvals-and-sandbox --no-alt-screen`. Claude Code's auto mode does
-not apply; Settings → Permissions leaves its `BOT_CMD` as it is. To pick a model, put `-m <id>`
-in `BOT_CMD` (or `--oss` for a local Ollama model). `BOT_PROVIDER` cannot be combined with it.
+not apply. Choose a model in New agent or Settings. **System default** lets Codex choose.
+The model goes into `BOT_CMD` as `-m <id>` and an explicit effort goes in as
+`-c model_reasoning_effort=<level>`. The picker offers the reasoning levels reported for the selected
+model. The CLI can fall back to a cached or bundled catalog when a refresh fails.
+For a local Ollama model, use `--oss` in `BOT_CMD`. `BOT_PROVIDER` cannot be combined with Codex.
 
 ## What seeyourai sets up
 
@@ -54,7 +57,9 @@ Same as [Antigravity](ANTIGRAVITY.md#how-a-message-reaches-it) and [Grok Build](
 and web servers write each message to `.watchdog/agent-inbox/`, and `.codex/hooks.json` (`Stop`)
 hands them over. `notify` in `.codex/config.toml` (`agent-turn-complete`) and the lifecycle hooks
 record `busy` / `idle` in `.watchdog/codex-state.json`, so the watchdog types the wake line when
-messages wait and the session is idle.
+messages wait and the session is idle. File changes wake the watchdog immediately and it checks
+once a second as a fallback. If no hook has run five seconds after launch, it tries a starter turn
+to bring up the channels. Codex starts independently of the launch queue for Claude's plugin cache.
 
 ## Switching from Settings
 
@@ -67,9 +72,11 @@ the `.env` as `# was <tool>:` comment lines, so switching back brings its model 
 
 | Feature | Codex agent |
 |---|---|
-| Web chat, Talk, Mail, Schedules, Board | yes, through `.watchdog/agent-inbox/` and `.codex/config.toml` |
+| Web chat, Talk, Mail, Schedules, Board | Existing channel and tool support. Inbox and hook delivery tested with a fake CLI. |
 | Telegram | **no** |
 | Permission prompts in chat | **no** (runs with `--dangerously-bypass-approvals-and-sandbox`) |
-| Cost, token use, plan limits | **no** |
+| Model and reasoning effort | New agent and Settings |
+| Plan limits | Capacity → Refresh or `seeyourai limits`. Shows the weekly window and the 5-hour window where available. Reads the ChatGPT account via app-server without a model turn and caches the result for 60 seconds. |
+| Per-agent cost and token use | **no** |
 | Working / idle state in the dashboard | yes, from `notify` and lifecycle hooks |
 | One-off worker jobs (`seeyourai job run --harness codex`) | yes, via `codex exec --dangerously-bypass-approvals-and-sandbox --json` |

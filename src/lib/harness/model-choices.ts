@@ -2,13 +2,15 @@
 // ModelEffortPanel): the shape of a model list, a list kept in memory that is read again at most
 // once a minute, and writing the chosen model into BOT_CMD. Claude Code lists its own aliases
 // (ui/botcmd.ts), Antigravity runs `agy models` (agy-models.ts) and Grok Build runs `grok models`
-// (grok-models.ts). A choice applies on the bot's next restart.
+// (grok-models.ts). Codex reads its CLI catalog (codex-models.ts). A choice applies on the bot's next restart.
 
 export interface ModelChoice {
   /** What the tool's model flag takes, e.g. "opus" or "gemini-4-hydrogen-medium". */
   id: string
   /** The tool's own name for it. */
   label: string
+  /** Reasoning levels advertised by the model, if the harness offers them. */
+  efforts?: string[]
 }
 
 export interface ModelList {
@@ -29,9 +31,10 @@ export function createModelListCache(run: () => Promise<string>, parse: (text: s
   let inflight: Promise<ModelList> | null = null
   return {
     async get(refresh: boolean): Promise<ModelList> {
+      if (inflight) return inflight
       const due = tried === null || (refresh && now() - tried >= MODELS_EVERY_MS)
       if (!due) return list
-      inflight ??= (async () => {
+      inflight = (async () => {
         tried = now()
         try {
           const models = parse(await run())

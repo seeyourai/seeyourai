@@ -782,6 +782,17 @@ describe('Runs on: Antigravity and Grok Build', () => {
     expect(grokEnv).not.toContain('# was')
   })
 
+  test('createBot applies the Codex model and reasoning effort', async () => {
+    const request = req({ harness: 'codex', model: 'demo-mini', effort: 'low' })
+    expect((await planBot({ ...request, model: '--bad model' }, deps())).errors.model).toBeDefined()
+    expect((await planBot({ ...request, effort: 'invalid' }, deps())).errors.effort).toBeDefined()
+    const made = await createBot(request, deps())
+    expect(parseEnvFile(readFileSync(made.envPath, 'utf8'))).toMatchObject({
+      BOT_HARNESS: 'codex',
+      BOT_CMD: 'codex -m demo-mini --dangerously-bypass-approvals-and-sandbox --no-alt-screen -c model_reasoning_effort=low',
+    })
+  })
+
   test('newBotRequest: --provider antigravity, --repo still works for scripts, and Runs on lists only installed tools', async () => {
     const r = await newBotRequest(['scout', '--purpose', 'p', '--provider', 'antigravity', '--yes'], deps(), { say: () => {} })
     expect(r.provider).toBe('claude')

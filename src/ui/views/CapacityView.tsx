@@ -92,8 +92,8 @@ function ProviderMeterSection({ name, meter }: { name: string; meter: ProviderPl
 
 // The meter as cached (bot sessions keep it warm). Refresh reads it live once, on the daemon,
 // and updates that cache; nothing here reads it live on its own.
-function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled }: { plan: PlanMeter; agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter }) {
-  const [refreshed, setRefreshed] = useState<(PlanMeter & { agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter }) | null>(null)
+function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, codexPlan: codexPolled }: { plan: PlanMeter; agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter; codexPlan?: ProviderPlanMeter }) {
+  const [refreshed, setRefreshed] = useState<(PlanMeter & { agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter; codexPlan?: ProviderPlanMeter }) | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const newestPlan = (a: PlanMeter, b: PlanMeter | null) =>
@@ -101,6 +101,7 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled }: { 
   const plan = newestPlan(polled, refreshed)
   const agyPlan = newestProvider(agyPolled, refreshed?.agyPlan)
   const grokPlan = newestProvider(grokPolled, refreshed?.grokPlan)
+  const codexPlan = newestProvider(codexPolled, refreshed?.codexPlan)
   const refresh = async () => {
     setBusy(true)
     setNote(null)
@@ -110,7 +111,7 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled }: { 
       const providerErr = (name: string, m?: ProviderPlanMeter) =>
         m && (m.installed || m.ok) && ((!m.ok && !m.unavailable) || (m.ok && m.stale)) ? `${name}: ${m.error ?? 'no answer'}` : null
       const claudeErr = !r.ok || r.stale ? `Claude: ${r.error ?? 'no answer'}` : null
-      const errs = [claudeErr, providerErr('Antigravity', r.agyPlan), providerErr('Grok', r.grokPlan)].filter(Boolean)
+      const errs = [claudeErr, providerErr('Antigravity', r.agyPlan), providerErr('Grok', r.grokPlan), providerErr('Codex', r.codexPlan)].filter(Boolean)
       if (errs.length) setNote(`Could not read live (${errs.join('; ')})`)
     } catch (e) {
       setNote(e instanceof ApiError && e.status === 403 ? 'Refresh needs full access on this device.' : `Could not read it live: ${e instanceof Error ? e.message : String(e)}`)
@@ -123,6 +124,7 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled }: { 
   const providers = [
     { name: 'Antigravity', meter: agyPlan },
     { name: 'Grok', meter: grokPlan },
+    { name: 'Codex', meter: codexPlan },
   ].filter((p): p is { name: string; meter: ProviderPlanMeter } => Boolean(p.meter && (p.meter.ok || p.meter.installed)))
 
   const claudeRows = plan.ok
@@ -295,7 +297,7 @@ function Body({ c }: { c: Capacity }) {
       </div>
 
       <div className="grid cols2 mt-3">
-        <PlanCard plan={c.plan} agyPlan={c.agyPlan} grokPlan={c.grokPlan} />
+        <PlanCard plan={c.plan} agyPlan={c.agyPlan} grokPlan={c.grokPlan} codexPlan={c.codexPlan} />
         <TokenSplit t={c.totals.tokens} />
       </div>
 

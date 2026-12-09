@@ -1,5 +1,5 @@
 // Shared provider plan-limit types, scrubbed env, disk cache, and text formatting for
-// non-Claude harnesses (Antigravity, Grok Build). Keeps the "couldn't read" / stale-cache /
+// non-Claude harnesses (Antigravity, Grok Build, Codex). Keeps the "couldn't read" / stale-cache /
 // not-installed contract identical across harnesses without duplicating it.
 
 import { mkdirSync, readFileSync } from 'node:fs'

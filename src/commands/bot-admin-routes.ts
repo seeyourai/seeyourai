@@ -24,6 +24,7 @@ import { renameUsername, UsernameError } from './bot-username.ts'
 import { botService, bringUp, declaredBot, managedElsewhere, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
 import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
+import { codexModels } from '../lib/harness/codex-models.ts'
 import { claudeImports, HarnessError, readHarnessState, realProbe, switchHarness, type HarnessChoice, type HarnessProbe } from './bot-harness.ts'
 import { RestartQueue, useSharedRestartQueue } from './restart-queue.ts'
 import { fleetRequestRoutes } from './fleet-routes.ts'
@@ -348,6 +349,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       return Response.json({ ok: machineOk(checks), checks }, nostore)
     }
     if (newPath === 'new-bot/models') {
+      if (url.searchParams.get('harness') === 'codex') return Response.json({ choices: await codexModels.get(true) }, nostore)
       const l = await listModels(DEFAULT_OLLAMA_URL)
       // Not `error`: the page's fetch takes that for a failed request.
       return Response.json(l.ok ? { models: l.models } : { models: [], reason: l.reason }, nostore)
@@ -563,7 +565,7 @@ function request(v: unknown): NewBotRequest | null {
     purpose: str('purpose'), dir: str('dir'), repo: str('repo'),
     provider: provider === 'ollama' ? 'ollama' : 'claude',
     ...(harness === 'antigravity' || harness === 'grok' || harness === 'codex' || harness === 'claude-code' ? { harness } : {}),
-    model: str('model'), context: str('context'), replies: str('replies'),
+    model: str('model'), effort: str('effort'), context: str('context'), replies: str('replies'),
     noThinking: b.noThinking === true,
     remoteControl: b.remoteControl !== false,
     ...(typeof b.gitSync === 'boolean' ? { gitSync: b.gitSync } : {}),

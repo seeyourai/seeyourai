@@ -34,6 +34,8 @@ import { signInFix } from '../lib/claude/sign-in.ts'
 import { newSpace } from '../lib/bot/board-manage.ts'
 import { getBoardsRoot } from '../lib/bot/board-spaces.ts'
 import { findTemplate, SCOPE_SECTION, type BotTemplate } from '../lib/bot/bot-templates.ts'
+import { isCodexEffort } from '../lib/harness/codex-models.ts'
+import { isModelId } from '../lib/harness/model-choices.ts'
 import { applyHarnessToEnv, type HarnessProbe, type RunsOn } from './bot-harness.ts'
 
 export type Where = 'new' | 'existing' | 'repo'
@@ -56,6 +58,7 @@ export interface NewBotRequest {
   provider?: 'claude' | 'ollama'
   harness?: 'claude-code' | 'antigravity' | 'grok' | 'codex'
   model?: string
+  effort?: string
   context?: string
   ollamaUrl?: string
   replies?: string
@@ -105,7 +108,7 @@ export interface NotSignedIn {
   fix: { text: string; command: string }
 }
 
-export type NewBotField = 'name' | 'displayName' | 'template' | 'purpose' | 'dir' | 'repo' | 'model' | 'context' | 'replies' | 'consent'
+export type NewBotField = 'name' | 'displayName' | 'template' | 'purpose' | 'dir' | 'repo' | 'model' | 'effort' | 'context' | 'replies' | 'consent'
 
 export interface NewBotPlan {
   name: string
@@ -294,6 +297,10 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   // --- what it runs on
   const runsOn = runsOnOf(r)
   const ollama = runsOn === 'ollama'
+  if (runsOn === 'codex') {
+    if (r.model && !isModelId(r.model.trim())) errors.model = 'Choose a Codex model or use the default.'
+    if (r.effort && !isCodexEffort(r.effort)) errors.effort = 'Choose a Codex reasoning effort or use the default.'
+  }
   if (ollama) {
     if (!r.model) errors.model = 'Choose a model.'
     if (r.context !== undefined && r.context !== '' && !/^[1-9]\d{2,8}$/.test(r.context)) errors.context = 'The context size is a number of tokens, such as 32768.'
@@ -312,7 +319,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   else if (purpose) will.push(r.where === 'repo' ? `Write ${INSTRUCTIONS_FILE} from what you said, unless the repository has an ${INSTRUCTIONS_FILE} or a CLAUDE.md` : `Write ${INSTRUCTIONS_FILE} there, from what you said`)
   if (runsOn === 'antigravity') will.push('Run it on Antigravity')
   else if (runsOn === 'grok') will.push('Run it on Grok Build')
-  else if (runsOn === 'codex') will.push('Run it on Codex')
+  else if (runsOn === 'codex') will.push(r.model && !errors.model ? `Run it on Codex with ${r.model}` : 'Run it on Codex')
   else if (ollama && r.model) will.push(`Run it on ${r.model}${r.noThinking ? ', with thinking off' : ''}`)
   will.push(ollama ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
   will.push(`Declare it in ${envPath}`)
@@ -503,7 +510,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
     })
   } else {
     let env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: gitSyncFor(r), remoteControl: r.remoteControl, channels: ['mail', 'web'] })
-    if (runsOn === 'antigravity' || runsOn === 'grok' || runsOn === 'codex') env = applyHarnessToEnv(env, runsOn, { model: r.model, remember: false }).text
+    if (runsOn === 'antigravity' || runsOn === 'grok' || runsOn === 'codex') env = applyHarnessToEnv(env, runsOn, { model: r.model, effort: r.effort, remember: false }).text
     const raw = parseEnvFile(env)
     assertWritable(raw, { BOT_DIR: dir, BOT_REPO: repo })
     await placeBot({
