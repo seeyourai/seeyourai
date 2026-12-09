@@ -8,6 +8,9 @@ import { authDir, digest, loadAuth, saveAuth } from '../../../src/lib/access/aut
 import { applyShow, CANVAS_FILE, emptyCanvas } from '../../../src/lib/channels/canvas.ts'
 import { startExample, type StageCtx } from '../lib/serve-kit.ts'
 
+/** The example order page. The scene's ready check and the picture's address bar name it. */
+export const EXAMPLE_PORT = 4392
+
 export const MEDIA_OWNER_TOKEN = 'media-owner-session-token'
 
 const EXAMPLE_HTML = `<!doctype html>
@@ -86,11 +89,18 @@ export async function serve(ctx: StageCtx): Promise<void> {
     },
   })
 
-  const exampleServer = Bun.serve({
-    port: 0,
-    hostname: '127.0.0.1',
-    fetch: () => new Response(EXAMPLE_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } }),
-  })
+  // The port is fixed on purpose: the address bar in the picture shows it, and a picture
+  // that changes with the port would fail the churn check. Say so plainly if it is taken.
+  let exampleServer: ReturnType<typeof Bun.serve>
+  try {
+    exampleServer = Bun.serve({
+      port: EXAMPLE_PORT,
+      hostname: '127.0.0.1',
+      fetch: () => new Response(EXAMPLE_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } }),
+    })
+  } catch (err) {
+    throw new Error(`browser-view needs 127.0.0.1:${EXAMPLE_PORT} for its example page and it is in use; stop what is using it and run again (${err instanceof Error ? err.message : String(err)})`)
+  }
 
   await startExample({ ctx, hasSession: () => true })
 

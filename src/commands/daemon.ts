@@ -106,6 +106,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService'> {
   browserIdleMs?: number
   spawnBrowser?: AgentBrowserManagerOpts['spawn']
   connectCdp?: CdpConnector
+  /** How long the live view trusts a positive owner check. Tests set 0 to re-check on every message. */
+  browserAdmitCacheMs?: number
   /** The commit this daemon started on, for `update`'s health check; default the checkout's HEAD now. */
   startedOn?: string | null
   /** Background worker loop: false = off; or overrides for tests. */
@@ -245,9 +247,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   })
   browserHub = createBrowserHub({
     manager: agentBrowsers,
+    ...(opts.browserAdmitCacheMs !== undefined ? { admitCacheMs: opts.browserAdmitCacheMs } : {}),
     ...(opts.connectCdp ? { connectCdp: opts.connectCdp } : {}),
   })
-  const stopBrowserSweep = startPeriodic(agentBrowsers.sweepIdle, 60_000)
+  const stopBrowserSweep = startPeriodic(async () => {
+    browserHub.sweepControl()
+    await agentBrowsers.sweepIdle()
+  }, 60_000)
   const workerService: DaemonWorkerService | undefined = opts.workerService === false
     ? undefined
     : opts.workerService && 'startIfReady' in opts.workerService
@@ -422,13 +428,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     open(ws: ServerWebSocket<WsData>) {
       sockets.add(ws)
       if (ws.data.kind === 'terminal') terminals.open(ws as ServerWebSocket<TerminalSocketData>)
-      else if (ws.data.kind === 'browser') browserHub.open(ws as ServerWebSocket<BrowserSocketData>)
+      else if (ws.data.kind === 'browser') void browserHub.open(ws as ServerWebSocket<BrowserSocketData>)
       else if (ws.data.kind === 'remote-chat') remoteChatWs.open(ws as ServerWebSocket<RemoteChatSocketData>)
       else void chatWs.open(ws as ServerWebSocket<ChatSocketData>)
     },
     message(ws: ServerWebSocket<WsData>, msg: string | Buffer) {
       if (ws.data.kind === 'terminal') terminals.message(ws as ServerWebSocket<TerminalSocketData>, msg)
-      else if (ws.data.kind === 'browser') browserHub.message(ws as ServerWebSocket<BrowserSocketData>, msg)
+      else if (ws.data.kind === 'browser') void browserHub.message(ws as ServerWebSocket<BrowserSocketData>, msg)
       else if (ws.data.kind === 'remote-chat') remoteChatWs.message()
       else chatWs.message()
     },

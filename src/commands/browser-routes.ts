@@ -6,6 +6,7 @@
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { isDirectLocal } from '../lib/access/caller.ts'
 import type { AgentBrowserManager } from '../lib/browser/agent-browser.ts'
+import { OWNER_USING_BROWSER } from '../lib/browser/controls.ts'
 import type { BrowserHub } from './browser-ws.ts'
 import { botFromPath, isOwnerSession, knownBots, no, nostore, requireOwner, type RouteCtx } from './route-kit.ts'
 
@@ -35,7 +36,9 @@ export async function browserRoutes(
     if (!name) return no('bad bot name', 400)
     const ref = await resolveBotRef(name, knownBots(o))
     if (!ref) return no(`unknown bot '${name}'`, 404)
-    const st = o.browserHub ? o.browserHub.status(ref.name) : { running: Boolean(o.browserManager.get(ref.name)), url: '', title: '' }
+    const st = o.browserHub
+      ? o.browserHub.status(ref.name)
+      : { running: Boolean(o.browserManager.get(ref.name)), url: '', title: '', ownerControlled: o.browserManager.isOwnerControlled(ref.name) }
     return Response.json({ bot: ref.name, ...st }, nostore)
   }
 
@@ -47,11 +50,16 @@ export async function browserRoutes(
     if (!name) return no('bad bot name', 400)
     const ref = await resolveBotRef(name, knownBots(o))
     if (!ref) return no(`unknown bot '${name}'`, 404)
+    if (o.browserManager.isOwnerControlled(ref.name)) {
+      return no(OWNER_USING_BROWSER, 409, { reason: 'owner-controlled' })
+    }
     try {
       const started = await o.browserManager.ensure(ref.name)
       return Response.json({ bot: ref.name, ...started }, nostore)
     } catch (err) {
-      return no(err instanceof Error ? err.message : String(err), 500)
+      const message = err instanceof Error ? err.message : String(err)
+      if (message === OWNER_USING_BROWSER) return no(message, 409, { reason: 'owner-controlled' })
+      return no(message, 500)
     }
   }
 
@@ -63,6 +71,10 @@ export async function browserRoutes(
     if (!name) return no('bad bot name', 400)
     const ref = await resolveBotRef(name, knownBots(o))
     if (!ref) return no(`unknown bot '${name}'`, 404)
+    // The agent is a loopback caller too: it must not end a takeover (and win back a fresh browser).
+    if (!isOwnerSession(ctx) && o.browserManager.isOwnerControlled(ref.name)) {
+      return no(OWNER_USING_BROWSER, 409, { reason: 'owner-controlled' })
+    }
     const stopped = await o.browserManager.stop(ref.name)
     return Response.json({ bot: ref.name, stopped }, nostore)
   }
