@@ -142,7 +142,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   // Another agent tool: none of the Claude Code steps below apply (agy-watchdog.ts).
   if (ctx.harness === 'antigravity') return runAgyOnce(ctx, log, fastExits, { staggerMs: o.staggerMs, screen: o.screen })
   if (ctx.harness === 'grok') return runGrokOnce(ctx, log, fastExits, { staggerMs: o.staggerMs, screen: o.screen })
-  if (ctx.harness === 'codex') return runCodexOnce(ctx, log, fastExits, { staggerMs: o.staggerMs, screen: o.screen })
+  if (ctx.harness === 'codex') return runCodexOnce(ctx, log, fastExits, { screen: o.screen })
   if (ctx.provider) {
     try {
       assertProviderLaunchable(ctx) // after the sync: it can bring in project settings

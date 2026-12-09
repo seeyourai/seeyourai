@@ -245,7 +245,7 @@ const TOOLS = {
   'claude-code': { name: 'Claude Code', title: 'Model & effort', none: 'System default (no --model)', show: (id: string) => friendlyModel(id) },
   antigravity: { name: 'agy', title: 'Model & effort', none: 'System default (agy chooses)', show: (id: string) => agyModel(id).model || id },
   grok: { name: 'Grok Build', title: 'Model', none: 'System default (no -m)', show: (id: string) => id },
-  codex: { name: 'Codex', title: 'Model', none: 'System default (no -m)', show: (id: string) => id },
+  codex: { name: 'Codex', title: 'Model & effort', none: 'System default (no -m)', show: (id: string) => id },
   // A bot on Ollama has no default: launch needs a model.
   ollama: { name: 'Ollama', title: 'Model', none: null, show: (id: string) => id },
 } as const
@@ -260,6 +260,8 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const [choices, setChoices] = useState<NonNullable<BotModelInfo['choices']> | null>(null)
   const [pick, setPick] = useState(m.configured ?? '')
   const [saved, setSaved] = useState(m.configured ?? '')
+  const [savedEffort, setSavedEffort] = useState(started === 'codex' ? m.effort.level : '')
+  const [effort, setEffort] = useState(savedEffort)
   const [busy, setBusy] = useState(false)
   const [restartDue, setRestartDue] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -279,8 +281,12 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const choose = (id: RunsOnId) => {
     setTarget(id); setErr(null)
     setPick(id === current ? saved : hs?.previous[id]?.model ?? '')
+    setEffort(id === 'codex' ? (id === current ? savedEffort : hs?.previous[id]?.effort ?? '') : '')
   }
   const listed = choices?.models ?? []
+  const levels = listed.find(c => c.id === pick)?.efforts ?? []
+  const effortOptions = [{ value: '', label: 'System default' }, ...levels.map(value => ({ value, label: value }))]
+  if (effort && !levels.includes(effort)) effortOptions.push({ value: effort, label: `${effort} (current)` })
   const options = [...(tool.none === null ? [] : [{ value: '', label: tool.none }]), ...listed.map(c => ({ value: c.id, label: c.label }))]
   const same = (a: string, b: string) => (target === 'ollama' ? sameOllamaModel(a, b) : a === b)
   for (const id of switching ? [pick] : [m.configured, m.observed?.model]) {
@@ -294,11 +300,12 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
     setBusy(true); setErr(null)
     try {
       if (switching) {
-        const r = await api.setBotHarness(bot, target, pick)
+        const r = await api.setBotHarness(bot, target, pick, target === 'codex' && (!effort || levels.includes(effort)) ? effort : undefined)
         setCurrent(target); setSaved(r.model ?? ''); setPick(r.model ?? '')
       } else {
-        const r = await api.setBotModel(bot, pick); setSaved(r.configured ?? '')
+        const r = await api.setBotModel(bot, pick, target === 'codex' && effort !== savedEffort ? effort : undefined); setSaved(r.configured ?? '')
       }
+      setSavedEffort(target === 'codex' ? effort : '')
       setRestartDue(true)
     }
     catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
@@ -334,8 +341,12 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
       m.observed ? `last seen ${relative(m.observed.at)}` : undefined)}
       {current === 'claude-code' && !switching && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
       <div className="mt-1 flex flex-wrap items-end gap-2">
-        <Choice label="Model" value={options.find(o => same(o.value, pick))?.value ?? pick} options={options} onChange={setPick} />
-        <Button disabled={busy || (!switching && same(pick, saved)) || (!pick && tool.none === null)} onClick={save}>{busy ? '…' : switching ? `Switch to ${label(target)}` : 'Save'}</Button>
+        <Choice label="Model" value={options.find(o => same(o.value, pick))?.value ?? pick} options={options} onChange={value => {
+          setPick(value)
+          if (target === 'codex' && !listed.find(c => c.id === value)?.efforts?.includes(effort)) setEffort('')
+        }} />
+        {target === 'codex' && <Choice label="Reasoning effort" value={effort} options={effortOptions} onChange={setEffort} />}
+        <Button disabled={busy || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null)} onClick={save}>{busy ? '…' : switching ? `Switch to ${label(target)}` : 'Save'}</Button>
       </div>
       {loses.length > 0 && (
         <div className="mt-2 text-xs text-warn" data-testid="harness-warning">

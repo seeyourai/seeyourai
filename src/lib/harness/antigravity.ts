@@ -159,11 +159,11 @@ export const AGY_SCREEN_SAYS: Record<AgyScreen, string> = {
 }
 
 /** Should the watchdog type START_LINE now? When no hook has run since the launch: once, then again while none follows, up to START_TRIES. */
-export function decideStart(o: { state: AgyState | undefined; starts: number; lastStartAt: number | null; now: number; launchedAt: number }): boolean {
+export function decideStart(o: { state: AgyState | undefined; starts: number; lastStartAt: number | null; now: number; launchedAt: number; startAfterMs?: number }): boolean {
   // A hook ran in this launch: a turn has started already (the start line, one typed by somebody, or a schedule).
   if (o.state && o.state.at >= o.launchedAt) return false
   if (o.starts >= START_TRIES) return false
-  if (o.lastStartAt === null) return o.now - o.launchedAt >= START_AFTER_MS
+  if (o.lastStartAt === null) return o.now - o.launchedAt >= (o.startAfterMs ?? START_AFTER_MS)
   return o.now - o.lastStartAt >= START_RETRY_MS
 }
 

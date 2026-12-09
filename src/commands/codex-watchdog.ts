@@ -10,7 +10,6 @@ import type { BotContext } from '../lib/bot/config.ts'
 import { makeLogger, type Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { channelServerSpec } from '../lib/channels/channel-setup.ts'
-import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, sendEnter, sendKeysLiteral, tmuxAvailable } from '../lib/system/tmux.ts'
 import { exitLine, lastWords } from '../lib/bot/last-exit.ts'
 import { noteRunning } from '../lib/bot/provider.ts'
@@ -71,7 +70,11 @@ export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { la
   return changed
 }
 
-export interface CodexOnceOpts extends AgyOnceOpts {
+export const CODEX_START_AFTER_MS = 5_000
+export const CODEX_WAKE_POLL_MS = 1_000
+
+export interface CodexOnceOpts extends Omit<AgyOnceOpts, 'staggerMs'> {
+  now?: () => number
   /** Spawn the launch (default the real thing); the command is what would run. */
   spawn?: (cmd: string) => { exited: Promise<number> }
 }
@@ -79,12 +82,13 @@ export interface CodexOnceOpts extends AgyOnceOpts {
 export async function runCodexOnce(ctx: BotContext, log: Logger, fastExits = 0, o: CodexOnceOpts = {}): Promise<number> {
   await provisionCodexFolder(ctx, log)
   await writeFile(launchFastExitsPath(ctx.stateDir), `${fastExits}\n`).catch(() => {})
-  await awaitLaunchSlot(ctx.seeyouraiHome, log, o.staggerMs)
+  // Codex starts project MCP servers directly and does not use Claude's shared plugin cache.
   if (process.stdout.isTTY) process.stdout.write(`${'\n'.repeat(process.stdout.rows || 50)}\x1b[H\x1b[J`)
 
   await log(`launching (Codex, experimental): ${ctx.botCmd}  (cwd=${ctx.botDir})`)
   noteRunning(ctx)
-  const launchedAt = Date.now()
+  const now = o.now ?? Date.now
+  const launchedAt = now()
   const child = o.spawn ? o.spawn(ctx.botCmd) : Bun.spawn(['sh', '-c', ctx.botCmd], { cwd: ctx.botDir, env: ctx.childEnv, stdio: ['inherit', 'inherit', 'inherit'] })
   let running = true
   void child.exited.then(() => {
@@ -101,7 +105,7 @@ export async function runCodexOnce(ctx: BotContext, log: Logger, fastExits = 0, 
   const woken = wake
     ? runWakeLoop({
         alive: () => running,
-        now: Date.now,
+        now,
         readState: () => readFile(join(ctx.stateDir, CODEX_STATE), 'utf8').catch(() => null),
         pending: async () => readPending(inbox).length,
         wake,
@@ -110,7 +114,8 @@ export async function runCodexOnce(ctx: BotContext, log: Logger, fastExits = 0, 
         screen: o.paneNow ?? (async () => (tmuxAvailable() ? capturePane(ctx.tmuxSession) : null)),
         tool: { name: 'codex', screenOf: codexScreenOf, says: k => CODEX_SCREEN_SAYS[k as CodexScreen] },
         launchedAt,
-        pollMs: o.pollMs,
+        startAfterMs: CODEX_START_AFTER_MS,
+        pollMs: o.pollMs ?? CODEX_WAKE_POLL_MS,
         log: fileLog,
       })
     : Promise.resolve(0)

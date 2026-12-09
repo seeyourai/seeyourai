@@ -12,12 +12,16 @@ import {
 } from '../src/lib/harness/codex.ts'
 import { readPending } from '../src/commands/agy-hook.ts'
 import { runCodexHook, runCodexNotify } from '../src/commands/codex-hook.ts'
-import { provisionCodexFolder, runCodexOnce } from '../src/commands/codex-watchdog.ts'
+import { CODEX_START_AFTER_MS, CODEX_WAKE_POLL_MS, provisionCodexFolder, runCodexOnce } from '../src/commands/codex-watchdog.ts'
 import { dropForAgent } from '../channels/agent-inbox.ts'
-import { AGENT_INBOX, parseAgyState, WAKE_LINE } from '../src/lib/harness/antigravity.ts'
+import { AGENT_INBOX, parseAgyState, START_LINE, WAKE_LINE } from '../src/lib/harness/antigravity.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { runParts } from '../src/ui/run-label.ts'
 import { OTHER_TOOL_CODEX, readPermissionState } from '../src/commands/bot-permissions.ts'
+import { insightRoutes } from '../src/commands/insight-routes.ts'
+import { codexLimits, parseCodexLimits } from '../src/lib/harness/codex-limits.ts'
+import { codexEffortOf, createCodexModelCache, withCodexEffort } from '../src/lib/harness/codex-models.ts'
+import { CODEX_CATALOG, CODEX_USAGE, writeFakeCodex } from './fake-codex.ts'
 import { readHarnessState } from '../src/commands/bot-harness.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
@@ -93,12 +97,14 @@ describe('decideCodexHook & decideCodexNotify', () => {
 })
 
 describe('runCodexHook & runCodexNotify', () => {
-  test('hands a message over once via Stop and records idle via notify', () => {
+  test('hands web chat and mail over once via Stop and records idle via notify', () => {
     const inbox = join(dir, '.watchdog', AGENT_INBOX)
-    dropForAgent(inbox, 'web', { content: 'ping', meta: { thread: 't' } })
+    dropForAgent(inbox, 'web', { content: 'ping', meta: { thread: 't' } }, 10)
+    dropForAgent(inbox, 'mail', { content: 'demo mail', meta: { from: 'gardenbot' } }, 11)
     const out = JSON.parse(runCodexHook('Stop', dir, '{"model":"gpt-5.4"}', 100))
     expect(out.decision).toBe('block')
     expect(out.reason).toContain('ping')
+    expect(out.reason).toContain('demo mail')
     expect(readPending(inbox)).toEqual([])
 
     expect(runCodexNotify(dir, JSON.stringify({ type: 'agent-turn-complete', 'thread-id': 'th-9' }), 200)).toBe(true)
@@ -204,14 +210,14 @@ describe('launch, delivery, and idle signal with fake codex', () => {
     const inbox = join(ctx.stateDir, AGENT_INBOX)
     dropForAgent(inbox, 'web', { content: 'hello codex', meta: {} })
     // Simulate notify having recorded idle right after launch.
-    runCodexNotify(botDir, JSON.stringify({ type: 'agent-turn-complete', 'thread-id': 'th-1' }), Date.now() + 5000)
+    runCodexNotify(botDir, JSON.stringify({ type: 'agent-turn-complete', 'thread-id': 'th-1' }), 1000)
 
     const woken: string[] = []
     let release!: () => void
     const hold = new Promise<void>(r => (release = r))
     const logs: string[] = []
     const code = await runCodexOnce(ctx, async m => { logs.push(m) }, 0, {
-      staggerMs: 0,
+      now: () => 1000,
       pollMs: 1,
       sleep: () => new Promise(r => queueMicrotask(r)),
       wake: async line => {
@@ -238,4 +244,80 @@ describe('UI labels and permissions', () => {
     const p = await readPermissionState({ botsDir, bot: 'helperbot', home: dir })
     expect(p.fixed).toBe(OTHER_TOOL_CODEX)
   })
+})
+
+test('starts an uninitialized Codex session after five seconds of watchdog time', async () => {
+  const botDir = join(dir, 'bot')
+  const stateDir = join(botDir, '.watchdog')
+  mkdirSync(stateDir, { recursive: true })
+  const ctx = await makeTestCtx('helperbot', { botDir, stateDir, logFile: join(stateDir, 'watchdog.log'), seeyouraiHome: dir, harnessDir: process.cwd() })
+  let now = 0
+  let finish!: (code: number) => void
+  const exited = new Promise<number>(resolve => { finish = resolve })
+  await runCodexOnce(ctx, async () => {}, 0, {
+    now: () => now,
+    sleep: async ms => {
+      expect(ms).toBe(CODEX_WAKE_POLL_MS)
+      now += ms
+    },
+    spawn: () => ({ exited }),
+    wake: async line => {
+      expect(line).toBe(START_LINE)
+      finish(0)
+    },
+    paneNow: async () => null,
+    screen: async () => null,
+  })
+  expect(now).toBe(CODEX_START_AFTER_MS)
+})
+
+test('Codex model route lists visible models and saves or clears their reasoning override', async () => {
+  const botDir = join(dir, 'helperbot')
+  const botsDir = join(dir, 'bots')
+  const envFile = join(botsDir, 'helperbot.env')
+  mkdirSync(botDir)
+  mkdirSync(botsDir)
+  writeFileSync(envFile, `BOT_DIR=${botDir}
+BOT_HARNESS=codex
+BOT_CMD=codex -c unrelated=true --config 'model_reasoning_effort="high"'
+`)
+  const codexModels = createCodexModelCache(async () => JSON.stringify(CODEX_CATALOG), () => 0)
+  const call = async (query: string, body?: object) => {
+    const url = new URL(`http://127.0.0.1/api/bot/helperbot/model${query}`)
+    const req = new Request(url.href, body ? { method: 'POST', body: JSON.stringify(body) } : {})
+    return (await insightRoutes(req, url, { access: 'full' }, {
+      botsDir, seeyouraiHome: dir, hasSession: async () => false, remote: {} as never, codexModels,
+    }))!
+  }
+  const list = [{ id: 'demo-mini', label: 'Demo Mini', efforts: ['low', 'medium'] }]
+  expect(await (await call('?choices=1')).json()).toMatchObject({ choices: { models: list }, effort: { level: 'high' } })
+  expect(await (await call('?choices=1&harness=codex')).json()).toMatchObject({ choices: { models: list } })
+  expect((await call('', { model: 'demo-mini', effort: 'bad-value' })).status).toBe(400)
+  expect((await call('', { model: 'demo-mini', effort: 'low' })).status).toBe(200)
+  expect(readFileSync(envFile, 'utf8')).toContain('codex -m demo-mini -c unrelated=true -c model_reasoning_effort=low')
+  expect((await call('', { model: '', effort: '' })).status).toBe(200)
+  expect(readFileSync(envFile, 'utf8')).not.toContain('model_reasoning_effort')
+  expect(readFileSync(envFile, 'utf8')).toContain('codex -c unrelated=true')
+  expect(codexEffortOf(withCodexEffort('codex --config=model_reasoning_effort=high -c color=true', 'low'))).toBe('low')
+})
+
+test('Codex quota reads use the app-server handshake and cache for 60 seconds, with stale fallback', async () => {
+  const bin = writeFakeCodex(join(dir, 'bin'))
+  let now = 1_799_999_900_000
+  const opts = { bin, home: dir, now: () => now, env: { PATH: '/bin:/usr/bin' } }
+  expect(await codexLimits(opts)).toMatchObject({
+    ok: true, source: 'live', limits: [
+      { windowLabel: '5-hour', pct: 17, remainingPct: 83, resetsAt: new Date(1_800_000_000_000).toISOString() },
+      { windowLabel: '7-day', pct: 41, remainingPct: 59 },
+    ],
+  })
+  now += 59_000
+  const signedOut = { ...opts, env: { ...opts.env, DEMO_CODEX_SIGNED_OUT: '1' } }
+  expect(await codexLimits(signedOut)).toMatchObject({ ok: true, source: 'cache', stale: false, ageSeconds: 59 })
+  now += 1000
+  expect(await codexLimits(signedOut)).toMatchObject({ ok: true, source: 'cache', stale: true, ageSeconds: 60 })
+  expect(await codexLimits({ ...signedOut, home: join(dir, 'empty') })).toMatchObject({ ok: false, installed: true, unavailable: true })
+  expect(parseCodexLimits(JSON.stringify({
+    rateLimitsByLimitId: { codex: { primary: CODEX_USAGE.rateLimits.secondary, secondary: null } },
+  }))).toMatchObject({ ok: true, limits: [{ windowLabel: '7-day' }] })
 })

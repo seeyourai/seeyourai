@@ -122,7 +122,7 @@ export interface BotModelInfo {
   /** A bot on a provider (Ollama): `configured` is its BOT_PROVIDER_MODEL, and the list is what its Ollama has installed. */
   provider?: boolean
   /** With ?choices=1: the models its tool lists (lib/harness/model-choices.ts); error when the tool could not be run. */
-  choices?: { models: { id: string; label: string }[]; at: string | null; error?: string }
+  choices?: import('../lib/harness/model-choices.ts').ModelList
 }
 
 /** Which tool a bot runs on, and which this computer can run (GET /api/bot/<name>/harness; commands/bot-harness.ts). */
@@ -133,7 +133,7 @@ export interface BotHarnessState {
   harnesses: { id: RunsOnId; label: string; available: boolean; reason?: string; lacks: { key: string; text: string }[] }[]
   imports: string[]
   usesTelegram: boolean
-  previous: Partial<Record<RunsOnId, { model: string | null }>>
+  previous: Partial<Record<RunsOnId, { model: string | null; effort?: string }>>
 }
 
 // What a bot says it is serving, declared in its links.json. Mirrors lib/bot/bot-links.ts.
@@ -534,6 +534,7 @@ export interface NewBotRequest {
   provider: 'claude' | 'ollama'
   harness?: 'claude-code' | 'antigravity' | 'grok' | 'codex'
   model?: string
+  effort?: string
   context?: string
   replies?: string
   noThinking?: boolean
@@ -881,6 +882,7 @@ export interface Capacity {
   plan: PlanMeter
   agyPlan?: ProviderPlanMeter
   grokPlan?: ProviderPlanMeter
+  codexPlan?: ProviderPlanMeter
 }
 
 export interface Telemetry {
@@ -1065,10 +1067,10 @@ export const api = {
   boardWaiting: () => getJSON<{ waiting: BoardWaiting[] }>('/api/board/waiting'),
   botModel: (bot: string) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model`),
   botModelChoices: (bot: string, refresh = false) => getJSON<BotModelInfo>(`/api/bot/${encodeURIComponent(bot)}/model?choices=1${refresh ? '&refresh=1' : ''}`),
-  setBotModel: (bot: string, model: string) => postJSON<{ ok: true; configured: string | null; restart: true }>(`/api/bot/${encodeURIComponent(bot)}/model`, { model }),
+  setBotModel: (bot: string, model: string, effort?: string) => postJSON<{ ok: true; configured: string | null; restart: true }>(`/api/bot/${encodeURIComponent(bot)}/model`, { model, effort }),
   botModelChoicesFor: (bot: string, harness: RunsOnId) => getJSON<Pick<BotModelInfo, 'choices'>>(`/api/bot/${encodeURIComponent(bot)}/model?choices=1&harness=${harness}`),
   botHarness: (bot: string) => getJSON<BotHarnessState>(`/api/bot/${encodeURIComponent(bot)}/harness`),
-  setBotHarness: (bot: string, harness: RunsOnId, model: string) => postJSON<{ ok: true; changed: boolean; current: RunsOnId; model: string | null; notes: string[]; restart: boolean }>(`/api/bot/${encodeURIComponent(bot)}/harness`, { harness, model }),
+  setBotHarness: (bot: string, harness: RunsOnId, model: string, effort?: string) => postJSON<{ ok: true; changed: boolean; current: RunsOnId; model: string | null; notes: string[]; restart: boolean }>(`/api/bot/${encodeURIComponent(bot)}/harness`, { harness, model, effort }),
   peers: () => getJSON<{ peers: Peer[]; hidden?: HiddenComputer[] }>('/api/peers').then(p => {
     registerBots(p.peers.flatMap(h => h.bots.map(b => b.name)))
     return p
@@ -1092,7 +1094,7 @@ export const api = {
   setNotifyMode: (bot: string, mode: NotifyMode) => postJSON<NotifySettings>('/api/notify/settings', { bot, mode }),
   capacity: (window: CapacityWindow) => getJSON<Capacity>(`/api/capacity?window=${window}`),
   /** Read the plan meter live, once, and update the cached reading. Full access only. */
-  refreshPlan: () => postJSON<PlanMeter & { agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter }>('/api/capacity/plan', {}),
+  refreshPlan: () => postJSON<PlanMeter & { agyPlan?: ProviderPlanMeter; grokPlan?: ProviderPlanMeter; codexPlan?: ProviderPlanMeter }>('/api/capacity/plan', {}),
   /** `bot`: one bot's; a bot on another computer (`bot@host`) is read from there, through this one. */
   calendar: (bot?: string) => getJSON<Calendar>(`/api/calendar${bot ? `?bot=${encodeURIComponent(bot)}` : ''}`),
   scheduleRuns: (days = 7, bot?: string) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}${bot ? `&bot=${encodeURIComponent(bot)}` : ''}`),
@@ -1190,6 +1192,7 @@ export const api = {
     postJSON<{ ok: true; changed: boolean; keys: string[] }>(`/api/bot/${encodeURIComponent(bot)}/provider`, choice),
   newBot: () => getJSON<NewBotInfo>('/api/new-bot'),
   newBotModels: () => getJSON<{ models: OllamaModel[]; reason?: string }>('/api/new-bot/models'),
+  newBotCodexModels: () => getJSON<{ choices: NonNullable<BotModelInfo['choices']> }>('/api/new-bot/models?harness=codex'),
   newBotPlan: (r: NewBotRequest) => postJSON<NewBotPlan>('/api/new-bot/plan', r),
   createBot: (r: NewBotRequest) => postJSON<ActionResult>('/api/new-bot', r),
   machine: () => getJSON<{ ok: boolean; checks: MachineCheck[] }>('/api/machine'),
