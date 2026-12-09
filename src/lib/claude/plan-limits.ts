@@ -267,9 +267,9 @@ export async function planLimits(opts: PlanLimitsOpts = {}): Promise<PlanLimitsR
   }
 }
 
-function untilReset(iso: string | null): string {
+export function untilReset(iso: string | null, now = Date.now()): string {
   if (!iso) return ''
-  const ms = Date.parse(iso) - Date.now()
+  const ms = Date.parse(iso) - now
   if (!Number.isFinite(ms)) return ''
   if (ms <= 0) return ' (resetting)'
   const h = Math.floor(ms / 3_600_000)
@@ -277,7 +277,7 @@ function untilReset(iso: string | null): string {
   return h > 0 ? ` (resets in ${h}h${m ? ` ${m}m` : ''})` : ` (resets in ${m}m)`
 }
 
-function bar(pct: number): string {
+export function bar(pct: number): string {
   const filled = Math.max(0, Math.min(10, Math.round(pct / 10)))
   return '█'.repeat(filled) + '·'.repeat(10 - filled)
 }

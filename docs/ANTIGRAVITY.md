@@ -125,7 +125,8 @@ Settings → Model starts with **Runs on**: Claude Code, Antigravity, Grok Build
 | The built-in seeyourai skill | yes, from its plugin; it says where an Antigravity agent differs |
 | Its own skills | yes, from `.agents/skills/` (a skill linked in from outside its folder is skipped) |
 | Telegram | no |
-| Cost, token use, plan limits | no (agy's terminal transcript has no usage) |
+| Cost, token use | no (agy's terminal transcript has no usage) |
+| Plan limits | yes: shown beside Claude's in `seeyourai limits` and on Usage → Agents and limits (via `agy -p /usage`) |
 | Signed-out alert | no |
 | Sub-agent count, last activity from the transcript | no |
 | Permission prompts in chat | no |
