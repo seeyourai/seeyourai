@@ -35,7 +35,7 @@ export type Admitted = {
   /** Set with via 'host': the name it is listed under, and what else it may call itself. */
   host?: { name: string; aliases: string[]; /** It may read this machine's chats (`auth hosts add --chat`). */ chat?: boolean }
   /** Set with via 'worker' (except on the enrolment call): the enrolled worker calling. */
-  worker?: { name: string }
+  worker?: { name: string; tokenHash: string }
   /** Sign-in is required here, so `via` is proof and not only an address. */
   signIn: boolean
   /** The profile in force (lib/access/access-profile). */
@@ -188,7 +188,7 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
         sayDaily(`worker ${clientAddress(req, peer)}`, `daemon: WORKER REFUSED ${clientAddress(req, peer) ?? '<unknown>'} -> ${req.method} ${tidy(url.pathname)}: not an enrolled worker's token from its own machine`)
         return { response: Response.json({ error: 'not an enrolled worker (or it was revoked): seeyourai worker join on that computer' }, { status: 401, headers: { 'cache-control': 'no-store' } }) }
       }
-      return stamp({ access: 'worker', via: 'worker', worker: { name: worker.name }, signIn: mode === 'on' })
+      return stamp({ access: 'worker', via: 'worker', worker: { name: worker.name, tokenHash: worker.tokenHash }, signIn: mode === 'on' })
     }
 
     // 2. Sign-in. Off: the network decides, but a browser that signed in anyway is a session

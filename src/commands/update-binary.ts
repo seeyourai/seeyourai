@@ -61,6 +61,7 @@ export interface ReleaseDeps {
 }
 
 export interface BinaryUpdateDeps extends FrameDeps, ReleaseDeps {
+  authorize?: () => Promise<void>
   platform?: string
   arch?: string
   /** How the dashboard is restarted, decided before the binary is touched (daemonControl with `binary`). */
@@ -72,7 +73,7 @@ export interface BinaryUpdateDeps extends FrameDeps, ReleaseDeps {
    * (update-app.ts offerReleaseApp). Its line is printed; it cannot fail or roll back the update.
    * None: nothing is fetched.
    */
-  app?: (rel: FoundRelease, version: string, o: { replaceNewer: boolean; signal?: AbortSignal }) => Promise<string>
+  app?: (rel: FoundRelease, version: string, o: { replaceNewer: boolean; signal?: AbortSignal; authorize?: () => Promise<void> }) => Promise<string>
 }
 
 /** Where a release's files are, and its version when it is known before a download (GitHub's says; a folder's does not). */
@@ -267,9 +268,10 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
       // The app, quietly: whatever happens there, the update's own result stands.
       const offerApp = async (replaceNewer: boolean) => {
         if (!d.app) return
-        try { say(await d.app(rel, plan.target, { replaceNewer, signal: ac.signal })) } catch (e) { say(`app: the Android app was not fetched (${e instanceof Error ? e.message : String(e)}).`) }
+        try { say(await d.app(rel, plan.target, { replaceNewer, signal: ac.signal, authorize: d.authorize })) } catch (e) { say(`app: the Android app was not fetched (${e instanceof Error ? e.message : String(e)}).`) }
       }
       if (plan.kind === 'current') {
+        try { await d.authorize?.() } catch { return failed('worker update authorization failed', s) }
         await offerApp(false)
         await record({ outcome: 'up-to-date', ...s })
         return EXIT.ok
@@ -294,6 +296,8 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
       // Decided before the swap, as for a checkout: which dashboard to restart, and which process it is now.
       const control = await d.daemon().catch(e => ({ service: false as const, why: e instanceof Error ? e.message : String(e) }))
       const before = control.service ? await control.status().catch(() => null) : null
+      try { await d.authorize?.() } catch { return failed('worker update authorization failed', s) }
+      if (ac.signal.aborted) return failed(`stopped (${ac.signal.reason})`, s)
       // The old file, kept under another name until the dashboard answers on the new one.
       const keep = join(dirname(o.binary), `.${basename(o.binary)}.previous.${process.pid}`)
       let kept = false

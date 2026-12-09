@@ -8,7 +8,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
 import { isLoopback } from '../lib/access/request-guard.ts'
-import { localChatFeed, localJobs, localPush, webRoute, type DashboardOpts } from './web-routes.ts'
+import { localChatFeed, localJobs, localPush, localWorkerCommands, webRoute, type DashboardOpts } from './web-routes.ts'
 import { FEED_IDLE_S, NOTIFY_FEED_PATH } from './notify-routes.ts'
 import { createRemoteServices } from './remote-services.ts'
 import { dashboardSpeech } from './voice-routes.ts'
@@ -203,8 +203,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   push.start()
   // Jobs on worker computers: one service, swept on a timer so a lost worker's job ends.
   const jobs = opts.jobs ?? localJobs(opts)
+  const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
-  const jobTimer = setInterval(() => { void jobs.sweepAll().catch(e => console.error(`daemon: jobs: sweep failed: ${e instanceof Error ? e.message : String(e)}`)) }, opts.jobSweepMs ?? 15_000)
+  const jobTimer = setInterval(() => {
+    void jobs.sweepAll().catch(e => console.error('daemon: jobs: sweep failed:', e))
+    void workerCommands.sweep().catch(e => console.error('daemon: worker management: sweep failed:', e))
+  }, opts.jobSweepMs ?? 15_000)
   jobTimer.unref?.()
   // The open full terminals: the devices page ends a browser's at once when its switch goes off.
   const terminals = createTerminalHub()
@@ -231,13 +235,17 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         ? createWorkerService({
             home: opts.seeyouraiHome,
             botsDir: opts.botsDir,
+            harnessDir: opts.harnessDir,
+            hasSession: opts.hasSession,
+            version: opts.version,
+            port: opts.port,
             tailnet: opts.tailnet,
             ...(opts.workerService ?? {}),
           })
         : undefined
   let tlsServer: { stop: (force?: boolean) => void; port?: number } | undefined
   const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
-  const web = webRoute({ ...opts, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode, terminals, workerService, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
+  const web = webRoute({ ...opts, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, workerCommands, identifyNode, terminals, workerService, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -630,6 +638,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       chatFeed.stop()
       stopRegistry?.()
       void workerService?.stop()
+      workerCommands.close()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)
       tlsServer?.stop(true)

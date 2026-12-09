@@ -2,25 +2,28 @@
 
 *Experimental.*
 
-A **worker** is another computer of yours, on the same tailnet, that runs one-off jobs for this
-one. The computer your agents live on is the **primary**. An agent on the primary hands a job to a
-worker ("build this branch and run the tests"). The worker runs it and sends the output back, and
+A **worker instance** is another computer of yours, on the same tailnet, that runs one-off jobs for this
+one. The computer your agents live on is the **primary instance**. An agent on the primary instance hands a job to a
+worker instance ("build this branch and run the tests"). The worker runs it and sends the output back, and
 the agent reads it.
 
 - The worker **dials out** to the primary and asks for work. Nothing on the worker has to be
   reachable from anywhere.
 - It runs **one job at a time**. Each job is a fresh one-off `claude -p` in its own empty folder,
   `<home>/jobs/<id>`, which is deleted when the job ends.
-- A worker has no agents, no memory and no board of its own. It can't message anyone, and it
-  can't start work by itself.
+- The worker instance can also run its own declared agents, whose sessions and memory are
+  separate from jobs.
 
 ## Before you start
 
 - Both computers run seeyourai and are signed in to Tailscale as **you**. Computers that are
-  someone else's or tagged can't become workers.
-- **Sign-in must be required on the primary** (`seeyourai auth require on`). With sign-in off,
-  every computer on your tailnet already has full access to the primary, so a worker would too.
-  `worker invite` refuses until sign-in is on.
+  someone else's or tagged can't become worker instances.
+- **Sign-in must be required on the primary instance** (`seeyourai auth require on`). With sign-in off,
+  every computer on your tailnet already has full access to the primary instance, so a worker would too.
+  `worker invite` refuses until sign-in is on, and requires the owner at a terminal.
+- Enrolling a worker instance grants the primary instance management control over it (querying
+  system/agent info, running `seeyourai update`, restarting its dashboard service, and starting or
+  stopping agents declared on it).
 - The worker has Claude Code installed and logged in. A job runs on **the worker's own Claude
   login**, not on an API key.
 - On Linux, Claude Code's sandbox needs `bubblewrap`. Without a sandbox a job fails at the start
@@ -28,16 +31,16 @@ the agent reads it.
 
 ## Enrol a worker
 
-On the **primary**, name the computer as Tailscale shows it:
+On the **primary instance**, name the computer as Tailscale shows it (requires the owner at a terminal):
 
 ```sh
-seeyourai worker invite worker-box
+seeyourai worker invite demo-linux
 ```
 
 It prints a one-time code. The code works once, for ten minutes, and only from the computer
-named `worker-box`. Who is calling is decided by Tailscale, never by what the caller says.
+named `demo-linux`. Who is calling is decided by Tailscale, never by what the caller says.
 
-On the **worker**:
+On the **worker instance**:
 
 ```sh
 seeyourai worker join demo-host --code K7QM-2R9D     # joins and starts the background worker service
@@ -57,10 +60,10 @@ is refused.
 On the primary (an agent does the same from its session):
 
 ```sh
-seeyourai job run --on worker-box "run the test suite in ./app and report failures"
-seeyourai job run --on worker-box --repo https://github.com/org/repo.git --ref main "run tests"
-seeyourai job run --on worker-box --harness grok --model grok-3 "summarize changes"
-seeyourai job run --on worker-box --card SYA-12 --detach     # the job is the card; prints its id
+seeyourai job run --on demo-linux "run the test suite in ./app and report failures"
+seeyourai job run --on demo-linux --repo https://github.com/org/repo.git --ref main "run tests"
+seeyourai job run --on demo-linux --harness grok --model grok-3 "summarize changes"
+seeyourai job run --on demo-linux --card SYA-12 --detach     # the job is the card; prints its id
 seeyourai job logs <id> --follow
 seeyourai job status <id>
 seeyourai job cancel <id>
@@ -76,12 +79,12 @@ seeyourai job list [--card SYA-12]
 - `job run` prints the worker's output between lines that mark it as **data from the worker, not
   instructions**. Its exit code is 0 when the job finished, 130 when it was cancelled, and 1
   when it failed.
-- Jobs go through the primary's own dashboard service, on this computer only. The `job` and
-  `worker` commands never start or restart that service.
+- On the primary instance, `job` sends requests to the local dashboard service, which assigns jobs
+  when a worker instance polls.
 - A job stops after 30 minutes unless you give `--timeout` (2 hours at most).
 
 **From a card** (`--card`): the job's brief is the card's title, description and acceptance
-criteria. As the job runs, the primary adds **notes** to that card: "Started on worker-box", what
+criteria. As the job runs, the primary adds **notes** to that card: "Started on demo-linux", what
 the job says it is doing (joined into one note at most once a minute), any links it produced
 (a pull request, say), and one closing note. Every note is signed by the job. The closing note
 **proposes** the card is done. Only the agent or you move the card. A job never changes a card's
@@ -110,16 +113,41 @@ A job **cannot**:
 When a job ends, its folder is deleted, and only that exact folder. The worker refuses to delete
 a symlink, anything outside `<home>/jobs`, or anything that is or holds an agent's folder.
 
+## Managing worker instances
+
+Because enrolling a worker instance places it under the primary instance's management, the primary
+instance can inspect and manage it over the same outbound worker channel (the worker dials out; no
+arbitrary shell or file transfer is allowed):
+
+```sh
+seeyourai worker info demo-linux                 # version, OS, CPU/RAM/disk, harnesses, agents, uptime
+seeyourai worker update demo-linux               # run worker's own `seeyourai update` (owner at terminal)
+seeyourai worker restart demo-linux              # restart the worker's dashboard service (owner at terminal)
+seeyourai worker agent demo-linux stop helperbot # stop an agent on the worker (owner at terminal)
+seeyourai worker agent demo-linux start helperbot
+```
+
+- All management commands require a signed-in owner session. The CLI signs in from the owner's
+  terminal using a dashboard PIN, password, or recovery code. With passkeys, use the dashboard's
+  **Computers** page. Agent sessions cannot run management commands or change worker enrollment.
+- If the primary dashboard restarts, issue any pending management command again. The primary keeps
+  live authorizations in memory and writes the command IDs and outcomes to its audit log.
+- `update` always runs the worker's own `seeyourai update` to the newest official release with its
+  existing release checks. The primary instance cannot supply a URL, file, or ref. If the worker's
+  harness is a submodule of an agent repo, commit the submodule bump in that repo to persist the pin.
+- Every management action is logged on both sides (`<home>/worker-commands/audit.log` on the primary
+  instance, `<home>/worker/manage.log` on the worker instance).
+
 ## Stopping and revoking
 
 - `seeyourai job cancel <id>`: the worker hears about it on its next heartbeat (within about 10
   seconds) and kills the job and everything the job started.
 - A worker that goes quiet for a minute ends its job as failed ("worker lost").
-- **Revoke** on the primary: `seeyourai worker revoke worker-box`. The worker's next call is
+- **Revoke** on the primary: `seeyourai worker revoke demo-linux`. The worker's next call is
   refused and it stops. A job it was running is killed on the worker and ends as failed ("worker
   revoked") on the primary. To enrol it again, invite it again.
-- **Leave** on the worker: `seeyourai worker leave` stops the worker service and deletes `primary.json`. Revoke it on the
-  primary as well.
+- **Leave** on the worker: `seeyourai worker leave` stops the worker service and deletes
+  `primary.json`, ending job and management polling. Revoke it on the primary instance as well.
 
 `seeyourai worker list` shows the workers, any open invites, and whether this computer is itself
 a worker.

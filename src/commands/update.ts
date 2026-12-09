@@ -30,6 +30,7 @@ import { real } from '../lib/system/service-file.ts'
 import { applyUpdate, botsLines, restoreHint, type ApplyDeps } from './update-apply.ts'
 import { updateHolder } from './update-lock.ts'
 import { defaultExec, describePlan, gitIn, planUpdate, short } from './update-plan.ts'
+import { fetchOfficialCommit } from './worker-maintenance.ts'
 import { readUpdateState } from './update-state.ts'
 import { EXIT, withRunFrame, type FrameDeps, type FrameOpts } from './update-run.ts'
 
@@ -42,6 +43,7 @@ export interface RunOpts extends FrameOpts {
   force?: boolean
   /** The commit the operator was shown: refuse if the update would now install another. */
   expect?: string
+  officialTag?: string
 }
 
 export interface RunDeps extends ApplyDeps, FrameDeps {
@@ -59,7 +61,21 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
       say(`The last update (started ${last.startedAt}) was ended part way, perhaps after it had moved this checkout to ${last.newSha ? short(last.newSha) : 'the new commit'} and before the dashboard was checked on it. If the dashboard misbehaves, put the old code back with: ${last.restore} && seeyourai daemon restart`)
     }
     say(`checking ${o.dir} for updates…`)
-    const planned = await planUpdate(o.dir, { ref: o.ref, exec: d.exec, force: o.force })
+    // A pinned target uses the checked update path even inside a bot's submodule.
+    const officialCommit = o.officialTag ? o.expect : undefined
+    if (o.officialTag) {
+      if (!officialCommit || !d.authorize) return refuse('missing the managed release pin or authorization')
+      try {
+        await d.authorize()
+        await fetchOfficialCommit(o.dir, o.officialTag, officialCommit)
+      } catch (e) {
+        return refuse(e instanceof Error ? e.message : String(e))
+      }
+    }
+    const planned = await planUpdate(o.dir, {
+      ref: o.ref, exec: d.exec, force: officialCommit ? false : o.force, includeSubmodules: Boolean(o.expect),
+      officialCommit,
+    })
     if (planned.kind === 'vendored') {
       if (o.check) { say(`${o.dir} is vendored in ${planned.superproject}: the bot repo pins it. \`seeyourai update [ref]\` checks a ref out and says how to commit the bump.`); return EXIT.ok }
       try {
@@ -80,10 +96,13 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
     }
     const p = planned.plan
     for (const l of describePlan(p)) say(l)
-    if (o.expect && (p.upToDate || !p.newSha.startsWith(o.expect))) {
+    if (o.expect && ((!officialCommit && p.upToDate) || !p.newSha.startsWith(o.expect))) {
       return refuse(`the update offered was ${short(o.expect)}, but it would now ${p.upToDate ? 'change nothing' : `install ${short(p.newSha)}`}. Look again before updating.`, { oldSha: p.oldSha, target: p.target })
     }
     if (p.upToDate) {
+      if (officialCommit && !o.check) {
+        try { await d.authorize?.() } catch { return refuse('worker update authorization failed') }
+      }
       if (!o.check) await record({ outcome: 'up-to-date', oldSha: p.oldSha, newSha: p.newSha, target: p.target })
       return EXIT.ok
     }

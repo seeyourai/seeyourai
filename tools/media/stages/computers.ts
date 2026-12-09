@@ -5,10 +5,15 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { authDir, digest, loadAuth, saveAuth } from '../../../src/lib/access/auth-store.ts'
+import { createJobService, jobsDir } from '../../../src/lib/jobs/job-files.ts'
+import { newJob } from '../../../src/lib/jobs/job-store.ts'
+import { createWorkerCommandService, WORKER_BUSY } from '../../../src/lib/jobs/worker-commands.ts'
+import { consumeInvite, createInvite } from '../../../src/lib/jobs/worker-tokens.ts'
 import { hostStandIns, MIN, psStandIn, standIns, startExample, TAILNET_IP, type StageCtx } from '../lib/serve-kit.ts'
 
 /** Example addresses in the tailnet range; nothing is ever sent to them. */
-const IP = { host: TAILNET_IP, m1: '100.64.0.2', linux: '100.64.0.3', lab: '100.64.0.4' }
+const IP = { host: TAILNET_IP, mac: '100.64.0.2', linux: '100.64.0.3', lab: '100.64.0.4' }
 // What each bot's pane shows: Claude Code waiting at its prompt, so both read as healthy.
 const SCREEN = ['────────────────────────────────────────────', '❯ ', '────────────────────────────────────────────']
 const LINUX_SEEN = (3 * 60 + 5) * MIN
@@ -35,7 +40,7 @@ function exampleMachine(root: string, host: string, now: number): void {
     computers: [
       { name: 'demo-linux', hostname: 'demo-linux', ip: IP.linux, port: 4300, os: 'linux', version: '2026.12.1', lastSeen: seen(LINUX_SEEN),
         bots: [{ name: 'buildbot', status: 'RUNNING' }, { name: 'testbot', status: 'stopped' }] },
-      { name: 'demo-mac', hostname: 'demo-mac', ip: IP.m1, port: 4300, os: 'macOS', version: '2026.12.1', lastSeen: seen(MIN),
+      { name: 'demo-mac', hostname: 'demo-mac', ip: IP.mac, port: 4300, os: 'macOS', version: '2026.12.1', lastSeen: seen(MIN),
         bots: [{ name: 'researchbot', status: 'RUNNING' }] },
       { name: 'demo-lab', hostname: 'demo-lab', ip: IP.lab, port: 4300, os: 'linux', version: '2026.12.1', lastSeen: seen(2 * 24 * 60 * MIN),
         bots: [{ name: 'labbot', status: 'RUNNING' }], hidden: true },
@@ -68,17 +73,65 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const findComputers = async () => [
     { name: host, hostname: host, ip: IP.host, os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: 'example', rttMs: 1,
       bots: [{ name: 'helperbot', status: 'RUNNING' }, { name: 'notesbot', status: 'RUNNING' }] },
-    { name: 'demo-mac', hostname: 'demo-mac', ip: IP.m1, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
+    { name: 'demo-mac', hostname: 'demo-mac', ip: IP.mac, os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9,
       bots: [{ name: 'researchbot', status: 'RUNNING' }] },
   ]
   // The harness this page reports on: a folder of the example machine, not this checkout.
   const harnessDir = join(ctx.root, 'seeyourai')
   mkdirSync(harnessDir, { recursive: true })
+  const home = join(ctx.root, '.seeyourai')
+  const worker = ctx.arg === 'workers' || ctx.arg === 'worker-busy' ? await exampleWorker(home, ctx.now, ctx.arg === 'worker-busy') : {}
   await startExample({
     ctx,
     harnessDir,
     hasSession: () => true,
     capture: () => SCREEN.join('\n'),
-    extra: { findComputers },
+    extra: { findComputers, ...worker },
   })
+}
+
+async function exampleWorker(home: string, now: number, busy: boolean) {
+  const dir = authDir(home)
+  const username = await digest('example-media-owner')
+  await saveAuth(dir, { ...await loadAuth(dir), sessions: {
+    [username]: { label: 'Example owner', createdAt: now, expiresAt: now + 3650 * 24 * 60 * MIN },
+  } })
+  const invite = await createInvite(dir, 'demo-linux', now)
+  if (!invite.ok) throw new Error(invite.error)
+  const joined = await consumeInvite(dir, invite.code, { name: 'demo-linux', nodeId: 'example-node' }, now)
+  if (!joined.ok) throw new Error(joined.error)
+  const commands = createWorkerCommandService({ home, authDirPath: dir, now: () => now })
+  const GiB = 1024 ** 3
+  await commands.reportInfo('demo-linux', {
+    version: '2026.12.1',
+    os: { platform: 'Ubuntu', release: '24.04', arch: 'x64' },
+    cpuCores: 8,
+    memory: { freeBytes: 14 * GiB, totalBytes: 24 * GiB },
+    disk: { freeBytes: 128 * GiB, totalBytes: 256 * GiB },
+    uptimeSec: 2 * 86400 + 3 * 3600,
+    collectedAt: now,
+    harnesses: { claude: true, antigravity: false, grok: false, codex: true, ollama: true },
+    agents: [{ name: 'gardenbot', status: 'RUNNING' }, { name: 'helperbot', status: 'stopped' }],
+  }, joined.worker.tokenHash)
+  if (!busy) return { workerCommands: commands }
+
+  const jobs = createJobService({ home, authDirPath: dir, botDir: async () => null, now: () => now })
+  const job = newJob({ id: 'j-0000000001', worker: 'demo-linux', prompt: 'Summarize the example garden notes.' }, now)
+  mkdirSync(jobsDir(home), { recursive: true })
+  writeFileSync(join(jobsDir(home), `${job.id}.json`), JSON.stringify({ ...job, status: 'running', claimedAt: now, startedAt: now, beatAt: now }))
+  const enrollment = joined.worker.tokenHash
+  const workerCommands = {
+    ...commands,
+    enqueue: async (spec: Parameters<typeof commands.enqueue>[0]) => {
+      const queued = await commands.enqueue(spec)
+      if (queued.ok && (spec.kind === 'update' || spec.kind === 'restart')) {
+        const offer = await commands.claimNext(spec.worker, enrollment)
+        if (!offer?.deliveryNonce) throw new Error('no example maintenance offer')
+        await commands.authorize(spec.worker, enrollment, { id: offer.id, kind: spec.kind }, offer.deliveryNonce)
+        await commands.finish(offer.id, spec.worker, enrollment, { nonce: offer.deliveryNonce, ok: false, error: WORKER_BUSY })
+      }
+      return queued
+    },
+  }
+  return { jobs, workerCommands }
 }

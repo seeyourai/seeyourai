@@ -7,11 +7,13 @@ import { join } from 'node:path'
 import { daemonOwner } from '../lib/access/daemon-proof.ts'
 import { localTailnet } from '../lib/access/host-credential.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
+import { ownerAtTerminal } from '../commands/auth.ts'
 import { ensureDaemonRunning } from '../commands/daemon-service.ts'
 import type { WorkerServiceStatus } from '../commands/job-routes.ts'
 import { runJobCli } from '../commands/job-cli.ts'
 import { runWorkerCli, type WorkerServiceBridge } from '../commands/worker-cli.ts'
 import { DAEMON_PORT, SEEYOURAI_HOME, SELF_RUN } from './context.ts'
+import { askHidden } from './prompt.ts'
 import type { Command } from './command.ts'
 
 /** Bots' folders this computer has, under this home and the default one: a job may not read them, and cleanup never touches them. */
@@ -55,8 +57,12 @@ const worker: Command = {
   name: 'worker',
   startsDaemon: false,
   help: [
-    '  seeyourai worker invite NAME          [whole computer] one-time code for another of your computers to become a worker (needs: auth require on)',
+    '  seeyourai worker invite NAME          [whole computer] one-time code for another of your computers to become a worker (needs: auth require on; owner at terminal)',
     '  seeyourai worker list | revoke NAME   the workers of this computer / stop one taking jobs from here',
+    '  seeyourai worker info NAME            show a worker instance\'s version, OS, hardware, harnesses, and agents (owner at terminal)',
+    '  seeyourai worker update NAME          update a worker instance to the newest official release (owner at terminal)',
+    '  seeyourai worker restart NAME         restart a worker instance\'s dashboard service (owner at terminal)',
+    '  seeyourai worker agent NAME stop|start AGENT   stop or start an agent on a worker instance (owner at terminal)',
     '  seeyourai worker join ADDRESS --code CODE   on the worker computer: accept jobs from that primary and start the service',
     '  seeyourai worker status | start | stop | leave   check, resume, pause, or leave the primary',
     '  seeyourai worker run                  run the worker loop in the foreground (debugging)',
@@ -65,10 +71,14 @@ const worker: Command = {
     const controller = new AbortController()
     if (args[0] === 'run') for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, () => controller.abort())
     const claude = Bun.which('claude')
+    const terminal = { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden }
     const code = await runWorkerCli(args, {
       home: SEEYOURAI_HOME,
+      port: DAEMON_PORT,
       tailnet: localTailnet,
       write: s => process.stdout.write(s),
+      terminal,
+      ownerCheck: () => ownerAtTerminal({ seeyouraiHome: SEEYOURAI_HOME }, terminal),
       service: localWorkerService(),
       run: args[0] === 'run' ? {
         claudeBin: claude ?? 'claude',

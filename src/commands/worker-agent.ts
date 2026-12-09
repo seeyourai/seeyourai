@@ -6,20 +6,33 @@
 // replies to its own calls. Everything it touches is injected, so a test runs it in-process with a
 // fake `claude` that prints stream-json.
 
+import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { mkdir, readdir, readFile, realpath, rm } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, realpath, rm, statfs } from 'node:fs/promises'
+import { arch, cpus, freemem, platform, release, totalmem, uptime } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { digest, timingSafeEqual } from '../lib/access/auth-store.ts'
+import { assets, compiledBinary } from '../lib/core/assets.ts'
+import { repoVersion } from '../lib/core/release-version.ts'
 import { createNodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { DEFAULT_OLLAMA_URL, providerUrl } from '../lib/bot/provider.ts'
 import { buildJobCommand, findHarnessBin, normalizeJobHarness, privatePlaces, jobSettings } from '../lib/jobs/job-command.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from '../lib/jobs/job-store.ts'
+import { commandProof, COMMAND_NONCE_RE, describeCommand, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
 import { prepareJobWorktree, pruneJobWorktree, type GitExec } from '../lib/jobs/repo.ts'
 import { parseStreamLine } from '../lib/jobs/stream-events.ts'
 import { makeJobDir, removeJobDir } from '../lib/jobs/workspace.ts'
+import { execCapture } from '../lib/system/proc.ts'
+import { machineLockHeld, tryMachineLock, withMachineLock } from '../lib/system/machine-lock.ts'
+import { hasSession } from '../lib/system/tmux.ts'
+import { startBot, stopBot } from './bot-lifecycle.ts'
+import { listBots } from './bots.ts'
 import { realProbe } from './bot-harness.ts'
+import { jobEnv, startUpdateJob } from './update-job.ts'
+import { workerJobLockPath, type Maintenance, type ManagementResult } from './worker-maintenance.ts'
 
 /** What a worker keeps about the primary it joined: <home>/worker/primary.json, 0600. */
 export interface PrimaryFile {
@@ -35,6 +48,7 @@ export interface PrimaryFile {
 
 export const primaryPath = (home: string): string => join(home, 'worker', 'primary.json')
 export const workerPausedPath = (home: string): string => join(home, 'worker', 'paused')
+export const workerManageLogPath = (home: string): string => join(home, 'worker', 'manage.log')
 const runDir = (home: string) => join(home, 'worker', 'run')
 
 export async function isWorkerPaused(home: string): Promise<boolean> {
@@ -63,6 +77,46 @@ export async function loadPrimary(home: string): Promise<PrimaryFile | null> {
 }
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
+
+async function checkPrimaryIdentity(primary: PrimaryFile, d: Pick<JoinDeps, 'tailnet' | 'resolve'>): Promise<void> {
+  const url = new URL(primary.url)
+  const pin = await pinPrimary(url, d)
+  if ('error' in pin || pin.nodeId !== primary.primaryNodeId || pin.ip !== bareHost(url)) {
+    throw new Error('the primary no longer matches the enrolled Tailscale node')
+  }
+}
+
+/** A claim may have changed in transit or been revoked while the worker was preparing it. */
+export async function authorizeWorkerCommand(
+  home: string, primary: PrimaryFile, claim: WorkerCommandClaim, deliveryNonce: string,
+  d: Pick<JoinDeps, 'tailnet' | 'resolve' | 'fetch'> & { signal?: AbortSignal },
+): Promise<void> {
+  const checkLocal = async () => {
+    const current = await loadPrimary(home)
+    if (!current || current.token !== primary.token || current.url !== primary.url || current.primaryNodeId !== primary.primaryNodeId) {
+      throw new Error('worker enrollment changed')
+    }
+    if (await isWorkerPaused(home)) throw new Error('worker is paused')
+    d.signal?.throwIfAborted()
+  }
+  await checkLocal()
+  await checkPrimaryIdentity(primary, d)
+  const nonce = randomBytes(16).toString('hex')
+  const proof = commandProof(await digest(primary.token), nonce, claim, deliveryNonce)
+  const timeout = AbortSignal.timeout(10_000)
+  const allowed = await (d.fetch ?? fetch)(`${primary.url}/api/worker/commands/${claim.id}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${primary.token}`, 'content-type': 'application/json' }, redirect: 'error',
+    body: JSON.stringify({ nonce, command: claim, deliveryNonce }),
+    signal: d.signal ? AbortSignal.any([d.signal, timeout]) : timeout,
+  })
+  const response = (allowed.ok ? await allowed.json().catch(() => null) : null) as { proof?: unknown } | null
+  if (typeof response?.proof !== 'string' || !timingSafeEqual(proof, response.proof)) {
+    throw new Error('the primary no longer authorizes this command')
+  }
+  await checkPrimaryIdentity(primary, d)
+  await checkLocal()
+}
 
 export interface JoinDeps {
   home: string
@@ -104,7 +158,11 @@ const urlWith = (u: URL, ip: string) => {
 }
 
 /** `seeyourai worker join <address> --code <code>`. */
-export async function joinPrimary(address: string, code: string, d: JoinDeps): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+export function joinPrimary(address: string, code: string, d: JoinDeps): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
+  return withMachineLock(join(d.home, 'worker', 'primary.lock'), () => joinPrimaryLocked(address, code, d))
+}
+
+async function joinPrimaryLocked(address: string, code: string, d: JoinDeps): Promise<{ ok: true; text: string } | { ok: false; error: string }> {
   if (await loadPrimary(d.home)) return { ok: false, error: `this computer has already joined a primary. To join another: seeyourai worker leave` }
   let u: URL
   try { u = parseAddress(address) } catch { return { ok: false, error: `not an address: ${address}` } }
@@ -130,10 +188,12 @@ export async function joinPrimary(address: string, code: string, d: JoinDeps): P
 
 /** `seeyourai worker leave`: forget the primary (its side is `worker revoke` there). Removes exactly the one file. */
 export async function leavePrimary(home: string): Promise<boolean> {
-  if (!(await loadPrimary(home))) return false
-  await rm(primaryPath(home), { force: true })
-  await setWorkerPaused(home, false)
-  return true
+  return withMachineLock(join(home, 'worker', 'primary.lock'), async () => {
+    if (!(await loadPrimary(home))) return false
+    await rm(primaryPath(home), { force: true })
+    await setWorkerPaused(home, false)
+    return true
+  })
 }
 
 // ---------------------------------------------------------------- running jobs
@@ -141,11 +201,12 @@ export async function leavePrimary(home: string): Promise<boolean> {
 export interface RunDeps {
   home: string
   tailnet: Tailnet
+  resolve?: JoinDeps['resolve']
   fetch?: Fetch
   /** The `claude` to run (a test passes a fake script). */
   claudeBin?: string
   /** Override harness binaries (`null` = not installed, for tests). */
-  bins?: Partial<Record<'claude' | 'antigravity' | 'grok' | 'codex', string | null>>
+  bins?: Partial<Record<'claude' | 'antigravity' | 'grok' | 'codex' | 'ollama', string | null>>
   /** Override Ollama URL / availability probe (for tests). */
   ollama?: { url?: string; available?: (url: string) => Promise<boolean> }
   /** Allow file:// / local repo paths (tests only; production refuses them). */
@@ -170,11 +231,27 @@ export interface RunDeps {
   signal?: AbortSignal
   /** Long-poll seconds (default 25; tests 0). */
   waitS?: number
+  /** Management command handlers (executed outside the job sandbox). */
+  manage?: WorkerManageDeps
+}
+
+export interface WorkerManageDeps {
+  version?: string
+  botsDir?: string
+  harnessDir?: string
+  hasSession?: (session: string) => Promise<boolean>
+  port?: number
+  selfRun?: readonly string[]
+  collectInfo?: () => Promise<WorkerInfo>
+  runUpdate?: () => Promise<{ ok: true; oldVersion: string; newVersion: string; updated: boolean; summary?: string } | { ok: false; error: string }>
+  restartService?: () => Promise<{ ok: true; summary?: string } | { ok: false; error: string }>
+  controlAgent?: (agent: string, action: 'start' | 'stop') => Promise<{ ok: true; did: string[] } | { ok: false; error: string }>
 }
 
 export type RunOutcome = { stopped: 'revoked' | 'signal' | 'done' } | { error: string }
 
 const HEARTBEAT_MS = 10_000
+const WORKER_RETRY_MS = 1000
 
 function oneLine(s: string, max = 140): string {
   const line = s.replace(/\r/g, '').split('\n').map(l => l.trim()).find(Boolean) ?? ''
@@ -197,50 +274,127 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const primary = await loadPrimary(d.home)
   if (!primary) return { error: 'this computer has not joined a primary: seeyourai worker join <address> --code <code>' }
   const log = d.log ?? ((l: string) => process.stderr.write(`worker: ${l}\n`))
-  // The primary must still be the machine joined.
-  const pin = await pinPrimary(new URL(primary.url), d)
-  if ('error' in pin) return { error: `the primary cannot be checked: ${pin.error}` }
-  if (pin.nodeId !== primary.primaryNodeId) return { error: `${primary.url} is no longer the computer this worker joined (its Tailscale node changed). Refusing work from it` }
+  try { await checkPrimaryIdentity(primary, d) }
+  catch { return { error: 'the primary no longer matches the enrolled Tailscale node' } }
   const f = d.fetch ?? fetch
   const auth = { authorization: `Bearer ${primary.token}` }
-  let done = 0
-  for (;;) {
-    if (d.signal?.aborted) return { stopped: 'signal' }
-    if (d.maxJobs !== undefined && done >= d.maxJobs) return { stopped: 'done' }
-    let res: Response
+  const jobLock = workerJobLockPath(d.home)
+
+  const loopAc = new AbortController()
+  const onParentAbort = () => loopAc.abort(d.signal?.reason)
+  d.signal?.addEventListener('abort', onParentAbort)
+  if (d.signal?.aborted) loopAc.abort(d.signal.reason)
+  if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d, f)
+
+  let outcome: RunOutcome = { stopped: 'signal' }
+  const setOutcome = (o: RunOutcome) => { if (!loopAc.signal.aborted) { outcome = o; loopAc.abort() } }
+  const stillPrimary = async () => {
+    if (loopAc.signal.aborted) return false
     try {
-      res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { headers: auth, signal: d.signal })
-    } catch (e) {
-      if (d.signal?.aborted) return { stopped: 'signal' }
-      log(`cannot reach the primary (${e instanceof Error ? e.message : String(e)}); trying again in 15 s`)
-      await (d.pause ?? (ms => new Promise(r => setTimeout(r, ms))))(15_000)
-      continue
+      await checkPrimaryIdentity(primary, d)
+      return !loopAc.signal.aborted
+    } catch {
+      setOutcome({ error: 'the primary no longer matches the enrolled Tailscale node' })
+      return false
     }
-    if (res.status === 401) { log('the primary says this worker was revoked; stopping'); return { stopped: 'revoked' } }
-    if (res.status === 204) continue
-    const b = (await res.json().catch(() => null)) as {
-      job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; harness?: unknown; model?: unknown }
-    } | null
-    const j = b?.job
-    if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
-      log(`the primary answered ${res.status} with no job I understand; trying again in 15 s`)
-      await (d.pause ?? (ms => new Promise(r => setTimeout(r, ms))))(15_000)
-      continue
-    }
-    const harness = typeof j.harness === 'string' ? normalizeJobHarness(j.harness) ?? undefined : undefined
-    const out = await runJob({
-      id: j.id,
-      prompt: j.prompt,
-      timeoutSec: typeof j.timeoutSec === 'number' ? j.timeoutSec : 1800,
-      jobKey: j.jobKey,
-      ...(typeof j.repo === 'string' ? { repo: j.repo } : {}),
-      ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
-      ...(harness ? { harness } : {}),
-      ...(typeof j.model === 'string' ? { model: j.model } : {}),
-    }, primary, d, log)
-    done++
-    if (out === 'revoked') return { stopped: 'revoked' }
   }
+
+  const jobLoop = async () => {
+    let done = 0
+    for (;;) {
+      if (loopAc.signal.aborted) return
+      if (d.maxJobs !== undefined && done >= d.maxJobs) { setOutcome({ stopped: 'done' }); return }
+      if (machineLockHeld(jobLock)) {
+        await retry(WORKER_RETRY_MS, loopAc.signal, d.pause)
+        continue
+      }
+      if (!await stillPrimary()) return
+      let res: Response
+      try {
+        res = await f(`${primary.url}/api/worker/next?wait=${d.waitS ?? 25}`, { headers: auth, signal: loopAc.signal, redirect: 'error' })
+      } catch (e) {
+        if (loopAc.signal.aborted) return
+        log(`cannot reach the primary (${e instanceof Error ? e.message : String(e)}); trying again in 15 s`)
+        await retry(15_000, loopAc.signal, d.pause)
+        continue
+      }
+      if (!await stillPrimary()) return
+      if (res.status === 401) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
+      if (res.status === 204) continue
+      const b = (await res.json().catch(() => null)) as {
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; harness?: unknown; model?: unknown }
+      } | null
+      const j = b?.job
+      if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
+        log(`the primary answered ${res.status} with no job I understand; trying again in 15 s`)
+        await retry(15_000, loopAc.signal, d.pause)
+        continue
+      }
+      const harness = typeof j.harness === 'string' ? normalizeJobHarness(j.harness) ?? undefined : undefined
+      // Maintenance can acquire the lock while the job poll is in flight.
+      let release = tryMachineLock(jobLock)
+      while (!release) {
+        await retry(WORKER_RETRY_MS, loopAc.signal, d.pause)
+        if (!await stillPrimary()) return
+        release = tryMachineLock(jobLock)
+      }
+      let out: Awaited<ReturnType<typeof runJob>>
+      try {
+        out = await runJob({
+          id: j.id,
+          prompt: j.prompt,
+          timeoutSec: typeof j.timeoutSec === 'number' ? j.timeoutSec : 1800,
+          jobKey: j.jobKey,
+          ...(typeof j.repo === 'string' ? { repo: j.repo } : {}),
+          ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
+          ...(harness ? { harness } : {}),
+          ...(typeof j.model === 'string' ? { model: j.model } : {}),
+        }, primary, { ...d, signal: loopAc.signal }, log)
+      } finally { release() }
+      done++
+      if (out === 'revoked') { setOutcome({ stopped: 'revoked' }); return }
+    }
+  }
+
+  const commandLoop = async () => {
+    for (;;) {
+      if (loopAc.signal.aborted) return
+      if (!await stillPrimary()) return
+      let res: Response
+      try {
+        res = await f(`${primary.url}/api/worker/commands/next?wait=${d.waitS ?? 25}`, { headers: auth, signal: loopAc.signal, redirect: 'error' })
+      } catch {
+        if (loopAc.signal.aborted) return
+        await retry(15_000, loopAc.signal, d.pause)
+        continue
+      }
+      if (!await stillPrimary()) return
+      if (res.status === 401) { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }); return }
+      if (res.status === 204) {
+        if ((d.waitS ?? 25) === 0) await retry(50, loopAc.signal, d.pause)
+        continue
+      }
+      const b = await res.json().catch(() => null) as { command?: unknown; deliveryNonce?: unknown } | null
+      const claim = parseCommandClaim(b?.command)
+      const nonce = b?.deliveryNonce
+      if (!res.ok || !claim || typeof nonce !== 'string' || !COMMAND_NONCE_RE.test(nonce)) {
+        await retry(5_000, loopAc.signal, d.pause)
+        continue
+      }
+      if (loopAc.signal.aborted) return
+      const finish = await runManagementCommand(claim, nonce, primary, { ...d, signal: loopAc.signal }, log)
+      if (finish === 'revoked') { setOutcome({ stopped: 'revoked' }); return }
+    }
+  }
+
+  try {
+    await Promise.all([jobLoop(), ...(d.manage ? [commandLoop()] : [])].map(async loop => {
+      try { await loop } catch (err) { loopAc.abort(); throw err }
+    }))
+  } finally {
+    d.signal?.removeEventListener('abort', onParentAbort)
+  }
+  return outcome
 }
 
 async function resolveJobHarness(harness: JobHarness, d: RunDeps): Promise<{ ok: true; bin: string; ollamaUrl?: string } | { ok: false; error: string }> {
@@ -455,4 +609,199 @@ async function runJob(job: WorkerJobPayload, primary: PrimaryFile, d: RunDeps, l
     d.onState?.({ job: job.id, state: 'cleaned', detail: r.removed ? 'removed' : r.why })
   }
   return revoked ? 'revoked' : 'ok'
+}
+
+// ---------------------------------------------------------------- management commands (outside the job sandbox)
+
+async function retry(ms: number, signal?: AbortSignal, pause?: RunDeps['pause']): Promise<void> {
+  if (signal?.aborted) return
+  if (pause) return pause(ms)
+  await new Promise<void>(resolve => {
+    const done = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', done, { once: true })
+  })
+}
+
+function currentHarnessVersion(d: RunDeps): string {
+  if (d.manage?.version) return d.manage.version
+  return assets().build()?.version ?? repoVersion(d.manage?.harnessDir ?? assets().root()).version
+}
+
+function defaultSelfRun(d: RunDeps): readonly string[] {
+  if (d.manage?.selfRun) return d.manage.selfRun
+  const bin = compiledBinary()
+  if (bin) return [bin]
+  return [process.execPath, join(d.manage?.harnessDir ?? assets().root(), 'src', 'cli.ts')]
+}
+
+async function appendManageLog(home: string, line: string, ts: number): Promise<void> {
+  await mkdir(join(home, 'worker'), { recursive: true, mode: 0o700 })
+  await appendFile(workerManageLogPath(home), `${new Date(ts).toISOString()} ${line}\n`, { mode: 0o600 })
+}
+
+export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
+  if (d.manage?.collectInfo) return d.manage.collectInfo()
+  const now = d.now ?? Date.now
+  const claudeBin = d.bins && 'claude' in d.bins ? d.bins.claude : (d.claudeBin ?? findHarnessBin('claude', d.env.PATH, d.userHome))
+  const agyBin = d.bins && 'antigravity' in d.bins ? d.bins.antigravity : findHarnessBin('agy', d.env.PATH, d.userHome)
+  const grokBin = d.bins && 'grok' in d.bins ? d.bins.grok : findHarnessBin('grok', d.env.PATH, d.userHome)
+  const codexBin = d.bins && 'codex' in d.bins ? d.bins.codex : findHarnessBin('codex', d.env.PATH, d.userHome)
+  const ollamaBin = d.bins && 'ollama' in d.bins ? d.bins.ollama : findHarnessBin('ollama', d.env.PATH, d.userHome)
+  const disk = await statfs(d.home).then(s => ({
+    totalBytes: Number(s.bsize) * Number(s.blocks),
+    freeBytes: Number(s.bsize) * Number(s.bavail),
+  })).catch(() => null)
+  let os: WorkerInfo['os'] = { platform: platform(), release: release(), arch: arch() }
+  if (os.platform === 'darwin') {
+    const product = await execCapture(['/usr/bin/sw_vers', '-productVersion'], { timeoutMs: 3000 })
+    os = { ...os, platform: 'macOS', release: product.code === 0 ? product.stdout : os.release }
+  } else if (os.platform === 'linux') {
+    const data = await readFile('/etc/os-release', 'utf8').catch(() => '')
+    const field = (key: string) => data.split('\n').find(line => line.startsWith(key + '='))?.slice(key.length + 1).replace(/^"|"$/g, '')
+    os = { ...os, platform: field('NAME') || 'Linux', release: field('VERSION_ID') || os.release }
+  }
+  const bots = await listBots(d.manage?.botsDir ?? join(d.home, 'bots'), d.home, d.manage?.hasSession ?? hasSession).catch(() => [])
+  return {
+    version: currentHarnessVersion(d),
+    os,
+    cpuCores: cpus().length,
+    memory: { totalBytes: totalmem(), freeBytes: freemem() },
+    disk,
+    harnesses: {
+      claude: Boolean(claudeBin),
+      antigravity: Boolean(agyBin),
+      grok: Boolean(grokBin),
+      codex: Boolean(codexBin),
+      ollama: Boolean(ollamaBin),
+    },
+    agents: bots.map(b => ({ name: b.name, status: b.status })),
+    uptimeSec: Math.floor(uptime()),
+    collectedAt: now(),
+  }
+}
+
+export async function finishManagement(
+  home: string, primary: PrimaryFile, claim: WorkerCommandClaim, nonce: string, result: ManagementResult,
+  d: Pick<RunDeps, 'fetch' | 'tailnet' | 'resolve' | 'signal' | 'pause' | 'now'>,
+  log: (line: string) => void, startAuditFailed = false,
+): Promise<'revoked' | void> {
+  const audited = await auditManagement(home, claim, result.ok ? 'done' : 'failed', (d.now ?? Date.now)(), log, result.error)
+  const f = d.fetch ?? fetch
+  const payload = JSON.stringify({ ...result, nonce, auditWriteFailed: startAuditFailed || !audited })
+  for (let attempt = 0; attempt < 3 && !d.signal?.aborted; attempt++) {
+    try {
+      const current = await loadPrimary(home)
+      if (!current || current.token !== primary.token || current.url !== primary.url ||
+          current.primaryNodeId !== primary.primaryNodeId) return
+      await checkPrimaryIdentity(primary, d)
+    } catch {
+      log(`id=${claim.id} error=primary_identity_changed`)
+      return
+    }
+    const res = await f(`${primary.url}/api/worker/commands/${claim.id}/finish`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { authorization: `Bearer ${primary.token}`, 'content-type': 'application/json' },
+      body: payload,
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => null)
+    if (res?.ok) return
+    if (res?.status === 401) return 'revoked'
+    if (res && res.status >= 400 && res.status < 500 && ![408, 429].includes(res.status)) {
+      log(`id=${claim.id} error=finish_refused status=${res.status}`)
+      return
+    }
+    if (attempt < 2) await retry(1000, d.signal, d.pause)
+  }
+  log(`id=${claim.id} error=finish_unavailable`)
+}
+
+function reportWorkerInfo(primary: PrimaryFile, d: RunDeps, f: Fetch): Promise<unknown> {
+  return collectWorkerInfo(d).then(info => f(`${primary.url}/api/worker/info`, {
+    method: 'POST',
+    redirect: 'error',
+    headers: { authorization: `Bearer ${primary.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(info),
+    signal: AbortSignal.timeout(10_000),
+  })).catch(() => {})
+}
+
+async function auditManagement(
+  home: string, claim: WorkerCommandClaim, status: 'started' | 'done' | 'failed', now: number,
+  log: (line: string) => void, error?: ManagementResult['error'],
+): Promise<boolean> {
+  const fields = `id=${claim.id} action=${describeCommand(claim)} status=${status}${error ? ` error=${error}` : ''}`
+  log(fields)
+  try { await appendManageLog(home, fields, now); return true }
+  catch { log(`id=${claim.id} error=audit_write_failed`); return false }
+}
+
+async function runManagementCommand(
+  cmd: WorkerCommandClaim,
+  nonce: string,
+  primary: PrimaryFile,
+  d: RunDeps,
+  log: (l: string) => void,
+): Promise<'revoked' | void> {
+  const audited = await auditManagement(d.home, cmd, 'started', (d.now ?? Date.now)(), log)
+  const finish = (result: ManagementResult) => finishManagement(d.home, primary, cmd, nonce, result, d, log, !audited)
+  try { await authorizeWorkerCommand(d.home, primary, cmd, nonce, d) }
+  catch {
+    const outcome = await finish({ ok: false, error: 'authorization_failed' })
+    // After leaving, or when talking to an older primary, the refusal may not be recorded.
+    if (outcome !== 'revoked') await retry(WORKER_RETRY_MS, d.signal, d.pause)
+    return outcome
+  }
+
+  try {
+    switch (cmd.kind) {
+      case 'info':
+        return finish({ ok: true, result: await collectWorkerInfo(d) })
+      case 'update':
+      case 'restart': {
+        if (machineLockHeld(workerJobLockPath(d.home))) return finish({ ok: false, error: WORKER_BUSY })
+        if (cmd.kind === 'update' && d.manage?.runUpdate) {
+          const r = await d.manage.runUpdate()
+          return r.ok
+            ? finish({ ok: true, result: { oldVersion: r.oldVersion, newVersion: r.newVersion, updated: r.updated } })
+            : finish({ ok: false, error: 'command_failed' })
+        }
+        if (cmd.kind === 'restart' && d.manage?.restartService) {
+          const r = await d.manage.restartService()
+          return r.ok ? finish({ ok: true, result: { restarted: true } }) : finish({ ok: false, error: 'command_failed' })
+        }
+        const task: Maintenance = {
+          claim: cmd, nonce, enrollment: await digest(primary.token),
+          oldVersion: currentHarnessVersion(d), auditWriteFailed: !audited,
+        }
+        const env = jobEnv({ ...d.env, SEEYOURAI_HOME: d.home, SEEYOURAI_PORT: String(d.manage?.port ?? 4300) })
+        await startUpdateJob([...defaultSelfRun(d), 'internal', 'worker-maintenance', JSON.stringify(task)], env, {
+          home: d.home, id: cmd.id, logFile: join(d.home, 'worker', 'maintenance.log'), purpose: 'worker-maintenance',
+        })
+        return
+      }
+      case 'agent': {
+        const { agent, action } = cmd
+        const life = {
+          seeyouraiHome: d.home,
+          botsDir: d.manage?.botsDir,
+          harnessDir: d.manage?.harnessDir ?? assets().root(),
+          hasSession: d.manage?.hasSession ?? hasSession,
+          currentSession: async () => null,
+        }
+        const r = d.manage?.controlAgent ? await d.manage.controlAgent(agent, action)
+          : await (action === 'start' ? startBot : stopBot)(agent, life)
+        if (!r.ok) return finish({ ok: false, error: 'command_failed' })
+        await reportWorkerInfo(primary, d, d.fetch ?? fetch)
+        return finish({ ok: true, result: { agent, action, ...(d.manage?.controlAgent ? { did: r.did } : {}) } })
+      }
+    }
+  } catch {
+    return finish({ ok: false, error: 'command_failed' })
+  }
 }

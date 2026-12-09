@@ -38,7 +38,10 @@ export function holdSeconds(method: string, url: URL): number | null {
     return null
   }
   // A worker waiting for work, and `job run` waiting for a job's events (commands/job-routes.ts, at most 25 s).
-  if (m === 'GET' && (p === '/api/worker/next' || /^\/api\/jobs\/[^/]+\/events$/.test(p))) {
+  if (m === 'POST' && /^\/api\/workers\/[^/]+\/info$/.test(p) && url.searchParams.get('cached') !== '1') return cap(25 + HOLD_MARGIN_S)
+  if ((m === 'GET' && (p === '/api/worker/next' || p === '/api/worker/commands/next' ||
+      /^\/api\/(jobs\/[^/]+\/events|workers\/[^/]+\/commands\/[^/]+)$/.test(p))) ||
+      (m === 'POST' && /^\/api\/workers\/[^/]+\/(update|restart|agent)$/.test(p))) {
     const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait')) || 0))
     return wait > 0 ? cap(wait + HOLD_MARGIN_S) : null
   }

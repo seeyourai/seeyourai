@@ -44,18 +44,18 @@ export function jobEnv(env: Record<string, string | undefined>): Record<string, 
 
 /** How the running update was started, as it can tell from its own environment. */
 export function launchedHow(env: Record<string, string | undefined>): 'launchd' | 'systemd' | 'detached' {
-  if ((env.XPC_SERVICE_NAME ?? '').startsWith('ai.seeyour.update.')) return 'launchd' // launchd sets it to the job's label
+  if (/^ai\.seeyour\.(update|worker-maintenance)\./.test(env.XPC_SERVICE_NAME ?? '')) return 'launchd'
   if ((env.INVOCATION_ID ?? '') !== '' && env.SEEYOURAI_UPDATE_JOB === '1') return 'systemd'
   return 'detached'
 }
 
 /** The job's plist, beside the home's update files. */
-export const updateJobPlistPath = (home: string) => join(home, '.watchdog', 'update-job.plist')
+export const updateJobPlistPath = (home: string, purpose = 'update') => join(home, '.watchdog', `${purpose}-job.plist`)
 
 
 /** This home's update job label: never the dashboard's, never another home's. */
-export function updateJobLabel(home: string): string {
-  const label = `ai.seeyour.update.${createHash('sha256').update(real(home)).digest('hex').slice(0, 12)}`
+export function updateJobLabel(home: string, purpose = 'update'): string {
+  const label = `ai.seeyour.${purpose}.${createHash('sha256').update(real(home)).digest('hex').slice(0, 12)}`
   if (label === DAEMON_LABEL) throw new Error('update job label collides with the dashboard') // cannot happen; says so if it ever does
   return label
 }
@@ -113,7 +113,7 @@ function spawnDetached(cmd: string[], env: Record<string, string | undefined>, l
 export async function startUpdateJob(
   cmd: string[],
   env: Record<string, string | undefined>,
-  o: { home: string; id: string; logFile: string; platform?: NodeJS.Platform; exec?: JobExec; uid?: number; detached?: typeof spawnDetached; warn?: (line: string) => void },
+  o: { home: string; id: string; logFile: string; purpose?: 'worker-maintenance'; platform?: NodeJS.Platform; exec?: JobExec; uid?: number; detached?: typeof spawnDetached; warn?: (line: string) => void },
 ): Promise<JobStart> {
   const platform = o.platform ?? process.platform
   const exec = o.exec ?? (c => execCapture(c))
@@ -123,8 +123,8 @@ export async function startUpdateJob(
   writeFileSync(o.logFile, '') // each run's own output
   env = jobEnv(env)
   if (platform === 'darwin') {
-    const label = updateJobLabel(o.home)
-    const plist = updateJobPlistPath(o.home)
+    const label = updateJobLabel(o.home, o.purpose)
+    const plist = updateJobPlistPath(o.home, o.purpose)
     const domain = `gui/${o.uid ?? process.getuid!()}`
     // It holds the environment: this account's only.
     writeFileSync(plist, updateJobPlist(label, cmd, env, o.logFile), { mode: 0o600 })
@@ -135,7 +135,7 @@ export async function startUpdateJob(
     if (r.code === 0) return { how: 'launchd', name: label }
     warn(`update: launchctl bootstrap ${domain} ${plist} failed (${r.stderr || `exit ${r.code}`}); starting it detached instead`)
   } else if (platform === 'linux') {
-    const unit = `seeyourai-update-${o.id.replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}`
+    const unit = `seeyourai-${o.purpose ?? "update"}-${o.id.replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}`
     const r = await exec(systemdRunArgs(unit, cmd, env, o.logFile))
     if (r.code === 0) return { how: 'systemd', name: unit }
     warn(`update: systemd-run failed (${r.stderr || `exit ${r.code}`}); starting it detached instead`)

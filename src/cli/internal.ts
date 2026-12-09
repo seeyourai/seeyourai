@@ -12,20 +12,20 @@ import { cmdGrokHook } from '../commands/grok-hook.ts'
 import { runWatchdogLoop } from '../commands/watchdog.ts'
 import { switchDefaultBypassAt } from '../commands/bot-permissions.ts'
 import { notifyRestart } from '../commands/notify.ts'
-import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
+import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import type { Command } from './command.ts'
 import { runLimitsContext } from './plan.ts'
 import { runJournalWorker } from './schedules.ts'
 import { runWhenWorker } from '../commands/schedule-check.ts'
 import { runDaemon } from './dashboard.ts'
-import { assets } from '../lib/core/assets.ts'
+import { assets, compiledBinary } from '../lib/core/assets.ts'
 import { CHANNEL_SERVERS } from '../lib/channels/channel-setup.ts'
 import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'channel', 'asset', 'daemon-unit', 'schedule-check'].includes(args[0] ?? ''),
+  startsDaemon: args => !['daemon', 'journal', 'inject', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -37,6 +37,13 @@ const internal: Command = {
 // file of the harness's (asset) and whose the dashboard service is (daemon-unit).
 async function cmdInternal(args: string[]): Promise<void> {
   const sub = args[0]
+  if (sub === 'worker-maintenance') {
+    const { parseMaintenance, runWorkerMaintenance } = await import('../commands/worker-maintenance.ts')
+    const task = parseMaintenance(args[1])
+    if (!task) die('worker maintenance: missing command delivery')
+    await runWorkerMaintenance({ home: SEEYOURAI_HOME, task, runner: SELF_RUN, harnessDir: SELF_HARNESS, binary: !!compiledBinary(), port: DAEMON_PORT })
+    return
+  }
 
   // A channel server, on stdio, as Claude Code starts it from a bot's .mcp.json
   // (channelServerSpec). The same code `bun channels/<name>/server.ts` runs: a module that
