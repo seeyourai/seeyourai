@@ -40,6 +40,7 @@ import { addPending, canTap, nextExpiry, pendingLine, settle, startPending, view
 import { useCanvas } from './useCanvas.ts'
 import { useDesk } from './useDesk.ts'
 import { useNow, useRefresh } from './useRefresh.ts'
+import { BrowserBody } from './BrowserView.tsx'
 
 /** The pane beside the conversation starts at 46% of the pair (the conversation 54%); this device remembers a drag under this key. */
 const CHAT_DEFAULT = 54
@@ -157,6 +158,7 @@ function ViewBody({ state }: { state: CanvasState }) {
 }
 
 function Body({ bot, thread, canvas }: { bot: string; thread: string; canvas: CanvasState }) {
+  if (canvas.kind === 'browser') return <BrowserBody bot={bot} />
   return canvas.kind === 'view' ? <ViewBody state={canvas} /> : <A2uiBody bot={bot} thread={thread} state={canvas} />
 }
 

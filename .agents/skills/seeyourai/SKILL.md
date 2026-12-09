@@ -203,9 +203,11 @@ set, change and read back. Use it when something is easier to look at than to he
 numbers, a status list, a page of the dashboard. Decisions in conversation go in the chat with `ask`
 (above); the canvas is for the bigger view beside them.
 
-- `show` with `view` (a path of this dashboard, such as `/bot/<name>/board`; prefer it for
-  anything the dashboard already has) **or** `a2ui` (A2UI 1.0 messages). `read` returns what is
-  showing and their last taps; `clear` hides the pane.
+- `show` with `view` (a path of this dashboard, such as `/bot/<name>/board`, **or** `"browser"` for
+  a live view of your headless browser; prefer `view` for anything the dashboard already has) **or**
+  `a2ui` (A2UI 1.0 messages). `read` returns what is showing and their last taps; `clear` hides the pane.
+- **Browser live view**: open your browser with `seeyourai browser endpoint` (point Playwright /
+  Playwright MCP at that CDP URL), then show it with `canvas` `{ "action": "show", "view": "browser" }`.
 - **Say aloud what you put up.** The card holds the numbers or the view; the reasons and the
   detail go in the chat. Keep a card to about 40 words besides its buttons.
 - **How to write a card** (the same rules for every agent):

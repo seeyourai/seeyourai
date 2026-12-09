@@ -27,6 +27,11 @@ import {
   type RemoteChatSocketData,
 } from './chat-ws.ts'
 import { createTerminalHub, matchTerminalWs, termSize, type TerminalSocketData } from './terminal-ws.ts'
+import { createBrowserHub, matchBrowserWs, type BrowserSocketData } from './browser-ws.ts'
+import { createAgentBrowserManager, type AgentBrowserManagerOpts } from '../lib/browser/agent-browser.ts'
+import type { CdpConnector } from '../lib/browser/cdp-screencast.ts'
+import { knownBots, requireOwner } from './route-kit.ts'
+import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { terminalTarget } from './terminal-routes.ts'
 import { clientAddress } from '../lib/access/caller.ts'
@@ -56,8 +61,9 @@ import type { ServerWebSocket } from 'bun'
 
 export interface DaemonOpts extends Omit<DashboardOpts, 'workerService'> {
   version: string
-  /** How often open chat sockets are asked whether they would still be let in (ms). */
+  /** How often open sockets are asked whether they would still be let in (ms). */
   socketSweepMs?: number
+  socketSweepClock?: IntervalClock
   /** Bun's idle limit in seconds (default 10). Tests lower it; per-request holds are in lib/core/hold-timeout. */
   idleTimeoutS?: number
   /** Told whenever a request is given a longer idle limit (tests; Bun's own timer needs ~5 s to show it). */
@@ -93,6 +99,10 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService'> {
   registryCheck?: () => Promise<unknown>
   registryEveryMs?: number
   registryClock?: IntervalClock
+  /** Agent browser manager overrides (tests). */
+  browserIdleMs?: number
+  spawnBrowser?: AgentBrowserManagerOpts['spawn']
+  connectCdp?: CdpConnector
   /** The commit this daemon started on, for `update`'s health check; default the checkout's HEAD now. */
   startedOn?: string | null
   /** Background worker loop: false = off; or overrides for tests. */
@@ -198,6 +208,21 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   jobTimer.unref?.()
   // The open full terminals: the devices page ends a browser's at once when its switch goes off.
   const terminals = createTerminalHub()
+  // Per-agent headless browser + owner-only live view hub.
+  let browserHub!: ReturnType<typeof createBrowserHub>
+  const agentBrowsers = createAgentBrowserManager({
+    seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(),
+    ...(opts.browserIdleMs !== undefined ? { idleMs: opts.browserIdleMs } : {}),
+    ...(opts.spawnBrowser ? { spawn: opts.spawnBrowser } : {}),
+    ...(opts.connectCdp ? { connectCdp: opts.connectCdp } : {}),
+    onStart: (bot, wsEndpoint) => browserHub.onBrowserStart(bot, wsEndpoint),
+    onStop: bot => browserHub.onBrowserStop(bot),
+  })
+  browserHub = createBrowserHub({
+    manager: agentBrowsers,
+    ...(opts.connectCdp ? { connectCdp: opts.connectCdp } : {}),
+  })
+  const stopBrowserSweep = startPeriodic(agentBrowsers.sweepIdle, 60_000)
   const workerService: DaemonWorkerService | undefined = opts.workerService === false
     ? undefined
     : opts.workerService && 'startIfReady' in opts.workerService
@@ -212,7 +237,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         : undefined
   let tlsServer: { stop: (force?: boolean) => void; port?: number } | undefined
   const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
-  const web = webRoute({ ...opts, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode, terminals, workerService, tlsServing: () => Boolean(tlsServer) })
+  const web = webRoute({ ...opts, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, identifyNode, terminals, workerService, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -222,7 +247,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   // Both WebSocket kinds share one handler; `kind` picks the dispatch.
   // `admitted` asks again whether the request that opened the socket would still be let in.
-  type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData) & { admitted: () => Promise<boolean> }
+  type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData | BrowserSocketData) & { admitted: () => Promise<boolean> }
   const sockets = new Set<ServerWebSocket<WsData>>()
   const chatWs = chatWebSocketHandler()
   const remoteChatWs = remoteChatWebSocketHandler((addr, thread) => remote.proxy.read(addr, thread))
@@ -323,21 +348,59 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
+  // Live view of an agent's headless browser, /ws/browser/<bot> (commands/browser-ws).
+  // Owner-only (requireOwner: signed-in full-access session; loopback is NOT owner) + own Origin.
+  const browserUpgrade = async (
+    req: Request,
+    url: URL,
+    peer: string | undefined,
+    g: Admitted,
+    s: Upgrader,
+    reGate: () => ReturnType<typeof gate>,
+  ): Promise<Response | undefined | false> => {
+    const bot = matchBrowserWs(url.pathname)
+    if (bot === null) return false
+    const at = clientAddress(req, peer) ?? peer ?? null
+    if (req.headers.get('origin') === null || !isOwnOrigin(req, peer, declaredHosts())) {
+      return Response.json({ error: 'refused: browser live view opens only from this dashboard', reason: 'origin' }, { status: 403, headers: { 'cache-control': 'no-store' } })
+    }
+    const ctx = { peerIp: peer, ...g }
+    const notOwner = requireOwner(ctx)
+    if (notOwner) return notOwner
+    const ref = await resolveBotRef(bot, knownBots({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome }))
+    if (!ref) return Response.json({ error: `unknown bot '${bot}'` }, { status: 404 })
+    const data: BrowserSocketData & { admitted: () => Promise<boolean> } = {
+      kind: 'browser',
+      bot: ref.name,
+      who: g.via ?? 'session',
+      ip: at,
+      // Re-check both gate admission and owner status on each sweep so sign-out/revocation
+      // closes an open live-view socket even if sign-in is later turned off or watched.
+      admitted: async () => {
+        const fresh = await reGate()
+        return !('response' in fresh) && requireOwner({ peerIp: peer, ...fresh }) === null
+      },
+    }
+    return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
+  }
   const websocket = {
     open(ws: ServerWebSocket<WsData>) {
       sockets.add(ws)
       if (ws.data.kind === 'terminal') terminals.open(ws as ServerWebSocket<TerminalSocketData>)
+      else if (ws.data.kind === 'browser') browserHub.open(ws as ServerWebSocket<BrowserSocketData>)
       else if (ws.data.kind === 'remote-chat') remoteChatWs.open(ws as ServerWebSocket<RemoteChatSocketData>)
       else void chatWs.open(ws as ServerWebSocket<ChatSocketData>)
     },
     message(ws: ServerWebSocket<WsData>, msg: string | Buffer) {
       if (ws.data.kind === 'terminal') terminals.message(ws as ServerWebSocket<TerminalSocketData>, msg)
+      else if (ws.data.kind === 'browser') browserHub.message(ws as ServerWebSocket<BrowserSocketData>, msg)
       else if (ws.data.kind === 'remote-chat') remoteChatWs.message()
       else chatWs.message()
     },
     close(ws: ServerWebSocket<WsData>) {
       sockets.delete(ws)
       if (ws.data.kind === 'terminal') terminals.close(ws as ServerWebSocket<TerminalSocketData>)
+      else if (ws.data.kind === 'browser') browserHub.close(ws as ServerWebSocket<BrowserSocketData>)
       else if (ws.data.kind === 'remote-chat') remoteChatWs.close(ws as ServerWebSocket<RemoteChatSocketData>)
       else chatWs.close(ws as ServerWebSocket<ChatSocketData>)
     },
@@ -379,13 +442,16 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // A socket outlives the request that opened it, so it keeps the question (see the sweep
     // below). The copy holds only the address and headers, no body.
     const asked = new Request(req.url, { headers: req.headers })
+    const reGate = () => gate(asked, url, peer)
     const admitted = async () => {
-      return !('response' in (await gate(asked, url, peer)))
+      return !('response' in (await reGate()))
     }
     const chat = chatUpgrade(req, url, s, admitted)
     if (chat !== false) return chat
     const term = await terminalUpgrade(req, url, peer, g, s, admitted)
     if (term !== false) return term
+    const br = await browserUpgrade(req, url, peer, g, s, reGate)
+    if (br !== false) return br
     const mine = own()
     if (mine) return mine
     // The feed is a long poll: Bun cuts a request idle for 10 s unless told otherwise.
@@ -516,24 +582,15 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // Signing a browser out must also end what it has open: a chat socket whose session was
   // revoked, expired or logged out, or that sign-in (turned on since) would now refuse, is
   // closed within a few seconds. The client reconnects and is judged like anyone else.
-  let sweeping = false
-  const sweepSockets = async () => {
-    if (sweeping) return
-    sweeping = true
-    try {
-      for (const ws of [...sockets]) {
-        if (await ws.data.admitted().catch(() => false)) continue
-        sockets.delete(ws)
-        try { ws.close(4401, 'signed out') } catch { /* already closed */ }
-        // A peer that never answers the close must not keep the line open.
-        setTimeout(() => { try { ws.terminate() } catch { /* gone */ } }, 1000).unref?.()
-      }
-    } finally {
-      sweeping = false
+  const stopSocketSweep = startPeriodic(async () => {
+    for (const ws of [...sockets]) {
+      if (await ws.data.admitted().catch(() => false)) continue
+      sockets.delete(ws)
+      try { ws.close(4401, 'signed out') } catch { /* already closed */ }
+      // A peer that never answers the close must not keep the line open.
+      setTimeout(() => { try { ws.terminate() } catch { /* gone */ } }, 1000).unref?.()
     }
-  }
-  const sweepTimer = setInterval(() => void sweepSockets(), opts.socketSweepMs ?? 3000)
-  sweepTimer.unref?.()
+  }, opts.socketSweepMs ?? 3000, undefined, opts.socketSweepClock)
   const renewTimer = setInterval(() => void refreshCert('daily').then(refreshOwnUrl), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
@@ -563,8 +620,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     appApiPort: appApi?.port,
     stop: () => {
       clearInterval(renewTimer)
-      clearInterval(sweepTimer)
+      stopSocketSweep()
       clearInterval(jobTimer)
+      stopBrowserSweep()
+      void agentBrowsers.stopAll()
       stopJournal?.()
       boardWatch?.stop()
       push.stop()
