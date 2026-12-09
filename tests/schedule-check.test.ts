@@ -45,6 +45,18 @@ function clockAt(start: number): CheckClock & { advance(to: number): void } {
 
 const text = (lines: string[]) => ['---', ...lines, '---', 'Review the new pull requests.'].join('\n')
 
+// A killed process can linger as a zombie until its new parent reaps it, and on Linux
+// `kill(pid, 0)` still succeeds for a zombie. Dead = no such process, or a zombie. A killed
+// process becomes one almost at once, so the bounded wait only absorbs scheduler delay.
+async function gone(pid: number, waitMs = 2000): Promise<boolean> {
+  const dead = (): boolean => {
+    try { process.kill(pid, 0) } catch { return true }
+    try { return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1]?.startsWith('Z') ?? false } catch { return false }
+  }
+  for (const end = Date.now() + waitMs; Date.now() < end; await Bun.sleep(20)) if (dead()) return true
+  return dead()
+}
+
 describe('when: in the frontmatter', () => {
   test('a command, with its arguments, or nothing', () => {
     expect(parseWhen(text(['when: ./scripts/new-prs.sh']))).toBe('./scripts/new-prs.sh')
@@ -229,7 +241,7 @@ describe('a real command', () => {
       })
       expect(end.error).toBe('timed out')
       expect(sleepPid).toBeGreaterThan(1)
-      expect(() => process.kill(sleepPid, 0)).toThrow()
+      expect(await gone(sleepPid)).toBe(true)
     } finally {
       ac.abort()
       if (sleepPid) {
