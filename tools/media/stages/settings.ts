@@ -8,8 +8,11 @@
 // shows the model makes one (src/ui/avatar/own-still.ts), and the lists draw it.
 // arg 'renamed': helperbot is running and has a display name, "Garden helper" (BOT_DISPLAY_NAME); its
 // ID, folder and .env are still helperbot.
+// arg 'picture-image': alphabot's picture is an uploaded still (picture.png), and a short web chat
+// shows that still in the sidebar, the Talk header and the thread.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
+import { deflateSync } from 'node:zlib'
 import { join } from 'node:path'
 import { writeStartedFrom } from '../../../src/lib/bot/started-from-file.ts'
 import { AVATAR_FILE } from '../../../src/lib/bot/avatar.ts'
@@ -68,7 +71,48 @@ async function skeletonVrm(): Promise<Uint8Array> {
   return new Uint8Array(await make.makeSkeletonBuddy())
 }
 
-function exampleMachine(root: string, host: string, now: number, startedFrom: boolean, own: boolean, renamed = false, about = false): void {
+/** A small still PNG: a green circle on gold, so a circle crop still reads as a picture. */
+function examplePng(size = 128): Buffer {
+  const crc32 = (buf: Buffer): number => {
+    let c = ~0
+    for (const b of buf) {
+      c ^= b
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1)
+    }
+    return ~c >>> 0
+  }
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const len = Buffer.alloc(4)
+    len.writeUInt32BE(data.length)
+    const crc = Buffer.alloc(4)
+    crc.writeUInt32BE(crc32(body))
+    return Buffer.concat([len, body, crc])
+  }
+  const rows: Buffer[] = []
+  const cx = (size - 1) / 2
+  const r2 = (size * 0.34) ** 2
+  for (let y = 0; y < size; y++) {
+    const row = Buffer.alloc(1 + size * 4)
+    for (let x = 0; x < size; x++) {
+      const inside = (x - cx) ** 2 + (y - cx) ** 2 <= r2
+      const o = 1 + x * 4
+      if (inside) { row[o] = 0x14; row[o + 1] = 0x8a; row[o + 2] = 0x6a }
+      else { row[o] = 0xf6; row[o + 1] = 0xc4; row[o + 2] = 0x45 }
+      row[o + 3] = 255
+    }
+    rows.push(row)
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(size, 0)
+  ihdr.writeUInt32BE(size, 4)
+  ihdr[8] = 8
+  ihdr[9] = 6
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  return Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))])
+}
+
+function exampleMachine(root: string, host: string, now: number, startedFrom: boolean, own: boolean, renamed = false, about = false, pictured = false): void {
   const home = join(root, '.seeyourai')
   const botsDir = join(home, 'bots')
   mkdirSync(botsDir, { recursive: true })
@@ -78,7 +122,7 @@ function exampleMachine(root: string, host: string, now: number, startedFrom: bo
     mkdirSync(join(dir, 'memory'), { recursive: true })
     writeFileSync(join(dir, 'AGENTS.md'), about && b.name === 'helperbot' ? ABOUT_MD : `# ${b.name}\n`)
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'seeyourai', args: ['internal', 'channel', 'web'] } } }))
-    writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, ...b.env, ...(own ? [`BOT_PICTURE=${OWN_PICTURES[b.name]}`] : []), ...(renamed && b.name === 'helperbot' ? [RENAMED] : []), ...(about && b.name === 'helperbot' ? [ABOUT_DESC] : [])].join('\n') + '\n')
+    writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, ...b.env, ...(own ? [`BOT_PICTURE=${OWN_PICTURES[b.name]}`] : []), ...(pictured && b.name === 'alphabot' ? ['BOT_PICTURE=image'] : []), ...(renamed && b.name === 'helperbot' ? [RENAMED] : []), ...(about && b.name === 'helperbot' ? [ABOUT_DESC] : [])].join('\n') + '\n')
     const started = STARTED[b.name as keyof typeof STARTED]
     if (startedFrom && started) mkdirSync(join(dir, '.watchdog'), { recursive: true })
     if (startedFrom && started) writeStartedFrom(join(dir, '.watchdog'), { version: started, kind: 'binary', path: join(root, 'bin', 'seeyourai'), at: new Date(now - 3 * HOUR).toISOString() })
@@ -109,8 +153,20 @@ esac`)
 export async function serve(ctx: StageCtx): Promise<void> {
   const startedFrom = ctx.arg === 'started-from'
   const own = ctx.arg === 'own-avatar'
-  exampleMachine(ctx.root, ctx.host, ctx.now, startedFrom, own, ctx.arg === 'renamed', ctx.arg === 'about')
+  const pictured = ctx.arg === 'picture-image'
+  exampleMachine(ctx.root, ctx.host, ctx.now, startedFrom, own, ctx.arg === 'renamed', ctx.arg === 'about', pictured)
   if (own) writeFileSync(join(ctx.root, 'bots', 'helperbot', AVATAR_FILE), await skeletonVrm())
+  if (pictured) {
+    writeFileSync(join(ctx.root, 'bots', 'alphabot', 'picture.png'), examplePng())
+    const threads = join(ctx.root, '.seeyourai', 'channels', 'alphabot', 'web', 'threads')
+    mkdirSync(threads, { recursive: true })
+    const line = (id: string, direction: 'in' | 'out', text: string, minutesAgo: number) =>
+      JSON.stringify({ id, direction, text, ts: new Date(ctx.now - minutesAgo * 60_000).toISOString() })
+    writeFileSync(join(threads, 'voice.jsonl'), [
+      line('m1', 'in', 'How is the garden?', 50),
+      line('m2', 'out', 'Watered the tomatoes by the gate.', 40),
+    ].join('\n') + '\n')
+  }
   const running = new Set(BOTS.filter(b => b.pane).map(b => b.name))
   await startExample({
     ctx,

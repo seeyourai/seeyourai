@@ -6,6 +6,27 @@ import type { Page } from 'playwright-core'
 import { AVATAR_NOISE, COMPOSER_NOISE, takeShot, until, settlePaused, type Scene, type SceneEnv } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
+/** Runs-on for the picture shots: only Claude Code, so the page does not depend on which tools this computer has. */
+const HARNESS = {
+  bot: 'alphabot',
+  current: 'claude-code',
+  harnesses: [{ id: 'claude-code', label: 'Claude Code', available: true, lacks: [] }],
+  imports: [] as string[],
+  usesTelegram: true,
+  previous: {},
+}
+const harnessAnswer = { '**/api/bot/*/harness': HARNESS, '**/api/bot/*/harness?*': HARNESS }
+/** The Picture control and This agent are both inside the phone's viewport. The visible height is the visual viewport, which on a phone is not always innerHeight. */
+const pictureOnPhone = `${drawn}
+  && !!document.querySelector('[data-testid="picture-image-add"]')
+  && !!document.querySelector('[data-testid="bot-admin"]')
+  && (() => {
+    const box = document.querySelector('[data-testid="bot-admin"]').getBoundingClientRect()
+    const add = document.querySelector('[data-testid="picture-image-add"]').getBoundingClientRect()
+    const vv = visualViewport
+    const view = vv ? vv.height * (vv.scale || 1) : innerHeight
+    return add.width > 0 && add.top >= 0 && add.bottom <= view + 1 && box.top >= 0 && box.bottom <= view + 1
+  })()`
 const talkReady = (bot: string) => `${drawn} && document.querySelector('.talk-picker-name')?.textContent === ${JSON.stringify(bot)} && !!document.querySelector('canvas')`
 const talk = (bot: string, mode: 'talk' | 'chat') => ({ 'sya:talk-bot': bot, 'sya:talk-mode': mode, 'sya:talk-full': '0' })
 
@@ -77,14 +98,16 @@ export const scenes: Scene[] = [
     name: 'avatar-bot-page', file: 'avatar-bot-page.webp', about: "The Picture section on a bot's Settings: Avatar, Emoji or Letters, with the avatars to pick from", stage: 'settings',
     shoot: env => takeShot(env, {
       path: '/bot/alphabot/settings', size: [1508, 900], scale: 1, clock: 'paused', motion: 'reduce',
-      ready: `${drawn} && !!document.querySelector('[data-testid="avatar-grid"]')`, clip: '[data-testid="picture-picker"]',
+      answer: harnessAnswer,
+      ready: `${drawn} && !!document.querySelector('[data-testid="picture-image-add"]')`, clip: '[data-testid="picture-picker"]',
     }),
   },
   {
-    name: 'settings-picture-phone', file: 'settings-picture-phone.webp', about: "A bot's Settings on a phone: the Picture section, then This bot", stage: 'settings',
+    name: 'settings-picture-phone', file: 'settings-picture-phone.webp', about: "A bot's Settings on a phone: the Picture section, then This agent", stage: 'settings',
     shoot: env => takeShot(env, {
-      path: '/bot/alphabot/settings', size: [390, 1500], scale: 1, clock: 'paused', motion: 'reduce',
-      ready: `${drawn} && !!document.querySelector('[data-testid="avatar-grid"]') && !!document.querySelector('[data-testid="bot-admin"]')`,
+      path: '/bot/alphabot/settings', size: [390, 1960], scale: 1, clock: 'paused', motion: 'reduce',
+      answer: harnessAnswer,
+      ready: pictureOnPhone,
     }),
   },
   {

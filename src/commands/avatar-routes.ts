@@ -6,22 +6,29 @@
 //   GET  /api/bot/<name>/avatar        the bot's own, or 404: the page then shows the default
 //   POST /api/bot/<name>/avatar        set it: the .vrm file is the body           (full access)
 //   POST /api/bot/<name>/avatar/reset  use the default again (the file and its still are moved aside) (full access)
-//   GET  /api/bot/<name>/avatar-still  the still of its own model (a WebP or PNG), or 404: pages then draw Eye-bot
+//   GET  /api/bot/<name>/avatar-still  the still of its own model (a WebP or PNG), or 404: pages then draw Eye-bot.
+//                                      When BOT_PICTURE is `image`, this is the uploaded picture instead, so a
+//                                      phone and another computer ask the address they already know.
 //   PUT  /api/bot/<name>/avatar-still  keep one: the page draws it from the model and sends it  (full access)
 //   GET  /api/bot/<name>@<host>/avatar-still  a bot on another computer: read from that computer (full access)
 //   GET  /api/avatar/eyebot-stills.webp  Eye-bot as a still, in 24 colours side by side: the small
 //                                      pictures of a bot that chose its avatar (BotPicture)
-//   POST /api/bot/<name>/picture       how the bot is drawn everywhere: { kind: 'avatar' | 'emoji' | 'text' | 'none',
+//   POST /api/bot/<name>/picture       how the bot is drawn everywhere: { kind: 'avatar' | 'image' | 'emoji' | 'text' | 'none',
 //                                      emoji?, text?, color? }; kept as BOT_PICTURE in its declaration (full access)
+//   GET  /api/bot/<name>/picture-image  the uploaded still, even before it is the chosen kind (the picker)
+//   POST /api/bot/<name>/picture-image  store one: the body is the file; the type is its bytes (full access)
 //
 // Behind the daemon's gate like every other route. Files are streamed, never read whole.
 
+import { readFile } from 'node:fs/promises'
 import { assets, EYEBOT_STILLS, EYEBOT_VRM } from '../lib/core/assets.ts'
-import { checkPicture, formatPicture } from '../lib/bot/picture.ts'
+import { checkPicture, formatPicture, parsePicture, type PictureSetting } from '../lib/bot/picture.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { configSet, configUnset } from './bots.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { AvatarError, customAvatar, ownStill, resetAvatar, saveAvatar, saveStill } from '../lib/bot/avatar.ts'
+import { PictureImageError, pictureImage, savePictureImage } from '../lib/bot/picture-image.ts'
 import { built } from './ui-built.ts'
 import { botFromPath, errorText, knownBots, homeOf, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
 import type { RemoteChatProxy } from '../lib/channels/remote-chat-proxy.ts'
@@ -29,6 +36,7 @@ import type { RemoteChatProxy } from '../lib/channels/remote-chat-proxy.ts'
 export const EYEBOT_PATH = '/api/avatar/eyebot.vrm'
 const AVATAR_RE = /^\/api\/bot\/[^/]+\/avatar(\/reset)?$/
 const PICTURE_RE = /^\/api\/bot\/[^/]+\/picture$/
+const IMAGE_RE = /^\/api\/bot\/[^/]+\/picture-image$/
 const STILL_RE = /^\/api\/bot\/([^/]+)\/avatar-still$/
 
 type AvatarOpts = { botsDir?: string; seeyouraiHome?: string; remote?: { proxy: Pick<RemoteChatProxy, 'still'> } }
@@ -43,6 +51,24 @@ function vrm(req: Request, body: Blob | Uint8Array, etag: string): Response {
 let eyebotTag: string | null = null
 let stillsTag: string | null = null
 export const STILLS_PATH = '/api/avatar/eyebot-stills.webp'
+
+/** BOT_PICTURE for a bot on this computer, or null when it has none or the declaration cannot be read. */
+async function chosenPicture(o: { botsDir?: string; seeyouraiHome?: string }, name: string): Promise<PictureSetting | null> {
+  try {
+    const raw = parseEnvFile(await readFile(botEnvPath(o.botsDir ?? botsDirOf(homeOf(o)), name), 'utf8'))
+    return parsePicture(raw.BOT_PICTURE)
+  } catch {
+    return null
+  }
+}
+
+/** A picture file answered the way an avatar still is: asked again, a 304 when it has not changed, never sniffed by the browser as a page. */
+function stillFile(req: Request, file: { path: string; type: string; version: string }, etagPrefix: string): Response {
+  const etag = `"${etagPrefix}-${file.version}"`
+  const headers = { 'content-type': file.type, 'cache-control': 'no-cache', etag, 'x-content-type-options': 'nosniff' }
+  if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers })
+  return new Response(req.method === 'HEAD' ? null : Bun.file(file.path), { headers })
+}
 
 /** Set a bot's picture (BOT_PICTURE in its declaration), or clear it ('none'). Seen on the next list the pages read; no restart. */
 async function pictureRoute(req: Request, url: URL, ctx: RouteCtx, o: { botsDir?: string; seeyouraiHome?: string }): Promise<Response> {
@@ -91,12 +117,11 @@ async function stillRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts, 
   const bot = await resolveBotRef(name, { ...knownBots(o), seeyouraiHome: homeOf(o) }).catch(() => null)
   if (!bot) return no(`unknown bot: ${name}`, 404)
   if (req.method === 'GET' || req.method === 'HEAD') {
-    const still = await ownStill(bot.dir)
-    if (!still) return no(`${name} has no still of its own avatar`, 404)
-    const etag = `"still-${still.version}"`
-    const headers = { 'content-type': still.type, 'cache-control': 'no-cache', etag, 'x-content-type-options': 'nosniff' }
-    if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers })
-    return new Response(req.method === 'HEAD' ? null : Bun.file(still.path), { headers })
+    // An image picture reuses this address, version and cache. Any other kind keeps the model's still.
+    const image = (await chosenPicture(o, name))?.kind === 'image'
+    const still = image ? await pictureImage(bot.dir) : await ownStill(bot.dir)
+    if (!still) return no(image ? `${name} has no image picture` : `${name} has no still of its own avatar`, 404)
+    return stillFile(req, still, 'still')
   }
   if (req.method !== 'PUT') return no('GET or PUT only', 405)
   const refused = requireFull(ctx.access)
@@ -107,6 +132,33 @@ async function stillRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts, 
     return Response.json({ ok: true, version: still.version, type: still.type, size: still.size }, nostore)
   } catch (e) {
     return no(errorText(e), e instanceof AvatarError ? e.status : 500)
+  }
+}
+
+/**
+ * The uploaded still itself. GET and HEAD answer it even when it is not the chosen kind yet (the
+ * picker looks, and previews). POST stores the body; the kind is a separate POST /picture.
+ */
+async function imageRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts): Promise<Response> {
+  let name: string | null
+  try { name = botFromPath(url.pathname, 'picture-image') } catch { name = null }
+  if (!name || name.startsWith('.')) return no('invalid bot name', 400)
+  const bot = await resolveBotRef(name, { ...knownBots(o), seeyouraiHome: homeOf(o) }).catch(() => null)
+  if (!bot) return no(`unknown bot: ${name}`, 404)
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const image = await pictureImage(bot.dir)
+    if (!image) return no(`${name} has no image picture`, 404)
+    return stillFile(req, image, 'image')
+  }
+  if (req.method !== 'POST') return no('GET or POST only', 405)
+  const refused = requireFull(ctx.access)
+  if (refused) return refused
+  try {
+    const declared = Number(req.headers.get('content-length'))
+    const image = await savePictureImage(bot.dir, req.body, Number.isFinite(declared) && req.headers.has('content-length') ? declared : null)
+    return Response.json({ ok: true, version: image.version, type: image.type, size: image.size }, nostore)
+  } catch (e) {
+    return no(errorText(e), e instanceof PictureImageError ? e.status : 500)
   }
 }
 
@@ -126,6 +178,7 @@ export async function avatarRoutes(req: Request, url: URL, ctx: RouteCtx, o: Ava
     if (req.headers.get('if-none-match') === stillsTag) return new Response(null, { status: 304, headers: { etag: stillsTag } })
     return new Response(req.method === 'HEAD' ? null : bytes, { headers: { 'content-type': 'image/webp', 'cache-control': 'no-cache', etag: stillsTag } })
   }
+  if (IMAGE_RE.test(url.pathname)) return imageRoute(req, url, ctx, o)
   if (PICTURE_RE.test(url.pathname)) return pictureRoute(req, url, ctx, o)
   const still = STILL_RE.exec(url.pathname)
   if (still) return stillRoute(req, url, ctx, o, still[1]!)

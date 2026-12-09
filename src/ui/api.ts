@@ -1167,8 +1167,11 @@ export const api = {
   /** Use the default avatar again (the bot's own is moved aside to avatar.vrm.bak, and its still beside it). */
   resetAvatar: (bot: string) => postJSON<{ ok: true; moved: boolean }>(`/api/bot/${encodeURIComponent(bot)}/avatar/reset`, {}),
   /** How the bot is drawn on every page (BOT_PICTURE): `{ kind: 'none' }` clears it. Answers the stored value. */
-  setPicture: (bot: string, p: { kind: 'avatar' } | { kind: 'none' } | { kind: 'emoji'; emoji: string; color: string } | { kind: 'text'; text: string; color: string }) =>
+  setPicture: (bot: string, p: { kind: 'avatar' } | { kind: 'image' } | { kind: 'none' } | { kind: 'emoji'; emoji: string; color: string } | { kind: 'text'; text: string; color: string }) =>
     postJSON<{ ok: true; picture: string }>(`/api/bot/${encodeURIComponent(bot)}/picture`, p),
+  /** Store a still JPG, PNG or WebP as the bot's image picture. The body is the file; the server reads the type from the bytes. */
+  setPictureImage: (bot: string, picture: Blob) =>
+    requestJSON<{ ok: true; version: string; type: string; size: number }>(`/api/bot/${encodeURIComponent(bot)}/picture-image`, { method: 'POST', body: picture, type: picture.type || 'application/octet-stream' }),
   /** The name every page shows for the bot (BOT_DISPLAY_NAME; commands/bot-rename.ts); '' = its ID again. Its ID, folder and mail address stay. */
   setDisplayName: (bot: string, name: string) =>
     postJSON<{ ok: true; bot: string; displayName: string }>(`/api/bot/${encodeURIComponent(bot)}/display-name`, { name }),

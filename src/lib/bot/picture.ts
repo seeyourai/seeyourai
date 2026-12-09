@@ -1,14 +1,15 @@
-// A bot's picture: the one way a bot is drawn on every page. Three kinds, set per bot:
+// A bot's picture: the one way a bot is drawn on every page. Four kinds, set per bot:
 //
 //   avatar            its still Eye-bot (the Talk page's 3D avatar, as a picture), in the bot's colour
+//   image             a still JPG, PNG or WebP the owner uploaded (lib/bot/picture-image.ts)
 //   emoji:<e>:<c>     one emoji on a background colour
 //   text:<ab>:<c>     one or two characters on a background colour
 //
 // <c> is one of PICTURE_COLORS, never a free colour: every one passes contrast with the dark text on it
 // and against the dark page. A bot with nothing set wears its first two letters on a colour worked out
 // from its name (pictureColorOf). The value is kept in the bot's declaration as BOT_PICTURE, written by
-// the picker (commands/picture-routes.ts); it is parsed and checked here, in one place, for the server
-// and the page. Pure: no DOM, no files.
+// the picker (commands/avatar-routes.ts); it is parsed and checked here, in one place, for the server
+// and the page. Pure: no DOM, no files. The image file itself is not this module's.
 
 /** The palette. `bg` is the tile; text on it is always PICTURE_INK (a test keeps every pair at 4.5:1 or better). */
 export const PICTURE_COLORS = [
@@ -27,8 +28,12 @@ export const PICTURE_COLORS = [
 export type PictureColorId = (typeof PICTURE_COLORS)[number]['id']
 export const PICTURE_INK = '#111111'
 
+/** The biggest still image an agent picture may be. The page shrinks one before sending; the server enforces this either way. */
+export const MAX_PICTURE_IMAGE_BYTES = 4 * 1024 * 1024
+
 export type PictureSetting =
   | { kind: 'avatar' }
+  | { kind: 'image' }
   | { kind: 'emoji'; emoji: string; color: PictureColorId }
   | { kind: 'text'; text: string; color: PictureColorId }
 
@@ -96,10 +101,11 @@ export type PictureResult = { ok: true; picture: PictureSetting } | { ok: false;
 
 /** Check a picture someone sent (the picker's body, `{ kind, emoji?, text?, color? }`). */
 export function checkPicture(input: unknown): PictureResult {
-  if (!input || typeof input !== 'object') return { ok: false, error: 'a picture is { kind: "avatar" | "emoji" | "text", ... }' }
+  if (!input || typeof input !== 'object') return { ok: false, error: 'a picture is { kind: "avatar" | "image" | "emoji" | "text", ... }' }
   const o = input as Record<string, unknown>
   if (o.kind === 'avatar') return { ok: true, picture: { kind: 'avatar' } }
-  if (o.kind !== 'emoji' && o.kind !== 'text') return { ok: false, error: 'kind must be "avatar", "emoji" or "text"' }
+  if (o.kind === 'image') return { ok: true, picture: { kind: 'image' } }
+  if (o.kind !== 'emoji' && o.kind !== 'text') return { ok: false, error: 'kind must be "avatar", "image", "emoji" or "text"' }
   if (!isPictureColor(o.color)) return { ok: false, error: `color must be one of ${PICTURE_COLORS.map(c => c.id).join(', ')}` }
   if (o.kind === 'emoji') {
     if (typeof o.emoji !== 'string' || !isOneEmoji(o.emoji)) return { ok: false, error: 'emoji must be exactly one emoji' }
@@ -110,9 +116,12 @@ export function checkPicture(input: unknown): PictureResult {
   return { ok: true, picture: { kind: 'text', text, color: o.color } }
 }
 
-/** The BOT_PICTURE value: `avatar`, `emoji:🦊:amber`, `text:GB:teal`. */
+/** The BOT_PICTURE value: `avatar`, `image`, `emoji:🦊:amber`, `text:GB:teal`. */
 export function formatPicture(p: PictureSetting): string {
-  return p.kind === 'avatar' ? 'avatar' : p.kind === 'emoji' ? `emoji:${p.emoji}:${p.color}` : `text:${p.text}:${p.color}`
+  if (p.kind === 'avatar') return 'avatar'
+  if (p.kind === 'image') return 'image'
+  if (p.kind === 'emoji') return `emoji:${p.emoji}:${p.color}`
+  return `text:${p.text}:${p.color}`
 }
 
 /** A BOT_PICTURE value back to a picture; null for nothing, and for anything that does not check out (a hand-edited .env). */
@@ -120,8 +129,10 @@ export function parsePicture(raw: string | null | undefined): PictureSetting | n
   const v = (raw ?? '').trim()
   if (!v) return null
   if (v === 'avatar') return { kind: 'avatar' }
+  if (v === 'image') return { kind: 'image' }
   const [kind, value, color, ...rest] = v.split(':')
-  if (rest.length) return null
+  // `image` and `avatar` are the whole value. `image:extra` is a hand-edited line, not a picture.
+  if (rest.length || kind === 'image' || kind === 'avatar') return null
   const r = checkPicture(kind === 'emoji' ? { kind, emoji: value, color } : { kind, text: value, color })
   return r.ok ? r.picture : null
 }

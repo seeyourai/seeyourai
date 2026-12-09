@@ -439,7 +439,7 @@ where the browser has no WebGL, it is the orb.
   nothing to set: `alphabot`, `betabot` and `gammabot` come out purple, yellow-green and
   coral. The card and the hold-to-talk bar are tinted to match.
 - **An agent's own model**: put a VRM 1.0 file at `avatar.vrm` in the agent's folder, or use
-  **Add your own (.vrm)** in the avatar grid under **Picture** on the agent's Settings tab. It is shown in its own colours, and
+  **Add your own (.vrm)** in the avatar grid under **Picture** on the agent's Settings tab. A still JPG, PNG or WebP goes in the same grid with **Add an image** (see [Agent picture](#agent-picture)). The model is shown in its own colours, and
   the agent's name is printed only if the model has a mesh named `NameTag`. Up to 30 MB; a file
   that is not a glTF binary is refused, and one that does not load shows the default.
 - **Back to the default**: **Remove your own model** (it asks first) moves the file aside to `avatar.vrm.bak` (it is
@@ -597,7 +597,7 @@ assignee chip, the Talk header) draws it with one small picture. Choose it under
 the top of the agent's **Settings** tab, in one of three ways, each with a live preview at
 every size:
 
-- **Avatar**: pick from a grid of avatars: Eye-agent (in the colour worked out from the name), the agent's own model marked **Your own** when it has one, and **Add your own (.vrm)**. The Talk page shows the same one; the other pages show a still of it.
+- **Avatar**: pick from a grid of avatars: Eye-agent (in the colour worked out from the name), the agent's own model marked **Your own** when it has one, and **Add your own (.vrm)**. Next to that, **Add an image** takes a still JPG, PNG or WebP of up to 4 MB. The file is checked by its contents (an SVG or a web page is refused). It is cropped to the same circle on every page, including the Talk header. Animated GIF and animated WebP are not in this version.
 - **Emoji**: one emoji on a background colour of your choice.
 - **Letters**: one or two letters or digits on a background colour.
 
@@ -606,9 +606,11 @@ to what you get with nothing chosen: the first two letters of the name, on a col
 name. An agent with no picture yet shows a card, **Give the agent a face**, at the top of its page;
 **Choose** opens the picker, and the cross puts the card away for that agent on that device.
 
-The choice is one line in the agent's declaration, `BOT_PICTURE=avatar`, `BOT_PICTURE=emoji:🦊:teal`
-or `BOT_PICTURE=text:GB:rose`, so it travels with the agent's other settings and other computers
-see it in the agent list. The older `BOT_EMOJI` still shows until a picture is chosen. The
+The choice is one line in the agent's declaration, `BOT_PICTURE=avatar`, `BOT_PICTURE=image`,
+`BOT_PICTURE=emoji:🦊:teal` or `BOT_PICTURE=text:GB:rose`, so it travels with the agent's other
+settings and other computers see it in the agent list. An uploaded picture is kept beside the
+agent as `picture.webp` (or `.png` / `.jpg`) and served the same way as an avatar still, so other
+computers see it too. The older `BOT_EMOJI` still shows until a picture is chosen. The
 Avatar still is the same for every agent (Eye-agent); an agent's own `avatar.vrm` shows only on the
 Talk page.
 

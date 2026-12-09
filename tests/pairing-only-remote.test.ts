@@ -410,7 +410,7 @@ describe('scoped device pairing and enforcement', () => {
       '/api/bot/helperbot/board/feed', '/api/bot/helperbot/state', '/api/bot/helperbot/start',
       '/api/bot/helperbot/stop', '/api/bot/helperbot/remove', '/api/bot/helperbot/about',
       '/api/bot/helperbot/avatar', '/api/bot/helperbot/avatar/reset', '/api/bot/helperbot/avatar-still',
-      '/api/bot/helperbot/picture', '/api/bot/helperbot/skills', '/api/bot/helperbot/lead',
+      '/api/bot/helperbot/picture', '/api/bot/helperbot/picture-image', '/api/bot/helperbot/skills', '/api/bot/helperbot/lead',
       '/api/bot/helperbot/schedules', '/api/boards/work/board',
       '/api/devices/requests/0123456789abcdef0123456789abcdef',
       '/api/fleet/requests/123',

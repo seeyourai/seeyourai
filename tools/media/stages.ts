@@ -92,6 +92,7 @@ export const STAGES = {
   'browser-view': { host: 'demo-host', port: 4391, env: () => ({ SEEYOURAI_BROWSER_BIN: process.env.SEEYOURAI_MEDIA_CHROME ?? '' }), about: 'helperbot with a live headless browser viewing an example order page, owner session signed in' },
   'lead-bot-scope': { module: 'lead-bot', arg: 'scope', host: 'demo-host', port: 4390, about: 'gardenbot is the lead bot with full scope, and has asked to change the model of Garden helper and tripbot to sonnet' },
   settings: { host: 'demo-host', port: 4389, about: 'bots in their own colours, and Telegram set up on one, off on another' },
+  'picture-image': { module: 'settings', arg: 'picture-image', host: 'demo-host', port: 4387, about: "alphabot's picture is an uploaded image, and a short chat shows it in the sidebar, the Talk header and the thread" },
   'own-avatar': { module: 'settings', arg: 'own-avatar', host: 'demo-host', port: 4389, about: 'four bots with a picture each; helperbot wears a model of its own (the skeleton buddy), alphabot Eye-bot' },
   renamed: { module: 'settings', arg: 'renamed', host: 'demo-host', port: 4389, about: 'helperbot renamed: every page shows it as "Garden helper", its ID (folder, mail address) still helperbot' },
   about: { module: 'settings', arg: 'about', host: 'demo-host', port: 4389, about: 'helperbot with a one-line description and ## Purpose / ## Personality in AGENTS.md' },

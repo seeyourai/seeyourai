@@ -74,8 +74,9 @@ describe('what a picture may be', () => {
     expect(checkPicture({ kind: 'avatar', color: 'ignored' })).toEqual({ ok: true, picture: { kind: 'avatar' } })
   })
   test('what is stored reads back the same, and a hand-edited value that is not valid is no picture', () => {
-    for (const v of ['avatar', 'emoji:🦊:amber', 'text:GB:teal', 'text:7:slate']) expect(formatPicture(parsePicture(v)!)).toBe(v)
-    for (const bad of ['', '  ', 'emoji:🦊', 'emoji:🦊:neon', 'text:abc:teal', 'photo:x:teal', 'emoji:🦊:amber:extra', 'AVATAR']) expect([bad, parsePicture(bad)]).toEqual([bad, null])
+    expect(checkPicture({ kind: 'image' })).toEqual({ ok: true, picture: { kind: 'image' } })
+    for (const v of ['avatar', 'image', 'emoji:🦊:amber', 'text:GB:teal', 'text:7:slate']) expect(formatPicture(parsePicture(v)!)).toBe(v)
+    for (const bad of ['', '  ', 'emoji:🦊', 'emoji:🦊:neon', 'text:abc:teal', 'photo:x:teal', 'emoji:🦊:amber:extra', 'image:extra', 'AVATAR']) expect([bad, parsePicture(bad)]).toEqual([bad, null])
     expect(parsePicture(null)).toBeNull()
   })
   test('initials: the first two letters of the name, never of the host', () => {
@@ -106,6 +107,11 @@ describe('what is drawn', () => {
   test('a choice wins over the old emoji', () => {
     expect(decidePicture({ bot: 'helperbot', picture: 'text:GB:rose', emoji: '🧭' })).toMatchObject({ kind: 'text', text: 'GB' })
   })
+  test('an image uses the still address when its version is known, and an emoji does not', () => {
+    expect(decidePicture({ bot: 'helperbot', picture: 'image', still: 'v1' })).toEqual({ kind: 'image', chosen: true, src: '/api/bot/helperbot/avatar-still?v=v1' })
+    expect(decidePicture({ bot: 'helperbot', picture: 'image' })).toEqual({ kind: 'image', chosen: true })
+    expect(decidePicture({ bot: 'helperbot', picture: 'emoji:🦊:teal', still: 'v1' })).not.toHaveProperty('src')
+  })
 })
 
 describe('BotPicture, drawn on the server', () => {
@@ -120,6 +126,13 @@ describe('BotPicture, drawn on the server', () => {
     const h = html({ bot: 'helperbot', picture: 'text:gb:rose' })
     expect(h).toContain('data-kind="text"')
     expect(h).toMatch(/>GB</)
+  })
+  test('an image is marked as one, and wears letters until its still is known', () => {
+    const h = html({ bot: 'helperbot', picture: 'image' })
+    expect(h).toContain('data-kind="image"')
+    expect(h).toContain('data-picture-image')
+    expect(h).toMatch(/>HE</)
+    expect(h).not.toContain('<canvas')
   })
   test('avatar: a still from the sheet, never a canvas', () => {
     const h = html({ bot: 'helperbot', picture: 'avatar', size: 'lg' })
@@ -189,6 +202,8 @@ describe('the routes', () => {
     expect(env()).toContain('BOT_NAME=helperbot')
     await send({ kind: 'text', text: 'gb', color: 'rose' })
     expect(env()).toMatch(/^BOT_PICTURE='?text:GB:rose'?$/m)
+    expect(((await send({ kind: 'image' }))!).status).toBe(200)
+    expect(env()).toMatch(/^BOT_PICTURE='?image'?$/m)
     expect(env().match(/BOT_PICTURE/g)).toHaveLength(1)
   })
   test('"none" takes it away again', async () => {

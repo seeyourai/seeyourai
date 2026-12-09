@@ -13,6 +13,7 @@ import type { PageSDK, SdkBot, SdkState } from '../../../packages/talk-sdk/src/b
 import type { HoldGesture } from '../../../packages/talk-sdk/src/browser/hold-gesture.ts'
 import { Conversation, HoldButton, LiveButton, LiveNews, LockHint, MUTE_WORDS, MuteButton, MutedBanner, Orb, ORB_WORDS, OrbWord, RecordingBar, SpeakerButton, StopIcon, useHoldGesture, type SpeakerState } from '../../../packages/talk-sdk/src/ui.ts'
 import { avatarStyle, BotAvatar } from '../avatar/BotAvatar.tsx'
+import { PictureImageFrame, usePictureLook } from './BotPicture.tsx'
 import { showStopSpeaking } from '../talk-chat.ts'
 
 // ---------------------------------------------------------------- explainers
@@ -127,6 +128,7 @@ function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, on
   const touch = () => { if (!touched) { setTouched(true); try { localStorage.setItem(TOUCHED_KEY, '1') } catch { /* private mode */ } } }
   const [drawn, setDrawn] = useState(false)
   const bot = state.bot ?? ''
+  const look = usePictureLook(bot)
   const { phase } = state
   // No bot yet: the card asks for one and its button is off. No microphone on this page: the card
   // says so, and its button opens how to turn it on.
@@ -148,7 +150,7 @@ function CardStage({ sdk, state, now, onPointerDown, gesture, disabled, note, on
     <div className={`talk-card-stage${on ? ' is-live' : ''}${muted ? ' is-muted' : ''}`} style={bot ? avatarStyle(bot) : undefined}>
       <div className="talk-card" onPointerDown={touch}>
         <MutedBanner state={state} className="talk-card-muted" />
-        {bot ? <BotAvatar key={bot} bot={bot} talk={sdk} touch fallback={orb} onShown={s => setDrawn(s !== 'none')} /> : <div className="bot-avatar-fallback">{orb}</div>}
+        {bot ? (look.kind === 'image' ? <PictureImageFrame src={look.src} /> : <BotAvatar key={bot} bot={bot} talk={sdk} touch fallback={orb} onShown={s => setDrawn(s !== 'none')} />) : <div className="bot-avatar-fallback">{orb}</div>}
         {drawn && !touched && <span className="talk-card-hint" aria-hidden="true">tap me · drag me</span>}
         {onMinimize && (
           <button type="button" className="talk-card-min" onClick={onMinimize} onPointerDown={e => e.stopPropagation()} aria-label="Make the buddy small" title="Make the buddy small">
